@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 pub type Res<T> = Result<T, String>;
@@ -31,9 +32,6 @@ pub struct Session {
     /// When the runner last started or woke it, until the session's MCP asks for its token.
     #[serde(default)]
     pub launched_at: Option<i64>,
-    /// The last time a helper asked for this session's token.
-    #[serde(default)]
-    pub helper_at: Option<i64>,
     /// Transcript bytes githost has.
     #[serde(default)]
     pub transcript_offset: u64,
@@ -85,6 +83,31 @@ fn next_ended_at(last: Option<i64>, now: i64) -> i64 {
     last.map_or(now, |l| now.max(l + 1))
 }
 
+/// The credential lookups' view of `st`: nonce → (session, login).
+fn creds_of(st: &State) -> HashMap<String, (String, String)> {
+    st.sessions
+        .values()
+        .map(|s| (s.nonce.clone(), (s.session.clone(), s.agent.login.clone())))
+        .collect()
+}
+
+fn running_in(st: &State) -> usize {
+    st.sessions
+        .values()
+        .filter(|s| s.state == "running")
+        .count()
+}
+
+fn at_capacity(capacity: usize) -> String {
+    format!("this runner is at its capacity of {capacity} sessions")
+}
+
+/// The longest a repository's clone may take before the start fails.
+const CLONE_TIMEOUT: Duration = Duration::from_secs(900);
+
+/// The most jobs in flight at once, each on its own thread.
+const MAX_JOBS: usize = 16;
+
 pub struct Runner {
     pub home: PathBuf,
     pub cfg: Config,
@@ -93,9 +116,20 @@ pub struct Runner {
     /// This binary, for the helpers the sessions' settings name.
     pub exe: PathBuf,
     state: Mutex<State>,
+    /// Each change to `state` is numbered; `saved` is the number state.json was last written
+    /// at, so a slower writer never puts an older state over a newer one. The file is written
+    /// outside the state lock: a lookup never waits on the disk.
+    state_gen: AtomicU64,
+    saved: Mutex<u64>,
+    /// What a credential lookup reads, by nonce: (session, login). Replaced whole on every change
+    /// to `state`, so a lookup takes no lock a job or a write holds.
+    creds: RwLock<Arc<HashMap<String, (String, String)>>>,
+    /// When a helper last asked for each session's token (the wake check reads it).
+    helper_at: Mutex<HashMap<String, i64>>,
     tokens: Mutex<HashMap<String, Token>>,
-    /// Jobs and reconciles take turns.
-    ops: Mutex<()>,
+    /// One lock per agent, by login: an agent's jobs, and the reconcile's work on its session,
+    /// take turns. Different agents never wait on each other: a slow clone holds only its own.
+    agents: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     pub stopping: AtomicBool,
     git_http: ureq::Agent,
     last_report: Mutex<i64>,
@@ -205,9 +239,13 @@ impl Runner {
             api,
             claude,
             exe,
+            creds: RwLock::new(Arc::new(creds_of(&state))),
             state: Mutex::new(state),
+            state_gen: AtomicU64::new(0),
+            saved: Mutex::new(0),
+            helper_at: Mutex::default(),
             tokens: Mutex::default(),
-            ops: Mutex::default(),
+            agents: Mutex::default(),
             stopping: AtomicBool::new(false),
             git_http,
             last_report: Mutex::new(0),
@@ -219,18 +257,35 @@ impl Runner {
         })
     }
 
-    fn save(&self, st: &State) {
-        let _ = crate::util::write_private(
-            &self.home.join("state.json"),
-            &serde_json::to_vec_pretty(st).unwrap_or_default(),
-        );
+    /// Change the state, then write state.json, outside the state lock (newest wins).
+    fn with_state<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
+        let (r, at, bytes) = {
+            let mut g = self.state.lock().unwrap();
+            let r = f(&mut g);
+            *self.creds.write().unwrap() = Arc::new(creds_of(&g));
+            let at = self.state_gen.fetch_add(1, Ordering::SeqCst) + 1;
+            (r, at, serde_json::to_vec_pretty(&*g).unwrap_or_default())
+        };
+        let mut saved = self.saved.lock().unwrap();
+        if at > *saved {
+            let _ = crate::util::write_private(&self.home.join("state.json"), &bytes);
+            *saved = at;
+        }
+        r
     }
 
-    fn with_state<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
-        let mut g = self.state.lock().unwrap();
-        let r = f(&mut g);
-        self.save(&g);
-        r
+    /// The agent's lock (see `agents`).
+    fn agent_lock(&self, login: &str) -> Arc<Mutex<()>> {
+        self.agents
+            .lock()
+            .unwrap()
+            .entry(login.to_string())
+            .or_default()
+            .clone()
+    }
+
+    fn session(&self, id: &str) -> Option<Session> {
+        self.state.lock().unwrap().sessions.get(id).cloned()
     }
 
     pub fn sessions(&self) -> Vec<Session> {
@@ -324,15 +379,15 @@ impl Runner {
     }
 
     /// For the helpers: the login and token of the session whose nonce this is.
+    /// It reads the snapshot (`creds`): no job, reconcile or state write delays it.
     pub fn lookup(&self, nonce: &str) -> Option<(String, String)> {
-        let s = {
-            let mut g = self.state.lock().unwrap();
-            let s = g.sessions.values_mut().find(|s| s.nonce == nonce)?;
-            s.helper_at = Some(now());
-            s.clone()
-        };
-        let t = self.token_for(&s.session).ok()?;
-        Some((s.agent.login.clone(), t.token))
+        let (session, login) = self.creds.read().unwrap().get(nonce).cloned()?;
+        self.helper_at
+            .lock()
+            .unwrap()
+            .insert(session.clone(), now());
+        let t = self.token_for(&session).ok()?;
+        Some((login, t.token))
     }
 
     // ---- launching ----
@@ -501,13 +556,14 @@ impl Runner {
     }
 
     fn running(&self) -> usize {
-        self.state
-            .lock()
-            .unwrap()
-            .sessions
-            .values()
-            .filter(|s| s.state == "running")
-            .count()
+        running_in(&self.state.lock().unwrap())
+    }
+
+    fn at_capacity(&self) -> Res<()> {
+        if self.running() >= self.cfg.capacity {
+            return Err(at_capacity(self.cfg.capacity));
+        }
+        Ok(())
     }
 
     fn check_disk(&self) -> Res<()> {
@@ -530,8 +586,11 @@ impl Runner {
 
     // ---- jobs ----
 
+    /// One job, under its agent's lock: on its own thread (`run`), so another agent's slow
+    /// clone, start or keep never delays it.
     pub fn handle(&self, job: &Job) -> serde_json::Value {
-        let _g = self.ops.lock().unwrap();
+        let lock = self.agent_lock(&job.agent.login);
+        let _g = lock.lock().unwrap();
         // Every job brings the agent's current identity; a session taken back from githost
         // learns its name and email here.
         if !job.agent.email.is_empty() {
@@ -585,12 +644,7 @@ impl Runner {
                 job.agent.login, other.session
             ));
         }
-        if self.running() >= self.cfg.capacity {
-            return Err(format!(
-                "this runner is at its capacity of {} sessions",
-                self.cfg.capacity
-            ));
-        }
+        self.at_capacity()?;
         self.check_disk()?;
         let workdir = folder_for(&self.root(), &job.agent.login)?;
         std::fs::create_dir_all(&workdir).map_err(|e| format!("{}: {e}", workdir.display()))?;
@@ -607,17 +661,21 @@ impl Runner {
             state: "running".into(),
             started: now(),
             launched_at: Some(now()),
-            helper_at: None,
             transcript_offset: 0,
             transcripts: job.transcripts != Some(false),
             transcript_base: 0,
             files_of: None,
         };
         // The session is the runner's from here, so the helpers answer for it while it clones.
+        // Capacity is checked again as the slot is taken: other agents' starts run alongside.
+        let capacity = self.cfg.capacity;
         let prior = self.with_state(|st| {
+            if running_in(st) >= capacity {
+                return Err(at_capacity(capacity));
+            }
             st.sessions.insert(session.clone(), s.clone());
-            st.ended.remove(&job.agent.login)
-        });
+            Ok(st.ended.remove(&job.agent.login))
+        })?;
         let r = (|| {
             self.token_for(&session)?;
             self.clone_repos(&s, &job.repos)?;
@@ -681,28 +739,22 @@ impl Runner {
                 quote(&self.helper_addr()),
                 s.nonce
             );
-            let o = std::process::Command::new("git")
-                .env_clear()
-                .envs(self.base_env())
-                .env("GIT_TERMINAL_PROMPT", "0")
-                .args([
-                    "-c",
-                    "credential.helper=",
-                    "-c",
-                    &format!("credential.helper={helper}"),
-                    "clone",
-                    "-q",
-                    &r.url,
-                ])
-                .arg(&dest)
-                .output()
-                .map_err(|e| format!("git clone: {e}"))?;
-            if !o.status.success() {
-                return Err(format!(
-                    "cloning {}: {}",
-                    r.url,
-                    String::from_utf8_lossy(&o.stderr).trim()
-                ));
+            let mut env = self.base_env();
+            env.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
+            let args: Vec<String> = vec![
+                "-c".into(),
+                "credential.helper=".into(),
+                "-c".into(),
+                format!("credential.helper={helper}"),
+                "clone".into(),
+                "-q".into(),
+                r.url.clone(),
+                dest.display().to_string(),
+            ];
+            let (code, _, err) = crate::harness::run("git", &args, None, &env, CLONE_TIMEOUT)
+                .map_err(|e| format!("cloning {}: {e}", r.url))?;
+            if code != 0 {
+                return Err(format!("cloning {}: {}", r.url, err.trim()));
             }
         }
         Ok(())
@@ -731,12 +783,7 @@ impl Runner {
         let Ok(workdir) = folder.canonicalize() else {
             return fresh("its folder was reclaimed".into());
         };
-        if self.running() >= self.cfg.capacity {
-            return Err(format!(
-                "this runner is at its capacity of {} sessions",
-                self.cfg.capacity
-            ));
-        }
+        self.at_capacity()?;
         self.check_disk()?;
         let mut s = Session {
             session: session.clone(),
@@ -750,7 +797,6 @@ impl Runner {
             state: "running".into(),
             started: now(),
             launched_at: Some(now()),
-            helper_at: None,
             transcript_offset: 0,
             transcripts: job.transcripts != Some(false),
             transcript_base: 0,
@@ -761,9 +807,14 @@ impl Runner {
         };
         let old_len = std::fs::metadata(&old).map(|m| m.len()).unwrap_or(0);
         s.transcript_base = old_len;
+        let capacity = self.cfg.capacity;
         self.with_state(|st| {
+            if running_in(st) >= capacity {
+                return Err(at_capacity(capacity));
+            }
             st.sessions.insert(session.clone(), s.clone());
-        });
+            Ok(())
+        })?;
         let r = (|| {
             self.token_for(&session)?;
             self.clone_repos(&s, &job.repos)?;
@@ -825,12 +876,7 @@ impl Runner {
                 json!({ "ok": true, "native_id": s.native.session_id, "already": "running" }),
             );
         }
-        if self.running() >= self.cfg.capacity {
-            return Err(format!(
-                "this runner is at its capacity of {} sessions",
-                self.cfg.capacity
-            ));
-        }
+        self.at_capacity()?;
         self.check_disk()?;
         self.token_for(&session)?;
         let l = self.launch(&s, String::new())?;
@@ -999,8 +1045,9 @@ impl Runner {
 
     /// Notice sessions falling asleep or waking, upload transcripts, renew tokens, check wakes,
     /// reclaim under pressure, and report every so often.
+    /// Runs on the ticker thread. An agent with a job in flight is left for the next tick: the
+    /// tick takes no lock a job holds for long, so it never waits behind a clone.
     pub fn tick(&self) {
-        let _g = self.ops.lock().unwrap();
         let env = self.base_env();
         let rows = match self.claude.list(&env) {
             Ok(r) => Some(r),
@@ -1013,6 +1060,14 @@ impl Runner {
             }
         };
         for s in self.sessions() {
+            let lock = self.agent_lock(&s.agent.login);
+            let Ok(_g) = lock.try_lock() else {
+                continue;
+            };
+            // As it is now, under the agent's lock: a job may have changed it since the list.
+            let Some(s) = self.session(&s.session) else {
+                continue;
+            };
             if let Some(rows) = &rows {
                 let row = rows.iter().find(|r| {
                     r.session_id.as_deref() == Some(&s.native.session_id)
@@ -1067,7 +1122,8 @@ impl Runner {
                 self.upload_transcript_due(&s);
                 let _ = self.token_for(&s.session);
                 if let Some(at) = s.launched_at {
-                    if s.helper_at.map(|h| h >= at).unwrap_or(false) {
+                    let asked = self.helper_at.lock().unwrap().get(&s.session).copied();
+                    if asked.map(|h| h >= at).unwrap_or(false) {
                         self.with_state(|st| {
                             if let Some(x) = st.sessions.get_mut(&s.session) {
                                 x.launched_at = None;
@@ -1093,7 +1149,6 @@ impl Runner {
         self.reclaim(false);
         let due = { now() - *self.last_report.lock().unwrap() >= self.cfg.report_secs as i64 };
         if due {
-            drop(_g);
             self.report();
         }
     }
@@ -1115,6 +1170,15 @@ impl Runner {
             .collect();
         for (login, f) in ended {
             if !f.kept || now() - f.at < self.cfg.reclaim_grace_secs as i64 {
+                continue;
+            }
+            // Never under a job of the agent's (a start may be taking the folder back): skipped,
+            // and the entry must still be the one read.
+            let lock = self.agent_lock(&login);
+            let Ok(_g) = lock.try_lock() else {
+                continue;
+            };
+            if self.state.lock().unwrap().ended.get(&login).map(|e| e.at) != Some(f.at) {
                 continue;
             }
             match disk::remove(&root, &f.workdir) {
@@ -1166,8 +1230,15 @@ impl Runner {
         match self.api.report(&body) {
             Ok(a) => {
                 for sid in a.stop {
+                    let Some(s) = self.session(&sid) else {
+                        continue;
+                    };
+                    // An agent with a job in flight: the next report asks again.
+                    let lock = self.agent_lock(&s.agent.login);
+                    let Ok(_g) = lock.try_lock() else {
+                        continue;
+                    };
                     if self.state.lock().unwrap().sessions.contains_key(&sid) {
-                        let _g = self.ops.lock().unwrap();
                         let v = self
                             .end(&sid, "ended: githost doesn't expect it to run")
                             .unwrap_or_else(|e| json!({ "ok": false, "error": e }));
@@ -1392,7 +1463,6 @@ impl Runner {
                 },
                 started: now(),
                 launched_at: None,
-                helper_at: None,
                 transcript_offset: 0,
                 transcripts: true,
                 transcript_base: 0,
@@ -1464,17 +1534,28 @@ impl Runner {
             self.cfg.capacity
         );
         let mut backoff = 1;
+        let mut jobs: Vec<std::thread::JoinHandle<()>> = Vec::new();
         while !self.stopping.load(Ordering::Relaxed) {
+            jobs.retain(|j| !j.is_finished());
+            if jobs.len() >= MAX_JOBS {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
             match self.api.take(25) {
                 Ok(Some(job)) => {
                     backoff = 1;
-                    let v = self.handle(&job);
-                    if let Err(e) = self.api.ack(&job.id, &v) {
-                        record(
-                            &self.home,
-                            json!({ "warning": format!("ack {}: {e}", job.id) }),
-                        );
-                    }
+                    // Each job on its own thread, so one agent's slow step (a clone, claude's
+                    // start, keeping its work) never holds up another's start, stop or retire.
+                    let me = self.clone();
+                    jobs.push(std::thread::spawn(move || {
+                        let v = me.handle(&job);
+                        if let Err(e) = me.api.ack(&job.id, &v) {
+                            record(
+                                &me.home,
+                                json!({ "warning": format!("ack {}: {e}", job.id) }),
+                            );
+                        }
+                    }));
                 }
                 Ok(None) => backoff = 1,
                 Err(e) => {
@@ -1488,6 +1569,9 @@ impl Runner {
                     backoff = (backoff * 2).min(60);
                 }
             }
+        }
+        for j in jobs {
+            let _ = j.join();
         }
         let _ = ticker.join();
         if !crate::helper::is_tcp(&self.helper_addr()) {

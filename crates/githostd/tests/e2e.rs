@@ -729,3 +729,85 @@ fn a_running_sessions_transcript_reaches_githost_once_its_turn_goes_quiet() {
     fake.push_job(json!({ "id": "f2", "kind": "stop", "agent": { "login": "finn", "name": "Finn", "email": "9+finn@noreply.githost.test" }, "session": "s-finn-1" }));
     assert_eq!(ack_of(&fake, "f2", 60)["ok"], true);
 }
+
+#[test]
+fn a_slow_clone_holds_up_no_other_agents_stop_or_credential() {
+    let fake = Fake::start();
+    fake.agent("fern", "x");
+    fake.agent("gus", "x");
+    let quick = fake.repo("quick");
+    let slow = fake.repo("slow");
+    let r = start_runner(&fake, json!({}), json!({}));
+    fake.push_job(json!({ "id": "f1", "kind": "start", "agent": { "login": "fern" }, "session": "s-fern-1", "repos": [{ "url": quick }] }));
+    let a = ack_of(&fake, "f1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+
+    // gus's start clones a repository githost is slow to serve: held until released. Released
+    // however the test ends, before the runner is stopped (a runner stuck behind the clone would
+    // never stop): a regression fails here rather than hanging.
+    struct Release<'a>(&'a Fake);
+    impl Drop for Release<'_> {
+        fn drop(&mut self) {
+            self.0.release("slow");
+        }
+    }
+    fake.hold("slow");
+    let _release = Release(&fake);
+    fake.push_job(json!({ "id": "g1", "kind": "start", "agent": { "login": "gus" }, "session": "s-gus-1", "repos": [{ "url": slow }] }));
+    fake.wait_held(60);
+
+    // While it's held, fern's credential is answered...
+    let state: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(r.home.join("state.json")).unwrap()).unwrap();
+    let nonce = state["sessions"]["s-fern-1"]["nonce"].as_str().unwrap();
+    let addr = std::fs::read_to_string(r.home.join("helper-addr")).unwrap();
+    let mut helper = Command::new(env!("CARGO_BIN_EXE_githostd"))
+        .args([
+            "credential",
+            "get",
+            "--socket",
+            addr.trim(),
+            "--session",
+            nonce,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use std::io::Write;
+        let mut stdin = helper.stdin.take().unwrap();
+        stdin.write_all(b"protocol=http\nhost=githost\n\n").unwrap();
+    }
+    let out = helper.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        said.contains("username=fern\n") && said.contains("password=tok-"),
+        "{said}"
+    );
+    assert_eq!(
+        fake.held(),
+        1,
+        "the clone was released before the credential was answered"
+    );
+
+    // ...and fern's stop is done and acked.
+    fake.push_job(json!({ "id": "f2", "kind": "stop", "agent": { "login": "fern" }, "session": "s-fern-1", "by": "owner" }));
+    let a = ack_of(&fake, "f2", 30);
+    assert_eq!(a["ok"], true, "{a}");
+    assert_eq!(
+        fake.held(),
+        1,
+        "the clone was released before the stop was acked"
+    );
+    assert!(
+        fake.calls("/api/runner/jobs/g1/ack").is_empty(),
+        "gus's start finished early"
+    );
+
+    // Released, gus's start finishes.
+    fake.release("slow");
+    let a = ack_of(&fake, "g1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    assert!(r.home.join("agents/gus/slow/README.md").exists());
+}
