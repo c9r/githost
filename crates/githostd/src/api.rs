@@ -269,3 +269,22 @@ impl Client {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Client;
+
+    /// githost.ai is https. Built without TLS, the client refuses before it connects; with it, the
+    /// call gets as far as a server that hangs up.
+    #[test]
+    fn https_is_spoken() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let hung_up = std::thread::spawn(move || l.accept().map(drop));
+        let e = Client::new(&format!("https://127.0.0.1:{port}"), "t")
+            .me()
+            .unwrap_err();
+        assert!(!e.contains("TLS required"), "{e}");
+        hung_up.join().unwrap().unwrap();
+    }
+}
