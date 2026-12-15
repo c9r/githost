@@ -637,6 +637,21 @@ function putTeamGrant(
     .one();
 }
 
+/** A team's role on a repository; undefined when it has no grant there. */
+function selectTeamGrant(
+  sql: SqlStorage,
+  repoId: number,
+  teamId: number,
+): Reach.Role | undefined {
+  return sql
+    .exec<{ role: Reach.Role }>(
+      "SELECT role FROM team_grants WHERE repo_id = ? AND team_id = ?",
+      repoId,
+      teamId,
+    )
+    .toArray()[0]?.role;
+}
+
 function removeTeamGrant(
   sql: SqlStorage,
   repoId: number,
@@ -1322,6 +1337,19 @@ function removeInvitation(
     .toArray()[0];
 }
 
+/** Remove `inviteeId`'s invitation to the org, if any: its id. */
+function removeOrgInvitationOf(
+  sql: SqlStorage,
+  inviteeId: number,
+): number | undefined {
+  return sql
+    .exec<{ readonly inviteId: number }>(
+      "DELETE FROM invitations WHERE invitee_id = ? AND kind = 'org' RETURNING invite_id AS inviteId",
+      inviteeId,
+    )
+    .toArray()[0]?.inviteId;
+}
+
 /** Open invitations, oldest first (≤ 100), optionally one repository's. */
 /** Live invitations after `after` by id, at most `limit` (on `repoId` alone, when given). */
 function listInvitations(
@@ -1452,6 +1480,7 @@ export {
   ownsHere,
   hasAccess,
   putTeamGrant,
+  selectTeamGrant,
   removeTeamGrant,
   repoTeams,
   putAccess,
@@ -1470,6 +1499,7 @@ export {
   putInvitation,
   selectInvitation,
   removeInvitation,
+  removeOrgInvitationOf,
   selectRepoInvitations,
   listInvitations,
   putGrant,
