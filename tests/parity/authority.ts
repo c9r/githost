@@ -1821,7 +1821,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:2606",
       check:
         "A plan and its usage are read only by the account itself, an org's member, one of its agents, or a site admin (who alone sees engine minutes) (api/plan.ts:86, 93).",
-      system: "apps/auth/src/plan/plan-ops.ts:237",
+      system: "apps/auth/src/plan/plan-ops.ts:242",
       anchor:
         "async function requireReader(access: Account.ContextAccess): Promise<boolean> {",
       status: "same",
@@ -1834,7 +1834,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/plan.ts:102",
       check:
         "Setting a plan (PUT /api/v3/admin/accounts/:login/plan) is site-admin only (full credential); the plan must be configured and source admin|stripe, changed_at a valid time.",
-      system: "apps/auth/src/plan/plan-ops.ts:165",
+      system: "apps/auth/src/plan/plan-ops.ts:170",
       anchor: "async function setPlan(",
       status: "same",
       how: "",
@@ -1895,7 +1895,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:2739",
       check:
         "Creating a repository is refused when the owner has as many as its plan allows.",
-      system: "apps/repo/src/tenant/usage/usage-ops.ts:239",
+      system: "apps/repo/src/tenant/usage/usage-ops.ts:288",
       anchor: "if (count >= limits.repoCount)",
       status: "same",
       how: "",
@@ -5728,7 +5728,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1833",
       check:
         "The gate is evaluated again inside the transaction that moves the base, together with the base-tip CAS (stale → 409) and head-unchanged check.",
-      system: "apps/repo/src/merge/merge-path.ts:511",
+      system: "apps/repo/src/merge/merge-path.ts:515",
       anchor: "const gate = blocked(access, as, number);",
       status: "same",
       how: "",
@@ -5740,7 +5740,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:309",
       check:
         "An engine conflict refuses the merge 405 with conflicts; an engine that made a merge commit for a squash/rebase request is refused 422.",
-      system: "apps/repo/src/merge/merge-path.ts:449",
+      system: "apps/repo/src/merge/merge-path.ts:453",
       anchor: "if (out.conflicts.length > 0 && out.pack === undefined)",
       status: "same",
       how: "",
@@ -5752,7 +5752,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:322",
       check:
         "A merge (PUT /merge and auto-merge) is judged by the repository's push hooks as a push of the merged tip by the merger (judgeWrite); a refusal 422s and deletes the pack.",
-      system: "apps/repo/src/merge/merge-path.ts:348",
+      system: "apps/repo/src/merge/merge-path.ts:352",
       anchor: "PushHooksWrite.judgeWrite(access, {",
       status: "same",
       how: "Judged by the merger from the change lists the engine's merge answered with (one call), before the transaction; a refusal is 422 `hooks` and the receive ends, its pack garbage. merge/auto turns auto-merge off with the hook's lines.",
@@ -5982,7 +5982,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1840",
       check:
         "An auto-merge turned on by a merge decision merges only while that decision holds for this head, checked inside the transaction that moves the base.",
-      system: "apps/repo/src/merge/merge-path.ts:515",
+      system: "apps/repo/src/merge/merge-path.ts:519",
       anchor:
         "if (as.auto === true && !DecisionsOps.autoMergeHolds(access, number))",
       status: "same",
@@ -6427,7 +6427,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:166",
       check:
         "Every conversation, column and project commit runs the caller's path check over all edited paths: path grants (a token's, a grant's or an ancestor's paths) and, on the default branch, .githost/register.ts only for an admin (auth/can.ts:441).",
-      system: "apps/repo/src/commits/commits-ops.ts:239",
+      system: "apps/repo/src/commits/commits-ops.ts:243",
       anchor: 'if (!paths.ok) fail(403, "forbidden", paths.reason);',
       status: "different",
       how: "commitFiles runs answer.paths.check on every edit (path-gate.ts:97). The scope check is the same. The hooks rule (path-gate.ts:103) also lets a writer whose own Tenant grant names the hooks through. Main's own refusal text names that case ('or a grant naming .githost/'), and only an admin can give such a grant. Path-limited callers are checked exactly as in main.",
@@ -6610,7 +6610,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:5437",
       check:
         "Every conversation, column and project commit (conversationCommit to commitFiles) has at most 100 edited files and at most 1 MiB of content (repo.ts:5443).",
-      system: "apps/repo/src/commits/commits-ops.ts:99",
+      system: "apps/repo/src/commits/commits-ops.ts:103",
       anchor: "if (req.edits.length > Commits.MAX_EDITS)",
       status: "same",
       how: "",
@@ -6622,7 +6622,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:5458",
       check:
         "Conversation, column and project commits are judged by the repository's push hooks (writeJudged/judgeWrite) as a push of that commit would be, and refused when a hook refuses.",
-      system: "apps/repo/src/commits/commits-ops.ts:348",
+      system: "apps/repo/src/commits/commits-ops.ts:352",
       anchor: ": await PushHooksWrite.judgeWrite(access, {",
       status: "same",
       how: "Same since rev-git's hooks-wire: record, schema, column and project commits all go through CommitsOps.commitFiles, which judges each as a push of it by the caller (PushHooksWrite.judgeWrite, main's judgeWrite), refusing with a 422 and the hooks' lines when a hook refuses; the runs and any registration land in the ref's transaction (commitWrite). Merges are judged in merge-path.ts (A-473).",
@@ -7708,7 +7708,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/plan.ts:154",
       check:
         "PUT /api/v3/admin/accounts/:login/plan refuses a fine-grained token (site-admin route).",
-      system: "apps/auth/src/plan/plan-ops.ts:179",
+      system: "apps/auth/src/plan/plan-ops.ts:184",
       anchor:
         'if (change.source !== "admin" || !(await AccountOps.isSiteAdmin(access)))',
       status: "same",

@@ -5,22 +5,33 @@ import type { DomainStub } from "@githost/lib/domain-fetch";
 import * as ForksClient from "../src/forks/forks-client.ts";
 import { replay } from "./client-replay.ts";
 import { REPOS } from "./fixtures/fixture.ts";
-import { FORKS_FIXTURES as F, FORKS_SERVICE_FIXTURES as S } from "./fixtures/forks.ts";
+import {
+  FORKS_FIXTURES as F,
+  FORKS_SERVICE_FIXTURES as S,
+} from "./fixtures/forks.ts";
 
 type Namespace = { getByName(name: string): DomainStub };
 
 describe("the forks clients", () => {
   it(F.aReaderListsTheForksOfARepositoryWithNone.name, () =>
-    replay(F.aReaderListsTheForksOfARepositoryWithNone, (RepoDomain: Namespace, token) =>
-      ForksClient.listForks({ RepoDomain, token }, REPOS.personRepo, {
-        perPage: 30,
-        cursor: null,
-      }),
+    replay(
+      F.aReaderListsTheForksOfARepositoryWithNone,
+      (RepoDomain: Namespace, token) =>
+        ForksClient.listForks({ RepoDomain, token }, REPOS.personRepo, {
+          perPage: 30,
+          cursor: null,
+        }),
     ),
   );
   it(F.theOwnerSyncsARepositoryThatIsNoFork.name, () =>
-    replay(F.theOwnerSyncsARepositoryThatIsNoFork, (RepoDomain: Namespace, token) =>
-      ForksClient.mergeUpstream({ RepoDomain, token }, REPOS.personRepo, "main"),
+    replay(
+      F.theOwnerSyncsARepositoryThatIsNoFork,
+      (RepoDomain: Namespace, token) =>
+        ForksClient.mergeUpstream(
+          { RepoDomain, token },
+          REPOS.personRepo,
+          "main",
+        ),
     ),
   );
   it(S.aPersonForksARepository.name, () =>

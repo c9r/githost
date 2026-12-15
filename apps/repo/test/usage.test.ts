@@ -21,6 +21,9 @@ const GB = 1_000_000_000;
 const FREE: Usage.Limits = {
   unlimited: false,
   plan: "free",
+  label: "Free",
+  account: "mona",
+  page: "https://githost.test/settings/billing",
   grace: 1.1,
   storageBytes: GB,
   repoCount: 3,
@@ -127,11 +130,21 @@ describe("usage", () => {
       expect(e.status).toBe(403);
       expect(e.type).toBe("over-limit");
       expect(e.message).toBe(
-        "This release asset upload would add 100 MB to this account's 1.05 GB of storage, past 1.1 GB, " +
-          "where the free plan (1 GB) refuses new storage. To store it, free space by deleting repositories, " +
+        "This release asset upload would add 100 MB to mona's 1.05 GB of storage, past 1.1 GB, " +
+          "where the Free plan (1 GB) refuses new storage. To store it, free space by deleting repositories, " +
           "releases, artifacts or caches you no longer need (largest: mona/kiosk 600 MB, mona/docs 300 MB, " +
           "mona/tiny 5 kB), or upgrade. Nothing of it was kept.",
       );
+      // The same, for a program.
+      expect(e.planLimit).toEqual({
+        code: "storage_limit",
+        account: "mona",
+        plan: "free",
+        used: 1_050_000_000,
+        included: GB,
+        refusedAt: 1_100_000_000,
+        page: "https://githost.test/settings/billing",
+      });
       // Nothing was held by the refusal.
       expect(UsageOps.usage(sql, NOW).usage.reservedBytes).toBe(150_000_000);
     });
@@ -163,6 +176,39 @@ describe("usage", () => {
           NOW,
         ).reservationId,
       ).toBe("r1");
+    });
+  });
+
+  it("says where storage stands from 80%, by what's stored and never by what's held", async () => {
+    await withUsage((sql) => {
+      UsageOps.setLimits(sql, FREE);
+      const push = (bytes: number) =>
+        UsageOps.reserve(sql, { repoId: 1, bytes, use: "push" }, [], NOW)
+          .notice;
+      store(sql, 1, 700_000_000, "s1");
+      expect(push(200_000_000)).toBeUndefined();
+      expect(push(0)).toBeUndefined();
+      store(sql, 1, 120_000_000, "s2");
+      expect(push(0)).toBe(
+        "storage 820 MB of 1 GB (82%) on the Free plan. Over 1.1 GB, pushes and uploads are " +
+          "refused. Free space or upgrade: https://githost.test/settings/billing",
+      );
+    });
+  });
+
+  it("answers a crossing of 80% and of 100% once each, and again only after going back under", async () => {
+    await withUsage((sql) => {
+      const settle = (id: string, bytes: number) =>
+        UsageOps.settle(sql, { repoId: 1, id, bytes }, NOW)?.level ?? null;
+      expect(settle("before any plan", 100_000_000)).toBeNull();
+      UsageOps.setLimits(sql, FREE);
+      expect(settle("a", 600_000_000)).toBeNull();
+      expect(settle("b", 100_000_000)).toBe(80);
+      expect(settle("b", 100_000_000)).toBeNull();
+      expect(settle("c", 50_000_000)).toBeNull();
+      expect(settle("d", 150_000_000)).toBe(100);
+      expect(settle("e", -300_000_000)).toBeNull();
+      expect(settle("f", 500_000_000)).toBe(100);
     });
   });
 
@@ -292,7 +338,7 @@ describe("usage", () => {
       expect(e.status).toBe(403);
       expect(e.type).toBe("over-limit");
       expect(e.message).toBe(
-        "This account owns 3 repositories, as many as the free plan allows. Delete one you no longer need, or upgrade.",
+        "mona owns 3 repositories, as many as the Free plan allows. Delete one you no longer need, or upgrade.",
       );
       expect(UsageOps.usage(sql, NOW).usage.repoCount).toBe(2);
     });
@@ -318,7 +364,7 @@ describe("usage", () => {
       expect(e.status).toBe(403);
       expect(e.type).toBe("over-limit");
       expect(e.message).toBe(
-        "This account has used 1100 CI minutes in December, past 1100 (the free plan includes 1000), " +
+        "mona has used 1100 CI minutes in December, past 1100 (the Free plan includes 1000), " +
           "so new CI runs are refused until January 1 (UTC). Upgrade to run sooner. " +
           "Jobs already running finish; pushes, clones and the API keep working.",
       );

@@ -83,6 +83,9 @@ async function onTenant(
 const FREE = {
   unlimited: false,
   plan: "free",
+  label: "Free",
+  account: "mona",
+  page: env.PUBLIC_ORIGIN + "/settings/billing",
   grace: 1.1,
   storageBytes: 1e9,
   repoCount: Number.MAX_SAFE_INTEGER,
@@ -233,6 +236,15 @@ describe("the agents limit", () => {
     const refused = await make("a10");
     expect(refused.status).toBe(403);
     expect(field(refused.body, "type")).toBe("agents_limit");
+    expect(field(refused.body, "planLimit")).toEqual({
+      code: "agents_limit",
+      account: "mona",
+      plan: "free",
+      used: 10,
+      included: 10,
+      refusedAt: 10,
+      page: FREE.page,
+    });
     await call(stubOf("person"), "admin", "PUT", "/plan", {
       plan: "team",
       source: "admin",

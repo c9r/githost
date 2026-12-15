@@ -41,6 +41,9 @@ const personRepoEntry: Directory.RepoEntry = {
 const limits: Usage.Limits = {
   unlimited: false,
   plan: "free",
+  label: "Free",
+  account: "mona",
+  page: "https://githost.test/settings/billing",
   grace: 1.1,
   storageBytes: 1_000_000_000,
   repoCount: 100,

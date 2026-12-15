@@ -595,7 +595,8 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5239",
     check: "Packs rewritten during the push give stale info.",
     system: "apps/repo/src/git/git-receive.ts:400",
-    anchor: "if (!more.ok) return applyReceive(access, req, more.message);",
+    anchor:
+      "if (!more.ok) return applyReceive(access, req, overLimitWords(more));",
     status: "same",
     how: "[G-git-50] Arrived at 990544ba7 (E3).",
     owner: "plat-d1",
@@ -693,7 +694,8 @@ const GIT: readonly Row[] = [
     check:
       "A stored pack bigger than the storage left is refused whole after the engine answers.",
     system: "apps/repo/src/git/git-receive.ts:400",
-    anchor: "if (!more.ok) return applyReceive(access, req, more.message);",
+    anchor:
+      "if (!more.ok) return applyReceive(access, req, overLimitWords(more));",
     status: "same",
     how: '[G-git-58] Same since receive-overrun-1 (c57f4247a): a stored pack bigger than its start\'s reservation reserves the rest at the Tenant before anything applies; refused, every ref gets "storage limit" and nothing moves.',
     owner: "plat-d1",
@@ -1086,7 +1088,7 @@ const IMPORTS: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/imports.ts:335",
     check: "Duplicate refs are refused.",
-    system: "apps/repo/src/imports/imports-ops.ts:358",
+    system: "apps/repo/src/imports/imports-ops.ts:354",
     anchor:
       "u.old ?? sent.get(u.ref) ?? RefsSql.select(sql, u.ref)?.oid ?? ZERO_OID,",
     status: "same",
@@ -1111,7 +1113,7 @@ const IMPORTS: readonly Row[] = [
     main: "apps/gateway/src/imports.ts:336",
     check:
       "Main checks no protected-branch force or linear-history rule on import: only can()'s PR rule applies, so an admin or bypass actor can import onto a protected branch.",
-    system: "apps/repo/src/imports/imports-ops.ts:291",
+    system: "apps/repo/src/imports/imports-ops.ts:286",
     anchor: "tips: [...req.tips],",
     status: "different",
     how: "[G-import-28] Fixed in e21c9dfd2 (imports-protect-platform-1): an import's updates get a push's protected-branch checks (the engine is sent the updates and current values under a rule). Stricter than main, which applied only can()'s PR rule: an import is also held to allow_force_pushes (unless can() lets the caller bypass) and required linear history, as a push of the same updates.",
@@ -1877,7 +1879,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/store.ts:311",
     check:
       "Asset name unique per release; an unfinished (starter) asset of the same name is taken over at once, its upload aborted.",
-    system: "apps/repo/src/releases/releases-ops.ts:641",
+    system: "apps/repo/src/releases/releases-ops.ts:637",
     anchor:
       'if (same.state !== "uploading" || same.updatedAt + STALE_UPLOAD_MS > now)',
     status: "different",
@@ -2639,7 +2641,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:224",
     check:
       "Run registration: jobs 1..256, each {key,name,needs[]}, unique keys, permissions keys ⊂ JOB_PERMISSIONS with read/write, sha 40-hex, title cut 256.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:813",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:821",
     anchor: "const MAX_JOBS = 256;",
     status: "same",
     how: "[G-ci-52] Stricter; unknown permission keys silently dropped instead of 400.",
@@ -2676,7 +2678,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:169",
     check:
       "Runner's git door read-only: upload-pack only, repo in scope; workflows read at a 40-hex commit in scope (188-199)",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:784",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:792",
     anchor: "async function dispatchWorkflows(",
     status: "same",
     how: "[G-ci-55] Checkout path is the engine's grants (not this aspect).",
@@ -3192,7 +3194,7 @@ const CI: readonly Row[] = [
     kind: "reserve",
     main: "apps/gateway/src/plans/plans-ops.ts:362",
     check: "refuse new CI once used ≥ floor(ciMinutes × grace)",
-    system: "apps/repo/src/tenant/usage/usage-ops.ts:349",
+    system: "apps/repo/src/tenant/usage/usage-ops.ts:433",
     anchor: "function ciAdmit(",
     status: "same",
     how: "[G-ci-99] Inert because of G-270.",
@@ -3300,7 +3302,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/artifacts.ts:275",
     check:
       "A run attempt holds at most MAX_RUN_ARTIFACTS (500) artifacts; the next is refused with 409.",
-    system: "apps/repo/src/ci/ci-artifacts-ops.ts:206",
+    system: "apps/repo/src/ci/ci-artifacts-ops.ts:202",
     anchor:
       "if (ArtifactsSql.countRunArtifacts(context.sql, runId) >= MAX_RUN_ARTIFACTS)",
     status: "same",
@@ -3979,7 +3981,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/platform.ts:99",
     check:
       "GET /repos/:o/:r: metadata:read via router authorize()+can(), 404 for a repository the caller can't read, role asked fresh (`fresh: true`)",
-    system: "apps/repo/src/repo/repo-ops.ts:121",
+    system: "apps/repo/src/repo/repo-ops.ts:125",
     anchor:
       "* header's plan warnings. The rest are this object's own rows, each bounded.",
     status: "same",
@@ -4736,7 +4738,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:135",
     check:
       "Path grants on the edited paths, and on the default branch `.githost/register.ts` writable only by an admin or a grant naming it.",
-    system: "apps/repo/src/commits/commits-ops.ts:234",
+    system: "apps/repo/src/commits/commits-ops.ts:238",
     anchor: "answer.paths.check(",
     status: "same",
     how: "[G-rest-118] Same: commitFiles checks the edited paths, known whole, against the caller's path grants, and on the default branch refuses .githost/register.ts to a non-admin without a grant naming .githost/ (path-gate.ts pathGate), as main's pathsWritable did.",
@@ -4760,7 +4762,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:176",
     check:
       "Push hooks judge the server-side commit; a change to the hooks registration (register.ts or builtins in .githost/config) by a non-admin without a .githost/ grant is refused.",
-    system: "apps/repo/src/commits/commits-ops.ts:348",
+    system: "apps/repo/src/commits/commits-ops.ts:352",
     anchor: ": await PushHooksWrite.judgeWrite(access, {",
     status: "same",
     how: "[G-rest-120] Same since rev-git's hooks-wire: commitFiles, behind PUT/DELETE contents and POST /files, judges each commit as a push of it by the caller (PushHooksWrite.judgeWrite: registered hooks, builtins, and a change to the registration by a non-admin without a .githost/ grant refused), a refusal a 422 with the hooks' lines and nothing moved; the runs and any registration land with the ref (commitWrite).",
@@ -4832,7 +4834,7 @@ const REST: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5431",
     check: "commitNow: ref must pass validRefName and be under refs/heads/.",
-    system: "apps/repo/src/commits/commits-ops.ts:97",
+    system: "apps/repo/src/commits/commits-ops.ts:101",
     anchor:
       'fail(422, "validation", "branch: " + req.branch + " isn\'t a branch name");',
     status: "same",
@@ -4844,7 +4846,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/repo.ts:5437",
     check: "At most COMMIT_MAX_EDITS=100 files per server-side commit, 422.",
-    system: "apps/repo/src/commits/commits-ops.ts:99",
+    system: "apps/repo/src/commits/commits-ops.ts:103",
     anchor: "if (req.edits.length > Commits.MAX_EDITS)",
     status: "same",
     how: "The Repo's checkRequest: at most MAX_EDITS (100) files per commit, else 422.",
@@ -4855,7 +4857,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/repo.ts:5443",
     check: "At most COMMIT_MAX_BYTES=1 MiB of content per commit, 413.",
-    system: "apps/repo/src/commits/commits-ops.ts:120",
+    system: "apps/repo/src/commits/commits-ops.ts:124",
     anchor: "if (bytes > Commits.MAX_BYTES)",
     status: "same",
     how: "The Repo's checkRequest: at most MAX_BYTES (1 MiB) of content per commit, else 413. api reads a files body of at most 2 MiB (Base64's third more, and the paths), refused 413 before it's held whole.",
@@ -4867,7 +4869,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5472",
     check:
       "A new branch must not exist (422); without from, a missing branch is a 404 unless the repository is empty.",
-    system: "apps/repo/src/commits/commits-ops.ts:155",
+    system: "apps/repo/src/commits/commits-ops.ts:159",
     anchor: 'req.branch + " exists: commit to it, or name a new branch"',
     status: "same",
     how: "The Repo's parentAt: a new branch (from) that exists is 422; without from, a missing branch is 404 unless the repository is empty and expect is null.",
@@ -4879,7 +4881,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5491",
     check:
       "Compare-and-swap: the tip must equal expect when any edit has no base, else 409.",
-    system: "apps/repo/src/commits/commits-ops.ts:178",
+    system: "apps/repo/src/commits/commits-ops.ts:182",
     anchor: "if (!based && req.expect !== tip)",
     status: "same",
     how: "The Repo's parentAt: when any edit has no base, the tip must be expect, else 409; with every base given the commit goes on the tip now and the bases are checked there.",
@@ -4891,7 +4893,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5572",
     check:
       "Committer path rules: normalized (no empty, `.` or `..` segment, no leading or trailing /), no `.git` segment in any case, no NUL, no path given twice, file/dir clashes refused with 422.",
-    system: "apps/repo/src/commits/commits-ops.ts:109",
+    system: "apps/repo/src/commits/commits-ops.ts:113",
     anchor: "if (!validPath(e.path))",
     status: "same",
     how: "The Repo's checkRequest: no empty, . or .. segment, no .git segment in any case, no NUL, at most 4096 bytes, no path twice (422); the commit crate refuses a file/directory clash (422, commit.rs).",
@@ -4902,7 +4904,7 @@ const REST: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5569",
     check: "Per-edit base conflict, 409 naming the files.",
-    system: "apps/repo/src/commits/commits-ops.ts:324",
+    system: "apps/repo/src/commits/commits-ops.ts:328",
     anchor: 'fail(409, "changed", "changed since you read it: " + named);',
     status: "same",
     how: "The commit crate checks each edit's base against the tip it commits on: 409 naming the files, nothing written. Typed changed, or gone when none of the files is there now, so a contents delete can answer 404.",
@@ -6177,7 +6179,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:1791",
     check:
       "A repository's purge sweeps its imports' objects under tmp/imports/<key>/, so a half-uploaded import goes with the repository.",
-    system: "apps/repo/src/imports/imports-ops.ts:466",
+    system: "apps/repo/src/imports/imports-ops.ts:462",
     anchor: "async function purgeAll(context: Repo.Context): Promise<void> {",
     status: "same",
     how: "",

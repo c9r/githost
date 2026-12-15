@@ -115,6 +115,9 @@ function fakes(
             limits: {
               unlimited: false,
               plan: "free",
+              label: "Free",
+              account: "mona",
+              page: "https://githost.test/settings/billing",
               grace: 1.1,
               storageBytes: 1000,
               repoCount: 3,

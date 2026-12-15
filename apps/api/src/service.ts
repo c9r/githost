@@ -63,6 +63,7 @@ import { postGraphql } from "./graphql/graphql-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
 import { Budget, budgeted } from "@githost/lib/subrequest-budget";
 import { apiMaxSubrequests } from "./routes.ts";
+import { planLimitResponse } from "./rest/rest-http.ts";
 
 /** An import's id (repo's imports.ts IMPORT_ID). */
 const IMPORT_ID =
@@ -2106,7 +2107,13 @@ async function answerApiRequest(
       return settleRate(request, refusedResponse(error), after);
     if (!(error instanceof HttpError) || error.status === 500)
       console.error(error);
-    return settleRate(request, toHttpErrorResponse(error), after);
+    return settleRate(
+      request,
+      error instanceof HttpError && error.planLimit !== undefined
+        ? planLimitResponse(error, error.planLimit, url.origin)
+        : toHttpErrorResponse(error),
+      after,
+    );
   } finally {
     // An unread body holds resources whether the route answered or threw.
     if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());

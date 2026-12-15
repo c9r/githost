@@ -212,6 +212,9 @@ async function grantByInvitation(
 const limits: Usage.Limits = {
   unlimited: false,
   plan: "free",
+  label: "Free",
+  account: "mona",
+  page: "https://githost.test/settings/billing",
   grace: 1.1,
   storageBytes: 1_000_000_000,
   repoCount: 100,
@@ -1252,6 +1255,22 @@ describe("usage notices", () => {
     for (let i = 0; i < 4; i++)
       await runDurableObjectAlarm(env.TenantDomain.getByName(t()));
     expect(await noticesQueued()).toEqual([]);
+  });
+
+  it("tells auth when stored bytes cross 80% of the plan", async () => {
+    await ok(t(), "POST", "/usage/settle", repoSvc("usage"), {
+      repoId: REPOS.personRepo,
+      id: "push:1",
+      bytes: 850_000_000,
+    });
+    expect(await noticesQueued()).toMatchObject([
+      {
+        metric: "storage",
+        level: 80,
+        included: 1_000_000_000,
+        plan: "Free",
+      },
+    ]);
   });
 });
 

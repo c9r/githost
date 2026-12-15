@@ -52,6 +52,7 @@ import { REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import { Committer, type Row } from "./commit-wasm.ts";
 import * as Commits from "./commits.ts";
+import { overLimit } from "../repo/over-limit.ts";
 
 /** Builds per commit before giving up on a branch that keeps moving under it. */
 const TRIES = 3;
@@ -259,7 +260,7 @@ async function commitFiles(
     bytes,
     use: "push",
   });
-  if (!held.ok) fail(403, "over-limit", held.message);
+  if (!held.ok) throw overLimit(held);
   committer ??= new Committer();
 
   let receive: PacksSql.Receive | undefined;

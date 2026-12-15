@@ -8,9 +8,13 @@ import { HttpError, type HttpErrorBody } from "./http-error.ts";
 function toHttpErrorResponse(error: unknown): Response {
   const body: HttpErrorBody =
     error instanceof HttpError
-      ? error.type === undefined
-        ? { message: error.message }
-        : { type: error.type, message: error.message }
+      ? {
+          ...(error.type === undefined ? {} : { type: error.type }),
+          message: error.message,
+          ...(error.planLimit === undefined
+            ? {}
+            : { planLimit: error.planLimit }),
+        }
       : { message: "Internal error" };
   const headers: Record<string, string> = {
     "Content-Type": "application/json",

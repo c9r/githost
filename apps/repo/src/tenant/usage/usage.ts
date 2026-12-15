@@ -10,6 +10,11 @@ type Limits =
   | {
       readonly unlimited: false;
       readonly plan: string;
+      /** The plan's name for people ("Free"). */
+      readonly label: string;
+      /** The payer's login, and its plan page whole: what a refusal and a warning name. */
+      readonly account: string;
+      readonly page: string;
       /** A refusal starts at limit × grace (PLANS.grace, 1.1 by default). */
       readonly grace: number;
       readonly storageBytes: number;
@@ -57,6 +62,8 @@ interface MakingAgent {
 interface ReserveAnswer {
   readonly reservationId: string;
   readonly warnings: readonly Warning[];
+  /** What a push says while the payer's stored bytes are past 80% of its plan, whole. */
+  readonly notice?: string | undefined;
 }
 
 /** A change to the counters, idempotent by `id`: a reservation settled, a repack, a create, a delete (uncount). */

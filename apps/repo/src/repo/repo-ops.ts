@@ -26,6 +26,7 @@ import * as Can from "./can.ts";
 import { can } from "./can.ts";
 import type * as Repo from "./repo.ts";
 import * as RepoSql from "./repo-sql.ts";
+import { overLimit } from "./over-limit.ts";
 
 /** A repository's name: no leading dot (so not `.` or `..`) and no `.git` suffix, which git URLs strip. */
 const NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/;
@@ -357,12 +358,7 @@ async function restoreRepo(
     use: "push",
     repo: true,
   });
-  if (!held.ok)
-    throw new HttpError({
-      status: 403,
-      type: "over-limit",
-      message: held.message,
-    });
+  if (!held.ok) throw overLimit(held);
   return context.storage.transactionSync(() => {
     // Re-read after the await: a purge or another restore may have run. An unused reservation
     // lapses at the Tenant.
@@ -494,12 +490,7 @@ async function transferRepo(
       use: "push",
       repo: true,
     });
-    if (!held.ok)
-      throw new HttpError({
-        status: 403,
-        type: "over-limit",
-        message: held.message,
-      });
+    if (!held.ok) throw overLimit(held);
     reservationId = held.reservationId;
   }
   let moved = await context.ports.directory.move(

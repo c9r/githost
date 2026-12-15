@@ -3,11 +3,13 @@
 // `.toArray()`): in workerd an unread one fails the object's commit.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/usage/0001-usage.sql";
+import migration0002 from "../../../migrations/usage/0002-limits-words.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Usage from "./usage.ts";
 
 const migrations: readonly Migration[] = [
   { aspect: "usage", version: 1, name: "usage", sql: migration0001 },
+  { aspect: "usage", version: 2, name: "limits-words", sql: migration0002 },
 ];
 
 // ---- limits ----
@@ -15,6 +17,9 @@ const migrations: readonly Migration[] = [
 type LimitsRow = {
   readonly unlimited: number;
   readonly plan: string;
+  readonly label: string;
+  readonly account: string;
+  readonly page: string;
   readonly grace: number;
   readonly storageBytes: number;
   readonly repoCount: number;
@@ -22,7 +27,7 @@ type LimitsRow = {
 };
 
 const LIMITS_COLUMNS =
-  "unlimited, plan, grace, storage_bytes AS storageBytes, repo_count AS repoCount, ci_seconds AS ciSeconds";
+  "unlimited, plan, label, account, page, grace, storage_bytes AS storageBytes, repo_count AS repoCount, ci_seconds AS ciSeconds";
 
 function fromLimitsRow(row: LimitsRow): Usage.Limits {
   return row.unlimited === 1
@@ -30,6 +35,9 @@ function fromLimitsRow(row: LimitsRow): Usage.Limits {
     : {
         unlimited: false,
         plan: row.plan,
+        label: row.label,
+        account: row.account,
+        page: row.page,
         grace: row.grace,
         storageBytes: row.storageBytes,
         repoCount: row.repoCount,
@@ -47,18 +55,29 @@ function selectLimits(sql: SqlStorage): Usage.Limits | undefined {
 
 function upsertLimits(sql: SqlStorage, limits: Usage.Limits): Usage.Limits {
   const capped = limits.unlimited
-    ? { grace: 1, storageBytes: 0, repoCount: 0, ciSeconds: 0 }
+    ? {
+        label: "",
+        account: "",
+        page: "",
+        grace: 1,
+        storageBytes: 0,
+        repoCount: 0,
+        ciSeconds: 0,
+      }
     : limits;
   return fromLimitsRow(
     sql
       .exec<LimitsRow>(
-        "INSERT INTO limits (id, unlimited, plan, grace, storage_bytes, repo_count, ci_seconds) " +
-          "VALUES (1, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET unlimited = excluded.unlimited, " +
-          "plan = excluded.plan, grace = excluded.grace, storage_bytes = excluded.storage_bytes, " +
+        "INSERT INTO limits (id, unlimited, plan, label, account, page, grace, storage_bytes, repo_count, ci_seconds) " +
+          "VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET unlimited = excluded.unlimited, " +
+          "plan = excluded.plan, label = excluded.label, account = excluded.account, page = excluded.page, grace = excluded.grace, storage_bytes = excluded.storage_bytes, " +
           "repo_count = excluded.repo_count, ci_seconds = excluded.ci_seconds RETURNING " +
           LIMITS_COLUMNS,
         limits.unlimited ? 1 : 0,
         limits.plan,
+        capped.label,
+        capped.account,
+        capped.page,
         capped.grace,
         capped.storageBytes,
         capped.repoCount,

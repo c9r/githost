@@ -129,7 +129,7 @@ function planWarnings(u: NonNullable<Repo.View["usage"]>): PlanWarning[] {
       refused_at: refusedAt,
       message:
         (storage ? "Storage" : "CI minutes") +
-        ` at ${String(w.level)}% of the ${l.plan} plan; past ${String(Math.round(l.grace * 100))}%, ` +
+        ` at ${String(w.level)}% of the ${l.label} plan; past ${String(Math.round(l.grace * 100))}%, ` +
         (storage
           ? "pushes and uploads are refused."
           : "new CI runs are refused."),

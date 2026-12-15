@@ -1390,7 +1390,22 @@ class TenantDomain extends DurableObject<Env> {
       }
       case "POST /usage/settle": {
         const body = settleOf(await readObject(request));
-        storage.transactionSync(() => UsageOps.settle(sql, body, now));
+        // A crossing of 80% or 100% of the plan's storage is queued with the change that made it.
+        storage.transactionSync(() => {
+          const crossed = UsageOps.settle(sql, body, now);
+          if (crossed === null) return;
+          QueueSql.enqueue(
+            sql,
+            {
+              type: "usage/notice",
+              metric: "storage",
+              period: UsageOps.periodOf(now),
+              ...crossed,
+              at: now,
+            },
+            { priority: Queue.PRIORITY_BACKGROUND },
+          );
+        });
         return noContent();
       }
       case "POST /usage/ci/admit": {
@@ -1411,11 +1426,12 @@ class TenantDomain extends DurableObject<Env> {
             sql,
             {
               type: "usage/notice",
+              metric: "ci",
               period: notice.period,
               level: notice.level,
               used: Math.ceil(usage.ciSeconds / 60),
               included: Math.ceil(limits.ciSeconds / 60),
-              plan: limits.plan,
+              plan: limits.label,
               at: now,
             },
             { priority: Queue.PRIORITY_BACKGROUND },

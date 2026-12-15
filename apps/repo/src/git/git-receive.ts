@@ -72,6 +72,7 @@ import {
   type Report,
   refusalOf,
 } from "./git.ts";
+import { overLimitWords } from "../repo/over-limit.ts";
 
 /** An import's refs/for refs: an import brings history, and opens no pull request (G-89). */
 const REVIEWS_NOT_YET =
@@ -269,7 +270,7 @@ async function startReceive(
     bytes: pushReservation(req.declared),
     use: "push",
   });
-  if (!held.ok) return { refused: "forbidden", message: held.message };
+  if (!held.ok) return { refused: "forbidden", message: overLimitWords(held) };
   const reserved = pushReservation(req.declared);
 
   const now = Date.now();
@@ -335,6 +336,7 @@ async function startReceive(
   return {
     started: {
       id,
+      notice: held.notice,
       engine: {
         grant,
         scope,
@@ -399,7 +401,7 @@ async function commitReceive(
     bytes: o.bytes - reserved,
     use: "push",
   });
-  if (!more.ok) return applyReceive(access, req, more.message);
+  if (!more.ok) return applyReceive(access, req, overLimitWords(more));
   const report = applyReceive(access, req);
   PacksActor.enqueueSettleOf(
     context.sql,

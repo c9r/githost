@@ -81,6 +81,8 @@ type ReceiveStarted =
   | {
       readonly started: {
         readonly id: string;
+        /** The payer is past 80% of its plan's storage: said with the push's report. */
+        readonly notice?: string | undefined;
         /** The engine's call: the commands can() allowed, the grant, the sizing. */
         readonly engine: EngineReceiveHead;
         /** The commands can() refused, reported as they are. */
