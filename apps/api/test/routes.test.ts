@@ -525,6 +525,19 @@ const CASES: readonly Case[] = [
   ),
   {
     method: "POST",
+    route: "/api/admin/repos/:repo/kept/expire",
+    name: "a site administrator not yet verified",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/admin/repos/pin/kept/expire", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
     route: "/api/admin/signin/links",
     name: "a caller not yet verified",
     exact: false,
@@ -836,7 +849,7 @@ describe("each route's subrequest bound", () => {
     });
   });
 
-  it("the bounds: agents 1, repos 4, log 2, sign-in links 4, the instance lists 5; api's limit is the most", () => {
+  it("the bounds: agents 1, repos 4, log 2, sign-in links 4, the instance lists 5, kept expiry 6; api's limit is the most", () => {
     expect(
       Object.fromEntries(
         API_ROUTES.filter((r) => !r.path.startsWith("/api/v3/")).map((r) => [
@@ -850,6 +863,7 @@ describe("each route's subrequest bound", () => {
       "GET /acceptance/repos/:name/log": 2,
       "GET /api/admin/repos": 5,
       "GET /api/admin/export/accounts": 5,
+      "POST /api/admin/repos/:repo/kept/expire": 6,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
       "GET /api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
