@@ -84,7 +84,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
       repo={name}
       archive={confirming.name}
       sha={confirming.sha}
-      who={confirming.archived_by ? { name: confirming.archived_by.login, kind: kindOf(confirming) } : undefined}
+      who={confirming.archived_by ? { name: confirming.archived_by.login, kind: kindOf(confirming), owner: confirming.archived_by.agent_owner?.login } : undefined}
       deleted
       action={here()}
       cancel={here()}
