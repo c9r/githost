@@ -530,7 +530,7 @@ function branchAt(sql: SqlStorage, oid: Repo.Oid): string | undefined {
  * reclaim runs inside its own SQL.
  */
 const ROOTS: readonly string[] = [
-  "SELECT target AS oid FROM releases WHERE draft = 1",
+  "SELECT rowid AS k, target AS oid FROM releases WHERE draft = 1",
 ];
 
 export type {

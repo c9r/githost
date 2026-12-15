@@ -60,7 +60,7 @@
     "./fixtures/packs/*": "./test/fixtures/packs/*"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test",
     "test": "vitest run"
   },
   "dependencies": {

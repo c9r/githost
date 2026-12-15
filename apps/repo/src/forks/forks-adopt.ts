@@ -67,6 +67,8 @@ async function adoptStep(
     ...new Set([pull.baseOid, ...(tip === undefined ? [] : [tip])]),
   ];
   const receive = await ForksUpstream.hold(context);
+  // What the engine counts its pack against: the grant names these, read in the same turn.
+  const against = PacksSql.select(sql).map((p) => p.key);
   const adopted = await context.ports.engine.adopt({
     ...(await grantWith(context, null, "push", m.keys)),
     source: storageKey(m.head),
@@ -92,12 +94,11 @@ async function adoptStep(
           key: held.packKey,
           objects: adopted.objects,
           bytes: adopted.bytes,
-          duplicates: adopted.duplicates,
           agent: "fork",
           cut: null,
           merged: null,
         },
-        null,
+        { kind: "counted", duplicates: adopted.duplicates, against },
         now,
       );
       JobsOps.noteInsert(sql, now);

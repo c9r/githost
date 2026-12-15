@@ -20,6 +20,7 @@ import * as ForksOps from "../src/forks/forks-ops.ts";
 import * as ForksSql from "../src/forks/forks-sql.ts";
 import type { NetworkDomain } from "../src/network/network-domain.ts";
 import * as PacksActor from "../src/packs/packs-actor.ts";
+import * as EventsSql from "../src/events/events-sql.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
@@ -37,6 +38,8 @@ import type * as Tenant from "../src/repo/tenant-port.ts";
 import { handleRepoService } from "../src/service.ts";
 import { addAccount, applyDirectory } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
+import { withCollab } from "./fixtures/collab-world.ts";
+import { listPack } from "./fixtures/packs.ts";
 import { testSeal } from "./seal.ts";
 
 const OWNER = 4301;
@@ -152,7 +155,7 @@ async function seed(repoId: number, count: number, key: string): Promise<void> {
 }
 
 function addPack(sql: DurableObjectState["storage"]["sql"], key: string): void {
-  PacksSql.insert(
+  listPack(
     sql,
     {
       key,
@@ -163,7 +166,6 @@ function addPack(sql: DurableObjectState["storage"]["sql"], key: string): void {
       cut: null,
       merged: null,
     },
-    null,
     Date.now(),
   );
 }
@@ -418,9 +420,16 @@ describe("forks", () => {
       (_: RepoDomain, state: DurableObjectState) => ({
         main: RefsSql.select(state.storage.sql, "refs/heads/main")?.oid,
         packs: PacksSql.select(state.storage.sql).map((p) => p.key),
+        pushed: EventsSql.selectAfter(state.storage.sql, 0, 100)
+          .filter((e) => e.type === "refs.pushed")
+          .map((e) => [e.payload["ref"], e.payload["new"]]),
       }),
     );
-    expect(after).toEqual({ main: ahead, packs: [first, second, third] });
+    expect(after).toEqual({
+      main: ahead,
+      packs: [first, second, third],
+      pushed: [["refs/heads/main", ahead]],
+    });
     expect(await borrows(parentId)).toContain(`${third}@${String(forkId)}`);
 
     // Both moved: the fork's main has a commit of its own, the parent's another. The engine's
@@ -824,6 +833,79 @@ describe("forks", () => {
     ).toBe(201);
   });
 
+  it("a token that leaves a public parent out lists its forks as a visitor does, and records no fork there", async () => {
+    const PARENT = 4421;
+    await addAccount(env.directory, { id: PARENT, login: "openly" });
+    const claim = await createClaim(user(PARENT, "openly"));
+    const made = await service("/repos", claim, {
+      owner: { id: PARENT },
+      name: "open",
+      visibility: "public",
+    });
+    const parentId = (made.body as { repoId: number }).repoId;
+    const insert = (repoId: number, visibility: "public" | "private") =>
+      runInDurableObject(domain(parentId), (_i, state: DurableObjectState) => {
+        ForksSql.insertFork(state.storage.sql, {
+          repoId,
+          ownerId: PARENT,
+          name: "fork-" + String(repoId),
+          visibility,
+          createdAt: repoId,
+        });
+      });
+    await insert(990_001, "public");
+    await insert(990_002, "private");
+    const listed = async (p: Principal | null): Promise<number[]> => {
+      const res = await domain(parentId).fetch("https://repo/forks", {
+        headers:
+          p === null
+            ? {}
+            : {
+                Authorization:
+                  "Bearer " +
+                  (await testSeal({
+                    iss: "auth",
+                    key: TEST_KEYS.authPrivate,
+                    sub: p,
+                  })),
+              },
+      });
+      expect(res.status).toBe(200);
+      return (await res.json<Forks.List>()).forks.map((f) => f.repoId);
+    };
+    const narrow: Principal = {
+      ...user(PARENT, "openly"),
+      token: {
+        id: "t-elsewhere",
+        scopes: { contents: "read" },
+        repos: [1],
+        refs: null,
+        paths: null,
+        expiresAt: null,
+        agentsOrg: null,
+      },
+    };
+    expect(await listed(user(PARENT, "openly"))).toEqual([990_002, 990_001]);
+    expect(await listed(null)).toEqual([990_001]);
+    expect(await listed(narrow)).toEqual([990_001]);
+    const snapshot = await domain(parentId).fetch(
+      "https://repo/forks/snapshot",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + (await createClaim(narrow)),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          fork: { repoId: 990_003, ownerId: PARENT, name: "third" },
+          defaultBranchOnly: false,
+        } satisfies Forks.SnapshotRequest),
+      },
+    );
+    expect(snapshot.status, await snapshot.text()).toBe(403);
+    expect(await listed(user(PARENT, "openly"))).toEqual([990_002, 990_001]);
+  });
+
   it("syncs a private fork by carrying what the parent's branch reaches, listing none of the parent's packs (G-fork-23)", async () => {
     const SYNCER = 4411;
     await addAccount(env.directory, { id: SYNCER, login: "syncer" });
@@ -929,6 +1011,45 @@ describe("forks", () => {
         RefsSql.select(state.storage.sql, "refs/heads/main")?.oid,
     );
     expect(main).toBe(ahead);
+  });
+
+  it("takes the lender's counts only while it lists nothing the lender doesn't", async () => {
+    const { whole, repacked, pushed } = await withCollab(({ context }) => {
+      const { sql } = context;
+      const pack = (key: string, duplicates = 0) => ({
+        key,
+        objects: 10,
+        bytes: 1000,
+        duplicates,
+      });
+      const marks = (): Record<string, number> =>
+        Object.fromEntries(
+          PacksSql.select(sql).map((p) => [p.key, p.duplicates]),
+        );
+      const clear = (): void => {
+        for (const p of PacksSql.select(sql)) PacksSql.deletePack(sql, p.key);
+      };
+      clear();
+      // A new fork: every pack of the parent's, its counts as the parent has them.
+      ForksOps.addPacks(sql, [pack("r1/a"), pack("r1/b", 2), pack("r1/c")], 1);
+      const whole = marks();
+      // The parent merged a, b and c into d, then was pushed e: d holds all the fork lists already.
+      ForksOps.addPacks(sql, [pack("r1/d"), pack("r1/e")], 2);
+      const repacked = marks();
+      // The fork's own push, which the parent's count of b never saw.
+      clear();
+      ForksOps.addPacks(sql, [pack("r1/a")], 1);
+      listPack(
+        sql,
+        { ...pack("r2/own"), agent: "x", cut: null, merged: null },
+        2,
+      );
+      ForksOps.addPacks(sql, [pack("r1/a"), pack("r1/b")], 3);
+      return Promise.resolve({ whole, repacked, pushed: marks() });
+    });
+    expect(whole).toEqual({ "r1/a": 0, "r1/b": 2, "r1/c": 0 });
+    expect(repacked).toEqual({ ...whole, "r1/d": 1, "r1/e": 1 });
+    expect(pushed).toEqual({ "r1/a": 0, "r2/own": 0, "r1/b": 1 });
   });
 
   it("makes a fork with its parent's visibility, which it keeps, and lends nothing to a wider audience", async () => {

@@ -282,6 +282,28 @@ function recordFacts(context: Recording, now: number): void {
 }
 
 /**
+ * The agents that made this repository, sent right behind its `repo/created` in the transaction that
+ * constructs it: the Tenant makes them its admins as it lists it. Apart from the event, whose
+ * payload the repository's readers see.
+ */
+function recordMakers(
+  context: Recording,
+  repo: Repo.Val,
+  makers: readonly number[],
+  now: number,
+): void {
+  if (makers.length === 0) return;
+  const dest = tenantDest(repo);
+  ReplicationSql.append(
+    context.sql,
+    dest,
+    { type: "repo/made", repoId: repo.repoId, makers },
+    now,
+  );
+  scheduleDelivery(context, destKey(dest), now, 0);
+}
+
+/**
  * Pull `number`'s entry as it stands, sent outside an event: a merge queue step changes where it
  * stands without one. One entry, bounded like any event's.
  */
@@ -352,6 +374,7 @@ export {
   inboxOutbox,
   record,
   recordFacts,
+  recordMakers,
   recordReview,
   scheduleDelivery,
   tenantDest,
