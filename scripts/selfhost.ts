@@ -310,6 +310,8 @@ if (pushSubject !== "" && !validPushSubject(pushSubject))
   fail(
     `push.subject "${pushSubject}" must be a mailto: address or an https: URL (push services refuse anything else).`,
   );
+if (cfg.hooks !== undefined && typeof cfg.hooks !== "boolean")
+  fail(`hooks must be true or false, not ${JSON.stringify(cfg.hooks)}.`);
 const varsWrong = varsRefusal(cfg.vars);
 if (varsWrong !== undefined) fail(varsWrong);
 const rotate = new Set(flags.rotate);

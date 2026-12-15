@@ -387,6 +387,7 @@ await check(
         `${d.binding}: id ${String(d.id)} isn't ${d.name}'s`,
       );
     }
+    assert(inst.hooks === true, "hooks aren't on by default");
     assert(
       inst.gateway === "acme-gateway" &&
         inst.web === "acme-web" &&
@@ -971,7 +972,8 @@ await check(
       commit: rev("HEAD~1"),
     });
     selfhost("stop-at", acmeArgs, stops);
-    // A new instance passes whatever it deploys.
+    // A new instance passes whatever it deploys. (Its hooks are off: the instance file says so.)
+    writeFileSync(join(dir, "fresh.jsonc"), JSON.stringify({ hooks: false }));
     selfhost(
       "stop-new",
       [
@@ -989,6 +991,10 @@ await check(
     assert(
       record(join(dir, "fresh-state.json"), "fresh-packs")?.commit === head,
       "the new instance wasn't recorded",
+    );
+    assert(
+      instance().hooks === false,
+      '"hooks": false didn\'t reach the instance',
     );
   },
 );

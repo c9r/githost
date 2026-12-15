@@ -204,6 +204,7 @@ export function resolveInstance(
         : {}),
     },
     withWeb,
+    hooks: cfg.hooks !== false,
     resources: r,
   };
 }
