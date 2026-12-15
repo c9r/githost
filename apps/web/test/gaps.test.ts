@@ -58,6 +58,7 @@ const CEILING: readonly string[] = [
   "deleted-by",
   "agent-repos",
   "agent-feed",
+  "viewer-people",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");

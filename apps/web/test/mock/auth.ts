@@ -12,6 +12,7 @@
 
 interface Env {
   readonly VERIFIED: string;
+  readonly VERIFIED_AGENT: string;
   readonly SIGN_IN: string;
   readonly TOKEN: string;
   readonly OPENED: string;
@@ -37,8 +38,13 @@ export class AccountDomain {
   }
   async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
+    // builder-1's own Account verifies its session as the agent; any other, as ada.
     if (request.method === "POST" && path === "/verify")
-      return json(this.env.VERIFIED);
+      return json(
+        this.name === `a${String(2 ** 40 + 1)}`
+          ? this.env.VERIFIED_AGENT
+          : this.env.VERIFIED,
+      );
     const runners = await runnerRoutes(this, request.method, path, request);
     if (runners !== undefined) return runners;
     const tokens = await tokenRoutes(this, request.method, path, request);

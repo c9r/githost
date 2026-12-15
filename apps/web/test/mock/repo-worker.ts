@@ -57,7 +57,7 @@ export async function seedDirectory(mf: Miniflare): Promise<void> {
   await applyD1Migrations(db, MIGRATIONS);
   await db.batch([
     db.prepare(
-      "INSERT OR IGNORE INTO accounts (id, login, login_lc, type, created_at) VALUES (1, 'acceptance', 'acceptance', 'Organization', 1), (101, 'ada', 'ada', 'User', 1), (102, 'grace', 'grace', 'User', 1), (103, 'hopper', 'hopper', 'User', 1)",
+      "INSERT OR IGNORE INTO accounts (id, login, login_lc, type, created_at) VALUES (1, 'acceptance', 'acceptance', 'Organization', 1767571200000), (101, 'ada', 'ada', 'User', 1767571200000), (102, 'grace', 'grace', 'User', 1767571200000), (103, 'hopper', 'hopper', 'User', 1767571200000)",
     ),
     // The acceptance org's agent, acceptance/scout (test/mock/repo.ts SCOUT).
     db.prepare(
