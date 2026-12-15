@@ -242,6 +242,12 @@ interface ReviewCommentCreate {
   /** The engine's diff hunk for the line, computed by the route. */
   readonly diffHunk?: string | undefined;
   /**
+   * The head the commenter read the diff at. A comment whose head has moved since is refused (409),
+   * so its line lands where it was read; in a review, it must be the review's own. A reply ignores
+   * it: it sits where the comment it answers does.
+   */
+  readonly commitOid?: Repo.Oid | undefined;
+  /**
    * A reply: the comment it answers (its thread's root or any reply in it). A reply sits on that
    * comment's path and line, whatever these say, as GitHub's does.
    */

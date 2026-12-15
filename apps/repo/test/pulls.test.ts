@@ -643,6 +643,66 @@ describe("pulls: each reviewer's standing review", () => {
   });
 });
 
+describe("pulls: a line comment on the head it was read at", () => {
+  it("refuses a comment read at another head, and a review's comment on another commit", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const onHead = PullsOps.commentOnLine(
+        access,
+        owner,
+        n,
+        { path: "a.ts", line: 2, body: "Here.", commitOid: B },
+        T0 + 1,
+      );
+      const stale = thrown(() =>
+        PullsOps.commentOnLine(
+          access,
+          owner,
+          n,
+          { path: "a.ts", line: 2, body: "There.", commitOid: C },
+          T0 + 2,
+        ),
+      ).status;
+      // A reply sits where its parent does, whatever head it names.
+      const reply = PullsOps.commentOnLine(
+        access,
+        owner,
+        n,
+        {
+          path: "",
+          line: 1,
+          body: "Agreed.",
+          commitOid: C,
+          inReplyTo: onHead.commentId,
+        },
+        T0 + 3,
+      );
+      const mixed = thrown(() =>
+        PullsOps.submitReview(
+          access,
+          owner,
+          n,
+          {
+            event: "COMMENT",
+            comments: [{ path: "a.ts", line: 3, body: "Hm.", commitOid: C }],
+          },
+          T0 + 4,
+        ),
+      ).status;
+      return {
+        onHead: onHead.commitOid,
+        stale,
+        reply: reply.commitOid,
+        mixed,
+      };
+    });
+    expect(out.onHead).toBe(B);
+    expect(out.stale).toBe(409);
+    expect(out.reply).toBe(B);
+    expect(out.mixed).toBe(422);
+  });
+});
+
 describe("pulls: every change can be undone", () => {
   it("restores a dismissed review, and a discarded pending review for its author only", async () => {
     const out = await withCollab((access) => {
