@@ -663,6 +663,8 @@ export type GitEvent = EventBase &
         old: string;
         new: string;
         reason: LogEntry["reason"];
+        /** It rewrote history: the tip it replaced isn't in the new one's (absent: not known). */
+        forced?: boolean;
       } & Provenance)
     | (ConversationBase & {
         type: "pull_request";
