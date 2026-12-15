@@ -60,6 +60,8 @@ interface TenantContext {
   readonly sql: SqlStorage;
   /** The entity row and its epoch; aspects reassign it after a write that changes it. */
   entity: TenantVal & { readonly epoch: number };
+  /** Set while a queue message runs (lib/queue.ts). */
+  activeStream: AbortController | undefined;
 }
 
 /** A Context and the claims the request carried (undefined: anonymous). */
