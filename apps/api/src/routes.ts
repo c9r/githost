@@ -117,9 +117,9 @@ const ADMIN_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/api/principals",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 4,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "main's people and agents for a restore (scripts/backup.ts), {name, kind?, admin?, owner?, fullName?, bio?, token?, restore?}: a site administrator (auth's site-admin, 1). A person: auth's POST /service/accounts on the caller's seal (1), their Account's PUT /site-admin when admin (≤1), a full token unless token: false (≤1). An agent `owner/name`: the owner on the directory's primary (1), then the owner's Account POST /agents/restore with S(api, admin) (1), its creator by login and its grant to come empty. 201 {name, kind, admin, id, type, owner, token, restore?}; 400 kind or name, 409 taken, 422 no such owner.",
+      "main's people and agents for a restore (scripts/backup.ts), {name, kind?, admin?, owner?, fullName?, bio?, token?, restore?}: a site administrator (auth's site-admin, 1). A person: auth's POST /service/accounts on the caller's seal (1), their Account's PUT /site-admin when admin (≤1); token is null and message points to POST /api/admin/signin/links, since only the person makes their full token. An agent `owner/name`: the owner on the directory's primary (1), then the owner's Account POST /agents/restore with S(api, admin) (1), its creator by login and its grant to come empty. 201 {name, kind, admin, id, type, owner, token, restore?, message?}; 400 kind or name, 409 taken, 422 no such owner.",
   },
   {
     aspect: "admin",
@@ -3501,18 +3501,18 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/user/tokens",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "The caller's fine-grained tokens, never the secrets: auth's GET /tokens at its own Account on its seal (1), which refuses a fine-grained or session credential, and the repositories' names from the directory (1). x-githost-truncated when ended ones were cut.",
+      "The caller's fine-grained tokens, never the secrets: auth's GET /tokens at its own Account on its seal (1), which refuses a fine-grained or session credential, and the repositories' and organizations' names from the directory (2). x-githost-truncated when ended ones were cut.",
   },
   {
     aspect: "principals",
     method: "POST",
     path: "/api/v3/user/tokens",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "{name, permissions, repositories, refs?, paths?, expires_at?}: mint one, its text answered once: the repositories as the caller reads them (repo's readable, 1), then auth's POST /tokens (1), which checks the rest. 201.",
+      "{name, permissions, repositories, organization?, refs?, paths?, expires_at?}: mint one, its text answered once, from a session the person signed in to (403 for a token): the repositories as the caller reads them (repo's readable, 1), the organization by login (1), then auth's POST /tokens (1), which checks the rest. 201.",
   },
   {
     aspect: "principals",
@@ -3526,20 +3526,29 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "GET",
+    path: "/api/v3/user/tokens/:token_id/agents",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The agents one of the caller's tokens made or issued a token for, revoked or not, by id (?after=&limit=, ≤100 a page): auth's GET /tokens/:id/agents (1), which takes a full credential, and their names (1). 200 {agents: [{login, id, at}], next}.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
     path: "/api/v3/users/:login/tokens",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "Another account's tokens (an agent's by its owner, chain or org owner; auth decides): the account by login (1), auth's GET /tokens (1), the repositories' names (1).",
+      "Another account's tokens (an agent's by its owner, chain or org owner; auth decides): the account by login (1), auth's GET /tokens (1), the repositories' and organizations' names (2).",
   },
   {
     aspect: "principals",
     method: "POST",
     path: "/api/v3/users/:login/tokens",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "Mint one for another account (an agent's by its owner, chain or org owner; auth decides): the account by login (1), the repositories as the caller reads them (1), auth's POST /tokens (1). 201.",
+      "Mint one for another account (an agent's by its owner, chain or org owner; auth decides): the account by login (1), the repositories as the caller reads them (1), the organization (1), auth's POST /tokens (1). 201.",
   },
   {
     aspect: "principals",
@@ -3611,7 +3620,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "{scopes?, note?}: an impersonation token, a person's full token made at their Account object on the caller's seal (auth admits the person, an owner or a site administrator): the directory (1), Account POST /tokens (1). 201 with the token, once; 404 for no such login, 422 for an organization or an agent.",
+      "{scopes?, note?}: the caller's own full-access token, made at their Account object on their web session's own text (the bearer): the directory (1), Account POST /tokens/full (1). 201 with the token, once, and when it ends; 403 for any token as the bearer or for someone else, 404 for no such login, 422 for an organization or an agent.",
   },
   {
     aspect: "principals",
@@ -3638,7 +3647,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,
     summary:
-      "{name, display_name?, grant?}: an agent of the organization's: the org by login (1), the grant's repositories as the caller reads them (1), its Account POST /agents on the caller's seal (1), the chain's names (1); 403 for an agent, which makes its own on /user/agents. Any other field is 422. 201.",
+      "{name, display_name?, grant?}: an agent of the organization's, by an owner's full credential or their token with agents: write for it (then grant is required, inside the token): the org by login (1), the grant's repositories as the caller reads them (1), its Account POST /agents on the caller's seal (1), the chain's names (1). 403 for an agent, which makes its own on /user/agents. Any other field is 422. 201.",
   },
   {
     aspect: "rest",
@@ -3666,6 +3675,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "Restore a revoked agent with a new token, answered once: the owner (1), the agent (1), its POST /restore (1).",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/agents/:owner/:name/token",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "One new token, answered once, in place of every one the agent had; the agents it made, its roles and grant stay. Its owner's full credential, or their token with agents: write for the org: the owner (1), the agent (1), its POST /tokens/replace (1). 201; 409 for a revoked or retired agent.",
   },
 ];
 

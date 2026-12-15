@@ -165,6 +165,13 @@ function principalRefusal(principal: Principal): string | undefined {
     return (
       "a seal's session is over " + String(MAX_CLAIMS_NAME) + " characters"
     );
+  if (
+    principal.credential.kind === "token" &&
+    !withinBound(principal.credential.id, MAX_CLAIMS_NAME)
+  )
+    return (
+      "a seal's credential is over " + String(MAX_CLAIMS_NAME) + " characters"
+    );
   // The verifier refuses any other pairing, so a sender that forgot the version learns it here.
   if (principal.kind === "agent") {
     if (
@@ -175,6 +182,8 @@ function principalRefusal(principal: Principal): string | undefined {
       return "an agent's seal carries its grant version, 0 or more";
   } else if (principal.grantVersion !== null)
     return "only an agent's seal carries a grant version";
+  if ((principal.kind === "agent") !== (principal.owner !== null))
+    return "an agent's seal names its owner, and no one else's does";
   if (principal.chain.length > MAX_CLAIMS_CHAIN)
     return "a seal's chain names at most " + String(MAX_CLAIMS_CHAIN);
   return principal.token === null ? undefined : tokenOverCaps(principal.token);

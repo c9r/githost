@@ -115,7 +115,7 @@ const QUIET_MS = 90 * 86_400_000;
   </div>
   <div class="set-sheet">
     {agents.length === 0 ? (
-      <p class="set-empty"><Icon name="cpu" /> No agents yet. {empty}</p>
+      <p class="set-empty"><Icon name="cpu" /> {empty}</p>
     ) : (
       <ul class="set-rows" aria-labelledby="agents-h">
         {rows.map((a) => (

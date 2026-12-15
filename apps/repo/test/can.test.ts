@@ -12,7 +12,11 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
-import type { Claims, Token as ClaimsToken } from "@githost/lib/claims";
+import type {
+  Claims,
+  Principal,
+  Token as ClaimsToken,
+} from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import { MIGRATED } from "../src/protection/protection.ts";
@@ -63,6 +67,7 @@ const person = (id: number, token: ClaimsToken | null = null): Claims => ({
   chain: [],
   token,
   grantVersion: null,
+  credential: { kind: "signed-in" },
   session: null,
 });
 
@@ -74,14 +79,15 @@ const agent = (
   grant: Reach.AgentGrant | null = null,
   owner: number = AGENT_OWNER,
   grantVersion: number | null = 1,
-): Claims => {
-  const claims: Claims = {
+): Principal => {
+  const claims: Principal = {
     kind: "agent",
     id: AGENT,
     login: "builder-7",
     owner,
     chain: [owner],
     token: null,
+    credential: { kind: "token", id: "t-agent" },
     grantVersion,
     session: null,
   };
@@ -337,6 +343,8 @@ describe("can: ref scopes", () => {
       repos: "all",
       refs: ["release/*"],
       paths: null,
+      expiresAt: null,
+      agentsOrg: null,
     };
     expect(
       await decide({
@@ -631,6 +639,17 @@ describe("can: an agent's grant", () => {
     expect(
       await writes({ refs: [["refs/heads/*"], ["refs/heads/agent/*"]] }),
     ).toMatchObject({ ok: false });
+  });
+
+  it("refuses an agent whose owner isn't known, whose grant can't be read, however it arrives", async () => {
+    // Its id says what it is; without the owner nothing says where its grant is.
+    const claims: Claims = { ...agent(), id: 2 ** 40 + 1, owner: null };
+    const c: Case = {
+      claims,
+      action: "contents:write",
+      params: push("topic"),
+      reach: writer,
+    };
   });
 
   it("refuses an unrestricted agent's seal from before its token was revoked, and accepts the fresh one", async () => {

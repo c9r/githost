@@ -12,6 +12,7 @@ import {
   ISSUER_NAMES,
   MAX_GRANT_REPOS,
   MAX_SEAL_AUD,
+  type Credential as ClaimsCredential,
   type IssuerName,
   type Principal,
 } from "@githost/lib/claims";
@@ -99,6 +100,12 @@ function limitsOf(token: Credential.Val): Credential.Limits | null {
   };
 }
 
+/** What a stored token's seal says was presented: a session a token opened counts as that token. */
+function credentialOf(token: Credential.Val): ClaimsCredential {
+  const id = token.kind === "s" ? token.openedBy : token.tokenId;
+  return id === null ? { kind: "signed-in" } : { kind: "token", id };
+}
+
 /** The principal a token's seal names: who, and the token's own ceiling. Never authority. */
 function principalOf(
   entity: Account.Val,
@@ -125,7 +132,10 @@ function principalOf(
             repos: limits.repositories,
             refs: limits.refs,
             paths: limits.paths,
+            expiresAt: token.expiresAt,
+            agentsOrg: token.agentsOrg,
           },
+    credential: credentialOf(token),
     session: null,
   };
 }
@@ -247,7 +257,10 @@ async function verify(
     scopes: null,
     expiresAt: token.expiresAt,
     rate,
-    viewer: token.kind === "s" ? { siteAdmin: entity.siteAdmin } : null,
+    viewer:
+      token.kind === "s"
+        ? { siteAdmin: entity.siteAdmin, signedIn: token.openedBy === null }
+        : null,
   };
   if (rate !== null && rate.refused !== null) return { seal: null, ...answer };
   const seal = await signPrincipal(
@@ -359,6 +372,7 @@ async function verifySessionToken(
       chain,
       grantVersion,
       token: null,
+      credential: { kind: "session" },
       session: token.session,
     },
     params,
@@ -469,6 +483,7 @@ async function verifyConnector(
         owner: null,
         chain: [],
         token: null,
+        credential: { kind: "connector" },
         session: null,
         grantVersion: null,
       },
@@ -526,15 +541,16 @@ async function sealRunner(
 const MAX_TOKEN_NAME = 200;
 
 /**
- * A full-access token is made or rotated only by the account itself (or a site administrator's
- * rotation, or auth issuing an agent's first): an owner makes its agents fine-grained ones, as main.
+ * A full token on a seal, whoever's: one that made the next would outlive its own expiry and
+ * revocation, so a person's is
+ * made at POST /tokens/full, on their session's own text.
  */
-const fullIsTheAccounts = (): HttpError =>
+const fullIsMadeInASession = (): HttpError =>
   new HttpError({
     status: 403,
     type: "forbidden",
     message:
-      "Only the account itself makes or rotates a full-access token: make a fine-grained one",
+      "A full-access token is made only by a person, from their own signed-in session: make a fine-grained one",
   });
 
 /** A token's repositories: "all", or at most lib's MAX_GRANT_REPOS ids, so every token seals. */
@@ -575,6 +591,7 @@ function parseTokenBody(
 ): Credential.TokenCreateBody {
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
   const { name, full, permissions, repositories, refs, paths, expires } = body;
+  const { agentsOrg } = body;
   if (typeof name !== "string" || name.length > MAX_TOKEN_NAME)
     throw invalid("name: at most " + MAX_TOKEN_NAME + " characters");
   if (typeof full !== "boolean") throw invalid("full");
@@ -588,6 +605,17 @@ function parseTokenBody(
   if (typeof refList === "string") throw invalid(refList);
   const pathList = paths === null ? null : Agents.readPaths(paths, "paths");
   if (typeof pathList === "string") throw invalid(pathList);
+  if (
+    agentsOrg !== null &&
+    (typeof agentsOrg !== "number" ||
+      !Number.isSafeInteger(agentsOrg) ||
+      agentsOrg <= 0)
+  )
+    throw invalid("agentsOrg: null or an organization's account id");
+  if (full && agentsOrg !== null)
+    throw invalid(
+      "agentsOrg: a full-access token manages every organization its person owns",
+    );
   return {
     name,
     full,
@@ -595,8 +623,21 @@ function parseTokenBody(
     repositories,
     refs: refList,
     paths: pathList,
+    agentsOrg,
     expires: parseExpiry(expires, now),
   };
+}
+
+/** POST /tokens/full's body: 422 on a bad field. */
+function parseFullTokenBody(
+  body: unknown,
+  now: number,
+): Credential.FullTokenBody {
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  const { name, expires } = body;
+  if (typeof name !== "string" || name.length > MAX_TOKEN_NAME)
+    throw invalid("name: at most " + MAX_TOKEN_NAME + " characters");
+  return { name, expires: parseExpiry(expires, now) };
 }
 
 /** A token as its listing shows it: never its hash. */
@@ -611,6 +652,7 @@ function viewOf(token: Credential.Val): Credential.View {
     repositories: token.repositories,
     refs: token.refs,
     paths: token.paths,
+    agentsOrg: token.agentsOrg,
     expiresAt: token.expiresAt,
     lastUsedAt: token.lastUsedAt,
     revokedAt: token.revokedAt,
@@ -641,21 +683,50 @@ const revoked = (): HttpError =>
     message: "The account is revoked",
   });
 
-/** Mint a token. An organization holds none (422); a revoked or retired account gets none (409). */
+/** A new credential's text and its hash, before anything is stored. */
+interface CredentialFresh {
+  readonly text: string;
+  readonly hash: string;
+}
+
+async function fresh(
+  context: Account.Context,
+  kind: Credential.StoredKind,
+): Promise<CredentialFresh> {
+  const text = Credential.mint(kind, context.entity.accountId);
+  return { text, hash: await Credential.hash(text) };
+}
+
+/**
+ * Mint a token. An organization holds none (422); a revoked or retired account gets none (409).
+ * `standing` runs with the insert, nothing between: it throws when what allowed the mint ended
+ * while the token was hashed.
+ */
 async function mint(
   context: Account.Context,
   params: CredentialMint,
   now: number,
+  standing: () => void = () => {},
 ): Promise<CredentialMinted> {
-  if (context.entity.type === "Organization")
+  const next = await fresh(context, params.kind);
+  standing();
+  return store(context, params, next, now);
+}
+
+/** mint's synchronous half: the account as it stands now, and the row. */
+function store(
+  context: Account.Context,
+  params: CredentialMint,
+  { text, hash }: CredentialFresh,
+  now: number,
+): CredentialMinted {
+  const entity = refreshEntity(context);
+  if (entity.type === "Organization")
     throw new HttpError({
       status: 422,
       type: "organization",
       message: "An organization holds no tokens",
     });
-  const text = Credential.mint(params.kind, context.entity.accountId);
-  const hash = await Credential.hash(text);
-  const entity = refreshEntity(context);
   if (entity.revokedAt !== null || entity.retiredAt !== null) throw revoked();
   const { sql } = context;
   if (params.kind === "s")
@@ -687,6 +758,7 @@ async function mint(
       paths: params.paths,
       expiresAt: params.expiresAt,
       openedBy: params.openedBy,
+      agentsOrg: params.agentsOrg,
       createdAt: now,
     },
     params.madeBy,
@@ -696,15 +768,18 @@ async function mint(
 }
 
 /**
- * A personal token, its expiry resolved: the default, its time, or never, which only an agent's
- * token may be (422 for a person's). `madeBy`: who minted it.
+ * A personal token, its expiry resolved. `madeBy`: who minted it. Only a person's manages an
+ * organization's agents: an agent's is refused (422).
  */
 async function createToken(
   context: Account.Context,
   body: Credential.TokenCreateBody,
   now: number,
   madeBy: number | null,
+  standing?: () => void,
 ): Promise<Credential.TokenCreated> {
+  if (body.agentsOrg !== null && context.entity.type !== "User")
+    throw invalid("agentsOrg: only a person's token manages agents");
   const minted = await mint(
     context,
     {
@@ -712,17 +787,66 @@ async function createToken(
       kind: "p",
       openedBy: null,
       madeBy,
-      expiresAt: expiryAt(context, body.expires, now),
+      expiresAt: expiryAt(context, body, now),
     },
     now,
+    standing,
   );
   return { token: minted.token, view: viewOf(minted.val) };
 }
 
-/** When a token with `expires` ends: null never, which only an agent's may (422 otherwise). */
+/**
+ * A person's full-access token, on the raw text of the web session they signed in to themselves: a
+ * live session row no token opened. Any other credential is refused (403), a token-opened session
+ * too, since it's the token's reach: a leaked token mustn't make another that its own expiry and
+ * revocation don't end. It always ends (expiryAt: a person's is never `never`).
+ */
+async function createFullToken(
+  context: Account.Context,
+  credential: string,
+  body: Credential.FullTokenBody,
+  now: number,
+): Promise<Credential.TokenCreated> {
+  const session = await liveToken(context, credential, now);
+  if (context.entity.type !== "User" || session.kind !== "s")
+    throw fullIsMadeInASession();
+  if (session.openedBy !== null)
+    throw new HttpError({
+      status: 403,
+      type: "token-session",
+      message:
+        "You signed in with a token, and a token can't make a full-access one. Sign in with your identity provider",
+    });
+  return await createToken(
+    context,
+    {
+      name: body.name,
+      full: true,
+      permissions: {},
+      repositories: "all",
+      refs: null,
+      paths: null,
+      agentsOrg: null,
+      expires: body.expires,
+    },
+    now,
+    context.entity.accountId,
+    () => {
+      // Signed out (here, or everywhere) while this was under way: nothing is made.
+      const still = CredentialSql.selectByHash(context.sql, session.hash);
+      if (still === undefined || !Credential.isLive(still, now))
+        throw badCredentials();
+    },
+  );
+}
+
+/**
+ * When a token with this body's `expires` ends: null never, which an agent's may, and a person's
+ * fine-grained one, as GitHub's; a person's full token always ends (422).
+ */
 function expiryAt(
   context: Account.Context,
-  expires: Credential.Expiry,
+  { expires, full }: Credential.TokenCreateBody,
   now: number,
 ): number | null {
   switch (expires.kind) {
@@ -731,8 +855,8 @@ function expiryAt(
     case "at":
       return expires.at;
     case "never":
-      if (context.entity.type !== "Bot")
-        throw invalid("Only an agent's token may never expire");
+      if (full && context.entity.type !== "Bot")
+        throw invalid("A person's full-access token always expires");
       return null;
   }
 }
@@ -754,6 +878,7 @@ async function openSession(
       repositories: "all",
       refs: null,
       paths: null,
+      agentsOrg: null,
       expiresAt,
       openedBy,
       madeBy: null,
@@ -845,7 +970,8 @@ function revokeMadeBy(
 }
 
 /**
- * A new personal token in a live one's place, with its limits and its expiry's length; the old one
+ * A new personal token in a live one's place (a person's full one isn't rotated, 403: they make the
+ * next in their session; an agent's is, with `mayFull`), with its limits and its expiry's length; the old one
  * ends. `bumped`: an agent's grant version went up with it, for the route to deliver.
  */
 async function rotateToken(
@@ -859,7 +985,8 @@ async function rotateToken(
   const old = CredentialSql.select(context.sql, ref);
   if (old === undefined || old.kind !== "p" || !Credential.isLive(old, now))
     throw noSuchToken();
-  if (old.full && !mayFull) throw fullIsTheAccounts();
+  if (old.full && (context.entity.type !== "Bot" || !mayFull))
+    throw fullIsMadeInASession();
   const minted = await mint(
     context,
     {
@@ -871,6 +998,7 @@ async function rotateToken(
       repositories: old.repositories,
       refs: old.refs,
       paths: old.paths,
+      agentsOrg: old.agentsOrg,
       expiresAt:
         old.expiresAt === null ? null : now + (old.expiresAt - old.createdAt),
       openedBy: null,
@@ -890,6 +1018,48 @@ async function rotateToken(
     },
     bumped,
   };
+}
+
+/** The full token an agent holds for its own: what replacing its credentials leaves it. */
+const REPLACEMENT_TOKEN = {
+  kind: "p",
+  name: "replacement",
+  full: true,
+  permissions: {},
+  repositories: "all",
+  refs: null,
+  paths: null,
+  agentsOrg: null,
+  openedBy: null,
+  // An agent's token lasts until it's revoked.
+  expiresAt: null,
+} as const satisfies Omit<CredentialMint, "madeBy">;
+
+/**
+ * One new full token in place of everything this agent signed in with: its personal tokens, the web
+ * sessions they opened and its connected apps end, and its grant version goes up (for the route to
+ * deliver), so a seal from before is refused at repo. A session its runner holds keeps its own
+ * token: no token of the agent's could have got it, and it lasts an hour at most. `check` runs
+ * after the last await, in the stretch that writes, so it judges the agent as it's changed.
+ */
+async function replaceTokens(
+  context: Account.Context,
+  madeBy: number | null,
+  now: number,
+  check: () => void,
+): Promise<{ created: Credential.TokenCreated; bumped: boolean }> {
+  const next = await fresh(context, "p");
+  return context.storage.transactionSync(() => {
+    check();
+    CredentialSql.revokeAll(context.sql, context.entity.accountId, now);
+    ConnectorSql.revokeAll(context.sql, now);
+    const minted = store(context, { ...REPLACEMENT_TOKEN, madeBy }, next, now);
+    const bumped = AgentsOps.bumpGrantVersion(context, now);
+    return {
+      created: { token: minted.token, view: viewOf(minted.val) },
+      bumped,
+    };
+  });
 }
 
 /**
@@ -1014,15 +1184,18 @@ function standsByHash(
 export {
   standsByHash,
   endCredentials,
-  fullIsTheAccounts,
+  fullIsMadeInASession,
+  createFullToken,
   createToken,
   endSession,
   isMeter,
   openSession,
+  parseFullTokenBody,
   parseTokenBody,
   parseFrontVerifyBody,
   parseServiceVerifyBody,
   parseVerifyBody,
+  replaceTokens,
   retain,
   revokeToken,
   revokeMadeBy,

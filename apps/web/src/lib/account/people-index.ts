@@ -10,7 +10,8 @@
 //
 // Bounds, in subrequests: auth agents 1, the Tenant's Users 1, then its agents' repositories 1 (the
 // Tenant's /feed/agents: those the viewer sees, named, at most 10 each) and the directory 1 (names, the site administrators in the page's logins,
-// and the repositories, in one batch); a site administrator's: the directory 1.
+// and the repositories, in one batch); a site administrator's: the directory 1 and auth agents 1
+// (their own agents' sessions).
 import * as AgentsClient from "@githost/auth/agents-client";
 import type * as Agents from "@githost/auth/agents";
 import {
@@ -177,7 +178,7 @@ export async function peopleIndex(
   usersAfter: string | null,
   opts: { readonly everyone: boolean } = { everyone: false },
 ): Promise<PeopleIndex> {
-  if (opts.everyone) return everyoneIndex(s, usersAfter, agentsAfter);
+  if (opts.everyone) return everyoneIndex(s, owner, usersAfter, agentsAfter);
   const [agents, read] = await s.withSeal(async (on) => {
     s.budget.spend("auth agents");
     s.budget.spend("tenant users");
@@ -376,25 +377,68 @@ export const agentKey = (k: string): boolean =>
   /^[a-z0-9-]{1,39}\/[a-z0-9._-]{1,100}$/.test(k);
 
 /**
+ * The administrator's own agents among the rows after `agentsAfter`, for their sessions: auth pages
+ * them by name, so a page from the same place holds every one this page of the directory shows.
+ */
+async function ownFrom(
+  s: Services,
+  owner: AgentsOwner,
+  agentsAfter: string | null,
+): Promise<Agents.Page | null> {
+  const prefix = `${owner.login.toLowerCase()}/`;
+  // Past all of the owner's agents: none of them is on this page.
+  if (
+    agentsAfter !== null &&
+    !agentsAfter.startsWith(prefix) &&
+    agentsAfter > prefix
+  )
+    return null;
+  return s.withSeal(async (on) => {
+    s.budget.spend("auth agents");
+    return unlessRefused(
+      AgentsClient.listAgents(
+        await accountAccess(s, on),
+        { accountId: owner.id },
+        {
+          after:
+            agentsAfter?.startsWith(prefix) === true
+              ? agentsAfter.slice(prefix.length)
+              : null,
+          limit: INDEX_PAGE,
+          creator: null,
+        },
+      ),
+    );
+  });
+}
+
+/**
  * A site administrator's own /agents: every agent in the directory by owner/name after
  * `agentsAfter` (an agentKey), retired ones left out, a revoked one marked (the directory's copy
  * of its owner's list), with how many repositories it reaches as its home last counted (none
  * until it has); and every person by login after `usersAfter`'s, each with how many repositories
- * they own (the directory's count), the administrators marked. Bounds: the directory 1.
+ * they own (the directory's count), the administrators marked. Their own agents carry their session's
+ * state, as main's did. Bounds: the directory 1, auth's agents 1.
  */
 async function everyoneIndex(
   s: Services,
+  owner: AgentsOwner,
   usersAfter: string | null,
   agentsAfter: string | null,
 ): Promise<PeopleIndex> {
   const from = usersAfter === null ? "" : loginOfKey(usersAfter);
   s.budget.spend("directory agents, people and administrators");
   // One more than a page says whether there's another; the administrators among them, by login.
-  const [agentRows, people, adminRows] = await batch(await s.directory(), [
-    agentsPageQuery(agentsAfter ?? "", INDEX_PAGE),
-    accountsPageQuery(from, INDEX_PAGE + 1, "User"),
-    siteAdminsBetweenQuery(from, null, INDEX_PAGE),
-  ] as const);
+  const [[agentRows, people, adminRows], own] = await Promise.all([
+    batch(await s.directory(), [
+      agentsPageQuery(agentsAfter ?? "", INDEX_PAGE),
+      accountsPageQuery(from, INDEX_PAGE + 1, "User"),
+      siteAdminsBetweenQuery(from, null, INDEX_PAGE),
+    ] as const),
+    ownFrom(s, owner, agentsAfter),
+  ]);
+  const sessions = new Map<string, ShownCompact>();
+  for (const a of own?.agents ?? []) sessions.set(a.key.login, compactOf(a));
   const ownerOf = new Map<string, string>();
   const agentsShown = agentRows.slice(0, INDEX_PAGE);
   const lastAgent = agentsShown.at(-1);
@@ -436,7 +480,7 @@ async function everyoneIndex(
           : null,
       total: null,
     },
-    sessions: new Map(),
+    sessions,
     ownerOf,
   };
 }

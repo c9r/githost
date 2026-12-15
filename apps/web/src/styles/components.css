@@ -768,8 +768,11 @@
 }
 .box-rows {
   list-style: none;
-  margin: 0;
   padding: 0;
+}
+/* No weight of its own, so a stack's gap wins over it: a list under a caption keeps the air above it. */
+:where(.box-rows) {
+  margin: 0;
 }
 .box-row {
   display: flex;

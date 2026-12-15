@@ -3,7 +3,7 @@
 // route accepts as `access.token`: a seal it minted, or a raw credential on the exchange routes.
 
 import * as Client from "../client.ts";
-import { segment } from "../client.ts";
+import { query, segment } from "../client.ts";
 import type * as Account from "../account/account.ts";
 import type * as Credential from "./credential.ts";
 
@@ -103,6 +103,25 @@ async function createToken(
   return response.json<Credential.TokenCreated>();
 }
 
+/**
+ * `POST /tokens/full`: a person's full-access token, its text shown once. `access.token` is their web
+ * session's own text, not a seal: auth checks it's a session they signed in to themselves.
+ */
+async function createFullToken(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Credential.FullTokenBody,
+): Promise<Credential.TokenCreated> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/tokens/full",
+    { json: body },
+  );
+  return response.json<Credential.TokenCreated>();
+}
+
 /** `POST /tokens/made-by`: end the tokens `memberId` made here (`S(auth, member-left)`). */
 async function revokeTokensMadeBy(
   access: Client.AccountAccess,
@@ -112,6 +131,39 @@ async function revokeTokensMadeBy(
   await Client.callAccount(access, ref, "POST", "/tokens/made-by", {
     json: { memberId },
   });
+}
+
+/** `GET /tokens/:tokenId/agents`: the agents a token made or issued a token for, a page by id. */
+async function listTokenAgents(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  tokenId: string,
+  q: { readonly after: number | null; readonly limit: number | null },
+): Promise<Credential.TokenAgents> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/tokens/" + segment(tokenId) + "/agents" + query(q),
+    null,
+  );
+  return response.json<Credential.TokenAgents>();
+}
+
+/** `POST /tokens/:tokenId/agents`: record an agent a token is issuing a token for (auth `tree`). */
+async function addTokenAgent(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  tokenId: string,
+  body: Credential.TokenAgentBody,
+): Promise<void> {
+  await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/tokens/" + segment(tokenId) + "/agents",
+    { json: body },
+  );
 }
 
 /** `DELETE /tokens/:tokenId`: revoke a token. */
@@ -167,7 +219,10 @@ export {
   openOidcSession,
   endSession,
   listTokens,
+  listTokenAgents,
+  addTokenAgent,
   createToken,
+  createFullToken,
   revokeToken,
   revokeTokensMadeBy,
   rotateToken,

@@ -213,11 +213,27 @@ class AccountDomain extends DurableObject<Env> {
         return await CredentialDomain.getTokens(access);
       case "POST /tokens":
         return await CredentialDomain.postTokens(access, request);
+      case "POST /tokens/full":
+        return await CredentialDomain.postTokensFull(access, request);
       case "DELETE /tokens/:tokenId":
         return await CredentialDomain.deleteToken(
           access,
           params["tokenId"] ?? "",
         );
+      case "GET /tokens/:tokenId/agents":
+        return CredentialDomain.getTokenAgents(
+          access,
+          params["tokenId"] ?? "",
+          url.searchParams,
+        );
+      case "POST /tokens/:tokenId/agents":
+        return await CredentialDomain.postTokenAgent(
+          access,
+          params["tokenId"] ?? "",
+          request,
+        );
+      case "POST /tokens/replace":
+        return await AgentsDomain.postTokensReplace(access);
       case "POST /tokens/made-by":
         return await CredentialDomain.postTokensMadeBy(access, request);
       case "POST /agents/member-left":

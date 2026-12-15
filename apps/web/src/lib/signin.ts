@@ -25,6 +25,8 @@ export const SIGNIN_ERRORS: Record<string, string> = {
   linked:
     "That identity is already linked to an account. Sign in with it again.",
   session: "Your session changed while linking. Sign in and try again.",
+  token_session:
+    "You signed in with a token, and a token can't add a sign-in method. Sign out, then sign in with a method you've already linked, or ask an administrator for a sign-in link.",
   linked_other:
     "That identity is already linked to another account here. Sign in with it to use that account, or unlink it there first.",
   linked_full:

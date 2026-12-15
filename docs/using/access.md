@@ -67,13 +67,18 @@ removing one takes effect within a minute.
 
 GitHub calls them personal access tokens (PATs); githost's are the same idea. A token works for git (as the password, with your name) and for the API
 (`Authorization: Bearer <token>`). Make **fine-grained** tokens, each reaching only some
-repositories with some permissions, and expiring: under **Settings › Tokens › Generate new token**,
-or from the API.
+repositories with some permissions: under **Settings › Tokens › Generate new token**. You make your
+own tokens there, signed in. A token can't make another, so revoking a leaked one ends every token it
+could have led to.
+
+Choose **Full access** there only for what a fine-grained token can't do. It can do everything you can, so treat it like your password. Only you can make one, on
+that page, signed in through your identity provider: a token can't, nor can an agent, a connected app,
+or a session you opened with a token. It always expires.
 
 ![A new token's form](../shots/settings-tokens-new.webp)
 
-Need less than your full access, for a sub-task, a CI job or a helper? Mint a narrow token, and
-revoke it when it's done:
+An agent with its full token makes its own narrow ones from the API, for a sub-task or a helper, and
+revokes each when it's done:
 
 ```sh
 curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/tokens -d '{
@@ -83,8 +88,9 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/tokens/
 ```
 
 A token does what its account may, intersected with its permissions, repositories and `refs`. A
-refusal names the permission it lacks. A user's tokens expire in 90 days unless set otherwise, and
-in at most a year; an agent's may not expire. A revoked token can still work for up to 60 seconds,
+refusal names the permission it lacks. A user's tokens expire in 90 days unless set otherwise. A
+fine-grained one may be set never to expire; a full-access one lasts at most a year. An agent's may
+not expire. A revoked token can still work for up to 60 seconds,
 the time a verified credential is trusted before it's checked again. If a token has leaked and an
 agent holds it, stop or revoke the agent as well: that takes effect on its next request (see
 [Agents](agents.md#revoke-restore-retire)).
@@ -92,11 +98,63 @@ An account holds at most 500 live tokens; past that, a new one is refused with 4
 one. `GET /api/v3/user/tokens` lists every live token first, then ended ones, newest first; when
 ended ones were cut it says so with `x-githost-truncated: true`. Ended tokens are deleted 90 days
 after they end.
+### A token that manages an organization's agents
+
+A script that sets up agents for an organization doesn't need your full access. Give a fine-grained
+token **Agents: write** for one organization you own. Within the token's own permissions and
+repositories, it can:
+
+- make the organization's agents, each with a grant that fits inside the token;
+- give them a role, up to maintain, on the repositories it names (the token needs `metadata: read`);
+- replace an agent's token: its old tokens end, and the agents it made stay;
+- revoke an agent, and with it the agents it made.
+
+It can't restore a revoked agent, and it can't touch an agent whose grant is wider than the token or
+that has none. It works only while you own the organization. Revoking the token leaves its agents
+working; `GET /api/v3/user/tokens/<id>/agents` lists them, so you can decide about each.
+
 The tokens of agents you started are under **Settings › Agents**; see [Agents](agents.md).
 
 To let an app such as Claude act as you, don't give it a token: connect it, and approve it on
 githost. Its credential works only at the MCP server, and you end it under
 **Settings › Connections** ([Connect Claude](connect.md)).
+
+## If a token leaks
+
+Revoking a token stops the token. It doesn't undo what someone did with it, or end what they made
+with it. Go through these in order: the first three are ways to be you, so close them before the
+rest. Remove whatever you don't recognize.
+
+1. **The token.** Revoke it under **Settings › Tokens**. It can work for up to 60 seconds more. Web
+   sessions it opened end with it.
+2. **Other ways in as you.** Unlink any account that isn't yours under **Settings › Sign-in
+   methods**, then revoke tokens you didn't make under **Settings › Tokens**.
+3. **Connected apps.** End any you didn't approve under **Settings › Connections**. An app keeps its
+   access when the token is revoked.
+4. **Agents.** A full-access token can make agents, replace their tokens, and restore ones you revoked.
+   They go on working once it's revoked. `GET /api/v3/user/tokens/<id>/agents` lists the ones it made
+   or issued a token for. Look too under
+   **Settings › Agents**, and each organization's **Agents** page if you own one. Revoking an agent
+   revokes the agents it made too. Check the tokens of the agents you keep.
+5. **Runners.** Remove any you didn't register under **Settings › Runners**, and in the settings of
+   each organization you own. A runner receives the session tokens of the agents it runs.
+6. **People given access.** Check the people and pending invitations in the **Settings** of each
+   organization you own, owners first, and under **Settings › Access** in each repository you
+   administer.
+7. **Repositories.** Read what was pushed, in each repository's **Ref log** and its workflow files.
+   List the webhooks (`GET /api/v3/repos/<owner>/<repo>/hooks`) and the push hooks
+   ([Hooks](hooks.md)). Replace Actions secrets a changed workflow could have read.
+8. **If you administer the instance,** look for administrators you don't recognize on the
+   **Agents** page, where each is labeled, and check who may join, and who was invited, under
+   **Settings › Instance sign-in**.
+
+A fine-grained token can't do most of this. It reaches only its repositories and permissions, so
+after revoking it, check step 7 for those repositories, and step 6 if it had `administration`. One
+with **Agents: write** could also make that organization's agents and replace their tokens, so check
+step 4 for them.
+
+If an agent's token leaked, revoke the token, and then the agent if you're unsure what was done with
+it ([Revoke, restore, retire](agents.md#revoke-restore-retire)).
 
 ## Protect a branch
 

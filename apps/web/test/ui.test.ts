@@ -3046,7 +3046,10 @@ void describe("server rendering", () => {
     // An ended token stays listed, marked.
     assert.match(mine, /old-laptop/);
     // Revoked, as old main wrote the state, and when: its expiry no longer means anything.
-    assert.match(mine, /old-laptop<\/span> <span[^>]*>Revoked</);
+    assert.match(
+      mine,
+      /old-laptop<\/span> <span[^>]*>Full access<\/span> <span[^>]*>Revoked</,
+    );
     assert.match(
       mine,
       /old-laptop[\s\S]{0,1500}?Revoked <time[\s\S]{0,200}?Never used/,
@@ -3096,6 +3099,55 @@ void describe("server rendering", () => {
     });
     assert.equal(made.status, 200);
     assert.match(await made.text(), /ghp_tokenonce/);
+    // Full access is a choice of its own, a person's only: it says what it can do, and its token is
+    // shown once. An agent's tokens don't offer it, whatever the form sends.
+    const form = await (await get("/settings/tokens?new=1")).text();
+    assert.match(form, /name="access" value="fine-grained" checked/);
+    assert.match(form, /name="access" value="full"(?! checked)/);
+    assert.match(
+      form,
+      /Everything you can do, including managing organizations and agents/,
+    );
+    const full = await post("/settings/tokens", {
+      action: "create",
+      name: "record",
+      access: "full",
+      expires: "7",
+    });
+    assert.equal(full.status, 200);
+    assert.match(full.headers.get("cache-control") ?? "", /no-store/);
+    assert.match(await full.text(), /It has full access[\s\S]*ghp_fullonce/);
+    assert.doesNotMatch(
+      await (await get("/settings/tokens?for=ada/builder-1&new=1")).text(),
+      /name="access"/,
+    );
+    const agents = await post("/settings/tokens?for=ada/builder-1", {
+      action: "create",
+      name: "record",
+      access: "full",
+      expires: "7",
+    });
+    assert.match(await agents.text(), /Choose at least one permission/);
+    // Another site's form, posted with her cookie, makes nothing.
+    const crossed = await fetch(`${base}/settings/tokens`, {
+      method: "POST",
+      body: new URLSearchParams({
+        action: "create",
+        name: "stolen",
+        access: "full",
+        expires: "7",
+      }),
+      headers: {
+        cookie,
+        origin: "https://elsewhere.example",
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      redirect: "manual",
+    });
+    assert.equal(crossed.status, 403);
+    assert.doesNotMatch(await crossed.text(), /ghp_/);
+    // The list tells a full-access token from a fine-grained one.
+    assert.match(mine, /Full access<\/span>/);
     // A repository that isn't there is the form's error, before auth is asked.
     const missing = await post("/settings/tokens", {
       action: "create",
@@ -3480,15 +3532,9 @@ void describe("server rendering", () => {
       users,
       />grace<[\s\S]*?Writes <a href="\/ada\/notes"[^>]*>ada\/notes<\/a>[\s\S]*?and more/,
     );
-    assert.match(
-      users,
-      />hopper<[\s\S]*?administrator/,
-    );
+    assert.match(users, />hopper<[\s\S]*?administrator/);
     // ada first: a site administrator.
-    assert.match(
-      users,
-      />ada<[\s\S]*?administrator/,
-    );
+    assert.match(users, />ada<[\s\S]*?administrator/);
     assert.ok(users.indexOf(">ada<") < users.indexOf(">grace<"));
     assert.doesNotMatch(users, /Can read and change every repository/);
     // Her revoked agent reads by its short name for her, as its neighbors do.

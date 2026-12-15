@@ -228,6 +228,7 @@ describe("an agent makes an agent", () => {
       {
         name: "ci",
         full: false,
+        agentsOrg: null,
         permissions: { contents: "read" },
         repositories: "all",
         refs: null,
@@ -393,7 +394,7 @@ describe("narrowing an agent that made agents", () => {
           await serviceSeal("auth", "tree", { for: maker.id }),
           "POST",
           "/tree/children",
-          { childId: worker.id, grantVersion },
+          { childId: worker.id, tokenId: null, grantVersion },
         )
       ).status;
     expect(await told(1)).toBe(204);

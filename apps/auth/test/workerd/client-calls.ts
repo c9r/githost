@@ -128,6 +128,35 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.createToken(access, ref, f.body);
   },
+  "POST /tokens/full": (
+    f: Fixture<Credential.FullTokenBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.createFullToken(access, ref, f.body);
+  },
+  "GET /tokens/:tokenId/agents": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.listTokenAgents(access, ref, arg(f, 0), {
+      after: null,
+      limit: 30,
+    });
+  },
+  "POST /tokens/:tokenId/agents": (
+    f: Fixture<Credential.TokenAgentBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.addTokenAgent(access, ref, arg(f, 0), f.body);
+  },
+  "POST /tokens/replace": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.replaceAgentTokens(access, ref);
+  },
   "DELETE /credentials": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);

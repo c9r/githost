@@ -26,6 +26,8 @@ import {
   type Sent,
 } from "./fakes.ts";
 import { at, callTool, rpc } from "./rpc.ts";
+import { matchRoute } from "../../repo/src/route-guard.ts";
+import { OBJECT_ROUTES, SERVICE_ROUTES } from "../../repo/src/routes.ts";
 
 /** Arguments each registered tool can run with. */
 const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
@@ -1070,6 +1072,49 @@ describe("the tool table", () => {
         );
       }
     }
+  });
+
+  it("calls only repo routes that accept mcp's claim for that purpose (the fakes answer whatever the claim)", async () => {
+    const tables: Readonly<Record<string, (typeof OBJECT_ROUTES)[string]>> = {
+      repo: OBJECT_ROUTES["RepoDomain"] ?? [],
+      inbox: OBJECT_ROUTES["InboxDomain"] ?? [],
+      reads: SERVICE_ROUTES,
+    };
+    const refused: string[] = [];
+    let checked = 0;
+    for (const t of ALL_TOOLS.filter((x) => !VIEW_TOOLS.includes(x))) {
+      const w = fakeWorld({
+        inbox: answerFor,
+        reads: answerFor,
+        repo: repoAnswer,
+        account: accountAnswer,
+      });
+      const token = CONNECTOR_TOOLS.includes(t)
+        ? w.accounts.connector.token
+        : w.accounts.person.token;
+      await callTool(w, token, t.name, VALID_ARGS[t.name] ?? {});
+      for (const c of w.repoCalls()) {
+        const table = tables[c.to];
+        if (table === undefined) continue;
+        const { purpose } = await claimAt(c, "repo");
+        const [path = ""] = c.path.split("?");
+        const { route } = matchRoute(table, c.method, path);
+        checked++;
+        if (
+          !route.accepts.some(
+            (a) =>
+              a.kind === "service" &&
+              a.iss.includes("mcp") &&
+              a.purpose === purpose,
+          )
+        )
+          refused.push(
+            `${t.name}: ${route.method} ${route.path} as ${purpose}`,
+          );
+      }
+    }
+    expect(checked).toBeGreaterThan(0);
+    expect(refused).toEqual([]);
   });
 
   it("lists only the registered tools a caller's kind sees", async () => {

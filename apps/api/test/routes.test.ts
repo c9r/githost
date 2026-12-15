@@ -1216,6 +1216,11 @@ const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
     "/api/v3/agents/acceptance/w/restore",
     undefined,
   ],
+  [
+    "/api/v3/agents/:owner/:name/token",
+    "/api/v3/agents/acceptance/w/token",
+    undefined,
+  ],
   ["/api/v3/users/:agent/retire", "/api/v3/users/acceptance/w/retire", {}],
 ];
 
@@ -1910,7 +1915,7 @@ const CASES: readonly Case[] = [
   {
     method: "POST",
     route: "/api/principals",
-    name: "a site administrator's person, an administrator with a token",
+    name: "a site administrator's person, an administrator",
     exact: false,
     async run() {
       const w = fakeWorld();
@@ -2676,6 +2681,23 @@ const CASES: readonly Case[] = [
       return w;
     },
   })),
+  {
+    method: "GET",
+    route: "/api/v3/user/tokens/:token_id/agents",
+    name: "the agents a token made",
+    exact: false,
+    async run() {
+      const w = fakeWorld({ account: tokenAccount });
+      const r = await call(
+        w,
+        "GET",
+        "/api/v3/user/tokens/" + TOKEN_ID + "/agents",
+        { auth: "Bearer " + w.accounts.person.token },
+      );
+      expect(r.status).toBe(200);
+      return w;
+    },
+  },
   // Fine-grained tokens (tokens-ops.ts): the caller's own, and an agent's by its login.
   ...(
     [
@@ -3407,7 +3429,7 @@ describe("each route's subrequest bound", () => {
       "DELETE /api/principals/:name/token": 6,
       "PUT /api/admin/accounts/:login/grant": 7,
       "POST /api/orgs": 7,
-      "POST /api/principals": 7,
+      "POST /api/principals": 6,
       "POST /api/admin/pitr": 7,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,

@@ -5,6 +5,7 @@ import { credentialHash } from "@githost/lib/claims-cache";
 import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { ACCOUNT_FIXTURES } from "../fixtures/account.ts";
+import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
 import * as Credential from "../../src/credential/credential.ts";
 import {
@@ -89,45 +90,170 @@ describe("verify's seal", () => {
 });
 
 describe("rotating a token", () => {
-  it("ends it and the sessions its sign-in opened; the new one verifies", async () => {
+  const rotate = async (tokenId: string): Promise<Response> =>
+    await stubOf("person").fetch(`https://auth/tokens/${tokenId}/rotate`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + (await principalSeal("person", "session")),
+      },
+    });
+
+  it("ends a fine-grained one; the new one verifies, as narrow", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const old = await rawToken("person", "fine-grained", "person");
+    const rotated = await rotate("t-fine-grained");
+    expect(rotated.status).toBe(201);
+    const answer = await rotated.json<Credential.TokenRotated>();
+    expect(answer).toMatchObject({
+      view: { full: false, permissions: { contents: "read" } },
+      ended: { tokenId: "t-fine-grained", sessions: 0 },
+    });
+    expect((await verify(old, ["repo"])).status).toBe(401);
+    expect((await verify(answer.token, ["repo"])).status).toBe(200);
+  });
+
+  it("refuses a full one, which goes on working: its person makes the next, signed in", async () => {
     await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
     const old = await rawToken("person", "personal", "person");
-    const signedIn = await stubOf("person").fetch("https://auth/sessions", {
-      method: "POST",
-      headers: { Authorization: "Bearer " + old },
-    });
-    expect(signedIn.status).toBe(201);
-    const opened: unknown = await signedIn.json<unknown>();
-    const session: unknown =
-      typeof opened === "object" && opened !== null
-        ? Reflect.get(opened, "session")
-        : undefined;
-    if (typeof session !== "string") throw new Error("no session");
-    expect((await verify(session, ["auth"])).status).toBe(200);
+    const refused = await rotate("t-personal");
+    expect(refused.status).toBe(403);
+    await refused.body?.cancel();
+    expect((await verify(old, ["repo"])).status).toBe(200);
+  });
+});
 
-    const rotated = await stubOf("person").fetch(
+describe("rotating an agent's full-access token", () => {
+  it("is the agent's own to do", async () => {
+    await makeWorld(AGENTS_FIXTURES.narrowGrant);
+    await rawToken("agent", "personal", "agent");
+    const rotated = await stubOf("agent").fetch(
       "https://auth/tokens/t-personal/rotate",
       {
         method: "POST",
         headers: {
-          Authorization: "Bearer " + (await principalSeal("person", "session")),
+          Authorization: "Bearer " + (await principalSeal("agent", "full")),
         },
       },
     );
     expect(rotated.status).toBe(201);
-    const answer: unknown = await rotated.json<unknown>();
-    expect(answer).toMatchObject({
-      ended: { tokenId: "t-personal", sessions: 1 },
+    expect(await rotated.json<Credential.TokenRotated>()).toMatchObject({
+      view: { full: true },
     });
-    const fresh: unknown =
-      typeof answer === "object" && answer !== null
-        ? Reflect.get(answer, "token")
-        : undefined;
-    if (typeof fresh !== "string") throw new Error("no token");
+  });
+});
 
-    expect((await verify(old, ["repo"])).status).toBe(401);
-    expect((await verify(session, ["auth"])).status).toBe(401);
-    expect((await verify(fresh, ["repo"])).status).toBe(200);
+describe("making a person's full-access token", () => {
+  /** POST /tokens/full at `account` with `bearer`. */
+  async function makeFull(
+    account: "person" | "agent",
+    bearer: string,
+    expires: unknown = { kind: "default" },
+  ): Promise<Response> {
+    return await stubOf(account).fetch("https://auth/tokens/full", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + bearer,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ name: "record", expires }),
+    });
+  }
+  const statusOf = async (response: Response): Promise<number> => {
+    await response.body?.cancel();
+    return response.status;
+  };
+
+  it("makes one on their session's own text: full, theirs, and ending", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const session = await rawToken("person", "session", "person");
+    const before = Date.now();
+    const response = await makeFull("person", session);
+    expect(response.status).toBe(201);
+    const made = await response.json<Credential.TokenCreated>();
+    expect(made.view).toMatchObject({
+      accountId: ACCOUNTS.person,
+      name: "record",
+      full: true,
+    });
+    expect(made.view.expiresAt).toBeGreaterThanOrEqual(
+      before + Credential.DEFAULT_TOKEN_MS,
+    );
+    const opened = await openAt(
+      await sealOf(await verify(made.token, ["repo"])),
+      "repo",
+    );
+    expect(opened?.claims).toMatchObject({ kind: "user", token: null });
+    // It always ends: never isn't a person's to choose, nor is more than a year.
+    expect(
+      await statusOf(await makeFull("person", session, { kind: "never" })),
+    ).toBe(422);
+    expect(
+      await statusOf(
+        await makeFull("person", session, {
+          kind: "at",
+          at: Date.now() + 2 * Credential.MAX_TOKEN_MS,
+        }),
+      ),
+    ).toBe(422);
+  });
+
+  it("refuses every token, and a session a token opened", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const full = await rawToken("person", "personal", "person");
+    expect(await statusOf(await makeFull("person", full))).toBe(403);
+    const fine = await rawToken("person", "fine-grained", "person");
+    expect(await statusOf(await makeFull("person", fine))).toBe(403);
+    const signedIn = await stubOf("person").fetch("https://auth/sessions", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + full },
+    });
+    const { session } = await signedIn.json<Credential.SessionOpened>();
+    const refused = await makeFull("person", session);
+    expect(refused.status).toBe(403);
+    expect(await refused.json<unknown>()).toMatchObject({
+      type: "token-session",
+    });
+  });
+
+  it("refuses an agent, its token and a session that token opened", async () => {
+    await makeWorld(AGENTS_FIXTURES.narrowGrant);
+    const token = await rawToken("agent", "personal", "agent");
+    expect(await statusOf(await makeFull("agent", token))).toBe(403);
+    const session = await rawToken("agent", "session", "agent");
+    expect(await statusOf(await makeFull("agent", session))).toBe(403);
+    // Someone else's session is no session of this account's.
+    expect(await statusOf(await makeFull("person", session))).toBe(401);
+  });
+
+  it("takes no seal, on this route or any other: not a session's, a full token's, an agent's nor a connector's", async () => {
+    await makeWorld(AGENTS_FIXTURES.narrowGrant);
+    const body = {
+      name: "another",
+      full: true,
+      permissions: {},
+      repositories: "all",
+      refs: null,
+      paths: null,
+      agentsOrg: null,
+      expires: { kind: "default" },
+    };
+    for (const [account, seal] of [
+      ["person", await principalSeal("person", "session")],
+      ["person", await principalSeal("person", "full")],
+      ["person", await principalSeal("person", "full", true)],
+      ["agent", await principalSeal("agent", "full")],
+    ] as const) {
+      expect(await statusOf(await makeFull(account, seal))).toBe(401);
+      const made = await stubOf(account).fetch("https://auth/tokens", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + seal,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+      expect(await statusOf(made)).toBe(403);
+    }
   });
 });
 
@@ -297,7 +423,7 @@ describe("a fine-grained token", () => {
   async function asToken(
     account: "person",
     as: "person" | "admin",
-    kind: "full" | "fine-grained",
+    kind: "session" | "full" | "fine-grained",
     method: string,
     path: string,
     body: unknown = null,
@@ -321,6 +447,7 @@ describe("a fine-grained token", () => {
     repositories: "all",
     refs: null,
     paths: null,
+    agentsOrg: null,
     expires: { kind: "default" },
   };
 
@@ -335,13 +462,29 @@ describe("a fine-grained token", () => {
       expect(
         await asToken("person", "person", "fine-grained", method, path, body),
       ).toBe(403);
-    // The personal token is untouched, and a full credential still makes one.
+    // Nor does a full token make or rotate one: only the person, signed in, does.
     expect(
       await asToken("person", "person", "full", "POST", "/tokens", FULL_TOKEN),
+    ).toBe(403);
+    expect(
+      await asToken(
+        "person",
+        "person",
+        "full",
+        "POST",
+        "/tokens/t-personal/rotate",
+      ),
+    ).toBe(403);
+    // The personal token is untouched, and the person signed in still makes a fine-grained one.
+    expect(
+      await asToken("person", "person", "session", "POST", "/tokens", {
+        ...FULL_TOKEN,
+        full: false,
+      }),
     ).toBe(201);
   });
 
-  it("a site administrator's makes no token for another account; their full one does", async () => {
+  it("a site administrator's makes no token for another account, nor their full one; they do, signed in", async () => {
     await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
     expect(
       await asToken(
@@ -353,15 +496,23 @@ describe("a fine-grained token", () => {
         FULL_TOKEN,
       ),
     ).toBe(403);
-    // Their full one makes a fine-grained token, never a full one: that's the account's own.
+    const fine = { ...FULL_TOKEN, full: false };
     expect(
-      await asToken("person", "admin", "full", "POST", "/tokens", FULL_TOKEN),
+      await asToken("person", "admin", "full", "POST", "/tokens", fine),
+    ).toBe(403);
+    // Signed in, they make a fine-grained token, never a full one: that's the account's own.
+    expect(
+      await asToken(
+        "person",
+        "admin",
+        "session",
+        "POST",
+        "/tokens",
+        FULL_TOKEN,
+      ),
     ).toBe(403);
     expect(
-      await asToken("person", "admin", "full", "POST", "/tokens", {
-        ...FULL_TOKEN,
-        full: false,
-      }),
+      await asToken("person", "admin", "session", "POST", "/tokens", fine),
     ).toBe(201);
   });
 
@@ -388,7 +539,7 @@ describe("a fine-grained token", () => {
       const response = await stubOf("person").fetch("https://auth/tokens", {
         method: "POST",
         headers: {
-          Authorization: "Bearer " + (await principalSeal("person", "full")),
+          Authorization: "Bearer " + (await principalSeal("person", "session")),
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ ...FULL_TOKEN, full: false, ...change }),
@@ -413,8 +564,7 @@ describe("a fine-grained token", () => {
     expect(await mint({ paths: Array(65).fill("docs/") })).toBe(422);
     expect(await mint({ name: "n".repeat(200) })).toBe(201);
     expect(await mint({ name: "n".repeat(201) })).toBe(422);
-    // When it ends: a time within a year, the default, never only for an agent's (a person's
-    // always ends), and nothing else.
+    // When it ends: a time within a year, the default or never, and nothing else.
     const year = 366 * 24 * 3600 * 1000;
     expect(
       await mint({ expires: { kind: "at", at: Date.now() + year - 60_000 } }),
@@ -425,7 +575,7 @@ describe("a fine-grained token", () => {
     expect(await mint({ expires: { kind: "at", at: Date.now() - 1 } })).toBe(
       422,
     );
-    expect(await mint({ expires: { kind: "never" } })).toBe(422);
+    expect(await mint({ expires: { kind: "never" } })).toBe(201);
     expect(await mint({ expires: null })).toBe(422);
     expect(await mint({ expires: "never" })).toBe(422);
   });

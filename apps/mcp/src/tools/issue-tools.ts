@@ -17,6 +17,7 @@ import * as IssuesClient from "@githost/repo/issues-client";
 import {
   COLLAB_PURPOSE,
   EDIT,
+  INBOX_PURPOSE,
   MAX_ASSIGNEES,
   MAX_LABELS,
   MAX_LIST,
@@ -226,6 +227,7 @@ const issue: Tool = {
   ),
   annotations: { title: "Read an issue", ...READ },
   purpose: COLLAB_PURPOSE,
+  otherPurposes: [INBOX_PURPOSE],
   // The directory batch, the page, the names, and (on a first read) the Inbox's mark.
   bound: 4,
   write: false,
@@ -251,21 +253,24 @@ const issue: Tool = {
       ...items.flatMap(itemIds),
     ]);
     if (from === undefined)
-      await ctx.call("repo", (token) =>
-        InboxClient.markSubjectsRead(
-          { InboxDomain: ctx.bindings.InboxDomain, token },
-          { accountId: ctx.principal.id },
-          {
-            subjects: [
-              {
-                repoId,
-                type: page.issue.isPull ? "PullRequest" : "Issue",
-                number,
-                path: null,
-              },
-            ],
-          },
-        ),
+      await ctx.call(
+        "repo",
+        (token) =>
+          InboxClient.markSubjectsRead(
+            { InboxDomain: ctx.bindings.InboxDomain, token },
+            { accountId: ctx.principal.id },
+            {
+              subjects: [
+                {
+                  repoId,
+                  type: page.issue.isPull ? "PullRequest" : "Issue",
+                  number,
+                  path: null,
+                },
+              ],
+            },
+          ),
+        INBOX_PURPOSE,
       );
     const gap =
       t.middle === null && t.tailFrom > t.head.length
