@@ -580,6 +580,9 @@ importers:
 
   apps/repo:
     dependencies:
+      '@githost/directory':
+        specifier: workspace:*
+        version: link:../../packages/directory
       '@githost/engine':
         specifier: workspace:*
         version: link:../engine

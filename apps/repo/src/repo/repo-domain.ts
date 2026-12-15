@@ -43,6 +43,7 @@ import * as Messages from "./repo-messages.ts";
 import * as RepoOps from "./repo-ops.ts";
 import type * as Repo from "./repo.ts";
 import * as RepoSql from "./repo-sql.ts";
+import * as GitRoutes from "../git/git-routes.ts";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -77,6 +78,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   // GET /commits/:oid/pulls only, for now: POST /commits (RepoService's write path) takes this
   // segment over when it lands, and hands that one row to routePulls.
   commits: routePulls,
+  git: GitRoutes.routeGit,
 };
 
 /** The service claims construction takes: repo's own create (RepoService). */

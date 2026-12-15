@@ -24,6 +24,8 @@ export default defineConfig({
           },
           InboxDomain: { className: "InboxDomain", useSQLite: true },
         },
+        // The directory, which RepoService resolves names in (test/directory.ts applies its schema).
+        d1Databases: ["directory"],
         outboundService: (req: Request) => {
           throw new Error(`tests reach no network: ${req.method} ${req.url}`);
         },
