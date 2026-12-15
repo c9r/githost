@@ -861,6 +861,7 @@ describe("record: the board, similar issues, and decision files", () => {
                   e: "-1.5",
                   f: "9",
                 }),
+                card("issues/y.md", "Two", { state: "2" }),
               ]),
             ),
           ],
@@ -869,6 +870,10 @@ describe("record: the board, similar issues, and decision files", () => {
       );
       push(access, ZERO, A, T0);
       await RecordOps.compute(access, T0);
+      // Typed values, as front matter written here (not read from the engine's strings) holds them.
+      access.context.sql.exec(
+        "UPDATE record_files SET front = json_set(front, '$.a', 3, '$.b', json('true'), '$.d', 2.5, '$.e', json('[1]')) WHERE path = 'issues/y.md'",
+      );
       return RecordOps.board(access, "", null, Date.UTC(2026, 11, 15));
     });
     expect(out.schema?.sums).toEqual(["a", "b", "c", "d", "e"]);
@@ -878,8 +883,12 @@ describe("record: the board, similar issues, and decision files", () => {
       "issues/schema.yaml: x-githost.columns.blocked isn't one of the states: it's ignored",
     ]);
     const two = out.columns.find((c) => c.value === "2");
-    expect(two?.sums).toEqual({ a: 0, b: 0, c: 0, d: 7, e: -1.5 });
-    expect(two?.cards[0]?.fields).toEqual({ d: 7, e: -1.5 });
+    // A real number counts; a boolean and a list don't.
+    expect(two?.sums).toEqual({ a: 3, b: 0, c: 0, d: 9.5, e: -1.5 });
+    expect(two?.cards.map((c) => c.fields)).toEqual([
+      { d: 7, e: -1.5 },
+      { a: 3, d: 2.5 },
+    ]);
   });
 
   it("renames a column's look with the column, in YAML and in JSON", () => {
@@ -890,6 +899,7 @@ describe("record: the board, similar issues, and decision files", () => {
       "    # Being worked on.\n" +
       "    doing: {color: yellow}\n" +
       "    done: {color: green}\n" +
+      "    active: {color: red}\n" +
       "properties:\n" +
       "  state:\n    enum: [todo, doing, done]\n";
     const rename = { from: "doing", to: "active" };
@@ -911,11 +921,23 @@ describe("record: the board, similar issues, and decision files", () => {
         "properties:\n" +
         "  state:\n    enum: [todo, active, done]\n",
     );
+    // A number-looking key moves too.
+    expect(
+      RecordSchema.withStates(
+        "issues/schema.yaml",
+        "x-githost:\n  columns:\n    1: {color: blue}\nproperties:\n  state:\n    enum: [1, 2]\n",
+        "state",
+        ["one", "2"],
+        { from: "1", to: "one" },
+      ),
+    ).toContain("    one: {color: blue}\n");
     const json = RecordSchema.withStates(
       "issues/schema.json",
       JSON.stringify({
         type: "object",
-        "x-githost": { columns: { doing: { color: "yellow" } } },
+        "x-githost": {
+          columns: { doing: { color: "yellow" }, active: { color: "red" } },
+        },
         properties: { state: { enum: ["todo", "doing", "done"] } },
       }),
       "state",
@@ -926,6 +948,7 @@ describe("record: the board, similar issues, and decision files", () => {
       "x-githost": { columns: { active: { color: "yellow" } } },
     });
     expect(json).not.toContain("doing");
+    expect(json).not.toContain("red");
   });
 
   it("a decision file tells whom `for:` newly names, then its asker when it's decided", async () => {
