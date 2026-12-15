@@ -1474,7 +1474,6 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         return {
           ...(image !== undefined ? { image } : {}),
           instance: cls.instance,
-          enableInternet: false,
           // Keys derived from the engine's own ring, never the ring: the Container parses anyone's
           // packs (egress-auth.ts). Its calls out carry each call's egress token instead.
           env: {

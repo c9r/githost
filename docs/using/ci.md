@@ -356,6 +356,10 @@ Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` an
 `${{ github.token }}`. As on GitHub it is not in the environment unless a step puts it there
 (`env: GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}`).
 
+**In production, a step can't use it yet.** A job there reaches nothing but what its runner does for
+it (see [Isolation](#isolation)), so a step's `git push`, and its calls to the API, are refused. What
+follows is what the token allows where a step can reach githost.
+
 - It acts as the `github-actions` Bot on **this repository only**, with write access capped by
   `permissions:` (the job's, else the workflow's). Without either it may read contents and
   metadata (GitHub's restricted default). `read-all` and `write-all` cover githost's scopes:
@@ -373,7 +377,7 @@ Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` an
 - Its `/api/v3` and `/api/graphql` calls from workflow steps are rate limited **per job, 1,000 an
   hour** (GitHub's GITHUB_TOKEN figure), with GitHub's `X-RateLimit-*` headers and a 403 past it
   ([[Rate limits](../api/rate-limits.md#rate-limits)](../api/rate-limits.md#rate-limits)). Git with it is never limited, and neither are
-  the runner's own calls (`/internal/ci/*`).
+  the runner's own calls (`/api/runner/ci/*`).
 - Its ref updates are logged under `github-actions`, and like GitHub, what it pushes or
   opens **starts no workflow runs** (so a job can't trigger itself in a loop).
 
@@ -470,8 +474,11 @@ runner's fallback: it needs the runner to start as root, and refuses jobs otherw
   the dispatch id (`ci/runner.ts`, `idFromName(dispatchId)`), so each dispatch gets its own
   container. A re-run is a new dispatch, so a new container. The container sleeps 5 minutes after
   its last request, and its disk goes with it.
-- **No way out but the gateway.** It has no internet (`enableInternet: false`). Its only egress
-  is `gateway.internal`, which serves `/internal/ci/*` and takes nothing but the dispatch's token.
+- **No way out but the gateway.** It has no internet (`enableInternet: false`), not even DNS, so a
+  step can't install packages from a registry. Its only egress is `http://gateway.internal`, which
+  passes on two kinds of call, to this githost alone: this dispatch's own
+  (`/api/runner/ci/dispatches/<id>/*`), and a checkout's fetch (`POST /<owner>/<name>/git-upload-pack`).
+  Anything else gets a 403 that says so, another dispatch's path and a push included.
 - **Each job is a user of its own.** The runner runs as root and starts each job's processes as a
   user of its own (20000 and up), with the job's directory handed to that user and closed to
   others. So a job can't read the runner's environment, memory or files: not its door secret and

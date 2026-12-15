@@ -5,9 +5,10 @@
 // dispatches.
 //
 // The runner's door takes RUNNER_SECRET as `x-githost-secret` on /dispatch and /cancel (agreed with
-// plat-md): the same secret its Container's environment holds. Its calls out go to RUNNER_GATEWAY's
-// /api/runner/ci/… on the internet, each under the dispatch's own token (repo's dispatch claims), so
-// this Worker binds nothing of the platform's and proxies none of it. Where no Container runs (local
+// plat-md): the same secret its Container's environment holds. The Container has no internet: its
+// calls out go through RunnerEgress (runner-egress.ts) to RUNNER_GATEWAY's public origin, each under
+// the dispatch's own token (repo's dispatch claims), so this Worker binds nothing of the platform's.
+// Where no Container runs (local
 // development, tests), the native runner at RUNNER_URL stands in, as ENGINE_URL's engine does.
 //
 // Answers, as repo's runner port reads them (apps/repo/src/repo/ports.ts runnerPort): 202 when the
@@ -30,6 +31,7 @@ import {
   type StartPlan,
 } from "./container-start.ts";
 import { HEALTH_WAITS_MS } from "./routes.ts";
+import { RUNNER_EGRESS_HOST } from "./runner-egress.ts";
 
 /** Where the runner listens inside its Container (crates/runner's Dockerfile: --listen 0.0.0.0:8080). */
 const PORT = 8080;
@@ -52,6 +54,11 @@ const HANDED = "handed";
 
 /** repo's seal on a dispatch or a cancel (routes.ts RUNNER_ROUTES). */
 const DISPATCH = { iss: ["repo"], purpose: "runner.dispatch" } as const;
+
+const isFetcher = (v: unknown): v is Fetcher =>
+  (typeof v === "object" || typeof v === "function") &&
+  v !== null &&
+  typeof Reflect.get(v, "fetch") === "function";
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -184,20 +191,33 @@ export class RunnerDomain extends DurableObject<EngineEnv> {
     }
   }
 
-  /** How this dispatch's runner starts: its calls out go to the internet, to RUNNER_GATEWAY. */
+  /** How this dispatch's runner starts: no internet, its calls out through RunnerEgress. */
   private plan(c: Container): StartPlan<Fetcher> {
     return {
       name: "RunnerDomain",
-      out: "internet",
+      out: {
+        host: RUNNER_EGRESS_HOST,
+        // The Container's only way out: RunnerEgress, with this dispatch in its props.
+        egress: () => {
+          const egress: unknown = Reflect.get(this.ctx.exports, "RunnerEgress");
+          const dispatch = this.ctx.id.name;
+          const fetcher: unknown =
+            typeof egress === "function"
+              ? Reflect.apply(egress, undefined, [{ props: { dispatch } }])
+              : egress;
+          if (!isFetcher(fetcher))
+            throw new Error("RunnerDomain: no RunnerEgress in ctx.exports");
+          return fetcher;
+        },
+      },
       options: () => {
         const image = c.images.runner;
         return Promise.resolve({
           ...(image !== undefined ? { image } : {}),
           instance: INSTANCE,
-          enableInternet: true,
           env: {
             GITHOST_RUNNER_SECRET: this.env.RUNNER_SECRET,
-            GITHOST_GATEWAY: this.env.RUNNER_GATEWAY,
+            GITHOST_GATEWAY: `http://${RUNNER_EGRESS_HOST}`,
           },
         });
       },

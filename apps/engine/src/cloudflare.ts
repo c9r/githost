@@ -30,7 +30,7 @@ interface EngineEnv {
   readonly RUNNER_URL: string;
   /** The runner's door (x-githost-secret), and its Container's GITHOST_RUNNER_SECRET; "": no runner. */
   readonly RUNNER_SECRET: string;
-  /** The origin serving /api/runner, which a runner Container reports to (GITHOST_GATEWAY). */
+  /** The instance's public origin, where RunnerEgress sends a runner Container's calls. */
   readonly RUNNER_GATEWAY: string;
 }
 
