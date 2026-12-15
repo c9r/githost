@@ -164,6 +164,20 @@ async function listIdentities(
   return response.json<Service.IdentityList>();
 }
 
+/** `GET /service/signin/accounts/:login/identities`: a person's identities: administrators. */
+async function listIdentitiesOf(
+  access: Client.ServiceAccess,
+  login: string,
+): Promise<Service.IdentityList> {
+  const response = await Client.callService(
+    access,
+    "GET",
+    "/service/signin/accounts/" + segment(login) + "/identities",
+    null,
+  );
+  return response.json<Service.IdentityList>();
+}
+
 /** `DELETE /service/signin/identities/:provider/:subject`: unlink an identity, unless it's the last way in. */
 async function unlinkIdentity(
   access: Client.ServiceAccess,
@@ -259,6 +273,7 @@ export {
   deleteSignInLink,
   checkSiteAdmin,
   listIdentities,
+  listIdentitiesOf,
   unlinkIdentity,
   registerAccount,
   getOAuthRequest,
