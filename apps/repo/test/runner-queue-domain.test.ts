@@ -197,6 +197,7 @@ const agent: RunnerQueue.JobAgent = {
   login: "mona-agent",
   name: "mona-agent",
   email: "mona-agent@agents.githost.test",
+  budget: false,
 };
 
 /** Wipe a queue and give it fresh fakes, before anything else touches it. */
@@ -277,7 +278,7 @@ const start = (
 ): RunnerQueue.EnqueueBody => ({
   spec: {
     kind: "start",
-    agent: { login, name: login, email: login + "@x.test" },
+    agent: { login, name: login, email: login + "@x.test", budget: false },
     session: sessionId,
   },
   agentId,
@@ -349,7 +350,12 @@ describe("jobs", () => {
     await ok(RN1, "POST", "/jobs", session("session"), {
       spec: {
         kind: "stop",
-        agent: { login: "ann", name: "ann", email: "ann@x.test" },
+        agent: {
+          login: "ann",
+          name: "ann",
+          email: "ann@x.test",
+          budget: false,
+        },
         session: "a-1",
       },
       agentId: 901,

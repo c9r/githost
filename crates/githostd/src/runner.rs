@@ -584,6 +584,30 @@ impl Runner {
         Ok(())
     }
 
+    /// Only githost's plugin, inside the session, reports what an agent spends and stops it when
+    /// that's all it has. Without it a budget would look like one and hold nothing.
+    fn check_budget(&self, job: &Job) -> Res<()> {
+        if !job.agent.budget {
+            return Ok(());
+        }
+        let login = &job.agent.login;
+        let why = match &self.cfg.plugin_dir {
+            None => "this runner's config.json has no `plugin_dir`".to_string(),
+            Some(d) if !d.join(".claude-plugin/plugin.json").is_file() => {
+                format!(
+                    "this runner's `plugin_dir`, {}, has no plugin in it",
+                    d.display()
+                )
+            }
+            Some(_) => return Ok(()),
+        };
+        Err(format!(
+            "{login} has a budget, and nothing here would count what it spends or stop it: {why}. \
+             Set `plugin_dir` to githost's plugin (plugins/githost in githost's repository) and \
+             restart githostd, or remove {login}'s budget"
+        ))
+    }
+
     // ---- jobs ----
 
     /// One job, under its agent's lock: on its own thread (`run`), so another agent's slow
@@ -644,6 +668,7 @@ impl Runner {
                 job.agent.login, other.session
             ));
         }
+        self.check_budget(job)?;
         self.at_capacity()?;
         self.check_disk()?;
         let workdir = folder_for(&self.root(), &job.agent.login)?;
@@ -783,6 +808,7 @@ impl Runner {
         let Ok(workdir) = folder.canonicalize() else {
             return fresh("its folder was reclaimed".into());
         };
+        self.check_budget(job)?;
         self.at_capacity()?;
         self.check_disk()?;
         let mut s = Session {
@@ -876,6 +902,7 @@ impl Runner {
                 json!({ "ok": true, "native_id": s.native.session_id, "already": "running" }),
             );
         }
+        self.check_budget(job)?;
         self.at_capacity()?;
         self.check_disk()?;
         self.token_for(&session)?;

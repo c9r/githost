@@ -578,6 +578,52 @@ fn refuses_to_start_on_a_full_disk_or_past_capacity() {
     drop(r);
 }
 
+/// Without githost's plugin nothing counts what a session spends or stops it, so an agent that has
+/// a budget isn't run at all, and the job says what to do about it. One without a budget is.
+#[test]
+fn an_agent_with_a_budget_runs_only_with_the_plugin() {
+    let start = |id: &str, login: &str, budget: bool| json!({ "id": id, "kind": "start", "agent": { "login": login, "budget": budget }, "session": format!("s-{id}") });
+    let refused = |a: &serde_json::Value, why: &str| {
+        assert_eq!(a["ok"], false, "{a}");
+        let e = a["error"].as_str().unwrap();
+        assert!(e.contains("dora has a budget") && e.contains(why), "{e}");
+    };
+
+    let fake = Fake::start();
+    for login in ["dora", "eve"] {
+        fake.agent(login, "x");
+    }
+    let r = start_runner(&fake, json!({}), json!({}));
+    fake.push_job(start("d1", "dora", true));
+    refused(&ack_of(&fake, "d1", 60), "has no `plugin_dir`");
+    fake.push_job(start("e1", "eve", false));
+    assert_eq!(ack_of(&fake, "e1", 60)["ok"], true);
+    // Renewed with a budget it didn't have: the old session ends, as githost records, and no new
+    // one starts.
+    fake.push_job(json!({ "id": "e2", "kind": "fresh", "agent": { "login": "eve", "budget": true }, "session": "s-e2", "ends": "s-e1" }));
+    let a = ack_of(&fake, "e2", 60);
+    assert_eq!(a["ok"], false, "{a}");
+    assert!(
+        a["error"].as_str().unwrap().contains("eve has a budget"),
+        "{a}"
+    );
+    drop(r);
+
+    // A folder with no plugin in it is no plugin: Claude Code would start without one.
+    let empty = home();
+    let r = start_runner(&fake, json!({ "plugin_dir": empty }), json!({}));
+    fake.push_job(start("d2", "dora", true));
+    refused(&ack_of(&fake, "d2", 60), "has no plugin in it");
+    drop(r);
+
+    let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/githost");
+    let r = start_runner(&fake, json!({ "plugin_dir": plugin }), json!({}));
+    fake.push_job(start("d3", "dora", true));
+    let a = ack_of(&fake, "d3", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    drop(r);
+}
+
 #[test]
 fn a_runner_that_lost_its_record_takes_back_asleep_sessions_from_githost() {
     let fake = Fake::start();

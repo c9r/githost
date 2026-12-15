@@ -137,15 +137,26 @@ function specOf(v: unknown): JobSpec {
   if (!isJobKind(v.kind))
     return contract("spec.kind must be one of " + JOB_KINDS.join(", "));
   const a = v.agent;
-  if (!isObject(a) || !isText(a.login) || !isText(a.name) || !isText(a.email))
-    return contract("spec.agent must be {login, name, email}");
+  if (
+    !isObject(a) ||
+    !isText(a.login) ||
+    !isText(a.name) ||
+    !isText(a.email) ||
+    typeof a.budget !== "boolean"
+  )
+    return contract("spec.agent must be {login, name, email, budget}");
   if (!isText(v.session) || v.session === "")
     return contract("spec.session must be a string");
   if (v.transcripts !== undefined && v.transcripts !== false)
     return contract("spec.transcripts may only be false");
   return {
     kind: v.kind,
-    agent: { login: a.login, name: a.name, email: a.email },
+    agent: {
+      login: a.login,
+      name: a.name,
+      email: a.email,
+      budget: a.budget,
+    },
     session: v.session,
     ends: optStr(v, "ends"),
     resumes: optStr(v, "resumes"),

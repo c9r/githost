@@ -329,9 +329,9 @@ own count, which it doesn't price or check.
 ```
 
 - Up to 20 turns a call, naming at most 8 models between them (subagents may use another model). A
-  plugin that couldn't send keeps what was used for later calls, however long githost was away. A turn githost has seen for that session counts once, by its
-  `turn` id: the newest 64 are kept, so a retry, or a resumed session's plugin sending again, adds
-  nothing (`repeats`).
+  plugin that couldn't send keeps what was used for later calls, however long githost was away. A
+  turn githost has seen for that session counts once, by its `turn` id: the newest 64 are kept, so a
+  retry, or a resumed session's plugin sending again, adds nothing (`repeats`).
 - The session's `activity` is the `state` of its latest turn by `at`, with `activity_since`.
 - The sessions list shows each session's `reported_usage` (`turns`, `activity`, `activity_since`,
   `reported_at` and `models`, each with `requests` and the four token counts in the Messages API's
@@ -362,9 +362,14 @@ or narrow its grant.
   request's cost isn't known until it ends. The turn that used the budget up tells the agent's
   creator: a delivery with reason `budget`, which wakes an asleep supervisor.
 - **What it doesn't cover.** It holds an honest agent, not one that sets out to get round it. A
-  session without githost's plugin, or whose plugin died, isn't stopped, and what it spends isn't
-  counted. If githost can't be reached, a session a runner started keeps its own count from what
-  githost last said, and waits if githost never said.
+  session whose plugin died isn't stopped, and what it spends isn't counted. If githost can't be
+  reached, a session a runner started keeps its own count from what githost last said, and waits if
+  githost never said. That count is in the session's memory: if the session dies before githost is
+  back, githost never hears of it.
+- **No plugin, no run.** A runner with no plugin to give an agent that has a budget refuses to start,
+  wake, renew or resume it, and the job's answer says what to set: `plugin_dir` in githostd's
+  `config.json`, pointing at githost's `plugins/githost`. An agent without a budget runs either way.
+  One given a budget while it's already running without the plugin isn't held to it.
 - **Handed on, up to what's left.** An agent hands on at most what's left of the budget it spends from.
   More is refused (422), with the most it can hand on now.
 - **Funded.** `POST /api/v3/users/<agent>/budget {"amount_usd"}`, by whoever may retire it (an

@@ -16,6 +16,9 @@ pub struct Agent {
     pub name: String,
     #[serde(default)]
     pub email: String,
+    /// It has a budget, so it runs only where githost's plugin can keep it.
+    #[serde(default)]
+    pub budget: bool,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug)]

@@ -249,11 +249,12 @@ interface SessionWakeCheckBody {
   readonly asked: SessionWakeAsked | null;
 }
 
-/** The agent as a runner's job names it (RunnerQueue's JobAgent): its folder's name and git identity. */
+/** The agent as a runner's job names it (RunnerQueue's JobAgent): its folder's name, git identity, and whether it has a budget. */
 interface SessionJobAgent {
   readonly login: string;
   readonly name: string;
   readonly email: string;
+  readonly budget: boolean;
 }
 
 /** POST /session/wake-check's answer. */

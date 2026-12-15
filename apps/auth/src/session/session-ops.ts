@@ -353,11 +353,18 @@ function newSessionId(): string {
     .join("");
 }
 
-/** The agent as its runner's job names it: its login, and its git identity (`<id>+<login>@noreply`). */
-function jobAgentOf(agent: Account.Val, origin: string): Session.JobAgent {
+/**
+ * The agent as its runner's job names it: its login, its git identity (`<id>+<login>@noreply`), and
+ * whether it has a budget, which the runner must be able to keep.
+ */
+function jobAgentOf(
+  context: Account.Context,
+  agent: Account.Val,
+): Session.JobAgent {
   return {
     login: agent.login,
-    ...gitIdentity(agent.login, agent.accountId, origin),
+    ...gitIdentity(agent.login, agent.accountId, context.env.PUBLIC_ORIGIN),
+    budget: typeof budget === "number",
   };
 }
 
@@ -608,7 +615,7 @@ async function enqueueWake(
     {
       spec: {
         kind: "wake",
-        agent: jobAgentOf(agent, context.env.PUBLIC_ORIGIN),
+        agent: jobAgentOf(context, agent),
         session: session.id,
         by: by.login,
       },
@@ -782,7 +789,7 @@ async function startSession(
         : resumes !== undefined
           ? "resume"
           : "start",
-    agent: jobAgentOf(agent, origin),
+    agent: jobAgentOf(context, agent),
     session: ref.id,
     by: by.login,
     ends: renewed?.id,
@@ -901,7 +908,7 @@ async function stopSession(
       {
         spec: {
           kind: "stop",
-          agent: jobAgentOf(refreshAgent(context), context.env.PUBLIC_ORIGIN),
+          agent: jobAgentOf(context, refreshAgent(context)),
           session: open.id,
           by: by.login,
         },
@@ -1430,7 +1437,7 @@ async function wakeCheck(
     runner: live.runner,
     session: live.id,
     ownerId: agent.ownerId,
-    agent: jobAgentOf(agent, context.env.PUBLIC_ORIGIN),
+    agent: jobAgentOf(context, agent),
   };
   if (!others.some((a) => trusted.has(a))) {
     const unknown = others.find((a) => !trusted.has(a));

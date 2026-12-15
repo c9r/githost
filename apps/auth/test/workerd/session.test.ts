@@ -367,7 +367,7 @@ describe("starting", () => {
         kind: "start",
         session: text(answer.body, "id"),
         by: "mona",
-        agent: { login: "mona/scout" },
+        agent: { login: "mona/scout", budget: false },
         goal: { repo: "mona/site", number: 7 },
       },
       agentId: AGENT,
@@ -379,6 +379,16 @@ describe("starting", () => {
     // One live session: a second start is busy.
     expect((await start()).status).toBe(409);
     expect(await jobs()).toHaveLength(1);
+  });
+
+  it("a job says its agent has a budget, so a runner that can't keep one refuses it", async () => {
+    await world();
+    await inAccount(AGENT, (c) => {
+    });
+    expect((await start()).status).toBe(201);
+    expect((await jobs()).at(-1)).toMatchObject({
+      spec: { kind: "start", agent: { login: "mona/scout", budget: true } },
+    });
   });
 
   it("a stranger is told there's no such agent; a site administrator may start it", async () => {

@@ -30,6 +30,7 @@ const agent: RunnerQueue.JobAgent = {
   login: "mona-agent",
   name: "mona-agent",
   email: "mona-agent@agents.githost.test",
+  budget: false,
 };
 
 const wakeSpec: RunnerQueue.JobSpec = {
