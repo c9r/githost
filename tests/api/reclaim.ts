@@ -482,11 +482,15 @@ async function main() {
         const tip = await git(work, "rev-parse", "HEAD");
         await git(work, "push", "-q", remote(name, alice), "old", "recent");
         const pack = await pushedPack(name, before);
-        // `old` deleted past the window; `recent` deleted within it.
+        // `old` deleted past the window; `recent` deleted within it, while nothing has expired yet,
+        // so no rewrite can race the deletion.
         await longAgo();
         await git(work, "push", "-q", remote(name, alice), ":old");
-        await behind();
+        await ok("PUT", "/api/dev/clock", {
+          body: { at: new Date(Date.now() - 30 * 86_400_000).toISOString() },
+        });
         await git(work, "push", "-q", remote(name, alice), ":recent");
+        await behind();
         await reclaimed(name, pack);
         expect(
           !(await cloneHolds(name, rita, gone)),
