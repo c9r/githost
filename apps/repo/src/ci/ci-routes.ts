@@ -32,6 +32,60 @@ const RUN_LOGS_SUMMARY =
 const CI_SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
+    method: "POST",
+    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/artifacts",
+    accepts: runner,
+    subrequests: 3,
+    summary:
+      "Start an artifact upload (the dispatch's claims): the Repo's reserve, with every check (1), R2's createMultipartUpload (1), and the Repo noting its id (1; on a failure, R2's abort in its place). 201 {artifactId, uploadId, partSize, url, expiresAt}.",
+  },
+  {
+    aspect: "ci",
+    method: "PUT",
+    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/artifacts/:artifactId(\\d+)/parts/:n(\\d+)",
+    accepts: runner,
+    subrequests: 2,
+    summary:
+      "One part of an artifact's upload (x-githost-upload-id; part 1..10000, else 400; Content-Length required, else 411; past ARTIFACT_PART, 64 MiB, 413, before any call): the Repo's check that the upload is the artifact's own (1; 403 otherwise), then R2's uploadPart (1). {partNumber, etag}.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/artifacts/:artifactId(\\d+)/complete",
+    accepts: runner,
+    subrequests: 3,
+    summary:
+      "Complete an artifact's upload: {uploadId, parts}: the Repo's check (1), R2's complete (1), the Repo's complete at the size R2 stored (1; 400 for another size than declared). {id, size}.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/artifacts/:artifactId(\\d+)/abort",
+    accepts: runner,
+    subrequests: 3,
+    summary:
+      "Abandon an artifact's upload: {uploadId}: the Repo's check (1), R2's abort (1), the Repo marking it failed (1). 204.",
+  },
+  {
+    aspect: "ci",
+    method: "PUT",
+    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/summary",
+    accepts: runner,
+    subrequests: 2,
+    summary:
+      "A job's step summary, markdown (Content-Length required, else 411; past MAX_SUMMARY, 1 MiB, 413, before any call): the Repo's check and note (1), then R2's put (1). 201.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/:repoId(\\d+)/artifacts/:artifactId(\\d+)/zip",
+    accepts: read,
+    subrequests: 2,
+    summary:
+      "An artifact's ZIP (actions:read): the Repo's plan (1; 410 once expired), then R2's get (1), streamed with its Content-Length, at most MAX_ARTIFACT (4 GiB less a part).",
+  },
+  {
+    aspect: "ci",
     method: "GET",
     path: "/ci/:repoId(\\d+)/runs/:runId(\\d+)/logs",
     accepts: read,
@@ -129,6 +183,96 @@ const CI_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "That a job's log is stored (that dispatch's claims only): {bytes}, as the engine answered the put; RepoService's log upload calls it after the put, so the size is the engine's. The job, its log now `stored` with logExpiresAt.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/artifacts",
+    accepts: runner,
+    subrequests: 1,
+    summary:
+      "Reserve an artifact for a job of the dispatch's run's current attempt (else 409), main's artifactCreate: {name, size, digest?, retentionDays?, overwrite?}. The name 1..255 characters without \" : < > | * ? \\ / or line breaks, the size 1..MAX_ARTIFACT (4 GiB less a part), the retention 1 day or more (capped at the repository's), else 400; then the owner's storage plan, the Tenant's reserve (1; 403 past it, before anything is written); then at most MAX_RUN_ARTIFACTS (500) a run (409) and no ready artifact of the attempt by the name unless overwrite (409). Ci.ArtifactStarted: its id, run, R2 key, expiry, and ARTIFACT_PART (64 MiB).",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/artifacts/:artifactId(\\d+)/upload",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "Note the R2 multipart upload RepoService started for an uploading artifact of the job: {uploadId}; 409 when it has one already. Ci.ArtifactUpload.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/artifacts/:artifactId(\\d+)/upload",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "The open upload of an uploading artifact of the job, ?uploadId= its own (else 403), which RepoService puts a part to: Ci.ArtifactUpload. 404 for no such upload.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/artifacts/:artifactId(\\d+)/complete",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "R2 completed the artifact's upload: {uploadId, size}, the size R2 stored. Another size than declared fails it (400), as does a ready artifact of the attempt by the name another job finished first without overwrite (409); a failed one's bytes are queued for deletion. Else ready, the owner's storage settled, and what it overwrites deleted. {id, size}.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/artifacts/:artifactId(\\d+)/abort",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "RepoService aborted the artifact's upload: {uploadId}; the artifact failed, never listed. 204.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/summary",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "Note a job's step summary (the dispatch's job of its run's current attempt, else 409): {bytes}, at most MAX_SUMMARY (1 MiB, else 413). {key}, where RepoService puts it.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/artifacts",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "Ready and expired artifacts, newest first (actions:read): ?run=<id> one run's (404 for none), ?name=, ?per_page= (30, at most 100), ?page=. {total, artifacts: Ci.ArtifactVal[]}.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/artifacts/:id(\\d+)",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "One artifact, ready or expired (actions:read): Ci.ArtifactVal; 404 otherwise.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/artifacts/:id(\\d+)/zip",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "Where a ready artifact's bytes are, for RepoService's one R2 get (actions:read): {key, name, size}; 410 once expired, 404 for none.",
+  },
+  {
+    aspect: "ci",
+    method: "DELETE",
+    path: "/ci/artifacts/:id(\\d+)",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Delete an artifact (actions:write): gone from the API at once, its bytes queued for deletion and the owner's storage given back. 204; 404 for none.",
   },
   {
     aspect: "ci",

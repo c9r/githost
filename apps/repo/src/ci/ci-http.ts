@@ -10,6 +10,7 @@ import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import type * as Ci from "./ci.ts";
+import * as CiArtifactsOps from "./ci-artifacts-ops.ts";
 import * as CiControlOps from "./ci-control-ops.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
@@ -276,6 +277,29 @@ function liveDispatch(
   return id;
 }
 
+/** An artifact upload call's body: {uploadId, size?}, else 400. */
+function uploadBody(body: unknown): {
+  uploadId: string;
+  size: number | undefined;
+} {
+  const uploadId: unknown =
+    typeof body === "object" && body !== null
+      ? Reflect.get(body, "uploadId")
+      : undefined;
+  const size: unknown =
+    typeof body === "object" && body !== null
+      ? Reflect.get(body, "size")
+      : undefined;
+  if (typeof uploadId !== "string" || uploadId === "")
+    return Parse.contract("uploadId is required");
+  if (
+    size !== undefined &&
+    (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0)
+  )
+    return Parse.contract("size must be a byte count");
+  return { uploadId, size };
+}
+
 async function routeCi(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -357,6 +381,135 @@ async function routeCi(
           now,
         ),
       );
+    }
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/artifacts": {
+      const id = liveDispatch(access, params, now);
+      const start = CiArtifactsOps.parseArtifactStart(await readBody(request));
+      return json(
+        await CiArtifactsOps.startArtifact(
+          access,
+          { dispatchId: id },
+          Parse.numberParam(params, "jobId"),
+          start,
+          now,
+        ),
+        201,
+      );
+    }
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/artifacts/:artifactId(\\d+)/upload": {
+      const id = liveDispatch(access, params, now);
+      const { uploadId } = uploadBody(await readBody(request));
+      return json(
+        CiArtifactsOps.uploadStarted(
+          access,
+          { dispatchId: id },
+          Parse.numberParam(params, "jobId"),
+          Parse.numberParam(params, "artifactId"),
+          uploadId,
+          now,
+        ),
+      );
+    }
+    case "GET /ci/dispatches/:id/jobs/:jobId(\\d+)/artifacts/:artifactId(\\d+)/upload": {
+      const id = liveDispatch(access, params, now);
+      return json(
+        CiArtifactsOps.openUpload(
+          access,
+          { dispatchId: id },
+          Parse.numberParam(params, "jobId"),
+          Parse.numberParam(params, "artifactId"),
+          url.searchParams.get("uploadId") ?? "",
+        ),
+      );
+    }
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/artifacts/:artifactId(\\d+)/complete": {
+      const id = liveDispatch(access, params, now);
+      const done = uploadBody(await readBody(request));
+      return json(
+        CiArtifactsOps.completeArtifact(
+          access,
+          { dispatchId: id },
+          Parse.numberParam(params, "jobId"),
+          Parse.numberParam(params, "artifactId"),
+          {
+            uploadId: done.uploadId,
+            size: done.size ?? Parse.contract("size is required"),
+          },
+          now,
+        ),
+      );
+    }
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/artifacts/:artifactId(\\d+)/abort": {
+      const id = liveDispatch(access, params, now);
+      const { uploadId } = uploadBody(await readBody(request));
+      CiArtifactsOps.abortArtifact(
+        access,
+        { dispatchId: id },
+        Parse.numberParam(params, "jobId"),
+        Parse.numberParam(params, "artifactId"),
+        uploadId,
+        now,
+      );
+      return new Response(null, { status: 204 });
+    }
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/summary": {
+      const id = liveDispatch(access, params, now);
+      const body = await readBody(request);
+      const bytes: unknown =
+        typeof body === "object" && body !== null
+          ? Reflect.get(body, "bytes")
+          : undefined;
+      return json(
+        CiArtifactsOps.summaryPut(
+          access,
+          { dispatchId: id },
+          Parse.numberParam(params, "jobId"),
+          typeof bytes === "number" ? bytes : -1,
+          now,
+        ),
+      );
+    }
+    case "GET /ci/artifacts": {
+      await allows(access, "actions:read");
+      const run = Parse.queryInt(url, "run");
+      const name = url.searchParams.get("name");
+      const perPage = Math.min(
+        Math.max(Parse.queryInt(url, "per_page") ?? 30, 1),
+        100,
+      );
+      const page = Math.max(Parse.queryInt(url, "page") ?? 1, 1);
+      return json(
+        CiArtifactsOps.listArtifacts(
+          access,
+          {
+            runId: run ?? undefined,
+            name: name === null || name === "" ? undefined : name,
+          },
+          perPage,
+          page,
+        ),
+      );
+    }
+    case "GET /ci/artifacts/:id(\\d+)": {
+      await allows(access, "actions:read");
+      return json(
+        CiArtifactsOps.getArtifact(access, Parse.numberParam(params, "id")),
+      );
+    }
+    case "GET /ci/artifacts/:id(\\d+)/zip": {
+      await allows(access, "actions:read");
+      return json(
+        CiArtifactsOps.artifactZip(access, Parse.numberParam(params, "id")),
+      );
+    }
+    case "DELETE /ci/artifacts/:id(\\d+)": {
+      await can(access, "actions:write");
+      CiArtifactsOps.deleteArtifact(
+        access,
+        Parse.numberParam(params, "id"),
+        now,
+      );
+      return new Response(null, { status: 204 });
     }
     case "GET /ci/jobs/:id(\\d+)/log/plan": {
       await allows(access, "actions:read");

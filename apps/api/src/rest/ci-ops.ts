@@ -9,6 +9,7 @@ import { repoByName } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { getRetention, setRetention } from "@githost/repo/ci-client";
 import {
+  downloadArtifact,
   downloadJobLog,
   downloadRunLogs,
   runLogsFilename,
@@ -477,12 +478,100 @@ async function deleteProtection(
   return new Response(null, { status: 204 });
 }
 
+/**
+ * @route GET /api/v3/repos/:owner/:repo/actions/artifacts
+ * @route GET /api/v3/repos/:owner/:repo/actions/runs/:run_id/artifacts
+ */
+async function listArtifacts(
+  call: RestCall,
+  owner: string,
+  name: string,
+  runId: string | undefined,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const url = new URL(call.request.url);
+  return json(
+    await Ci.listArtifacts(deps, owner, name, runId, url.searchParams),
+  );
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/actions/artifacts/:artifact_id */
+async function getArtifact(
+  call: RestCall,
+  owner: string,
+  name: string,
+  artifactId: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return json(await Ci.getArtifact(deps, owner, name, artifactId));
+}
+
+/** @route DELETE /api/v3/repos/:owner/:repo/actions/artifacts/:artifact_id */
+async function deleteArtifact(
+  call: RestCall,
+  owner: string,
+  name: string,
+  artifactId: string,
+): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  if (deps.viewer === undefined)
+    throw new HttpError({
+      status: 401,
+      type: "unauthenticated",
+      message: "Requires authentication",
+    });
+  await Ci.deleteArtifact(deps, owner, name, artifactId);
+  return new Response(null, { status: 204 });
+}
+
+/**
+ * @route GET /api/v3/repos/:owner/:repo/actions/artifacts/:artifact_id/:archive_format
+ *
+ * The artifact's ZIP (`zip` the only format, else 404), streamed with its length: the directory's
+ * row (1), then RepoService (1), which checks actions:read at the Repo and gets it from R2. 410
+ * once expired.
+ */
+async function getArtifactZip(
+  call: RestCall,
+  owner: string,
+  name: string,
+  artifactId: string,
+  format: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  if (format !== "zip" || !/^[1-9]\d{0,15}$/.test(artifactId))
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  const repo = await repoNamed(deps, owner, name);
+  const zip = await downloadArtifact(
+    { RepoService: call.env.RepoService, token: deps.collab.token },
+    repo.id,
+    Number(artifactId),
+  );
+  const headers = new Headers({
+    "Content-Type": "application/zip",
+    "Cache-Control": "private, no-store",
+  });
+  for (const h of ["Content-Length", "Content-Disposition"]) {
+    const v = zip.headers.get(h);
+    if (v !== null) headers.set(h, v);
+  }
+  return new Response(zip.body, { status: 200, headers });
+}
+
 export {
   getBranch,
   getBranchRules,
   getRuleset,
   listBranches,
   listRulesets,
+  deleteArtifact,
+  getArtifact,
+  getArtifactZip,
+  listArtifacts,
   getLogRetention,
   putLogRetention,
   getRunLogs,

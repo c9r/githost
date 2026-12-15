@@ -681,6 +681,7 @@ function releaseRunLogs(
 
 export type { DropPartsMessage };
 export {
+  writableLogJob,
   dropParts,
   liveLog,
   logPartUpload,
