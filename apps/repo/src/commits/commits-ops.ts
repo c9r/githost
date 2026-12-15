@@ -24,9 +24,11 @@
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
+import type { CodeActions } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import { codeGrant } from "../code/code-ops.ts";
 import * as EventsSql from "../events/events-sql.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
@@ -234,11 +236,12 @@ async function commitFiles(
       const parent = parentAt(sql, req, ref, tip);
       const dirs: Record<string, Row[]> = {};
       if (parent !== null) {
-        const r = await context.ports.engine.code(
-          "dirs",
-          { commit: parent, dirs: dirsOn(req.edits.map((e) => e.path)) },
-          "code",
-        );
+        const r = await context.ports.engine.code<
+          CodeActions["dirs"]["answer"]
+        >(await codeGrant(context, id), "dirs", {
+          commit: parent,
+          dirs: dirsOn(req.edits.map((e) => e.path)),
+        });
         if (!r.ok)
           fail(
             r.status === 404 && req.from !== undefined ? 422 : 503,
@@ -284,7 +287,11 @@ async function commitFiles(
       // The key is held before the pack is stored: a crash after the put leaves it garbage, and
       // the reservation released, when the receive expires.
       receive = hold(context, receive, held.reservationId, key, now);
-      await context.ports.engine.putPack(key, pack);
+      await context.ports.engine.putPack(
+        await codeGrant(context, id, "push"),
+        key,
+        pack,
+      );
       const live = receive;
       const done = context.storage.transactionSync((): TryEnd => {
         const at = Date.now();
