@@ -28,6 +28,7 @@ const ISLANDS = new Map([["/_server-islands/DocsHeader", ISLAND_FILE]]);
 /** Each page's ceiling, by its file under apps/web/src/pages. A page not listed fails. */
 export const CEILINGS: Record<string, number> = {
   "-/ui.astro": 2,
+  "-/profile/[...name].astro": 4, // the account and its public repositories, plus the shell's; reached by rewrite, counted in the page that rewrote
   "404.astro": 2,
   "429.astro": 2, // the page-view limit's answer, a rewrite from the middleware; requested directly, a 404
   "500.astro": 2,
@@ -93,6 +94,7 @@ export const CEILINGS: Record<string, number> = {
   "settings/runners/[id].astro": 3, // the runner, plus the shell's (a write redirects before it)
   "index.astro": 8, // the shell's calls, the review index, the feed and its marker (PUT /user/marks) in parallel, the decisions asked of you (GET /api/user/decisions); no mergeability checks on read (computed on write, pulls/mergeable.ts). Only when nothing waits on you, the first run's two: your repositories and your agents (GET /repos, GET /api/v3/user/agents), fixed whatever the data
   "new.astro": 4,
+  "organizations/new.astro": 3, // the shell's, plus the create on a post (POST /api/orgs)
   "notifications/index.astro": 5, // 4, +1 the threads with no repository (GET /api/v3/user/notices: messages, account notices) on the first page
   "notifications/[id].astro": 5, // the shell's, the thread, marking it read; a reply sends instead of reading (POST /api/v3/users/:login/messages)
   "orgs/[org]/agents.astro": 4, // the org (who you are in it) and its agents, plus the shell's fixed calls
@@ -324,13 +326,15 @@ export function budgetRecorder(pagesDir: string) {
         if (!files.includes(f))
           problems.push(`a ceiling for a page that doesn't exist: ${f}`);
       // 404.astro, 429.astro and 500.astro render inside another page's invocation (a rewrite, a
-      // throw), so they're counted there; their ceilings bind only a direct request.
+      // throw), so they're counted there; their ceilings bind only a direct request. So does
+      // -/profile, a stranger's view of /<login> and /agents/<login>, reached by rewrite.
       for (const f of files)
         if (
           !max.has(f) &&
           f !== "404.astro" &&
           f !== "429.astro" &&
-          f !== "500.astro"
+          f !== "500.astro" &&
+          f !== "-/profile/[...name].astro"
         )
           problems.push(
             `never requested: ${f} (request it at its worst case in tests/web/run.ts)`,
