@@ -1,0 +1,33 @@
+{
+  "now": 1800000000000,
+  "description": "A push grant whose digest is its body's lists' (packsDigest): repo and the engine pin this vector",
+  "self": "engine",
+  "packsScope": {
+    "read": [
+      "r7/1700000100000-a1.pack",
+      "r7/1700000150000-b2.pack"
+    ],
+    "keys": [
+      "r7/1700000100000-a1.pack",
+      "r7/1700000150000-b2.pack"
+    ],
+    "forget": [
+      "r7/1699999000000-old.pack"
+    ]
+  },
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsiZW5naW5lIl0sImV4cCI6MTgwMDAwMDYwMDAwMCwiaXNzIjoicmVwbyIsImtpZCI6ImsxIiwicmlkIjoiZml4dHVyZS0xIiwic3ViIjp7ImRpZ2VzdCI6IlNTTWgxYTdqRW9lLXh0VENCdVlYSDRLeHhITjBaZl9uTk4yMkFGQ2dQNm8iLCJmb3IiOjUsImtpbmQiOiJwYWNrcyIsInB1cnBvc2UiOiJwdXNoIiwicmVwbyI6InI3Iiwid3JpdGUiOiJyNy8ifSwidiI6Mn0.vSTyw7m9IC-c4rwLCt4IGcihJtvK30ezj9uZXzAZpvfuK4NPlY8_ugiQHHbpLUasT6xvm9U45VPT4qsSzim5DA"
+  },
+  "expect": {
+    "outcome": "opened",
+    "iss": "repo",
+    "claims": {
+      "kind": "packs",
+      "purpose": "push",
+      "for": 5,
+      "repo": "r7",
+      "write": "r7/",
+      "digest": "SSMh1a7jEoe-xtTCBuYXH4KxxHN0Zf_nNN22AFCgP6o"
+    }
+  }
+}
