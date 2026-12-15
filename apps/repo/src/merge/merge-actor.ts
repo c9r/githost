@@ -3,19 +3,22 @@
 //   coalesced per pull by its mark. At most 3 subrequests: the engine, the directory's one batch,
 //   and the Tenant's team lookup.
 // - merge/base: a base branch moved; pages its open pulls into merge/compute.
-// - merge/auto: a pull with auto-merge may be ready; merges it through plat-actors' MergePath.
+// - merge/auto: a pull with auto-merge may be ready; merges it through MergePath as its enabler.
 // - merge/sweep: auto-merge's kept versions past the restore window, a bounded page a step.
 //
 // The engine fails two ways (engine-port.ts): a refusal is an answer, recorded and shown; a
 // transient failure throws, and the queue retries it. A throw records nothing, so the pull's facts
 // stay empty ("checking…") rather than guessed.
-import type { CodeActions } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Repo from "../repo/repo.ts";
+import { HttpError } from "@githost/lib/http-error";
+import * as PullsSql from "../pulls/pulls-sql.ts";
+import { actingOf } from "../repo/acting.ts";
+import { BRANCH_LOCKED, canStill } from "../repo/can.ts";
+import { computeNow } from "./merge-compute.ts";
 import * as MergeOps from "./merge-ops.ts";
-import * as MergeOwners from "./merge-owners.ts";
-import type * as Merge from "./merge.ts";
+import * as MergePath from "./merge-path.ts";
 
 /** Retry a failed sweep after an hour: nothing is lost meanwhile, versions only wait longer. */
 const SWEEP_RETRY_MS = 3_600_000;
@@ -47,132 +50,70 @@ type MergeMessage =
   | MergeAutoMessage
   | MergeSweepMessage;
 
-type Mergeability = CodeActions["mergeability"]["answer"];
-
-function methodOf(
-  state: Mergeability["merge"],
-  why: string,
-): Merge.MethodState {
-  if (state === undefined)
-    return { state: "unavailable", reason: why, conflicts: [] };
-  return {
-    state: state.state,
-    reason: state.reason ?? null,
-    conflicts: state.conflicts,
-  };
-}
-
-/** A refusal (422: the merge base is too far) is recorded as every method unavailable, with why. */
-function refusedMethods(message: string): Merge.Methods {
-  const no: Merge.MethodState = {
-    state: "unavailable",
-    reason: message,
-    conflicts: [],
-  };
-  return { merge: no, squash: no, rebase: no };
-}
-
-/** The engine's owners resolved through the directory and the Tenant: at most 2 subrequests. */
-async function ownersOf(
-  context: Repo.Context,
-  owners: Mergeability["owners"],
-): Promise<Merge.Owners | null> {
-  if (owners === undefined) return null;
-  const names = MergeOwners.namesToResolve(owners);
-  if (names === null) return MergeOwners.unresolvable(owners);
-  if (names.length === 0)
-    return MergeOwners.resolveOwners(
-      owners,
-      { owner: null, ids: new Map() },
-      [],
-    );
-  const ownerId = context.entity.ownerId;
-  const found = await context.ports.directory.codeOwners(ownerId, names);
-  const slugs = MergeOwners.teamSlugs(names, found);
-  if (slugs === null) return MergeOwners.unresolvable(owners);
-  const teams =
-    slugs.length === 0
-      ? []
-      : await context.ports.tenant.teamIds(ownerId, slugs);
-  return MergeOwners.resolveOwners(owners, found, teams);
-}
-
 /**
  * merge/compute. May be dropped: its mark is cleared as it starts, so the next cause (a push, a
  * base move) queues another, and a throw (the engine unreachable) leaves the facts unknown.
  */
-async function receiveMergeCompute(
+function receiveMergeCompute(
   access: Repo.ContextAccess,
   message: MergeComputeMessage,
 ): Promise<void> {
-  const { context } = access;
-  const params = MergeOps.computeParams(access, message.number);
-  if (params === null) return;
-  const answer = await context.ports.engine.code(
-    "mergeability",
-    {
-      ours: params.tip,
-      theirs: params.head,
-      owners: params.owners,
-      size: true,
-    },
-    "code",
-  );
-  if (!answer.ok) {
-    MergeOps.recordCheck(
-      access,
-      message.number,
-      {
-        head: params.head,
-        tip: params.tip,
-        methods: refusedMethods(answer.message),
-        owners: null,
-        at: Date.now(),
-      },
-      null,
-    );
-    return;
-  }
-  const value = answer.value;
-  const owners = params.owners ? await ownersOf(context, value.owners) : null;
-  const why = "not computed";
-  MergeOps.recordCheck(
-    access,
-    message.number,
-    {
-      head: params.head,
-      tip: params.tip,
-      methods: {
-        merge: methodOf(value.merge, why),
-        squash: methodOf(value.squash, why),
-        rebase: methodOf(value.rebase, why),
-      },
-      owners,
-      at: Date.now(),
-    },
-    value.size ?? null,
-  );
+  return computeNow(access, message.number);
 }
 
 /**
- * merge/auto. Asks the gate as the auto-merge's enabler; when it passes, the merge goes through
- * plat-actors' MergePath (the gate again, the engine's merge, one transaction for the ref and the
- * pull), which isn't in the Domain yet: until then a due auto-merge waits, logged, for the next
- * cause. A refusal (a hook's lines, or the enabler's path grants) turns auto-merge off with why
- * (MergeOps.autoMergeRefused).
+ * merge/auto: when the gate passes for anyone, merge through MergePath as the auto-merge's enabler,
+ * judged as they stand now (canStill: their role, their grant, the base's protection), with no
+ * bypass: auto-merge waits for the rule, as GitHub's does. A refusal the enabler can't wait out
+ * (their path grants, their access gone) turns auto-merge off with why; a moved head or base, or a
+ * gate that closed again, waits for the next cause. A transient failure throws and is dropped (the
+ * next cause queues another attempt).
  */
-function receiveMergeAuto(
+async function receiveMergeAuto(
   access: Repo.ContextAccess,
   message: MergeAutoMessage,
 ): Promise<void> {
   const due = MergeOps.attemptDue(access, message.number);
-  if (due === null) return Promise.resolve();
-  // TODO(plat-actors MergePath): `await MergePath.merge(context, acting of due.auto.enabledBy,
-  // pull, due.auto.method)`; on a Merge.Refusal (hooks or paths) call MergeOps.autoMergeRefused.
-  console.info(
-    `merge/auto: pull ${String(message.number)} is ready to merge; MergePath isn't wired yet`,
+  if (due === null) return;
+  const { auto } = due;
+  const now = Date.now();
+  const pull = PullsSql.selectRow(access.context.sql, message.number);
+  if (pull === undefined) return;
+  // A base that merges through a queue: auto-merge enters it as its enabler (GitHub's behavior),
+  // judged as can() answers them now, and the queue judges readiness (a head behind the base is
+  // the queue's to build on). Not ready yet, or full: auto-merge stays on for the next cause.
+  if (MergeQueueOps.hasQueue(access.context.sql, pull.baseRef)) {
+    const queued = MergeOps.attemptQueued(access, message.number);
+    if (queued === null) return;
+    const enabler = await enablerOf(access, message.number, pull.baseRef, now);
+    return;
+  }
+  const out = await MergePath.merge(
+    access,
+    {
+      acting: actingOf(access, answer),
+      bypass: false,
+      paths: answer.paths,
+    },
+    message.number,
+    {
+      method: auto.method,
+      commitTitle: auto.commitTitle ?? undefined,
+      commitMessage: auto.commitMessage ?? undefined,
+    },
   );
-  return Promise.resolve();
+  if (out.ok) return;
+  if (out.type === "paths" || out.type === "over-limit")
+    MergeOps.autoMergeRefused(
+      access,
+      message.number,
+      { refused: "paths", reason: out.message },
+      Date.now(),
+    );
+  else
+    console.info(
+      "merge/auto: pull " + String(message.number) + " waits: " + out.message,
+    );
 }
 
 /** merge/sweep: one step. Never lets a throw out; the sweep's mark stays set, so it reschedules. */
@@ -231,8 +172,8 @@ const mergePolicies: Queue.Policies<MergeMessage> = {
   },
   "merge/auto": {
     kind: "may-be-dropped",
-    why: "Queued when a pull with auto-merge may have become mergeable (a check, a review, a compute), coalesced by its mark: a lost attempt waits for the next such cause. MergePath's engine merge and its push hooks.",
-    cost: 2,
+    why: "Queued when a pull with auto-merge may have become mergeable (a check, a review, a compute), coalesced by its mark: a lost attempt waits for the next such cause. can() as the enabler 1, then MergePath's ≤8 (merge-path.ts).",
+    cost: 9,
   },
   "merge/sweep": {
     kind: "must-not-be-lost",

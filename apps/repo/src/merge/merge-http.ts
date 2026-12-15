@@ -18,6 +18,7 @@ import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchPath, matchRoute, requireAccepted } from "../route-guard.ts";
 import * as MergeOps from "./merge-ops.ts";
+import * as MergePath from "./merge-path.ts";
 import { MERGE_ROUTES } from "./merge-routes.ts";
 import type * as Merge from "./merge.ts";
 
@@ -31,6 +32,34 @@ function parseAutoMerge(body: unknown): Merge.AutoMergeEnable {
     commitTitle: Parse.optStr(b["commitTitle"], "commitTitle"),
     commitMessage: Parse.optStr(b["commitMessage"], "commitMessage"),
   };
+}
+
+/** PUT /pulls/:n/merge's body: the method defaults to a merge commit, as GitHub's. */
+function parseMerge(body: unknown): Merge.Request {
+  const b = Parse.record(body ?? {});
+  const sha = Parse.optStr(b["sha"], "sha");
+  if (sha !== undefined && !/^[0-9a-f]{40}$/.test(sha))
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: "sha must be a 40-hex commit id",
+    });
+  return {
+    method:
+      b["method"] === undefined
+        ? "merge"
+        : Parse.oneOf(METHODS, b["method"], "method"),
+    commitTitle: Parse.optStr(b["commitTitle"], "commitTitle"),
+    commitMessage: Parse.optStr(b["commitMessage"], "commitMessage"),
+    sha,
+  };
+}
+
+/** A merge's answer: 200 with what was done, or the refusal's status with its body. */
+function mergeAnswer(out: Merge.Done | Merge.Refused): Response {
+  if (out.ok) return json(out);
+  const { ok: _ok, status, ...body } = out;
+  return json(body, status);
 }
 
 /** Whether `path` is one of this table's, whatever the method (the Domain routes it here). */
@@ -70,6 +99,22 @@ async function routeMerge(
           access,
           MergeOps.whoOf(readerOf(access, answer), answer),
           number,
+        ),
+      );
+    }
+    case "PUT /pulls/:number(\\d+)/merge": {
+      const req = parseMerge(await readBody(request));
+      const answer = await can(access, "pulls:merge", { ref });
+      return mergeAnswer(
+        await MergePath.merge(
+          access,
+          {
+            acting: actingOf(access, answer),
+            bypass: answer.bypass !== null,
+            paths: answer.paths,
+          },
+          number,
+          req,
         ),
       );
     }

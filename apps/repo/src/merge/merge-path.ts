@@ -1,0 +1,445 @@
+// MergePath: the one merge that PUT /pulls/:n/merge and merge/auto share, so they can't drift
+// (ported from the gateway's pulls/merge.ts mergePullNow). In order:
+// 1. prepare: the pull, the method the repository allows, the head the caller saw (`sha`), and the
+//    gate over the Domain's own rows;
+// 2. when the gate's mergeability isn't for this head and base tip, compute it now (merge-compute.ts),
+//    and when the caller is path-limited, read the change's paths (one engine dry run);
+// 3. the payer's Tenant reserves, and a pack key is held as a receive (so a pack the engine writes
+//    and nothing records is garbage when its receive expires);
+// 4. the engine merges, writing the result's pack;
+// 5. one transaction: the base and head unmoved, the gate again, the base's ref update (RefsOps.apply,
+//    the one door), the pack, the settle, and the pull merged (PullsOps.recordMerged).
+// A base with no branch is the gate's blocker ("no base branch"), so the engine always merges.
+//
+// Subrequests, a fixed bound: can() 1, compute ≤3, the paths' dry run ≤1, the Tenant's reserve 1, the
+// directory's logins 1, the engine's merge 1. ≤8.
+//
+// Not here yet, each plainly: push hooks (Repo has no hook registration yet; git-receive.ts skips them
+// the same way), and a rebase's rewritten commits for provenance.
+import { HttpError } from "@githost/lib/http-error";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
+import { storageKey } from "../git/git-fetch.ts";
+import type * as Issues from "../issues/issues.ts";
+import * as PacksActor from "../packs/packs-actor.ts";
+import * as PacksSql from "../packs/packs-sql.ts";
+import * as PullsOps from "../pulls/pulls-ops.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
+import type * as Pulls from "../pulls/pulls.ts";
+import { ZERO_OID } from "../refs/refs.ts";
+import * as RefsOps from "../refs/refs-ops.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
+import type { PathGate } from "../repo/path-gate.ts";
+import { REQUEST_GRANT_MS } from "../repo/mint.ts";
+import type * as Repo from "../repo/repo.ts";
+import * as IssuesSql from "../issues/issues-sql.ts";
+import { computeNow } from "./merge-compute.ts";
+import * as MergeOps from "./merge-ops.ts";
+import type * as Merge from "./merge.ts";
+
+/** Changed paths a path check reads at most; past them, a path-limited merger fails closed. */
+const PATHS_CHECKED = 10_000;
+
+const HEAD_MOVED = "Head branch was modified. Review and try the merge again.";
+const BASE_MOVED = "Base branch was modified. Try the merge again.";
+
+/** Who merges: the acting account, whether it bypasses the base's rule, and its path limits. */
+interface MergeAs {
+  readonly acting: Issues.Acting;
+  readonly bypass: boolean;
+  readonly paths: PathGate;
+}
+
+/** The base and head a merge judged, and the gate it passed. */
+interface Prepared {
+  readonly baseRef: string;
+  readonly head: Repo.Oid;
+  readonly tip: Repo.Oid | null;
+  readonly title: string;
+  readonly author: Repo.Actor;
+}
+
+/** What the engine (or a fast-forward) made: the base's new tip, and the pack to record. */
+interface Made {
+  readonly oid: Repo.Oid;
+  readonly method: Merge.Done["method"];
+  readonly pack: { readonly objects: number; readonly bytes: number } | null;
+}
+
+function refused(
+  status: number,
+  type: Merge.Refused["type"],
+  message: string,
+  more: Partial<Merge.Refused> = {},
+): Merge.Refused {
+  return { ok: false, status, type, message, ...more };
+}
+
+const fullRef = (ref: string): string =>
+  ref.startsWith("refs/") ? ref : "refs/heads/" + ref;
+
+/** The pull, the method and the head, and the gate as it stands: rows only. */
+function prepare(
+  access: Repo.ContextAccess,
+  as: MergeAs,
+  number: number,
+  req: Merge.Request,
+): Prepared | Merge.Refused {
+  const { sql, entity } = access.context;
+  const pull = PullsSql.selectRow(sql, number);
+  const issue = IssuesSql.selectRow(sql, number);
+  if (pull === undefined || issue === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "pull request " + String(number) + " not found",
+    });
+  if (pull.mergedAt !== null || issue.state !== "open")
+    return refused(405, "not-mergeable", "Pull Request is not mergeable");
+  if (!MergeOps.allowedMethods(entity).includes(req.method))
+    return refused(
+      405,
+      "not-mergeable",
+      "Merge method " + req.method + " is not allowed on this repository",
+    );
+  if (req.sha !== undefined && req.sha !== pull.headOid)
+    return refused(409, "conflict", HEAD_MOVED);
+  return {
+    baseRef: pull.baseRef,
+    head: pull.headOid,
+    tip: RefsSql.select(sql, fullRef(pull.baseRef))?.oid ?? null,
+    title: issue.title,
+    author: { accountId: issue.authorId, ownerId: issue.authorOwnerId },
+  };
+}
+
+/** The gate's blockers for `as`, or null when it passes. */
+function blocked(
+  access: Repo.ContextAccess,
+  as: MergeAs,
+  number: number,
+): Merge.Refused | null {
+  const g = MergeOps.gate(
+    access,
+    { acting: as.acting, bypass: as.bypass },
+    number,
+  );
+  return g.blockers.length === 0
+    ? null
+    : refused(405, "not-mergeable", "protected branch", {
+        blockers: g.blockers,
+      });
+}
+
+/** A path-limited merger's check of the change's paths: one dry run, or none when not needed. */
+async function pathsRefusal(
+  access: Repo.ContextAccess,
+  as: MergeAs,
+  pre: Prepared,
+): Promise<Merge.Refused | null> {
+  const ref = fullRef(pre.baseRef);
+  if (!as.paths.needed(ref)) return null;
+  let paths: readonly string[] = [];
+  let complete = false;
+  if (pre.tip !== null) {
+    const r = await access.context.ports.engine.code(
+      "mergeability",
+      { ours: pre.tip, theirs: pre.head, methods: [], paths: PATHS_CHECKED },
+      "code",
+    );
+    if (!r.ok)
+      return refused(r.status === 422 ? 422 : 503, "unavailable", r.message);
+    if (r.value.paths !== undefined) {
+      paths = r.value.paths.paths;
+      complete = !r.value.paths.truncated;
+    }
+  }
+  const ok = as.paths.check(ref, paths, complete);
+  return ok.ok ? null : refused(403, "paths", ok.reason);
+}
+
+/** A git identity for an account: its login, and the host's noreply address with its id. */
+function identityOf(
+  login: string,
+  id: Repo.AccountId,
+  host: string,
+): { readonly name: string; readonly email: string } {
+  return {
+    name: login,
+    email: String(id) + "+" + login.replace(/\//g, ".") + "@noreply." + host,
+  };
+}
+
+function noreplyHost(origin: string): string {
+  try {
+    return new URL(origin).hostname.toLowerCase();
+  } catch {
+    return "localhost";
+  }
+}
+
+/** The merge commit's message, as GitHub writes it. */
+function messageOf(
+  req: Merge.Request,
+  number: number,
+  title: string,
+  baseRef: string,
+  merger: string,
+): string {
+  if (req.method === "squash")
+    return (
+      (
+        (req.commitTitle ?? title + " (#" + String(number) + ")") +
+        "\n\n" +
+        (req.commitMessage ?? "")
+      ).trimEnd() + "\n"
+    );
+  return (
+    (req.commitTitle ??
+      "Merge pull request #" + String(number) + ": " + title) +
+    "\n\n" +
+    (req.commitMessage ??
+      "Into " +
+        baseRef.replace(/^refs\/heads\//, "") +
+        ", merged by " +
+        merger +
+        ".") +
+    "\n"
+  );
+}
+
+/**
+ * Merge pull `number` as `as`, who may already merge into its base (can()'s pulls:merge with the
+ * base's ref). A refusal is an answer (Merge.Refused); a transient failure (the engine or the
+ * Tenant unreachable) throws.
+ */
+async function mergePull(
+  access: Repo.ContextAccess,
+  as: MergeAs,
+  number: number,
+  req: Merge.Request,
+): Promise<Merge.Done | Merge.Refused> {
+  const { context } = access;
+  let pre = prepare(access, as, number, req);
+  if ("ok" in pre) return pre;
+  // The gate reads mergeability for this head and tip; when it's stale, compute it now.
+  const first = MergeOps.gate(
+    access,
+    { acting: as.acting, bypass: as.bypass },
+    number,
+  );
+  if (!first.checked && pre.tip !== null) {
+    await computeNow(access, number);
+    pre = prepare(access, as, number, req);
+    if ("ok" in pre) return pre;
+  }
+  const gate = blocked(access, as, number);
+  if (gate !== null) return gate;
+  // The gate blocks a missing base; this keeps the engine's `ours` a commit if that ever changes.
+  if (pre.tip === null)
+    return refused(405, "not-mergeable", "the base branch doesn't exist");
+  const paths = await pathsRefusal(access, as, pre);
+  if (paths !== null) return paths;
+
+  const repo = context.entity;
+  const held = await context.ports.tenant.reserve(repo.tenantId, {
+    repoId: repo.repoId,
+    bytes: 0,
+    use: "push",
+  });
+  if (!held.ok) return refused(403, "over-limit", held.message);
+  const now = Date.now();
+  const id = crypto.randomUUID();
+  const key =
+    storageKey(repo.repoId) +
+    "/" +
+    String(now) +
+    "-" +
+    crypto.randomUUID() +
+    ".pack";
+  const exp = now + REQUEST_GRANT_MS;
+  context.storage.transactionSync(() => {
+    PacksSql.insertReceive(context.sql, {
+      id,
+      packKey: key,
+      reservation: held.reservationId,
+      exp,
+    });
+    QueueSql.enqueue<PacksActor.ReceiveExpireMessage>(
+      context.sql,
+      { type: "packs/receive-expire", id },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: exp },
+    );
+  });
+
+  const made = await engineMerge(access, as, number, req, pre, key);
+  return apply(access, as, number, req, pre, id, made);
+}
+
+/** The engine's merge of the head into the base tip, its pack written under `key`. */
+async function engineMerge(
+  access: Repo.ContextAccess,
+  as: MergeAs,
+  number: number,
+  req: Merge.Request,
+  pre: Prepared,
+  key: string,
+): Promise<Made | Merge.Refused> {
+  const { context } = access;
+  const merger = as.acting.actor.accountId;
+  const author = pre.author.accountId;
+  const logins = await context.ports.directory.logins([merger, author]);
+  const host = noreplyHost(context.env.PUBLIC_ORIGIN);
+  const mergerLogin = logins.get(merger) ?? "githost";
+  const committer = identityOf(mergerLogin, merger, host);
+  const authorLogin = logins.get(author);
+  const r = await context.ports.engine.code(
+    "merge",
+    {
+      key,
+      ours: pre.tip ?? ZERO_OID, // never null: mergePull refused it
+      theirs: pre.head,
+      method: req.method,
+      // GitHub's "merge" always makes a merge commit; a rebase fast-forwards when it can.
+      fastForward: req.method === "rebase",
+      dryRun: false,
+      message: messageOf(req, number, pre.title, pre.baseRef, mergerLogin),
+      ...committer,
+      ...(authorLogin === undefined
+        ? {}
+        : { author: identityOf(authorLogin, author, host) }),
+      // The host's clock (the ref log's and events'), not the engine machine's.
+      now: Math.floor(Date.now() / 1000),
+    },
+    "push",
+  );
+  if (!r.ok)
+    return refused(
+      r.status === 422 || r.status === 409 ? r.status : 503,
+      "unavailable",
+      r.message,
+    );
+  const out = r.value;
+  if (out.method === "up-to-date" || out.method === "fast-forward")
+    return { oid: out.oid, method: "fast-forward", pack: null };
+  if (out.conflicts.length > 0 && out.pack === undefined)
+    return refused(405, "not-mergeable", "Pull Request is not mergeable", {
+      conflicts: out.conflicts,
+    });
+  if (out.method !== req.method)
+    return refused(
+      422,
+      "unavailable",
+      "merge method " + req.method + " is not supported by this engine yet",
+    );
+  return {
+    oid: out.oid,
+    method: out.method,
+    pack:
+      out.pack === undefined || out.pack.objects === 0
+        ? null
+        : { objects: out.pack.objects, bytes: out.pack.bytes },
+  };
+}
+
+/**
+ * One transaction: the receive taken, the base and head as prepared, the gate again, the ref update,
+ * the pack and its settle, the pull merged. A refusal here ends the receive (its pack garbage, its
+ * reservation released) and commits that, so nothing is thrown inside.
+ */
+function apply(
+  access: Repo.ContextAccess,
+  as: MergeAs,
+  number: number,
+  req: Merge.Request,
+  pre: Prepared,
+  id: string,
+  made: Made | Merge.Refused,
+): Merge.Done | Merge.Refused {
+  const { context } = access;
+  const { sql } = context;
+  return context.storage.transactionSync((): Merge.Done | Merge.Refused => {
+    const now = Date.now();
+    const receive = PacksSql.takeReceive(sql, id);
+    if (receive === undefined)
+      return refused(409, "conflict", "this merge took too long; try it again");
+    const end = (r: Merge.Refused, reason: string): Merge.Refused => {
+      PacksActor.expireReceive(context, receive, reason, now);
+      return r;
+    };
+    if ("ok" in made) return end(made, "merge refused");
+    const pull = PullsSql.selectRow(sql, number);
+    if (pull === undefined || pull.headOid !== pre.head)
+      return end(refused(409, "conflict", HEAD_MOVED), "head moved");
+    if (pull.mergedAt !== null)
+      return end(
+        refused(405, "not-mergeable", "Pull Request is not mergeable"),
+        "already merged",
+      );
+    const tip = RefsSql.select(sql, fullRef(pre.baseRef))?.oid ?? null;
+    if (tip !== pre.tip)
+      return end(refused(409, "conflict", BASE_MOVED), "base moved");
+    const gate = blocked(access, as, number);
+    if (gate !== null) return end(gate, "gate refused");
+    if (made.oid !== tip) {
+      const [result] = RefsOps.apply(
+        access,
+        [
+          {
+            name: fullRef(pre.baseRef),
+            old: tip ?? ZERO_OID,
+            new: made.oid,
+            forced: false,
+          },
+        ],
+        {
+          by: as.acting.actor,
+          kind: as.acting.actor.ownerId === null ? "user" : "agent",
+          reason: "merge",
+          session: null,
+          chain: [],
+        },
+        now,
+        true,
+      );
+      if (result?.ok !== true)
+        return end(
+          refused(409, "conflict", result?.reason ?? BASE_MOVED),
+          "ref refused",
+        );
+    }
+    if (made.pack === null) {
+      PacksSql.insertGarbage(sql, receive.packKey, "no pack written", now);
+      PacksActor.enqueueSettle(context, receive, 0);
+    } else {
+      PacksSql.insert(
+        sql,
+        {
+          key: receive.packKey,
+          objects: made.pack.objects,
+          bytes: made.pack.bytes,
+          // Its objects may repeat the packs it was merged from: counted as duplicating.
+          duplicates: 1,
+          agent: String(as.acting.actor.accountId),
+          cut: null,
+          merged: null,
+        },
+        null,
+        now,
+      );
+      PacksActor.enqueueSettle(context, receive, made.pack.bytes);
+    }
+    const merged: Pulls.Merged = {
+      at: now,
+      by: as.acting.actor,
+      oid: made.oid,
+      method: req.method,
+    };
+    PullsOps.recordMerged(access, as.acting, number, merged);
+    MergeOps.merged(access, number);
+    return { ok: true, oid: made.oid, method: made.method, merged: true };
+  });
+}
+
+export type { MergeAs as As };
+export { mergePull as merge, PATHS_CHECKED };
