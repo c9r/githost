@@ -12,8 +12,8 @@ export interface RepoFacts {
   readonly visibility: "public" | "private" | "internal";
   readonly description: string | null;
   readonly homepage: string | null;
-  /** A branch name (a `refs/heads/` prefix is taken off). */
-  readonly defaultBranch: string;
+  /** A branch name (a `refs/heads/` prefix is taken off); null for an empty repository, as GitHub. */
+  readonly defaultBranch: string | null;
   readonly parentId: number | null;
   readonly settings: {
     readonly hasIssues: boolean;
@@ -95,7 +95,10 @@ export function repoShape(r: RepoFacts, s: RepoShaping) {
     disabled: false,
     visibility: r.visibility,
     topics: [],
-    default_branch: r.defaultBranch.replace(/^refs\/heads\//, ""),
+    default_branch:
+      r.defaultBranch === null
+        ? null
+        : r.defaultBranch.replace(/^refs\/heads\//, ""),
     created_at: iso(r.createdAt),
     updated_at: iso(r.updatedAt),
     pushed_at: iso(r.pushedAt),

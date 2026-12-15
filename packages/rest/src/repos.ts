@@ -34,7 +34,8 @@ export interface RepoMoved {
 
 /**
  * `GET /repos/:owner/:repo`. A name that redirects answers RepoMoved, but only once the Repo has
- * answered too, so an old name never reveals the new one to a caller who can't read it.
+ * answered too, so an old name never reveals the new one to a caller who can't read it. An empty
+ * repository's default branch is null, as GitHub's; its protected ref patterns are ours.
  * Calls: directory repoByName, then the Repo's GET / (2).
  */
 export async function getRepo(
@@ -54,12 +55,16 @@ export async function getRepo(
     };
   return {
     redirected: false,
-    repository: repoShape(view.repo, {
-      origin: deps.origin,
-      owner: { id: d.ownerId, login: d.owner, type: d.ownerType },
-      role: view.permission,
-      cloneUrl: cloneUrl(deps.origin, d.owner, d.name),
-    }),
+    repository: repoShape(
+      view.empty ? { ...view.repo, defaultBranch: null } : view.repo,
+      {
+        origin: deps.origin,
+        owner: { id: d.ownerId, login: d.owner, type: d.ownerType },
+        role: view.permission,
+        cloneUrl: cloneUrl(deps.origin, d.owner, d.name),
+        protectedRefs: view.protectedRefs,
+      },
+    ),
     version: view.repo.version,
   };
 }

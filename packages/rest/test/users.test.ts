@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { AGENTS_FIXTURES } from "@githost/auth/fixtures/agents";
 import { HttpError } from "@githost/lib/http-error";
 import { BOUNDS, accountRepos, getUser, userRepos } from "../src/users.ts";
 import {
@@ -8,6 +9,7 @@ import {
   MONA,
   ORG,
   ORIGIN,
+  SCOUT,
   SECRET,
   WEB,
   mona,
@@ -38,7 +40,7 @@ void describe("getUser", () => {
     assert.equal("viewer_role" in o, false);
     within(counts, BOUNDS.getUser, 2);
   });
-  void it("resolves an owned agent by owner/name on its owner's Account", async () => {
+  void it("resolves an owned agent by owner/name, with its tree as auth shows it to the far", async () => {
     const { deps, counts } = world();
     const a = await getUser(deps, "mona/helper");
     assert.equal(a.login, "mona/helper");
@@ -48,7 +50,112 @@ void describe("getUser", () => {
       login: "mona",
       type: "User",
     });
-    within(counts, BOUNDS.getUser, 3);
+    // auth's far tree: its creator and chain named, no grant and no narrowings.
+    assert.deepEqual("creator" in a ? a.creator : undefined, {
+      login: "mona",
+      id: MONA,
+    });
+    assert.deepEqual("chain" in a ? a.chain : undefined, [
+      { login: "mona", id: MONA, type: "User" },
+    ]);
+    assert.equal("cascade" in a ? a.cascade : undefined, null);
+    assert.equal("stopped" in a ? a.stopped : undefined, null);
+    assert.equal("retired_at" in a, false);
+    assert.equal("grant" in a, false);
+    assert.equal("narrowed" in a, false);
+    assert.equal("narrowed_truncated" in a, false);
+    within(counts, BOUNDS.getUser, 5);
+  });
+  void it("shows its owner the near tree: the grant in the gateway's wire names", async () => {
+    const { deps, counts } = world(mona);
+    const a = await getUser(deps, "mona/helper");
+    assert.deepEqual("grant" in a ? a.grant : undefined, {
+      permissions: { contents: "read" },
+      repositories: "all",
+      refs: null,
+      paths: null,
+      expires_at: null,
+    });
+    assert.deepEqual("narrowed" in a ? a.narrowed : undefined, []);
+    assert.equal("narrowed_truncated" in a, false);
+    within(counts, BOUNDS.getUser, 5);
+  });
+  void it("names a near tree's repositories, agents and limiters in the one batch", async () => {
+    const near = AGENTS_FIXTURES.treeNear.answer;
+    const at = Date.UTC(2026, 0, 3);
+    const { deps, counts } = world(mona, {
+      nearTree: {
+        ...near,
+        creatorId: SCOUT,
+        // The agent's creator, then the creator's: an agent the index hasn't is left out.
+        chain: [SCOUT, AGENT + 99, MONA],
+        retiredAt: at,
+        cascade: {
+          kind: "retire",
+          startedAt: at,
+          phase: "work",
+          childrenMoved: 2,
+          itemsHanded: 1,
+        },
+        stopped: { reason: "creator_left", orgId: ORG },
+        grant: {
+          grant: {
+            scopes: { contents: "write" },
+            repos: [WEB, 1998],
+            refs: ["refs/heads/main"],
+            paths: null,
+            expiresAt: at,
+          },
+          version: 3,
+        },
+        narrowed: [
+          { repoId: DOCS, was: "write", now: "read", byId: SCOUT, at },
+        ],
+        narrowedMore: true,
+      },
+    });
+    const a = await getUser(deps, "mona/helper");
+    const when = "2026-01-03T00:00:00Z";
+    assert.deepEqual("creator" in a ? a.creator : undefined, {
+      login: "mona/scout",
+      id: SCOUT,
+    });
+    assert.deepEqual("chain" in a ? a.chain : undefined, [
+      { login: "mona/scout", id: SCOUT, type: "Bot" },
+      { login: "mona", id: MONA, type: "User" },
+    ]);
+    assert.equal("retired_at" in a ? a.retired_at : undefined, when);
+    assert.deepEqual("cascade" in a ? a.cascade : undefined, {
+      kind: "retire",
+      started_at: when,
+      remaining: { phase: "work", children_moved: 2, items_handed: 1 },
+    });
+    assert.deepEqual("stopped" in a ? a.stopped : undefined, {
+      reason: "creator_left",
+      org: "octo-org",
+    });
+    // A repository the directory no longer names is `#id`, as the gateway's grantJson wrote it.
+    assert.deepEqual("grant" in a ? a.grant : undefined, {
+      permissions: { contents: "write" },
+      repositories: ["hubber/web", "#1998"],
+      refs: ["refs/heads/main"],
+      paths: null,
+      expires_at: when,
+    });
+    assert.deepEqual("narrowed" in a ? a.narrowed : undefined, [
+      {
+        repository: "octo-org/docs",
+        was: "write",
+        now: "read",
+        limited_by: "mona/scout",
+        at: when,
+      },
+    ]);
+    assert.equal(
+      "narrowed_truncated" in a ? a.narrowed_truncated : undefined,
+      true,
+    );
+    within(counts, BOUNDS.getUser, 5);
   });
   void it("is 404 for a login the directory doesn't have, after one query", async () => {
     const { deps, counts } = world();

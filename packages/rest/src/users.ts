@@ -6,15 +6,16 @@
 
 import { getAccount } from "@githost/auth/account-client";
 import type { View as AccountView } from "@githost/auth/account";
-import { resolveAgent } from "@githost/auth/agents-client";
+import { getTree, resolveAgent } from "@githost/auth/agents-client";
 import { accountsByIds } from "@githost/directory/read";
 import { orgShape } from "@githost/github-shapes/orgs";
 import { repoListShape } from "@githost/github-shapes/repos";
-import { iso, textOrNull } from "@githost/github-shapes/time";
+import { textOrNull } from "@githost/github-shapes/time";
 import { fullUser, type Account } from "@githost/github-shapes/users";
 import { repos as readRepos } from "@githost/repo/reads";
 import type { Deps } from "./deps.ts";
 import { tenantRepoPage } from "./listing.ts";
+import { agentTree } from "./tree.ts";
 import {
   accountNamed,
   cloneUrl,
@@ -33,7 +34,7 @@ import {
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
-  getUser: 3,
+  getUser: 5,
   userRepos: 2,
   accountRepos: 2,
 } as const;
@@ -55,26 +56,31 @@ async function agentNamed(deps: Deps, owner: string, name: string) {
 
 /**
  * `GET /users/:username`: a person's full user, an organization as the gateway answers it here
- * (its non-member view), or an owned agent by `owner/name` (our `retired_at` when it's retired).
- * Calls: directory accountByLogin, then auth getAccount (2); for an agent, directory
- * accountByLogin of the owner, auth resolveAgent on the owner, auth getAccount (3).
+ * (its non-member view), or an owned agent by `owner/name` with its tree (tree.ts). Calls:
+ * directory accountByLogin, then auth getAccount (2); for an agent, directory accountByLogin of
+ * the owner, auth resolveAgent on the owner, then auth getAccount (the profile: the tree has none)
+ * and getTree on the agent together, then the directory batch of the tree's names (5).
  */
 export async function getUser(deps: Deps, login: string) {
   if (login.includes("/")) {
     const parts = splitAgentLogin(login);
     if (parts === undefined) throw notFound();
     const { owner, key } = await agentNamed(deps, parts.owner, parts.name);
-    const view = await getAccount(deps.auth, { accountId: key.accountId });
-    const user = fullUser(deps.origin, {
-      id: key.accountId,
-      login: key.login,
-      type: "Bot",
-      owner: { login: owner.login, type: owner.type },
-      ...profileOf(view),
-    });
-    return view.retiredAt === null
-      ? user
-      : { ...user, retired_at: iso(view.retiredAt) };
+    const ref = { accountId: key.accountId };
+    const [view, tree] = await Promise.all([
+      getAccount(deps.auth, ref),
+      getTree(deps.auth, ref),
+    ]);
+    return {
+      ...fullUser(deps.origin, {
+        id: key.accountId,
+        login: key.login,
+        type: "Bot",
+        owner: { login: owner.login, type: owner.type },
+        ...profileOf(view),
+      }),
+      ...(await agentTree(deps, tree)),
+    };
   }
   const a = await accountNamed(deps, login);
   const view = await getAccount(deps.auth, { accountId: a.id });
