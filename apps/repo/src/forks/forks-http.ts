@@ -49,6 +49,34 @@ function parseSnapshot(body: Record<string, unknown>): Forks.SnapshotRequest {
   };
 }
 
+const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+
+/** POST /forks/synchronized's body, or 400. */
+function parseSynchronized(body: Record<string, unknown>): Forks.Synchronized {
+  const { head, ref, before, after, forced, by } = body;
+  if (
+    !isId(head) ||
+    typeof ref !== "string" ||
+    typeof before !== "string" ||
+    !OID.test(before) ||
+    typeof after !== "string" ||
+    !OID.test(after) ||
+    typeof forced !== "boolean"
+  )
+    return Parse.contract(
+      "synchronized takes {head, ref, before, after, forced, act}",
+    );
+  let actor: Repo.Actor | null = null;
+  if (by !== null && by !== undefined) {
+    if (typeof by !== "object") return Parse.contract("by must be an actor");
+    const { accountId, ownerId } = by as Record<string, unknown>;
+    if (!isId(accountId) || (ownerId !== null && !isId(ownerId)))
+      return Parse.contract("by must be {accountId, ownerId}");
+    actor = { accountId, ownerId };
+  }
+  return { head, ref, before, after, forced, by: actor };
+}
+
 async function routeForks(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -66,9 +94,19 @@ async function routeForks(
       const body = await readObject(request);
       const base = body["base"];
       const networkId = body["networkId"];
-      if (!isId(base) || !isId(networkId))
-        return Parse.contract("lend takes {base, networkId}");
-      return json(ForksOps.lend(access.context, base, networkId));
+      const track = body["track"] ?? null;
+      if (!isId(base) || !isId(networkId) || (track !== null && typeof track !== "string"))
+        return Parse.contract("lend takes {base, networkId, track?}");
+      return json(ForksOps.lend(access.context, base, networkId, track));
+    }
+    case "/forks/synchronized": {
+      return json(
+        ForksOps.synchronized(
+          access,
+          parseSynchronized(await readObject(request)),
+          now,
+        ),
+      );
     }
     case "/forks/refs": {
       const fork = Parse.queryInt(url, "fork");

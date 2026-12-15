@@ -1015,7 +1015,8 @@ function headMoved(
  * A ref write moved branch `branch` (RefsOps.apply, in its transaction): each open pull headed there
  * follows it (headMoved), at most PullsOps.MAX_TRACKING, the most a branch may head. The comments
  * the push outdates wait for the engine's paths, one pulls/outdate message for them all. A deleted
- * branch moves no head: its pulls keep their last one. Synchronous, no subrequest.
+ * branch moves no head: its pulls keep their last one. Synchronous, no subrequest. `headRepoId`: a
+ * fork's, when its push reached here through forks/synchronized.
  */
 function pushedHead(
   access: Repo.ContextAccess,
@@ -1023,12 +1024,13 @@ function pushedHead(
   by: Issues.Acting | null,
   push: MergeQueue.HeadPush,
   now: number,
+  headRepoId: number = access.context.entity.repoId,
 ): void {
   const { sql } = access.context;
   const moved: number[] = [];
   for (const number of PullsSql.selectOpenPullsWithHead(
     sql,
-    access.context.entity.repoId,
+    headRepoId,
     push.branch,
     PullsOps.MAX_TRACKING,
   )) {

@@ -452,7 +452,7 @@ function forksPort(env: Env): ForksPort.Port {
       if (!res.ok) throw await fromHttpErrorResponse(res);
       return await res.json<Forks.RefsPage>();
     },
-    async lend(headRepoId, baseRepoId, networkId) {
+    async lend(headRepoId, baseRepoId, networkId, track) {
       const res = await env.RepoDomain.getByName(storageKey(headRepoId)).fetch(
         "https://repo/forks/lend",
         {
@@ -461,7 +461,11 @@ function forksPort(env: Env): ForksPort.Port {
             Authorization: "Bearer " + (await seal("fork")),
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ base: baseRepoId, networkId }),
+          body: JSON.stringify({
+            base: baseRepoId,
+            networkId,
+            ...(track === null ? {} : { track }),
+          }),
         },
       );
       if (res.status === 403 || res.status === 404) {
@@ -470,6 +474,25 @@ function forksPort(env: Env): ForksPort.Port {
       }
       if (!res.ok) throw await fromHttpErrorResponse(res);
       return (await res.json<Forks.Lent>()).keys;
+    },
+    async synchronized(baseRepoId, body) {
+      const res = await env.RepoDomain.getByName(storageKey(baseRepoId)).fetch(
+        "https://repo/forks/synchronized",
+        {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + (await seal("fork")),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(body),
+        },
+      );
+      if (res.status === 404) {
+        await res.body?.cancel();
+        return "gone";
+      }
+      if (!res.ok) throw await fromHttpErrorResponse(res);
+      return await res.json<Forks.SynchronizedAnswer>();
     },
     async borrow(networkId, holder, keys) {
       await NetworkClient.borrow(

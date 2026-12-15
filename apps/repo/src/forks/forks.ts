@@ -67,6 +67,22 @@ interface ForkLent {
   readonly keys: readonly string[];
 }
 
+/** POST /forks/synchronized's body, from a head repository whose branch moved, to a base. */
+interface ForkSynchronized {
+  readonly head: number;
+  readonly ref: string;
+  readonly before: Repo.Oid;
+  readonly after: Repo.Oid;
+  readonly forced: boolean;
+  /** Who pushed, as the head's ref write recorded them; null for no one. */
+  readonly by: Repo.Actor | null;
+}
+
+/** Its answer: how many of the base's open pulls the branch heads (0: the head forgets the base). */
+interface ForkSynchronizedAnswer {
+  readonly open: number;
+}
+
 /** One of a repository's direct forks, as its list answers. */
 interface ForkVal {
   readonly repoId: number;
@@ -111,6 +127,8 @@ export type {
   ForkRefsPage as RefsPage,
   ForkSnapshot as Snapshot,
   ForkSnapshotRequest as SnapshotRequest,
+  ForkSynchronized as Synchronized,
+  ForkSynchronizedAnswer as SynchronizedAnswer,
   ForkVal as Val,
 };
 export { MAX_FORKS_PAGE, MAX_LENT_PACKS, MAX_REFS_PAGE };
