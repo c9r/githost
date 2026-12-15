@@ -41,9 +41,9 @@ type Mergeability = CodeActions["mergeability"]["answer"];
 type EngineMerge = CodeActions["merge"]["answer"];
 
 const CLEAN: Mergeability = {
-  merge: { state: "clean", conflicts: [] },
-  squash: { state: "clean", conflicts: [] },
-  rebase: { state: "clean", conflicts: [] },
+  merge: { state: "clean", conflicts: [], conflictsTotal: 0 },
+  squash: { state: "clean", conflicts: [], conflictsTotal: 0 },
+  rebase: { state: "clean", conflicts: [], conflictsTotal: 0 },
 };
 
 interface World {
@@ -175,6 +175,7 @@ const merged = (pack = true): Engine.Answer<EngineMerge> => ({
     method: "merge",
     oid: C,
     conflicts: [],
+    conflictsTotal: 0,
     rewritten: [],
     ...(pack ? { pack: { key: "k", objects: 3, bytes: 120 } } : {}),
   },
@@ -271,6 +272,7 @@ describe("MergePath", () => {
           method: "squash",
           oid: C,
           conflicts: [],
+          conflictsTotal: 0,
           rewritten: [],
           pack: { key: String(p["key"]), objects: 1, bytes: 10 },
         },
@@ -497,6 +499,7 @@ describe("MergePath", () => {
           method: "merge",
           oid: "",
           conflicts: ["README.md"],
+          conflictsTotal: 1,
           rewritten: [],
         },
       }));

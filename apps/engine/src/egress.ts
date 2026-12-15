@@ -15,13 +15,15 @@
 // is the path after /internal/.
 //
 // Every request carries the egress token EngineDomain minted for the call it serves
-// (egress-auth.ts): writes only under that call's repository, reads there or under a prefix the
-// call holds a read grant for (`x-githost-grant`).
+// (egress-auth.ts): writes only under that call's repository, and its lasting objects (packs/,
+// search/) only when the token says so (`p`: a push, a job, a merge); reads there or under a prefix
+// the call holds a read grant for (`x-githost-grant`).
 
 import type {
-  R2Bucket,
+  R2MultipartUpload,
   R2ObjectBody,
   R2UploadedPart,
+  ReadableStream,
 } from "@cloudflare/workers-types";
 import {
   type EgressClaims,
@@ -63,8 +65,17 @@ const json = (v: unknown, status = 200): Response =>
   Response.json(v, { status });
 
 /** What the egress needs: the bucket, the secrets its tokens derive from, and the start's repository. */
+/** The R2 calls the egress makes, as R2Bucket has them (and a test's fake can). */
+export interface EgressBucket {
+  get(key: string): Promise<R2ObjectBody | null>;
+  put(key: string, value: ReadableStream | null): Promise<unknown>;
+  delete(key: string): Promise<void>;
+  createMultipartUpload(key: string): Promise<{ uploadId: string }>;
+  resumeMultipartUpload(key: string, uploadId: string): R2MultipartUpload;
+}
+
 export interface EgressContext {
-  packs: R2Bucket;
+  packs: EgressBucket;
   secrets: EngineSecrets;
   /** The repository this Container start serves (the entrypoint's props); undefined: any. */
   repo: string | undefined;
@@ -90,13 +101,19 @@ export async function egress(
     !/^\/internal\/(packs|search|imports)\//.test(url.pathname)
   )
     return forbidden();
-  /** Writes only under the call's own repository's prefix; reads there, or under a granted prefix. */
-  const allowed = async (key: string, write: boolean): Promise<boolean> => {
+  /**
+   * Writes only under the call's own repository's prefix, lasting ones only with `p`; reads there,
+   * or under a granted prefix.
+   */
+  const allowed = async (
+    key: string,
+    access: "read" | "tmp" | "write",
+  ): Promise<boolean> => {
     const p = prefixOf(key);
     if (p === undefined) return false;
-    if (p === scope.w) return true;
+    if (p === scope.w) return access !== "write" || scope.p;
     return (
-      !write &&
+      access === "read" &&
       (await verifyGrant(
         c.secrets,
         scope,
@@ -108,7 +125,7 @@ export async function egress(
   const imp = /^\/internal\/imports\/(.+)$/.exec(url.pathname)?.[1];
   if (imp !== undefined && req.method === "GET") {
     if (!validImportObject(imp)) return notFound();
-    if (!(await allowed(imp, false))) return forbidden();
+    if (!(await allowed(imp, "read"))) return forbidden();
     const obj = await c.packs.get(importKey(imp));
     if (obj === null) return notFound();
     return objectResponse(obj);
@@ -123,10 +140,15 @@ export async function egress(
   if (kind === "packs" ? !validPackKey(key) : !validSegmentKey(key))
     return notFound();
   const isUpload = url.pathname.includes("/uploads");
-  if (!(await allowed(key, isUpload || req.method !== "GET")))
-    return forbidden();
   const packKey =
     kind === "packs" ? storedPackKey : (k: string): string => `search/${k}`;
+  const access =
+    !isUpload && req.method === "GET"
+      ? "read"
+      : packKey(key).startsWith("tmp/")
+        ? "tmp"
+        : "write";
+  if (!(await allowed(key, access))) return forbidden();
   const sized = (): number | Response => {
     const len = Number(req.headers.get("content-length"));
     return req.body !== null && len > 0 && len <= PART
