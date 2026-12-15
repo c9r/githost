@@ -97,9 +97,21 @@ async function receiveRepoDelete(context: Repo.Context): Promise<void> {
     again(sagaBackoff(failures));
     return;
   }
-  // Part 6: the wipe, which also ends the alarm. Nothing of this object survives it, the queue
-  // included: the saga's message goes with it.
-  await context.storage.deleteAll();
+  // Part 6, the wipe, is the Domain's, after the drain: it deletes everything, the queue included,
+  // so it can't run inside a message the drain still has to ack (repo-domain.ts, alarm).
+}
+
+/** Whether every part before the wipe is done: the Domain wipes the object after this drain. */
+function deletionDone(context: Repo.Context): boolean {
+  const job = RepoSql.selectDeletion(context.sql);
+  return (
+    job !== undefined &&
+    job.marked &&
+    job.drained &&
+    job.uncounted &&
+    job.unlisted &&
+    job.released
+  );
 }
 
 /** The transfer saga's job row, as the receiver reads it. */
@@ -208,6 +220,7 @@ export type {
 };
 export {
   receiveRepoMessage as receive,
+  deletionDone,
   repoPolicies as policies,
   sagaBackoff,
 };

@@ -1,0 +1,13 @@
+{
+  // The repo Worker's tests: vitest's Workers pool runs them in workerd beside the Worker.
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "target": "es2024",
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "lib": ["es2024"],
+    "types": ["@cloudflare/vitest-plugin/types"],
+    "noEmit": true
+  },
+  "include": [".", "../src", "../../gateway/src/runtime.d.ts", "../../gateway/src/runtime-modules.d.ts"]
+}

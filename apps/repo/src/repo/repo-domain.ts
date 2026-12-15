@@ -30,6 +30,8 @@ import { applyAspectMigrations, type Migration } from "../lib/migrate";
 import * as QueueOps from "../lib/queue-ops";
 import * as QueueSql from "../lib/queue-sql";
 import { isPathEnd, nextPathSegment, type Routing } from "../lib/routing";
+import { portsFromEnv } from "./ports";
+import * as RepoActor from "./repo-actor";
 import * as Messages from "./repo-messages";
 import * as RepoOps from "./repo-ops";
 import type * as Repo from "./repo";
@@ -129,10 +131,12 @@ class RepoDomain extends DurableObject<Env> {
           Math.min(retry.baseMs * 2 ** Math.max(0, attempts - 1), retry.capMs),
       });
     } finally {
-      // A completed delete wiped the object: nothing left to schedule.
-      if (RepoSql.select(context.sql) !== undefined)
-        await QueueOps.scheduleNextAlarm(context, Date.now());
-      else this.context = undefined;
+      if (RepoActor.deletionDone(context)) {
+        // The delete saga's part 6: every external resource is gone, so the object's own storage
+        // goes last (backend-domain), the alarm and the queue with it.
+        await this.ctx.storage.deleteAll();
+        this.context = undefined;
+      } else await QueueOps.scheduleNextAlarm(context, Date.now());
     }
   }
 
@@ -157,9 +161,9 @@ class RepoDomain extends DurableObject<Env> {
     return this.context;
   }
 
+  /** The ports: the Worker's own, unless a test set fakes before the first call. */
   portsOf(): Repo.Ports {
-    if (this.ports === undefined)
-      throw new Error("RepoDomain: ports not wired (the Worker's ports module)");
+    this.ports ??= portsFromEnv(this.env);
     return this.ports;
   }
 
