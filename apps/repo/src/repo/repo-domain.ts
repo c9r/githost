@@ -99,6 +99,8 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
 };
 
 /** The service claims construction takes: repo's own create (RepoService). */
+/** A site administrator's purge: api decides who that is. */
+const PURGE = { iss: ["api"], purpose: "purge" } as const;
 const CONSTRUCT = { iss: ["repo"], purpose: "construct" } as const;
 /** Account's retire hand-back and its deletion saga (auth → repo). */
 const FROM_AUTH_RETIRE = { iss: ["auth"], purpose: "retire" } as const;
@@ -236,6 +238,8 @@ class RepoDomain extends DurableObject<Env> {
     });
     const [segment, rest] = nextPathSegment(routing.path);
     if (segment === undefined) return this.routeRoot(routing, opened);
+    if ((segment === "restore" || segment === "purge") && isPathEnd(rest))
+      return this.routeDeleted(routing, opened, segment);
     const context = this.initContext();
     if (context === undefined || context.entity.state !== "live")
       return notFound();
@@ -310,6 +314,32 @@ class RepoDomain extends DurableObject<Env> {
       default:
         return methodNotAllowed();
     }
+  }
+
+  /** `/restore`, `/purge`: a deleted repository's own routes, past the gate that hides it. */
+  async routeDeleted(
+    routing: Routing<Env>,
+    opened: OpenedClaims | undefined,
+    segment: "restore" | "purge",
+  ): Promise<Response> {
+    const context = this.initContext();
+    if (context === undefined) return notFound();
+    requireAccepted(
+      matchRoute(REPO_ROUTES, routing.request.method, routing.url.pathname)
+        .route,
+      opened,
+    );
+    const access: Repo.ContextAccess = {
+      context,
+      claims: opened?.claims,
+      iss: opened?.iss,
+    };
+    if (segment === "restore")
+      return json(await RepoOps.restoreRepo(access, Date.now()));
+    const siteAdmin = opened?.claims.kind === "service";
+    if (siteAdmin) requireService(opened, PURGE);
+    await RepoOps.purgeRepo(access, siteAdmin, Date.now());
+    return new Response(null, { status: 202 });
   }
 
   /** `/transfer`: from a front (an admin's transfer) or from auth (retire's hand-back). */

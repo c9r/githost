@@ -160,6 +160,7 @@ function parseEvent(v: unknown): StreamEvent | null {
             name: v.name,
             ownerId: v.ownerId,
             visibility: v.visibility,
+            createdAt: isInt(v.createdAt) ? v.createdAt : undefined,
           }
         : null;
     case "repo/renamed":
@@ -175,6 +176,7 @@ function parseEvent(v: unknown): StreamEvent | null {
             visibility: v.visibility,
           }
         : null;
+    case "repo/deleted":
     case "repo/removed":
       return isInt(v.repoId)
         ? { ...base, type: v.type, repoId: v.repoId }
@@ -265,6 +267,7 @@ function applyEvent(
     case "repo/created":
     case "repo/renamed":
     case "repo/visibility":
+    case "repo/deleted":
     case "repo/removed":
     case "feed/event":
     case "review/removed":
@@ -318,7 +321,7 @@ function applyEvent(
         name: e.name,
         ownerId: e.ownerId,
         visibility: e.visibility,
-        createdAt: e.at,
+        createdAt: e.createdAt ?? e.at,
       });
       return true;
     case "repo/renamed":
@@ -326,6 +329,11 @@ function applyEvent(
       return true;
     case "repo/visibility":
       DirectorySql.setVisibility(sql, e.repoId, e.visibility);
+      TenantSql.bumpEpoch(sql);
+      return true;
+    case "repo/deleted":
+      // Only the listing row: what a restore needs stays (ingest.ts RepoDeletedEvent).
+      DirectorySql.unlistRepo(sql, e.repoId);
       TenantSql.bumpEpoch(sql);
       return true;
     case "repo/removed":
