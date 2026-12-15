@@ -168,6 +168,7 @@ function actsAnonymously(opened: OpenedClaims): boolean {
 
 const ACCEPTANCE: Accept = { iss: ["api"], purpose: "acceptance" };
 const CREATE: Accept = { iss: ["api"], purpose: "create" };
+const IMPORTS: Accept = { iss: ["api"], purpose: "imports" };
 
 // ---- the accounts ----
 
@@ -503,6 +504,29 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     )
       return { status: 403, body: { message: "not this dispatch's job" } };
     return { status: 200, body: { id: Number(log[3]), log: "stored" } };
+  }
+  // Imports, on S(api, imports) on the caller's seal: a start, no direct parts, a part, a complete.
+  if (s.path.startsWith("/imports/")) {
+    const importing = await claimsOr(s, "repo", IMPORTS);
+    if (isAnswer(importing)) return importing;
+    const id = "00000000-0000-4000-8000-000000000001";
+    if (s.method === "POST" && /^\/imports\/[^/]+\/[^/]+$/.test(s.path))
+      return { status: 201, body: { id, partSize: 64 << 20, direct: false } };
+    if (s.method === "GET" && s.path.endsWith("/parts/1"))
+      return {
+        status: 404,
+        body: {
+          type: "not-found",
+          message: "this host takes parts through PUT on this path",
+        },
+      };
+    if (s.method === "PUT" && s.path.endsWith("/parts/1"))
+      return { status: 200, body: { partNumber: 1, etag: "e1" } };
+    if (s.method === "POST" && s.path.endsWith("/complete"))
+      return {
+        status: 409,
+        body: { results: [{ ref: "refs/heads/main", error: "x" }] },
+      };
   }
   // A fork, on S(api, create) on the caller's seal: the new repository (the fake's pin).
   if (s.method === "POST" && s.path === "/forks") {
