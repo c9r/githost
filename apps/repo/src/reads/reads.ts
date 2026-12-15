@@ -113,6 +113,12 @@ interface EventsAnswer {
    * Absent when every source was read.
    */
   readonly omitted?: number;
+  /**
+   * The tail only: Tenants this read started following, at their newest event, because `after` had
+   * no position in them (the reader gained one since, or the repository moved to it). What they
+   * held before isn't here; a first page has it. Absent when there were none.
+   */
+  readonly joined?: readonly number[];
 }
 
 interface SearchQuery {

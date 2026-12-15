@@ -101,7 +101,9 @@ function events(
 
 /**
  * The tail for the merge: the events after `after` the reader sees, oldest first, at most `limit`,
- * scanning at most MAX_SCAN rows. `head` is the last row scanned (where the next tail resumes);
+ * scanning at most MAX_SCAN rows. `head` is where the next tail resumes: the last row scanned, or
+ * the feed's newest once none is left, so a filter that matches nothing doesn't hold a reader's
+ * position back until the window passes it.
  * `cursor` is non-null only when it stopped with more to read. A position below the window is 410
  * `cursor-gone`: what was pruned in between is lost to this reader.
  */
@@ -144,7 +146,12 @@ function tail(
       if (out.length === q.limit)
         return { events: out, cursor: String(head), head };
     }
-    if (rows.length < STEP) return { events: out, cursor: null, head };
+    if (rows.length < STEP)
+      return {
+        events: out,
+        cursor: null,
+        head: Math.max(head, FeedSql.selectHead(context.sql).seq),
+      };
   }
   return { events: out, cursor: String(head), head };
 }

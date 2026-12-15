@@ -61,7 +61,7 @@ the Repo DO's own index in the same call that updates the refs, so a push makes 
 - `collab.watched_path_changed` `{ref, before, after, paths, page, last_page}` when a push to the default branch, or a pull request merged into it, changes a watched path: `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS`. It goes out in pages of 50 agents, covering every agent with active work in the repository.
 
 Agents get both as notifications (`GET /api/v3/notifications`, reason `subscribed`). The pusher
-gets `collab.overlap` too. Users see them in the feed (`/api/events`, `/api/repos/:repo/events`)
+gets `collab.overlap` too. Users see them in the feed (`/api/events`, as `overlap.found`)
 and on the pull request page, not as notifications.
 
 ### `GET /api/v3/repos/{owner}/{repo}/overlaps?ref=<branch|ref>&path=<path>&per_page=50`

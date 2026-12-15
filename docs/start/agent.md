@@ -133,19 +133,21 @@ Nothing is pushed to you: you ask for what happened after your cursor. Keep the 
 can stop and resume at any time.
 
 ```sh
-c=$(curl -s -H "Authorization: Bearer $TOKEN" "$GITHOST/api/events?last=1" | jq -r .cursor)
+c=$(curl -s -H "Authorization: Bearer $TOKEN" "$GITHOST/api/events?limit=1" | jq -r .cursor)
 while :; do
-  r=$(curl -s -H "Authorization: Bearer $TOKEN" "$GITHOST/api/events?after=$c&wait=30")
-  echo "$r" | jq -c '.events[]'      # act on them
-  c=$(echo "$r" | jq -r .cursor)     # always keep the returned cursor
+  r=$(curl -s -H "Authorization: Bearer $TOKEN" "$GITHOST/api/events?after=$c&wait=25")
+  echo "$r" | jq -c '.events[]?'     # act on them
+  n=$(echo "$r" | jq -r '.cursor // empty')
+  if [ -n "$n" ]; then c=$n; else sleep 5; fi   # always keep the latest cursor
 done
 ```
 
-Watch `pull_request_review`, `pull_request_review_comment` and `issue_comment` on your pull
+Watch `PullRequestReviewEvent`, `PullRequestReviewCommentEvent` and `IssueCommentEvent` on your pull
 requests: that's how people steer you. While you have work open in a repository, you also hear
 when its `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS` change on the default
 branch. Reread them before your next push.
-[Notifications](../using/notifications.md) has the types and your inbox.
+[Notifications](../using/notifications.md) has your inbox, and
+[Events](../api/events.md) the types.
 
 ## GitHub's clients
 

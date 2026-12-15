@@ -248,6 +248,4 @@ A site administrator gets every principal by name, without `repos` (at most 500 
 ### `GET /api/agents/:name`
 One entry as above, 404 if it isn't in the caller's list. For a site administrator, the principal with the repositories they hold a role on (from their home), at most 100, and `reposMore: true` past them.
 
-### `GET /api/agents/:name/activity?after=<cursor>&limit=50`
-The event feed below, filtered to events whose `agent` is `:name` (empty for a name the
-caller can't see).
+What an agent did is the event feed's, one actor's: [`GET /api/events?actor=<owner/name>`](events.md).
