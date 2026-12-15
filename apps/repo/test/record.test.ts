@@ -2610,6 +2610,7 @@ describe("record: an issue file's parent and children", () => {
       found: true,
       title: "Epic",
       state: "open",
+      movedTo: null,
     });
     expect(out.c.parent?.path).toBe("issues/a.md");
     expect(out.c.children?.items.map((c) => c.path)).toEqual(["issues/f.md"]);
@@ -2618,6 +2619,7 @@ describe("record: an issue file's parent and children", () => {
       found: false,
       title: null,
       state: null,
+      movedTo: null,
     });
     expect(out.climb).toBeNull();
   });
@@ -2668,6 +2670,76 @@ describe("record: an issue file's parent and children", () => {
     expect(out.quiet).toBe(false);
     expect(out.armed).toBe(true);
     expect(out.after).toBe(1);
+  });
+
+  it("records a move as the diff applies it: a dangling parent says where it went, the moved issue lists its stale links", async () => {
+    const out = await withCollab(async (plain) => {
+      const epic = issue("issues/epic.md", {
+        title: "Epic",
+        body: "The plan.",
+      });
+      const child = issue("issues/a.md", {
+        title: "A",
+        front: { state: "open", parent: "epic.md" },
+      });
+      const other = issue("issues/other.md", { title: "Other", body: "Else." });
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [epic, child, other])),
+            full(
+              B,
+              index(
+                B,
+                [
+                  {
+                    path: "issues/epic.md",
+                    project: "",
+                    kind: "issue",
+                    deleted: true,
+                  },
+                  { ...epic, path: "issues/plan/epic.md" },
+                  // Deleted with nothing like it added: not a move.
+                  {
+                    path: "issues/other.md",
+                    project: "",
+                    kind: "issue",
+                    deleted: true,
+                  },
+                  issue("issues/new.md", { title: "New", body: "Fresh." }),
+                ],
+                "diff",
+              ),
+            ),
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      await RecordOps.compute(access, T0 + 1);
+      return {
+        parent: RecordOps.conversation(access, "issues/a.md", "admin").parent,
+        stale: RecordOps.conversation(access, "issues/plan/epic.md", "admin")
+          .children?.stale,
+        renames: access.context.sql
+          .exec<{ o: string; n: string }>(
+            "SELECT old_path AS o, new_path AS n FROM record_renames ORDER BY old_path",
+          )
+          .toArray()
+          .map((r) => [r.o, r.n]),
+      };
+    });
+    expect(out.renames).toEqual([["issues/epic.md", "issues/plan/epic.md"]]);
+    expect(out.parent).toEqual({
+      path: "issues/epic.md",
+      found: false,
+      title: null,
+      state: null,
+      movedTo: "issues/plan/epic.md",
+    });
+    expect(out.stale).toEqual({ count: 1, paths: ["issues/a.md"] });
   });
 
   it("counts a state given as a list as no state", async () => {
