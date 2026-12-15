@@ -129,7 +129,10 @@ function transcriptOf(
   return TranscriptSql.select(context.sql, ref) ?? Transcript.emptyOf(ref);
 }
 
-/** PUT /transcripts/:session: where would a part of `length` bytes at `start` stand? No calls. */
+/**
+ * PUT /transcripts/:session: where would a part of `length` bytes at `start` stand? No subrequests;
+ * a transcript at MAX_PARTS has its merge run armed (queued) on the way.
+ */
 function checkTranscript(
   access: Account.ContextAccess,
   session: string,
@@ -245,7 +248,17 @@ async function readTranscript(
   const object = await context.env.transcripts.get(part.objectKey, {
     range: { offset: at - part.start, length: end - at },
   });
-  // Gone from R2 under a read (its grace passed): skipped, as if dropped.
+  // Gone from R2 under a read (its grace passed): skipped, as if dropped, and said.
+  if (object === null)
+    console.error(
+      "transcript/read: " +
+        part.objectKey +
+        " is missing from R2; bytes " +
+        String(at) +
+        " to " +
+        String(end) +
+        " are skipped",
+    );
   const text = object === null ? "" : await object.text();
   return { from: at, text, next: end < t.bytes ? end : null, final };
 }

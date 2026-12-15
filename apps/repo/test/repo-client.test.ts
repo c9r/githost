@@ -4,16 +4,57 @@
 import { describe, it } from "vitest";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 import * as RepoClient from "../src/repo/repo-client.ts";
+import type { CollabAccess } from "../src/issues/issues-client.ts";
 import { replay } from "./client-replay.ts";
-import { REPOS } from "./fixtures/fixture.ts";
-import { REPO_FIXTURES as F } from "./fixtures/repo.ts";
+import { ACCOUNTS, REPOS, type Fixture } from "./fixtures/fixture.ts";
+import { REPO_FIXTURES as F, WORLD_REPOS } from "./fixtures/repo.ts";
+
+interface Case {
+  readonly f: Fixture<unknown, unknown>;
+  readonly call: (access: CollabAccess) => Promise<unknown>;
+}
+
+const R = REPOS.personRepo;
+
+const CASES: readonly Case[] = [
+  {
+    f: F.anyoneReadsAPublicRepository,
+    call: (a) => RepoClient.get(a, R),
+  },
+  {
+    f: F.theOwnersAgentEdits,
+    call: (a) => RepoClient.edit(a, R, F.theOwnersAgentEdits.body),
+  },
+  {
+    f: F.webEditsOnItsCallersSeal,
+    call: (a) => RepoClient.edit(a, R, F.webEditsOnItsCallersSeal.body),
+  },
+  {
+    f: F.aReaderMayNotEdit,
+    call: (a) => RepoClient.edit(a, R, F.aReaderMayNotEdit.body),
+  },
+  {
+    f: F.theOwnerDeletes,
+    call: (a) => RepoClient.remove(a, WORLD_REPOS.deleted),
+  },
+  {
+    f: F.anOwnerRestoresADeletedRepository,
+    call: (a) => RepoClient.restore(a, R),
+  },
+  {
+    f: F.aStrangerCannotRestore,
+    call: (a) => RepoClient.restore(a, R),
+  },
+];
 
 describe("the repo client", () => {
-  it(F.anyoneReadsAPublicRepository.name, () =>
-    replay(
-      F.anyoneReadsAPublicRepository,
-      (RepoDomain: { getByName(name: string): DomainStub }, token: string) =>
-        RepoClient.get({ RepoDomain, token }, REPOS.personRepo),
-    ),
-  );
+  for (const c of CASES) {
+    it(c.f.name, () =>
+      replay(
+        c.f,
+        (RepoDomain: { getByName(name: string): DomainStub }, token: string) =>
+          c.call({ RepoDomain, token }),
+      ),
+    );
+  }
 });

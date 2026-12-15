@@ -148,15 +148,18 @@ const URL_PUSH_REFS =
   "https://githost.ai/acme/widgets.git/info/refs?service=git-receive-pack";
 
 describe("routes and credentials", () => {
-  it("reads both repository forms, the acceptance org's `/<name>.git` included", () => {
+  it("reads `/<owner>/<name>[.git]`, and nothing without an owner", () => {
     expect(gitRoute(new URL("https://h/acme/widgets.git/info/refs"))).toEqual({
       repo: { owner: "acme", name: "widgets" },
       rest: "info/refs",
     });
-    expect(gitRoute(new URL("https://h/demo.git/git-upload-pack"))).toEqual({
+    expect(
+      gitRoute(new URL("https://h/acceptance/demo.git/git-upload-pack")),
+    ).toEqual({
       repo: { owner: "acceptance", name: "demo" },
       rest: "git-upload-pack",
     });
+    expect(gitRoute(new URL("https://h/demo.git/git-upload-pack"))).toBeNull();
     expect(gitRoute(new URL("https://h/acme/widgets/pulls"))).toBeNull();
   });
 
@@ -261,6 +264,14 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
       "r",
     );
     expect(res.status).toBe(429);
+    expect(shed.asked.verify).toEqual([]);
+  });
+
+  it("a shed anonymous request is challenged, so git sends the credentials it holds", async () => {
+    const shed = world({ admit: false });
+    const res = await serveGit(new Request(URL_REFS), shed.deps, "r");
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toContain("Basic");
     expect(shed.asked.verify).toEqual([]);
   });
 

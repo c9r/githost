@@ -315,4 +315,4 @@ const reportUsage: Tool = {
   },
 };
 
-export { reportUsage, whoami };
+export { budgetView, reportUsage, whoami };

@@ -42,7 +42,7 @@ function isAnswer(v: unknown): v is HooksAnswer {
   return (
     v.ran === false &&
     "why" in v &&
-    (v.why === "off" || v.why === "timeout" || v.why === "threw") &&
+    (v.why === "timeout" || v.why === "threw") &&
     "message" in v &&
     typeof v.message === "string"
   );
