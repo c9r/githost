@@ -55,8 +55,12 @@ interface ReviewEntry {
   readonly state: "open" | "closed" | "merged";
   readonly title: string;
   readonly authorId: number;
-  /** Accounts asked to review, or assigned. */
+  /** Accounts asked to review, or assigned: `assignees` and `requested`, each once. */
   readonly involved: readonly number[];
+  /** Its assignees, every one (the Repo caps them). */
+  readonly assignees: readonly number[];
+  /** A pull request's requested reviewers that are accounts (a team's request isn't listed). */
+  readonly requested: readonly number[];
   readonly updatedAt: number;
   /** Comments on the conversation. */
   readonly comments: number;
@@ -68,7 +72,10 @@ interface ReviewEntry {
  * An entry as a reader lists it: with the reader's role on its repository (null signed out), and of
  * a pull request's verdicts only the reader's own.
  */
-interface ReviewListed extends Omit<ReviewEntry, "pull"> {
+interface ReviewListed extends Omit<
+  ReviewEntry,
+  "pull" | "assignees" | "requested"
+> {
   readonly pull: ReviewListedPull | null;
   readonly role: Reach.Role | null;
   /** A pull request's wait: since when it has waited on whom it waits on; null for an issue. */
@@ -88,8 +95,18 @@ interface ReviewRange {
 interface ReviewNarrow {
   /** author: the entry's author. */
   readonly authorId?: number | undefined;
-  /** assignee: one of the entry's assignees (`involved`, which translate fills with them). */
+  /** assignee: one of the entry's assignees. */
   readonly involvedId?: number | undefined;
+  /** no:assignee: none assigned. */
+  readonly noAssignee?: boolean | undefined;
+  /** review-requested: an account asked to review it. */
+  readonly requestedId?: number | undefined;
+  /** mentions: an account it mentioned, in its body or any comment, ever. */
+  readonly mentionedId?: number | undefined;
+  /** commenter: an account that commented on its conversation, ever. */
+  readonly commenterId?: number | undefined;
+  /** involves: its author, or anyone it assigned, asked to review, mentioned or heard from. */
+  readonly involvesId?: number | undefined;
   /** is:merged (true) or is:unmerged (false): pull requests, merged or closed without it. */
   readonly merged?: boolean | undefined;
   /** draft: or is:draft: pull requests that are (or aren't) drafts. */
@@ -106,6 +123,16 @@ interface ReviewNarrow {
 interface ReviewTotal {
   readonly count: number;
   readonly capped: boolean;
+}
+
+/**
+ * Who a review/upsert's own event adds to the entry's people, beyond its whole lists: the accounts
+ * it mentions (at most 50, the Repo's cap per text) and, for a comment, its author. These only
+ * grow, so no count of them is ever capped.
+ */
+interface ReviewPeopleAdded {
+  readonly mentioned: readonly number[];
+  readonly commenter: number | null;
 }
 
 /** The most matches a source counts: past it, the total says "at least". */
@@ -149,5 +176,6 @@ export type {
   ReviewNarrow as Narrow,
   ReviewRange as Range,
   ReviewTotal as Total,
+  ReviewPeopleAdded as PeopleAdded,
 };
 export { MAX_COUNT, MAX_VERDICTS };

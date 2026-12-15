@@ -172,7 +172,7 @@ describe("replication: recording", () => {
       IssuesOps.commentOn(
         access,
         acting(AGENT, "admin", OWNER),
-        { number: 1, body: "Only on Safari", mentions: [] },
+        { number: 1, body: "Only on Safari @mona", mentions: [OWNER] },
         T0 + 2,
       );
       const events = ReplicationSql.selectPending(
@@ -229,14 +229,21 @@ describe("replication: recording", () => {
         state: "open",
         title: "Broken",
         authorId: OWNER,
+        assignees: [],
+        requested: [],
       },
+      // Opening it mentions no one, and isn't a comment.
+      added: { mentioned: [], commenter: null },
       // What search finds words in: the body as it was opened (the comment's own update follows).
       text: "It crashes on start",
     });
     // The comment's update carries the body, then the comment.
+    // The comment's update carries the body, then the comment; and who the comment adds: its author
+    // and its mentions.
     expect(out.commented).toMatchObject({
       type: "review/upsert",
-      text: "It crashes on start\nOnly on Safari",
+      text: "It crashes on start\nOnly on Safari @mona",
+      added: { mentioned: [OWNER], commenter: AGENT },
     });
   });
 

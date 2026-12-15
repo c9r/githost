@@ -13,6 +13,11 @@ void test("words go to the titles; nothing typed searches nothing", () => {
     filter: "involved",
     author: null,
     assignee: null,
+    noAssignee: false,
+    requested: null,
+    mentions: null,
+    commenter: null,
+    involves: null,
     repo: null,
     merged: undefined,
     draft: undefined,
@@ -23,7 +28,7 @@ void test("words go to the titles; nothing typed searches nothing", () => {
   assert.equal(issueQuery("", involved).words, null);
 });
 
-void test("is:, author:@me and involves:@me narrow the read", () => {
+void test("is: and author:@me narrow the read", () => {
   const q = issueQuery("is:open is:pr author:@me parse", involved);
   assert.equal(q.state, "open");
   assert.equal(q.kind, "pull");
@@ -103,16 +108,30 @@ void test("a value that doesn't read is ignored, as typed, never guessed", () =>
   );
 });
 
-void test("other qualifiers are searched without, as typed", () => {
+void test("review-requested:, mentions:, commenter:, involves: and no:assignee name who an item involves", () => {
   const q = issueQuery(
-    "label:bug quoted involves:grace review-requested:grace",
-    involved,
+    "review-requested:@me mentions:grace commenter:mona/scout involves:Linus no:assignee",
+    { filter: "all", kind: null, state: "all" },
   );
-  assert.deepEqual(q.ignored, [
-    "label:bug",
-    "involves:grace",
-    "review-requested:grace",
+  assert.deepEqual(
+    [q.requested, q.mentions, q.commenter, q.involves, q.noAssignee],
+    ["@me", "grace", "mona/scout", "Linus", true],
+  );
+  // involves:@me is the qualifier, not the page's own filter.
+  assert.equal(
+    issueQuery("involves:@me", { filter: "all", kind: null, state: "all" })
+      .filter,
+    "all",
+  );
+  assert.deepEqual(issueQuery("mentions:-x no:label", involved).ignored, [
+    "mentions:-x",
+    "no:label",
   ]);
+});
+
+void test("other qualifiers are searched without, as typed", () => {
+  const q = issueQuery("label:bug quoted", involved);
+  assert.deepEqual(q.ignored, ["label:bug"]);
   assert.equal(q.words, "quoted");
   assert.equal(q.filter, "involved");
 });
