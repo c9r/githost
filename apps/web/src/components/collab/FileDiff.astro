@@ -32,8 +32,10 @@ interface Props {
   pending?: number | null | undefined;
   /** Line comments the viewer may edit and delete (ReviewThread's `change`). */
   change?: ComponentProps<typeof ReviewThread>["change"];
+  /** Whom each agent acts for, so a thread names "builder-1 for ada" (ReviewThread's `owners`). */
+  owners?: ComponentProps<typeof ReviewThread>["owners"];
 }
-const { file: f, index, threads, here, can, head, author, open, annotations = [], pending = null, change } = Astro.props;
+const { file: f, index, threads, here, can, head, author, open, annotations = [], pending = null, change, owners } = Astro.props;
 const lines = f.patch ? parsePatch(f.patch) : [];
 // Highlighting (the Files tab asks for hl=1): per line, plain text when absent or not matching.
 const tok = tokenLookup(lines, f.hl);
@@ -62,7 +64,7 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
   </header>
   {elsewhere.length > 0 && (
     <div class="elsewhere stack-sm">
-      {elsewhere.map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context tokensAt={tokensAt} head={head} author={author} pending={pending} change={change} />)}
+      {elsewhere.map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context tokensAt={tokensAt} head={head} author={author} pending={pending} change={change} owners={owners} />)}
     </div>
   )}
   <div class="body" {...(f.patch ? { tabindex: "0", role: "region", "aria-label": `Diff of ${f.filename}, scrollable` } : {})}>
@@ -87,7 +89,7 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
                   <td><Hl tokens={tok.at(i)} text={l.text} /></td>
                 </tr>
                 {notes.map((a) => <tr class="note"><td colspan={cols}><CheckAnnotationNote annotation={a} /></td></tr>)}
-                {here_.map((t) => <tr class="note"><td colspan={cols}><ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} original={textAt(t.side, t.line!)} tokensAt={tokensAt} head={head} author={author} pending={pending} change={change} /></td></tr>)}
+                {here_.map((t) => <tr class="note"><td colspan={cols}><ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} original={textAt(t.side, t.line!)} tokensAt={tokensAt} head={head} author={author} pending={pending} change={change} owners={owners} /></td></tr>)}
                 {isOpen && (
                   <tr class="note"><td colspan={cols}>
                     <form method="post" class="stack-sm line-form" action={here}>
