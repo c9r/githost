@@ -4,14 +4,13 @@
 // redirect it ends land together or not at all. `login_lc UNIQUE` decides a login: a create that
 // loses a race gets a Conflict on accounts.login_lc and writes nothing.
 
-import { primary, write, type Query, type Reads, type Writer } from "./d1.ts";
+import { write, type Query, type Writer } from "./d1.ts";
 import {
   AGENT_IDS,
   BLOCK_SIZE,
   MAX_LOOKUP,
   TooMany,
   type AccountType,
-  type DirectoryAccount,
 } from "./read.ts";
 
 /** A new top-level account. */
@@ -24,8 +23,8 @@ export interface AccountDef {
   readonly joinKey?: string | undefined;
 }
 
-/** The most accounts one exportAccounts page holds. */
-export const EXPORT_PAGE = 500;
+// The accounts export is a read, so it lives with the reads; named here too for the writers'.
+export { EXPORT_PAGE, exportAccounts } from "./read.ts";
 
 const lc = (s: string): string => s.toLowerCase();
 
@@ -256,53 +255,6 @@ export async function takeIdBlock(
   if (row === undefined) return undefined;
   const first = AGENT_IDS + row.b * BLOCK_SIZE;
   return { block: row.b, first, last: first + BLOCK_SIZE - 1 };
-}
-
-interface ExportRow {
-  id: number;
-  login: string;
-  login_lc: string;
-  type: AccountType;
-  created_at: number;
-  creator_id: number | null;
-  revoked: number;
-  retired_at: number | null;
-  login_v: number;
-}
-
-/**
- * Every account by login_lc after `after` (exclusive), at most EXPORT_PAGE, for the accounts export
- * (docs/selfhost/backup.md): on the primary, so the export misses nothing a write just made. One
- * subrequest. `next` is the key the next page starts after, if there is one.
- */
-export async function exportAccounts(
-  r: Reads,
-  after = "",
-  limit = EXPORT_PAGE,
-): Promise<{ items: DirectoryAccount[]; next: string | undefined }> {
-  const n = Math.max(1, Math.min(limit, EXPORT_PAGE));
-  const [rows] = await primary(r, [
-    statement<ExportRow[]>({
-      sql:
-        "SELECT id, login, login_lc, type, created_at, creator_id, revoked, retired_at, login_v " +
-        "FROM accounts WHERE login_lc > ? ORDER BY login_lc LIMIT ?",
-      params: [lc(after), n + 1],
-    }),
-  ]);
-  const page = rows.slice(0, n);
-  return {
-    items: page.map((x) => ({
-      id: x.id,
-      login: x.login,
-      type: x.type,
-      createdAt: x.created_at,
-      creatorId: x.creator_id ?? undefined,
-      revoked: x.revoked === 1,
-      retiredAt: x.retired_at ?? undefined,
-      loginV: x.login_v,
-    })),
-    next: rows.length > n ? page.at(-1)?.login_lc : undefined,
-  };
 }
 
 /** An owned agent's name, as its owner's object holds it. */
