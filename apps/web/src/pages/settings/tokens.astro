@@ -17,7 +17,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { createToken, revokeToken, tokenOwner, tokensOf } from "../../lib/account/tokens";
 import { agentPath, settingsPath } from "../../lib/format";
 import { flash } from "../../lib/page";
-import { TOKEN_PERMISSIONS, describePermissions, type Access, type TokenPermission } from "../../lib/tokens";
+import { TOKEN_PERMISSIONS, describePermissions, expiresSoon, type Access, type TokenPermission } from "../../lib/tokens";
 
 const { services } = Astro.locals;
 const forParam = Astro.url.searchParams.get("for") ?? "";
@@ -180,16 +180,17 @@ const now = Date.now();
                         <p class="set-row-h"><span class="token-name">{t.name}</span> {t.revokedAt ? <Label size="sm" variant="danger">revoked</Label> : expired ? <Label size="sm" variant="attention">expired</Label> : null}</p>
                         <p class="set-row-d token-what">{describePermissions(t)} · {t.repositories === "all" ? "all repositories" : t.repositories.join(", ")}{t.refs?.length ? ` · refs ${t.refs.join(", ")}` : ""}</p>
                         <p class="set-row-d">
-                          {t.expiresAt === null ? "Never expires" : <>{expired ? "Expired" : "Expires"} <Time at={t.expiresAt} /></>}
+                          {t.expiresAt === null ? "Never expires" : expiresSoon(t.expiresAt, now) && !t.revokedAt ? <Label size="sm" variant="attention">Expires <Time at={t.expiresAt} format="words" /></Label> : <>{expired ? "Expired" : "Expires"} <Time at={t.expiresAt} format="date" /></>}
                           {" · "}{t.lastUsedAt ? <>Last used <Time at={t.lastUsedAt} /></> : "Never used"}
                         </p>
+                        {expiresSoon(t.expiresAt, now) && !t.revokedAt && <p class="set-row-d">To replace it without a gap, generate its replacement first, switch to it, then revoke this one.</p>}
                       </div>
                     </div>
                     {!t.revokedAt && confirming !== t && <div class="set-row-side"><Button size="sm" href={withQ({ confirm: "revoke", id: t.id })} aria-label={`Revoke ${t.name}`}>Revoke…</Button></div>}
                   </div>
                   {confirming === t && (
                     <Confirm id="revoke" title={`Revoke “${t.name}”?`} action={here} value="revoke" confirm="Yes, revoke it" cancel={here}>
-                      Anything using it is refused from its next request: git and the API alike. This can't be undone; generate a new token to restore access.
+                      Anything using it is refused from its next request: git and the API alike. This can't be undone. To replace it, generate the new token first and switch to it, so nothing is cut off in between.
                       <input slot="fields" type="hidden" name="id" value={t.id} />
                     </Confirm>
                   )}

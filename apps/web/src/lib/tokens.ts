@@ -42,3 +42,10 @@ export function describePermissions(
   ).map((p) => `${p.label}: ${t.permissions[p.key]}`);
   return parts.length > 0 ? parts.join(", ") : "No permissions";
 }
+
+/** A token's last two weeks: its row warns, so whoever relies on it sees the date coming. */
+export const EXPIRY_WARNING_MS = 14 * 86_400_000;
+
+/** Whether a live token ends within EXPIRY_WARNING_MS of `now`. */
+export const expiresSoon = (expiresAt: number | null, now: number): boolean =>
+  expiresAt !== null && expiresAt > now && expiresAt - now <= EXPIRY_WARNING_MS;

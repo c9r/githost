@@ -5,7 +5,7 @@
 // Logins become account ids through the directory; ids become logins the same way.
 //
 // Bounds, in subrequests: the reads are each 1 to 2 (the Tenant, then the directory's names, at
-// most one page of them); each action is 1 to 3 (the directory's id for a login or a repository,
+// most one page of them), and settingsPeople's three 4 (the Tenant's three, one naming); each action is 1 to 3 (the directory's id for a login or a repository,
 // the team's id for its slug, then the Tenant).
 
 import * as Tenant from "@githost/repo/tenant";
@@ -13,14 +13,22 @@ import {
   accountByLogin,
   agentsByLogins,
   isAgentId,
+  MAX_LOOKUP,
   namedByIds,
   repoByName,
+  type Named,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import type { Permission } from "../access";
 import type { OrgMember } from "../orgs";
 import type { Services } from "../services/request";
-import type { OrgRef } from "./orgs";
+import {
+  memberIds,
+  membersNamed,
+  orgMemberIds,
+  type KeyPage,
+  type OrgRef,
+} from "./orgs";
 
 /** How many team members a page lists. */
 export const TEAM_PAGE = 50;
@@ -59,13 +67,11 @@ export async function accountIdOf(s: Services, login: string): Promise<number> {
   return id;
 }
 
-/** Logins for account ids, agents as `owner/name`; an id the directory doesn't know is left out. */
-async function named(
-  s: Services,
+/** `ids`' logins from what the directory named, agents as `owner/name`. */
+function loginsOf(
+  n: Named,
   ids: readonly number[],
-): Promise<Map<number, { login: string; type: "User" | "Bot" }>> {
-  s.budget.spend("directory names by id");
-  const n = await namedByIds(await s.directory(), ids);
+): Map<number, { login: string; type: "User" | "Bot" }> {
   const out = new Map<number, { login: string; type: "User" | "Bot" }>();
   for (const id of ids) {
     const agent = isAgentId(id) ? n.agents.get(id) : undefined;
@@ -99,26 +105,39 @@ export interface OrgInvite {
   readonly expiresAt: number;
 }
 
-/** The org's pending invitations to join it (not its repositories'). */
-export async function orgInvites(
+/** The org's pending invitations, as the Tenant answers them (an owner reads them all). */
+const orgInviteIds = (
   s: Services,
   org: OrgRef,
-): Promise<OrgInvite[]> {
-  const a = await onTenant(s, "tenant invitations", (t) =>
+): Promise<Tenant.Reach.InvitationsAnswer> =>
+  onTenant(s, "tenant invitations", (t) =>
     Tenant.invitations(t, { tenantId: org.id }),
   );
-  const mine = a.invitations.filter((i) => i.kind === "org");
-  const names = await named(s, [
-    ...new Set(mine.flatMap((i) => [i.inviteeId, i.invitedBy])),
-  ]);
-  return mine.map((i) => ({
-    id: i.inviteId,
-    login: names.get(i.inviteeId)?.login ?? null,
-    owner: i.role === "owner",
-    inviter: names.get(i.invitedBy)?.login ?? null,
-    createdAt: i.createdAt,
-    expiresAt: i.expiresAt,
-  }));
+
+/** The ids an invitation names: its invitee and who invited. */
+const inviteIds = (a: Tenant.Reach.InvitationsAnswer): number[] => [
+  ...new Set(
+    a.invitations
+      .filter((i) => i.kind === "org")
+      .flatMap((i) => [i.inviteeId, i.invitedBy]),
+  ),
+];
+
+/** The org's invitations, named. */
+function invitesNamed(
+  a: Tenant.Reach.InvitationsAnswer,
+  names: Map<number, { login: string }>,
+): OrgInvite[] {
+  return a.invitations
+    .filter((i) => i.kind === "org")
+    .map((i) => ({
+      id: i.inviteId,
+      login: names.get(i.inviteeId)?.login ?? null,
+      owner: i.role === "owner",
+      inviter: names.get(i.invitedBy)?.login ?? null,
+      createdAt: i.createdAt,
+      expiresAt: i.expiresAt,
+    }));
 }
 
 /** The team `slug` names: its id, or null when the org has none by that slug. */
@@ -133,26 +152,75 @@ export async function teamIdOf(
   return a.teams.find((x) => x.slug === slug)?.teamId ?? null;
 }
 
-/** A page of a team's members, by account id, named. */
-export async function teamMembers(
+/** A page of a team's members, by account id. */
+const teamMemberIds = (
   s: Services,
   org: OrgRef,
   teamId: number,
   after: number,
-): Promise<{ items: OrgMember[]; next: number | null }> {
-  const a = await onTenant(s, "tenant team members", (t) =>
+): Promise<Tenant.Reach.TeamMembersAnswer> =>
+  onTenant(s, "tenant team members", (t) =>
     Tenant.teamMembers(t, { tenantId: org.id }, teamId, {
       after,
       limit: TEAM_PAGE,
     }),
   );
-  const names = await named(s, a.accountIds);
+
+/** A page of a team's members, named; an id the directory doesn't know is left out. */
+function teamNamed(
+  a: Tenant.Reach.TeamMembersAnswer,
+  names: Map<number, { login: string; type: "User" | "Bot" }>,
+): { items: OrgMember[]; next: number | null } {
   return {
     items: a.accountIds.flatMap((id) => {
       const n = names.get(id);
       return n === undefined ? [] : [{ ...n, role: null }];
     }),
     next: a.next,
+  };
+}
+
+/**
+ * The settings page's people at once: a page of members, the pending invitations and, with
+ * `teamId`, a page of that team's members, the Tenant's three reads side by side and every id
+ * named in one directory call (4 subrequests, where each on its own would take 2).
+ */
+export async function settingsPeople(
+  s: Services,
+  org: OrgRef,
+  q: {
+    readonly membersAfter: number;
+    readonly teamId: number | null;
+    readonly teamAfter: number;
+  },
+): Promise<{
+  members: KeyPage<OrgMember>;
+  invites: OrgInvite[];
+  team: { items: OrgMember[]; next: number | null } | null;
+}> {
+  const [m, i, t] = await Promise.all([
+    orgMemberIds(s, org, q.membersAfter),
+    orgInviteIds(s, org),
+    q.teamId === null
+      ? Promise.resolve(null)
+      : teamMemberIds(s, org, q.teamId, q.teamAfter),
+  ]);
+  // Members first, then the team's, then the invitations': the directory names at most
+  // MAX_LOOKUP people and MAX_LOOKUP agents in one call, so past that an invitation goes unnamed.
+  const all = [
+    ...new Set([...memberIds(m), ...(t?.accountIds ?? []), ...inviteIds(i)]),
+  ];
+  const ids = [
+    ...all.filter((id) => !isAgentId(id)).slice(0, MAX_LOOKUP),
+    ...all.filter(isAgentId).slice(0, MAX_LOOKUP),
+  ];
+  s.budget.spend("directory names by id");
+  const n = await namedByIds(await s.directory(), ids);
+  const logins = loginsOf(n, ids);
+  return {
+    members: membersNamed(m, n),
+    invites: invitesNamed(i, logins),
+    team: t === null ? null : teamNamed(t, logins),
   };
 }
 

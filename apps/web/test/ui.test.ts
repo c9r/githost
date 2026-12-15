@@ -121,6 +121,8 @@ const PAGES: readonly (readonly [
   ["/orgs/acceptance/agents", "Acceptance"],
   ["/settings/watching", "Watching"],
   ["/settings/notifications", "Notifications"],
+  ["/settings/billing", "Billing"],
+  ["/settings/billing?checkout=done", "Billing"],
   ["/settings/notifications?edit=d1", "Notifications"],
   ["/settings/notifications?confirm=remove&id=d1", "Notifications"],
   ["/orgs/acceptance/settings", "Acceptance"],
@@ -207,8 +209,17 @@ const SIGN_IN: Service.SignInInfo = {
   join: "invite",
   providers: [],
   claimOpen: false,
-  plans: null,
-  billing: false,
+  // A host with plans and billing, as githost's own is: Settings lists Billing.
+  plans: [
+    {
+      id: "free",
+      label: "Free",
+      price: "Free",
+      description: null,
+      limits: { ciMinutes: 2000, storage: 1e9, repositories: 10, agents: null },
+    },
+  ],
+  billing: true,
 };
 // Backstop: however the run ends, its persisted state goes (after() does it in order first).
 process.on("exit", () => {
@@ -1078,7 +1089,10 @@ void describe("server rendering", () => {
     assert.match(page, /ghp_shownonce/);
     // What it can do, in words; its expiry, and where to change it.
     assert.match(page, /It can do whatever ada\/deployer is granted\./);
-    assert.match(page, /Expires[\s\S]*change it in Tokens/);
+    assert.match(
+      page,
+      /Expires <time[^>]*>[A-Z][a-z]{2} \d{1,2}(, \d{4})?<\/time> · <a[^>]*>change it in Tokens/,
+    );
     // A name in use is the form's error, as auth refuses it.
     const taken = await post("/settings/agents", {
       action: "create",
@@ -1128,6 +1142,10 @@ void describe("server rendering", () => {
     assert.match(mine, /old-laptop/);
     assert.match(mine, />revoked</);
     assert.doesNotMatch(mine, /No expiration/);
+    // Every token ends on a date; in its last two weeks the row warns, and says how to replace it.
+    assert.match(mine, /Expires <time[^>]*>Feb 1, 2027<\/time>/);
+    assert.match(mine, /Expires <time[^>]*>in\u00a06\u00a0days<\/time>/);
+    assert.match(mine, /generate its replacement first/);
     assert.match(
       await (await get("/settings/tokens?for=ada/builder-1")).text(),
       /deploy/,
@@ -1253,6 +1271,59 @@ void describe("server rendering", () => {
     await done(
       await post({ action: "delete-team", team: "nope" }),
       /there's no team nope/,
+    );
+  });
+
+  void test("billing reads auth's plan and subscription, and sends the browser to Stripe", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (path: string, form: Record<string, string>) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    // ada's own: Free, past 80% of CI minutes, Team to buy; Settings lists Billing.
+    const mine = await get("/settings/billing");
+    assert.match(mine, /Free plan/);
+    assert.match(mine, /85%/);
+    assert.match(mine, /Team/);
+    assert.match(mine, /href="\/settings\/billing"/);
+    const checkout = await post("/settings/billing", {
+      action: "billing-checkout",
+      plan: "team",
+    });
+    assert.equal(checkout.status, 303);
+    assert.equal(
+      checkout.headers.get("location"),
+      "https://checkout.stripe.test/c/1",
+    );
+    // No subscription yet: the portal refuses in words.
+    const portal = await post("/settings/billing", {
+      action: "billing-portal",
+    });
+    assert.match(
+      decodeURIComponent(
+        (portal.headers.get("location") ?? "").replaceAll("+", " "),
+      ),
+      /failed=That didn't work: no billing account yet/,
+    );
+    // The org's: Team, subscribed; a checkout goes to the portal, where the plan changes.
+    const org = await get("/orgs/acceptance/settings");
+    assert.match(org, /Team plan/);
+    const orgCheckout = await post("/orgs/acceptance/settings", {
+      action: "billing-checkout",
+      plan: "team",
+    });
+    assert.equal(
+      orgCheckout.headers.get("location"),
+      "https://billing.stripe.test/p/1",
     );
   });
 

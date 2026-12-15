@@ -104,7 +104,8 @@ function tokens(): {
             tokenId: "t2",
             name: "ci",
             createdAt: at,
-            expiresAt: Date.UTC(2027, 1, 1),
+            // In its last two weeks: its row warns.
+            expiresAt: Date.now() + 6 * 86_400_000,
           },
           {
             ...full,

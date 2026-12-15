@@ -44,6 +44,8 @@ export class AccountDomain {
     if (tokens !== undefined) return tokens;
     const agents = await agentRoutes(this, request.method, path, request);
     if (agents !== undefined) return agents;
+    const plan = planRoutes(this, request.method, path);
+    if (plan !== undefined) return plan;
     if (request.method === "GET" && path === "/")
       return json(this.name === "a1" ? JSON.stringify(ORG) : this.env.ACCOUNT);
     if (request.method === "PATCH" && path === "/") {
@@ -73,6 +75,107 @@ export class AccountDomain {
           );
     return new Response("not in the mock", { status: 404 });
   }
+}
+
+/**
+ * Plans and billing, as auth's plan routes answer them: ada (a101) on Free with no subscription,
+ * the acceptance org (a1) on Team, subscribed; a checkout for one already subscribed is a 409.
+ * Stripe's URLs are stand-ins.
+ */
+function planRoutes(
+  at: { name: string },
+  method: string,
+  path: string,
+): Response | undefined {
+  if (at.name !== "a101" && at.name !== "a1") return undefined;
+  const org = at.name === "a1";
+  const plans = [
+    {
+      name: "free",
+      label: "Free",
+      price: "Free",
+      description: null,
+      purchasable: false,
+    },
+    {
+      name: "team",
+      label: "Team",
+      price: "$10 a month",
+      description: "For a team",
+      purchasable: true,
+    },
+  ];
+  if (method === "GET" && path === "/plan/usage") {
+    const start = Date.UTC(2026, 11, 1);
+    return json(
+      JSON.stringify({
+        accountId: org ? 1 : 101,
+        plan: org
+          ? {
+              name: "team",
+              label: "Team",
+              description: "For a team",
+              price: "$10 a month",
+            }
+          : { name: "free", label: "Free", description: null, price: "Free" },
+        period: "2026-12",
+        periodStart: start,
+        periodEnd: Date.UTC(2027, 0, 1),
+        ciMinutes: { used: 1700, included: 2000, refusedAt: 2200 },
+        storage: { bytes: 120e6, included: 1e9, refusedAt: 1.1e9 },
+        repositories: { included: org ? null : 10 },
+        agents: { count: org ? 1 : 2, included: null },
+        warnings: [
+          {
+            code: "ci_minutes_warning",
+            level: 80,
+            planLabel: org ? "Team" : "Free",
+            used: 1700,
+            included: 2000,
+            refusedAt: 2200,
+            message: "CI minutes are at 85% of what the plan includes.",
+          },
+        ],
+        engineMinutes: null,
+        assignment: null,
+      }),
+    );
+  }
+  if (method === "GET" && path === "/billing")
+    return json(
+      JSON.stringify({
+        plan: org ? "team" : "free",
+        plans,
+        hasCustomer: org,
+        subscription: org
+          ? {
+              status: "active",
+              plan: "team",
+              cancelAtPeriodEnd: false,
+              currentPeriodEnd: Date.UTC(2027, 0, 1),
+            }
+          : null,
+        paymentFailedAt: null,
+      }),
+    );
+  if (method === "POST" && path === "/billing/checkout")
+    return org
+      ? new Response(
+          JSON.stringify({ type: "conflict", message: "already subscribed" }),
+          { status: 409, headers: { "content-type": "application/json" } },
+        )
+      : json(JSON.stringify({ url: "https://checkout.stripe.test/c/1" }));
+  if (method === "POST" && path === "/billing/portal")
+    return org
+      ? json(JSON.stringify({ url: "https://billing.stripe.test/p/1" }))
+      : new Response(
+          JSON.stringify({
+            type: "conflict",
+            message: "no billing account yet: subscribe first",
+          }),
+          { status: 409, headers: { "content-type": "application/json" } },
+        );
+  return undefined;
 }
 
 /** A JSON value as an object's fields; anything else, none. */
@@ -184,7 +287,12 @@ async function agentRoutes(
   const keys = rows.map((r) => record(record(r).key));
   const token = (accountId: unknown) => ({
     token: "ghp_shownonce",
-    view: { ...record(record(created.token).view), accountId },
+    // auth's first token takes the default lifetime (credential DEFAULT_TOKEN_MS, 90 days).
+    view: {
+      ...record(record(created.token).view),
+      accountId,
+      expiresAt: Date.now() + 90 * 86_400_000,
+    },
   });
   const forbidden = () => refused(403, "forbidden", "Forbidden");
   if (Object.keys(page).length > 0) {

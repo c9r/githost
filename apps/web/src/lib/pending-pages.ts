@@ -42,7 +42,6 @@ export const PENDING_PAGES: ReadonlySet<string> = new Set([
   "/organizations/new",
   "/pulls",
   "/repos",
-  "/settings/billing",
 ]);
 
 /** Whether the page at `routePattern` (Astro's ctx.routePattern) still reaches the gateway. */
