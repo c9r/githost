@@ -2,8 +2,10 @@
 // @githost/rest/commits shapes them, on the caller's `code` claim. The Repo object decides who may
 // read and resolves the ref.
 //
-// Subrequests: the caller (CALLER_CALLS), then rest's own (BOUNDS.getCommit 4, getProvenance 2).
+// Subrequests: the caller (CALLER_CALLS), then rest's own (BOUNDS.getCommit 4, getProvenance 2,
+// searchCode 5: one a named repository).
 import * as Commits from "@githost/rest/commits";
+import * as Search from "@githost/rest/search";
 import { HttpError } from "@githost/lib/http-error";
 import { READ_METER, depsOf, type RestCall } from "./rest-ops.ts";
 import { json } from "./rest-http.ts";
@@ -49,4 +51,25 @@ async function getProvenance(
   return json(await Commits.getProvenance(deps, owner, name, ref));
 }
 
-export { getCommit, getProvenance };
+/** GitHub's media type asking for each item's `text_matches`. */
+const TEXT_MATCH = "application/vnd.github.text-match+json";
+
+/** @route GET /api/v3/search/code */
+async function searchCode(call: RestCall): Promise<Response> {
+  const p = call.url.searchParams;
+  const q = p.get("q") ?? "";
+  // Each repository searched is charged, as main's did.
+  const deps = await depsOf(call, { ...READ_METER, cost: Search.chargeOf(q) });
+  return json(
+    await Search.searchCode(deps, {
+      q,
+      page: p.get("page"),
+      perPage: p.get("per_page"),
+      textMatch: (call.request.headers.get("accept") ?? "")
+        .split(",")
+        .some((t) => t.trim().split(";")[0] === TEXT_MATCH),
+    }),
+  );
+}
+
+export { getCommit, getProvenance, searchCode };
