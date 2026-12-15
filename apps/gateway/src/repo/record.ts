@@ -1507,6 +1507,29 @@ function parentOf(
   project: string,
   front: Front,
 ): string | null {
+  const value = parentWritten(sql, project, front);
+  return value === null ? null : (resolveParent(path, value) ?? null);
+}
+
+/** Stored front matter (JSON the index wrote), narrowed: strings and lists of strings only. */
+export function storedFront(json: string): Front {
+  const v: unknown = JSON.parse(json);
+  const out: Front = {};
+  if (typeof v === "object" && v !== null && !Array.isArray(v))
+    for (const [k, x] of Object.entries(v)) {
+      if (typeof x === "string") out[k] = x;
+      else if (Array.isArray(x))
+        out[k] = x.filter((i): i is string => typeof i === "string");
+    }
+  return out;
+}
+
+/** The value an issue's project's parent key holds, trimmed; null without one. */
+function parentWritten(
+  sql: SqlStorage,
+  project: string,
+  front: Front,
+): string | null {
   let keys = parentKeys.get(sql);
   if (keys === undefined)
     parentKeys.set(sql, (keys = new Map<string, string>()));
@@ -1516,8 +1539,38 @@ function parentOf(
     keys.set(project, key);
   }
   const v = front[key];
-  const value = typeof v === "string" ? v : v?.[0];
-  return value === undefined ? null : (resolveParent(path, value) ?? null);
+  const value = (typeof v === "string" ? v : v?.[0])?.trim();
+  return value === undefined || value === "" ? null : value;
+}
+
+/**
+ * The parent a page shows for an issue (collab-lead, 2026-12-15): its stored `parent` (the link
+ * from the file) when an issue is there, else the same path from the repository's top when one is
+ * there, else the value as written, never joined onto the file's folder. Read-time only: children
+ * and rollups key on the stored `parent`, so a parent found only from the top doesn't count this
+ * issue among its children. At most two indexed reads.
+ */
+export function shownParent(
+  sql: SqlStorage,
+  issue: { project: string; front: Front; parent: string | null },
+): { path: string; found: boolean } | null {
+  const written = parentWritten(sql, issue.project, issue.front);
+  if (written === null) return null;
+  const there = (path: string) =>
+    sql
+      .exec(
+        "SELECT 1 FROM record_issues WHERE path = ? AND kind = 'issue'",
+        path,
+      )
+      .toArray().length > 0;
+  if (issue.parent !== null && there(issue.parent))
+    return { path: issue.parent, found: true };
+  const top = written.startsWith("/")
+    ? undefined
+    : resolveParent("", "/" + written);
+  if (top !== undefined && top !== issue.parent && there(top))
+    return { path: top, found: true };
+  return { path: written, found: false };
 }
 
 /** Entries an issue's history keeps (docs/api/record.md "History"). */
@@ -2872,7 +2925,12 @@ export function readIssueSchema(
  */
 function familyOf(
   sql: SqlStorage,
-  cards: { path: string; parent: string | null }[],
+  cards: {
+    path: string;
+    project: string;
+    front: string;
+    parent: string | null;
+  }[],
   column: string,
   closed: string | null,
   /** The date key (KEY-checked): a child open and due after its parent is `late`. */
@@ -2881,8 +2939,23 @@ function familyOf(
   path: string;
   parent: string | null;
 }) => Pick<Card, "parent" | "children"> {
+  // What each card shows as its parent: the link, else the path from the top, else as written.
+  const shown = new Map(
+    cards.map((c) => [
+      c.path,
+      shownParent(sql, {
+        project: c.project,
+        front: storedFront(c.front),
+        parent: c.parent,
+      }),
+    ]),
+  );
   const parents = Array.from(
-    new Set(cards.flatMap((c) => (c.parent === null ? [] : [c.parent]))),
+    new Set(
+      [...shown.values()].flatMap((p) =>
+        p === null || !p.found ? [] : [p.path],
+      ),
+    ),
   );
   const titles = new Map<string, string>();
   if (parents.length > 0)
@@ -2931,13 +3004,19 @@ function familyOf(
         closed: r.closed,
         late: r.late,
       });
-  return (c) => ({
-    parent:
-      c.parent === null
-        ? null
-        : { path: c.parent, title: titles.get(c.parent) ?? null },
-    children: children.get(c.path) ?? null,
-  });
+  return (c) => {
+    const p = shown.get(c.path) ?? null;
+    return {
+      parent:
+        p === null
+          ? null
+          : {
+              path: p.path,
+              title: p.found ? (titles.get(p.path) ?? null) : null,
+            },
+      children: children.get(c.path) ?? null,
+    };
+  };
 }
 
 /**
