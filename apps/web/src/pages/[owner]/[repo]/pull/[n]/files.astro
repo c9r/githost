@@ -108,7 +108,7 @@ const data = await load(Astro, async () => {
 });
 if (data instanceof Response) return data;
 const { page, who } = data;
-const pull = { ...pullOf(page.pull, who), viewer: pullViewerOf(page.viewer) };
+const pull = { ...pullOf(page.pull, who), viewer: pullViewerOf(page.viewer, page.pull) };
 const reviews = page.reviews.flatMap((r) => reviewOf(r, who) ?? []);
 const drafted = page.pending === null ? null : pendingOf(page.pending, who, Date.now());
 // Each comment's Markdown as HTML, as the conversation draws it.

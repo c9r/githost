@@ -2912,6 +2912,18 @@ export class RepoDomain {
           )
         : json({ commentId: 72 }, 201);
     }
+    // A suggestion applied onto a pull's head: one commit, the comments it took (pull-suggestions).
+    if (
+      request.method === "POST" &&
+      /^\/pulls\/\d+\/suggestions$/.test(url.pathname)
+    ) {
+      const b: unknown = await request.json();
+      const asked =
+        typeof b === "object" && b !== null && "comments" in b && Array.isArray(b.comments)
+          ? b.comments.filter((x): x is number => typeof x === "number")
+          : [];
+      return json({ sha: oid(0x5a), applied: asked, revision: 2 }, 201);
+    }
     // A pull's page read: its window's review (ada's comment), one thread with a line comment by
     // builder-1, cut at the page read's cap, and no pending review. /threads holds that thread
     // whole, with ada's reply; its verdicts and /reviews have ada's earlier approval too.
