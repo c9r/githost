@@ -630,6 +630,9 @@ void describe("server rendering", () => {
       /<p>On it: an empty file is zero rows, not an error\.<\/p>/,
     );
     assert.match(page, /ada\/builder-1/);
+    // The timeline draws the assignment, and the header counts the open pull requests.
+    assert.match(page, /assigned/);
+    assert.match(page, /<span class="sr-only">, <\/span>2<span class="sr-only"> open<\/span>/);
     const pull = await fetch(`${base}/acceptance/atlas/issues/3`, {
       headers: { cookie: `githost_session=${SESSION}` },
       redirect: "manual",

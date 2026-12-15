@@ -139,7 +139,7 @@ const assigned = issue.assignees.map((a) => a.login);
 const isMine = !!meName && assigned.includes(meName);
 const open = issue.state === "open";
 ---
-<Layout title={`${issue.title} · Issue #${issue.number} · ${name}`} repo={{ name, tab: "issues", detail: repo }}>
+<Layout title={`${issue.title} · Issue #${issue.number} · ${name}`} repo={{ name, tab: "issues", detail: repo, openPulls: found.openPulls }}>
   <div class="stack-lg">
     <header class="issue-header stack">
       {editing ? (
