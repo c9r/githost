@@ -73,12 +73,23 @@ async function readBody(request: Request): Promise<unknown> {
     tooLarge();
   const chunks: Uint8Array[] = [];
   let size = 0;
-  if (request.body !== null)
-    for await (const chunk of request.body) {
-      size += chunk.byteLength;
-      if (size > MAX_BODY) tooLarge();
-      chunks.push(chunk);
+  const reader = request.body?.getReader();
+  for (;;) {
+    if (reader === undefined) break;
+    // A byte stream's chunks are Uint8Array (as the engine's json-within.ts reads them).
+    const read: unknown = await reader.read();
+    const value: unknown =
+      typeof read === "object" && read !== null
+        ? Reflect.get(read, "value")
+        : undefined;
+    if (!(value instanceof Uint8Array)) break;
+    size += value.byteLength;
+    if (size > MAX_BODY) {
+      await reader.cancel();
+      tooLarge();
     }
+    chunks.push(value);
+  }
   const bytes = new Uint8Array(size);
   let at = 0;
   for (const c of chunks) {
