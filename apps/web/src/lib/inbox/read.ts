@@ -245,6 +245,24 @@ export async function feedSeen(s: Services): Promise<number | undefined> {
     : undefined;
 }
 
+/**
+ * Move the viewer's read marker for `thing` (a page, as "record:<repoId>/<project>") to `at`, the
+ * newest change they were shown, answering where it stood (ms), or null when never set. It never
+ * moves back. One call; none for a stranger.
+ */
+export async function markSeen(
+  s: Services,
+  thing: string,
+  at: number,
+): Promise<number | null> {
+  const accountId = s.viewerId;
+  if (accountId === null) return null;
+  const answer = await onInbox(s, "inbox mark", (a) =>
+    InboxClient.mark(a, { accountId }, thing, { at }),
+  );
+  return answer.previous;
+}
+
 /** The decisions asked of the viewer that Home lists, oldest asked first. */
 export const DECISIONS_LISTED = 10;
 
