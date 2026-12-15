@@ -454,6 +454,20 @@ interface IssuePageParams {
   readonly timelineFrom?: number | undefined;
 }
 
+/** How many numbers one link-facts read takes: a page's bodies' `#n` candidates. */
+const MAX_LINK_NUMBERS = 2000;
+
+/**
+ * GET /issues/link-facts: which of a page's `#n` references exist here, and which are pull
+ * requests, so a body's autolinks render in one read (with the directory's and the engine's).
+ */
+interface IssueLinkFacts {
+  readonly issues: readonly {
+    readonly number: number;
+    readonly pull: boolean;
+  }[];
+}
+
 /** Open and closed counts under a list's other filters: a list page's tabs. */
 interface IssueCounts {
   readonly open: number;
@@ -517,12 +531,14 @@ export type {
   IssuePageParams as PageParams,
   IssueCounts as Counts,
   IssueList as List,
+  IssueLinkFacts as LinkFacts,
   IssueRestore as Restore,
 };
 export {
   MAX_ASSIGNEES,
   MAX_BODY,
   MAX_LABELS,
+  MAX_LINK_NUMBERS,
   MAX_TITLE,
   REACTIONS,
   TIMELINE_HEAD,

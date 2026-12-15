@@ -291,6 +291,15 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "GET",
+    path: "/issues/link-facts",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "Which of `numbers` (comma-separated, at most 2000) exist here and which are pull requests: Issues.LinkFacts, for rendering a page's bodies with their autolinks.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
     path: "/issues/versions",
     accepts: [principal],
     subrequests: 1,
