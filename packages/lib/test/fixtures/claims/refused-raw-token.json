@@ -1,7 +1,7 @@
 {
-  "self": "r7",
   "now": 1800000000000,
   "description": "A raw githost token at a non-auth edge",
+  "self": "repo",
   "headers": {
     "Authorization": "Bearer ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAana"
   },

@@ -1,0 +1,13 @@
+{
+  "now": 1800000000000,
+  "description": "A principal signed with auth's service key: its kid k1 picks the principal ring's k1, and the signature fails",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMSIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImlkIjoxLCJraW5kIjoidXNlciIsImxvZ2luIjoicm9vdCIsIm93bmVyIjpudWxsLCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.LVO9ezgJMbQ9ePfhk3v-7atcUjUE5Mym07h7cJujuf0xupHQsIBSOsIX6LicUibbtO5gGmJxF4pJfxAn6IOGCg"
+  },
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "claims-invalid"
+  }
+}

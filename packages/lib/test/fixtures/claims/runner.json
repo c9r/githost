@@ -1,9 +1,9 @@
 {
-  "self": "r7",
   "now": 1800000000000,
-  "description": "A registered runner, verified by auth",
+  "description": "A registered runner, verified by auth, from the principal ring",
+  "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJhdXRoIiwia2lkIjoiYXV0aC10ZXN0LTEiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsia2luZCI6InJ1bm5lciIsIm93bmVyIjo1LCJxdWV1ZXMiOlsiZGVmYXVsdCIsImdwdSJdLCJydW5uZXIiOiIwMTIzNDU2Nzg5YWJjZGVmIn0sInYiOjJ9.-SABGptrdeiz-JahRrmSvGbJH1_WAeP3-muzKCRqEH9OYx_7UaANfx7dJZlM-J_OLN-c42Azo0ItVY5UmkMjBw"
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJraW5kIjoicnVubmVyIiwib3duZXIiOjUsInF1ZXVlcyI6WyJkZWZhdWx0IiwiZ3B1Il0sInJ1bm5lciI6IjAxMjM0NTY3ODlhYmNkZWYifSwidiI6Mn0.qXwrmajqBNlxS_bIlbTrMOND2_lHRKT6ROjtryDvp086Cq22BUBfpF3-0LVOmqKBgpEsytq2UOl-LQsc2XCmCg"
   },
   "expect": {
     "outcome": "opened",

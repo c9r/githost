@@ -1,28 +1,31 @@
-// The claims credential (src/claims.ts, src/claims-sign.ts): signed per kind by the issuer that may
-// state it and opened at the object it's addressed to; refused for each reason with a 401 and its
-// type; bounded in size; and keyed per issuer, with rotation by kid. Moved from the gateway's
-// test/claims.test.ts with the modules, on Ed25519 instead of HMAC. Node's WebCrypto runs Ed25519
-// as workerd's does; apps/gateway/test/claims.test.ts opens the same seals in workerd.
+// The claims credential (src/claims.ts, src/claims-sign.ts): signed per kind from the ring and by
+// the issuer that may state it, and opened at the Worker it's addressed to; a service claim's
+// principal seal opened with it; refused for each reason with a 401 and its type; bounded in size;
+// and keyed per ring and issuer, with rotation by kid. Node's WebCrypto runs Ed25519 as workerd's
+// does.
 import assert from "node:assert/strict";
 import { afterEach, describe, it, mock } from "node:test";
 import { b64url, unb64url, utf8Length } from "../src/bytes.ts";
 import {
+  canonicalJson,
   type Claims,
   CLAIMS_MS,
   CLAIMS_SKEW_MS,
-  formatSeal,
   getAuthClaims,
   importIssuerKeys,
   ISSUER_NAMES,
   type IssuerKeys,
   type IssuerName,
   type Job,
-  KIND_ISSUERS,
+  KIND_KEYS,
   MAX_CLAIMS_CHAIN,
   MAX_CLAIMS_NAME,
   MAX_CLAIMS_QUEUES,
   MAX_JOB_CLAIMS_MS,
   MAX_LOGIN,
+  MAX_PACKS_CLAIMS_MS,
+  MAX_PACKS_KEY_BYTES,
+  MAX_PRINCIPAL_SEAL_BYTES,
   MAX_SEAL_AUD,
   MAX_SEAL_BYTES,
   MAX_TOKEN_PATH_BYTES,
@@ -31,28 +34,39 @@ import {
   MAX_TOKEN_REFS,
   MAX_TOKEN_REPOS,
   openClaims,
+  type Packs,
   type Principal,
+  PRINCIPAL_CLAIM_KEYS,
   requireService,
   type Runner,
   SEAL_PREFIX,
-  type SealPayload,
-  sealSigningInput,
+  sealExpiry,
+  type Sub,
   type Token,
   TOKEN_SCOPES,
 } from "../src/claims.ts";
-import { importSigningKey, signClaims } from "../src/claims-sign.ts";
+import {
+  importSigningKey,
+  readPrivateRing,
+  type SigningKey,
+  signClaims,
+} from "../src/claims-sign.ts";
 import { HttpError } from "../src/http-error.ts";
 import {
-  TEST_CLAIMS_ISSUERS,
-  TEST_KEYS,
-  type TestKeyName,
-  testSigningKey,
+  TEST_PRINCIPAL_KEYS,
+  TEST_PRINCIPAL_KEYS_PREVIOUS,
+  TEST_PRINCIPAL_RING,
+  TEST_PRINCIPAL_PUBLIC_KEYS,
+  TEST_SERVICE_PUBLIC_KEYS,
+  TEST_UNLISTED_KEYS,
+  testServiceKeys,
+  testServicePublicRing,
 } from "./fixtures/keys.ts";
 
 const T0 = 1_800_000_000_000;
 const RID = "req-1";
-const REPO = "r7";
 const RUNNER = "0123456789abcdef";
+const DIGEST = b64url(new Uint8Array(32).fill(7));
 
 /**
  * `prefix` filled out to exactly `bytes` bytes of UTF-8 with 4-, 3- and 2-byte characters (a
@@ -80,18 +94,9 @@ const user: Principal = {
   owner: null,
   chain: [],
   token: userToken,
-  siteAdmin: false,
+  session: null,
 };
-/** A site admin signed in: a session, the only kind of principal that carries siteAdmin. */
-const admin: Principal = {
-  kind: "user",
-  id: 1,
-  login: "root",
-  owner: null,
-  chain: [],
-  token: null,
-  siteAdmin: true,
-};
+const signedIn: Principal = { ...user, id: 1, login: "root", token: null };
 const agent: Principal = {
   kind: "agent",
   id: 12,
@@ -99,7 +104,6 @@ const agent: Principal = {
   owner: 5,
   chain: [5],
   token: null,
-  siteAdmin: false,
   session: "sess-1",
 };
 const connector: Principal = {
@@ -115,15 +119,14 @@ const connector: Principal = {
     refs: null,
     paths: ["docs/"],
   },
-  siteAdmin: false,
+  session: null,
 };
 const job: Job = {
   kind: "job",
-  r: REPO,
-  repo: "ana/site",
+  repoId: 7,
   run: 3,
   job: 4,
-  att: 1,
+  attempt: 1,
   perms: { contents: "read", issues: "write" },
 };
 const runner: Runner = {
@@ -131,6 +134,14 @@ const runner: Runner = {
   runner: RUNNER,
   owner: 5,
   queues: ["default", "gpu"],
+};
+const packs: Packs = {
+  kind: "packs",
+  purpose: "fetch",
+  for: 5,
+  repo: "r7",
+  write: null,
+  digest: DIGEST,
 };
 
 /** The status and type an HttpError carries, for matching a refusal. */
@@ -150,6 +161,11 @@ async function refusalOf(promise: Promise<unknown>): Promise<Refusal> {
   throw new Error("expected a refusal");
 }
 
+const invalid: Refusal = { status: 401, type: "claims-invalid" };
+const wrongIssuer: Refusal = { status: 401, type: "claims-issuer" };
+const badClaims: Refusal = { status: 500, type: "bad-claims" };
+const badConfig: Refusal = { status: 500, type: "claims-config" };
+
 function at(now: number): void {
   mock.method(Date, "now", () => now);
 }
@@ -158,54 +174,100 @@ afterEach(() => {
   mock.restoreAll();
 });
 
-const keys = (): Promise<IssuerKeys> => importIssuerKeys(TEST_CLAIMS_ISSUERS);
+const keys = (): Promise<IssuerKeys> =>
+  importIssuerKeys(TEST_PRINCIPAL_PUBLIC_KEYS, TEST_SERVICE_PUBLIC_KEYS);
 
-/** The payload `name`'s key signs for `sub`: its issuer and kid, addressed to REPO, from Date.now. */
+/** auth's principal key (k2, the ring's first). */
+const principalKey = (): Promise<SigningKey> =>
+  importSigningKey(TEST_PRINCIPAL_KEYS, { iss: "auth", ring: "principal" });
+
+/** `role`'s own service key. */
+const serviceKey = (role: IssuerName): Promise<SigningKey> =>
+  importSigningKey(testServiceKeys(role), { iss: role, ring: "service" });
+
+/** The lifetime signers give `sub`'s kind. */
+function lifeOf(sub: Sub): number {
+  return sub.kind === "job"
+    ? MAX_JOB_CLAIMS_MS
+    : sub.kind === "packs"
+      ? MAX_PACKS_CLAIMS_MS
+      : CLAIMS_MS;
+}
+
+/** Where `sub` goes unless a test says otherwise: a pack grant the engine, the rest repo. */
+const audOf = (sub: Sub): IssuerName[] =>
+  sub.kind === "packs" ? ["engine"] : ["repo"];
+
+interface SealOptions {
+  readonly aud?: readonly IssuerName[];
+  readonly exp?: number;
+  readonly rid?: string;
+}
+
+/** `sub` signed with `key` through signClaims, its checks included, from Date.now. */
+async function sign(
+  key: SigningKey,
+  sub: Sub,
+  options: SealOptions = {},
+): Promise<string> {
+  return await signClaims(key, {
+    sub,
+    aud: options.aud ?? audOf(sub),
+    exp: options.exp ?? Date.now() + lifeOf(sub),
+    rid: options.rid ?? RID,
+  });
+}
+
+/** A payload signed with `key` around signClaims: what a key holder could sign by hand. */
+async function signRaw(key: SigningKey, payload: unknown): Promise<string> {
+  const encoded =
+    SEAL_PREFIX + b64url(new TextEncoder().encode(canonicalJson(payload)));
+  const signature = new Uint8Array(
+    await crypto.subtle.sign(
+      "Ed25519",
+      key.key,
+      new TextEncoder().encode(encoded),
+    ),
+  );
+  return encoded + "." + b64url(signature);
+}
+
+/** What a hand signer may set: any audience, a Worker's or not. */
+interface RawOptions {
+  readonly aud?: readonly string[];
+  readonly exp?: number;
+  readonly rid?: string;
+}
+
+/** The payload signClaims would sign for `sub` with `key`, for a hand signer to change. */
 function payloadOf(
-  name: TestKeyName,
-  sub: Claims,
-  exp = Date.now() + (sub.kind === "job" ? MAX_JOB_CLAIMS_MS : CLAIMS_MS),
-): SealPayload {
+  key: SigningKey,
+  sub: unknown,
+  options: RawOptions = {},
+): Record<string, unknown> {
   return {
     v: 2,
-    iss: TEST_KEYS[name].iss,
-    kid: TEST_KEYS[name].jwk.kid,
+    iss: key.iss,
+    kid: key.kid,
     sub,
-    aud: [REPO],
-    exp,
-    rid: RID,
+    aud: options.aud ?? ["repo"],
+    exp: options.exp ?? Date.now() + CLAIMS_MS,
+    rid: options.rid ?? RID,
   };
 }
 
-/** `payload` signed with `name`'s key through signClaims, its checks included. */
-async function signAs(
-  name: TestKeyName,
-  payload: SealPayload,
-): Promise<string> {
-  const signing = await importSigningKey(testSigningKey(name));
-  return await signClaims(payload, signing.key);
-}
-
-/** Any payload signed with `name`'s key around signClaims: what a key holder could sign by hand. */
-async function signRaw(name: TestKeyName, payload: unknown): Promise<string> {
-  const signing = await importSigningKey(testSigningKey(name));
-  // The format takes a SealPayload; a hand-signed one may be anything.
-  const { encoded, bytes } = sealSigningInput(payload as SealPayload);
-  return formatSeal(
-    encoded,
-    new Uint8Array(await crypto.subtle.sign("Ed25519", signing.key, bytes)),
-  );
-}
-
-/** A request to a Domain carrying `token` as a DomainAccess would. */
+/** A request carrying `token` as a client would. */
 function requestWith(token: string | undefined): Request {
   return new Request("https://repo.local/", {
     headers: token === undefined ? {} : { Authorization: "Bearer " + token },
   });
 }
 
-/** `seal`'s claims as getAuthClaims opens them at `self` (REPO) at Date.now. */
-async function open(seal: string, self = REPO): Promise<Claims | undefined> {
+/** `seal`'s claims as getAuthClaims opens them at `self` at Date.now. */
+async function open(
+  seal: string,
+  self: IssuerName = "repo",
+): Promise<Claims | undefined> {
   return (await getAuthClaims(requestWith(seal), { keys: await keys(), self }))
     ?.claims;
 }
@@ -218,56 +280,60 @@ function decoded(seal: string): unknown {
 }
 
 void describe("the claims seal", () => {
-  void it("round-trips each kind, signed by the issuer that may state it, at the object it's addressed to", async () => {
+  void it("round-trips each kind, from the ring and issuer that may state it, at the Worker it's addressed to", async () => {
     at(T0);
-    const cases: readonly (readonly [TestKeyName, IssuerName, Claims])[] = [
-      ["auth", "auth", user],
-      ["auth", "auth", admin],
-      ["auth", "auth", agent],
-      ["auth", "auth", connector],
-      ["auth", "auth", runner],
-      ["repo", "repo", job],
-      ["api", "api", { kind: "service", purpose: "deliver", for: 5 }],
-      ["repo", "repo", { kind: "service", purpose: "notify", for: null }],
+    const auth = await principalKey();
+    const repo = await serviceKey("repo");
+    const cases: readonly (readonly [SigningKey, Sub, IssuerName])[] = [
+      [auth, user, "repo"],
+      [auth, signedIn, "repo"],
+      [auth, agent, "repo"],
+      [auth, connector, "repo"],
+      [auth, runner, "repo"],
+      [repo, job, "repo"],
+      [repo, packs, "engine"],
+      [
+        repo,
+        { ...packs, purpose: "push", for: null, write: "r7/p/" },
+        "engine",
+      ],
     ];
-    for (const [name, iss, claims] of cases) {
-      const seal = await signAs(name, payloadOf(name, claims));
+    for (const [key, sub, self] of cases) {
+      const seal = await sign(key, sub);
       assert.ok(seal.startsWith(SEAL_PREFIX));
       assert.deepEqual(
-        await getAuthClaims(requestWith(seal), {
-          keys: await keys(),
-          self: REPO,
-        }),
-        { iss, claims },
+        await getAuthClaims(requestWith(seal), { keys: await keys(), self }),
+        { iss: key.iss, claims: sub },
       );
     }
   });
 
   void it("signs Ed25519 over the ASCII of v2. and the payload's base64url, canonical JSON", async () => {
     at(T0);
-    const payload = { ...payloadOf("auth", runner), aud: [REPO, "a5"] };
-    const seal = await signAs("auth", payload);
+    const auth = await principalKey();
+    const seal = await sign(auth, runner, { aud: ["repo", "api"] });
     const [prefix, body, signature] = seal.split(".");
     assert.equal(prefix, "v2");
     assert.deepEqual(decoded(seal), {
       v: 2,
       iss: "auth",
-      kid: "auth-test-1",
+      kid: "k2",
       sub: runner,
-      aud: ["r7", "a5"],
+      aud: ["repo", "api"],
       exp: T0 + CLAIMS_MS,
       rid: RID,
     });
     // Keys sorted at every level, so whoever built the object signs the same bytes.
     assert.match(
       new TextDecoder().decode(unb64url(body ?? "")),
-      /^\{"aud":\["r7","a5"\],"exp":\d+,"iss":"auth","kid":"auth-test-1","rid":"req-1","sub":\{"kind":"runner","owner":5,"queues":\["default","gpu"\],"runner":"0123456789abcdef"\},"v":2\}$/,
+      /^\{"aud":\["repo","api"\],"exp":\d+,"iss":"auth","kid":"k2","rid":"req-1","sub":\{"kind":"runner","owner":5,"queues":\["default","gpu"\],"runner":"0123456789abcdef"\},"v":2\}$/,
     );
     const sig = unb64url(signature ?? "");
     assert.equal(sig?.length, 64);
+    const [first] = readPrivateRing("PRINCIPAL_KEYS", TEST_PRINCIPAL_KEYS);
     const publicKey = await crypto.subtle.importKey(
       "jwk",
-      { kty: "OKP", crv: "Ed25519", x: TEST_KEYS.auth.jwk.x },
+      { kty: "OKP", crv: "Ed25519", x: first?.x ?? "" },
       { name: "Ed25519" },
       false,
       ["verify"],
@@ -285,10 +351,14 @@ void describe("the claims seal", () => {
 
   void it("caps a job's permissions on open, as its token does", async () => {
     at(T0);
-    const seal = await signRaw("repo", {
-      ...payloadOf("repo", job),
-      sub: { ...job, perms: { contents: "write", administration: "write" } },
-    });
+    const repo = await serviceKey("repo");
+    const seal = await signRaw(
+      repo,
+      payloadOf(repo, {
+        ...job,
+        perms: { contents: "write", administration: "write" },
+      }),
+    );
     assert.deepEqual(await open(seal), {
       ...job,
       perms: { contents: "write" },
@@ -297,7 +367,8 @@ void describe("the claims seal", () => {
 
   void it("expires after its kind's life, with the skew, and refuses one further ahead as invalid", async () => {
     at(T0);
-    const seal = await signAs("auth", payloadOf("auth", user));
+    const auth = await principalKey();
+    const seal = await sign(auth, user);
     at(T0 + CLAIMS_MS + CLAIMS_SKEW_MS);
     assert.deepEqual(await open(seal), user);
     at(T0 + CLAIMS_MS + CLAIMS_SKEW_MS + 1);
@@ -307,253 +378,614 @@ void describe("the claims seal", () => {
     });
     // A signing clock ahead within the skew opens; further ahead is an exp no signer would set.
     at(T0 + CLAIMS_SKEW_MS);
-    const near = await signAs("auth", payloadOf("auth", user));
+    const near = await sign(auth, user);
     at(T0 + CLAIMS_SKEW_MS + 1);
-    const far = await signAs("auth", payloadOf("auth", user));
+    const far = await sign(auth, user);
     at(T0);
     assert.deepEqual(await open(near), user);
-    assert.deepEqual(await refusalOf(open(far)), {
-      status: 401,
-      type: "claims-invalid",
-    });
+    assert.deepEqual(await refusalOf(open(far)), invalid);
   });
 
-  void it("lets a job's claims live for the job, and no other kind's past a request", async () => {
+  void it("gives each kind its own life: a job's 24 h, a pack grant's 6 h, the rest a request's 60 s", async () => {
     at(T0);
-    const jobSeal = await signAs(
-      "repo",
-      payloadOf("repo", job, T0 + MAX_JOB_CLAIMS_MS),
+    const auth = await principalKey();
+    const repo = await serviceKey("repo");
+    const api = await serviceKey("api");
+    assert.deepEqual(
+      Object.fromEntries(
+        Object.entries(KIND_KEYS).map(([row, k]) => [row, k.lifetime]),
+      ),
+      {
+        principal: 60_000,
+        runner: 60_000,
+        job: 24 * 3600_000,
+        packs: 6 * 3600_000,
+        service: 60_000,
+      },
     );
+    const jobSeal = await sign(repo, job, { exp: T0 + MAX_JOB_CLAIMS_MS });
+    const packsSeal = await sign(repo, packs, {
+      exp: T0 + MAX_PACKS_CLAIMS_MS,
+    });
+    at(T0 + MAX_PACKS_CLAIMS_MS);
+    assert.deepEqual(await open(packsSeal, "engine"), packs);
     at(T0 + MAX_JOB_CLAIMS_MS);
     assert.deepEqual(await open(jobSeal), job);
     at(T0);
     // signClaims won't sign past a kind's life; a hand-signed one doesn't open.
-    for (const [name, sub, exp] of [
-      ["repo", job, T0 + MAX_JOB_CLAIMS_MS + 1],
-      ["auth", user, T0 + CLAIMS_MS + 1],
-      ["api", { kind: "service", purpose: "p", for: null }, T0 + 3_600_000],
+    const anonymous: Sub = { kind: "service", purpose: "p", anonymous: true };
+    for (const [key, sub, exp, self] of [
+      [repo, job, T0 + MAX_JOB_CLAIMS_MS + CLAIMS_SKEW_MS + 1, "repo"],
+      [repo, packs, T0 + MAX_PACKS_CLAIMS_MS + CLAIMS_SKEW_MS + 1, "engine"],
+      [auth, user, T0 + CLAIMS_MS + CLAIMS_SKEW_MS + 1, "repo"],
+      [api, anonymous, T0 + 3_600_000, "repo"],
     ] as const) {
+      const aud = [self];
       assert.deepEqual(
-        await refusalOf(signAs(name, payloadOf(name, sub, exp))),
-        { status: 500, type: "bad-claims" },
+        await refusalOf(sign(key, sub, { exp, aud })),
+        badClaims,
       );
-      if (
-        exp >
-        T0 +
-          (sub.kind === "job" ? MAX_JOB_CLAIMS_MS : CLAIMS_MS) +
-          CLAIMS_SKEW_MS
-      )
-        assert.deepEqual(
-          await refusalOf(open(await signRaw(name, payloadOf(name, sub, exp)))),
-          { status: 401, type: "claims-invalid" },
-        );
+      assert.deepEqual(
+        await refusalOf(
+          open(await signRaw(key, payloadOf(key, sub, { exp, aud })), self),
+        ),
+        invalid,
+      );
     }
   });
 
-  void it("refuses a seal whose aud doesn't name the object: signed for X, presented at Y", async () => {
+  void it("names Workers in aud, never objects: refused at another Worker, and at signing anything but roles", async () => {
     at(T0);
-    const seal = await signAs("auth", {
-      ...payloadOf("auth", user),
-      aud: ["r1"],
-    });
-    assert.deepEqual(await refusalOf(open(seal, "r2")), {
+    const auth = await principalKey();
+    const seal = await sign(auth, user, { aud: ["repo", "auth"] });
+    assert.deepEqual(await open(seal, "auth"), user);
+    assert.deepEqual(await refusalOf(open(seal, "api")), {
       status: 401,
       type: "claims-audience",
     });
-    // The same id at another Domain kind is another name.
-    const forAccount = await signAs("auth", {
-      ...payloadOf("auth", user),
-      aud: ["a5"],
-    });
-    assert.deepEqual(await refusalOf(open(forAccount, "i5")), {
-      status: 401,
-      type: "claims-audience",
-    });
-    assert.deepEqual(await open(forAccount, "a5"), user);
-  });
-
-  void it("refuses at signing an aud that isn't 1 to 5 names of an object's length", async () => {
-    at(T0);
-    for (const aud of [
+    // aud is typed as roles, so an object's name doesn't compile; what typed code can still get
+    // wrong is refused at signing.
+    const wrongAuds: readonly (readonly IssuerName[])[] = [
       [],
-      ["r1", "r2", "r3", "r4", "r5", "r6"],
-      [""],
-      ["a1234567890123456"],
-      ["r\u0001"],
-    ])
+      ["repo", "repo"],
+      [...ISSUER_NAMES, "repo"],
+    ];
+    for (const aud of wrongAuds)
       assert.deepEqual(
-        await refusalOf(signAs("auth", { ...payloadOf("auth", user), aud })),
-        { status: 500, type: "bad-claims" },
+        await refusalOf(sign(auth, user, { aud })),
+        badClaims,
         JSON.stringify(aud),
       );
-    // Five is the most: a `repo:` search's.
-    await signAs("auth", {
-      ...payloadOf("auth", user),
-      aud: ["r1", "r2", "r3", "r4", "r5"],
-    });
-  });
-});
-
-void describe("which issuer may state which claims", () => {
-  void it("is one table: principal and runner auth's, job repo's, service anyone's", () => {
-    assert.deepEqual(KIND_ISSUERS, {
-      principal: ["auth"],
-      runner: ["auth"],
-      job: ["repo"],
-      service: ["auth", "repo", "api", "mcp", "web", "git", "engine"],
-    });
-    assert.deepEqual(ISSUER_NAMES, KIND_ISSUERS.service);
-  });
-
-  void it("refuses every other pairing at signing and at opening, signed with the issuer's own key", async () => {
-    at(T0);
-    const pairs: readonly (readonly [TestKeyName, Claims])[] = [
-      ["repo", user],
-      ["repo", admin],
-      ["repo", agent],
-      ["repo", connector],
-      ["repo", runner],
-      ["api", user],
-      ["api", runner],
-      ["api", job],
-      ["auth", job],
-    ];
-    for (const [name, sub] of pairs) {
-      assert.deepEqual(
-        await refusalOf(signAs(name, payloadOf(name, sub))),
-        { status: 500, type: "bad-claims" },
-        name + " " + sub.kind,
-      );
-      assert.deepEqual(
-        await refusalOf(open(await signRaw(name, payloadOf(name, sub)))),
-        { status: 401, type: "claims-issuer" },
-        name + " " + sub.kind,
-      );
-    }
-  });
-
-  void it("opens with any key listed for the issuer, and refuses an unlisted key or issuer", async () => {
-    at(T0);
-    // A rotation: auth's previous key is still listed.
-    assert.deepEqual(
-      await open(await signAs("authPrevious", payloadOf("authPrevious", user))),
-      user,
-    );
-    // Signed as auth with a key no one lists.
+    // Seven is the most: each role once.
+    assert.equal(MAX_SEAL_AUD, 7);
+    await sign(auth, user, { aud: ISSUER_NAMES });
+    // An object's name signed by hand is refused at open: no Worker is called that.
     assert.deepEqual(
       await refusalOf(
-        open(await signAs("authUnlisted", payloadOf("authUnlisted", user))),
+        open(await signRaw(auth, payloadOf(auth, user, { aud: ["r7"] }))),
       ),
-      { status: 401, type: "claims-issuer" },
+      invalid,
     );
-    // An issuer this Worker lists no key for (mcp), and a name that's no issuer.
-    for (const iss of ["mcp", "gateway"])
+    // A pack grant goes to the engine and nowhere else.
+    const repo = await serviceKey("repo");
+    for (const aud of [["repo"], ["engine", "repo"]] as const) {
+      assert.deepEqual(await refusalOf(sign(repo, packs, { aud })), badClaims);
       assert.deepEqual(
         await refusalOf(
           open(
-            await signRaw("api", {
-              ...payloadOf("api", { kind: "service", purpose: "p", for: null }),
-              iss,
-            }),
+            await signRaw(
+              repo,
+              payloadOf(repo, packs, {
+                aud,
+                exp: T0 + MAX_PACKS_CLAIMS_MS,
+              }),
+            ),
+            "repo",
           ),
         ),
-        { status: 401, type: "claims-issuer" },
-        iss,
+        invalid,
       );
+    }
+  });
+});
+
+void describe("which ring and issuer may state which claims", () => {
+  void it("is one table: principal and runner auth's principal ring, job and packs repo's service ring, service any Worker's", () => {
+    assert.deepEqual(
+      Object.fromEntries(
+        Object.entries(KIND_KEYS).map(([row, k]) => [row, [k.ring, k.iss]]),
+      ),
+      {
+        principal: ["principal", ["auth"]],
+        runner: ["principal", ["auth"]],
+        job: ["service", ["repo"]],
+        packs: ["service", ["repo"]],
+        service: [
+          "service",
+          ["auth", "repo", "api", "mcp", "web", "git", "engine"],
+        ],
+      },
+    );
+  });
+
+  void it("refuses every other pairing at signing and at opening, signed with that Worker's own key", async () => {
+    at(T0);
+    const authService = await serviceKey("auth");
+    const api = await serviceKey("api");
+    const repo = await serviceKey("repo");
+    const auth = await principalKey();
+    const anonymous: Sub = {
+      kind: "service",
+      purpose: "read",
+      anonymous: true,
+    };
+    const cases: readonly (readonly [SigningKey, Sub, Refusal])[] = [
+      // A principal from auth's service ring: its kid k1 is the principal ring's k1 too, so the
+      // principal ring's key is the one tried, and the signature fails.
+      [authService, user, invalid],
+      [authService, runner, invalid],
+      // A principal from another Worker: that issuer may not state it at all.
+      [repo, user, wrongIssuer],
+      [api, runner, wrongIssuer],
+      // A job or a pack grant from anyone but repo.
+      [authService, job, wrongIssuer],
+      [api, job, wrongIssuer],
+      [api, packs, wrongIssuer],
+      [authService, packs, wrongIssuer],
+      // A service claim from the principal ring: its kid k2 is looked for in auth's service ring,
+      // which doesn't list it.
+      [auth, anonymous, wrongIssuer],
+      // A job from the principal ring.
+      [auth, job, wrongIssuer],
+    ];
+    for (const [key, sub, refusal] of cases) {
+      assert.deepEqual(
+        await refusalOf(sign(key, sub)),
+        badClaims,
+        key.iss + "/" + key.ring + " " + sub.kind,
+      );
+      const exp = T0 + lifeOf(sub);
+      const aud = audOf(sub);
+      assert.deepEqual(
+        await refusalOf(
+          open(await signRaw(key, payloadOf(key, sub, { exp, aud })), aud[0]),
+        ),
+        refusal,
+        key.iss + "/" + key.ring + " " + sub.kind,
+      );
+    }
+  });
+
+  void it("opens with any key listed in the ring, and refuses an unlisted key or issuer", async () => {
+    at(T0);
+    // auth's previous key, k1, still listed: what a seal signed before a rotation is.
+    const previous = await importSigningKey(TEST_PRINCIPAL_KEYS_PREVIOUS, {
+      iss: "auth",
+      ring: "principal",
+    });
+    assert.equal(previous.kid, "k1");
+    assert.deepEqual(await open(await sign(previous, user)), user);
+    const unlisted = await importSigningKey(TEST_UNLISTED_KEYS, {
+      iss: "auth",
+      ring: "principal",
+    });
+    assert.deepEqual(
+      await refusalOf(open(await sign(unlisted, user))),
+      wrongIssuer,
+    );
+    // An issuer whose service ring this Worker doesn't list verifies nothing.
+    const few = await importIssuerKeys(
+      TEST_PRINCIPAL_PUBLIC_KEYS,
+      JSON.stringify({ repo: testServicePublicRing("repo") }),
+    );
+    const fromApi = await sign(await serviceKey("api"), {
+      kind: "service",
+      purpose: "read",
+      anonymous: true,
+    });
+    assert.deepEqual(
+      await refusalOf(
+        getAuthClaims(requestWith(fromApi), { keys: few, self: "repo" }),
+      ),
+      wrongIssuer,
+    );
   });
 
   void it("can't be stepped around by naming another issuer: the key decides", async () => {
     at(T0);
-    // api's key, a payload that says auth and auth's kid: auth's public key doesn't verify it.
-    const forged = await signRaw("api", {
-      ...payloadOf("auth", user),
-      iss: "auth",
-      kid: TEST_KEYS.auth.jwk.kid,
+    // api's own key, signing a job as if it were repo's: repo's key k1 is tried, and fails.
+    const api = await serviceKey("api");
+    const seal = await signRaw(api, {
+      ...payloadOf(api, job, { exp: T0 + MAX_JOB_CLAIMS_MS }),
+      iss: "repo",
     });
-    assert.deepEqual(await refusalOf(open(forged)), {
+    assert.deepEqual(await refusalOf(open(seal)), invalid);
+    // And a principal ring held by anyone but auth isn't a key at all.
+    assert.deepEqual(
+      await refusalOf(
+        importSigningKey(TEST_PRINCIPAL_KEYS, {
+          iss: "api",
+          ring: "principal",
+        }),
+      ),
+      badConfig,
+    );
+  });
+});
+
+void describe("service claims nest the principal", () => {
+  void it("opens on, anonymous and for, giving the issuer, purpose and principal", async () => {
+    at(T0);
+    const auth = await principalKey();
+    const git = await serviceKey("git");
+    const seal = await sign(auth, user, { aud: ["repo"] });
+    const cases: readonly (readonly [Sub, Claims])[] = [
+      [
+        { kind: "service", purpose: "fetch", on: seal },
+        {
+          kind: "service",
+          purpose: "fetch",
+          acting: { kind: "on", claims: user, seal },
+        },
+      ],
+      [
+        { kind: "service", purpose: "fetch", anonymous: true },
+        { kind: "service", purpose: "fetch", acting: { kind: "anonymous" } },
+      ],
+      [
+        { kind: "service", purpose: "inbox/wake", for: 12 },
+        {
+          kind: "service",
+          purpose: "inbox/wake",
+          acting: { kind: "for", id: 12 },
+        },
+      ],
+    ];
+    for (const [sub, claims] of cases)
+      assert.deepEqual(
+        await getAuthClaims(requestWith(await sign(git, sub)), {
+          keys: await keys(),
+          self: "repo",
+        }),
+        { iss: "git", claims },
+      );
+    // A runner's seal is the principal ring's too.
+    const runnerSeal = await sign(auth, runner);
+    assert.deepEqual(
+      await open(
+        await sign(await serviceKey("api"), {
+          kind: "service",
+          purpose: "take",
+          on: runnerSeal,
+        }),
+      ),
+      {
+        kind: "service",
+        purpose: "take",
+        acting: { kind: "on", claims: runner, seal: runnerSeal },
+      },
+    );
+  });
+
+  void it("refuses an inner seal that's expired, addressed elsewhere, not auth's, or tampered", async () => {
+    at(T0);
+    const auth = await principalKey();
+    const git = await serviceKey("git");
+    const on = (seal: string): Sub => ({
+      kind: "service",
+      purpose: "fetch",
+      on: seal,
+    });
+    // Expired: signed a minute and more ago; the outer claim is fresh.
+    at(T0 - CLAIMS_MS - CLAIMS_SKEW_MS - 1);
+    const stale = await sign(auth, user);
+    at(T0);
+    assert.deepEqual(await refusalOf(open(await sign(git, on(stale)))), {
       status: 401,
-      type: "claims-invalid",
+      type: "claims-expired",
     });
+    // Addressed to api only: lifted from an api call, it can't be replayed at repo.
+    const forApi = await sign(auth, user, { aud: ["api"] });
+    assert.deepEqual(await refusalOf(open(await sign(git, on(forApi)))), {
+      status: 401,
+      type: "claims-audience",
+    });
+    // A service claim, or a job, where a principal seal goes.
+    const service = await sign(await serviceKey("web"), {
+      kind: "service",
+      purpose: "fetch",
+      anonymous: true,
+    });
+    assert.deepEqual(
+      await refusalOf(open(await sign(git, on(service)))),
+      wrongIssuer,
+    );
+    const jobSeal = await sign(await serviceKey("repo"), job);
+    assert.deepEqual(
+      await refusalOf(open(await sign(git, on(jobSeal)))),
+      wrongIssuer,
+    );
+    // Tampered: another principal's id under auth's signature.
+    const good = await sign(auth, user);
+    const [prefix, , signature] = good.split(".");
+    const forged = [
+      prefix,
+      b64url(
+        new TextEncoder().encode(
+          canonicalJson({ ...payloadOf(auth, user), sub: { ...user, id: 1 } }),
+        ),
+      ),
+      signature,
+    ].join(".");
+    assert.deepEqual(
+      await refusalOf(open(await sign(git, on(forged)))),
+      invalid,
+    );
+  });
+
+  void it("takes exactly one of on, anonymous and for, refused at signing and at opening", async () => {
+    at(T0);
+    const auth = await principalKey();
+    const git = await serviceKey("git");
+    const seal = await sign(auth, user);
+    const subs: readonly Record<string, unknown>[] = [
+      { kind: "service", purpose: "fetch", on: seal, anonymous: true },
+      { kind: "service", purpose: "fetch", on: seal, for: 5 },
+      { kind: "service", purpose: "fetch", anonymous: true, for: 5 },
+      { kind: "service", purpose: "fetch" },
+      { kind: "service", purpose: "fetch", anonymous: false },
+      { kind: "service", purpose: "fetch", for: null },
+      { kind: "service", purpose: "fetch", on: "ghp_raw" },
+      // The HMAC version's `from`, and its `for: null`: neither is a shape now.
+      { kind: "service", purpose: "fetch", from: "repo", for: 5 },
+      { kind: "service", purpose: "Fetch Now", anonymous: true },
+    ];
+    for (const sub of subs) {
+      assert.deepEqual(
+        await refusalOf(open(await signRaw(git, payloadOf(git, sub)))),
+        invalid,
+        JSON.stringify(sub),
+      );
+    }
+    for (const sub of [
+      { kind: "service", purpose: "fetch", on: seal, anonymous: true },
+      { kind: "service", purpose: "fetch", anonymous: true, for: 5 },
+    ] as const)
+      assert.deepEqual(
+        await refusalOf(
+          signClaims(git, {
+            // A JS caller, or a spread, can hand signClaims two at once.
+            sub: Object.assign({}, sub, { kind: "service" as const }),
+            aud: ["repo"],
+            exp: T0 + CLAIMS_MS,
+            rid: RID,
+          }),
+        ),
+        badClaims,
+      );
+  });
+
+  void it("requireService takes the issuers and purpose an endpoint names, and nothing else", async () => {
+    at(T0);
+    const opened = await getAuthClaims(
+      requestWith(
+        await sign(await serviceKey("api"), {
+          kind: "service",
+          purpose: "deliver",
+          for: 5,
+        }),
+      ),
+      { keys: await keys(), self: "repo" },
+    );
+    assert.deepEqual(
+      requireService(opened, { iss: ["api", "web"], purpose: "deliver" }),
+      { kind: "service", purpose: "deliver", acting: { kind: "for", id: 5 } },
+    );
+    const refusal = (fn: () => unknown): Refusal => {
+      try {
+        fn();
+      } catch (error) {
+        if (error instanceof HttpError)
+          return { status: error.status, type: error.type };
+        throw error;
+      }
+      throw new Error("expected a refusal");
+    };
+    const forbidden: Refusal = { status: 403, type: "service-refused" };
+    assert.deepEqual(
+      refusal(() =>
+        requireService(opened, { iss: ["web"], purpose: "deliver" }),
+      ),
+      forbidden,
+    );
+    assert.deepEqual(
+      refusal(() =>
+        requireService(opened, { iss: ["api"], purpose: "notify" }),
+      ),
+      forbidden,
+    );
+    const principal = await getAuthClaims(
+      requestWith(await sign(await principalKey(), user)),
+      { keys: await keys(), self: "repo" },
+    );
+    assert.deepEqual(
+      refusal(() =>
+        requireService(principal, { iss: ["auth"], purpose: "deliver" }),
+      ),
+      forbidden,
+    );
+    assert.deepEqual(
+      refusal(() =>
+        requireService(undefined, { iss: ["api"], purpose: "deliver" }),
+      ),
+      { status: 401, type: "claims-missing" },
+    );
+  });
+});
+
+/** Whether two types are the same, for a check at compile time. */
+type Same<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
+    ? true
+    : false;
+
+/** Holds only when its argument type is `true`: a failed check doesn't compile. */
+const holds = <T extends true>(): T | undefined => undefined;
+
+void describe("a principal seal carries no authority", () => {
+  void it("has exactly the identity keys, at compile time and in the parser", () => {
+    // Compile time: a key added to Principal fails this line until the list here changes too.
+    holds<
+      Same<
+        keyof Principal,
+        "kind" | "id" | "login" | "owner" | "chain" | "token" | "session"
+      >
+    >();
+    holds<Same<keyof Token, "id" | "scopes" | "repos" | "refs" | "paths">>();
+    assert.deepEqual([...PRINCIPAL_CLAIM_KEYS].sort(), [
+      "chain",
+      "id",
+      "kind",
+      "login",
+      "owner",
+      "session",
+      "token",
+    ]);
+  });
+
+  void it("refuses a principal or token with any authority field, signed by auth's own key", async () => {
+    at(T0);
+    const auth = await principalKey();
+    const fields: readonly Record<string, unknown>[] = [
+      { siteAdmin: false },
+      { siteAdmin: true },
+      { site_admin: true },
+      { admin: true },
+      { role: "owner" },
+      { roles: ["maintain"] },
+      { member: [104] },
+      { members: [] },
+      { grants: { r7: "write" } },
+      { permissions: { r7: "admin" } },
+    ];
+    for (const extra of fields) {
+      for (const sub of [
+        { ...signedIn, ...extra },
+        { ...user, token: { ...userToken, ...extra } },
+      ])
+        assert.deepEqual(
+          await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
+          invalid,
+          JSON.stringify(extra),
+        );
+    }
+    // The payload itself takes no other key either.
+    assert.deepEqual(
+      await refusalOf(
+        open(
+          await signRaw(auth, { ...payloadOf(auth, user), siteAdmin: true }),
+        ),
+      ),
+      invalid,
+    );
+  });
+
+  void it("refuses a principal missing a field: a token's narrowing, or session", async () => {
+    at(T0);
+    const auth = await principalKey();
+    const { refs: _refs, ...noRefs } = userToken;
+    const { paths: _paths, ...noPaths } = userToken;
+    const { session: _session, ...noSession } = user;
+    for (const sub of [
+      { ...user, token: noRefs },
+      { ...user, token: noPaths },
+      noSession,
+      { ...user, session: "" },
+    ])
+      assert.deepEqual(
+        await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
+        invalid,
+      );
+  });
+});
+
+void describe("pack grants", () => {
+  void it("take a purpose of four, a b64url SHA-256 digest, and keys within R2's", async () => {
+    at(T0);
+    const repo = await serviceKey("repo");
+    const exp = T0 + MAX_PACKS_CLAIMS_MS;
+    const aud = ["engine"] as const;
+    for (const purpose of ["fetch", "push", "code", "job"] as const)
+      assert.deepEqual(
+        await open(await sign(repo, { ...packs, purpose }), "engine"),
+        { ...packs, purpose },
+      );
+    const long = "k".repeat(MAX_PACKS_KEY_BYTES);
+    assert.deepEqual(
+      await open(
+        await sign(repo, { ...packs, repo: long, write: long }),
+        "engine",
+      ),
+      { ...packs, repo: long, write: long },
+    );
+    const refused: readonly Record<string, unknown>[] = [
+      { ...packs, purpose: "egress" },
+      { ...packs, digest: DIGEST.slice(1) },
+      { ...packs, digest: DIGEST + "=" },
+      { ...packs, repo: "" },
+      { ...packs, write: "" },
+      { ...packs, repo: long + "k" },
+      { ...packs, for: 0 },
+      { ...packs, read: ["r7/"] },
+    ];
+    for (const sub of refused)
+      assert.deepEqual(
+        await refusalOf(
+          open(
+            await signRaw(repo, payloadOf(repo, sub, { exp, aud })),
+            "engine",
+          ),
+        ),
+        invalid,
+        JSON.stringify(sub),
+      );
+    for (const sub of [
+      { ...packs, digest: "x" },
+      { ...packs, repo: long + "k" },
+      { ...packs, write: "" },
+    ])
+      assert.deepEqual(await refusalOf(sign(repo, sub)), badClaims);
   });
 });
 
 void describe("caps", () => {
   void it("caps the chain and the queues at signing, and refuses a signed one over them at open", async () => {
     at(T0);
-    const longChain = {
+    const auth = await principalKey();
+    const longChain: Principal = {
       ...agent,
       chain: Array.from({ length: MAX_CLAIMS_CHAIN + 1 }, (_, i) => i + 1),
     };
-    const manyQueues = {
+    const manyQueues: Runner = {
       ...runner,
       queues: Array.from({ length: MAX_CLAIMS_QUEUES + 1 }, (_, i) =>
         String(i),
       ),
     };
     for (const sub of [longChain, manyQueues]) {
+      assert.deepEqual(await refusalOf(sign(auth, sub)), badClaims);
       assert.deepEqual(
-        await refusalOf(signAs("auth", payloadOf("auth", sub))),
-        {
-          status: 500,
-          type: "bad-claims",
-        },
-      );
-      assert.deepEqual(
-        await refusalOf(open(await signRaw("auth", payloadOf("auth", sub)))),
-        { status: 401, type: "claims-invalid" },
+        await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
+        invalid,
       );
     }
     const atCaps = { ...longChain, chain: longChain.chain.slice(1) };
-    assert.deepEqual(
-      await open(await signAs("auth", payloadOf("auth", atCaps))),
-      atCaps,
-    );
-  });
-
-  void it("carries siteAdmin on a user's full credential only, refused at signing and at open elsewhere", async () => {
-    at(T0);
-    const tokenAdmin = { ...user, siteAdmin: true };
-    for (const sub of [
-      tokenAdmin,
-      { ...connector, siteAdmin: true },
-      { ...agent, siteAdmin: true },
-    ])
-      assert.deepEqual(
-        await refusalOf(signAs("auth", payloadOf("auth", sub))),
-        {
-          status: 500,
-          type: "bad-claims",
-        },
-      );
-    assert.deepEqual(
-      await refusalOf(
-        open(await signRaw("auth", payloadOf("auth", tokenAdmin))),
-      ),
-      { status: 401, type: "claims-invalid" },
-    );
-  });
-
-  void it("refuses at open a principal missing a field: a token's narrowing or siteAdmin", async () => {
-    at(T0);
-    const { refs: _refs, ...noRefs } = userToken;
-    const { paths: _paths, ...noPaths } = userToken;
-    const { siteAdmin: _siteAdmin, ...noSiteAdmin } = user;
-    for (const sub of [
-      { ...user, token: noRefs },
-      { ...user, token: noPaths },
-      noSiteAdmin,
-      { ...user, siteAdmin: "false" },
-    ])
-      assert.deepEqual(
-        await refusalOf(
-          open(await signRaw("auth", { ...payloadOf("auth", user), sub })),
-        ),
-        { status: 401, type: "claims-invalid" },
-      );
+    assert.deepEqual(await open(await sign(auth, atCaps)), atCaps);
   });
 
   void it("caps a token's lists at its own caps at signing, and refuses a signed one over them at open", async () => {
     at(T0);
+    const auth = await principalKey();
     const ids = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
     const names = (n: number) =>
       Array.from({ length: n }, (_, i) => "dir" + String(i) + "/");
@@ -565,12 +997,7 @@ void describe("caps", () => {
       paths: names(MAX_TOKEN_PATHS),
     };
     assert.deepEqual(
-      await open(
-        await signAs(
-          "auth",
-          payloadOf("auth", { ...connector, token: atCaps }),
-        ),
-      ),
+      await open(await sign(auth, { ...connector, token: atCaps })),
       { ...connector, token: atCaps },
     );
     for (const token of [
@@ -580,24 +1007,17 @@ void describe("caps", () => {
       { ...atCaps, scopes: { everything: "write" as const } },
     ]) {
       const sub = { ...connector, token };
+      assert.deepEqual(await refusalOf(sign(auth, sub)), badClaims);
       assert.deepEqual(
-        await refusalOf(signAs("auth", payloadOf("auth", sub))),
-        {
-          status: 500,
-          type: "bad-claims",
-        },
-      );
-      assert.deepEqual(
-        await refusalOf(open(await signRaw("auth", payloadOf("auth", sub)))),
-        { status: 401, type: "claims-invalid" },
+        await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
+        invalid,
       );
     }
   });
 
-  void it("signs and opens a principal at every cap, within a bound under Cloudflare's 128 KiB of headers", async () => {
+  void it("signs a principal at every cap within its bound, and a service claim on it within 120 KiB of the 128 KiB of headers", async () => {
     at(T0);
-    // Cloudflare's limit on a request's headers; the seal rides in one.
-    assert.ok(MAX_SEAL_BYTES < 128 * 1024);
+    const auth = await principalKey();
     // A 3-byte UTF-8 character: the most JSON spends per character of a name. A ref's or path's
     // cap is in bytes, and `"` is the most JSON spends per byte: 2, as `\"`.
     const wide = "€";
@@ -628,21 +1048,34 @@ void describe("caps", () => {
           longest(MAX_TOKEN_PATH_BYTES, i),
         ),
       },
-      siteAdmin: false,
       session: wide.repeat(MAX_CLAIMS_NAME),
     };
-    const aud = Array.from({ length: MAX_SEAL_AUD }, (_, i) =>
-      (i + 1).toString(16).padStart(16, "f"),
-    );
-    const seal = await signAs("auth", {
-      ...payloadOf("auth", atCaps),
-      aud,
+    const seal = await sign(auth, atCaps, {
+      aud: ISSUER_NAMES,
       rid: wide.repeat(MAX_CLAIMS_NAME),
     });
     // The bound is tight: within 1% of the largest seal, so it measures this case and no other.
-    assert.ok(seal.length <= MAX_SEAL_BYTES, String(seal.length));
-    assert.ok(seal.length > MAX_SEAL_BYTES * 0.99, String(seal.length));
-    for (const self of aud) assert.deepEqual(await open(seal, self), atCaps);
+    assert.ok(seal.length <= MAX_PRINCIPAL_SEAL_BYTES, String(seal.length));
+    assert.ok(
+      seal.length > MAX_PRINCIPAL_SEAL_BYTES * 0.99,
+      String(seal.length),
+    );
+    const outer = await sign(
+      await serviceKey("web"),
+      { kind: "service", purpose: "x".repeat(64), on: seal },
+      { aud: ISSUER_NAMES, rid: wide.repeat(MAX_CLAIMS_NAME) },
+    );
+    assert.ok(outer.length <= MAX_SEAL_BYTES, String(outer.length));
+    assert.ok(outer.length > MAX_SEAL_BYTES * 0.99, String(outer.length));
+    // Cloudflare's limit on a request's headers is 128 KiB; the claim rides in one, with room left
+    // for the rest of the request's.
+    assert.ok(MAX_SEAL_BYTES <= 120 * 1024, String(MAX_SEAL_BYTES));
+    for (const self of ISSUER_NAMES)
+      assert.deepEqual(await open(outer, self), {
+        kind: "service",
+        purpose: "x".repeat(64),
+        acting: { kind: "on", claims: atCaps, seal },
+      });
   });
 
   void it("signs and opens a principal whose refs and paths are multi-byte at exactly their byte caps", async () => {
@@ -662,13 +1095,14 @@ void describe("caps", () => {
       ...connector,
       token: { ...userToken, refs, paths },
     };
-    const seal = await signAs("auth", payloadOf("auth", sub));
-    assert.ok(seal.length <= MAX_SEAL_BYTES);
+    const seal = await sign(await principalKey(), sub);
+    assert.ok(seal.length <= MAX_PRINCIPAL_SEAL_BYTES);
     assert.deepEqual(await open(seal), sub);
   });
 
-  void it("refuses at signing a name, kid, ref or path past what the bound assumes, never cutting it", async () => {
+  void it("refuses at signing a name, ref or path past what the bound assumes, never cutting it", async () => {
     at(T0);
+    const auth = await principalKey();
     const token: Token = {
       id: "tok-4",
       scopes: {},
@@ -718,39 +1152,26 @@ void describe("caps", () => {
       { ...connector, token: { ...token, refs: ["refs/heads/\u007f"] } },
     ];
     for (const sub of subs)
-      assert.deepEqual(
-        await refusalOf(signAs("auth", payloadOf("auth", sub))),
-        {
-          status: 500,
-          type: "bad-claims",
-        },
-      );
-    for (const payload of [
-      { ...payloadOf("auth", user), rid: "r".repeat(MAX_CLAIMS_NAME + 1) },
-      { ...payloadOf("auth", user), kid: "k".repeat(65) },
-    ])
-      assert.deepEqual(await refusalOf(signAs("auth", payload)), {
-        status: 500,
-        type: "bad-claims",
-      });
+      assert.deepEqual(await refusalOf(sign(auth, sub)), badClaims);
+    assert.deepEqual(
+      await refusalOf(
+        sign(auth, user, { rid: "r".repeat(MAX_CLAIMS_NAME + 1) }),
+      ),
+      badClaims,
+    );
   });
 
   void it("refuses an oversize seal in a header unopened, opens one from a body, and won't sign one", async () => {
     at(T0);
+    const auth = await principalKey();
     const big = { ...user, login: "x".repeat(MAX_SEAL_BYTES) };
-    assert.deepEqual(await refusalOf(signAs("auth", payloadOf("auth", big))), {
-      status: 500,
-      type: "bad-claims",
-    });
-    const seal = await signRaw("auth", payloadOf("auth", big));
+    assert.deepEqual(await refusalOf(sign(auth, big)), badClaims);
+    const seal = await signRaw(auth, payloadOf(auth, big));
     assert.ok(seal.length > MAX_SEAL_BYTES);
-    assert.deepEqual(await refusalOf(open(seal)), {
-      status: 401,
-      type: "claims-invalid",
-    });
+    assert.deepEqual(await refusalOf(open(seal)), invalid);
     // MAX_SEAL_BYTES bounds the header: a seal in a JSON body is bounded by its route's body cap.
     assert.deepEqual(
-      (await openClaims(seal, { keys: await keys(), self: REPO, now: T0 }))
+      (await openClaims(seal, { keys: await keys(), self: "repo", now: T0 }))
         .claims,
       big,
     );
@@ -760,11 +1181,12 @@ void describe("caps", () => {
 void describe("refusals", () => {
   void it("refuses a tampered payload or signature, and a malformed seal, as invalid", async () => {
     at(T0);
-    const seal = await signAs("auth", payloadOf("auth", user));
+    const auth = await principalKey();
+    const seal = await sign(auth, user);
     const [prefix, body, signature] = seal.split(".");
     const forged = b64url(
       new TextEncoder().encode(
-        JSON.stringify({ ...payloadOf("auth", user), sub: { ...user, id: 1 } }),
+        JSON.stringify({ ...payloadOf(auth, user), sub: { ...user, id: 1 } }),
       ),
     );
     const flipped = (signature ?? "").startsWith("A")
@@ -777,155 +1199,129 @@ void describe("refusals", () => {
       [prefix, body, signature, signature].join("."),
       [prefix, body + "!", signature].join("."),
       [prefix, body, (signature ?? "").slice(0, 43)].join("."),
-      [prefix, b64url(new TextEncoder().encode("not json")), signature].join(
-        ".",
-      ),
+      "v2." + b64url(new TextEncoder().encode("not json")) + "." + signature,
+      "v2." + b64url(new TextEncoder().encode("[1]")) + "." + signature,
     ])
-      assert.deepEqual(
-        await refusalOf(open(bad)),
-        { status: 401, type: "claims-invalid" },
-        bad.slice(0, 40),
-      );
+      assert.deepEqual(await refusalOf(open(bad)), invalid, bad.slice(0, 40));
   });
 
   void it("refuses another version, by prefix or payload, as claims-version", async () => {
     at(T0);
-    const seal = await signAs("auth", payloadOf("auth", user));
-    const rest = seal.slice(SEAL_PREFIX.length);
-    for (const bad of [
-      "v1." + rest,
-      "v3." + rest,
-      await signRaw("auth", { ...payloadOf("auth", user), v: 1 }),
-      await signRaw("auth", { ...payloadOf("auth", user), v: "2" }),
-    ])
-      assert.deepEqual(await refusalOf(open(bad)), {
-        status: 401,
-        type: "claims-version",
-      });
+    const auth = await principalKey();
+    const seal = await sign(auth, user);
+    const version: Refusal = { status: 401, type: "claims-version" };
+    assert.deepEqual(await refusalOf(open("v1" + seal.slice(2))), version);
+    assert.deepEqual(await refusalOf(open("v3" + seal.slice(2))), version);
+    assert.deepEqual(
+      await refusalOf(
+        open(await signRaw(auth, { ...payloadOf(auth, user), v: 3 })),
+      ),
+      version,
+    );
   });
 
-  void it("is anonymous with no Authorization, and refuses a raw token or another scheme", async () => {
-    const keySet = await keys();
+  void it("is no claims with no Authorization, and refuses a raw token or another scheme", async () => {
+    at(T0);
     assert.equal(
-      await getAuthClaims(requestWith(undefined), { keys: keySet, self: REPO }),
+      await getAuthClaims(requestWith(undefined), {
+        keys: await keys(),
+        self: "repo",
+      }),
       undefined,
     );
-    const raw = "ghp_" + "A".repeat(43) + "ana";
-    for (const authorization of [
-      "Bearer " + raw,
-      "Bearer ghs_x.y",
-      "Basic " + btoa("ana:" + raw),
+    const raw: Refusal = { status: 401, type: "raw-token" };
+    for (const header of [
+      "Bearer ghp_abc",
+      "token v2.a.b",
+      "Basic dXNlcjpwYXNz",
       "Bearer ",
     ])
       assert.deepEqual(
         await refusalOf(
           getAuthClaims(
             new Request("https://repo.local/", {
-              headers: { Authorization: authorization },
+              headers: { Authorization: header },
             }),
-            { keys: keySet, self: REPO },
+            { keys: await keys(), self: "repo" },
           ),
         ),
-        { status: 401, type: "raw-token" },
-        authorization,
+        raw,
+        header,
       );
-    // A raw token handed to openClaims (a body's) isn't a seal either.
-    assert.deepEqual(
-      await refusalOf(openClaims(raw, { keys: keySet, self: REPO, now: T0 })),
-      { status: 401, type: "claims-invalid" },
-    );
   });
-});
 
-void describe("service claims", () => {
-  void it("requireService takes the issuers and purpose an endpoint names, and nothing else", async () => {
+  void it("reads a seal's exp unverified for a cache, and nothing from what isn't a v2 seal", async () => {
     at(T0);
-    const keySet = await keys();
-    const service = await openClaims(
-      await signAs(
-        "api",
-        payloadOf("api", { kind: "service", purpose: "deliver", for: 5 }),
-      ),
-      { keys: keySet, self: REPO, now: T0 },
-    );
-    assert.deepEqual(
-      requireService(service, { iss: ["api", "mcp"], purpose: "deliver" }),
-      { kind: "service", purpose: "deliver", for: 5 },
-    );
-    const principal = await openClaims(
-      await signAs("auth", payloadOf("auth", user)),
-      { keys: keySet, self: REPO, now: T0 },
-    );
-    for (const [opened, accept] of [
-      [service, { iss: ["repo"], purpose: "deliver" }],
-      [service, { iss: ["api"], purpose: "notify" }],
-      [principal, { iss: ["auth"], purpose: "deliver" }],
-    ] as const)
-      assert.throws(
-        () => requireService(opened, accept),
-        (e) =>
-          e instanceof HttpError &&
-          e.status === 403 &&
-          e.type === "service-refused",
-      );
+    const seal = await sign(await principalKey(), user);
+    assert.equal(sealExpiry(seal), T0 + CLAIMS_MS);
+    for (const token of ["ghp_abc", "v1.a.b", "v2.a", "v2.!.b"])
+      assert.equal(sealExpiry(token), undefined, token);
   });
 });
 
 void describe("keys", () => {
-  void it("imports CLAIMS_ISSUERS once per string, and refuses one it can't read with a 500", async () => {
-    assert.equal(
-      importIssuerKeys(TEST_CLAIMS_ISSUERS),
-      importIssuerKeys(TEST_CLAIMS_ISSUERS),
-    );
-    const keySet = await keys();
-    assert.deepEqual([...keySet.keys()].sort(), ["api", "auth", "repo"]);
-    assert.deepEqual(
-      [...(keySet.get("auth")?.keys() ?? [])],
-      ["auth-test-1", "auth-test-0"],
-    );
-    const x = TEST_KEYS.auth.jwk.x;
-    for (const json of [
-      "",
-      "[]",
-      JSON.stringify({ gateway: [{ kid: "k", x }] }),
-      JSON.stringify({ auth: { kid: "k", x } }),
-      JSON.stringify({ auth: [{ kid: "", x }] }),
-      JSON.stringify({
-        auth: [
-          { kid: "k", x },
-          { kid: "k", x },
-        ],
-      }),
-    ])
+  void it("imports the two public vars once per pair of strings, and refuses what it can't read with a 500", async () => {
+    const first = await keys();
+    assert.equal(await keys(), first);
+    assert.deepEqual([...first.principal.keys()], ["k2", "k1"]);
+    assert.deepEqual([...first.service.keys()], [...ISSUER_NAMES]);
+    const publicJwk = { kty: "OKP", crv: "Ed25519", x: "AAAA" };
+    for (const [principal, service] of [
+      ["", TEST_SERVICE_PUBLIC_KEYS],
+      ["[]", TEST_SERVICE_PUBLIC_KEYS],
+      [TEST_PRINCIPAL_PUBLIC_KEYS, "not json"],
+      [TEST_PRINCIPAL_PUBLIC_KEYS, "[]"],
+      [
+        TEST_PRINCIPAL_PUBLIC_KEYS,
+        JSON.stringify({ router: testServicePublicRing("repo") }),
+      ],
+      [TEST_PRINCIPAL_PUBLIC_KEYS, JSON.stringify({ repo: [publicJwk] })],
+      // A private JWK where a public one goes: the var is readable.
+      [JSON.stringify({ k1: { ...publicJwk, d: "AAAA" } }), "{}"],
+      [JSON.stringify({ k1: { ...publicJwk, crv: "X25519" } }), "{}"],
+      [JSON.stringify({ k1: { kty: "EC", crv: "P-256", x: "AAAA" } }), "{}"],
+      [JSON.stringify({ "k 1": publicJwk }), "{}"],
+    ] as const)
       assert.deepEqual(
-        await refusalOf(importIssuerKeys(json)),
-        {
-          status: 500,
-          type: "claims-config",
-        },
-        json,
+        await refusalOf(importIssuerKeys(principal, service)),
+        badConfig,
+        principal + " " + service,
       );
+    // Empty objects are a Worker that trusts no one: every claim refused, none misread.
+    const none = await importIssuerKeys("{}", "{}");
+    assert.equal(none.principal.size, 0);
+    assert.equal(none.service.size, 0);
   });
 
-  void it("imports a signing key with its issuer, and refuses one without", async () => {
-    const signing = await importSigningKey(testSigningKey("repo"));
-    assert.equal(signing.iss, "repo");
-    assert.equal(signing.kid, "repo-test-1");
-    const { jwk } = TEST_KEYS.repo;
+  void it("imports a ring's first key as the signer, and refuses an empty ring, a kid twice or a non-Ed25519 key", async () => {
+    const auth = await principalKey();
+    assert.equal(auth.kid, "k2");
+    assert.equal(auth.iss, "auth");
+    assert.equal(auth.ring, "principal");
+    assert.equal(await principalKey(), auth);
+    const [k2] = TEST_PRINCIPAL_RING;
+    if (k2 === undefined) throw new Error("the test ring is empty");
     for (const json of [
-      "",
-      JSON.stringify(jwk),
-      JSON.stringify({ iss: "gateway", jwk }),
-      JSON.stringify({ iss: "repo", jwk: { ...jwk, kid: "" } }),
-      JSON.stringify({ iss: "repo", jwk: { ...jwk, crv: "P-256" } }),
+      "not json",
+      "{}",
+      "[]",
+      JSON.stringify([k2, k2]),
+      JSON.stringify([
+        { ...k2, privateJwk: { ...k2.privateJwk, crv: "X25519" } },
+      ]),
+      JSON.stringify([{ ...k2, privateJwk: { ...k2.privateJwk, kty: "EC" } }]),
+      JSON.stringify([
+        { ...k2, privateJwk: { ...k2.privateJwk, d: undefined } },
+      ]),
+      JSON.stringify([{ ...k2, kid: "" }]),
+      JSON.stringify([{ privateJwk: k2.privateJwk }]),
     ])
       assert.deepEqual(
-        await refusalOf(importSigningKey(json)),
-        {
-          status: 500,
-          type: "claims-config",
-        },
-        json,
+        await refusalOf(
+          importSigningKey(json, { iss: "repo", ring: "service" }),
+        ),
+        badConfig,
+        json.slice(0, 60),
       );
   });
 });

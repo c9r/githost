@@ -1,9 +1,0 @@
-{
-  "self": "r7",
-  "now": 1800000000000,
-  "description": "No Authorization: an anonymous caller",
-  "headers": {},
-  "expect": {
-    "outcome": "anonymous"
-  }
-}

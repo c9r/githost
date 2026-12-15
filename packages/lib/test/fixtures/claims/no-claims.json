@@ -1,0 +1,9 @@
+{
+  "now": 1800000000000,
+  "description": "No Authorization: a caller with no claims",
+  "self": "repo",
+  "headers": {},
+  "expect": {
+    "outcome": "none"
+  }
+}

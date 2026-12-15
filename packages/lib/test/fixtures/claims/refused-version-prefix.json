@@ -1,9 +1,9 @@
 {
-  "self": "r7",
   "now": 1800000000000,
   "description": "A v1 seal (HMAC, removed): another version's prefix",
+  "self": "repo",
   "headers": {
-    "Authorization": "Bearer v1.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJhdXRoIiwia2lkIjoiYXV0aC10ZXN0LTEiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiY2hhaW4iOltdLCJpZCI6MSwia2luZCI6InVzZXIiLCJsb2dpbiI6InJvb3QiLCJvd25lciI6bnVsbCwic2l0ZUFkbWluIjp0cnVlLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.q4Lsds5yJ1F9o461zHbYcCx3kgAcGQr1maCnFKGdnJ7"
+    "Authorization": "Bearer v1.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImlkIjoxLCJraW5kIjoidXNlciIsImxvZ2luIjoicm9vdCIsIm93bmVyIjpudWxsLCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.hSWROssEsBL8IfXDAif0fsAowkE9FPjhIWwEzHuYU3n"
   },
   "expect": {
     "outcome": "refused",
