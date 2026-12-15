@@ -1,0 +1,192 @@
+// The Repo Domain's composing aspect: the repository entity, and the shapes every aspect's routes
+// share (principals, pages, errors). Program design: projects/platform/notebooks/design/repo.md.
+//
+// Principals are account ids, never logins. A login is display only, kept in one place
+// (directory.accounts), so a rename never rewrites a repository's rows. A front that shows
+// names resolves the ids it was given with one bulk directory read.
+//
+// These are Repo's own shapes. GitHub's REST and webhook shapes are built from them by
+// @githost/github-shapes, in the fronts and in the webhook delivery consumer, never here.
+
+/** An account's id (directory.accounts): a user, an organization or an agent. */
+type AccountId = number;
+
+/** Milliseconds since the epoch. */
+type Millis = number;
+
+/** A git object id, 40 hex characters. */
+type Oid = string;
+
+/** Who did something: the account, and for an agent, the account it acts for. */
+interface RepoActor {
+  readonly accountId: AccountId;
+  /** An agent's owner (Bot kind), or null for a person or an organization. */
+  readonly ownerId: AccountId | null;
+}
+
+/**
+ * Every response that a front may answer 304 for carries its version: a value that changes
+ * whenever anything the response holds changes. The front's ETag is derived from it.
+ */
+interface RepoVersioned {
+  readonly version: string;
+}
+
+/** One page of a list, oldest-first or as the route says, and the cursor of the next, if any. */
+interface RepoPage<T> {
+  readonly items: readonly T[];
+  readonly next: string | null;
+}
+
+/** A page request. `limit` is at most MAX_PAGE; a larger one is refused, not cut. */
+interface RepoPageParams {
+  readonly cursor?: string | undefined;
+  readonly limit?: number | undefined;
+}
+
+const MAX_PAGE = 100;
+
+type RepoVisibility = "public" | "private" | "internal";
+
+/** A repository's state. A deleting repository answers not-found to every route but its saga. */
+type RepoState = "live" | "deleting";
+
+interface RepoRef {
+  readonly repoId: number;
+}
+
+interface RepoDef extends RepoRef {
+  readonly ownerId: AccountId;
+  /** The payer: the owner, or for an agent's repository, the agent's owner. */
+  readonly tenantId: AccountId;
+  readonly name: string;
+  readonly visibility: RepoVisibility;
+}
+
+interface RepoVal extends RepoDef, RepoVersioned {
+  readonly description: string | null;
+  readonly homepage: string | null;
+  readonly defaultBranch: string;
+  readonly state: RepoState;
+  /** Bumped by each transfer: a stale transfer (an older generation) is a no-op. */
+  readonly generation: number;
+  /** The repository this is a fork of, or null. */
+  readonly parentId: number | null;
+  readonly settings: RepoSettings;
+  readonly createdAt: Millis;
+  readonly updatedAt: Millis;
+  /** The last push to any ref, or null. */
+  readonly pushedAt: Millis | null;
+}
+
+interface RepoSettings {
+  readonly hasIssues: boolean;
+  readonly hasProjects: boolean;
+  readonly hasWiki: boolean;
+  readonly archived: boolean;
+  readonly allowMergeCommit: boolean;
+  readonly allowSquashMerge: boolean;
+  readonly allowRebaseMerge: boolean;
+  readonly allowAutoMerge: boolean;
+  readonly deleteBranchOnMerge: boolean;
+}
+
+/** What the caller may do here, computed by can() for the caller of the route. */
+type RepoPermission = "read" | "triage" | "write" | "maintain" | "admin";
+
+/** GET / answers the repository and the caller's own permissions. */
+interface RepoView {
+  readonly repo: RepoVal;
+  /** null for an anonymous caller. */
+  readonly permission: RepoPermission | null;
+}
+
+/** PATCH / takes any of these. */
+interface RepoEdit {
+  readonly name?: string | undefined;
+  readonly description?: string | null | undefined;
+  readonly homepage?: string | null | undefined;
+  readonly defaultBranch?: string | undefined;
+  readonly visibility?: RepoVisibility | undefined;
+  readonly settings?: Partial<RepoSettings> | undefined;
+}
+
+/** POST /transfer. Applied only while the owner is still `from` and `generation` is newer. */
+interface RepoTransfer {
+  readonly from: AccountId;
+  readonly to: AccountId;
+  readonly toTenant: AccountId;
+  readonly generation: number;
+  readonly reason: "user" | "retire";
+}
+
+/** One entry of the ref log: GET /log, acceptance's attributed record of ref updates. */
+interface RepoRefUpdate {
+  readonly seq: number;
+  readonly ref: string;
+  /** The zero id for a created ref, and for a deleted one, `new` is the zero id. */
+  readonly old: Oid;
+  readonly new: Oid;
+  readonly by: RepoActor;
+  readonly at: Millis;
+}
+
+/**
+ * What a refused request's body says, as `{ type, … }`. Not-found covers a repository the caller
+ * may not read, so a front never decides visibility: it maps the type to GitHub's status.
+ */
+type RepoErrorType =
+  /** 404: missing, deleting, or not readable by the caller. */
+  | "not-found"
+  /** 403: readable, but the caller lacks `need`. */
+  | "forbidden"
+  /** 422: `errors` names each field and what's wrong with it. */
+  | "validation"
+  /** 409: a stale head or base, a merge conflict, a name taken. */
+  | "conflict"
+  /** 403: the payer's plan has no room (a Tenant reservation refused). */
+  | "over-limit"
+  /** 400: a request this deploy can't read. */
+  | "contract"
+  /** 401: no claims, or claims this route doesn't accept. */
+  | "unauthenticated";
+
+interface RepoError {
+  readonly type: RepoErrorType;
+  readonly message: string;
+  /** forbidden: the permission the caller lacks. */
+  readonly need?: RepoPermission | undefined;
+  /** validation: what's wrong, per field. */
+  readonly errors?: readonly RepoFieldError[] | undefined;
+}
+
+interface RepoFieldError {
+  readonly field: string;
+  readonly code: "missing" | "invalid" | "already_exists" | "too_long" | "unprocessable";
+  readonly message?: string | undefined;
+}
+
+export type {
+  AccountId,
+  Millis,
+  Oid,
+  RepoActor as Actor,
+  RepoVersioned as Versioned,
+  RepoPage as Page,
+  RepoPageParams as PageParams,
+  RepoVisibility as Visibility,
+  RepoState as State,
+  RepoRef as Ref,
+  RepoDef as Def,
+  RepoVal as Val,
+  RepoSettings as Settings,
+  RepoPermission as Permission,
+  RepoView as View,
+  RepoEdit as Edit,
+  RepoTransfer as Transfer,
+  RepoRefUpdate as RefUpdate,
+  RepoErrorType as ErrorType,
+  RepoError as Error,
+  RepoFieldError as FieldError,
+};
+export { MAX_PAGE };
