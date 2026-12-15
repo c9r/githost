@@ -12,5 +12,7 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": [".", "../../gateway/src/runtime.d.ts"]
+  "include": [".", "../../gateway/src/runtime.d.ts"],
+  // The workerd suite has its own config (workerd/tsconfig.json).
+  "exclude": ["workerd"]
 }

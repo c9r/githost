@@ -130,7 +130,7 @@ const RATELIMIT_FIXTURES = {
     caller: { kind: "service", iss: "api", purpose: "resolve", for: null },
     body: null,
     status: 404,
-    answer: { type: "not_found", message: "Not found" },
+    answer: { type: "not-found", message: "Not found" },
     match: ["type", "message"],
   } satisfies Fixture<null, Agents.Key>,
 };

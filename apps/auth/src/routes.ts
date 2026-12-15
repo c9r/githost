@@ -6,50 +6,22 @@
 // Claims (design/account.md, "Routes"): a principal seal minted by auth; service claims from a named
 // issuer for a purpose; runner claims; a raw credential (the exchange routes only); or anonymous.
 
-/** The Workers that hold a signing key (design/lib.md). */
-type AuthIssuer = "auth" | "repo" | "api" | "mcp" | "web" | "git" | "engine";
-
-/** What a route accepts. A route lists every caller it serves; anything else is refused. */
-type AuthAccepts =
-  | { readonly kind: "anonymous" }
-  | { readonly kind: "principal" }
-  | { readonly kind: "raw" }
-  | { readonly kind: "runner" }
-  | {
-      readonly kind: "service";
-      readonly iss: readonly AuthIssuer[];
-      readonly purpose: string;
-    };
-
-type AuthMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-
-interface AuthRoute {
-  /** The aspect that serves it. */
-  readonly aspect: string;
-  readonly method: AuthMethod;
-  /** The path within the Account object, or the Worker's for a service route; `:name` is a segment parameter. */
-  readonly path: string;
-  readonly accepts: readonly AuthAccepts[];
-  /** Subrequests the route makes at most: outgoing fetches, DO calls, D1, R2 and Queue sends. */
-  readonly subrequests: number;
-  readonly summary: string;
-}
-
-const anonymous: AuthAccepts = { kind: "anonymous" };
-const principal: AuthAccepts = { kind: "principal" };
-const raw: AuthAccepts = { kind: "raw" };
-const runner: AuthAccepts = { kind: "runner" };
-const service = (iss: readonly AuthIssuer[], purpose: string): AuthAccepts => ({
-  kind: "service",
-  iss,
-  purpose,
-});
-
-/** The fronts: the Workers that turn an outside request into calls. */
-const FRONTS: readonly AuthIssuer[] = ["api", "mcp", "web", "git"];
+import type { IssuerName } from "@githost/lib/claims";
+import {
+  FRONTS,
+  anonymous,
+  principal,
+  raw,
+  runner,
+  service,
+  type Accepts,
+  type Consumer,
+  type Method,
+  type Route,
+} from "@githost/lib/route-table";
 
 /** The Account Domain's routes. */
-const ACCOUNT_ROUTES: readonly AuthRoute[] = [
+const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "account",
     method: "POST",
@@ -64,9 +36,9 @@ const ACCOUNT_ROUTES: readonly AuthRoute[] = [
     method: "GET",
     path: "/",
     accepts: [anonymous, principal, service(FRONTS, "profile")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "The profile: everything to the account itself, its person owner or an administrator; the public view to anyone else.",
+      "The profile: everything to the account itself, its person owner or an administrator (another principal's Account is asked, 1); the public view to anyone else.",
   },
   {
     aspect: "account",
@@ -91,9 +63,18 @@ const ACCOUNT_ROUTES: readonly AuthRoute[] = [
     method: "PUT",
     path: "/site-admin",
     accepts: [principal, service(["auth"], "site-admin")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Make or unmake a site administrator: an administrator's grant, or auth's first-administrator claim. The row first, then signin.admins (D1).",
+      "Make or unmake a site administrator: an administrator's grant (the caller's Account says it is one, 1), or auth's first-administrator claim. The row first, then signin.admins (D1).",
+  },
+  {
+    aspect: "account",
+    method: "GET",
+    path: "/site-admin",
+    accepts: [service(["auth"], "site-admin")],
+    subrequests: 0,
+    summary:
+      "Whether this account is a site administrator: the row, read for another Account's administrator check (the seal never says).",
   },
   {
     aspect: "credential",
@@ -628,7 +609,7 @@ const ACCOUNT_ROUTES: readonly AuthRoute[] = [
  * claims section). A test per route holds the bump.
  */
 const NARROWING: readonly {
-  readonly method: AuthMethod;
+  readonly method: Method;
   readonly path: string;
 }[] = [
   { method: "PUT", path: "/grant" },
@@ -640,14 +621,8 @@ const NARROWING: readonly {
 ];
 
 /** auth's queue consumers: each message's subrequests at most, and the batch it takes. */
-interface AuthConsumer {
-  readonly queue: string;
-  readonly maxBatchSize: number;
-  readonly subrequestsPerMessage: number;
-  readonly summary: string;
-}
 
-const CONSUMERS: readonly AuthConsumer[] = [
+const CONSUMERS: readonly Consumer[] = [
   {
     queue: "githost-wake",
     maxBatchSize: 3,
@@ -691,7 +666,7 @@ type AuthShed =
  * pages it may send a browser to, which web's tests hold against its pages.
  */
 interface AuthPublic {
-  readonly method: AuthMethod;
+  readonly method: Method;
   /** The public path; `:name` is a segment parameter. */
   readonly path: string;
   readonly shed: AuthShed;
@@ -789,7 +764,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
  * `for` the signed-in principal (or for no one, where a route is public). An administrator's route
  * asks the caller's Account whether it is one (1 subrequest), unless auth is the caller.
  */
-const SERVICE_ROUTES: readonly AuthRoute[] = [
+const SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "credential",
     method: "POST",
@@ -922,11 +897,11 @@ function maxSubrequests(): number {
 }
 
 export type {
-  AuthIssuer as Issuer,
-  AuthAccepts as Accepts,
-  AuthMethod as Method,
-  AuthRoute as Route,
-  AuthConsumer as Consumer,
+  IssuerName as Issuer,
+  Accepts,
+  Method,
+  Route,
+  Consumer,
   AuthShed as Shed,
   AuthPublic as Public,
 };

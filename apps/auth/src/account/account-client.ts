@@ -53,6 +53,21 @@ async function whoAmI(
   return response.json<Account.WhoAmI>();
 }
 
+/** `GET /site-admin`: whether this account is a site administrator (auth `site-admin`). */
+async function getSiteAdmin(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Account.SiteAdmin> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/site-admin",
+    null,
+  );
+  return response.json<Account.SiteAdmin>();
+}
+
 /** `PUT /site-admin`: make or unmake a site administrator. */
 async function setSiteAdmin(
   access: Client.AccountAccess,
@@ -65,4 +80,11 @@ async function setSiteAdmin(
   return response.json<Account.Val>();
 }
 
-export { createAccount, getAccount, updateProfile, whoAmI, setSiteAdmin };
+export {
+  createAccount,
+  getAccount,
+  updateProfile,
+  whoAmI,
+  getSiteAdmin,
+  setSiteAdmin,
+};

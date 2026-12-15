@@ -38,6 +38,23 @@ const agentVal: Account.Val = {
 };
 
 const ACCOUNT_FIXTURES = {
+  authAsksWhetherAnAccountIsASiteAdministrator: {
+    name: "auth asks whether an account is a site administrator",
+    method: "GET",
+    route: "/site-admin",
+    path: "/site-admin",
+    account: "admin",
+    caller: {
+      kind: "service",
+      iss: "auth",
+      purpose: "site-admin",
+      for: "person",
+    },
+    body: null,
+    status: 200,
+    answer: { siteAdmin: true },
+    match: ["siteAdmin"],
+  } satisfies Fixture<null, Account.SiteAdmin>,
   anAgentAsksWhoItIsItsAccountSessionAndBudget: {
     name: "an agent asks who it is: its account, session and budget",
     method: "GET",
@@ -169,7 +186,7 @@ const ACCOUNT_FIXTURES = {
       name: "Mona",
     },
     status: 409,
-    answer: { type: "exists", message: "The account exists" },
+    answer: { type: "constructed", message: "The account exists" },
     match: ["type"],
   } satisfies Fixture<Account.CreateBody, Account.Val>,
   constructionFromAFrontIsRefused: {
@@ -222,7 +239,7 @@ const ACCOUNT_FIXTURES = {
     caller: { kind: "anonymous" },
     body: null,
     status: 404,
-    answer: { type: "not_found", message: "Not found" },
+    answer: { type: "not-found", message: "Not found" },
     match: ["type"],
   } satisfies Fixture<null, Account.View>,
   theAccountChangesItsOwnProfile: {

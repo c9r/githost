@@ -1,18 +1,14 @@
-// The auth Worker, before its port: a placeholder its port owner replaces (system-design.md,
-// "Who"). It exports what config/workers.ts says it defines, so its config builds and the
-// binding check can read it, and it answers 503 to everything.
-import { DurableObject } from "cloudflare:workers";
+// The auth Worker (system-design.md): the Account Domain, and its service scope. The service
+// scope's routes (routes.ts SERVICE_ROUTES and PUBLIC_ROUTES) come with their port; until then
+// they answer 501.
+import { AccountDomain } from "./account/account-domain.ts";
 
-const NOT_PORTED = "githost-auth isn't ported yet\n";
+const NOT_PORTED = "githost-auth's service scope isn't ported yet\n";
 
-export class AccountDomain extends DurableObject {
-  override fetch(): Response {
-    return new Response(NOT_PORTED, { status: 503 });
-  }
-}
+export { AccountDomain };
 
 export default {
   fetch(): Response {
-    return new Response(NOT_PORTED, { status: 503 });
+    return new Response(NOT_PORTED, { status: 501 });
   },
 };
