@@ -166,6 +166,9 @@ function sessionOut(
     goal_version: s.goalVersion,
     ended_by: login(s.endedBy),
     kept: s.kept,
+    ...(s.state === "asleep" && s.wakeRefused !== null
+      ? { wake_refused: s.wakeRefused.replace(/^failed: /, "") }
+      : {}),
     ...("usage" in s
       ? {
           reported_usage:
