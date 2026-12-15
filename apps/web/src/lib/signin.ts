@@ -40,7 +40,7 @@ export const JOIN_ERRORS: Record<string, string> = {
   invalid:
     "Usernames are 1 to 39 letters, digits, dots, hyphens or underscores, starting with a letter or digit, and some words are reserved.",
   state:
-    "That sign-in had expired before you chose a username. Sign in again to choose one.",
+    "Your sign-in expired before you chose a username. Sign in again to choose one.",
 };
 
 /**
@@ -52,7 +52,7 @@ export const CLAIM_ERRORS: Record<string, string> = {
   claimed:
     "This instance already has its administrator, so this link no longer does anything.",
   session:
-    "That sign-in had ended before the claim finished. Sign in again below to claim.",
+    "Your sign-in ended before the claim went through. Sign in again below to finish it.",
   busy: "Too many attempts from here. Wait a minute, then try again.",
 };
 
