@@ -275,7 +275,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1340",
       check:
         "Every API, MCP and git request is charged to the account's core (5000/h) and write (80/min, 500/h) limits.",
-      system: "apps/api/src/caller/caller-ops.ts:217",
+      system: "apps/api/src/caller/caller-ops.ts:223",
       anchor:
         "rate = await charge(env, cached, principal.id, credential, req);",
       status: "same",
@@ -610,7 +610,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1340",
       check:
         "Every /api/* and /api/v3 request is charged to the account's core bucket (5000/h, per token beside it) and every write to the secondary limit (80/min, 500/h) inside verify(), refusing with 403/429 past it (index.ts:424-427, meter.ts:148).",
-      system: "apps/api/src/caller/caller-ops.ts:217",
+      system: "apps/api/src/caller/caller-ops.ts:223",
       anchor:
         "rate = await charge(env, cached, principal.id, credential, req);",
       status: "same",
@@ -2667,7 +2667,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:5081",
       check:
         "Funding (POST /users/:agent/budget): its creator, someone in its chain (org membership checked), its owner, an owner of the owning org, or a site admin; an agent funds only agents it made, out of its own headroom; never the agent itself (budget-routes.ts:64).",
-      system: "apps/auth/src/budget/budget-ops.ts:337",
+      system: "apps/auth/src/budget/budget-ops.ts:347",
       anchor:
         "async function requireFunder(access: Account.ContextAccess): Promise<number> {",
       status: "different",
@@ -2680,7 +2680,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/grant.ts:34",
       check:
         "amount_usd is a number >0 and at most MAX_BUDGET_USD ($1,000,000), else 422.",
-      system: "apps/auth/src/budget/budget-ops.ts:42",
+      system: "apps/auth/src/budget/budget-ops.ts:49",
       anchor: "function isAmount(value: unknown): value is number {",
       status: "same",
       how: "",
@@ -2692,10 +2692,10 @@ export const area: Area = {
       main: "apps/gateway/src/runners/budget-sql.ts:188",
       check:
         "An agent funding (or budgeting a new) agent allots from its own headroom first; an amount past its headroom is refused 422.",
-      system: "apps/auth/src/budget/budget-ops.ts:448",
+      system: "apps/auth/src/budget/budget-ops.ts:462",
       anchor: "if (headroom !== null && amount > headroom)",
-      status: "same",
-      how: "",
+      status: "different",
+      how: "Out of its own headroom. Past it nothing moves, and the answer says how much it could.",
       owner: "plat-retire",
     },
     {
@@ -2703,7 +2703,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/accounts/account.ts:5098",
       check: "A retired agent can't be funded (422).",
-      system: "apps/auth/src/budget/budget-ops.ts:382",
+      system: "apps/auth/src/budget/budget-ops.ts:392",
       anchor:
         'if (context.entity.retiredAt !== null) throw invalid("This agent is retired");',
       status: "same",
@@ -2715,7 +2715,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/runners/budget-routes.ts:36",
       check: "Budget ledger page is at most MAX_PAGE (100) rows.",
-      system: "apps/auth/src/budget/budget-ops.ts:116",
+      system: "apps/auth/src/budget/budget-ops.ts:123",
       anchor: "if (limit > Budget.MAX_LEDGER_PAGE)",
       status: "different",
       how: "Over 100 is refused 422 instead of clamped; same bound.",
@@ -6959,7 +6959,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/ratelimit.ts:214",
       check:
         "Every /api/v3 collab request (issues, pulls, comments, reviews, labels, milestones, overlaps) is charged 1 to the account's primary core bucket (5000/h) at the Account DO and refused 403/429 once it is spent (metered at api/v3.ts:454).",
-      system: "apps/api/src/caller/caller-ops.ts:217",
+      system: "apps/api/src/caller/caller-ops.ts:223",
       anchor:
         "rate = await charge(env, cached, principal.id, credential, req);",
       status: "same",
@@ -6972,7 +6972,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/ratelimit.ts:241",
       check:
         "Every content-creating write on /api/v3 collab routes (open issue/PR, comment, review, label, reaction) counts toward the account's secondary limit (80/min, 500/h) and is refused past it.",
-      system: "apps/api/src/caller/caller-ops.ts:217",
+      system: "apps/api/src/caller/caller-ops.ts:223",
       anchor:
         "rate = await charge(env, cached, principal.id, credential, req);",
       status: "same",
@@ -7503,7 +7503,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:433",
       check:
         "/internal/* answers 404 on the public route whenever the EngineDomain container binding exists (production), so the engine/runner door is unreachable from outside.",
-      system: "config/workers.ts:87",
+      system: "config/workers.ts:93",
       anchor: "export const WORKERS: readonly WorkerSpec[] = [",
       status: "different",
       how: "No public route exists for /internal at all: api, mcp and auth take only their listed paths (config/workers.ts:101-141) and everything else is web's pages; the engine is reached only by service binding (repo binds engine, config/workers.ts:145-150). As strong.",
@@ -7563,7 +7563,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:448",
       check:
         "Every /api/v3 request is metered on the core bucket: cost 1 (0 for conditional requests and GET /rate_limit, charged 1 after if a conditional answers 200, v3.ts:457), writes counted toward the secondary limit; refusal 403/429 with X-RateLimit-* headers.",
-      system: "apps/api/src/caller/caller-ops.ts:217",
+      system: "apps/api/src/caller/caller-ops.ts:223",
       anchor:
         "rate = await charge(env, cached, principal.id, credential, req);",
       status: "different",
@@ -7832,7 +7832,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/budget-routes.ts:119",
       check:
         "POST /api/v3/users/:agent/budget (fund) refuses a fine-grained token.",
-      system: "apps/auth/src/budget/budget-ops.ts:359",
+      system: "apps/auth/src/budget/budget-ops.ts:369",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "same",
       how: "",
@@ -8211,7 +8211,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:535",
       check:
         "Every tools/call runs inside index.ts limited(): charged 1 on the core meter as a read or, for a write tool (Tool.write), toward the secondary write limit; tools/list is charged 1 (mcp.ts:464).",
-      system: "apps/mcp/src/caller/caller-ops.ts:189",
+      system: "apps/mcp/src/caller/caller-ops.ts:197",
       anchor:
         "rate = await charge(env, cached, principal.id, credential, req);",
       status: "same",

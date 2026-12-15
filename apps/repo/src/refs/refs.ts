@@ -180,6 +180,11 @@ interface KeptExpired {
   readonly kept: number;
 }
 
+/** DELETE /refs/kept's and /refs/kept/:seq's answer (202): how many kept tips it removes. */
+interface KeptRemoved {
+  readonly removed: number;
+}
+
 /** What a restore did: the ref and the tip it points at now. */
 interface KeptRestored {
   readonly ref: string;
@@ -259,6 +264,7 @@ export type {
   KeptRestore,
   KeptRestored,
   KeptExpired,
+  KeptRemoved,
   RefDeleted as Deleted,
 };
 export { isRefName, keptName, ZERO_OID, LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX };
