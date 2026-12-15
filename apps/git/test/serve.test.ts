@@ -77,6 +77,7 @@ function world(o: {
   const asked = {
     verify: [] as string[],
     ip: 0,
+    starts: [] as boolean[],
     verifyIp: 0,
     credential: [] as string[],
     claims: [] as string[],
@@ -125,8 +126,9 @@ function world(o: {
       asked.claims.push(c);
       return c;
     },
-    async admitAnonymous() {
+    async admitAnonymous(_ip, start) {
       asked.ip++;
+      asked.starts.push(start);
       return o.admit ?? true;
     },
     async admitVerify() {
@@ -335,9 +337,24 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
     expect(res.status).toBe(429);
     expect(res.headers.get("retry-after")).toBe("10");
     expect(res.headers.get("www-authenticate")).toBeNull();
+    // The GET that begins a conversation, whose body git prints ("remote: …").
     expect(await res.text()).toMatch(
-      /^This host serves at most 200 anonymous git requests in 10 s from one address\./,
+      /^This host begins at most 100 anonymous git clones, fetches or ls-remotes in 10 s from one address\. Try again in 10 s, or sign in\./,
     );
+    // A POST is charged to the other bucket, and says so in its own words.
+    const post = await serveGit(
+      new Request(URL_REFS.replace(/info\/refs.*$/, "git-upload-pack"), {
+        method: "POST",
+        body: "0000",
+      }),
+      shed.deps,
+      "r",
+    );
+    expect(post.status).toBe(429);
+    expect(await post.text()).toMatch(
+      /^This host serves at most 300 anonymous git requests in 10 s from one address\./,
+    );
+    expect(shed.asked.starts).toEqual([true, false]);
     expect(shed.asked.verify).toEqual([]);
     expect(shed.asked.claims).toEqual([]);
   });

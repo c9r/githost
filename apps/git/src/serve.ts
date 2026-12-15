@@ -29,6 +29,7 @@ import {
   ANON_PERIOD_S,
   CREDENTIAL_PERIOD_S,
   GIT_LIMIT,
+  GIT_STARTS,
   GIT_PERIOD_S,
 } from "@githost/lib/shed";
 import { isSeal } from "@githost/lib/claims";
@@ -65,8 +66,11 @@ export interface GitDeps {
     seal: string | null,
     rid: string,
   ): Promise<string>;
-  /** Anonymous git's own per-IP limiter: false when it sheds. */
-  admitAnonymous(ip: string | null): Promise<boolean>;
+  /**
+   * Anonymous git's own per-IP limiters: `start` a GET info/refs, which begins a conversation
+   * (GitStartLimiter), else a POST (GitLimiter). False when it sheds.
+   */
+  admitAnonymous(ip: string | null, start: boolean): Promise<boolean>;
   /** The per-IP limiter for checking a credential, apart from anonymous probes: false when it sheds. */
   admitVerify(ip: string | null): Promise<boolean>;
   /** A verified (seal-cached) credential's own bucket: false when it sheds. */
@@ -236,7 +240,7 @@ export async function serveGit(
     service = route.rest === "git-upload-pack" ? "upload-pack" : "receive-pack";
   }
 
-  const caller = await identify(req, deps, rid);
+  const caller = await identify(req, deps, rid, route.rest === "info/refs");
   if (caller instanceof Response) {
     await req.body?.cancel();
     return caller;
@@ -424,26 +428,39 @@ async function identify(
   req: Request,
   deps: GitDeps,
   rid: string,
+  start: boolean,
 ): Promise<Caller | Response> {
   const credential = basicCredential(req);
   if (credential === MALFORMED) return challenge();
   const ip = req.headers.get("cf-connecting-ip");
-  // Anonymous git has a bucket of its own per address (GitLimiter, 200 in 10 s), apart from the
-  // API's and page views', so a clone, a CI box's fetches and an ls-remote loop never meet the
-  // API's 60 a minute. Past it: 429 with Retry-After, in words git prints. A challenge here would
-  // read to a signed-out caller as a private repository and ask for a password it doesn't need.
-  // git probes anonymously before sending credentials, so an authenticated client behind an
-  // address that has spent the bucket waits too; at 200 in 10 s that's a runaway, not a CI box.
+  // Anonymous git has buckets of its own per address, apart from the API's and page views', so a
+  // clone, a CI box's fetches and an ls-remote loop never meet the API's 60 a minute. Two of them,
+  // so the refusal comes where git prints it: a GET info/refs begins a conversation
+  // (GitStartLimiter, 100 in 10 s), and git prints a refused GET's body; the POSTs that follow
+  // (GitLimiter, 300 in 10 s, three a conversation) are refused only for a client that skips the
+  // GET, since git prints nothing of a refused POST but its status. Past either: 429 with
+  // Retry-After, which git's http.maxRetries honors. A challenge here would read to a signed-out
+  // caller as a private repository and ask for a password it doesn't need. git probes anonymously
+  // before sending credentials, so an authenticated client behind an address that has spent the
+  // bucket waits too; at 100 conversations in 10 s that's a runaway, not a CI box.
   if (credential === null)
-    return (await deps.admitAnonymous(ip))
+    return (await deps.admitAnonymous(ip, start))
       ? { kind: "anonymous" }
       : tooMany(
           GIT_PERIOD_S,
-          "This host serves at most " +
-            String(GIT_LIMIT) +
-            " anonymous git requests in " +
-            String(GIT_PERIOD_S) +
-            " s from one address.",
+          start
+            ? "This host begins at most " +
+                String(GIT_STARTS) +
+                " anonymous git clones, fetches or ls-remotes in " +
+                String(GIT_PERIOD_S) +
+                " s from one address. Try again in " +
+                String(GIT_PERIOD_S) +
+                " s, or sign in."
+            : "This host serves at most " +
+                String(GIT_LIMIT) +
+                " anonymous git requests in " +
+                String(GIT_PERIOD_S) +
+                " s from one address.",
         );
   // A CI job's token is a seal repo signed (mint.ts mintJobClaims), not a raw token auth reads: it
   // goes to repo as what git acts on, and repo verifies it whole and holds it to its live job
