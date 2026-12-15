@@ -124,6 +124,30 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         F.theOwnerRegistersAPushDevice.body,
       ),
   },
+  aDeviceBeyondTheCapIsRefused: {
+    f: F.aDeviceBeyondTheCapIsRefused,
+    call: (a) =>
+      InboxClient.putDevice(
+        a,
+        person,
+        "dev-11",
+        F.aDeviceBeyondTheCapIsRefused.body,
+      ),
+  },
+  anEndpointAtNoKnownPushServiceIsRefused: {
+    f: F.anEndpointAtNoKnownPushServiceIsRefused,
+    call: (a) =>
+      InboxClient.putDevice(
+        a,
+        person,
+        "dev-2",
+        F.anEndpointAtNoKnownPushServiceIsRefused.body,
+      ),
+  },
+  theOwnerSendsATestPush: {
+    f: F.theOwnerSendsATestPush,
+    call: (a) => InboxClient.testDevice(a, person, "dev-1"),
+  },
 };
 
 describe("the Inbox client", () => {
