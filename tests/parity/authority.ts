@@ -973,7 +973,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:53",
       check:
         "A token's permissions may name only TOKEN_PERMISSIONS, each read or write.",
-      system: "apps/auth/src/agents/agents.ts:300",
+      system: "apps/auth/src/agents/agents.ts:307",
       anchor:
         'if (!PERMISSIONS.has(name) || (level !== "read" && level !== "write"))',
       status: "same",
@@ -999,7 +999,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:82",
       check:
         "A token's refs: at most 20 patterns, each at most 256 bytes, with no control characters or lone surrogates (so the seal stays within MAX_SEAL_BYTES).",
-      system: "apps/auth/src/agents/agents.ts:232",
+      system: "apps/auth/src/agents/agents.ts:239",
       anchor:
         "function readRefs(value: unknown, field: string): string[] | string {",
       status: "same",
@@ -1012,7 +1012,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/paths.ts:20",
       check:
         "A token's (and grant's) paths: 1 to 64 entries, each 1-400 UTF-8 bytes, no leading slash, no wildcards, no control characters or lone surrogates, no empty, . or .. segment (api/tokens.ts:39-43).",
-      system: "apps/auth/src/agents/agents.ts:275",
+      system: "apps/auth/src/agents/agents.ts:282",
       anchor: "function pathWhy(e: string): string | null {",
       status: "same",
       how: "",
@@ -1927,9 +1927,10 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:148",
       check:
         "Fine-grained tokens are refused (fullCredential) on PATCH /user/agents/:login and /orgs/:org/agents/:login (an agent's rate_limit caps) and POST /users/:login/adopt.",
-      system: null,
-      status: "missing",
-      how: "The caps half is fixed: PUT /rate refuses a fine-grained token (ratelimit-domain.ts:126). Adopt isn't ported yet (A-181): PUT /creator answers notPorted.",
+      system: "apps/auth/src/tree/tree-ops.ts:376",
+      anchor: "AccountOps.requireFullCredential(access);",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -2215,9 +2216,10 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:678",
       check:
         "POST /users/:login/adopt: only a person may adopt, and only the agent's owner or an owner of the org that owns it (403); not an agent with no owner or of the acceptance org (403, agents.ts:695).",
-      system: null,
-      status: "missing",
-      how: "Route not ported: auth lists PUT /creator (routes.ts:280) but its Domain has no handler (account-domain.ts:393 notPorted) and no front calls it, so an org's agent whose creator left can't be taken back.",
+      system: "apps/auth/src/tree/tree-ops.ts:390",
+      anchor: "!(await AccountOps.isOrgOwner(access))",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -2225,9 +2227,10 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/api/agents.ts:688",
       check: "POST /users/:login/adopt refuses a retired agent (409).",
-      system: null,
-      status: "missing",
-      how: "Route not ported (PUT /creator has no handler, account-domain.ts:393).",
+      system: "apps/auth/src/tree/tree-ops.ts:395",
+      anchor: "if (agent.retiredAt !== null)",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -7613,9 +7616,10 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:876",
       check:
         "POST /api/v3/users/:login/adopt refuses a fine-grained token (and is a user route).",
-      system: null,
-      status: "missing",
-      how: "Route not ported: auth's routes.ts:280 declares PUT /creator but apps/auth/src/account/account-domain.ts:393 answers notPorted.",
+      system: "apps/auth/src/tree/tree-ops.ts:376",
+      anchor: "AccountOps.requireFullCredential(access);",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
