@@ -31,6 +31,8 @@ interface CanParams {
   readonly delete?: boolean | undefined;
   /** The ref doesn't exist yet (a push's old id is zero): what `refs/heads/ended/*` takes. */
   readonly create?: boolean | undefined;
+  /** The write replaces the ref's tip with one that doesn't contain it (allow_force_pushes). */
+  readonly force?: boolean | undefined;
 }
 
 type CanSubjectKind =
@@ -465,13 +467,20 @@ function checkRef(
       );
     return null;
   }
-  if (!p.pr) return null;
   const id = f.subject.accountId;
   const teams = f.reach?.teams ?? [];
   const bypass =
     (id !== null && p.bypass.includes(id)) ||
     p.bypassTeams.some((t) => teams.includes(t)) ||
     (role === "admin" && !p.enforceAdmins);
+  if (params.force === true && !p.forcePushes && !bypass)
+    refuse(
+      403,
+      "forbidden",
+      "protected: force pushes are not allowed",
+      "a maintainer allows them in its protection rule (allow_force_pushes)",
+    );
+  if (!p.pr) return params.force === true && !p.forcePushes ? p.pattern : null;
   if (!bypass)
     refuse(
       403,
@@ -592,4 +601,4 @@ export type {
   CanAnswer as Answer,
   CanFacts as Facts,
 };
-export { can, subjectOf };
+export { can, subjectOf, decidingClaims };
