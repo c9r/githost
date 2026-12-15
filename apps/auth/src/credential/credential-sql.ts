@@ -248,7 +248,7 @@ function insertTokenAgent(
   );
 }
 
-/** The agents the token made or issued a token for, with ids past `after`, by id. */
+/** The agents the token made, issued a token for or changed the grant of, with ids past `after`, by id. */
 function pageTokenAgents(
   sql: SqlStorage,
   tokenId: string,

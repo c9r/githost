@@ -542,8 +542,7 @@ const MAX_TOKEN_NAME = 200;
 
 /**
  * A full token on a seal, whoever's: one that made the next would outlive its own expiry and
- * revocation, so a person's is
- * made at POST /tokens/full, on their session's own text.
+ * revocation, so a person's is made at POST /tokens/full, on their session's own text.
  */
 const fullIsMadeInASession = (): HttpError =>
   new HttpError({

@@ -201,14 +201,8 @@ export async function writeNames(
     ...asked,
   ]);
   if (found.repo === undefined) throw notFound();
-  const mentionsIn: MentionsIn = (text) => {
-    const ids = mentionIds(
-      found,
-      mentionCandidates([text], full, MAX_LOOKUP),
-      owner,
-    );
-    return ids.length === 0 ? {} : { mentions: ids };
-  };
+  const mentionsIn: MentionsIn = (text, asked) =>
+    mentionsAmong(found, text, full, asked);
   const ids = new Map<string, number>();
   const orgs = new Set<string>();
   const unknown: string[] = [];
@@ -229,12 +223,71 @@ export async function writeNames(
 }
 
 /**
- * Who a text @mentions, as the `mentions` Repo's writes take (left out when it mentions no one):
- * resolved from the write's one directory batch, so a login the batch had no room for mentions no one.
+ * Who a text @mentions, as the `mentions` Repo's writes take (left out when it mentions no one),
+ * and how those `asked` for are to hear it, as their `reach`: resolved from the write's one
+ * directory batch, so a login the batch had no room for mentions no one.
  */
-export type MentionsIn = (text: string | undefined) => {
+export type MentionsIn = (
+  text: string | undefined,
+  asked?: ReachAsked,
+) => {
   readonly mentions?: readonly number[];
+  readonly reach?: { readonly [accountId: string]: ReachChoice };
 };
+
+/** `MentionsIn`, from a directory batch already read (`found`: its names, `full` its repository). */
+export function mentionsAmong(
+  found: WriteNames,
+  text: string | undefined,
+  full: string,
+  asked?: ReachAsked,
+): ReturnType<MentionsIn> {
+  const owner = full.slice(0, full.indexOf("/"));
+  const ids = mentionIds(
+    found,
+    mentionCandidates([text], full, MAX_LOOKUP),
+    owner,
+  );
+  if (ids.length === 0) return {};
+  const reach = new Map<string, ReachChoice>();
+  for (const [login, choice] of asked ?? [])
+    for (const id of mentionIds(found, [login], owner))
+      if (ids.includes(id)) reach.set(String(id), choice);
+  return {
+    mentions: ids,
+    ...(reach.size === 0 ? {} : { reach: Object.fromEntries(reach) }),
+  };
+}
+
+/** How a mentioned agent hears a comment (docs/api/pulls.md, "Reaching an agent from a comment"). */
+export type ReachChoice = "now" | "send";
+/** A request's `reach`: lowercased login to choice. */
+export type ReachAsked = ReadonlyMap<string, ReachChoice>;
+
+/** The most entries a request's `reach` may carry (the Repo's issues-reach.ts). */
+const MAX_REACH_ASKED = 50;
+
+/**
+ * A request's `reach`, `{"<login>": "now"|"send"}`; undefined when it made no choice. Only logins
+ * the text mentions count, and the Repo judges whose `now` stands.
+ */
+export function reachAsked(v: unknown): ReachAsked | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "object" || Array.isArray(v))
+    throw invalid('reach must be an object of login to "now" or "send"');
+  const entries: readonly [string, unknown][] = Object.entries(v);
+  if (entries.length > MAX_REACH_ASKED)
+    throw invalid(
+      "reach may name at most " + String(MAX_REACH_ASKED) + " logins",
+    );
+  const out = new Map<string, ReachChoice>();
+  for (const [login, choice] of entries) {
+    if (choice !== "now" && choice !== "send")
+      throw invalid("reach." + login + ' must be "now" or "send"');
+    out.set(login.replace(/^@/, "").toLowerCase(), choice);
+  }
+  return out;
+}
 
 /**
  * The logins `texts` might mention, lowercased (bodies.ts candidates, as web and mcp link them),

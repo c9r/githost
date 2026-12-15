@@ -118,6 +118,8 @@ type AccountCreateBody =
       readonly creatorId: number;
       /** Its chain, creator first, up to the root (at most lib's MAX_CLAIMS_CHAIN). */
       readonly chain: readonly number[];
+      /** The budget it starts with, in micro-dollars; null or absent: none. */
+      readonly budget?: number | null | undefined;
     };
 
 /** PATCH /: the fields a profile change may name; an absent one is unchanged. */

@@ -149,13 +149,31 @@ function tagToCreate(
   return !draft && RefsSql.select(sql, ref) === undefined ? ref : undefined;
 }
 
+/**
+ * What a release's event keeps of it, for a webhook sent after the release is deleted: its facts,
+ * not its notes, which run to any length. A draft's name stays out, since readers who couldn't see the draft read the event.
+ */
+const keptOf = (r: ReleasesSql.Row) => ({
+  target: r.target,
+  name: r.draft !== 0 ? null : r.name,
+  draft: r.draft !== 0,
+  prerelease: r.prerelease !== 0,
+  authorId: r.authorId,
+  createdAt: r.createdAt,
+  publishedAt: r.publishedAt,
+});
+
 function releaseEvent(
   context: Repo.Context,
   type: Extract<Events.Type, `releases.${string}`>,
   act: Acts.Def,
-  r: { readonly releaseId: number; readonly tag: string },
+  releaseId: number,
   now: number,
+  /** The release; undefined to read it as it stands. */
+  row?: ReleasesSql.Row,
 ): void {
+  const r =
+    row ?? ReleasesSql.selectRow(context.sql, releaseId) ?? notFound("release");
   RecordEvent.event(
     context,
     {
@@ -166,7 +184,11 @@ function releaseEvent(
           ? null
           : { accountId: act.accountId, ownerId: act.ownerId },
       subject: { kind: "release", id: String(r.releaseId) },
-      payload: { releaseId: r.releaseId, tag: r.tag },
+      payload: {
+        releaseId: r.releaseId,
+        tag: r.tag,
+        was: keptOf(r),
+      },
     },
     now,
   );
@@ -358,8 +380,15 @@ async function createRelease(
       createdAt: now,
       publishedAt: draft ? null : now,
     });
-    releaseEvent(context, "releases.created", actor, made, now);
-    if (!draft) releaseEvent(context, "releases.published", actor, made, now);
+    releaseEvent(context, "releases.created", answer.act, made.releaseId, now);
+    if (!draft)
+      releaseEvent(
+        context,
+        "releases.published",
+        answer.act,
+        made.releaseId,
+        now,
+      );
     return made;
   });
 }
@@ -409,9 +438,15 @@ async function updateRelease(
         publishedAt:
           wasDraft && !draft ? now : !wasDraft && draft ? null : undefined,
       }) ?? notFound("Release");
-    releaseEvent(context, "releases.edited", actor, updated, now);
+    releaseEvent(context, "releases.edited", actor, updated.releaseId, now);
     if (wasDraft && !draft)
-      releaseEvent(context, "releases.published", actor, updated, now);
+      releaseEvent(
+        context,
+        "releases.published",
+        answer.act,
+        updated.releaseId,
+        now,
+      );
     return updated;
   });
 }
@@ -443,7 +478,14 @@ async function deleteRelease(
       undefined,
       now,
     );
-    releaseEvent(context, "releases.deleted", actor, gone.release, now);
+    releaseEvent(
+      context,
+      "releases.deleted",
+      answer.act,
+      gone.release.releaseId,
+      now,
+      gone.release,
+    );
   });
 }
 

@@ -30,6 +30,8 @@ export interface Me {
   name: string;
   kind: Kind;
   admin: boolean;
+  /** Whether the person signed in themselves; false for a session a token opened. Display only. */
+  signedIn?: boolean;
   /** Present on a host with plans: the Plan settings page exists. */
   plans?: boolean;
   /** Present where Stripe billing is configured too: plans can be bought (docs/api/billing.md "Billing"). */

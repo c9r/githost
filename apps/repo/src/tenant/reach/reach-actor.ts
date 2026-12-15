@@ -4,6 +4,8 @@
 import type { MemberLeftMessage } from "@githost/lib/inbound";
 import type * as Queue from "@githost/lib/queue";
 import type * as Tenant from "../tenant.ts";
+import { TOLD_AT_ONCE } from "./reach-askers.ts";
+import * as ReachAskersOps from "./reach-askers-ops.ts";
 import * as ReachLoginsOps from "./reach-logins-ops.ts";
 
 interface ReachLoginsMessage {
@@ -17,7 +19,15 @@ interface ReachMemberLeftMessage {
   readonly at: number;
 }
 
-type ReachMessage = ReachLoginsMessage | ReachMemberLeftMessage;
+/** A role changed: the repositories holding an older answer are told, a page a message. */
+interface ReachForgetMessage {
+  readonly type: "reach/forget";
+}
+
+type ReachMessage =
+  | ReachLoginsMessage
+  | ReachMemberLeftMessage
+  | ReachForgetMessage;
 
 const reachPolicies: Queue.Policies<ReachMessage> = {
   "reach/logins": {
@@ -30,6 +40,11 @@ const reachPolicies: Queue.Policies<ReachMessage> = {
     why: "Queued in the removal's transaction: the only way auth hears that the tokens this member made for the organization's agents must end. A failed send throws, and the drain tries it again.",
     cost: 1,
   },
+  "reach/forget": {
+    kind: "must-not-be-lost",
+    why: "Queued in the change's transaction, one page of repositories a message: until a repository is told, a removed member's reads of it go on for up to a minute. A failed call throws, and the drain tries it again.",
+    cost: TOLD_AT_ONCE,
+  },
 };
 
 async function receiveReachMessage(
@@ -39,6 +54,9 @@ async function receiveReachMessage(
   switch (message.type) {
     case "reach/logins":
       await ReachLoginsOps.step(access.context, Date.now());
+      return;
+    case "reach/forget":
+      await ReachAskersOps.tellQueued(access.context);
       return;
     case "reach/member-left": {
       const { context } = access;

@@ -123,7 +123,13 @@ void test("a session: one verify at its account, for repo and auth, charging a p
   assert.deepEqual(id, {
     kind: "viewer",
     seal: "v2.seal",
-    viewer: { name: "mona", kind: "user", admin: false, accountId: 101 },
+    viewer: {
+      name: "mona",
+      kind: "user",
+      admin: false,
+      signedIn: true,
+      accountId: 101,
+    },
   });
   assert.equal(w.verifies.length, 1);
   assert.deepEqual(w.verifies[0], {
@@ -309,7 +315,13 @@ void test("a download's token: any credential the API takes, charged to core; re
     {
       kind: "viewer",
       seal: "v2.seal",
-      viewer: { name: "mona", kind: "user", admin: false, accountId: 101 },
+      viewer: {
+        name: "mona",
+        kind: "user",
+        admin: false,
+        signedIn: true,
+        accountId: 101,
+      },
     },
   );
   assert.deepEqual(w.verifies[0]?.body, {
