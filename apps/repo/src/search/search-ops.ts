@@ -29,6 +29,7 @@ import * as ReclaimOps from "../packs/reclaim-ops.ts";
 import { objectsOf } from "../packs/plan.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as CommitsOps from "./commits-ops.ts";
 import * as SearchSql from "./search-sql.ts";
 
 /** pack_work's mark for a wanted build. */
@@ -63,6 +64,8 @@ function markIndex(sql: SqlStorage, at: number): void {
 /** A push moved HEAD's branch: a build, a little later. In the push's transaction. */
 function noteTip(sql: SqlStorage, now: number): void {
   markIndex(sql, now + INDEX_DELAY_MS);
+  // Commit search walks the branch's new commits too.
+  CommitsOps.noteTip(sql, now);
 }
 
 /**
