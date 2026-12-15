@@ -796,6 +796,14 @@ function selectReviewRow(
     .toArray()[0];
 }
 
+/** Whether pull `number` is a draft; undefined when there's no such pull. */
+function selectDraft(sql: SqlStorage, number: number): boolean | undefined {
+  const row = sql
+    .exec<{ draft: number }>("SELECT draft FROM pulls WHERE number = ?", number)
+    .toArray()[0];
+  return row === undefined ? undefined : row.draft !== 0;
+}
+
 /** One review, read by id: a timeline's `reviewed` event names it. */
 function selectReview(
   sql: SqlStorage,
@@ -1542,6 +1550,7 @@ export {
   selectReviewRow,
   selectReviews,
   selectReview,
+  selectDraft,
   selectStanding,
   selectStaleApprovals,
   updateReview,

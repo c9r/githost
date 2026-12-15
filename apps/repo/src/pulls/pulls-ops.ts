@@ -1741,6 +1741,52 @@ function pullAllowances(
   };
 }
 
+/** A timeline item with its same-repository pull source's draft filled (the issues aspect can't). */
+function withDraft(
+  access: Repo.ContextAccess,
+  item: Issues.TimelineItem,
+): Issues.TimelineItem {
+  if (item.kind !== "event") return item;
+  const source = item.event.source;
+  if (source?.isPull !== true) return item;
+  const draft = PullsSql.selectDraft(access.context.sql, source.number) ?? null;
+  return {
+    kind: "event",
+    event: { ...item.event, source: { ...source, draft } },
+  };
+}
+
+function withDrafts(
+  access: Repo.ContextAccess,
+  timeline: Issues.TimelineWindow,
+): Issues.TimelineWindow {
+  const fill = (items: readonly Issues.TimelineItem[]): Issues.TimelineItem[] =>
+    items.map((item) => withDraft(access, item));
+  return {
+    ...timeline,
+    head: fill(timeline.head),
+    middle:
+      timeline.middle === null
+        ? null
+        : { from: timeline.middle.from, items: fill(timeline.middle.items) },
+    tail: fill(timeline.tail),
+  };
+}
+
+/**
+ * GET /issues/:n/page: the issues aspect's read, with the drafts of linked pull requests filled
+ * (the "Linked pull request" band). The route calls this, not IssuesOps' own.
+ */
+function readIssuePage(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  number: number,
+  params: Issues.PageParams,
+): Issues.PageRead {
+  const page = IssuesOps.readIssuePage(access, acting, number, params);
+  return { ...page, timeline: withDrafts(access, page.timeline) };
+}
+
 /** The reviews a timeline window's `reviewed` events name, in the window's order. */
 function windowReviews(
   access: Repo.ContextAccess,
@@ -1777,7 +1823,7 @@ function readPullPage(
 ): Pulls.PageRead {
   const pull = mustPull(access, number);
   const issueRow = mustIssueRow(access, number);
-  const page = IssuesOps.readIssuePage(access, acting, number, params);
+  const page = readIssuePage(access, acting, number, params);
   const own =
     acting === null ? undefined : pendingReview(access, acting, number);
   return {
@@ -1805,6 +1851,7 @@ function readPullPage(
 export {
   MAX_TRACKING,
   readPullPage,
+  readIssuePage,
   waitingOn,
   refreshWaiting,
   openPull,
