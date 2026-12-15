@@ -5,7 +5,7 @@
 // names nobody) who can push.
 
 import type * as Record_ from "@githost/repo/record";
-import type { DecisionAuthor, DecisionPage, Who } from "../record";
+import type { Decision, DecisionAuthor, DecisionPage, Who } from "../record";
 import { gap } from "../gaps";
 import type { People } from "./collab";
 
@@ -35,13 +35,13 @@ export function decisionPeople(c: Record_.Conversation): number[] {
   );
 }
 
-/** A commit's author as the page names them: their login where the email names an account here. */
-function whoOf(s: Record_.Signed, who: People): Who {
-  const id = s.author.accountId;
+/** A commit's author as a page names them: their login where the email names an account here. */
+export function recordWhoOf(w: Record_.Who, who: People): Who {
+  const id = w.accountId;
   if (id === null)
     return {
       login: null,
-      name: s.author.name,
+      name: w.name,
       email: "",
       kind: "unknown",
       owner: null,
@@ -49,12 +49,15 @@ function whoOf(s: Record_.Signed, who: People): Who {
   const u = who(id);
   return {
     login: u.login,
-    name: s.author.name,
+    name: w.name,
     email: "",
     kind: u.type === "Bot" ? "agent" : "user",
     owner: u.agent_owner?.login ?? null,
   };
 }
+
+const whoOf = (s: Record_.Signed, who: People): Who =>
+  recordWhoOf(s.author, who);
 
 function authorOf(
   s: Record_.Signed | null,
@@ -70,25 +73,15 @@ function authorOf(
   };
 }
 
-/** The page's decision, or null when the file isn't a decision file. */
-export function decisionPageOf(
-  c: Record_.Conversation,
+/** A decision file as pages list it: its front matter read, and its facts' people named. */
+export function decisionOf(
+  f: Record_.File,
+  facts: Record_.DecisionFacts,
   who: People,
-  viewer: DecisionViewer,
-): DecisionPage | null {
-  const f = c.file;
-  const facts = c.decision;
-  if (f.kind !== "decision" || facts === null) return null;
+): Decision {
   // An empty `decided:` is open, as repo's index reads it.
   const value = first(f.front["decided"])?.trim();
   const decided = value === undefined || value === "" ? null : value;
-  const forWhom = strings(f.front["for"]);
-  const me = viewer.login?.toLowerCase();
-  const asked =
-    forWhom.length === 0
-      ? viewer.admin
-      : me !== undefined &&
-        forWhom.some((x) => x.replace(/^@/, "").toLowerCase() === me);
   const by = facts.decided;
   const at = f.changed ?? f.added;
   return {
@@ -97,7 +90,7 @@ export function decisionPageOf(
     title: f.title,
     options: strings(f.front["options"]),
     recommend: first(f.front["recommend"]) ?? null,
-    for: forWhom,
+    for: strings(f.front["for"]),
     decided,
     reported: first(f.front["reported"]) === "true",
     updated: at === null ? null : iso(at.at),
@@ -114,6 +107,27 @@ export function decisionPageOf(
     asked_by: authorOf(f.added, who),
     // Feedback waits on the asker while the decision is open.
     feedback: decided === null ? authorOf(facts.feedback, who) : null,
+  };
+}
+
+/** The page's decision, or null when the file isn't a decision file. */
+export function decisionPageOf(
+  c: Record_.Conversation,
+  who: People,
+  viewer: DecisionViewer,
+): DecisionPage | null {
+  const f = c.file;
+  const facts = c.decision;
+  if (f.kind !== "decision" || facts === null) return null;
+  const d = decisionOf(f, facts, who);
+  const me = viewer.login?.toLowerCase();
+  const asked =
+    d.for.length === 0
+      ? viewer.admin
+      : me !== undefined &&
+        d.for.some((x) => x.replace(/^@/, "").toLowerCase() === me);
+  return {
+    ...d,
     oid: facts.oid ?? "",
     body: f.body,
     body_truncated: f.bodyTruncated,
