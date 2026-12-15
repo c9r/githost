@@ -1290,7 +1290,11 @@ describe("lists", () => {
       grantEvent(4, A.agent, 5, { ...AGENT_GRANT, expiresAt: 1 }),
     ]);
     const expired = await listSealed(principal("agent", 5), "limit=100");
-    expect(await expired.json()).toEqual({ repos: [], next: null });
+    expect(await expired.json()).toEqual({
+      repos: [],
+      next: null,
+      count: null,
+    });
   });
 
   it("answers an org's base role with its entity, and null for a person's", async () => {
@@ -2600,6 +2604,68 @@ describe("repository facts, and the updated and pushed orders", () => {
       first: repos[0],
     };
   }
+
+  it("counts an org's repositories as they come and go: all for who sees them all, public for anyone else", async () => {
+    const counted = async (who: keyof typeof A): Promise<unknown> =>
+      Reflect.get(
+        Object(
+          await ok(
+            t(),
+            "GET",
+            "/directory/repos?limit=1&ownerId=" + String(A.org),
+            as(who),
+          ),
+        ),
+        "count",
+      );
+    const all0 = await counted("person");
+    const public0 = await counted("stranger");
+    if (
+      !(typeof all0 === "object" && all0 !== null) ||
+      !(typeof public0 === "object" && public0 !== null)
+    )
+      throw new Error("no count");
+    const n = (v: object): number => Number(Reflect.get(v, "n"));
+    expect(all0).toMatchObject({ of: "all" });
+    expect(public0).toMatchObject({ of: "public" });
+    const stream = { kind: "repo" as const, id: OTHER };
+    await deliver(t(), stream, [
+      {
+        type: "repo/created",
+        seq: 1,
+        at: 5,
+        repoId: OTHER,
+        name: "atlas",
+        ownerId: A.org,
+        visibility: "public",
+      },
+    ]);
+    expect(await counted("person")).toEqual({ n: n(all0) + 1, of: "all" });
+    // A member under the org's base role sees them all.
+    expect(await counted("member")).toEqual({ n: n(all0) + 1, of: "all" });
+    expect(await counted("stranger")).toEqual({
+      n: n(public0) + 1,
+      of: "public",
+    });
+    await deliver(t(), stream, [
+      {
+        type: "repo/visibility",
+        seq: 2,
+        at: 6,
+        repoId: OTHER,
+        visibility: "private",
+      },
+    ]);
+    expect(await counted("stranger")).toEqual({ n: n(public0), of: "public" });
+    expect(await counted("person")).toEqual({ n: n(all0) + 1, of: "all" });
+    // Without a base role a member counts only what anyone may.
+    await ok(t(), "PUT", "/reach/base", as("person"), { base: null });
+    expect(await counted("member")).toEqual({ n: n(public0), of: "public" });
+    await deliver(t(), stream, [
+      { type: "repo/deleted", seq: 3, at: 7, repoId: OTHER },
+    ]);
+    expect(await counted("person")).toEqual({ n: n(all0), of: "all" });
+  });
 
   it("shows Repo's facts, and pages by pushed and updated, newest first", async () => {
     await deliver(t(), { kind: "repo", id: OTHER }, [
