@@ -1093,6 +1093,38 @@ describe("threads: settling, counts and reads", () => {
     }
   });
 
+  it("rings what's asked of you in two seconds, whatever slower change its subject also has", async () => {
+    const ask = (v: number, reason: Inbox.Reason): Inbox.Delivery =>
+      delivery(7, {
+        event: "q" + String(v),
+        reason,
+        state:
+          reason === "state_change"
+            ? { v, now: { state: "closed" }, was: { state: "open" } }
+            : { v, now: { assigned: "1" }, was: { assigned: "0" } },
+      });
+    for (const order of [
+      ["assign"],
+      ["state_change", "assign"],
+      ["assign", "state_change"],
+    ] as const) {
+      const name = await fresh("stranger");
+      for (const [i, reason] of order.entries())
+        await deliver(name, ask(i + 1, reason));
+      await settle(name, 1_000);
+      expect(await unread(name, "stranger"), order.join()).toBe(0);
+      await settle(name, 1_500);
+      expect(await unread(name, "stranger"), order.join()).toBe(1);
+    }
+    // A slower change alone still waits for more.
+    const name = await fresh("stranger");
+    await deliver(name, ask(1, "state_change"));
+    await settle(name, 5_000);
+    expect(await unread(name, "stranger")).toBe(0);
+    await settle(name, 26_000);
+    expect(await unread(name, "stranger")).toBe(1);
+  });
+
   it("ignores an event it has seen; a late older version moves what was seen, not what is", async () => {
     const name = await fresh("stranger");
     const d = delivery(7, {

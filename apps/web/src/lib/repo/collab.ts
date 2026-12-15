@@ -52,6 +52,7 @@ import {
   type Viewer,
   type WaitingOn,
 } from "../collab";
+import type { Account, Named } from "../board-order";
 import type { CheckRun, CommitStatus, Decision, DiffFile } from "../api";
 import { pullPath, sessionPath } from "../format";
 import type { Commented, TimelineEntry, TimelineWindow } from "../timeline";
@@ -89,20 +90,63 @@ export async function people(
   s: Services,
   ids: readonly number[],
 ): Promise<People> {
+  return (await peopleAndNames(s, ids, [], "")).who;
+}
+
+/**
+ * The people `ids` name, and the account each of `names` (as an issue's `assignees:` writes them)
+ * is, from the same one directory batch. A name with a "/" is an agent's login. A bare one is read
+ * as the record reads it, `owner`'s agent of that name first, then the person's login; then, to
+ * draw it, the one agent of that name among `ids` (who has worked here). Undefined where none is,
+ * or where two owners' agents share the name: a page never guesses whose it is.
+ */
+export async function peopleAndNames(
+  s: Services,
+  ids: readonly number[],
+  names: readonly string[],
+  owner: string,
+): Promise<{ who: People; named: Named }> {
   const unique = [...new Set(ids)].slice(0, PEOPLE_NAMED);
-  if (unique.length === 0)
-    return (id) => userOf({ accounts: new Map(), agents: new Map() }, id);
-  const chunks = (xs: number[]): number[][] =>
+  const key = (n: string) => n.replace(/^@/, "").toLowerCase();
+  const bare = [...new Set(names.map(key))]
+    .filter((n) => n !== "" && !n.includes("/"))
+    .slice(0, PEOPLE_NAMED);
+  const accountsNamed = new Map<string, Account>();
+  const named: Named = (n) =>
+    n.includes("/")
+      ? { login: n.replace(/^@/, ""), kind: "agent" }
+      : accountsNamed.get(key(n));
+  if (unique.length === 0 && bare.length === 0)
+    return {
+      who: (id) => userOf({ accounts: new Map(), agents: new Map() }, id),
+      named,
+    };
+  const chunks = <T>(xs: T[]): T[][] =>
     Array.from({ length: Math.ceil(xs.length / MAX_LOOKUP) }, (_, i) =>
       xs.slice(i * MAX_LOOKUP, (i + 1) * MAX_LOOKUP),
     );
   const accountChunks = chunks(unique.filter((id) => !isAgentId(id)));
   const agentChunks = chunks(unique.filter(isAgentId));
+  const nameChunks = chunks(bare);
   s.budget.spend("directory people by id");
-  const rows = await batch(await s.directory(), [
+  const all = await batch(await s.directory(), [
     ...accountChunks.map((c) => accountsByIdsQuery(c)),
     ...agentChunks.map((c) => agentsByIdsQuery(c)),
+    ...nameChunks.map((c) => accountsByLoginsQuery(c)),
+    ...nameChunks.map((c) => agentsByLoginsQuery(c.map((n) => `${owner}/${n}`))),
   ]);
+  const rows = all.slice(0, accountChunks.length + agentChunks.length);
+  // The people first, then the owner's agents over them.
+  for (const x of all.slice(rows.length).flat())
+    if ("asked" in x && typeof x.asked === "string") {
+      if ("owner_id" in x)
+        accountsNamed.set(x.asked.slice(x.asked.indexOf("/") + 1), {
+          login: `${x.owner}/${x.name}`,
+          kind: "agent",
+        });
+      else if (x.type === "User")
+        accountsNamed.set(x.asked, { login: x.login, kind: "user" });
+    }
   const accounts = new Map<number, NamedAccount>();
   const agents = new Map<number, NamedAgent>();
   // An agents query's rows carry their owner; an accounts query's don't.
@@ -114,8 +158,18 @@ export async function people(
         ownerType: x.owner_type,
       });
     else accounts.set(x.id, { login: x.login, type: x.type });
-  const named: Names = { accounts, agents };
-  return (id) => userOf(named, id);
+  for (const n of bare.filter((b) => !accountsNamed.has(b))) {
+    const here = new Set(
+      [...agents.values()]
+        .map((a) => a.login)
+        .filter((l) => l.slice(l.indexOf("/") + 1).toLowerCase() === n),
+    );
+    const [login] = here;
+    if (login !== undefined && here.size === 1)
+      accountsNamed.set(n, { login, kind: "agent" });
+  }
+  const known: Names = { accounts, agents };
+  return { who: (id) => userOf(known, id), named };
 }
 
 interface NamedAccount {

@@ -371,6 +371,7 @@ function land(
         "push",
         ref,
       );
+    RefsOps.recordPushed(access, { ref, old: ours, new: out.oid }, write, now);
   }
   const pack = out.pack;
   if (pack === undefined || pack.objects === 0) {

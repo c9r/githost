@@ -582,6 +582,12 @@ function apply(
           "push",
           fullRef(pre.baseRef),
         );
+      RefsOps.recordPushed(
+        access,
+        { ref: fullRef(pre.baseRef), old: tip ?? ZERO_OID, new: made.oid },
+        write,
+        now,
+      );
     }
     if (made.pack === null) {
       PacksSql.insertGarbage(sql, receive.packKey, "no pack written", now);
@@ -884,6 +890,12 @@ function queueApplyLand(
     now,
     "push",
     fullRef(ask.base),
+  );
+  RefsOps.recordPushed(
+    access,
+    { ref: fullRef(ask.base), old: ask.groupBase, new: ask.groupHead },
+    write,
+    now,
   );
   const pull = PullsSql.selectRow(sql, ask.number);
   PullsOps.recordMerged(access, acting, ask.number, {

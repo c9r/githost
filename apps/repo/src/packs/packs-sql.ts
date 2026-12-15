@@ -769,17 +769,41 @@ function selectUnsettled(sql: SqlStorage, frozen: number): boolean {
 /** An object id, in SQL: 40 lowercase hex digits (a branch name in a root column isn't one). */
 const IS_OID = "length(oid) = 40 AND oid NOT GLOB '*[^0-9a-f]*'";
 
-/**
- * The roots a job starts with, into pack_job_roots, replacing the last job's: each of `queries` (a
- * SELECT of `oid`, from the aspect that owns it) inside one INSERT, so no list of them is held here
- * however many there are. → how many, without repeats.
- */
-function fillJobRoots(sql: SqlStorage, queries: readonly string[]): number {
+/** The last job's roots gone: the next job's are copied in from empty (copyRootsPage). */
+function clearJobRoots(sql: SqlStorage): void {
   sql.exec("DELETE FROM pack_job_roots");
-  for (const q of queries)
-    sql.exec(
-      `INSERT OR IGNORE INTO pack_job_roots (oid) SELECT oid FROM (${q}) WHERE ${IS_OID}`,
-    );
+}
+
+/**
+ * One page of a job's roots into pack_job_roots: at most `limit` rows of `query` (a SELECT of `oid`
+ * and its rowid `k`, from the aspect that owns it) after `after`, inside SQL, so no list of them is
+ * held here. → the last row's `k`, where the next page starts, or undefined past the last.
+ */
+function copyRootsPage(
+  sql: SqlStorage,
+  query: string,
+  after: number,
+  limit: number,
+): number | undefined {
+  const [row] = sql
+    .exec<{ k: number | null }>(
+      `SELECT MAX(k) AS k FROM (SELECT k FROM (${query}) WHERE k > ? ORDER BY k LIMIT ?)`,
+      after,
+      limit,
+    )
+    .toArray();
+  const last = row?.k ?? undefined;
+  if (last === undefined) return undefined;
+  sql.exec(
+    `INSERT OR IGNORE INTO pack_job_roots (oid) SELECT oid FROM (${query}) WHERE k > ? AND k <= ? AND ${IS_OID}`,
+    after,
+    last,
+  );
+  return last;
+}
+
+/** How many roots the job has, without repeats. */
+function countJobRoots(sql: SqlStorage): number {
   const [row] = sql
     .exec<{ n: number }>("SELECT COUNT(*) AS n FROM pack_job_roots")
     .toArray();
@@ -1053,7 +1077,9 @@ export {
   selectLive,
   replaceLive,
   selectUnsettled,
-  fillJobRoots,
+  clearJobRoots,
+  copyRootsPage,
+  countJobRoots,
   selectRootMoved,
   selectRootsPage,
   replaceInPlace,

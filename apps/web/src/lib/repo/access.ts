@@ -1,5 +1,5 @@
 // A repository's Access settings on its owner's Tenant with the viewer's seal: its direct grants
-// (people and agents, each with a role and, for writers, the refs their pushes are limited to), the
+// (people and agents, each with a role and, for writers, the refs and paths their pushes are limited to), the
 // invitations waiting on people, and the teams granted it. The Tenant decides who may: a
 // repository admin reads and changes all of it. As platform's REST does, a person is invited (and
 // holds the role once they accept) and an agent is granted at once, since agents accept nothing.
@@ -179,6 +179,7 @@ export async function accessView(
               // The direct grant's own role, which the row changes; the highest is People's.
               permission: PERMISSION[source?.role ?? p.role],
               refPatterns: p.refs === null ? null : [...p.refs],
+              paths: p.paths === null ? null : [...p.paths],
               // An agent's owner ranking below its grant caps it (null: the owner has no role).
               limitedBy:
                 p.limitedBy === null
@@ -248,16 +249,19 @@ export async function accessView(
 }
 
 /**
- * Gives `login` the role `permission` (writes limited to `refs`, null: every ref). An agent, or
- * anyone already holding a direct grant (`change`), is granted at once; a person is invited, and
- * an invitation carries no ref limits: they're set with Change once the person accepts.
+ * Gives `login` the role `permission` (writes limited to `limits`' refs and paths, null: every
+ * one). The grant is replaced whole, so a limit left out is lifted. An agent, or anyone already
+ * holding a direct grant (`change`), is granted at once; a person is invited, with the limits.
  */
 export async function grantAccess(
   s: Services,
   r: FoundRepo,
   login: string,
   permission: Permission,
-  refs: string[] | null,
+  limits: {
+    readonly refs: readonly string[] | null;
+    readonly paths: readonly string[] | null;
+  },
   change: boolean,
 ): Promise<"granted" | "invited"> {
   const id = await accountIdOf(s, login);
@@ -267,20 +271,18 @@ export async function grantAccess(
       s.budget.spend("tenant put access");
       await Tenant.putAccess(t, tenantOf(r), r.repoId, id, {
         role,
-        refs,
-        paths: null,
+        ...limits,
       });
       return "granted";
     }
     s.budget.spend("tenant create invitation");
-    // The invitation carries the ref limits, which the grant takes on accepting.
+    // The invitation carries the limits, which the grant takes on accepting.
     await Tenant.createInvitation(t, tenantOf(r), {
       kind: "repo",
       repoId: r.repoId,
       inviteeId: id,
       role,
-      refs,
-      paths: null,
+      ...limits,
     });
     return "invited";
   });
