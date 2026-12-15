@@ -28,6 +28,7 @@ import {
   cursorOf,
   emptyPage,
   idKeyOf,
+  keyOf,
   limitOf,
   type Page,
   type PageQuery,
@@ -92,7 +93,7 @@ export async function getOrg(deps: Deps, login: string) {
 
 /**
  * `GET /orgs/:org/repos`: the org's repositories the caller reaches (its Tenant ranks them, so
- * members, the base role and outside grants all count there), by id. Calls: directory
+ * members, the base role and outside grants all count there), by name. Calls: directory
  * accountByLogin, then Tenant listRepos (2).
  */
 export async function orgRepos(
@@ -101,7 +102,7 @@ export async function orgRepos(
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof repoListShape>>> {
   const limit = limitOf(q);
-  const after = idKeyOf(q);
+  const after = keyOf(q, "name");
   return tenantRepoPage(deps, await orgNamed(deps, login), after, limit);
 }
 
@@ -127,7 +128,7 @@ export async function orgMembers(
   const answer = await tenantMembers(
     deps.tenant,
     { tenantId: org.id },
-    { after, limit },
+    { after, limit, role: null },
   );
   // The Tenant pages every membership; the role is filtered here, so a page may come up short.
   const ids = answer.members

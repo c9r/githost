@@ -55,12 +55,12 @@ async function createTenant(
   return (await callTenant(access, body, "POST", "/", body)).json<Tenant.Val>();
 }
 
-/** `GET /` (a principal, or auth or repo `tenant`). */
+/** `GET /` (a principal, or auth or repo `tenant`): the entity, and an org's base role. */
 async function getTenant(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
-): Promise<Tenant.Val> {
-  return (await callTenant(access, ref, "GET", "/")).json<Tenant.Val>();
+): Promise<Tenant.Answer> {
+  return (await callTenant(access, ref, "GET", "/")).json<Tenant.Answer>();
 }
 
 /** `DELETE /` (auth `delete`). Idempotent. */
@@ -86,7 +86,10 @@ async function deliverToTenant(
 
 // directory
 
-/** `GET /directory/repos` (a principal, or auth `list`). */
+/**
+ * `GET /directory/repos` (signed out, a principal, or auth `list`). 400 `contract` for a cursor
+ * from another sort or direction.
+ */
 async function listTenantRepos(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
@@ -97,7 +100,14 @@ async function listTenantRepos(
       access,
       ref,
       "GET",
-      "/directory/repos" + query({ after: q.after, limit: q.limit }),
+      "/directory/repos" +
+        query({
+          sort: q.sort,
+          direction: q.direction,
+          ownerId: q.ownerId,
+          cursor: q.cursor,
+          limit: q.limit,
+        }),
     )
   ).json<Directory.ListReposAnswer>();
 }
@@ -198,18 +208,19 @@ async function tenantMembersWhich(
   ).json<Reach.WhichAnswer>();
 }
 
-/** `GET /reach/members` (a principal). */
+/** `GET /reach/members` (a principal inside): with `role`, only owners or only members. */
 async function listTenantMembers(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
-  q: Reach.PageQuery,
+  q: Reach.MembersQuery,
 ): Promise<Reach.MembersAnswer> {
   return (
     await callTenant(
       access,
       ref,
       "GET",
-      "/reach/members" + query({ after: q.after, limit: q.limit }),
+      "/reach/members" +
+        query({ after: q.after, limit: q.limit, role: q.role }),
     )
   ).json<Reach.MembersAnswer>();
 }
