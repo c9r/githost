@@ -23,8 +23,9 @@ import Layout from "./Layout.astro";
 interface Props {
   /** The page's title (also its h1, written by the page). */
   title: string;
-  /** Repository settings: the repository's name and, if loaded, its detail. Omit for the viewer's own settings. */
-  repo?: { name: string; detail?: RepoDetail | undefined } | undefined;
+  /** Repository settings: the repository's name and, if loaded, its detail and open pull requests
+   *  (the tab's count). Omit for the viewer's own settings. */
+  repo?: { name: string; detail?: RepoDetail | undefined; openPulls?: number | undefined } | undefined;
   /** The current entry's key ("general", "access", "branches"; "profile", "tokens", "agents"). */
   current: string;
 }
@@ -44,7 +45,7 @@ for (const l of links) {
 groups.sort((a, b) => Number(a.title !== null) - Number(b.title !== null));
 const here = links.find((l) => l.key === current);
 ---
-<Layout title={repo ? `${title} · Settings · ${repo.name}` : `${title} · Settings`} repo={repo ? { name: repo.name, tab: "settings", detail: repo.detail } : undefined} section={repo ? undefined : null}>
+<Layout title={repo ? `${title} · Settings · ${repo.name}` : `${title} · Settings`} repo={repo ? { name: repo.name, tab: "settings", detail: repo.detail, ...(repo.openPulls !== undefined ? { openPulls: repo.openPulls } : {}) } : undefined} section={repo ? undefined : null}>
   <div class="settings">
     {here && (
       <details class="settings-pick">

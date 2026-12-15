@@ -261,13 +261,13 @@ export const GAPS = {
     closes:
       "plat-git (repo/facts into Directory.RepoEntry: lastPush, refs, openPulls)",
   },
-  "repo-access-limits": {
+  "watch-purge": {
     missing:
-      "what caps a grant: an agent's cap by its owner's own role on the repository, and ref and path limits on a repository invitation",
+      "ending a watch whose repository was deleted: its Repo answers 404, and nothing drops the Inbox's copy when the repository is purged",
     meanwhile:
-      "Access doesn't say what caps an agent's grant, and a person's ref limits are set with Change once they accept",
+      "Watching lists a deleted repository's watches with no Unwatch, and they stay after the purge",
     closes:
-      "plat-git (an agent's owner cap in Tenant.people; refs and paths on InvitationCreate)",
+      "collab-watches-port (watch-delete on purge, or the Inbox ending its own copy)",
   },
 } as const satisfies Record<
   string,
