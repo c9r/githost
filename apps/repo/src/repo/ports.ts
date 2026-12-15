@@ -1,119 +1,65 @@
-// The Repo Domain's ports as the Worker wires them: the payer's Tenant through its routes, and the
-// D1 directory through repo's write module. Interim until plat-git's tenant-client.ts and
-// plat-fetch's directory/repos-d1 move into this Worker: then each method delegates to them, and the
-// Port interfaces stay as they are.
+// The Repo Domain's ports as the Worker wires them: the payer's Tenant through plat-git's
+// tenant-client, and the D1 directory through repo's write module (interim until plat-fetch's
+// directory/repos-d1 moves into this Worker; the Port interface stays as it is).
 import type { Env } from "../cloudflare.ts";
-import { fromHttpErrorResponse } from "../lib/http-error.ts";
+import { HttpError } from "../lib/http-error.ts";
+import * as TenantClient from "../tenant/tenant-client.ts";
+import type * as TenantTypes from "../tenant/tenant.ts";
+import { objectName } from "../tenant/tenant.ts";
 import type * as Directory from "./directory-port.ts";
 import { mintRepoSeal } from "./mint.ts";
 import type * as Repo from "./repo.ts";
 import type * as Tenant from "./tenant-port.ts";
 
-/** One Tenant call with repo's service claims for `purpose`, addressed to that Tenant only. */
-async function callTenant(
+/** The access for one Tenant route: repo's seal for `purpose`, addressed to that Tenant only. */
+async function tenantAccess(
   env: Env,
-  tenantId: number,
+  ref: TenantTypes.Ref,
   purpose: string,
-  path: string,
-  init: RequestInit,
-): Promise<Response> {
-  const name = "t" + String(tenantId);
-  const seal = await mintRepoSeal(env.SERVICE_KEYS, {
+): Promise<TenantTypes.DomainAccess> {
+  const token = await mintRepoSeal(env.SERVICE_KEYS, {
     sub: { kind: "service", purpose, for: null },
-    aud: [name],
+    aud: [objectName(ref)],
     rid: crypto.randomUUID(),
   });
-  const stub = env.TenantDomain.getByName(name);
-  const headers = new Headers(init.headers);
-  headers.set("Authorization", "Bearer " + seal);
-  const response = await stub.fetch("https://tenant" + path, {
-    ...init,
-    headers,
-  });
-  if (!response.ok) throw await fromHttpErrorResponse(response);
-  return response;
+  return { TenantDomain: env.TenantDomain, token };
 }
 
 function tenantPort(env: Env): Tenant.Port {
   return {
-    async role(tenantId, repoId, accountId) {
-      const r = await callTenant(
-        env,
-        tenantId,
-        "authorize",
-        `/reach/role?repoId=${String(repoId)}&accountId=${String(accountId)}`,
-        { method: "GET" },
+    async role(tenantId, q) {
+      const ref = { tenantId };
+      return TenantClient.role(
+        await tenantAccess(env, ref, "authorize"),
+        ref,
+        q,
       );
-      const body: unknown = await r.json();
-      const role: unknown =
-        typeof body === "object" && body !== null
-          ? Reflect.get(body, "role")
-          : null;
-      const epoch: unknown =
-        typeof body === "object" && body !== null
-          ? Reflect.get(body, "epoch")
-          : 0;
-      return {
-        role:
-          role === "read" ||
-          role === "triage" ||
-          role === "write" ||
-          role === "maintain" ||
-          role === "admin"
-            ? role
-            : null,
-        epoch: typeof epoch === "number" ? epoch : 0,
-      };
     },
     async reserve(tenantId, r) {
-      const response = await env.TenantDomain.getByName(
-        "t" + String(tenantId),
-      ).fetch("https://tenant/usage/reserve", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization:
-            "Bearer " +
-            (await mintRepoSeal(env.SERVICE_KEYS, {
-              sub: { kind: "service", purpose: "admit", for: null },
-              aud: ["t" + String(tenantId)],
-              rid: crypto.randomUUID(),
-            })),
-        },
-        body: JSON.stringify(r),
-      });
-      if (response.status === 403) {
-        const e = await fromHttpErrorResponse(response);
-        if (e.type === "over-limit")
-          return { ok: false, reason: "over-limit", message: e.message };
-        throw e;
+      const ref = { tenantId };
+      try {
+        const held = await TenantClient.reserve(
+          await tenantAccess(env, ref, "admit"),
+          ref,
+          r,
+        );
+        return { ok: true, reservationId: held.reservationId };
+      } catch (error) {
+        if (error instanceof HttpError && error.type === "over-limit")
+          return { ok: false, reason: "over-limit", message: error.message };
+        throw error;
       }
-      if (!response.ok) throw await fromHttpErrorResponse(response);
-      const body: unknown = await response.json();
-      const id: unknown =
-        typeof body === "object" && body !== null
-          ? Reflect.get(body, "reservationId")
-          : undefined;
-      if (typeof id !== "string")
-        throw new Error("Tenant reserve answered no reservationId");
-      return { ok: true, reservationId: id };
     },
     async settle(tenantId, s) {
-      await callTenant(env, tenantId, "usage", "/usage/settle", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(s),
-      });
+      const ref = { tenantId };
+      await TenantClient.settle(await tenantAccess(env, ref, "usage"), ref, s);
     },
     async unlist(tenantId, repoId) {
-      await callTenant(
-        env,
-        tenantId,
-        "unlist",
-        `/directory/repos/${String(repoId)}`,
-        {
-          method: "DELETE",
-        },
+      const ref = { tenantId };
+      await TenantClient.unlist(
+        await tenantAccess(env, ref, "unlist"),
+        ref,
+        repoId,
       );
     },
   };
