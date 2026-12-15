@@ -36,9 +36,9 @@ describe("forks", () => {
       auth: "Bearer " + p.accounts.person.token,
       body: { name: "pin-fork" },
     });
-    expect(
-      p.sent.find((s) => s.to === "repo-service")?.body,
-    ).toMatchObject({ owner: { id: 102 } });
+    expect(p.sent.find((s) => s.to === "repo-service")?.body).toMatchObject({
+      owner: { id: 102 },
+    });
   });
 
   it("reads no body as an empty one, as gh's fork sends it", async () => {
