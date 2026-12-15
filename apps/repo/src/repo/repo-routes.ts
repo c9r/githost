@@ -18,6 +18,22 @@ import {
 /** A front (api, mcp, web) calling for the caller on its seal: S(front, "collab"). */
 const COLLAB = service(FRONTS, "collab");
 
+/** RepoService's `/repos`: no Domain addressed until the repository exists. */
+const REPO_SERVICE_ROUTES: readonly Route[] = [
+  {
+    aspect: "repo",
+    method: "POST",
+    path: "/repos",
+    accepts: [
+      service(["api", "mcp", "web"], "create"),
+      service(["api"], "acceptance"),
+    ],
+    subrequests: 4,
+    summary:
+      "Create ({owner: {id}, name, visibility?, description?} → 201 {repoId, name, owner}): D1 claims the name, the payer's Tenant reserves the slot, RepoDomain constructs (and queues the slot's settle), D1 settles the row. 422 name taken, 409 a deleted repository holds it (restorable_until), 403 not the caller's account or over the limit, 404 no such owner.",
+  },
+];
+
 const REPO_ROUTES: readonly Route[] = [
   // repo
   {
@@ -123,4 +139,4 @@ const REPO_ROUTES: readonly Route[] = [
   },
 ];
 
-export { REPO_ROUTES };
+export { REPO_ROUTES, REPO_SERVICE_ROUTES };

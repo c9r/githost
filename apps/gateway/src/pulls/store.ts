@@ -6,6 +6,7 @@
 // internal; each act's event is the pull_request family's, from record(). (The old `review.*`
 // events were removed in v0.3.0; repo_events rows from before keep them, and every reader leaves
 // them out.)
+import { turnAt } from "./turns";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { emitActorStep, retargeted } from "./mergeable";
 import { actorOf } from "../events/emit";
@@ -889,7 +890,7 @@ export function newRevision(
     head,
     baseOrNull,
     a.name,
-    now,
+    turnAt(db.sql, n, now),
   );
   // Stale approvals are dismissed unless the base's protection rule keeps them.
   const keep = ruleFor(db.sql, r.target)?.rule.reviews?.dismissStale === false;
@@ -1366,7 +1367,7 @@ export function submitReview(
     verdict,
     p.body,
     on.revision,
-    now,
+    turnAt(db.sql, n, now),
     state,
     on.commit,
     // Every team: CODEOWNERS' team owners are matched against them (pulls/owners.ts).
@@ -1573,7 +1574,7 @@ export function lineComment(
     path,
     line,
     revision,
-    now,
+    turnAt(db.sql, r.id, now),
     side,
     startLine,
     startLine === null ? null : (startSide ?? side),
@@ -1655,7 +1656,13 @@ export function applySuggestions(
     );
   if (r.headRef !== null) {
     if (db.cur(r.headRef) !== s.old) moved();
-    db.apply(a, { ref: r.headRef, old: s.old, new: s.new }, "suggestion", now);
+    db.apply(
+      a,
+      // The suggestion's commit is on the head: a fast-forward.
+      { ref: r.headRef, old: s.old, new: s.new, forced: false },
+      "suggestion",
+      now,
+    );
     if (mustPull(db.sql, n).head !== s.new)
       newRevision(db, a, n, s.new, null, now);
   } else {
@@ -1790,7 +1797,13 @@ export function mergePull(
     true,
   );
   if (m.merged !== m.old)
-    db.apply(a, { ref: r.target, old: m.old, new: m.merged }, "merge", now);
+    db.apply(
+      a,
+      // The merge is built on the base's tip: a fast-forward, nothing to keep.
+      { ref: r.target, old: m.old, new: m.merged, forced: false },
+      "merge",
+      now,
+    );
   db.sql.exec(
     "UPDATE reviews SET state = 'merged', merged_oid = ?, merged_by = ?, merge_method = ?, updated_at = ?, auto_merge = NULL, auto_merge_due = NULL, dirty = dirty + 1 WHERE id = ?",
     m.merged,

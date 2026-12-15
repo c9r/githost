@@ -4,6 +4,7 @@
 // Connections lists them all. GET /api/agents: a principal's shared repositories past the listed
 // few say there are more (`more`, then `reposMore`). Overlaps: one row past the page says `more`
 // (x-githost-truncated).
+import { constructed } from "./construct";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -62,7 +63,7 @@ async function connect(sql: SqlStorage, login: string, now: number) {
 describe("connections cap", () => {
   it("refuses a connection past MAX_CONNECTIONS standing, saying so, and lists every standing one", async () => {
     await runInDurableObject(
-      accountStubByLogin(env, "cap-conn"),
+      await constructed(accountStubByLogin(env, "cap-conn")),
       async (_: Account, state) => {
         const sql = state.storage.sql;
         const t0 = 1_000_000;
@@ -90,7 +91,7 @@ describe("connections cap", () => {
 
 describe("personal token cap", () => {
   it("refuses a token past MAX_LIVE_TOKENS live; the list keeps every live one and says ended ones were cut", async () => {
-    const stub = accountStubByLogin(env, "cap-tok");
+    const stub = await constructed(accountStubByLogin(env, "cap-tok"));
     expect(
       await stub.create({ id: 990_301, login: "cap-tok", type: "User" }),
     ).toBe(true);
@@ -177,20 +178,23 @@ describe("GET /api/agents: shared repositories past the listed few", () => {
 
 describe("overlaps past the page", () => {
   it("says more share the path than it lists, and not when all fit", async () => {
-    await runInDurableObject(repoStub(env, "cap/overlaps"), (_i, state) => {
-      const sql = state.storage.sql;
-      for (let i = 1; i <= 3; i++)
-        sql.exec(
-          "INSERT INTO branch_paths (ref, path, author, agent, agent_kind, pr, last_push_at) VALUES (?, 'a.ts', 'x', 'x', 'agent', NULL, ?)",
-          `refs/heads/b${i}`,
-          i,
-        );
-      const cut = overlapPage(sql, { path: "a.ts" }, 2);
-      expect(cut.hits).toHaveLength(2);
-      expect(cut.more).toBe(true);
-      const all = overlapPage(sql, { path: "a.ts" }, 3);
-      expect(all.hits).toHaveLength(3);
-      expect(all.more).toBe(false);
-    });
+    await runInDurableObject(
+      await constructed(repoStub(env, "cap/overlaps")),
+      (_i, state) => {
+        const sql = state.storage.sql;
+        for (let i = 1; i <= 3; i++)
+          sql.exec(
+            "INSERT INTO branch_paths (ref, path, author, agent, agent_kind, pr, last_push_at) VALUES (?, 'a.ts', 'x', 'x', 'agent', NULL, ?)",
+            `refs/heads/b${i}`,
+            i,
+          );
+        const cut = overlapPage(sql, { path: "a.ts" }, 2);
+        expect(cut.hits).toHaveLength(2);
+        expect(cut.more).toBe(true);
+        const all = overlapPage(sql, { path: "a.ts" }, 3);
+        expect(all.hits).toHaveLength(3);
+        expect(all.more).toBe(false);
+      },
+    );
   });
 });

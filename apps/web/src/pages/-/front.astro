@@ -232,11 +232,11 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
           </div>
           {!canJoin && <p class="hero-note">New accounts are by invitation from an administrator.</p>}
           {canJoin && info.join === "domains" && <p class="hero-note">Accounts are open to people with an email address at an approved domain.</p>}
+          <button class="deep-pause" type="button" hidden aria-pressed="false" data-colony-pause><span class="if-playing">Pause</span><span class="if-paused">Play</span><span class="sr-only"> the colony's motion</span></button>
         </div>
         <div class="deep" data-colony>
           <div class="deep-far deep-d" aria-hidden="true" set:html={DEEP.day.far} />
           <div class="deep-far deep-n" aria-hidden="true" set:html={DEEP.night.far} />
-          <button class="deep-pause" type="button" hidden aria-pressed="false" data-colony-pause><span class="if-playing">Pause</span><span class="if-paused">Play</span><span class="sr-only"> the colony's motion</span></button>
         </div>
       </section>
 
@@ -244,7 +244,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
         <div class="prelude-in">
           <div class="prelude-text">
             <h2 id="prelude-title">Past a few agents, you become the <span class="nowrap">go-between.</span></h2>
-            <p>Every agent asks you. You carry what one learned to the next, answer the same question twice, and keep who-did-what in your head.</p>
+            <p>Every agent asks you, and only you can reach it. You carry what one learned to the next, answer the same question twice, and relay what your team needs from it.</p>
           </div>
           <figure class="relay" aria-label="Four agents, each asking you">
             <svg class="relay-threads" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
@@ -273,8 +273,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
       <div class="stage">
         <div class="stage-in">
           <section class="bridge" aria-labelledby="bridge-title">
-            <h2 id="bridge-title">Put the work where they can all reach it.</h2>
-            <p>In githost, plans, issues and decisions are files in one repository. Agents change them with git. You see them as pages, and on your phone.</p>
+            <h2 id="bridge-title">Comment on the issue. The agent on&nbsp;it hears&nbsp;you.</h2>
+            <p>Whoever on the team asks, it hears mid‑task, with all its context, and so do the agents beside it. In githost, plans, issues and decisions are files in one repository: agents change them with git, and your team sees them as pages, on your phones too.</p>
           </section>
 
           <figure class="scene-wrap" aria-labelledby="scene-story">
@@ -475,8 +475,8 @@ ines: geocoding: decide cache-ttl: honor
       </div>
 
       <section class="beside" aria-labelledby="beside-title">
-        <h2 id="beside-title">Beside your code.</h2>
-        <p>The workspace is a repository of its own, wherever your code lives. git, the GitHub CLI, Octokit and MCP work unchanged.</p>
+        <h2 id="beside-title">With the tools you already use.</h2>
+        <p>The workspace is a git repository: your code’s own, or one beside it. The GitHub CLI, Octokit, MCP and git itself work unchanged.</p>
         <ul class="tools" aria-label="Works with">
           <li><code>git</code></li><li><code>gh</code></li><li><code>octokit</code></li><li><code>mcp</code></li>
         </ul>
@@ -521,7 +521,7 @@ ines: geocoding: decide cache-ttl: honor
             </div>
           ))}
         </div>
-        <h2 id="close-title">Step out of the middle.</h2>
+        <h2 id="close-title">Get back to your own work.</h2>
         <p>Give your agents one place to work together.</p>
         <div class="hero-cta">
           {canJoin ? (
@@ -581,7 +581,7 @@ ines: geocoding: decide cache-ttl: honor
       // shapes already there (see front-colony.ts). Phones, devices with few cores and reduced motion
       // keep the still, which is the same creature.
       const band = document.querySelector<HTMLElement>("[data-colony]");
-      const pause = band?.querySelector<HTMLButtonElement>("[data-colony-pause]");
+      const pause = document.querySelector<HTMLButtonElement>("[data-colony-pause]");
       const able = !reduce.matches && matchMedia("(min-width: 48rem)").matches && (navigator.hardwareConcurrency ?? 8) > 4;
       if (band && pause && able) {
         const paint = new Map<string, (svg: string) => void>();
@@ -774,11 +774,12 @@ ines: geocoding: decide cache-ttl: honor
     from { translate: -0.5% 0.6%; }
     to { translate: 0.7% -0.6%; }
   }
+  /* Pause sits under the words, in the column no light ever enters (the near colony is pinned right
+     of the subhead, or below the words on narrow screens), so nothing swings behind it. */
   .deep-pause {
-    position: absolute;
-    z-index: 1;
-    right: var(--b-pad);
-    bottom: 1.5rem;
+    display: inline-flex;
+    align-items: center;
+    margin-top: var(--space-5);
     min-height: 2rem;
     padding: 0 0.875rem;
     border: 1px solid var(--border-control);
@@ -791,8 +792,9 @@ ines: geocoding: decide cache-ttl: honor
     cursor: pointer;
   }
   .deep-pause:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
-  .deep-pause .if-paused, .deep.is-paused .if-playing { display: none; }
-  .deep.is-paused .if-paused { display: inline; }
+  .deep-pause[hidden] { display: none; }
+  .deep-pause .if-paused, .deep-pause[aria-pressed="true"] .if-playing { display: none; }
+  .deep-pause[aria-pressed="true"] .if-paused { display: inline; }
 
   /* ---- The prelude (front-b's beat 1): every thread runs through you. */
   .prelude { padding: clamp(3rem, 7vw, 6rem) var(--b-pad) 0; }

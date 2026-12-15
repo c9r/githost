@@ -37,6 +37,7 @@ import * as DirectorySql from "./directory/directory-sql.ts";
 import { MAX_LIST_REPOS } from "./directory/directory.ts";
 import * as FeedSql from "./feed/feed-sql.ts";
 import * as IngestOps from "./ingest/ingest-ops.ts";
+import * as FeedOps from "./feed/feed-ops.ts";
 import * as IngestSql from "./ingest/ingest-sql.ts";
 import * as ReachOps from "./reach/reach-ops.ts";
 import * as ReachSql from "./reach/reach-sql.ts";
@@ -44,6 +45,7 @@ import {
   MAX_CHAIN,
   isRole,
   type AgentGrant,
+  type BulkAccessBody,
   type InvitationCreate,
   type MemberRole,
   type MembersAnswer,
@@ -51,6 +53,7 @@ import {
   type Role,
   type Via,
 } from "./reach/reach.ts";
+import * as ReviewsOps from "./reviews/reviews-ops.ts";
 import * as ReviewsSql from "./reviews/reviews-sql.ts";
 import * as TenantAuth from "./tenant-auth.ts";
 import {
@@ -60,6 +63,7 @@ import {
   isIds,
   isInt,
   isIntOrNull,
+  isObject,
   isStr,
   isStrs,
   limitParam,
@@ -95,6 +99,45 @@ const json = (body: unknown, status = 200): Response =>
   });
 
 const noContent = (): Response => new Response(null, { status: 204 });
+
+/** `POST /reach/access/:repoId`'s grants, read without casts; undefined when any doesn't fit. */
+function bulkGrantsOf(v: unknown): BulkAccessBody["grants"] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: { id: number; role: "write" | "read" }[] = [];
+  for (const g of v) {
+    if (!isObject(g) || !isInt(g.id) || g.id < 1) return undefined;
+    if (g.role !== "write" && g.role !== "read") return undefined;
+    out.push({ id: g.id, role: g.role });
+  }
+  return out;
+}
+
+/** A page of the feed or reviews: at most this many. */
+const PAGE_LIMIT = 100;
+
+/** A query value among `values`; the first when absent; 400 otherwise. */
+function oneOf<T extends string>(
+  url: URL,
+  name: string,
+  values: readonly [T, ...T[]],
+): T {
+  const v = url.searchParams.get(name);
+  if (v === null || v === "") return values[0];
+  const found = values.find((x) => x === v);
+  return found ?? contract(name + " must be one of " + values.join(", "));
+}
+
+/** A page cursor from the query; null when absent or empty. */
+function cursorParam(url: URL): string | null {
+  const v = url.searchParams.get("cursor");
+  return v === null || v === "" ? null : v;
+}
+
+/** An optional id in the query; null when absent. */
+function optionalId(url: URL, name: string): number | null {
+  const v = url.searchParams.get(name);
+  return v === null || v === "" ? null : requiredIntParam(url, name);
+}
 
 const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -317,6 +360,23 @@ class TenantDomain extends DurableObject<Env> {
         return this.reach(access, key, url, params, request);
       case "usage":
         return this.usage(access, key, request);
+      case "feed":
+        return this.feed(access, key, url);
+      case "reviews":
+        return json(
+          ReviewsOps.list(
+            context,
+            TenantAuth.readerOf(access),
+            {
+              filter: oneOf(url, "filter", ["all", "involved", "authored"]),
+              state: oneOf(url, "state", ["open", "closed", "all"]),
+              repoId: optionalId(url, "repoId"),
+              cursor: cursorParam(url),
+              limit: limitParam(url, PAGE_LIMIT),
+            },
+            Date.now(),
+          ),
+        );
       default:
         return notYet();
     }
@@ -651,6 +711,15 @@ class TenantDomain extends DurableObject<Env> {
         TenantAuth.requireRepoAdmin(access, repoId);
         return json({ teams: ReachSql.repoTeams(context.sql, repoId) });
       }
+      case "POST /reach/access/:repoId": {
+        const repoId = param(params, "repoId");
+        const body = await readObject(request);
+        const grants = bulkGrantsOf(body.grants);
+        if (grants === undefined)
+          return contract("grants must be a list of {id, role: write or read}");
+        ReachOps.bulkAccess(context, repoId, grants);
+        return noContent();
+      }
       case "PUT /reach/access/:repoId/:accountId": {
         const body = await readObject(request);
         ReachOps.putAccess(
@@ -702,6 +771,33 @@ class TenantDomain extends DurableObject<Env> {
       }
       default:
         return notFound();
+    }
+  }
+
+  /** The feed's reads; the fed-views pull is still to come (piece C's second half). */
+  feed(access: Tenant.ContextAccess, key: string, url: URL): Response {
+    const context = access.context;
+    switch (key) {
+      case "GET /feed/events":
+        return json(
+          FeedOps.events(
+            context,
+            TenantAuth.readerOf(access),
+            {
+              cursor: cursorParam(url),
+              limit: limitParam(url, PAGE_LIMIT),
+              actorId: optionalId(url, "actorId"),
+            },
+            Date.now(),
+          ),
+        );
+      case "GET /feed/head":
+        return json(FeedOps.head(context));
+      case "GET /feed/agents":
+        TenantAuth.requireOwner(access);
+        return json(FeedOps.agents(context));
+      default:
+        return notYet();
     }
   }
 

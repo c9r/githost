@@ -1,12 +1,13 @@
 // The gate's proof that it catches what it is for, run before every check (tests/ui/run.ts):
 // a name 3px low, a ref whose ellipsis box drops its baseline, a mark, count and icon 3px off
 // their text's middle, and a row's label centered on the chip beside it must fail the baseline
-// rule while a clean line passes; a page wider than its
+// rule while a clean line passes; a pill hanging under the heading beside it must fail the seat
+// rule; a page wider than its
 // viewport must fail the overflow check while clean controls (tabs, pills, buttons, a card) pass;
 // and a 1px shift must fail the visual diff while an unchanged reshoot passes. No host needed:
 // fixtures in a blank page. Returns a list of failures (empty = ok).
 import type { Browser } from "playwright-core";
-import { baselineRule, overflowRule } from "./rule.ts";
+import { baselineRule, overflowRule, seatRule } from "./rule.ts";
 import { AGREE_FRAMES, capture, captures, compare, settle } from "./shoot.ts";
 
 const CSS = `
@@ -109,6 +110,34 @@ export async function selfTest(browser: Browser): Promise<string[]> {
           `planted ${name}: not caught by the baseline rule (found: ${JSON.stringify(found)})`,
         );
     }
+    // A pill beside a heading: words on its baseline, box inside its line from cap height to
+    // descenders, passes; a 32px pill whose words share the baseline but whose box hangs under the
+    // heading's descenders (the session page's "Out of budget", 2026-12-14) fails the seat rule.
+    const head = (pad: number): string =>
+      `<main><div style="display:flex;align-items:baseline;gap:12px"><h1 style="margin:0;font-size:24px;line-height:30px">atlas: duplicates.md</h1><span class="state" style="display:inline-flex;align-items:baseline;padding:${pad}px 12px;border:1px solid #c96;border-radius:999px;font-size:14px;line-height:18px">Out of budget</span></div></main>`;
+    await p.setContent(page(head(0)));
+    const seated = await p.evaluate(seatRule, {});
+    if (seated.length > 0)
+      fails.push(
+        `seat rule on a pill inside its heading's line: ${JSON.stringify(seated)}`,
+      );
+    await p.setContent(page(head(6)));
+    if ((await p.evaluate(seatRule, {})).length === 0)
+      fails.push(
+        "planted a 32px pill hanging under its heading's descenders: not caught by the seat rule",
+      );
+    // A label beside a list row's 16px name, centered on its own words, passes: it can't fit inside
+    // the name's line and stay legible (rule.ts, seatRule).
+    await p.setContent(
+      page(
+        `<main><p style="margin:0;font-size:16px;line-height:24px"><a href="#">orbit</a> <span class="label" style="display:inline-flex;align-items:baseline;padding:0 8px;min-height:20px;border:1px solid #999;border-radius:999px;font-size:12px;line-height:18px">admin</span></p></main>`,
+      ),
+    );
+    const row = await p.evaluate(seatRule, {});
+    if (row.length > 0)
+      fails.push(
+        `seat rule on a label beside a list row's name: ${JSON.stringify(row)}`,
+      );
     // The visual diff: an unchanged reshoot passes, a box moved 1px down fails.
     const shot = async (shift: number): Promise<Buffer> => {
       await p.setContent(

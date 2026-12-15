@@ -10,6 +10,7 @@ import { AGENTS_FIXTURES } from "./fixtures/agents.ts";
 import { CREDENTIAL_FIXTURES } from "./fixtures/credential.ts";
 import { INBOUND_FIXTURES } from "./fixtures/inbound.ts";
 import { RATELIMIT_FIXTURES } from "./fixtures/ratelimit.ts";
+import { RUNNER_FIXTURES } from "./fixtures/runner.ts";
 import { SERVICE_FIXTURES } from "./fixtures/service.ts";
 import { SESSION_FIXTURES } from "./fixtures/session.ts";
 
@@ -19,6 +20,7 @@ const ROUTE_FIXTURES = [
   ...Object.values(RATELIMIT_FIXTURES),
   ...Object.values(SERVICE_FIXTURES),
   ...Object.values(AGENTS_FIXTURES),
+  ...Object.values(RUNNER_FIXTURES),
   ...Object.values(SESSION_FIXTURES),
 ];
 

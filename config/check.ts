@@ -7,7 +7,6 @@
 // - the hooks Worker binds the Worker Loader exactly when the instance has hooks on.
 //
 // Node, not the Workers pool: it runs `cf build`.
-import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -15,6 +14,7 @@ import { after, describe, it } from "node:test";
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import type { Instance } from "../scripts/selfhost/instance.ts";
 import { RESOURCES } from "./all-resources.ts";
+import { cfBuild } from "./cf-build.ts";
 import {
   directoryImportProblems,
   sourceFiles,
@@ -90,11 +90,7 @@ function build(spec: WorkerSpec, mode: Mode, instance?: string): Built {
   if (instance !== undefined) env.GITHOST_INSTANCE = instance;
   else delete env.GITHOST_INSTANCE;
   const dir = join(ROOT, spec.dir);
-  execFileSync("npx", ["cf", "build", "--quiet", "--mode", mode], {
-    cwd: dir,
-    env,
-    stdio: "pipe",
-  });
+  cfBuild(spec.role, dir, mode, env);
   const parsed: unknown = JSON.parse(
     readFileSync(
       join(dir, ".cloudflare/output/v1/workers/default/worker.config.json"),

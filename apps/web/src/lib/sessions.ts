@@ -172,6 +172,17 @@ export function usd(n: number): string {
 }
 
 /**
+ * Dollars as exact as the ledger keeps them: cents, or to the tenth of a cent where the amount has
+ * one ($0.435), so a ledger's rows add up to the totals beside them. Rounded only here, for display.
+ */
+export function usdExact(n: number): string {
+  const r = Math.round(n * 10_000) / 10_000;
+  const whole = (k: number) => Math.abs(r * k - Math.round(r * k)) < 1e-6;
+  const d = whole(100) ? 2 : whole(1000) ? 3 : 4;
+  return `$${r.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
+}
+
+/**
  * A budget in words, the same everywhere: "$12.40 spent of $50.00", then what's left ("$37.60
  * left") or, as turns overshoot, what's over ("$0.37 over"). Handed down counts as gone.
  */

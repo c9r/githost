@@ -21,6 +21,7 @@ import * as AccountSql from "../../src/account/account-sql.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as Credential from "../../src/credential/credential.ts";
 import * as CredentialSql from "../../src/credential/credential-sql.ts";
+import * as RunnerSql from "../../src/runner/runner-sql.ts";
 import {
   ACCOUNTS,
   type Account as FixtureAccount,
@@ -119,7 +120,11 @@ function stubOf(account: FixtureAccount) {
 async function serviceSeal(
   iss: "auth" | "api" | "web" | "mcp" | "git" | "repo",
   purpose: string,
-  acting: { readonly for: number } | { readonly anonymous: true },
+  acting:
+    | { readonly for: number }
+    | { readonly anonymous: true }
+    // A front acting on a principal: that principal's own seal.
+    | { readonly on: string },
 ): Promise<string> {
   const key = await importSigningKey(inject("rings")[iss], {
     iss,
@@ -137,10 +142,12 @@ async function serviceSeal(
 async function principalSeal(
   as: FixtureAccount,
   token: "session" | "full" | "fine-grained",
+  // A connector (an OAuth client) acting as this person.
+  connector = false,
 ): Promise<string> {
   const def = WORLD[as];
   const sub: Principal = {
-    kind: def.type === "Bot" ? "agent" : "user",
+    kind: connector ? "connector" : def.type === "Bot" ? "agent" : "user",
     id: def.accountId,
     login: def.login,
     owner: def.type === "Bot" ? def.ownerId : null,
@@ -213,6 +220,34 @@ async function storeToken(
   return text;
 }
 
+/**
+ * Register runner `r1` at an account, as POST /runners would (removed when `revoked`), and give its
+ * credential's text.
+ */
+async function storeRunner(
+  account: FixtureAccount,
+  revoked: boolean,
+): Promise<string> {
+  const accountId = ACCOUNTS[account];
+  const text = Credential.mint("n", accountId);
+  const hash = await Credential.hash(text);
+  await runInDurableObject(stubOf(account), (_instance, state) => {
+    const now = Date.now();
+    RunnerSql.insert(state.storage.sql, {
+      accountId,
+      id: "r1",
+      name: "laptop",
+      kind: "local",
+      capacity: 4,
+      hash,
+      createdBy: ACCOUNTS.person,
+      createdAt: now,
+      revokedAt: revoked ? now : null,
+    });
+  });
+  return text;
+}
+
 /** A raw credential of `as`'s, of the kind a fixture names, stored in `as`'s Account. */
 async function rawToken(
   as: FixtureAccount,
@@ -255,7 +290,9 @@ async function rawToken(
       return text.replace(/\.\d+$/, tail);
     }
     case "runner":
-      throw new Error("not replayed yet: a runner credential");
+      return await storeRunner(as, false);
+    case "runner-removed":
+      return await storeRunner(as, true);
   }
 }
 
@@ -359,6 +396,7 @@ const TOKENS: readonly FixtureToken[] = [
   "revoked",
   "tail-swapped",
   "runner",
+  "runner-removed",
 ];
 
 function isToken(value: string): value is FixtureToken {
@@ -475,7 +513,9 @@ async function send(
 
 /** Fields that hold a time: a fixture holds no time, so these compare by shape (a number or null). */
 const TIMES = new Set([
+  "at",
   "createdAt",
+  "exhaustedAt",
   "expiresAt",
   "lastUsedAt",
   "revokedAt",
@@ -509,6 +549,7 @@ function matched(value: unknown, fields: readonly string[]): unknown {
 export type { AnyFixture };
 export {
   WORLD,
+  construct,
   makeWorld,
   matched,
   principalSeal,
@@ -517,5 +558,6 @@ export {
   send,
   sentTo,
   serviceSeal,
+  storeRunner,
   stubOf,
 };

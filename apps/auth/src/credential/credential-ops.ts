@@ -1,6 +1,7 @@
 // The credential aspect's ops (design/account.md, "Verify"): verify, the one place a principal seal is
-// minted; tokens; and web sessions. A raw credential is hashed and found by its hash: its text is
-// never stored. Every refusal of a credential is the same 401, so none says more than another.
+// minted, and sealRunner, the one place a runner's is; tokens; and web sessions. A raw credential is
+// hashed and found by its hash: its text is never stored. Every refusal of a credential is the same
+// 401, so none says more than another.
 //
 // Interleaving: hashing and signing are the awaits. After the hash, the account row is read again
 // (refreshEntity) and the token row read fresh, so a revocation that landed meanwhile decides; the
@@ -225,6 +226,45 @@ async function verify(
     params.now,
   );
   return { seal, ...answer };
+}
+
+/** What a runner's seal names, read from its Runner row (runner-ops.ts), never from the request. */
+interface CredentialRunnerSeal {
+  /** The registration id: its RunnerQueue's, and the one queue it may take from. */
+  readonly runner: string;
+  /** The account whose object holds the row: a person or an organization. */
+  readonly owner: number;
+  readonly rid: string;
+  readonly now: number;
+}
+
+/**
+ * A runner's seal (lib's ClaimsRunner), the one place it is minted: addressed to repo, whose
+ * RunnerQueue it calls, naming its own queue only. Its expiry is this object's clock plus CLAIMS_MS.
+ */
+async function sealRunner(
+  context: Account.Context,
+  params: CredentialRunnerSeal,
+): Promise<string> {
+  const key = await importSigningKey(context.env.PRINCIPAL_KEYS, {
+    iss: "auth",
+    ring: "principal",
+  });
+  return await signClaims(
+    key,
+    {
+      sub: {
+        kind: "runner",
+        runner: params.runner,
+        owner: params.owner,
+        queues: [params.runner],
+      },
+      aud: ["repo"],
+      exp: params.now + CLAIMS_MS,
+      rid: params.rid,
+    },
+    params.now,
+  );
 }
 
 const MAX_TOKEN_NAME = 255;
@@ -570,6 +610,7 @@ function retain(
 }
 
 export type {
+  CredentialRunnerSeal as RunnerSeal,
   CredentialMint as Mint,
   CredentialMinted as Minted,
   CredentialVerifyParams as VerifyParams,
@@ -583,6 +624,7 @@ export {
   retain,
   revokeToken,
   rotateToken,
+  sealRunner,
   signIn,
   verify,
   viewOf,

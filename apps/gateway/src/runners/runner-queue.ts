@@ -9,6 +9,7 @@
 // the call that made them tells up to TELL_INLINE at once, so a start's answer reaches the agent's
 // page in the same request; the alarm tells the rest, TELL_PER_ALARM a turn, retrying on failure.
 import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
+import { isUnbuilt, markBuilt, startGuarded } from "../construct";
 import { CEILINGS } from "../ceilings";
 import { budgetEntryPoints, CountedDurableObject } from "../counted";
 import { type Env, accountStubByLogin } from "../env";
@@ -33,7 +34,10 @@ export const TELL_PER_ALARM = 8;
 export class RunnerQueue extends CountedDurableObject<Env> {
   // Every invocation (fetch, alarm, each RPC method) has its own subrequest budget (src/counted.ts).
   static {
-    budgetEntryPoints(this, CEILINGS.RunnerQueue);
+    // Explicit construction (src/construct.ts): a runner's queue is made by init.
+    budgetEntryPoints(this, CEILINGS.RunnerQueue, {
+      constructs: ["construct", "init"],
+    });
   }
 
   private sql: SqlStorage;
@@ -45,11 +49,20 @@ export class RunnerQueue extends CountedDurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    applyAspectMigrations(ctx.storage, Q.migrations);
+    if (startGuarded(this, ctx.storage))
+      applyAspectMigrations(ctx.storage, Q.migrations);
+  }
+
+  /** Construct this DO (src/construct.ts): its schema, once. init starts with it. */
+  construct(): void {
+    if (!isUnbuilt(this)) return;
+    applyAspectMigrations(this.ctx.storage, Q.migrations);
+    markBuilt(this);
   }
 
   /** Set up this runner (its owner's Account DO registered it); false if it exists already. */
   init(r: Omit<Q.RunnerInfo, "revokedAt" | "seenAt" | "diskFree">): boolean {
+    this.construct();
     return Q.initRunner(this.sql, r);
   }
 

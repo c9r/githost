@@ -4,9 +4,9 @@
  * from the registry in lib/nav.ts (Code, Issues, Pull requests, Actions, Settings: each shows only
  * when its page exists). Rendered by Layout when a page passes `repo`.
  *
- * Pages that already loaded the repository pass `detail` (and `openPulls`) so the header costs
- * no extra subrequest; otherwise it loads them itself (two API calls), and if that fails it shows
- * the name and tabs without the labels.
+ * The page passes `detail` and `openPulls`, read with its own calls (the header makes none): a
+ * page knows which reads it already makes. Without them the header shows the name and tabs, without
+ * the labels.
  *
  * With plans, the repository's administrators also see the owner's plan warnings here.
  *
@@ -31,15 +31,7 @@ export interface Props {
   /** The repository's name is the page's h1 (the Code tab's front page). */
   primary?: boolean;
 }
-const { name, tab, primary = false } = Astro.props;
-let { detail, openPulls } = Astro.props;
-const { api } = Astro.locals;
-if (!detail || openPulls === undefined) {
-  const [d, p] = await Promise.allSettled([detail ? Promise.resolve(detail) : api.repo(name), openPulls !== undefined ? Promise.resolve(null) : api.pulls(name, { state: "open", per_page: 1 })]);
-  if (d.status === "fulfilled") detail = d.value;
-  // One item per page, so the Link header's last page is the count (branch and refs/for pull requests alike).
-  if (p.status === "fulfilled" && p.value) openPulls = p.value.items.length ? p.value.last ?? 1 : 0;
-}
+const { name, tab, primary = false, detail, openPulls } = Astro.props;
 const slash = name.indexOf("/");
 const owner = detail?.owner ?? (slash > 0 ? name.slice(0, slash) : null);
 const short = slash > 0 ? name.slice(slash + 1) : name;

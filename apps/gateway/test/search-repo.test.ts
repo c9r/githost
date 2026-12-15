@@ -2,6 +2,7 @@
 // text indexed by triggers below a watermark, a bounded backfill for rows from before the
 // migration, the qualifiers over the Repo DO's own tables, and GET /search/issues and /commits
 // needing repo:, with access checked inside each Repo DO call.
+import { constructed } from "./construct";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import {
   env,
@@ -74,7 +75,7 @@ const integrity = (sql: SqlStorage) => {
 describe("issue and comment text in the Repo DO", () => {
   it("indexes as rows are written, updated and deleted (a new repository needs no backfill)", async () => {
     await runInDurableObject(
-      repoStub(env, "acceptance/sr-live"),
+      await constructed(repoStub(env, "acceptance/sr-live")),
       (_: Repo, state) => {
         const sql = state.storage.sql;
         expect(ftsReady(sql)).toBe(true);
@@ -104,7 +105,7 @@ describe("issue and comment text in the Repo DO", () => {
     "backfills rows from before the migration in bounded pages, never twice, with writes in between",
     { timeout: 120_000 },
     async () => {
-      const stub = repoStub(env, "acceptance/sr-backfill");
+      const stub = await constructed(repoStub(env, "acceptance/sr-backfill"));
       await runInDurableObject(stub, (_: Repo, state) => {
         const sql = state.storage.sql;
         // As the migration finds a repository with rows: watermark 0, nothing indexed.
@@ -158,7 +159,7 @@ describe("issue and comment text in the Repo DO", () => {
 
   it("filters by state, kind, people, labels and draft from the Repo DO's own tables", async () => {
     await runInDurableObject(
-      repoStub(env, "acceptance/sr-quals"),
+      await constructed(repoStub(env, "acceptance/sr-quals")),
       (_: Repo, state) => {
         const sql = state.storage.sql;
         issue(sql, 1, "open issue", "cc @Dee please", { author: "Ann" });

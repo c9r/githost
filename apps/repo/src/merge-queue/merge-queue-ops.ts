@@ -10,6 +10,7 @@
 // so a build started from a check or a base move could stall unseen.)
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
+import * as CiSql from "../ci/ci-sql.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -637,7 +638,7 @@ function settle(access: Repo.ContextAccess, number: number): void {
   if (q === null) return;
   const verdict = verdictOf(
     q.contexts,
-    MergeOps.checkStatesAt(sql, e.groupHead),
+    CiSql.checkStates(sql, e.groupHead, q.contexts),
   );
   const to: MergeQueue.EntryState =
     verdict === "success"

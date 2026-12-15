@@ -1233,3 +1233,102 @@ export function widthRule({ slack = 96 } = {}): Inset[] {
   }
   return out;
 }
+
+// A pill seated in its line (the owner, 2026-12-14). A label or state beside larger words (a
+// page's h1 with its status) shares their baseline (baselineRule), and its box stays inside their
+// line: no higher than their cap height and no lower than their descenders, each within
+// `tolerance`. Its words can be on the h1's baseline while its box hangs below it: a 32px state
+// beside a 24px h1 reached 11px under the baseline and 4px over the caps, and read as sitting low.
+// The larger words are the nearest text node ending at most 48px before the pill, on its baseline
+// (within 1px), at least 1.25 times its font size, in a heading. Beside a list row's 16px name a
+// 20px label can't fit inside the line and stay legible: centered on its words (equal padding),
+// 2.5px over the name's caps and 1.7px under its descenders, it reads as seated, as GitHub's labels
+// do, and baselineRule already holds its words to the line. Metrics come from a canvas: cap height from
+// "H", descenders from "gjpqy". The tolerance is 3px. A 20px "Private" beside a search result's
+// heading sits 2.5px over its caps, and WebKit's metrics put the 24px state 2.19px under an h1's
+// descenders where Chrome's put it under 2. Neither reads as off, while the owner's case, the old
+// 32px state, fails by 5px over and 7px under.
+export function seatRule({ tolerance = 3 } = {}): Inset[] {
+  const c = document.createElement("canvas").getContext("2d");
+  if (c === null) return [];
+  const fontOf = (
+    e: Element,
+  ): { size: number; ascent: number; cap: number; desc: number } => {
+    const s = getComputedStyle(e);
+    c.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+    const h = c.measureText("H");
+    return {
+      size: parseFloat(s.fontSize),
+      ascent: h.fontBoundingBoxAscent,
+      cap: h.actualBoundingBoxAscent,
+      desc: c.measureText("gjpqy").actualBoundingBoxDescent,
+    };
+  };
+  const textOf = (root: Node): Text | null => {
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) =>
+        (n.textContent ?? "").trim() !== "" &&
+        n.parentElement !== null &&
+        n.parentElement.closest(".sr-only, svg") === null &&
+        n.parentElement.checkVisibility()
+          ? NodeFilter.FILTER_ACCEPT
+          : NodeFilter.FILTER_SKIP,
+    });
+    return w.nextNode() as Text | null;
+  };
+  const out: Inset[] = [];
+  const all = [...document.querySelectorAll("main *")].flatMap((e) =>
+    [...e.childNodes].filter(
+      (n): n is Text =>
+        n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "",
+    ),
+  );
+  for (const p of document.querySelectorAll("main :is(.label, .state)")) {
+    if (!p.checkVisibility() || p.closest(".sr-only") !== null) continue;
+    const t = textOf(p);
+    if (t === null || t.parentElement === null) continue;
+    const r = document.createRange();
+    r.selectNodeContents(t);
+    const own = r.getClientRects()[0];
+    if (own === undefined) continue;
+    const pf = fontOf(t.parentElement);
+    const base = own.top + pf.ascent;
+    const box = p.getBoundingClientRect();
+    let best: { gap: number; top: number; el: Element } | null = null;
+    for (const n of all) {
+      if (p.contains(n) || n.parentElement === null) continue;
+      const nr = document.createRange();
+      nr.selectNodeContents(n);
+      const rects = [...nr.getClientRects()];
+      const last = rects[rects.length - 1];
+      if (last === undefined) continue;
+      const gap = box.left - last.right;
+      if (gap < -0.5 || gap > 48) continue;
+      if (best !== null && gap >= best.gap) continue;
+      best = { gap, top: last.top, el: n.parentElement };
+    }
+    if (best === null || best.el.closest("h1, h2, h3, h4, h5, h6") === null)
+      continue;
+    const nf = fontOf(best.el);
+    if (nf.size < pf.size * 1.25) continue;
+    const nbase = best.top + nf.ascent;
+    if (Math.abs(nbase - base) > 1) continue;
+    const over = Math.round((nbase - nf.cap - box.top) * 100) / 100;
+    const under = Math.round((box.bottom - (nbase + nf.desc)) * 100) / 100;
+    const text = `"${t.textContent.trim().slice(0, 24)}" beside "${best.el.textContent.trim().slice(0, 24)}"`;
+    const cls = [...p.classList].slice(0, 2).join(".");
+    if (over > tolerance)
+      out.push({
+        selector: `${p.tagName.toLowerCase()}.${cls}`,
+        text: `${text}: ${over}px over its cap height`,
+        offset: over,
+      });
+    if (under > tolerance)
+      out.push({
+        selector: `${p.tagName.toLowerCase()}.${cls}`,
+        text: `${text}: ${under}px under its descenders`,
+        offset: under,
+      });
+  }
+  return out;
+}

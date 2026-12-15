@@ -23,10 +23,10 @@ type CallerOutcome =
 
 /**
  * The Workers a seal is asked for: the ones this request may call. mcp itself, since SessionDomain
- * opens the seal its service claim nests, and repo, whose Domains every registered tool reads.
- * "auth" joins when a tool calls auth's Account routes (the supervisor tools, not in this piece).
+ * opens the seal its service claim nests; auth, whose Account whoami (and in time the session and
+ * supervisor tools) reads; and repo, whose Domains the other tools call.
  */
-const VERIFY_AUD: readonly IssuerName[] = ["mcp", "repo"];
+const VERIFY_AUD: readonly IssuerName[] = ["mcp", "auth", "repo"];
 
 /** The bearer of an Authorization header, or undefined for none or another scheme. */
 function bearerOf(authorization: string | null): string | undefined {

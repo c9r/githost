@@ -1,0 +1,323 @@
+// The engine's typed clients (engine.ts's EngineDomainClient and EngineServiceClient), which repo
+// calls: one function per route, each one subrequest, reading the answer into the contract's types.
+// EngineDomain is addressed by the grant's repository, read from the seal's payload unverified (it
+// only picks the object; the Domain verifies the seal and refuses a grant for another repository).
+// A non-2xx answer is thrown as an HttpError (lib's fromHttpErrorResponse), except a push too large
+// for the engine's class, which is an answer (ReceiveAnswer's "too-large").
+
+import type {
+  DurableObjectStub,
+  ReadableStream,
+} from "@cloudflare/workers-types";
+import { unb64url } from "@githost/lib/bytes";
+import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
+import type {
+  CodeRequest,
+  CodeResult,
+  ConcatRequest,
+  DeleteRequest,
+  DomainAccess,
+  EngineDomainClient,
+  EngineServiceClient,
+  Granted,
+  ListPage,
+  ListRequest,
+  ReceiveAnswer,
+  ReceiveHead,
+  ServiceAccess,
+  UploadPackHead,
+  UploadPackResult,
+  Forgotten,
+  WarmRequest,
+  TipInfo,
+  ProtectCheck,
+  TipPaths,
+  PathsOutside,
+  HookChanges,
+} from "./engine.ts";
+import { NEEDS_OBJECTS } from "./engine-size.ts";
+
+type Json = Record<string, unknown>;
+const isRecord = (v: unknown): v is Json =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const isStrings = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((s) => typeof s === "string");
+
+/** The repository a grant is for, read from its payload, unverified: which EngineDomain to call. */
+export function grantRepo(grant: string): string {
+  const payload = unb64url(grant.split(".")[1] ?? "");
+  let parsed: unknown;
+  try {
+    parsed =
+      payload === undefined
+        ? undefined
+        : JSON.parse(new TextDecoder().decode(payload));
+  } catch {
+    parsed = undefined;
+  }
+  const sub = isRecord(parsed) ? parsed.sub : undefined;
+  const repo = isRecord(sub) ? sub.repo : undefined;
+  if (typeof repo !== "string" || repo === "")
+    throw new HttpError({
+      status: 400,
+      type: "grant-invalid",
+      message: "The grant names no repository",
+    });
+  return repo;
+}
+
+function domain(access: DomainAccess, g: Granted): DurableObjectStub {
+  return access.EngineDomain.getByName(grantRepo(g.grant));
+}
+
+/** A framed body (engine.ts Framed): the head's length, the head, then `rest` piped. */
+function framed(
+  head: unknown,
+  rest: ReadableStream<Uint8Array> | null,
+): ReadableStream<Uint8Array> {
+  const json = new TextEncoder().encode(JSON.stringify(head));
+  const first = new Uint8Array(4 + json.byteLength);
+  new DataView(first.buffer).setUint32(0, json.byteLength);
+  first.set(json, 4);
+  const { readable, writable } = new IdentityTransformStream();
+  void (async () => {
+    const w = writable.getWriter();
+    await w.write(first);
+    w.releaseLock();
+    if (rest === null) await writable.close();
+    else await rest.pipeTo(writable);
+  })().catch(async (e: unknown) => {
+    await writable.abort(e).catch(() => undefined);
+  });
+  return readable;
+}
+
+async function post(
+  target: { fetch: DurableObjectStub["fetch"] },
+  path: string,
+  body: string | ReadableStream<Uint8Array>,
+): Promise<Response> {
+  return target.fetch(`https://engine${path}`, {
+    method: "POST",
+    headers: {
+      "content-type":
+        typeof body === "string"
+          ? "application/json"
+          : "application/octet-stream",
+    },
+    body,
+  });
+}
+
+/** The forget keys EngineDomain retired before the call (its x-githost-forgotten). */
+function forgottenOf(res: Response): string[] {
+  const raw = res.headers.get("x-githost-forgotten");
+  if (raw === null) return [];
+  const v: unknown = JSON.parse(raw);
+  return isStrings(v) ? v : [];
+}
+
+const count = (v: unknown): number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : 0;
+
+const isNullableString = (v: unknown): v is string | null =>
+  v === null || typeof v === "string";
+const optional = <T>(v: unknown, is: (x: unknown) => x is T): T | undefined =>
+  v === undefined || v === null ? undefined : is(v) ? v : bad();
+const bad = (): never => {
+  throw new HttpError({
+    status: 502,
+    message: "The engine's answer isn't the contract's",
+  });
+};
+const listOf =
+  <T>(is: (x: unknown) => x is T) =>
+  (v: unknown): v is T[] =>
+    Array.isArray(v) && v.every(is);
+
+const isTip = (v: unknown): v is TipInfo =>
+  isRecord(v) &&
+  typeof v.oid === "string" &&
+  typeof v.kind === "string" &&
+  isNullableString(v.peeled) &&
+  (v.workflows === undefined || typeof v.workflows === "boolean");
+const isCut = (v: unknown): v is { bottom: string[]; heads: string[] } =>
+  isRecord(v) && isStrings(v.bottom) && isStrings(v.heads);
+const isProtect = (v: unknown): v is ProtectCheck =>
+  isRecord(v) &&
+  typeof v.ref === "string" &&
+  typeof v.forced === "boolean" &&
+  (v.merges === null || typeof v.merges === "boolean") &&
+  (v.limit === undefined || typeof v.limit === "number");
+const isPaths = (v: unknown): v is TipPaths =>
+  isRecord(v) &&
+  typeof v.ref === "string" &&
+  (v.paths === null || isStrings(v.paths));
+const isOutside = (v: unknown): v is PathsOutside =>
+  isRecord(v) &&
+  typeof v.ref === "string" &&
+  (v.outside === undefined || isStrings(v.outside)) &&
+  (v.count === undefined || typeof v.count === "number") &&
+  (v.unknown === undefined || typeof v.unknown === "boolean");
+const isHooks = (v: unknown): v is HookChanges =>
+  isRecord(v) && (v.refs === undefined || Array.isArray(v.refs));
+
+/** The native engine's receive JSON (main.rs ReceiveRes) as the contract's ReceiveAnswer. */
+function received(v: unknown, forgotten: string[]): ReceiveAnswer {
+  if (
+    !isRecord(v) ||
+    !isNullableString(v.error ?? null) ||
+    !listOf(isTip)(v.tips)
+  )
+    return bad();
+  const error = v.error;
+  return {
+    kind: "received",
+    error: typeof error === "string" ? error : null,
+    stored: v.stored === true,
+    objects: count(v.objects),
+    bytes: count(v.bytes),
+    duplicates: count(v.duplicates),
+    tips: v.tips,
+    used: optional(v.used, isStrings) ?? [],
+    commits: optional(v.commits, isStrings) ?? [],
+    cut: optional(v.cut, isCut),
+    sessions: optional(v.sessions, isStrings),
+    sessions_truncated: v.sessions_truncated === true ? true : undefined,
+    sessions_ignored:
+      typeof v.sessions_ignored === "number" ? v.sessions_ignored : undefined,
+    protected: optional(v.protected, listOf(isProtect)),
+    paths: optional(v.paths, listOf(isPaths)),
+    hooks: optional(v.hooks, isHooks),
+    paths_outside: optional(v.paths_outside, listOf(isOutside)),
+    forgotten,
+  };
+}
+
+/** EngineDomain's client. */
+export const engineDomain: Pick<
+  EngineDomainClient,
+  "receivePack" | "uploadPack" | "code" | "warm"
+> = {
+  async receivePack(access, head: ReceiveHead, pack) {
+    const res = await post(
+      domain(access, head),
+      "/receive-pack",
+      framed(head, pack),
+    );
+    const needs = res.headers.get(NEEDS_OBJECTS);
+    if (!res.ok && needs !== null) {
+      const v: unknown = await res.json();
+      return {
+        kind: "too-large",
+        error:
+          isRecord(v) && typeof v.error === "string"
+            ? v.error
+            : "push too large",
+        needsObjects: count(Number(needs)),
+      };
+    }
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    return received(await res.json(), forgottenOf(res));
+  },
+
+  async uploadPack(access, head: UploadPackHead, request) {
+    const res = await post(
+      domain(access, head),
+      "/upload-pack",
+      framed(head, request),
+    );
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    const forgotten = forgottenOf(res);
+    const key = res.headers.get("x-githost-pack-key");
+    if (key === null)
+      return {
+        kind: "whole",
+        body: await streamOf(res),
+        forgotten,
+      } satisfies UploadPackResult & Forgotten;
+    const band = Number(res.headers.get("x-githost-sideband") ?? 0);
+    return {
+      kind: "tmp",
+      lines: new Uint8Array(await res.arrayBuffer()),
+      key,
+      bytes: count(Number(res.headers.get("x-githost-pack-bytes"))),
+      sideband: band === 1 || band === 2 ? band : 0,
+      forgotten,
+    };
+  },
+
+  async code(access, req: CodeRequest): Promise<CodeResult> {
+    const res = await post(
+      domain(access, req),
+      `/code/${encodeURIComponent(req.action)}`,
+      JSON.stringify(req),
+    );
+    const type = res.headers.get("content-type") ?? "";
+    if (type.startsWith("application/json"))
+      return { kind: "json", status: res.status, value: await res.json() };
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    const size = res.headers.get("x-githost-size");
+    return {
+      kind: "stream",
+      status: res.status,
+      type,
+      body: res.body,
+      oid: res.headers.get("x-githost-oid") ?? "",
+      size: size === null ? null : count(Number(size)),
+      ref: null,
+    };
+  },
+
+  async warm(access, req: WarmRequest) {
+    const res = await post(domain(access, req), "/warm", JSON.stringify(req));
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    await res.body?.cancel();
+  },
+};
+
+/** EngineService's client: its pack routes (service.ts). */
+export const engineService: Pick<
+  EngineServiceClient,
+  "concat" | "tmp" | "deleteKeys" | "list"
+> = {
+  async concat(access, req: ConcatRequest) {
+    return streamOf(
+      await post(access.EngineService, "/packs/concat", JSON.stringify(req)),
+    );
+  },
+  async tmp(access, req: Granted & { key: string }) {
+    return streamOf(
+      await post(access.EngineService, "/packs/tmp", JSON.stringify(req)),
+    );
+  },
+  async deleteKeys(access: ServiceAccess, req: DeleteRequest) {
+    const res = await post(
+      access.EngineService,
+      "/packs/delete",
+      JSON.stringify(req),
+    );
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    const v: unknown = await res.json();
+    return { deleted: isRecord(v) ? count(v.deleted) : 0 };
+  },
+  async list(access: ServiceAccess, req: ListRequest): Promise<ListPage> {
+    const res = await post(
+      access.EngineService,
+      "/packs/list",
+      JSON.stringify(req),
+    );
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    return res.json<ListPage>();
+  },
+};
+
+async function streamOf(res: Response): Promise<ReadableStream<Uint8Array>> {
+  if (!res.ok) throw await fromHttpErrorResponse(res);
+  if (res.body === null)
+    throw new HttpError({
+      status: 502,
+      message: "The engine answered nothing",
+    });
+  return res.body;
+}

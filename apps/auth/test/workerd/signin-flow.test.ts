@@ -20,10 +20,11 @@ import {
   SWEEP_BATCH,
   sweepJoins,
 } from "../../src/signin/signin-sweep.ts";
+import { sha256b64url } from "../../src/signin/seal.ts";
 import { fixtureCode } from "../fake-github.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
 import { SERVICE_FIXTURES } from "../fixtures/service.ts";
-import { makeWorld } from "./replay.ts";
+import { makeWorld, send } from "./replay.ts";
 
 const ORIGIN = "http://127.0.0.1:8787";
 const CLAIM_CODE = "fixture-claim-code-0123456789-abcdef";
@@ -545,4 +546,194 @@ describe("a join that stopped after claiming its login", () => {
     }
     expect(left).toEqual([SWEEP_BATCH + 5, 5, 0]);
   }, 60_000);
+});
+
+/** Issue mona a sign-in link as the administrator: its URL's path and query, on this origin. */
+async function issueLink(): Promise<string> {
+  const issued = await send(SERVICE_FIXTURES.signInLink);
+  expect(issued.status).toBe(201);
+  const url: unknown =
+    typeof issued.body === "object" && issued.body !== null
+      ? Reflect.get(issued.body, "url")
+      : undefined;
+  if (typeof url !== "string") throw new Error("no link");
+  const parsed = new URL(url);
+  expect(parsed.origin).toBe(ORIGIN);
+  return parsed.pathname + parsed.search;
+}
+
+/** Whose an identity is, by GitHub's id. */
+async function ownerOf(githubId: number): Promise<number | undefined> {
+  const row = await env.signin
+    .prepare("SELECT account_id FROM identities WHERE subject = ?")
+    .bind(String(githubId))
+    .first<{ account_id: number }>();
+  return row?.account_id;
+}
+
+describe("a one-time sign-in link", () => {
+  beforeEach(async () => {
+    await makeWorld(SERVICE_FIXTURES.identities);
+    // Invite only: the link lets its person in all the same.
+    await seed(
+      "INSERT INTO settings (key, value) VALUES ('join', '\"invite\"') " +
+        "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+    );
+  });
+
+  it("connects whatever provider its person continues with, signs them in, and works once", async () => {
+    const link = await issueLink();
+    const jar = new Jar();
+    const followed = await browse(jar, "GET", link);
+    expect(followed).toEqual({ status: 303, location: "/join/link?for=mona" });
+    expect(jar.cookies.has("githost_link")).toBe(true);
+
+    const someone = newcomer();
+    const done = await signIn(
+      jar,
+      fixtureCode(someone.id, someone.login, someone.email),
+      { intent: "account" },
+    );
+    expect(done).toEqual({
+      status: 303,
+      location: "/settings/sign-in?linked=github",
+    });
+    expect(jar.cookies.has("githost_link")).toBe(false);
+    expect(await sessionWorks(jar)).toBe(true);
+    expect(await ownerOf(someone.id)).toBe(ACCOUNTS.person);
+
+    // Used up.
+    const again = await browse(new Jar(), "GET", link);
+    expect(again.location).toBe("/join/link?error=link");
+  });
+
+  it("leaves the link usable when the identity is someone else's", async () => {
+    const link = await issueLink();
+    const taken = newcomer();
+    await seed(
+      "INSERT INTO identities (provider, issuer, subject, account_id, email, created_at) " +
+        "VALUES ('github', 'https://github.com', ?, ?, NULL, 0)",
+      String(taken.id),
+      ACCOUNTS.stranger,
+    );
+    const jar = new Jar();
+    await browse(jar, "GET", link);
+    const refused = await signIn(
+      jar,
+      fixtureCode(taken.id, taken.login, taken.email),
+      { intent: "account" },
+    );
+    expect(refused.location).toBe("/join/link?error=linked_other");
+    expect(await ownerOf(taken.id)).toBe(ACCOUNTS.stranger);
+    expect((await browse(new Jar(), "GET", link)).location).toBe(
+      "/join/link?for=mona",
+    );
+  });
+
+  it("is refused once replaced, revoked or expired, and without its cookie", async () => {
+    const first = await issueLink();
+    const second = await issueLink();
+    expect((await browse(new Jar(), "GET", first)).location).toBe(
+      "/join/link?error=link",
+    );
+    const revoked = await send(SERVICE_FIXTURES.signInLinkRevoke);
+    expect(revoked.status).toBe(204);
+    expect((await browse(new Jar(), "GET", second)).location).toBe(
+      "/join/link?error=link",
+    );
+
+    const code = "expired-" + String(Date.now());
+    await seed(
+      "INSERT INTO links (hash, account_id, created_by, created_at, expires_at) " +
+        "VALUES (?, ?, ?, 0, ?) " +
+        "ON CONFLICT (account_id) DO UPDATE SET hash = excluded.hash, expires_at = excluded.expires_at",
+      await sha256b64url(code),
+      ACCOUNTS.person,
+      ACCOUNTS.admin,
+      Date.now() - 1,
+    );
+    expect(
+      (await browse(new Jar(), "GET", "/signin/link?code=" + code)).location,
+    ).toBe("/join/link?error=link");
+
+    const bare = await browse(new Jar(), "POST", "/signin/github", {
+      intent: "account",
+    });
+    expect(bare.location).toBe("/join/link?error=link");
+  });
+});
+
+describe("a browser that's signed in already", () => {
+  beforeEach(async () => {
+    await makeWorld(SERVICE_FIXTURES.identities);
+    await seed(
+      "INSERT INTO identities (provider, issuer, subject, account_id, email, created_at) " +
+        "VALUES ('github', 'https://github.com', '583231', ?, 'mona@example.com', 0) " +
+        "ON CONFLICT DO NOTHING",
+      ACCOUNTS.person,
+    );
+  });
+
+  async function signedIn(): Promise<Jar> {
+    const jar = new Jar();
+    await signIn(jar, fixtureCode(583231, "mona", "mona@example.com"));
+    expect(await sessionWorks(jar)).toBe(true);
+    return jar;
+  }
+
+  it("isn't signed in again: a start, a provider's answer and a join go to /signin", async () => {
+    const jar = await signedIn();
+    const started = await browse(jar, "POST", "/signin/github", { next: "/" });
+    expect(started).toEqual({ status: 303, location: "/signin" });
+
+    // A flow started signed out (another tab), answered once signed in, changes nothing.
+    const other = new Jar();
+    const flow = await browse(other, "POST", "/signin/github", { next: "/" });
+    const state = new URL(flow.location).searchParams.get("state") ?? "";
+    const session = jar.cookies.get("githost_session") ?? "";
+    other.cookies.set("githost_session", session);
+    const someone = newcomer();
+    const answered = await browse(
+      other,
+      "GET",
+      "/signin/github/callback?" +
+        new URLSearchParams({
+          code: fixtureCode(someone.id, someone.login, someone.email),
+          state,
+        }).toString(),
+    );
+    expect(answered.location).toBe("/signin");
+    expect(other.cookies.get("githost_session")).toBe(session);
+    expect(await ownerOf(someone.id)).toBeUndefined();
+  });
+
+  it("still links from Settings", async () => {
+    const jar = await signedIn();
+    const someone = newcomer();
+    const linked = await signIn(
+      jar,
+      fixtureCode(someone.id, someone.login, someone.email),
+      { intent: "link" },
+    );
+    expect(linked.location).toBe("/settings/sign-in?linked=github");
+  });
+});
+
+describe("a start at another address of the instance", () => {
+  it("is sent to start again at the public origin", async () => {
+    const elsewhere = "http://localhost:8787";
+    const response = await SELF.fetch(elsewhere + "/signin/github", {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        Origin: elsewhere,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: "next=%2F",
+    });
+    await response.body?.cancel();
+    expect(response.headers.get("Location")).toBe(
+      ORIGIN + "/signin?error=host",
+    );
+  });
 });

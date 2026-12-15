@@ -106,9 +106,26 @@ const optStr = (v: unknown, field: string): string | undefined =>
 const nullableStr = (v: unknown, field: string): string | null | undefined =>
   v === undefined ? undefined : v === null ? null : str(v, field);
 
-/** POST /'s body: the repository's defining fields. */
-function parseConstruct(body: unknown): RepoSql.Insert {
+/** POST /'s body: the repository's defining fields, and the slot's reservation when a create made one. */
+interface RepoConstruct {
+  readonly def: RepoSql.Insert;
+  /** The payer's reservation of the slot: construction settles it. */
+  readonly reservationId: string | null;
+}
+
+function parseConstruct(body: unknown): RepoConstruct {
   if (!isRecord(body)) return contract("Body must be an object");
+  const reservationId = body["reservationId"];
+  if (
+    reservationId !== undefined &&
+    reservationId !== null &&
+    typeof reservationId !== "string"
+  )
+    return contract("reservationId must be a string");
+  return { def: parseDef(body), reservationId: reservationId ?? null };
+}
+
+function parseDef(body: Record<string, unknown>): RepoSql.Insert {
   const visibility = body["visibility"];
   if (!isVisibility(visibility))
     return contract("visibility must be public, private or internal");
@@ -124,6 +141,29 @@ function parseConstruct(body: unknown): RepoSql.Insert {
       body["parentId"] === undefined || body["parentId"] === null
         ? null
         : int(body["parentId"], "parentId"),
+  };
+}
+
+/** RepoService's `POST /repos`: a new repository, and who owns it. */
+interface RepoCreate {
+  readonly ownerId: number;
+  readonly name: string;
+  readonly visibility: Repo.Visibility;
+  readonly description: string | null;
+}
+
+function parseCreate(body: unknown): RepoCreate {
+  if (!isRecord(body)) return contract("Body must be an object");
+  const owner = body["owner"];
+  if (!isRecord(owner)) return contract("owner must be {id}");
+  const visibility = body["visibility"] ?? "public";
+  if (!isVisibility(visibility))
+    return contract("visibility must be public, private or internal");
+  return {
+    ownerId: int(owner["id"], "owner.id"),
+    name: str(body["name"], "name"),
+    visibility,
+    description: nullableStr(body["description"], "description") ?? null,
   };
 }
 
@@ -188,6 +228,7 @@ export {
   receiveRepoDomainMessage as receive,
   repoDomainPolicies as policies,
   parseConstruct,
+  parseCreate,
   parseEdit,
   parseTransfer,
 };

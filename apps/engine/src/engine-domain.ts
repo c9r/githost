@@ -188,6 +188,13 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         : undefined;
     if (typeof grant !== "string")
       throw new HttpError({ status: 401, message: "No grant" });
+    // A grant serves only its own repository's Domain: another's Container never sees its packs.
+    if (v.claim.repo !== this.ctx.id.name)
+      throw new HttpError({
+        status: 403,
+        type: "grant-repo",
+        message: "The grant is for another repository",
+      });
     return { ...v, grant };
   }
 

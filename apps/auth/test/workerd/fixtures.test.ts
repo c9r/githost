@@ -7,11 +7,26 @@ import { ACCOUNT_FIXTURES } from "../fixtures/account.ts";
 import { CREDENTIAL_FIXTURES } from "../fixtures/credential.ts";
 import { RATELIMIT_FIXTURES } from "../fixtures/ratelimit.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
+import { RUNNER_FIXTURES } from "../fixtures/runner.ts";
 import { SERVICE_FIXTURES } from "../fixtures/service.ts";
+import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
+import { holder } from "./money.ts";
+import { AccountDomain } from "../../src/account/account-domain.ts";
+import * as Ledger from "../../src/budget/ledger.ts";
+import * as LedgerSql from "../../src/budget/ledger-sql.ts";
+import type * as Session from "../../src/session/session.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
 import { env, runInDurableObject } from "cloudflare:test";
-import { makeWorld, matched, send, stubOf, type AnyFixture } from "./replay.ts";
+import {
+  makeWorld,
+  matched,
+  principalSeal,
+  send,
+  storeRunner,
+  stubOf,
+  type AnyFixture,
+} from "./replay.ts";
 
 /** The routes with bodies: the Account's, and the service scope's. */
 const PORTED = new Set([
@@ -46,8 +61,28 @@ const PORTED = new Set([
   "PUT /service/signin/instance",
   "POST /service/signin/invites",
   "DELETE /service/signin/invites/:email",
+  "POST /service/signin/links",
+  "DELETE /service/signin/links/:login",
   "GET /service/signin/identities",
   "DELETE /service/signin/identities/:provider/:subject",
+  "POST /session/usage",
+  "GET /budget",
+  "PUT /budget/children/:id",
+  "POST /budget/fund",
+  "POST /budget/ask",
+  "POST /budget/below/ask",
+  "POST /budget/below/spend",
+  "GET /budget/used",
+  "POST /budget/fundable",
+  "POST /budget/give",
+  "POST /budget/land",
+  "POST /runners",
+  "GET /runners",
+  "GET /runners/:id",
+  "PUT /runners/:id/capacity",
+  "DELETE /runners/:id",
+  "POST /runner/verify",
+  "POST /runners/pick",
 ]);
 
 /** A fixture waiting on another aspect's port, by name, with why. */
@@ -78,8 +113,60 @@ const monaOnGitHub = async (): Promise<void> => {
   );
 };
 
+/** Entries of the world's agent's ledger, in order. */
+async function seedLedger(
+  ...entries: readonly Parameters<typeof Ledger.moneyEntry>[0][]
+): Promise<void> {
+  await runInDurableObject(stubOf("agent"), (instance, state) => {
+    if (!(instance instanceof AccountDomain)) throw new Error("not an Account");
+    const context = instance.initContext();
+    if (context === undefined) throw new Error("not constructed");
+    state.storage.transactionSync(() => {
+      for (const e of entries) LedgerSql.append(context, Ledger.moneyEntry(e));
+    });
+  });
+}
+
+/** What the world's agent's person gave it. */
+const personGave = (microUsd: number) => ({
+  id: "fund:" + String(microUsd),
+  kind: "open" as const,
+  at: Date.now(),
+  microUsd,
+  agentId: ACCOUNTS.agent,
+  byId: ACCOUNTS.person,
+});
+
+/** One turn on claude-opus-5-5 ($4 and $20 per million, cache reads $0.20). */
+const turn = (
+  id: string,
+  tokens: { input: number; output: number; cacheRead: number },
+): Session.Turn => ({
+  turn: id,
+  state: "working",
+  at: Date.now(),
+  usage: [
+    {
+      model: "claude-opus-5-5",
+      cacheCreation: 0,
+      ...tokens,
+    },
+  ],
+});
+
+/** The person's runner `r1`, registered. */
+const personsRunner = async (): Promise<void> => {
+  await storeRunner("person", false);
+};
+
 /** What a fixture's world has beyond the usual, by name. */
 const SETUP: Readonly<Record<string, () => Promise<void>>> = {
+  "a person lists their runners": personsRunner,
+  "a person reads one of their runners": personsRunner,
+  "a person sizes their runner": personsRunner,
+  "a capacity past 64 is refused": personsRunner,
+  "a person removes their runner": personsRunner,
+  "the owner's one runner is picked, though it hasn't been seen": personsRunner,
   "an administrator reads the sign-in settings": async () => {
     await seedSignIn(
       "INSERT INTO settings (key, value) VALUES ('verifiedEmail', 'true'), ('claimed', ?)",
@@ -91,6 +178,22 @@ const SETUP: Readonly<Record<string, () => Promise<void>>> = {
       "INSERT INTO invites (email, invited_by, created_at) VALUES ('hubot@example.com', ?, 0)",
       ACCOUNTS.admin,
     );
+  },
+  "an administrator revokes a person's sign-in link": async () => {
+    await seedSignIn(
+      "INSERT INTO links (hash, account_id, created_by, created_at, expires_at) " +
+        "VALUES ('fixture-link', ?, ?, 0, ?) ON CONFLICT (account_id) DO NOTHING",
+      ACCOUNTS.person,
+      ACCOUNTS.admin,
+      Date.now() + 3_600_000,
+    );
+  },
+  "an agent reads its own budget": async () => {
+    await seedLedger(personGave(5_000_000));
+  },
+  "an agent can't hand a child more than it has left": async () => {
+    await holder(ACCOUNTS.agent + 1, 0, ACCOUNTS.agent);
+    await seedLedger(personGave(1_000_000));
   },
   "a person lists their identities": monaOnGitHub,
   "unlinking the last way in is refused": monaOnGitHub,
@@ -116,7 +219,9 @@ const FIXTURES: readonly AnyFixture[] = [
   ...Object.values(CREDENTIAL_FIXTURES),
   ...Object.values(RATELIMIT_FIXTURES),
   ...Object.values(AGENTS_FIXTURES),
+  ...Object.values(RUNNER_FIXTURES),
   ...Object.values(SERVICE_FIXTURES),
+  ...Object.values(SESSION_FIXTURES),
 ];
 
 describe("the Account Domain's fixtures", () => {

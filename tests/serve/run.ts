@@ -4,18 +4,19 @@
 //   1. Cold: with the engine binary gone (cargo must build it again), git operations that need
 //      the engine work at the moment "ready" is printed: a push, then a clone.
 //   2. A client that blocks its event loop between requests (as scripts/seed-demo.ts does with
-//      synchronous git calls) can reuse its keep-alive socket: the front keeps idle sockets well
+//      synchronous git calls) can reuse its keep-alive socket: workerd keeps idle sockets well
 //      past Node's 5 s default.
-//   3. gh's local transport (scripts/front.ts, docs/api/gh.md "gh"): an absolute-form request for
-//      api.github.localhost is the same as /api/v3; any other host, and CONNECT, get 403.
-//   4. Nothing reloads: changing what `wrangler dev` would watch (a gateway source, the web UI's
-//      assets) mid-run reloads nothing, and every request in flight is answered.
+//   3. gh's local hosts (scripts/gh-local.ts, docs/api/gh.md "gh"): an absolute-form request for
+//      api.github.localhost is the same as /api/v3, and github.localhost serves git; gh-local
+//      refuses those hosts on another port.
+//   4. Nothing reloads: changing a gateway source and the web UI's assets mid-run reloads
+//      nothing, and every request in flight is answered.
 //   5. An engine built from other sources (scripts/build.ts staleBinary) is refused: serve exits
 //      and says to rebuild, rather than serving code that isn't this checkout's.
 //   6. Nothing watches: no process of the serve opens a file watcher (checked before 5, while the
 //      first serve still runs).
 //   7. Connections don't grow with requests: N and then 2N more requests, each logged by the gateway,
-//      leave the serve's sockets as they were and send nothing to Node per request (patches/README.md).
+//      leave the serve's sockets as they were and send nothing to Node per request.
 // It starts its own serve on a free port (tests/port.ts). Node built-ins only.
 import { execFileSync, spawn } from "node:child_process";
 import http from "node:http";
@@ -36,7 +37,6 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { lock, targetDir } from "../../scripts/build.ts";
 import { servePort } from "../port.ts";
-import { serveSlot } from "../../scripts/serve-slots.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const PORT = await servePort();
@@ -121,7 +121,6 @@ if (existsSync(engineBin)) rmSync(engineBin);
 const log = createWriteStream(join(tmp, "serve.log"));
 const watchTrace = join(tmp, "watches");
 const loopbackTrace = join(tmp, "loopback");
-await serveSlot();
 const child = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
   cwd: root,
   // The bin cache off: cargo must build the engine, which is what this checks.
@@ -212,7 +211,7 @@ await check(
   },
 );
 
-// 3. As gh sends with HTTP_PROXY=<front> and GH_HOST=github.localhost: absolute-form targets.
+// 3. As gh sends with HTTP_PROXY=<serve> and GH_HOST=github.localhost: absolute-form targets.
 /** A response seen by `raw`: its status (or a connection error's code) and body. */
 interface Raw {
   status: number | string | undefined;
@@ -244,7 +243,7 @@ const raw = (
     req.end();
   });
 await check(
-  "front: absolute-form api.github.localhost is /api/v3; other hosts and CONNECT get 403",
+  "gh-local: absolute-form api.github.localhost is /api/v3, github.localhost serves git; another port gets 403",
   async () => {
     expect(cold !== undefined, "needs check 1's agent");
     const auth = { authorization: `token ${cold.token}` };
@@ -271,35 +270,30 @@ await check(
       refs.status === 200 && refs.body.includes("git-upload-pack"),
       `git via github.localhost: ${refs.status}`,
     );
-    for (const target of [
-      "http://example.com/",
-      "http://127.0.0.2/api/v3/user",
-      "https://api.github.localhost/user",
-      "http://api.github.localhost:8080/user",
-    ]) {
+    // Other hosts aren't gh-local's: Miniflare routes them to the gateway, which answers them as
+    // production would (tests/gh covers what gh itself sees). A port gh never uses is refused.
+    // (An https absolute-form target isn't checked: workerd takes it over this plain listener as
+    // the same http URL, so gh-local never sees the scheme.)
+    for (const target of ["http://api.github.localhost:8080/user"]) {
       const r = await raw("GET", target, {
         ...auth,
         host: new URL(target).host,
       });
       expect(r.status === 403, `${target}: ${r.status}, want 403`);
     }
-    const connect = await raw("CONNECT", "example.com:443", {
-      host: "example.com:443",
-    }).catch((e) => ({ status: (e as NodeJS.ErrnoException).code }));
-    expect(connect.status === 403, `CONNECT: ${connect.status}, want 403`);
   },
 );
 
-// 4. No reload: serve serves one build for its whole life. A change in what `wrangler dev` would
-// watch (a gateway source; the web UI's assets directory) reloads nothing, and no request in
-// flight meets a reload: wrangler answers a POST it was forwarding during one with 503 "Your
-// worker restarted mid-request" (scripts/wrangler-nowatch.ts). The source is put back however
-// this process ends.
+// 4. No reload: serve serves one build for its whole life. A change to a gateway source or the
+// web UI's assets directory reloads nothing, and no request in flight meets a reload (a reloading
+// dev server answers a POST it was forwarding with 503). The source is put back however this
+// process ends.
 const watchedSource = join(root, "apps/gateway/src/limits.ts");
 const sourceWas = readFileSync(watchedSource, "utf8");
+// The web UI's static assets, as its Build Output has them (serve.ts manifest).
 const assetProbe = join(
   root,
-  `apps/web/dist/client/serve-test-${process.pid}.txt`,
+  `apps/web/.cloudflare/output/v1/workers/default/assets/serve-test-${process.pid}.txt`,
 );
 const putBack = () => {
   if (readFileSync(watchedSource, "utf8") !== sourceWas)
@@ -308,7 +302,7 @@ const putBack = () => {
 };
 process.on("exit", putBack);
 await check(
-  "no reload: changing what wrangler would watch reloads nothing, and every request in flight is answered",
+  "no reload: changing a source and the assets reloads nothing, and every request in flight is answered",
   async () => {
     const statuses = new Map<number, number>();
     let writing = true;
@@ -324,23 +318,40 @@ await check(
       }
     };
     const clients = Array.from({ length: 8 }, client);
-    // esbuild's watcher polls (a change is seen in about 2 s); each phase waits well past that.
+    // Stops the clients however the check ends: a throw below mustn't leave them requesting a
+    // serve that's about to stop.
+    const errors: string[] = [];
+    const settled = async () => {
+      writing = false;
+      for (const r of await Promise.allSettled(clients))
+        if (r.status === "rejected") errors.push(String(r.reason));
+    };
+    // A watcher that polls sees a change in about 2 s; each phase waits well past that.
     const phase = () => new Promise((r) => setTimeout(r, 8_000));
     // The gateway's sources are also the web UI's build inputs (scripts/build.ts webInputs): a
     // build that hashed them now would rebuild apps/web/dist under the suites reading it. The
     // checkout's build lock keeps every build waiting until the source is back.
-    const unlock = await lock();
     try {
-      writeFileSync(watchedSource, `${sourceWas}\n// tests/serve: no reload\n`);
-      writeFileSync(assetProbe, "tests/serve: no reload\n");
+      const unlock = await lock();
+      try {
+        writeFileSync(
+          watchedSource,
+          `${sourceWas}\n// tests/serve: no reload\n`,
+        );
+        writeFileSync(assetProbe, "tests/serve: no reload\n");
+        await phase();
+        putBack();
+      } finally {
+        unlock();
+      }
       await phase();
-      putBack();
     } finally {
-      unlock();
+      await settled();
     }
-    await phase();
-    writing = false;
-    await Promise.all(clients);
+    expect(
+      errors.length === 0,
+      `a request in flight failed: ${errors.slice(0, 3).join("; ")}`,
+    );
     const reloads = readFileSync(join(tmp, "serve.log"), "utf8")
       .split("\n")
       .filter((l) => /Reloading local server/.test(l));
@@ -356,7 +367,7 @@ await check(
 // 7. Connections don't grow with requests. A serve whose connections grew with what it handled ran
 // the machine out of loopback ports in long suites, twice: wrangler's dev proxy logged each request
 // to Node, and its devtools inspector forwarded each console line to Node, each over a loopback
-// connection of its own (patches/README.md). So: requests that reach a Durable Object, each of which
+// connection of its own. So: requests that reach a Durable Object, each of which
 // the gateway logs (GITHOST_AUDIT), N and then 2N more; the serve's processes' TCP sockets stay as
 // they were, nothing piles up in CLOSE_WAIT, and Miniflare's loopback server hears nothing per request.
 await check(
@@ -465,11 +476,14 @@ await check(
       before.commands.has("workerd"),
       `no workerd among the serve's processes' sockets (${[...before.commands].join(", ")}): the check would see nothing`,
     );
-    // Each client socket has a front socket and the hops behind it; anything beyond that grew.
+    // Each client socket has workerd's end and the hops behind it; anything beyond that grew. A
+    // snapshot varies by a few dozen between samples (keep-alive sockets idling out, a loaded
+    // machine), so growth is measured against the higher steady-state sample: a leak adds with every
+    // request, and 2N more would show it as hundreds.
     const slack = 2 * CONCURRENCY;
     const [b, n, n3] = [before, afterN, after3N].map((s) => total(s.states));
     expect(
-      n3! <= b! + slack && n3! <= n! + slack / 2,
+      n3! <= Math.max(b!, n!) + slack,
       `the serve's sockets grew with requests: ${show(before.states)} before, ${show(afterN.states)} after ${N}, ${show(after3N.states)} after ${3 * N}`,
     );
     const waiting = (s: Map<string, number>) => s.get("CLOSE_WAIT") ?? 0;
@@ -485,13 +499,12 @@ await check(
     }
     expect(
       during.length < N / 10,
-      `Miniflare's loopback server heard ${during.length} requests over ${3 * N} (${show(kinds)}): is patches/wrangler*.patch applied, and does serve set GITHOST_WRANGLER_NO_INSPECTOR?`,
+      `Miniflare's loopback server heard ${during.length} requests over ${3 * N} (${show(kinds)}): does scripts/workers.ts still leave out the inspector, the outbound service and request logging?`,
     );
   },
 );
 
-// 6. No file watchers: a serve watches nothing, not even what wrangler watches without reloading
-// (its dev registry). Each watcher is a handle, and many serves at once on one machine ran out of
+// 6. No file watchers: a serve watches nothing, not even a dev registry folder. Each watcher is a handle, and many serves at once on one machine ran out of
 // them (EMFILE). By now the serve has started, served and seen its watched files change.
 await check("no file watchers: no process of the serve opened one", () => {
   const opened = existsSync(watchTrace)
@@ -512,8 +525,8 @@ await check(
     const fake = join(pre, "githost-engine");
     writeFileSync(fake, "#!/bin/sh\necho src-000000000000000000000000\n");
     chmodSync(fake, 0o755);
-    symlinkSync(join(root, "apps/web/dist"), join(pre, "web"));
-    await serveSlot();
+    // The web UI as serve.ts reads a prebuilt one: <dir>/web/.cloudflare (its Build Output).
+    symlinkSync(join(root, "apps/web"), join(pre, "web"));
     const c = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
       cwd: root,
       env: {

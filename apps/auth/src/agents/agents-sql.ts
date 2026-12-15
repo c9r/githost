@@ -64,6 +64,17 @@ function selectLiveByName(sql: SqlStorage, name: string): Owned | undefined {
   return row === undefined ? undefined : fromOwnedRow(row);
 }
 
+/** One of the owner's agents by id, made or under way, live or revoked; undefined when none. */
+function selectOwned(sql: SqlStorage, accountId: number): Owned | undefined {
+  const row = sql
+    .exec<OwnedRow>(
+      "SELECT " + OWNED_COLUMNS + " FROM OwnedAgent WHERE accountId = ?",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromOwnedRow(row);
+}
+
 /** Hold a name and an id for an agent whose construction is starting. */
 function insertOwned(
   sql: SqlStorage,
@@ -249,6 +260,7 @@ export {
   selectGrant,
   selectLiveByName,
   selectLiveCount,
+  selectOwned,
   selectTree,
   setBlock,
   takeId,

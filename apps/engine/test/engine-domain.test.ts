@@ -1,8 +1,12 @@
-// EngineDomain end to end: the engine Worker built as it deploys (`cf build`) and run in Miniflare,
-// with the native engine standing in for the Container at ENGINE_URL and reaching R2 through
-// EngineEgress on a direct socket, as the serve wires it. A real pack is pushed through
-// /receive-pack under a push grant and read back through /code under a code grant; calls without a
-// valid grant, or with one for another purpose, are refused before the engine sees them.
+// The engine Worker end to end: built as it deploys (`cf build`) and run in Miniflare, with the
+// native engine standing in for the Container at ENGINE_URL and reaching R2 through EngineEgress on
+// a direct socket, as the serve wires it.
+// - EngineDomain: a real pack is pushed through /receive-pack under a push grant and read back
+//   through /code under a code grant; calls without a valid grant, with one for another purpose or
+//   for another repository, are refused before the engine sees them.
+// - The clients (engine-client.ts), run in workerd by a Worker that binds the engine as repo does
+//   (test/worker/client-worker.ts): a push, a fetch the engine builds (upload-pack, then EngineService tmp), a
+//   streamed clone (concat), and collection (list, delete). git itself checks every pack.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -11,10 +15,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { readBuildOutput } from "@cloudflare/build-output-utils";
+import { build as bundle } from "esbuild";
 import { Miniflare } from "miniflare";
 import type { Packs } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import { makeKeys } from "../../../config/keys.ts";
+import { buildWasm } from "../../../scripts/build.ts";
 import { workerOptions } from "../../../scripts/workers.ts";
 import {
   engineInbound,
@@ -68,6 +74,7 @@ async function grant(
   purpose: Purpose,
   scope: GrantScope,
   write: string | null = null,
+  repo = REPO,
 ): Promise<string> {
   const ring = keys.service.repo;
   assert.ok(ring !== undefined);
@@ -76,7 +83,7 @@ async function grant(
     kind: "packs",
     purpose,
     for: 1,
-    repo: REPO,
+    repo,
     write,
     digest: await scopeDigest(scope),
   };
@@ -101,7 +108,10 @@ async function domain(
   path: string,
   body: string | Uint8Array,
 ): Promise<Response> {
-  const ns = await mf.getDurableObjectNamespace("EngineDomain");
+  const ns = await mf.getDurableObjectNamespace(
+    "EngineDomain",
+    "githost-engine",
+  );
   const stub = ns.get(ns.idFromName(REPO));
   const res = await stub.fetch(`http://engine${path}`, {
     method: "POST",
@@ -127,7 +137,32 @@ const git = (cwd: string, ...args: string[]): string =>
     },
   }).trim();
 
+/** A call through engine-client.ts, made in workerd by client-worker.ts. */
+async function client(
+  call: string,
+  head: unknown,
+  body: Uint8Array | null = null,
+): Promise<Response> {
+  const res = await mf.dispatchFetch("http://client/", {
+    method: "POST",
+    headers: { "x-call": call, "x-head": JSON.stringify(head) },
+    body,
+  });
+  return new Response(await res.arrayBuffer(), {
+    status: res.status,
+    headers: Object.fromEntries(res.headers.entries()),
+  });
+}
+
+/** git's own check of a pack: index-pack reads it whole and verifies its trailer. */
+function indexPack(pack: Uint8Array): string {
+  const file = join(tmp, `check-${String(Date.now())}.pack`);
+  writeFileSync(file, pack);
+  return execFileSync("git", ["index-pack", file], { encoding: "utf8" }).trim();
+}
+
 before(async () => {
+  await buildWasm();
   execFileSync("npx", ["cf", "build", "--quiet", "--mode", "local"], {
     cwd: DIR,
     stdio: "pipe",
@@ -147,8 +182,36 @@ before(async () => {
     PRINCIPAL_PUBLIC_KEYS: keys.principalPublic,
     ENGINE_URL: `http://127.0.0.1:${enginePort}`,
   });
+  const clientWorker = await bundle({
+    entryPoints: [join(DIR, "test/worker/client-worker.ts")],
+    bundle: true,
+    format: "esm",
+    platform: "neutral",
+    write: false,
+    external: ["cloudflare:*", "node:*"],
+  });
+  const script = clientWorker.outputFiles[0]?.text;
+  assert.ok(script !== undefined);
   mf = new Miniflare({
     workers: [
+      {
+        config: {
+          name: "client",
+          compatibilityDate: built.config.compatibilityDate,
+          env: {
+            EngineDomain: {
+              type: "durable-object",
+              worker: built.config.name,
+              exportName: "EngineDomain",
+            },
+            EngineService: { type: "worker", worker: built.config.name },
+          },
+          manifest: {
+            mainModule: "client.js",
+            modules: { "client.js": { type: "esm", contents: script } },
+          },
+        },
+      },
       {
         ...o,
         dev: {
@@ -204,11 +267,12 @@ after(async () => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-void describe("EngineDomain", () => {
-  const work = join(tmp, "work");
-  let tip = "";
-  const packKey = `${REPO}/1700000000000-0000-test.pack`;
+const work = join(tmp, "work");
+let tip = "";
+let first = 0;
+const packKey = `${REPO}/1700000000000-0000-test.pack`;
 
+void describe("EngineDomain", () => {
   void it("stores a push's pack in R2 through the egress, under a push grant", async () => {
     git(tmp, "init", "-q", "-b", "main", work);
     writeFileSync(join(work, "README.md"), "hello\n");
@@ -243,7 +307,10 @@ void describe("EngineDomain", () => {
     assert.ok(typeof v === "object" && v !== null);
     assert.equal(Reflect.get(v, "error"), null);
     assert.equal(Reflect.get(v, "stored"), true);
-    const r2 = await mf.getR2Bucket("packs");
+    const objects: unknown = Reflect.get(v, "objects");
+    assert.ok(typeof objects === "number" && objects > 0);
+    first = objects;
+    const r2 = await mf.getR2Bucket("packs", "githost-engine");
     assert.ok(
       (await r2.head(`packs/${packKey}`)) !== null,
       "the pack is in R2",
@@ -292,5 +359,163 @@ void describe("EngineDomain", () => {
     assert.equal(widened.status, 401);
     const none = await domain("/code/tree", JSON.stringify(tree));
     assert.equal(none.status, 401);
+  });
+
+  void it("refuses a grant for another repository", async () => {
+    const scope: GrantScope = { read: ["r2"], keys: [], forget: [] };
+    const res = await domain(
+      "/warm",
+      JSON.stringify({
+        grant: await grant("fetch", scope, null, "r2"),
+        scope,
+        objects: 0,
+        bytes: 0,
+      }),
+    );
+    assert.equal(res.status, 403);
+    assert.match(await res.text(), /grant-repo/);
+  });
+});
+
+/** A pkt-line. */
+const pktLine = (text: string): string =>
+  (text.length + 4).toString(16).padStart(4, "0") + text;
+
+const record = (v: unknown): Record<string, unknown> => {
+  assert.ok(typeof v === "object" && v !== null && !Array.isArray(v));
+  return Object.fromEntries(Object.entries(v));
+};
+
+void describe("engine clients", () => {
+  const second = `${REPO}/1700000000001-0000-test.pack`;
+  let tip2 = "";
+  let objects2 = 0;
+
+  void it("pushes through EngineDomain's client, answered as the contract's ReceiveAnswer", async () => {
+    writeFileSync(join(work, "NOTES.md"), "more\n");
+    git(work, "add", "NOTES.md");
+    git(work, "commit", "-qm", "second");
+    tip2 = git(work, "rev-parse", "HEAD");
+    const pack = execFileSync("git", ["pack-objects", "--stdout", "--revs"], {
+      cwd: work,
+      input: `${tip2}\n^${tip}\n`,
+    });
+    const scope: GrantScope = { read: [REPO], keys: [packKey], forget: [] };
+    const commands: Command[] = [
+      { ref: "refs/heads/main", old: tip, new: tip2 },
+    ];
+    const res = await client(
+      "receivePack",
+      {
+        grant: await grant("push", scope, REPO),
+        scope,
+        objects: first,
+        bytes: 0,
+        key: second,
+        commands,
+        head: { ref: "refs/heads/main", oid: tip },
+        hooks: null,
+        pathGrant: null,
+      },
+      new Uint8Array(pack),
+    );
+    assert.equal(res.status, 200, await res.clone().text());
+    const v = record(await res.json());
+    assert.equal(v.kind, "received");
+    assert.equal(v.error, null);
+    assert.equal(v.stored, true);
+    assert.deepEqual(v.forgotten, []);
+    assert.ok(Array.isArray(v.tips) && v.tips.length === 1);
+    assert.ok(typeof v.objects === "number" && v.objects > 0);
+    objects2 = v.objects;
+  });
+
+  void it("fetches through upload-pack and EngineService tmp, which deletes the built pack", async () => {
+    const scope: GrantScope = {
+      read: [REPO],
+      keys: [packKey, second],
+      forget: [],
+    };
+    const g = await grant("fetch", scope);
+    const request = new TextEncoder().encode(
+      pktLine(`want ${tip2} ofs-delta\n`) + "0000" + pktLine("done\n"),
+    );
+    const res = await client(
+      "uploadPack",
+      { grant: g, scope, tags: [], deepenNot: [], protocol: 0 },
+      request,
+    );
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.notEqual(res.headers.get("x-kind"), "whole");
+    const built = record(await res.json());
+    assert.equal(built.kind, "tmp");
+    const key = built.key;
+    assert.ok(typeof key === "string" && key.startsWith(`${REPO}/fetch-`));
+    const lines = built.lines;
+    assert.ok(Array.isArray(lines));
+    assert.match(new TextDecoder().decode(new Uint8Array(lines)), /NAK/);
+    const pack = await client("tmp", { grant: g, scope, key });
+    assert.equal(pack.status, 200, await pack.clone().text());
+    const bytes = new Uint8Array(await pack.arrayBuffer());
+    assert.equal(bytes.byteLength, built.bytes);
+    assert.match(indexPack(bytes), /^[0-9a-f]{40}$/);
+    const r2 = await mf.getR2Bucket("packs", "githost-engine");
+    assert.equal(await r2.head(`tmp/${key}`), null, "the fetch pack is gone");
+  });
+
+  void it("streams the stored packs as one through concat, which git accepts", async () => {
+    const scope: GrantScope = {
+      read: [REPO],
+      keys: [packKey, second],
+      forget: [],
+    };
+    const g = await grant("fetch", scope);
+    const res = await client("concat", {
+      grant: g,
+      scope,
+      packs: [packKey, second],
+      objects: first + objects2,
+    });
+    assert.equal(res.status, 200, await res.clone().text());
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    assert.match(indexPack(bytes), /^[0-9a-f]{40}$/);
+    const refused = await client("concat", {
+      grant: g,
+      scope,
+      packs: [`${REPO}/other.pack`],
+      objects: 1,
+    });
+    assert.equal(refused.status, 403);
+  });
+
+  void it("lists and deletes the repository's packs under a job grant only", async () => {
+    const scope: GrantScope = { read: [REPO], keys: [], forget: [] };
+    const job = await grant("job", scope, REPO);
+    const listed = async (): Promise<unknown[]> => {
+      const res = await client("list", { grant: job, scope, cursor: null });
+      assert.equal(res.status, 200, await res.clone().text());
+      const page = record(await res.json());
+      assert.equal(page.cursor, null);
+      assert.ok(Array.isArray(page.objects));
+      return page.objects
+        .map((o: unknown) => String(record(o).key))
+        .sort((a, b) => a.localeCompare(b));
+    };
+    assert.deepEqual(await listed(), [packKey, second]);
+    const fetchGrant = await grant("fetch", scope);
+    const refused = await client("deleteKeys", {
+      grant: fetchGrant,
+      scope,
+      keys: [second],
+    });
+    assert.equal(refused.status, 403);
+    const res = await client("deleteKeys", {
+      grant: job,
+      scope,
+      keys: [second],
+    });
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.deepEqual(record(await res.json()), { deleted: 1 });
+    assert.deepEqual(await listed(), [packKey]);
   });
 });

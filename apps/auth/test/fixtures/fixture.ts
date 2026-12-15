@@ -44,7 +44,10 @@ type FixtureCaller =
         | "session"
         | "fine-grained"
         | "revoked"
+        /** A runner's credential: `r1`'s, registered at `as`. */
         | "runner"
+        /** `r1`'s credential, its runner removed. */
+        | "runner-removed"
         /** `as`'s real token with its tail changed to the called account's id. */
         | "tail-swapped";
     }

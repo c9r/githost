@@ -2,6 +2,7 @@
 // storage and CI minutes refused only past their grace, warnings at 80% and 100%, notices once,
 // engine minutes recorded but never limited, idempotent CI charges, ordered storage reports,
 // months, plan changes. The end-to-end checks are tests/api/plans.ts.
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { accountStubByLogin } from "../src/env";
@@ -68,7 +69,7 @@ describe("plans config", () => {
 describe("plans in the Account DO", () => {
   it("never limits pushes for time, refuses CI and storage only past the grace, warns at 80% and 100%", async () => {
     await runInDurableObject(
-      accountStubByLogin(env, "plans-unit"),
+      await constructed(accountStubByLogin(env, "plans-unit")),
       (_a: Account, state) => {
         const sql = state.storage.sql;
         const who = "plans-unit";
@@ -315,7 +316,7 @@ describe("plans in the Account DO", () => {
 
   it("is not reached without PLANS: the Account DO's plan methods answer null and write nothing", async () => {
     await runInDurableObject(
-      accountStubByLogin(env, "plans-off"),
+      await constructed(accountStubByLogin(env, "plans-off")),
       async (a: Account, state) => {
         expect(await a.admitPush("r1")).toBeNull();
         expect(await a.pushCheck()).toBeNull();

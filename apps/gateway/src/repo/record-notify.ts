@@ -11,6 +11,8 @@
 // - an assignee added or removed: reason `assign`, their own facet `assigned` 1/0;
 // - its body or comment count changed: its assignees, `assign` (`comment` for a new comment), the
 //   subject's facets `body` (a digest) and `comments`;
+// - a login or `@org/team` its body or a comment file names that it didn't before: `mention`,
+//   `team_mention` (notify resolves a bare name in the owner's repository to the owner's agent);
 // - closed (or reopened): `goal_closed` to each assignee's confirmer, facet `state`: who assigned
 //   them (assigned_by), else who filed the issue, else the parent's first assignee, else no one;
 //   a reopen tells them as `state_change`, the same facet;
@@ -29,6 +31,11 @@ import {
   type FacetChange,
   type NotifySpec,
 } from "../events/emit";
+import {
+  MAX_TEAM_MENTIONS,
+  peopleMentions,
+  teamMentions,
+} from "../issues/store";
 import type { Front, RawIssueFile } from "./record";
 
 /** A diff's files, at most (the engine's record/issues.rs MAX_FILES). */
@@ -294,6 +301,8 @@ function addTo(
       "state_change",
       "next",
       "comment",
+      "mention",
+      "team_mention",
     ].indexOf(r);
   const key = login.toLowerCase();
   const had = out.get(key);
@@ -483,6 +492,26 @@ export function notifyAfter(
             state,
           );
       }
+    }
+    // Mentions, as a database issue's (issues/store.ts record): each login and `@org/team` the
+    // body or a comment file on it names that it didn't before. notify resolves them: a bare
+    // `@name` in the owner's repository is the owner's agent of that name, `@owner/name` the agent.
+    const said: [string, string][] = [[old?.body ?? "", now.body]];
+    for (const c of files)
+      if (c.kind === "comment" && c.issue === path)
+        said.push([snap.rows.get(c.path)?.body ?? "", c.body]);
+    let teams = 0;
+    for (const [was, is] of said) {
+      const had = new Set(peopleMentions(was).map((l) => l.toLowerCase()));
+      for (const m of peopleMentions(is))
+        if (!had.has(m.toLowerCase())) addTo(people, m, "mention", undefined);
+      const hadTeams = new Set(teamMentions(was));
+      for (const t of teamMentions(is))
+        // A database issue's bound, for the whole event: each team is ≤ 50 members in notify.
+        if (!hadTeams.has(t) && teams < MAX_TEAM_MENTIONS) {
+          teams++;
+          addTo(people, t, "team_mention", undefined);
+        }
     }
     const f = files.find((x) => x.path === path);
     const branch = f !== undefined && "branch" in f ? (f.branch ?? null) : null;

@@ -34,6 +34,7 @@ import {
   type OpenedClaims,
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import { FRONTS } from "@githost/lib/route-table";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
@@ -125,14 +126,21 @@ const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 };
 
-/** The principal the claims name, or undefined (service claims, or none). */
+/**
+ * The principal the claims name: a bare seal, or the seal a service claim acts on (a front's call
+ * for its caller). Undefined for a service acting for no one's seal, or no claims.
+ */
 function principalOf(
   opened: OpenedClaims | undefined,
 ): ClaimsPrincipal | undefined {
   const c = opened?.claims;
-  return c !== undefined &&
-    (c.kind === "user" || c.kind === "agent" || c.kind === "connector")
-    ? c
+  const sealed =
+    c?.kind === "service" && c.acting.kind === "on" ? c.acting.claims : c;
+  return sealed !== undefined &&
+    (sealed.kind === "user" ||
+      sealed.kind === "agent" ||
+      sealed.kind === "connector")
+    ? sealed
     : undefined;
 }
 
@@ -421,6 +429,18 @@ class InboxDomain extends DurableObject<Env> {
     const context = this.initContext();
     if (context === undefined) return notFound();
     const principal = principalOf(opened);
+    // A front's claim stands for its caller: one with no seal to act on names no one.
+    if (
+      principal === undefined &&
+      opened !== undefined &&
+      opened.claims.kind === "service" &&
+      FRONTS.includes(opened.iss)
+    )
+      throw new HttpError({
+        status: 401,
+        type: "unauthenticated",
+        message: "A front calls an Inbox on its caller's seal",
+      });
     // A principal reads and writes its own Inbox only; a message is the one call to another's.
     if (
       principal !== undefined &&

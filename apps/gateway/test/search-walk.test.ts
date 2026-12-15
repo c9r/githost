@@ -4,6 +4,7 @@
 // (the walk before it restarted at the tip and paged with `after=`, O(N²): 421k of 1M at the
 // scale line's depth shape). A synthetic engine stands in for `log` over a generated history
 // with merges and counts what each call walks; the Repo DO holding the walk is the real one.
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { LOG_PAGE, LOG_PAGES, walkCommits } from "../src/search/consumer";
@@ -144,6 +145,7 @@ function harness(repo: string, g: Map<string, Node>) {
     });
   const real: SearchEnv = env;
   const stub = repoStub(real, `acceptance/${repo}`);
+  const built = constructed(stub);
   const fake: RepoFake = {
     stateFor: async () => ({
       head: "refs/heads/main",
@@ -151,7 +153,7 @@ function harness(repo: string, g: Map<string, Node>) {
       packs: [],
       key: repo,
     }),
-    commitWalk: () => stub.commitWalk(),
+    commitWalk: async () => (await built).commitWalk(),
     addCommitPage: (t, f, c) => stub.addCommitPage(t, f, c),
   };
   const repos: Namespace<RepoFake> = {

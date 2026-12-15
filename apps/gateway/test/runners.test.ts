@@ -2,6 +2,7 @@
 // holds its credential; the runner takes, leases and acks jobs from its own queue, says when a
 // session sleeps, and reconciles with a report. Each protocol call is the owner's Account DO and
 // the runner's queue, one call each.
+import { constructed } from "./construct";
 import { gitIdentity } from "../src/accounts/git-identity";
 import {
   env,
@@ -233,7 +234,7 @@ describe("registering a runner", () => {
 describe("the runner protocol", () => {
   it("takes, leases and acks a job; a session sleeps and wakes; a stop ends it", async () => {
     const { owner, id, runner } = await registered("rn-dee");
-    const q = runnerQueueStub(env, id);
+    const q = await constructed(runnerQueueStub(env, id));
     expect(
       (await call("POST", "/api/runner/jobs/take", { wait: 0 }, as(runner)))
         .json,
@@ -363,14 +364,16 @@ describe("the runner protocol", () => {
       as(runner),
     );
     await new Promise((r) => setTimeout(r, 200));
-    await runnerQueueStub(env, id).enqueue(start("rn-eve-a", "s-e"), owner);
+    await (
+      await constructed(runnerQueueStub(env, id))
+    ).enqueue(start("rn-eve-a", "s-e"), owner);
     const r = await waiting;
     expect((r.json.job as J).session).toBe("s-e");
   });
 
   it("refuses a second live session for an agent, and jobs for sessions it doesn't hold", async () => {
     const { owner, id } = await registered("rn-fay");
-    const q = runnerQueueStub(env, id);
+    const q = await constructed(runnerQueueStub(env, id));
     await q.enqueue(start("rn-fay-a", "s-f1"), owner);
     expect(await q.enqueue(start("rn-fay-a", "s-f2"), owner)).toEqual({
       refused: "busy",
@@ -407,7 +410,7 @@ describe("the runner protocol", () => {
   it("reconciles a report: unknown sessions, ones ended here, and running ones it left out", async () => {
     const { id, runner } = await registered("rn-gil", 3);
     await runInDurableObject(
-      runnerQueueStub(env, id),
+      await constructed(runnerQueueStub(env, id)),
       (_q: RunnerQueue, state) => {
         const sql = state.storage.sql;
         const t = Date.now();
@@ -440,7 +443,7 @@ describe("the runner protocol", () => {
       as(runner),
     );
     expect(r.json).toEqual({ stop: ["s-c"], unknown: ["s-x"] });
-    const v = await runnerQueueStub(env, id).view();
+    const v = await (await constructed(runnerQueueStub(env, id))).view();
     // s-a asleep as reported; s-b, running here but left out there, asleep: its process exited.
     expect(v!.sessions.map((s) => [s.id, s.state])).toEqual([
       ["s-a", "asleep"],
@@ -524,7 +527,7 @@ describe("a runner that restarts", () => {
   it("loses no asleep session to an empty report; only one it reports ended ends", async () => {
     const { id, runner } = await registered("rn-kai", 4);
     await runInDurableObject(
-      runnerQueueStub(env, id),
+      await constructed(runnerQueueStub(env, id)),
       (_q: RunnerQueue, state) => {
         const sql = state.storage.sql;
         const t = Date.now();
@@ -555,10 +558,9 @@ describe("a runner that restarts", () => {
     );
     expect(empty.json).toEqual({ stop: [], unknown: [] });
     const states = async () =>
-      (await runnerQueueStub(env, id).view())!.sessions.map((s) => [
-        s.id,
-        s.state,
-      ]);
+      (await (
+        await constructed(runnerQueueStub(env, id))
+      ).view())!.sessions.map((s) => [s.id, s.state]);
     // Nothing ended: the asleep stay asleep, and the running one, no longer running there, sleeps.
     expect(await states()).toEqual([
       ["s-ka", "asleep"],
@@ -595,7 +597,7 @@ describe("a runner that restarts", () => {
       ["s-kc", "asleep"],
     ]);
     await runInDurableObject(
-      runnerQueueStub(env, id),
+      await constructed(runnerQueueStub(env, id)),
       (_q: RunnerQueue, state) => {
         expect(Q.session(state.storage.sql, "s-kb")).toMatchObject({
           state: "ended",
@@ -610,7 +612,7 @@ describe("the queue's order", () => {
   it("holds a start or wake while the runner is full, without holding up other jobs; one job at a time per agent", async () => {
     const { id } = await registered("rn-hal", 1);
     await runInDurableObject(
-      runnerQueueStub(env, id),
+      await constructed(runnerQueueStub(env, id)),
       (_q: RunnerQueue, state) => {
         const sql = state.storage.sql;
         const t = Date.now();
@@ -648,7 +650,7 @@ describe("the queue's order", () => {
   it("offers a lapsed lease again, and fails a job after MAX_TRIES leases", async () => {
     const { id } = await registered("rn-ida");
     await runInDurableObject(
-      runnerQueueStub(env, id),
+      await constructed(runnerQueueStub(env, id)),
       (_q: RunnerQueue, state) => {
         const sql = state.storage.sql;
         let t = Date.now();
@@ -669,7 +671,7 @@ describe("the queue's order", () => {
   it("a failed start ends its session; a fresh ends the old one and starts the new", async () => {
     const { id } = await registered("rn-jo");
     await runInDurableObject(
-      runnerQueueStub(env, id),
+      await constructed(runnerQueueStub(env, id)),
       (_q: RunnerQueue, state) => {
         const sql = state.storage.sql;
         const t = Date.now();
@@ -727,7 +729,7 @@ describe("the queue's order", () => {
 describe("the queue's outbox", () => {
   it("tells TELL_PER_ALARM moves an alarm turn, one Account call each, within its ceiling, and sets the alarm while any are left", async () => {
     const { id } = await registered("rn-out");
-    const stub = runnerQueueStub(env, id);
+    const stub = await constructed(runnerQueueStub(env, id));
     await runInDurableObject(stub, async (_q: RunnerQueue, state) => {
       await state.storage.setAlarm(Date.now());
       for (let i = 0; i < TELL_PER_ALARM + 2; i++)
