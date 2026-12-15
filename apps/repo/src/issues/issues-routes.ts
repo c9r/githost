@@ -66,6 +66,15 @@ const ISSUES_ROUTES: readonly Route[] = [
   },
   {
     aspect: "issues",
+    method: "GET",
+    path: "/issues/:number(\\d+)/lists",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "The triage pickers in one read (Issues.Lists): labels and open milestones whose names contain `q` (all when absent), the first `limit` (at most 100) of each with totals, and the issue's current labels, milestone and assignees. Assignee candidates are the Tenant's collaborators.",
+  },
+  {
+    aspect: "issues",
     method: "PATCH",
     path: "/issues/:number(\\d+)",
     accepts: write,
@@ -265,7 +274,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "A page of milestones with their open and closed counts: state, cursor, limit.",
+      "A page of milestones with their open and closed counts: state, cursor, limit. With `q`, the picker instead (Issues.Picker): open milestones whose title contains it, soonest due first, the first `limit` and the total.",
   },
   {
     aspect: "issues",
