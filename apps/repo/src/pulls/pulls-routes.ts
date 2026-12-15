@@ -57,7 +57,7 @@ const PULLS_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 3,
     summary:
-      "Open a pull request (pulls:write, 1): its issue part takes the next number. Refused for the same head and base twice, and past 100 open pulls per head branch. A head in another repository must be in this one's fork network: its head says so (forks/lend, 1), else 422. Teams it mentions are expanded (1). 201 with Pulls.Val.",
+      "Open a pull request (pulls:write, 1): its issue part takes the next number. Refused for the same head and base twice, and past 100 open pulls per head branch. A head in another repository must be in this one's fork network and readable by the caller, its branch there existing at the oid given (taken from it when none is): its head says so (forks/lend, 1), else 422, or 409 when the branch moved. Teams it mentions are expanded (1). 201 with Pulls.Val.",
   },
   {
     aspect: "pulls",
