@@ -305,6 +305,10 @@ function toolContext(call: McpCall, tool: Tool): ToolContext {
     bindings: call.env,
     principal: call.caller.principal,
     links: publicOrigin(call.env, call.url),
+    session:
+      call.session === undefined
+        ? undefined
+        : { id: call.session.sessionId, clientName: call.session.clientName },
     directory: reads(call.env.directory),
     async call(callee, fn, asked) {
       const purpose = asked ?? tool.purpose;

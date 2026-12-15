@@ -341,7 +341,7 @@ function jsonParam(params: readonly unknown[]): unknown[] {
 
 /**
  * The directory's reads, answered from DIRECTORY by which of read.ts's statements is asked: the
- * repository by name, accounts and agents by login and by id. Anything else is a test's mistake.
+ * repository by name and by id, accounts and agents by login and by id. Anything else is a test's mistake.
  */
 function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
   const lc = (x: unknown) => (typeof x === "string" ? x.toLowerCase() : "");
@@ -382,6 +382,26 @@ function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
           ? [{ ...row, asked: row.owner + "/" + g.name }]
           : [];
       });
+    });
+  }
+  if (sql.includes("WHERE r.id IN (SELECT value FROM json_each(?))")) {
+    const ids = jsonParam(params);
+    return DIRECTORY.repos.flatMap((r) => {
+      const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
+      return o !== undefined && ids.includes(r.id)
+        ? [
+            {
+              id: r.id,
+              owner_id: r.owner_id,
+              owner: o.login,
+              owner_type: o.type,
+              name: r.name,
+              created_at: 1,
+              login_v: 0,
+              redirected: 0,
+            },
+          ]
+        : [];
     });
   }
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
