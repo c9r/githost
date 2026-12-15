@@ -112,6 +112,8 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/settings/runners", "Runners"],
   ["/settings/runners/r1", "laptop"],
   ["/orgs/acceptance/settings/runners", "Acceptance"],
+  ["/orgs/acceptance/agents", "Acceptance"],
+  ["/orgs/acceptance/agents?new=1", "Acceptance"],
   ["/orgs/acceptance/settings/runners/r2", "Acceptance"],
   ["/settings/agents", "Agents"],
   ["/settings/agents?new=1", "Agents"],
@@ -886,6 +888,23 @@ void describe("server rendering", () => {
     assert.match(mine, /ada\/old-bot/);
     // Paging links land on the list.
     assert.doesNotMatch(mine, /href="[^"]*after=[^"#]*"/);
+    // An org's agents, for its owner: the same panel, on the org's Account.
+    assert.match(await get("/orgs/acceptance/agents"), /acceptance\/scout/);
+    const orgMade = await post("/orgs/acceptance/agents", {
+      action: "create",
+      login: "triage",
+      name: "",
+    });
+    assert.equal(orgMade.status, 200);
+    const orgPage = await orgMade.text();
+    assert.match(orgPage, /acceptance\/triage/);
+    assert.match(orgPage, /ghp_shownonce/);
+    const orgRevoked = await post("/orgs/acceptance/agents", {
+      action: "revoke",
+      login: "acceptance/scout",
+    });
+    assert.equal(orgRevoked.status, 303);
+    assert.match(orgRevoked.headers.get("location") ?? "", /done=/);
     // A post naming another owner's agent acts on none of the viewer's.
     const crafted = await post("/settings/agents", {
       action: "revoke",
