@@ -957,7 +957,8 @@ export interface CodeActions {
    * grant's write prefix). MergePath calls it, then moves the ref in one transaction. With
    * `carry`, the pack also holds every object reachable from `theirs` and not from `ours` (a fork's
    * pull, whose objects the base doesn't hold), a fast-forward's included; past the class's object
-   * limit that's a 422 CodeCarryRefusal before anything is written. A dry run writes nothing.
+   * limit that's a 422 CodeCarryRefusal before anything is written, which a dry run (writing
+   * nothing) answers too, so a page that asks first never offers a merge that refuses.
    */
   merge: {
     params: {
