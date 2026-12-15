@@ -60,7 +60,7 @@ const RECORD_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "One record file (contents:read), ?path=: its body, and an issue's comments (oldest first, ≤100) and history (the last 50 changes), or a decision's facts. 404 when the index has no such file. Record.Conversation.",
+      "One record file (contents:read), ?path=: its body, and an issue's comments (oldest first, ≤100) and history (the last 50 changes), or a decision's facts; an issue's parent (as `parent:` names it) and children (≤50 direct, the subtree's states counted over ≤1000, open ones due after it ≤20); what the reader may write. 404 when the index has no such file. Record.Conversation.",
   },
   {
     aspect: "record",
