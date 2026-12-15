@@ -94,7 +94,9 @@ function ackThrough(sql: SqlStorage, acked: number): number {
       acked,
     )
     .one();
-  sql.exec("DELETE FROM StreamEvent WHERE seq <= ?", row.acked);
+  sql
+    .exec("DELETE FROM StreamEvent WHERE seq <= ? RETURNING seq", row.acked)
+    .toArray();
   return row.acked;
 }
 

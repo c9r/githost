@@ -104,8 +104,10 @@ function getGrant(access: Account.ContextAccess): Agents.GrantView {
 
 /**
  * PUT /grant: narrow the agent's grant. A wider one is 422, naming the excess. The version goes up,
- * the fact is recorded with the row, and the home Tenant is delivered it before this answers; when
- * that call fails the change stands, its delivery is queued, and the caller is told so (503).
+ * the fact is recorded with the row, and the home Tenant is delivered it before this answers. When
+ * that call fails, the change stands and its delivery is queued. Until it lands, the agent's seals
+ * carry a version newer than its home's, which repo refuses (503 grant-pending): the agent is
+ * paused, never left with the wider grant. The caller is told so (503).
  */
 async function setGrant(
   access: Account.ContextAccess,
@@ -144,7 +146,7 @@ async function setGrant(
       status: 503,
       type: "grant-undelivered",
       message:
-        "The grant is saved, but its home hasn't taken it yet; it's being retried",
+        "The grant is saved. The agent is paused until this change reaches its home; we're retrying",
     });
   return view;
 }
