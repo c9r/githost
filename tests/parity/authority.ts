@@ -570,9 +570,9 @@ export const area: Area = {
       main: "apps/gateway/src/auth/meter.ts:47",
       check:
         "The web UI's writes (every form post) are charged to the signed-in account's core bucket and secondary write limit like any API client's (H4 3).",
-      system: null,
-      status: "missing",
-      how: "Weaker equivalent at apps/web/src/lib/services/identity.ts:117: web's verify meter (pageMeter) charges only GET/HEAD page views to the web bucket and nothing for POST/PUT/DELETE; web's writes reach the Domains on the seal with no core or secondary charge, so a signed-in browser's writes are unlimited.",
+      system: "apps/web/src/lib/services/identity.ts:125",
+      status: "different",
+      how: "Every web form post (any method but GET/HEAD) is verified with a write meter: one unit of core and the secondary write limit, 429 past either. Main charged each write call a form made; here one form post is one charge, and each post makes a small fixed number of writes (web's subrequest budget), so the limits bound the same thing, a person's writes per hour and minute.",
       owner: "plat-web",
     },
     {
@@ -1313,9 +1313,9 @@ export const area: Area = {
       main: "apps/gateway/src/signin/api.ts:56",
       check:
         "GET /api/instance (/api/signin) from outside is limited per client address (AnonLimiter), since it reads D1.",
-      system: null,
-      status: "missing",
-      how: "route not ported to api; web's /signin page (a PUBLIC page, middleware.ts:41) renders the same info via auth's /service/signin/info with no per-address charge.",
+      system: "apps/web/src/middleware.ts:289",
+      status: "different",
+      how: "There's no /api/instance; a stranger's GET of a sign-in page (/signin, /join/*), which reads auth's sign-in info, is charged to the client address's page-view limit (AnonLimiter), 429 past it, as main limited /api/instance. Signed in, the page view is charged to the account's web bucket at verify.",
       owner: "plat-web",
     },
     {
@@ -1628,9 +1628,9 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:415",
       check:
         "Billing checkout and portal calls are metered as API writes (core and secondary limits).",
-      system: null,
-      status: "missing",
-      how: "They are Account Domain routes reached from web on the seal; web charges nothing for writes (identity.ts:117) and auth's public billing routes shed only the webhook, so checkout/portal are unmetered.",
+      system: "apps/web/src/lib/services/identity.ts:125",
+      status: "different",
+      how: "Checkout and portal are form posts in web, each charged one core unit and the secondary write limit at verify (pageMeter), 429 past either; the same charge main made per call, once per post.",
       owner: "plat-web",
     },
     {
@@ -1770,9 +1770,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:454",
       check:
         "Every /api/v3 agents request (list, create, revoke, restore, retire, adopt, rate_limit, PATCH /user) charges the caller's core rate limit and writes the secondary write limit, 429 past it.",
-      system: null,
-      status: "missing",
-      how: "apps/api's create/revoke/restore charge WRITE_METER (principals-ops.ts:50) and MCP tools are metered at verify, but web's create/revoke/restore forms (apps/web/src/lib/account/agents.ts:179-220) and profile revoke go through pageMeter, which meters GET/HEAD only (apps/web/src/lib/services/identity.ts:117): agent creation and revocation from web are not rate limited per credential.",
+      system: "apps/web/src/lib/services/identity.ts:125",
+      status: "different",
+      how: "web's create, revoke and restore forms are posts, each charged one core unit and the secondary write limit at verify (pageMeter); apps/api's routes charge WRITE_METER. One charge per post rather than per write inside it.",
       owner: "plat-web",
     },
     {
@@ -2165,9 +2165,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:454",
       check:
         "Every /api/v3 request in this slice charges the caller's core rate limit, and writes the secondary write limit (metered), 429 past it: runners, sessions, transcript, usage, budget, reach.",
-      system: null,
-      status: "missing",
-      how: "The REST routes aren't ported; their replacement for people is web, whose verify meter charges GET/HEAD only (pageMeter, apps/web/src/lib/services/identity.ts:117 returns null for POST). Registering/removing runners, starting/stopping/waking sessions and funding budgets from web are not rate limited per credential (MCP tool calls are metered at verify, apps/mcp/src/caller/caller-ops.ts:109). GET /users/:agent/reach in apps/api is metered by api's caller.",
+      system: "apps/web/src/lib/services/identity.ts:125",
+      status: "different",
+      how: "Registering and removing runners, starting, stopping and waking sessions and funding budgets are web form posts, each charged one core unit and the secondary write limit at verify (pageMeter), 429 past either. One charge per post.",
       owner: "plat-web",
     },
     {
@@ -2220,9 +2220,9 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runners-routes.ts:171",
       check:
         "PATCH runner capacity also sets the RunnerQueue's capacity, so the queue leases no more concurrent start/wake jobs than the owner allows.",
-      system: null,
-      status: "missing",
-      how: "Web's capacity form calls only the Account (apps/web/src/lib/account/runners.ts:209); nothing calls RunnerQueue PUT /capacity (no RunnerQueueClient caller besides enqueue and view). The queue's take limit no longer follows the owner's capacity; lowering it does not bite.",
+      system: "apps/web/src/lib/account/runners.ts:242",
+      status: "same",
+      how: "",
       owner: "plat-web",
     },
     {
@@ -2231,9 +2231,9 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runners-routes.ts:183",
       check:
         "DELETE runner revokes its RunnerQueue too, so the queue refuses new jobs ('revoked') and a revoked runner takes nothing more.",
-      system: null,
-      status: "missing",
-      how: "Web's remove calls only the Account (apps/web/src/lib/account/runners.ts:225); RunnerQueue POST /revoke has no caller. A removed runner's queue keeps accepting enqueues (a start naming that runner id passes jobs-ops.ts:44) and a runner seal minted before removal (up to CLAIMS_MS, packages/lib/src/claims.ts:142) can still take/ack. New seals are refused at the Account (runner-ops.ts:303).",
+      system: "apps/web/src/lib/account/runners.ts:262",
+      status: "same",
+      how: "",
       owner: "plat-web",
     },
     {
@@ -6215,9 +6215,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/user-decisions.ts:65",
       check:
         "GET /api/user/decisions decides readability when it reads: it lists only open decisions in repositories the caller can read now (readableEach contents:read; others are skipped at :88), and asks about at most MAX_DECISION_REPOS repositories.",
-      system: null,
-      status: "missing",
-      how: "There is no REST route. The web's Home list (web/src/lib/inbox/read.ts:287) reads the Inbox with repoIds [] (all) and checks no readability, so decisions from repositories the viewer has since lost (or that were deleted) still show their cards (titles, askers, questions).",
+      system: "apps/web/src/lib/home/read.ts:251",
+      status: "same",
+      how: "",
       owner: "plat-web",
     },
     {
@@ -6270,9 +6270,9 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:326",
       check:
         "Every /api call in this slice (reads and writes: conversations, board columns, projects, decisions, overlaps; /api/v3 via v3.ts:454) is charged to the caller's core rate limit, and writes also count toward the secondary write limit.",
-      system: null,
-      status: "missing",
-      how: "Weaker. apps/api meters /record and /projects (rest-ops.ts:43 WRITE_METER, :51 READ_METER), but every other route here is reached only through web pages, whose meter charges GET/HEAD page views only (web/src/lib/services/identity.ts:118). Record writes (issues, comments, edits, promote, columns), decision asks and acts, and project creation from the web are unmetered.",
+      system: "apps/web/src/lib/services/identity.ts:125",
+      status: "different",
+      how: "Record writes, decision asks and acts, and project creation from web are form posts, each charged one core unit and the secondary write limit at verify (pageMeter), 429 past either. Page reads are charged to the web bucket, as main's page views were. One charge per post.",
       owner: "plat-web",
     },
     {

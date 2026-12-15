@@ -84,6 +84,13 @@ export function profileRead(method: string, path: string): boolean {
   return agent !== null && agent[2] !== "sessions";
 }
 
+/** Whether a request is a GET or HEAD of a sign-in page, which a stranger's address pays for. */
+export function signInRead(method: string, path: string): boolean {
+  return (
+    (method === "GET" || method === "HEAD") && SIGN_IN_PAGES.includes(path)
+  );
+}
+
 export { STRANGER_TTL_S };
 /** The edge cache strangers' profiles go in (a named cache: opening it is local, no subrequest). */
 const STRANGER_CACHE = "strangers";
@@ -270,12 +277,16 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     return res;
   }
   // Signed out, a repository's page or a profile: the stranger's page-view limit, by the address Cloudflare saw
-  // (one call; no viewer, so locals.me stays null and pages leave out what's someone's own).
+  // (one call; no viewer, so locals.me stays null and pages leave out what's someone's own). The
+  // sign-in pages too: each reads auth's sign-in info, as main's /api/instance did under the same
+  // per-address limit.
   const read =
     ctx.locals.me === null &&
     !isPublic &&
     (repositoryRead(ctx.request.method, path) ||
       profileRead(ctx.request.method, path));
+  const charged =
+    read || (ctx.locals.me === null && signInRead(ctx.request.method, path));
   // A truly anonymous GET of a repository's page may be served from, and fill, the edge cache:
   // keyed by the URL alone, so only requests whose render depends on nothing but the URL may touch
   // it. That means no Authorization and no Cookie header at all, not just no session: a render can
@@ -290,7 +301,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   const cacheKey = new Request(ctx.url.origin + path + ctx.url.search);
   // A repository's page goes to Workers Caching (lib/stranger-pages.ts); a profile to the named cache.
   const repoPage = repositoryRead(ctx.request.method, path);
-  if (read && !rendering) {
+  if (charged && !rendering) {
     const ok = await chargeAddress(addressKey(ip), {
       AnonLimiter: (await boundEnv()).AnonLimiter,
       spend: (what) => budget.spend(what),

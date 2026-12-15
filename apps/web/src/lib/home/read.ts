@@ -4,7 +4,8 @@
 // first few pull requests that conflict, from each one's merge box.
 //
 // Bounds, in subrequests: 6 (reviews, events, the marker, the decisions asked; people,
-// repositories), plus at most CONFLICTS_LISTED merge boxes, plus 2 on a first run (the viewer's
+// repositories), plus 1 when decisions are asked (which of their repositories the viewer still
+// reads: a card from one they've lost isn't shown, as main's list skipped it), plus at most CONFLICTS_LISTED merge boxes, plus 2 on a first run (the viewer's
 // repositories and agents), asked only when nothing waits on them; then the feed's older pages,
 // back toward the marker (./feed.ts): at most 4, and only as many as the page's budget leaves
 // after what's still to come. The depth gives way, never the budget.
@@ -209,7 +210,11 @@ export async function readHome(s: Services): Promise<Home> {
     (e) =>
       e.pull !== null && !e.pull.draft && e.pull.mergeable === "conflicting",
   ).length;
-  const after = 2 + Math.max(Math.min(conflicts, CONFLICTS_LISTED), 2);
+  const askedIn = [...new Set(decisions.decisions.map((d) => d.repoId))];
+  const after =
+    2 +
+    (askedIn.length > 0 ? 1 : 0) +
+    Math.max(Math.min(conflicts, CONFLICTS_LISTED), 2);
   const feed = await feedSince(
     first,
     seen,
@@ -217,11 +222,14 @@ export async function readHome(s: Services): Promise<Home> {
     (cursor) => readEvents(s, { ...ask, cursor }),
   );
   const kept = shownEvents(feed, ask);
+  // Which of the decisions' repositories the viewer reads now: the Inbox keeps a card after its
+  // reader loses the repository (or it's deleted), and the card must not say what's asked there.
+  const reading = readableIds(s, askedIn);
   const held = decisions.decisions.map((entry) => ({
     entry,
     card: cardOf(entry),
   }));
-  const [who, repo] = await Promise.all([
+  const [who, repo, readable] = await Promise.all([
     people(s, [
       ...reviewIds(reviews.reviews),
       ...eventIds(kept),
@@ -238,7 +246,9 @@ export async function readHome(s: Services): Promise<Home> {
       ...kept.map((e) => e.repoId),
       ...decisions.decisions.map((d) => d.repoId),
     ]),
+    reading,
   ]);
+  const shownHeld = held.filter(({ entry }) => readable.has(entry.repoId));
   const rows = reviewRows(reviews.reviews, who, repo).flatMap((r) => {
     const row = homeRow(r);
     return row === null ? [] : [row];
@@ -252,10 +262,29 @@ export async function readHome(s: Services): Promise<Home> {
       null,
     ),
     omitted: Math.max(reviews.omitted ?? 0, feed.omitted ?? 0),
-    asked: askedOf(held, who, repo, decisions.total),
+    asked: askedOf(
+      shownHeld,
+      who,
+      repo,
+      decisions.total - (held.length - shownHeld.length),
+    ),
     events: eventRows(kept, who, repo),
     seen,
   };
+}
+
+/** Of `ids` (at most DECISIONS_LISTED), the repositories the viewer reads now: one readable read, none for none. */
+async function readableIds(
+  s: Services,
+  ids: readonly number[],
+): Promise<ReadonlySet<number>> {
+  if (ids.length === 0) return new Set();
+  const found = await s.withSeal(async (on) => {
+    s.budget.spend("repo reads readable");
+    const { reads } = await s.rest(on);
+    return ReadsClient.readable(reads, { names: [], ids });
+  });
+  return new Set(found.found.map((f) => f.repo.repoId));
 }
 
 /** The first CONFLICTS_LISTED conflicting rows with their paths, from each one's merge box. */
