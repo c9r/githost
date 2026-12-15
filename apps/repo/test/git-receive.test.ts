@@ -163,6 +163,7 @@ async function repository(
         markDeleted: async () => {},
         release: async () => {},
         move: async () => "moved" as const,
+        takenNames: async () => new Set<string>(),
         rename: () => Promise.resolve("renamed" as const),
         codeOwners: async () => ({ owner: null, ids: new Map() }),
         logins: async () => new Map(),

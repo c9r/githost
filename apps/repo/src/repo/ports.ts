@@ -178,6 +178,20 @@ function directoryPort(env: Env): Directory.Port {
         ids,
       };
     },
+    async takenNames(ownerIds, names) {
+      if (ownerIds.length === 0 || names.length === 0) return new Set();
+      const rows = await env.directory
+        .prepare(
+          "SELECT name_lc FROM repos WHERE owner_id IN (" +
+            ownerIds.map(() => "?").join(", ") +
+            ") AND name_lc IN (" +
+            names.map(() => "?").join(", ") +
+            ")",
+        )
+        .bind(...ownerIds, ...names.map((n) => n.toLowerCase()))
+        .all<{ name_lc: string }>();
+      return new Set(rows.results.map((r) => r.name_lc));
+    },
     async logins(ids) {
       const named = await DirectoryRead.namedByIds(
         DirectoryRead.reads(env.directory),
