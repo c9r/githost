@@ -11,6 +11,8 @@
     "./pulls": "./src/pulls/pulls.ts",
     "./pulls-client": "./src/pulls/pulls-client.ts",
     "./reads": "./src/reads/index.ts",
+    "./refs": "./src/refs/refs.ts",
+    "./refs-client": "./src/refs/refs-client.ts",
     "./repo": "./src/repo/repo.ts",
     "./runner-queue": "./src/runner-queue/index.ts",
     "./tenant": "./src/tenant/index.ts",
