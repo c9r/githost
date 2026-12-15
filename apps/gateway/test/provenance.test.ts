@@ -13,6 +13,7 @@ import {
   PULL_AGENTS_SCAN,
   type ProvRow,
   actorSession,
+  provenanceRows,
 } from "../src/provenance/store";
 
 const oid = (i: number) => i.toString(16).padStart(40, "0");
@@ -28,6 +29,7 @@ const row = (i: number): ProvRow => ({
   at: 0,
   seq: i,
   chain: null,
+  ref: null,
 });
 
 function blame(n: number) {
@@ -129,5 +131,62 @@ describe("an actor's recorded session", () => {
     expect(
       actorSession({ ...agent, session: "6de23c2b7b26bd92099d" }, undefined),
     ).toBeNull();
+  });
+});
+
+describe("the ref that carried a commit, read from what's stored (commit-push-ref)", () => {
+  const A = "a".repeat(40);
+  const B = "b".repeat(40);
+  const M = "d".repeat(40);
+  const ZERO = "0".repeat(40);
+
+  it("names a one-ref push's ref and a landed pull's target, and nothing for a push of several refs", async () => {
+    const stub = await constructed(repoStub(env, `prov-ref-${Date.now()}`));
+    await stub.state(); // schema
+    const { review } = await stub.propose(
+      { repo: "pr", name: "ana", kind: "user" },
+      {
+        target: "refs/heads/main",
+        topic: "",
+        head: B,
+        title: "t",
+        description: null,
+        reason: "api",
+      },
+    );
+    const refs = await runInDurableObject(stub, (_: Repo, s) => {
+      const sql = s.storage.sql;
+      const log = (ref: string, n: string, at: number, agent: string) =>
+        sql
+          .exec<{ seq: number }>(
+            "INSERT INTO ref_log (agent, ref, old, new, at, kind, reason) VALUES (?, ?, ?, ?, ?, 'user', 'push') RETURNING seq",
+            agent,
+            ref,
+            ZERO,
+            n,
+            at,
+          )
+          .one().seq;
+      const pushed = (oid: string, seq: number | null) =>
+        sql.exec(
+          "INSERT INTO commit_pushes (oid, agent, seq, at) VALUES (?, 'ana', ?, 1)",
+          oid,
+          seq,
+        );
+      // One push, one ref: A came in on topic.
+      pushed(A, log("refs/heads/topic", A, 100, "ana"));
+      // One push, two refs (one time, one agent): B's ref isn't certain.
+      log("refs/heads/one", B, 200, "ana");
+      pushed(B, log("refs/heads/two", B, 200, "ana"));
+      // A merge's commit, recorded with its pack (no seq), landed as the pull on main.
+      pushed(M, null);
+      sql.exec("UPDATE reviews SET merged_oid = ? WHERE id = ?", M, review.id);
+      const rows = provenanceRows(sql, [A, B, M]);
+      return [A, B, M].map((o) => {
+        const row = rows[o];
+        return row === undefined ? "absent" : row.ref;
+      });
+    });
+    expect(refs).toEqual(["refs/heads/topic", null, "refs/heads/main"]);
   });
 });

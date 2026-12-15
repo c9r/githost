@@ -36,6 +36,8 @@ const body = bodyOf(c.message);
 const mergedIn = pulls.find((p) => p.merged_at !== null)?.number;
 // CommitWho leads with the author and adds "pushed by" only for someone else: the label says both then.
 const pusher = c.provenance?.pushed_by?.login ?? c.pushedBy?.agent;
+// The ref that carried it in, short ("main", "v1.2"), where the host knows it; else no "to".
+const pushedTo = c.pushedBy?.ref?.replace(/^refs\/(heads|tags)\//, "") ?? null;
 const pushedByOther = pusher !== undefined && pusher !== c.author.name;
 // The committed line only where it says something the authored one doesn't.
 const otherCommitter = c.committer.name !== c.author.name || c.committer.email !== c.author.email;
@@ -57,7 +59,7 @@ const loadDiff = parent === undefined ? undefined : (path: string) => `${compare
              this history) where that differs, as the code pages date it. */}
           <p class="ch-claim"><span class="ch-note">As the commit claims:</span> authored by {c.author.name} <Time at={c.author.at} />{committedApart && <> · committed{otherCommitter && <> by {c.committer.name}</>} <Time at={c.committer.at} /></>} · {c.author.email}</p>
           {/* What the host recorded: the push that brought it here, its subject on this page. */}
-          {c.pushedBy && <p class="ch-claim"><span class="ch-note">As the host recorded:</span> pushed by {c.pushedBy.agent} <Time at={c.pushedBy.at} />, verified</p>}
+          {c.pushedBy && <p class="ch-claim"><span class="ch-note">As the host recorded:</span> pushed by {c.pushedBy.agent}{pushedTo !== null && <> to {pushedTo}</>} <Time at={c.pushedBy.at} />, verified</p>}
         </div>
         <dl class="ch-ids">
           <div><dt>Commit</dt><dd class="mono">{c.oid}</dd></div>
