@@ -69,6 +69,7 @@ import {
   type ReceiveStart,
   type ReceiveStarted,
   type RefReport,
+  type CommitReport,
   type Report,
   refusalOf,
 } from "./git.ts";
@@ -380,7 +381,7 @@ function hooksRuled(
 async function commitReceive(
   access: Repo.ContextAccess,
   req: ReceiveCommit,
-): Promise<Report> {
+): Promise<CommitReport> {
   requireService(opened(access), GIT_PUSH);
   const { context } = access;
   const o = req.outcome;
@@ -418,11 +419,11 @@ function applyReceive(
   access: Repo.ContextAccess,
   req: ReceiveCommit,
   overLimit?: string,
-): Report {
+): CommitReport {
   const { context } = access;
   const { sql } = context;
   const subject = subjectOf(access);
-  return context.storage.transactionSync((): Report => {
+  return context.storage.transactionSync((): CommitReport => {
     const now = Date.now();
     // The engine retired the grant's forget keys before it checked anything, whatever it answered.
     if (req.outcome.kind === "received")
@@ -730,8 +731,12 @@ function applyReceive(
         PacksSql.insertGarbage(sql, receive.packKey, "no ref applied", now);
       PacksActor.enqueueSettle(context, receive, 0);
     }
-    // Other work on the paths this push changed, for the pusher now (local SQL, ≤ 5 lines).
-    const told = OverlapOps.pushLines(context, applied, actor);
+    // Other work on the paths this push changed, for the pusher now (local SQL, ≤ 3 files).
+    const told = OverlapOps.pushOverlaps(
+      context,
+      [...applied, ...proposed.moved],
+      actor,
+    );
     return {
       unpack: "ok",
       refs: [
@@ -743,31 +748,31 @@ function applyReceive(
         ...gone.map((ref): RefReport => ({ ref, ok: true })),
         ...proposed.refs,
       ],
-      ...(hookLines.length +
-        told.lines.length +
-        fanout.lines.length +
-        gone.length ===
-      0
+      ...(hookLines.length + fanout.lines.length + gone.length === 0
         ? {}
         : {
             messages: [
               ...gone.map(() => "warning: deleting a non-existent ref"),
               ...hookLines,
               ...fanout.lines,
-              ...told.lines,
             ],
           }),
+      ...(told.work.length === 0 ? {} : { overlaps: told.work }),
       ...(told.link === null ? {} : { link: told.link }),
       ...(proposed.links.length === 0 ? {} : { links: proposed.links }),
     };
   });
 }
 
-/** What a push's refs/for refs did: each ref's report, a link per pull, and how many took. */
+/**
+ * What a push's refs/for refs did: each ref's report, a link per pull, how many took, and each
+ * pull's own ref with the paths the push changed on it.
+ */
 interface ProposedAll {
   readonly refs: readonly RefReport[];
   readonly links: { text: string; path: string }[];
   readonly opened: number;
+  readonly moved: readonly Refs.Command[];
 }
 
 /**
@@ -786,15 +791,18 @@ function proposeAll(
   now: number,
 ): ProposedAll {
   const acting = pusherOf(access, write);
-  if (proposing.length === 0) return { refs: [], links: [], opened: 0 };
+  if (proposing.length === 0)
+    return { refs: [], links: [], opened: 0, moved: [] };
   if (refuseAll || acting === null)
     return {
       refs: proposing.map((c) => ({ ref: c.ref, error: "atomic push failed" })),
       links: [],
       opened: 0,
+      moved: [],
     };
   const refs: RefReport[] = [];
   const links: { text: string; path: string }[] = [];
+  const moved: Refs.Command[] = [];
   for (const c of proposing) {
     const target = Pulls.proposalTarget(c.ref);
     if (target === null) {
@@ -825,6 +833,12 @@ function proposeAll(
         ),
       );
       refs.push({ ref: c.ref, ok: true });
+      moved.push({
+        name: `refs/pull/${String(done.number)}/head`,
+        old: c.old,
+        new: c.new,
+        changed: facts.changed.get(c.ref) ?? null,
+      });
       links.push({
         text:
           (done.created ? "Opened" : "Updated") +
@@ -843,7 +857,7 @@ function proposeAll(
       });
     }
   }
-  return { refs, links, opened: links.length };
+  return { refs, links, opened: links.length, moved };
 }
 
 /** The receive a commit is for (RepoService sets it): lets the commit present its start's claim. */

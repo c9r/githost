@@ -62,7 +62,7 @@ import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
 import { handleRepoService } from "../src/service.ts";
-import { addRepo } from "./directory.ts";
+import { addAccount, addRepo } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
@@ -410,6 +410,7 @@ async function push(
   pushOptions: readonly string[] = [],
   declared: number | null = 2048,
   hooks?: HooksService,
+  on: typeof env = env,
 ): Promise<unknown> {
   const head: ReceiveHead = {
     repo: { owner: "acme", name },
@@ -429,7 +430,7 @@ async function push(
       headers: { authorization: "Bearer " + claim },
       body: await new Response(body).arrayBuffer(),
     }),
-    env,
+    on,
     { engine, ...(hooks === undefined ? {} : { hooks }) },
   );
   expect(res.status).toBe(200);
@@ -1417,88 +1418,210 @@ describe("RepoService POST /git/receive", () => {
     });
   });
 
-  it("tells the pusher of other work already changing the paths it changed, in the report's messages", async () => {
+  /** The directory with its batches counted, each answered by `batch` in place of D1 when given. */
+  function directoryOf(batch?: () => Promise<never>): {
+    readonly on: typeof env;
+    readonly calls: () => number;
+  } {
+    let calls = 0;
+    // Reads go through a D1 session (directory/d1.ts): its batches are the ones counted.
+    const through = <T extends object>(
+      target: T,
+      own: Readonly<Record<string, unknown>>,
+    ): T =>
+      new Proxy(target, {
+        get(of, key) {
+          if (typeof key === "string" && key in own) return own[key];
+          const v: unknown = Reflect.get(of, key);
+          if (typeof v !== "function") return v;
+          const bound: unknown = v.bind(of);
+          return bound;
+        },
+      });
+    const db = env.directory;
+    const directory = through(db, {
+      withSession: (from: string) => {
+        const session = db.withSession(from);
+        return through(session, {
+          batch: (statements: Parameters<typeof session.batch>[0]) => {
+            calls++;
+            return batch === undefined ? session.batch(statements) : batch();
+          },
+        });
+      },
+    });
+    return { on: { ...env, directory }, calls: () => calls };
+  }
+
+  const SCOUT_ID = 2 ** 40 + 7;
+  const MINUTE = 60_000;
+
+  /** A repository where other branches change these paths, each pushed so many minutes ago. */
+  async function busy(
+    rows: readonly (readonly [
+      branch: string,
+      path: string,
+      agentId: number | null,
+      minutes: number,
+    ])[],
+  ) {
     const r = await repository("private", [
       ["refs/heads/main", A],
-      ["refs/heads/maps", C],
+      ...[...new Set(rows.map(([b]) => b))].map((b): [string, string] => [
+        `refs/heads/${b}`,
+        C,
+      ]),
     ]);
-    await sql(r.repoId, (s) =>
-      s.exec(
-        "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES ('refs/heads/maps', 'src/map.ts', ?, NULL, 1)",
-        OTHER_ID,
+    await addAccount(env.directory, { id: OTHER_ID, login: "ines" });
+    await env.directory
+      .prepare(
+        "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'scout', 'scout')",
+      )
+      .bind(SCOUT_ID, OTHER_ID)
+      .run();
+    const now = Date.now();
+    await sql(r.repoId, (s) => {
+      for (const [branch, path, agentId, minutes] of rows)
+        s.exec(
+          "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES (?, ?, ?, NULL, ?)",
+          `refs/heads/${branch}`,
+          path,
+          agentId,
+          now - minutes * MINUTE,
+        );
+    });
+    const pushing = async (
+      ref: string,
+      paths: readonly string[],
+      on: typeof env,
+    ) => {
+      const { engine } = fakeEngine((h) =>
+        stored(h, { paths: [{ ref, paths: [...paths], truncated: false }] }),
+      );
+      return push(
+        await pushClaim(OWNER),
+        r.name,
+        [{ ref, old: ZERO_OID, new: B }],
+        engine,
+        false,
+        [],
+        2048,
+        undefined,
+        on,
+      );
+    };
+    return pushing;
+  }
+
+  it("tells the pusher who else is changing the files it changed, where and how long ago, every name in one directory call", async () => {
+    const pushing = await busy([
+      ["scout/warm-tiles", "PLAN.md", SCOUT_ID, 20],
+      ["maps", "src/map.ts", OTHER_ID, 0],
+      ["maps", "PLAN.md", OTHER_ID, 3 * 60],
+      ["old", "src/geo.ts", null, 2 * 24 * 60],
+      ["old", "src/z.ts", null, 2 * 24 * 60],
+      // The pusher's own other branch isn't news to them.
+      ["mine", "src/own.ts", OWNER_ID, 1],
+    ]);
+    const directory = directoryOf();
+    expect(
+      await pushing(
+        "refs/heads/geo",
+        ["PLAN.md", "src/geo.ts", "src/map.ts", "src/own.ts", "src/z.ts"],
+        directory.on,
       ),
-    );
-    const { engine } = fakeEngine((h) =>
-      stored(h, {
-        paths: [
-          {
-            ref: "refs/heads/geo",
-            paths: ["src/map.ts", "src/geo.ts"],
-            truncated: false,
-          },
-        ],
-      }),
-    );
-    const answer = await push(
-      await pushClaim(OWNER),
-      r.name,
-      [{ ref: "refs/heads/geo", old: ZERO_OID, new: B }],
-      engine,
-    );
-    expect(answer).toEqual({
+    ).toEqual({
       report: {
         unpack: "ok",
         refs: [{ ref: "refs/heads/geo", ok: true }],
-        messages: ["overlap: src/map.ts also changing on maps"],
+        messages: [
+          "src/map.ts is also changed by ines on maps, pushed just now",
+          "PLAN.md is also changed by scout for ines on scout/warm-tiles, pushed 20 min ago",
+          "src/geo.ts is also changed on old, pushed 2 days ago",
+        ],
         link: {
-          text: "overlap: see maps compared with main",
+          text: "…and 1 more file. 3 other branches change them; the newest is maps compared with main",
           path: "/compare?base=main&head=maps",
         },
+      },
+    });
+    expect(directory.calls()).toBe(1);
+  });
+
+  it("makes no directory call for names when nothing overlaps", async () => {
+    const pushing = await busy([["maps", "src/map.ts", OTHER_ID, 0]]);
+    const directory = directoryOf();
+    expect(
+      await pushing("refs/heads/geo", ["src/geo.ts"], directory.on),
+    ).toEqual({
+      report: { unpack: "ok", refs: [{ ref: "refs/heads/geo", ok: true }] },
+    });
+    expect(directory.calls()).toBe(0);
+  });
+
+  it.each([
+    ["fails", () => Promise.reject(new Error("D1 is down"))],
+    ["never answers", () => new Promise<never>(() => {})],
+  ])(
+    "pushes all the same, its lines without names, when the directory %s",
+    async (_, batch) => {
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      onTestFinished(() => {
+        errors.mockRestore();
+      });
+      const pushing = await busy([["maps", "src/map.ts", OTHER_ID, 5]]);
+      expect(
+        await pushing("refs/heads/geo", ["src/map.ts"], directoryOf(batch).on),
+      ).toEqual({
+        report: {
+          unpack: "ok",
+          refs: [{ ref: "refs/heads/geo", ok: true }],
+          messages: ["src/map.ts is also changed on maps, pushed 5 min ago"],
+          link: {
+            text: "See maps compared with main",
+            path: "/compare?base=main&head=maps",
+          },
+        },
+      });
+    },
+  );
+
+  it("tells a push to refs/for/<branch> the same, of the pull request it opened", async () => {
+    const pushing = await busy([["maps", "src/map.ts", OTHER_ID, 5]]);
+    expect(await pushing("refs/for/main", ["src/map.ts"], env)).toMatchObject({
+      report: {
+        refs: [{ ref: "refs/for/main", ok: true }],
+        messages: [
+          "src/map.ts is also changed by ines on maps, pushed 5 min ago",
+        ],
+        link: { text: "See maps compared with main" },
+        links: [{ path: "/pull/1" }],
       },
     });
   });
 
   it("examines a push's newest 20 other refs on its paths, so a push on hot paths reads a bounded few", async () => {
-    const names = Array.from(
-      { length: 25 },
-      (_, i) => `o${String(i).padStart(2, "0")}`,
+    const pushing = await busy(
+      Array.from(
+        { length: 25 },
+        (_, i) =>
+          [
+            `o${String(i).padStart(2, "0")}`,
+            "src/map.ts",
+            OTHER_ID,
+            25 - i,
+          ] as const,
+      ),
     );
-    const r = await repository("private", [
-      ["refs/heads/main", A],
-      ...names.map((n): [string, string] => [`refs/heads/${n}`, C]),
-    ]);
-    await sql(r.repoId, (s) => {
-      names.forEach((n, i) =>
-        s.exec(
-          "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES (?, 'src/map.ts', ?, NULL, ?)",
-          `refs/heads/${n}`,
-          OTHER_ID,
-          i + 1,
-        ),
-      );
-    });
-    const { engine } = fakeEngine((h) =>
-      stored(h, {
-        paths: [
-          { ref: "refs/heads/geo", paths: ["src/map.ts"], truncated: false },
-        ],
-      }),
-    );
-    const answer = await push(
-      await pushClaim(OWNER),
-      r.name,
-      [{ ref: "refs/heads/geo", old: ZERO_OID, new: B }],
-      engine,
-    );
-    expect(answer).toEqual({
+    expect(await pushing("refs/heads/geo", ["src/map.ts"], env)).toEqual({
       report: {
         unpack: "ok",
         refs: [{ ref: "refs/heads/geo", ok: true }],
-        messages: ["o24", "o23", "o22", "o21"].map(
-          (n) => `overlap: src/map.ts also changing on ${n}`,
-        ),
+        messages: [
+          "src/map.ts is also changed by ines on o24, pushed 1 min ago",
+        ],
         link: {
-          text: "overlap: 20 other branches change them; the newest is o24 compared with main",
+          text: "20 other branches change them; the newest is o24 compared with main",
           path: "/compare?base=main&head=o24",
         },
       },

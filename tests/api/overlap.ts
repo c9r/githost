@@ -4,8 +4,8 @@
 // ago); both agents get collab.overlap in their notifications (reason subscribed); GET …/overlaps
 // and the pull request page show it; merging the pull request removes its rows; a change to
 // AGENTS.md on the default branch reaches the agents with open work; a pull request into a branch
-// other than main is measured against that base. The push's subrequests are a push's without
-// overlap (+0).
+// other than main is measured against that base. The push makes at
+// most one more subrequest, for every name its lines give.
 import { createHash } from "node:crypto";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -326,7 +326,7 @@ export async function overlap(t: Helpers) {
   );
 
   await check(
-    "overlap: an agent working for a person is named with them; the push's subrequests are a push's without overlap (+0)",
+    "overlap: an agent working for a person is named with them; the push makes at most one more subrequest than one without overlap",
     async () => {
       await branch("bot/fix", bot, ["src/geo.ts"]);
       await poll(
@@ -340,7 +340,7 @@ export async function overlap(t: Helpers) {
       const r = await sh("git", ["push", remote(R, quin), "quin/fix"], work);
       expect(
         new RegExp(
-          `src/geo\\.ts is also changed by ${botLogin} for ${ana.name} on bot/fix, pushed`,
+          `src/geo\\.ts is also changed by ${bot.name} for ${ana.name} on bot/fix, pushed`,
         ).test(r.stderr),
         `output: ${r.stderr}`,
       );
@@ -398,8 +398,11 @@ export async function overlap(t: Helpers) {
         "a push without overlap prints none",
       );
       expect(
-        withOverlap.n > 0 && withOverlap.n === without.n && withOverlap.n <= 6,
-        `receive-pack subrequests: ${withOverlap.n} with overlap, ${without.n} without (ceiling 6)`,
+        without.n > 0 &&
+          withOverlap.n >= without.n &&
+          withOverlap.n <= without.n + 1 &&
+          withOverlap.n <= 7,
+        `receive-pack subrequests: ${withOverlap.n} with overlap, ${without.n} without (one more at most, for every name; ceiling 7)`,
       );
     },
   );

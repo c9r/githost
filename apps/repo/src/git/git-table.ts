@@ -30,9 +30,9 @@ const GIT_SERVICE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/git/receive",
     accepts: [service(["git"], "push")],
-    subrequests: 4,
+    subrequests: 5,
     summary:
-      "A push (framed ReceiveHead, then the pack → one ReceiveLine): the directory D1, RepoDomain /git/receive/start, EngineDomain receive-pack with the pack piped, RepoDomain /git/receive/commit. Push hooks add one when repo has a registration.",
+      "A push (framed ReceiveHead, then the pack → one ReceiveLine): the directory D1, RepoDomain /git/receive/start, EngineDomain receive-pack with the pack piped, RepoDomain /git/receive/commit, and the directory again when its changes overlap other work's, for who. Push hooks add one when repo has a registration.",
   },
 ];
 

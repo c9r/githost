@@ -36,6 +36,16 @@ interface OverlapHit {
   readonly pushedAt: number;
 }
 
+/** Other work on a path a push changed, for its pusher: who by id, named by RepoService (overlap-lines.ts). */
+interface OverlapWork {
+  readonly path: string;
+  /** The other work as a person names it: a branch, or "pull request #12". */
+  readonly on: string;
+  /** Who last pushed the path there; null when no one by account. */
+  readonly agentId: Repo.AccountId | null;
+  readonly pushedAt: number;
+}
+
 /** `GET /overlaps?ref=|path=`: newest push first, and whether more shared the paths than were read. */
 interface OverlapPage {
   readonly hits: readonly OverlapHit[];
@@ -65,6 +75,7 @@ interface OverlapGroups {
 
 export type {
   OverlapHit as Hit,
+  OverlapWork as Work,
   OverlapPage as Page,
   OverlapGroup as Group,
   OverlapGroups as Groups,

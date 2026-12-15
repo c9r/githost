@@ -3,6 +3,7 @@
 import type * as Acts from "../acts/acts.ts";
 import type { Accept, OpenedClaims } from "@githost/lib/claims";
 import type * as Repo from "../repo/repo.ts";
+import type * as Overlap from "../overlap/overlap.ts";
 import type * as Refs from "../refs/refs.ts";
 import { HttpError } from "@githost/lib/http-error";
 import type {
@@ -59,6 +60,11 @@ function anonymous(access: Repo.ContextAccess): boolean {
 
 /** A push's report: unpack's result and each ref's (git encodes it as report-status). */
 type Report = Extract<ReceiveLine, { report: unknown }>["report"];
+/**
+ * RepoDomain's answer to a push's commit: the report, and the other work on the paths the push
+ * changed, whose people RepoService names before it writes them among the report's messages.
+ */
+type CommitReport = Report & { readonly overlaps?: readonly Overlap.Work[] };
 type RefReport = Report["refs"][number];
 
 /** RepoService → RepoDomain `POST /git/receive/start`: the push's commands, before any byte of its pack. */
@@ -216,6 +222,7 @@ export type {
   ReceiveStarted,
   RefReport,
   Report,
+  CommitReport,
   StreamLine,
 };
 export {

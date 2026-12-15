@@ -35,6 +35,7 @@ import * as RefsSql from "../refs/refs-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Overlap from "./overlap.ts";
+import { cut } from "./overlap-lines.ts";
 import * as OverlapSql from "./overlap-sql.ts";
 
 const HEADS = "refs/heads/";
@@ -764,36 +765,37 @@ function sweep(access: Repo.ContextAccess, now: number): number | null {
 
 // --- the push's own lines ---
 
-/** Lines a push's report carries at most, and characters each. */
-const PUSH_LINES = 5;
-const LINE_CHARS = 200;
+/** Files a push's report names, one line each (main's REMOTE_LINES). */
+const PUSH_FILES = 3;
+/** Updated refs of a push whose paths are looked up. */
+const PUSH_UPDATES = 5;
 /** Other refs one updated ref of a push examines, newest first: each costs a few indexed reads. */
 const PUSH_REFS = 20;
 
-const cut = (s: string): string =>
-  s.length <= LINE_CHARS ? s : s.slice(0, LINE_CHARS - 1) + "…";
+/** What a push tells its pusher of other open work on the paths it changed. */
+interface PushOverlaps {
+  readonly work: readonly Overlap.Work[];
+  readonly link: { readonly text: string; readonly path: string } | null;
+}
 
 /**
- * What a push tells its pusher at once (git-receive's report, band 2): for its updated branches,
- * the other open work already changing the paths it changed, one line per other ref, then a link
- * to the newest of them as a person reads it (its pull request's files, else the branch compared
- * with the default), which git completes with the repository's own URL. Not the pusher's own other
- * branches, nor one line of work. ≤ PUSH_LINES lines of ≤ LINE_CHARS with the link; local SQL
- * only, ≤ LOOKUP_ROWS rows and the newest ≤ PUSH_REFS other refs per updated ref (≤ PUSH_LINES of them).
+ * What a push tells its pusher at once (git-receive's report, band 2): for its updated refs, the
+ * other open work already changing the paths it changed, a line per file, newest first, who by id
+ * (RepoService names them: overlap-lines.ts), then a link with the rest, to the newest of that work
+ * as a person reads it (its pull request's files, else the branch compared with the default), which
+ * git completes with the repository's own URL. Not the pusher's own other branches, nor one line of
+ * work. Local SQL only, ≤ LOOKUP_ROWS rows and the newest ≤ PUSH_REFS other refs per updated ref
+ * (≤ PUSH_UPDATES of them).
  */
-function pushLines(
+function pushOverlaps(
   context: Context,
   commands: readonly Refs.Command[],
   actor: Repo.Actor | null,
-): {
-  readonly lines: string[];
-  readonly link: { readonly text: string; readonly path: string } | null;
-} {
+): PushOverlaps {
   const { sql, entity } = context;
-  const lines: string[] = [];
   const others = new Set<string>();
-  let newest: { ref: string; at: number } | null = null;
-  for (const c of commands.slice(0, PUSH_LINES)) {
+  const found: OverlapSql.PathRow[] = [];
+  for (const c of commands.slice(0, PUSH_UPDATES)) {
     if (c.new === ZERO_OID || !indexed(context, c.name)) continue;
     const changed = c.changed ?? null;
     if (changed === null) continue;
@@ -805,10 +807,10 @@ function pushLines(
     const sameLine = lineOf(context, c.name);
     const byRef = new Map<string, OverlapSql.PathRow[]>();
     for (const r of OverlapSql.selectOthersOn(sql, c.name, paths, LOOKUP_ROWS))
-      byRef.set(r.ref, [...(byRef.get(r.ref) ?? []), r]);
-    // The newest PUSH_REFS other refs not already told: a push on hot paths reads a bounded few.
+      if (actor === null || r.agentId !== actor.accountId)
+        byRef.set(r.ref, [...(byRef.get(r.ref) ?? []), r]);
+    // The newest PUSH_REFS other refs: a push on hot paths reads a bounded few.
     const newestFirst = [...byRef]
-      .filter(([other]) => !others.has(other))
       .map(([other, rows]) => ({
         other,
         rows,
@@ -818,29 +820,35 @@ function pushLines(
         a.at !== b.at ? b.at - a.at : a.other < b.other ? -1 : 1,
       )
       .slice(0, PUSH_REFS);
-    for (const { other, rows, at } of newestFirst) {
+    for (const { other, rows } of newestFirst) {
       if (sameLine(other) || !live(context, other)) continue;
-      if (actor !== null && rows.every((r) => r.agentId === actor.accountId))
-        continue;
       others.add(other);
-      if (newest === null || at > newest.at) newest = { ref: other, at };
-      if (lines.length >= PUSH_LINES - 1) continue;
-      const names = [...new Set(rows.map((r) => r.path))].toSorted();
-      lines.push(
-        cut(
-          "overlap: " +
-            (names[0] ?? "") +
-            (names.length > 1
-              ? " and " + String(names.length - 1) + " more"
-              : "") +
-            " also changing on " +
-            whereOf(other, prOf(context, other)),
-        ),
-      );
+      found.push(...rows);
     }
   }
-  if (newest === null) return { lines, link: null };
-  const pr = pullOfRef(newest.ref) ?? prOf(context, newest.ref);
+  found.sort((a, b) =>
+    a.pushedAt !== b.pushedAt
+      ? b.pushedAt - a.pushedAt
+      : a.ref !== b.ref
+        ? a.ref < b.ref
+          ? -1
+          : 1
+        : a.path < b.path
+          ? -1
+          : 1,
+  );
+  const newest = found[0];
+  if (newest === undefined) return { work: [], link: null };
+  // Each file once, with the newest other push to it.
+  const files = new Map<string, OverlapSql.PathRow>();
+  for (const r of found) if (!files.has(r.path)) files.set(r.path, r);
+  const work = [...files.values()].slice(0, PUSH_FILES).map((r) => ({
+    path: r.path,
+    on: whereOf(r.ref, null),
+    agentId: r.agentId,
+    pushedAt: r.pushedAt,
+  }));
+  const pr = prOf(context, newest.ref);
   const branch = shortRef(newest.ref);
   const [what, path] =
     pr !== null
@@ -853,14 +861,15 @@ function pushLines(
               head: branch,
             }).toString(),
         ];
+  const more = files.size - work.length;
   const text =
-    others.size > 1
-      ? "overlap: " +
-        String(others.size) +
-        " other branches change them; the newest is " +
-        what
-      : "overlap: see " + what;
-  return { lines, link: { text: cut(text), path } };
+    (more === 0
+      ? ""
+      : `…and ${String(more)} more ${more === 1 ? "file" : "files"}. `) +
+    (others.size > 1
+      ? `${String(others.size)} other branches change them; the newest is ${what}`
+      : `See ${what}`);
+  return { work, link: { text: cut(text), path } };
 }
 
 // --- reads ---
@@ -957,7 +966,7 @@ function forPull(access: Repo.ContextAccess, number: number): Overlap.Groups {
 }
 
 export {
-  pushLines,
+  pushOverlaps,
   indexed,
   refMoved,
   foldStep,

@@ -3,7 +3,7 @@
 // Container. Agents and the repository are made by the acceptance interface, as the battery makes
 // them, so this starts the system exactly as the battery does and survives changes to how serve
 // wires its Workers. The fast, local check of what the battery's git half checks.
-import { ok, strictEqual } from "node:assert/strict";
+import { match, ok, strictEqual } from "node:assert/strict";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -206,6 +206,67 @@ void describe("git on serve:system", () => {
         as({ name: writer.name, token: "wrong" }, repo),
         join(tmp, "nope"),
       )) !== "",
+    );
+  });
+
+  void it("tells a push who else is changing its files, where and how long ago", async () => {
+    const first = await agent("sys-first");
+    const second = await agent("sys-second");
+    const url = field(
+      await admin("repos", {
+        name: "shared",
+        writers: [first.name, second.name],
+        readers: [],
+      }),
+      "url",
+    );
+    ok(typeof url === "string");
+    const work = join(tmp, "shared");
+    await git(tmp, "init", "-q", "-b", "main", work);
+    const change = async (branch: string, text: string): Promise<void> => {
+      await git(work, "checkout", "-q", "-B", branch, "main");
+      writeFileSync(join(work, "PLAN.md"), text);
+      await git(work, "commit", "-qam", branch);
+    };
+    writeFileSync(join(work, "PLAN.md"), "# Plan\n");
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", "first");
+    await git(work, "push", "-q", as(first, url), "main");
+    await change("warm-tiles", "# Plan\n\nWarm tiles.\n");
+    await git(work, "push", "-q", as(first, url), "warm-tiles");
+    // The overlap index reads a push a moment after it.
+    const indexed = async (): Promise<boolean> => {
+      const res = await fetch(
+        `${base}/api/v3/repos/acceptance/shared/overlaps?path=PLAN.md`,
+        { headers: { Authorization: `Bearer ${first.token}` } },
+      );
+      const hits: unknown = await res.json();
+      return Array.isArray(hits) && hits.length === 1;
+    };
+    let there = await indexed();
+    for (let i = 0; i < 120 && !there; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      there = await indexed();
+    }
+    ok(there, "the first branch's paths were never indexed");
+    await change("cold-tiles", "# Plan\n\nCold tiles.\n");
+    const { stderr } = await run(
+      "git",
+      ["push", as(second, url), "cold-tiles"],
+      { cwd: work, encoding: "utf8", timeout: 120_000 },
+    );
+    const lines = stderr.split("\n").map((l) => l.trimEnd());
+    const told = lines.find((l) => l.includes("is also changed")) ?? "";
+    match(
+      told,
+      /^remote: PLAN\.md is also changed by sys-first for acceptance-agents on warm-tiles, pushed (just now|\d+ min ago)$/,
+      stderr,
+    );
+    ok(
+      lines.some((l) =>
+        l.startsWith("remote: See warm-tiles compared with main: http"),
+      ),
+      stderr,
     );
   });
 

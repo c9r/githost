@@ -6,10 +6,12 @@
 // - `POST /git/fetch`: at most 4 (D1, RepoDomain's plan, then EngineService concat; or EngineDomain
 //   upload-pack and EngineService tmp, for the pack the engine stored). The pack never passes
 //   through a Domain: RepoService pipes the engine's stream into its answer.
-// - `POST /git/receive`: at most 6 (D1, RepoDomain's start, EngineDomain receive-pack with the
-//   pack piped, the hooks leaf's /register and /push, RepoDomain's commit). The leaf is called only
-//   when there's something to judge or register, once per route whatever the push carries. A push
-//   that dies after start is released by the receive's expiry (packs-actor.ts).
+// - `POST /git/receive`: at most 7 (D1, RepoDomain's start, EngineDomain receive-pack with the
+//   pack piped, the hooks leaf's /register and /push, RepoDomain's commit, D1 again for the names in
+//   the push's overlap lines). The leaf is called only when there's something to judge or
+//   register, once per route whatever the push carries, and D1 again only when there's an overlap,
+//   once for all its names. A push that dies after start is released by the receive's expiry
+//   (packs-actor.ts).
 import {
   getAuthClaims,
   importIssuerKeys,
@@ -17,7 +19,7 @@ import {
 } from "@githost/lib/claims";
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
-import { repoByName } from "@githost/directory/read";
+import { namedByIds, repoByName } from "@githost/directory/read";
 import { reads } from "@githost/directory/d1";
 import type { ReadableStream } from "@cloudflare/workers-types";
 import type { Env } from "../cloudflare.ts";
@@ -31,6 +33,7 @@ import type {
   RepoName,
 } from "../packs/packs.ts";
 import {
+  type CommitReport,
   type FetchPlan,
   GIT_FETCH,
   GIT_PUSH,
@@ -45,6 +48,7 @@ import type { ReceiveAnswer, TipPaths } from "@githost/engine/contract";
 import { CHANGED_MAX } from "../watches/watches.ts";
 import type * as Refs from "../refs/refs.ts";
 import { sessionError, validateSession } from "../provenance/session.ts";
+import { workLine } from "../overlap/overlap-lines.ts";
 import { storageKey } from "./git-fetch.ts";
 import type { HooksService } from "@githost/hooks/client";
 import type * as PushHooks from "../pushhooks/pushhooks.ts";
@@ -270,8 +274,9 @@ async function postReceive(
       session,
       propose: proposeOptions(head.options.pushOptions),
     })
-  ).json<{ report: Report }>();
-  return answer([line({ report: inOrder(head.commands, committed.report) })]);
+  ).json<{ report: CommitReport }>();
+  const report = await withOverlaps(env, committed.report);
+  return answer([line({ report: inOrder(head.commands, report) })]);
 }
 
 /**
@@ -450,6 +455,66 @@ function changedOf(t: TipPaths): Refs.Changed | null {
       all.length > CHANGED_MAX ||
       (t.reverted?.length ?? 0) >= REVERTED_LISTED,
   };
+}
+
+/** How long a push's answer waits for the names in its overlap lines. The refs have moved by then. */
+const NAMES_MS = 1_000;
+
+/**
+ * The report with a line for each file other work also changes, naming who and how long ago
+ * (overlap-lines.ts): one directory call for all of them, none without one. Late or failed, the
+ * lines go without names, since a push is never refused or held for them.
+ */
+async function withOverlaps(env: Env, report: CommitReport): Promise<Report> {
+  const work = report.overlaps ?? [];
+  if (work.length === 0) return report;
+  const ids = work.flatMap((w) => (w.agentId === null ? [] : [w.agentId]));
+  const who = await whoPushed(env, ids);
+  const now = Date.now();
+  return {
+    ...report,
+    messages: [
+      ...(report.messages ?? []),
+      ...work.map((w) =>
+        workLine(
+          w,
+          w.agentId === null ? null : (who.get(w.agentId) ?? null),
+          now,
+        ),
+      ),
+    ],
+  };
+}
+
+/** Each id as a line names it, "ines" or "scout for ines"; those not had within NAMES_MS left out. */
+async function whoPushed(
+  env: Env,
+  ids: readonly number[],
+): Promise<ReadonlyMap<number, string>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(null);
+    }, NAMES_MS);
+  });
+  try {
+    const named = await Promise.race([
+      namedByIds(reads(env.directory), ids),
+      late,
+    ]);
+    if (named === null) return new Map();
+    return new Map([
+      ...[...named.accounts].map(([id, a]) => [id, a.login] as const),
+      ...[...named.agents].map(
+        ([id, g]) => [id, `${g.name} for ${g.owner}`] as const,
+      ),
+    ]);
+  } catch (error) {
+    console.error("a push's overlap names failed", error);
+    return new Map();
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 /** The report's refs in the order the client sent its commands. */

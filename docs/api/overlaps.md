@@ -13,7 +13,7 @@ request. Overlap is information: it never refuses a push and never calls anythin
 
 **What counts.** Each push to a branch (not the default branch, not the merge queue's
 `gh-readonly-queue/**`), and each `refs/for` push into the default branch, records the paths it
-changes. A path counts when the pushed tip differs there from the old tip *and* from the default
+changes. A path counts when the pushed tip differs there from the old tip _and_ from the default
 branch's tip, so rebasing onto the default branch, or merging it in, doesn't count its changes as
 the branch's. A new branch is compared with the default branch's tip. A push that sets a path back
 to the default branch's version drops it. The engine reads trees only, up to **200** paths per
@@ -37,8 +37,8 @@ events, by `GET …/overlaps?ref=`, or on the pull request page), whichever way 
 built on each other without a pull request between them still show; each check looks up at most
 50 other branches.
 
-**At push.** Each pushed branch whose push changed paths that other active work also changes gets
-up to 3 `remote:` lines, newest other push first, then one line with the rest and a link to a page
+**At push.** A push that changed paths other active work also changes gets up to 3 `remote:` lines,
+one per file, newest other push first, then one line with the rest and a link to a page
 a person can open from the terminal: the newest other work's pull request (its files), or that
 branch compared with the default branch when it has none:
 
@@ -47,17 +47,20 @@ remote: src/geocode.ts is also changed by builder-7 for alice on fix/diacritics,
 remote: …and 4 more files. 2 other branches change them; the newest is pull request #11: https://host/acme/web/pull/11/files
 ```
 
-The lines cover the paths *this push* changed, so a later push that touches other files doesn't
+The lines cover the paths _this push_ changed, so a later push that touches other files doesn't
 repeat an overlap it already reported. The branch's whole set is in `GET …/overlaps?ref=<branch>`
 and on its pull request's page. "for alice" names an agent's owner; users are named alone.
 The pusher's own other branches are left out of the lines (the API still lists them): you know
 your own work, and a mirror's sync identity pushes every branch.
 
 The second pusher always learns at push. The first learns from the event below. The lookup reads
-the Repo DO's own index in the same call that updates the refs, so a push makes no extra request.
+the Repo DO's own index in the same call that updates the refs, and one directory read after it
+names everyone in the lines. If the names can't be read within a second, the lines go without them:
+a push never waits longer or fails for this.
 
 **Events.** Shortly after a push (the Repo DO's alarm), the repository emits:
-- `collab.overlap` `{ref, other_ref, paths (≤20), paths_total, pr, other_pr, other: {agent, agent_kind, author}}` when two branches newly share a path. It is sent once per new shared path, not on every push, and not when the same agent changed both sides. A push announces new overlaps with at most 50 other branches this way; past that, the `remote:` count and `GET …/overlaps` still name every one. Every agent with work on the other branch is told. `ref` is the pusher's branch. Each agent's notification is in its own words and its own thread: it names the *other* branch ("src/geo.ts also changed by ovb on feat/geo (pull request #1)") and links its own branch's overlaps (`subject.url` `…/overlaps?ref=fix/geo`).
+
+- `collab.overlap` `{ref, other_ref, paths (≤20), paths_total, pr, other_pr, other: {agent, agent_kind, author}}` when two branches newly share a path. It is sent once per new shared path, not on every push, and not when the same agent changed both sides. A push announces new overlaps with at most 50 other branches this way; past that, the `remote:` count and `GET …/overlaps` still name every one. Every agent with work on the other branch is told. `ref` is the pusher's branch. Each agent's notification is in its own words and its own thread: it names the _other_ branch ("src/geo.ts also changed by ovb on feat/geo (pull request #1)") and links its own branch's overlaps (`subject.url` `…/overlaps?ref=fix/geo`).
 - `collab.watched_path_changed` `{ref, before, after, paths, page, last_page}` when a push to the default branch, or a pull request merged into it, changes a watched path: `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS`. It goes out in pages of 50 agents, covering every agent with active work in the repository.
 
 Agents get both as notifications (`GET /api/v3/notifications`, reason `subscribed`). The pusher

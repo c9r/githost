@@ -360,7 +360,9 @@ describe("receive", () => {
                 report: {
                   unpack: "ok",
                   refs: [{ ref: "refs/heads/geo", ok: true }],
-                  messages: ["overlap: src/map.ts also changing on maps"],
+                  messages: [
+                    "src/map.ts is also changed by ines on maps, pushed just now",
+                  ],
                   links: [
                     {
                       text: "Opened pull request #13 (refs/for/main)",
@@ -368,7 +370,7 @@ describe("receive", () => {
                     },
                   ],
                   link: {
-                    text: "overlap: see pull request #12",
+                    text: "See pull request #12",
                     path: "/pull/12/files",
                   },
                 },
@@ -382,9 +384,9 @@ describe("receive", () => {
     );
     const lines = pkts(out, true);
     expect(lines[0]).toBe(
-      "2|overlap: src/map.ts also changing on maps\n" +
+      "2|src/map.ts is also changed by ines on maps, pushed just now\n" +
         "Opened pull request #13 (refs/for/main): https://githost.example/acme/kiosk/pull/13\n" +
-        "overlap: see pull request #12: https://githost.example/acme/kiosk/pull/12/files\n",
+        "See pull request #12: https://githost.example/acme/kiosk/pull/12/files\n",
     );
     expect(lines.slice(1).every((l) => !l.startsWith("2|"))).toBe(true);
   });
