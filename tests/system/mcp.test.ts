@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, describe, it } from "node:test";
 import { servePort } from "../port.ts";
+import { countSubrequests, describeCount } from "./subrequests.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 const ADMIN = "t";
@@ -36,7 +37,12 @@ void describe("mcp on serve:system", () => {
     base = `http://127.0.0.1:${String(port)}`;
     const child = spawn(process.execPath, ["scripts/serve-system.ts"], {
       cwd: ROOT,
-      env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: ADMIN },
+      env: {
+        ...process.env,
+        PORT: String(port),
+        ACCEPTANCE_TOKEN: ADMIN,
+        GITHOST_COUNT_SUBREQUESTS: "1",
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     serve = child;
@@ -141,5 +147,10 @@ void describe("mcp on serve:system", () => {
   void it("left no failed delivery or error in the serve's log", () => {
     ok(!/delivery to inbox\S* failed/.test(log), log.slice(-4000));
     ok(!/SQLITE_ERROR/.test(log), log.slice(-4000));
+  });
+  void it("kept every invocation within its route's subrequest bound", async () => {
+    const count = await countSubrequests(base);
+    ok(count.invocations.length > 0, "the serve recorded no invocation");
+    strictEqual(describeCount(count), "");
   });
 });
