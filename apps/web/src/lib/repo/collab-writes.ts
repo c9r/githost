@@ -5,7 +5,6 @@
 // rest's candidates (MAX_MENTIONS, MAX_SLASHED), and assignees at repo's 10, so a lookup never
 // passes the directory's MAX_LOOKUP.
 
-import { gap } from "../gaps";
 import { candidates } from "@githost/rest/bodies";
 import { HttpError } from "@githost/lib/http-error";
 import * as IssuesClient from "@githost/repo/issues-client";
@@ -13,6 +12,7 @@ import type * as Issues from "@githost/repo/issues";
 import type { IssueUpdate, IssueWrites, ReactTarget } from "../collab-forms";
 import type { Services } from "../services/request";
 import { accountIds, onRepo } from "./collab";
+import { reachByIds } from "../reach";
 
 /** Repo's cap on one issue's assignees (GitHub's). */
 const MAX_ASSIGNEES = 10;
@@ -46,13 +46,20 @@ export function repoIssueWrites(
   };
   return {
     async comment(body, reach) {
-      // Until repo's comments carry it, how a mentioned agent hears one is runner's default.
-      gap("comment-reach", reach);
-      const ids = await mentions(body);
+      // The mentions and the reach line's choices (by login) as account ids, in one directory
+      // read; the Repo judges the choices against the mentions (issues-reach.ts).
+      const logins = candidates(body, repo.full).logins;
+      const asked = Object.keys(reach);
+      const found =
+        logins.length === 0 && asked.length === 0
+          ? new Map<string, number>()
+          : await accountIds(s, [...new Set([...logins, ...asked])]);
+      const { mentions: ids, reach: chosen } = reachByIds(logins, reach, found);
       const c = await onRepo(s, "repo comment", (a) =>
         IssuesClient.commentOn(a, repo.repoId, number, {
           body,
           mentions: ids,
+          ...(Object.keys(chosen).length === 0 ? {} : { reach: chosen }),
         }),
       );
       return { id: c.commentId };

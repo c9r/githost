@@ -113,13 +113,6 @@ export const GAPS = {
       "an org's agents' invitations aren't listed to its owners; the agent's person owner answers for it",
     closes: "plat-git (the inviting Tenant, from auth's chain on the seal)",
   },
-  "comment-reach": {
-    missing:
-      "a comment's reach: how each agent it mentions hears it (main's reach line, interrupt or wake)",
-    meanwhile:
-      "the reach line's choice isn't sent with a comment on a ported page, so runner's default applies",
-    closes: "collab-port (reach on repo's comment write) with runner-server",
-  },
   "org-description": {
     missing: "an organization's description",
     meanwhile: "an organization's page has no description under its name",
