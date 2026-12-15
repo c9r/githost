@@ -626,6 +626,16 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       ownerId: 1,
       ownerLogin: "acceptance",
       visibility: "public",
+      createdAt: 1,
+      description: "The pin",
+      defaultBranch: "main",
+      parentId: null,
+      updatedAt: 2,
+      pushedAt: null,
+      lastPush: null,
+      refs: 1,
+      openPulls: 0,
+      role: "write",
     };
     return {
       status: 200,
@@ -1503,7 +1513,9 @@ function fakeDirectory(
           authorization: null,
           body: params,
         });
-        return Promise.resolve({ results: directoryRows(sql, params, extra) as T[] });
+        return Promise.resolve({
+          results: directoryRows(sql, params, extra) as T[],
+        });
       },
     };
     rowsOf.set(st, () => directoryRows(sql, params, extra));
