@@ -86,7 +86,6 @@ function refsMoved(access: Repo.ContextAccess, now: number): void {
   if (
     RecordSql.metaGet(sql, "issues_from") === undefined &&
     RecordSql.metaGet(sql, "issues_cursor") === undefined &&
-    RecordSql.metaGet(sql, "issues_off") === undefined &&
     RecordSql.metaGet(sql, "build_tips") === undefined
   )
     RecordSql.metaSet(sql, "build_tips", JSON.stringify(currentTips(sql)));
@@ -579,10 +578,8 @@ function applyIssues(
   if (i === null) {
     RecordSql.clearFiles(sql);
     clearIndexMeta(sql);
-    RecordSql.metaSet(sql, "issues_off", "1");
     return;
   }
-  RecordSql.metaSet(sql, "issues_off", undefined);
   if (i.mode === "diff") {
     // Who is told, read before the rows change: what each file names that it didn't.
     const tells = tellsOf(sql, i.files, people);
@@ -698,9 +695,15 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
           `record/compute: the engine failed (${String(answer.status)}): ${answer.message}`,
         );
       console.info(`record/compute: refused: ${answer.message}`);
-      // Refused at pinned tips: unpin, so the next pass (armed once here) reads the branches as
-      // they are, rather than every later pass asking again at the tips that were refused.
-      if (snap !== undefined)
+      // Refused at a later rebuild's pinned tips that are no longer the branches: unpin, and read
+      // the branches as they are, once. A first build keeps its pin (unpinned, it would absorb
+      // what was filed since untold), and nothing re-arms on a refusal at the current tips, so a
+      // refusal that repeats waits for the next push rather than looping.
+      if (
+        snap !== undefined &&
+        RecordSql.metaGet(sql, "issues_from") !== undefined &&
+        snap !== JSON.stringify(currentTips(sql))
+      )
         context.storage.transactionSync(() => {
           RecordSql.metaSet(sql, "build_tips", undefined);
           RecordSql.metaSet(sql, "issues_cursor", undefined);

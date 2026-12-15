@@ -834,6 +834,51 @@ describe("record: what a pass must not lose, second round (plat-actors)", () => 
   });
   const armed = (access: Repo.ContextAccess) =>
     RecordSql.metaGet(access.context.sql, "armed") !== undefined;
+  /** A diff at `at` that notes one change to wrap.md in its history. */
+  const noted = (at: string) =>
+    full(
+      at,
+      index(at, [wrap], "diff", {
+        entries: [
+          {
+            subject: "issues/wrap.md",
+            sha: at,
+            at: SECOND,
+            author: { name: "Alice", email: "7+alice@noreply.127.0.0.1" },
+            changed: {},
+            body: true,
+            comments: [],
+            created: false,
+          },
+        ],
+        cut: [],
+      }),
+    );
+  const history = (access: Repo.ContextAccess) =>
+    RecordSql.selectHistory(access.context.sql, "issues/wrap.md").map(
+      (e) => e.sha,
+    );
+  /** An engine that answers `record` from `answers` in turn, refusals included. */
+  const answering = (
+    answers: Engine.Answer<CodeRecordAnswer>[],
+    calls: RecordParams[],
+  ): Engine.Port => ({
+    ...noEngine,
+    code<T>(_g: Granted, action: CodeAction, params: Engine.Params) {
+      if (action !== "record")
+        return Promise.reject(new Error("unexpected " + action));
+      calls.push(params as RecordParams);
+      const next = answers.shift();
+      if (next === undefined)
+        return Promise.reject(new Error("no answer scripted"));
+      return Promise.resolve(next as Engine.Answer<T>);
+    },
+  });
+  const refused: Engine.Answer<CodeRecordAnswer> = {
+    ok: false,
+    status: 422,
+    message: "too many branches",
+  };
 
   it("keeps history through a rebuild the engine cut short", async () => {
     const out = await withCollab(async (plain) => {
@@ -877,17 +922,6 @@ describe("record: what a pass must not lose, second round (plat-actors)", () => 
       );
     });
     expect(out).toEqual([B]);
-  });
-
-  it("pins no tips where issues are off", async () => {
-    const out = await withCollab(async (plain) => {
-      const access = withEngine(plain, scripted([full(A, null)], []));
-      push(access, ZERO, A, T0);
-      await RecordOps.compute(access, T0);
-      push(access, A, B, T0 + 10);
-      return RecordSql.metaGet(access.context.sql, "build_tips");
-    });
-    expect(out).toBeUndefined();
   });
 
   it("looks again when a pinned rebuild finds no default branch and the branches have moved", async () => {
@@ -946,13 +980,148 @@ describe("record: what a pass must not lose, second round (plat-actors)", () => 
       await RecordOps.compute(access, T0 + 40);
       const after = {
         pin: RecordSql.metaGet(access.context.sql, "build_tips"),
+        cursor: RecordSql.metaGet(access.context.sql, "issues_cursor"),
         armed: armed(access),
       };
       await RecordOps.compute(access, T0 + 50);
       return after;
     });
     expect(calls[2]?.tips).toEqual([["refs/heads/main", B]]);
-    expect(out).toEqual({ pin: undefined, armed: true });
+    expect(out).toEqual({ pin: undefined, cursor: undefined, armed: true });
     expect(calls[3]?.tips).toEqual([["refs/heads/main", C]]);
+  });
+  it("waits for a push when the engine refuses a rebuild at the branches as they are", async () => {
+    const calls: RecordParams[] = [];
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        answering(
+          [
+            { ok: true, value: full(A, index(A, [wrap])) },
+            {
+              ok: true,
+              value: full(B, index(B, [wrap], { next: "issues/wrap.md" })),
+            },
+            // Refused on a later page only, with no push since.
+            refused,
+          ],
+          calls,
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      push(access, A, B, T0 + 10);
+      await RecordOps.compute(access, T0 + 20);
+      await RecordOps.compute(access, T0 + 30);
+      return {
+        pin: RecordSql.metaGet(access.context.sql, "build_tips"),
+        cursor: RecordSql.metaGet(access.context.sql, "issues_cursor"),
+        armed: armed(access),
+      };
+    });
+    expect(calls[2]).toMatchObject({ issues: { cursor: "issues/wrap.md" } });
+    expect(out).toEqual({
+      pin: JSON.stringify([["refs/heads/main", B]]),
+      cursor: "issues/wrap.md",
+      armed: false,
+    });
+  });
+
+  it("keeps a first build's pin through a refusal", async () => {
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        answering(
+          [
+            {
+              ok: true,
+              value: full(A, index(A, [wrap], { next: "issues/wrap.md" })),
+            },
+            refused,
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      push(access, A, B, T0 + 10);
+      await RecordOps.compute(access, T0 + 20);
+      return {
+        pin: RecordSql.metaGet(access.context.sql, "build_tips"),
+        armed: armed(access),
+      };
+    });
+    expect(out).toEqual({
+      pin: JSON.stringify([["refs/heads/main", A]]),
+      armed: false,
+    });
+  });
+
+  it("keeps history when any page of a rebuild was cut short, and prunes at the next whole one", async () => {
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [wrap])),
+            noted(B),
+            // A rebuild in two pages: the first cut short, the second whole.
+            full(C, index(C, [], { next: "issues/a.md", truncated: true })),
+            full(C, index(C, [], { next: null })),
+            // The next rebuild, in one whole page.
+            full(D, index(D, [], { next: null })),
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      push(access, A, B, T0 + 10);
+      await RecordOps.compute(access, T0 + 20);
+      push(access, B, C, T0 + 30);
+      await RecordOps.compute(access, T0 + 40);
+      await RecordOps.compute(access, T0 + 50);
+      const kept = history(access);
+      push(access, C, D, T0 + 60);
+      await RecordOps.compute(access, T0 + 70);
+      return { kept, pruned: history(access) };
+    });
+    expect(out).toEqual({ kept: [B], pruned: [] });
+  });
+
+  it("forgets a cut-short page when a rebuild starts over for other project branches", async () => {
+    const calls: RecordParams[] = [];
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [wrap])),
+            noted(B),
+            full(C, index(C, [], { next: "issues/a.md", truncated: true })),
+            // A later page read other project branches: the rebuild starts over.
+            full(C, {
+              ...index(C, [], { next: null }),
+              sources: { "refs/heads/plans": C },
+            }),
+            full(C, {
+              ...index(C, [], { next: null }),
+              sources: { "refs/heads/plans": C },
+            }),
+          ],
+          calls,
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      push(access, A, B, T0 + 10);
+      await RecordOps.compute(access, T0 + 20);
+      push(access, B, C, T0 + 30);
+      for (let i = 0; i < 3; i += 1)
+        await RecordOps.compute(access, T0 + 40 + i);
+      return history(access);
+    });
+    expect(calls[4]).toMatchObject({ issues: { cursor: "" } });
+    expect(out).toEqual([]);
   });
 });
