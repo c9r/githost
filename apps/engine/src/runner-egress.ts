@@ -8,9 +8,12 @@
 //   POST /<owner>/<name>/git-upload-pack          its checkout
 // Another dispatch's path is refused whatever token comes with it: a runner has no business there.
 //
-// Two subrequests a request: RunnerDomain is told its runner called, which keeps the Container from
-// being stopped as idle while a job runs (runner-start.ts RUNNER_IDLE_MS), and the call itself, both ways
-// streamed; a redirect is handed back, never followed.
+// At most two subrequests a request: the call itself, both ways streamed (a redirect is handed back,
+// never followed), and, when it was one of the dispatch's own and githost accepted it, telling
+// RunnerDomain, which keeps the Container from being stopped as idle while a job runs (runner-start.ts
+// RUNNER_IDLE_MS). Nothing else counts. A job's code can call this address too: were a refused call or
+// a public repository's checkout enough, a process it left behind could keep its machine for ever.
+// githost refuses a dispatch's token 15 minutes after its last run ends, so its Container stops then.
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 
@@ -52,7 +55,7 @@ async function runnerEgress(
   to: {
     dispatch: string | undefined;
     gateway: string;
-    /** The runner of `dispatch` made a call. */
+    /** The runner of `dispatch` made a call of its own, and githost accepted it. */
     heard: (dispatch: string) => Promise<void>;
     send: (req: Request) => Promise<Response>;
   },
@@ -74,13 +77,7 @@ async function runnerEgress(
     const value = req.headers.get(name);
     if (value !== null) headers.set(name, value);
   }
-  // Before the call, so one that githost is slow to answer counts too; and its failure never costs it.
-  const heard = to.heard(to.dispatch).catch((e: unknown) => {
-    console.error(
-      `runner egress: ${e instanceof Error ? e.message : String(e)}`,
-    );
-  });
-  const sent = to.send(
+  const answer = await to.send(
     new Request(new URL(url.pathname + url.search, to.gateway), {
       method: req.method,
       headers,
@@ -88,7 +85,15 @@ async function runnerEgress(
       redirect: "manual",
     }),
   );
-  const [answer] = await Promise.all([sent, heard]);
+  if (answer.ok && CI.test(url.pathname))
+    try {
+      await to.heard(to.dispatch);
+    } catch (e) {
+      // It never costs the runner its answer: the next call says it again.
+      console.error(
+        `runner egress: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
   return answer;
 }
 

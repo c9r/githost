@@ -117,6 +117,16 @@ void describe("a Container taken up again (resumeContainer)", () => {
       { stale: false },
     );
   });
+
+  void it("leaves the object serving when the Container never answers", async () => {
+    const hangs = {
+      ...outlived("engine@1"),
+      inspect: () => new Promise<never>(() => undefined),
+    };
+    assert.deepEqual(await resumeContainer(hangs, 1000, "engine@2", 10), {
+      stale: false,
+    });
+  });
 });
 
 void describe("a Container's start (container-start.ts)", () => {

@@ -475,8 +475,11 @@ runner's fallback: it needs the runner to start as root, and refuses jobs otherw
 - **One container per dispatch, never shared.** The gateway's Runner Durable Object is named by
   the dispatch id (`ci/runner.ts`, `idFromName(dispatchId)`), so each dispatch gets its own
   container. A re-run is a new dispatch, so a new container. The container sleeps 5 minutes after
-  its last request, and its disk goes with it. A runner with a job counts as asking at least every 30
-  seconds, so a job runs for as long as its timeout allows, and a deploy of githost doesn't end it.
+  its last request, and its disk goes with it. While a step's command runs, the runner reports
+  at least every 30 seconds, so a job runs for as long as its timeout allows, and a deploy of
+  githost doesn't end it. Only reports githost accepts count, so nothing a job leaves behind keeps
+  its container. One thing is missing: the runner doesn't report during its own `actions/checkout`,
+  so one that takes over 5 minutes can be cut off.
 - **The internet, as on GitHub.** A step can install packages, call any service and connect on any
   port. So a job can send out anything its workflow was given, its secrets included, as on GitHub:
   give a workflow only what you'd trust everyone who can change it with. A pull request from a fork

@@ -226,7 +226,7 @@ const EGRESS_ROUTES: readonly Route[] = EGRESS_PATHS.map(
   }),
 );
 
-/** RunnerEgress (runner-egress.ts): a runner Container's calls out: each is told to RunnerDomain (1) and sent to the public origin (1). */
+/** RunnerEgress (runner-egress.ts): a runner Container's calls out: each is sent to the public origin (1), and its own that were accepted are told to RunnerDomain (1). */
 const RUNNER_EGRESS_PATHS: readonly (readonly [Method, string])[] = [
   ["GET", "/api/runner/ci/dispatches/*"],
   ["POST", "/api/runner/ci/dispatches/*"],

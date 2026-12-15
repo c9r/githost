@@ -49,7 +49,7 @@ interface RunnerEgressProps {
   readonly dispatch?: string | undefined;
 }
 
-/** A runner Container's egress (runner-egress.ts): per request, one call to the public origin, and one to say so. */
+/** A runner Container's egress (runner-egress.ts): per request, one call to the public origin, and one to say it was accepted. */
 export class RunnerEgress extends WorkerEntrypoint<
   EngineEnv,
   RunnerEgressProps
