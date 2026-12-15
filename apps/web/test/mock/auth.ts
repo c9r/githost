@@ -40,12 +40,40 @@ export class AccountDomain {
   }
 }
 
-/** auth's service routes: GET /service/signin/info, joining closed. */
+/** An OAuth request as auth reads it back for /connect: `?req=expired` is gone (410). */
+const OAUTH_REQUEST = {
+  clientId: "https://app.example/oauth/client.json",
+  clientName: "<b>Notes</b> app",
+  redirectUri: "https://app.example/callback",
+  scopes: ["mcp"],
+  resource: "http://127.0.0.1/mcp",
+};
+
+/** auth's service routes: sign-in info (joining closed), and OAuth consent's request and answer. */
 export default {
-  fetch(request: Request, env: Env): Response {
-    const path = new URL(request.url).pathname;
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    const path = url.pathname;
     if (request.method === "GET" && path === "/service/signin/info")
       return json(env.SIGN_IN);
+    if (request.method === "GET" && path === "/service/oauth/request")
+      return url.searchParams.get("req") === "expired"
+        ? new Response(
+            JSON.stringify({
+              type: "gone",
+              message: "That request has expired.",
+            }),
+            { status: 410, headers: { "content-type": "application/json" } },
+          )
+        : json(JSON.stringify(OAUTH_REQUEST));
+    if (request.method === "POST" && path === "/service/oauth/consent") {
+      const body = (await request.json()) as { approve: boolean };
+      return json(
+        JSON.stringify({
+          location: `https://app.example/callback?${body.approve ? "code=c1" : "error=access_denied"}`,
+        }),
+      );
+    }
     return new Response("not in the mock", { status: 404 });
   },
 };
