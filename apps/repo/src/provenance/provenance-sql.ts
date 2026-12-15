@@ -7,6 +7,7 @@ import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type * as Refs from "../refs/refs.ts";
 import type * as Repo from "../repo/repo.ts";
+import type * as Provenance from "./provenance.ts";
 
 /** How a commit's stored session came: a push option, the API, or a merge that rewrote it. */
 type Via = "push" | "api" | "rebase" | "squash";
@@ -102,17 +103,6 @@ function selectCommitPushes(
   return new Map(rows.map((r) => [r.oid, fromRow(r, acts)]));
 }
 
-/** What an attach answers: done, or refused with the commits at fault. */
-type AttachResult =
-  | { readonly ok: true; readonly commits: readonly string[] }
-  | {
-      readonly ok: false;
-      readonly status: 403 | 422;
-      readonly type: "forbidden" | "validation";
-      readonly message: string;
-      readonly commits: readonly string[];
-    };
-
 /**
  * Attach `session` to `oids` by API, all or nothing: each must have a recorded push and no session
  * yet, and the caller must be its pusher, that pusher's owner (by id), or a repository admin.
@@ -122,7 +112,7 @@ function attachSessions(
   who: { readonly id: Repo.AccountId | null; readonly admin: boolean },
   oids: readonly string[],
   session: string,
-): AttachResult {
+): Provenance.AttachAnswer {
   const rows = selectCommitPushes(sql, oids);
   const unknown = oids.filter((o) => !rows.has(o));
   if (unknown.length > 0)
@@ -149,7 +139,7 @@ function attachSessions(
         "only the commit's pusher, its owner or a repository admin may attach a session",
       commits: forbidden,
     };
-  const taken = oids.filter((o) => rows.get(o)?.session != null);
+  const taken = oids.filter((o) => (rows.get(o)?.session ?? null) !== null);
   if (taken.length > 0)
     return {
       ok: false,
@@ -164,8 +154,8 @@ function attachSessions(
       session,
       oid,
     );
-  return { ok: true, commits: oids };
+  return { ok: true, session, via: "api", commits: oids };
 }
 
-export type { AttachResult, CommitPush, Via };
+export type { CommitPush, Via };
 export { attachSessions, recordCommits, selectCommitPushes };

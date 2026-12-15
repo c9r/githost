@@ -686,6 +686,73 @@ describe("RepoService POST /git/receive", () => {
     ]);
   });
 
+  it("attaches a session by API to the pusher's commits once, refusing others' and unknown ones by name", async () => {
+    const r = await repository("private");
+    const S = "https://claude.ai/code/session_01Later";
+    const { engine } = fakeEngine((h) => stored(h, { commits: [A] }));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+      engine,
+    );
+    const attach = async (
+      who: Principal,
+      commits: readonly string[],
+    ): Promise<unknown> => {
+      const res = await domain(r.repoId).fetch(
+        "https://repo/provenance/sessions",
+        {
+          method: "POST",
+          headers: {
+            authorization:
+              "Bearer " +
+              (await testSeal({
+                iss: "auth",
+                key: TEST_KEYS.authPrivate,
+                sub: who,
+              })),
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ commits, session: S }),
+        },
+      );
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    expect(await attach(OWNER, [A, B])).toMatchObject({
+      ok: false,
+      status: 422,
+      commits: [B],
+    });
+    expect(await attach(OTHER, [A])).toMatchObject({
+      ok: false,
+      status: 403,
+      commits: [A],
+    });
+    expect(await attach(OWNER, [A.toUpperCase()])).toEqual({
+      ok: true,
+      session: S,
+      via: "api",
+      commits: [A],
+    });
+    expect(await attach(OWNER, [A])).toMatchObject({
+      ok: false,
+      status: 422,
+      commits: [A],
+    });
+    expect(
+      await sql(r.repoId, (s) =>
+        s
+          .exec<{ session: string | null; session_via: string | null }>(
+            "SELECT session, session_via FROM commit_pushes WHERE oid = ?",
+            A,
+          )
+          .one(),
+      ),
+    ).toMatchObject({ session: S, session_via: "api" });
+  });
+
   it("records no session for a person's push without one", async () => {
     const r = await repository("private");
     const { engine } = fakeEngine((h) => stored(h));

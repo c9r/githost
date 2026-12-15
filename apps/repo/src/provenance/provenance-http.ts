@@ -1,4 +1,6 @@
 // The provenance aspect's HTTP surface: can() once at the edge, then one transaction of local SQL.
+// A refusal is an answer (provenance.ts), sent 200, so the front shapes it with its commits.
+import * as ActsSql from "../acts/acts-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
@@ -66,15 +68,7 @@ async function routeProvenance(
       req.session,
     ),
   );
-  if (!result.ok)
-    return json(
-      { type: result.type, message: result.message, commits: result.commits },
-      result.status,
-    );
-  return json(
-    { session: req.session, via: "api", commits: result.commits },
-    201,
-  );
+  return json(result, 200);
 }
 
 export { routeProvenance };
