@@ -1155,8 +1155,16 @@ try {
   await check(
     "the invite-only refusal tells someone with an account how to get in",
     async () => {
-      const f = await signIn("github", "ivy");
+      // With a stale session cookie (expired, signed out elsewhere): the refusal clears it, so
+      // the page shows rather than sending them home.
+      const stale = new Jar();
+      stale.m.set("githost_session", "s-stale");
+      const f = await signIn("github", "ivy", { jar: stale });
       refused(f.to, "invite", "github");
+      expect(
+        !stale.m.has("githost_session"),
+        "the stale session cookie was kept",
+      );
       const html = await (await req("GET", f.to)).text();
       expect(
         html.includes("Already have an account here?") &&

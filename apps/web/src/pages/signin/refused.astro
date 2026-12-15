@@ -7,10 +7,9 @@ import AuthSheet from "../../components/AuthSheet.astro";
 import Button from "../../components/Button.astro";
 import { shownAs } from "../../lib/signin";
 
-if (Astro.locals.session !== null) {
-  const signedIn = await Astro.locals.api.me().then(() => true, () => false);
-  if (signedIn) return Astro.redirect("/", 303);
-}
+// A session cookie is enough to go: the gateway clears a stale one on the way here, so asking who
+// it is would only cost a call.
+if (Astro.locals.session !== null) return Astro.redirect("/", 303);
 const reason = Astro.url.searchParams.get("reason") ?? "";
 const PROVIDER_NAMES: Record<string, string> = { github: "GitHub", google: "Google" };
 const via = PROVIDER_NAMES[Astro.url.searchParams.get("provider") ?? ""] ?? "this provider";
