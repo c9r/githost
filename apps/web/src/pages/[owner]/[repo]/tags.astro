@@ -1,7 +1,7 @@
 ---
 /**
  * Code → Tags: a page of tags, newest commit first, each with its commit, the commit's date and
- * author, and its release if one is published. One API call (GET /api/repos/:repo/tags).
+ * author, and its release if one is published. The repository (2 calls), then a page of tags.
  */
 import DataTable from "../../../components/DataTable.astro";
 import Oid from "../../../components/Oid.astro";
@@ -11,9 +11,12 @@ import Time from "../../../components/Time.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { archivePath, commitPath, plural, releasePath, releasesPath, repoParam, tagsPath, treePath } from "../../../lib/format";
 import { load } from "../../../lib/page";
+import { repoPage } from "../../../lib/repo/page";
 
 const name = repoParam(Astro.params);
 const pageNo = Math.max(1, Number.parseInt(Astro.url.searchParams.get("page") ?? "1", 10) || 1);
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
 const code = await Astro.locals.services.code();
 const data = await load(Astro, () => code.tags(name, { page: pageNo }));
 if (data instanceof Response) return data;
@@ -21,7 +24,7 @@ const { tags, total, perPage } = data;
 const pages = Math.max(1, Math.ceil(total / perPage));
 const at = (p: number) => (p === 1 ? tagsPath(name) : `${tagsPath(name)}?page=${p}`);
 ---
-<Layout title={`Tags · ${name}`} repo={{ name, tab: "code", code: "tags" }}>
+<Layout title={`Tags · ${name}`} repo={{ name, tab: "code", code: "tags", detail: found.detail, openPulls: found.openPulls }}>
   <PageHeader title="Tags" named><Fragment slot="description">{plural(total, "tag")}{pages > 1 && ` · page ${pageNo} of ${pages}`} · <a href={releasesPath(name)}>Releases</a></Fragment></PageHeader>
   {total === 0 ? (
     <div class="empty stack"><p>No tags yet. A writer pushes one (<code>git push origin v1.0.0</code>) or publishes a release.</p></div>

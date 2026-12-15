@@ -67,7 +67,7 @@ const raw = rawPath(name, ref, path);
 // Images are shown as images: the raw route serves them as what they are (and nothing else).
 const image = /\.(png|jpe?g|gif|webp|avif|svg|ico)$/i.test(path);
 ---
-<Layout title={`${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo }}>
+<Layout title={`${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo, openPulls: found.openPulls }}>
   <div class="stack">
     <RefBar repo={name} current={current} ref={shown} branches={refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name))} tags={refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name))} defaultBranch={repo.defaultBranch} href={(r) => blobPath(name, r, path)} all={branchesPath(name)} allTags={tagsPath(name)} capped={capped} path={path} title={!titled}>
       {canWatch && <WatchButton repo={name} glob={fileGlob(path)} ref={on} base={base} watching={findWatch(watches, fileGlob(path), on, base) !== undefined} what={path} />}
