@@ -17,6 +17,7 @@ import type { Instance } from "../scripts/selfhost/instance.ts";
 import { RESOURCES } from "./all-resources.ts";
 import type { WorkerInstance, WorkerResources } from "./resources.ts";
 import {
+  PENDING,
   QUEUES,
   WORKERS,
   edgesIn,
@@ -29,14 +30,6 @@ import {
 const ROOT = resolve(import.meta.dirname, "..");
 const scratch = mkdtempSync(join(tmpdir(), "githost-workers-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
-
-/**
- * Workers whose package doesn't build through config/worker-config.ts yet, each with what moves it
- * there. The list may only shrink.
- */
-const PENDING: ReadonlyMap<Role, string> = new Map([
-  ["web", "the web port moves apps/web's Astro config onto workerConfig"],
-]);
 
 interface Binding {
   readonly type: string;
