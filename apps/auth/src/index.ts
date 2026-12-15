@@ -3,6 +3,7 @@
 // PUBLIC_ROUTES: sign-in, OAuth, billing). Its cron runs the sweep of abandoned joins; its queue
 // handler takes what repo tells Account (lib's Inbound), each queue to its consumer.
 import * as Inbound from "@githost/lib/inbound";
+import { queueNamed } from "@githost/lib/queue-name";
 import type { MessageBatch } from "@cloudflare/workers-types";
 import { consumeMemberLeft } from "./agents/agents-queue.ts";
 import { consumeUsageNotice } from "./notice/notice-queue.ts";
@@ -16,6 +17,14 @@ import { sweepJoins } from "./signin/signin-sweep.ts";
 
 export { AccountDomain };
 
+/** The queues auth consumes, as the code names them; an instance's carry its prefix (queueNamed). */
+const CONSUMED = [
+  Inbound.WAKE_QUEUE,
+  Inbound.SESSION_MOVED_QUEUE,
+  Inbound.MEMBER_LEFT_QUEUE,
+  Inbound.USAGE_NOTICE_QUEUE,
+] as const;
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (new URL(request.url).pathname.startsWith("/service/"))
@@ -24,7 +33,7 @@ export default {
   },
   // resources.ts `queues.consumers`: each batch to its queue's consumer.
   async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {
-    switch (batch.queue) {
+    switch (queueNamed(batch.queue, CONSUMED)) {
       case Inbound.WAKE_QUEUE:
         return await consumeWakes(env, batch);
       case Inbound.SESSION_MOVED_QUEUE:

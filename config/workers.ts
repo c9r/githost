@@ -103,6 +103,9 @@ export const WORKERS: readonly WorkerSpec[] = [
     role: "api",
     dir: "apps/api",
     defines: [],
+    // On the instance's own host: gh, which calls <host>/api/v3 and <host>/api/graphql for any host
+    // but github.com; and the CI runner, which reports to the address it clones from.
+    apex: ["/api/v3", "/api/v3/*", "/api/graphql", "/api/runner/*"],
     // api.<host> in production; the acceptance interface is the local serve's alone.
     local: [
       "/api",

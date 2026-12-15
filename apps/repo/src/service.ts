@@ -7,6 +7,7 @@ import { engineDomain, engineService } from "@githost/engine/client";
 import type { DomainResponse, DomainStub } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
+import { queueNamed } from "@githost/lib/queue-name";
 import { nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "./cloudflare.ts";
 import {
@@ -68,7 +69,11 @@ async function routeService(
     case "code":
       return await routeCodeService({ ...routing, path }, ports.engine);
     case "git":
-      return await routeGitService({ ...routing, path }, ports.engine, ports.hooks);
+      return await routeGitService(
+        { ...routing, path },
+        ports.engine,
+        ports.hooks,
+      );
     case "reads":
       return await routeReadsService({ ...routing, path }, ports);
     case "rank":
@@ -168,6 +173,9 @@ async function handleRepoService(
   }
 }
 
+/** The queues repo consumes, as the code names them; an instance's carry its prefix (queueNamed). */
+const CONSUMED = ["githost-pack-jobs", "githost-hook-deliveries"] as const;
+
 class RepoService extends WorkerEntrypoint<Env> {
   override async fetch(request: Request): Promise<Response> {
     // Resolved only when the reads call their child: nothing else needs it.
@@ -195,13 +203,15 @@ class RepoService extends WorkerEntrypoint<Env> {
 
   /** The queues repo consumes (routes.ts's CONSUMERS), by name. */
   override async queue(batch: MessageBatch<unknown>): Promise<void> {
-    switch (batch.queue) {
+    switch (queueNamed(batch.queue, CONSUMED)) {
       case "githost-pack-jobs":
         return await PackJobs.processBatch(this.env, batch);
       case "githost-hook-deliveries":
         return await HookDeliveries.processBatch(this.env, batch);
       default:
-        console.warn("repo: no consumer for queue " + batch.queue);
+        // Retried, so nothing is lost, and dead-lettered past the limit; returning would ack it.
+        console.error("repo: no consumer for queue " + batch.queue);
+        batch.retryAll();
     }
   }
 }

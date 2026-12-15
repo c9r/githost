@@ -6,7 +6,8 @@
 //
 // `pushhooks/pushed`, one update: the engine's change lists when a matched hook reads paths (1),
 // the leaf's /pushed (1), then the notices' logins (directory 1) and who of them may read
-// (the Tenant's roles, ≤ 4 pages of 64): ≤ 7. A transient engine failure schedules the update
+// (the Tenant's roles, ≤ 4 pages of 64); the pusher's login (directory 1) when the write had none at
+// hand (the merge queue's): ≤ 8. A transient engine failure schedules the update
 // again, up to PUSHED_TRIES; the last records the runs as failed, so the hook's owner sees it.
 //
 // Effects: a notice goes to each named reader's Inbox (subject Hook, reason `hook`); a comment on
@@ -62,7 +63,8 @@ interface PushedMessage {
   readonly old: string;
   readonly new: string;
   readonly pusher: {
-    readonly name: string;
+    /** Null: the write had no login at hand; the reaction asks the directory. */
+    readonly name: string | null;
     readonly kind: string;
     readonly accountId: number | null;
     readonly ownerId: number | null;
@@ -71,6 +73,11 @@ interface PushedMessage {
   /** This try, from 1. */
   readonly attempt: number;
 }
+
+/** An update whose pusher has been named. */
+type NamedUpdate = PushedMessage & {
+  readonly pusher: { readonly name: string };
+};
 
 interface CommentFileMessage {
   readonly type: "pushhooks/comment-file";
@@ -81,7 +88,7 @@ interface CommentFileMessage {
   /** The issue file, as it was when the hook ran. */
   readonly path: string;
   readonly body: string;
-  readonly pusher: PushedMessage["pusher"];
+  readonly pusher: NamedUpdate["pusher"];
 }
 
 type PushHooksMessage = PushedMessage | CommentFileMessage;
@@ -120,7 +127,7 @@ function refMoved(
       old: c.old,
       new: c.new,
       pusher: {
-        name: write.login ?? "anonymous",
+        name: write.login ?? null,
         kind: write.kind === "agent" ? "agent" : "user",
         accountId: write.by?.accountId ?? null,
         ownerId: write.by?.ownerId ?? null,
@@ -169,10 +176,24 @@ function pullsOf(
 
 type SqlStorageLike = Repo.Context["sql"];
 
+/** The update with its pusher's login: as the write gave it, else the directory's (1). */
+async function named(
+  context: Repo.Context,
+  m: PushedMessage,
+): Promise<NamedUpdate> {
+  const { name, accountId } = m.pusher;
+  const login =
+    name ??
+    (accountId === null
+      ? undefined
+      : (await context.ports.directory.logins([accountId])).get(accountId));
+  return { ...m, pusher: { ...m.pusher, name: login ?? "anonymous" } };
+}
+
 /** Run the update's hooks: the engine (when a hook reads paths), then the leaf. Throws only when the engine can't read the push. */
 async function react(
   context: Repo.Context,
-  m: PushedMessage,
+  m: NamedUpdate,
   reg: Registration,
   code: string,
   hooks: readonly number[],
@@ -324,7 +345,7 @@ interface FileComment {
  */
 function apply(
   access: Repo.ContextAccess,
-  m: PushedMessage,
+  m: NamedUpdate,
   runs: readonly CheckedReaction[],
   readers: ReadonlyMap<string, number>,
   bundle: string | null,
@@ -430,7 +451,7 @@ async function receiveCommentFile(
 /** One effect; null when it applied, else what couldn't be done. */
 function applyEffect(
   access: Repo.ContextAccess,
-  m: PushedMessage,
+  m: NamedUpdate,
   hook: string,
   i: number,
   e: Effect,
@@ -531,8 +552,13 @@ async function receivePushed(
   );
   if (hooks.length === 0) return;
   let runs: CheckedReaction[];
+  let update: NamedUpdate = {
+    ...m,
+    pusher: { ...m.pusher, name: m.pusher.name ?? "anonymous" },
+  };
   try {
-    runs = await react(context, m, reg, stored.code, hooks);
+    update = await named(context, m);
+    runs = await react(context, update, reg, stored.code, hooks);
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
     if (m.attempt < PUSHED_TRIES) {
@@ -563,12 +589,12 @@ async function receivePushed(
     r.effects.flatMap((e) => (e.kind === "notify" ? e.to : [])),
   );
   try {
-    readers = await readersOf(context, logins, m.pusher.name);
+    readers = await readersOf(context, logins, update.pusher.name);
   } catch (error) {
     // Notices to people githost couldn't check go to no one; the rest still applies.
     console.error("pushhooks/pushed: readers", error);
   }
-  apply(access, m, runs, readers, reg.bundle);
+  apply(access, update, runs, readers, reg.bundle);
 }
 
 function receivePushHooksMessage(
@@ -589,7 +615,7 @@ const pushHooksPolicies: Queue.Policies<PushHooksMessage> = {
   "pushhooks/pushed": {
     kind: "must-not-be-lost",
     why: "A `pushed` hook's reaction to one ref update, off the write that moved it: the engine's change lists, the leaf's /pushed, the notices' readers, then its effects applied once per hook. Records a failure on the hook's runs and schedules its own retry; never throws.",
-    cost: 3 + 4,
+    cost: 4 + 4,
   },
   "pushhooks/comment-file": {
     kind: "must-not-be-lost",

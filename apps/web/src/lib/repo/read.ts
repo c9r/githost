@@ -182,9 +182,7 @@ export async function readRepo(s: Services, handle: string): Promise<RepoRead> {
         : "refs/heads/" + view.repo.defaultBranch,
     createdAt: view.repo.createdAt,
     protected: [...view.protectedRefs],
-    // Who holds a role is shown only to those inside (repo's `inside`): someone reading only
-    // because the repository is public or internal holds none.
-    grants: view.inside ? [] : null,
+    inside: view.inside,
     record: view.record,
     // For an administrator, the payer's warnings (repo reads them from its Tenant); else none.
     ...(view.usage === null ? {} : { plan_warnings: planWarnings(view.usage) }),

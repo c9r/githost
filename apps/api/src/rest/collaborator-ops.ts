@@ -154,7 +154,16 @@ async function roleOfLogin(
   // The viewer reads the repository by a grant, or by its openness: the granted-only read leaves
   // the latter out, so a viewer with no granted role is asked again only through GET / below.
   const viewerRank = roleOf(viewer);
-  if (viewerRank < 0) await deps.repo.get({ repoId: repo.id });
+  if (viewerRank < 0) {
+    const view = await deps.repo.get({ repoId: repo.id });
+    // Roles are asked as the caller, never as the visitor its token or grant leaves it here.
+    if (view.visitor === true)
+      throw new HttpError({
+        status: 403,
+        type: "forbidden",
+        message: "This token or grant doesn't include this repository",
+      });
+  }
   if (account === undefined) throw notFound();
   if (!readers && account.id !== viewer && viewerRank < rankOf("write"))
     throw new HttpError({

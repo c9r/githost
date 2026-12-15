@@ -1438,12 +1438,47 @@ try {
           { auth: `Bearer ${ada.token}`, body: { permission: "push" } },
         );
         const assigned = heard("Warm the cache");
-        await api("POST", `/api/v3/repos/${repo.full_name}/issues`, {
+        const issues = `/api/v3/repos/${repo.full_name}/issues`;
+        const asked = Date.now();
+        const warm = await api<{ number: number }>("POST", issues, {
           auth: `Bearer ${ada.token}`,
           body: { title: "Warm the cache", assignees: [agent.login] },
         });
         const line = await assigned;
+        const took = Date.now() - asked;
         expect(line.includes("assigned to you"), `no reason: ${line}`);
+        // An agent with nothing else to do is waiting for this.
+        expect(took < 10_000, `the assignment took ${String(took)} ms`);
+        console.log(
+          `INFO an assignment reached the session in ${String(took)} ms`,
+        );
+        // Acknowledged but never opened (it may read the file with git), then commented on with no
+        // mention: it still hears, and hears how many.
+        const comments = heard("Warm the cache");
+        for (const body of ["Start with the index.", "Then the packs."])
+          await api("POST", `${issues}/${String(warm.number)}/comments`, {
+            auth: `Bearer ${ada.token}`,
+            body: { body },
+          });
+        const talk = await comments;
+        expect(talk.includes("2 comments"), `not what changed: ${talk}`);
+        const after = heard("Warm the cache");
+        await api("POST", `${issues}/${String(warm.number)}/comments`, {
+          auth: `Bearer ${ada.token}`,
+          body: { body: "And log it." },
+        });
+        const more = await after;
+        expect(more.includes("1 comment"), `not only what's new: ${more}`);
+        // Taken back before it settled: never heard of.
+        const mistake = await api<{ number: number }>("POST", issues, {
+          auth: `Bearer ${ada.token}`,
+          body: { title: "Wrong one", assignees: [agent.login] },
+        });
+        await api("PATCH", `${issues}/${String(mistake.number)}`, {
+          auth: `Bearer ${ada.token}`,
+          body: { assignees: [] },
+        });
+        await new Promise((done) => setTimeout(done, 5_000));
         // Acknowledged: nothing is left to offer.
         const left = await s.client.callTool({
           name: "take_delivery",
@@ -5816,7 +5851,7 @@ try {
           .html;
         const line = /Written by[\s\S]{0,8000}?<\/p>/.exec(html)?.[0] ?? "";
         const said =
-          /<a href="\/acceptance\/brd\/projects\/launch">(\d+) cards? changed since<\/a>/.exec(
+          /<a href="\/acceptance\/brd\/projects\/launch"[^>]*>(\d+) cards? changed since<\/a>/.exec(
             line,
           );
         const since = said === null ? 0 : Number(said[1]);
@@ -5888,17 +5923,20 @@ try {
       expect(
         /Part of\s*<a href="\/acceptance\/brd\/issues\/launch\/issues\/goal\.md"[^>]*>Ship the docs<\/a>/.test(
           kid.html,
-        ) &&
-          /launch\/issues\/gone\.md<\/code>\s*<span[^>]*>\(not found\)/.test(
-            stray.html,
-          ),
-        "a child names the issue it's part of; a parent that isn't there reads as its path, not found",
+        ) && />gone\.md<\/code>\s*<span[^>]*>\(not found\)/.test(stray.html),
+        "a child names the issue it's part of; a parent that isn't there reads as written, not found",
       );
       const gv = await audit(issue, g.html);
       expect(gv.length === 0, gv.join("\n    "));
+      // Each write below carries the blob its form on the page shows, as a browser posts it.
+      const baseIn = (html: string, from: string) =>
+        /name="base" value="([0-9a-f]+)"/.exec(
+          html.slice(Math.max(0, html.indexOf(from))),
+        )?.[1] ?? "";
       const closed = await b.post(issue, {
         markdown: "Landed the start page; timed it **twice**.",
         action: "close",
+        base: baseIn(g.html, ">Children</h2>"),
       });
       const c = await b.get(closed.location ?? issue);
       // githost indexes its own commit in the call that makes it (noteCommitted): the page the
@@ -5939,6 +5977,7 @@ try {
       const saved = await b.post(issue, {
         action: "edit-comment",
         entry,
+        base: baseIn(ed.html, 'class="comment-edit"'),
         markdown: "Landed the start page; timed it three times.",
       });
       const afterEdit = await b.get(saved.location ?? issue);
@@ -5958,7 +5997,11 @@ try {
       );
       const dv = await audit(`${issue}?delete-comment`, del.html);
       expect(dv.length === 0, dv.join("\n    "));
-      const gone = await b.post(issue, { action: "delete-comment", entry });
+      const gone = await b.post(issue, {
+        action: "delete-comment",
+        entry,
+        base: baseIn(del.html, "Delete this comment?"),
+      });
       const afterDelete = await b.get(gone.location ?? issue);
       expect(
         gone.status === 303 &&
@@ -5974,7 +6017,7 @@ try {
         "a card on the board opens its issue page",
       );
       // On the board, a card names the goal it's part of under its title, and a goal says how
-      // many of its children are done; a parent that isn't there reads as its path, not found.
+      // many of its children are done; a parent that isn't there reads as written, not found.
       const goalCard = fromBoard.html.slice(
         fromBoard.html.indexOf(">Ship the docs</a>"),
       );
@@ -5983,7 +6026,7 @@ try {
           /1 of 2<span[^>]*> done/.test(
             goalCard.slice(0, goalCard.indexOf("</li>")),
           ) &&
-          /Part of <code[^>]*>launch\/issues\/gone\.md<\/code> \(not found\)/.test(
+          /Part of <code[^>]*>gone\.md<\/code> \(not found\)/.test(
             fromBoard.html,
           ),
         `cards name their parent and a goal its progress: ${/<span class="board-progress[\s\S]*?<\/span><\/span>/.exec(fromBoard.html)?.[0].replace(/<[^>]*>/g, "") ?? "no progress"}`,
@@ -6144,9 +6187,16 @@ try {
         !outsider.html.includes("Convert to issue"),
         "someone signed out gets no Convert to issue",
       );
+      // As the form posts it: with the blob the page showed, which the page refuses to do without.
+      const base =
+        /<form[^>]*class="convert"[^>]*>[\s\S]*?name="base" value="([0-9a-f]+)"/.exec(
+          r.html,
+        )?.[1];
+      expect(base !== undefined, "the form carries the blob the page showed");
       const made = await b.post(page, {
         action: "promote",
         item: "Write the copy",
+        base: base ?? "",
       });
       const back = await b.get(made.location ?? page);
       expect(
@@ -6738,7 +6788,7 @@ try {
       );
       const confirm = await b.get(`${at}?confirm=revoke`);
       expect(
-        confirm.html.includes("Yes, revoke access"),
+        confirm.html.includes("Revoke ada-keys</"),
         "no confirmation step",
       );
       const v = await audit(`${at}?confirm=revoke`, confirm.html);
@@ -7525,7 +7575,7 @@ try {
   );
 
   await check(
-    "repository access: add an agent limited to refs, change its role, remove it through Confirm; axe-clean",
+    "repository access: add an agent limited to refs and folders, change its role without lifting either, remove it through Confirm; axe-clean",
     async () => {
       const page = "/ada/e2e-new/settings/access";
       const r = await b.get(`${page}?add=1`);
@@ -7540,6 +7590,7 @@ try {
         login: "ada/ada-bot",
         permission: "push",
         patterns: "refs/heads/bot/*",
+        paths: "docs/",
       });
       expect(
         add.status === 303 && add.location!.includes("done="),
@@ -7549,14 +7600,15 @@ try {
       const rowOf = (html: string) =>
         html
           .split('<li class="ac-row')
-          .find((r) => r.includes(">ada-bot<"))
+          .find((r) => r.includes(">ada/ada-bot<"))
           ?.split("</li>")[0] ?? "";
       const row = rowOf(list.html);
       expect(
         row.includes("Write") &&
           row.includes("limited to") &&
           row.includes(">branches under bot/<") &&
-          row.includes("refs/heads/bot/*"),
+          row.includes("refs/heads/bot/*") &&
+          /changing only <code[^>]*>docs\/<\/code>/.test(row),
         `ada-bot isn't listed as Write, limited to branches under bot/: ${row
           .replace(/<[^>]+>/g, " ")
           .replace(/\s+/g, " ")
@@ -7564,9 +7616,28 @@ try {
       );
       const edit = await b.get(`${page}?edit=ada%2Fada-bot`);
       expect(
-        edit.html.includes("Change ada-bot") &&
+        edit.html.includes("Change ada/ada-bot") &&
           edit.html.includes("refs/heads/bot/*</textarea>"),
         "no change form, or it lost the patterns",
+      );
+      // What the form shows is what saving sends: a new role keeps both limits, at the API too.
+      const field = (name: string) =>
+        new RegExp(`name="${name}"[^>]*>([^<]*)</textarea>`).exec(
+          edit.html,
+        )?.[1] ?? "";
+      await b.post(page, {
+        action: "change",
+        login: "ada/ada-bot",
+        permission: "maintain",
+        patterns: field("patterns"),
+        paths: field("paths"),
+      });
+      const kept = rowOf((await b.get(page)).html);
+      expect(
+        kept.includes("Maintain") &&
+          kept.includes(">branches under bot/<") &&
+          /changing only <code[^>]*>docs\/<\/code>/.test(kept),
+        "changing the role lifted a limit",
       );
       v = await audit(`${page}?edit=ada%2Fada-bot`, edit.html);
       expect(v.length === 0, v.join("\n    "));
@@ -7581,7 +7652,20 @@ try {
         rowOf((await b.get(page)).html).includes("Read"),
         "the role didn't change to Read",
       );
-      const c = await b.get(`${page}?confirm=remove&login=ada-bot`);
+      // The Access panel beside the files lists who is added directly.
+      for (const at of ["/ada/e2e-new", "/ada/e2e-new/tree"]) {
+        const side = await b.get(at);
+        const panel =
+          side.html.split('id="access-h"')[1]?.split("</section>")[0] ?? "";
+        expect(
+          />(ada\/)?ada-bot</.test(panel) && panel.includes("reader"),
+          `${at}: the Access panel doesn't list ada-bot as a reader: ${panel
+            .replace(/<[^>]+>/g, " ")
+            .replace(/\s+/g, " ")
+            .slice(0, 300)}`,
+        );
+      }
+      const c = await b.get(`${page}?confirm=remove&login=ada%2Fada-bot`);
       expect(c.html.includes("Yes, remove access"), "no confirmation");
       const rm = await b.post(page, { action: "remove", login: "ada/ada-bot" });
       expect(
@@ -8357,7 +8441,6 @@ try {
         "/notifications",
         "/repos",
         "/new",
-        "/ada",
       ]) {
         const r = await out.get(path);
         expect(

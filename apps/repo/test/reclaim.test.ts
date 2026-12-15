@@ -18,6 +18,7 @@ import { reclaimPick } from "../src/packs/plan.ts";
 import * as ReclaimOps from "../src/packs/reclaim-ops.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import { listPack } from "./fixtures/packs.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -111,7 +112,7 @@ async function repository(
   await inRepo(repoId, (context) => {
     context.storage.transactionSync(() => {
       for (const key of keys)
-        PacksSql.insert(
+        listPack(
           context.sql,
           {
             key,
@@ -122,7 +123,6 @@ async function repository(
             cut: null,
             merged: null,
           },
-          null,
           1,
         );
       context.sql.exec(
@@ -566,7 +566,7 @@ describe("reclaim", () => {
       c.storage.transactionSync(() => {
         PacksSql.deletePack(c.sql, older);
         PacksSql.insertGarbage(c.sql, older, PacksSql.REPACKED, Date.now());
-        PacksSql.insert(
+        listPack(
           c.sql,
           {
             key: out,
@@ -577,7 +577,6 @@ describe("reclaim", () => {
             cut: null,
             merged: [older],
           },
-          null,
           Date.now(),
         );
       });
@@ -730,12 +729,12 @@ describe("reclaim", () => {
     await inRepo(9210, (c) => {
       c.storage.transactionSync(() => {
         PacksSql.clearWork(c.sql, "reclaim");
-        PacksSql.insert(c.sql, pack("r9210/2-clean.pack", 0), null, 2);
+        listPack(c.sql, pack("r9210/2-clean.pack", 0), 2);
         JobsOps.noteInsert(c.sql, 2);
       });
       expect(PacksSql.selectWork(c.sql, "reclaim")).toBe(undefined);
       c.storage.transactionSync(() => {
-        PacksSql.insert(c.sql, pack("r9210/3-overlap.pack", 1), null, 3);
+        listPack(c.sql, pack("r9210/3-overlap.pack", 1), 3);
         JobsOps.noteInsert(c.sql, 3);
       });
       // Never scanned: due a day after the epoch, so at once; after a scan, a day after it.

@@ -134,6 +134,18 @@ void describe("strangers' pages", () => {
     );
     deepStrictEqual(seen, ["https://h.example/a/b"]);
     strictEqual(pagesEntrypoint({}), null);
+    // A redirect comes back as it is: followed here, the sign-in page would show at the page asked for.
+    let redirect = "";
+    const asks = pagesEntrypoint({
+      Pages: {
+        fetch: (r: Request) => {
+          redirect = r.redirect;
+          return Promise.resolve(new Response(null, { status: 303 }));
+        },
+      },
+    });
+    const sent = await asks?.fetch(new Request("https://githost.example/a/b"));
+    deepStrictEqual([redirect, sent?.status], ["manual", 303]);
     strictEqual(pagesEntrypoint(undefined), null);
   });
 });

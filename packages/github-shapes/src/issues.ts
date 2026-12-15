@@ -57,6 +57,8 @@ export interface MilestoneFacts {
 
 /** Issues.Val: an issue, or a pull request's issue part. */
 export interface IssueFacts {
+  /** The file it is, for an issue file (docs/api/issues.md, "Numbers for issue files"). */
+  readonly file?: FileFacts | undefined;
   readonly number: number;
   readonly title: string;
   readonly body: string;
@@ -81,8 +83,16 @@ export interface IssueFacts {
   readonly closedBy: ActorFacts | null;
 }
 
+/** Issues.File, the parts shown. */
+export interface FileFacts {
+  readonly path: string;
+  readonly branch: string | null;
+  readonly truncated: boolean;
+}
+
 /** Issues.CommentVal. */
 export interface CommentFacts {
+  readonly file?: FileFacts | undefined;
   readonly commentId: number;
   readonly issue: number;
   readonly author: ActorFacts;
@@ -146,6 +156,18 @@ export function milestoneShape(s: Shaping, m: MilestoneFacts) {
  * GitHub's issue. A pull request's issue part gets its `pull_request` block; `mergedAt` is the
  * pull's merge time (Repo keeps it on the pull, not its issue part), null when not merged.
  */
+/** Ours: the file an issue or a comment is; `truncated` only when its body here is cut short. */
+const githostFile = (f: FileFacts | undefined) =>
+  f === undefined
+    ? {}
+    : {
+        githost: {
+          path: f.path,
+          branch: f.branch,
+          ...(f.truncated ? { truncated: true } : {}),
+        },
+      };
+
 export function issueShape(
   s: Shaping,
   i: IssueFacts,
@@ -163,7 +185,10 @@ export function issueShape(
     labels_url: `${url}/labels{/name}`,
     comments_url: `${url}/comments`,
     events_url: `${url}/events`,
-    html_url: `${page}/${i.isPull ? "pull" : "issues"}/${i.number}`,
+    html_url:
+      i.file === undefined
+        ? `${page}/${i.isPull ? "pull" : "issues"}/${i.number}`
+        : `${page}/issues/${i.file.path.split("/").map(encodeURIComponent).join("/")}`,
     number: i.number,
     state: i.state,
     state_reason: i.stateReason,
@@ -195,6 +220,7 @@ export function issueShape(
     closed_by: i.closedBy === null ? null : actor(s, i.closedBy),
     author_association: "COLLABORATOR",
     reactions: reactionsShape(url, i.reactions),
+    ...githostFile(i.file),
   };
 }
 
@@ -213,5 +239,6 @@ export function commentShape(s: Shaping, m: CommentFacts) {
     updated_at: iso(m.updatedAt ?? m.createdAt),
     author_association: "COLLABORATOR",
     reactions: reactionsShape(url, m.reactions),
+    ...githostFile(m.file),
   };
 }

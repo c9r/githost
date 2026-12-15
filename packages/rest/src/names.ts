@@ -38,9 +38,10 @@ export function signedIn(deps: Deps): Viewer {
 }
 
 /**
- * A repository by `owner/name` (an old name too) that the caller reads: the directory's row, once
- * the Repo has answered, so its not-found covers one the caller can't read and rest never decides
- * visibility. 2 calls.
+ * A repository by `owner/name` (an old name too) that the caller reads, for what is the caller's own
+ * about it (its notifications, its subscription): the directory's row, once the Repo has answered,
+ * so its not-found covers one the caller can't read and rest never decides visibility. 403 where
+ * the caller's token or grant leaves it out and it's only read as a visitor's. 2 calls.
  */
 export async function readableRepo(
   deps: Deps,
@@ -49,7 +50,13 @@ export async function readableRepo(
 ): Promise<DirectoryRepo> {
   const d = await repoByName(deps.directory, owner, name);
   if (d === undefined) throw notFound();
-  await deps.repo.get({ repoId: d.id });
+  const view = await deps.repo.get({ repoId: d.id });
+  if (view.visitor === true)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "This token or grant doesn't include this repository",
+    });
   return d;
 }
 

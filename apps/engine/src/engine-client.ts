@@ -457,7 +457,8 @@ export const engineDomain: Pick<
       key: v.key,
       objects: n(v.objects),
       bytes: n(v.bytes),
-      duplicates: n(v.duplicates),
+      // Silent, it's counted as some, as `received` does.
+      duplicates: v.duplicates === undefined ? 1 : n(v.duplicates),
       commits: isStrings(v.commits) ? v.commits : [],
       fastForward: v.fastForward === true,
       forgotten: forgottenOf(res),

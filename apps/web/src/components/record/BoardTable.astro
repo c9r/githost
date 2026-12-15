@@ -24,7 +24,7 @@ import Menu from "../Menu.astro";
 import Time from "../Time.astro";
 import Due from "./Due.astro";
 import { repoPath } from "../../lib/format";
-import { closedOf, inOrder, titleOf } from "../../lib/board-order";
+import { closedOf, inOrder, markOf, titleOf } from "../../lib/board-order";
 import { issueFilePath, type Board, type Card } from "../../lib/record";
 import type { BoardPage, Group } from "../../lib/board-page";
 import { fieldOf, sortCards, sortWords, type FieldKey, type SortBy } from "../../lib/table-fields";
@@ -160,7 +160,7 @@ let n = 0;
                     if (f === "assignees") return (
                       <td class="bt-c bt-assignees small" title={people.join(", ")}>
                         <span class="bt-who">
-                          {people.length > 0 ? people.slice(0, 2).map((a) => <span class="bt-person"><IdentityMark name={a} size={16} /><span>{a}</span></span>) : <span class="muted bt-none">No one</span>}
+                          {people.length > 0 ? people.slice(0, 2).map((a) => <span class="bt-person"><IdentityMark {...markOf(a, k.assignee_accounts?.[a])} size={16} /><span>{a}</span></span>) : <span class="muted bt-none">No one</span>}
                           {people.length > 2 && <span class="muted">+{people.length - 2}</span>}
                         </span>
                       </td>
@@ -260,7 +260,7 @@ let n = 0;
   .bt-labels-in { display: flex; flex-wrap: wrap; gap: var(--space-1); }
   .bt-prog { display: inline-flex; align-items: center; gap: var(--space-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .bt-prog-bar { display: block; flex: none; width: 3rem; height: 6px; border: 1px solid var(--border-default); border-radius: 3px; overflow: clip; }
-  .bt-prog-bar > span { display: block; height: 100%; background: var(--fg-success, var(--fg-accent)); }
+  .bt-prog-bar > span { display: block; height: 100%; background: var(--fg-done); }
   .bt-num { text-align: end; }
   /* Figures and times align right, their heads with them; words align left. */
   .btable :is(td, th).bt-updated, .btable :is(td, th).bt-num { text-align: end; }

@@ -622,6 +622,13 @@ function repoAnswer(s: Sent): Answer {
       status: 200,
       body: { file: { path: "issues/a.md", oid: "f".repeat(40) } },
     };
+  if (s.path === "/issues/7/promote")
+    return { status: 201, body: { number: 12, path: null, commit: null } };
+  if (s.path === "/issues/8/promote")
+    return {
+      status: 201,
+      body: { number: 13, path: "issues/do-it.md", commit: "c".repeat(40) },
+    };
   if (s.path === "/record/promote")
     return {
       status: 201,
@@ -1365,6 +1372,49 @@ describe("the issue tools", () => {
       "repo",
       "directory",
     ]);
+  });
+
+  it("issue answers an issue file's number: its file, its names as written, its File notification read", async () => {
+    const file = {
+      path: "issues/flaky.md",
+      branch: null,
+      author: "Mona L.",
+      assignees: ["scout", "someone-else"],
+      truncated: true,
+    };
+    const w = fakeWorld({
+      repo: (s) => {
+        const answer = repoAnswer(s);
+        return s.path.startsWith("/issues/7/page")
+          ? {
+              ...answer,
+              body: {
+                ...Object(answer.body),
+                issue: {
+                  ...ISSUE,
+                  author: { accountId: 0, ownerId: null },
+                  file,
+                },
+              },
+            }
+          : answer;
+      },
+    });
+    const r = await callTool(w, w.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    expect(at(r.body, "result", "structuredContent", "issue")).toMatchObject({
+      number: 7,
+      file: "issues/flaky.md",
+      truncated: true,
+      // Neither the author nor one assignee has an account here: they're named as git and the file do.
+      author: "Mona L.",
+      assignees: ["scout", "someone-else"],
+    });
+    expect(w.repoCalls()[3]?.body).toEqual({
+      subjects: [{ repoId: 501, type: "File", number: 7, path: null }],
+    });
   });
 
   it("open_issue sends assignees and @mentions as account ids, a bare name as the owner's agent", async () => {
@@ -2478,14 +2528,41 @@ describe("board, schema, promote, overlaps, session", () => {
     expect(at(r.body, "result", "structuredContent", "subject")).toBe(
       "file:issues/do-it.md",
     );
-    const db = fakeWorld({ repo: repoAnswer });
-    const refused = await callTool(db, db.accounts.agent.token, "promote", {
-      repo: "mona/kiosk",
-      subject: "issue:7",
-      item: "Do it",
+  });
+
+  it("promote takes an issue by number in one write, whichever kind holds it", async () => {
+    const promoted = async (subject: string) => {
+      const w = fakeWorld({ repo: repoAnswer });
+      const r = await callTool(w, w.accounts.agent.token, "promote", {
+        repo: "mona/kiosk",
+        subject,
+        item: "Do it",
+        markdown: "For @mona",
+      });
+      return {
+        sent: repoSent(w).map((c) => [c.method, c.path, c.body]),
+        result: at(r.body, "result"),
+      };
+    };
+    const body = { item: "Do it", body: "For @mona", mentions: [101] };
+    for (const subject of ["issue:7", "#7", "7"]) {
+      const { sent, result } = await promoted(subject);
+      expect(sent).toEqual([["POST", "/issues/7/promote", body]]);
+      expect(at(result, "structuredContent")).toMatchObject({
+        number: 12,
+        subject: "issue:12",
+      });
+      expect(at(result, "structuredContent", "page")).toMatch(
+        /\/mona\/kiosk\/issues\/12$/,
+      );
+    }
+    const file = await promoted("issue:8");
+    expect(at(file.result, "structuredContent")).toMatchObject({
+      number: 13,
+      subject: "file:issues/do-it.md",
     });
-    expect(at(refused.body, "result", "isError")).toBe(true);
-    expect(repoSent(db)).toEqual([]);
+    const bad = await promoted("issue:x");
+    expect([at(bad.result, "isError"), bad.sent]).toEqual([true, []]);
   });
 
   it("overlaps names who pushed, and needs a ref or a path", async () => {
