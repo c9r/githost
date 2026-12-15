@@ -180,6 +180,7 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas", "atlas"],
   ["/acceptance/empty-repo", "empty-repo"],
   ["/acceptance/atlas/log", "Ref log"],
+  ["/acceptance/atlas/log?ref=refs/heads/agents/builder-1/csv", "Ref log"],
   ["/acceptance/atlas/commits", "Commits"],
   [
     `/acceptance/atlas/commit/${"a1".repeat(20)}`,
@@ -1556,6 +1557,104 @@ void describe("server rendering", () => {
     );
     assert.equal(file.status, 303);
     assert.match(file.headers.get("location") ?? "", /\/blob\?/);
+  });
+
+  void test("the ref log is served, not pending", async () => {
+    for (const p of [
+      "/acceptance/atlas/log",
+      "/acceptance/atlas/log?ref=refs/heads/main&before=40",
+    ])
+      assert.equal(await pendingAt(p), undefined, p);
+  });
+
+  void test("the ref log is repo's, a page at a time, newest first, its people named", async () => {
+    const get = (q: string) =>
+      fetch(`${base}/acceptance/atlas/log${q}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+    const first = await get("");
+    assert.equal(first.status, 200);
+    const page = await first.text();
+    assert.match(page, /Newest updates first/);
+    // The newest update heads the page, the 50th ends it, and the next page goes on below it.
+    assert.match(page, /<td class="num muted"[^>]*>66<\/td>/);
+    assert.match(page, /<td class="num muted"[^>]*>17<\/td>/);
+    assert.doesNotMatch(page, /<td class="num muted"[^>]*>16<\/td>/);
+    assert.match(page, /topic\/000/);
+    assert.match(page, />builder-1<\/a>|builder-1/);
+    // builder-1's force push kept the tip it replaced: until when, and Restore… for ada, a writer.
+    assert.match(page, /Kept until/);
+    assert.match(page, />force push</);
+    assert.match(
+      page,
+      /href="\/acceptance\/atlas\/log\?confirm=restore&(?:amp;)?archive=refs%2Farchive%2Fheads%2Fagents%2Fbuilder-1%2Fcsv%2F\d{8}T\d{6}Z-64#restore"/,
+    );
+    assert.match(page, /href="\/acceptance\/atlas\/log\?before=17" rel="next"/);
+    // identify, the unread count, the repository (2), one page of the log, the people it names.
+    assert.equal(first.headers.get("x-githost-web-subrequests"), "6");
+    const next = await get("?before=17");
+    assert.equal(next.status, 200);
+    const older = await next.text();
+    assert.match(older, /Updates before #17/);
+    assert.match(older, /<td class="num muted"[^>]*>16<\/td>/);
+    assert.match(older, /<td class="num muted"[^>]*>1<\/td>/);
+    assert.doesNotMatch(older, /<td class="num muted"[^>]*>17<\/td>/);
+    assert.match(older, /href="\/acceptance\/atlas\/log"[^>]*>Newest</);
+    assert.doesNotMatch(older, /rel="next"/);
+    // One branch's history: its updates only.
+    const one = await (
+      await get("?ref=refs/heads/agents/builder-1/csv")
+    ).text();
+    assert.match(one, /<td class="num muted"[^>]*>64<\/td>/);
+    assert.doesNotMatch(one, /<td class="num muted"[^>]*>66<\/td>/);
+  });
+
+  void test("a kept tip restores from the ref log, and a taken name is refused beside the field", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/log`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    const archive = decodeURIComponent(
+      /archive=(refs%2Farchive%2F[^"#&]+)/.exec(page)![1]!,
+    );
+    const confirm = await (
+      await fetch(
+        `${base}/acceptance/atlas/log?${new URLSearchParams({ confirm: "restore", archive })}`,
+        { headers: { cookie: `githost_session=${SESSION}` } },
+      )
+    ).text();
+    assert.match(confirm, /Restore agents\/builder-1\/csv to /);
+    const post = (form: Record<string, string>) =>
+      fetch(`${base}/acceptance/atlas/log`, {
+        method: "POST",
+        body: new URLSearchParams({ archive, sha: "a2".repeat(20), ...form }),
+        headers: {
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+          cookie: `githost_session=${SESSION}`,
+        },
+        redirect: "manual",
+      });
+    const done = await post({ to: "here" });
+    assert.equal(done.status, 303);
+    const to = new URL(done.headers.get("location")!, base);
+    assert.equal(to.pathname, "/acceptance/atlas/log");
+    assert.equal(to.searchParams.get("ref"), "refs/heads/agents/builder-1/csv");
+    assert.match(
+      to.searchParams.get("done") ?? "",
+      /^Restored\. agents\/builder-1\/csv points at a2a2a2a/,
+    );
+    // identify, the unread count, the repository (2) and the restore.
+    assert.equal(done.headers.get("x-githost-web-subrequests"), "5");
+    const taken = await post({ to: "new", branch: "main" });
+    assert.equal(taken.status, 200);
+    const refused = await taken.text();
+    assert.match(
+      refused,
+      /main already exists, and restoring to it would replace its tip/,
+    );
+    assert.match(refused, /aria-invalid="true"/);
   });
 
   void test("Branches shows the open pull request from each branch", async () => {
