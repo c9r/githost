@@ -1,6 +1,9 @@
-# Context for crates/engine/Dockerfile (the repository root): Rust sources only.
+# Context for the images' Dockerfiles (the repository root): Rust sources, and the plugin the
+# agents' image carries.
 *
 !Cargo.toml
 !Cargo.lock
 !crates/
 crates/**/target
+!plugins/githost/
+plugins/githost/test
