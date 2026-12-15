@@ -254,6 +254,8 @@ export interface RepoQuery {
   readonly owner: string | null;
   /** pushed:, in ms since the epoch. */
   readonly pushed: Range | undefined;
+  /** sort:updated, the most recently pushed first; undefined for best match. */
+  readonly sort: "updated" | undefined;
   /** Qualifiers repo doesn't answer yet, or whose value didn't read, as typed: searched without them. */
   readonly ignored: readonly string[];
 }
@@ -261,12 +263,13 @@ export interface RepoQuery {
 /**
  * `q` as repo's merged search takes it: in:name and in:description (in:name,description is either),
  * org: and user: (an owner's login), and pushed: (GitHub's date ranges, as updated: reads them)
- * narrow it; any other qualifier, or one whose value doesn't read, is ignored (and said so).
+ * narrow it, and sort:updated orders it by the latest push; any other qualifier, or one whose value doesn't read, is ignored (and said so).
  */
 export function repoQuery(q: string): RepoQuery {
   let where: RepoQuery["in"];
   let owner: string | null = null;
   let pushed: Range | undefined;
+  let sort: RepoQuery["sort"];
   const words: string[] = [];
   const ignored: string[] = [];
   for (const t of q.match(TOKEN) ?? []) {
@@ -278,14 +281,23 @@ export function repoQuery(q: string): RepoQuery {
     const k = (m[1] ?? "").toLowerCase();
     const raw = (m[2] ?? "").replaceAll('"', "");
     const places = new Set(raw.toLowerCase().split(","));
-    if (k === "in" && [...places].every((p) => p === "name" || p === "description"))
-      where = places.size === 2 ? undefined : places.has("name") ? "name" : "description";
+    if (
+      k === "in" &&
+      [...places].every((p) => p === "name" || p === "description")
+    )
+      where =
+        places.size === 2
+          ? undefined
+          : places.has("name")
+            ? "name"
+            : "description";
     else if ((k === "org" || k === "user") && OWNER.test(raw)) owner = raw;
     else if (k === "pushed" && rangeOf(raw, dayOf) !== undefined)
       pushed = rangeOf(raw, dayOf);
+    else if (k === "sort" && /^updated(-desc)?$/i.test(raw)) sort = "updated";
     else ignored.push(t);
   }
-  return { words: words.join(" "), in: where, owner, pushed, ignored };
+  return { words: words.join(" "), in: where, owner, pushed, sort, ignored };
 }
 
 /** An owner's login: a person's or an organization's. */

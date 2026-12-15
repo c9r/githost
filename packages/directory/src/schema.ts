@@ -15,4 +15,5 @@ export const FACTS_MIGRATIONS = [
   "0001-facts.sql",
   "0002-ranking.sql",
   "0003-column-vocab.sql",
+  "0004-entry.sql",
 ] as const;

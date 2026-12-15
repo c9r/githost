@@ -16,6 +16,15 @@ import {
 import type { DomainStub } from "@githost/lib/domain-fetch";
 import { query, reads } from "@githost/directory/d1";
 import * as DirectoryRead from "@githost/directory/read";
+import {
+  MAX_RESULTS,
+  rank,
+  termsOf,
+  type RankCandidate,
+  type RankNarrow,
+  type RankQuery,
+  type RankSort,
+} from "@githost/directory/rank";
 import { HttpError } from "@githost/lib/http-error";
 import { FRONTS } from "@githost/lib/route-table";
 import { nextPathSegment, type Routing } from "@githost/lib/routing";
@@ -28,6 +37,8 @@ import * as DirectoryCursor from "../tenant/directory/directory-cursor.ts";
 import * as DirectoryNarrow from "../tenant/directory/directory-narrow.ts";
 import * as ReviewsNarrow from "../tenant/reviews/reviews-narrow.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
+import * as RankClient from "../rank/rank-client.ts";
+import type { FactStores } from "../fact-stores.ts";
 import * as ReadsClient from "./reads-client.ts";
 import * as Merge from "./reads-merge.ts";
 import type * as Reads from "./reads.ts";
@@ -55,9 +66,10 @@ const STATES: readonly [Reviews.Query["state"], ...Reviews.Query["state"][]] = [
   "all",
 ];
 
-/** What the reads call beyond env: this Worker's own entrypoint, for the child. */
+/** What the reads call beyond env: this Worker's own entrypoint, for the child, and the fact stores. */
 interface ReadsPorts {
   readonly self: DomainStub;
+  readonly stores: FactStores;
 }
 
 const json = (body: unknown): Response =>
@@ -1073,6 +1085,174 @@ function sourcesBodyOf(v: unknown): Reads.SourcesBody {
   };
 }
 
+/** The reader's own matches a ranked search rescores: one page of their Tenants' tier order. */
+const RANKED_PRIVATE = 100;
+
+/** A ranked search's position: `r<offset>`; 0 for the first page. */
+function rankedOffsetOf(cursor: string | null): number {
+  if (cursor === null) return 0;
+  const m = /^r(\d{1,4})$/.exec(cursor);
+  const n = m === null ? NaN : Number(m[1]);
+  return Number.isSafeInteger(n) && n < MAX_RESULTS
+    ? n
+    : contract("cursor isn't this search's");
+}
+
+/** The reader's entry as a candidate, scored like any other from its own text (local: its push, for sort=updated). */
+const candidateOf = (r: Directory.RepoEntry): RankCandidate => ({
+  id: r.repoId,
+  tenant: 0,
+  fullName: r.ownerLogin + "/" + r.name,
+  name: r.name,
+  description: r.description,
+  defaultBranch: r.defaultBranch,
+  pushedAt: r.pushedAt,
+  createdAt: r.createdAt,
+  entry: {
+    ownerId: r.ownerId,
+    parentId: r.parentId,
+    updatedAt: r.updatedAt,
+    lastPush: r.lastPush,
+    refs: r.refs,
+    openPulls: r.openPulls,
+  },
+  local: r.pushedAt ?? 0,
+});
+
+/** A fact store's public candidate as a search result; null for a row stored before its entry was. */
+function entryOf(c: RankCandidate): Directory.RepoEntry | null {
+  if (c.entry === null) return null;
+  return {
+    repoId: c.id,
+    name: c.name,
+    ownerId: c.entry.ownerId,
+    ownerLogin: c.fullName.slice(0, c.fullName.indexOf("/")),
+    visibility: "public",
+    createdAt: c.createdAt,
+    description: c.description,
+    defaultBranch: c.defaultBranch,
+    parentId: c.entry.parentId,
+    updatedAt: c.entry.updatedAt,
+    pushedAt: c.pushedAt,
+    lastPush: c.entry.lastPush,
+    refs: c.entry.refs,
+    openPulls: c.entry.openPulls,
+    role: null,
+  };
+}
+
+/**
+ * `GET /reads/search?rank=bm25` (notebooks/search-ranking.md, "Reads"): every public repository
+ * from the fact stores' tree (one call), and the reader's own matches from their Tenants (one page
+ * of RANKED_PRIVATE, as the tier search reads them), scored together by BM25 over the public
+ * corpus's statistics, the exact name first; or with sort=updated, the most recently pushed first. A repository on both sides is the reader's entry, with
+ * their role. Paged by offset to GitHub's 1,000. `capped` when a store's walk stopped short, a
+ * store failed, or the reader has more matches than the page read.
+ */
+async function rankedSearch(
+  env: Env,
+  ports: ReadsPorts,
+  reader: Reader,
+  q: string,
+  narrow: Directory.SearchNarrow,
+  cursor: string | null,
+  limit: number,
+  sort: RankSort,
+): Promise<Reads.SearchAnswer> {
+  const offset = rankedOffsetOf(cursor);
+  const query: RankQuery = {
+    q,
+    narrow: rankNarrowOf(narrow),
+    k: Math.min(offset + limit, MAX_RESULTS),
+    sort,
+  };
+  const [facts, mine] = await Promise.all([
+    RankClient.search(
+      {
+        RepoService: ports.self,
+        token: await mintRepoSeal(env.SERVICE_KEYS, {
+          sub: { kind: "service", purpose: "rank", anonymous: true },
+          rid: crypto.randomUUID(),
+        }),
+      },
+      { query, from: 0, to: ports.stores.count },
+    ),
+    mergedPage(
+      env,
+      ports,
+      reader,
+      {
+        kind: "search",
+        cursor: null,
+        limit: RANKED_PRIVATE,
+        filter: null,
+        state: null,
+        q,
+        reviewKind: null,
+        repoId: null,
+        actorId: null,
+        narrow: null,
+        search: rankNarrowOf(narrow),
+      },
+      searchKind(q),
+    ),
+  ]);
+  const own = new Map(mine.items.map((r) => [r.repoId, r]));
+  const candidates = [
+    ...facts.candidates.filter((c) => !own.has(c.id)),
+    ...mine.items.map(candidateOf),
+  ];
+  const page = rank(query, { ...facts, candidates }, offset, limit);
+  const repos: Directory.RepoEntry[] = [];
+  let unwritten = false;
+  for (const c of page) {
+    // A row stored before the stores kept entries has none until its Tenant's backfill rewrites it
+    // (tenant-facts 0002, queued at the Tenant's next wake): left out meanwhile, and said (capped).
+    const r = own.get(c.id) ?? entryOf(c);
+    if (r === null) unwritten = true;
+    else repos.push(r);
+  }
+  const end = offset + limit;
+  const more =
+    end < MAX_RESULTS &&
+    (end < candidates.length || facts.candidates.length >= query.k);
+  const unread = mine.cursor !== null || facts.incomplete || unwritten;
+  const counted =
+    facts.count + mine.items.filter((r) => r.visibility !== "public").length;
+  return {
+    repos,
+    cursor: more ? "r" + String(end) : null,
+    ...(narrow.count === true && offset === 0
+      ? {
+          total: {
+            count: Math.min(counted, MAX_RESULTS),
+            capped: unread || counted > MAX_RESULTS,
+          },
+        }
+      : {}),
+    ...omittedOf(mine.omitted),
+  };
+}
+
+/** How many terms `q` has as the stores index them; 400 contract past their limit. */
+function rankTerms(q: string): number {
+  try {
+    return termsOf(q).length;
+  } catch (error) {
+    if (error instanceof RangeError) return contract(error.message);
+    throw error;
+  }
+}
+
+/** The tier search's narrowing, as the fact stores take it. */
+function rankNarrowOf(n: Directory.SearchNarrow): RankNarrow {
+  return {
+    ...(n.in === undefined ? {} : { in: n.in }),
+    ...(n.owner === undefined ? {} : { owner: n.owner }),
+    ...(n.pushed === undefined ? {} : { pushed: n.pushed }),
+  };
+}
+
 /** `/reads/*` in repo's service scope. */
 async function routeReadsService(
   routing: Routing<Env>,
@@ -1197,6 +1377,26 @@ async function routeReadsService(
       const q = url.searchParams.get("q") ?? "";
       if (q.length > MAX_QUERY)
         return contract("q is at most " + String(MAX_QUERY) + " characters");
+      const ranked = url.searchParams.get("rank");
+      if (!(ranked === null || ranked === "bm25"))
+        return contract("rank must be bm25");
+      const sort = url.searchParams.get("sort");
+      if (!(sort === null || (ranked === "bm25" && sort === "updated")))
+        return contract("sort=updated goes with rank=bm25");
+      // Ranked by relevance when asked and the words are there; else in the tier order.
+      if (ranked === "bm25" && rankTerms(q) > 0)
+        return json(
+          await rankedSearch(
+            env,
+            ports,
+            reader,
+            q,
+            DirectoryNarrow.searchNarrowOf(url.searchParams),
+            url.searchParams.get("cursor"),
+            limitOf(url),
+            sort === "updated" ? "updated" : "best",
+          ),
+        );
       const page = await mergedPage(
         env,
         ports,
