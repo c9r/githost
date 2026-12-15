@@ -607,6 +607,114 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/notifications",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The caller's notification threads, newest first, unread unless ?all=true; ?participating=, ?since=, ?before=; Link-paged by cursor (50 a page): rest listNotifications (Inbox threads, the directory batch: 2). With ?wait= (main's agents' channel), what's ready now, each delivery leased two minutes: rest takeDeliveries (1). 401 for anonymous.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/notifications",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "Mark the caller's notifications read up to {last_read_at} (now when absent): rest markAllRead (Inbox read: 1). 202.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/notifications/count",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{unread}: the caller's unread threads, for a shell's dot (main's own): rest countNotifications (Inbox count: 1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/notifications/threads/:thread_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One of the caller's threads: rest getThread (Inbox thread, the directory batch: 2). 404 for one they haven't.",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/notifications/threads/:thread_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "Mark a thread read: rest markThreadRead (Inbox: 1). 205; 404 for one they haven't.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/notifications/threads/:thread_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "Mark a thread done: rest markThreadDone (Inbox: 1). 204, a thread already gone too.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/notifications/threads/:thread_id/subscription",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{ignored}: mute the thread (true) or unmute it: rest setThreadSubscription (Inbox thread, mute: 2).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/notifications/threads/:thread_id/subscription",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Unmute the thread: rest deleteThreadSubscription (Inbox thread, mute: 2). 204.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/notifications/deliveries/:delivery_id/ack",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "Acknowledge a delivery the caller took (main's own; idempotent): rest ackDelivery (Inbox: 1). 404 for an id that can't be one.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/notifications/read",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{repo, type: Issue|PullRequest, number} or {repo, type: File, path}: the caller opened the subject, so its thread is read (main's own): rest readSubject (directory repoByName, Inbox: 2). 204.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/notifications",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "The caller's threads in a repository they read, as GET /notifications: rest repoNotifications (directory, the Repo's GET /, Inbox, the directory batch: 4).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/notifications",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Mark the caller's notifications in a repository they read read up to {last_read_at}: rest markRepoRead (directory, the Repo's GET /, Inbox: 3). 202.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/subscription",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,

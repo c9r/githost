@@ -30,6 +30,7 @@ import * as RecordOps from "./rest/record-ops.ts";
 import { exportRoute, restoreRoute } from "./rest/export-ops.ts";
 import { importsRoute } from "./rest/imports-ops.ts";
 import * as WebhooksOps from "./rest/webhooks-ops.ts";
+import * as NotificationsOps from "./rest/notifications-ops.ts";
 import * as WatchesOps from "./rest/watches-ops.ts";
 import * as DecisionsOps from "./rest/decisions-ops.ts";
 import * as ReleasesOps from "./rest/releases-ops.ts";
@@ -380,6 +381,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return routing.request.method === "PATCH"
       ? await AdminAccountBackup.patchRateLimit(adminCall(routing), c)
       : notAllowed();
+  if (a === "notifications")
+    return await routeNotifications(call, routing.request.method, s);
   if (s.length === 2 && a === "user" && b === "agents")
     return await post(() => PrincipalsOps.postAgent(call, undefined));
   if (s.length === 3 && a === "orgs" && b !== undefined && c === "agents")
@@ -724,6 +727,13 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await get(() => DecisionsOps.getDecision(call, b, c, id));
     }
     // The caller's subscription to the repository: their mute of it (rest/watches-ops.ts).
+    if (tail.length === 1 && tail[0] === "notifications") {
+      if (routing.request.method === "GET")
+        return await NotificationsOps.getRepoNotifications(call, b, c);
+      if (routing.request.method === "PUT")
+        return await NotificationsOps.putRepoNotifications(call, b, c);
+      return notAllowed();
+    }
     if (tail.length === 1 && tail[0] === "subscription") {
       if (routing.request.method === "GET")
         return await WatchesOps.getSubscription(call, b, c);
@@ -1005,6 +1015,52 @@ async function routeSecrets(
   if (method === "DELETE")
     return await SecretsOps.deleteOneVariable(call, owner, name, one);
   return notAllowed();
+}
+
+/**
+ * @route /api/v3/notifications
+ * The caller's Inbox (rest/notifications-ops.ts).
+ */
+async function routeNotifications(
+  call: RestOps.RestCall,
+  method: string,
+  s: readonly string[],
+): Promise<Response> {
+  const [, b, c, d] = s;
+  const on = async (
+    answers: Readonly<Record<string, () => Promise<Response>>>,
+  ): Promise<Response> => {
+    const answer = answers[method];
+    return answer === undefined ? notAllowed() : await answer();
+  };
+  if (s.length === 1)
+    return on({
+      GET: () => NotificationsOps.getNotifications(call),
+      PUT: () => NotificationsOps.putNotifications(call),
+    });
+  if (s.length === 2 && b === "count")
+    return on({ GET: () => NotificationsOps.getCount(call) });
+  if (s.length === 2 && b === "read")
+    return on({ POST: () => NotificationsOps.postRead(call) });
+  if (s.length === 3 && b === "threads" && c !== undefined)
+    return on({
+      GET: () => NotificationsOps.getThread(call, c),
+      PATCH: () => NotificationsOps.patchThread(call, c),
+      DELETE: () => NotificationsOps.deleteThread(call, c),
+    });
+  if (
+    s.length === 4 &&
+    b === "threads" &&
+    c !== undefined &&
+    d === "subscription"
+  )
+    return on({
+      PUT: () => NotificationsOps.putThreadSubscription(call, c),
+      DELETE: () => NotificationsOps.deleteThreadSubscription(call, c),
+    });
+  if (s.length === 4 && b === "deliveries" && c !== undefined && d === "ack")
+    return on({ POST: () => NotificationsOps.postAck(call, c) });
+  return notFound();
 }
 
 /**

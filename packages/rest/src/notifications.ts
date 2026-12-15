@@ -10,9 +10,16 @@ import {
 } from "@githost/github-shapes/notifications";
 import { repoMinimalShape } from "@githost/github-shapes/repos";
 import { HttpError } from "@githost/lib/http-error";
+import { repoByName } from "@githost/directory/read";
 import {
+  ack,
+  count,
   deleteMute,
   markRead,
+  markSubjectsRead,
+  take,
+  type CountAnswer,
+  type TakeAnswer,
   markThreadDone as inboxMarkThreadDone,
   markThreadRead as inboxMarkThreadRead,
   putMute,
@@ -43,7 +50,11 @@ export const BOUNDS = {
   markRepoRead: 3,
   setThreadSubscription: 2,
   deleteThreadSubscription: 2,
-} as const;
+  countNotifications: 1,
+  takeDeliveries: 1,
+  ackDelivery: 1,
+  readSubject: 2,
+};
 
 /** GitHub's default page of notifications (the gateway's too), not the usual 30. */
 export const NOTIFICATIONS_LIMIT = 50;
@@ -288,4 +299,71 @@ export async function deleteThreadSubscription(
   const id = threadIdOf(threadId);
   await inboxThread(deps.inbox, ref, id);
   await deleteMute(deps.inbox, ref, "thread", String(id));
+}
+
+/** `GET /notifications/count` (ours): the caller's unread threads, for a shell's dot. Calls: Inbox count (1). */
+export async function countNotifications(deps: Deps): Promise<CountAnswer> {
+  return count(deps.inbox, inboxOf(deps));
+}
+
+/**
+ * `GET /notifications?wait=` (ours, the agents' channel): what has settled for the caller and is
+ * ready now, each delivery leased for two minutes until acknowledged. It answers at once, whatever
+ * `wait` asks: an agent that waits holds its Inbox's channel. Calls: Inbox take (1).
+ */
+export async function takeDeliveries(deps: Deps): Promise<TakeAnswer> {
+  return take(deps.inbox, inboxOf(deps));
+}
+
+/** A delivery's id as the Inbox makes them: 16 hex digits. */
+const DELIVERY_ID = /^[0-9a-f]{16}$/;
+
+/** `POST /notifications/deliveries/:id/ack` (ours): idempotent; 404 for an id that can't be one. Calls: Inbox ack (1). */
+export async function ackDelivery(
+  deps: Deps,
+  deliveryId: string,
+): Promise<void> {
+  const ref = inboxOf(deps);
+  if (!DELIVERY_ID.test(deliveryId)) throw notFound();
+  await ack(deps.inbox, ref, deliveryId);
+}
+
+/** `POST /notifications/read`'s body: the subject the caller opened. */
+export interface ReadSubjectBody {
+  /** `owner/name`. */
+  readonly repo: string;
+  readonly type: "Issue" | "PullRequest" | "File";
+  /** An issue's or pull request's number. */
+  readonly number: number | null;
+  /** An issue file's path. */
+  readonly path: string | null;
+}
+
+/**
+ * `POST /notifications/read` (ours): the caller opened a subject, so its thread is read and its
+ * pending notification closes. A repository the directory hasn't is 404; nothing else is said of
+ * the subject. Calls: directory repoByName, Inbox subjects read (2).
+ */
+export async function readSubject(
+  deps: Deps,
+  body: ReadSubjectBody,
+): Promise<void> {
+  const ref = inboxOf(deps);
+  const slash = body.repo.indexOf("/");
+  const d = await repoByName(
+    deps.directory,
+    body.repo.slice(0, slash),
+    body.repo.slice(slash + 1),
+  );
+  if (d === undefined) throw notFound();
+  await markSubjectsRead(deps.inbox, ref, {
+    subjects: [
+      {
+        repoId: d.id,
+        type: body.type,
+        number: body.number,
+        path: body.path,
+      },
+    ],
+  });
 }
