@@ -283,7 +283,13 @@ async function listTenantMembers(
       ref,
       "GET",
       "/reach/members" +
-        query({ after: q.after, limit: q.limit, role: q.role }),
+        query({
+          after: q.after,
+          limit: q.limit,
+          role: q.role,
+          sort: q.sort === "login" ? q.sort : null,
+          cursor: q.cursor ?? null,
+        }),
     )
   ).json<Reach.MembersAnswer>();
 }
