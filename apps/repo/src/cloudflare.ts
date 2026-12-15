@@ -5,6 +5,7 @@
 import type {
   D1Database,
   DurableObjectNamespace,
+  Fetcher,
   KVNamespace,
   Queue,
   R2Bucket,
@@ -19,6 +20,9 @@ interface RepoEnv {
   /** The engine Worker's Domains (repo → engine). */
   readonly EngineDomain: DurableObjectNamespace;
   readonly RunnerDomain: DurableObjectNamespace;
+  /** The engine's and the hooks leaf's services (config/workers.ts: repo → {engine, hooks}). */
+  readonly EngineService: Fetcher;
+  readonly HooksService: Fetcher;
   /** D1: repo writes `directory.repos` and reads `directory.accounts`; it's the only writer of `facts`. */
   readonly directory: D1Database;
   readonly facts: D1Database;

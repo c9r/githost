@@ -19,6 +19,11 @@ interface RefCommand {
   readonly old: Repo.Oid;
   readonly new: Repo.Oid;
   readonly peeled?: Repo.Oid | null | undefined;
+  /**
+   * Whether the update rewrites history (the engine's force-push check, protect.rs): undefined
+   * counts as forced, so a rule that keeps tips fails closed on an unchecked update.
+   */
+  readonly forced?: boolean | undefined;
 }
 
 /** A command's outcome, in git's report-status terms. */
@@ -45,6 +50,7 @@ interface RefWrite {
   readonly by: Repo.Actor | null;
   readonly kind: "user" | "agent";
   readonly reason: Repo.RefReason;
+  /** The session its writer gave: a push's option, or the seal's. A claim, where the act's isn't. */
   readonly session: string | null;
   readonly chain: readonly Repo.AccountId[];
 }
