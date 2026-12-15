@@ -847,7 +847,7 @@ describe("record: writes", () => {
           access,
           owner(),
           "",
-          { from: "doing", to: "active" },
+          { from: "doing", to: "active", set: {} },
           T0 + 2_250,
         ),
       );
@@ -866,7 +866,7 @@ describe("record: writes", () => {
           access,
           owner(),
           "",
-          { from: "review", to: "checking" },
+          { from: "review", to: "checking", set: {} },
           T0 + 2_300,
         ),
       );
@@ -883,7 +883,7 @@ describe("record: writes", () => {
         access,
         owner(),
         "",
-        { from: "doing", to: "active" },
+        { from: "doing", to: "active", set: {} },
         T0 + 2_500,
       );
       const state = (path: string) =>
@@ -935,6 +935,85 @@ describe("record: writes", () => {
     expect(out.states).toEqual(["active", "active", "todo"]);
   });
 
+  it("edits a column's details, and deletes only an empty column that isn't the closed one (A-540, A-541)", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const w = await RecordWrites.openIssue(
+        access,
+        owner(),
+        {
+          project: "",
+          title: "Wrap the header",
+          body: "",
+          state: "doing",
+          parent: null,
+          assignees: [],
+          labels: [],
+        },
+        T0 + 2_000,
+      );
+      await keep(
+        fake,
+        w.path,
+        RecordText.issueText("Wrap the header", "", { state: "doing" }),
+      );
+      await caughtUp(access, fake, T0 + 2_100);
+      const change = (c: Record_.ColumnChange, at: number) =>
+        RecordWrites.changeColumns(access, owner(), "", c, at);
+      fake.calls.length = 0;
+      const edited = await change(
+        { from: "doing", to: null, set: { color: "blue", limit: 3 } },
+        T0 + 2_200,
+      );
+      const editCalls = [...fake.calls];
+      await caughtUp(access, fake, T0 + 2_250);
+      const noColumn = await refused(
+        change({ from: "review", to: null, set: { limit: 2 } }, T0 + 2_300),
+      );
+      const closed = await refused(change({ remove: "done" }, T0 + 2_300));
+      const busy = await refused(change({ remove: "doing" }, T0 + 2_300));
+      // On another branch only: still in the column, so still refused.
+      access.context.sql.exec(
+        "UPDATE record_files SET branch = 'feature' WHERE path = ?",
+        w.path,
+      );
+      const elsewhere = await refused(change({ remove: "doing" }, T0 + 2_300));
+      const missing = await refused(change({ remove: "review" }, T0 + 2_300));
+      fake.calls.length = 0;
+      const removed = await change({ remove: "todo" }, T0 + 2_400);
+      return {
+        edited,
+        editCalls,
+        noColumn,
+        closed,
+        busy,
+        elsewhere,
+        missing,
+        removed,
+        removeCalls: [...fake.calls],
+      };
+    });
+    expect(out.edited).toMatchObject({
+      schema: "issues/schema.yaml",
+      columns: ["todo", "doing", "done"],
+      moved: 0,
+    });
+    expect(out.editCalls).toEqual(["blobs", "dirs", "put"]);
+    expect(out.noColumn).toBe(404);
+    expect([out.closed, out.busy, out.elsewhere]).toEqual([422, 422, 422]);
+    expect(out.missing).toBe(404);
+    expect(out.removed).toMatchObject({ columns: ["doing", "done"], moved: 0 });
+    expect(out.removeCalls).toEqual(["blobs", "dirs", "put"]);
+  });
+
   it("refuses a rename while issue files in the column live on other branches, naming them", async () => {
     const fake: Fake = {
       files: new Map([
@@ -977,7 +1056,7 @@ describe("record: writes", () => {
           access,
           owner(),
           "",
-          { from: "doing", to: "active" },
+          { from: "doing", to: "active", set: {} },
           T0 + 2_200,
         );
       } catch (error) {

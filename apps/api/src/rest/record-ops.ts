@@ -64,4 +64,47 @@ async function postProject(
   );
 }
 
-export { getProjects, getRecord, postProject };
+/**
+ * @route POST /api/repos/:owner/:repo/board/columns
+ * @route PATCH /api/repos/:owner/:repo/board/columns/:value
+ * @route DELETE /api/repos/:owner/:repo/board/columns/:value
+ */
+async function columns(
+  call: RestCall,
+  owner: string,
+  name: string,
+  value: string | undefined,
+): Promise<Response> {
+  const method = call.request.method;
+  const project = (call.url.searchParams.get("project") ?? "").replace(
+    /^\/+|\/+$/g,
+    "",
+  );
+  const deps = await depsOf(call, WRITE_METER);
+  if (method === "POST" && value === undefined)
+    return json(
+      await Record_.changeColumns(deps, owner, name, project, {
+        op: "add",
+        body: await bodyOf(call.request),
+      }),
+      201,
+    );
+  if (method === "PATCH" && value !== undefined)
+    return json(
+      await Record_.changeColumns(deps, owner, name, project, {
+        op: "edit",
+        value,
+        body: await bodyOf(call.request),
+      }),
+    );
+  if (method === "DELETE" && value !== undefined)
+    return json(
+      await Record_.changeColumns(deps, owner, name, project, {
+        op: "delete",
+        value,
+      }),
+    );
+  return json({ message: "Method Not Allowed" }, 405);
+}
+
+export { columns, getProjects, getRecord, postProject };
