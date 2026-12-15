@@ -106,7 +106,7 @@ export function checkLabel(r: ReachRead): string {
 /** What "now" does, said under it. A wake that spends someone else's budget says whose. */
 export function nowWords(r: ReachRead, viewer: string): string {
   if (r.state === "working") return "It reads this after the step it's on.";
-  return r.funder === viewer ? "It starts on its runner and reads this first." : `Waking it spends its budget, from ${r.funder}.`;
+  return r.funder === viewer ? "It starts on its runner and reads this first." : `Waking it spends the budget ${r.funder} gave it.`;
 }
 
 /** The verb the submit button takes when "now" is chosen. */
@@ -152,7 +152,7 @@ export function demoReads(url: URL, viewer: string, here: ReachGoal | null): Rea
   const states = new Map((q.get("reach") ?? "").split(",").filter(Boolean).map((p) => p.split(".") as [string, ReachState]));
   const reader = q.get("reach-as") === "reader";
   const goalKind = q.get("reach-goal") ?? "here";
-  const other: ReachGoal = { repo: "orbit", path: "issues/reverse-ga.md", title: "Reverse geocoding GA" };
+  const other: ReachGoal = { repo: "atlas", number: 8, title: "Document the reverse endpoint" };
   return Object.entries(DEMO).map(([login, d]) => {
     const state = states.get(login) ?? d.state;
     const manage = !reader && d.owner === viewer;

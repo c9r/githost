@@ -59,6 +59,12 @@ if (offset === 0) for (const [n, as] of anchor(parse(page.text).rows, acts)) for
 const title = s.goal !== null ? goalWords(s.goal) : (s.message?.split("\n")[0] ?? "Session");
 const goalHref = s.goal === null ? null : "number" in s.goal ? issuePath(s.goal.repo, s.goal.number) : issueFilePath(s.goal.repo, s.goal.path);
 const note = flash(Astro.url);
+// PROTOTYPE (reach-ui): who reached this session from a comment, from `?reach-demo=woken|interrupted`
+// until runner records it. Said in its facts and first among its acts: the owner sees who woke it.
+const reachDemo = Astro.url.searchParams.get("reach-demo");
+const reached = reachDemo === "woken" || reachDemo === "interrupted"
+  ? { how: reachDemo === "woken" ? "Woken" : "Interrupted", by: "rhea", on: s.goal !== null ? goalWords(s.goal) : "an issue", href: `${goalHref ?? "#"}#latest`, at: s.since }
+  : null;
 const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString());
 ---
 <Layout title={`${title} · ${name}'s session`} section="agents" crumbs={[{ label: "Agents", href: agentsPath() }, { label: name, href: agentPath(name) }, { label: "Sessions", href: sessionsPath(name) }, { label: id.slice(0, 7) }]}>
@@ -87,6 +93,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
       <dl class="summary panel ss-sum ink-links">
         <div><dt>{isLive ? "State" : "Ended"}</dt><dd><span>{isLive ? <>{state === "exhausted" ? <span>Waiting for budget since <Time at={budget !== null && budget.exhaustedAt !== null ? budget.exhaustedAt : s.since} /></span> : <span>{state === "unheard" ? "Unreachable" : state[0]!.toUpperCase() + state.slice(1)} since <Time at={s.since} /></span>}{state === "running" && s.usage !== null && s.usage.activity !== null && <span class="muted"> · {s.usage.activity === "working" ? "working" : "idle"}{s.usage.activitySince !== null && <> since <Time at={s.usage.activitySince} /></>}</span>}</> : <>{endedWords(s, newer?.startedBy ?? null)}{failedWhy(s) !== null && <>: {failedWhy(s)}</>}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}</>}</span></dd></div>
         {!isLive && <div><dt>Ran</dt><dd>{state === "failed" ? "didn't start" : span(iso(s.startedAt), iso(s.endedAt))}</dd></div>}
+        {reached !== null && <div><dt>{reached.how}</dt><dd><span>by <a href={`/${reached.by}`}>{reached.by}</a>, from <a href={reached.href}>a comment on {reached.on}</a> <Time at={reached.at} /></span></dd></div>}
         <div><dt>Started</dt><dd><span><Time at={s.startedAt} /> by {s.startedBy}</span></dd></div>
         <div><dt>Goal</dt><dd>{s.goal !== null && goalHref !== null ? <><a href={goalHref}>{goalWords(s.goal)}</a>{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <span class="muted"> · set by {s.goalSetBy} <Time at={s.goalSetAt} /></span>}</> : <span class="muted">none</span>}</dd></div>
         {s.role !== null && <div><dt>Role</dt><dd><span>{s.role.role} <span class="muted">from</span> <a href={s.role.files[0] !== undefined ? blobPath(s.role.program, s.role.commit, s.role.files[0]) : treePath(s.role.program, s.role.commit)} title={`The guide as read at ${s.role.commit}`}>{s.role.program}@<span class="mono">{s.role.commit.slice(0, 7)}</span></a></span></dd></div>}
@@ -101,10 +108,17 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
       </dl>
     </div>
 
-    {acts.length > 0 && (
+    {(acts.length > 0 || reached !== null) && (
       <section aria-labelledby="acts-h" class="stack">
         <h2 id="acts-h">What it did</h2>
         <ul class="sheet sheet-rows ss-acts">
+          {reached !== null && (
+            <li class="ss-act ss-reached">
+              <span class="disc tone-accent" aria-hidden="true"><Icon name="comment" size={14} /></span>
+              <span class="ss-act-what">{reached.how} by <a href={`/${reached.by}`}>{reached.by}</a>, from <a href={reached.href}>a comment on {reached.on}</a></span>
+              <span class="ss-act-meta"><span class="ss-act-when"><Time at={reached.at} /></span></span>
+            </li>
+          )}
           {acts.map((a) => (
             <li class="ss-act">
               <span class="disc tone-done" aria-hidden="true"><Icon name={a.icon} size={14} /></span>
