@@ -18,6 +18,7 @@
     "./protection": "./src/protection.ts",
     "./collaborators": "./src/collaborators.ts",
     "./archived": "./src/archived.ts",
+    "./provenance": "./src/provenance.ts",
     "./record": "./src/record.ts"
   },
   "scripts": {
