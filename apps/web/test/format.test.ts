@@ -5,8 +5,10 @@ import assert from "node:assert/strict";
 import {
   longDate,
   moment,
+  refName,
   relative,
   relativeWords,
+  shortRef,
 } from "../src/lib/format.ts";
 
 const dec3 = Date.UTC(2026, 11, 3, 14, 3);
@@ -44,4 +46,12 @@ void test("a future time reads forward, not as just now", () => {
   assert.equal(relativeWords(dec3 + 29 * 24 * hour, dec3), "in 29 days");
   assert.equal(relativeWords(dec3 + 24 * hour, dec3), "in 1 day");
   assert.equal(relative(dec3 + 40 * 24 * hour, dec3), "Jan 12, 2027");
+});
+
+void test("a ref's short name is what git takes back; its label is for reading", () => {
+  // The branch picker links tags by short name: `refs/tags/tag v1` was a 404.
+  assert.equal(shortRef("refs/tags/v1"), "v1");
+  assert.equal(shortRef("refs/tags/deployed/x/1"), "deployed/x/1");
+  assert.equal(shortRef("refs/heads/main"), "main");
+  assert.equal(refName("refs/tags/v1"), "tag v1");
 });
