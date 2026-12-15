@@ -15,6 +15,11 @@ import { after, describe, it } from "node:test";
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import type { Instance } from "../scripts/selfhost/instance.ts";
 import { RESOURCES } from "./all-resources.ts";
+import {
+  directoryImportProblems,
+  sourceFiles,
+  type SourceFile,
+} from "./directory-writers.ts";
 import { ISSUERS, makeKeys } from "./keys.ts";
 import {
   secretProblems,
@@ -438,6 +443,35 @@ void it("an instance's secrets are refused for a half set or no set at all", () 
   const none = has();
   strictEqual(none.length, 1);
   ok((none[0] ?? "").startsWith("sign-in needs one of: github"), none[0]);
+});
+
+void it("each directory table has one writer: only its Worker imports the module that writes it", () => {
+  deepStrictEqual(directoryImportProblems(sourceFiles(ROOT)), []);
+  // And the check catches both ways in: by package name, and by path into the package. (Built from
+  // a template, so this file's own text names no module.)
+  const from = (path: string, how: string, to: string): SourceFile => ({
+    path,
+    text: `${how} "${to}";`,
+  });
+  const pkg = (mod: string): string => `@githost/directory/${mod}`;
+  deepStrictEqual(
+    directoryImportProblems([
+      from("apps/web/src/a.ts", "import { create } from", pkg("accounts")),
+      from(
+        "apps/git/src/b.ts",
+        "export * from",
+        `../../../packages/directory/src/${"d1"}.ts`,
+      ),
+      from("apps/repo/src/c.ts", "import * as Repos from", pkg("repos")),
+      from("apps/api/src/d.ts", "import { repoByName } from", pkg("read")),
+      from("packages/lib/src/e.ts", "const f = await import(", pkg("facts")),
+    ]),
+    [
+      `apps/web/src/a.ts imports ${pkg("accounts")}, which only auth may`,
+      `apps/git/src/b.ts imports ${pkg("d1")}, which only auth and repo may`,
+      `packages/lib/src/e.ts imports ${pkg("facts")}, which only repo may`,
+    ],
+  );
 });
 
 void it("a cycle is found, naming the Workers along it", () => {
