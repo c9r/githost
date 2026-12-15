@@ -6,9 +6,10 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { ACCOUNT_FIXTURES } from "@githost/auth/fixtures/account";
+import { AGENTS_FIXTURES } from "@githost/auth/fixtures/agents";
 import { ACCOUNTS } from "@githost/auth/fixtures/fixture";
 import type { View as AccountView } from "@githost/auth/account";
-import type { Key as AgentKey } from "@githost/auth/agents";
+import type { Key as AgentKey, Tree } from "@githost/auth/agents";
 import { reads, type D1Like } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
@@ -44,6 +45,8 @@ export const STRANGER = ACCOUNTS.stranger;
 export const ADMIN = ACCOUNTS.admin;
 export const ORG = ACCOUNTS.org;
 export const AGENT = ACCOUNTS.agent;
+/** Another of Mona's agents, in the directory's agents index only: a link in a chain. */
+export const SCOUT = ACCOUNTS.agent + 1;
 export const HUBBER = repoFixture.ownerId;
 /** A second org Mona belongs to, and a member of ORG besides her. */
 export const ACME = 107;
@@ -54,6 +57,8 @@ export const INVITEE = 106;
 export const WEB = repoFixture.repoId;
 export const SECRET = 1003;
 export const DOCS = 1004;
+/** Hubber's repository with no ref yet. */
+export const BLANK = 1005;
 /** The Inbox fixtures' repository: Mona's, public. */
 export const KIOSK = INBOX_REPOS.personRepo;
 /** A repository the directory no longer has (a deletion in flight). */
@@ -134,11 +139,14 @@ function seedDirectory(d1: SqliteD1): void {
       `(${String(WEB)}, ${String(HUBBER)}, 'web', 'web', 1, 'ready', 1), ` +
       `(${String(SECRET)}, ${String(HUBBER)}, 'secret', 'secret', 1, 'ready', 1), ` +
       `(${String(DOCS)}, ${String(ORG)}, 'docs', 'docs', 1, 'ready', 1), ` +
-      `(${String(KIOSK)}, ${String(MONA)}, 'kiosk', 'kiosk', 1, 'ready', 1);` +
-      // Mona's agent `mona/helper`, and a retired one of hers (display names only).
+      `(${String(KIOSK)}, ${String(MONA)}, 'kiosk', 'kiosk', 1, 'ready', 1), ` +
+      `(${String(BLANK)}, ${String(HUBBER)}, 'blank', 'blank', 1, 'ready', 1);` +
+      // Mona's agents in the display index (auth's copy), so a page names them, and a retired one
+      // of hers (display names only).
       "INSERT INTO agents (id, owner_id, name, name_lc, retired_at) VALUES " +
       `(${String(AGENT)}, ${String(MONA)}, 'helper', 'helper', NULL), ` +
-      `(${String(AGENT + 1)}, ${String(MONA)}, 'old', 'old', 1);` +
+      `(${String(SCOUT)}, ${String(MONA)}, 'scout', 'scout', NULL), ` +
+      `(${String(AGENT + 2)}, ${String(MONA)}, 'old', 'old', 1);` +
       "INSERT INTO repo_redirects (owner_id, name_lc, repo_id, at) VALUES " +
       `(${String(HUBBER)}, 'website', ${String(WEB)}, 1);`,
   );
@@ -197,16 +205,34 @@ export const AGENT_KEY: AgentKey = {
   revoked: false,
 };
 
-function authHandler(object: string, method: string, url: URL): unknown {
-  const id = Number(object.slice(1));
-  if (method === "GET" && url.pathname === "/") {
-    const v = profiles.get(id);
-    if (v === undefined) throw notFound();
-    return v;
-  }
-  if (method === "GET" && url.pathname === "/agents/helper" && id === MONA)
-    return AGENT_KEY;
-  throw notFound();
+/**
+ * The agent's tree as auth answers it: auth's near fixture to the agent and its person owner (auth
+ * decides who's near; the fake knows only these), its far one to anyone else, `near` in place of
+ * the near fixture when a test gives one.
+ */
+function treeFor(viewer: Viewer | undefined, near: Tree | undefined): Tree {
+  const isNear =
+    viewer !== undefined &&
+    (viewer.accountId === AGENT || viewer.accountId === MONA);
+  return isNear
+    ? (near ?? AGENTS_FIXTURES.treeNear.answer)
+    : AGENTS_FIXTURES.treeFar.answer;
+}
+
+function authHandler(viewer: Viewer | undefined, near: Tree | undefined) {
+  return (object: string, method: string, url: URL): unknown => {
+    const id = Number(object.slice(1));
+    if (method === "GET" && url.pathname === "/") {
+      const v = profiles.get(id);
+      if (v === undefined) throw notFound();
+      return v;
+    }
+    if (method === "GET" && url.pathname === "/agents/helper" && id === MONA)
+      return AGENT_KEY;
+    if (method === "GET" && url.pathname === "/tree" && id === AGENT)
+      return treeFor(viewer, near);
+    throw notFound();
+  };
 }
 
 /** A page after `after` of `xs` by `id`, `limit` long, with the last id when there are more. */
@@ -385,6 +411,16 @@ const repoViews = new Map<number, RepoView>([
       repo: repoFixture,
       permission: "write",
       empty: false,
+      protectedRefs: ["main", "release/*"],
+      openPulls: 0,
+    },
+  ],
+  [
+    BLANK,
+    {
+      repo: { ...repoFixture, repoId: BLANK, name: "blank" },
+      permission: "admin",
+      empty: true,
       protectedRefs: [],
       openPulls: 0,
     },
@@ -405,7 +441,6 @@ export const WATCH_THREAD: Inbox.Thread = {
     repoId: WEB,
     tenantId: HUBBER,
     visibility: "public",
-    ownerType: "User",
   },
   subject: {
     type: "File",
@@ -437,7 +472,6 @@ export const GONE_THREAD: Inbox.Thread = {
     repoId: GONE,
     tenantId: HUBBER,
     visibility: "public",
-    ownerType: "User",
   },
 };
 const inboxThreads: readonly Inbox.Thread[] = [
@@ -565,8 +599,14 @@ export interface World {
   readonly inboxCalls: readonly InboxCall[];
 }
 
+/** What a test may change in its world. */
+export interface WorldOptions {
+  /** The agent's tree for those near it, in place of auth's near fixture. */
+  readonly nearTree?: Tree | undefined;
+}
+
 /** A fresh world for one test, as `viewer` (undefined: anonymous). */
-export function world(viewer?: Viewer): World {
+export function world(viewer?: Viewer, options?: WorldOptions): World {
   const counts: Counts = {
     d1: 0,
     auth: 0,
@@ -589,7 +629,7 @@ export function world(viewer?: Viewer): World {
     auth: {
       AccountDomain: {
         getByName: (name) =>
-          stub(name, authHandler, () => {
+          stub(name, authHandler(viewer, options?.nearTree), () => {
             counts.auth++;
           }),
       },

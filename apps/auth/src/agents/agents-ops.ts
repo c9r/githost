@@ -9,7 +9,7 @@ import { putAgent, takeIdBlock } from "@githost/directory/accounts";
 import * as AccountClient from "../account/account-client.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as Account from "../account/account.ts";
-import { validAgentName } from "../account/names.ts";
+import { validAcceptanceLogin, validAgentName } from "../account/names.ts";
 import * as CredentialClient from "../credential/credential-client.ts";
 import type * as Credential from "../credential/credential.ts";
 import { signService } from "../sign.ts";
@@ -362,8 +362,57 @@ async function createAgent(
   body: Agents.CreateBody,
   now: number,
 ): Promise<Agents.Created> {
-  const { context, rid } = access;
   const creatorId = requireCreator(access);
+  return await makeOwned(access, body, creatorId, now);
+}
+
+/** The built-in org that owns the acceptance interface's agents and repositories (directory id 1). */
+const ACCEPTANCE_ORG_ID = 1;
+
+/** Is the caller auth's acceptance service, at the acceptance org? */
+function isAcceptance(access: Account.ContextAccess): boolean {
+  const { caller, context } = access;
+  return (
+    context.entity.accountId === ACCEPTANCE_ORG_ID &&
+    caller.kind === "claims" &&
+    caller.opened.iss === "auth" &&
+    caller.opened.claims.kind === "service" &&
+    caller.opened.claims.purpose === "acceptance"
+  );
+}
+
+/** POST /acceptance/agents' body: a name by the acceptance interface's rule. */
+function parseAcceptanceAgentBody(body: unknown): Agents.CreateBody {
+  const name = AccountOps.isRecord(body) ? body["name"] : undefined;
+  if (typeof name !== "string" || !validAcceptanceLogin(name))
+    throw invalid(
+      "name: letters, digits, '.', '_' and '-', at most 100, not starting with '.' or '-'",
+    );
+  return { name, displayName: null, budget: null, grant: null };
+}
+
+/**
+ * POST /acceptance/agents, at the acceptance org: an agent of the acceptance interface, owned by
+ * the org, unrestricted by any grant (repo's roles decide), with its first token. The org is its
+ * creator and the root of its chain.
+ */
+async function createAcceptanceAgent(
+  access: Account.ContextAccess,
+  body: Agents.CreateBody,
+  now: number,
+): Promise<Agents.Created> {
+  if (!isAcceptance(access)) throw forbidden();
+  return await makeOwned(access, body, ACCEPTANCE_ORG_ID, now);
+}
+
+/** Make an owned agent of this owner, made by `creatorId`, with its grant and its first token. */
+async function makeOwned(
+  access: Account.ContextAccess,
+  body: Agents.CreateBody,
+  creatorId: number,
+  now: number,
+): Promise<Agents.Created> {
+  const { context, rid } = access;
   const owner = context.entity;
   const login = owner.login + "/" + body.name;
   let held = AgentsSql.selectLiveByName(context.sql, body.name);
@@ -496,8 +545,11 @@ export {
   bumpGrantVersion,
   constructGrant,
   deliverGrantChange,
+  ACCEPTANCE_ORG_ID,
+  createAcceptanceAgent,
   createAgent,
   listAgents,
+  parseAcceptanceAgentBody,
   parseAgentCreateBody,
   resolveAgent,
   excessOf,

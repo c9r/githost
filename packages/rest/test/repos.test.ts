@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { HttpError } from "@githost/lib/http-error";
 import { BOUNDS, getRepo } from "../src/repos.ts";
 import {
+  BLANK,
   HUBBER,
   ORIGIN,
   SECRET_ERROR,
@@ -31,6 +32,18 @@ void describe("getRepo", () => {
     });
     assert.equal(a.repository.clone_url, ORIGIN + "/hubber/web.git");
     assert.equal(a.version, "7");
+    // A repository with refs names its default branch; the protected patterns come as Repo has them.
+    assert.equal(a.repository.default_branch, "main");
+    assert.deepEqual(a.repository.protected_refs, ["main", "release/*"]);
+    within(counts, BOUNDS.getRepo, 2);
+  });
+  void it("answers an empty repository's default branch as null, as GitHub does", async () => {
+    const { deps, counts } = world(mona);
+    const a = await getRepo(deps, "hubber", "blank");
+    assert.equal(a.redirected, false);
+    assert.equal(a.repository.id, BLANK);
+    assert.equal(a.repository.default_branch, null);
+    assert.deepEqual(a.repository.protected_refs, []);
     within(counts, BOUNDS.getRepo, 2);
   });
   void it("answers an old name as moved, once the Repo has answered the caller", async () => {

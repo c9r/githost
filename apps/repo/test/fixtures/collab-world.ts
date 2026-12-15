@@ -1,5 +1,5 @@
 // A harness for collab's aspects (issues, pulls) over real DO SQL: each case borrows a fresh
-// RepoDomain's storage (never constructed), applies only the queue, events, issues, pulls and stored migrations,
+// RepoDomain's storage (never constructed), applies only the queue, events, issues, pulls, stored, repo and replication migrations,
 // and builds a Context around the repository fixture. Ops take the route's can() answer as
 // Issues.Acting, so no claims or ports are exercised here.
 import { runInDurableObject } from "cloudflare:test";
@@ -17,6 +17,8 @@ import { HttpError } from "@githost/lib/http-error";
 import * as StoredSql from "../../src/stored/stored-sql.ts";
 import * as PullsSql from "../../src/pulls/pulls-sql.ts";
 import * as RefsSql from "../../src/refs/refs-sql.ts";
+import * as ReplicationSql from "../../src/replication/replication-sql.ts";
+import * as RepoSql from "../../src/repo/repo-sql.ts";
 import type { Role } from "../../src/repo/actions.ts";
 import type { RepoDomain } from "../../src/repo/repo-domain.ts";
 import type * as Repo from "../../src/repo/repo.ts";
@@ -60,6 +62,7 @@ const ports: Repo.Ports = {
     role: () => Promise.reject(new Error("collab ops never ask the Tenant")),
     reserve: () => Promise.reject(new Error("collab ops never reserve")),
     settle: () => Promise.reject(new Error("collab ops never settle")),
+    deliver: () => Promise.reject(new Error("collab ops never deliver")),
     unlist: () => Promise.reject(new Error("collab ops never unlist")),
   },
   directory: {
@@ -89,7 +92,11 @@ async function withCollab<T>(
         ...PullsSql.migrations,
         ...StoredSql.migrations,
         ...RefsSql.migrations,
+        ...RepoSql.migrations,
+        ...ReplicationSql.migrations,
       ]);
+      // The repository's row, as construction leaves it: replication reads it when collab records.
+      RepoSql.insert(state.storage.sql, repo, repo.createdAt);
       const context: Repo.Context = {
         env,
         state,

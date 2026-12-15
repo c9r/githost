@@ -297,6 +297,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "agents",
     method: "POST",
+    path: "/acceptance/agents",
+    accepts: [service(["auth"], "acceptance")],
+    subrequests: 4,
+    summary:
+      "At the acceptance org only: an agent of the acceptance interface (its name rule), owned by the org, with no grant and its first token: D1's takeIdBlock once per 1,024 agents, its POST /, its name in the directory's index, its token.",
+  },
+  {
+    aspect: "agents",
+    method: "POST",
     path: "/agents",
     accepts: [principal],
     subrequests: 5,
@@ -848,6 +857,15 @@ const SERVICE_ROUTES: readonly Route[] = [
     accepts: [service(["web", "api"], "identities")],
     subrequests: 1,
     summary: "Unlink an identity, unless it's the last way in (409).",
+  },
+  {
+    aspect: "agents",
+    method: "POST",
+    path: "/service/acceptance/agents",
+    accepts: [service(["api"], "acceptance")],
+    subrequests: 3,
+    summary:
+      "api's POST /acceptance/agents (it checked ACCEPTANCE_TOKEN): the acceptance org's POST /acceptance/agents (1); on the first, the org's own construction (1) and the call again (1). 409 for a name taken.",
   },
   {
     aspect: "accounts",

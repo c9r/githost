@@ -103,9 +103,8 @@ function optional<T>(
 function repoRefOf(v: unknown): Inbox.RepoRef | undefined {
   if (!isObject(v) || !isInt(v.repoId) || !isInt(v.tenantId)) return undefined;
   const visibility = oneOf(VISIBILITIES, v.visibility);
-  const ownerType = oneOf(["User", "Organization"] as const, v.ownerType);
-  if (visibility === undefined || ownerType === undefined) return undefined;
-  return { repoId: v.repoId, tenantId: v.tenantId, visibility, ownerType };
+  if (visibility === undefined) return undefined;
+  return { repoId: v.repoId, tenantId: v.tenantId, visibility };
 }
 
 function subjectOf(v: unknown): Inbox.Subject | undefined {

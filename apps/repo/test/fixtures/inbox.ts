@@ -20,7 +20,6 @@ const repo: Inbox.RepoRef = {
   repoId: REPOS.personRepo,
   tenantId: ACCOUNTS.person,
   visibility: "public",
-  ownerType: "User",
 };
 
 const issue: Inbox.Subject = {
