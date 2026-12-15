@@ -617,6 +617,126 @@ async function setRetention(
   ).json<Ci.LogRetention>();
 }
 
+/** The `:name` segment of a secret's or a variable's path. */
+const nameSeg = (name: string): string => encodeURIComponent(name);
+
+/** `GET /ci/secrets/public-key`: the repository's sealed-box public key. */
+async function secretsKey(
+  access: CollabAccess,
+  repoId: number,
+): Promise<Ci.SecretsKey> {
+  return (
+    await callRepo(access, repoId, "GET", "/ci/secrets/public-key")
+  ).json<Ci.SecretsKey>();
+}
+
+/** `GET /ci/secrets`: names and dates, a page by `limit` and `offset`. */
+async function listSecrets(
+  access: CollabAccess,
+  repoId: number,
+  limit: number,
+  offset: number,
+): Promise<Ci.Secrets> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/ci/secrets?limit=" + String(limit) + "&offset=" + String(offset),
+    )
+  ).json<Ci.Secrets>();
+}
+
+/** `GET /ci/secrets/:name`. */
+async function getSecret(
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+): Promise<Ci.SecretVal> {
+  return (
+    await callRepo(access, repoId, "GET", "/ci/secrets/" + nameSeg(name))
+  ).json<Ci.SecretVal>();
+}
+
+/** `PUT /ci/secrets/:name` with GitHub's body as sent: true when it made a new one (201). */
+async function putSecret(
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+  body: unknown,
+): Promise<boolean> {
+  const res = await callRepo(
+    access,
+    repoId,
+    "PUT",
+    "/ci/secrets/" + nameSeg(name),
+    body,
+  );
+  return res.status === 201;
+}
+
+/** `DELETE /ci/secrets/:name`. */
+async function deleteSecret(
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+): Promise<void> {
+  await callRepo(access, repoId, "DELETE", "/ci/secrets/" + nameSeg(name));
+}
+
+/** `GET /ci/variables`: a page by `limit` and `offset`. */
+async function listVariables(
+  access: CollabAccess,
+  repoId: number,
+  limit: number,
+  offset: number,
+): Promise<Ci.Variables> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/ci/variables?limit=" + String(limit) + "&offset=" + String(offset),
+    )
+  ).json<Ci.Variables>();
+}
+
+/** `GET /ci/variables/:name`. */
+async function getVariable(
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+): Promise<Ci.VariableVal> {
+  return (
+    await callRepo(access, repoId, "GET", "/ci/variables/" + nameSeg(name))
+  ).json<Ci.VariableVal>();
+}
+
+/** `POST /ci/variables` ({name, value} as sent) or `PATCH /ci/variables/:name` ({name?, value?}). */
+async function writeVariable(
+  access: CollabAccess,
+  repoId: number,
+  name: string | undefined,
+  body: unknown,
+): Promise<void> {
+  await callRepo(
+    access,
+    repoId,
+    name === undefined ? "POST" : "PATCH",
+    name === undefined ? "/ci/variables" : "/ci/variables/" + nameSeg(name),
+    body,
+  );
+}
+
+/** `DELETE /ci/variables/:name`. */
+async function deleteVariable(
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+): Promise<void> {
+  await callRepo(access, repoId, "DELETE", "/ci/variables/" + nameSeg(name));
+}
+
 /** A run's jobs: one attempt's, or the latest's when `attempt` is absent. */
 interface JobListParams extends Repo.PageParams {
   readonly attempt?: number | undefined;
@@ -624,6 +744,15 @@ interface JobListParams extends Repo.PageParams {
 
 export type { CheckListParams, CheckPage, JobListParams, RerunWhich };
 export {
+  deleteSecret,
+  deleteVariable,
+  getSecret,
+  getVariable,
+  listSecrets,
+  listVariables,
+  putSecret,
+  secretsKey,
+  writeVariable,
   commitSuites,
   getSuite,
   getRetention,

@@ -16,6 +16,7 @@ import * as AdminSignIn from "./admin/admin-signin.ts";
 import * as AdminRepos from "./admin/admin-repos.ts";
 import * as AdminOps from "./admin/admin-ops.ts";
 import * as PrincipalsOps from "./rest/principals-ops.ts";
+import * as SecretsOps from "./rest/ci-secrets-ops.ts";
 import * as CiOps from "./rest/ci-ops.ts";
 import * as IssuesOps from "./rest/issues-ops.ts";
 import * as PullsOps from "./rest/pulls-ops.ts";
@@ -588,6 +589,13 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       const attempt = tail.length === 6 ? (tail[4] ?? "") : undefined;
       return await get(() => CiOps.getRunLogs(call, b, c, runId, attempt));
     }
+    // Secrets and variables: …/actions/secrets[/public-key|/:name], …/actions/variables[/:name].
+    if (
+      tail[0] === "actions" &&
+      (tail[1] === "secrets" || tail[1] === "variables") &&
+      (tail.length === 2 || tail.length === 3)
+    )
+      return await routeSecrets(call, routing.request.method, b, c, tail);
     if (
       tail.length === 3 &&
       tail[0] === "actions" &&
@@ -609,6 +617,50 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await routeIssues(call, routing.request.method, b, c, tail);
   }
   return notFound();
+}
+
+/**
+ * @route /api/v3/repos/:owner/:repo/actions/{secrets,variables}
+ */
+async function routeSecrets(
+  call: RestOps.RestCall,
+  method: string,
+  owner: string,
+  name: string,
+  s: readonly string[],
+): Promise<Response> {
+  const [, area, one] = s;
+  if (area === "secrets") {
+    if (one === undefined)
+      return method === "GET"
+        ? await SecretsOps.getSecrets(call, owner, name)
+        : notAllowed();
+    if (one === "public-key")
+      return method === "GET"
+        ? await SecretsOps.getSecretsKey(call, owner, name)
+        : notAllowed();
+    if (method === "GET")
+      return await SecretsOps.getOneSecret(call, owner, name, one);
+    if (method === "PUT")
+      return await SecretsOps.putOneSecret(call, owner, name, one);
+    if (method === "DELETE")
+      return await SecretsOps.deleteOneSecret(call, owner, name, one);
+    return notAllowed();
+  }
+  if (one === undefined) {
+    if (method === "GET")
+      return await SecretsOps.getVariables(call, owner, name);
+    if (method === "POST")
+      return await SecretsOps.postVariable(call, owner, name);
+    return notAllowed();
+  }
+  if (method === "GET")
+    return await SecretsOps.getOneVariable(call, owner, name, one);
+  if (method === "PATCH")
+    return await SecretsOps.patchVariable(call, owner, name, one);
+  if (method === "DELETE")
+    return await SecretsOps.deleteOneVariable(call, owner, name, one);
+  return notAllowed();
 }
 
 /**

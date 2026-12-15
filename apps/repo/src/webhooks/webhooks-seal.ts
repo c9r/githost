@@ -14,6 +14,9 @@ interface SealKey {
 
 const rings = new Map<string, Promise<readonly SealKey[]>>();
 
+/** This module's own HKDF use; another use (CI secrets) passes its own, so keys never cross uses. */
+const WEBHOOK_USE = "githost webhook secret v1";
+
 function isEntry(v: unknown): v is { kid: string; key: string } {
   return (
     typeof v === "object" &&
@@ -24,7 +27,10 @@ function isEntry(v: unknown): v is { kid: string; key: string } {
 }
 
 /** DATA_KEYS as this use's keys; a malformed entry is left out. */
-async function readRing(text: string): Promise<readonly SealKey[]> {
+async function readRing(
+  text: string,
+  use: string,
+): Promise<readonly SealKey[]> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -47,7 +53,7 @@ async function readRing(text: string): Promise<readonly SealKey[]> {
           name: "HKDF",
           hash: "SHA-256",
           salt: new Uint8Array(0),
-          info: encoder.encode("githost webhook secret v1"),
+          info: encoder.encode(use),
         },
         base,
         { name: "AES-GCM", length: 256 },
@@ -59,11 +65,12 @@ async function readRing(text: string): Promise<readonly SealKey[]> {
   return ring;
 }
 
-function ringOf(text: string): Promise<readonly SealKey[]> {
-  let ring = rings.get(text);
+function ringOf(text: string, use: string): Promise<readonly SealKey[]> {
+  const at = use + "\n" + text;
+  let ring = rings.get(at);
   if (ring === undefined) {
-    ring = readRing(text);
-    rings.set(text, ring);
+    ring = readRing(text, use);
+    rings.set(at, ring);
   }
   return ring;
 }
@@ -94,8 +101,9 @@ async function sealSecret(
   keys: string,
   repoId: number,
   secret: string,
+  use: string = WEBHOOK_USE,
 ): Promise<string> {
-  const [first] = await ringOf(keys);
+  const [first] = await ringOf(keys, use);
   if (first === undefined) throw new Error("DATA_KEYS has no key");
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const sealed = new Uint8Array(
@@ -116,11 +124,12 @@ async function openSecret(
   keys: string,
   repoId: number,
   sealed: string,
+  use: string = WEBHOOK_USE,
 ): Promise<string | null> {
   if (!sealed.startsWith(SEALED)) return null;
   const [kid, body, ...rest] = sealed.slice(SEALED.length).split(".");
   if (kid === undefined || body === undefined || rest.length > 0) return null;
-  const key = (await ringOf(keys)).find((k) => k.kid === kid);
+  const key = (await ringOf(keys, use)).find((k) => k.kid === kid);
   const bytes = unb64url(body);
   if (key === undefined || bytes === null || bytes.length < 13) return null;
   try {
