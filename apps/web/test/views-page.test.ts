@@ -46,18 +46,23 @@ const P = (s: string) => new URLSearchParams(s);
 // imports the app's runtime).
 const arr = (p: URLSearchParams): Arrangement => {
   const list = p.get("layout") === "table";
+  const road = p.get("layout") === "roadmap";
   const g = p.get("group");
+  const s = p.get("sort");
+  const z = p.get("zoom");
   return {
-    view: list ? "list" : "board",
+    view: list ? "list" : road ? "roadmap" : "board",
     lanes:
-      !list && (g === "assignee" || g === "project" || g === "parent")
+      !list && !road && (g === "assignee" || g === "project" || g === "parent")
         ? g
         : "none",
     group:
-      list &&
-      (g === "assignee" || g === "project" || g === "parent" || g === "none")
+      (list || road) &&
+      (g === "assignee" || g === "project" || g === "parent" || g === "none" || g === "state")
         ? g
-        : "state",
+        : road
+          ? "parent"
+          : "state",
     sort: {
       key: (p.get("sort") ?? "").replace(/^-/, "") !== "" ? (p.get("sort") ?? "").replace(/^-/, "") : "priority",
       desc: (p.get("sort") ?? "").startsWith("-"),
@@ -66,6 +71,8 @@ const arr = (p: URLSearchParams): Arrangement => {
     hide: (p.get("hide") ?? "") !== "" ? p.get("hide")!.split(",") : [],
     cardHide: (p.get("cardhide") ?? "") !== "" ? p.get("cardhide")!.split(",") : [],
     filters: { q: (p.get("q") ?? "").trim() },
+    order: road && (s === "due" || s === "priority") ? s : "start",
+    zoom: z === "quarter" || z === "year" ? z : "month",
   };
 };
 
@@ -86,8 +93,9 @@ void test("a view's settings are URL keys, and the URL's own override them one b
     savedParams(VIEWS[1]!).toString(),
     "layout=table&q=is%3Aopen+label%3Abug",
   );
-  // A roadmap opens as the board until the page draws one.
-  assert.equal(savedParams(VIEWS[2]!).get("layout"), "board");
+  // A roadmap opens as the roadmap, at its zoom.
+  assert.equal(savedParams(VIEWS[2]!).get("layout"), "roadmap");
+  assert.equal(savedParams(VIEWS[2]!).get("zoom"), "quarter");
   const m = mergedParams(VIEWS[1]!, P("view=bug-triage&q=label:bug"));
   assert.equal(m.get("q"), "label:bug");
   assert.equal(m.get("layout"), "table");
@@ -151,13 +159,22 @@ void test("Save writes the arrangement, defaults left out, and keeps what the pa
     group: "assignee",
     sort: "due",
   });
-  // A roadmap saved from the board it opens as stays a roadmap, with its own group and zoom.
+  // A roadmap saves as a roadmap with its zoom; grouping by goal is its default, so it's left out.
   const road = arr(mergedParams(VIEWS[2]!, P("q=has:due is:open")));
   assert.deepEqual(settingsToSave(VIEWS[2]!, road), {
     layout: "roadmap",
     query: "has:due is:open",
-    group: "parent",
     zoom: "quarter",
+  });
+  // Its zoom and order are settings a URL changes; where the window opens (`at`) isn't.
+  const saved = arr(savedParams(VIEWS[2]!));
+  const moved = arr(mergedParams(VIEWS[2]!, P("zoom=year&sort=due&at=2027-01-04")));
+  assert.deepEqual(changes(saved, moved), ["sort", "zoom"]);
+  assert.deepEqual(settingsToSave(VIEWS[2]!, moved), {
+    layout: "roadmap",
+    query: "has:due",
+    sort: "due",
+    zoom: "year",
   });
 });
 
