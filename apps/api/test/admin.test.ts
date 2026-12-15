@@ -1255,3 +1255,42 @@ describe("an account as a backup carries it (B-17..B-20)", () => {
     expect(bad.status).toBe(422);
   });
 });
+
+describe("GET /api/instance", () => {
+  it("answers main's shape on a stranger's claim, charging the address, never reading a credential", async () => {
+    for (const path of ["/api/instance", "/api/signin"]) {
+      const w = fakeWorld();
+      const r = await call(w, "GET", path, {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      expect(r.status).toBe(200);
+      expect(r.body).toEqual({
+        name: "Acme",
+        join: "invite",
+        providers: [{ id: "github", name: "GitHub" }],
+        claim: false,
+        plans: null,
+      });
+      // The credential isn't verified: the sign-in info is the same for everyone.
+      expect(w.sent.map((s) => [s.method, s.path])).toEqual([
+        ["GET", "/service/signin/info"],
+      ]);
+      const info = w.sent[0];
+      if (info === undefined) throw new Error("no call");
+      expect(await claimAt(info, "auth")).toEqual({
+        iss: "api",
+        purpose: "sign-in",
+        acting: "anonymous",
+      });
+      expect(w.anon.keys).toHaveLength(1);
+      expect(w.subrequests()).toBe(2);
+    }
+  });
+
+  it("refuses a write", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/instance");
+    expect(r.status).toBe(405);
+    expect(w.sent).toEqual([]);
+  });
+});

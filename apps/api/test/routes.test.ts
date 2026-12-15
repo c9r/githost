@@ -1607,6 +1607,26 @@ const CASES: readonly Case[] = [
     },
   },
   {
+    method: "GET",
+    route: "/api/instance",
+    name: "a stranger",
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/instance");
+      return w;
+    },
+  },
+  {
+    method: "GET",
+    route: "/api/signin",
+    name: "a stranger",
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/signin");
+      return w;
+    },
+  },
+  {
     method: "PUT",
     route: "/api/admin/instance",
     name: "a caller not yet verified",
@@ -2679,6 +2699,8 @@ describe("each route's subrequest bound", () => {
       "GET /api/admin/signin": 5,
       "PUT /api/admin/signin": 4,
       "POST /api/admin/signin/invites": 5,
+      "GET /api/instance": 2,
+      "GET /api/signin": 2,
       "PUT /api/admin/instance": 4,
       "GET /api/user/decisions": 3 + DecisionsRest.BOUNDS.userDecisions,
       "GET /api/admin/accounts/:name": 10,
