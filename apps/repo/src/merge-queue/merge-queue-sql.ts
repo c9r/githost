@@ -379,27 +379,17 @@ function tickDue(sql: SqlStorage, base: string, due: number): boolean {
 export type { Insert, EntryRow as Row };
 /**
  * What the merge queue keeps reachable (reclaim's roots, packs/reclaim-ops.ts): each entry's head,
- * and its group's base and built commit. (`base` is a branch name, which the refs cover.)
+ * and its group's base and built commit. (`base` is a branch name, which the refs cover.) SELECTs of
+ * `oid` that reclaim runs inside its own SQL.
  */
-function selectRoots(sql: SqlStorage): string[] {
-  const oids = (q: string): string[] =>
-    sql
-      .exec<{ oid: string | null }>(q)
-      .toArray()
-      .flatMap((r) => (r.oid === null ? [] : [r.oid]));
-  return [
-    ...oids("SELECT head AS oid FROM merge_queue_entries"),
-    ...oids(
-      "SELECT group_base AS oid FROM merge_queue_entries WHERE group_base IS NOT NULL",
-    ),
-    ...oids(
-      "SELECT group_head AS oid FROM merge_queue_entries WHERE group_head IS NOT NULL",
-    ),
-  ];
-}
+const ROOTS: readonly string[] = [
+  "SELECT head AS oid FROM merge_queue_entries",
+  "SELECT group_base AS oid FROM merge_queue_entries WHERE group_base IS NOT NULL",
+  "SELECT group_head AS oid FROM merge_queue_entries WHERE group_head IS NOT NULL",
+];
 
 export {
-  selectRoots,
+  ROOTS,
   mergeQueueMigrations as migrations,
   MAX_ENTRIES,
   selectEntry,

@@ -154,11 +154,25 @@ export async function listForks(
   };
 }
 
+/** GitHub's message for a sync, by what the fork's Repo did. */
+function syncMessage(
+  mergeType: "none" | "fast-forward" | "merge",
+  base: string,
+): string {
+  if (mergeType === "none")
+    return "This branch is not behind the upstream " + base + ".";
+  if (mergeType === "fast-forward")
+    return (
+      "Successfully fetched and fast-forwarded from upstream " + base + "."
+    );
+  return "Successfully fetched and merged from upstream " + base + ".";
+}
+
 /**
  * `POST /repos/:owner/:repo/merge-upstream {branch}`: bring a fork's branch up to its parent's, as
  * GitHub's "Sync fork" does. The fork's Repo decides (write on the fork): a branch level with its
- * parent's is `none`, one behind is fast-forwarded, a diverged one is 409 (no merge commit yet);
- * 422 not a fork or no such branch upstream, 404 no such branch here. Calls: directory
+ * parent's is `none`, one behind is fast-forwarded, a diverged one is merged with a merge commit;
+ * 409 on conflicts or a branch that moved meanwhile, 422 not a fork or no such branch upstream, 404 no such branch here. Calls: directory
  * repoByName (1), the fork's POST /forks/merge-upstream (1), the parent's name (1).
  */
 export async function mergeUpstream(
@@ -179,10 +193,7 @@ export async function mergeUpstream(
   );
   const base = (parent?.owner ?? "ghost") + ":" + merged.branch;
   return {
-    message:
-      merged.mergeType === "none"
-        ? "This branch is not behind the upstream " + base + "."
-        : "Successfully fetched and fast-forwarded from upstream " + base + ".",
+    message: syncMessage(merged.mergeType, base),
     merge_type: merged.mergeType,
     base_branch: base,
   };

@@ -186,6 +186,7 @@ const draftPull: Pulls.Val = {
   reviewComments: 0,
   revision: 1,
   queue: null,
+  queueEntry: null,
   queueRequired: false,
   sessions: [{ sessionId: "s-1", agentId: 44, attachedAt: T0 }],
   sessionsTotal: 1,

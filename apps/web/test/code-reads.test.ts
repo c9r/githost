@@ -180,6 +180,20 @@ void describe("requests", () => {
     assert.equal(t.entries[0]?.name, "README.md");
   });
 
+  void test("a pull request's files and commits name the pull, so a fork's head is found; other reads don't", async () => {
+    // Each answers not-found: what's checked is what was sent.
+    const missing = fixture("code-not-found").response;
+    const r = reads(() => missing);
+    const pull = { base: "main", head: "h", page: 1, pull: 7 };
+    await r.code.pullFiles("acme/widgets", pull).catch(() => null);
+    await r.code.pullCommits("acme/widgets", pull).catch(() => null);
+    await r.code.commits("acme/widgets").catch(() => null);
+    assert.deepEqual(
+      r.sent.map((x) => x.pull),
+      [7, 7, undefined],
+    );
+  });
+
   void test("an absent ref isn't sent: the Repo DO reads HEAD", async () => {
     const r = reads(() => json<"log">([]));
     await r.code.commits("acme/widgets");

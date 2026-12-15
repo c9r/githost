@@ -55,6 +55,16 @@ interface EnginePort {
    */
   putPack(granted: Granted, key: string, pack: Uint8Array): Promise<void>;
   /**
+   * Store a reclaim job's roots at `key` (`<repo>/<id>.roots`, engine.ts Job), `bytes` long, under
+   * the job's grant, streamed as `roots` produces them: EngineService put. One subrequest.
+   */
+  putRoots(
+    granted: Granted,
+    key: string,
+    roots: ReadableStream<Uint8Array>,
+    bytes: number,
+  ): Promise<void>;
+  /**
    * Start a Container job (a repack) under a job grant: EngineDomain POST /jobs, answered once the
    * engine accepts it (202); its end comes back as a PackJobReport on githost-pack-jobs. A refusal
    * or no answer is a throw. One subrequest.

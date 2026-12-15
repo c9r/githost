@@ -125,14 +125,14 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
       </PageHeader></div>
       {waiting && (
         <Flash variant="attention" title="This run is from a fork and hasn't started.">
-          It comes from a pull request from a fork by <Who name={run.actor.login} kind={run.actor.type === "Bot" ? "Bot" : "User"} />, who can't write to this repository, so its workflows start once someone who can write to it approves them.
+          It comes from a pull request from a fork by <Who name={run.actor.login} kind={run.actor.type === "Bot" ? "Bot" : "User"} forWhom={run.actor.agent_owner?.login} />, who can't write to this repository, so its workflows start once someone who can write to it approves them.
           {writer ? " Read the pull request's changes first: approved, they run with no secrets and a read-only token, but they run." : " Someone with write access approves it."}
           {" "}Agents: <code class="api-call">POST {ciApiPath(name)}/actions/runs/{run.id}/approve</code>.
         </Flash>
       )}
       {attempt && <Flash variant="attention" title="Earlier attempt">This is attempt {attempt} of {run.run_attempt}. <a href={here}>See the latest attempt</a>.</Flash>}
       <dl class="summary sum panel">
-        <div><dt>Triggered by</dt><dd><Who name={run.triggering_actor.login} kind={run.triggering_actor.type === "Bot" ? "Bot" : "User"} /><span class="muted">on {run.event.replace(/_/g, " ")}</span></dd></div>
+        <div><dt>Triggered by</dt><dd><Who name={run.triggering_actor.login} kind={run.triggering_actor.type === "Bot" ? "Bot" : "User"} forWhom={run.triggering_actor.agent_owner?.login} /><span class="muted">on {run.event.replace(/_/g, " ")}</span></dd></div>
         {waiting ? <div><dt>Queued</dt><dd><Time at={Date.parse(run.created_at)} /></dd></div> : runTook === DIDNT_START ? <div><dt>Started</dt><dd>Canceled · {runTook}</dd></div> : <>
           {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
           {/* A live run's time is as of this page: Reload beside it, not a loose line under the card. */}

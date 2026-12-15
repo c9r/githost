@@ -18,7 +18,7 @@ import { viewerOwner } from "../../lib/account/people-index";
 import { peopleIndex } from "../../lib/account/people-index";
 import { eventsPage, type EventsPage } from "../../lib/events/read";
 import { keyAt, keyLinks, nameKey } from "../../lib/paging";
-import { granteeKey } from "../../lib/account/people-index";
+import { userKey } from "../../lib/account/people-index";
 import { ownersIn, refWords } from "../../lib/feedrows";
 import { shown } from "../../lib/feed";
 import { accountPath, describeUpdate, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
@@ -33,7 +33,7 @@ const org = asked !== null ? (orgs.find((o) => o.toLowerCase() === asked.toLower
 const owner: AgentsOwner | null = org !== null ? await readOrg(services, org) : await viewerOwner(services);
 if (owner === null) return Astro.rewrite("/404");
 const agentsAt = keyAt(Astro.url, nameKey, "a");
-const usersAt = keyAt(Astro.url, granteeKey, "u");
+const usersAt = keyAt(Astro.url, userKey, "u");
 // The latest events say what each one did last, for whoever acted lately (an older row has none).
 const none: EventsPage = { events: [], older: null, tail: null, omitted: 0 };
 const [index, recent] = await Promise.all([
@@ -77,11 +77,13 @@ const usersOne = usersAt.after === null && (index.users?.next ?? null) === null;
 const countOf = (n: number, exact: boolean): string => (exact ? String(n) : `${n}+`);
 const groups: { id: string; title: string; list: Principal[]; icon: IconName; none: string; why: string; count: string | null; links: { previous: string | undefined; next: string | undefined }; hidden: string | null }[] = [
   { id: "agents", title: "Agents", list: agents, icon: "cpu", none: "No agents yet", why: "An agent works in your repositories with its own name and token. Make one in Settings › Agents, then give it access to a repository.", count: index.agents === null ? null : countOf(index.agents.total + index.others.length, usersOne), links: agentLinks, hidden: index.agents === null ? `Only ${owner.login} sees ${owner.login}'s agents.` : null },
-  { id: "people", title: "Users", list: humans, icon: "people", none: "No one else yet", why: "Users you give access to a repository show here, with how many of its repositories they can reach.", count: index.users === null ? null : countOf(humans.length, usersOne), links: usersLinks, hidden: index.users === null ? (org !== null ? `Only ${owner.login}'s owners see who has been given its repositories.` : `Only ${owner.login} sees who has been given their repositories.`) : null },
+  { id: "people", title: "Users", list: humans, icon: "people", none: "No one else yet", why: "Users you give access to a repository show here, with how many of its repositories they can reach.", count: index.users === null ? null : countOf(humans.length, usersOne), links: usersLinks, hidden: index.users === null ? `Only those in ${owner.login} see who works in its repositories.` : null },
 ];
 /** "Writes atlas, ledger · Reads notes": access grouped by what it allows, strongest first. */
 const VERB: [string, string][] = [["admin", "Administers"], ["writer", "Writes"], ["reader", "Reads"]];
 const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.repos ?? []).filter((r) => r.role === role) })).filter((g) => g.repos.length > 0);
+/** What a role on every repository reads as ("Writes every repository"). */
+const everyVerb = (p: Principal): string | null => VERB.find(([role]) => role === p.every)?.[1] ?? null;
 ---
 <Layout title="Agents" section="agents">
   <PageHeader title="Users and agents">
@@ -116,8 +118,8 @@ const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.r
                     {p.admin ? <span>Can read and change every repository</span>
                       : p.revoked ? <span>No token works until it's restored</span>
                       : p.repos === undefined ? <span>{p.reposCount === 0 ? "In no repositories" : `In ${p.reposCount} ${p.reposCount === 1 ? "repository" : "repositories"}`}</span>
-                      : access(p).length === 0 ? <span>No repository you can see</span>
-                      : access(p).map((a, i) => <span class:list={{ "ag-dot": i > 0 }}>{a.verb} {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</span>)}
+                      : access(p).length === 0 && everyVerb(p) === null ? <span>No repository you can see</span>
+                      : <>{everyVerb(p) !== null && <span>{everyVerb(p)} every repository</span>}{access(p).map((a, i) => <span class:list={{ "ag-dot": i > 0 || everyVerb(p) !== null }}>{a.verb} {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</span>)}</>}
                     {p.repos !== undefined && p.reposMore === true && !p.admin && !p.revoked && <span class="ag-dot"><a href={`${accountPath(p.name, p.kind)}?tab=repositories`}>and more</a></span>}
                   </p>}
                 </div>

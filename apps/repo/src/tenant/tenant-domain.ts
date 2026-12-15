@@ -361,6 +361,16 @@ function chainParam(url: URL): readonly number[] {
     : contract("chain must be comma-separated ids");
 }
 
+/** `kinds`: comma-separated feed kinds (absent or empty: every kind). */
+function kindsParam(url: URL): readonly string[] {
+  const raw = url.searchParams.get("kinds");
+  if (raw === null || raw === "") return [];
+  const kinds = raw.split(",");
+  return kinds.every((k) => /^[A-Za-z0-9_.-]{1,64}$/.test(k))
+    ? kinds
+    : contract("kinds must be comma-separated feed kinds");
+}
+
 /** A path parameter the matched route names. */
 function param(params: Readonly<Record<string, string>>, name: string): number {
   return idSegment(params[name] ?? "");
@@ -931,9 +941,9 @@ class TenantDomain extends DurableObject<Env> {
         });
         return json(answer);
       }
-      case "GET /reach/grantees":
+      case "GET /reach/users":
         return json(
-          ReachOps.grantees(access, {
+          ReachOps.users(access, {
             after: url.searchParams.get("after"),
             limit: limitParam(url, PAGE),
           }),
@@ -1001,7 +1011,6 @@ class TenantDomain extends DurableObject<Env> {
         return json(
           ViewsOps.agentRepos(access, {
             accountId: requiredIntParam(url, "accountId"),
-            chain: chainParam(url),
             after: url.searchParams.get("after"),
             limit: limitParam(url, PAGE),
           }),
@@ -1014,7 +1023,7 @@ class TenantDomain extends DurableObject<Env> {
             access,
             {
               accountId: requiredIntParam(url, "accountId"),
-              chain: chainParam(url),
+              kinds: kindsParam(url),
               cursor: url.searchParams.get("cursor"),
               limit: limitParam(url, PAGE),
             },

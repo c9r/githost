@@ -29,7 +29,6 @@ import type {
   LogRange,
   LogRangeRequest,
   PutRequest,
-  ReceiveAnswer,
   ReceiveHead,
   ServiceAccess,
   UploadPackHead,
@@ -43,6 +42,10 @@ import type {
   TipPaths,
   PathsOutside,
   HookChanges,
+  ImportedRef,
+  ImportRequest,
+  ImportResult,
+  ReceiveResult,
 } from "./engine.ts";
 import { NEEDS_OBJECTS } from "./engine-size.ts";
 import { jsonWithin } from "./json-within.ts";
@@ -181,7 +184,10 @@ const isHooks = (v: unknown): v is HookChanges =>
   isRecord(v) && (v.refs === undefined || Array.isArray(v.refs));
 
 /** The native engine's receive JSON (main.rs ReceiveRes) as the contract's ReceiveAnswer. */
-function received(v: unknown, forgotten: string[]): ReceiveAnswer {
+function received(
+  v: unknown,
+  forgotten: string[],
+): { kind: "received" } & ReceiveResult {
   if (
     !isRecord(v) ||
     !isNullableString(v.error ?? null) ||
@@ -212,10 +218,13 @@ function received(v: unknown, forgotten: string[]): ReceiveAnswer {
   };
 }
 
+const isImportedRef = (v: unknown): v is ImportedRef =>
+  isRecord(v) && typeof v.ref === "string" && typeof v.oid === "string";
+
 /** EngineDomain's client. */
 export const engineDomain: Pick<
   EngineDomainClient,
-  "receivePack" | "uploadPack" | "code" | "warm" | "startJob"
+  "receivePack" | "uploadPack" | "code" | "warm" | "startJob" | "importPack"
 > = {
   async receivePack(access, head: ReceiveHead, pack) {
     const res = await post(
@@ -310,6 +319,17 @@ export const engineDomain: Pick<
     };
   },
 
+  async importPack(access, req: ImportRequest): Promise<ImportResult> {
+    const res = await post(domain(access, req), "/import", JSON.stringify(req));
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    const v: unknown = await res.json();
+    const { kind: _received, ...r } = received(v, forgottenOf(res));
+    const refs = isRecord(v)
+      ? (optional(v.refs, listOf(isImportedRef)) ?? [])
+      : [];
+    return { ...r, refs };
+  },
+
   async warm(access, req: WarmRequest) {
     const res = await post(domain(access, req), "/warm", JSON.stringify(req));
     if (!res.ok) throw await fromHttpErrorResponse(res);
@@ -324,6 +344,7 @@ export const engineService: Pick<
   | "deleteKeys"
   | "list"
   | "put"
+  | "putStream"
   | "logPut"
   | "logRange"
   | "logGet"
@@ -356,6 +377,19 @@ export const engineService: Pick<
     const head: PutRequest = { ...req, bytes: pack.byteLength };
     const body = framed(head, pack);
     const res = await post(access.EngineService, "/packs/put", body);
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    const v: unknown = await res.json();
+    return {
+      key: isRecord(v) && typeof v.key === "string" ? v.key : req.key,
+      bytes: isRecord(v) ? count(v.bytes) : 0,
+    };
+  },
+  async putStream(access: ServiceAccess, req: PutRequest, body) {
+    const res = await post(
+      access.EngineService,
+      "/packs/put",
+      framed(req, body),
+    );
     if (!res.ok) throw await fromHttpErrorResponse(res);
     const v: unknown = await res.json();
     return {

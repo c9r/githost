@@ -587,6 +587,7 @@ function pullVal(access: Repo.ContextAccess, pull: Pulls.Stored): Pulls.Val {
     autoMerge: MergeSql.selectAutoMerge(sql, pull.number),
     // The queue is stage 4's: no entry yet, but whether the base requires one is the rule's.
     queue: null,
+    queueEntry: null,
     queueRequired: ruleFor(sql, pull.base.ref)?.rule.mergeQueue != null,
   };
 }

@@ -11,6 +11,7 @@ import * as Invitations from "@githost/rest/invitations";
 import * as Issues from "@githost/rest/issues";
 import * as Protection from "@githost/rest/protection";
 import * as Pulls from "@githost/rest/pulls";
+import * as Releases from "@githost/rest/releases";
 import * as CommitsRest from "@githost/rest/commits";
 import * as ProvenanceRest from "@githost/rest/provenance";
 import * as RecordRest from "@githost/rest/record";
@@ -63,6 +64,10 @@ const accountRoute = (key: string): boolean =>
 /** A route of the CI and protection area. */
 const ciRoute = (path: string): boolean =>
   /\/repos\/:owner\/:repo\/(check-runs|statuses|branches|actions)/.test(path);
+
+/** A route of the releases area: releases and their assets. */
+const releasesRoute = (path: string): boolean =>
+  /\/repos\/:owner\/:repo\/releases/.test(path);
 
 const SHA_ = "e".repeat(40);
 
@@ -145,6 +150,52 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
 ];
 
 /** The CI and protection area's routes, each called by a person. */
+/** Releases and their assets (an upload's bytes are a JSON body here: its bound is the same). */
+const RELEASE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
+  ["GET", R_ + "/releases", PIN_ + "/releases", undefined],
+  ["POST", R_ + "/releases", PIN_ + "/releases", { tag_name: "v1" }],
+  ["GET", R_ + "/releases/latest", PIN_ + "/releases/latest", undefined],
+  ["GET", R_ + "/releases/tags/:tag", PIN_ + "/releases/tags/v1", undefined],
+  ["GET", R_ + "/releases/:release_id", PIN_ + "/releases/1", undefined],
+  [
+    "PATCH",
+    R_ + "/releases/:release_id",
+    PIN_ + "/releases/1",
+    { name: "One" },
+  ],
+  ["DELETE", R_ + "/releases/:release_id", PIN_ + "/releases/1", undefined],
+  [
+    "GET",
+    R_ + "/releases/:release_id/assets",
+    PIN_ + "/releases/1/assets",
+    undefined,
+  ],
+  [
+    "POST",
+    R_ + "/releases/:release_id/assets",
+    PIN_ + "/releases/1/assets?name=a.txt",
+    { bytes: "x" },
+  ],
+  [
+    "GET",
+    R_ + "/releases/assets/:asset_id",
+    PIN_ + "/releases/assets/1",
+    undefined,
+  ],
+  [
+    "PATCH",
+    R_ + "/releases/assets/:asset_id",
+    PIN_ + "/releases/assets/1",
+    { label: "A" },
+  ],
+  [
+    "DELETE",
+    R_ + "/releases/assets/:asset_id",
+    PIN_ + "/releases/assets/1",
+    undefined,
+  ],
+];
+
 const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
   [
     "GET",
@@ -507,22 +558,26 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
-  ...[...ISSUE_CALLS, ...PULL_CALLS, ...CI_CALLS, ...ACCOUNT_CALLS].map(
-    ([method, route, path, body]): Case => ({
-      method,
-      route,
-      name: "a person's issue call",
-      exact: false,
-      async run() {
-        const w = fakeWorld();
-        await call(w, method, path, {
-          auth: "Bearer " + w.accounts.person.token,
-          ...(body === undefined ? {} : { body }),
-        });
-        return w;
-      },
-    }),
-  ),
+  ...[
+    ...ISSUE_CALLS,
+    ...PULL_CALLS,
+    ...CI_CALLS,
+    ...RELEASE_CALLS,
+    ...ACCOUNT_CALLS,
+  ].map(([method, route, path, body]): Case => ({
+    method,
+    route,
+    name: "a person's issue call",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, path, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(body === undefined ? {} : { body }),
+      });
+      return w;
+    },
+  })),
   ...PRINCIPAL_CALLS.map(([route, path, body]): Case => ({
     method: "POST",
     route,
@@ -576,6 +631,7 @@ describe("each route's subrequest bound", () => {
             !issuesRoute(r.path) &&
             !pullsRoute(r.path) &&
             !ciRoute(r.path) &&
+            !releasesRoute(r.path) &&
             !accountRoute(r.method + " " + r.path),
         ).map((r) => [r.path, r.subrequests]),
       ),
@@ -631,6 +687,27 @@ describe("each route's subrequest bound", () => {
       "GET /branches/:branch/protection": 3 + Protection.BOUNDS.getProtection,
       "DELETE /branches/:branch/protection":
         3 + Protection.BOUNDS.deleteProtection,
+    });
+    expect(
+      Object.fromEntries(
+        REST_ROUTES.filter((r) => releasesRoute(r.path)).map((r) => [
+          r.method + " " + r.path.slice(P.length),
+          r.subrequests,
+        ]),
+      ),
+    ).toEqual({
+      "GET /releases": 3 + Releases.BOUNDS.listReleases,
+      "POST /releases": 3 + Releases.BOUNDS.createRelease,
+      "GET /releases/latest": 3 + Releases.BOUNDS.getRelease,
+      "GET /releases/tags/:tag": 3 + Releases.BOUNDS.getRelease,
+      "GET /releases/:release_id": 3 + Releases.BOUNDS.getRelease,
+      "PATCH /releases/:release_id": 3 + Releases.BOUNDS.updateRelease,
+      "DELETE /releases/:release_id": 3 + Releases.BOUNDS.deleteRelease,
+      "GET /releases/:release_id/assets": 3 + Releases.BOUNDS.listAssets,
+      "POST /releases/:release_id/assets": 3 + Releases.BOUNDS.uploadAsset,
+      "GET /releases/assets/:asset_id": 3 + Releases.BOUNDS.getAsset,
+      "PATCH /releases/assets/:asset_id": 3 + Releases.BOUNDS.updateAsset,
+      "DELETE /releases/assets/:asset_id": 3 + Releases.BOUNDS.deleteAsset,
     });
     expect(
       Object.fromEntries(
