@@ -9,25 +9,27 @@
 // agent, a revoked one, an empty repository), earlier in the week, so the last days read as the program's work.
 // Writes <workdir>/seed.json.
 //
-// Who acts: the acceptance interface (ACCEPTANCE_TOKEN) makes the repositories and the ownerless agents; ines,
-// the instance's site administrator (firstAdmin, below), makes the other people and acts as them with GitHub
-// Enterprise's impersonation tokens; each person makes their own agents. An agent's login is `owner/name`.
+// Who acts: ines, the instance's first site administrator (claimed, firstAdmin below), makes the other
+// people and acts as them with GitHub Enterprise's impersonation tokens, and makes the team's org, geo,
+// whose repositories she creates and opens to collaborators; each person makes their own agents. An
+// agent's login is `owner/name`. Nothing goes through the acceptance interface.
 //
 // Times: the story runs over the past week or so, in order, to a few minutes ago. Commit dates say so; what the
 // host records (events, reviews, comments) reads its own clock, so those times all read "just now". There is no
 // dev clock (decided: test switches don't ship).
 //
-// Not seeded yet, until the system has them: releases, provenance sessions, check-run annotations, a
-// person accepting an invitation (reviewer-sam's stays pending), and waiting on orbit's record summary.
+// Not seeded yet, until the system has them: releases, provenance sessions, check-run annotations,
+// and waiting on orbit's record summary.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { claimFirstAdmin } from "../tests/signin/claim.ts";
 const BASE = process.env.BASE!,
-  ACCEPTANCE = process.env.ACCEPTANCE_TOKEN,
   WORK = process.argv[2]!;
-/** atlas's and orbit's REST paths: the acceptance interface's repositories are the acceptance org's. */
-const AT = "/api/v3/repos/acceptance/atlas",
-  OT = "/api/v3/repos/acceptance/orbit";
+/** The team's org, where atlas and orbit live, and their REST paths. */
+const ORG = "geo";
+const AT = `/api/v3/repos/${ORG}/atlas`,
+  OT = `/api/v3/repos/${ORG}/orbit`;
 /** A principal as the seed holds it: its name and its token. */
 interface Who {
   name: string;
@@ -73,15 +75,6 @@ async function api<T = Resp>(
   const t = await r.text();
   if (!r.ok) throw new Error(`${method} ${path} -> ${r.status} ${t}`);
   return (t !== "" ? JSON.parse(t) : null) as T;
-}
-/** A POST to the acceptance interface (the battery's administrator, ACCEPTANCE_TOKEN). */
-async function acceptance<T>(path: string, body: unknown): Promise<T> {
-  return await api<T>(
-    "POST",
-    "/acceptance/" + path,
-    body,
-    must(ACCEPTANCE, "ACCEPTANCE_TOKEN"),
-  );
 }
 const env = {
   ...process.env,
@@ -154,46 +147,11 @@ const T0 = seedNow !== "" ? Date.parse(seedNow) : Date.now(),
 let SHIFT = 3 * D;
 /** `m` minutes (plus SHIFT) before the seed started, as ISO. */
 const ago = (m: number) => new Date(T0 - (m + SHIFT) * 60_000).toISOString();
-/** A browser's cookies, as sign-in sets them across its redirects. */
-const cookies = new Map<string, string>();
-/** One browser request on the host (or the IdP, by full URL), redirects not followed: the 303's Location. */
-async function browse(
-  method: string,
-  to: string,
-  form?: Record<string, string>,
-): Promise<string> {
-  const u = to.startsWith("http") ? to : BASE + to;
-  const own = u.startsWith(BASE);
-  const r = await fetch(u, {
-    method,
-    redirect: "manual",
-    headers: {
-      ...(own && cookies.size > 0
-        ? { cookie: [...cookies].map(([k, v]) => `${k}=${v}`).join("; ") }
-        : {}),
-      ...(form !== undefined
-        ? { "content-type": "application/x-www-form-urlencoded", origin: BASE }
-        : {}),
-    },
-    body: form !== undefined ? new URLSearchParams(form).toString() : null,
-  });
-  if (own)
-    for (const c of r.headers.getSetCookie()) {
-      const [pair = ""] = c.split(";");
-      const at = pair.indexOf("=");
-      cookies.set(pair.slice(0, at), pair.slice(at + 1));
-    }
-  const to2 = r.headers.get("location") ?? "";
-  if (r.status < 300 || r.status > 399 || to2 === "")
-    throw new Error(`${method} ${to} -> ${r.status} ${await r.text()}`);
-  return to2;
-}
 /**
- * The instance's first site administrator, ines, who leads the story: claimed as an operator
- * claims a fresh instance (docs/selfhost/signin.md), signing in with the OIDC provider and the
- * setup's ADMIN_CLAIM code, then choosing the login. The provider is tests/signin's mock IdP
- * (scripts/demo-system.ts starts it), which answers at once for `mock_user`. Or, given
- * SEED_ADMIN_TOKEN, an administrator already claimed (login SEED_ADMIN, "ines" by default).
+ * The instance's first site administrator, ines, who leads the story: claimed as an operator claims
+ * a fresh instance (tests/signin/claim.ts), with the OIDC provider scripts/demo-system.ts serves and
+ * the setup's ADMIN_CLAIM code. Or, given SEED_ADMIN_TOKEN, an administrator already claimed
+ * (login SEED_ADMIN, "ines" by default).
  */
 async function firstAdmin(): Promise<Who> {
   const name = process.env.SEED_ADMIN ?? "ines";
@@ -203,22 +161,7 @@ async function firstAdmin(): Promise<Who> {
     process.env.ADMIN_CLAIM,
     "ADMIN_CLAIM (or SEED_ADMIN_TOKEN)",
   );
-  const atIdp = await browse("POST", "/signin/oidc", { intent: "claim", code });
-  const callback = await browse("GET", `${atIdp}&mock_user=${name}`);
-  const join = await browse("GET", callback);
-  if (!join.startsWith("/join"))
-    throw new Error(`claim: sign-in went to ${join}, not /join`);
-  const next = await browse("POST", "/signin/join", { login: name });
-  const claimed = await browse("POST", "/signin/claim", {});
-  if (!claimed.includes("claimed=1"))
-    throw new Error(
-      `claim: after join (${next}), the claim went to ${claimed}`,
-    );
-  return { name, token: await sessionToken() };
-}
-/** A token for the signed-in browser's person, made from its session. */
-async function sessionToken(): Promise<string> {
-  throw new Error("sessionToken: waiting on auth's route (plat-retire)");
+  return { name, token: await claimFirstAdmin(BASE, code, name) };
 }
 /** A person, made by the administrator, and a full token to act as them. */
 async function person(login: string, name: string): Promise<Who> {
@@ -240,18 +183,35 @@ async function agent(owner: Who, name: string): Promise<Who> {
   );
   return { name: `${owner.name}/${name}`, token };
 }
-/** An agent of nobody's, from the acceptance interface: its login is its name. */
-async function ownerless(name: string): Promise<Who> {
-  return await acceptance<Who>("agents", { name });
-}
-/** A repository in the acceptance org, with its writers and readers by login. */
+/**
+ * A private repository in the org, made by ines (its owner, so admin there), with its writers
+ * and readers as collaborators: an agent granted at once, a person invited and accepting.
+ */
 async function repo(name: string, writers: Who[], readers: Who[]) {
-  const { url: u } = await acceptance<{ url: string }>("repos", {
+  const made = await api("POST", `/api/v3/orgs/${ORG}/repos`, {
     name,
-    writers: writers.map((w) => w.name),
-    readers: readers.map((r) => r.name),
+    private: true,
   });
-  gitUrls.set(name, u.endsWith(".git") ? u : u + ".git");
+  gitUrls.set(name, made.clone_url);
+  const grants: [Who, string][] = [
+    ...writers.map((w): [Who, string] => [w, "push"]),
+    ...readers.map((r): [Who, string] => [r, "pull"]),
+  ];
+  for (const [who, permission] of grants) {
+    if (who.name === admin.name) continue;
+    const invitation = await api<Resp | null>(
+      "PUT",
+      `/api/v3/repos/${ORG}/${name}/collaborators/${encodeURIComponent(who.name)}`,
+      { permission },
+    );
+    if (invitation !== null)
+      await api(
+        "PATCH",
+        `/api/v3/user/repository_invitations/${String(invitation.id)}`,
+        undefined,
+        who.token,
+      );
+  }
 }
 // Provenance (docs/api/record.md "Provenance"): ines leads the launch and runs planner, builder-7,
 // scout and old-indexer (revoked mid-week), so their pushes read "builder-7 for ines". She's the
@@ -269,7 +229,13 @@ const planner = await agent(ines, "planner"),
   oldIndexer = await agent(ines, "old-indexer"),
   docs = await agent(rhea, "docs-writer"),
   ledgerBot = await agent(pat, "ledger-bot");
-const auditor = await ownerless("auditor");
+// auditor reads, for ines: an agent of hers with read access only.
+const auditor = await agent(ines, "auditor");
+// The team's org: ines is its first owner, as its maker.
+await api("POST", "/api/v3/admin/organizations", {
+  login: ORG,
+  profile_name: "Geo team",
+});
 // ines and rhea write where their agents do: an agent does at most what its person can (V2).
 await repo(
   "atlas",
@@ -562,16 +528,21 @@ git(A, "push", "-q", "origin", "HEAD");
 
 // ---- Breadth for UI review: volume, long names, an approved review waiting to merge, a
 // revoked agent, an empty repository, a binary file and a deep tree. ----
-const migrator = await ownerless("migration-planner-for-legacy-billing-v2");
-// An agent is a collaborator at once; a person is invited.
-await api("PUT", `${AT}/collaborators/${migrator.name}`, {
+const migrator = await agent(ines, "migration-planner-for-legacy-billing-v2");
+// An agent is a collaborator at once; a person is invited, and accepts (threat review H6).
+await api("PUT", `${AT}/collaborators/${encodeURIComponent(migrator.name)}`, {
   permission: "push",
 });
-await person("reviewer-sam", "Sam Reyes");
-await api("PUT", AT + "/collaborators/reviewer-sam", { permission: "pull" });
-// sam's invitation stays pending until the system serves PATCH /user/repository_invitations/:id,
-// so rhea speaks sam's lines in atlas until then.
-const samVoice = rhea;
+const sam = await person("reviewer-sam", "Sam Reyes");
+const samInvitation = await api("PUT", AT + "/collaborators/reviewer-sam", {
+  permission: "pull",
+});
+await api(
+  "PATCH",
+  `/api/v3/user/repository_invitations/${String(samInvitation.id)}`,
+  undefined,
+  sam.token,
+);
 // builder-7 does a lot: 60 commits on its own branch in atlas, pushed in 12 steps.
 const areas = [
   "schema",
@@ -685,7 +656,7 @@ await api(
   {
     body: "Also: return the distance to the matched place so callers can decide whether to trust it.",
   },
-  samVoice.token,
+  sam.token,
 );
 // ---- Issues and a branch pull request (collab): labels, milestones, assignees, reactions, a
 // closed issue each way, line threads with a suggestion and a reply. ----
@@ -815,7 +786,7 @@ const i5 = await api(
   "POST",
   AT + "/issues",
   { title: "Support what3words", body: "Would routing agents use it?" },
-  samVoice.token,
+  sam.token,
 );
 await api(
   "PATCH",
@@ -1662,7 +1633,7 @@ const radiusPr = await api(
     title: "Radius search for reverse lookups",
     head: "feat/radius",
     base: "main",
-    body: "For orbit's [Radius search for reverse lookups](https://githost.example/acceptance/orbit/blob/main/projects/geocoding/issues/radius-search.md). The nearest named place within a radius, with its distance in meters. 2 km by default, pending ines's decision on the radius.",
+    body: "For orbit's [Radius search for reverse lookups](https://githost.example/geo/orbit/blob/main/projects/geocoding/issues/radius-search.md). The nearest named place within a radius, with its distance in meters. 2 km by default, pending ines's decision on the radius.",
   },
   builder.token,
 );
