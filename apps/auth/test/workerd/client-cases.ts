@@ -514,6 +514,10 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
     f: SessionF.wakeCheck,
     call: (sent) => CALLS["POST /session/wake-check"](SessionF.wakeCheck, sent),
   },
+  listed: {
+    f: SessionF.listed,
+    call: (sent) => CALLS["PUT /session/listed"](SessionF.listed, sent),
+  },
   sessionToken: {
     f: SessionF.sessionToken,
     call: (sent) => CALLS["GET /session/token"](SessionF.sessionToken, sent),

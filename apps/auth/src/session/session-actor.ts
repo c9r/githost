@@ -22,13 +22,10 @@ const sessionPolicies: Queue.Policies<SessionMessage> = {
 
 async function receiveSessionMessage(
   access: Queue.ReceiveAccess<Account.Context>,
-  message: SessionMessage,
+  _message: SessionMessage,
 ): Promise<void> {
-  switch (message.type) {
-    case "session/listed":
-      await SessionOps.tellListed(access.context);
-      return;
-  }
+  // One message type so far: session/listed.
+  await SessionOps.tellListed(access.context);
 }
 
 export type {

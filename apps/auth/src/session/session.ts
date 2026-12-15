@@ -594,7 +594,11 @@ function mayHoldToken(
   return agent.revokedAt === null;
 }
 
-const NO_SESSION: SessionCompact = { state: "none", since: null, session: null };
+const NO_SESSION: SessionCompact = {
+  state: "none",
+  since: null,
+  session: null,
+};
 
 export type {
   SessionRef as Ref,

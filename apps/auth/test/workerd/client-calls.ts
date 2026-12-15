@@ -360,6 +360,14 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.sessionHeard(access, ref, f.body);
   },
+  "PUT /session/listed": (
+    f: Fixture<Session.ListedBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.putSessionListed(access, ref, f.body);
+  },
   "POST /session/usage": (
     f: Fixture<Session.UsageBody, unknown>,
     sent: Sent[],

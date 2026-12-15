@@ -374,7 +374,9 @@ class AccountDomain extends DurableObject<Env> {
       account: context.entity,
       session: SessionOps.currentSession(context),
       budget:
-        context.entity.type === "Bot" ? BudgetOps.stateOf(context) : null,
+        context.entity.type === "Bot"
+          ? await BudgetOps.askShownState(context, access.rid)
+          : null,
     };
     return AccountOps.json(answer);
   }

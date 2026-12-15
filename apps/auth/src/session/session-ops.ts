@@ -104,7 +104,10 @@ function parseRole(value: unknown): SessionRoleAsk | null {
 function parseStartBody(body: unknown): Session.StartBody {
   if (!Session.isRecord(body)) throw invalid("Expected an object");
   const { runner, goal, message, role, fresh, resume } = body;
-  if (runner !== null && (typeof runner !== "string" || !RUNNER_ID.test(runner)))
+  if (
+    runner !== null &&
+    (typeof runner !== "string" || !RUNNER_ID.test(runner))
+  )
     throw invalid("runner: a runner's id, or null for the owner's pick");
   if (typeof fresh !== "boolean") throw invalid("fresh: true or false");
   if (typeof resume !== "boolean") throw invalid("resume: true or false");
@@ -200,7 +203,10 @@ function parseListedBody(body: unknown): Session.ListedBody {
     generation < 1
   )
     throw invalid("generation: a count");
-  if (runner !== null && (typeof runner !== "string" || !RUNNER_ID.test(runner)))
+  if (
+    runner !== null &&
+    (typeof runner !== "string" || !RUNNER_ID.test(runner))
+  )
     throw invalid("runner: a runner's id or null");
   if (
     !Session.isRecord(compact) ||
@@ -224,7 +230,9 @@ function parseListedBody(body: unknown): Session.ListedBody {
 // ---- Who may
 
 /** The agent, read afresh: 404 for anything but an agent. */
-function refreshAgent(context: Account.Context): Account.BotDef & Account.ValFields {
+function refreshAgent(
+  context: Account.Context,
+): Account.BotDef & Account.ValFields {
   const entity = AccountSql.select(context.sql);
   if (entity === undefined || entity.type !== "Bot") throw notFound();
   context.entity = entity;
@@ -301,10 +309,7 @@ function noreplyHost(origin: string): string {
 }
 
 /** The agent as its runner's job names it: its login, and its git identity (`<id>+<login>@noreply`). */
-function jobAgentOf(
-  agent: Account.Val,
-  origin: string,
-): Session.JobAgent {
+function jobAgentOf(agent: Account.Val, origin: string): Session.JobAgent {
   const local = agent.login.replace(/\//g, ".");
   return {
     login: agent.login,
@@ -495,7 +500,11 @@ function guideFor(
 ): Session.Guide | SessionRoleAsk | null {
   const prior = renewed?.guide ?? null;
   if (role === null) return prior;
-  if (prior !== null && prior.role === role.role && prior.program === role.program)
+  if (
+    prior !== null &&
+    prior.role === role.role &&
+    prior.program === role.program
+  )
     return prior;
   return role;
 }
@@ -607,7 +616,12 @@ async function startSession(
   });
   const origin = context.env.PUBLIC_ORIGIN;
   const spec: RunnerQueue.JobSpec = {
-    kind: renewed !== undefined ? "fresh" : resumes !== undefined ? "resume" : "start",
+    kind:
+      renewed !== undefined
+        ? "fresh"
+        : resumes !== undefined
+          ? "resume"
+          : "start",
     agent: jobAgentOf(agent, origin),
     session: ref.id,
     by: by.login,
@@ -871,7 +885,11 @@ function listSessions(
   requireReader(access);
   const limitText = params.get("limit");
   const limit = limitText === null ? Session.LIST_PAGE : Number(limitText);
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > Session.MAX_LIST_PAGE)
+  if (
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > Session.MAX_LIST_PAGE
+  )
     throw invalid("limit: 1 to " + String(Session.MAX_LIST_PAGE));
   const beforeText = params.get("before");
   const before = beforeText === null ? null : Number(beforeText);
@@ -941,9 +959,14 @@ async function sessionMoved(
   const session = SessionSql.select(context.sql, ref);
   if (session === undefined || session.runner !== body.runner) return;
   const moved = context.storage.transactionSync(() => {
-    if (!SessionSql.advanceMoveSeq(context.sql, ref, body.seq)) return undefined;
+    if (!SessionSql.advanceMoveSeq(context.sql, ref, body.seq))
+      return undefined;
     // A resuming session's runner says whether it resumed, as its first running move's why.
-    if (body.state === "running" && body.why !== null && session.resumes !== null)
+    if (
+      body.state === "running" &&
+      body.why !== null &&
+      session.resumes !== null
+    )
       SessionSql.setResumed(context.sql, ref, body.why);
     const after = SessionSql.move(context.sql, ref, body.state, now, {
       why: body.state === "ended" ? body.why : null,
