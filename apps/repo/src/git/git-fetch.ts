@@ -11,7 +11,11 @@ import type { FetchHead } from "../packs/packs.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import { objectsOf, planClone, planStream } from "../packs/plan.ts";
 import type * as Repo from "../repo/repo.ts";
-import { mintPacksGrant } from "../repo/mint.ts";
+import {
+  JOB_GRANT_MS,
+  REQUEST_GRANT_MS,
+  mintPacksGrant,
+} from "../repo/mint.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { resolveDeepenNot } from "./deepen-not.ts";
 import * as GitSql from "./git-sql.ts";
@@ -108,11 +112,12 @@ async function planFetch(
 /**
  * A grant over the live packs: the prefixes to read, its live packs (the engine serves from all of
  * them; a concat names its subset beside), and the forget list every grant carries. A fetch or a
- * code read writes nothing; a push (a merge's pack) writes the repository's own prefix.
+ * code read writes nothing; a push (a merge's pack) writes the repository's own prefix, as does a
+ * Container job (a repack's output), whose grant lives for the job (JOB_GRANT_MS).
  */
 async function grantFor(
   context: Repo.Context,
-  purpose: "fetch" | "code" | "push",
+  purpose: "fetch" | "code" | "push" | "job",
   forId: number | null,
   packs: readonly PacksSql.Val[],
 ): Promise<{ grant: string; scope: GrantScope }> {
@@ -129,9 +134,10 @@ async function grantFor(
     purpose,
     for: forId,
     repo,
-    write: purpose === "push" ? repo : null,
+    write: purpose === "push" || purpose === "job" ? repo : null,
     scope,
     rid: crypto.randomUUID(),
+    ttlMs: purpose === "job" ? JOB_GRANT_MS : REQUEST_GRANT_MS,
   });
   return { grant, scope };
 }

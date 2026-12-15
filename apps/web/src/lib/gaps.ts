@@ -41,6 +41,37 @@ export const GAPS = {
     meanwhile: "no release labels on Tags",
     closes: "plat-actors (releases by tag)",
   },
+  "pull-revision": {
+    missing:
+      "how many times a pull request's head was pushed (the gateway's revision)",
+    meanwhile: 'no "revision N" on a pull request row',
+    closes: "collab-port (a head-push count on Pulls.Stored)",
+  },
+  "pull-queue": {
+    missing:
+      "each listed pull request's merge-queue entry (Pulls.Stored in a list has none)",
+    meanwhile:
+      'no "View the <branch> queue" button on Pull requests, and no queue place in a row',
+    closes: "collab-port (the queue entry on GET /pulls items)",
+  },
+  "recent-pushes": {
+    missing:
+      "the repository's newest ref updates: GET /log serves them newest first, but refs-client has only logAfter",
+    meanwhile: 'no "Compare & pull request" for the viewer\'s recent pushes',
+    closes:
+      "plat-actors (refs-client: a newest-first log read, GET /log?before=&limit=)",
+  },
+  "issue-files": {
+    missing: "the record's issue files, listed with the database's issues",
+    meanwhile: "Issues lists only the database's issues",
+    closes: "collab-port (the record aspect's reads, collab-port/9-11)",
+  },
+  assignable: {
+    missing: "who can be assigned in a repository (its collaborators)",
+    meanwhile: 'the Assignee filter offers only "Assigned to no one"',
+    closes:
+      "plat-git (Tenant's collaborators of a repository; then the directory's assignable)",
+  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }
