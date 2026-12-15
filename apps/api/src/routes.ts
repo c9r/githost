@@ -1658,6 +1658,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:repo/teams/:slug",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "{role} (read, triage, write, maintain, admin; pull and push too): a team's grant on an org's repository, as a restore's regrant puts it back (the repository as owner%2Fname): the directory's primary (1), the caller's standing (Tenant membersWhich 1, auth's site-admin 1 for someone not an owner), the team by slug (1), the Tenant's PUT /reach/teams/:teamId/grants/:repoId (1). The org's owners and site administrators; a member 403, anyone else 404, a team that isn't one 404; 422 for a repository no org owns, to its owner. {slug, role}.",
+  },
+  {
+    aspect: "rest",
     method: "GET",
     path: "/api/repos/:owner/:repo/record",
     accepts: [raw, anonymous],

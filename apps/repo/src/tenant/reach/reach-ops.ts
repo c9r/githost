@@ -696,7 +696,8 @@ function requireRepo(context: Tenant.Context, repoId: number): void {
 
 /**
  * `PUT /reach/teams/:teamId/grants/:repoId`: an org owner's, as main's needOwner had it: a team is
- * the owners' to arrange, so a repository's admin from outside the org can't hand one a role.
+ * the owners' to arrange, so a repository's admin from outside the org can't hand one a role. A site
+ * administrator through api too, as main counted one an owner (a restore's team grants).
  */
 function putTeamGrant(
   access: Tenant.ContextAccess,
@@ -707,7 +708,7 @@ function putTeamGrant(
   const context = access.context;
   requireOrg(context);
   requireRepo(context, repoId);
-  TenantAuth.requireOwner(access, "write");
+  TenantAuth.requireOwnerOrAdmin(access);
   context.storage.transactionSync(() => {
     if (ReachSql.selectTeam(context.sql, teamId) === undefined)
       refuse(404, "not-found", "No such team");

@@ -202,3 +202,53 @@ describe("an administrator's restored member (PUT /api/admin/orgs/:org/members/:
     expect(tenantCalls(w)).toEqual([]);
   });
 });
+
+describe("a team's grant on an org's repository (B-13)", () => {
+  const GRANT = "/api/repos/acceptance%2Fpin/teams/core";
+
+  it("grants it for a site administrator outside the org, on S(api, admin), within its bound", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "PUT", GRANT, {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: { role: "push" },
+    });
+    expect([r.status, r.body]).toEqual([200, { slug: "core", role: "write" }]);
+    expect(w.subrequests()).toBeLessThanOrEqual(
+      bound("PUT", "/api/repos/:repo/teams/:slug"),
+    );
+    const put = w.sent.find(
+      (s) => s.method === "PUT" && s.path === "/reach/teams/7/grants/501",
+    );
+    if (put === undefined) throw new Error("no grant");
+    expect(put.body).toEqual({ role: "write", refs: null, paths: null });
+    expect(await claimAt(put, "repo")).toEqual({
+      iss: "api",
+      purpose: "admin",
+      acting: "for",
+    });
+  });
+
+  it("refuses a member 403, anyone outside 404, a team or repository that isn't one 404, a role 400", async () => {
+    const w = fakeWorld();
+    const admin = "Bearer " + w.accounts.admin.token;
+    const put = async (path: string, auth: string, role: unknown) =>
+      (await call(w, "PUT", path, { auth, body: { role } })).status;
+    expect(await put(GRANT, "Bearer " + w.accounts.person.token, "read")).toBe(
+      403,
+    );
+    expect(await put(GRANT, "Bearer " + w.accounts.agent.token, "read")).toBe(
+      404,
+    );
+    expect(
+      await put("/api/repos/acceptance%2Fpin/teams/none", admin, "read"),
+    ).toBe(404);
+    expect(
+      await put("/api/repos/acceptance%2Fnone/teams/core", admin, "read"),
+    ).toBe(404);
+    expect(await put(GRANT, admin, "owner")).toBe(400);
+    expect(
+      w.sent.some((s) => s.method === "PUT" && s.path.includes("/grants/")),
+    ).toBe(false);
+    expect((await call(w, "GET", GRANT, { auth: admin })).status).toBe(405);
+  });
+});
