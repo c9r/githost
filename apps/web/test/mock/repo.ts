@@ -353,6 +353,28 @@ const atlasEntry = {
 const reviewEntries = [
   {
     repoId: 7,
+    number: 4,
+    kind: "pull",
+    state: "open",
+    title: "Stream large files",
+    authorId: 2 ** 40 + 1,
+    involved: [101],
+    updatedAt: now - 4 * H,
+    comments: 0,
+    role: "admin",
+    pull: {
+      baseRef: "refs/heads/main",
+      draft: false,
+      reviewState: "none",
+      mergeable: "conflicting",
+      waitingOn: { kind: "author", accounts: [2 ** 40 + 1] },
+      additions: 80,
+      deletions: 12,
+      changedFiles: 3,
+    },
+  },
+  {
+    repoId: 7,
     number: 5,
     kind: "issue",
     state: "open",
