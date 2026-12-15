@@ -207,6 +207,22 @@ describe("rate limits", () => {
     });
   });
 
+  it("stops a credential revoked since its seal was cached on its next request", async () => {
+    const w = fakeWorld({ revoked: true });
+    const auth = "Bearer " + w.accounts.person.token;
+    await call(w, "GET", PIN, { auth });
+    const before = w.sent.length;
+    const r = await call(w, "GET", PIN, { auth });
+    expect(r.status).toBe(401);
+    expect(w.sent.slice(before).some((s) => s.to === "repo")).toBe(false);
+    // Its seal is forgotten: the next request asks auth's verify afresh.
+    const after = w.sent.length;
+    await call(w, "GET", PIN, { auth });
+    expect(
+      w.sent.slice(after).some((s) => s.path === "/service/credentials/verify"),
+    ).toBe(true);
+  });
+
   it("refuses past the primary limit 403 and the secondary 429, in GitHub's words", async () => {
     for (const [refused, status, message] of [
       ["primary", 403, /^API rate limit exceeded for user ID \d+\./],
@@ -270,5 +286,37 @@ describe("rate limits", () => {
     });
     const [charge] = w.sent.slice(before).filter((s) => s.to === "account");
     expect(charge?.body).toMatchObject({ meter: { cost: 0 } });
+  });
+});
+
+describe("what every /api/v3 answer carries", () => {
+  it("keeps a conditional answer's caching private to its caller, 304s too", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const r = await call(w, "GET", "/api/v3/repos/acceptance/pin", { auth });
+    const again = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
+      auth,
+      headers: { "if-none-match": r.headers.get("etag") ?? "" },
+    });
+    for (const a of [r, again]) {
+      expect(a.headers.get("cache-control")).toBe(
+        "private, max-age=60, s-maxage=60",
+      );
+      expect(a.headers.get("vary")).toBe("Accept, Authorization, Cookie");
+    }
+    expect(again.status).toBe(304);
+  });
+
+  it("charges a path no route answers, as any request, and answers its 404 or 405 with the headers", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const missing = await call(w, "GET", "/api/v3/no/such/route", { auth });
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get("x-ratelimit-limit")).toBe("5000");
+    const before = w.anon.keys.length;
+    const stranger = await call(w, "GET", "/api/v3/no/such/route");
+    expect(stranger.status).toBe(404);
+    expect(w.anon.keys.length).toBe(before + 1);
+    expect(stranger.headers.get("x-ratelimit-limit")).toBe("60");
   });
 });

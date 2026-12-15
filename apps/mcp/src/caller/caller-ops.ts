@@ -14,6 +14,7 @@ import { verifyCredential } from "@githost/auth/service-client";
 import {
   createCache,
   forget,
+  credentialHash,
   getCached,
   putCached,
   sealCacheKey,
@@ -141,6 +142,7 @@ async function charge(
   env: Bindings,
   seal: string,
   accountId: number,
+  credential: string,
   req: CallerRequest,
 ): Promise<RateState | null> {
   if (req.meter === null) return null;
@@ -158,6 +160,7 @@ async function charge(
     { AccountDomain: env.AccountDomain, token },
     { accountId },
     req.meter,
+    await credentialHash(credential),
   );
 }
 
@@ -179,7 +182,16 @@ async function authenticate(
     const principal = await principalOf(env, cached, req.now);
     if (principal !== undefined) {
       // Charged as verify charged the first: main charged every request, however warm the cache.
-      const rate = await charge(env, cached, principal.id, req);
+      // auth refuses a credential that no longer stands (revoked, expired): it stops on its
+      // next request, as main's did, however long its seal is cached.
+      let rate: RateState | null;
+      try {
+        rate = await charge(env, cached, principal.id, credential, req);
+      } catch (error) {
+        if (statusOf(error) !== 401) throw error;
+        await forget(sealCache, credential);
+        return REFUSED;
+      }
       if (rate !== null && rate.refused !== null)
         return { kind: "limited", retryAfter: Math.max(1, rate.retryAfter) };
       return {

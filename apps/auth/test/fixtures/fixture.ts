@@ -109,4 +109,14 @@ export type {
   FixtureToken as Token,
   Fixture,
 };
-export { FIXTURE_ACCOUNTS as ACCOUNTS, fixtureCredential as credential };
+/** As `credential`, but its hash travels (POST /rate/charge's `credential`): SHA-256, hex. */
+const fixtureCredentialHash = (
+  as: FixtureAccount,
+  token: FixtureToken,
+): string => "fixture-credential-hash:" + as + ":" + token;
+
+export {
+  FIXTURE_ACCOUNTS as ACCOUNTS,
+  fixtureCredential as credential,
+  fixtureCredentialHash as credentialHash,
+};
