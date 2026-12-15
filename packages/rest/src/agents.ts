@@ -247,16 +247,48 @@ export async function restoreOwnAgent(deps: Deps, login: string) {
   };
 }
 
-/** One cap: a positive whole number, or null (absent) for the default. */
-function capOf(v: unknown, name: string): number | null {
-  if (v === undefined || v === null) return null;
-  if (typeof v === "number" && Number.isSafeInteger(v) && v > 0) return v;
-  throw new HttpError({
-    status: 422,
-    type: "validation",
-    message: "rate_limit." + name + " must be a positive whole number",
-  });
+const invalidCaps = (message: string) =>
+  new HttpError({ status: 422, type: "validation", message });
+
+/**
+ * The caps an owner sets on an agent, from a body's `rate_limit`: core and graphql only, each a
+ * positive whole number or null (absent) for the default; null clears them. Any other field is
+ * refused by name, so a cap misspelled, or one only an administrator sets, is never silently the
+ * default. The org's form takes the same.
+ */
+export function ownerCapsOf(rateLimit: unknown): Caps | null {
+  if (rateLimit === undefined)
+    throw invalidCaps("rate_limit is required: {core, graphql} or null");
+  if (rateLimit === null) return null;
+  if (typeof rateLimit !== "object" || Array.isArray(rateLimit))
+    throw invalidCaps("rate_limit must be {core, graphql} or null");
+  const given = new Map<string, unknown>(Object.entries(rateLimit));
+  for (const name of given.keys())
+    if (name !== "core" && name !== "graphql")
+      throw invalidCaps(
+        "rate_limit has no field " + name + "; use core and graphql",
+      );
+  const cap = (name: string): number | null => {
+    const v = given.get(name) ?? null;
+    if (v === null) return null;
+    if (typeof v === "number" && Number.isSafeInteger(v) && v > 0) return v;
+    throw invalidCaps(
+      "rate_limit." + name + " must be a positive whole number",
+    );
+  };
+  return {
+    core: cap("core"),
+    graphql: cap("graphql"),
+    writesPerMinute: null,
+    writesPerHour: null,
+  };
 }
+
+/** The caps as an owner reads them back: null for the defaults, as a field is. */
+export const ownerCapsShape = (login: string, caps: Caps | null) => ({
+  login,
+  rate_limit: caps === null ? null : { core: caps.core, graphql: caps.graphql },
+});
 
 /**
  * `PATCH /user/agents/:login {rate_limit: {core?, graphql?} | null}`: an owner caps one of their
@@ -270,35 +302,12 @@ export async function capOwnAgent(
   login: string,
   rateLimit: unknown,
 ) {
-  if (rateLimit === undefined)
-    throw new HttpError({
-      status: 422,
-      type: "validation",
-      message: "rate_limit is required: {core, graphql} or null",
-    });
-  let caps: Caps | null = null;
-  if (rateLimit !== null) {
-    if (typeof rateLimit !== "object" || Array.isArray(rateLimit))
-      throw new HttpError({
-        status: 422,
-        type: "validation",
-        message: "rate_limit must be {core, graphql} or null",
-      });
-    caps = {
-      core: capOf("core" in rateLimit ? rateLimit.core : undefined, "core"),
-      graphql: capOf(
-        "graphql" in rateLimit ? rateLimit.graphql : undefined,
-        "graphql",
-      ),
-      writesPerMinute: null,
-      writesPerHour: null,
-    };
-  }
+  const caps = ownerCapsOf(rateLimit);
   const { key } = await ownAgent(deps, login);
   const view = await setRateCaps(
     deps.auth,
     { accountId: key.accountId },
     { caps },
   );
-  return { login: key.login, rate_limit: view.caps };
+  return ownerCapsShape(key.login, view.caps);
 }

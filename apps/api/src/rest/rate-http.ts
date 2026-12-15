@@ -5,7 +5,7 @@
 //
 // The state is kept per request, keyed by the Request itself, so the caller is charged where it is
 // authenticated and the headers are stamped once, in handleApiRequest, on success and error alike.
-import type { State as RateState } from "@githost/lib/ratelimit";
+import type { Meter, State as RateState } from "@githost/lib/ratelimit";
 import { ANON_PERIOD_S } from "@githost/lib/shed";
 import { json } from "./rest-http.ts";
 
@@ -27,7 +27,29 @@ interface Charge {
   readonly rate: RateState;
 }
 
+/** Charges a conditional request's cost once it's known: auth's POST /rate/late, one subrequest. */
+type LateCharge = () => Promise<void>;
+
 const charges = new WeakMap<Request, Charge>();
+const lates = new WeakMap<Request, LateCharge>();
+
+/**
+ * `meter` for `request`: a conditional read (If-None-Match or If-Modified-Since) is free until its
+ * answer is known, and refused once nothing remains; settleRate charges it unless that's a 304.
+ */
+function meterFor(request: Request, meter: Meter): Meter {
+  const conditional =
+    !meter.write &&
+    meter.cost > 0 &&
+    (request.headers.has("if-none-match") ||
+      request.headers.has("if-modified-since"));
+  return conditional ? { ...meter, cost: 0, conditional: true } : meter;
+}
+
+/** Record how `request`, a conditional one, is charged if its answer isn't a 304. */
+function recordLate(request: Request, late: LateCharge): void {
+  lates.set(request, late);
+}
 
 /** Record what `request` was charged, for its headers. */
 function recordRate(request: Request, who: Charged, rate: RateState): void {
@@ -144,6 +166,47 @@ function withRateHeaders(request: Request, response: Response): Response {
   });
 }
 
+/** `rate` with one more used of the bucket it was charged to. */
+function plusOne(rate: RateState): RateState {
+  const b = rate[rate.resource];
+  return {
+    ...rate,
+    [rate.resource]: {
+      ...b,
+      used: b.used + 1,
+      remaining: Math.max(0, b.remaining - 1),
+    },
+  };
+}
+
+/**
+ * The request's answer with its rate headers, its cost settled: a conditional request that didn't
+ * answer 304 is charged now, by `after` (the runtime's waitUntil), and its headers count it
+ * already. Best effort, as documented: if that call is lost, one request goes uncharged.
+ */
+function settleRate(
+  request: Request,
+  response: Response,
+  after: (work: Promise<void>) => void,
+): Response {
+  const late = lates.get(request);
+  const charge = charges.get(request);
+  if (
+    late !== undefined &&
+    charge !== undefined &&
+    charge.rate.refused === null &&
+    response.status !== 304
+  ) {
+    recordRate(request, charge.who, plusOne(charge.rate));
+    after(
+      late().catch((error: unknown) => {
+        console.error("A conditional request's late charge failed", error);
+      }),
+    );
+  }
+  return withRateHeaders(request, response);
+}
+
 /** GET /rate_limit's body: the caller's buckets, in GitHub's shape. */
 function rateLimitBody(rate: RateState): unknown {
   return {
@@ -156,12 +219,14 @@ export type { Charged };
 export {
   anonymousRate,
   enforceRate,
+  meterFor,
   rateHeaders,
   rateLimitBody,
   rateOf,
   RateRefused,
+  recordLate,
   recordRate,
   refuseRate,
   refusedResponse,
-  withRateHeaders,
+  settleRate,
 };

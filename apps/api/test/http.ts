@@ -26,6 +26,11 @@ interface CallAnswer {
   readonly body: unknown;
 }
 
+/** For a request that isn't conditional: it has no late charge to make. */
+const noLateCharge = (): void => {
+  throw new Error("a late charge on a request that isn't conditional");
+};
+
 async function call(
   world: FakeWorld,
   method: string,
@@ -40,6 +45,7 @@ async function call(
   const text =
     o.raw ?? (o.body === undefined ? undefined : JSON.stringify(o.body));
   if (text !== undefined) headers["content-type"] = "application/json";
+  const late: Promise<void>[] = [];
   const r = await handleApiRequest(
     new Request(ORIGIN + path, {
       method,
@@ -47,7 +53,11 @@ async function call(
       ...(text === undefined ? {} : { body: text }),
     }),
     world.bindings,
+    (work) => {
+      late.push(work);
+    },
   );
+  await Promise.all(late);
   const answer = await r.text();
   return {
     status: r.status,
@@ -62,4 +72,4 @@ async function call(
   };
 }
 
-export { ADMIN_AUTH, ORIGIN, call };
+export { ADMIN_AUTH, ORIGIN, call, noLateCharge };
