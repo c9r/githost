@@ -21,10 +21,11 @@
 //!   packs a rewrite replaced, and never fetch them again. The engine serves reads from every pack
 //!   on its disk, and a read that raced the swap, still naming the old pack, may have fetched it
 //!   back from R2 while R2 still holds it. The Repo DO sends this right after the swap, before any
-//!   request sees the new list: each key gets a tombstone (`tombstone`), written under the fill
-//!   lock, so a fill that began before has finished (and its copy is retired here) and one that
-//!   begins after skips the key. A key still in `packs` (the live list) is kept, and so is a file
-//!   another key's marker names.
+//!   request sees the new list: each key gets a tombstone (`tombstone`), so a fill that begins
+//!   after skips the key. It never waits on a fill (the Repo DO holds every request while it
+//!   runs): a key whose fill lock is free is unmarked here; one being filled is left to its fill,
+//!   which sees the tombstone when it ends and retires its copy (main.rs ensure_packs). A key still
+//!   in `packs` (the live list) is kept, and so is a file another key's marker names.
 //!
 //! Scan and rewrite need every listed pack on disk (ensure_packs). Memory is the reachable id set, about
 //! 40 B an object, and the pass costs what `git rev-list --objects --all` does.
@@ -57,14 +58,20 @@ pub(crate) fn forget(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Valu
     let r: ForgetReq = serde_json::from_slice(body)?;
     let name_of = |m: &std::path::Path| std::fs::read_to_string(m).ok().map(|n| n.trim().to_owned());
     let mut names = Vec::new();
-    // Held to the end: no fill (ensure_packs) runs between the tombstones and the retiring.
-    let _g = cfg.fill.lock().unwrap_or_else(|e| e.into_inner());
     for k in r.keys.iter().filter(|k| valid_key(k, repo) && !r.packs.contains(k)) {
         let t = tombstone(cfg, repo, k);
         if let Some(d) = t.parent() {
             std::fs::create_dir_all(d)?;
         }
+        // The tombstone first: a fill holding the key's lock now sees it when it ends.
         std::fs::write(&t, b"")?;
+        let lock = crate::fill_lock(cfg, repo, k);
+        let _g = match lock.try_lock() {
+            Ok(g) => g,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            // Being filled: that fill retires its copy (ensure_packs). Never wait here.
+            Err(std::sync::TryLockError::WouldBlock) => continue,
+        };
         let m = marker(cfg, repo, k);
         if let Some(n) = name_of(&m) {
             if crate::unmark(cfg, repo, &m, &n) {
