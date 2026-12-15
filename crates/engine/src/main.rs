@@ -933,7 +933,10 @@ pub(crate) fn listed_index(cfg: &Cfg, repo: &str, key: &str) -> Res<(String, gix
 
 /// Make sure every accepted pack is in the cache: a pack this engine received and staged is
 /// adopted (the live list naming it is how a push's acceptance reaches the engine); any other
-/// is linked from a fork's owner or fetched from R2 (after a restart or cache loss).
+/// is linked from a fork's owner or fetched from R2 (after a restart or cache loss). A key a
+/// rewrite replaced (reclaim.rs `forget`) is skipped: only a request that read the list before
+/// the swap names it, and its pushed-away objects must not come back into the cache, which serves
+/// every pack on disk. Such a request may then miss an object the rewrite kept, and fails.
 fn ensure_packs(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Using> {
     let using = Using::new(cfg, repo);
     if keys.iter().all(|k| marker(cfg, repo, k).exists()) {
@@ -941,7 +944,10 @@ fn ensure_packs(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Using> {
     }
     let _g = cfg.fill.lock().unwrap_or_else(|e| e.into_inner());
     for k in keys {
-        if marker(cfg, repo, k).exists() || (valid_key(k, repo) && adopt_staged(cfg, repo, k)?) {
+        if marker(cfg, repo, k).exists() || reclaim::tombstone(cfg, repo, k).exists() {
+            continue;
+        }
+        if valid_key(k, repo) && adopt_staged(cfg, repo, k)? {
             continue;
         }
         if !forks::link_from_owner(cfg, repo, k)? {

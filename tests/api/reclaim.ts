@@ -442,12 +442,13 @@ async function main() {
           threads.length === 1 && threads[0]?.is_outdated === true,
           `its thread reads outdated: ${JSON.stringify(threads)}`,
         );
-        // A read that raced the swap may have fetched the old pack back into the engine's cache;
-        // the forget step that follows R2's deletion takes it out again.
-        await until("the old head to read as missing", async () => {
-          const gone = await read(`${v3}/commits/${h1}`);
-          return gone === 404 || gone === 422;
-        });
+        // No retry: the forget step runs before any request reads the swapped list, and the engine
+        // never fetches the old pack again, so a pushed-away commit reads as missing at once.
+        const gone = await read(`${v3}/commits/${h1}`);
+        expect(
+          gone === 404 || gone === 422,
+          `the old head reads ${gone}, want 404 or 422`,
+        );
       },
     );
 

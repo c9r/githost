@@ -3051,24 +3051,42 @@ export class Repo extends CountedDurableObject<Env> {
       .toArray();
   }
 
-  /** When the next reclaim step is due, or null when none is. */
   /**
-   * Packs a rewrite replaced, whose engine copies are still to be deleted (meta reclaim_forget).
-   * `due` once none is waiting in pack_garbage: with R2's copy gone, no fetch can bring one back.
+   * Packs a rewrite replaced whose forget step failed right after the swap (meta reclaim_forget):
+   * due at once, so the next turn tries again (or after RECLAIM_RETRY_MS once one failed there).
    */
   private reclaimForget(): { keys: string[]; due: number } | undefined {
     const keys = JSON.parse(this.meta("reclaim_forget") ?? "[]") as string[];
     if (keys.length === 0) return undefined;
-    let due = 0;
-    for (const k of keys) {
-      const at = this.sql
-        .exec<{ at: number }>("SELECT at FROM pack_garbage WHERE key = ?", k)
-        .toArray()[0]?.at;
-      if (at !== undefined) due = Math.max(due, at + PACK_GRACE_MS + 1000);
-    }
-    return { keys, due };
+    return { keys, due: 0 };
   }
 
+  /**
+   * The forget step: the engine deletes its copies of `keys` and never fetches them again
+   * (reclaim.rs `forget`), and they leave reclaim_forget. Throws on the engine's failure.
+   */
+  private async forgetReplaced(
+    keys: string[],
+    call: (action: string, body: unknown) => Promise<Response>,
+  ): Promise<void> {
+    const res = await call("forget", {
+      keys,
+      packs: this.packList().map((p) => p.key),
+    });
+    if (!res.ok)
+      throw new Error(`forget: engine ${res.status}: ${await res.text()}`);
+    const done = new Set(keys);
+    this.setMeta(
+      "reclaim_forget",
+      JSON.stringify(
+        (JSON.parse(this.meta("reclaim_forget") ?? "[]") as string[]).filter(
+          (k) => !done.has(k),
+        ),
+      ),
+    );
+  }
+
+  /** When the next reclaim step is due, or null when none is. */
   private reclaimNext(): number | null {
     const retry = Number(this.meta("reclaim_retry") ?? 0);
     const forget = this.reclaimForget();
@@ -3105,13 +3123,14 @@ export class Repo extends CountedDurableObject<Env> {
   }
 
   /**
-   * One reclaim step, at most one engine call: forget the engine's copies of packs a rewrite
-   * replaced once R2's are gone (reclaimForget), else rewrite the pack the last scan picked
-   * (reclaimPick), else scan if one is due. The rewrite's output replaces its pack in place (same
-   * position in the list), and only if every root now was a root the engine walked from: a push
-   * that landed meanwhile could need an object the copy dropped. The old pack goes to
-   * pack_garbage and leaves R2 with the merged packs (collectPacks). A failure is logged and
-   * retried after RECLAIM_RETRY_MS, so a repository that can't be scanned costs one call then.
+   * One reclaim step, at most two engine calls: retry a forget step that failed (reclaimForget),
+   * else rewrite the pack the last scan picked (reclaimPick), else scan if one is due. The
+   * rewrite's output replaces its pack in place (same position in the list), and only if every
+   * root now was a root the engine walked from: a push that landed meanwhile could need an object
+   * the copy dropped. The swap is followed at once by the forget step, before any request reads
+   * the new list. The old pack goes to pack_garbage and leaves R2 with the merged packs
+   * (collectPacks). A failure is logged and retried after RECLAIM_RETRY_MS, so a repository that
+   * can't be scanned costs one call then.
    */
   private async reclaim(): Promise<boolean> {
     const repo = this.meta("key");
@@ -3142,20 +3161,7 @@ export class Repo extends CountedDurableObject<Env> {
     try {
       const roots = this.reclaimRoots();
       if (forget !== undefined) {
-        // A read that raced the swap may have fetched the old pack back into the engine's cache,
-        // which serves every object on its disk: the old pack's copy goes, now that R2's has.
-        const res = await call("forget", { keys: forget.keys, packs: keys });
-        if (!res.ok)
-          throw new Error(`forget: engine ${res.status}: ${await res.text()}`);
-        const done = new Set(forget.keys);
-        this.setMeta(
-          "reclaim_forget",
-          JSON.stringify(
-            (
-              JSON.parse(this.meta("reclaim_forget") ?? "[]") as string[]
-            ).filter((k) => !done.has(k)),
-          ),
-        );
+        await this.forgetReplaced(forget.keys, call);
       } else if (pick === undefined) {
         // A deletion or forced update while the scan runs sets it due again.
         this.setMeta("reclaim_due", "");
@@ -3247,6 +3253,22 @@ export class Repo extends CountedDurableObject<Env> {
           );
         if (!swapped)
           this.setMeta("reclaim_retry", String(now + RECLAIM_RETRY_MS));
+        else {
+          // The engine serves every pack on its disk, and a read that raced the swap, still naming
+          // the old pack, may have fetched it back from R2. Its copy goes, and the engine never
+          // fetches it again, before any request here reads the new list. blockConcurrencyWhile
+          // resets the object if its callback throws, so a failure is caught and left in
+          // reclaim_forget for the next turn.
+          const failed = await this.ctx.blockConcurrencyWhile(async () => {
+            try {
+              await this.forgetReplaced([pick], call);
+              return undefined;
+            } catch (e) {
+              return (e as Error).message;
+            }
+          });
+          if (failed !== undefined) console.error(`reclaim ${repo}: ${failed}`);
+        }
         console.log(
           `reclaim ${repo}: ${pick} → ${out.objects > 0 ? key : "nothing"} (${out.bytes} bytes)${swapped ? "" : ", refused: a root moved"}`,
         );
