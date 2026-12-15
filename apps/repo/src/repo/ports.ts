@@ -3,9 +3,11 @@
 // directory/repos-d1 moves into this Worker; the Port interface stays as it is).
 import type { Env } from "../cloudflare.ts";
 import { HttpError } from "@githost/lib/http-error";
+import * as InboxClient from "../inbox/inbox-client.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import type * as TenantTypes from "../tenant/tenant.ts";
 import type * as Directory from "./directory-port.ts";
+import type * as Inbox from "./inbox-port.ts";
 import { mintRepoSeal } from "./mint.ts";
 import type * as Repo from "./repo.ts";
 import type * as Tenant from "./tenant-port.ts";
@@ -74,6 +76,23 @@ function tenantPort(env: Env): Tenant.Port {
   };
 }
 
+/** A principal's Inbox, with repo's `replication` claim acting for no one (the stream names whose). */
+function inboxPort(env: Env): Inbox.Port {
+  return {
+    async deliver(accountId, body) {
+      const token = await mintRepoSeal(env.SERVICE_KEYS, {
+        sub: { kind: "service", purpose: "replication", anonymous: true },
+        rid: crypto.randomUUID(),
+      });
+      return InboxClient.replicate(
+        { InboxDomain: env.InboxDomain, token },
+        { accountId },
+        body,
+      );
+    },
+  };
+}
+
 /** directory.repos (design/directory.md): repo is its single writer. Each statement is idempotent. */
 function directoryPort(env: Env): Directory.Port {
   return {
@@ -110,7 +129,11 @@ function directoryPort(env: Env): Directory.Port {
 }
 
 function portsFromEnv(env: Env): Repo.Ports {
-  return { tenant: tenantPort(env), directory: directoryPort(env) };
+  return {
+    tenant: tenantPort(env),
+    directory: directoryPort(env),
+    inbox: inboxPort(env),
+  };
 }
 
 export { portsFromEnv };
