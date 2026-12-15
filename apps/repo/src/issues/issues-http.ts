@@ -74,6 +74,38 @@ async function writer(
   return actingOf(access, await can(access, action));
 }
 
+/**
+ * Main's check of whom a write assigns or asks to review: each must be assignable here (never an
+ * organization; one who writes, or a member who reads), as the Tenant judges it (POST /reach/roles
+ * with `assignable`, 1; none when nobody is named). 422 naming those who aren't.
+ */
+async function mustAssign(
+  access: Repo.ContextAccess,
+  field: string,
+  ids: readonly Repo.AccountId[] | undefined,
+): Promise<void> {
+  if (ids === undefined || ids.length === 0) return;
+  const { entity, ports } = access.context;
+  const asked = [...new Set(ids)];
+  const answer = await ports.tenant.roles(entity.tenantId, {
+    repos: [entity.repoId],
+    accounts: asked,
+    assignable: true,
+  });
+  const ok = new Set(answer.roles.map((r) => r.accountId));
+  const refused = asked.filter((id) => !ok.has(id));
+  if (refused.length > 0)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message:
+        field +
+        ": " +
+        refused.map((id) => "account " + String(id)).join(", ") +
+        " cannot be assigned in this repository",
+    });
+}
+
 /** The issues action, or the pulls one when `number` is a pull request's issue part. */
 function actionFor(
   access: Repo.ContextAccess,
@@ -155,6 +187,7 @@ async function routeIssues(
     case "POST /issues": {
       const open = Parse.parseIssueOpen(await readBody(request));
       const acting = await writer(access, "issues:write");
+      await mustAssign(access, "assignees", open.create.assignees);
       const teamMentions = await NotifyTeams.expand(access.context, open.teams);
       return json(
         IssuesOps.openIssue(access, acting, { ...open, teamMentions }, now),
@@ -200,6 +233,7 @@ async function routeIssues(
         access,
         issueAction("issues:write", "pulls:write"),
       );
+      await mustAssign(access, "assignees", patch.assignees);
       const edited = access.context.storage.transactionSync(() => {
         const e = IssuesOps.editIssue(
           access,
@@ -298,6 +332,9 @@ async function routeIssues(
         access,
         issueAction("issues:triage", "pulls:triage"),
       );
+      // Taking someone off needs no check: only adding does.
+      if (route.method === "POST")
+        await mustAssign(access, "assignees", accounts);
       return json(
         IssuesOps.assignIssue(
           access,
@@ -537,6 +574,7 @@ export {
   readBody,
   openedOf,
   writer,
+  mustAssign,
   versionsOf,
   routeIssues,
 };

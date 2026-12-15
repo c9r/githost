@@ -58,6 +58,8 @@ function fakes(
   teams: ReadonlyMap<string, readonly number[]> = new Map(),
   /** An account's collaborator grant's ref patterns, when it has one. */
   scoped: ReadonlyMap<number, readonly string[]> = new Map(),
+  /** Those the Tenant says can't be assigned here (everyone else can). */
+  unassignable: ReadonlySet<number> = new Set(),
 ): Fakes {
   const calls: string[] = [];
   const told: string[] = [];
@@ -70,7 +72,18 @@ function fakes(
       forks: unusedForks,
       runner: NO_RUNNER,
       tenant: {
-        roles: () => Promise.reject(new Error("no roles batch here")),
+        // Only repo's check of whom a write assigns asks it (assignable).
+        roles: async (_t, body) => {
+          if (body.assignable !== true) throw new Error("no roles batch here");
+          calls.push(`assignable ${body.accounts.join(",")}`);
+          return {
+            roles: body.repos.flatMap((repoId) =>
+              body.accounts
+                .filter((accountId) => !unassignable.has(accountId))
+                .map((accountId) => ({ repoId, accountId, role: "write" as const })),
+            ),
+          };
+        },
         role: async (_t, q) => {
           calls.push(`role ${String(q.accountId)}`);
           return {
@@ -437,6 +450,54 @@ describe("team mentions over HTTP", () => {
 });
 
 describe("pulls over HTTP", () => {
+  it("assigns and asks to review only whom the Tenant says may be assigned here, as main did", async () => {
+    const f = fakes(new Map([[MEMBER, "write"]]), new Map(), new Map(), new Set([OTHER]));
+    const { stub, repoId } = await repo("public", f);
+    const refusal = "cannot be assigned in this repository";
+    const opened = await call(stub, OWNER, "POST", "/issues", {
+      title: "Wrap",
+      assignees: [OTHER],
+    });
+    expect(opened.status).toBe(422);
+    expect(JSON.stringify(opened.body)).toContain("assignees: account 22 " + refusal);
+    const issue = await call(stub, OWNER, "POST", "/issues", {
+      title: "Wrap",
+      assignees: [MEMBER],
+    });
+    expect(issue.status).toBe(201);
+    const n = String((issue.body as { number: number }).number);
+    expect(
+      (await call(stub, OWNER, "PATCH", "/issues/" + n, { assignees: [OTHER] }))
+        .status,
+    ).toBe(422);
+    expect(
+      (await call(stub, OWNER, "POST", "/issues/" + n + "/assignees", {
+        assignees: [MEMBER, OTHER],
+      })).status,
+    ).toBe(422);
+    // Taking someone off asks nothing.
+    const asked = f.calls.filter((c) => c.startsWith("assignable")).length;
+    expect(
+      (await call(stub, OWNER, "DELETE", "/issues/" + n + "/assignees", {
+        assignees: [OTHER],
+      })).status,
+    ).toBe(200);
+    expect(f.calls.filter((c) => c.startsWith("assignable")).length).toBe(asked);
+    const pull = await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    const reviewers =
+      "/pulls/" + String((pull.body as Pulls.Stored).issue.number) + "/requested_reviewers";
+    const refused = await call(stub, OWNER, "POST", reviewers, { reviewers: [OTHER] });
+    expect(refused.status).toBe(422);
+    expect(JSON.stringify(refused.body)).toContain("reviewers: account 22 " + refusal);
+    expect(
+      (await call(stub, OWNER, "POST", reviewers, { reviewers: [MEMBER] })).status,
+    ).toBe(200);
+  });
+
   it("holds a verdict to the reviewer's refs on the pull's base, as main did; a comment needs none", async () => {
     const f = fakes(
       new Map([[MEMBER, "write"]]),
