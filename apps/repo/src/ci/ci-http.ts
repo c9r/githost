@@ -290,9 +290,6 @@ async function writesHere(
   }
 }
 
-/** How long a dispatch's claims work after its last run completed (main's SCOPE_GRACE_MS). */
-const DISPATCH_GRACE_MS = 15 * 60 * 1000;
-
 /**
  * The dispatch `:id` this request acts for: its claims name it, and it is live, as main's
  * dispatchScope required. One that has ended (each run it registered completed more than
@@ -309,7 +306,7 @@ function liveDispatch(
   const endedAt = CiDispatchSql.selectEndedAt(access.context.sql, {
     dispatchId: id,
   });
-  if (endedAt !== null && endedAt < now - DISPATCH_GRACE_MS)
+  if (endedAt !== null && endedAt < now - CiDispatchSql.DISPATCH_GRACE_MS)
     throw new HttpError({
       status: 403,
       type: "forbidden",

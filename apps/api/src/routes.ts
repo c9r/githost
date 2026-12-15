@@ -2896,6 +2896,51 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
 const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
+    method: "GET",
+    path: "/api/runner/ci/dispatches/:id/workflows",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "The dispatch's workflow files at its own commit, from the Repo's GET /ci/dispatches/:id/workflows (1): {files: [{path, content}], truncated}.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/runs",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "A run the runner made of one of the dispatch's workflows, {workflowPath, workflowName, jobs, title?, concurrency?} (at most 1 MiB), registered at the Repo (1): {runId, runNumber, attempt, jobs: [{key, jobId}], cancelled?, concurrency?}.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "A job's report, {status, conclusion?, startedAt?, completedAt?, steps?} (milliseconds), at the Repo (1): {cancel, token?}, the job's claims once it runs.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/runs/:n/concurrency",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "A run's place in its `concurrency:` group, asked again at the Repo (1): {state: running | pending | cancelled}.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/jobs/:n/concurrency",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "A job's place in its `concurrency:` group, {group, cancelInProgress?} to take one or {} to ask again, at the Repo (1): {state}.",
+  },
+  {
+    aspect: "runner",
     method: "POST",
     path: "/api/runner/ci/dispatches/:id/jobs/:jobId/log",
     accepts: [dispatch],
@@ -2910,7 +2955,7 @@ const RUNNER_ROUTES: readonly Route[] = [
     accepts: [dispatch],
     subrequests: 1,
     summary:
-      "Live part `seq` (0, 1, …) of a running job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log/parts/:seq (1), which counts it at the Repo and stores it through the engine (its own 2). 204; 413 past a MiB, 409 once the whole log is stored, 422 past 1000 parts. No runner sends parts yet: githost's runner uploads the whole log when the job ends.",
+      "Live part `seq` (0, 1, …) of a running job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log/parts/:seq (1), which counts it at the Repo and stores it through the engine (its own 2). 204; 413 past a MiB, 409 once the whole log is stored, 422 past 1000 parts. githost's runner sends a part about every second while the job runs.",
   },
   {
     aspect: "runner",

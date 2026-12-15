@@ -13,6 +13,7 @@ import type {
   Token as ClaimsToken,
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import * as CiDispatchSql from "../ci/ci-dispatch-sql.ts";
 import * as CiRunsSql from "../ci/ci-runs-sql.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
@@ -209,6 +210,25 @@ async function factsOf(
       grant: null,
       latest: null,
     };
+  // A CI dispatch's claims read their own repository while the dispatch is in flight (sent, and
+  // its runs not long finished: CiDispatchSql.isLive, as its runner routes hold it): the runner's
+  // checkout of its commit, as main's /internal/ci/git door allowed. Never more.
+  if (c?.kind === "dispatch")
+    return {
+      ...base,
+      role:
+        c.repoId === repo.repoId &&
+        CiDispatchSql.isLive(
+          access.context.sql,
+          { dispatchId: c.dispatch },
+          Date.now(),
+        )
+          ? "read"
+          : null,
+      reach: null,
+      grant: null,
+      latest: null,
+    };
   const floor: Role | null =
     repo.visibility === "public" ||
     (repo.visibility === "internal" && subject.accountId !== null)
@@ -250,8 +270,7 @@ async function factsOf(
   );
   // An owner's agent holds no role from ownership, as on main: the Tenant's answer, what it was
   // granted (rev-authority's A-339), or the visibility's floor.
-  const role: Role | null =
-    rank(reach.role) > rank(floor) ? reach.role : floor;
+  const role: Role | null = rank(reach.role) > rank(floor) ? reach.role : floor;
   return {
     ...base,
     role,

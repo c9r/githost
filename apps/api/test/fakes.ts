@@ -2294,6 +2294,9 @@ function fakeCi(s: Sent): Answer | undefined {
       ? { status: 201, body: {} }
       : { status: 204, body: null };
   }
+  // The runner's asks of its dispatch (runner-ops.ts askRepo): echoed, as the Repo would answer them.
+  if (s.path.startsWith("/ci/dispatches/"))
+    return { status: 200, body: { asked: s.method + " " + s.path } };
   // A workflow_dispatch: taken, at the branch asked.
   if (s.path === "/ci/workflows/dispatches" && s.method === "POST")
     return {
