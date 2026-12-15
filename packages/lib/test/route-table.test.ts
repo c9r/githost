@@ -8,6 +8,7 @@ import {
   maxSubrequests,
   type Route,
   service,
+  whileStoppedOf,
 } from "../src/route-table.ts";
 
 void describe("a route table", () => {
@@ -15,6 +16,33 @@ void describe("a route table", () => {
     const accept: Accept = { iss: ["api", "web"], purpose: "read" };
     const accepts = service(accept.iss, accept.purpose);
     assert.deepEqual(accepts, { kind: "service", ...accept });
+  });
+
+  void it("says which requests a stopped agent may still make: its marked rows, whole paths only", () => {
+    const route = (path: string, open: boolean): Route => ({
+      aspect: "repo",
+      method: "POST",
+      path,
+      accepts: [anonymous],
+      subrequests: 0,
+      summary: "",
+      ...(open ? { whileStopped: true } : {}),
+    });
+    const may = whileStoppedOf([
+      route("/code/:action", true),
+      route("/ci/runs/:id(\\d+)/logs/claim", true),
+      route("/issues", false),
+    ]);
+    assert.equal(may("POST", "/code/blame"), true);
+    assert.equal(may("POST", "/ci/runs/7/logs/claim"), true);
+    for (const [method, path] of [
+      ["PUT", "/code/blame"],
+      ["POST", "/code"],
+      ["POST", "/code/blame/more"],
+      ["POST", "/issues"],
+      ["POST", "/x/code/blame"],
+    ] as const)
+      assert.equal(may(method, path), false, method + " " + path);
   });
 
   void it("is bounded by its most expensive route or consumer batch", () => {

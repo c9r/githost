@@ -180,8 +180,9 @@ everywhere at once, it says so (503) and keeps retrying, and the agent is paused
 until the change is in force: it never keeps its old reach in the meantime.
 
 - **Stop** (**Stop…** on its page): its session ends once its computer has
-  pushed its unfinished work, which can take up to an hour. Tokens you made for it still work, and the
-  agents it started carry on.
+  pushed its unfinished work, which can take up to an hour. From the moment you stop it, that session
+  can only read and save its work to a new `ended/<agent>/…` branch. Tokens you made for it still
+  work, and the agents it started carry on.
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token and
   session ends at once. Every agent below it is revoked too, typically within a second. An agent
   still using its token is told it was revoked, and when. Its name, grants and history stay.
