@@ -168,7 +168,7 @@ const creds = `${tabPath()}#credentials`;
 ---
 <ProfileLayout login={p.name} kind={account?.type ?? p.kind} name={account?.name ?? null} owner={account?.owner && account.owner !== "acceptance" ? account.owner : null} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
   <Fragment slot="facts">
-    <dt>Since</dt><dd><Time at={p.createdAt} /></dd>
+    <dt>Since</dt><dd>{p.createdAt !== null ? <Time at={p.createdAt} /> : "—"}</dd>
     <dt>Repositories</dt><dd>{everywhere ? "all" : (p.repos ?? []).length}</dd>
     {account?.creator && <><dt>Made by</dt><dd><a href={profilePath(account.creator)}>{account.creator}</a></dd></>}
     {account && account.chain.length > 0 && <><dt>Limited to</dt><dd>what {account.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}

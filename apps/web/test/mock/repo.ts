@@ -2228,16 +2228,20 @@ const TENANTS: Record<
       return json({
         sources: [{ sourceId: 1, sig: null, epoch: 0, role: "owner" }],
       });
-    // The people in ada's repositories: grace on two, and her own agent (left off Users). After
-    // `grace`, a short page with more to follow, as a window of logins may answer.
+    // The people in ada's repositories: grace on two, her own agent (on her Agents list already),
+    // and acceptance's agent scout on one. After `102.grace`, a short page with more to follow, as
+    // a window of logins may answer; a cursor of that shape it didn't give is refused (400).
     if (method === "GET" && url.pathname === "/reach/grantees") {
       const after = url.searchParams.get("after");
-      if (after === "grace") return json({ people: [], next: "zz" });
-      if (after === "zz") return json({ people: [], next: null });
+      if (after === "102.grace") return json({ people: [], next: "999.zz" });
+      if (after === "999.zz") return json({ people: [], next: null });
+      if (after !== null)
+        return json({ type: "invalid", message: "after: not a cursor" }, 400);
       return json({
         people: [
           { accountId: BUILDER, repos: 1 },
           { accountId: 102, repos: 2 },
+          { accountId: SCOUT, repos: 1 },
         ],
         next: null,
       });
