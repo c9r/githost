@@ -654,6 +654,13 @@ async function changeColumns(
       "validation",
       `${path} doesn't read as a schema: fix it with git first`,
     );
+  // What's written must read back, or the board would fall back to the default without a word.
+  if ("error" in RecordSchema.parseSchema(path, text))
+    fail(
+      422,
+      "validation",
+      `${path} wouldn't read as a schema after this change`,
+    );
   // No bases: the commit expects the tip the plan was read at, which commitFiles checks only for
   // edits without one (a based edit re-plans onto a newer tip). An unmoved tip means unmoved blobs.
   const edits: Commits.Edit[] = [{ path, content: encoder.encode(text) }];
