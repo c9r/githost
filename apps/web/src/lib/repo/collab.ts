@@ -741,7 +741,7 @@ export function pullCommitOf(c: {
 }
 
 /** A pull's viewer as abilities() reads it: the issue part's, and whether they may review. */
-export function pullViewerOf(v: Pulls.Viewer): Viewer {
+export function pullViewerOf(v: Pulls.Viewer, p: Pulls.Stored): Viewer {
   const out = viewerOf(v);
   const reasons = out.reasons ?? {};
   const review = v.pull.review;
@@ -751,11 +751,22 @@ export function pullViewerOf(v: Pulls.Viewer): Viewer {
       reason: review.reason ?? "",
       ...(review.hint === null ? {} : { hint: review.hint }),
     };
-  // Applying a suggestion isn't served yet (pull-suggestions): no one is offered it.
-  out.can_apply_suggestion = gap<boolean>("pull-suggestions", false);
+  // Applying a suggestion commits onto the head branch (repo's POST /pulls/:n/suggestions, which
+  // asks the viewer may push it): offered on an open pull whose head is here, to its author and
+  // to writers, as the gateway did.
+  const open = p.issue.state === "open" && p.merged === null;
+  const headHere = p.head.repoId === p.repoId;
+  const writer =
+    v.role === "write" || v.role === "maintain" || v.role === "admin";
+  const author = v.account !== null && v.account === p.issue.author.accountId;
+  out.can_apply_suggestion = open && headHere && (writer || author);
   if (!out.can_apply_suggestion)
     reasons.can_apply_suggestion = {
-      reason: "Suggestions can't be applied here yet",
+      reason: !open
+        ? "Suggestions apply only to an open pull request."
+        : !headHere
+          ? "This pull request's branch is in another repository: apply the change there."
+          : "Only the author and people with write access can apply suggestions.",
     };
   out.reasons = reasons;
   return out;

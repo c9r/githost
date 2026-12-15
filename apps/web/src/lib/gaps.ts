@@ -65,13 +65,6 @@ export const GAPS = {
       "the Issues list's milestone menu, searched, finds every open milestone but only the first 100 closed ones",
     closes: "collab-port (a state filter on repo's /milestones?q=)",
   },
-  "pull-suggestions": {
-    missing:
-      "applying a review comment's suggested change onto a pull request's head",
-    meanwhile:
-      "Apply suggestion is refused with a 422 that says it can't be done here yet",
-    closes: "collab-port (a route that commits a suggestion onto the head)",
-  },
   "ci-log-download": {
     missing: "a run's logs as one ZIP (main's \"Download all logs (ZIP)\")",
     meanwhile:

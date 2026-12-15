@@ -8,7 +8,6 @@ import * as MergeClient from "@githost/repo/merge-client";
 import * as MergeQueueClient from "@githost/repo/merge-queue-client";
 import * as PullsClient from "@githost/repo/pulls-client";
 import type { LineComment, PullWrites } from "../collab-forms";
-import { gap } from "../gaps";
 import type { Services } from "../services/request";
 import { accountIds, onRepo } from "./collab";
 
@@ -78,9 +77,6 @@ export function repoPullWrites(
     await onRepo(s, "repo decision act", (a) =>
       DecisionsClient.actOnDecision(a, repoId, id, input),
     );
-  };
-  const notYet = (what: string): never => {
-    throw refused(`${what} can't be done here yet.`);
   };
   return {
     askDecision: async (to, note) => {
@@ -196,10 +192,14 @@ export function repoPullWrites(
         PullsClient.editReview(a, repoId, number, id, body),
       );
     },
-    applySuggestion: () =>
-      gap<boolean>("pull-suggestions", true)
-        ? notYet("Applying a suggestion")
-        : Promise.resolve({ sha: "" }),
+    // One review comment's suggestion, committed onto the head branch as the viewer.
+    applySuggestion: async (comment) => {
+      const id = idOf(comment, "comment");
+      const out = await onRepo(s, "repo apply suggestion", (a) =>
+        PullsClient.applySuggestions(a, repoId, number, [id]),
+      );
+      return { sha: out.sha };
+    },
     merge: async (m) => {
       const sha = sha40(m.sha);
       try {
