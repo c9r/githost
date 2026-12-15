@@ -87,11 +87,15 @@ async function start(
   message: PacksCheckMessage,
 ): Promise<void> {
   const { sql } = context;
+  const asked = PacksSql.selectJob(sql, message.jobId);
+  if (asked?.kind !== "check" || asked.state !== "running") return;
+  // The roots first, then the packs, so every root's objects are in a pack the check is given.
+  await ReclaimOps.copyRoots(context);
   const now = Date.now();
   const started = context.storage.transactionSync(() => {
     const job = PacksSql.selectJob(sql, message.jobId);
     if (job?.kind !== "check" || job.state !== "running") return undefined;
-    const count = PacksSql.fillJobRoots(sql, ReclaimOps.ROOT_QUERIES);
+    const count = PacksSql.countJobRoots(sql);
     if (count > ReclaimOps.MAX_ROOTS) {
       end(
         context,
