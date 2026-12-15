@@ -1350,8 +1350,35 @@ const TENANTS: Record<
             createdAt: now - H,
             expiresAt: now + 7 * 24 * H,
           },
+          // atlas's: builder-1 to write (ada answers for it), and hopper to read (not hers).
+          {
+            inviteId: 10,
+            kind: "repo",
+            repoId: 7,
+            inviteeId: BUILDER,
+            role: "write",
+            invitedBy: 102,
+            createdAt: now - 3 * H,
+            expiresAt: now + 4 * 24 * H,
+          },
+          {
+            inviteId: 11,
+            kind: "repo",
+            repoId: 7,
+            inviteeId: 103,
+            role: "read",
+            invitedBy: 101,
+            createdAt: now - 3 * H,
+            expiresAt: now + 4 * 24 * H,
+          },
         ],
       });
+    // An accepted repository invitation leaves no member behind (204).
+    if (method === "POST" && url.pathname === "/reach/invitations/10/accept")
+      return new Response(null, { status: 204 });
+    // One that expired.
+    if (method === "POST" && url.pathname === "/reach/invitations/12/accept")
+      return json({ type: "expired", message: "This invitation expired" }, 410);
     // Only a person can join an organization.
     if (method === "POST" && url.pathname === "/reach/invitations/8/accept")
       return json(

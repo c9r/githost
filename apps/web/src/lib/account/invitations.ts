@@ -1,12 +1,19 @@
-// Invitations as the invitee (or their agent's person owner) reads and answers them, on the inviting
-// org's Tenant with the viewer's seal: the Tenant shows a person their own invitations and their
-// agents', each with who invited; accept joins, decline withdraws it. Names come from the directory.
+// Invitations as the invitee (or their agent's person owner) reads and answers them, on the
+// inviting org's Tenant, or the Tenant of the repository's owner, with the viewer's seal: the Tenant
+// shows a person their own invitations and their agents', each with who invited; accept joins,
+// decline withdraws it. Names come from the directory.
 //
-// Bounds, in subrequests: invitationsTo 3 (the org by login, the Tenant's invitations, the
-// directory's names); answerInvitation 2 (the org by login, the Tenant).
+// Bounds, in subrequests: invitationsTo and invitationsToRepo 3 each (the org or the repository by
+// name, the Tenant's invitations, the directory's names); answerInvitation and answerRepoInvitation
+// 2 each (the org or the repository by name, the Tenant).
 
 import * as Tenant from "@githost/repo/tenant";
-import { accountByLogin, isAgentId, namedByIds } from "@githost/directory/read";
+import {
+  accountByLogin,
+  isAgentId,
+  namedByIds,
+  repoByName,
+} from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { gap } from "../gaps";
 import type { Services } from "../services/request";
@@ -41,21 +48,99 @@ async function orgId(s: Services, login: string): Promise<number> {
   return a.id;
 }
 
+/** A pending invitation to a repository, for the viewer or one of their agents. */
+export interface RepoInvitation {
+  readonly id: number;
+  /** The invitee's login (an agent's as `owner/name`). */
+  readonly invitee: string;
+  /** Whether it's the viewer's own (else one of their agents'). */
+  readonly self: boolean;
+  readonly inviter: string | null;
+  readonly role: Tenant.Reach.Role;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+}
+
+/** The repository `owner/name` names: its id and its owner's Tenant; 404 for none. */
+async function repoOf(
+  s: Services,
+  owner: string,
+  name: string,
+): Promise<{ repoId: number; tenantId: number }> {
+  s.budget.spend("directory repo by name");
+  const r = await repoByName(await s.directory(), owner, name);
+  if (r === undefined) throw notFound();
+  return { repoId: r.id, tenantId: r.ownerId };
+}
+
 /** The pending invitations to join `org` the viewer may answer: their own and their agents'. */
 export async function invitationsTo(
   s: Services,
   org: string,
 ): Promise<OrgInvitation[]> {
+  if (s.viewerId === null) return [];
+  const tenantId = await orgId(s, org);
+  const mine = await pending(s, tenantId, (i) => i.kind === "org");
+  return mine.map(({ i, invitee, self, inviter }) => ({
+    id: i.inviteId,
+    invitee,
+    self,
+    inviter,
+    owner: i.role === "owner",
+  }));
+}
+
+/** The pending invitations to `owner/name` the viewer may answer: their own and their agents'. */
+export async function invitationsToRepo(
+  s: Services,
+  owner: string,
+  name: string,
+): Promise<RepoInvitation[]> {
+  if (s.viewerId === null) return [];
+  const { repoId, tenantId } = await repoOf(s, owner, name);
+  const mine = await pending(
+    s,
+    tenantId,
+    (i) => i.kind === "repo" && i.repoId === repoId,
+  );
+  return mine.flatMap(({ i, invitee, self, inviter }) =>
+    i.role === "member" || i.role === "owner"
+      ? []
+      : [
+          {
+            id: i.inviteId,
+            invitee,
+            self,
+            inviter,
+            role: i.role,
+            createdAt: i.createdAt,
+            expiresAt: i.expiresAt,
+          },
+        ],
+  );
+}
+
+/** The Tenant's pending invitations `keep` takes that the viewer answers, named. */
+async function pending(
+  s: Services,
+  tenantId: number,
+  keep: (i: Tenant.Reach.Invitation) => boolean,
+): Promise<
+  {
+    i: Tenant.Reach.Invitation;
+    invitee: string;
+    self: boolean;
+    inviter: string | null;
+  }[]
+> {
   const viewer = s.viewerId;
   if (viewer === null) return [];
-  const tenantId = await orgId(s, org);
   const a = await s.withSeal(async (on) => {
     s.budget.spend("tenant invitations");
     return Tenant.invitations(await tenantAccess(s, on), { tenantId });
   });
   const mine = a.invitations.filter(
-    (i) =>
-      i.kind === "org" && (i.inviteeId === viewer || isAgentId(i.inviteeId)),
+    (i) => keep(i) && (i.inviteeId === viewer || isAgentId(i.inviteeId)),
   );
   s.budget.spend("directory names by id");
   const n = await namedByIds(await s.directory(), [
@@ -78,11 +163,10 @@ export async function invitationsTo(
       ? []
       : [
           {
-            id: i.inviteId,
+            i,
             invitee,
             self: i.inviteeId === viewer,
             inviter: login(i.invitedBy) ?? null,
-            owner: i.role === "owner",
           },
         ];
   });
@@ -95,7 +179,26 @@ export async function answerInvitation(
   inviteId: number,
   accept: boolean,
 ): Promise<void> {
-  const tenantId = await orgId(s, org);
+  await answer(s, await orgId(s, org), inviteId, accept);
+}
+
+/** Accepts (joins) or declines the invitation `inviteId` to `owner/name`. */
+export async function answerRepoInvitation(
+  s: Services,
+  owner: string,
+  name: string,
+  inviteId: number,
+  accept: boolean,
+): Promise<void> {
+  await answer(s, (await repoOf(s, owner, name)).tenantId, inviteId, accept);
+}
+
+async function answer(
+  s: Services,
+  tenantId: number,
+  inviteId: number,
+  accept: boolean,
+): Promise<void> {
   await s.withSeal(async (on) => {
     const t = await tenantAccess(s, on);
     if (accept) {

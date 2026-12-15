@@ -1,68 +1,74 @@
 ---
-// An invitation to a repository (H6, docs/api/v3.md "Repository invitations"), where its notification
-// links: who invited whom to do what, and Accept or Decline. The invitee can't see the repository
-// yet, so the page stands alone, in the sign-in flow's one centered sheet. One call to read (the
-// caller's pending invitations, its agents' too, at most 100); one to answer. An agent's owner
-// answers for it: "You can accept for builder-7."
+// An invitation to a repository (H6), where its notification links: who invited whom to do what,
+// and Accept or Decline. The invitee can't see the repository yet, so the page stands alone, in the
+// sign-in flow's one centered sheet. On the Tenant of the repository's owner, with the viewer's
+// seal (lib/account/invitations.ts), which shows a person their own invitations and their agents';
+// an agent's person answers for it: "You can accept for builder-7."
 import AuthSheet from "../../../components/AuthSheet.astro";
 import Button from "../../../components/Button.astro";
 import InvitationForm from "../../../components/InvitationForm.astro";
 import Flash from "../../../components/Flash.astro";
 import Time from "../../../components/Time.astro";
-import { ApiError } from "../../../lib/api";
+import { HttpError } from "@githost/lib/http-error";
+import { answerRepoInvitation, invitationsToRepo, type RepoInvitation } from "../../../lib/account/invitations";
 import { notificationsPath, repoPath } from "../../../lib/format";
 import { flash } from "../../../lib/page";
 
-interface Invitation {
-  id: number;
-  repository: { full_name: string; name: string };
-  invitee: { login: string; type: string };
-  inviter: { login: string };
-  permissions: "read" | "triage" | "write" | "maintain" | "admin";
-  created_at: string;
-  expires_at?: string;
-}
-const { api, me } = Astro.locals;
-if (!me) return Astro.redirect(`/signin?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
-const full = `${Astro.params.owner}/${Astro.params.repo}`;
+const { services, me } = Astro.locals;
+if (me === null) return Astro.redirect(`/signin?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
+const owner = Astro.params.owner!;
+const repo = Astro.params.repo!;
+const full = `${owner}/${repo}`;
 const here = Astro.url.pathname;
-const handle = Astro.params.owner === "acceptance" ? Astro.params.repo! : full;
+const handle = owner === "acceptance" ? repo : full;
+// In sentences an agent goes by its own name, "builder-7"; its login is `owner/name`.
+const named = (login: string): string => login.slice(login.indexOf("/") + 1);
 
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
-  const id = Number(form.get("id"));
   const accept = form.get("action") === "accept";
   const invitee = String(form.get("invitee") ?? "");
+  const forAgent = invitee !== "" && invitee.toLowerCase() !== me.name.toLowerCase();
+  const who = named(invitee);
   try {
-    await api.v3send(accept ? "PATCH" : "DELETE", `/user/repository_invitations/${id}`);
+    await answerRepoInvitation(services, owner, repo, Number(form.get("id")), accept);
   } catch (e) {
-    if (e instanceof ApiError && (e.status === 404 || e.status === 403)) {
-      return Astro.redirect(`${here}?${new URLSearchParams({ failed: e.status === 404 ? "That invitation was withdrawn, has expired, or was already answered." : "Answer from a signed-in session: tokens can't accept invitations." })}`, 303);
+    // The Tenant answers 404 for an invitation withdrawn or already answered (or a repository the
+    // directory doesn't name), 410 for one that expired, and 403 for one the viewer may not answer.
+    if (e instanceof HttpError && [403, 404, 410].includes(e.status)) {
+      const why =
+        e.status === 403 ? "That invitation isn't yours to answer."
+        : "That invitation was withdrawn, has expired, or was already answered.";
+      return Astro.redirect(`${here}?${new URLSearchParams({ failed: why })}`, 303);
     }
     throw e;
   }
-  const who = invitee && invitee !== me.name ? invitee : "You";
-  if (accept) return Astro.redirect(`${repoPath(handle)}?${new URLSearchParams({ done: `${who === "You" ? "You're" : `${who} is`} now a collaborator on ${handle}.` })}`, 303);
-  return Astro.redirect(`${notificationsPath()}?${new URLSearchParams({ done: `Declined ${who === "You" ? "your" : `${who}'s`} invitation to ${handle}.` })}`, 303);
+  if (accept) return Astro.redirect(`${repoPath(handle)}?${new URLSearchParams({ done: `${forAgent ? `${who} is` : "You're"} now a collaborator on ${handle}.` })}`, 303);
+  return Astro.redirect(`${notificationsPath()}?${new URLSearchParams({ done: `Declined ${forAgent ? `${who}'s` : "your"} invitation to ${handle}.` })}`, 303);
 }
 
-const all = await api.v3<Invitation[]>("/user/repository_invitations").catch((): Invitation[] => []);
-const mine = all.filter((i) => i.repository.full_name.toLowerCase() === full.toLowerCase());
+let mine: RepoInvitation[] = [];
+try {
+  mine = await invitationsToRepo(services, owner, repo);
+} catch (e) {
+  if (!(e instanceof HttpError) || e.status >= 500) throw e;
+}
 const note = flash(Astro.url);
-const VERB: Record<Invitation["permissions"], string> = { read: "read", triage: "triage issues in", write: "write to", maintain: "maintain", admin: "administer" };
-const self = (i: Invitation) => i.invitee.login.toLowerCase() === me.name.toLowerCase();
-if (mine.length === 0 && !note) Astro.response.status = 404;
+const VERB: Record<RepoInvitation["role"], string> = { read: "read", triage: "triage issues in", write: "write to", maintain: "maintain", admin: "administer" };
+if (mine.length === 0 && note === null) Astro.response.status = 404;
 ---
 <AuthSheet title={mine.length ? `Invitation to ${handle}` : "No invitation here"} pageTitle={`Invitation · ${handle}`}>
-  {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+  {/* Every stop this page flashes is an expected outcome (the Tenant's 403, 404 and 410; anything
+       else throws), so it reads as attention, not danger. */}
+  {note && <Flash variant={note.kind === "ok" ? "success" : "attention"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
   {mine.length === 0 ? (
     <>
       <p>There's no pending invitation to <strong>{handle}</strong> for you or your agents. It may have expired (invitations last 7 days), been withdrawn, or been answered already.</p>
       <Button href={notificationsPath()} size="lg" block>Back to notifications</Button>
     </>
   ) : mine.map((i) => (
-    <InvitationForm action={here} id={i.id} invitee={i.invitee.login} self={self(i)} inviter={i.inviter.login} what={VERB[i.permissions] ?? i.permissions} target={handle}>
-      Sent <Time at={Date.parse(i.created_at)} />{i.expires_at && <>; it expires <Time at={Date.parse(i.expires_at)} format="long" /></>}. Until it's accepted, {self(i) ? "you have" : `${i.invitee.login} has`} no access.
+    <InvitationForm action={here} id={i.id} invitee={i.invitee} named={named(i.invitee)} self={i.self} inviter={i.inviter} what={VERB[i.role]} target={handle}>
+      Sent <Time at={i.createdAt} />; it expires <Time at={i.expiresAt} format="long" />. Until it's accepted, {i.self ? "you have" : `${named(i.invitee)} has`} no access.
     </InvitationForm>
   ))}
 </AuthSheet>
