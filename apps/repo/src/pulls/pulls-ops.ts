@@ -5,6 +5,7 @@
 // As in issues-ops (see its header for the reason), each op is one transactionSync and takes the
 // route's can() answer as `Issues.Acting`. A pull request's issue part is edited through
 // IssuesOps.applyIssueEdit and IssuesOps.setState inside the same transaction.
+import { excerptOf } from "../events/excerpt.ts";
 import {
   readVersion,
   recordVersion,
@@ -650,12 +651,27 @@ function recordMerged(
     mergedAt: merged.at,
     updatedAt: merged.at,
   });
-  happened(
+  // The timeline keeps the merge as it does every event; the feed also says how and into what.
+  IssuesSql.insertEvent(
+    access.context.sql,
+    number,
+    acting.actor,
+    { event: "merged", commitOid: merged.oid },
+    merged.at,
+  );
+  IssuesOps.emit(
     access,
     acting,
-    number,
-    { event: "merged", commitOid: merged.oid },
     "pulls.merged",
+    pullSubject(number),
+    {
+      event: "merged",
+      commitOid: merged.oid,
+      method: merged.method,
+      baseRef: row.baseRef.startsWith("refs/")
+        ? row.baseRef
+        : "refs/heads/" + row.baseRef,
+    },
     merged.at,
   );
   refreshWaiting(access, number);
@@ -959,6 +975,7 @@ function writeComments(
         path: at.path,
         line: at.line,
         inReplyTo,
+        excerpt: excerptOf(c.body),
         // How each mentioned agent hears it, for notify: {"<account id>": "now" | "send"}.
         ...(told === undefined ? {} : { reach: told }),
       },
@@ -1034,6 +1051,7 @@ function settleReview(
       pull: row.number,
       state,
       commitOid,
+      excerpt: excerptOf(body),
       ...(told === undefined ? {} : { reach: told }),
     },
     now,
