@@ -1,5 +1,5 @@
 //! Path grants (program project/platform issues/path-grants.md): for a writer whose grant names the
-//! folders and files it may change, the paths each pushed branch *introduces* that lie outside
+//! folders and files it may change, the paths each pushed branch or tag *introduces* that lie outside
 //! them, computed inside the receive-pack call the gateway makes anyway, so a push gains no request.
 //! The gateway sends the scopes (`x-githost-paths`) only for a path-limited writer; everyone else's
 //! push costs what it did.
@@ -28,6 +28,8 @@ pub const REFS: usize = 21;
 pub const CANDIDATES: usize = 1000;
 /// Paths outside the scopes reported per ref (the refusal names the first).
 pub const REPORT: usize = 5;
+/// Tag objects followed from a ref to its commit, at most; past it `unknown`.
+const TAGS: usize = 8;
 /// Scopes, and entries per scope, at most (the gateway refuses a grant past these).
 pub const SCOPES: usize = 16;
 pub const ENTRIES: usize = 64;
@@ -98,13 +100,17 @@ pub struct Want {
     pub default: Option<ObjectId>,
 }
 
-/// Which refs are checked: every branch created or updated (`refs/heads/*`, deletions aside).
+/// Which refs are checked: every branch or tag created or updated (`refs/heads/*`, `refs/tags/*`,
+/// deletions aside). A tag counts because it can hold commits no branch has, and CI runs what a
+/// pushed tag holds. A tag compares with the default branch, as a branch does.
 /// `refs/for/*` proposals aren't: what a pull request changes is checked when it's merged.
 pub fn wants(commands: &[(String, String, String)], head: Option<(&str, ObjectId)>) -> Vec<Want> {
     let zero = |s: &str| s.bytes().all(|b| b == b'0');
     commands
         .iter()
-        .filter(|(name, _, new)| name.starts_with("refs/heads/") && !zero(new))
+        .filter(|(name, _, new)| {
+            (name.starts_with("refs/heads/") || name.starts_with("refs/tags/")) && !zero(new)
+        })
         .filter_map(|(name, old, new)| {
             let new = ObjectId::from_hex(new.as_bytes()).ok()?;
             let old = (!zero(old))
@@ -193,9 +199,15 @@ fn one(
         spec,
         out: Vec::new(),
     };
-    let new = walk.root(w.new)?;
+    // An annotated tag names its commit through the tag object; one of anything else is unknown.
+    let tip = peel(db, w.new)?;
+    let new = walk.root(tip)?;
+    let old = match w.old {
+        Some(id) => Some(peel(db, id)?),
+        None => None,
+    };
     let mut against = Vec::new();
-    for c in w.old.iter().chain(w.default.iter()) {
+    for c in old.iter().chain(w.default.iter()) {
         against.push(Some(walk.root(*c)?));
     }
     if against.is_empty() {
@@ -210,7 +222,7 @@ fn one(
     let Some(default) = w.default else {
         return Some(candidates);
     };
-    let Some(base) = merge_base(db, w.new, default, commits)? else {
+    let Some(base) = merge_base(db, tip, default, commits)? else {
         return Some(candidates);
     };
     let base_tree = walk_root(db, base)?;
@@ -224,6 +236,19 @@ fn one(
         }
     }
     Some(out)
+}
+
+/// The object `id` names once its tags are followed (at most TAGS of them); None: unreadable.
+fn peel(db: impl Find + Copy, mut id: ObjectId) -> Option<ObjectId> {
+    let mut buf = Vec::new();
+    for _ in 0..TAGS {
+        let found = db.try_find(&id, &mut buf).ok()??;
+        if found.kind != gix::objs::Kind::Tag {
+            return Some(id);
+        }
+        id = db.find_tag(&id, &mut buf).ok()?.target();
+    }
+    None
 }
 
 fn walk_root(db: impl Find + Copy, commit: ObjectId) -> Option<ObjectId> {
@@ -595,7 +620,55 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            [("refs/heads/main", false), ("refs/heads/work", true)]
+            [
+                ("refs/heads/main", false),
+                ("refs/heads/work", true),
+                ("refs/tags/v1", true)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tag_is_checked_like_a_branch_through_its_tag_object() {
+        let r = Repo::new("pathgrant-tags");
+        r.write("docs/a", "1");
+        r.write(".github/workflows/ci.yml", "1");
+        let old = c(&r, "one");
+        r.write(".github/workflows/ci.yml", "2");
+        let main = c(&r, "two");
+        // A commit no branch has, with a workflow of its own.
+        r.git(&["checkout", "-q", "--detach", "main"]);
+        r.write(".github/workflows/ci.yml", "mine");
+        let bad = c(&r, "mine");
+        r.git(&["tag", "-a", "-m", "x", "bad"]);
+        r.git(&["tag", "-a", "-m", "x", "good", &old.to_string()]);
+        let id =
+            |name: &str| ObjectId::from_hex(r.git(&["rev-parse", name]).trim().as_bytes()).unwrap();
+        let (bad_tag, good_tag) = (id("bad"), id("good"));
+        let blob = id("main:docs/a");
+        assert_ne!(bad_tag, bad, "an annotated tag is an object of its own");
+        let s = spec(&[&["docs/"]]);
+        let got = run(
+            &r,
+            &s,
+            vec![
+                want("refs/tags/light", None, bad, Some(main)),
+                want("refs/tags/bad", None, bad_tag, Some(main)),
+                want("refs/tags/good", None, good_tag, Some(main)),
+                want("refs/tags/moved", Some(good_tag), bad_tag, Some(main)),
+                want("refs/tags/blob", None, blob, Some(main)),
+            ],
+        );
+        for i in [0, 1, 3] {
+            assert_eq!(got[i].outside, [".github/workflows/ci.yml"], "{got:?}");
+        }
+        assert!(
+            got[2].outside.is_empty() && !got[2].unknown,
+            "a tag on the default branch's history introduces nothing: {got:?}"
+        );
+        assert!(
+            got[4].unknown,
+            "a tag of something that isn't a commit: {got:?}"
         );
     }
 }

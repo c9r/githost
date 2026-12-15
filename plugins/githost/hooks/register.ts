@@ -30,10 +30,16 @@ const USAGE = "report_usage";
 export const HIDDEN = [TAKE, ACK, SESSION, USAGE].map(
   (t) => `mcp__${SERVER}__${t}`,
 );
-/** Turns one usage report carries (githost's limit), the newest kept when more wait. */
+/** Turns one usage report carries (githost's limit); what's used while more wait is summed in one. */
 export const MAX_TURNS = 20;
-/** Models one turn reports (githost's limit); past it, the rest are summed under the last. */
+/** Models one report names (githost's limit); past it in a turn, the rest are summed under the last. */
 const MAX_MODELS = 8;
+/**
+ * The longest to wait for githost's answer to a read of the session, and to anything else (a
+ * long-poll gets this past its own wait). Past it the call counts as failed and is made again.
+ */
+const SESSION_MS = 5_000;
+const ANSWER_MS = 15_000;
 /** How long one long-poll waits for something to settle, in seconds. */
 export const WAIT_S = 25;
 /** The loop's tick: a new long-poll starts within this of the last one ending. */
@@ -582,13 +588,52 @@ export const unitsOf = (usage: readonly Usage[]): number =>
     0,
   );
 
+/** Adds one model's sums to a turn's; past MAX_MODELS, a new model's go under the last. */
+function addTo(sums: Map<string, Usage>, u: Usage): void {
+  const key =
+    sums.has(u.model) || sums.size < MAX_MODELS
+      ? u.model
+      : ([...sums.keys()][MAX_MODELS - 1] ?? u.model);
+  const was = sums.get(key);
+  sums.set(key, {
+    model: key,
+    requests: (was?.requests ?? 0) + u.requests,
+    input_tokens: (was?.input_tokens ?? 0) + u.input_tokens,
+    output_tokens: (was?.output_tokens ?? 0) + u.output_tokens,
+    cache_read_input_tokens:
+      (was?.cache_read_input_tokens ?? 0) + u.cache_read_input_tokens,
+    cache_creation_input_tokens:
+      (was?.cache_creation_input_tokens ?? 0) + u.cache_creation_input_tokens,
+  });
+}
+
+/** Two turns as one, under the first's id: what both used, and the state as the second left it. */
+function merged(a: Turn, b: Turn): Turn {
+  const sums = new Map<string, Usage>();
+  for (const u of [...a.usage, ...b.usage]) addTo(sums, u);
+  return { turn: a.turn, state: b.state, at: b.at, usage: [...sums.values()] };
+}
+
+/** The oldest turns waiting that fit in one report: githost refuses one with more, whole. */
+function batchOf(pending: readonly Turn[]): Turn[] {
+  const models = new Set<string>();
+  const batch: Turn[] = [];
+  for (const t of pending.slice(0, MAX_TURNS)) {
+    for (const u of t.usage) models.add(u.model);
+    if (models.size > MAX_MODELS) break;
+    batch.push(t);
+  }
+  return batch;
+}
+
 /**
  * Sums every model request (the main conversation's and its subagents') and reports them to the
  * agent's session: `working` when a turn starts, its sums and `idle` when it ends, and in
  * between whenever the budget needs watching (Purse).
  * Claude Code reports a session's usage to no one else, so the harness's own numbers are the
- * meter. A report that fails waits for the next, up to MAX_TURNS; a turn's id is made here and kept,
- * so a retried report counts once.
+ * meter. A report that fails waits for the next; a turn's id is made here and kept, so a retried
+ * report counts once. However long githost is away, nothing used is dropped: past MAX_TURNS
+ * waiting, the rest is summed into one more.
  */
 export class Meter {
   private sums = new Map<string, Usage>();
@@ -622,27 +667,14 @@ export class Meter {
     if (!isObj(usage)) return;
     const name =
       str(usage, "model") ?? (typeof model === "string" ? model : "unknown");
-    const key =
-      this.sums.has(name) || this.sums.size < MAX_MODELS
-        ? name
-        : ([...this.sums.keys()][MAX_MODELS - 1] ?? name);
-    const u = this.sums.get(key) ?? {
-      model: key,
-      requests: 0,
-      input_tokens: 0,
-      output_tokens: 0,
-      cache_read_input_tokens: 0,
-      cache_creation_input_tokens: 0,
-    };
-    u.requests++;
-    u.input_tokens += count(usage, "input_tokens");
-    u.output_tokens += count(usage, "output_tokens");
-    u.cache_read_input_tokens += count(usage, "cache_read_input_tokens");
-    u.cache_creation_input_tokens += count(
-      usage,
-      "cache_creation_input_tokens",
-    );
-    this.sums.set(key, u);
+    addTo(this.sums, {
+      model: name,
+      requests: 1,
+      input_tokens: count(usage, "input_tokens"),
+      output_tokens: count(usage, "output_tokens"),
+      cache_read_input_tokens: count(usage, "cache_read_input_tokens"),
+      cache_creation_input_tokens: count(usage, "cache_creation_input_tokens"),
+    });
   }
 
   /** The main conversation's turn starts: the session is working. */
@@ -691,10 +723,14 @@ export class Meter {
       usage,
     };
     // A state with nothing used is news only until the next one: keep the newest of those.
-    this.pending = [
-      ...this.pending.filter((t) => t.usage.length > 0),
-      turn,
-    ].slice(-MAX_TURNS);
+    const kept = this.pending.filter((t) => t.usage.length > 0);
+    // One past a report's worth has never been sent, so more can be added to it under its id. One
+    // that was sent can't change: githost may have it, and counts an id once.
+    const last = kept[MAX_TURNS];
+    this.pending =
+      last === undefined
+        ? [...kept, turn]
+        : [...kept.slice(0, MAX_TURNS), merged(last, turn)];
     await this.send();
   }
 
@@ -711,7 +747,7 @@ export class Meter {
     const session = this.sessionId();
     if (session === null || session === undefined) return;
     if (this.pending.length === 0) return;
-    const turns = this.pending;
+    const turns = batchOf(this.pending);
     try {
       const budget = await this.report(session, turns);
       this.pending = this.pending.filter((t) => !turns.includes(t));
@@ -837,9 +873,13 @@ export class Purse {
     this.say("githost answers again: go on from where you stopped.");
   }
 
-  /** What's left now: githost's number, less what's been used since it was said. */
+  /**
+   * What's left now: githost's number, less what's been used since it was said. In millionths of
+   * a dollar, as githost counts: what rounding leaves over isn't money to spend.
+   */
   private left(b: Budget): number {
-    return b.headroom - this.meter.unreported * (this.rate ?? 0);
+    const left = b.headroom - this.meter.unreported * (this.rate ?? 0);
+    return Math.round(left * 1e6) / 1e6;
   }
 
   /** What one more request may cost, in dollars: the dearest of its kind so far. */
@@ -969,6 +1009,8 @@ export class Courier {
   private failures = 0;
   private skip = 0;
   private readonly warned = new Set<string>();
+  /** The read `known` started, shared by every model request waiting for it. */
+  private reading: Promise<void> | undefined;
 
   private readonly port: Port;
 
@@ -1030,7 +1072,11 @@ export class Courier {
 
   /** The session, read if it isn't known yet: a model request can come before the first tick. */
   async known(): Promise<void> {
-    if (this.session === undefined) await this.readSession();
+    if (this.session !== undefined) return;
+    this.reading ??= this.readSession().finally(() => {
+      this.reading = undefined;
+    });
+    await this.reading;
   }
 
   private async readSession(): Promise<void> {
@@ -1219,12 +1265,25 @@ async function call($: Host, tool: string, args: Obj): Promise<unknown> {
   return json < 0 ? undefined : (JSON.parse(text.slice(json)) as unknown);
 }
 
+/** A call that fails if it isn't answered in `ms`: left waiting, it would stop every later one. */
+async function callWithin(
+  $: Host,
+  ms: number,
+  tool: string,
+  args: Obj,
+): Promise<unknown> {
+  const late = $.clock.sleep(ms).then(() => {
+    throw new Error(`${tool}: no answer in ${ms / 1000} seconds`);
+  });
+  return await Promise.race([call($, tool, args), late]);
+}
+
 export function port($: Host): Port {
   return {
-    take: (wait) => call($, TAKE, { wait }),
-    session: () => call($, SESSION, {}),
+    take: (wait) => callWithin($, wait * 1000 + ANSWER_MS, TAKE, { wait }),
+    session: () => callWithin($, SESSION_MS, SESSION, {}),
     ack: async (id) => {
-      await call($, ACK, { id });
+      await callWithin($, ANSWER_MS, ACK, { id });
     },
     // wait: false enters a running turn at its next step; an idle session
     // starts a turn of its own.
@@ -1239,7 +1298,7 @@ export function port($: Host): Port {
 export const reporter =
   ($: Host) =>
   async (session: string, turns: Turn[]): Promise<Budget | null | undefined> =>
-    parseBudget(await call($, USAGE, { session, turns }));
+    parseBudget(await callWithin($, ANSWER_MS, USAGE, { session, turns }));
 
 let courier: Courier | undefined;
 let purse: Purse | undefined;
@@ -1273,7 +1332,9 @@ export function register(on: On): void {
       // before anything that waited; the loop starts after.
       await c.begin().catch(() => false);
       $.clock.every(TICK_MS, () => {
-        if (purse?.waiting === true) void purse.meter.flush();
+        // Held until githost answers: ask here, as the long-poll may itself still be waiting.
+        if (purse?.waiting === true)
+          void c.known().then(() => purse?.meter.flush());
         return c.tick();
       });
     }
@@ -1326,20 +1387,18 @@ export function register(on: On): void {
     const helper = !isMain(e);
     runs ??= ((await $.env.get("GITHOST_SESSION")) ?? "") !== "";
     const until = Date.now() + HOLD_MS;
+    // Every wait on githost goes through here, so together they end in time.
+    const hear = async (answer: Promise<void> | undefined): Promise<void> => {
+      const left = Math.max(0, until - Date.now());
+      await Promise.race([answer, $.clock.sleep(left)]);
+    };
     // A runner's session can start before githost is connected: give it a moment.
-    await courier?.known();
+    if (courier?.session === undefined) await hear(courier?.known());
     while (runs && courier?.session === undefined && Date.now() < until) {
       await $.clock.sleep(250);
-      await courier?.known();
+      await hear(courier?.known());
     }
-    const no = await purse?.ask(
-      helper,
-      async (answer) => {
-        const left = Math.max(0, until - Date.now());
-        await Promise.race([answer, $.clock.sleep(left)]);
-      },
-      runs,
-    );
+    const no = await purse?.ask(helper, hear, runs);
     if (no !== undefined) {
       yield { kind: "text", index: 0, text: no };
       yield { kind: "stop", stopReason: "end_turn", usage: null };

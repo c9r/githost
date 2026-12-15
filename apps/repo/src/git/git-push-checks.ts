@@ -46,7 +46,7 @@ function protectedPush(
 }
 
 /**
- * A branch update's refusal under path grants, or null. `check` missing means the engine didn't
+ * A branch's or tag's refusal under path grants, or null. `check` missing means the engine didn't
  * answer for the ref: refused, as unknown is (fail closed).
  */
 function pathRefusal(
@@ -78,8 +78,8 @@ interface PushFacts {
 
 /**
  * Why `c` may not apply, given the engine's answer, or null: a branch must point to a commit, a
- * protected ref's force and merge rules hold, and a path-limited writer's branch stays in its
- * scopes. `rules`: the repository's protection rules, most specific wins. `admin`: the writer is
+ * protected ref's force and merge rules hold, and a path-limited writer's branch or tag stays in
+ * its scopes (a tag's commit runs CI too, and needn't be on any branch). `rules`: the repository's protection rules, most specific wins. `admin`: the writer is
  * an admin (protectedPush). `hooksRule`: the writer may not change the hooks here (git-receive.ts hooksRuled),
  * so a push that changes `.githost/` on it may not change `.githost/register.ts`, and fails closed
  * when its paths couldn't be read whole (main's pushhooks judge(), from the engine's same answer).
@@ -100,7 +100,11 @@ function updateRefusal(
     const refused = protectedPush(c, rule, facts.protect.get(c.ref), admin);
     if (refused !== null) return refused;
   }
-  if (scopes.length > 0 && branch && c.new !== ZERO_OID)
+  if (
+    scopes.length > 0 &&
+    (branch || c.ref.startsWith("refs/tags/")) &&
+    c.new !== ZERO_OID
+  )
     return pathRefusal(scopes, facts.outside.get(c.ref));
   if (hooksRule && c.new !== ZERO_OID && facts.githost === c.ref) {
     const ch = facts.changed.get(c.ref) ?? null;
