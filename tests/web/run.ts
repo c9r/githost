@@ -5644,6 +5644,35 @@ try {
           ),
         `cards name their parent and a goal its progress: ${/<span class="board-progress[\s\S]*?<\/span><\/span>/.exec(fromBoard.html)?.[0].replace(/<[^>]*>/g, "") ?? "no progress"}`,
       );
+      // The goal is a card field, on by default: Display › Card fields hides it (cardhide=parent), and
+      // lanes by goal leave it off by construction, since each lane's head says it. The rest stay.
+      const noGoal = await b.get(`${page}?cardhide=parent`);
+      const byGoal = await b.get(`${page}?lanes=parent`);
+      expect(
+        noGoal.status === 200 &&
+          !noGoal.html.includes("Part of ") &&
+          /1 of 2<span[^>]*> done/.test(noGoal.html) &&
+          /href="[^"]*\?(?:[^"]*&amp;)?cardhide=parent"/.test(fromBoard.html) &&
+          byGoal.status === 200 &&
+          !byGoal.html.includes("Part of Ship the docs") &&
+          byGoal.html.includes("in lanes by goal"),
+        `card fields: hidden ${noGoal.status} ${noGoal.html.includes("Part of ")}, lanes by goal ${byGoal.status} ${byGoal.html.includes("Part of Ship the docs")}`,
+      );
+      // A goal heads its own lane, its name linked with its progress, and isn't a card anywhere
+      // else in the view; no card is marked by a branch.
+      expect(
+        /class="board-lane-h"[^>]*><a[^>]*href="[^"]*"[^>]*>Ship the docs<\/a>/.test(
+          byGoal.html,
+        ) &&
+          /class="board-lane-goal[\s\S]*?1 of 2<span[^>]*> done/.test(
+            byGoal.html,
+          ) &&
+          !byGoal.html.includes('data-title="Ship the docs"') &&
+          !fromBoard.html.includes("board-branch"),
+        `the goal heads its lane: linked ${/class="board-lane-h"[^>]*><a/.test(byGoal.html)}, as a card ${byGoal.html.includes('data-title="Ship the docs"')}`,
+      );
+      const goalv = await audit(`${page}?lanes=parent`, byGoal.html);
+      expect(goalv.length === 0, goalv.join("\n    "));
     },
   );
 
