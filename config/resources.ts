@@ -143,15 +143,29 @@ export function consumer(
 }
 
 /**
- * The shed every public Worker puts in front of the Durable Objects (program
- * rate-limit-binding.md): anonymous callers per IP, and each presented credential, far above any
- * rate GitHub's limits allow, so only a runaway loop meets it. One namespace each, so every
- * Worker's count is the same count.
+ * Anonymous callers per IP (an IPv6 client is its /64): GitHub's anonymous limit, counted where
+ * the request is served (web's page views, git's anonymous fetches, api's and mcp's calls). One
+ * namespace, so every Worker's count is the same count.
  */
-export const SHED: readonly RateLimitResource[] = [
-  { binding: "AnonLimiter", namespaceId: "1001", limit: 60, period: 60 },
-  { binding: "CredentialLimiter", namespaceId: "1002", limit: 50, period: 10 },
-];
+export const ANON_LIMITER: RateLimitResource = {
+  binding: "AnonLimiter",
+  namespaceId: "1001",
+  limit: 60,
+  period: 60,
+};
+
+/**
+ * Each presented credential, shed in front of the Durable Objects (program
+ * rate-limit-binding.md): far above any rate GitHub's limits allow, so only a runaway loop meets
+ * it. Shed once per request, by the public Worker it arrives at (the router for githost.ai's host,
+ * api and mcp on theirs), never again behind it, or a request would count twice.
+ */
+export const CREDENTIAL_LIMITER: RateLimitResource = {
+  binding: "CredentialLimiter",
+  namespaceId: "1002",
+  limit: 50,
+  period: 10,
+};
 
 /**
  * The claims every Worker verifies with (program design/secrets.md): public keys only, as vars.

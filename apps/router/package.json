@@ -3,10 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p test",
+    "test": "node --test 'test/*.test.ts'"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "catalog:",
+    "@types/node": "catalog:",
     "cf": "catalog:",
     "typescript": "catalog:",
     "wrangler": "catalog:"
