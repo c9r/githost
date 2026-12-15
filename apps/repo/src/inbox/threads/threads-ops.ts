@@ -4,6 +4,8 @@
 // repository: a session's goal, a message) goes into its subject's slot, and nothing reaches the
 // threads until slots/settle fires it; an account notice is its own thread at once. Every write is
 // one transaction; nothing here awaits.
+import { reads } from "@githost/directory/d1";
+import { messageRoot } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import {
   isInt,
@@ -124,6 +126,30 @@ function messageOf(body: Readonly<Record<string, unknown>>): Inbox.MessageBody {
 }
 
 /**
+ * A message reaches only an account under the sender's own root (main's rootOf): a person and
+ * their agents, an agent and its person and fellow agents, an org's agents and the people who made
+ * them. The recipient is read from the directory (1): a person's root is itself, a live agent's its
+ * owner; an organization, a revoked or retired agent, or anyone under another root is 404, so a
+ * stranger can't reach another owner's agent's take channel.
+ */
+async function requireMessageable(
+  context: Ctx.Context,
+  sender: ClaimsPrincipal,
+): Promise<void> {
+  const root = await messageRoot(
+    reads(context.env.directory),
+    context.entity.accountId,
+  );
+  const senderRoots = [sender.id, sender.owner, sender.chain.at(-1)];
+  if (root === undefined || !senderRoots.includes(root))
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+}
+
+/**
  * A message from `sender` to this Inbox's owner: one slot of its own (subject Message, keyed by its
  * id), settled like a comment, its whole text in the line. Mutes apply.
  */
@@ -214,6 +240,7 @@ export {
   deliverIn,
   message,
   messageOf,
+  requireMessageable,
   readBodyOf,
   readKeys,
   subjectKeysOf,
