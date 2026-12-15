@@ -17,6 +17,7 @@ import type { DurableObjectState } from "@cloudflare/workers-types";
 import { importIssuerKeys } from "@githost/lib/claims";
 import { postPitr, postPitrRestart } from "@githost/lib/pitr";
 import { HttpError } from "@githost/lib/http-error";
+import * as Inbound from "@githost/lib/inbound";
 import { errorResponse } from "../error-response.ts";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
@@ -395,6 +396,21 @@ class AccountDomain extends DurableObject<Env> {
         return AccountOps.json(await NoticeOps.current(access));
       case "GET /notices":
         return AccountOps.json(await NoticeOps.list(access, url));
+      case "POST /notices/usage": {
+        // The payer's own crossing only: its Tenant's id is its account's.
+        const body = await AccountOps.readJson(request);
+        if (
+          !Inbound.isUsageNoticeMessage(body) ||
+          body.tenantId !== context.entity.accountId
+        )
+          throw new HttpError({
+            status: 422,
+            type: "invalid",
+            message: "a usage notice of this account's own Tenant",
+          });
+        NoticeOps.usage(context, body, Date.now());
+        return new Response(null, { status: 204 });
+      }
       case "GET /whoami":
         return this.whoAmI(access);
       default:

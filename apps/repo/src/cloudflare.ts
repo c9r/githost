@@ -44,6 +44,8 @@ interface RepoEnv {
   /** The Inbox's wakes and "took"s, consumed in auth (design/inbox.md). */
   readonly WakeQueue: Queue;
   readonly MemberLeftQueue: Queue;
+  /** A payer's plan limits crossed (80%, 100%), consumed in auth, which tells its people. */
+  readonly UsageNoticeQueue: Queue;
 
   /** repo's own Ed25519 ring (secrets.md): service claims, grants, job tokens. */
   readonly SERVICE_KEYS: string;

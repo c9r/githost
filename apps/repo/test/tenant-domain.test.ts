@@ -1059,6 +1059,42 @@ describe("membership", () => {
 
 // ---- agents' grants ----
 
+describe("usage notices", () => {
+  beforeEach(buildWorld);
+  const t = (): string => tenantName("person");
+  const noticesQueued = () =>
+    runInDurableObject(
+      env.TenantDomain.getByName(t()),
+      (_i: unknown, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM actor_queue WHERE type = 'usage/notice'",
+          )
+          .toArray()
+          .map((row): unknown => JSON.parse(row.payload)),
+    );
+  const charge = (key: string, seconds: number) =>
+    ok(t(), "POST", "/usage/ci/charge", repoSvc("usage"), {
+      chargeKey: key,
+      period: new Date().toISOString().slice(0, 7),
+      seconds,
+    });
+
+  it("tells auth once when CI minutes cross 80% of the plan, so the payer's people hear it", async () => {
+    // The plan's 120,000 seconds: 50% is no notice, 85% is the 80% one, once.
+    await charge("run:1", 60_000);
+    expect(await noticesQueued()).toEqual([]);
+    await charge("run:2", 42_000);
+    expect(await noticesQueued()).toMatchObject([{ level: 80 }]);
+    await charge("run:3", 1_000);
+    expect(await noticesQueued()).toHaveLength(1);
+    // The drain sends it on githost-usage-notice.
+    for (let i = 0; i < 4; i++)
+      await runDurableObjectAlarm(env.TenantDomain.getByName(t()));
+    expect(await noticesQueued()).toEqual([]);
+  });
+});
+
 describe("agents' grants", () => {
   beforeEach(buildWorld);
 

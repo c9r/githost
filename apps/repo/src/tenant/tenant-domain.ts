@@ -28,6 +28,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
+import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import {
   actingAgent,
@@ -1218,9 +1219,27 @@ class TenantDomain extends DurableObject<Env> {
       }
       case "POST /usage/ci/charge": {
         const body = ciChargeOf(await readObject(request));
-        // The 80% and 100% notices are recorded once a period (ci_notices); their delivery through
-        // the Inbox lands with the event path.
-        storage.transactionSync(() => UsageOps.ciCharge(sql, body, now));
+        // The 80% and 100% notices are recorded once a period (ci_notices); one crossed is queued
+        // in the same transaction for auth, which tells the payer's people (usage-actor.ts).
+        storage.transactionSync(() => {
+          const { notice } = UsageOps.ciCharge(sql, body, now);
+          if (notice === null) return;
+          const { limits, usage } = UsageOps.usage(sql, now);
+          if (limits.unlimited) return;
+          QueueSql.enqueue(
+            sql,
+            {
+              type: "usage/notice",
+              period: notice.period,
+              level: notice.level,
+              used: Math.ceil(usage.ciSeconds / 60),
+              included: Math.ceil(limits.ciSeconds / 60),
+              plan: limits.plan,
+              at: now,
+            },
+            { priority: Queue.PRIORITY_BACKGROUND },
+          );
+        });
         return noContent();
       }
       case "POST /usage/engine": {

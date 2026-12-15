@@ -5,6 +5,7 @@
 // thread keyed by its event), the person's own or an organization's owners, OWNERS_PAGE at a
 // time, by the queue (notice-actor.ts).
 import { HttpError } from "@githost/lib/http-error";
+import type * as Inbound from "@githost/lib/inbound";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as InboxClient from "@githost/repo/inbox";
@@ -61,6 +62,55 @@ function record(
     sql,
     { type: "notice/page", key, after: 0 },
     { priority: Queue.PRIORITY_BACKGROUND },
+  );
+}
+
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+/**
+ * The payer crossed 80% or 100% of its plan's CI minutes (its Tenant's githost-usage-notice): its
+ * people are told, once per metric, level and period (a repeat is the same notice), in main's words.
+ */
+function usage(
+  context: Account.Context,
+  n: Inbound.UsageNoticeMessage,
+  now: number,
+): void {
+  const month = MONTHS[Number(n.period.slice(5, 7)) - 1] ?? n.period;
+  const pct = Math.floor((n.used * 100) / n.included);
+  record(
+    context,
+    "usage:" + n.metric + ":" + String(n.level) + ":" + n.period,
+    context.entity.login +
+      ": CI minutes " +
+      String(n.used) +
+      " of " +
+      String(n.included) +
+      " (" +
+      String(pct) +
+      "%) for " +
+      month +
+      " on the " +
+      n.plan +
+      " plan." +
+      (n.level === 100
+        ? " New CI runs are refused once the account is past its grace; running jobs finish."
+        : ""),
+    null,
+    now,
   );
 }
 
@@ -225,4 +275,13 @@ async function list(
   };
 }
 
-export { OWNERS_PAGE, PAGE_COST, current, deliverPage, list, planPage, record };
+export {
+  OWNERS_PAGE,
+  PAGE_COST,
+  current,
+  deliverPage,
+  list,
+  planPage,
+  record,
+  usage,
+};

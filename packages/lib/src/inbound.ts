@@ -8,13 +8,19 @@
 //
 // The producers' contract: repo's Inbox puts `WakeMessage` and `TookMessage` on `githost-wake`,
 // repo's RunnerQueue puts `SessionMovedMessage` on `githost-session-moved`, and repo's Tenant puts
-// `MemberLeftMessage` on `githost-member-left`. The validators
+// `MemberLeftMessage` on `githost-member-left` and `UsageNoticeMessage` on `githost-usage-notice`.
+// The validators
 // below are what auth's consumers accept, and repo's producer tests use them too.
 
 /** The queues auth consumes. */
 const WAKE_QUEUE = "githost-wake";
 const SESSION_MOVED_QUEUE = "githost-session-moved";
 const MEMBER_LEFT_QUEUE = "githost-member-left";
+const USAGE_NOTICE_QUEUE = "githost-usage-notice";
+
+/** What a usage notice is about: the plan's CI minutes this period. */
+const USAGE_METRICS = ["ci"] as const;
+type InboundUsageMetric = (typeof USAGE_METRICS)[number];
 
 /** The most authors one wake names; the producer cuts to these, newest first. */
 const WAKE_AUTHORS = 100;
@@ -154,6 +160,47 @@ function isMemberLeftMessage(v: unknown): v is InboundMemberLeftMessage {
   );
 }
 
+/**
+ * A payer crossed `level` percent of its plan's `metric` in `period` ("YYYY-MM"): its Account tells
+ * its people, once per metric, period and level (the Tenant sends each once; a resend is the same
+ * notice, keyed by those three).
+ */
+interface InboundUsageNoticeMessage {
+  readonly kind: "usage-notice";
+  readonly tenantId: number;
+  readonly metric: InboundUsageMetric;
+  readonly period: string;
+  readonly level: 80 | 100;
+  /** What the period used and what the plan includes, in the metric's unit (CI: minutes). */
+  readonly used: number;
+  readonly included: number;
+  /** The plan's name, as the payer's limits carry it. */
+  readonly plan: string;
+  readonly at: number;
+}
+
+/** Is `v` a message auth's `githost-usage-notice` consumer accepts? */
+function isUsageNoticeMessage(v: unknown): v is InboundUsageNoticeMessage {
+  return (
+    isRecord(v) &&
+    v["kind"] === "usage-notice" &&
+    isId(v["tenantId"]) &&
+    USAGE_METRICS.some((m) => m === v["metric"]) &&
+    typeof v["period"] === "string" &&
+    /^[0-9]{4}-[0-9]{2}$/.test(v["period"]) &&
+    (v["level"] === 80 || v["level"] === 100) &&
+    typeof v["used"] === "number" &&
+    Number.isSafeInteger(v["used"]) &&
+    v["used"] >= 0 &&
+    typeof v["included"] === "number" &&
+    Number.isSafeInteger(v["included"]) &&
+    v["included"] > 0 &&
+    typeof v["plan"] === "string" &&
+    v["plan"].length <= 100 &&
+    isTime(v["at"])
+  );
+}
+
 /** Is `v` a message auth's `githost-session-moved` consumer accepts? */
 function isSessionMovedMessage(v: unknown): v is InboundSessionMovedMessage {
   return (
@@ -182,14 +229,19 @@ export type {
   InboundKeptWork as KeptWork,
   InboundSessionMovedMessage as SessionMovedMessage,
   InboundMemberLeftMessage as MemberLeftMessage,
+  InboundUsageMetric as UsageMetric,
+  InboundUsageNoticeMessage as UsageNoticeMessage,
 };
 export {
   WAKE_QUEUE,
   SESSION_MOVED_QUEUE,
   MEMBER_LEFT_QUEUE,
+  USAGE_NOTICE_QUEUE,
+  USAGE_METRICS,
   WAKE_AUTHORS,
   SESSION_STATES,
   isWakeQueueMessage,
   isSessionMovedMessage,
   isMemberLeftMessage,
+  isUsageNoticeMessage,
 };
