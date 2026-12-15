@@ -200,6 +200,16 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
   )
     return get ? await AdminRepos.getReclaimState(call, repo) : notAllowed();
   if (
+    s.length === 3 &&
+    area === "repos" &&
+    repo !== undefined &&
+    kept === "check"
+  )
+    // A GET only: it may start a check, which a HEAD mustn't.
+    return routing.request.method === "GET"
+      ? await AdminRepos.getCheck(call, repo)
+      : notAllowed();
+  if (
     s.length === 4 &&
     area === "repos" &&
     repo !== undefined &&

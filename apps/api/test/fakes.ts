@@ -1277,6 +1277,15 @@ const RECORD_SUMMARY = {
 };
 
 /** The Repo's projects list: the root and one project below it, a page with more past it. */
+/** A check's answer as repo's GET /packs/check/:id gives it once the check has ended. */
+const CHECKED = {
+  objects: 7,
+  roots: 1,
+  missing_total: 1,
+  complete: true,
+  missing: [{ id: "9".repeat(40), root: "1".repeat(40), is_root: false }],
+};
+
 /** Reclaim's state as repo's GET /packs/reclaim answers it (Packs.ReclaimState). */
 const RECLAIM_STATE: ReclaimState = {
   packs: [
@@ -1367,6 +1376,13 @@ async function fakeRepo(
   // An administrator's read of reclaim's state: what repo's route answers.
   if (s.method === "GET" && s.path === "/packs/reclaim")
     return { status: 200, body: RECLAIM_STATE };
+  // An administrator's connectivity check: started, then read by id (`done` has ended).
+  if (s.method === "POST" && s.path === "/packs/check")
+    return { status: 202, body: { id: "c-1", running: true } };
+  if (s.method === "GET" && s.path === "/packs/check/c-1")
+    return { status: 202, body: { id: "c-1", running: true } };
+  if (s.method === "GET" && s.path === "/packs/check/done")
+    return { status: 200, body: { id: "done", ...CHECKED } };
   // An administrator's expiry: what repo's route answers, the cutoff echoed.
   if (s.method === "POST" && s.path === "/refs/kept/expire") {
     const before = field(s.body, "before");
@@ -2323,6 +2339,7 @@ export {
   NEW_REPO_ID,
   REPO_VIEW,
   READER_ID,
+  CHECKED,
   RECLAIM_STATE,
   SCOUT_ID,
   TAKEN_AGENT,
