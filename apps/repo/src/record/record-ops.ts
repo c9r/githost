@@ -538,6 +538,12 @@ function tellsOf(
   >();
   const live = (path: string) =>
     RecordSql.selectFileRow(sql, "record_files", path);
+  // What a file was before this change: githost's own commit put its row in at once (noted), so
+  // the row it replaced is what the change is compared with.
+  const prior = (path: string) => {
+    const noted = RecordSql.selectNotedWas(sql, path);
+    return noted === undefined ? live(path) : (noted ?? undefined);
+  };
   const accounts = (names: readonly string[]) =>
     names.flatMap((n) => {
       const a = people.account(n);
@@ -547,7 +553,7 @@ function tellsOf(
     if (!("deleted" in f) && f.kind === "decision") {
       // A decision file: whom `for:` newly names (decision), and its asker when it's decided or
       // someone else's feedback grew (never the one who did it).
-      const was = live(f.path);
+      const was = prior(f.path);
       const by = f.changed_by ?? f.asked_by ?? null;
       const tell = new Map<number, Inbox.Reason>();
       const had = new Set(forOf(frontOf(was?.front)));
@@ -588,7 +594,7 @@ function tellsOf(
     const tell = (ids: readonly number[], reason: Inbox.Reason) => {
       for (const id of ids) if (!entry.tell.has(id)) entry.tell.set(id, reason);
     };
-    const was = live(f.path);
+    const was = prior(f.path);
     const before = new Set(mentionsOf(was?.body ?? ""));
     tell(accounts(mentionsOf(f.body).filter((n) => !before.has(n))), "mention");
     const issueRow = f.kind === "issue" ? was : live(subject);
@@ -687,6 +693,10 @@ function applyIssues(
         { act: Acts.NOBODY },
       );
     }
+    RecordSql.clearNoted(
+      sql,
+      i.files.map((f) => f.path),
+    );
     finishIndex(sql, i);
     return;
   }
@@ -714,6 +724,7 @@ function applyIssues(
     return;
   }
   RecordSql.swapNext(sql);
+  RecordSql.clearNoted(sql, "all");
   finishIndex(sql, i);
 }
 
@@ -979,6 +990,8 @@ function similar(access: Repo.ContextAccess, title: string): Record_.Similar {
 }
 
 export {
+  put,
+  issuesFolderOf,
   board,
   similar,
   refsMoved,
