@@ -3,11 +3,15 @@
 // under it) or a file (`AGENTS.md`). No wildcards, and never the root: a grant with no `paths`
 // covers every path. Paths narrow writes, never reads (git can't serve a path-limited read honestly).
 // Pure: no I/O.
+import { utf8Length } from "../util/utf8";
 
 /** Entries in one grant's `paths`, at most (the engine takes as many: pathgrant.rs ENTRIES). */
 export const MAX_GRANT_PATHS = 64;
-/** An entry's length, at most. */
-const MAX_PATH = 400;
+/**
+ * An entry's length in UTF-8 bytes, at most: bytes, not characters, because a token carries its
+ * paths in every claims seal and the seal's bound (auth/claims.ts MAX_SEAL_BYTES) is in bytes.
+ */
+export const MAX_PATH = 400;
 
 /**
  * A grant's `paths` from the API: the list, normalized and without repeats, or the refusal's words.
@@ -29,13 +33,17 @@ export function parsePaths(v: unknown, field: string): string[] | string {
 
 /** Why `e` isn't an entry, or null. */
 function invalidEntry(e: string): string | null {
-  if (e.length === 0 || e.length > MAX_PATH)
-    return `must be 1 to ${MAX_PATH} characters`;
+  if (e.length === 0 || utf8Length(e) > MAX_PATH)
+    return `must be 1 to ${MAX_PATH} bytes of UTF-8`;
   if (e === "/" || e.startsWith("/"))
     return "is relative to the repository's root: no leading slash";
   if (/[*?[\]\\]/.test(e)) return "has a wildcard; name the folder instead";
   for (let i = 0; i < e.length; i++)
-    if (e.charCodeAt(i) < 0x20) return "has a control character";
+    if (e.charCodeAt(i) < 0x20 || e.charCodeAt(i) === 0x7f)
+      return "has a control character";
+  // Half a surrogate pair isn't text, and JSON would carry it as a six-byte escape, past what the
+  // claims seal's bound allows per byte (auth/claims.ts MAX_SEAL_BYTES).
+  if (/\p{Cs}/u.test(e)) return "has half of a surrogate pair";
   const parts = (e.endsWith("/") ? e.slice(0, -1) : e).split("/");
   if (parts.some((p) => p === "" || p === "." || p === ".."))
     return "has an empty, . or .. segment";

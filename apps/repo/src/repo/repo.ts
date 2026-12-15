@@ -17,6 +17,7 @@ import type {
 import type { Env } from "../cloudflare.ts";
 import type { Claims, IssuerName } from "@githost/lib/claims";
 import type * as Directory from "./directory-port.ts";
+import type * as Engine from "./engine-port.ts";
 import type * as Inbox from "./inbox-port.ts";
 import type * as Tenant from "./tenant-port.ts";
 
@@ -60,8 +61,11 @@ const MAX_PAGE = 100;
 
 type RepoVisibility = "public" | "private" | "internal";
 
-/** A repository's state. A deleting repository answers not-found to every route but its saga. */
-type RepoState = "live" | "deleting";
+/**
+ * A repository's state. `deleted`: in its restore window (RESTORE_WINDOW_DAYS), not-found to every
+ * route but restore and purge. `deleting`: purged, its saga releasing what it held, then the wipe.
+ */
+type RepoState = "live" | "deleted" | "deleting";
 
 interface RepoRef {
   readonly repoId: number;
@@ -234,6 +238,7 @@ interface RepoPorts {
   readonly tenant: Tenant.Port;
   readonly directory: Directory.Port;
   readonly inbox: Inbox.Port;
+  readonly engine: Engine.Port;
 }
 
 /** For ops inside the Domain: the context, and who is asking (undefined: anonymous, or queued work). */

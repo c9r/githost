@@ -1,5 +1,6 @@
 // CI state in the Repo DO (src/ci/store.ts): the watchdog and the required-checks helper.
 // The API end to end is in tests/api/ci.ts.
+import { constructed } from "./construct";
 import type {
   DurableObjectState,
   SqlStorageValue,
@@ -39,10 +40,10 @@ import { stringMatching } from "./matchers";
 
 const SHA = "a".repeat(40);
 let n = 0;
-const fresh = () => repoStub(env, `ci-unit-${++n}-${Date.now()}`);
+const fresh = () => constructed(repoStub(env, `ci-unit-${++n}-${Date.now()}`));
 
 async function register(
-  stub: ReturnType<typeof fresh>,
+  stub: Awaited<ReturnType<typeof fresh>>,
   jobs = [{ key: "build", name: "build", needs: [] as string[] }],
   extra: Record<string, unknown> = {},
 ) {
@@ -72,7 +73,7 @@ describe("a freshly created repository's alarm", () => {
       body: JSON.stringify({ name, writers: [] }),
     });
     expect(made.status).toBeLessThan(300);
-    const stub = repoStub(env, `acceptance/${name}`);
+    const stub = await constructed(repoStub(env, `acceptance/${name}`));
     const errors = vi.spyOn(console, "error");
     try {
       // The turn the creation armed, and one more with CI's tables in place.
@@ -92,7 +93,7 @@ describe("a freshly created repository's alarm", () => {
 
 describe("an alarm turn whose CI step throws", () => {
   it("re-arms a minute out, so CI's work isn't left until another pass's alarm, and throws on", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     await register(stub);
     const watchdog = vi
       .spyOn(CiStore.prototype, "watchdog")
@@ -124,7 +125,7 @@ describe("an alarm turn whose CI step throws", () => {
 });
 
 describe("alarm turns and CI's version (the ETags' change counter)", () => {
-  const version = (stub: ReturnType<typeof fresh>) =>
+  const version = (stub: Awaited<ReturnType<typeof fresh>>) =>
     runInDurableObject(
       stub,
       (_: Repo, state) =>
@@ -134,7 +135,7 @@ describe("alarm turns and CI's version (the ETags' change counter)", () => {
     );
 
   it("a turn with nothing to do keeps it, so no ETag moves; a turn that changes a run moves it", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     const reg = await register(stub);
     await stub.ci("jobUpdate", {
       repo: "acceptance/x",
@@ -175,7 +176,7 @@ describe("alarm turns and CI's version (the ETags' change counter)", () => {
   });
 
   it("never reuses a number: an ETag read during an idle turn doesn't match what a later change writes", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     const reg = await register(stub);
     await stub.ci("jobUpdate", {
       repo: "acceptance/x",
@@ -236,7 +237,7 @@ describe("alarm turns and CI's version (the ETags' change counter)", () => {
 
 describe("watchdog", () => {
   it("arms an alarm when a run registers, and fails the run once the runner goes quiet", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     const reg = await register(stub);
     await stub.ci("jobUpdate", {
       repo: "acceptance/x",
@@ -276,7 +277,7 @@ describe("watchdog", () => {
   });
 
   it("closes the job's open step: the running one fails with the job, unstarted ones are skipped", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     const reg = await register(stub);
     const at = new Date().toISOString();
     await stub.ci("jobUpdate", {
@@ -327,7 +328,7 @@ describe("watchdog", () => {
   });
 
   it("ends a run whose cancel the runner never acted on as cancelled", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     const reg = await register(stub);
     await stub.ci("cancel", { repo: "acceptance/x", id: reg.runId });
     await runInDurableObject(stub, (_: Repo, state) =>
@@ -343,7 +344,7 @@ describe("watchdog", () => {
   });
 
   it("the Repo DO's alarm runs it (and a repository without CI is untouched)", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     expect(await runDurableObjectAlarm(stub)).toBe(false);
     await register(stub);
     expect(await runDurableObjectAlarm(stub)).toBe(true);
@@ -352,7 +353,7 @@ describe("watchdog", () => {
 
 describe("display_title", () => {
   it("is the head commit's subject for a push, and the workflow's name without one", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     const titled = await register(stub, undefined, { title: "Fix the parser" });
     const plain = await register(stub);
     const get = async (id: number) =>
@@ -366,7 +367,7 @@ describe("display_title", () => {
   });
 
   it("is the workflow's name for workflow_dispatch, whatever the commit", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     const reg = await register(stub, undefined, {
       title: "Fix the parser",
       event: "workflow_dispatch",
@@ -386,7 +387,7 @@ describe("display_title", () => {
 
 describe("requiredChecksState", () => {
   it("passes on a successful check run or status, waits on missing or running, fails on failures", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     const reg = await register(stub, [
       { key: "build", name: "build", needs: [] },
       { key: "test", name: "test", needs: [] },
@@ -584,7 +585,7 @@ describe("pending dispatches (no runner yet)", () => {
       .one();
 
   it("a re-run the runner refused waits, is retried by the alarm with backoff, and is sent once the runner takes it", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     const reg = await register(stub);
     await stub.ci("jobUpdate", {
       repo: R,
@@ -647,7 +648,7 @@ describe("pending dispatches (no runner yet)", () => {
   });
 
   it("a workflow dispatch no runner ever takes fails its placeholder run with a job saying why; the runner's registration fills a placeholder in", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     await register(stub); // the repo's CI state exists
     const ids = await runInDurableObject(stub, (_: Repo, state) => {
       const s = new CiStore(state.storage, env, R);
@@ -740,7 +741,7 @@ describe("pending dispatches (no runner yet)", () => {
   });
 
   it("a dispatch the runner refuses for good is not retried: it fails visibly, as a check on the commit", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     await register(stub);
     const group = "c".repeat(40);
     await runInDurableObject(stub, async (_: Repo, state) => {
@@ -789,7 +790,7 @@ describe("pending dispatches (no runner yet)", () => {
   });
 
   it("cancelling a run no runner took ends it at once", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     await register(stub);
     const runId = await runInDurableObject(stub, (_: Repo, state) => {
       const s = new CiStore(state.storage, env, R);
@@ -819,7 +820,7 @@ describe("pending dispatches (no runner yet)", () => {
 
 describe("fork pull requests and failure notifications", () => {
   async function dispatchAndRegister(
-    stub: ReturnType<typeof fresh>,
+    stub: Awaited<ReturnType<typeof fresh>>,
     d: Record<string, unknown>,
     ref: string,
     event: string,
@@ -868,14 +869,14 @@ describe("fork pull requests and failure notifications", () => {
     };
     // No access tables here, so the author can't write and the run waits: secrets stay empty either way.
     const forked = await dispatchAndRegister(
-      fresh(),
+      await fresh(),
       { pr: { ...pr, fork: true } },
       "refs/pull/3/head",
       "pull_request",
     );
     expect(forked.secrets).toEqual({});
     const same = await dispatchAndRegister(
-      fresh(),
+      await fresh(),
       { pr },
       "refs/pull/3/head",
       "pull_request",
@@ -892,7 +893,7 @@ describe("fork pull requests and failure notifications", () => {
       action: "opened",
     };
     const claimsOf = async (fork: boolean) => {
-      const stub = fresh();
+      const stub = await fresh();
       // The token names the repository by key: the Repo DO's meta (set when a repository is created).
       await runInDurableObject(stub, (_: Repo, state) => {
         state.storage.sql.exec(
@@ -979,7 +980,7 @@ describe("fork pull requests and failure notifications", () => {
       subject: { type: string; title: string; url: string };
       participants: { login: string; reason: string; self: boolean }[];
     }
-    const notes = async (stub: ReturnType<typeof fresh>) =>
+    const notes = async (stub: Awaited<ReturnType<typeof fresh>>) =>
       runInDurableObject(stub, (_: Repo, state) =>
         state.storage.sql
           .exec<{ action: string; notify: string | null }>(
@@ -993,7 +994,7 @@ describe("fork pull requests and failure notifications", () => {
           })),
       );
     const done = async (
-      stub: ReturnType<typeof fresh>,
+      stub: Awaited<ReturnType<typeof fresh>>,
       reg: { jobIds: Record<string, number> },
       conclusion: string,
     ) => {
@@ -1010,12 +1011,12 @@ describe("fork pull requests and failure notifications", () => {
         update: { status: "completed", conclusion, steps: [] },
       });
     };
-    const ok = fresh();
+    const ok = await fresh();
     const r1 = await register(ok);
     await done(ok, r1, "success");
     expect(await notes(ok)).toEqual([]);
 
-    const bad = fresh();
+    const bad = await fresh();
     const r2 = await register(bad);
     await done(bad, r2, "failure");
     const [n] = await notes(bad);
@@ -1051,7 +1052,7 @@ describe("approval for runs from forks", () => {
     secrets: Record<string, string>;
   };
   async function forkRun(
-    stub: ReturnType<typeof fresh>,
+    stub: Awaited<ReturnType<typeof fresh>>,
     // `association` is extra: the pull's author_association, which must not decide.
     pr: NonNullable<Dispatch["pr"]> & { association?: string },
     grants: [string, Role][] = [],
@@ -1166,7 +1167,7 @@ describe("approval for runs from forks", () => {
   ])(
     "who waits, decided live from this repository's grants: %s",
     async (_what, pr, grants, waits) => {
-      expect(held((await forkRun(fresh(), pr, grants)).reg)).toBe(waits);
+      expect(held((await forkRun(await fresh(), pr, grants)).reg)).toBe(waits);
     },
   );
 
@@ -1177,7 +1178,7 @@ describe("approval for runs from forks", () => {
       held(
         (
           await forkRun(
-            fresh(),
+            await fresh(),
             PR,
             [
               ["mallory", "write"],
@@ -1190,14 +1191,16 @@ describe("approval for runs from forks", () => {
     ).toBe(true);
     // Its person has no role here at all: held.
     expect(
-      held((await forkRun(fresh(), PR, [["mallory", "admin"]], chain)).reg),
+      held(
+        (await forkRun(await fresh(), PR, [["mallory", "admin"]], chain)).reg,
+      ),
     ).toBe(true);
     // Both write: it runs.
     expect(
       held(
         (
           await forkRun(
-            fresh(),
+            await fresh(),
             PR,
             [
               ["mallory", "write"],
@@ -1211,7 +1214,7 @@ describe("approval for runs from forks", () => {
   });
 
   it("a held run starts nothing until a writer approves it; then it runs in the same attempt, approval on record", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     const { reg, again } = await forkRun(stub, PR);
     expect(held(reg)).toBe(true);
     expect(reg.secrets).toEqual({});
@@ -1334,7 +1337,7 @@ describe("approval for runs from forks", () => {
 
 describe("R2 keys under the repository's storage key", () => {
   it("CiStore reads r<id> from the Repo DO's meta, and log ops hand it to the runner's routes", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     await runInDurableObject(stub, (_: Repo, state) => {
       state.storage.sql.exec(
         "CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)",
@@ -1412,7 +1415,7 @@ describe("R2 keys under the repository's storage key", () => {
 describe("conditional reads (CI's change counter)", () => {
   it("answers not-modified to its own tag, and a write or another caller's tag gets the body", async () => {
     const { conditionalTag } = await import("../src/api/etag");
-    const stub = fresh();
+    const stub = await fresh();
     const reg = await register(stub);
     const read = (inm: string | null, who = "rita") =>
       stub
@@ -1469,7 +1472,7 @@ describe("check-run annotations", () => {
   });
   it("a job's annotations append, beyond the cap are counted not stored, and malformed ones count as dropped", async () => {
     const { MAX_PER_CHECK } = await import("../src/ci/annotations");
-    const stub = fresh();
+    const stub = await fresh();
     const reg = await register(stub);
     const r = "acceptance/x";
     const id = reg.jobIds.build;
@@ -1546,7 +1549,7 @@ describe("check-run annotations", () => {
     ).toBe(sent + 1 + 7);
   });
   it("an agent's check run appends across updates; a commit's newest check run per name answers for the Files tab", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     const r = "acceptance/x";
     const who = { login: "bot", type: "Bot" };
     const check = {

@@ -57,7 +57,6 @@ import type { Dispatch } from "./seed-ci.ts";
 import { startFakeRunner } from "../tests/api/fake-runner.ts";
 import type { FakeRunner } from "../tests/api/fake-runner.ts";
 import { env } from "./env.ts";
-import { serveSlot } from "./serve-slots.ts";
 
 // tests/ui/capture.ts is checked under tests/ui/tsconfig.json, with the DOM lib its page.evaluate
 // functions need and this program leaves out: a static import would pull it in here without that
@@ -698,7 +697,6 @@ try {
     BASE = `http://127.0.0.1:${port}`;
     // CI's runner side is played by the seed (scripts/seed-ci.ts) through a stand-in runner.
     runner = await startFakeRunner<Dispatch>();
-    await serveSlot();
     server = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
       cwd: root,
       env: {

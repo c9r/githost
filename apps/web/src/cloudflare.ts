@@ -1,28 +1,57 @@
-// The web Worker's bindings: a named interface, imported where it's used, so it can't collide
-// with the gateway's Env (the backend skill's Environment section).
+// The web Worker's bindings (config/workers.ts: web → auth, repo; apps/web/resources.ts), named as
+// config/worker-config.ts names them: a named interface, imported where it's used (the backend
+// skill's Environment section). Web holds no gateway binding: every read and write goes through
+// auth's and repo's typed clients, carrying the viewer's seal or web's own service claim.
 
+import type { Fetcher, RateLimit } from "@cloudflare/workers-types";
+import type { D1Like } from "@githost/directory/read";
+import type { DomainStub } from "@githost/lib/domain-fetch";
 import type { AssetStore } from "./lib/image-proxy/serve";
 
+/** A Durable Object namespace as auth's and repo's clients call it. */
+export interface DomainNamespace {
+  getByName(name: string): DomainStub;
+}
+
 /**
- * A service binding as this Worker uses it: a standard Request in, a standard Response out.
- * Web's server half builds its requests with the standard Request and Headers (lib.dom's, which
- * it shares with the islands), and the runtime's objects are those. So the binding is described
- * in those types rather than as workers-types' Fetcher, whose Request and Response are the same
- * runtime objects under other declarations and don't assign to lib.dom's.
+ * A service binding as the static assets use it: a standard Request in, a standard Response out
+ * (lib.dom's types, which web's server half shares with the islands).
  */
 export interface Service {
   fetch(request: Request): Promise<Response>;
 }
 
 export interface Env {
-  /** The gateway, whose /api/* is the JSON API (docs/API.md). */
-  readonly GatewayService: Service;
+  /** auth's service scope: the sign-in info, and the service routes web calls. */
+  readonly AuthService: DomainStub;
+  /** auth's Accounts: a session cookie's verify, on the Account it names. */
+  readonly AccountDomain: DomainNamespace;
+  /** repo's service scope: code reads (`/code/:action`) and the merged reads. */
+  readonly RepoService: Fetcher;
+  readonly RepoDomain: DomainNamespace;
+  readonly TenantDomain: DomainNamespace;
+  readonly InboxDomain: DomainNamespace;
+  readonly RunnerQueueDomain: DomainNamespace;
+  /** The directory D1 (repo's): names to ids, read only (`@githost/directory/read`). */
+  readonly directory: D1Like;
+  /** The facts D1 (repo's): repositories' public facts, read only. */
+  readonly facts: D1Like;
+  /** Strangers' page views and cookies that don't verify, by address (config/resources.ts). */
+  readonly AnonLimiter: RateLimit;
   /** The static assets; the runtime serves them before the Worker runs, and no code calls it. */
   readonly ASSETS: Service;
   /** KV `assets`: images and similar assets (the image proxy's cache; system-design.md "Storage"). */
   readonly assets: AssetStore;
+  /** web's own Ed25519 ring, `[{kid, privateJwk}]`: it signs web's service claims. */
+  readonly SERVICE_KEYS: string;
   /** The image proxy's HMAC ring, JSON `[{kid, key}]` (lib/image-proxy/sign.ts). Empty: no image is proxied. */
-  readonly IMAGE_PROXY_KEYS?: string;
+  readonly IMAGE_PROXY_KEYS: string;
+  readonly PRINCIPAL_PUBLIC_KEYS: string;
+  readonly SERVICE_PUBLIC_KEYS: string;
+  /** The origin every absolute URL web writes starts with (`https://host`). */
+  readonly PUBLIC_ORIGIN: string;
+  /** Web Push's VAPID public key, for the browser's subscription; "" when push is off. */
+  readonly VAPID_PUBLIC_KEY: string;
 }
 
 // `cloudflare:workers` types its `env` as `Cloudflare.Env`, an interface the workers-types

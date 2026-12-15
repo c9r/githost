@@ -5,12 +5,13 @@
 // sign-in page with `busy`. A route whose body isn't ported answers 501.
 import { addressKey } from "@githost/lib/client-ip";
 import { HttpError } from "@githost/lib/http-error";
-import { toHttpErrorResponse } from "@githost/lib/http-error-response";
+import { errorResponse } from "./error-response.ts";
 import type { RateLimit } from "@cloudflare/workers-types";
 import type { Env } from "./cloudflare.ts";
 import { matchRoute } from "./route-guard.ts";
 import { PUBLIC_ROUTES, type Public } from "./routes.ts";
 import { sha256b64url } from "./signin/seal.ts";
+import * as OAuthPublic from "./oauth/oauth-public.ts";
 import * as SignInFlow from "./signin/signin-flow.ts";
 
 /** Under the limit? A limiter that fails lets the request through: shedding is no gate. */
@@ -74,12 +75,20 @@ async function route(request: Request, env: Env): Promise<Response> {
       return await SignInFlow.start(access, request, provider());
     case "GET /signin/:provider/callback":
       return await SignInFlow.callback(access, request, provider());
+    case "GET /signin/link":
+      return await SignInFlow.followLink(access, request);
     case "POST /signin/join":
       return await SignInFlow.join(access, request);
     case "POST /signin/claim":
       return await SignInFlow.claim(access, request);
     case "POST /signin/out":
       return await SignInFlow.signOut(access, request);
+    case "GET /oauth/authorize":
+      return await OAuthPublic.authorize(access, request);
+    case "POST /oauth/token":
+      return await OAuthPublic.token(access, request);
+    case "GET /.well-known/oauth-authorization-server":
+      return OAuthPublic.metadata(env);
     default:
       throw new HttpError({
         status: 501,
@@ -94,9 +103,7 @@ async function fetchPublic(request: Request, env: Env): Promise<Response> {
   try {
     return await route(request, env);
   } catch (error) {
-    if (!(error instanceof HttpError) || error.status === 500)
-      console.error(error);
-    return toHttpErrorResponse(error);
+    return errorResponse(error);
   } finally {
     if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
   }

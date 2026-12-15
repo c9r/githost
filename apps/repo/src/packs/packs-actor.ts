@@ -2,13 +2,15 @@
 // - packs/receive-expire, scheduled at a receive's expiry: a push RepoService never committed (it
 //   died, or the client hung up) releases its reservation, and its pack, if the engine stored one,
 //   is garbage. A receive committed first is gone, and the message does nothing.
-// - packs/settle: the Tenant's usage settled for one receive (idempotent by its id there): the bytes
-//   a push added, or 0 to release what it reserved. Enqueued in the transaction that decided it, so
-//   a settle is never lost and never sent for an undecided push. A failed call schedules its own
-//   retry, doubling from 2 s up to an hour.
+// - packs/settle: the Tenant's usage settled for one reservation (idempotent by its id there): the
+//   bytes a push added, or 0 to release what it reserved; or a create's repository slot, counted.
+//   Enqueued in the transaction that decided it, so a settle is never lost and never sent for an
+//   undecided write. A failed call schedules its own retry, doubling from 2 s up to an hour.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Repo from "../repo/repo.ts";
+import { storageKey } from "../git/git-fetch.ts";
 import * as PacksSql from "./packs-sql.ts";
 
 interface PacksReceiveExpireMessage {
@@ -18,11 +20,16 @@ interface PacksReceiveExpireMessage {
 
 interface PacksSettleMessage {
   readonly type: "packs/settle";
-  /** The receive's id: the Tenant's settle is idempotent by it. */
+  /** The settle's id at the Tenant, which makes a repeat a no-op: `receive:<id>`, `create:<repoId>`. */
   readonly id: string;
   readonly reservationId: string;
   /** What the push added to the repository; 0 releases the reservation. */
   readonly bytes: number;
+  /**
+   * 1: a create's slot, counted however late this runs (the Tenant drops an expired reservation,
+   * and with it the slot it held). Absent: the reservation's own.
+   */
+  readonly repos?: 1 | undefined;
   /** Failed calls so far: the next waits twice as long. */
   readonly failures: number;
 }
@@ -32,22 +39,32 @@ type PacksMessage = PacksReceiveExpireMessage | PacksSettleMessage;
 const SETTLE_FIRST_MS = 2_000;
 const SETTLE_MAX_MS = 3_600_000;
 
-/** Settle a receive: in the caller's transaction, beside the write that decided it. */
+/** Settle a reservation by `id`: in the caller's transaction, beside the write that decided it. */
+function enqueueSettleOf(
+  sql: SqlStorage,
+  id: string,
+  reservationId: string,
+  bytes: number,
+  repos?: 1,
+): void {
+  QueueSql.enqueue<PacksSettleMessage>(
+    sql,
+    { type: "packs/settle", id, reservationId, bytes, repos, failures: 0 },
+    { priority: Queue.PRIORITY_BACKGROUND },
+  );
+}
+
+/** Settle a receive: the bytes it added, or 0 to release what it reserved. */
 function enqueueSettle(
   context: Repo.Context,
   receive: PacksSql.Receive,
   bytes: number,
 ): void {
-  QueueSql.enqueue<PacksSettleMessage>(
+  enqueueSettleOf(
     context.sql,
-    {
-      type: "packs/settle",
-      id: receive.id,
-      reservationId: receive.reservation,
-      bytes,
-      failures: 0,
-    },
-    { priority: Queue.PRIORITY_BACKGROUND },
+    "receive:" + receive.id,
+    receive.reservation,
+    bytes,
   );
 }
 
@@ -81,9 +98,10 @@ async function receiveSettle(
   try {
     await context.ports.tenant.settle(repo.tenantId, {
       repoId: repo.repoId,
-      id: "receive:" + message.id,
+      id: message.id,
       reservationId: message.reservationId,
       bytes: message.bytes,
+      repos: message.repos,
     });
   } catch (error) {
     const failures = message.failures + 1;
@@ -120,6 +138,48 @@ function isPacksMessage(message: Queue.Message): message is PacksMessage {
   return message.type.startsWith("packs/");
 }
 
+/**
+ * After a purge begins, how long its packs stay: a fetch planned just before can still be reading
+ * them (the gateway's PACK_GRACE_MS).
+ */
+const PURGE_GRACE_MS = 15 * 60_000;
+
+/**
+ * The deletion saga's packs, after the name (repo-actor.ts): every object stored under the repository's prefix
+ * deleted, live packs, garbage and orphans alike, by listing R2 rather than trusting the tables.
+ * One page per step: EngineService list, then delete of what it listed, 2 subrequests, under a
+ * job grant that writes this prefix only. Answers "done" once a list comes back empty, recorded
+ * (`purged`), or the delay before the next step: the rest of the grace from `purgedAt`, or 0 for
+ * the next page. A failed call throws, and the saga backs off.
+ *
+ * Fork networks aren't in the target yet: when they land, a purged repository's packs that a fork
+ * still borrows go to the network's ledger instead, and only the rest are deleted here.
+ */
+async function purgeStep(
+  context: Repo.Context,
+  purgedAt: number,
+  now: number,
+): Promise<number | "done"> {
+  if (PacksSql.selectPurged(context.sql)) return "done";
+  const after = purgedAt + PURGE_GRACE_MS;
+  if (now < after) return after - now;
+  const repo = storageKey(context.entity.repoId);
+  const page = await context.ports.engine.listPacks(repo, null);
+  if (page.objects.length === 0) {
+    PacksSql.markPurged(context.sql);
+    return "done";
+  }
+  await context.ports.engine.deletePacks(
+    repo,
+    page.objects.map((o) => o.key),
+  );
+  return 0;
+}
+
+/** Whether the purge's packs are all deleted. */
+const purged = (context: Repo.Context): boolean =>
+  PacksSql.selectPurged(context.sql);
+
 const packsPolicies: Queue.Policies<PacksMessage> = {
   "packs/receive-expire": {
     kind: "must-not-be-lost",
@@ -128,7 +188,7 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
   },
   "packs/settle": {
     kind: "must-not-be-lost",
-    why: "A push's usage, decided in its commit's transaction: lost, the payer's count is wrong forever. Queued so the commit makes no call, and retried by itself.",
+    why: "A push's usage, decided in its commit's transaction, or a create's slot, in its construction's: lost, the payer's count is wrong forever. Queued so neither makes the call, and retried by itself.",
     cost: 1,
   },
 };
@@ -140,8 +200,12 @@ export type {
 };
 export {
   enqueueSettle,
+  enqueueSettleOf,
   expireReceive,
   isPacksMessage,
   packsPolicies as policies,
+  PURGE_GRACE_MS,
+  purged,
+  purgeStep,
   receivePacksMessage as receive,
 };

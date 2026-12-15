@@ -43,6 +43,10 @@ type ShellEventType =
   | "repo.created"
   | "repo.edited"
   | "repo.deleted"
+  /** A deleted repository restored within its window (repo-ops.ts restoreRepo). */
+  | "repo.restored"
+  /** A deleted repository purged: by an admin, or at the window's end. The last the stream sends. */
+  | "repo.purged"
   | "repo.transferred"
   | "repo.forked"
   /** One per ref an update moved: `old` zero for a create, `new` zero for a delete. */
@@ -137,7 +141,12 @@ type CollabEventType =
   | "pulls.thread_resolved"
   | "pulls.thread_unresolved"
   | "pulls.pending_discarded"
-  | "pulls.pending_restored";
+  | "pulls.pending_restored"
+  | "merge.auto_merge_enabled"
+  | "merge.auto_merge_disabled"
+  | "merge.auto_merge_refused"
+  | "merge.auto_merge_restored"
+  | "merge.checked";
 
 type EventType = ShellEventType | CollabEventType;
 

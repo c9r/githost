@@ -218,6 +218,8 @@ export const REGISTRY_MIGRATIONS: readonly Migration[] = [
   { aspect: "registry", version: 9, name: "reach", sql: registry0009 },
   // users-and-agents: a person's kind is "user" in its copy of the agents view.
   { aspect: "registry", version: 10, name: "kinds", sql: registry0010 },
+  // One-time sign-in links for existing people (src/signin/).
+  SignInSql.linkMigration,
 ];
 
 /**
@@ -815,6 +817,90 @@ export class Registry extends CountedDurableObject<Env> {
         });
       }),
     );
+  }
+
+  /**
+   * A one-time sign-in link for an existing person (`login`, any case): its code's hash, who issued
+   * it and when it expires, replacing any link they had. "missing" when no person has that login.
+   */
+  signinIssueLink(
+    def: Omit<SignIn.LinkDef, "login"> & { login: string },
+  ): SignIn.LinkVal | "missing" {
+    return this.ctx.storage.transactionSync(() => {
+      const person = this.sql
+        .exec<{ login: string }>(
+          "SELECT login FROM accounts WHERE login_lc = ? AND type = 'User' AND revoked = 0",
+          def.login.toLowerCase(),
+        )
+        .next().value;
+      if (person === undefined) return "missing";
+      return SignInSql.upsertLink(this.sql, { ...def, login: person.login });
+    });
+  }
+
+  /** Whom a sign-in link (by its code's hash) is for, while it's good; undefined if it isn't. */
+  signinPeekLink(
+    ref: SignIn.LinkRef,
+  ): { login: string; expiresAt: number } | undefined {
+    const l = SignInSql.selectLink(this.sql, ref);
+    return l !== undefined && l.expiresAt > Date.now()
+      ? { login: l.login, expiresAt: l.expiresAt }
+      : undefined;
+  }
+
+  /**
+   * Follow a sign-in link with the identity a provider just vouched for, in one transaction: link
+   * the identity to the link's account (if it isn't already), use the link up, and, when that
+   * account is an administrator and nobody has claimed the instance, mark it claimed (its
+   * administrator is in, so a claim link must not make another). The instance's join policy doesn't
+   * apply: an administrator chose this account. An identity linked to someone else, or an account
+   * with no room for another, leaves the link unused.
+   */
+  async signinUseLink(
+    ref: SignIn.LinkRef,
+    ext: SignIn.External,
+  ): Promise<
+    Written<
+      | { login: string; claimed: boolean; linked: boolean }
+      | { error: "link" | "linked_other" | "linked_full" }
+    >
+  > {
+    const r = this.ctx.storage.transactionSync(() => {
+      const l = SignInSql.selectLink(this.sql, ref);
+      if (l === undefined) return { error: "link" as const };
+      if (l.expiresAt <= Date.now()) {
+        SignInSql.deleteLink(this.sql, ref);
+        return { error: "link" as const };
+      }
+      const person = this.sql
+        .exec<{ login: string; site_admin: number }>(
+          "SELECT login, site_admin FROM accounts WHERE login_lc = ? AND type = 'User' AND revoked = 0",
+          l.login.toLowerCase(),
+        )
+        .next().value;
+      if (person === undefined) {
+        SignInSql.deleteLink(this.sql, ref);
+        return { error: "link" as const };
+      }
+      const linked = SignInOps.link(this.sql, person.login, ext, ext.email);
+      if (linked === "other") return { error: "linked_other" as const };
+      if (linked === "full") return { error: "linked_full" as const };
+      SignInSql.deleteLink(this.sql, ref);
+      // Stamp this sign-in (lastUsedAt and email), as any sign-in does.
+      SignInOps.lookup(this.sql, ext);
+      const claimed =
+        person.site_admin === 1 &&
+        SignInOps.settings(this.sql).claimed === null &&
+        SignInOps.claim(this.sql, person.login);
+      return { login: person.login, claimed, linked: linked === "ok" };
+    });
+    // Links aren't mirrored; the identity (and a claim) are, so a success waits for D1.
+    return "error" in r ? { value: r, bookmark: null } : this.written(r);
+  }
+
+  /** Revoke a person's sign-in link; false if they had none. */
+  signinRevokeLink(login: string): boolean {
+    return SignInSql.deleteLinkOf(this.sql, login);
   }
 
   /** Unlink one identity (never the last); its bookmark, so the person's next read has it. */

@@ -133,6 +133,36 @@ const uninvite = {
   match: [],
 } satisfies Fixture<null, null>;
 
+const signInLink = {
+  name: "an administrator issues a person a one-time sign-in link",
+  method: "POST",
+  route: "/service/signin/links",
+  path: "/service/signin/links",
+  account: null,
+  caller: { kind: "service", iss: "web", purpose: "admin", for: "admin" },
+  body: { login: "Mona", hours: 24 },
+  status: 201,
+  answer: {
+    login: "mona",
+    url: "http://127.0.0.1:8787/signin/link?code=<code>",
+    expiresAt: "2026-12-15T00:00:00.000Z",
+  },
+  match: ["login"],
+} satisfies Fixture<Service.SignInLinkBody, Service.SignInLink>;
+
+const signInLinkRevoke = {
+  name: "an administrator revokes a person's sign-in link",
+  method: "DELETE",
+  route: "/service/signin/links/:login",
+  path: "/service/signin/links/mona",
+  account: null,
+  caller: { kind: "service", iss: "web", purpose: "admin", for: "admin" },
+  body: null,
+  status: 204,
+  answer: null,
+  match: [],
+} satisfies Fixture<null, null>;
+
 const identities = {
   name: "a person lists their identities",
   method: "GET",
@@ -210,17 +240,19 @@ const createPersonRefused = {
 } satisfies Fixture<Service.AccountCreateBody, Service.AccountCreated>;
 
 const consent = {
-  name: "a person approves an OAuth client",
+  name: "consenting to a request that expired (or was never /oauth/authorize's) is gone",
   method: "POST",
   route: "/service/oauth/consent",
   path: "/service/oauth/consent",
   account: null,
   caller: { kind: "service", iss: "web", purpose: "consent", for: "person" },
   body: { request: "signed-request", approve: true },
-  status: 200,
-  answer: { location: "http://127.0.0.1:33418/callback?code=c&state=s" },
-  match: [],
-} satisfies Fixture<Service.OAuthConsent, Service.OAuthRedirect>;
+  status: 410,
+  answer: {
+    message: "This request has expired: start connecting again from the client",
+  },
+  match: ["message"],
+} satisfies Fixture<Service.OAuthConsent, null>;
 
 const connections = {
   name: "a person lists their connections",
@@ -298,6 +330,8 @@ const SERVICE_FIXTURES = {
   instance,
   invite,
   uninvite,
+  signInLink,
+  signInLinkRevoke,
   identities,
   unlinkLast,
   createOrg,

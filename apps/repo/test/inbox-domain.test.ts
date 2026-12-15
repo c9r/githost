@@ -1528,3 +1528,49 @@ describe("who's asking", () => {
     expect(w?.kind === "wake" ? w.writers : null).toEqual([A.member]);
   });
 });
+
+describe("a front's call for its caller", () => {
+  beforeEach(buildWorld);
+
+  /** api's `inbox` claim on `who`'s seal, or on no one's. */
+  async function front(who: Account | null): Promise<string> {
+    const sub =
+      who === null
+        ? {
+            kind: "service" as const,
+            purpose: "inbox",
+            anonymous: true as const,
+          }
+        : {
+            kind: "service" as const,
+            purpose: "inbox",
+            on: await testSeal({
+              iss: "auth",
+              key: TEST_KEYS.authPrivate,
+              sub: principal(who),
+            }),
+          };
+    return testSeal({ iss: "api", key: TEST_KEYS.apiPrivate, sub });
+  }
+
+  const get = async (name: string, token: string): Promise<Response> =>
+    stubOf(name).fetch("https://inbox.local/threads", {
+      headers: { Authorization: "Bearer " + token },
+    });
+
+  it("reads the caller's own Inbox, and no one else's", async () => {
+    const name = await fresh("stranger");
+    await deliver(name, delivery(1, { event: "f1" }));
+    await settle(name);
+    const own = await get(name, await front("stranger"));
+    expect(own.status).toBe(200);
+    const page: unknown = await own.json();
+    expect(isThreads(page) ? page.threads.length : -1).toBe(1);
+    expect((await get(name, await front("person"))).status).toBe(404);
+  });
+
+  it("refuses a front's claim that acts on no seal", async () => {
+    const name = await fresh("stranger");
+    expect((await get(name, await front(null))).status).toBe(401);
+  });
+});

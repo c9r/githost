@@ -6,15 +6,18 @@ import type { DurableObjectStub } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
 import type { Principal } from "@githost/lib/claims";
 import type * as Issues from "../src/issues/issues.ts";
+import type * as Merge from "../src/merge/merge.ts";
 import type * as Pulls from "../src/pulls/pulls.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
+import { CI_FIXTURES } from "./fixtures/ci.ts";
 import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
 import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
+import { noEngine } from "./fixtures/engine-fake.ts";
 
 const OWNER = 11;
 const OTHER = 22;
@@ -50,6 +53,7 @@ function fakes(
         settle: async (_t, s) => {
           calls.push(`settle ${s.id}`);
         },
+        teamIds: async () => [],
         deliver: async (_t, b) => ({
           acked: b.events.at(-1)?.seq ?? 0,
           refused: [],
@@ -58,6 +62,7 @@ function fakes(
           calls.push(`unlist ${String(repoId)}`);
         },
       },
+      engine: noEngine,
       inbox: {
         deliver: async (_a, b) => ({
           acked: b.events.at(-1)?.seq ?? 0,
@@ -65,12 +70,17 @@ function fakes(
         }),
       },
       directory: {
-        markDeleting: async (repoId) => {
-          calls.push(`markDeleting ${String(repoId)}`);
+        restore: async (repoId) => {
+          calls.push(`restore ${String(repoId)}`);
+        },
+        markDeleted: async (repoId) => {
+          calls.push(`markDeleted ${String(repoId)}`);
         },
         release: async (repoId) => {
           calls.push(`release ${String(repoId)}`);
         },
+        codeOwners: async () => ({ owner: null, ids: new Map() }),
+        logins: async () => new Map(),
         move: async () => {},
       },
     },
@@ -290,6 +300,47 @@ describe("pulls over HTTP", () => {
   });
 });
 
+describe("merge over HTTP", () => {
+  it("reads the merge box, turns auto-merge on where allowed, shows it on the pull, and closing turns it off", async () => {
+    const { stub, repoId } = await repo("public", fakes(new Map()));
+    const opened = await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    const n = String((opened.body as Pulls.Stored).issue.number);
+    const box = await call(stub, OWNER, "GET", "/pulls/" + n + "/merge");
+    expect(box.status).toBe(200);
+    expect((box.body as Merge.MergeBox).canAutoMerge).toBe(false);
+    const refused = await call(
+      stub,
+      OWNER,
+      "PUT",
+      "/pulls/" + n + "/auto-merge",
+      {
+        method: "squash",
+      },
+    );
+    expect(refused.status).toBe(422);
+    const allowed = await call(stub, OWNER, "PATCH", "/", {
+      settings: { allowAutoMerge: true },
+    });
+    expect(allowed.status).toBe(200);
+    const on = await call(stub, OWNER, "PUT", "/pulls/" + n + "/auto-merge", {
+      method: "squash",
+    });
+    expect(on.status).toBe(200);
+    const pull = await call(stub, null, "GET", "/pulls/" + n);
+    expect((pull.body as Pulls.Val).autoMerge?.method).toBe("squash");
+    const closed = await call(stub, OWNER, "PATCH", "/issues/" + n, {
+      state: "closed",
+    });
+    expect(closed.status).toBe(200);
+    const after = await call(stub, null, "GET", "/pulls/" + n);
+    expect((after.body as Pulls.Val).autoMerge).toBeNull();
+  });
+});
+
 describe("the collab fixtures, replayed against the Domain", () => {
   const W = ACCOUNTS;
   const sealOf = async (caller: Caller): Promise<Record<string, string>> => {
@@ -395,7 +446,10 @@ describe("the collab fixtures, replayed against the Domain", () => {
     return stub;
   }
 
-  for (const f of Object.values(COLLAB_FIXTURES)) {
+  for (const f of [
+    ...Object.values(COLLAB_FIXTURES),
+    ...Object.values(CI_FIXTURES),
+  ]) {
     it(f.name, async () => {
       const stub = await world();
       await expectFixtureAnswer(

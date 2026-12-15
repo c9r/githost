@@ -113,8 +113,16 @@ Account ids are the new instance's own. Names are what carries over (see "Author
 In order, from the least to the most drastic:
 
 1. **A bad upgrade.** Roll back the Workers: `npx wrangler rollback` for the gateway and the web Worker. This is safe back to the release you upgraded from, because every release's migrations leave data the previous release can still serve ([Upgrading](upgrading.md#if-an-upgrade-goes-wrong)). Older code ignores migrations it doesn't know and serves the state anyway. It isn't safe two releases back, and Cloudflare refuses a rollback across a change to the Durable Object classes themselves. A release's notes say when it has one.
-2. **One repository damaged or deleted by mistake.** Restore its latest export into a new repository, or into the same name once you've deleted the damaged one.
-3. **Damage across the instance, within the last 30 days.** Use Cloudflare's point-in-time recovery:
+2. **A branch or tag force-pushed or deleted by mistake.** Nothing is lost for 90 days. githost keeps every tip a force push or a deletion replaces. Anyone who can read the repository can list them, and anyone who may push the ref can put one back, as a new branch or over the old one ([Archived refs](../api/archived-refs.md)):
+
+   ```sh
+   curl -H "Authorization: Bearer $GITHOST_TOKEN" \
+     "https://git.example.com/api/v3/repos/acme/web/archived-refs?ref=refs/heads/main"
+   ```
+
+   The objects stay in storage for as long as the kept tip does, and count in the repository's usage. After 90 days the kept tip expires and the objects only it held are deleted for good.
+3. **One repository damaged or deleted by mistake.** Restore its latest export into a new repository, or into the same name once you've deleted the damaged one.
+4. **Damage across the instance, within the last 30 days.** Use Cloudflare's point-in-time recovery:
    - **SQLite Durable Objects** (repositories, accounts, the Registry) can each be recovered to any moment in the last 30 days, with an administrator's token:
 
      ```sh
@@ -131,7 +139,7 @@ In order, from the least to the most drastic:
 
      Source: Cloudflare, *SQLite-backed Durable Object Storage*, point-in-time recovery.
    - **D1** (the mirrors): `npx wrangler d1 time-travel restore <database> --timestamp=<unix time>`. Retention is 30 days on Workers Paid, 7 on Free. The restore overwrites the database in place and prints a bookmark that undoes it. Because the D1 databases mirror the Durable Objects, restore them to the same moment, or have their writers mirror again after restoring the objects. Source: Cloudflare, *D1 Time Travel*.
-4. **Older than 30 days, or the account is gone.** Set up a new instance ([Installing](index.md)) and run `pnpm backup restore-all` on the latest backup.
+5. **Older than 30 days, or the account is gone.** Set up a new instance ([Installing](index.md)) and run `pnpm backup restore-all` on the latest backup.
 
 ## What to rehearse on your instance
 

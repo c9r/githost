@@ -18,10 +18,13 @@
 //!   indexed as a repack's output is; `pack` leaves this engine's cache. `objects: 0`: nothing of
 //!   it is live, and nothing is stored. The Repo DO swaps it in only if no root moved meanwhile.
 //! - `POST /repos/<repo>/forget` `{keys, packs}` → `{forgotten}`: delete this engine's copies of
-//!   packs a rewrite replaced. The engine serves reads from every pack on its disk, and a read
-//!   that raced the swap, still naming the old pack, may have fetched it back from R2; the Repo DO
-//!   sends this once R2's copy is gone, so nothing can fetch it again. A key still in `packs`
-//!   (the live list) is kept, and so is a file another key's marker names.
+//!   packs a rewrite replaced, and never fetch them again. The engine serves reads from every pack
+//!   on its disk, and a read that raced the swap, still naming the old pack, may have fetched it
+//!   back from R2 while R2 still holds it. The Repo DO sends this right after the swap, before any
+//!   request sees the new list: each key gets a tombstone (`tombstone`), written under the fill
+//!   lock, so a fill that began before has finished (and its copy is retired here) and one that
+//!   begins after skips the key. A key still in `packs` (the live list) is kept, and so is a file
+//!   another key's marker names.
 //!
 //! Scan and rewrite need every listed pack on disk (ensure_packs). Memory is the reachable id set, about
 //! 40 B an object, and the pass costs what `git rev-list --objects --all` does.
@@ -54,7 +57,14 @@ pub(crate) fn forget(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Valu
     let r: ForgetReq = serde_json::from_slice(body)?;
     let name_of = |m: &std::path::Path| std::fs::read_to_string(m).ok().map(|n| n.trim().to_owned());
     let mut names = Vec::new();
+    // Held to the end: no fill (ensure_packs) runs between the tombstones and the retiring.
+    let _g = cfg.fill.lock().unwrap_or_else(|e| e.into_inner());
     for k in r.keys.iter().filter(|k| valid_key(k, repo) && !r.packs.contains(k)) {
+        let t = tombstone(cfg, repo, k);
+        if let Some(d) = t.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        std::fs::write(&t, b"")?;
         let m = marker(cfg, repo, k);
         if let Some(n) = name_of(&m) {
             if crate::unmark(cfg, repo, &m, &n) {
@@ -75,8 +85,14 @@ pub(crate) fn forget(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Valu
         }
         forgotten += 1;
     }
-    eprintln!("forget {repo}: {forgotten} of {} replaced packs were back in the cache", r.keys.len());
+    eprintln!("forget {repo}: {forgotten} of {} replaced packs were in the cache", r.keys.len());
     Ok(serde_json::json!({"forgotten": forgotten}))
+}
+
+/// The tombstone of a pack key a rewrite replaced (`forget`): while it exists, no fill brings the
+/// key's pack into the cache. Keys are never reused, so tombstones stay with the repository.
+pub(crate) fn tombstone(cfg: &Cfg, repo: &str, key: &str) -> std::path::PathBuf {
+    cfg.data.join(repo).join("forgotten").join(key.replace('/', "_"))
 }
 
 #[derive(serde::Deserialize)]

@@ -2,6 +2,7 @@
 // event carries the first slice and the actor's look, and each further slice goes as its own
 // `githost.notify_part` event that only notify reads. Before, fit() dropped `notify` whole and no
 // one was told.
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
@@ -45,7 +46,7 @@ describe("an event past one message's participants", () => {
     };
     expect(byteSize(notify)).toBeGreaterThan(MAX_MESSAGE);
     await runInDurableObject(
-      repoStub(env, "acceptance/notify-parts"),
+      await constructed(repoStub(env, "acceptance/notify-parts")),
       (_r: Repo, state) => {
         const sql = state.storage.sql;
         setRepoIdentity(sql, {
@@ -106,7 +107,7 @@ describe("an event past one message's participants", () => {
 
   it("a small event is one envelope, as before", async () => {
     await runInDurableObject(
-      repoStub(env, "acceptance/notify-small"),
+      await constructed(repoStub(env, "acceptance/notify-small")),
       (_r: Repo, state) => {
         const sql = state.storage.sql;
         const seq = emit(sql, {

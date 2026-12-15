@@ -63,8 +63,8 @@ const unread = Astro.locals.unread ?? 0;
 const signingIn = path === "/signin" || path.startsWith("/signin/");
 const canJoin =
   !full && !fallback && !signingIn
-    ? await Astro.locals.api.signInInfo().then(
-        (i) => i.providers.length > 0 && i.join !== undefined && i.join !== "invite",
+    ? await Astro.locals.services.signInInfo().then(
+        (i) => i.providers.length > 0 && i.join !== "invite",
         () => false,
       )
     : false;
@@ -173,7 +173,8 @@ const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
           <ul class="menu-list">
             {mine.map((l) => <li><a href={l.href}><Icon name={l.icon} />{l.label}</a></li>)}
           </ul>
-          <form method="post" action="/signout" class="menu-foot">
+          <form method="post" action="/signin/out" class="menu-foot">
+            <input type="hidden" name="next" value="/signin" />
             <button type="submit" class="menu-item"><Icon name="sign-out" />Sign out</button>
           </form>
         </Menu>

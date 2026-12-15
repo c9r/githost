@@ -1,15 +1,23 @@
 /// <reference types="astro/client" />
 
+interface ImportMetaEnv {
+  /** This instance's source repository, set at build by `pnpm selfhost` (lib/docs/sections.ts). */
+  readonly PUBLIC_SOURCE_REPO?: string;
+}
+
 declare namespace App {
   interface Locals {
     /** A /docs address with no page, for pages/-/docs-missing.astro. */
     docsMissing?: string;
     session: string | null;
     me: import("./lib/api").Me | null;
+    /** The gateway's API: only pending pages use it, and they aren't served (lib/pending-pages.ts). */
     api: import("./lib/api").Api;
+    /** auth and repo for this request: bindings, the viewer's seal, web's claims (lib/services/request.ts). */
+    services: import("./lib/services/request").Services;
     /** Unread notifications for the header's dot; null when unknown (platform's count isn't there). */
     unread: number | null;
-    /** Set when the gateway refused the page view (429): seconds to wait (pages/429.astro). */
+    /** Set when a limit refused the page view (429): seconds to wait (pages/429.astro). */
     retryAfter?: number;
     /** With retryAfter: the page that was refused, for the 429 page's "Try again". */
     retryPath?: string;

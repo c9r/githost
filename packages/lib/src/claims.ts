@@ -582,7 +582,7 @@ interface ClaimsAccept {
 interface ClaimsSigningInput {
   /** `v2.<b64url(payload)>`. */
   readonly encoded: string;
-  readonly bytes: Uint8Array;
+  readonly bytes: Uint8Array<ArrayBuffer>;
 }
 
 // ---- Format ----

@@ -2,7 +2,7 @@
 // request Miniflare's loopback server receives from workerd (it carries the loopback secret) is
 // appended to the file GITHOST_LOOPBACK_TRACE names, as `<pid> <method> <path> <what>`, where
 // <what> is the ProxyController message's type when there is one. A serve makes none per request
-// (patches/README.md): each is a loopback connection from workerd to Node, and a busy serve that
+// (scripts/workers.ts): each is a loopback connection from workerd to Node, and a busy serve that
 // made one per request or per console line ran the machine out of ports.
 import { appendFileSync } from "node:fs";
 import http from "node:http";

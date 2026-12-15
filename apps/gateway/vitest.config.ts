@@ -34,7 +34,9 @@ export default defineConfig({
   test: { testTimeout: 60_000 },
   plugins: [
     cloudflareTest({
-      wrangler: { configPath: "./wrangler.jsonc" },
+      // cloudflare.config.ts, in vitest's mode ("test"), which the config builds as local: no
+      // Containers, local batch sizes.
+      config: true,
       miniflare: {
         // Tests reach no network: a fetch to anywhere outside the runtime (a webhook the queues
         // deliver, the engine or runner a unit test has no process for) fails here as a refused
@@ -48,6 +50,9 @@ export default defineConfig({
         bindings: {
           ACCEPTANCE_TOKEN: "test-admin",
           INTERNAL_SECRET: "s",
+          // No configured origin, as the tests were written for: they call http://h/…, and
+          // cloudflare.config.ts declares serve's local origin, which the MCP host check holds them to.
+          PUBLIC_ORIGIN: "",
           JOB_TOKEN_KEYS: JSON.stringify([
             { kid: "t1", key: btoa("k".repeat(32)) },
           ]),

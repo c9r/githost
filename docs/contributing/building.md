@@ -30,6 +30,10 @@ To force a full native build, turn the cache off, or delete the cache directory.
 
 A test suite that starts a serve (the api, web, gh, battery, signin, billing, serve and upgrade suites) first takes one of `GITHOST_SERVE_SLOTS` slots (default 12) kept beside the binary cache. It holds the slot until it exits, so at most twelve suites serve at once across every checkout that shares the cache. A suite that has to wait logs `serve slots: waiting for one of 12 …` once a minute. Set `GITHOST_SERVE_SLOTS=0` to run without the cap, or a larger number on a machine with room for more. `pnpm acceptance:serve` never waits for a slot.
 
+## What a serve logs
+
+A request that succeeds logs nothing, in the gateway or the engine, except an MCP client's handshake and tool list, which log what the client advertised. Failures, refusals and maintenance jobs (a repack, a reclaim) log a line. For measuring, `GITHOST_ENGINE_TIMINGS=1` makes the engine time each step of a push (receive, check, store), each upload part and each search index run. `GITHOST_AUDIT=1` makes the gateway log each Durable Object invocation's subrequests (ARCHITECTURE.md, subrequest budget).
+
 ## What the gate runs
 
 `node scripts/gate.ts` (`pnpm gate:quick`) runs the suites your change can make fail, and no others. It reads the files the change touches against its base (`GATE_BASE`, otherwise `origin/main`: the commits since then, plus staged, unstaged and untracked files) and maps each file to the suites it can reach (`scripts/gate-reach.ts`). The suites it skips pass as "skipped (the change doesn't reach it)", and its first line says which suites it chose. tsc, fmt, lint and the preflight scans run for every change.

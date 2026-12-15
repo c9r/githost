@@ -27,29 +27,49 @@ export const validPackKey = (key: string) =>
 /** Chunk size readPack emits. */
 const SLICE = 1 << 20;
 
+/** A pack's entries, without its 12-byte header or 20-byte trailer, with one ranged get. */
+export function readEntries(
+  packs: R2Bucket,
+  key: string,
+): ReadableStream<Uint8Array> {
+  return readStored(packs, key, 12, (size) => size - 32);
+}
+
+/** A whole stored object, with one get. */
+export function readWhole(
+  packs: R2Bucket,
+  key: string,
+): ReadableStream<Uint8Array> {
+  return readStored(packs, key, 0, (size) => size);
+}
+
 /**
- * Stream bytes [offset, offset + length) of a stored pack with one ranged get. The body is read
- * through a BYOB reader in 1 MiB `readAtLeast` steps: R2 bodies arrive in small chunks, and
+ * Bytes from `offset` of a stored object, as many as `length` says given its size, with one get
+ * from `offset` to the object's end, of which the bytes past `length` are never read. The body is
+ * read through a BYOB reader in 1 MiB `readAtLeast` steps: R2 bodies arrive in small chunks, and
  * handing those through a JS stream one at a time costs far more than the bytes.
  */
-export function readPack(
+function readStored(
   packs: R2Bucket,
   key: string,
   offset: number,
-  length: number,
+  length: (size: number) => number,
 ): ReadableStream<Uint8Array> {
   let reader: ReadableStreamBYOBReader | undefined;
-  let left = length;
+  let left = 0;
   return new ReadableStream<Uint8Array>(
     {
       async pull(c) {
-        if (left <= 0) return c.close();
         if (reader === undefined) {
-          const obj = await packs.get(packKey(key), {
-            range: { offset, length },
-          });
+          const obj = await packs.get(packKey(key), { range: { offset } });
           if (obj === null) return c.error(new Error(`missing pack ${key}`));
+          left = length(obj.size);
+          if (left < 0) return c.error(new Error(`short pack ${key}`));
           reader = obj.body.getReader({ mode: "byob" });
+        }
+        if (left <= 0) {
+          await reader.cancel();
+          return c.close();
         }
         const want = Math.min(SLICE, left);
         const { value, done } = await reader.readAtLeast(
@@ -60,7 +80,10 @@ export function readPack(
           return c.error(new Error(`short pack ${key}`));
         left -= value.byteLength;
         c.enqueue(value);
-        if (left <= 0) c.close();
+        if (left <= 0) {
+          await reader.cancel();
+          c.close();
+        }
       },
       async cancel() {
         await reader?.cancel();

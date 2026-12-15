@@ -3,6 +3,7 @@
 // from scratch whatever the history: random creates, edits, renames, deletes, moves between
 // projects, rewinds (a force push: one diff from wherever the index is to an earlier tip) and
 // rebuilds, checked at every step.
+import { constructed } from "./construct";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -196,7 +197,9 @@ const rebuild = (sql: SqlStorage, at: Tree): void => {
 describe("value counts", () => {
   for (const seed of [1, 2, 3, 4, 5]) {
     it(`folds diffs into the counts recomputed from scratch (seed ${seed})`, async () => {
-      const stub = repoStub(env, `record-counts-${seed}-${Date.now()}`);
+      const stub = await constructed(
+        repoStub(env, `record-counts-${seed}-${Date.now()}`),
+      );
       await stub.state(); // schema
       await runInDurableObject(stub, (_: Repo, s) => {
         const sql = s.storage.sql;
@@ -264,7 +267,9 @@ describe("value counts", () => {
 
 describe("a commit githost made, noted at once (noteCommitted), then the engine's diff of it", () => {
   it("leaves the counts what a diff alone gives", async () => {
-    const stub = repoStub(env, `record-counts-note-${Date.now()}`);
+    const stub = await constructed(
+      repoStub(env, `record-counts-note-${Date.now()}`),
+    );
     await stub.state(); // schema
     await runInDurableObject(stub, (_: Repo, s) => {
       const sql = s.storage.sql;

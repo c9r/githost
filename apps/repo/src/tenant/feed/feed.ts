@@ -23,7 +23,18 @@ interface PullQuery {
   /** This source's position, opaque to the reader (the merge's compound cursor holds one per source). */
   readonly cursor: string | null;
   readonly limit: number;
+  /** Reviews only (null otherwise, and then "all"): whose. */
+  readonly filter: Reviews.Query["filter"] | null;
+  /** Reviews only (null otherwise, and then "open"): which state. */
+  readonly state: Reviews.Query["state"] | null;
 }
+
+/**
+ * The signature of a reader whose page is theirs alone: the merge never files a page under it.
+ * It's what an owner here, a reader with a direct grant, an expiring agent grant, or a reader the
+ * signature can't fully describe gets: each always asks the source.
+ */
+const NO_SIG = "none";
 
 /** A source scans at most this many rows per page, so a reader who sees few gets a short page and a cursor. */
 const MAX_PULL_SCAN = 2000;
@@ -33,7 +44,7 @@ interface PullAnswer {
   readonly reviews?: readonly Reviews.Entry[] | undefined;
   readonly events?: readonly FeedItem[] | undefined;
   readonly cursor: string | null;
-  /** The reader's role signature in this Tenant, as the rule computed it now. */
+  /** The reader's role signature in this Tenant, as the rule computed it now; NO_SIG: never cache. */
   readonly sig: string;
   readonly epoch: number;
 }
@@ -55,11 +66,13 @@ interface EventsQuery {
 
 interface EventsAnswer {
   readonly events: readonly FeedItem[];
-  readonly cursor: string;
+  /** Resumes below the last row scanned; null once the feed is done. */
+  readonly cursor: string | null;
 }
 
 interface AgentStats {
   readonly agentId: number;
+  /** Counted to at most 1,000: a busier agent reads 1000. */
   readonly events: number;
   readonly lastAt: number | null;
 }
@@ -79,4 +92,4 @@ export type {
   EventsAnswer,
   AgentStats,
 };
-export { MAX_PULL_SCAN };
+export { MAX_PULL_SCAN, NO_SIG };

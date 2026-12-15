@@ -7,7 +7,6 @@
 // - the hooks Worker binds the Worker Loader exactly when the instance has hooks on.
 //
 // Node, not the Workers pool: it runs `cf build`.
-import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -15,11 +14,13 @@ import { after, describe, it } from "node:test";
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import type { Instance } from "../scripts/selfhost/instance.ts";
 import { RESOURCES } from "./all-resources.ts";
+import { cfBuild } from "./cf-build.ts";
 import {
   directoryImportProblems,
   sourceFiles,
   type SourceFile,
 } from "./directory-writers.ts";
+import { configReach, configReachProblems } from "./config-reach.ts";
 import { ISSUERS, makeKeys } from "./keys.ts";
 import {
   secretProblems,
@@ -90,11 +91,7 @@ function build(spec: WorkerSpec, mode: Mode, instance?: string): Built {
   if (instance !== undefined) env.GITHOST_INSTANCE = instance;
   else delete env.GITHOST_INSTANCE;
   const dir = join(ROOT, spec.dir);
-  execFileSync("npx", ["cf", "build", "--quiet", "--mode", mode], {
-    cwd: dir,
-    env,
-    stdio: "pipe",
-  });
+  cfBuild(spec.role, dir, mode, env);
   const parsed: unknown = JSON.parse(
     readFileSync(
       join(dir, ".cloudflare/output/v1/workers/default/worker.config.json"),
@@ -496,6 +493,25 @@ void it("each directory table has one writer: only its Worker imports the module
       `apps/git/src/b.ts imports ${pkg("d1")}, which only auth and repo may`,
       `apps/mcp/test/g.ts imports ${pkg("d1")}, which only auth and repo may`,
       `packages/lib/src/e.ts imports ${pkg("facts")}, which only repo may`,
+    ],
+  );
+});
+
+void it("config reaches only data: an app's resources.ts, route table and CONFIG_SAFE, and no cloudflare: module", () => {
+  deepStrictEqual(configReachProblems(configReach(ROOT)), []);
+  deepStrictEqual(
+    configReachProblems({
+      modules: [
+        "apps/api/resources.ts",
+        "apps/api/src/routes.ts",
+        "apps/api/src/acceptance/acceptance.ts",
+        "packages/lib/src/route-table.ts",
+      ],
+      outside: ["node:fs", "cloudflare:workers"],
+    }).map((p) => p.split(":")[0]),
+    [
+      "config reaches apps/api/src/acceptance/acceptance.ts",
+      "config reaches cloudflare",
     ],
   );
 });

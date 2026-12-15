@@ -1,0 +1,52 @@
+---
+// An administrator's one-time sign-in link for an existing person (POST /api/admin/signin/links).
+// auth's GET /signin/link moves the link's code into a short-lived HttpOnly cookie and sends the
+// browser here with the account's name (?for=), or with ?error=link when the link is dead. Signing
+// in with any provider (intent=account, the cookie riding along) links that identity to the
+// account and signs in; the link then does nothing more.
+import AuthSheet from "../../components/AuthSheet.astro";
+import Button from "../../components/Button.astro";
+import Flash from "../../components/Flash.astro";
+import ProviderButton from "../../components/ProviderButton.astro";
+import { errorText, noSignInInfo, shownAs } from "../../lib/signin";
+
+const q = Astro.url.searchParams;
+const err = q.get("error");
+const login = shownAs(q.get("for"));
+// No sign-in info: no providers to offer.
+const info = await Astro.locals.services.signInInfo().catch(() => noSignInInfo);
+const dead = err === "link";
+// Signed in already, as anyone: a link signs in, and nobody signs in twice. Sign out first.
+const me = Astro.locals.me;
+const error = dead ? null : errorText(err);
+if (dead) Astro.response.status = 410;
+---
+<AuthSheet
+  title={dead ? "This sign-in link doesn't work" : login ? `Sign in as ${login}` : "Sign in with your link"}
+  pageTitle="Sign-in link"
+  sub={dead ? undefined : "An administrator made this link for your account. It works once."}
+>
+  {me !== null && !dead ? (
+    <>
+      <p>You're signed in as <strong>{me.name}</strong>. Sign out first, then open the link again{login ? <> to sign in as <strong>{login}</strong></> : ""}. The link stays unused until then.</p>
+      <form method="post" action="/signin/out"><input type="hidden" name="next" value="/signin" /><Button variant="primary" type="submit" size="lg" block>Sign out</Button></form>
+    </>
+  ) : dead ? (
+    <>
+      <p>It has expired, it was already used, or an administrator replaced it with a newer one. Ask an administrator for a new link, or sign in the way you did before.</p>
+      <Button href="/signin" size="lg" block>Sign in</Button>
+    </>
+  ) : (
+    <>
+      {error && <Flash variant="danger" title="Not signed in." focus>{error}</Flash>}
+      <p>Continue with a provider. That sign-in is linked to {login ? <strong>{login}</strong> : "your account"}, so next time you just continue with it from the sign-in page.</p>
+      {info.providers.length ? (
+        <ul class="auth-providers" aria-label="Sign in with">
+          {info.providers.map((p) => <li><ProviderButton id={p.id} name={p.name} intent="account" /></li>)}
+        </ul>
+      ) : (
+        <Flash variant="attention" live>No sign-in provider is configured on this instance yet, so this link can't be used. Ask its administrator.</Flash>
+      )}
+    </>
+  )}
+</AuthSheet>

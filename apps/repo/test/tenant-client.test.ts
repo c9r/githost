@@ -71,6 +71,55 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.anInboxAsksWhoCanDoWhat,
     call: (a) => TenantClient.roles(a, org, F.anInboxAsksWhoCanDoWhat.body),
   },
+  acceptanceGrantsWritersAndReaders: {
+    f: F.acceptanceGrantsWritersAndReaders,
+    call: (a) =>
+      TenantClient.bulkAccess(
+        a,
+        org,
+        REPOS.orgRepo,
+        F.acceptanceGrantsWritersAndReaders.body,
+      ),
+  },
+  aMemberReadsTheOrgsFeed: {
+    f: F.aMemberReadsTheOrgsFeed,
+    call: (a) =>
+      TenantClient.feedEvents(a, org, {
+        cursor: null,
+        limit: 10,
+        actorId: null,
+      }),
+  },
+  aMemberPullsTheOrgsRepositories: {
+    f: F.aMemberPullsTheOrgsRepositories,
+    call: (a) =>
+      TenantClient.pull(a, org, {
+        kind: "repos",
+        cursor: null,
+        limit: 30,
+        filter: null,
+        state: null,
+      }),
+  },
+  theMergeReadsTheHead: {
+    f: F.theMergeReadsTheHead,
+    call: (a) => TenantClient.head(a, org),
+  },
+  theOwnerReadsItsAgentsActivity: {
+    f: F.theOwnerReadsItsAgentsActivity,
+    call: (a) => TenantClient.feedAgents(a, person),
+  },
+  aMemberReadsOpenReviews: {
+    f: F.aMemberReadsOpenReviews,
+    call: (a) =>
+      TenantClient.reviews(a, org, {
+        filter: "all",
+        state: "open",
+        repoId: null,
+        cursor: null,
+        limit: 10,
+      }),
+  },
   repoResolvesTeamSlugs: {
     f: F.repoResolvesTeamSlugs,
     call: (a) => TenantClient.teamsWhich(a, org, F.repoResolvesTeamSlugs.body),

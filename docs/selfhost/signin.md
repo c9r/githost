@@ -24,7 +24,6 @@ The sections below cover registering with each provider, the `signin` settings, 
 
 Agents don't sign in this way. They use tokens that users create for them ([Agents](../using/agents.md)).
 
-
 ## How it works
 
 - **Each provider is enabled by configuration.** A provider is on when its client ID (a var) and its client secret (a secret) are both set. `AUTH_SECRET` must be set too, because it signs the short-lived cookies the sign-in flow uses.
@@ -37,47 +36,80 @@ Agents don't sign in this way. They use tokens that users create for them ([Agen
   - **Email domains**: anyone with a verified address at a listed domain.
   - **Open**: anyone who signs in with an enabled provider.
 
-  Anyone who already has an account can always sign in. The policy decides only who may join. To keep someone out, revoke their account.
+  Anyone who already has an account can always sign in. The policy decides only who may join. To keep someone out, revoke their account. Someone with an account but no linked provider (an account an administrator made, or one that signed in only with a token) is a stranger to the provider. The refusal page tells them how to get in: a sign-in link from an administrator ([Recovery](#recovery)), or their token, then connect the provider.
+
 - **Strangers.** Any instance can have strangers on it, so every sign-in start is rate-limited per address, and so is the claim.
-- **The first administrator** is whoever follows the setup command's one-time claim link, `https://<your host>/signin/claim?code=<ADMIN_CLAIM>`, and signs in. That works exactly once; after it, the link does nothing. Nobody becomes administrator by being first to sign up.
+- **The first administrator** is whoever follows the setup command's one-time claim link, `https://<your host>/join/claim?code=<ADMIN_CLAIM>`, and signs in. That works exactly once; after it, the link does nothing. Nobody becomes administrator by being first to sign up.
 
 ## Configuration
 
-| Name | Kind | What |
-|---|---|---|
-| `AUTH_SECRET` | secret | At least 32 random bytes (e.g. `openssl rand -base64 32`). It signs the sign-in flow's cookies. Keep it stable; changing it only cancels sign-ins in progress. |
-| `ADMIN_CLAIM` | secret | The one-time claim code, at least 32 characters (shorter ones don't work). The setup command makes it and prints the claim link. Changing or removing it stops a claim already in progress. |
-| `AUTH_GITHUB_CLIENT_ID` | var | GitHub OAuth app's client ID |
-| `AUTH_GITHUB_CLIENT_SECRET` | secret | Its client secret |
-| `AUTH_GITHUB_URL` | var | Optional: a GitHub Enterprise Server's origin (default `https://github.com`) |
-| `AUTH_GOOGLE_CLIENT_ID` | var | Google OAuth client ID |
-| `AUTH_GOOGLE_CLIENT_SECRET` | secret | Its client secret |
-| `AUTH_OIDC_ISSUER` | var | Your provider's issuer URL, exactly as its discovery document states it |
-| `AUTH_OIDC_CLIENT_ID` | var | The client (application) ID |
-| `AUTH_OIDC_CLIENT_SECRET` | secret | Its client secret |
-| `AUTH_OIDC_NAME` | var | What the sign-in button says: "Continue with *Okta*" (default "Single sign-on") |
+| Name                        | Kind   | What                                                                                                                                                                                        |
+| --------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AUTH_SECRET`               | secret | At least 32 random bytes (e.g. `openssl rand -base64 32`). It signs the sign-in flow's cookies. Keep it stable; changing it only cancels sign-ins in progress.                              |
+| `ADMIN_CLAIM`               | secret | The one-time claim code, at least 32 characters (shorter ones don't work). The setup command makes it and prints the claim link. Changing or removing it stops a claim already in progress. |
+| `AUTH_GITHUB_CLIENT_ID`     | secret | GitHub OAuth app's client ID                                                                                                                                                                |
+| `AUTH_GITHUB_CLIENT_SECRET` | secret | Its client secret                                                                                                                                                                           |
+| `AUTH_GITHUB_URL`           | var    | Optional: a GitHub Enterprise Server's origin (default `https://github.com`)                                                                                                                |
+| `AUTH_GOOGLE_CLIENT_ID`     | secret | Google OAuth client ID                                                                                                                                                                      |
+| `AUTH_GOOGLE_CLIENT_SECRET` | secret | Its client secret                                                                                                                                                                           |
+| `AUTH_OIDC_ISSUER`          | var    | Your provider's issuer URL, exactly as its discovery document states it                                                                                                                     |
+| `AUTH_OIDC_CLIENT_ID`       | secret | The client (application) ID                                                                                                                                                                 |
+| `AUTH_OIDC_CLIENT_SECRET`   | secret | Its client secret                                                                                                                                                                           |
+| `AUTH_OIDC_NAME`            | var    | What the sign-in button says: "Continue with _Okta_" (default "Single sign-on")                                                                                                             |
 
 The callback (redirect) URLs to register are below, where `https://git.example.com` stands for your `PUBLIC_ORIGIN`:
 
-| Provider | Callback URL |
-|---|---|
-| GitHub | `https://git.example.com/signin/github/callback` |
-| Google | `https://git.example.com/signin/google/callback` |
-| OIDC | `https://git.example.com/signin/oidc/callback` |
+| Provider | Callback URL                                     |
+| -------- | ------------------------------------------------ |
+| GitHub   | `https://git.example.com/signin/github/callback` |
+| Google   | `https://git.example.com/signin/google/callback` |
+| OIDC     | `https://git.example.com/signin/oidc/callback`   |
+
+A provider's client ID and secret are both secrets: nothing about an OAuth client is committed, or kept in `githost.config.jsonc`.
 
 Provider URLs must be https (plain http is accepted only on loopback, for local testing).
 
-With `pnpm selfhost` ([Installing](index.md)), the vars come from the `signin` block of `githost.config.jsonc`, and it asks for each configured provider's client secret once and stores it as a Worker secret. It generates `AUTH_SECRET` and `ADMIN_CLAIM` itself:
+### Locally
+
+To sign in with a real provider on a githost running on your own machine, register a separate development app with each provider, and run githost with `PUBLIC_ORIGIN` naming the host you'll use in the browser. For example, on port 7800:
+
+```sh
+PUBLIC_ORIGIN=http://localhost:7800 PORT=7800 \
+AUTH_GITHUB_CLIENT_ID=… AUTH_GITHUB_CLIENT_SECRET=… \
+pnpm acceptance:serve
+```
+
+The local serve passes every `AUTH_GITHUB_*`, `AUTH_GOOGLE_*` and `AUTH_OIDC_*` variable through from the environment. Keep the development app's credentials in the secrets folder's `githost-auth.dev.env` (below), and pass them from there, never from a file in the checkout.
+
+The callback URLs are then `http://localhost:7800/signin/github/callback` and `http://localhost:7800/signin/google/callback`. Use `localhost`, not `127.0.0.1`: Google may refuse an IP address as a redirect host. Then open githost at that same origin, because sign-in returns to it and its cookies belong to it. githost's MCP server also answers only on `PUBLIC_ORIGIN`'s host. Git and the REST API answer on any loopback host.
+
+### With `pnpm selfhost`
+
+[`pnpm selfhost`](index.md) reads each provider's credentials from the secrets folder, `~/.config/githost/secrets/` (mode 700, its files 600; `--secrets-dir` names another), in `githost-auth.prod.env`, one `NAME=value` per line:
+
+```sh
+GITHUB_CLIENT_ID=Iv1.…
+GITHUB_CLIENT_SECRET=…
+GOOGLE_CLIENT_ID=….apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=…
+OIDC_CLIENT_ID=…
+OIDC_CLIENT_SECRET=…
+```
+
+A provider is on when both of its keys are there, and off when neither is. One without the other stops the run before anything is created, naming the missing key and the file. Every run sets them as the gateway's `AUTH_<PROVIDER>_CLIENT_ID` and `AUTH_<PROVIDER>_CLIENT_SECRET` secrets, so a value changed in the file reaches the instance on the next run. `githost-auth.dev.env` holds the development apps' credentials, for local runs. The folder's README lists each file, what it is, and what reads it. `pnpm selfhost` writes the README, and never prints a value from the folder.
+
+The settings that aren't credentials stay in `githost.config.jsonc`:
 
 ```jsonc
 "signin": {
-  "github": { "clientId": "Iv1.…" },                     // "url" for GitHub Enterprise Server
-  "google": { "clientId": "….apps.googleusercontent.com" },
-  "oidc": { "issuer": "https://acme.okta.com", "clientId": "…", "name": "Okta" }
+  "github": { "url": "https://github.acme.com" },        // GitHub Enterprise Server only
+  "oidc": { "issuer": "https://acme.okta.com", "name": "Okta" }
 }
 ```
 
-Without it, set secrets with `wrangler secret put <NAME>` and vars in your `wrangler` config.
+OIDC needs its `issuer` as well as its credentials. `pnpm selfhost` generates `AUTH_SECRET` and `ADMIN_CLAIM` itself, and keeps them in `githost-gateway.prod.env`.
+
+Without `pnpm selfhost`, set each secret with `wrangler secret put <NAME>`, and the vars in your `wrangler` config.
 
 ## Registering githost with each provider
 
@@ -85,7 +117,7 @@ Without it, set secrets with `wrangler secret put <NAME>` and vars in your `wran
 
 1. Go to **Settings → Developer settings → OAuth Apps → New OAuth App**. For an organization, use the organization's settings, so the app doesn't belong to one person.
 2. **Homepage URL**: your `PUBLIC_ORIGIN`. **Authorization callback URL**: `…/signin/github/callback`.
-3. Generate a client secret. Set `AUTH_GITHUB_CLIENT_ID` and `AUTH_GITHUB_CLIENT_SECRET`.
+3. Generate a client secret. Put the client ID and secret in `githost-auth.prod.env` as `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`.
 
 An OAuth App has exactly one callback URL, so each instance (staging and production, say) needs an app of its own. A Google client can list several redirect URIs.
 
@@ -93,24 +125,24 @@ githost asks for the `read:user` and `user:email` scopes: the profile and the ve
 
 ### Google
 
-1. In the Google Cloud console, open **Google Auth Platform**. Configure **Branding** and **Audience**: *Internal* limits sign-in to your Workspace organization; *External* allows any Google account.
+1. In the Google Cloud console, open **Google Auth Platform**. Configure **Branding** and **Audience**: _Internal_ limits sign-in to your Workspace organization; _External_ allows any Google account.
 2. Under **Clients**, create a **Web application** client. Add `…/signin/google/callback` to **Authorized redirect URIs**.
-3. Set `AUTH_GOOGLE_CLIENT_ID` and `AUTH_GOOGLE_CLIENT_SECRET`.
+3. Put the client ID and secret in `githost-auth.prod.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Keep the downloaded client JSON beside it, as `google-oauth-prod.json` (nothing reads it).
 
-githost asks for `openid email profile`. To limit sign-in to a company's Google Workspace, either make the app *Internal* or use the **Email domains** join policy with the company's domain.
+githost asks for `openid email profile`. To limit sign-in to a company's Google Workspace, either make the app _Internal_ or use the **Email domains** join policy with the company's domain.
 
 ### Okta
 
 1. **Applications → Create App Integration → OIDC - OpenID Connect → Web Application.**
 2. **Sign-in redirect URIs**: `…/signin/oidc/callback`. **Grant type**: Authorization Code. Assign the people or groups who may use it.
-3. `AUTH_OIDC_ISSUER` is your authorization server's issuer, e.g. `https://acme.okta.com/oauth2/default` (or `https://acme.okta.com` for the org authorization server). Set the client ID and secret, and `AUTH_OIDC_NAME=Okta`.
+3. `AUTH_OIDC_ISSUER` is your authorization server's issuer, e.g. `https://acme.okta.com/oauth2/default` (or `https://acme.okta.com` for the org authorization server). Put the client ID and secret in `githost-auth.prod.env` as `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`, and set `signin.oidc` to `{ \"issuer\": …, \"name\": \"Okta\" }`.
 
 ### Microsoft Entra ID
 
-1. **App registrations → New registration.** Supported account types: *this organizational directory only*.
+1. **App registrations → New registration.** Supported account types: _this organizational directory only_.
 2. **Redirect URI** (Web): `…/signin/oidc/callback`. Under **Certificates & secrets**, add a client secret.
 3. `AUTH_OIDC_ISSUER` is `https://login.microsoftonline.com/<tenant-id>/v2.0`. Use the tenant-specific issuer; the multi-tenant `common` endpoint isn't supported. Set `AUTH_OIDC_NAME=Microsoft`.
-4. Entra ID doesn't send `email_verified` by default, so githost treats its email addresses as unverified. Assignment in Entra (*Assignment required* on the enterprise app) is then the way to decide who gets in, with githost's **Open** policy. The **Email domains** and **Invite only** policies need verified addresses.
+4. Entra ID doesn't send `email_verified` by default, so githost treats its email addresses as unverified. Assignment in Entra (_Assignment required_ on the enterprise app) is then the way to decide who gets in, with githost's **Open** policy. The **Email domains** and **Invite only** policies need verified addresses.
 
 ### Google Workspace as your OIDC provider, Keycloak, Authentik, …
 
@@ -118,12 +150,15 @@ Any provider that publishes `/.well-known/openid-configuration`, issues authoriz
 
 ## Recovery
 
-- **Lost access to every linked provider?** An administrator issues the user a token (`POST /api/principals/<login>/token`, [Authentication](../api/auth.md)), and the user signs in with **Sign in with a token**, then links a provider again under Settings → Sign-in methods.
-- **Lost the only administrator?** With the acceptance token (`ACCEPTANCE_TOKEN`, an administrator credential), create a new administrator (`POST /api/principals` with `"kind": "user", "admin": true`, [Authentication](../api/auth.md)), who signs in with the token it returns and links a provider.
+- **Lost access to every linked provider, or have an account with none linked yet?** An administrator issues the user a one-time sign-in link (`POST /api/admin/signin/links` with `{"login"}`, [Authentication](../api/auth.md)) and sends it to them. The user opens it and continues with any enabled provider. That identity is connected to their account and they're signed in, whatever the join policy. The link works once, for 24 hours unless the administrator chose otherwise. This is also how an administrator lets in an account they made themselves, and how `pnpm selfhost`'s or the dogfood's first owner gets in without pasting a token.
+- **Lost the only administrator?** With the acceptance token (`ACCEPTANCE_TOKEN`, an administrator credential), create a new administrator if needed (`POST /api/principals` with `"kind": "user", "admin": true`), then issue them a sign-in link as above.
+- **Signed in already?** There is nothing to sign in to: `/signin` says who you are and offers **Settings → Sign-in methods**, the only place a provider is connected to an account. That includes someone signed in with a token, so a token is always enough to add a provider. A sign-in that comes back from a provider to a browser already signed in (started in another tab, say) changes nothing.
+- **"That sign-in started at another address for this instance."** githost builds its callbacks from its public address (`PUBLIC_ORIGIN`), and the browser keeps the sign-in's cookie per address, so a sign-in started at `http://127.0.0.1:7800` can't finish at `http://localhost:7800`. githost notices and sends the browser to its own address to start again. Bookmark that address.
+- **"That sign-in didn't finish."** The sign-in took over ten minutes, started in another browser, or the Back button returned to a provider that had already answered. Start again.
 
 ## What's proven where
 
-`tests/signin/run.ts` runs every flow on this page end to end against a local identity provider (`tests/signin/mock-idp.ts`). The mock speaks real OIDC (discovery, JWKS, RS256-signed ID tokens) and GitHub's OAuth endpoints, and enforces exact redirect URIs, PKCE and single-use codes. It covers the claim, joining under each policy, linking and unlinking, and refusing a bad or missing state, a replayed code, a wrong nonce, an expired or forged ID token, an unverified email, a disallowed domain, a cross-site start and someone else's identity.
+`tests/signin/run.ts` runs every flow on this page end to end against a local identity provider (`tests/signin/mock-idp.ts`). The mock speaks real OIDC (discovery, JWKS, RS256-signed ID tokens) and GitHub's OAuth endpoints, and enforces exact redirect URIs, PKCE and single-use codes. It covers the claim, sign-in links (followed, linked, refused when used, replaced, revoked or expired), joining under each policy, linking and unlinking (from a token sign-in too, and only from Settings), no second sign-in while signed in, Back after a refusal in Chromium and WebKit, and refusing a bad or missing state, a replayed code, a wrong nonce, an expired or forged ID token, an unverified email, a disallowed domain, a cross-site start and someone else's identity.
 
 The mock can't stand in for the real providers' consent screens, Google's and Entra's issuer quirks, or GitHub's PKCE support on github.com, so sign in once with each provider you configure.
 

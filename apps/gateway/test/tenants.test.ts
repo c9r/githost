@@ -1,5 +1,6 @@
 // Tenants (program reads.md "Tenants: complete isolation", step 1): the directory says which
 // tenant every account and repository belongs to, mirrored to DB_ACCOUNTS, and events carry it.
+import { constructed } from "./construct";
 import {
   env,
   runDurableObjectAlarm,
@@ -145,7 +146,7 @@ describe("tenants in the directory", () => {
     ] as const)
       expect(
         await runInDurableObject(
-          repoStub(e, full),
+          await constructed(repoStub(e, full)),
           (_i, s) => repoIdentity(s.storage.sql)?.tenant,
         ),
       ).toBe(t);

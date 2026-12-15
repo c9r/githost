@@ -9,6 +9,7 @@ import {
   type Reads,
 } from "@githost/directory/d1";
 import { HttpError } from "@githost/lib/http-error";
+import { isUpgrading } from "../error-response.ts";
 import type * as Service from "../service/service.ts";
 import * as SignInD1 from "./signin-d1.ts";
 
@@ -359,6 +360,7 @@ async function link(
     if (inserted.length > 0) return null;
     return owner?.account_id === accountId ? "linked" : "linked_other";
   } catch (error) {
+    if (isUpgrading(error)) throw error;
     if (error instanceof Refused) return "linked_full";
     throw error;
   }
@@ -406,6 +408,94 @@ function identityOf(
   };
 }
 
+// ---- sign-in links
+
+/** How long a sign-in link lasts unless the administrator says: a day; at most a week. */
+const LINK_HOURS = 24;
+const MAX_LINK_HOURS = 7 * 24;
+
+function parseLinkBody(body: unknown): Service.SignInLinkBody {
+  if (typeof body !== "object" || body === null)
+    throw invalid("Expected an object");
+  const login: unknown = Reflect.get(body, "login");
+  const hours: unknown = Reflect.get(body, "hours");
+  if (typeof login !== "string" || login === "" || login.length > 100)
+    throw invalid("login: the person's login");
+  if (hours === undefined) return { login, hours: LINK_HOURS };
+  if (
+    typeof hours !== "number" ||
+    !Number.isInteger(hours) ||
+    hours < 1 ||
+    hours > MAX_LINK_HOURS
+  )
+    throw invalid("hours: a whole number from 1 to " + String(MAX_LINK_HOURS));
+  return { login, hours };
+}
+
+/** Issue a person's sign-in link, replacing any they had. One subrequest. */
+async function issueLink(
+  reads: Reads,
+  link: SignInD1.LinkRow,
+): Promise<SignInD1.LinkRow> {
+  const [, [row]] = await SignInD1.write(
+    SignInD1.writer(reads),
+    SignInD1.issueLinkQueries(link),
+  );
+  if (row === undefined) throw new Error("issueLink: no row returned");
+  return row;
+}
+
+/** Revoke a person's sign-in link: false when they had none. One subrequest. */
+async function revokeLink(reads: Reads, accountId: number): Promise<boolean> {
+  const [gone] = await SignInD1.write(SignInD1.writer(reads), [
+    SignInD1.revokeLinkQuery(accountId),
+  ]);
+  return gone.length > 0;
+}
+
+/** The account a sign-in link is for, while it's good. One subrequest. */
+async function liveLink(
+  reads: Reads,
+  hash: string,
+  now: number,
+): Promise<SignInD1.LinkRow | undefined> {
+  const [row] = await query(reads, SignInD1.liveLinkQuery(hash, now));
+  return row;
+}
+
+/** Following a sign-in link: the account it signed in to, and whether the identity was new to it. */
+type LinkUsed =
+  | { readonly accountId: number; readonly linked: boolean }
+  | { readonly refused: "link" | "linked_other" | "linked_full" };
+
+/**
+ * Follow a sign-in link with the identity a provider vouched for: linked to the link's account
+ * (whatever the join policy: an administrator chose this person), and the link used up. One linked
+ * to someone else, or an account with no room, leaves the link usable. One subrequest.
+ */
+async function useLink(
+  reads: Reads,
+  hash: string,
+  external: External,
+  now: number,
+): Promise<LinkUsed> {
+  try {
+    const [, , inserted, [owner], used] = await SignInD1.write(
+      SignInD1.writer(reads),
+      SignInD1.useLinkQueries(hash, identityOf(external, 0, now), now),
+    );
+    const [link] = used;
+    if (link === undefined || owner === undefined)
+      return { refused: "linked_other" };
+    return { accountId: link.account_id, linked: inserted.length > 0 };
+  } catch (error) {
+    if (isUpgrading(error)) throw error;
+    if (error instanceof Refused)
+      return { refused: error.reason === "stale" ? "link" : "linked_full" };
+    throw error;
+  }
+}
+
 /** Claim the instance's first administrator for this person: false when someone else has. One subrequest. */
 async function claim(
   reads: Reads,
@@ -419,6 +509,7 @@ async function claim(
     );
     return true;
   } catch (error) {
+    if (isUpgrading(error)) throw error;
     if (error instanceof Refused) return false;
     throw error;
   }
@@ -474,8 +565,13 @@ async function unlink(
   );
 }
 
-export type { Admission, External, LinkRefusal, Refusal, Settings };
+export type { Admission, External, LinkRefusal, LinkUsed, Refusal, Settings };
 export {
+  issueLink,
+  liveLink,
+  parseLinkBody,
+  revokeLink,
+  useLink,
   DEFAULT_NAME,
   admit,
   beginJoin,

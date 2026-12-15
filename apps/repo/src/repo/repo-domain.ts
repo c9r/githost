@@ -16,14 +16,19 @@
 import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import type { Env } from "../cloudflare.ts";
+import { routeCi } from "../ci/ci-http.ts";
+import * as CiSql from "../ci/ci-sql.ts";
 import * as EventsSql from "../events/events-sql.ts";
 import { routeIssues } from "../issues/issues-http.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import { routePulls } from "../pulls/pulls-http.ts";
+import { ownsMergePath, routeMerge } from "../merge/merge-http.ts";
+import * as MergeSql from "../merge/merge-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsDomain from "../refs/refs-domain.ts";
 import * as StoredSql from "../stored/stored-sql.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
+import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import {
   getAuthClaims,
@@ -40,6 +45,7 @@ import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import { portsFromEnv } from "./ports.ts";
 import * as RepoActor from "./repo-actor.ts";
 import * as Messages from "./repo-messages.ts";
+import { REPO_ROUTES } from "./repo-routes.ts";
 import * as RepoOps from "./repo-ops.ts";
 import type * as Repo from "./repo.ts";
 import * as ReplicationSql from "../replication/replication-sql.ts";
@@ -57,6 +63,8 @@ const MIGRATIONS: readonly Migration[] = [
   ...ProtectionSql.migrations,
   ...IssuesSql.migrations,
   ...PullsSql.migrations,
+  ...MergeSql.migrations,
+  ...CiSql.migrations,
   ...StoredSql.migrations,
   ...ReplicationSql.migrations,
   ...PacksSql.migrations,
@@ -78,14 +86,21 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   issues: routeIssues,
   labels: routeIssues,
   milestones: routeIssues,
-  pulls: routePulls,
+  // The merge aspect's routes live under /pulls/:n (merge-routes.ts); the rest are pulls'.
+  pulls: (access, routing) =>
+    ownsMergePath(routing.url.pathname)
+      ? routeMerge(access, routing)
+      : routePulls(access, routing),
   // GET /commits/:oid/pulls only, for now: POST /commits (RepoService's write path) takes this
   // segment over when it lands, and hands that one row to routePulls.
   commits: routePulls,
   git: GitRoutes.routeGit,
+  ci: routeCi,
 };
 
 /** The service claims construction takes: repo's own create (RepoService). */
+/** A site administrator's purge: api decides who that is. */
+const PURGE = { iss: ["api"], purpose: "purge" } as const;
 const CONSTRUCT = { iss: ["repo"], purpose: "construct" } as const;
 /** Account's retire hand-back and its deletion saga (auth → repo). */
 const FROM_AUTH_RETIRE = { iss: ["auth"], purpose: "retire" } as const;
@@ -223,6 +238,8 @@ class RepoDomain extends DurableObject<Env> {
     });
     const [segment, rest] = nextPathSegment(routing.path);
     if (segment === undefined) return this.routeRoot(routing, opened);
+    if ((segment === "restore" || segment === "purge") && isPathEnd(rest))
+      return this.routeDeleted(routing, opened, segment);
     const context = this.initContext();
     if (context === undefined || context.entity.state !== "live")
       return notFound();
@@ -238,9 +255,16 @@ class RepoDomain extends DurableObject<Env> {
       case "events":
         return this.routeEvents(access, next);
       case "log":
-        return RefsDomain.routeLog(access, next, opened);
       case "refs":
-        return RefsDomain.routeRefs(access, next);
+        // The table's row decides who may call (route-guard.ts), as for the aspects' routes.
+        requireAccepted(
+          matchRoute(REPO_ROUTES, routing.request.method, routing.url.pathname)
+            .route,
+          opened,
+        );
+        return segment === "log"
+          ? RefsDomain.routeLog(access, next, opened)
+          : RefsDomain.routeRefs(access, next);
     }
     const aspect = Object.hasOwn(ASPECT_ROUTES, segment)
       ? ASPECT_ROUTES[segment]
@@ -259,10 +283,11 @@ class RepoDomain extends DurableObject<Env> {
       requireService(opened, CONSTRUCT);
       applyAspectMigrations(this.ctx.storage, MIGRATIONS);
       const body = await readJson(routing.request);
-      const def = Messages.parseConstruct(body);
+      const { def, reservationId } = Messages.parseConstruct(body);
       const made = RepoOps.constructRepo(
         { storage: this.ctx.storage, sql: this.ctx.storage.sql },
         def,
+        reservationId,
         now,
       );
       this.initContext();
@@ -289,6 +314,32 @@ class RepoDomain extends DurableObject<Env> {
       default:
         return methodNotAllowed();
     }
+  }
+
+  /** `/restore`, `/purge`: a deleted repository's own routes, past the gate that hides it. */
+  async routeDeleted(
+    routing: Routing<Env>,
+    opened: OpenedClaims | undefined,
+    segment: "restore" | "purge",
+  ): Promise<Response> {
+    const context = this.initContext();
+    if (context === undefined) return notFound();
+    requireAccepted(
+      matchRoute(REPO_ROUTES, routing.request.method, routing.url.pathname)
+        .route,
+      opened,
+    );
+    const access: Repo.ContextAccess = {
+      context,
+      claims: opened?.claims,
+      iss: opened?.iss,
+    };
+    if (segment === "restore")
+      return json(await RepoOps.restoreRepo(access, Date.now()));
+    const siteAdmin = opened?.claims.kind === "service";
+    if (siteAdmin) requireService(opened, PURGE);
+    await RepoOps.purgeRepo(access, siteAdmin, Date.now());
+    return new Response(null, { status: 202 });
   }
 
   /** `/transfer`: from a front (an admin's transfer) or from auth (retire's hand-back). */

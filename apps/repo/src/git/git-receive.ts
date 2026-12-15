@@ -38,6 +38,7 @@ import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "../refs/refs.ts";
 import { ZERO_OID } from "../refs/refs.ts";
+import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { readPrefixes, storageKey } from "./git-fetch.ts";
 import { updateRefusal, type PushFacts } from "./git-push-checks.ts";
@@ -302,8 +303,8 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
       subject.accountId === null
         ? null
         : { accountId: subject.accountId, ownerId: subject.ownerId };
-    const results = RefsSql.apply(
-      sql,
+    const results = RefsOps.apply(
+      access,
       going,
       {
         by: actor,
@@ -311,6 +312,7 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
         reason: "push",
         session: null,
         chain: subject.chain,
+        login: subject.login,
       },
       now,
       req.atomic,

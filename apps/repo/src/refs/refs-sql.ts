@@ -142,8 +142,8 @@ function applyRefCommands(
       );
     const { seq } = sql
       .exec<{ seq: number }>(
-        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, kind, reason, session, chain, at) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+        "INSERT INTO ref_log (ref, old, new, agent_id, agent_owner_id, kind, reason, session, chain, login, at) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
         c.name,
         c.old,
         c.new,
@@ -152,7 +152,6 @@ function applyRefCommands(
         act,
         c.reason ?? write.reason,
         write.session,
-        write.chain.length === 0 ? null : JSON.stringify(write.chain),
         now,
       )
       .one();
@@ -251,6 +250,44 @@ function selectRefLog(sql: SqlStorage, q: Refs.LogQuery): Repo.RefUpdate[] {
     page.map((r) => r.act),
   );
   return page.map((r) => fromRefLogRow(r, acts));
+}
+
+/** One row of the acceptance log: who by name, as recorded, and the update. */
+type AcceptanceLogRow = {
+  readonly seq: number;
+  readonly ref: string;
+  readonly old: string;
+  readonly new: string;
+  readonly login: string | null;
+  readonly agentOwnerId: number | null;
+};
+
+/** Up to `limit` rows after `after` and at most `upTo`, oldest first: one page of the stream. */
+function selectAcceptanceLog(
+  sql: SqlStorage,
+  after: number,
+  upTo: number,
+  limit: number,
+): AcceptanceLogRow[] {
+  return sql
+    .exec<AcceptanceLogRow>(
+      "SELECT l.seq AS seq, l.ref AS ref, l.old AS old, l.new AS new, a.login AS login, " +
+        "l.agent_owner_id AS agentOwnerId FROM ref_log l LEFT JOIN acts a ON a.id = l.act " +
+        "WHERE l.seq > ? AND l.seq <= ? ORDER BY l.seq LIMIT ?",
+      after,
+      upTo,
+      limit,
+    )
+    .toArray();
+}
+
+/** The log's last seq now, 0 for none. */
+function lastLogSeq(sql: SqlStorage): number {
+  return (
+    sql
+      .exec<{ seq: number | null }>("SELECT max(seq) AS seq FROM ref_log")
+      .one().seq ?? 0
+  );
 }
 
 type KeptRow = {
@@ -389,7 +426,7 @@ function expireKept(sql: SqlStorage, now: number): number | null {
   return due;
 }
 
-export type { RefRow as Row, RefLogRow as LogRow, KeptRow };
+export type { RefRow as Row, RefLogRow as LogRow, KeptRow, AcceptanceLogRow };
 export {
   refsMigrations as migrations,
   selectRef as select,
@@ -398,6 +435,8 @@ export {
   countRefs as count,
   applyRefCommands as apply,
   selectRefLog as selectLog,
+  selectAcceptanceLog,
+  lastLogSeq,
   selectKept,
   selectKeptMany,
   selectKeptDeleted,

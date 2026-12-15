@@ -1,6 +1,7 @@
 // A push of very many refs emits events for the first MAX_PUSH_EVENTS (GitHub's 5,000; hardening.md
 // M2): every event fans out to the index, webhooks (each with retries) and CI, through the outbox's
 // bounded turns. Past the caps the pusher is told, on its `remote:` lines (unsaidLines).
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
@@ -51,7 +52,7 @@ describe("events per push", () => {
   });
 
   it("a push past the cap updates every ref, emits events for the first ones, and says how many got none", async () => {
-    const stub = repoStub(env, "acceptance/manyrefs");
+    const stub = await constructed(repoStub(env, "acceptance/manyrefs"));
     const ups = [
       { ref: "refs/heads/main", old: Z, new: A },
       ...Array.from({ length: MAX_PUSH_EVENTS + 7 }, (_, i) => ({
