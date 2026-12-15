@@ -21,13 +21,17 @@ const MAX_OUTPUT = 65_535;
 const MAX_URL = 2048;
 /** A check run's external id or a status's description, at most. */
 const MAX_TEXT = 1024;
+/** A check run's external id, at most (main's 255). */
+const MAX_EXTERNAL_ID = 255;
+/** A check run's output.title, at most (main's 1024). */
+const MAX_OUTPUT_TITLE = 1024;
 /**
  * Check runs posted through the API at one commit, at most: a workflow's jobs are bounded by their
  * runs (MAX_JOBS each), so only someone's API posts could grow a commit's checks without end.
  */
 const MAX_CHECKS_PER_COMMIT = 1000;
 /** Statuses at one commit, every context's together, at most (MAX_STATUSES_PER_CONTEXT is each's). */
-const MAX_STATUSES_PER_COMMIT = 10_000;
+const MAX_STATUSES_PER_COMMIT = 1000;
 
 const invalid = (field: string, message: string): never => {
   throw new HttpError({
@@ -70,6 +74,14 @@ function outputOf(
   for (const [k, v] of Object.entries(o ?? {}))
     if (typeof v === "string" && v.length > MAX_OUTPUT)
       invalid("output." + k, `is longer than ${String(MAX_OUTPUT)} characters`);
+  // An output carries its title and summary, as GitHub's and main's do.
+  if (o !== undefined) {
+    if (o.title === undefined)
+      invalid("output.title", "is required with an output");
+    if (o.summary === undefined)
+      invalid("output.summary", "is required with an output");
+    textOf(o.title, "output.title", MAX_OUTPUT_TITLE);
+  }
   return {
     title: o?.title ?? before?.title ?? null,
     summary: o?.summary ?? before?.summary ?? null,
@@ -122,7 +134,7 @@ function createCheck(
   const { status, conclusion } = settle(write.status, write.conclusion, null);
   const output = outputOf(write.output, null);
   const detailsUrl = textOf(write.detailsUrl, "detailsUrl", MAX_URL);
-  const externalId = textOf(write.externalId, "externalId", MAX_TEXT);
+  const externalId = textOf(write.externalId, "externalId", MAX_EXTERNAL_ID);
   const { context } = access;
   return context.storage.transactionSync(() => {
     const { n } = context.sql
@@ -218,7 +230,8 @@ function updateCheck(
         detailsUrl:
           textOf(write.detailsUrl, "detailsUrl", MAX_URL) ?? before.detailsUrl,
         externalId:
-          textOf(write.externalId, "externalId", MAX_TEXT) ?? before.externalId,
+          textOf(write.externalId, "externalId", MAX_EXTERNAL_ID) ??
+          before.externalId,
         startedAt:
           write.startedAt ??
           before.startedAt ??

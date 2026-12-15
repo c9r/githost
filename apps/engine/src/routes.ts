@@ -102,6 +102,15 @@ const SERVICE_ROUTES: readonly Route[] = [
     summary:
       "One R2 get of the whole log its log grant names (at most MAX_LOG bytes), streamed with its length.",
   },
+  {
+    aspect: "logs",
+    method: "POST",
+    path: "/logs/delete",
+    accepts: [packs],
+    subrequests: 1,
+    summary:
+      "One batched R2 delete of at most MAX_LOG_DELETE (1000) expired CI logs and logs ZIPs, exactly the keys its log grant names (repo's ci/prune).",
+  },
 ];
 
 const DOMAIN_ROUTES: readonly Route[] = [

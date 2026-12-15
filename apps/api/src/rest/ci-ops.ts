@@ -1,11 +1,13 @@
 // REST v3's CI writes and branch protection (docs/api/v3.md): a check run, a commit status, and a
 // branch's protection rule, each one @githost/rest function on the caller's seal; the Repo object
-// decides who may. api checks only that a write has a caller, and adds GitHub's status codes.
+// decides who may. api checks only that a write has a caller, and adds GitHub's status codes. And
+// the repository's CI log retention, read and set on the Repo object (ci-client) the same way.
 //
 // Subrequests: the caller (CALLER_CALLS), then the rest function's own bound (its BOUNDS), each
 // route's sum in routes.ts.
 import { repoByName } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
+import { getRetention, setRetention } from "@githost/repo/ci-client";
 import {
   downloadJobLog,
   downloadRunLogs,
@@ -164,6 +166,64 @@ async function getRunLogs(
   }
 }
 
+/** The repository by name, or 404. 1 call. */
+async function repoNamed(
+  deps: Deps,
+  owner: string,
+  name: string,
+): Promise<{ readonly id: number }> {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  return repo;
+}
+
+/**
+ * @route GET /api/v3/repos/:owner/:repo/actions/permissions/artifact-and-log-retention
+ *
+ * GitHub's `{days, maximum_allowed_days}`: how long the repository keeps CI logs, as its Repo holds
+ * it (an admin's to read). The directory's row (1), then the Repo (1).
+ */
+async function getLogRetention(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const repo = await repoNamed(deps, owner, name);
+  const r = await getRetention(deps.collab, repo.id);
+  return json({ days: r.days, maximum_allowed_days: r.maxDays });
+}
+
+/**
+ * @route PUT /api/v3/repos/:owner/:repo/actions/permissions/artifact-and-log-retention
+ *
+ * `{days}`, 1 to the repository's maximum (422 otherwise, as GitHub's): set on the Repo (an
+ * admin's), which applies it to the logs already kept. 204, as GitHub's. The directory's row (1),
+ * then the Repo (1).
+ */
+async function putLogRetention(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const { deps, body } = await writing(call);
+  const days = body["days"];
+  if (typeof days !== "number" || !Number.isSafeInteger(days))
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: "days must be a whole number of days",
+    });
+  const repo = await repoNamed(deps, owner, name);
+  await setRetention(deps.collab, repo.id, { days });
+  return new Response(null, { status: 204 });
+}
+
 /** @route PUT /api/v3/repos/:owner/:repo/branches/:branch/protection */
 async function putProtection(
   call: RestCall,
@@ -211,6 +271,8 @@ async function deleteProtection(
 }
 
 export {
+  getLogRetention,
+  putLogRetention,
   getRunLogs,
   getJobLogs,
   deleteProtection,

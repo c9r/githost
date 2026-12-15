@@ -8,7 +8,7 @@ import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import type { EngineEnv } from "./cloudflare.ts";
 import { egress } from "./egress.ts";
 import { engineSecrets } from "./engine-domain.ts";
-import { logGetRoute, logRangeRoute } from "./logs.ts";
+import { logDeleteRoute, logGetRoute, logRangeRoute } from "./logs.ts";
 import { logPutRoute, packsRoute, putRoute } from "./service.ts";
 
 export { EngineDomain } from "./engine-domain.ts";
@@ -45,7 +45,7 @@ export class EngineEgress extends WorkerEntrypoint<EngineEnv, EgressProps> {
   }
 }
 
-/** EngineService: streams and storage for repo (service.ts: concat, tmp, delete, list, put; logs.ts: a CI log's put and range. Imports' uploads are repo's, read back through EngineEgress). */
+/** EngineService: streams and storage for repo (service.ts: concat, tmp, delete, list, put; logs.ts: a CI log's put, range and get, and expired logs' delete. Imports' uploads are repo's, read back through EngineEgress). */
 export default class EngineService extends WorkerEntrypoint<EngineEnv> {
   override async fetch(req: Request): Promise<Response> {
     try {
@@ -71,6 +71,11 @@ export default class EngineService extends WorkerEntrypoint<EngineEnv> {
           });
         if (route === "range")
           return await logRangeRoute(await req.json(), {
+            packs: this.env.packs,
+            keys,
+          });
+        if (route === "delete")
+          return await logDeleteRoute(await req.json(), {
             packs: this.env.packs,
             keys,
           });

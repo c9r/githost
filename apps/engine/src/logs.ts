@@ -9,7 +9,10 @@
 // checks that call's `log` grant names exactly the ZIP's key and its jobs' logs, as the routes
 // here check theirs.
 //
-// Calls, each fixed: put 1; range 1; get 1.
+// Logs and ZIPs past the repository's retention are deleted by repo's ci/prune through /logs/delete:
+// at most MAX_LOG_DELETE keys, exactly the ones its grant names, in one batched R2 delete.
+//
+// Calls, each fixed: put 1; range 1; get 1; delete 1.
 
 import type { IssuerKeys } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
@@ -51,6 +54,8 @@ export interface LogStore {
       readonly range: { readonly offset: number; readonly length: number };
     },
   ): Promise<StoredLog | null>;
+  /** R2's batched delete: at most 1000 keys in one call. */
+  delete(keys: string[]): Promise<void>;
 }
 
 /** What each route needs: the bucket, and the keys its grant verifies against. */
@@ -70,6 +75,8 @@ const ZIP_KEY = /^ci\/([^/]+)\/logs-zip\/[1-9][0-9]{0,15}\/[1-9][0-9]{0,5}$/;
 
 /** Most jobs one logs ZIP holds: a run's own cap (repo's MAX_JOBS). */
 export const MAX_ZIP_JOBS = 256;
+/** Most keys one /logs/delete takes: R2's own limit for one batched delete. */
+export const MAX_LOG_DELETE = 1000;
 /** Most characters of a job's name (repo's cap on a job's name). */
 const MAX_JOB_NAME = 255;
 
@@ -190,6 +197,45 @@ export async function logGetRoute(
       [LOG_SIZE_HEADER]: String(found.size),
     },
   });
+}
+
+/**
+ * POST /logs/delete {grant, scope, keys}: the logs and logs ZIPs `keys` names deleted from R2 in one
+ * batched call. Under a `log` grant that writes its own repository, whose scope's keys are exactly
+ * `keys`, each a job's log (`ci/<repo>/logs/<job>`) or a logs ZIP (`ci/<repo>/logs-zip/<run>/<attempt>`)
+ * of that repository, 1 to MAX_LOG_DELETE of them, none twice. A key already gone is no error (R2's
+ * delete isn't). 400 for a body that isn't one; 403 for keys the grant doesn't name.
+ */
+export async function logDeleteRoute(
+  body: unknown,
+  ctx: LogsContext,
+): Promise<Response> {
+  const v = await verifyGranted(body, ctx.keys, PURPOSES);
+  const repo = v.claim.repo;
+  if (v.claim.write !== repo) throw outside("The grant deletes no logs");
+  const raw: unknown = Reflect.get(Object(body), "keys");
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_LOG_DELETE)
+    throw bad(`A delete takes 1 to ${String(MAX_LOG_DELETE)} keys`);
+  const keys: string[] = [];
+  for (const k of raw) {
+    if (
+      typeof k !== "string" ||
+      (LOG_KEY.exec(k)?.[1] ?? ZIP_KEY.exec(k)?.[1]) !== repo
+    )
+      throw bad("Not a log or logs ZIP of this repository");
+    keys.push(k);
+  }
+  const named = new Set(keys);
+  const scoped = new Set(v.scope.keys);
+  if (
+    named.size !== keys.length ||
+    scoped.size !== v.scope.keys.length ||
+    named.size !== scoped.size ||
+    !keys.every((k) => scoped.has(k))
+  )
+    throw outside("The keys aren't the grant's keys");
+  await ctx.packs.delete(keys);
+  return Response.json({ deleted: keys.length });
 }
 
 /** A logs ZIP to build, as its grant allows it: the ZIP's key and its jobs, in order. */

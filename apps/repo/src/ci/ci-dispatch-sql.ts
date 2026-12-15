@@ -184,6 +184,21 @@ function registeredRun(
   );
 }
 
+/**
+ * When the dispatch's work ended: the latest update of its registered runs once every one of them
+ * has completed, else null (none registered yet, or one still going). One index range: a
+ * dispatch's registrations are its workflows, a bounded few.
+ */
+function selectEndedAt(sql: SqlStorage, ref: Dispatch.Ref): number | null {
+  const row = sql
+    .exec<{ n: number; live: number; last: number }>(
+      "SELECT COUNT(*) AS n, COALESCE(SUM(r.status != 'completed'), 0) AS live, COALESCE(MAX(r.updated_at), 0) AS last FROM ci_registrations g JOIN ci_runs r ON r.run_id = g.run_id WHERE g.dispatch_id = ?",
+      ref.dispatchId,
+    )
+    .one();
+  return row.n > 0 && row.live === 0 ? row.last : null;
+}
+
 function insertRegistration(
   sql: SqlStorage,
   ref: Dispatch.Ref,
@@ -277,6 +292,7 @@ export {
   disarm,
   selectRegistration,
   registeredRun,
+  selectEndedAt,
   countInFlight,
   insertRegistration,
   firstDispatchOf,

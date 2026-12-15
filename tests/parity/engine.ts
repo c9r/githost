@@ -397,10 +397,13 @@ const ANCHORS: Readonly<Record<string, string>> = {
   "E-72": "bytesOf(packs) > MAX_STREAM_BYTES",
   "E-71": "await this.pollJob(job, now);",
   "E-60": "pub(crate) const MAX_TREE_BYTES: usize = 7_000_000;",
-  "E-58": "fn answer<R: Read>(mut req: tiny_http::Request, res: tiny_http::Response<R>) {",
+  "E-58":
+    "fn answer<R: Read>(mut req: tiny_http::Request, res: tiny_http::Response<R>) {",
   "E-57": "sweep_tmp(&data);",
-  "E-56": "const SEND_STALL: std::time::Duration = std::time::Duration::from_secs(120);",
-  "E-55": "const EGRESS_STALL: std::time::Duration = std::time::Duration::from_secs(120);",
+  "E-56":
+    "const SEND_STALL: std::time::Duration = std::time::Duration::from_secs(120);",
+  "E-55":
+    "const EGRESS_STALL: std::time::Duration = std::time::Duration::from_secs(120);",
   "E-63": "receive.listed ?? o.used,",
   "E-79": "const COLLECT_GRACE_MS = 15 * 60_000;",
   "E-39": "await c.uploads.own(scope.w, key, up.uploadId, scope.exp);",
@@ -474,7 +477,9 @@ function e(
   return {
     id: `E-${String(n)}`,
     kind,
-    main: main.startsWith("crates/") ? main : `apps/gateway/${main.startsWith("wrangler") ? "" : "src/"}${main}`,
+    main: main.startsWith("crates/")
+      ? main
+      : `apps/gateway/${main.startsWith("wrangler") ? "" : "src/"}${main}`,
     check,
     system,
     ...(ANCHORS[`E-${String(n)}`] !== undefined

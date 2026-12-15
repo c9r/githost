@@ -481,6 +481,27 @@ async function releaseRunLogs(
   );
 }
 
+/** `GET /ci/retention`: the repository's CI log retention, in days, and the most it may be. */
+async function getRetention(
+  access: CollabAccess,
+  repoId: number,
+): Promise<Ci.LogRetention> {
+  return (
+    await callRepo(access, repoId, "GET", "/ci/retention")
+  ).json<Ci.LogRetention>();
+}
+
+/** `PUT /ci/retention`: set the CI log retention, 1 to its most days; the retention as set. */
+async function setRetention(
+  access: CollabAccess,
+  repoId: number,
+  set: Ci.LogRetentionSet,
+): Promise<Ci.LogRetention> {
+  return (
+    await callRepo(access, repoId, "PUT", "/ci/retention", set)
+  ).json<Ci.LogRetention>();
+}
+
 /** A run's jobs: one attempt's, or the latest's when `attempt` is absent. */
 interface JobListParams extends Repo.PageParams {
   readonly attempt?: number | undefined;
@@ -488,6 +509,8 @@ interface JobListParams extends Repo.PageParams {
 
 export type { CheckListParams, JobListParams, RerunWhich };
 export {
+  getRetention,
+  setRetention,
   approveRun,
   claimRunLogs,
   jobLog,
