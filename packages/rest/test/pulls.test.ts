@@ -34,6 +34,7 @@ void describe("createPull", () => {
         object: "r" + String(KIOSK),
         method: "POST",
         path: "/pulls",
+        search: "",
         body: {
           title: "Trim the footer",
           body: "Shorter.",
