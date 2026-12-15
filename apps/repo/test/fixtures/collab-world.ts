@@ -71,6 +71,7 @@ const ports: Repo.Ports = {
   runner: NO_RUNNER,
   tenant: {
     role: () => Promise.reject(new Error("collab ops never ask the Tenant")),
+    grant: () => Promise.reject(new Error("no grant reads here")),
     reserve: () => Promise.reject(new Error("collab ops never reserve")),
     admitCi: () => Promise.resolve({ ok: true as const }),
     settle: () => Promise.reject(new Error("collab ops never settle")),

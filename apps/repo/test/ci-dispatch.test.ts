@@ -78,6 +78,7 @@ async function world(): Promise<World> {
     instance.ports = {
       tenant: {
         role: () => Promise.reject(new Error("no role reads here")),
+        grant: () => Promise.reject(new Error("no grant reads here")),
         reserve: () => Promise.reject(new Error("no reserves here")),
         admitCi: (_t, body) => {
           w.admits.push(body.repoId);

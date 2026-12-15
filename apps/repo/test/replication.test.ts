@@ -89,6 +89,7 @@ async function withRepo<T>(
           runner: NO_RUNNER,
           tenant: {
             role: () => Promise.reject(new Error("unused")),
+            grant: () => Promise.reject(new Error("no grant reads here")),
             reserve: () => Promise.reject(new Error("unused")),
             admitCi: () => Promise.resolve({ ok: true as const }),
             settle: () => Promise.reject(new Error("unused")),
