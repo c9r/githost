@@ -13,6 +13,22 @@ function refuse(type: RunnerQueue.EnqueueRefusal, message: string): never {
 }
 
 /**
+ * A cap reached: refused by name, and logged, so a runner at its cap shows in the logs before its
+ * owner asks. The caps are one runner's, one machine's, not a plan's: an
+ * owner with more work registers more runners.
+ */
+function full(
+  runner: RunnerQueue.Val,
+  type: "jobs-full" | "sessions-full",
+  message: string,
+): never {
+  console.warn(
+    JSON.stringify({ event: "runner-queue/" + type, runner: runner.runnerId }),
+  );
+  return refuse(type, message);
+}
+
+/**
  * `POST /jobs`: queue a job, and move the sessions it's about: a start opens its session
  * (starting), a stop or retire has its session stopping, a fresh both. A runner runs only its own
  * owner's agents. A wake already waiting is the wake.
@@ -29,7 +45,13 @@ function enqueue(
   if (r.ownerId !== body.ownerId)
     return refuse("wrong-owner", "A runner runs only its owner's agents");
   if (JobsSql.countOpen(sql) >= JobsSql.MAX_OPEN_JOBS)
-    return refuse("full", "This runner has too many jobs waiting");
+    return full(
+      r,
+      "jobs-full",
+      "This runner has " +
+        String(JobsSql.MAX_OPEN_JOBS) +
+        " jobs waiting, its most: let it catch up, or register another runner",
+    );
   const opens =
     spec.kind === "start" || spec.kind === "fresh" || spec.kind === "resume";
   const starts = spec.kind === "start" || spec.kind === "resume";
@@ -44,7 +66,13 @@ function enqueue(
     if (spec.kind === "fresh" && (mine === undefined || mine.id !== spec.ends))
       return refuse("no-session", "A fresh session ends the agent's live one");
     if (starts && live.length >= SessionsSql.MAX_LIVE_SESSIONS)
-      return refuse("full", "This runner has too many sessions");
+      return full(
+        r,
+        "sessions-full",
+        "This runner keeps " +
+          String(SessionsSql.MAX_LIVE_SESSIONS) +
+          " sessions, its most: retire one, or register another runner",
+      );
   } else {
     // A retire for a session this queue has forgotten still deletes the agent's folder: the
     // session is noted again, ended, for the job to name.

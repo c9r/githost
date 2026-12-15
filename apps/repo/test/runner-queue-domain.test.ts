@@ -421,6 +421,63 @@ describe("jobs", () => {
     expect(await other.json()).toMatchObject({ type: "wrong-owner" });
   });
 
+  it("refuses by name, naming the cap, a start past MAX_LIVE_SESSIONS and a job past MAX_OPEN_JOBS", async () => {
+    await fresh(RN1);
+    await register(RN1, 2);
+    const seed = (sessions: number, jobs: number): Promise<void> =>
+      runInDurableObject(
+        env.RunnerQueueDomain.getByName(RN1),
+        (_instance: RunnerQueueDomain, state: DurableObjectState) => {
+          const sql = state.storage.sql;
+          for (let i = 0; i < sessions; i++)
+            SessionsSql.insertSession(sql, {
+              id: "seed-" + String(i),
+              agentId: 10_000 + i,
+              agentLogin: "seed-" + String(i),
+              state: "asleep",
+              since: i,
+              why: null,
+            });
+          for (let i = 0; i < jobs; i++)
+            JobsSql.insertJob(
+              sql,
+              {
+                id: "seed-job-" + String(i),
+                agentId: 10_000 + i,
+                spec: { kind: "wake", agent, session: "seed-" + String(i) },
+              },
+              i,
+            );
+        },
+      );
+    await seed(SessionsSql.MAX_LIVE_SESSIONS, 0);
+    const sessions = await call(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    expect(sessions.status).toBe(409);
+    const sessionsBody: unknown = await sessions.json();
+    expect(sessionsBody).toMatchObject({ type: "sessions-full" });
+    expect(String(Reflect.get(Object(sessionsBody), "message"))).toContain(
+      String(SessionsSql.MAX_LIVE_SESSIONS) + " sessions",
+    );
+    await seed(0, JobsSql.MAX_OPEN_JOBS);
+    const jobs = await call(RN1, "POST", "/jobs", session("session"), {
+      spec: { kind: "wake", agent, session: "seed-0" },
+      agentId: 10_000,
+      ownerId: A.person,
+    });
+    expect(jobs.status).toBe(409);
+    const jobsBody: unknown = await jobs.json();
+    expect(jobsBody).toMatchObject({ type: "jobs-full" });
+    expect(String(Reflect.get(Object(jobsBody), "message"))).toContain(
+      String(JobsSql.MAX_OPEN_JOBS) + " jobs waiting",
+    );
+  });
+
   it("fails a job whose lease lapsed MAX_TRIES times, and ends its session", async () => {
     const f = await fresh(RN1);
     await register(RN1, 2);
