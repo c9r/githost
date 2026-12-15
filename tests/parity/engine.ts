@@ -1059,7 +1059,7 @@ const ENGINE: readonly Row[] = [
     "size",
     "search/api.ts:85",
     "per_page is at most 100, and (page-1)×per_page under 1000.",
-    "apps/repo/src/code/code-ops.ts:438",
+    "apps/repo/src/code/code-ops.ts:444",
     "same",
     "",
   ),
