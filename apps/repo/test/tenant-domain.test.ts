@@ -3124,7 +3124,7 @@ describe("repository facts, and the updated and pushed orders", () => {
     repoId: number,
     pushedAt: number | null,
     updatedAt: number,
-  ): Ingest.StreamEvent => ({
+  ): Ingest.RepoFactsEvent => ({
     type: "repo/facts",
     seq,
     at: updatedAt,
@@ -3233,7 +3233,12 @@ describe("repository facts, and the updated and pushed orders", () => {
       facts(2, OTHER, 100, 300),
     ]);
     await deliver(t(), { kind: "repo", id: REPOS.orgRepo }, [
-      facts(2, REPOS.orgRepo, 200, 50),
+      {
+        ...facts(2, REPOS.orgRepo, 200, 50),
+        lastPush: { accountId: A.person, ref: "refs/heads/topic" },
+        refs: 3,
+        openPulls: 2,
+      },
     ]);
     const pushed = await page("sort=pushed&limit=1");
     expect(pushed.ids).toEqual([REPOS.orgRepo]);
@@ -3243,12 +3248,17 @@ describe("repository facts, and the updated and pushed orders", () => {
       parentId: null,
       updatedAt: 50,
       pushedAt: 200,
+      lastPush: { accountId: A.person, ref: "refs/heads/topic" },
+      refs: 3,
+      openPulls: 2,
     });
     expect(pushed.next).not.toBeNull();
     const rest = await page(
       "sort=pushed&limit=1&cursor=" + String(pushed.next),
     );
     expect(rest.ids).toEqual([OTHER]);
+    // Facts from a Repo that doesn't send the row's push and counts: none, and none counted.
+    expect(rest.first).toMatchObject({ lastPush: null, refs: 0, openPulls: 0 });
     expect((await page("sort=updated")).ids).toEqual([OTHER, REPOS.orgRepo]);
     expect((await page("sort=updated&direction=asc")).ids).toEqual([
       REPOS.orgRepo,

@@ -81,7 +81,7 @@ function record(
       scheduleDelivery(context, destKey(old), now, 0);
     }
     ReplicationSql.append(context.sql, dest, created(repo), now);
-    ReplicationSql.append(context.sql, dest, facts(repo), now);
+    ReplicationSql.append(context.sql, dest, facts(context.sql, repo), now);
     scheduleDelivery(context, destKey(dest), now, 0);
     return;
   }

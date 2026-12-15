@@ -535,7 +535,15 @@ describe("RepoService POST /git/receive", () => {
     expect(after.pushedAt).toBeGreaterThan(0);
     expect(after.replicated).toMatchObject([
       { type: "feed/event", kind: "refs.pushed", actorId: OWNER_ID },
-      { type: "repo/facts", repoId: r.repoId, pushedAt: after.pushedAt },
+      {
+        type: "repo/facts",
+        repoId: r.repoId,
+        pushedAt: after.pushedAt,
+        // The row's push and counts, from the rows the triggers keep.
+        lastPush: { accountId: OWNER_ID, ref: "refs/heads/main" },
+        refs: 1,
+        openPulls: 0,
+      },
     ]);
     await drain(r.repoId);
     expect(r.tenant.settles.map((x) => [x.reservationId, x.bytes])).toEqual([
