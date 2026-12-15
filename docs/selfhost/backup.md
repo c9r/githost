@@ -144,7 +144,7 @@ In order, from the least to the most drastic:
 
 ## What to rehearse on your instance
 
-Locally, githost proves that an export is consistent and whole, and that a restore brings back everything it holds, on the same instance and on a second one (`tests/upgrade/`, and the export tests). It also proves that state written by an older githost is served by the current one and back again. These steps can't be run locally, so rehearse them on your own instance, a staging one if you have it:
+Locally, githost proves that an export is consistent and whole, and that a restore brings back everything it holds, on the same instance and on a second one (`tests/backup/`, and the export tests), on one githost version: an export restores only on the version that wrote it. These steps can't be run locally, so rehearse them on your own instance, a staging one if you have it:
 
 - Durable Object point-in-time recovery: locally, `pnpm backup pitr` reaches the object and is refused, because workerd keeps no history. That the recovered object serves, and that `undo` restores it, can only be shown on Cloudflare. The same goes for D1 Time Travel.
 - `wrangler rollback` of a real deployment onto migrated state.
