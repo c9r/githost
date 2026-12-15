@@ -124,6 +124,8 @@ interface RolesBody {
    * organization; one who writes, or a member who reads, a public repository's openness aside.
    */
   readonly assignable?: boolean | undefined;
+  /** Only the pairs whose account is a person or an agent (an organization is never asked anything). */
+  readonly people?: boolean | undefined;
 }
 
 const MAX_ROLES_REPOS = 20;
