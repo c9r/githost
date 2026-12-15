@@ -26,6 +26,8 @@ import { loadAccount } from "../../lib/users";
 const name = loginParam(Astro.params.name);
 const { api, me } = Astro.locals;
 const served = Astro.locals.profileAt;
+// Signed out: the profile as a stranger sees it (pages/-/profile), from the reads that answer anyone.
+if (me === null) return Astro.rewrite(`/-/profile/${name}${Astro.url.search}`);
 const early = served === undefined ? await loadAccount(api, name) : undefined;
 if (early?.type === "User") {
   const tab = Astro.url.searchParams.get("tab");
@@ -385,7 +387,7 @@ const creds = `${tabPath()}#credentials`;
     <section aria-labelledby="ledger-h" class="pf-sec ledger-sec">
       <div class="pf-head">
         <h2 id="ledger-h">Budget</h2>
-        <span class="pf-sub">in notional dollars, priced from what its sessions reported</span>
+        <span class="pf-sub">in notional dollars, at list prices</span>
         {canFund && !fundForm && <Button size="sm" variant={budget.exhausted ? "primary" : "default"} href={`${sessionsPath(name, { fund: "1" })}#fund`}>Fund…</Button>}
       </div>
       {fundForm && (

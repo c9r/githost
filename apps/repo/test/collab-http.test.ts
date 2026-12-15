@@ -4,7 +4,10 @@ import * as Acts from "../src/acts/acts.ts";
 import { actOf } from "./fixtures/acts.ts";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import type { DurableObjectStub } from "@cloudflare/workers-types";
+import type {
+  DurableObjectState,
+  DurableObjectStub,
+} from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
 import type { Principal } from "@githost/lib/claims";
 import type * as Issues from "../src/issues/issues.ts";
@@ -17,6 +20,8 @@ import type * as Reach from "../src/tenant/reach/reach.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
+import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import { MAX_REQUESTED } from "../src/pulls/pulls.ts";
 import { CI_FIXTURES } from "./fixtures/ci.ts";
 import { CI_RUN_FIXTURES, CI_RUNS_WORLD } from "./fixtures/ci-runs.ts";
 import { PROTECTION_FIXTURES } from "./fixtures/protection.ts";
@@ -26,6 +31,7 @@ import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
+import { NO_RUNNER } from "./fixtures/runner-fake.ts";
 
 const OWNER = 11;
 const OTHER = 22;
@@ -51,6 +57,7 @@ function fakes(
     calls,
     told,
     ports: {
+      runner: NO_RUNNER,
       tenant: {
         role: async (_t, q) => {
           calls.push(`role ${String(q.accountId)}`);
@@ -66,6 +73,7 @@ function fakes(
           };
         },
         reserve: async () => ({ ok: true, reservationId: "res-1" }),
+        admitCi: () => Promise.resolve({ ok: true as const }),
         settle: async (_t, s) => {
           calls.push(`settle ${s.id}`);
         },
@@ -110,7 +118,8 @@ function fakes(
         },
         codeOwners: async () => ({ owner: null, ids: new Map() }),
         logins: async () => new Map(),
-        move: async () => {},
+        move: async () => "moved" as const,
+        takenNames: async () => new Set<string>(),
         rename: () => Promise.resolve("renamed" as const),
       },
     },
@@ -508,6 +517,22 @@ describe("triage and branch reads over HTTP", () => {
       items: [{ title: "Spring release" }],
       total: 1,
     });
+    // A state widens or narrows the search, open first.
+    await call(stub, OWNER, "POST", "/milestones", {
+      title: "Spring cleaning",
+    });
+    const shut = await call(stub, OWNER, "PATCH", "/milestones/3", {
+      state: "closed",
+    });
+    expect(shut.status).toBe(200);
+    const titles = async (state: string) =>
+      (
+        (await call(stub, null, "GET", "/milestones?q=spr&state=" + state))
+          .body as { items: { title: string }[] }
+      ).items.map((m) => m.title);
+    expect(await titles("all")).toEqual(["Spring release", "Spring cleaning"]);
+    expect(await titles("closed")).toEqual(["Spring cleaning"]);
+    expect(await titles("open")).toEqual(["Spring release"]);
     for (const ref of ["wrap", "trim"])
       await call(stub, OWNER, "POST", "/pulls", {
         title: "Change " + ref,
@@ -531,6 +556,55 @@ describe("triage and branch reads over HTTP", () => {
         Array.from({ length: 101 }, (_, i) => "b" + String(i)).join(","),
     );
     expect(tooMany.status).toBe(400);
+  });
+});
+
+describe("requested reviewers' bound", () => {
+  it("refuses a request past a pull's MAX_REQUESTED reviewers and teams, whole, and reads at most that many", async () => {
+    const { stub, repoId } = await repo(
+      "public",
+      fakes(new Map([[MEMBER, "write"]])),
+    );
+    const opened = await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wide review",
+      head: { ref: "wide", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    const n = (opened.body as Pulls.Stored).issue.number;
+    // The pull already asks MAX_REQUESTED teams (rows written as a request would).
+    await runInDurableObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) => {
+        for (let t = 1; t <= MAX_REQUESTED; t++)
+          PullsSql.insertReviewer(
+            state.storage.sql,
+            n,
+            "team",
+            5000 + t,
+            OWNER,
+            1,
+          );
+      },
+    );
+    const over = await call(
+      stub,
+      OWNER,
+      "POST",
+      "/pulls/" + String(n) + "/requested_reviewers",
+      { reviewers: [MEMBER] },
+    );
+    expect(over.status).toBe(422);
+    const counted = await runInDurableObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) => ({
+        n: PullsSql.countReviewers(state.storage.sql, n),
+        read: PullsSql.selectReviewers(state.storage.sql, n),
+      }),
+    );
+    // Refused whole: MEMBER wasn't added, and the read holds exactly the cap.
+    expect(counted.n).toBe(MAX_REQUESTED);
+    expect(counted.read.accounts).toEqual([]);
+    expect(counted.read.teams).toHaveLength(MAX_REQUESTED);
   });
 });
 

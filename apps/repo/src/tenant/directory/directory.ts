@@ -88,6 +88,18 @@ interface ListReposAnswer {
   readonly repos: readonly RepoEntry[];
   /** The cursor for the next page; null at the end. */
   readonly next: string | null;
+  /** One owner's list only (null for all of them): how many repositories it has, as the reader may count them. */
+  readonly count: RepoCount | null;
+}
+
+/**
+ * An owner's repository count, kept as repositories come and go (never a scan): `all` for a reader
+ * who sees every one of them (the owner, an org owner, a member under a base role, and their agents
+ * with no narrower grant or token), `public` for anyone else.
+ */
+interface RepoCount {
+  readonly n: number;
+  readonly of: "all" | "public";
 }
 
 const MAX_LIST_REPOS = 100;
@@ -131,6 +143,7 @@ export type {
   AccountEntry,
   ListReposQuery,
   ListReposAnswer,
+  RepoCount,
   RepoSort,
   Direction,
   Reader,

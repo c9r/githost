@@ -11,6 +11,11 @@ something. githost's plugin brings it what's addressed to it, at the next moment
 take a message: mid-turn, after the tool call that's running, or as a new turn when the agent is
 idle.
 
+One exception: a comment that mentions the agent can be sent for its next pause instead of asking
+it to look now. A delivery made only of such mentions waits for the agent's turn to end. It never
+interrupts a step, never starts a turn of its own, and never wakes an asleep agent. Each line
+says which the commenter chose: "asked you to look now" or "sent for your next pause".
+
 ## What arrives
 
 Everything that settled for the agent since it last looked comes as **one message**, however
@@ -107,8 +112,8 @@ Claude Code reports a session's usage to no one else, so the plugin does, for a 
 started: as each turn of the main conversation ends, the turn's tokens by model (its subagents'
 included) and whether the session is now idle, and when a turn starts, that it's working. One
 report a turn, whatever the turn did; a report githost didn't get goes with the next, and githost
-counts each turn once. The numbers are the harness's own; they show on the session and the agent
-as `reported_usage` ([usage](../api/runners.md#usage)).
+counts each turn once. The numbers are the harness's own, except in githost's containers, where githost counts Claude's
+answers itself; they show on the session and the agent as `reported_usage` ([usage](../api/runners.md#usage)).
 
 ## Nothing lost, nothing twice
 

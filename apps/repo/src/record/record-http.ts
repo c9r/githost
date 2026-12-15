@@ -11,6 +11,7 @@ import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as Record_ from "./record.ts";
 import * as RecordOps from "./record-ops.ts";
 import * as RecordWrites from "./record-writes.ts";
+import * as RecordProjects from "./record-projects.ts";
 import { RECORD_ROUTES } from "./record-routes.ts";
 
 /** A project's path as the index keys it: no leading or trailing slash; "" the root. */
@@ -42,6 +43,20 @@ function parseFiles(url: URL): Record_.FilesQuery {
 
 const OID = /^[0-9a-f]{40}$/;
 
+/** A column's value: a word or a few, on one line, as a front-matter value reads back the same. */
+function columnValue(v: unknown, field: string): string {
+  const s = Parse.str(v, field).trim();
+  if (s.length > 64 || !/^[\p{L}\p{N}][\p{L}\p{N} _.-]*$/u.test(s))
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message:
+        field +
+        " must be at most 64 characters, starting with a letter or digit, then letters, digits, spaces, _ . or -",
+    });
+  return s;
+}
+
 function oid(v: unknown, field: string): string {
   const s = Parse.str(v, field);
   if (!OID.test(s))
@@ -70,6 +85,32 @@ function parseIssueEdit(body: unknown): Record_.IssueEdit {
   };
 }
 
+function invalidProject(message: string): HttpError {
+  return new HttpError({ status: 422, type: "validation", message });
+}
+
+/** POST /record/projects's body: `name` (≤200, trimmed) and `parent` (a folder's path, or the root). */
+function parseNewProject(body: unknown): Record_.NewProject {
+  const b = Parse.record(body);
+  const name = b["name"];
+  const raw = b["parent"] ?? "";
+  if (typeof name !== "string" || name.trim() === "" || name.length > 200)
+    throw invalidProject(
+      "name must be a project's name, at most 200 characters",
+    );
+  if (typeof raw !== "string" || raw.length > 1024)
+    throw invalidProject("parent must be a folder's path");
+  const parent = raw.replace(/^\/+|\/+$/g, "");
+  if (
+    parent !== "" &&
+    parent.split("/").some((x) => x === "" || x.startsWith("."))
+  )
+    throw invalidProject(
+      "parent must be a folder's path from the root, such as projects, without . or .. segments or dot-folders",
+    );
+  return { name: name.trim(), parent };
+}
+
 async function routeRecord(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -77,12 +118,26 @@ async function routeRecord(
   const { request, url } = routing;
   const { route } = matchRoute(RECORD_ROUTES, request.method, url.pathname);
   requireAccepted(route, openedOf(access));
+  if (route.method === "POST" && route.path === "/record/projects") {
+    // Making a project is a push: can()'s contents:write on the default branch, before the body.
+    const answer = await can(access, "contents:write", {
+      ref: "refs/heads/" + access.context.entity.defaultBranch,
+    });
+    const req = parseNewProject(await readBody(request));
+    return json(await RecordProjects.createProject(access, answer, req), 201);
+  }
   if (route.method !== "GET")
     return routeWrite(access, routing, route.method + " " + route.path);
-  await can(access, "contents:read");
+  const allowed = await can(access, "contents:read");
   switch (route.method + " " + route.path) {
     case "GET /record":
-      return json(RecordOps.summary(access, projectParam(url)));
+      return json(
+        RecordOps.summary(access, projectParam(url), {
+          owner: allowed.role === "admin",
+          accountId: allowed.subject.accountId,
+          login: allowed.subject.login,
+        }),
+      );
     case "GET /record/files":
       return json(RecordOps.files(access, parseFiles(url)));
     case "GET /record/board": {
@@ -109,6 +164,16 @@ async function routeRecord(
           (url.searchParams.get("title") ?? "").slice(0, 256),
         ),
       );
+    case "GET /record/projects": {
+      const q = url.searchParams;
+      return json(
+        RecordOps.projects(
+          access,
+          (q.get("under") ?? "").replace(/^\/+|\/+$/g, ""),
+          q.get("after"),
+        ),
+      );
+    }
     case "GET /record/file": {
       const path = url.searchParams.get("path");
       if (path === null || path === "")
@@ -139,19 +204,6 @@ async function routeWrite(
   });
   const now = Date.now();
   switch (key) {
-    case "POST /record/projects": {
-      const b = Parse.record(await readBody(request));
-      return json(
-        await RecordWrites.createProject(access, answer, {
-          parent: (Parse.optStr(b["parent"], "parent") ?? "").replace(
-            /^\/+|\/+$/g,
-            "",
-          ),
-          name: Parse.str(b["name"], "name"),
-        }),
-        201,
-      );
-    }
     case "POST /record/issues": {
       const b = Parse.record(await readBody(request));
       return json(
@@ -185,6 +237,66 @@ async function routeWrite(
             body: Parse.str(b["body"], "body"),
             mentions: Parse.mentionIds(b["mentions"], "mentions") ?? [],
             reach: IssuesReach.parseReach(b["reach"]),
+          },
+          now,
+        ),
+        201,
+      );
+    }
+    case "POST /record/board/columns": {
+      const b = Parse.record(await readBody(request));
+      const before = Parse.nullableStr(b["before"], "before") ?? null;
+      return json(
+        await RecordWrites.changeColumns(
+          access,
+          answer,
+          projectParam(url),
+          { add: columnValue(b["value"], "value"), before },
+          now,
+        ),
+        201,
+      );
+    }
+    case "PATCH /record/board/columns": {
+      const b = Parse.record(await readBody(request));
+      return json(
+        await RecordWrites.changeColumns(
+          access,
+          answer,
+          projectParam(url),
+          {
+            from: Parse.str(b["from"], "from"),
+            to: columnValue(b["to"], "to"),
+          },
+          now,
+        ),
+      );
+    }
+    case "POST /record/promote": {
+      const b = Parse.record(await readBody(request));
+      const item = Parse.str(b["item"], "item").trim();
+      if (item === "" || item.length > 1024)
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: "item is 1 to 1,024 characters",
+        });
+      const title = (Parse.optStr(b["title"], "title") ?? item).trim();
+      if (title === "" || title.length > 256)
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: "title is 1 to 256 characters",
+        });
+      return json(
+        await RecordWrites.promote(
+          access,
+          answer,
+          {
+            path: Parse.str(b["path"], "path"),
+            item,
+            title,
+            body: Parse.optStr(b["body"], "body") ?? "",
           },
           now,
         ),

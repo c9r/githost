@@ -19,6 +19,7 @@ interface Props {
 const { short, folders, base, values } = Astro.props;
 ---
 <form method="post" class="start-form">
+  <input type="hidden" name="op" value="start" />
   <div class="field start-name">
     <label for="project-name">Name</label>
     <input id="project-name" name="name" type="text" required maxlength="100" value={values.name} autocomplete="off" aria-describedby="start-hint" />

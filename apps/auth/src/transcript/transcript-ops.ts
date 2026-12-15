@@ -45,6 +45,24 @@ const invalid = (message: string): HttpError =>
   new HttpError({ status: 422, type: "invalid", message });
 
 /** A byte offset from the query: a whole number, `fallback` when absent. */
+/** Where bytes cut from a longer text end whole: before a last character left unfinished. */
+function charEnd(bytes: Uint8Array): number {
+  let i = bytes.length;
+  // Back over continuation bytes (10xxxxxx) to the last character's lead byte.
+  let back = 0;
+  while (
+    back < 4 &&
+    i - back - 1 >= 0 &&
+    (bytes[i - back - 1]! & 0xc0) === 0x80
+  )
+    back++;
+  const lead = i - back - 1;
+  if (lead < 0) return i;
+  const b = bytes[lead]!;
+  const need = b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : b >= 0xc0 ? 2 : 1;
+  return back + 1 >= need ? i : lead;
+}
+
 function offsetOf(
   params: URLSearchParams,
   name: string,
@@ -244,9 +262,15 @@ async function readTranscript(
   const part = TranscriptSql.selectPartAt(context.sql, ref, from);
   if (part === undefined) return { from, text: "", next: null, final };
   const at = Math.max(from, part.start);
-  const end = part.start + part.length;
+  // At most `limit` bytes (default and most: PAGE_BYTES), never the whole of a large part.
+  const limit = Math.min(
+    offsetOf(params, "limit", Transcript.PAGE_BYTES),
+    Transcript.PAGE_BYTES,
+  );
+  const partEnd = part.start + part.length;
+  const asked = Math.min(partEnd, at + Math.max(1, limit));
   const object = await context.env.transcripts.get(part.objectKey, {
-    range: { offset: at - part.start, length: end - at },
+    range: { offset: at - part.start, length: asked - at },
   });
   // Gone from R2 under a read (its grace passed): skipped, as if dropped, and said.
   if (object === null)
@@ -256,10 +280,17 @@ async function readTranscript(
         " is missing from R2; bytes " +
         String(at) +
         " to " +
-        String(end) +
+        String(asked) +
         " are skipped",
     );
-  const text = object === null ? "" : await object.text();
+  const bytes =
+    object === null
+      ? new Uint8Array()
+      : new Uint8Array(await object.arrayBuffer());
+  // A cut inside the part ends before a character, never inside one.
+  const kept = asked < partEnd ? charEnd(bytes) : bytes.length;
+  const end = object === null ? asked : at + kept;
+  const text = new TextDecoder().decode(bytes.subarray(0, kept));
   return { from: at, text, next: end < t.bytes ? end : null, final };
 }
 

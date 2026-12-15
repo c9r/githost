@@ -161,6 +161,20 @@ function queryAfter(url: URL): number {
   return queryInt(url, "cursor") ?? 0;
 }
 
+/** `cursor` on a reactions page: `<at>.<account>.<content>`, a previous page's `next`; 400 otherwise. */
+function reactionsCursor(url: URL): Issues.ReactionCursor | undefined {
+  const v = url.searchParams.get("cursor");
+  if (v === null) return undefined;
+  const m = /^(\d{1,16})\.(\d{1,16})\.([a-z0-9_+-]{1,32})$/.exec(v);
+  if (m === null)
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "cursor must be a previous page's next",
+    });
+  return { at: Number(m[1]), account: Number(m[2]), content: m[3] ?? "" };
+}
+
 const STATES: readonly Issues.State[] = ["open", "closed"];
 const LIST_STATES: readonly (Issues.State | "all")[] = [
   "open",
@@ -377,6 +391,7 @@ export {
   queryLimit,
   queryOneOf,
   queryAfter,
+  reactionsCursor,
   parseIssueOpen,
   parseIssuePatch,
   parseLock,

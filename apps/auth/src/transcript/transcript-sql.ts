@@ -1,17 +1,15 @@
-// The transcript aspect's DO SQL (migrations/transcript/0001-initial.sql, 0002-merge.sql), at an agent's own
+// The transcript aspect's DO SQL (migrations/transcript/0001-initial.sql), at an agent's own
 // object. Ported from the gateway's src/runners/transcripts-sql.ts, keyed by account ids. Every
 // statement reads by a key or an index, or a page; the retention reads join the session aspect's
 // Session row for when a transcript's session ended, and whether the record still keeps it.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/transcript/0001-initial.sql";
-import migration0002 from "../../migrations/transcript/0002-merge.sql";
 import * as Transcript from "./transcript.ts";
 
 /** The transcript aspect's migrations, spread into the Domain's list. Append only. */
 const transcriptMigrations: readonly Migration[] = [
   { aspect: "transcript", version: 1, name: "initial", sql: migration0001 },
-  { aspect: "transcript", version: 2, name: "merge", sql: migration0002 },
 ];
 
 const COLUMNS =

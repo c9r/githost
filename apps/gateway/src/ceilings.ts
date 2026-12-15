@@ -15,8 +15,6 @@ export const CEILINGS = {
   // the transcripts retention pass's one batched R2 delete.
   // RPC: revokeTree ≤ 14.
   Account: 32,
-  // Alarm ≤ 16 (the mirror's rounds), + ≤ 9 once for D1 migrations; RPC: sync ≤ 25, writes ≤ 8.
-  Registry: 32,
   // Alarm ≤ 14: DELIVER_HOMES receives, the facts query, forgetFacts, the reach page, and a resync
   // page or the quiet-loss check's CHECK_CALLS (3) sources.
   Tenant: 16,

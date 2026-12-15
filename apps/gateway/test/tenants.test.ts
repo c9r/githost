@@ -1,5 +1,5 @@
 // Tenants (program reads.md "Tenants: complete isolation", step 1): the directory says which
-// tenant every account and repository belongs to, mirrored to DB_ACCOUNTS, and events carry it.
+// tenant every account and repository belongs to, kept in DB_ACCOUNTS, and events carry it.
 import { constructed } from "./construct";
 import {
   env,
@@ -20,7 +20,6 @@ import {
 import type { JsonObject } from "../src/json";
 import { fakeBatch, fakeMessage } from "./batch";
 import { indexConsumer, TENANTS_PER_BATCH } from "../src/events/queue";
-import registry0004 from "../migrations/registry/0004-tenants.sql";
 
 const e = env;
 const ADMIN = {
@@ -171,57 +170,6 @@ describe("tenants in the directory", () => {
     });
     expect(del.status).toBe(204);
     expect(await tenantOfRepo("ten-ann/r2")).toBeUndefined();
-  });
-
-  it("the migration gives accounts and repositories from before tenants theirs (and is safe to run again)", async () => {
-    const reg = e.REGISTRY.get(e.REGISTRY.idFromName("ten-backfill"));
-    const rows = await runInDurableObject(reg, (_i, s) => {
-      const sql = s.storage.sql;
-      sql.exec(
-        "INSERT INTO accounts (login_lc, login, type, owner, created_at) VALUES ('u', 'u', 'User', NULL, 0), ('b', 'b', 'Bot', 'U', 0), ('lost', 'lost', 'Bot', 'gone', 0)",
-      );
-      sql.exec(
-        "INSERT INTO repos (full_name_lc, owner, name, handle, created_at) VALUES ('u/x', 'u', 'x', 'u/x', 0), ('b/y', 'b', 'y', 'b/y', 0)",
-      );
-      sql.exec(
-        "DELETE FROM account_tenants; DELETE FROM repo_tenants; DELETE FROM tenants",
-      );
-      sql.exec(registry0004);
-      sql.exec(registry0004);
-      return {
-        accounts: sql
-          .exec(
-            "SELECT a.login, t.tenant = (SELECT id FROM accounts WHERE login = ?) AS own_u, t.tenant = a.id AS own FROM accounts a JOIN account_tenants t ON t.id = a.id ORDER BY a.login",
-            "u",
-          )
-          .toArray(),
-        repos: sql
-          .exec(
-            "SELECT r.handle, t.tenant = (SELECT id FROM accounts WHERE login = 'u') AS u FROM repos r JOIN repo_tenants t ON t.id = r.id ORDER BY r.handle",
-          )
-          .toArray(),
-        tenants: sql
-          .exec(
-            "SELECT a.login, k.kind FROM tenants k JOIN accounts a ON a.id = k.id ORDER BY a.login",
-          )
-          .toArray(),
-      };
-    });
-    expect(rows.accounts).toEqual([
-      { login: "acceptance", own_u: 0, own: 1 },
-      { login: "b", own_u: 1, own: 0 },
-      { login: "lost", own_u: 0, own: 1 },
-      { login: "u", own_u: 1, own: 1 },
-    ]);
-    expect(rows.repos).toEqual([
-      { handle: "b/y", u: 1 },
-      { handle: "u/x", u: 1 },
-    ]);
-    expect(rows.tenants).toEqual([
-      { login: "acceptance", kind: "org" },
-      { login: "lost", kind: "person" },
-      { login: "u", kind: "person" },
-    ]);
   });
 });
 
@@ -664,7 +612,7 @@ describe("reads from tenants", () => {
   });
 });
 
-// Step 4b: GET /api/agents reads one tenant, not the Registry's grants.
+// Step 4b: GET /api/agents reads one tenant, not the directory's grants.
 describe("principals from tenants (GET /api/agents)", () => {
   type P = {
     name: string;
@@ -1101,22 +1049,12 @@ describe("repository search from tenants (GET /search/repositories)", () => {
       "SELECT id FROM repos WHERE full_name_lc = 'fs-kit/vault'",
     ))!.id as number;
     // As if written before the contract: the private repository's facts in the directory.
-    const reg = e.REGISTRY.get(e.REGISTRY.idFromName("registry"));
-    await runInDurableObject(
-      reg,
-      (_i, s) =>
-        void s.storage.sql.exec(
-          "INSERT INTO repo_facts (id, name, description) VALUES (?, 'vault', 'Secret plans')",
-          id,
-        ),
-    );
-    await reg.remirror();
-    while (await runDurableObjectAlarm(reg));
-    await until(
-      () => d1("SELECT description FROM repo_facts WHERE id = ?", id),
-      (f) => f?.description === "Secret plans",
-      "mirrored",
-    );
+    await e.accounts
+      .prepare(
+        "INSERT INTO repo_facts (id, name, description) VALUES (?, 'vault', 'Secret plans')",
+      )
+      .bind(id)
+      .run();
     const t = tenantStub(e, await idOf("fs-kit"));
     await until(
       () =>
@@ -1136,15 +1074,6 @@ describe("repository search from tenants (GET /search/repositories)", () => {
         ),
     );
     await runDurableObjectAlarm(t);
-    expect(
-      await runInDurableObject(
-        reg,
-        (_i, s) =>
-          s.storage.sql
-            .exec("SELECT 1 FROM repo_facts WHERE id = ?", id)
-            .toArray().length,
-      ),
-    ).toBe(0);
     await until(
       () => d1("SELECT 1 AS x FROM repo_facts WHERE id = ?", id),
       (f) => f === null,

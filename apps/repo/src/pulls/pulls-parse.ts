@@ -100,15 +100,22 @@ function parseReviewers(body: unknown): {
 
 function lineComment(v: unknown, field: string): Pulls.ReviewCommentCreate {
   const c = Parse.record(v);
+  const inReplyTo = Parse.optId(c["inReplyTo"], field + ".inReplyTo");
+  // A reply takes its parent's place (the op reads it), so it may leave path and line out.
+  const reply = inReplyTo !== undefined;
   return {
-    path: Parse.str(c["path"], field + ".path"),
+    path: reply
+      ? (Parse.optStr(c["path"], field + ".path") ?? "")
+      : Parse.str(c["path"], field + ".path"),
     body: Parse.str(c["body"], field + ".body"),
-    line: Parse.id(c["line"], field + ".line"),
+    line: reply
+      ? (Parse.optId(c["line"], field + ".line") ?? 1)
+      : Parse.id(c["line"], field + ".line"),
     side: Parse.optOneOf(SIDES, c["side"], field + ".side"),
     startLine: Parse.optId(c["startLine"], field + ".startLine"),
     startSide: Parse.optOneOf(SIDES, c["startSide"], field + ".startSide"),
     diffHunk: Parse.optStr(c["diffHunk"], field + ".diffHunk"),
-    inReplyTo: Parse.optId(c["inReplyTo"], field + ".inReplyTo"),
+    inReplyTo,
     mentions: Parse.mentionIds(c["mentions"], field + ".mentions"),
     reach: IssuesReach.parseReach(c["reach"]),
   };

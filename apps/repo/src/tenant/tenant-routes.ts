@@ -102,7 +102,12 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/role",
-    accepts: [service(["repo"], "authorize")],
+    accepts: [
+      service(["repo"], "authorize"),
+      // auth's wake check, for an agent: only its own role (reach-ops.ts requireOwnRole), over its
+      // chain and grant, where a teammate writes.
+      service(["auth"], "wake"),
+    ],
     subrequests: 1,
     summary:
       "{role, epoch} for ?repoId=&accountId=&chain= (≤8 ids): the lowest role over the principal and each link, with an agent's grant and its version (one read at its home Tenant, &homeId=, when that isn't this one). 400 chain-too-long; 403 no-grant for an agent whose home holds none.",
@@ -133,7 +138,7 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/members",
-    accepts: [principal],
+    accepts: [principal, service(["auth"], "members")],
     subrequests: 1,
     summary:
       "The org's members by account id, paged (?after=&limit=), only owners or only members with ?role= (an index, in the read), and the total of the role asked (a trigger-kept count).",
@@ -177,10 +182,15 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "POST",
     path: "/reach/roles",
-    accepts: [service(["repo"], "authorize")],
+    accepts: [
+      service(["repo"], "authorize"),
+      // api's reach read, bounded by its viewer (reach-ops.ts rolesSeen): their own role on a
+      // repository they read, anyone's on one they write.
+      service(["api"], "reach"),
+    ],
     subrequests: 0,
     summary:
-      "{repos ≤20, accounts ≤64} to each pair's role by the one rule, pairs without one left out: an Inbox settle turn's who's-asking and readability in one call. 422 too-many-pairs, never truncated.",
+      "{repos ≤20, accounts ≤64} to each pair's role by the one rule, pairs without one left out: an Inbox settle turn's who's-asking and readability in one call, api's reach read (only what its viewer may see). 422 too-many-pairs, never truncated.",
   },
   {
     aspect: "reach",
@@ -343,17 +353,18 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/reach/invitations/:inviteId",
     accepts: [principal],
-    subrequests: 1,
-    summary: "Revoke an invitation, or decline it as the invitee.",
+    subrequests: 2,
+    summary:
+      "Revoke an invitation, or decline it as the invitee or the person who owns the invited agent (a directory read when the Tenant doesn't hold the agent).",
   },
   {
     aspect: "reach",
     method: "POST",
     path: "/reach/invitations/:inviteId/accept",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Accept as the invitee: the invitation goes and the membership or grant is written, in one transaction.",
+      "Accept as the invitee, or for an agent as the person who owns it (a directory read when the Tenant doesn't hold the agent): the invitation goes and the membership or grant is the invitee's, written in one transaction.",
   },
   // usage
   {
@@ -471,6 +482,15 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary: "Hide an item, at the reader's own home only.",
+  },
+  {
+    aspect: "views",
+    method: "GET",
+    path: "/views/invitations",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "At the principal's home: the invitations it has received from other Tenants, unexpired, oldest first, ≤100 a page with `cursor`. Each names its tenantId, where it's accepted or declined.",
   },
   {
     aspect: "views",
