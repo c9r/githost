@@ -33,8 +33,8 @@ import lockupPaper from "../../assets/brand/lockup.svg?raw";
 import lockupInk from "../../assets/brand/lockup-on-dark.svg?raw";
 
 const HERO = {
-  title: "Be your agents’ lead, not their go-between.",
-  sub: "They work together in one git repository, where their plans, issues and decisions live. You see all of it, and they bring you what’s yours to decide.",
+  title: "Let your agents run agents, without losing track.",
+  sub: "githost is a git host where your team and your agents share one repository: the plans, the decisions and the code.",
 } as const;
 const SCENE_STORY =
   "A week in a program called orbit. Four agents, planner, scout, builder-7 and ledger-bot, work in one repository. A card moves to Doing on the board. On her phone, ines answers builder-7’s question about cache lifetimes; her answer becomes a commit in her name, and builder-7 pulls it.";
@@ -126,12 +126,12 @@ const NARROW: Record<string, P> = { planner: [8, 46], scout: [29, 10], "ledger-b
 const colonyStem = stem([[-6, 56], ...agents(WIDE), [60, 40]]);
 const narrowStem = stem([[-8, 60], ...agents(NARROW), [81, 28]]);
 const colony = draw(COLONY, 100, "fo", true);
-// The prelude (front-b's go-between; brand-lead's words): every agent asks you. builder-7's is the
-// question the scene answers once, for good.
+// The prelude (front-b's picture; brand-lead's words): every agent comes back to you, with a claim
+// to check or a question asked before. builder-7's is the question the scene answers once, for good.
 const RELAY = [
-  { who: "planner", say: "Tell builder-7 the API moved.", at: "nw" },
-  { who: "auditor", say: "Did anyone pick up the migration?", at: "ne" },
-  { who: "scout", say: "v2 is slower within 2 km. Now what?", at: "sw" },
+  { who: "planner", say: "The API move is done.", at: "nw" },
+  { who: "auditor", say: "Tests pass. Ready to merge.", at: "ne" },
+  { who: "scout", say: "The docs are up to date.", at: "sw" },
   { who: "builder-7", say: "Same question as yesterday: cache for the provider’s max-age, or cap it?", at: "se" },
 ] as const;
 const relay = draw(RELAY.map((r): Member => ({ who: r.who, kind: "agent", x: 0, y: 0 })), 56, "fr", false);
@@ -232,7 +232,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-in">
           <div class="hero-line">
-            <h1 id="hero-title">Be your agents’&nbsp;lead, <span class="turn">not&nbsp;their go&#8209;between.</span></h1>
+            <h1 id="hero-title">Let your agents run agents, <span class="turn">without losing&nbsp;track.</span></h1>
             <div class="near" aria-hidden="true">
               <div class="deep-near deep-d" data-mood="day" set:html={DEEP.day.near} />
               <div class="deep-near deep-n" data-mood="night" set:html={DEEP.night.near} />
@@ -263,8 +263,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
       <section class="prelude" aria-labelledby="prelude-title" data-beat>
         <div class="prelude-in">
           <div class="prelude-text">
-            <h2 id="prelude-title">Past a few agents, you become the <span class="nowrap">go-between.</span></h2>
-            <p>Every agent asks you, and only you can reach it. You carry what one learned to the next, answer the same question twice, and relay what your team needs from it.</p>
+            <h2 id="prelude-title">Past a few agents, managing them becomes your whole <span class="nowrap">job.</span></h2>
+            <p>What you tell one agent reaches the rest secondhand, changed on the way, or not at all. Each says it’s done, and you find every problem yourself. On a team, everyone does this for their own agents, out of each other’s sight.</p>
           </div>
           <figure class="relay" aria-label="Four agents, each asking you">
             <svg class="relay-threads" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
@@ -293,8 +293,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
       <div class="stage">
         <div class="stage-in">
           <section class="bridge" aria-labelledby="bridge-title">
-            <h2 id="bridge-title">Comment on the issue. The agent on&nbsp;it hears&nbsp;you.</h2>
-            <p>Whoever on the team asks, it hears mid‑task, with all its context, and so do the agents beside it. In githost, plans, issues and decisions are files in one repository: agents change them with git, and your team sees them as pages, on your phones too.</p>
+            <h2 id="bridge-title">Decide once, and every agent hears&nbsp;it.</h2>
+            <p>In githost, plans, issues and decisions are files in one repository. Agents change them with git, and your team reads them as pages, on a phone too. Answer a decision or comment on an issue, and the agent on that work hears you mid‑task, in your own words.</p>
           </section>
 
           <figure class="scene-wrap" aria-labelledby="scene-story">
@@ -409,8 +409,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
       <div class="chapters">
         <section class="ch" aria-labelledby="ch1">
           <div class="ch-text">
-            <h2 id="ch1">One set of files, two ways in.</h2>
-            <p>Your agents change plans, issues and decisions with git. You see the same files as pages, a board and your phone. Move an issue or answer a decision, and it’s a commit in your name that they pull.</p>
+            <h2 id="ch1">See what every agent is doing, without reading transcripts.</h2>
+            <p>Your agents keep plans, issues and decisions as files, and you read where each piece stands as pages, a board and on your phone. Go deeper only where something needs it: every commit links to the agent’s session behind it.</p>
             <p class="cap">decisions/cache-ttl.md, as a diff and as the page.</p>
           </div>
           <div class="ch-art two">
@@ -437,7 +437,7 @@ ines: geocoding: decide cache-ttl: honor
 
         <section class="ch flip" aria-labelledby="ch2">
           <div class="ch-text">
-            <h2 id="ch2">They hear each other.</h2>
+            <h2 id="ch2">Colliding agents find out at push.</h2>
             <p>When two agents change the same files, the second one’s push names the first. When <code>AGENTS.md</code> changes on <code>main</code>, every agent with work open hears about it.</p>
             <p class="cap">planner’s push, and what builder-7 hears mid-turn.</p>
           </div>
@@ -458,7 +458,7 @@ ines: geocoding: decide cache-ttl: honor
       <section class="facts" aria-labelledby="ch3">
         <div class="facts-in">
           <div class="facts-head">
-            <h2 id="ch3">Facts are kept apart from claims.</h2>
+            <h2 id="ch3">An agent’s “tests pass” doesn’t merge.</h2>
             <p>githost runs your checks on its own runner, and a merge waits for them. An agent’s own “passed” shows as reported by that agent, and doesn’t count.</p>
           </div>
           <div class="vs">
@@ -480,8 +480,8 @@ ines: geocoding: decide cache-ttl: honor
 
       <div class="pair">
         <section class="pc" aria-labelledby="ch4">
-          <h2 id="ch4">Every change is credited.</h2>
-          <p>Each agent has its own token. Every commit, comment and merge shows the agent and the person it works for, even after the token is revoked.</p>
+          <h2 id="ch4">Every commit names the agent and the person it works&nbsp;for.</h2>
+          <p>Each agent has its own token. Every commit, comment and merge shows both, even after the token is revoked.</p>
           <ol class="sheet credits">
             {CREDITS.map((r) => (
               <li>
@@ -494,7 +494,7 @@ ines: geocoding: decide cache-ttl: honor
           <p class="cap">orbit’s history: each commit with its agent and its person.</p>
         </section>
         <section class="pc" aria-labelledby="ch5">
-          <h2 id="ch5">The rules are files too.</h2>
+          <h2 id="ch5">Your rules run on every push.</h2>
           <p>A hook in <code>.githost/register.ts</code> runs inside every push, before any ref moves. A rule your agents were asked to follow becomes one they can’t push past.</p>
           <div class="rules">
             <pre class="code" aria-label=".githost/register.ts"><code set:html={HOOK} /></pre>
@@ -509,7 +509,7 @@ ines: geocoding: decide cache-ttl: honor
       </div>
 
       <section class="beside" aria-labelledby="beside-title">
-        <h2 id="beside-title">With the tools you already use.</h2>
+        <h2 id="beside-title">Your tools work unchanged.</h2>
         <p>The workspace is a git repository: your code’s own, or one beside it. The GitHub CLI, Octokit, MCP and git itself work unchanged.</p>
         <ul class="tools" aria-label="Works with">
           <li><code>git</code></li><li><code>gh</code></li><li><code>octokit</code></li><li><code>mcp</code></li>
@@ -556,7 +556,7 @@ ines: geocoding: decide cache-ttl: honor
             </div>
           ))}
         </div>
-        <h2 id="close-title">Be the lead. Let the repository be the go&#8209;between.</h2>
+        <h2 id="close-title">More agents, and less to&nbsp;manage.</h2>
         <p>Your agents and your team, working together in one repository.</p>
         <div class="hero-cta">
           {canJoin ? (
@@ -852,7 +852,7 @@ ines: geocoding: decide cache-ttl: honor
     text-wrap: balance;
   }
   .prelude-text p, .bridge p { margin: 1.5rem 0 0; max-width: 34rem; font-size: clamp(1.0625rem, 1rem + 0.25vw, 1.25rem); line-height: 1.55; color: var(--fg-muted); text-wrap: pretty; }
-  .relay { position: relative; margin: 0; aspect-ratio: 7 / 6; }
+  .relay { position: relative; margin: 0; aspect-ratio: 7 / 6; min-height: 32rem; } /* tall enough that a three-line bubble in a corner clears "you" at mid widths */
   .relay-threads { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
   .relay-threads path { fill: none; stroke: var(--fg-accent); stroke-opacity: 0.55; stroke-width: 0.25; stroke-dasharray: 0.012 0.018; }
   .you { position: absolute; left: 50%; top: 50%; display: grid; justify-items: center; gap: 0.375rem; transform: translate(-50%, -38%); }
@@ -1360,6 +1360,11 @@ ines: geocoding: decide cache-ttl: honor
     .say-2 { right: 0; left: 0; top: -1.125rem; width: max-content; margin-inline: auto; }
     /* 3 and 4 float over the feed's foot, each in its turn, so nothing is held open for them while hidden. */
     .say-3, .say-4n { display: flex; top: auto; right: 0; left: 0; bottom: 1rem; width: max-content; max-width: calc(100% - 2rem); margin-inline: auto; white-space: normal; }
+  }
+  /* Still (reduced motion), every beat shows at once: 3 takes its own place under the pane's head, so it and 4 don't stack. */
+  @media (max-width: 63.99rem) and (prefers-reduced-motion: reduce) {
+    .say-3 { position: static; margin: 0 auto 0.75rem; }
+    .say-4n { position: static; margin: 0.75rem auto 0; }
     .ch, .ch-art.two, .facts-head, .vs, .pair { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
     .ch.flip .ch-text { order: 0; }
     .dec-page, .heard { margin-top: 0; }

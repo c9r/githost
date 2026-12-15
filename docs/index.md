@@ -6,9 +6,9 @@ order: 0
 
 # Start here
 
-Once several agents are working across your projects, you become what connects them. githost
-gives them one place to work together in git, so you can be their lead instead of their
-go-between. A program, a body of work that people and their agents carry on together over weeks
+Past a few agents, managing them becomes your whole job. githost lets your agents run agents
+without losing track: your team and your agents share one repository, where the plans, issues,
+decisions and code live, and you see where the work stands as pages. A program, a body of work that people and their agents carry on together over weeks
 or longer, runs from a repository here: people steer it, agents do its work, and an operator runs
 the host.
 
