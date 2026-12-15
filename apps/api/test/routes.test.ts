@@ -44,7 +44,7 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/user\/repos|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|PUT \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?)$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|PUT \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?)$/.test(
     key,
   );
 
@@ -57,6 +57,12 @@ const SHA_ = "e".repeat(40);
 /** Repository writes, the caller's profile, site administrators and collaborators. */
 const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
   ["POST", "/api/v3/user/repos", "/api/v3/user/repos", { name: "field-guide" }],
+  [
+    "POST",
+    "/api/v3/orgs/:org/repos",
+    "/api/v3/orgs/acceptance/repos",
+    { name: "field-guide" },
+  ],
   ["PATCH", "/api/v3/user", "/api/v3/user", { name: "Mona" }],
   [
     "PUT",
@@ -513,6 +519,7 @@ describe("each route's subrequest bound", () => {
       ),
     ).toEqual({
       "POST /api/v3/user/repos": 3 + Repos.BOUNDS.createUserRepo,
+      "POST /api/v3/orgs/:org/repos": 3 + Repos.BOUNDS.createOrgRepo,
       "PATCH /api/v3/user": 3 + Users.BOUNDS.updateViewer,
       "PUT /api/v3/users/:username/site_admin": 3 + Users.BOUNDS.putSiteAdmin,
       "DELETE /api/v3/users/:username/site_admin":

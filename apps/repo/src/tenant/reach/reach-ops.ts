@@ -680,6 +680,20 @@ function assignable(
   }
 }
 
+/**
+ * Whether `accountId` may create a repository owned by this Tenant's account: the account itself;
+ * in an org, an owner or a member (GitHub's default for members), or the org's own agent. A
+ * person's agent creates under its own account, never another's.
+ */
+function mayCreate(context: Tenant.Context, accountId: number): boolean {
+  const tenantId = context.entity.tenantId;
+  if (accountId === tenantId) return true;
+  if (context.entity.kind !== "Organization") return false;
+  if (ReachSql.selectMember(context.sql, accountId) !== undefined) return true;
+  const a = DirectorySql.selectAccount(context.sql, accountId);
+  return a?.kind === "Bot" && a.ownerId === tenantId;
+}
+
 // ---- invitations ----
 
 function toInvitation(r: ReachSql.InvitationRow): Invitation {
@@ -838,6 +852,7 @@ export {
   putTeamGrant,
   putTeamMember,
   removeAccess,
+  mayCreate,
   removeInvitation,
   removeMember,
   removeTeam,
