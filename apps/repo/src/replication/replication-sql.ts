@@ -3,14 +3,14 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/replication/0001-replication.sql";
 import type { Migration } from "@githost/lib/migrate";
-import { parseEvent } from "../tenant/ingest/ingest-ops.ts";
-import type * as Ingest from "../tenant/ingest/ingest.ts";
+import migration0002 from "../../migrations/replication/0002-inbox.sql";
 import {
   MAX_DELIVER_BYTES,
   MAX_DELIVER_EVENTS,
   destKey,
+  type Body,
   type Dest,
-  type Outgoing,
+  type DestKind,
 } from "./replication.ts";
 
 const replicationMigrations: readonly Migration[] = [
@@ -20,11 +20,17 @@ const replicationMigrations: readonly Migration[] = [
     name: "replication",
     sql: migration0001,
   },
+  {
+    aspect: "replication",
+    version: 2,
+    name: "inbox",
+    sql: migration0002,
+  },
 ];
 
 type CursorRow = {
   readonly dest: string;
-  readonly kind: "tenant";
+  readonly kind: DestKind;
   readonly id: number;
   readonly epoch: number;
   readonly lastSeq: number;
@@ -62,12 +68,7 @@ function selectPrevious(
 }
 
 /** Number `body` for `dest` and keep it until acked: its seq. */
-function append(
-  sql: SqlStorage,
-  dest: Dest,
-  body: Outgoing,
-  at: number,
-): number {
+function append(sql: SqlStorage, dest: Dest, body: Body, at: number): number {
   const key = destKey(dest);
   const seq = sql
     .exec<{ readonly lastSeq: number }>(
@@ -90,13 +91,17 @@ function append(
   return seq;
 }
 
-/** The events after `acked`, in seq order: at most MAX_DELIVER_EVENTS, and about MAX_DELIVER_BYTES. */
-function selectPending(
+/**
+ * The events after `acked`, in seq order, read by `parse` (the destination kind's reader): at most
+ * MAX_DELIVER_EVENTS, and about MAX_DELIVER_BYTES.
+ */
+function selectPending<E>(
   sql: SqlStorage,
   dest: string,
   acked: number,
-): Ingest.StreamEvent[] {
-  const out: Ingest.StreamEvent[] = [];
+  parse: (v: unknown) => E | null,
+): E[] {
+  const out: E[] = [];
   let bytes = 0;
   for (const row of sql
     .exec<{ readonly event: string }>(
@@ -109,7 +114,7 @@ function selectPending(
     bytes += row.event.length;
     if (out.length > 0 && bytes > MAX_DELIVER_BYTES) break;
     // Written by append from a typed body, so it parses; one that doesn't is a bug, skipped loudly.
-    const event = parseEvent(JSON.parse(row.event));
+    const event = parse(JSON.parse(row.event));
     if (event === null) console.error("replication: an unreadable row", dest);
     else out.push(event);
   }

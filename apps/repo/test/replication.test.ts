@@ -25,18 +25,22 @@ import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import * as StoredSql from "../src/stored/stored-sql.ts";
+import type * as Stream from "../src/inbox/stream/stream.ts";
+import { parseEvent } from "../src/tenant/ingest/ingest-ops.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
-import { acting, OWNER, T0 } from "./fixtures/collab-world.ts";
+import { isInt, isObject, isStr } from "../src/tenant/tenant-parse.ts";
+import { acting, OWNER, PERSON, T0 } from "./fixtures/collab-world.ts";
 import { repo } from "./fixtures/repo-values.ts";
 
-/** What the fake Tenant was sent: each delivery's Tenant, stream and events. */
+/** One delivery either port was sent: whose (a Tenant or an Inbox), and the batch. */
 interface Sent {
-  readonly tenantId: number;
-  readonly body: Ingest.DeliverBody;
+  readonly kind: "tenant" | "inbox";
+  readonly to: number;
+  readonly body: Ingest.DeliverBody | Stream.Body;
 }
 
-/** A Tenant port that answers each delivery with `answer` (acks all of it by default). */
-type Answer = (body: Ingest.DeliverBody) => Ingest.DeliverAnswer;
+/** How both ports answer each delivery (acks all of it by default). */
+type Answer = (body: Ingest.DeliverBody | Stream.Body) => Ingest.DeliverAnswer;
 
 const ackAll: Answer = (b) => ({
   acked: b.events.at(-1)?.seq ?? 0,
@@ -85,8 +89,14 @@ async function withRepo<T>(
             reserve: () => Promise.reject(new Error("unused")),
             settle: () => Promise.reject(new Error("unused")),
             unlist: () => Promise.reject(new Error("unused")),
-            deliver: async (tenantId, body) => {
-              sent.push({ tenantId, body });
+            deliver: async (to, body) => {
+              sent.push({ kind: "tenant", to, body });
+              return script.answer(body);
+            },
+          },
+          inbox: {
+            deliver: async (to, body) => {
+              sent.push({ kind: "inbox", to, body });
               return script.answer(body);
             },
           },
@@ -111,11 +121,16 @@ const created: Events.Def = {
   payload: { name: repo.name, visibility: repo.visibility, parentId: null },
 };
 
+/** A row's type and seq, whichever kind it's for. */
+function typeAndSeq(v: unknown): string | null {
+  return isObject(v) && isStr(v.type) && isInt(v.seq)
+    ? v.type + "#" + String(v.seq)
+    : null;
+}
+
 /** The types the destination's pending rows hold, in seq order. */
 function pending(access: Repo.ContextAccess, dest = DEST): string[] {
-  return ReplicationSql.selectPending(access.context.sql, dest, 0).map(
-    (e) => e.type + "#" + String(e.seq),
-  );
+  return ReplicationSql.selectPending(access.context.sql, dest, 0, typeAndSeq);
 }
 
 describe("replication: recording", () => {
@@ -128,7 +143,12 @@ describe("replication: recording", () => {
         { create: { title: "Broken", labels: [] }, mentions: [] },
         T0 + 1,
       );
-      const events = ReplicationSql.selectPending(access.context.sql, DEST, 0);
+      const events = ReplicationSql.selectPending(
+        access.context.sql,
+        DEST,
+        0,
+        parseEvent,
+      );
       return { types: pending(access), review: events[2] };
     });
     expect(out.types).toEqual([
@@ -211,7 +231,7 @@ describe("replication: delivery", () => {
     expect(out.before).toBe(false);
     expect(out.result).toBe("done");
     expect(out.sent).toHaveLength(1);
-    expect(out.sent[0]?.tenantId).toBe(repo.tenantId);
+    expect(out.sent[0]?.to).toBe(repo.tenantId);
     expect(out.sent[0]?.body.stream).toEqual({
       kind: "repo",
       id: repo.repoId,
@@ -314,11 +334,111 @@ describe("replication: delivery", () => {
     });
     expect(out.old).toEqual(["repo/created#1", "repo/removed#2"]);
     expect(out.fresh).toEqual(["repo/created#1"]);
-    expect(out.sent[0]?.tenantId).toBe(77);
+    expect(out.sent[0]?.to).toBe(77);
     expect(out.sent[0]?.body.stream.epoch).toBe(1);
     expect(out.sent[0]?.body.events[0]).toMatchObject({
       type: "repo/created",
       ownerId: 77,
     });
+  });
+
+  it("retries a destination that isn't constructed yet, and delivers once it is", async () => {
+    const out = await withRepo(async (access, sent, script) => {
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
+      script.answer = () => {
+        throw new HttpError({
+          status: 404,
+          type: "not-found",
+          message: "Not Found",
+        });
+      };
+      const first = await ReplicationOps.deliver(access.context, DEST, 0);
+      const kept = pending(access);
+      script.answer = ackAll;
+      const second = await ReplicationOps.deliver(access.context, DEST, 1);
+      return { first, kept, second, calls: sent.length, left: pending(access) };
+    });
+    expect(out.first).toBe("failed");
+    expect(out.kept).toEqual(["repo/created#1"]);
+    expect(out.second).toBe("done");
+    expect(out.calls).toBe(2);
+    expect(out.left).toEqual([]);
+  });
+
+  it("takes a 404 that lasts a day of retries as gone", async () => {
+    const out = await withRepo(async (access, _sent, script) => {
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
+      script.answer = () => {
+        throw new HttpError({
+          status: 404,
+          type: "not-found",
+          message: "Not Found",
+        });
+      };
+      const result = await ReplicationOps.deliver(access.context, DEST, 160);
+      return { result, drained: ReplicationOps.drained(access.context) };
+    });
+    expect(out.result).toBe("done");
+    expect(out.drained).toBe(true);
+  });
+});
+
+describe("replication: notifications", () => {
+  it("puts an issue's notifications on each recipient's Inbox stream, and delivers them there in one call", async () => {
+    const out = await withRepo(async (access, sent) => {
+      IssuesOps.openIssue(
+        access,
+        acting(OWNER, "admin"),
+        {
+          create: {
+            title: "Kiosk drops a frame",
+            labels: [],
+            assignees: [PERSON],
+          },
+          mentions: [],
+        },
+        T0,
+      );
+      const person = "inbox:" + String(PERSON) + "@0";
+      const owner = "inbox:" + String(OWNER) + "@0";
+      const queued = pending(access, person);
+      const result = await ReplicationOps.deliver(access.context, person);
+      return {
+        queued,
+        ownerQueued: pending(access, owner),
+        result,
+        sent,
+        left: pending(access, person),
+      };
+    });
+    // Opening with an assignee records issues.opened and issues.assigned: the assignee is told once,
+    // and the opener gets a look for each.
+    expect(out.queued).toEqual(["inbox/delivery#1"]);
+    expect(out.ownerQueued).toEqual(["inbox/delivery#1", "inbox/delivery#2"]);
+    expect(out.result).toBe("done");
+    expect(out.sent).toHaveLength(1);
+    expect(out.sent[0]).toMatchObject({
+      kind: "inbox",
+      to: PERSON,
+      body: {
+        stream: { kind: "repo", id: repo.repoId, epoch: 0 },
+        events: [
+          {
+            seq: 1,
+            type: "inbox/delivery",
+            delivery: {
+              reason: "assign",
+              look: false,
+              subject: {
+                type: "Issue",
+                number: 1,
+                title: "Kiosk drops a frame",
+              },
+            },
+          },
+        ],
+      },
+    });
+    expect(out.left).toEqual([]);
   });
 });

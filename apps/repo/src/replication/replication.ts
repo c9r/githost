@@ -1,19 +1,26 @@
 // The replication aspect's contract (program event-path.md, piece A): Repo's ordered streams to the
-// places that keep a copy of what happens in it. Today that's the payer's Tenant (directory, feed,
-// reviews); the Inbox joins as a second kind with notify (piece D, plat-md). Each destination has
-// its own contiguous seq, so the receiver's ack and resendFrom need nothing of Repo's own log.
+// places that keep a copy of what happens in it: the payer's Tenant (directory, feed, reviews), and
+// each notified principal's Inbox (notify at ingest, piece D). Each destination has its own
+// contiguous seq, so the receiver's ack and resendFrom need nothing of Repo's own log.
+import type * as Notify from "../notify/notify.ts";
 import type * as Ingest from "../tenant/ingest/ingest.ts";
 
-/** An event as recorded for a destination: the Tenant's shape, before its seq and time. */
+/** An event as recorded for the Tenant: its shape, before its seq and time. */
 type Outgoing = Ingest.RepoEvent extends infer E
   ? E extends Ingest.RepoEvent
     ? Omit<E, "seq" | "at">
     : never
   : never;
 
-type DestKind = "tenant";
+/** What a destination's rows hold before their seq: the Tenant's events, or an Inbox's notifications. */
+type Body = Outgoing | Notify.Item;
 
-/** A stream's destination: the payer's Tenant at the repository's transfer generation. */
+type DestKind = "tenant" | "inbox";
+
+/**
+ * A stream's destination at the repository's transfer generation: the payer's Tenant
+ * (`id` its tenantId), or a principal's Inbox (`id` its accountId).
+ */
 interface Dest {
   readonly kind: DestKind;
   readonly id: number;
@@ -30,10 +37,10 @@ const MAX_DELIVER_BYTES = 240_000;
 /** A feed payload larger than this is sent without its fields: the feed keeps the event, not its body. */
 const MAX_FEED_PAYLOAD = 16_000;
 
-/** The destination's key: `tenant:12@3`. */
+/** The destination's key: `tenant:12@3`, `inbox:44@0`. */
 function destKey(d: Dest): string {
   return d.kind + ":" + String(d.id) + "@" + String(d.epoch);
 }
 
-export type { Outgoing, Dest, DestKind, Delivered };
+export type { Body, Outgoing, Dest, DestKind, Delivered };
 export { MAX_DELIVER_BYTES, MAX_DELIVER_EVENTS, MAX_FEED_PAYLOAD, destKey };

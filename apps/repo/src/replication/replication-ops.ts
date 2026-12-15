@@ -1,21 +1,34 @@
 // The replication aspect's ops (program event-path.md, piece A): record what a change means to the
-// payer's Tenant, in the change's own transaction, and deliver it in order until acked: one
-// `replication/deliver` per destination, one subrequest each (TenantClient.deliver, repo's
-// `replication` claim, through the Tenant port).
+// payer's Tenant, and the notifications notify puts for each principal's Inbox (piece D), in the
+// change's own transaction, and deliver each destination's stream in order until acked: one
+// `replication/deliver` per destination at a time, one subrequest each (repo's `replication`
+// claim, through the Tenant or the Inbox port).
 //
 // A transfer changes the destination: the stream to the old payer ends with `repo/removed`, and a
 // new one starts at seq 1 with the repository's facts at the new payer's Tenant, under the new
-// generation as its epoch. A destination that answers 404 or 410 is gone: its rows are dropped.
+// generation as its epoch. Inbox streams take the generation as their epoch too, with nothing to
+// end: a principal's old stream drains as it is.
 //
-// Interleaving: delivery awaits the Tenant. Requests may record meanwhile; the cursor only moves
-// forward (ackThrough), and the Tenant answers a batch that doesn't follow on with resendFrom, so
+// Gone or not yet there: 410 means the destination has moved past this stream, and its rows are
+// dropped. A plain 404 is retried: objects are constructed explicitly, so a Tenant or Inbox not
+// built yet answers 404 as a deleted one does. Only a 404 that lasts GIVE_UP_ATTEMPTS retries
+// (about a day at the cap) is taken as gone, loudly, so a deleted account's stream doesn't hold
+// the delete saga, or retry, forever.
+//
+// Interleaving: delivery awaits the destination. Requests may record meanwhile; the cursor only
+// moves forward (ackThrough), and a batch that doesn't follow on is answered resendFrom, so
 // overlap costs a call and nothing else.
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Events from "../events/events.ts";
-import * as RepoSql from "../repo/repo-sql.ts";
+import { deliveryOf } from "../inbox/inbox-json.ts";
+import type * as Stream from "../inbox/stream/stream.ts";
+import type * as Notify from "../notify/notify.ts";
 import type * as Repo from "../repo/repo.ts";
+import { parseEvent } from "../tenant/ingest/ingest-ops.ts";
+import type * as Ingest from "../tenant/ingest/ingest.ts";
+import { isInt, isObject } from "../tenant/tenant-parse.ts";
 import * as ReplicationSql from "./replication-sql.ts";
 import { created, translate } from "./replication-translate.ts";
 import { destKey, type Delivered, type Dest } from "./replication.ts";
@@ -27,18 +40,29 @@ type Recording = Pick<Repo.Context, "sql">;
 const RETRY_BASE_MS = 2_000;
 const RETRY_CAP_MS = 10 * 60_000;
 
+/** A destination still 404 after this many retries (about a day) is taken as gone. */
+const GIVE_UP_ATTEMPTS = 160;
+
 /** Where the repository's stream goes now: its payer's Tenant, at its transfer generation. */
 function tenantDest(repo: Repo.Val): Dest {
   return { kind: "tenant", id: repo.tenantId, epoch: repo.generation };
 }
 
+/** A principal's Inbox, at the repository's transfer generation. */
+function inboxDest(repo: Repo.Val, accountId: number): Dest {
+  return { kind: "inbox", id: accountId, epoch: repo.generation };
+}
+
 /**
- * Record what `event` means downstream, in the caller's transaction (after the change it reports,
- * so the repository's row is as the change left it). Queues each touched destination's delivery.
+ * Record what `event` means to the payer's Tenant, in the caller's transaction, against `repo` as
+ * the change left it. Queues the destination's delivery.
  */
-function record(context: Recording, event: Events.Def, now: number): void {
-  const repo = RepoSql.select(context.sql);
-  if (repo === undefined) return;
+function record(
+  context: Recording,
+  repo: Repo.Val,
+  event: Events.Def,
+  now: number,
+): void {
   const dest = tenantDest(repo);
   if (event.type === "repo.transferred") {
     const before = ReplicationSql.selectPrevious(
@@ -66,45 +90,109 @@ function record(context: Recording, event: Events.Def, now: number): void {
   scheduleDelivery(context, destKey(dest), now, 0);
 }
 
-/** One delivery of what `dest` hasn't acked, up to MAX_DELIVER_EVENTS. */
+/**
+ * The outbox notify puts on (notify.ts): each `inbox:<accountId>` it names becomes that principal's
+ * Inbox stream at the repository's generation, queued like the Tenant's.
+ */
+function inboxOutbox(
+  context: Recording,
+  repo: Repo.Val,
+  now: number,
+): Notify.Outbox {
+  return {
+    put(dest, item) {
+      const accountId = Number(dest.slice("inbox:".length));
+      if (!dest.startsWith("inbox:") || !Number.isSafeInteger(accountId))
+        throw new Error("notify put to an unknown destination: " + dest);
+      const to = inboxDest(repo, accountId);
+      ReplicationSql.append(context.sql, to, item, now);
+      scheduleDelivery(context, destKey(to), now, 0);
+    },
+  };
+}
+
+/** An Inbox stream's row, read back: append wrote it from a Notify.Item, so it parses. */
+function inboxEvent(v: unknown): Stream.Event | null {
+  if (!isObject(v) || !isInt(v.seq) || !isInt(v.at)) return null;
+  if (v.type !== "inbox/delivery" || !isObject(v.delivery)) return null;
+  const delivery = deliveryOf(v.delivery);
+  if (typeof delivery === "string") return null;
+  return { seq: v.seq, at: v.at, type: "inbox/delivery", delivery };
+}
+
+/** Send what `cursor` hasn't acked to its destination: undefined when nothing is pending. */
+async function send(
+  context: Repo.Context,
+  cursor: ReplicationSql.CursorRow,
+): Promise<Ingest.DeliverAnswer | undefined> {
+  const { sql } = context;
+  const stream = {
+    kind: "repo",
+    id: context.entity.repoId,
+    epoch: cursor.epoch,
+  } as const;
+  if (cursor.kind === "tenant") {
+    const events = ReplicationSql.selectPending(
+      sql,
+      cursor.dest,
+      cursor.acked,
+      parseEvent,
+    );
+    if (events.length === 0) return undefined;
+    return context.ports.tenant.deliver(cursor.id, { stream, events });
+  }
+  const events = ReplicationSql.selectPending(
+    sql,
+    cursor.dest,
+    cursor.acked,
+    inboxEvent,
+  );
+  if (events.length === 0) return undefined;
+  return context.ports.inbox.deliver(cursor.id, { stream, events });
+}
+
+/**
+ * One delivery of what `dest` hasn't acked, up to MAX_DELIVER_EVENTS. `attempt` counts the
+ * failures before it, which decides when a lasting 404 is taken as gone.
+ */
 async function deliver(
   context: Repo.Context,
   dest: string,
+  attempt = 0,
 ): Promise<Delivered> {
   const { sql } = context;
   const cursor = ReplicationSql.selectCursor(sql, dest);
   if (cursor === undefined || cursor.acked >= cursor.lastSeq) return "done";
-  const events = ReplicationSql.selectPending(sql, dest, cursor.acked);
-  if (events.length === 0) return "done";
-  let answer: Awaited<ReturnType<Repo.Ports["tenant"]["deliver"]>>;
+  let answer: Ingest.DeliverAnswer | undefined;
   try {
-    answer = await context.ports.tenant.deliver(cursor.id, {
-      stream: { kind: "repo", id: context.entity.repoId, epoch: cursor.epoch },
-      events,
-    });
+    answer = await send(context, cursor);
   } catch (error) {
-    if (
-      error instanceof HttpError &&
-      (error.status === 404 || error.status === 410)
-    ) {
-      console.warn(
+    const status = error instanceof HttpError ? error.status : 0;
+    if (status === 410 || (status === 404 && attempt >= GIVE_UP_ATTEMPTS)) {
+      console.error(
         "replication: " +
           dest +
           " is gone (" +
-          String(error.status) +
-          "): dropped",
+          String(status) +
+          (status === 404 ? ", after " + String(attempt) + " retries" : "") +
+          "): its " +
+          String(cursor.lastSeq - cursor.acked) +
+          " unacked events are dropped",
       );
       ReplicationSql.dropDest(sql, dest);
       return "done";
     }
-    console.error("replication: delivery to " + dest + " failed", error);
+    if (status === 404)
+      console.warn("replication: " + dest + " isn't there yet: retried");
+    else console.error("replication: delivery to " + dest + " failed", error);
     return "failed";
   }
+  if (answer === undefined) return "done";
   if ("resendFrom" in answer) {
     const now = ReplicationSql.selectCursor(sql, dest);
     if (now === undefined) return "done";
     if (answer.resendFrom - 1 > now.acked) {
-      // The Tenant holds more than this cursor knew: catch up to it.
+      // The destination holds more than this cursor knew: catch up to it.
       ReplicationSql.ackThrough(sql, dest, answer.resendFrom - 1);
       return "more";
     }
@@ -156,7 +244,7 @@ async function deliverQueued(
   attempt: number,
 ): Promise<void> {
   ReplicationSql.setDue(context.sql, dest, null);
-  const result = await deliver(context, dest);
+  const result = await deliver(context, dest, attempt);
   const now = Date.now();
   if (result === "more") scheduleDelivery(context, dest, now, 0);
   if (result === "failed")
@@ -178,6 +266,8 @@ export {
   deliver,
   deliverQueued,
   drained,
+  inboxDest,
+  inboxOutbox,
   record,
   scheduleDelivery,
   tenantDest,

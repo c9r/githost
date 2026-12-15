@@ -65,6 +65,9 @@ const ports: Repo.Ports = {
     deliver: () => Promise.reject(new Error("collab ops never deliver")),
     unlist: () => Promise.reject(new Error("collab ops never unlist")),
   },
+  inbox: {
+    deliver: () => Promise.reject(new Error("collab ops never deliver")),
+  },
   directory: {
     markDeleting: () => Promise.reject(new Error("unused")),
     release: () => Promise.reject(new Error("unused")),
