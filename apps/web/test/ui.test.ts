@@ -869,7 +869,9 @@ void describe("server rendering", () => {
     );
     // A conflicting pull request: its chip, and whose move it is.
     assert.match(page, /Stream large files[\s\S]{0,2000}?conflicts/);
-    assert.match(page, /needs to update the branch with main/);
+    // In a sentence the agent is its bare name; its head was pushed three times.
+    assert.match(page, />builder-1 needs to update the branch with main</);
+    assert.match(page, /revision 3/);
     assert.doesNotMatch(page, /Read headers/);
     // identify, the unread count, the merged reviews, their people and their repositories.
     assert.equal(res.headers.get("x-githost-web-subrequests"), "5");
@@ -919,6 +921,8 @@ void describe("server rendering", () => {
     assert.match(page, /squash as/);
     // The merge's own push to main is folded into it: five rows, not six.
     assert.equal(page.match(/<li class="fe[ "]/g)?.length, 5);
+    // The side list counts what the feed shows.
+    assert.match(page, /In the latest 5 events/);
     // The owners the merged reads left out are said, not dropped silently.
     assert.match(
       page,

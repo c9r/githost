@@ -140,7 +140,7 @@ function homeRow(r: ReviewRow): HomeRow | null {
     mergeable: MERGEABLE[pull.mergeable],
     conflicts: null,
     conflictCount: 0,
-    revision: gap("pull-revision", 1),
+    revision: pull.revision,
     // Only a verdict at the current head counts: a push since asks for the viewer's review again.
     myVerdict:
       pull.myVerdict === null || !pull.myVerdict.current
