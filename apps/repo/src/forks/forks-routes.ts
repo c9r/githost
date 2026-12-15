@@ -48,9 +48,9 @@ const FORKS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/forks/merge-upstream",
     accepts: [principal, COLLAB],
-    subrequests: 4,
+    subrequests: 5,
     summary:
-      "In a fork ({branch} → {mergeType, branch, parentId}), GitHub's merge-upstream: bring the branch up to its parent's. can(contents:write on the branch) 1, the parent's loan of its keys and tip 1, the ledger's borrow of packs not listed yet 1, the engine's mergeability 1. \"none\" when it has them, \"fast-forward\" when it moved; 409 when it diverged (no merge commit here yet), 422 not a fork or no such branch upstream, 404 no such branch here.",
+      "In a fork ({branch} → {mergeType, branch, parentId}), GitHub's merge-upstream: bring the branch up to its parent's. can(contents:write on the branch) 1, the parent's loan of its keys and tip 1, the ledger's borrow of packs not listed yet 1, the payer's reserve 1, the engine's merge 1. \"none\" when it has them, \"fast-forward\" when it moved, \"merge\" when it had diverged and a merge commit joins them; 409 on conflicts (nothing changes) or a branch that moved meanwhile, 422 not a fork or no such branch upstream, 404 no such branch here.",
   },
   {
     aspect: "forks",
