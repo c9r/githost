@@ -8765,5 +8765,17 @@ export const area: Area = {
       how: "REST (apps/api/src/rest/tokens-ops.ts) asks for never on an agent's token without expires_at and for the default on a person's; auth refuses never for anyone but an agent (422). An agent's first and restored tokens never expire too (agents-ops.ts FIRST_TOKEN, tree-ops.ts RESTORED_TOKEN), as on main.",
       owner: "plat-mainfix",
     },
+    {
+      id: "A-723",
+      kind: "authorization",
+      main: "apps/web/src/lib/agents.ts:156",
+      check:
+        "Creating or restoring an agent in Settings › Agents (and an org's) sends the browser to the tokens page (/settings/tokens?for=<agent>&new=1) to make its token.",
+      system: "apps/web/src/lib/account/agents.ts:193",
+      anchor: 'why: "created",',
+      status: "different",
+      how: "Stronger: auth makes the agent with its first token (and a restore with a new one), and the POST's own page shows it once, never in a URL or a later page; the flash says so (AgentsPanel: \"Its token is below.\"). Runners already showed their credential this way on main. platform-lead's call, 2026-12-15.",
+      owner: "plat-web",
+    },
   ],
 };
