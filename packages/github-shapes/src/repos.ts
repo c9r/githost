@@ -113,6 +113,9 @@ export interface RepoListed {
   readonly repoId: number;
   readonly name: string;
   readonly visibility: "public" | "private" | "internal";
+  readonly createdAt: number;
+  /** The reader's role, as the listing computed it (null: none). */
+  readonly role: Role | null;
 }
 
 /**
@@ -157,12 +160,15 @@ export function repoNamedShape(
 }
 
 /**
- * GitHub's minimal repository, for lists read from a listing rather than from each Repo: the
- * fields the listing settles, and none it would have to guess (description, fork, default
- * branch, times and permissions are left out until the listing carries them).
+ * GitHub's minimal repository (a notification's, an event's): names and visibility, nothing a
+ * Repo value would have to settle.
  */
-export function repoListShape(
-  r: RepoListed,
+export function repoMinimalShape(
+  r: {
+    readonly repoId: number;
+    readonly name: string;
+    readonly visibility: RepoListed["visibility"];
+  },
   s: {
     readonly origin: string;
     readonly owner: Account;
@@ -173,5 +179,28 @@ export function repoListShape(
     ...repoNamedShape(r, s),
     private: r.visibility !== "public",
     visibility: r.visibility,
+  };
+}
+
+/**
+ * GitHub's minimal repository, for lists read from a listing rather than from each Repo: the
+ * fields the listing settles (its names, visibility, creation and the reader's role), and none it
+ * would have to guess (description, fork, default branch and push times are left out until the
+ * listing carries them: repo's facts event).
+ */
+export function repoListShape(
+  r: RepoListed,
+  s: {
+    readonly origin: string;
+    readonly owner: Account;
+    readonly cloneUrl: string;
+  },
+) {
+  return {
+    ...repoMinimalShape(r, s),
+    created_at: iso(r.createdAt),
+    permissions: permissionsOf(r.role),
+    // Ours.
+    role_name: r.role,
   };
 }

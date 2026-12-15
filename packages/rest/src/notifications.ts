@@ -8,7 +8,7 @@ import {
   threadShape,
   threadSubscriptionShape,
 } from "@githost/github-shapes/notifications";
-import { repoListShape } from "@githost/github-shapes/repos";
+import { repoMinimalShape } from "@githost/github-shapes/repos";
 import { HttpError } from "@githost/lib/http-error";
 import {
   deleteMute,
@@ -64,7 +64,7 @@ export interface NotificationsQuery extends PageQuery {
 }
 
 export type NotificationThread = ReturnType<
-  typeof threadShape<ReturnType<typeof repoListShape>>
+  typeof threadShape<ReturnType<typeof repoMinimalShape>>
 >;
 
 /** The caller's Inbox. */
@@ -95,11 +95,11 @@ function shapeThread(
   t: Thread,
   names: Names,
 ): NotificationThread | undefined {
-  let repository: ReturnType<typeof repoListShape> | null = null;
+  let repository: ReturnType<typeof repoMinimalShape> | null = null;
   if (t.repo !== null) {
     const d = names.repos.get(t.repo.repoId);
     if (d === undefined) return undefined;
-    repository = repoListShape(
+    repository = repoMinimalShape(
       { repoId: d.id, name: d.name, visibility: t.repo.visibility },
       {
         origin: deps.origin,
