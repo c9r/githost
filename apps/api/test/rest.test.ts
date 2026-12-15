@@ -528,9 +528,11 @@ describe("the lists gh reads", () => {
     const auth = "Bearer " + w.accounts.person.token;
     const comments = await call(w, "GET", AT + "issues/1/comments", { auth });
     expect(comments.status, JSON.stringify(comments.body)).toBe(200);
-    expect(comments.body).toEqual([
-      expect.objectContaining({ body: expect.any(String) }),
-    ]);
+    expect(comments.body).toHaveLength(1);
+    const comment: unknown = Array.isArray(comments.body)
+      ? comments.body[0]
+      : null;
+    expect(typeof field(comment, "body")).toBe("string");
     const reviews = await call(w, "GET", AT + "pulls/5/reviews", { auth });
     expect(reviews.status, JSON.stringify(reviews.body)).toBe(200);
     expect(reviews.body).toEqual([
@@ -575,10 +577,14 @@ describe("a repository's teams", () => {
       expect.objectContaining({
         slug: "core",
         permission: "push",
-        permissions: expect.objectContaining({ push: true, maintain: false }),
         members_count: 2,
       }),
     ]);
+    const team: unknown = Array.isArray(first.body) ? first.body[0] : null;
+    expect(field(team, "permissions")).toMatchObject({
+      push: true,
+      maintain: false,
+    });
     const link = first.headers.get("link") ?? "";
     const next = /<([^>]+)>; rel="next"/.exec(link)?.[1];
     expect(next).toBeDefined();
