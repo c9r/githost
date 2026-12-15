@@ -126,8 +126,8 @@ export async function createUserRepo(
 
 /**
  * `POST /orgs/:org/repos {name, private?, visibility?, description?}`: a repository in the org. The
- * org's Tenant decides whether the caller may create there (an owner or a member, or the org's own
- * agent) as repo's service reserves the slot, so a refusal is its 403 and no call of rest's.
+ * org's Tenant decides whether the caller may create there (an owner only, main's rule) as repo's
+ * service reserves the slot, so a refusal is its 403 and no call of rest's.
  * Calls: directory accountByLogin (1), then as POST /user/repos (3).
  */
 export async function createOrgRepo(
