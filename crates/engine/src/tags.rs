@@ -21,7 +21,7 @@ pub fn tags(g: &gix::Repository, o: &Value) -> Res<Value> {
     Ok(Value::Array(out))
 }
 
-fn tag(g: &gix::Repository, id: ObjectId) -> Option<Value> {
+pub(crate) fn tag(g: &gix::Repository, id: ObjectId) -> Option<Value> {
     let obj = g.try_find_object(id).ok()??;
     if obj.kind != Kind::Tag {
         return None;

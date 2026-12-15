@@ -53,6 +53,7 @@ mod forks;
 mod code;
 mod owners;
 mod pathgrant;
+mod make;
 mod markdown;
 mod rawdiff;
 mod session;
