@@ -184,6 +184,8 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "an export in progress: whom its rows name, exported as its people page",
   push_hook_registering:
     "push hooks' registrations per day: a rate limit's count, started afresh on the target",
+  push_hook_pushed:
+    "which `pushed` hooks have acted on which of the source's ref updates: delivery bookkeeping for updates the target never saw",
 
   // Repository state that is the source's alone: its delete, restore and transfer sagas.
   repo_deletion: "a deletion in progress",
