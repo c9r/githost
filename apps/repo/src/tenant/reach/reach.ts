@@ -202,11 +202,15 @@ interface MembersQuery extends PageQuery {
 interface MembersAnswer {
   readonly members: readonly Member[];
   readonly next: number | null;
+  /** How many members the org has in all, of the role asked if one was. */
+  readonly total: number;
 }
 
 interface TeamsAnswer {
   readonly teams: readonly Team[];
   readonly next: number | null;
+  /** How many teams the org has. */
+  readonly total: number;
 }
 
 interface PeopleQuery extends PageQuery {
