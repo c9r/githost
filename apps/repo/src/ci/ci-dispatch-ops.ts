@@ -590,36 +590,39 @@ function failRun(
     0,
     MAX_JOBS,
   );
-  if (jobs.length === 0)
-    jobs.push(
-      CiSql.insertCheck(
-        sql,
-        repoId,
-        {
-          kind: "job",
-          headOid: run.headOid,
-          headBranch: run.headBranch,
-          name: failure.title,
-          creator: run.actor,
-          status: "queued",
-          conclusion: null,
-          detailsUrl: null,
-          externalId: null,
-          startedAt: null,
-          completedAt: null,
-          output: null,
-          job: {
-            runId,
-            suiteId: run.suiteId,
-            attempt: run.attempt,
-            key: WORKFLOW_JOB,
-            needs: [],
-            perms: null,
-          },
+  // No jobs: nothing registered it, so nothing has said it was asked for either.
+  if (jobs.length === 0) {
+    const job = CiSql.insertCheck(
+      sql,
+      repoId,
+      {
+        kind: "job",
+        headOid: run.headOid,
+        headBranch: run.headBranch,
+        name: failure.title,
+        creator: run.actor,
+        status: "queued",
+        conclusion: null,
+        detailsUrl: null,
+        externalId: null,
+        startedAt: null,
+        completedAt: null,
+        output: null,
+        job: {
+          runId,
+          suiteId: run.suiteId,
+          attempt: run.attempt,
+          key: WORKFLOW_JOB,
+          needs: [],
+          perms: null,
         },
-        now,
-      ),
+      },
+      now,
     );
+    CiJobsOps.recordRequested(context, run, now);
+    CiJobsOps.recordQueued(context, run, job, now);
+    jobs.push(job);
+  }
   for (const job of jobs) {
     if (job.status === "completed") continue;
     CiJobsOps.writeJob(
@@ -1111,6 +1114,7 @@ function registerInTransaction(
   if (hold && d.body.pr !== undefined)
     return holdRun(access, ref, reg.workflowPath, run, d.body.pr, now);
   const fork = d.body.pr?.fork === true;
+  CiJobsOps.recordRequested(context, run, now);
   const jobs = reg.jobs.map((j) => {
     const job = CiSql.insertCheck(
       sql,
@@ -1139,6 +1143,7 @@ function registerInTransaction(
       },
       now,
     );
+    CiJobsOps.recordQueued(context, run, job, now);
     return { key: j.key, jobId: job.checkId };
   });
   CiDispatchSql.insertRegistration(
@@ -1202,6 +1207,14 @@ function registerRerun(
   const attempt = run.attempt + 1;
   const fork = CiDispatchSql.select(sql, ref)?.body.pr?.fork === true;
   CiRunsSql.startAttempt(sql, run.runId, attempt, actor, now);
+  const next: Ci.RunVal = {
+    ...run,
+    attempt,
+    triggeringActor: actor,
+    status: "queued",
+    conclusion: null,
+  };
+  CiJobsOps.recordRequested(context, next, now);
   const jobs = reg.jobs.map((j) => {
     const last = selected.has(j.key) ? undefined : before.get(j.key);
     const job = CiSql.insertCheck(
@@ -1234,6 +1247,7 @@ function registerRerun(
       },
       now,
     );
+    if (selected.has(j.key)) CiJobsOps.recordQueued(context, next, job, now);
     return { key: j.key, jobId: job.checkId };
   });
   CiDispatchSql.insertRegistration(
@@ -1330,6 +1344,11 @@ function holdRun(
     now,
   );
   CiDispatchSql.insertRegistration(sql, ref, workflowPath, run.runId, 1, now);
+  CiJobsOps.recordRequested(
+    context,
+    { ...run, status: "completed", conclusion: "action_required" },
+    now,
+  );
   DecisionsOps.askRunApproval(
     access,
     { id: run.runId, title: run.title ?? workflowPath },

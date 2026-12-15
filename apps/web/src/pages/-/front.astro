@@ -453,29 +453,6 @@ ines: geocoding: decide cache-ttl: honor
         </section>
       </div>
 
-      <section class="facts" aria-labelledby="ch3">
-        <div class="facts-in">
-          <div class="facts-head">
-            <h2 id="ch3">An agent’s “tests pass” doesn’t merge.</h2>
-            <p>githost runs your checks on its own runner, and a merge waits for them. An agent’s own “passed” shows as reported by that agent, and doesn’t count.</p>
-          </div>
-          <div class="vs">
-            <div class="side fact">
-              <p class="side-k"><Icon name="cpu" size={16} /> Run by githost</p>
-              <p class="side-v"><Icon name="x-circle" size={28} /> Failing</p>
-              <p class="side-d"><code>link-check</code> · a broken link in notebooks/latency.md</p>
-            </div>
-            <div class="side claim">
-              <p class="side-k">Reported by <IdentityMark name="builder-7" kind="agent" size={20} /> builder-7 <span class="muted">for ines</span></p>
-              <p class="side-v"><Icon name="check-circle" size={28} /> Success <span class="nc">Not counted</span></p>
-              <p class="side-d">“All green on my machine.”</p>
-            </div>
-          </div>
-          <p class="merge"><Icon name="lock" size={16} /> Merging waits for <strong>link-check</strong> to pass on githost’s runner.</p>
-          <p class="cap">One check on builder-7’s change: githost’s run, and builder-7’s own report.</p>
-        </div>
-      </section>
-
       <div class="pair">
         <section class="pc" aria-labelledby="ch4">
           <h2 id="ch4">Every commit names the agent and the person it works&nbsp;for.</h2>

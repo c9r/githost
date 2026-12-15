@@ -2594,7 +2594,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:3597",
     check:
       "Runner may touch a job only if the job's run's CURRENT dispatch is the token's.",
-    system: "apps/repo/src/ci/ci-jobs-ops.ts:315",
+    system: "apps/repo/src/ci/ci-jobs-ops.ts:401",
     anchor: "!CiDispatchSql.registeredRun(sql, ref, runId, before.attempt)",
     status: "same",
     how: "[G-ci-48] Same since ci-attempts-1 (44973e164 in f8f82df5c): a registration names its attempt, a job report is refused (403) unless the dispatch registered that job's attempt, and a superseded attempt's own jobs answer cancel with no write and no token (line 195).",
@@ -2639,7 +2639,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:224",
     check:
       "Run registration: jobs 1..256, each {key,name,needs[]}, unique keys, permissions keys ⊂ JOB_PERMISSIONS with read/write, sha 40-hex, title cut 256.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:809",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:813",
     anchor: "const MAX_JOBS = 256;",
     status: "same",
     how: "[G-ci-52] Stricter; unknown permission keys silently dropped instead of 400.",
@@ -2663,7 +2663,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1686",
     check:
       "Superseded attempt's runner told to stop; finished job stays finished.",
-    system: "apps/repo/src/ci/ci-jobs-ops.ts:324",
+    system: "apps/repo/src/ci/ci-jobs-ops.ts:410",
     anchor:
       "if (before.attempt !== run.attempt) return { cancel: true, mint: null };",
     status: "same",
@@ -2676,7 +2676,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/internal.ts:169",
     check:
       "Runner's git door read-only: upload-pack only, repo in scope; workflows read at a 40-hex commit in scope (188-199)",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:780",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:784",
     anchor: "async function dispatchWorkflows(",
     status: "same",
     how: "[G-ci-55] Checkout path is the engine's grants (not this aspect).",
@@ -3204,7 +3204,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/plans/plans-ci.ts:22",
     check:
       "every completed run attempt is charged to the owner's monthly CI minutes, once by key, with 80%/100% notices.",
-    system: "apps/repo/src/ci/ci-jobs-ops.ts:276",
+    system: "apps/repo/src/ci/ci-jobs-ops.ts:362",
     anchor: "CiChargeOps.queueCharge(context, runId, run.attempt, now);",
     status: "different",
     how: "[G-ci-100] As strong for the reserve since ci-attempts-1 (a2d5a83ad in f8f82df5c): the transaction that completes an attempt queues its charge, sent to the payer's Tenant and applied once by its key (ci:<repo>:run:<run>:<attempt>), so admitCi sees the minutes. The 80%/100% notices are recorded once a period (usage-ops ciCharge) but not yet delivered (tenant-domain.ts: delivery lands with the event path); a notice refuses nothing.",

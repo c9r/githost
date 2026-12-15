@@ -251,6 +251,12 @@ void describe("merging a pull request on serve:system", () => {
         "pull_request.merge_commit_sha": mergedAt,
         "pull_request.merged_by.login": "ines",
       },
+      "workflow_run.requested": {
+        "workflow_run.head_sha": mergedAt,
+        "workflow_run.status": "queued",
+        "workflow_run.conclusion": null,
+        "workflow.path": ".github/workflows/ci.yml",
+      },
       "workflow_run.completed": {
         "workflow_run.head_sha": mergedAt,
         "workflow_run.conclusion": "success",
@@ -258,11 +264,22 @@ void describe("merging a pull request on serve:system", () => {
         "workflow_run.head_repository.full_name": "geo/atlas",
         "workflow.path": ".github/workflows/ci.yml",
       },
+      "workflow_job.queued": {
+        "workflow_job.name": "test",
+        "workflow_job.status": "queued",
+        "workflow_job.conclusion": null,
+        "workflow_job.completed_at": null,
+      },
       "workflow_job.completed": {
         "workflow_job.name": "test",
         "workflow_job.conclusion": "success",
       },
       "check_suite.completed": { "check_suite.head_sha": mergedAt },
+      "check_run.created": {
+        "check_run.name": "test",
+        "check_run.status": "queued",
+        "check_run.conclusion": null,
+      },
       "check_run.completed": {
         "check_run.name": "test",
         "check_run.check_suite.head_sha": mergedAt,
