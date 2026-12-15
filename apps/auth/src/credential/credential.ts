@@ -271,6 +271,16 @@ interface CredentialVerifyBody {
   readonly meter: Rate.Meter | null;
 }
 
+/**
+ * POST /service/credentials/verify, a front's one call for who is asking (git has no Account
+ * binding; the others use it too). The caller's service claim (purpose `verify`) is the bearer, and
+ * the raw credential rides in the body: a token, a session cookie's token, or an OAuth bearer. auth
+ * reads the account from the credential's tail and verifies it there (1 subrequest).
+ */
+interface CredentialServiceVerifyBody extends CredentialVerifyBody {
+  readonly credential: string;
+}
+
 /** Who a credential is: identity only, never authority (no site-admin; that's asked per call). */
 interface CredentialPrincipal {
   readonly accountId: number;
@@ -348,6 +358,7 @@ interface CredentialTokenList {
 export type {
   TokenView as View,
   CredentialVerifyBody as VerifyBody,
+  CredentialServiceVerifyBody as ServiceVerifyBody,
   CredentialPrincipal as Principal,
   CredentialViewer as Viewer,
   CredentialVerified as Verified,
