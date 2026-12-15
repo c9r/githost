@@ -129,6 +129,12 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
             // CI's dispatch: a commit's workflow files, read here so the runner fetches nothing
             // for a push without any (LANDING #107).
             "workflows" => Out::Json(200, workflows(&g, o)?),
+            // Repo's reads, which the gateway sent to /repos/:r/ (api.rs) and the port sends here,
+            // as every other code action (EngineDomain's /code). Never "merge": it writes a pack,
+            // and a code grant only reads (NOT_HERE in the tests).
+            "tags" => Out::Json(200, super::tags::tags(&g, o)?),
+            "dirs" => super::mirror::dirs(&g, o)?,
+            "mergeability" => api::mergeability(g, o)?,
             _ => Out::Json(404, json!({"error": "unknown action"})),
         })
     })() {
@@ -1390,6 +1396,58 @@ fn base64(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `CodeAction` names (apps/engine/src/engine.ts) that code::handle doesn't serve, each with
+    /// why. Adding a name to the union means an arm, or a line here.
+    const NOT_HERE: &[(&str, &str)] = &[
+        ("search", "its own route, /repos/:r/search/:op (main.rs)"),
+        ("merge", "writes a pack: needs a write-scoped grant checked here first, and has none"),
+        ("suggest", "writes a commit: the same as merge"),
+        ("rawdiff", "no caller in the new system yet: the gateway's /repos/:r/ only"),
+        ("hunks", "no caller in the new system yet: the gateway's /repos/:r/ only"),
+        ("tree-delta", "the mirror's, served by api::handle only"),
+        ("push-hooks", "receive-pack's, served by api::handle only"),
+    ];
+
+    /// Every name in the `CodeAction` union has an arm in code::handle or a reason in NOT_HERE: a
+    /// missing arm answers 404 "unknown action" to callers whose unit suites see only a fake engine
+    /// (dirs, mergeability and tags once did).
+    #[test]
+    fn every_code_action_has_an_arm_or_a_reason() {
+        let ts = include_str!("../../../apps/engine/src/engine.ts");
+        let start = ts.find("export type CodeAction =").expect("CodeAction in engine.ts");
+        let union = &ts[start + "export type CodeAction =".len()..];
+        let union = &union[..union.find(';').expect("CodeAction's end")];
+        let names: Vec<&str> = union.split('|').map(|s| s.trim().trim_matches('"')).filter(|s| !s.is_empty()).collect();
+        assert!(
+            names.iter().all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_lowercase() || c == '-')),
+            "CodeAction parsed as plain names: {names:?}"
+        );
+        assert!(names.contains(&"tree") && names.contains(&"dirs"), "read the union: {names:?}");
+        for (n, _) in NOT_HERE {
+            assert!(names.contains(n), "NOT_HERE names {n}, which CodeAction doesn't");
+        }
+        let cfg = Cfg {
+            data: std::env::temp_dir().join(format!("code-arms-{}", std::process::id())),
+            gateway: String::new(),
+            inbound: String::new(),
+            egress: String::new(),
+            grants: std::sync::Arc::default(),
+            fill: std::sync::Arc::default(),
+        };
+        // An empty repository and no params: each action may refuse its input, but none may be
+        // unknown.
+        let unknown = |n: &str| match handle(&cfg, n, br#"{"repo":"arms","packs":[]}"#) {
+            Out::Json(404, v) => v["error"] == "unknown action",
+            _ => false,
+        };
+        assert!(unknown("no-such-action"), "the check itself sees an unknown action");
+        let missing: Vec<&&str> = names.iter().filter(|n| !NOT_HERE.iter().any(|(m, _)| m == *n) && unknown(n)).collect();
+        let served: Vec<&&str> = NOT_HERE.iter().map(|(n, _)| n).filter(|n| !unknown(n)).collect();
+        std::fs::remove_dir_all(&cfg.data).ok();
+        assert!(missing.is_empty(), "CodeAction names with no arm in code::handle and no reason: {missing:?}");
+        assert!(served.is_empty(), "NOT_HERE names code::handle serves: {served:?}");
+    }
 
     #[test]
     fn patch_hl_follows_both_sides() {
