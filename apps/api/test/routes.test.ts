@@ -10,6 +10,7 @@ import * as Invitations from "@githost/rest/invitations";
 import * as Issues from "@githost/rest/issues";
 import * as Protection from "@githost/rest/protection";
 import * as Pulls from "@githost/rest/pulls";
+import * as ProvenanceRest from "@githost/rest/provenance";
 import * as RecordRest from "@githost/rest/record";
 import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
@@ -47,7 +48,7 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|PUT \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/activity|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?)$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|PUT \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/activity|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions)$/.test(
     key,
   );
 
@@ -115,6 +116,12 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     R_ + "/archived-refs/restore",
     PIN_ + "/archived-refs/restore",
     { archive: "refs/archive/heads/topic/19700101T000000Z-41" },
+  ],
+  [
+    "POST",
+    R_ + "/provenance/sessions",
+    PIN_ + "/provenance/sessions",
+    { commits: [SHA_], session: "https://claude.ai/code/session_01" },
   ],
 ];
 
@@ -574,6 +581,8 @@ describe("each route's subrequest bound", () => {
         3 + Archived.BOUNDS.archivedRefs,
       "POST /api/v3/repos/:owner/:repo/archived-refs/restore":
         3 + Archived.BOUNDS.restoreArchived,
+      "POST /api/v3/repos/:owner/:repo/provenance/sessions":
+        3 + ProvenanceRest.BOUNDS.attachSessions,
     });
     expect(
       Object.fromEntries(

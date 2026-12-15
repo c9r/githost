@@ -110,6 +110,8 @@ type ReceiveOutcome =
       readonly protect: readonly ProtectCheck[];
       readonly outside: readonly PathsOutside[];
       readonly forgotten: readonly string[];
+      /** Every commit in the pack (provenance's: the push brought them in). */
+      readonly commits: readonly string[];
     };
 
 /** RepoService → RepoDomain `POST /git/receive/commit`: what the engine answered, for the receive `id`. */

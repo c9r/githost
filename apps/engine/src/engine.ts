@@ -364,10 +364,19 @@ export interface CodeProvenance {
   } | null;
   /** Absent in a stranger's answer. */
   on_behalf_of?: { login: string; id: number | null } | null;
-  /** The pushing agent's creators, nearest first, ending at a person; [] for a person or a root agent. */
-  chain: { login: string; id: number; type: string }[];
+  /**
+   * The pushing agent's creators, nearest first, ending at a person; [] for a person, a root agent
+   * or a push with no chain recorded. Null where the Repo knows them by id only (`chain_ids`):
+   * a front names them, or answers null, never a shorter list.
+   */
+  chain: { login: string; id: number; type: string }[] | null;
+  /** The chain's account ids, as the push's seal named them ([] where there's none). */
+  chain_ids: number[];
   /** `trailer`: claimed by the commit; `squash`: carried into a squash; `push`: the pusher's own. */
-  sessions: { url: string; via: "trailer" | "squash" | "push" }[];
+  sessions: {
+    url: string;
+    via: "trailer" | "squash" | "push" | "api" | "rebase";
+  }[];
   origin?: string;
 }
 
