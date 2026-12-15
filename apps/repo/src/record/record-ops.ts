@@ -459,6 +459,38 @@ function rowOf(
 }
 
 /**
+ * The issue files a diff moved: each one it deletes is paired with one it adds (new to the index)
+ * that has the same title and body, which is what a move keeps. Read before the rows change; the
+ * diff's files are bounded by the engine's page, so this is too.
+ */
+function renamesOf(
+  sql: SqlStorage,
+  files: readonly CodeRecordFile[],
+  sha: string,
+  now: number,
+): void {
+  const added = files.filter(
+    (f): f is PresentFile =>
+      !("deleted" in f) &&
+      f.kind === "issue" &&
+      RecordSql.selectFileRow(sql, "record_files", f.path) === undefined,
+  );
+  if (added.length === 0) return;
+  const taken = new Set<string>();
+  for (const f of files) {
+    if (!("deleted" in f) || f.kind !== "issue") continue;
+    const was = RecordSql.selectFileRow(sql, "record_files", f.path);
+    if (was === undefined || was.kind !== "issue") continue;
+    const to = added.find(
+      (a) => !taken.has(a.path) && a.title === was.title && a.body === was.body,
+    );
+    if (to === undefined) continue;
+    taken.add(to.path);
+    RecordSql.insertRename(sql, f.path, to.path, sha, now);
+  }
+}
+
+/**
  * An issue's `parent:` value as a path from the root, resolved like a Markdown link from `path`:
  * "/x" from the root, else from the file's folder, `.` and `..` taken; a fragment or query left off.
  * Null without a value, or for one that climbs above the root.
@@ -979,6 +1011,7 @@ function applyIssues(
     const next = before ?? nextBefore(sql, i, schemaOf);
     // Who is told, read before the rows change: what each file names that it didn't.
     const tells = tellsOf(sql, i.files, people, schemaOf);
+    renamesOf(sql, i.files, i.built_from, now);
     // The decision feed's marks: each decision file the diff added, changed or deleted.
     const decisions: string[] = [];
     for (const f of i.files) {
@@ -1579,12 +1612,19 @@ function familyOf(
     parentPath === null
       ? null
       : parentRow === undefined || parentRow.kind !== "issue"
-        ? { path: parentPath, found: false, title: null, state: null }
+        ? {
+            path: parentPath,
+            found: false,
+            title: null,
+            state: null,
+            movedTo: movedTo(sql, parentPath),
+          }
         : {
             path: parentPath,
             found: true,
             title: parentRow.title,
             state: openOf(one(fileOf(parentRow).front[stateKey])),
+            movedTo: null,
           };
   const direct = RecordSql.selectChildIssues(sql, r.path, Record_.CHILDREN + 1);
   const subtree = RecordSql.selectSubtree(
@@ -1650,8 +1690,27 @@ function familyOf(
         due: c.due,
       })),
       lateMore: late.length > Record_.LATE,
+      stale: RecordSql.selectStaleChildren(
+        sql,
+        r.path,
+        Record_.STALE_PATHS,
+        Record_.SUBTREE_ROWS,
+      ),
     },
   };
+}
+
+/** Where a dangling link's issue went: its moves followed (at most MOVES) to a file the index has. */
+function movedTo(sql: SqlStorage, path: string): string | null {
+  let at = path;
+  for (let n = 0; n < Record_.MOVES; n++) {
+    const next = RecordSql.selectRenamedTo(sql, at);
+    if (next === undefined || next === path) return null;
+    if (RecordSql.selectFileRow(sql, "record_files", next) !== undefined)
+      return next;
+    at = next;
+  }
+  return null;
 }
 
 /** The stored summary's issue folder; null without a pass or with issues turned off. */

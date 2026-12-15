@@ -300,6 +300,8 @@ interface ParentRef {
   readonly found: boolean;
   readonly title: string | null;
   readonly state: "open" | "closed" | null;
+  /** A dangling link: where the issue at `path` was moved to (record_renames), else null. */
+  readonly movedTo: string | null;
 }
 
 /** One of an issue's direct children. */
@@ -333,6 +335,11 @@ interface Children {
     readonly due: string;
   }[];
   readonly lateMore: boolean;
+  /** Issues whose `parent:` still names a path this issue was moved from: "update N links". */
+  readonly stale: {
+    readonly count: number;
+    readonly paths: readonly string[];
+  };
 }
 
 /**
@@ -625,6 +632,9 @@ const PAGE_COMMENTS = 100;
 const CHILDREN = 50;
 const LATE = 20;
 const SUBTREE_ROWS = 1000;
+/** The moves a dangling link is followed through, and the stale links an issue lists. */
+const MOVES = 8;
+const STALE_PATHS = 20;
 const PAGE_FILES = 100;
 /** Projects one GET /record/projects lists (the gateway's PROJECTS_PAGE). */
 const PROJECTS_PAGE = 100;
@@ -719,6 +729,8 @@ export {
   CHILDREN,
   LATE,
   SUBTREE_ROWS,
+  MOVES,
+  STALE_PATHS,
   COLUMN_MOVES,
   PAGE_CARDS,
   OUTSIDE_COLUMNS,
