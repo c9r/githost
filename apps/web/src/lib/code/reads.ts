@@ -14,11 +14,12 @@
 import type {
   CodeActions,
   CodeBranches,
-  CodeResult,
   CodeStreams,
 } from "@githost/engine/contract";
 import type {
   CodeClient,
+  CodeFailed,
+  CodeStreamed,
   Refused,
   RepoName,
   SurfaceAccess,
@@ -79,6 +80,8 @@ export interface CodeReadDeps {
   joins: CodeJoins;
   /** This host's public origin: which noreply addresses are its own. */
   origin: string;
+  /** The request carried a session: what it reads may be private, so no shared cache keeps it. */
+  session: boolean;
 }
 
 /** `owner/name` as the pages name a repository; a bare name is the acceptance org's. */
@@ -92,12 +95,17 @@ export function repoName(handle: string): RepoName {
 /** A refusal or a non-2xx answer, as the pages' callers read errors (lib/api.ts ApiError). */
 function refusal(r: Refused): never {
   if (r.refused === "grant-stale") throw new GrantStale(r.message);
-  const status =
-    r.refused === "auth" ? 401 : r.refused === "forbidden" ? 403 : 404;
-  throw new ApiError(status, r.message);
+  // `auth` is git's cue to send credentials. A page says only "not found" to a signed-out reader,
+  // so a private repository's pages and raw bytes don't tell whether they exist.
+  if (r.refused === "forbidden") throw new ApiError(403, r.message);
+  throw new ApiError(
+    404,
+    r.refused === "not-found" ? r.message : "repository not found",
+  );
 }
 
-const isRefused = (r: CodeResult | Refused): r is Refused => "refused" in r;
+const isRefused = <T extends object>(r: T | Refused): r is Refused =>
+  "refused" in r;
 
 /** The engine's refusals say `{error}`, the Repo DO's `{message}`. */
 function messageOf(value: unknown): string {
@@ -109,28 +117,27 @@ function messageOf(value: unknown): string {
   return "code read failed";
 }
 
+/** An action that couldn't answer; a timeout's 422 keeps its cap and counts, which a page can say. */
+function failed(f: CodeFailed): never {
+  const body: Record<string, unknown> =
+    typeof f.value === "object" && f.value !== null ? { ...f.value } : {};
+  throw new ApiError(f.status, messageOf(f.value), body);
+}
+
 async function json<A extends keyof CodeActions>(
   d: CodeReadDeps,
   repo: string,
   action: A,
   params: CodeActions[A]["params"],
 ): Promise<CodeActions[A]["answer"]> {
-  const r = await d.client.read(d.access, {
+  const r = await d.client.read<A>(d.access, {
     repo: repoName(repo),
     action,
     params,
   });
   if (isRefused(r)) refusal(r);
-  if (r.kind !== "json")
-    throw new ApiError(502, `code ${action} answered a stream`);
-  if (r.status < 200 || r.status > 299) {
-    // A timeout's 422 carries its cap and counts, which a page can say.
-    const body: Record<string, unknown> =
-      typeof r.value === "object" && r.value !== null ? { ...r.value } : {};
-    throw new ApiError(r.status, messageOf(r.value), body);
-  }
-  // The answer's type is the contract's for this action (engine.ts CodeActions); /code is typed by it.
-  return r.value as CodeActions[A]["answer"];
+  if (!r.ok) failed(r);
+  return r.value;
 }
 
 async function stream<A extends keyof CodeStreams>(
@@ -138,16 +145,14 @@ async function stream<A extends keyof CodeStreams>(
   repo: string,
   action: A,
   params: CodeStreams[A],
-): Promise<Extract<CodeResult, { kind: "stream" }>> {
-  const r = await d.client.read(d.access, {
+): Promise<CodeStreamed> {
+  const r = await d.client.stream<A>(d.access, {
     repo: repoName(repo),
     action,
     params,
   });
   if (isRefused(r)) refusal(r);
-  if (r.kind === "json") throw new ApiError(r.status, messageOf(r.value));
-  if (r.status < 200 || r.status > 299)
-    throw new ApiError(r.status, `code ${action} failed`);
+  if (!r.ok) failed(r);
   return r;
 }
 
@@ -338,7 +343,11 @@ export function codeReads(d: CodeReadDeps) {
       const { head, size } = await readCapped(s.body, s.size, INLINE);
       return blobOut(q.path, s.oid, head, size);
     },
-    /** A file's raw bytes, streamed, as nothing that can run (shape.ts rawHeaders). */
+    /**
+     * A file's raw bytes, streamed, as nothing that can run (shape.ts rawHeaders). Its route answers
+     * these bytes and nothing else: it never sets, refreshes or drops a cookie, and never redirects
+     * into the app (plat-d1), whatever the middleware does for pages.
+     */
     raw: async (
       r: string,
       q: { ref?: string | undefined; path: string },
@@ -346,7 +355,7 @@ export function codeReads(d: CodeReadDeps) {
       const s = await stream(d, r, "blob", given({ ref: q.ref, path: q.path }));
       if (s.body === null)
         throw new ApiError(502, "code blob answered no body");
-      return rawResponse(s.body, q.path, s.oid);
+      return rawResponse(s.body, q.path, s.oid, d.session);
     },
     highlight: async (
       r: string,
