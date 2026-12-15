@@ -300,6 +300,18 @@ function parseResult(v: unknown): JobResult {
               objects: value.objects,
               bytes: value.bytes,
               deduplicated: count(value.deduplicated) ? value.deduplicated : 0,
+              extras: Array.isArray(value.extras)
+                ? value.extras.map((x: unknown) =>
+                    isRecord(x) &&
+                    typeof x.key === "string" &&
+                    count(x.objects) &&
+                    count(x.bytes)
+                      ? { key: x.key, objects: x.objects, bytes: x.bytes }
+                      : bad(
+                          "a rewrite's extras name their key, objects and bytes",
+                        ),
+                  )
+                : bad("a rewrite's report lists its extras"),
             },
           };
     case "scan":
