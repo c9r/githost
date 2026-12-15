@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, describe, it } from "node:test";
 import { servePort } from "../port.ts";
-import { claimFirstAdmin, claimIdp } from "../signin/claim.ts";
+import { claimFirstAdminSession, claimIdp } from "../signin/claim.ts";
 import {
   countSubrequests,
   describeCount,
@@ -50,6 +50,8 @@ void describe("an agent makes, runs and retires another", () => {
   let base = "";
   let log = "";
   let person = "";
+  /** The same person, signed in: only so may they make a token. */
+  let signedIn = "";
   let runner = "";
   let lead = "";
   let worker = "";
@@ -242,7 +244,11 @@ void describe("an agent makes, runs and retires another", () => {
       });
     });
     ok(ready, "serve exited before ready:\n" + log.slice(-4000));
-    person = await claimFirstAdmin(base, code, PERSON);
+    ({ token: person, session: signedIn } = await claimFirstAdminSession(
+      base,
+      code,
+      PERSON,
+    ));
     for (const name of ["shop", "notes"])
       await rest("POST", "/api/v3/user/repos", person, { name, private: true });
     runner = String(
@@ -516,7 +522,7 @@ void describe("an agent makes, runs and retires another", () => {
       inbox(
         String(
           field(
-            await rest("POST", "/api/v3/user/tokens", person, {
+            await rest("POST", "/api/v3/user/tokens", signedIn, {
               name: "reads " + JSON.stringify(permissions),
               permissions,
               repositories: "all",
