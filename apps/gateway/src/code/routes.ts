@@ -395,6 +395,13 @@ async function route(
       ...(a === "blob" ? { head: INLINE + 1 } : {}),
     });
     if (res.status === 404) fail(404, "file not found");
+    // Past 100 MB (from the object's header, never inflated): raw refuses; blob has no content.
+    if (res.status === 413) {
+      const big = await res.json<{ size: number; oid: string }>();
+      if (a === "raw")
+        fail(413, "file too large: raw reads files up to 100 MB");
+      return json(blobOut(path, big.oid, new Uint8Array(), big.size));
+    }
     if (!res.ok) fail(502, "engine error");
     const oidHdr = res.headers.get("x-githost-oid") ?? "";
     if (a === "raw") return rawResponse(res.body, path, oidHdr);
