@@ -783,6 +783,9 @@ fn store_pack(cfg: &Cfg, repo: &str, o: &Value, tips: &[ObjectId], common: &[Obj
     let bytes = std::fs::metadata(&path)?.len();
     super::upload(cfg, key, &path)?;
     let indexed = super::index_into(cfg, repo, &mut std::io::BufReader::new(std::fs::File::open(&path)?))?;
+    if let Some(i) = &indexed.index_path {
+        super::ranged::store_index(cfg, key, i);
+    }
     super::record(cfg, repo, key, &indexed)?;
     Ok(json!({"key": key, "objects": indexed.index.num_objects, "bytes": bytes}))
 }

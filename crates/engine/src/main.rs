@@ -58,6 +58,7 @@ mod rawdiff;
 mod session;
 mod overlap;
 mod pushhooks;
+mod ranged;
 mod record;
 mod config;
 mod mirror;
@@ -1351,6 +1352,23 @@ impl std::fmt::Display for Filled {
     }
 }
 
+/// Take the listed packs this process already has into `repo`'s cache: those it received and staged,
+/// and a fork's owner's. The caller holds the repository's packs in use.
+fn adopt_local(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<()> {
+    for k in keys.iter().filter(|k| !cached(cfg, repo, k)) {
+        // Being filled whole: that fill marks it, and a push doesn't wait for it.
+        let lock = fill_lock(cfg, repo, k);
+        let Ok(_g) = lock.try_lock() else { continue };
+        if cached(cfg, repo, k) || reclaim::tombstone(cfg, repo, k).exists() || marker(cfg, repo, k).exists() {
+            continue;
+        }
+        if !(valid_key(k, repo) && adopt_staged(cfg, repo, k)?) {
+            forks::link_from_owner(cfg, repo, k)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], filled: &mut Filled) -> Res<Using> {
     let using = Using::new(cfg, repo);
     if keys.iter().all(|k| cached(cfg, repo, k)) {
@@ -1398,6 +1416,7 @@ pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], fille
     Ok(using)
 }
 
+#[derive(Default)]
 struct ReceiveReq {
     /// The request body's declared length, if any (the pack's length follows from it).
     body_len: Option<u64>,
@@ -1599,6 +1618,8 @@ fn read_commands(body: &mut dyn Read) -> Res<githost_wire::Commands> {
 struct Found {
     /// Every object referenced from inside the pack, sorted and deduplicated.
     refs: Vec<ObjectId>,
+    /// Those a commit's parents or a tag name: the rest are trees and blobs.
+    links: std::collections::HashSet<ObjectId>,
     commits: Vec<String>,
     /// Distinct valid `Agent-Session` trailer URLs of the commits (the first `MAX_DISTINCT` in
     /// sort order, held as a bounded set while traversing), whether more were left out, and the
@@ -1616,13 +1637,14 @@ fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
     let idx = gix_pack::index::File::at(idx_path, gix::hash::Kind::Sha1)?;
     let pack = gix_pack::data::File::at(data_path, gix::hash::Kind::Sha1)?;
     let refs = Arc::new(Mutex::new(Vec::<ObjectId>::new()));
+    let links = Arc::new(Mutex::new(std::collections::HashSet::<ObjectId>::new()));
     let commits = Arc::new(Mutex::new(Vec::<String>::new()));
     let failed = Arc::new(Mutex::new(None::<String>));
     // At most MAX_DISTINCT + 1 URLs at any time (the largest is dropped past it), so memory is
     // flat in the number of commits, and which ones are kept doesn't depend on thread order.
     let sessions = Arc::new(Mutex::new((session::Distinct::default(), 0usize)));
     let processor = {
-        let (refs, commits, failed, sessions) = (refs.clone(), commits.clone(), failed.clone(), sessions.clone());
+        let (refs, links, commits, failed, sessions) = (refs.clone(), links.clone(), commits.clone(), failed.clone(), sessions.clone());
         let mut local = Vec::<ObjectId>::new();
         move |kind: Kind, data: &[u8], entry: &gix_pack::index::Entry, _: &dyn gix::progress::Progress| {
             local.clear();
@@ -1632,6 +1654,7 @@ fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
                 (Kind::Commit, Ok(gix::objs::ObjectRef::Commit(c))) => {
                     local.push(c.tree());
                     local.extend(c.parents());
+                    links.lock().unwrap().extend(c.parents());
                     commits.lock().unwrap().push(entry.oid.to_string());
                     let (found, ignored) = session::trailers(c.message);
                     if !found.is_empty() || ignored > 0 {
@@ -1645,7 +1668,10 @@ fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
                 (Kind::Tree, Ok(gix::objs::ObjectRef::Tree(t))) => {
                     local.extend(t.entries.iter().filter(|e| !e.mode.is_commit()).map(|e| e.oid.to_owned()));
                 }
-                (Kind::Tag, Ok(gix::objs::ObjectRef::Tag(t))) => local.push(t.target()),
+                (Kind::Tag, Ok(gix::objs::ObjectRef::Tag(t))) => {
+                    local.push(t.target());
+                    links.lock().unwrap().insert(t.target());
+                }
                 _ => {
                     failed.lock().unwrap().get_or_insert_with(|| format!("bad {kind} {}", entry.oid));
                     return Ok(());
@@ -1676,10 +1702,11 @@ fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
     let mut refs = std::mem::take(&mut *refs.lock().unwrap());
     refs.sort_unstable();
     refs.dedup();
+    let links = std::mem::take(&mut *links.lock().unwrap());
     let commits = std::mem::take(&mut *commits.lock().unwrap());
     let (sessions, sessions_ignored) = std::mem::take(&mut *sessions.lock().unwrap());
     let sessions_truncated = sessions.truncated;
-    Ok(Found { refs, commits, sessions: sessions.into_vec(), sessions_truncated, sessions_ignored })
+    Ok(Found { refs, links, commits, sessions: sessions.into_vec(), sessions_truncated, sessions_ignored })
 }
 
 /// The indexes of every live (accepted) pack of a repository.
@@ -1761,9 +1788,14 @@ fn has_workflows(db: impl Find, id: &gix::oid) -> Res<bool> {
 /// older history. Only then is the pack stored in R2.
 fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res<ReceiveRes> {
     let t0 = std::time::Instant::now();
-    let _using = ensure_packs(cfg, repo, &r.packs)?;
+    // Only what this process already has is taken into the cache here; a pack it lacks is read from
+    // R2 by range (ranged.rs), never filled for a push.
+    let _using = Using::new(cfg, repo);
+    adopt_local(cfg, repo, &r.packs)?;
+    let gateway = ranged::Gateway(cfg);
+    let away = if r.packs.iter().all(|k| cached(cfg, repo, k)) { None } else { Some(ranged::Store::new(ranged::open(cfg, repo, &r.packs)?, &gateway)) };
     sweep_staging(cfg, repo);
-    timing!("receive {repo}: ensure {:?}", t0.elapsed());
+    timing!("receive {repo}: packs ready {:?}", t0.elapsed());
     let mut body = BufReader::with_capacity(1 << 20, body);
     std::io::copy(&mut (&mut body).take(r.skip), &mut std::io::sink())?;
     let mut header = Vec::with_capacity(12);
@@ -1834,6 +1866,11 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
         new_pack = Some((r.key.clone(), o, put));
     }
     let t1 = t0.elapsed();
+    // Its index goes up beside it, for the cold receives that will read the pack by range.
+    let index_put = new_pack.as_ref().and_then(|(key, o, _)| {
+        let (cfg, key, idx) = (cfg.clone(), key.clone(), o.index_path.clone()?);
+        Some(std::thread::spawn(move || ranged::store_index(&cfg, &key, &idx)))
+    });
     // Not streamed (no declared length, or over one put): the staged file goes up during the check.
     if let Some((key, o, put @ None)) = &mut new_pack {
         if let Some(data) = o.data_path.clone() {
@@ -1856,8 +1893,12 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     let mut carried_by = Vec::new();
     let checked = (|| -> Res<Vec<TipInfo>> {
         // `live`: every accepted pack. `new`: the staged pack alone (self-contained: no-thin).
-        let live = odb(cfg, repo)?;
-        let live_idx = live_indexes(cfg, repo, &r.packs)?;
+        let cache = odb(cfg, repo)?;
+        let cache_idx = if away.is_some() { Vec::new() } else { live_indexes(cfg, repo, &r.packs)? };
+        let (live, live_idx): (&dyn ranged::Live, Vec<&gix_pack::index::File>) = match &away {
+            Some(s) => (s, s.packs.iter().map(|p| &p.idx).collect()),
+            None => (&cache, cache_idx.iter().collect()),
+        };
         let new_idx = match &new_pack {
             Some((_, o, _)) => Some(gix_pack::index::File::at(o.index_path.as_ref().ok_or("no index path")?, gix::hash::Kind::Sha1)?),
             None => None,
@@ -1907,10 +1948,10 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             // A pack with duplicates is never streamed, so it needs no cut.
             if duplicates == 0 {
                 let tc = std::time::Instant::now();
-                let both = protect::Both { live: &live, new: new.as_ref() };
+                let both = protect::Both { live, new: new.as_ref() };
                 let ids: Vec<ObjectId> = commits.iter().filter_map(|c| ObjectId::from_hex(c.as_bytes()).ok()).collect();
                 // Informational: a fault here only leaves the pack to the engine's fetches.
-                cut = cut::cut(&both, |id| idx.lookup(id).is_some(), &found.refs, &ids).unwrap_or_else(|e| {
+                cut = cut::cut(&both, |id| idx.lookup(id).is_some(), &found.refs, &found.links, &ids).unwrap_or_else(|e| {
                     eprintln!("receive {repo}: cut: {e}");
                     None
                 });
@@ -1922,17 +1963,14 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
         }
         let mut buf = Vec::new();
         let mut tips = Vec::new();
-        let db = protect::Both { live: &live, new: new.as_ref() };
+        let db = protect::Both { live, new: new.as_ref() };
         for tip in &r.tips {
             let id = ObjectId::from_hex(tip.as_bytes())?;
             let find = |id: &gix::oid, buf: &mut Vec<u8>| -> Res<(Kind, Option<ObjectId>)> {
                 if !stored(id) {
                     return Err(format!("missing object {id}").into());
                 }
-                let o = match live.try_find(id, buf)? {
-                    Some(o) => o,
-                    None => new.as_ref().and_then(|n| n.try_find(id, buf).ok().flatten()).ok_or_else(|| format!("missing object {id}"))?,
-                };
+                let o = db.try_find(id, buf)?.ok_or_else(|| format!("missing object {id}"))?;
                 let target = if o.kind == Kind::Tag { Some(o.decode()?.into_tag().ok_or("bad tag")?.target()) } else { None };
                 Ok((o.kind, target))
             };
@@ -2021,10 +2059,17 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             });
             timing!("receive {repo}: paths of {} tips in {:?}", paths.len(), tp.elapsed());
         }
+        if let Some(e) = away.as_ref().and_then(|s| s.failure()) {
+            return Err(e.into());
+        }
         used = relied.take().into_iter().filter_map(|p| r.packs.get(p).cloned()).collect();
         Ok(tips)
     })();
     timing!("receive {repo}: {} objects, index {:?}, check {:?}", res.objects, t1, t0.elapsed() - t1);
+    if let Some(s) = &away {
+        let (gets, bytes) = s.cost();
+        eprintln!("receive {repo}: checked in {:?}, with {gets} ranged gets of {bytes} bytes", t0.elapsed() - t1);
+    }
     let stage = staging(cfg, repo, &r.key);
     // The upload, started while the pack arrived or during the check, finishes here. A streamed
     // put that failed is retried once from the staged file.
@@ -2047,6 +2092,10 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             None => upload(cfg, key, o.data_path.as_ref().ok_or("no pack path")?),
         }
     };
+    // Ended before anything below moves the staged index or deletes the two.
+    if let Some(put) = index_put {
+        put.join().ok();
+    }
     match (checked, new_pack) {
         (Ok(tips), Some((key, o, put))) if duplicates < o.index.num_objects => {
             // New objects: stored in R2; the pack stays staged until a later request's live pack
@@ -3069,6 +3118,7 @@ fn store_counts(cfg: &Cfg, repo: &str, key: &str, db: &gix::odb::Handle, counts:
         }
         return Err(e);
     }
+    ranged::store_index(cfg, key, &pack_dir.join(format!("pack-{name}.idx")));
     record(cfg, repo, key, &o)?;
     Ok((o, bytes, Stored { written, uploaded: at.elapsed(), entries }))
 }
