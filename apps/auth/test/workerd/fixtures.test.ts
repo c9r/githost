@@ -15,6 +15,7 @@ import { holder } from "./money.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
 import * as Ledger from "../../src/budget/ledger.ts";
 import * as LedgerSql from "../../src/budget/ledger-sql.ts";
+import * as SessionSql from "../../src/session/session-sql.ts";
 import type * as Session from "../../src/session/session.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
 import { env, runInDurableObject } from "cloudflare:test";
@@ -63,6 +64,19 @@ const PORTED = new Set([
   "DELETE /service/signin/invites/:email",
   "GET /service/signin/identities",
   "DELETE /service/signin/identities/:provider/:subject",
+  "POST /session",
+  "DELETE /session",
+  "PUT /session/goal",
+  "PUT /session/role",
+  "POST /session/wake",
+  "POST /session/undo",
+  "GET /session",
+  "GET /session/list",
+  "GET /session/token",
+  "POST /session/moved",
+  "POST /session/wake-check",
+  "POST /session/heard",
+  "PUT /session/listed",
   "POST /session/usage",
   "GET /budget",
   "PUT /budget/children/:id",
@@ -85,8 +99,6 @@ const PORTED = new Set([
 
 /** A fixture waiting on another aspect's port, by name, with why. */
 const WAITING: Readonly<Record<string, string>> = {
-  "an agent asks who it is: its account, session and budget":
-    "an agent's session and budget come with their aspects",
   "the sign-in page's info, to anyone":
     "the instance's plans come with the plan aspect",
 };
@@ -157,6 +169,28 @@ const personsRunner = async (): Promise<void> => {
   await storeRunner("person", false);
 };
 
+/** The agent's session `s1` on the person's runner `r1`, starting. */
+const agentsSession = async (): Promise<void> => {
+  await runInDurableObject(stubOf("agent"), (_instance, state) => {
+    SessionSql.insert(
+      state.storage.sql,
+      {
+        accountId: ACCOUNTS.agent,
+        id: "s1",
+        runner: "r1",
+        runnerOwnerId: ACCOUNTS.person,
+        startedBy: ACCOUNTS.person,
+        goal: null,
+        message: null,
+        renews: null,
+        resumes: null,
+        metered: false,
+      },
+      Date.now(),
+    );
+  });
+};
+
 /** What a fixture's world has beyond the usual, by name. */
 const SETUP: Readonly<Record<string, () => Promise<void>>> = {
   "a person lists their runners": personsRunner,
@@ -165,6 +199,10 @@ const SETUP: Readonly<Record<string, () => Promise<void>>> = {
   "a capacity past 64 is refused": personsRunner,
   "a person removes their runner": personsRunner,
   "the owner's one runner is picked, though it hasn't been seen": personsRunner,
+  "an agent's person owner starts its session": personsRunner,
+  "an agent tells its owner its compact state": personsRunner,
+  "the session-moved consumer applies a move": agentsSession,
+  "an agent reports a turn's usage": agentsSession,
   "an administrator reads the sign-in settings": async () => {
     await seedSignIn(
       "INSERT INTO settings (key, value) VALUES ('verifiedEmail', 'true'), ('claimed', ?)",
@@ -183,6 +221,16 @@ const SETUP: Readonly<Record<string, () => Promise<void>>> = {
   "an agent can't hand a child more than it has left": async () => {
     await holder(ACCOUNTS.agent + 1, 0, ACCOUNTS.agent);
     await seedLedger(personGave(1_000_000));
+  },
+  "a budget gets back what a retired agent didn't spend": async () => {
+    await seedLedger(personGave(5_000_000), {
+      id: "open:1",
+      kind: "open",
+      at: Date.now() + 1,
+      microUsd: -2_000_000,
+      agentId: ACCOUNTS.agent + 1,
+      byId: ACCOUNTS.agent,
+    });
   },
   "a person lists their identities": monaOnGitHub,
   "unlinking the last way in is refused": monaOnGitHub,

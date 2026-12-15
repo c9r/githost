@@ -171,6 +171,23 @@ async function principalSeal(
   });
 }
 
+/** Runner claims for `runner` of `owner`'s, as POST /runner/verify mints them, signed now. */
+async function runnerSeal(
+  runner: string,
+  owner: FixtureAccount,
+): Promise<string> {
+  const key = await importSigningKey(inject("rings").principal, {
+    iss: "auth",
+    ring: "principal",
+  });
+  return await signClaims(key, {
+    sub: { kind: "runner", runner, owner: ACCOUNTS[owner], queues: [runner] },
+    aud: ["repo", "auth"],
+    exp: Date.now() + 60_000,
+    rid: "test",
+  });
+}
+
 /**
  * Put a stored token into an account's own rows, as its routes would make it, and give its text.
  * `tokenId` names it (a fixture's path may).
@@ -314,7 +331,7 @@ async function authorizationOf(
     case "raw":
       return "Bearer " + (await rawToken(caller.as, caller.token, called));
     case "runner":
-      throw new Error("not replayed yet: a runner caller");
+      return "Bearer " + (await runnerSeal(caller.runner, caller.owner));
   }
 }
 
@@ -542,6 +559,7 @@ function matched(value: unknown, fields: readonly string[]): unknown {
 
 export type { AnyFixture };
 export {
+  runnerSeal,
   WORLD,
   construct,
   makeWorld,

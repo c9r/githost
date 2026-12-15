@@ -363,7 +363,8 @@ interface CredentialRunnerSeal {
 
 /**
  * A runner's seal (lib's ClaimsRunner), the one place it is minted: addressed to repo, whose
- * RunnerQueue it calls, naming its own queue only. Its expiry is this object's clock plus CLAIMS_MS.
+ * RunnerQueue it calls, and to auth, whose session token and transcript routes it calls, naming its
+ * own queue only. Its expiry is this object's clock plus CLAIMS_MS.
  */
 async function sealRunner(
   context: Account.Context,
@@ -382,7 +383,8 @@ async function sealRunner(
         owner: params.owner,
         queues: [params.runner],
       },
-      aud: ["repo"],
+      // repo's RunnerQueue, and auth's own session token and transcript routes.
+      aud: ["repo", "auth"],
       exp: params.now + CLAIMS_MS,
       rid: params.rid,
     },
