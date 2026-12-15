@@ -2,6 +2,7 @@
 // would be (contents:write on the ref; a create, or a force over the tip there now), then one
 // transaction re-reads the kept tip and the ref and moves it with RefsSql.apply. What the restore
 // replaces is kept in turn, so a restore is undone the same way.
+import * as IssuesClosing from "../issues/issues-closing.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
@@ -37,8 +38,18 @@ function applyRefs(
   // A branch that moved (or was deleted) recomputes its pulls' mergeability and rebuilds (or, when
   // deleted, clears) its merge queue (MergeQueueOps.baseMoved); the queue's own refs aren't bases.
   const byName = new Map(commands.map((c) => [c.name, c]));
+  const defaultRef = HEADS + access.context.entity.defaultBranch;
   for (const r of results) {
     const c = byName.get(r.name);
+    // The default branch moved (not created or deleted): what it gained may close issues.
+    if (
+      r.ok &&
+      c !== undefined &&
+      r.name === defaultRef &&
+      c.old !== ZERO_OID &&
+      c.new !== ZERO_OID
+    )
+      IssuesClosing.armClosing(access, write.by, c.old, c.new, now);
     if (
       r.ok &&
       c !== undefined &&
