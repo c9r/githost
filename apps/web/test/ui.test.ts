@@ -317,9 +317,9 @@ void describe("server rendering", () => {
       headers: { cookie: `githost_session=${SESSION}` },
     });
     const html = await res.text();
-    // identify, the unread count; the merged reviews and events, the feed marker; their people and
-    // repositories; the conflicting pull request's merge box.
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "8");
+    // identify, the unread count; the merged reviews and events, the feed marker, the decisions
+    // asked; their people and repositories; the conflicting pull request's merge box.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "9");
     const section = (id: string) =>
       html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
     // Approved by the viewer at its current head, clean: theirs to merge, not to review again.
@@ -327,7 +327,21 @@ void describe("server rendering", () => {
       section("ready-h"),
       /Parse quoted fields[\s\S]*Merge<span class="sr-only"[^>]*> Parse quoted fields/,
     );
-    assert.doesNotMatch(section("await-h"), /Parse quoted fields/);
+    assert.doesNotMatch(
+      section("await-h"),
+      /Review<span class="sr-only"[^>]*> on Parse quoted fields/,
+    );
+    // A decision file asked of the viewer, on the Inbox's feed, and a merge held for them, which
+    // links to its pull request and names its asker from the directory.
+    assert.match(
+      section("await-h"),
+      /href="\/acceptance\/atlas\/[^"]*csv-dialect[^"]*"[^>]*>Which CSV dialect do we parse\?<[\s\S]*Asked by[\s\S]*Grace Hopper[\s\S]*parser[\s\S]*RFC 4180 or Excel[\s\S]*recommends RFC 4180/,
+    );
+    assert.match(
+      section("await-h"),
+      /href="\/acceptance\/atlas\/pull\/3"[^>]*>Merge Parse quoted fields<[\s\S]*?Asked by[\s\S]*?ada\/builder-1/,
+    );
+    assert.doesNotMatch(section("await-h"), /Showing the/);
     // A conflict's paths come from its merge box: the first kept, and how many more.
     assert.match(
       section("blocked-h"),
