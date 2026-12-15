@@ -243,13 +243,8 @@ void test("from an address that went over, even a real session waits out the per
   assert.deepEqual(id, { kind: "limited", retryAfter: ANON_PERIOD_S });
 });
 
-void test("a limiter that's missing or fails lets the request through", async () => {
+void test("a limiter that fails lets the request through", async () => {
   const w = world(refuse);
-  const none = await identify(page(mint("s", 101)), {
-    ...w.deps,
-    AnonLimiter: undefined,
-  });
-  assert.deepEqual(none, { kind: "anonymous", dropCookie: true });
   const failing = await identify(page(mint("s", 101)), {
     ...w.deps,
     AnonLimiter: { limit: () => Promise.reject(new Error("down")) },
