@@ -1,0 +1,152 @@
+// The credential aspect's routes (routes.ts): verify, web sessions and personal tokens. The edge has
+// checked each caller against its row; these check the rest against the Account's own rows.
+import { HttpError } from "@githost/lib/http-error";
+import type * as Account from "../account/account.ts";
+import * as AccountOps from "../account/account-ops.ts";
+import * as CredentialOps from "./credential-ops.ts";
+import * as CredentialSql from "./credential-sql.ts";
+
+const badCredentials = (): HttpError =>
+  new HttpError({
+    status: 401,
+    type: "bad_credentials",
+    message: "Bad credentials",
+  });
+
+/** The raw credential an exchange route was called with (the edge let nothing else through). */
+function credentialOf(access: Account.ContextAccess): string {
+  if (access.caller.kind !== "raw") throw badCredentials();
+  return access.caller.credential;
+}
+
+/** POST /verify: the bearer to a principal seal for `aud`, charging the request's meter. */
+async function postVerify(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const credential = credentialOf(access);
+  const body = CredentialOps.parseVerifyBody(
+    await AccountOps.readJson(request),
+  );
+  return AccountOps.json(
+    await CredentialOps.verify(access.context, {
+      ...body,
+      credential,
+      now: Date.now(),
+    }),
+  );
+}
+
+/** POST /sessions: sign in with a full personal token. */
+async function postSessions(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(
+    await CredentialOps.signIn(
+      access.context,
+      credentialOf(access),
+      Date.now(),
+    ),
+    201,
+  );
+}
+
+/** POST /sessions/oidc: a session for the person auth's sign-in resolved to this account. */
+async function postSessionsOidc(
+  access: Account.ContextAccess,
+): Promise<Response> {
+  const { entity } = access.context;
+  if (entity.type !== "User")
+    throw new HttpError({
+      status: 404,
+      type: "not-a-person",
+      message: "Only a person signs in",
+    });
+  if (entity.revokedAt !== null || entity.retiredAt !== null)
+    throw new HttpError({
+      status: 403,
+      type: "revoked",
+      message: "The account is revoked",
+    });
+  return AccountOps.json(
+    await CredentialOps.openSession(access.context, null, Date.now()),
+    201,
+  );
+}
+
+/** DELETE /sessions/current: sign out with the session's own token. */
+async function deleteSessionCurrent(
+  access: Account.ContextAccess,
+): Promise<Response> {
+  await CredentialOps.endSession(access.context, credentialOf(access));
+  return new Response(null, { status: 204 });
+}
+
+/** GET /tokens: the live tokens, to the account itself, its person owner or an administrator. */
+async function getTokens(access: Account.ContextAccess): Promise<Response> {
+  await AccountOps.requireSelfOwnerOrAdmin(access);
+  const { context } = access;
+  const page = CredentialSql.list(
+    context.sql,
+    context.entity.accountId,
+    Date.now(),
+  );
+  return AccountOps.json({
+    tokens: page.tokens.filter((t) => t.kind === "p").map(CredentialOps.viewOf),
+    more: page.more,
+  });
+}
+
+/**
+ * POST /tokens: a personal token, for the account itself, its person owner or an administrator; or
+ * one auth issues (a new agent's first token), under `S(auth, issue)`.
+ */
+async function postTokens(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const { caller } = access;
+  const issued =
+    caller.kind === "claims" && caller.opened.claims.kind === "service";
+  if (!issued) await AccountOps.requireSelfOwnerOrAdmin(access);
+  const now = Date.now();
+  const body = CredentialOps.parseTokenBody(
+    await AccountOps.readJson(request),
+    now,
+  );
+  return AccountOps.json(
+    await CredentialOps.createToken(access.context, body, now),
+    201,
+  );
+}
+
+/** DELETE /tokens/:tokenId: revoke a personal token. */
+async function deleteToken(
+  access: Account.ContextAccess,
+  tokenId: string,
+): Promise<Response> {
+  await AccountOps.requireSelfOwnerOrAdmin(access);
+  CredentialOps.revokeToken(access.context, tokenId, Date.now());
+  return new Response(null, { status: 204 });
+}
+
+/** POST /tokens/:tokenId/rotate: a new token in a live one's place. */
+async function postTokenRotate(
+  access: Account.ContextAccess,
+  tokenId: string,
+): Promise<Response> {
+  await AccountOps.requireSelfOwnerOrAdmin(access);
+  return AccountOps.json(
+    await CredentialOps.rotateToken(access.context, tokenId, Date.now()),
+    201,
+  );
+}
+
+export {
+  deleteSessionCurrent,
+  deleteToken,
+  getTokens,
+  postSessions,
+  postSessionsOidc,
+  postTokenRotate,
+  postTokens,
+  postVerify,
+};

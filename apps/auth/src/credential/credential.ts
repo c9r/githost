@@ -94,6 +94,8 @@ interface TokenDef extends TokenRef, TokenLimits {
   readonly hash: string;
   readonly full: boolean;
   readonly expiresAt: number | null;
+  /** A session's: the personal token whose sign-in opened it; null otherwise. */
+  readonly openedBy: string | null;
 }
 
 interface TokenVal extends TokenDef {
@@ -118,6 +120,7 @@ type TokenRow = {
   readonly lastUsedAt: number | null;
   readonly revokedAt: number | null;
   readonly createdAt: number;
+  readonly openedBy: string | null;
 };
 
 /** A stored row that doesn't decode: the row is damaged, never the caller's error. */
@@ -257,11 +260,11 @@ const SESSION_MS = 7 * 24 * 3600 * 1000;
 const TOUCH_MS = 60 * 1000;
 
 /** A token as its account, owner or an administrator sees it: never its hash. */
-type TokenView = Omit<TokenVal, "hash">;
+type TokenView = Omit<TokenVal, "hash" | "openedBy">;
 
 /**
  * POST /verify's body; the raw credential is the request's bearer. `aud` names the Workers the seal
- * is for, the ones the front will call (git's is `["repo"]`): 1 to 5, or 422. A seal is never bound
+ * is for, the ones the front will call (git's is `["repo"]`): 1 to 7, each once, or 422. A seal is never bound
  * to an object; a fine-grained token's reach is its limits in the seal, which each Domain checks
  * against its own id. `meter` is what the request costs; null charges nothing.
  */

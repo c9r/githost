@@ -1,0 +1,313 @@
+// The account aspect's ops (design/account.md, "The contract"): construction, the profile, and the
+// caller checks every aspect's routes share. A check reads who is asking from the opened claims,
+// never from a field of the request; authority (an administrator, an owner) is read from rows: this
+// Account's, or the caller's own Account's, asked by auth.
+import type { Principal } from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
+import * as InboxClient from "@githost/repo/inbox";
+import * as TenantClient from "@githost/repo/tenant";
+import { signService } from "../sign.ts";
+import type * as Account from "./account.ts";
+import * as AccountClient from "./account-client.ts";
+import * as AccountSql from "./account-sql.ts";
+import { MAX_BIO, MAX_NAME } from "./account.ts";
+import { validAcceptanceLogin, validAccountLogin } from "./names.ts";
+
+const FORBIDDEN_SELF = (): HttpError =>
+  new HttpError({
+    status: 403,
+    type: "forbidden",
+    message: "Only the account itself",
+  });
+
+const FORBIDDEN = (): HttpError =>
+  new HttpError({ status: 403, type: "forbidden", message: "Not allowed" });
+
+const invalid = (message: string): HttpError =>
+  new HttpError({ status: 422, type: "invalid", message });
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isId(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+/** A request's JSON body, as unknown: 400 when it doesn't parse. */
+async function readJson(request: Request): Promise<unknown> {
+  try {
+    return await request.json();
+  } catch {
+    throw new HttpError({
+      status: 400,
+      type: "bad_json",
+      message: "The body isn't JSON",
+    });
+  }
+}
+
+/** A JSON response. */
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+/**
+ * The principal a caller is, or acts on: a principal seal's claims, or a service claim's `on` seal.
+ * Undefined for anyone else (anonymous, a raw credential, a runner, a service acting for an id).
+ */
+function principalOf(access: Account.ContextAccess): Principal | undefined {
+  const { caller } = access;
+  if (caller.kind !== "claims") return undefined;
+  const { claims } = caller.opened;
+  if (
+    claims.kind === "user" ||
+    claims.kind === "agent" ||
+    claims.kind === "connector"
+  )
+    return claims;
+  if (
+    claims.kind === "service" &&
+    claims.acting.kind === "on" &&
+    claims.acting.claims.kind !== "runner"
+  )
+    return claims.acting.claims;
+  return undefined;
+}
+
+/** Is the caller this account itself? A connector acts for its owner, as that person. */
+function isSelf(access: Account.ContextAccess): boolean {
+  return principalOf(access)?.id === access.context.entity.accountId;
+}
+
+/** Is the caller this agent's owner, a person? (An organization's owners are its Tenant's to say.) */
+function isPersonOwner(access: Account.ContextAccess): boolean {
+  const { entity } = access.context;
+  const principal = principalOf(access);
+  return (
+    principal !== undefined &&
+    principal.kind === "user" &&
+    entity.type === "Bot" &&
+    principal.id === entity.ownerId
+  );
+}
+
+/**
+ * Is the caller a site administrator? A person only, read from their own Account's row (the seal
+ * never says): itself when it's this one, else one call to theirs.
+ */
+async function isSiteAdmin(access: Account.ContextAccess): Promise<boolean> {
+  const principal = principalOf(access);
+  if (principal === undefined || principal.kind !== "user") return false;
+  const { context } = access;
+  if (principal.id === context.entity.accountId)
+    return context.entity.siteAdmin;
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "site-admin",
+    aud: ["auth"],
+    acting: { for: principal.id },
+    rid: access.rid,
+  });
+  const answer = await AccountClient.getSiteAdmin(
+    { AccountDomain: context.env.AccountDomain, token },
+    { accountId: principal.id },
+  );
+  return answer.siteAdmin;
+}
+
+/** The caller is this account itself: 403 otherwise. */
+function requireSelf(access: Account.ContextAccess): Principal {
+  const principal = principalOf(access);
+  if (principal === undefined || !isSelf(access)) throw FORBIDDEN_SELF();
+  return principal;
+}
+
+/** Self, its person owner, or a site administrator: 403 otherwise. */
+async function requireSelfOwnerOrAdmin(
+  access: Account.ContextAccess,
+): Promise<void> {
+  if (isSelf(access) || isPersonOwner(access)) return;
+  if (await isSiteAdmin(access)) return;
+  throw FORBIDDEN();
+}
+
+/** The account as anyone may see it. */
+function publicView(entity: Account.Val): Account.PublicView {
+  return {
+    accountId: entity.accountId,
+    login: entity.login,
+    type: entity.type,
+    name: entity.name,
+    bio: entity.bio,
+    ownerId: entity.ownerId,
+    createdAt: entity.createdAt,
+    revokedAt: entity.revokedAt,
+    retiredAt: entity.retiredAt,
+  };
+}
+
+/** A profile change: 422 on a field that isn't a string within its bound. */
+function parseProfileChange(body: unknown): Account.ProfileChange {
+  if (!isRecord(body)) throw invalid("Expected an object");
+  const { name, bio } = body;
+  if (
+    name !== undefined &&
+    (typeof name !== "string" || name.length > MAX_NAME)
+  )
+    throw invalid("name: a string of at most " + MAX_NAME);
+  if (bio !== undefined && (typeof bio !== "string" || bio.length > MAX_BIO))
+    throw invalid("bio: a string of at most " + MAX_BIO);
+  return {
+    ...(typeof name === "string" ? { name } : {}),
+    ...(typeof bio === "string" ? { bio } : {}),
+  };
+}
+
+/** A construction body: 422 on anything malformed, by kind. */
+function parseCreateBody(body: unknown): Account.CreateBody {
+  if (!isRecord(body)) throw invalid("Expected an object");
+  const { accountId, login, type, name, ownerId, firstOwner } = body;
+  if (!isId(accountId)) throw invalid("accountId: a positive integer");
+  // The directory claimed the login first (its rules); this is the shape check a forged body meets.
+  if (
+    typeof login !== "string" ||
+    !(validAccountLogin(login) || validAcceptanceLogin(login))
+  )
+    throw invalid("login");
+  if (typeof name !== "string" || name.length > MAX_NAME)
+    throw invalid("name: a string of at most " + MAX_NAME);
+  switch (type) {
+    case "User":
+      if (ownerId !== undefined || firstOwner !== undefined)
+        throw invalid("a person has no owner");
+      return { accountId, login, type, name };
+    case "Organization":
+      if (!isId(firstOwner))
+        throw invalid("firstOwner: the person creating the organization");
+      if (ownerId !== undefined) throw invalid("ownerId: agents only");
+      return { accountId, login, type, name, firstOwner };
+    case "Bot":
+      if (!isId(ownerId)) throw invalid("ownerId: an agent's owner, by id");
+      if (firstOwner !== undefined)
+        throw invalid("firstOwner: organizations only");
+      return { accountId, login, type, name, ownerId };
+    default:
+      throw invalid("type: User, Organization or Bot");
+  }
+}
+
+/** Is `error` a 409 `constructed`: the resource exists already, as a retried create leaves it. */
+function isConstructed(error: unknown): boolean {
+  // Read by shape: repo's client may throw its own copy of HttpError until it moves to lib's.
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    Reflect.get(error, "status") === 409 &&
+    Reflect.get(error, "type") === "constructed"
+  );
+}
+
+/**
+ * The account's resources in repo, made before its row (design/account.md, "Construction"): a
+ * person's or an organization's Tenant (an agent's home is its owner's), then its Inbox. Each is
+ * idempotent, so a create retried after a crash between them finishes the rest.
+ */
+async function constructExternal(
+  context: Pick<Account.Context, "env">,
+  body: Account.CreateBody,
+  rid: string,
+): Promise<void> {
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "construct",
+    aud: ["repo"],
+    acting: { for: body.accountId },
+    rid,
+  });
+  if (body.type !== "Bot")
+    try {
+      await TenantClient.create(
+        { TenantDomain: context.env.TenantDomain, token },
+        {
+          tenantId: body.accountId,
+          kind: body.type,
+          firstOwner: body.type === "Organization" ? body.firstOwner : null,
+        },
+      );
+    } catch (error) {
+      if (!isConstructed(error)) throw error;
+    }
+  try {
+    await InboxClient.create(
+      { InboxDomain: context.env.InboxDomain, token },
+      { accountId: body.accountId },
+    );
+  } catch (error) {
+    if (!isConstructed(error)) throw error;
+  }
+}
+
+/** The account's row as its construction makes it. */
+function newAccount(body: Account.CreateBody, now: number): Account.Val {
+  const common = {
+    accountId: body.accountId,
+    login: body.login,
+    name: body.name,
+    siteAdmin: false,
+    bio: "",
+    createdAt: now,
+    revokedAt: null,
+    retiredAt: null,
+  };
+  return body.type === "Bot"
+    ? { ...common, type: "Bot", ownerId: body.ownerId }
+    : { ...common, type: body.type, ownerId: null };
+}
+
+/** Change the account's own profile. */
+function setProfile(
+  context: Account.Context,
+  change: Account.ProfileChange,
+): Account.Val {
+  context.entity = AccountSql.update(context.sql, {
+    accountId: context.entity.accountId,
+    ...(change.name === undefined ? {} : { name: change.name }),
+    ...(change.bio === undefined ? {} : { bio: change.bio }),
+  });
+  return context.entity;
+}
+
+/** Make or unmake this account a site administrator. */
+function setSiteAdmin(
+  context: Account.Context,
+  siteAdmin: boolean,
+): Account.Val {
+  context.entity = AccountSql.update(context.sql, {
+    accountId: context.entity.accountId,
+    siteAdmin,
+  });
+  return context.entity;
+}
+
+export {
+  constructExternal,
+  isPersonOwner,
+  isRecord,
+  isSelf,
+  isSiteAdmin,
+  json,
+  newAccount,
+  parseCreateBody,
+  parseProfileChange,
+  principalOf,
+  publicView,
+  readJson,
+  requireSelf,
+  requireSelfOwnerOrAdmin,
+  setProfile,
+  setSiteAdmin,
+};
