@@ -124,6 +124,13 @@ const keep = (skip: string) => Object.entries({ view: list ? "list" : "", lanes:
       )}
     </div>
 
+    {/* What the board is for, first (its description file), then where the project stands, then
+        the count: the page reads from purpose to detail. */}
+    {board !== null && p.description !== null && !list && (
+      <section class="pj-about" aria-label="About this board">
+        {p.about !== null ? <article class="markdown" set:html={nested(p.about.html)} /> : <p class="small muted"><a href={blobPath(name, p.description.branch !== null ? shortRef(p.description.branch) : p.base, p.description.path)}>{p.description.path}</a> says what this board is for.</p>}
+      </section>
+    )}
     {/* One project's status line under the picker; on every project there's no single one (the
         picker's rows carry each project's). */}
     {project !== "" && (
@@ -166,11 +173,6 @@ const keep = (skip: string) => Object.entries({ view: list ? "list" : "", lanes:
           </p>
           {p.canColumns && !list && a.lanes === "none" && <BoardAddColumn action={p.action} before={board.closed !== null ? titleOf(board.closed) : null} open={p.columnForm?.op === "add" ? p.columnForm : undefined} />}
         </div>
-        {p.description !== null && !list && (
-          <section class="pj-about" aria-label="About this board">
-            {p.about !== null ? <article class="markdown" set:html={nested(p.about.html)} /> : <p class="small muted"><a href={blobPath(name, p.description.branch !== null ? shortRef(p.description.branch) : p.base, p.description.path)}>{p.description.path}</a> says what this board is for.</p>}
-          </section>
-        )}
         {totalAll === 0 ? (
           <Blankslate icon="issue-opened" title={f.due !== undefined ? `Nothing due by ${shortDate(f.due)}` : "No issues yet"} level={2}>
             An issue is a Markdown file in a project's issue folder, with <code>{board.column}:</code> in its front matter. <a href={treePath(name, p.base, project)}>Browse {project !== "" ? project : "the files"}</a>
