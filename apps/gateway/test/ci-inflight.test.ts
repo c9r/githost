@@ -1,5 +1,6 @@
 // At most CI_MAX_INFLIGHT_DISPATCHES dispatches of one repository are in flight at once (hardening.md
 // H5); the rest wait, pending, for the Repo DO's alarm, as GitHub queues runs past its limits.
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
@@ -31,7 +32,7 @@ describe("dispatches in flight per repository", () => {
 
   it("past the limit a new dispatch is held and the alarm sends none; as runs complete, it sends again", async () => {
     await runInDurableObject(
-      repoStub(env, "acceptance/inflight"),
+      await constructed(repoStub(env, "acceptance/inflight")),
       async (_: Repo, state) => {
         const s = new CiStore(
           state.storage,
@@ -116,7 +117,7 @@ describe("dispatches in flight per repository", () => {
 
   it("with no limit (0), nothing is held", async () => {
     await runInDurableObject(
-      repoStub(env, "acceptance/inflight-none"),
+      await constructed(repoStub(env, "acceptance/inflight-none")),
       async (_: Repo, state) => {
         const s = new CiStore(
           state.storage,

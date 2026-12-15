@@ -20,6 +20,7 @@ import ListSheet from "../../../../components/collab/ListSheet.astro";
 import Layout from "../../../../layouts/Layout.astro";
 import { kindOf, ms } from "../../../../lib/collab";
 import { issuePath, newIssuePath, repoIssuesPath, type ListFilter, repoParam } from "../../../../lib/format";
+import { titleOf } from "../../../../lib/board-order";
 import { issueFilePath } from "../../../../lib/record";
 import { flash, load } from "../../../../lib/page";
 import { menuQuery, menusOf } from "../../../../lib/paging";
@@ -138,6 +139,8 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
           <Fragment slot="labels">{i.labels.map((l) => <IssueLabel label={labelOf(l)} href={at({ label: l })} />)}</Fragment>
           <Fragment slot="meta">
             <span>{i.kind === "file" ? i.path : `#${i.number ?? 0}`}</span>
+            {/* An open issue file's board column, as its page and its parent's children say it. */}
+            {i.kind === "file" && i.state === "open" && i.column !== null && <><span class="sep" aria-hidden="true">·</span><span>{titleOf(i.column)}</span></>}
             {i.author !== null && (i.created !== null || i.author.login !== null) && <><span class="sep" aria-hidden="true">·</span>
               {/* One phrase, so the meta line's separator spacing doesn't open a gap before "by". */}
               <span class="opened-by">opened{i.created !== null && <> <Time at={ms(i.created)} /></>} by {i.author.login !== null ? <Who name={i.author.login} kind={i.author.kind ?? undefined} size={16} /> : i.author.name}</span></>}

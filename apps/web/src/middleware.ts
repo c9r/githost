@@ -36,6 +36,7 @@ const PUBLIC = new Set([
   "/signin/username",
   "/signin/refused",
   "/signin/claim",
+  "/signin/link",
 ]);
 
 /** First path segments that are pages of their own, never an owner (lib/nav.ts). */

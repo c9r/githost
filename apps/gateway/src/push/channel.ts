@@ -118,7 +118,12 @@ export function vapidOf(
     throw new Error("VAPID_KEYS: expected {publicKey, privateKey}");
   // RFC 8292 §2.1: a mailto: or https: contact, and push services refuse anything else. By
   // default the instance's own origin, when it is https; otherwise a mailto: at its host.
-  const origin = new URL(env.PUBLIC_ORIGIN ?? "https://githost.invalid");
+  // An empty PUBLIC_ORIGIN is none, as everywhere else (cloudflare.config.ts declares it "" locally).
+  const origin = new URL(
+    env.PUBLIC_ORIGIN !== undefined && env.PUBLIC_ORIGIN !== ""
+      ? env.PUBLIC_ORIGIN
+      : "https://githost.invalid",
+  );
   const subject =
     env.VAPID_SUBJECT !== undefined && env.VAPID_SUBJECT !== ""
       ? env.VAPID_SUBJECT

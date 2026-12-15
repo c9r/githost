@@ -15,6 +15,7 @@ import {
 import { envWith, fakeQueue, sink, tenantAnswering } from "./env-with";
 import { fakeBatch, fakeMessage } from "./batch";
 import { inboxStub, notifyConsumer } from "../src/events/notify";
+import { constructed } from "./construct";
 import type { Repo } from "../src/repo";
 import {
   ALL,
@@ -83,7 +84,7 @@ const item = (
 describe("the Repo DO's snapshots", () => {
   it("names the author, assignees, requested reviewers (not teams), commenters and everyone mentioned", async () => {
     await runInDurableObject(
-      repoStub(e, "acceptance/si-snap"),
+      await constructed(repoStub(e, "acceptance/si-snap")),
       (_: Repo, state) => {
         const sql = state.storage.sql;
         issue(sql, 1, "Tabs crash the parser");
@@ -177,7 +178,7 @@ describe("the Repo DO's snapshots", () => {
     );
     expect(made.status).toBe(201);
     await runInDurableObject(
-      repoStub(e, "acceptance/si-ment"),
+      await constructed(repoStub(e, "acceptance/si-ment")),
       (_: Repo, state) => {
         expect(involvedOf(state.storage.sql, [1])[0]).toMatchObject({
           author: "si-w",
@@ -218,7 +219,7 @@ describe("the Repo DO's snapshots", () => {
       ).status,
     ).toBe(201);
     await runInDurableObject(
-      repoStub(e, "acceptance/si-quiet"),
+      await constructed(repoStub(e, "acceptance/si-quiet")),
       async (instance: Repo, state) => {
         const sql = state.storage.sql;
         // The DO's own outbox (repo.ts wiring), sending to a queue the test reads.

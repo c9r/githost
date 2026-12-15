@@ -488,7 +488,17 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 1,
     summary:
-      "The agent reports its turns' usage; its owner's Account updates its listing.",
+      "The agent itself reports its turns' usage on a session: each turn once (a retry counts once), priced, and spent from its budget. The turn that spends the budget tells its creator's Inbox (1), once.",
+  },
+  {
+    aspect: "usage",
+    method: "POST",
+    path: "/usage/claude",
+    whileStopped: true,
+    accepts: [service(["engine"], "container")],
+    subrequests: 6,
+    summary:
+      "What one call to Claude used, as the engine read Claude's answer at its door, on its claim for this agent's container: the spend of an agent in githost's own container, on its newest such session, once per call, priced and written to the budget that let it go (`budgetId`, POST /claude/spend; or the one it spends from now), its own or one above it (POST /budget/below/spend, 1, and 1 for each it's passed on to). When that can't be reached, from the agent's queue until it has it.",
   },
   {
     aspect: "transcript",
@@ -521,7 +531,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "budget")],
     subrequests: 0,
     summary:
-      "The budget, its spend and its allotments, with a page of its ledger.",
+      "The budget, its spend and its allotments, with a page of its ledger: the agent itself, its person owner or an account in its chain.",
   },
   {
     aspect: "budget",
@@ -530,16 +540,16 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "Allot a child agent a budget, or unlimited: the child's /budget/fund.",
+      "The agent itself allots a child it made a budget out of its headroom (unlimited only when it has no budget): the child's /budget/fund (1), the allotment released when that's refused.",
   },
   {
     aspect: "budget",
     method: "POST",
     path: "/budget/fund",
     accepts: [principal, service(["auth"], "budget")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Fund this agent: its person owner, an administrator, an org owner (whichMembers), or its creator's allotment.",
+      "Fund this agent: its person owner, a person in its chain, an administrator (the caller's Account says it is one, 1), or its creator's allotment (auth `budget`, for the creator). Never itself; an org owner comes with whichMembers. One exhausted until now is told on its own Inbox (1), so its session goes on.",
   },
   {
     aspect: "budget",
@@ -547,7 +557,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     path: "/budget/below/spend",
     accepts: [service(["auth"], "budget")],
     subrequests: 0,
-    summary: "What an agent spent from this budget (auth `budget`, for that agent).",
+    summary:
+      "At the budget an agent below spends from (auth `budget`, for that agent): what its calls cost, each entry once however often it's sent.",
   },
   {
     aspect: "plan",

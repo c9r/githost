@@ -5,11 +5,16 @@ import { applyAspectMigrations, type Migration } from "./migrate";
 import type { Env } from "./env";
 import {
   alarmBy,
+  alone,
+  backingOff,
+  failed,
   prunePrefix,
   pruneByTime,
   retain,
   retainBy,
+  succeeded,
 } from "./retention";
+import { isNamed } from "./crossed";
 import { warnIfLarge } from "./storagewatch";
 import { DEAD_BATCH, type Lost } from "./events/dead";
 import retention0001 from "../migrations/retention/0001-due.sql";
@@ -178,6 +183,10 @@ export const ACCEPTANCE_TENANT = 1;
 export const RECHECK_PAGE = 100;
 export const RECHECK_PAGES = 4;
 export const DELIVER_HOMES = 8;
+/** At most this many index seeks for homes past those of the oldest items (homesDue). */
+export const HOME_SEEKS = 16;
+/** The oldest resync jobs looked at for one whose source isn't backing off (resyncDue). */
+export const RESYNC_LOOK = 50;
 export const DELIVER_ITEMS = 300;
 export const DELIVER_BYTES = 200 * 1024;
 /** How long a direct removal's hide holds back older views. */
@@ -483,21 +492,28 @@ export class Tenant extends CountedDurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
+    // Each pass stands alone (src/retention.ts alone, retain and failed): one that throws is
+    // logged, the rest still run, and it is tried again backing off from a minute to an hour while
+    // it keeps failing; a resync source or a home that can't answer backs off on its own, and the
+    // others go on. A subrequest budget overrun propagates.
+    const st = this.ctx.storage;
     // Who reads what (bounded pages), then their homes' items (bounded rounds).
-    for (let i = 0; i < RECHECK_PAGES && this.step(); i++);
-    this.ctx.storage.transactionSync(() => this.ageGaps(Date.now()));
+    await alone(st, "recheck", Date.now(), () => {
+      for (let i = 0; i < RECHECK_PAGES && this.step(); i++);
+      st.transactionSync(() => this.ageGaps(Date.now()));
+    });
     // A resync page or a check of sources, never both: the alarm's calls stay bounded.
     const resyncing = this.has(`SELECT 1 FROM jobs WHERE kind IN ${RESYNCS}`);
-    const resynced = await this.resync();
-    if (!resyncing) await this.quietCheck(Date.now());
-    await this.fillFacts();
-    await this.forgetPrivate();
-    const delivered = await this.deliver();
-    const sent = await this.sendReach();
-    const failed = !delivered || !sent || !resynced;
+    await this.resync();
+    if (!resyncing)
+      await alone(st, "quiet", Date.now(), () => this.quietCheck(Date.now()));
+    await alone(st, "facts", Date.now(), () => this.fillFacts());
+    await alone(st, "private", Date.now(), () => this.forgetPrivate());
+    await this.deliver();
+    await alone(st, "reach", Date.now(), () => this.sendReach());
     const now = Date.now();
     this.sql.exec("DELETE FROM hides WHERE at < ?", now - HIDE_MS);
-    if (this.busy()) await this.ctx.storage.setAlarm(now + (failed ? 5000 : 0));
+    if (this.busy(now)) await alarmBy(st, now);
     await this.gapAlarm();
     await this.checkAlarm(now);
     await retain(this.ctx.storage, "feed", now, (n) => this.pruneFeed(n));
@@ -512,7 +528,7 @@ export class Tenant extends CountedDurableObject<Env> {
         now: n,
       }),
     );
-    await warnIfLarge(this.ctx.storage, "a Tenant DO");
+    await alone(st, "size", now, () => warnIfLarge(st, "a Tenant DO"));
   }
 
   /**
@@ -557,12 +573,8 @@ export class Tenant extends CountedDurableObject<Env> {
       );
     });
     if (changed.length > 0) {
-      try {
-        await registry(this.env).setReach(self, changed);
-      } catch (e) {
-        console.error(`tenant ${self}: sending repository counts failed`, e);
-        return false;
-      }
+      // A Registry that can't answer: the alarm's pass backs off and sends again (alone).
+      await registry(this.env).setReach(self, changed);
       this.sql.exec(
         "INSERT INTO reach_sent (login, repos, at) SELECT value->>0, value->>1, ? FROM json_each(?) WHERE true ON CONFLICT (login) DO UPDATE SET repos = excluded.repos, at = excluded.at",
         now,
@@ -742,16 +754,21 @@ export class Tenant extends CountedDurableObject<Env> {
   // ---- a person's view across tenants, as the source: readers, rechecks, the outbox ----
 
   /** Rechecks or items waiting. */
-  private busy(): boolean {
+  /**
+   * Whether the alarm has work it can do now: work backing off after a failure doesn't count, since
+   * its own backoff brings the alarm back for it (src/retention.ts failed).
+   */
+  private busy(now = Date.now()): boolean {
     return (
-      this.sql.exec("SELECT 1 FROM jobs LIMIT 1").toArray().length > 0 ||
-      this.sql.exec("SELECT 1 FROM outbox LIMIT 1").toArray().length > 0 ||
-      this.sql.exec("SELECT 1 FROM reach_due LIMIT 1").toArray().length > 0 ||
-      this.sql
-        .exec(
-          "SELECT 1 FROM tenant_meta WHERE k IN ('facts_after', 'private_after')",
-        )
-        .toArray().length > 0
+      this.has(`SELECT 1 FROM jobs WHERE kind NOT IN ${RESYNCS} LIMIT 1`) ||
+      this.resyncDue(now) !== undefined ||
+      this.homesDue(now).length > 0 ||
+      (this.has("SELECT 1 FROM reach_due LIMIT 1") &&
+        !backingOff(this.sql, "reach", now)) ||
+      (this.has("SELECT 1 FROM tenant_meta WHERE k = 'facts_after'") &&
+        !backingOff(this.sql, "facts", now)) ||
+      (this.has("SELECT 1 FROM tenant_meta WHERE k = 'private_after'") &&
+        !backingOff(this.sql, "private", now))
     );
   }
 
@@ -875,11 +892,7 @@ export class Tenant extends CountedDurableObject<Env> {
    * wrong. False when the call failed (the alarm retries).
    */
   private async resync(): Promise<boolean> {
-    const j = this.sql
-      .exec<{ kind: string; arg: string; after: string }>(
-        `SELECT kind, arg, after FROM jobs WHERE kind IN ${RESYNCS} ORDER BY id LIMIT 1`,
-      )
-      .toArray()[0];
+    const j = this.resyncDue(Date.now());
     if (j === undefined) return true;
     const drop = () =>
       this.sql.exec(
@@ -910,9 +923,10 @@ export class Tenant extends CountedDurableObject<Env> {
         );
         // Gone, or this name is another repository's now: nothing here to set.
         if (page === null || page.id !== rid) return (drop(), true);
-        this.ctx.storage.transactionSync(() =>
-          this.applyRepoPage(rid, at, page),
-        );
+        this.ctx.storage.transactionSync(() => {
+          if (this.jobMoved(j)) return;
+          this.applyRepoPage(rid, at, page);
+        });
         return true;
       }
       const org = this.orgLogin();
@@ -923,6 +937,7 @@ export class Tenant extends CountedDurableObject<Env> {
           RESYNC_PAGE,
         );
         this.ctx.storage.transactionSync(() => {
+          if (this.jobMoved(j)) return;
           // The org's own row too: its `created` event, lost, would leave its repositories
           // without their org (RANK_SQL's member term).
           if (j.after === "")
@@ -937,14 +952,58 @@ export class Tenant extends CountedDurableObject<Env> {
         after,
         TEAM_RESYNC_PAGE,
       );
-      this.ctx.storage.transactionSync(() => this.applyTeamPage(after, page));
+      this.ctx.storage.transactionSync(() => {
+        if (this.jobMoved(j)) return;
+        this.applyTeamPage(after, page);
+      });
       return true;
     } catch (e) {
-      console.error(
-        `tenant: resync ${j.kind} ${j.arg}: ${(e as Error).message}`,
+      if (isNamed(e, "SubrequestBudgetExceeded")) throw e;
+      // This source backs off; the others' resyncs go on meanwhile (resyncDue).
+      await failed(
+        this.ctx.storage,
+        `resync ${j.kind} ${j.arg}`,
+        Date.now(),
+        e,
       );
       return false;
     }
+  }
+
+  /**
+   * Whether a resync's job was started over (a loss noticed meanwhile: ingest, noteLost) or is gone
+   * since its page was asked for: the page then applies nothing, and the job's next page starts
+   * where the restart put it. Applying it would write the page's cursor over the restart, and a
+   * loss in rows the old pass had covered would never be repaired (program
+   * issues/do-tenant-resync-restart.md). Inside the page's transaction.
+   */
+  private jobMoved(j: { kind: string; arg: string; after: string }): boolean {
+    return (
+      this.sql
+        .exec<{ after: string }>(
+          "SELECT after FROM jobs WHERE kind = ? AND arg = ?",
+          j.kind,
+          j.arg,
+        )
+        .toArray()[0]?.after !== j.after
+    );
+  }
+
+  /**
+   * The oldest resync whose source isn't backing off after a failure, so one source that can't
+   * answer holds back no other (program issues/do-alarm-isolation.md). Looks at the oldest
+   * RESYNC_LOOK jobs.
+   */
+  private resyncDue(
+    now: number,
+  ): { kind: string; arg: string; after: string } | undefined {
+    return this.sql
+      .exec<{ kind: string; arg: string; after: string }>(
+        `SELECT kind, arg, after FROM jobs WHERE kind IN ${RESYNCS} ORDER BY id LIMIT ?`,
+        RESYNC_LOOK,
+      )
+      .toArray()
+      .find((j) => !backingOff(this.sql, `resync ${j.kind} ${j.arg}`, now));
   }
 
   /** A page of the org's members (Account.memberPage): roles set, members it lacks removed. */
@@ -1350,12 +1409,7 @@ export class Tenant extends CountedDurableObject<Env> {
    */
   private async deliver(): Promise<boolean> {
     const self = this.self();
-    const homes = this.sql
-      .exec<{ home: number }>(
-        "SELECT DISTINCT home FROM (SELECT home FROM outbox ORDER BY n LIMIT 2000) LIMIT ?",
-        DELIVER_HOMES,
-      )
-      .toArray();
+    const homes = this.homesDue(Date.now());
     if (homes.length === 0) return true;
     const pages = homes.flatMap(({ home }) => {
       const rows = this.sql
@@ -1394,18 +1448,61 @@ export class Tenant extends CountedDurableObject<Env> {
     for (const [i, d] of done.entries()) {
       const p = pages[i];
       if (p === undefined) throw new Error("allSettled answers each page");
-      if (d.status === "fulfilled")
+      if (d.status === "fulfilled") {
         this.sql.exec(
           "DELETE FROM outbox WHERE home = ? AND n <= ?",
           p.home,
           p.last,
         );
-      else {
+        succeeded(this.ctx.storage, `deliver ${p.home}`);
+      } else {
+        if (isNamed(d.reason, "SubrequestBudgetExceeded")) throw d.reason;
         ok = false;
-        console.error(`tenant ${self}: delivery to ${p.home} failed`, d.reason);
+        // This home backs off; the others are delivered meanwhile (homesDue).
+        await failed(
+          this.ctx.storage,
+          `deliver ${p.home}`,
+          Date.now(),
+          d.reason,
+        );
       }
     }
     return ok;
+  }
+
+  /**
+   * Up to DELIVER_HOMES homes with items waiting and not backing off after a failure: first those
+   * of the oldest items, then, past any home that is, the next homes by id (one index seek each,
+   * at most HOME_SEEKS), so a home that can't receive holds back no other, however many of the
+   * oldest items are its.
+   */
+  private homesDue(now: number): { home: number }[] {
+    const ok = (home: number) => !backingOff(this.sql, `deliver ${home}`, now);
+    const homes = this.sql
+      .exec<{ home: number }>(
+        "SELECT DISTINCT home FROM (SELECT home FROM outbox ORDER BY n LIMIT 2000)",
+      )
+      .toArray()
+      .filter((h) => ok(h.home))
+      .slice(0, DELIVER_HOMES);
+    if (homes.length === DELIVER_HOMES) return homes;
+    const seen = new Set(homes.map((h) => h.home));
+    let after = Number.MIN_SAFE_INTEGER;
+    for (let i = 0; i < HOME_SEEKS && homes.length < DELIVER_HOMES; i++) {
+      const next = this.sql
+        .exec<{ home: number }>(
+          "SELECT home FROM outbox WHERE home > ? ORDER BY home LIMIT 1",
+          after,
+        )
+        .toArray()[0]?.home;
+      if (next === undefined) break;
+      after = next;
+      if (!seen.has(next) && ok(next)) {
+        seen.add(next);
+        homes.push({ home: next });
+      }
+    }
+    return homes;
   }
 
   // ---- as a home: what other tenants feed, and the direct removal's hide ----
@@ -1523,6 +1620,33 @@ export class Tenant extends CountedDurableObject<Env> {
           this.forget(r.rid);
     });
     await alarmBy(this.ctx.storage, Date.now() + HIDE_MS);
+  }
+
+  /**
+   * Someone was just removed (the removing request calls this, after the org's or the
+   * repository's own write): from this tenant's org (`rid` 0), or as a direct collaborator of its
+   * repository `rid`. Their membership or grant goes now, at the removing
+   * event's own `seq`, so the event's later arrival changes nothing and a re-add (a larger seq)
+   * still lands. Local SQL only.
+   */
+  async revoke(
+    to: number,
+    rid: number,
+    login: string,
+    seq: number,
+  ): Promise<void> {
+    const lc = login.toLowerCase();
+    this.ctx.storage.transactionSync(() => {
+      this.tenantId(to);
+      if (rid === 0) {
+        this.setMember(lc, null, seq);
+        this.job("login", lc);
+      } else {
+        this.setAccess(rid, lc, null, null, seq);
+        this.check(rid, lc);
+      }
+    });
+    if (this.busy()) await alarmBy(this.ctx.storage, Date.now());
   }
 
   /** No one here reads repository `rid` any more: its fed rows go (a bounded page; reads hide the rest, and the window ends them). */

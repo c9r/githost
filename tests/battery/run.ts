@@ -37,7 +37,6 @@ import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 import { randomBytes } from "node:crypto";
 import { holdPort } from "../port.ts";
-import { serveSlot } from "../../scripts/serve-slots.ts";
 
 const SERVE = process.argv.includes("--serve");
 // --serve: PORT if given (and free; taken stops the run), else a free port, and a fresh token
@@ -469,8 +468,6 @@ async function startServer(
   logPath: string,
   onSpawn: () => void,
 ): Promise<ChildProcess> {
-  // A machine-wide serve slot first (scripts/serve-slots.ts): the wait isn't the start-up's time.
-  await serveSlot();
   await HELD?.release();
   onSpawn();
   return new Promise<ChildProcess>((resolve, reject) => {

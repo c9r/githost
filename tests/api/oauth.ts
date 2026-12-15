@@ -1698,17 +1698,57 @@ export async function run(t: Helpers): Promise<void> {
             .isDisabled({ timeout: 500 })
             .catch(() => false));
         await button.waitFor({ timeout: 15_000 });
-        await page
-          .frameLocator("iframe")
+        const view = page.frameLocator("iframe");
+        await view
           .locator("html[data-ready]")
           .waitFor({ state: "attached", timeout: 15_000 });
         const bb = await button.boundingBox();
         expect(bb !== null, `${name}: the view draws the button`);
-        await page.touchscreen.tap(bb.x + bb.width / 2, bb.y + bb.height / 2);
+        const [x, y] = [bb.x + bb.width / 2, bb.y + bb.height / 2];
+        // Chromium routes input into a view's frame by what it last composited, which can trail the
+        // view's own frames under load: a first tap at a ready view's button was dropped once in a
+        // gate. The pointer over the button until the view sees it there (:hover) says input at
+        // that point reaches the button; then the one tap. (WebKit's remote mouse lands offset
+        // (mcp.md, step 4a), and its taps land where sent.)
+        const hovered = () =>
+          button
+            .first()
+            .evaluate<boolean, undefined>("(e) => e.matches(':hover')");
+        let over = name !== "Chromium";
+        for (let i = 0; i < 100 && !over; i++) {
+          await page.mouse.move(x, y);
+          over = await hovered();
+          if (!over) await new Promise((r) => setTimeout(r, 100));
+        }
+        await page.touchscreen.tap(x, y);
         let took = false;
         for (let i = 0; i < 50 && !took; i++) {
           took = await taken();
           if (!took) await new Promise((r) => setTimeout(r, 100));
+        }
+        if (!took) {
+          // What tells a dropped tap's causes apart: did the view move, redraw or never see input.
+          const frameBox = await page.locator("iframe").boundingBox();
+          const at =
+            frameBox === null
+              ? "no frame"
+              : await view
+                  .locator("html")
+                  .evaluate<string, undefined>(
+                    `() => { const e = document.elementFromPoint(${x} - ${frameBox.x}, ${y} - ${frameBox.y}); return e === null ? "nothing" : e.tagName + " " + (e.textContent ?? "").trim().slice(0, 40); }`,
+                  );
+          console.log(
+            `INFO ${name}: the tap not taken; ${JSON.stringify({
+              tapped: { x, y },
+              box: bb,
+              boxNow: await button.first().boundingBox(),
+              frame: frameBox,
+              ready: await view.locator("html[data-ready]").count(),
+              hovered: over,
+              atPoint: at,
+              calls: await page.evaluate<string[]>("globalThis.calls"),
+            })}`,
+          );
         }
         expect(took, `${name}: one tap on a ready view, and the view took it`);
       };

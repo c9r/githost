@@ -1,0 +1,43 @@
+---
+/**
+ * Start a project: a name, and the folder it goes in (the top, or under a project already here).
+ * The Projects page posts it to itself (POST …/projects): githost writes the folder's STATUS.md in
+ * one commit by the writer. Where there are no projects yet, it's the empty state's action, with no
+ * folder to choose; otherwise a box of its own under the list.
+ *
+ * @example <StartProject short="notes" folders={[]} base="main" values={{ name: "", parent: "" }} />
+ */
+import Button from "../Button.astro";
+interface Props {
+  /** The repository's short name, for "the top of …". */
+  short: string;
+  /** Project folders a new one can go under ("" left out). */
+  folders: string[];
+  base: string;
+  values: { name: string; parent: string };
+}
+const { short, folders, base, values } = Astro.props;
+---
+<form method="post" class="start-form">
+  <div class="field start-name">
+    <label for="project-name">Name</label>
+    <input id="project-name" name="name" type="text" required maxlength="100" value={values.name} autocomplete="off" aria-describedby="start-hint" />
+  </div>
+  {folders.length > 0 && (
+    <div class="field start-in">
+      <label for="project-parent">In</label>
+      <select id="project-parent" name="parent">
+        <option value="" selected={values.parent === ""}>the top of {short}</option>
+        {folders.map((f) => <option value={f} selected={values.parent === f}>{f}/</option>)}
+      </select>
+    </div>
+  )}
+  <Button type="submit" variant="primary">Start project</Button>
+  <p class="small muted start-hint" id="start-hint">A folder named for it, with a <code>STATUS.md</code> that says it's just started, in one commit by you on {base}.</p>
+</form>
+<style>
+  .start-form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); text-align: start; }
+  .start-name { flex: 2 1 14rem; }
+  .start-in { flex: 1 1 12rem; }
+  .start-hint { flex-basis: 100%; margin: 0; }
+</style>

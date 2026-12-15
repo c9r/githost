@@ -2,6 +2,7 @@
 // grants of the caller's own teams by id, so a role granted only through the 501st team is the
 // caller's. And the lists that were capped at 500 page through every row: the org's teams, a
 // team's members, an account's orgs, a repository's teams and its direct collaborators.
+import { constructed } from "./construct";
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { subjectHere } from "../src/auth/authorize";
@@ -108,20 +109,26 @@ async function seed(org: string) {
     { owner: org, name: "svc", visibility: "private" },
     owner.auth,
   );
-  await runInDurableObject(accountStubByLogin(env, org), (_i, s) => {
-    const sql = s.storage.sql;
-    sql.exec(
-      `INSERT INTO teams (slug, name, created_at, tid) ${upTo(500, "SELECT printf('t%04d', i), printf('T%04d', i), 1, i FROM c")}`,
-    );
-    sql.exec(
-      "INSERT INTO counters (k, v) VALUES ('next_team', 500) ON CONFLICT (k) DO UPDATE SET v = 500",
-    );
-  });
-  await runInDurableObject(repoStub(env, `${org}/svc`), (_i, s) => {
-    s.storage.sql.exec(
-      `INSERT INTO team_grants (slug, role, team_id) ${upTo(500, "SELECT printf('t%04d', i), 'read', i FROM c")}`,
-    );
-  });
+  await runInDurableObject(
+    await constructed(accountStubByLogin(env, org)),
+    (_i, s) => {
+      const sql = s.storage.sql;
+      sql.exec(
+        `INSERT INTO teams (slug, name, created_at, tid) ${upTo(500, "SELECT printf('t%04d', i), printf('T%04d', i), 1, i FROM c")}`,
+      );
+      sql.exec(
+        "INSERT INTO counters (k, v) VALUES ('next_team', 500) ON CONFLICT (k) DO UPDATE SET v = 500",
+      );
+    },
+  );
+  await runInDurableObject(
+    await constructed(repoStub(env, `${org}/svc`)),
+    (_i, s) => {
+      s.storage.sql.exec(
+        `INSERT INTO team_grants (slug, role, team_id) ${upTo(500, "SELECT printf('t%04d', i), 'read', i FROM c")}`,
+      );
+    },
+  );
   return owner;
 }
 
@@ -173,15 +180,19 @@ describe("team grants past 500", () => {
     );
     expect(perm.json.role_name).toBe("write");
     // The policy holds the grants of the caller's teams only, by team id.
-    const a = await repoStub(env, `${org}/svc`).access(mem.login, true);
+    const a = await (
+      await constructed(repoStub(env, `${org}/svc`))
+    ).access(mem.login, true);
     expect(a.part?.teams).toEqual({ "501": "write" });
     // The owner, in no team, carries none.
-    const o = await repoStub(env, `${org}/svc`).access(owner.login, true);
+    const o = await (
+      await constructed(repoStub(env, `${org}/svc`))
+    ).access(owner.login, true);
     expect(o.part?.teams).toEqual({});
 
     // Inside the Repo DO (subjectHere: search and hand-back): the same role.
     await runInDurableObject(
-      repoStub(env, `${org}/svc`),
+      await constructed(repoStub(env, `${org}/svc`)),
       async (r: Repo, s) => {
         const sql = s.storage.sql;
         const part = r.policy(mem.login);
@@ -280,15 +291,18 @@ describe("team grants past 500", () => {
     });
 
     // A team's members: 501 of the org's members on one team.
-    await runInDurableObject(accountStubByLogin(env, org), (_i, s) => {
-      const sql = s.storage.sql;
-      sql.exec(
-        `INSERT INTO members (login_lc, login, role) ${upTo(501, "SELECT printf('tp-m%04d', i), printf('tp-m%04d', i), 'member' FROM c")}`,
-      );
-      sql.exec(
-        `INSERT INTO team_members (slug, login_lc) ${upTo(501, "SELECT 't0001', printf('tp-m%04d', i) FROM c")}`,
-      );
-    });
+    await runInDurableObject(
+      await constructed(accountStubByLogin(env, org)),
+      (_i, s) => {
+        const sql = s.storage.sql;
+        sql.exec(
+          `INSERT INTO members (login_lc, login, role) ${upTo(501, "SELECT printf('tp-m%04d', i), printf('tp-m%04d', i), 'member' FROM c")}`,
+        );
+        sql.exec(
+          `INSERT INTO team_members (slug, login_lc) ${upTo(501, "SELECT 't0001', printf('tp-m%04d', i) FROM c")}`,
+        );
+      },
+    );
     const members = await all<{ login: string }>(
       `/api/v3/orgs/${org}/teams/t0001/members?per_page=100`,
       owner.auth,
@@ -305,11 +319,14 @@ describe("team grants past 500", () => {
 
     // An account's orgs: 501 memberships on its own Account DO.
     const many = await user("tp-many");
-    await runInDurableObject(accountStubByLogin(env, many.login), (_i, s) => {
-      s.storage.sql.exec(
-        `INSERT INTO memberships (org_lc, org, role) ${upTo(501, "SELECT printf('tp-o%04d', i), printf('tp-o%04d', i), 'member' FROM c")}`,
-      );
-    });
+    await runInDurableObject(
+      await constructed(accountStubByLogin(env, many.login)),
+      (_i, s) => {
+        s.storage.sql.exec(
+          `INSERT INTO memberships (org_lc, org, role) ${upTo(501, "SELECT printf('tp-o%04d', i), printf('tp-o%04d', i), 'member' FROM c")}`,
+        );
+      },
+    );
     const orgs = await all<{ login: string }>(
       "/api/v3/user/orgs?per_page=100",
       many.auth,
@@ -343,11 +360,14 @@ describe("team grants past 500", () => {
         `INSERT INTO accounts (id, login_lc, login, type, created_at) ${upTo(501, "SELECT 7700000 + i, printf('tc-c%04d', i), printf('tc-c%04d', i), 'User', 1 FROM c")}`,
       )
       .run();
-    await runInDurableObject(repoStub(env, `${org}/svc`), (_i, s) => {
-      s.storage.sql.exec(
-        `INSERT INTO collaborators (login_lc, login, type, role, refs, account_id) ${upTo(501, "SELECT printf('tc-c%04d', i), printf('tc-c%04d', i), 'User', 'write', NULL, 7700000 + i FROM c")}`,
-      );
-    });
+    await runInDurableObject(
+      await constructed(repoStub(env, `${org}/svc`)),
+      (_i, s) => {
+        s.storage.sql.exec(
+          `INSERT INTO collaborators (login_lc, login, type, role, refs, account_id) ${upTo(501, "SELECT printf('tc-c%04d', i), printf('tc-c%04d', i), 'User', 'write', NULL, 7700000 + i FROM c")}`,
+        );
+      },
+    );
     const direct = await all<{ login: string }>(
       `/api/v3/repos/${org}/svc/collaborators?affiliation=direct&per_page=100`,
       owner.auth,

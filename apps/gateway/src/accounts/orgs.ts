@@ -7,7 +7,7 @@ import { hideRemoved } from "../events/tenant-reads";
 
 export type OrgRole = "member" | "owner";
 
-/** Add, change (role) or remove (null) `login`'s membership of `org`. False: wasn't a member. 2 calls; a removal also hides the org's repositories in their home tenant (hideRemoved, 2 more). */
+/** Add, change (role) or remove (null) `login`'s membership of `org`. False: wasn't a member. 2 calls; a removal also takes the org's repositories from the index at once (hideRemoved, 3 more). */
 export async function setMembership(
   env: Env,
   org: string,
@@ -17,15 +17,13 @@ export async function setMembership(
   restore = false,
 ): Promise<boolean> {
   const o = accountStubByLogin(env, org);
-  const was =
-    role !== null
-      ? (await o.setMember(login, role, by, restore), true)
-      : await o.removeMember(login, by);
+  const removed = role === null ? await o.removeMember(login, by) : null;
+  if (role !== null) await o.setMember(login, role, by, restore);
   await Promise.all([
     accountStubByLogin(env, login).recordMembership(org, role),
-    was && role === null ? hideRemoved(env, login, org, 0) : null,
+    removed !== null ? hideRemoved(env, login, org, 0, removed) : null,
   ]);
-  return was;
+  return role !== null || removed !== null;
 }
 
 /** Org creation's owners: one call to the org, then one per owner in parallel (callers cap them). */

@@ -125,3 +125,74 @@ export function pullEntries<
     })),
   ].sort(byTime);
 }
+
+/** A board move or reorder: an issue file's `moved` (between columns) or `reordered` (its rank). */
+interface Moving extends Happened {
+  actor: { login: string } | null;
+  /** moved: the column before and after; reordered: the rank. */
+  from?: string | null | undefined;
+  to?: string | null | undefined;
+}
+/** Board moves and reorders run together into one row: where it went from and to, how many. */
+export type Move = {
+  /** The column it left, and the one it's in now; null for a reorder alone. */
+  from: string | null;
+  to: string | null;
+  /** How many moves between columns the row stands for. */
+  moves: number;
+  /** Whether any of them reordered it within a column. */
+  reordered: boolean;
+};
+
+/** Moves and reorders by one person run together while they're this close and nothing else is between. */
+export const MOVE_RUN_MS = 10 * 60 * 1000;
+
+/**
+ * An issue file's timeline: its comments (each entry's `at`) and the events of its history. A run
+ * of board moves and reorders by the same person, nothing between them and each within
+ * MOVE_RUN_MS of the last, is one row (`run`): on a busy board they'd bury the comments.
+ */
+export function fileEntries<C extends { at: string | null }, E extends Moving>(
+  comments: C[],
+  events: E[],
+): Entry<C, E & { run?: Move }>[] {
+  type Out = Entry<C, E & { run?: Move }>;
+  const all: Out[] = [
+    ...comments.map((c): Out => ({ k: "comment", at: ms(c.at ?? ""), c })),
+    ...events.map((e): Out => ({ k: "event", at: ms(e.created_at), e })),
+  ].sort(byTime);
+  const board = (e: Moving) => e.event === "moved" || e.event === "reordered";
+  const out: Out[] = [];
+  for (const x of all) {
+    const last = out.at(-1);
+    if (
+      x.k === "event" &&
+      board(x.e) &&
+      last !== undefined &&
+      last.k === "event" &&
+      board(last.e) &&
+      x.e.actor !== null &&
+      last.e.actor?.login === x.e.actor.login &&
+      x.at - last.at <= MOVE_RUN_MS
+    ) {
+      const run = last.e.run ?? runOf(last.e);
+      const step = runOf(x.e);
+      const merged: Move = {
+        from: run.moves > 0 ? run.from : step.from,
+        to: step.moves > 0 ? step.to : run.to,
+        moves: run.moves + step.moves,
+        reordered: run.reordered || step.reordered,
+      };
+      out[out.length - 1] = {
+        k: "event",
+        at: x.at,
+        e: { ...last.e, run: merged },
+      };
+    } else out.push(x);
+  }
+  return out;
+}
+const runOf = (e: Moving): Move =>
+  e.event === "moved"
+    ? { from: e.from ?? null, to: e.to ?? null, moves: 1, reordered: false }
+    : { from: null, to: null, moves: 0, reordered: true };

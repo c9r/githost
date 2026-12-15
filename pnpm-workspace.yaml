@@ -22,6 +22,7 @@ catalog:
   '@noble/hashes': '2.5.0'
   '@octokit/plugin-throttling': '^11.0.5'
   '@octokit/rest': '^22.0.1'
+  '@resvg/resvg-js': '^2.6.2'
   '@types/node': '24.19.5'
   '@types/react': '^19.3.3'
   '@types/react-dom': '^19.3.0'

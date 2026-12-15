@@ -1,6 +1,7 @@
 // The streamed ref advertisement (Repo.advertisement, LANDING #97): v0 info/refs and v2 ls-refs
 // are encoded a page at a time in the Repo DO, byte for byte what the whole-list encoders give,
 // at 100,000 refs, with pull request heads merged in and HEAD resolved without reading every ref.
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { ADVERTISE_PAGE, type RefRow } from "../src/repo";
@@ -42,7 +43,7 @@ async function seeded(
   pulls: number,
   defaultBranch?: string,
 ) {
-  const stub = env.REPO.get(env.REPO.idFromName(name));
+  const stub = await constructed(env.REPO.get(env.REPO.idFromName(name)));
   await runInDurableObject(stub, (_o, state) => {
     const sql = state.storage.sql;
     for (let i = 0; i < n; i++) {

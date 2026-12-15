@@ -76,6 +76,11 @@ export type Entry = {
   truncated: boolean;
   /** When it was last edited, if it was after it was written; null otherwise. */
   edited: string | null;
+  /**
+   * The Markdown as HTML, through the one renderer (bodies.ts: sanitized, references linked), as
+   * a database comment's body_html; absent when the renderer couldn't (show the text).
+   */
+  body_html?: string | undefined;
 };
 
 export type Event = {

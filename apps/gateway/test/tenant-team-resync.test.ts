@@ -3,6 +3,7 @@
 // late event resurrected before tenant migration 13) goes, and its team's repositories are
 // rechecked; a row written by an event newer than the page stays; a page clears only the range it
 // covers, so a resync cut between pages leaves nothing wrong.
+import { constructed } from "./construct";
 import {
   env,
   runDurableObjectAlarm,
@@ -59,16 +60,19 @@ describe("tenant team resync", () => {
       { authorization: `Bearer ${String(owner.token)}` },
     );
     // The Account's record: team ops (id 1) with u0001..u0600.
-    await runInDurableObject(accountStubByLogin(env, org), (_a, s) => {
-      const sql = s.storage.sql;
-      sql.exec(
-        "INSERT INTO teams (slug, name, created_at, tid) VALUES ('ops', 'ops', 1, 1)",
-      );
-      sql.exec(
-        `WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < ${MEMBERS})
+    await runInDurableObject(
+      await constructed(accountStubByLogin(env, org)),
+      (_a, s) => {
+        const sql = s.storage.sql;
+        sql.exec(
+          "INSERT INTO teams (slug, name, created_at, tid) VALUES ('ops', 'ops', 1, 1)",
+        );
+        sql.exec(
+          `WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < ${MEMBERS})
          INSERT INTO team_members (slug, login_lc) SELECT 'ops', printf('u%04d', i) FROM c`,
-      );
-    });
+        );
+      },
+    );
     const T = 9101;
     const t = tenantStub(env, T);
     await runInDurableObject(t, (_t: Tenant, s) => {
@@ -185,7 +189,7 @@ describe("tenant team resync", () => {
       auth,
     );
     const rid = await runInDurableObject(
-      repoStub(env, "lost-owner/svc"),
+      await constructed(repoStub(env, "lost-owner/svc")),
       (_r: Repo, s) => repoIdentity(s.storage.sql)!.id!,
     );
     const t = tenantStub(env, 9102);
@@ -246,7 +250,7 @@ describe("tenant team resync", () => {
       auth,
     );
     const rid = await runInDurableObject(
-      repoStub(env, "last-owner/svc2"),
+      await constructed(repoStub(env, "last-owner/svc2")),
       (_r: Repo, s) => repoIdentity(s.storage.sql)!.id!,
     );
     const t = tenantStub(env, 9103);
@@ -489,7 +493,7 @@ describe("tenant team resync", () => {
       auth,
     );
     const rid = await runInDurableObject(
-      repoStub(env, "quiet-owner/q"),
+      await constructed(repoStub(env, "quiet-owner/q")),
       (_r: Repo, s) => repoIdentity(s.storage.sql)!.id!,
     );
     const t = tenantStub(env, 9108);
@@ -748,7 +752,7 @@ describe("tenant team resync", () => {
         auth,
       );
       const rid = await runInDurableObject(
-        repoStub(env, "dead-owner/d"),
+        await constructed(repoStub(env, "dead-owner/d")),
         (_r: Repo, s) => repoIdentity(s.storage.sql)!.id!,
       );
       const T = 9121;

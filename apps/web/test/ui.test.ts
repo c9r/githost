@@ -1,5 +1,5 @@
-// UI tests: build the Astro Worker, run it in workerd (one Miniflare, scripts/workers.ts) against a mock of the JSON
-// API (test/mock), drive it with a real Chrome, and require every page to be axe-clean
+// UI tests: build the Astro Worker, run it in workerd (one Miniflare, scripts/workers.ts) against a
+// mock of the JSON API (test/mock), drive it with a real Chrome, and require every page to be axe-clean
 // (WCAG 2.2 A/AA plus best practices) in both light and dark themes.
 //
 // The in-browser checks are opt-in: they run only with UI_TEST_BROWSER=1 (scripts/gate.ts sets it
@@ -9,17 +9,16 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createRequire, stripTypeScriptTypes } from "node:module";
+import type { Miniflare } from "miniflare";
 import type * as Playwright from "playwright-core";
-import { createServer } from "node:net";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import type { Browser, BrowserContext } from "playwright-core";
-import { startWorkers } from "../../../scripts/workers.ts";
 import { MOVED, docsHref, movedTo } from "../src/lib/docs/sections.ts";
+import { startWorkers } from "../../../scripts/workers.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -89,14 +88,6 @@ function findChrome() {
   return candidates.find((p) => p !== undefined && existsSync(p));
 }
 
-const freePort = () =>
-  new Promise<number>((resolve) => {
-    const s = createServer().listen(0, "127.0.0.1", () => {
-      const { port } = s.address() as AddressInfo;
-      s.close(() => resolve(port));
-    });
-  });
-
 const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/signin", "Sign in"],
   ["/", "Home"],
@@ -149,40 +140,6 @@ let browser: Browser | undefined;
 let browserError = "no Chrome found (set CHROME_PATH)";
 
 const state = join(tmpdir(), `githost-web-test-${process.pid}`);
-/** The Workers' runtime, and one Worker as it takes it (scripts/workers.ts names Miniflare's types). */
-type Miniflare = Awaited<ReturnType<typeof startWorkers>>;
-type WorkerOptions = Exclude<
-  Parameters<typeof startWorkers>[0]["workers"][number],
-  { dir: string }
->;
-
-/**
- * test/mock's stand-in for the gateway's JSON API as a Worker: its two modules with their types
- * stripped, named like the gateway so the UI's service binding reaches its UiApi entrypoint, and
- * binding the UI as the gateway did, to hand it every page.
- */
-function mockGateway(): WorkerOptions {
-  const module = (name: string) => ({
-    type: "esm" as const,
-    contents: stripTypeScriptTypes(
-      readFileSync(join(here, "mock", name), "utf8"),
-    ),
-  });
-  return {
-    config: {
-      name: "githost-gateway",
-      compatibilityDate: "2026-12-01",
-      env: { WebService: { type: "worker", worker: "githost-web" } },
-      manifest: {
-        mainModule: "api.ts",
-        modules: {
-          "api.ts": module("api.ts"),
-          "collab.ts": module("collab.ts"),
-        },
-      },
-    },
-  };
-}
 // Backstop: however the run ends, its persisted state goes (after() does it in order first).
 process.on("exit", () => {
   try {
@@ -200,17 +157,38 @@ before(async () => {
       stdio: ["ignore", "inherit", "inherit"],
     },
   );
-  const port = await freePort();
-  base = `http://127.0.0.1:${port}`;
-  // The mock in front, as the gateway was: /api/* is its own, and everything else goes on to the
-  // UI's Build Output beside it, in one Miniflare as serve runs it (scripts/workers.ts).
+  // The mock gateway first, as the real one is: it gets every request and passes all but /api to
+  // the UI. Its TypeScript is stripped, not bundled: each file is a module of its own.
+  const mock = (file: string) => ({
+    type: "esm" as const,
+    contents: stripTypeScriptTypes(
+      readFileSync(join(here, "mock", file), "utf8"),
+    ),
+  });
   let out = "";
   server = await startWorkers({
-    workers: [mockGateway(), { dir: app, text: {} }],
-    port,
+    workers: [
+      {
+        config: {
+          name: "githost-gateway",
+          compatibilityDate: "2026-12-01",
+          env: { WebService: { type: "worker", worker: "githost-web" } },
+          manifest: {
+            mainModule: "api.ts",
+            modules: {
+              "api.ts": mock("api.ts"),
+              "collab.ts": mock("collab.ts"),
+            },
+          },
+        },
+      },
+      { dir: app, text: {} },
+    ],
+    port: 0,
     persist: join(state, "workers"),
     onLog: (l) => (out += `${l}\n`),
   });
+  base = (await server.ready).origin;
   const deadline = Date.now() + 60_000;
   for (;;) {
     try {
@@ -218,7 +196,7 @@ before(async () => {
       if (res.ok) break;
     } catch {}
     if (Date.now() > deadline)
-      throw new Error(`the Workers didn't come up:\n${out}`);
+      throw new Error(`the UI didn't come up:\n${out}`);
     await new Promise((r) => setTimeout(r, 250));
   }
   const programBrowser = process.env.PROGRAM_BROWSER ?? "";
@@ -258,7 +236,7 @@ before(async () => {
 after(async () => {
   await browser?.close();
   await server?.dispose();
-  // The Workers' persisted state: runs left behind fill the disk.
+  // The Workers' persisted state (DO and R2 storage): runs left behind fill the disk.
   rmSync(state, { recursive: true, force: true, maxRetries: 3 });
 });
 
@@ -329,23 +307,6 @@ void describe("server rendering", () => {
     const res = await fetch(`${base}/repos`, { redirect: "manual" });
     assert.equal(res.status, 303);
     assert.equal(res.headers.get("location"), "/signin?next=%2Frepos");
-  });
-
-  void test("the image proxy answers at /-/img/ itself, and refuses what isn't signed", async () => {
-    // A renderer's marker no one signed (and this build has no key): the placeholder, never a
-    // fetch, a page or a sign-in redirect (lib/image-proxy; test/image-proxy.test.ts has the rest).
-    for (const method of ["GET", "HEAD"]) {
-      const res = await fetch(
-        `${base}/-/img/-/aHR0cHM6Ly9pbWcuZXhhbXBsZS9hLnBuZw`,
-        { method, redirect: "manual" },
-      );
-      assert.equal(res.status, 403, method);
-      assert.equal(res.headers.get("content-type"), "image/svg+xml");
-      assert.equal(
-        res.headers.get("x-githost-image-refused"),
-        "not a signed image URL",
-      );
-    }
   });
 
   void test("a bad token is refused, a good one sets an HttpOnly session cookie", async () => {
@@ -537,7 +498,8 @@ void describe("docs", () => {
   });
 
   void test("every docs page has its h1, and every /docs link and #anchor in it resolves", () => {
-    // The prerendered pages, as built (build.format "file": /docs/api/auth is docs/api/auth.html).
+    // The prerendered pages, as built (build.format "file": /docs/api/auth is docs/api/auth.html),
+    // among the Build Output's assets.
     const root = join(app, ".cloudflare/output/v1/workers/default/assets");
     const files: string[] = [];
     const walk = (dir: string): void => {

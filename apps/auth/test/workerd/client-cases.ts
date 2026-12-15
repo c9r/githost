@@ -483,6 +483,23 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
     f: SessionF.budgetView,
     call: (sent) => CALLS["GET /budget"](SessionF.budgetView, sent),
   },
+  allotShort: {
+    f: SessionF.allotShort,
+    call: (sent) =>
+      CALLS["PUT /budget/children/:id"](SessionF.allotShort, sent),
+  },
+  give: {
+    f: SessionF.give,
+    call: (sent) => CALLS["POST /budget/give"](SessionF.give, sent),
+  },
+  land: {
+    f: SessionF.land,
+    call: (sent) => CALLS["POST /budget/land"](SessionF.land, sent),
+  },
+  ask: {
+    f: SessionF.ask,
+    call: (sent) => CALLS["POST /budget/ask"](SessionF.ask, sent),
+  },
   setPlan: {
     f: SessionF.setPlan,
     call: (sent) => CALLS["PUT /plan"](SessionF.setPlan, sent),
