@@ -171,6 +171,11 @@ async function routeIssues(
       );
       return json(
         PullsOps.readIssuePage(access, readerOf(access, answer), number(), {
+          // Checked here (400), read again by the window.
+          timelineAfter:
+            Parse.timelineCursor(url, "timeline_after") === undefined
+              ? undefined
+              : (url.searchParams.get("timeline_after") ?? undefined),
           timelineFrom: Parse.queryInt(url, "timeline_from"),
         }),
       );
@@ -333,9 +338,11 @@ async function routeIssues(
     case "GET /issues/:number(\\d+)/timeline": {
       await can(access, issueAction("issues:read", "pulls:read"));
       IssuesOps.mustIssue(access, number());
-      const from = Parse.queryAfter(url);
+      const after = Parse.timelineCursor(url, "cursor") ?? null;
       const limit = Parse.queryLimit(url, DEFAULT_LIMIT);
-      return json(IssuesSql.selectTimeline(sql, repoId, number(), from, limit));
+      return json(
+        IssuesSql.selectTimeline(sql, repoId, number(), after, limit),
+      );
     }
     case "GET /issues/comments/:commentId(\\d+)": {
       await can(access, "issues:read");

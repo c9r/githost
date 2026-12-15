@@ -584,6 +584,7 @@ function repoAnswer(s: Sent): Answer {
         timeline: {
           total: 1,
           head: [{ kind: "comment", comment: COMMENT }],
+          headNext: null,
           middle: null,
           tailFrom: 1,
           tail: [],
