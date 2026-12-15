@@ -27,6 +27,7 @@ import { routeWatches } from "../watches/watches-http.ts";
 import { routeForks } from "../forks/forks-http.ts";
 import * as ForksSql from "../forks/forks-sql.ts";
 import { routeExport } from "../export/export-http.ts";
+import { routeRestore } from "../export/restore-http.ts";
 import * as ExportSql from "../export/export-sql.ts";
 import { routeImports } from "../imports/imports-http.ts";
 import * as ImportsSql from "../imports/imports-sql.ts";
@@ -154,6 +155,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   forks: routeForks,
   imports: routeImports,
   export: routeExport,
+  "export-restore": routeRestore,
 };
 
 /** The service claims construction takes: repo's own create (RepoService). */

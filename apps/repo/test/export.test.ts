@@ -15,6 +15,7 @@ import type { Manifest } from "../src/export/export.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import { portsFromEnv } from "../src/repo/ports.ts";
 import { handleRepoService } from "../src/service.ts";
 import { addRepo } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
@@ -88,6 +89,27 @@ async function repository(
   return { name, repoId };
 }
 
+/** The repository's payer as a fake that takes every reservation: what each one asked for. */
+async function payer(repoId: number): Promise<number[]> {
+  const reserved: number[] = [];
+  await runInDurableObject(domain(repoId), (instance: RepoDomain) => {
+    const real = portsFromEnv(env);
+    instance.ports = {
+      ...real,
+      tenant: {
+        ...real.tenant,
+        reserve: async (_t, r) => {
+          reserved.push(r.bytes);
+          return { ok: true, reservationId: "res-" + String(repoId) };
+        },
+        settle: () => Promise.resolve(),
+      },
+    };
+    instance.context = undefined;
+  });
+  return reserved;
+}
+
 /** api's S(api, export) on `who`'s seal. */
 async function exportClaim(who: Principal): Promise<string> {
   return testSeal({
@@ -112,6 +134,35 @@ async function call(
     new Request("https://repo/export/acme/" + name + path, {
       method,
       headers: { authorization: "Bearer " + (await exportClaim(who)) },
+    }),
+    env,
+  );
+}
+
+/** RepoService's /restore/acme/:name + `path`, as api calls it, with a JSON or a byte body. */
+async function restore(
+  name: string,
+  method: string,
+  path: string,
+  body?: unknown,
+  who: Principal = OWNER,
+): Promise<Response> {
+  const bytes =
+    body instanceof Uint8Array
+      ? body
+      : body === undefined
+        ? undefined
+        : new TextEncoder().encode(JSON.stringify(body));
+  return handleRepoService(
+    new Request("https://repo/restore/acme/" + name + path, {
+      method,
+      headers: {
+        authorization: "Bearer " + (await exportClaim(who)),
+        ...(bytes === undefined
+          ? {}
+          : { "content-length": String(bytes.length) }),
+      },
+      ...(bytes === undefined ? {} : { body: bytes }),
     }),
     env,
   );
@@ -334,5 +385,258 @@ describe("RepoService /export", () => {
     expect(
       (await call(pub.name, "GET", `/${m.id}/objects?prefix=0`, OTHER)).status,
     ).toBe(404);
+  });
+});
+
+describe("restore", () => {
+  it("restores an export into an empty repository, its ids this instance's (B-6, B-7, B-8)", async () => {
+    const src = await repository("private");
+    const srcKey = "r" + String(src.repoId);
+    await sql(src.repoId, (s) => {
+      s.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/main', ?, NULL)",
+        A,
+      );
+      s.exec(
+        "INSERT INTO watches (account_id, watch_id, ref, paths, created_at, updated_at) VALUES (?, 'w1', 'main', '[]', 1, 1)",
+        OWNER_ID,
+      );
+      s.exec(
+        "INSERT INTO packs (key, objects, bytes, agent, at, merged) VALUES (?, 1, 4, 'git/2.50', 1, ?)",
+        srcKey + "/1-x.pack",
+        srcKey + "/0-old.pack",
+      );
+      s.exec(
+        "UPDATE repo SET description = 'restored', default_branch = 'trunk'",
+      );
+    });
+    await env.packs.put("packs/" + srcKey + "/1-x.pack", "PACK");
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    type Page = { columns: string[]; rows: unknown[][]; next: number | null };
+    const pages = new Map<string, Page>();
+    for (const t of m.tables)
+      pages.set(
+        t.name,
+        await body<Page>(
+          await call(src.name, "GET", `/${m.id}/tables/${t.name}`),
+        ),
+      );
+    expect((await call(src.name, "DELETE", "/" + m.id)).status).toBe(204);
+
+    const dst = await repository("private");
+    const dstKey = "r" + String(dst.repoId);
+    const reserved = await payer(dst.repoId);
+    // B-6: a manifest of another format, or not one, is refused before anything is staged.
+    expect(
+      (await restore(dst.name, "POST", "", { manifest: { ...m, format: 1 } }))
+        .status,
+    ).toBe(400);
+    expect((await restore(dst.name, "POST", "", { manifest: [] })).status).toBe(
+      400,
+    );
+    expect(
+      (
+        await restore(dst.name, "POST", "", {
+          manifest: { ...m, migrations: [...m.migrations, "later/1"] },
+        })
+      ).status,
+    ).toBe(409);
+    expect(
+      (await restore(dst.name, "POST", "", { manifest: m }, OTHER)).status,
+    ).toBe(404);
+    const { id } = await body<{ id: string }>(
+      await restore(dst.name, "POST", "", { manifest: m }),
+      201,
+    );
+    // B-7: a page is {columns, rows}.
+    expect(
+      (
+        await restore(dst.name, "POST", `/${id}/tables/refs`, {
+          columns: "name",
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await restore(dst.name, "POST", `/${id}/tables/stored`, {
+          columns: [],
+          rows: [],
+        })
+      ).status,
+    ).toBe(404);
+    for (const t of m.tables) {
+      const p = pages.get(t.name);
+      if (p === undefined || p.rows.length === 0) continue;
+      await body(
+        await restore(
+          dst.name,
+          "POST",
+          `/${id}/tables/${encodeURIComponent(t.name)}`,
+          {
+            columns: p.columns,
+            rows: p.rows,
+          },
+        ),
+      );
+    }
+    // B-8: an object whole, at a path the export lists; no other path.
+    const pack = new TextEncoder().encode("PACK");
+    expect(
+      await body(
+        await restore(
+          dst.name,
+          "PUT",
+          `/${id}/object?path=${encodeURIComponent("packs/{key}/1-x.pack")}`,
+          pack,
+        ),
+      ),
+    ).toEqual({ path: "packs/{key}/1-x.pack", size: 4 });
+    expect(
+      (
+        await restore(
+          dst.name,
+          "PUT",
+          `/${id}/object?path=${encodeURIComponent("packs/r1/1-x.pack")}`,
+          pack,
+        )
+      ).status,
+    ).toBe(400);
+    const done = await body<{ rows: number }>(
+      await restore(dst.name, "POST", `/${id}/commit`),
+    );
+    expect(done.rows).toBeGreaterThan(0);
+    // The bytes it stored, reserved at the payer before the rows went live.
+    expect(reserved).toEqual([4]);
+    expect(
+      await (await env.packs.get("packs/" + dstKey + "/1-x.pack"))?.text(),
+    ).toBe("PACK");
+    const after = await sql(dst.repoId, (s) => ({
+      refs: s.exec("SELECT name, oid FROM refs").toArray(),
+      watches: s.exec("SELECT account_id FROM watches").toArray(),
+      packs: s.exec("SELECT key, merged FROM packs").toArray(),
+      repo: s
+        .exec("SELECT repo_id, name, description, default_branch FROM repo")
+        .toArray(),
+      edited: s
+        .exec(
+          "SELECT COUNT(*) AS n FROM repo_events WHERE type = 'repo.edited'",
+        )
+        .one(),
+      staging: s
+        .exec(
+          "SELECT name FROM sqlite_master WHERE name LIKE '\\_r\\_%' ESCAPE '\\'",
+        )
+        .toArray(),
+    }));
+    expect(after).toEqual({
+      refs: [{ name: "refs/heads/main", oid: A }],
+      // acme is acme here too: the login resolved to its id.
+      watches: [{ account_id: OWNER_ID }],
+      packs: [{ key: dstKey + "/1-x.pack", merged: dstKey + "/0-old.pack" }],
+      repo: [
+        {
+          repo_id: dst.repoId,
+          name: dst.name,
+          description: "restored",
+          default_branch: "trunk",
+        },
+      ],
+      edited: { n: 1 },
+      staging: [],
+    });
+    // The restore is done; a second commit, or one into a repository now not empty, is refused.
+    expect((await restore(dst.name, "POST", `/${id}/commit`)).status).toBe(404);
+    expect((await restore(dst.name, "POST", "", { manifest: m })).status).toBe(
+      409,
+    );
+  });
+
+  it("takes an object in parts it started, and no other upload (B-9, B-10)", async () => {
+    const src = await repository("private");
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    const dst = await repository("private");
+    const { id } = await body<{ id: string }>(
+      await restore(dst.name, "POST", "", { manifest: m }),
+      201,
+    );
+    const path = encodeURIComponent("ci/{key}/logs/5");
+    const { upload, partSize } = await body<{
+      upload: string;
+      partSize: number;
+    }>(await restore(dst.name, "POST", `/${id}/uploads?path=${path}`), 201);
+    expect(partSize).toBe(64 << 20);
+    const bytes = new TextEncoder().encode("a log");
+    expect(
+      (
+        await restore(
+          dst.name,
+          "PUT",
+          `/${id}/uploads/${upload}/parts/0`,
+          bytes,
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await restore(
+          dst.name,
+          "PUT",
+          `/${id}/uploads/${upload}/parts/10001`,
+          bytes,
+        )
+      ).status,
+    ).toBe(400);
+    const stranger = crypto.randomUUID();
+    expect(
+      (
+        await restore(
+          dst.name,
+          "PUT",
+          `/${id}/uploads/${stranger}/parts/1`,
+          bytes,
+        )
+      ).status,
+    ).toBe(404);
+    const part = await body<{ partNumber: number; etag: string }>(
+      await restore(dst.name, "PUT", `/${id}/uploads/${upload}/parts/1`, bytes),
+    );
+    for (const parts of [[], [{ partNumber: 1 }], "x"])
+      expect(
+        (
+          await restore(dst.name, "POST", `/${id}/uploads/${upload}/complete`, {
+            parts,
+          })
+        ).status,
+      ).toBe(400);
+    expect(
+      await body(
+        await restore(
+          dst.name,
+          "POST",
+          `/${id}/uploads/${upload}/complete?path=${path}`,
+          {
+            parts: [part],
+          },
+        ),
+      ),
+    ).toEqual({ path: "ci/{key}/logs/5", size: 5 });
+    expect(
+      await (
+        await env.packs.get("ci/r" + String(dst.repoId) + "/logs/5")
+      )?.text(),
+    ).toBe("a log");
+    // Completed, it's no upload of this restore's any more.
+    expect(
+      (
+        await restore(
+          dst.name,
+          "PUT",
+          `/${id}/uploads/${upload}/parts/2`,
+          bytes,
+        )
+      ).status,
+    ).toBe(404);
+    expect((await restore(dst.name, "DELETE", "/" + id)).status).toBe(204);
+    expect((await restore(dst.name, "POST", `/${id}/commit`)).status).toBe(404);
   });
 });

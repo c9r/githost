@@ -56,8 +56,9 @@ interface ExportPack {
 interface ExportManifest {
   readonly format: number;
   readonly id: string;
-  /** The repository as exported. */
+  /** The repository as exported: its id tells its own references from another repository's. */
   readonly repo: {
+    readonly id: number;
     readonly full_name: string;
     readonly visibility: string;
     readonly default_branch: string;
@@ -101,7 +102,10 @@ function fillPath(path: string, repoId: number): string {
  * resolves to where it lies now (`r2`) when `packs` are an export's, or to `repoId`'s own key.
  */
 function objectKey(
-  m: Pick<ExportManifest, "packs" | "prefixes">,
+  m: {
+    readonly packs: readonly { readonly key: string; readonly r2?: string }[];
+    readonly prefixes: readonly string[];
+  },
   path: string,
   repoId: number,
   where: "export" | "restore",
@@ -109,7 +113,9 @@ function objectKey(
   if (path.includes("..") || path.includes("//")) return undefined;
   const pack = m.packs.find((p) => "packs/" + p.key === path);
   if (pack !== undefined)
-    return where === "export" ? "packs/" + pack.r2 : fillPath(path, repoId);
+    return where === "export" && pack.r2 !== undefined
+      ? "packs/" + pack.r2
+      : fillPath(path, repoId);
   if (path.startsWith("packs/")) return undefined;
   if (!m.prefixes.some((p) => path.startsWith(p) && path.length > p.length))
     return undefined;
