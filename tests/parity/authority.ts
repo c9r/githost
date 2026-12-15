@@ -342,7 +342,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7285",
       check:
         "A decision is asked of or delegated to a live account, never an org, that can read the repository.",
-      system: "apps/repo/src/decisions/decisions-http.ts:114",
+      system: "apps/repo/src/decisions/decisions-http.ts:132",
       anchor: 'await mustReach(access, "askedOf", [ask.askedOf], "people");',
       status: "same",
       how: "",
@@ -2851,7 +2851,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:154",
       check:
         "GET /repos/:o/:r/decisions and GET .../decisions/:id require can(metadata:read) on the repository (fine-grained token narrowed to the repository).",
-      system: "apps/repo/src/decisions/decisions-http.ts:100",
+      system: "apps/repo/src/decisions/decisions-http.ts:118",
       anchor: 'const answer = await can(access, "issues:read");',
       status: "different",
       how: "System asks can(issues:read) (also :123 for one decision), which implies at least metadata read: as strong, stricter.",
@@ -2863,7 +2863,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:194",
       check:
         "POST /repos/:o/:r/decisions (ask) requires can(issues:write), so fine-grained tokens need issues:write on the repository.",
-      system: "apps/repo/src/decisions/decisions-http.ts:111",
+      system: "apps/repo/src/decisions/decisions-http.ts:129",
       anchor: 'const answer = await can(access, "issues:write");',
       status: "same",
       how: "",
@@ -2936,7 +2936,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7277",
       check:
         "POST /decisions asked_of and POST /decisions/:id delegate `to` must be an existing person or agent, not an organization (Account DO profile lookup, 422 otherwise).",
-      system: "apps/repo/src/decisions/decisions-http.ts:114",
+      system: "apps/repo/src/decisions/decisions-http.ts:132",
       anchor: 'await mustReach(access, "askedOf", [ask.askedOf], "people");',
       status: "same",
       how: "",
@@ -2948,9 +2948,10 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7279",
       check:
         "POST /decisions asked_of and delegate `to` are refused when the named account is revoked.",
-      system: null,
-      status: "missing",
-      how: "No revocation check anywhere on askedOf/to in apps/repo/src/decisions/decisions-ops.ts (ask :297-345, act :351-380): a revoked agent can be made a decision's holder, and the decision is fed to its Inbox (decisions-ops.ts:146).",
+      system: "apps/repo/src/decisions/decisions-http.ts:133",
+      anchor: "await mustBeLive(access, \"askedOf\", ask.askedOf);",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -2959,7 +2960,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7284",
       check:
         "On a private personal repository, asked_of and delegate `to` must be the owner or a collaborator (422 'has no access to this repository').",
-      system: "apps/repo/src/decisions/decisions-http.ts:114",
+      system: "apps/repo/src/decisions/decisions-http.ts:132",
       anchor: 'await mustReach(access, "askedOf", [ask.askedOf], "people");',
       status: "same",
       how: "",
@@ -3042,7 +3043,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/repo/decisions.ts:628",
       check: "GET /decisions pages at most 100 decisions (PAGE_MAX).",
-      system: "apps/repo/src/decisions/decisions-http.ts:78",
+      system: "apps/repo/src/decisions/decisions-http.ts:96",
       anchor: "perPage: Math.min(",
       status: "same",
       how: "",
@@ -6615,7 +6616,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:154",
       check:
         "GET /repos/:o/:r/decisions and GET /decisions/:id require metadata:read (api/decisions.ts:231).",
-      system: "apps/repo/src/decisions/decisions-http.ts:100",
+      system: "apps/repo/src/decisions/decisions-http.ts:118",
       anchor: 'const answer = await can(access, "issues:read");',
       status: "different",
       how: "The system requires issues:read (decisions-http.ts:100, :123), which is stronger than metadata:read. The Repo route exists, but apps/api has no /api/v3 decisions route, so token callers can't reach it, and only the web and mcp call it.",
@@ -6627,7 +6628,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:196",
       check:
         "POST /decisions (ask) and POST /decisions/:id (act) require issues:write and an account-holding caller (needUser refuses anonymous callers, the site admin's token and jobs).",
-      system: "apps/repo/src/decisions/decisions-http.ts:111",
+      system: "apps/repo/src/decisions/decisions-http.ts:129",
       anchor: 'const answer = await can(access, "issues:write");',
       status: "same",
       how: "",
@@ -6687,10 +6688,10 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7277",
       check:
         "A decision's asked_of and a delegate's to must be an existing user or agent account: not an organization (repo.ts:7277) and not revoked (repo.ts:7279).",
-      system: "apps/repo/src/decisions/decisions-http.ts:114",
-      anchor: 'await mustReach(access, "askedOf", [ask.askedOf], "people");',
-      status: "different",
-      how: "An organization is refused through the Tenant's people flag (reach-ops.ts); a revoked account isn't, since the Tenant can't see revocation yet: that half is A-243's, with plat-retire.",
+      system: "apps/repo/src/decisions/decisions-http.ts:133",
+      anchor: "await mustBeLive(access, \"askedOf\", ask.askedOf);",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -6699,7 +6700,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7285",
       check:
         "On a private personal repository, a decision can't be asked of or delegated to an account that is neither the owner nor a collaborator.",
-      system: "apps/repo/src/decisions/decisions-http.ts:138",
+      system: "apps/repo/src/decisions/decisions-http.ts:157",
       anchor: 'await mustReach(access, "to", [input.to], "people");',
       status: "same",
       how: "",
@@ -6795,7 +6796,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/repo/decisions.ts:628",
       check: "GET /decisions pages are at most 100 per page.",
-      system: "apps/repo/src/decisions/decisions-http.ts:79",
+      system: "apps/repo/src/decisions/decisions-http.ts:97",
       anchor: "Decisions.PAGE_MAX,",
       status: "same",
       how: "",
