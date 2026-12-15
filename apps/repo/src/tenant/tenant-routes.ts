@@ -160,18 +160,18 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/members/:accountId",
     accepts: [principal],
-    subrequests: 2 + TOLD_AT_ONCE,
+    subrequests: 3 + TOLD_AT_ONCE,
     summary:
-      "Change a member's role, or invite an account that isn't one (pending until it accepts; an org owner). A demotion clears the member's source at their home in the request (1). Refuses last-owner and not-a-user.",
+      "Change a member's role, or invite an account that isn't one (pending until it accepts; an org owner). An agent the org or the caller owns joins at once, as a member only: its owner is read from the directory when it isn't known here (≤1). A demotion clears the member's source at their home in the request (1). Refuses last-owner and not-a-user.",
   },
   {
     aspect: "reach",
     method: "PUT",
     path: "/reach/members/:accountId/restore",
     accepts: [service(["api"], "admin")],
-    subrequests: 1 + TOLD_AT_ONCE,
+    subrequests: 2 + TOLD_AT_ONCE,
     summary:
-      "A member restored from a backup (a site administrator, whom api has asked auth about): added with the role it had, with no invitation; an open invitation to the org for them goes. The member's home hears it in the request (1). Refuses last-owner and not-a-user.",
+      "A member restored from a backup (a site administrator, whom api has asked auth about): added with the role it had, with no invitation; an open invitation to the org for them goes. An agent's owner is read from the directory (≤1), and must be a member here first. The member's home hears it in the request (1). Refuses last-owner and not-a-user.",
   },
   {
     aspect: "reach",

@@ -3404,10 +3404,14 @@ void describe("server rendering", () => {
       await post({ action: "member", login: "nobody", role: "member" }),
       /there's no user or agent nobody/,
     );
-    // An agent can't be invited: it could never accept.
+    // An agent joins at once, and is never an owner: the Tenant's words say so.
     await done(
       await post({ action: "member", login: "ada/builder-1", role: "member" }),
-      /builder-1 is an agent, and only a person can be a member of an organization/,
+      /builder-1 is a member of acceptance/,
+    );
+    await done(
+      await post({ action: "member", login: "ada/builder-1", role: "owner" }),
+      /Only a person can own an organization/,
     );
     await done(
       await post({ action: "delete-team", team: "nope" }),
@@ -4258,9 +4262,9 @@ void describe("server rendering", () => {
     // builder-1 is ada's; scout's invitation and hopper's aren't hers to answer.
     assert.match(page, /invited <strong[^>]*>builder-1<\/strong> to join/);
     assert.match(page, /grace/);
-    // An agent can't be a member: its person is told so first, and offered only Decline.
+    // An agent doesn't join by invitation: its person is told so first, and offered only Decline.
     assert.match(page, /class="flash flash-attention/);
-    assert.match(page, /builder-1 can't join acceptance: only a person/);
+    assert.match(page, /builder-1 can't join acceptance by invitation/);
     assert.doesNotMatch(page, /value="accept"/);
     assert.doesNotMatch(page, /scout/);
     assert.doesNotMatch(page, /hopper/);
@@ -4283,7 +4287,7 @@ void describe("server rendering", () => {
     assert.equal(accepted.status, 303);
     assert.match(
       where(accepted),
-      /builder-1 can't join acceptance: only a person can be a member of an organization\. Ask acceptance's owners to invite you, its person, instead\./,
+      /builder-1 can't join acceptance: an agent isn't invited to an organization\. An owner of acceptance who owns it adds it/,
     );
     // The stop reads as attention, not danger.
     const stop = await (

@@ -6,6 +6,7 @@
 //   PUT    /orgs/:org/memberships/:username {role}          → the membership     (owners)
 //   DELETE /orgs/:org/members/:username, /memberships/:u    → 204                (owners; self)
 //   POST   /orgs/:org/teams {name}                          → 201 the team       (owners)
+//   DELETE /orgs/:org/teams/:team_slug                      → 204                (owners)
 //   DELETE /orgs/:org/teams/:team_slug/memberships/:u       → 204                (owners)
 //   GET    /orgs/:org/teams/:team_slug/repos                → the team's repos   (members)
 //   GET    /orgs/:org/plan                                  → plan and usage     (members)
@@ -57,6 +58,7 @@ const BOUNDS = {
   putMembership: 2,
   deleteMember: 2,
   postTeam: 2,
+  deleteTeam: 3,
   deleteTeamMembership: 3,
   putTeamMembership: 3,
   teamRepos: Orgs.BOUNDS.orgTeamRepos,
@@ -243,6 +245,26 @@ async function postTeam(call: RestCall, orgLogin: string): Promise<Response> {
       return unprocessable(error.message);
     throw error;
   }
+}
+
+/** @route DELETE /api/v3/orgs/:org/teams/:team_slug */
+async function deleteTeam(
+  call: RestCall,
+  orgLogin: string,
+  slug: string,
+): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  if (!TEAM_SLUG.test(slug)) return notFound();
+  const org = await orgNamed(deps, orgLogin);
+  const { teams } = await TenantClient.teamsWhich(
+    deps.tenant,
+    { tenantId: org.id },
+    { slugs: [slug] },
+  );
+  const team = teams.find((t) => t.slug === slug);
+  if (team === undefined) return notFound();
+  await TenantClient.deleteTeam(deps.tenant, { tenantId: org.id }, team.teamId);
+  return new Response(null, { status: 204 });
 }
 
 /**
@@ -549,6 +571,7 @@ export {
   patchOrg,
   patchOrgAgent,
   postTeam,
+  deleteTeam,
   putMembership,
   putTeamMembership,
 };

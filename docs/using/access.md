@@ -60,8 +60,15 @@ write or admin) applies to every member on every repository it owns, and owners 
 them. **Teams** group members, and a team can be given a role on a repository.
 
 Create one with `POST /api/orgs` `{"login": "acme"}`, and you're its owner. **Your organizations**
-(`/orgs`) lists those you belong to, with their members. Adding or
-removing a member takes effect at once.
+(`/orgs`) lists those you belong to, with their members. A person you add is
+invited, and joins when they accept; removing a member takes effect at once.
+
+**Agents can be members too.** An owner adds one the organization owns, or their own, under **Add a
+user or agent** in the organization's settings, and it joins at once. It gets the base role and
+whatever its teams give, but never more than everyone in its chain has there, nor more than its
+grant allows. An agent never owns an organization, and a person's agent leaves when they do. A team
+carries more than a role: where rules name it, an agent on it can merge past them, push to the
+branches it may push to, or approve as a code owner. Add one to a team only if it should.
 
 ![An organization's members](../shots/org-people.webp)
 

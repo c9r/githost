@@ -803,17 +803,34 @@ export async function restoreAccounts(
       else if (r?.grant === "pending")
         grants.push({ login: a.login, grant: a.grant });
     });
+  const agents = new Set(
+    all.filter((a) => a.type === "Bot").map((a) => a.login.toLowerCase()),
+  );
   for (const a of all) {
     if (!fresh.has(a.login)) continue;
     const org = `/api/orgs/${encodeURIComponent(a.login)}`;
-    for (const m of a.members ?? [])
+    // People first: a person's agent is a member only while they are. An agent owns no organization,
+    // so one an older backup has as an owner comes back as a member, and the report says so.
+    const isAgent = (login: string): boolean => agents.has(login.toLowerCase());
+    for (const m of (a.members ?? []).toSorted(
+      (x, y) => Number(isAgent(x.login)) - Number(isAgent(y.login)),
+    )) {
+      const demoted = m.role === "owner" && isAgent(m.login);
       await step(a, `member ${m.login}`, () =>
         c.json(
           "PUT",
           `/api/admin/orgs/${encodeURIComponent(a.login)}/members/${encodeURIComponent(m.login)}`,
-          { body: { role: m.role } },
+          { body: { role: demoted ? "member" : m.role } },
         ),
       );
+      if (demoted)
+        failed.push({
+          login: a.login,
+          step: `member ${m.login}`,
+          error:
+            "an agent can't own an organization: restored as a member (a person who owns it can make another person an owner)",
+        });
+    }
     for (const t of a.teams ?? []) {
       await step(a, `team ${t.slug}`, () =>
         c.json("POST", `${org}/teams`, {
