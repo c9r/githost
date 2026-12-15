@@ -735,6 +735,14 @@ void describe("server rendering", () => {
       /Authored by[\s\S]*?datetime="2026-10-20T14:00:00.000Z"[\s\S]*?committed[\s\S]*?datetime="2026-10-27T08:15:00.000Z"/,
     );
     assert.match(moons, new RegExp(`Pushed by[\\s\\S]*?datetime="${pushed}"`));
+    assert.ok(
+      moons.includes("moons.md") && !moons.includes("No file changes"),
+      "its diff",
+    );
+    // Past a month the day reads as the site writes it, never ISO; blame leads with the author.
+    assert.ok(!history.includes(">2026-1"), "no raw ISO day in history");
+    assert.match(blame, /Written by[\s\S]*?Rhea Moon/);
+    assert.match(blame, /Rhea Moon[\s\S]*?pushed by builder-1/);
   });
 
   void test("the inbox groups threads by repository, with messages apart, in a fixed number of calls", async () => {
