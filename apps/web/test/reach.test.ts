@@ -10,6 +10,7 @@ import {
   moreWords,
   nowWords,
   reachChoices,
+  reachByIds,
   statePieces,
   type ReachHere,
   type ReachRead,
@@ -244,4 +245,21 @@ void test("an untitled goal: its reference, or its file's name, is the link", ()
     ),
     "builder-7 is working on atlas#6.",
   );
+});
+
+test("reachByIds: the mentions and the reach line's choices as the account ids repo's comment write takes", () => {
+  const found = new Map([
+    ["Builder-7", 41],
+    ["scout", 42],
+    ["ines", 7],
+  ]);
+  assert.deepEqual(
+    reachByIds(
+      ["builder-7", "scout", "ines", "nobody", "Scout"],
+      { "builder-7": "now", scout: "send", ghost: "now" },
+      found,
+    ),
+    { mentions: [41, 42, 7], reach: { "41": "now", "42": "send" } },
+  );
+  assert.deepEqual(reachByIds([], {}, new Map()), { mentions: [], reach: {} });
 });
