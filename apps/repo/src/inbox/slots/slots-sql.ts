@@ -3,6 +3,8 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/slots/0001-slots.sql";
 import type { Migration } from "@githost/lib/migrate";
+import { scopeTerm } from "../inbox-scope.ts";
+import type * as Inbox from "../inbox.ts";
 import { isInt, isObject, isStr } from "../../tenant/tenant-parse.ts";
 import { parseText } from "../inbox-json.ts";
 import type { MarkSpec } from "../inbox-marks.ts";
@@ -272,21 +274,41 @@ type ReadyRow = {
   readonly threadId: number;
 };
 
-/** The ready slots, oldest thread first, at most `limit`. */
-function readySlots(sql: SqlStorage, t: number, limit: number): ReadyRow[] {
+/** The ready slots within the scope, oldest thread first, at most `limit`. */
+function readySlots(
+  sql: SqlStorage,
+  t: number,
+  limit: number,
+  scope: Inbox.RepoScope,
+): ReadyRow[] {
+  const scoped = scopeTerm(scope, "th.repo_id");
   return sql
     .exec<ReadyRow>(
       "SELECT s.key, s.fired, th.thread_id AS threadId" +
         READY +
+        " AND " +
+        scoped.sql +
         " ORDER BY th.updated_at, th.thread_id LIMIT ?",
       t,
+      ...scoped.args,
       limit,
     )
     .toArray();
 }
 
-function countReady(sql: SqlStorage, t: number): number {
-  return sql.exec<{ n: number }>("SELECT COUNT(*) AS n" + READY, t).one().n;
+function countReady(
+  sql: SqlStorage,
+  t: number,
+  scope: Inbox.RepoScope,
+): number {
+  const scoped = scopeTerm(scope, "th.repo_id");
+  return sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n" + READY + " AND " + scoped.sql,
+      t,
+      ...scoped.args,
+    )
+    .one().n;
 }
 
 function leaseSlot(

@@ -83,6 +83,8 @@ interface InboxContext {
 interface InboxContextAccess {
   readonly context: InboxContext;
   readonly opened: OpenedClaims | undefined;
+  /** What the caller's token may see (null: everything; always null for service claims). */
+  readonly scope: Inbox.RepoScope;
 }
 
 export type {

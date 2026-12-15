@@ -715,17 +715,16 @@ const LEASE_MS = 120_000;
 const deliveryIdOf = (threadId: number, fired: string): string =>
   "t" + String(threadId) + "r" + (fired.split(":")[0] ?? "0");
 
-/**
- * Offer what's ready on the principal's open channels: one "ready" frame, its deliveries leased.
- * Nothing when no channel is open. A send isn't a subrequest (the DO's own accepted sockets).
- */
-function offer(context: Ctx.Context, t: number): number {
-  const sockets = context.state.getWebSockets();
-  if (sockets.length === 0) return 0;
+/** Lease what's ready within the scope (at most DELIVERY_LINES), in one transaction. */
+function lease(
+  context: Ctx.Context,
+  t: number,
+  scope: Inbox.RepoScope,
+): Inbox.Takeable[] {
   const sql = context.sql;
-  const deliveries = context.storage.transactionSync(() => {
+  return context.storage.transactionSync(() => {
     const out: Inbox.Takeable[] = [];
-    for (const r of SlotsSql.ready(sql, t, DELIVERY_LINES)) {
+    for (const r of SlotsSql.ready(sql, t, DELIVERY_LINES, scope)) {
       const thread = ThreadsSql.getByKey(sql, r.key);
       if (thread === undefined) continue;
       const deliveryId = deliveryIdOf(r.threadId, r.fired);
@@ -735,21 +734,56 @@ function offer(context: Ctx.Context, t: number): number {
     }
     return out;
   });
-  if (deliveries.length === 0) return 0;
-  const frame: Inbox.ChannelFrame = { kind: "ready", deliveries };
-  const text = JSON.stringify(frame);
-  for (const ws of sockets)
+}
+
+/** `POST /deliveries/take`: what's ready now within the token's scope, leased; no wait. */
+function take(
+  context: Ctx.Context,
+  t: number,
+  scope: Inbox.RepoScope,
+): Inbox.TakeAnswer {
+  return { deliveries: lease(context, t, scope) };
+}
+
+/**
+ * Offer what's ready on the principal's open channels: per socket, one "ready" frame of what's in
+ * its token's scope (kept on the socket at accept), leased. Nothing when no channel is open. A send
+ * isn't a subrequest (the DO's own accepted sockets).
+ */
+function offer(context: Ctx.Context, t: number): number {
+  let offered = 0;
+  for (const ws of context.state.getWebSockets()) {
+    const deliveries = lease(context, t, socketScope(ws));
+    if (deliveries.length === 0) continue;
+    const frame: Inbox.ChannelFrame = { kind: "ready", deliveries };
+    offered += deliveries.length;
     try {
-      ws.send(text);
+      ws.send(JSON.stringify(frame));
     } catch (error) {
       console.warn("inbox channel: a send failed", error);
     }
-  return deliveries.length;
+  }
+  return offered;
 }
 
-/** What's ready now, for a channel's hello. */
-function pending(context: Ctx.Context, t: number): number {
-  return SlotsSql.countReady(context.sql, t);
+/** The scope a channel's socket was accepted with; a socket without one sees nothing (fail closed). */
+function socketScope(ws: WebSocket): Inbox.RepoScope {
+  const attached: unknown = ws.deserializeAttachment();
+  if (typeof attached !== "object" || attached === null) return [];
+  const scope: unknown = Reflect.get(attached, "scope");
+  if (scope === null) return null;
+  return Array.isArray(scope) && scope.every((n) => Number.isSafeInteger(n))
+    ? scope.filter((n): n is number => typeof n === "number")
+    : [];
+}
+
+/** What's ready now within the scope, for a channel's hello. */
+function pending(
+  context: Ctx.Context,
+  t: number,
+  scope: Inbox.RepoScope,
+): number {
+  return SlotsSql.countReady(context.sql, t, scope);
 }
 
 /**
@@ -792,5 +826,7 @@ export {
   readSubjects,
   settle,
   settlePolicy,
+  socketScope,
   subjectKey,
+  take,
 };

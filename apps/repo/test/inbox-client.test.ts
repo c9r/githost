@@ -76,6 +76,10 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     call: (a) =>
       InboxClient.asleep(a, agent, F.theSessionConsumerSaysTheAgent.body),
   },
+  theAgentTakesWhatsReady: {
+    f: F.theAgentTakesWhatsReady,
+    call: (a) => InboxClient.take(a, agent),
+  },
   theAgentAcksATakenDelivery: {
     f: F.theAgentAcksATakenDelivery,
     call: (a) => InboxClient.ack(a, agent, "d-1"),
