@@ -37,21 +37,6 @@ const CREATE = { iss: ["api", "mcp", "web"], purpose: "create" } as const;
 /** The acceptance battery's administrator, through api: under any owner (the built-in org, id 1). */
 const ACCEPTANCE = { iss: ["api"], purpose: "acceptance" } as const;
 
-/** `POST /repos`'s body (parseCreate reads it). */
-interface CreateBody {
-  readonly owner: { readonly id: number };
-  readonly name: string;
-  readonly visibility?: Repo.Visibility | undefined;
-  readonly description?: string | null | undefined;
-}
-
-/** What a create answers: 201. */
-interface Created {
-  readonly repoId: number;
-  readonly name: string;
-  readonly owner: { readonly id: number };
-}
-
 const json = (body: unknown, status: number): Response =>
   new Response(JSON.stringify(body), {
     status,
@@ -204,7 +189,7 @@ async function postRepos(
   );
   if (!made.ok) throw await fromHttpErrorResponse(made);
   await settleRepo(w, repoId);
-  const created: Created = {
+  const created: Repo.Created = {
     repoId,
     name: create.name,
     owner: { id: create.ownerId },
@@ -251,5 +236,4 @@ async function readJson(request: Request): Promise<unknown> {
   }
 }
 
-export type { Created, CreateBody };
 export { routeReposService };
