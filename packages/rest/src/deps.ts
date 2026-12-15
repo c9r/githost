@@ -57,5 +57,8 @@ export interface Deps {
   readonly code: () => Promise<CodeAccess>;
   /** Inbox objects (repo), with the caller's principal seal for repo: only the caller's own is called. */
   readonly inbox: InboxAccess;
+  /** The account asking; undefined for a stranger and for a CI job's token, which is no account. */
   readonly viewer: Viewer | undefined;
+  /** The caller is a running CI job's token (GITHUB_TOKEN): only its repository takes its seal. */
+  readonly job?: boolean | undefined;
 }

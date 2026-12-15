@@ -56,7 +56,10 @@ function actingOf(
     }
   if (
     token !== undefined &&
-    (c?.kind === "user" || c?.kind === "agent" || c?.kind === "connector")
+    (c?.kind === "user" ||
+      c?.kind === "agent" ||
+      c?.kind === "connector" ||
+      c?.kind === "job")
   )
     return { kind: "service", purpose: PURPOSE, on: token };
   throw new HttpError({

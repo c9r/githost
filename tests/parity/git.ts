@@ -1519,7 +1519,7 @@ const FORKS: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/pulls/routes.ts:1161",
     check: "Opening a pull from a fork needs `pulls:write` on the base.",
-    system: "apps/repo/src/pulls/pulls-http.ts:234",
+    system: "apps/repo/src/pulls/pulls-http.ts:239",
     anchor: "const parsed = PullsParse.parsePullOpen(await readBody(request));",
     status: "same",
     how: "[G-fork-27] ",
@@ -1544,7 +1544,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/pulls/routes.ts:125",
     check:
       "The head branch must exist in the fork; its tip comes from the fork itself.",
-    system: "apps/repo/src/pulls/pulls-http.ts:87",
+    system: "apps/repo/src/pulls/pulls-http.ts:92",
     anchor:
       "/** A fork's branch as the head lent it: 422 when it has none, 409 when it moved off the oid given. */",
     status: "same",
@@ -1727,7 +1727,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:8137",
     check:
       "The tag is created compare-and-swap from ZERO_ID inside the release transaction; a moved tag → 409.",
-    system: "apps/repo/src/releases/releases-ops.ts:228",
+    system: "apps/repo/src/releases/releases-ops.ts:218",
     anchor: "const [result] = RefsOps.apply(",
     status: "same",
     how: "[G-release-5] ",
@@ -1739,7 +1739,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:378",
     check:
       "tag_name: string ≤250, non-empty, refs/tags/<tag> a valid ref name.",
-    system: "apps/repo/src/releases/releases-ops.ts:319",
+    system: "apps/repo/src/releases/releases-ops.ts:309",
     anchor: "tag: 250,",
     status: "same",
     how: "[G-release-6] Fixed in 1c9263a4d (release-parity-2): boundText refuses tag_name past 250 characters on create and update (:331, :368), before validTag.",
@@ -1750,7 +1750,7 @@ const RELEASES: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:8135",
     check: "A tag holds at most one release.",
-    system: "apps/repo/src/releases/releases-ops.ts:326",
+    system: "apps/repo/src/releases/releases-ops.ts:316",
     anchor: "function boundText(fields: Releases.Patch): void {",
     status: "same",
     how: "[G-release-7] ",
@@ -1762,7 +1762,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:385",
     check:
       "target_commitish ≤250 chars and must be a branch, tag, full ref or existing commit when the tag is to be created.",
-    system: "apps/repo/src/releases/releases-ops.ts:320",
+    system: "apps/repo/src/releases/releases-ops.ts:310",
     anchor: "target: 250,",
     status: "different",
     how: "[G-release-8] Length same since 1c9263a4d (release-parity-2): boundText refuses target_commitish past 250 on create and every update, the tag existing or not. Stricter in part: only a branch or a branch's tip is taken (targetTip), so an older commit sha or a tag name gets 422 where main created the tag there.",
@@ -1774,7 +1774,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:387",
     check:
       "Release name ≤1000 chars, body ≤125,000 chars; request bodies over 100 MB refused 413.",
-    system: "apps/repo/src/releases/releases-ops.ts:322",
+    system: "apps/repo/src/releases/releases-ops.ts:312",
     anchor: "body: 125_000,",
     status: "same",
     how: "[G-release-9] Fixed in 1c9263a4d (release-parity-2): name ≤1,000 and body ≤125,000 characters, 422, on create and update. A body over 100 MB is still refused (422 by these bounds), but buffered first: api's missing 100 MB request cap is G-325 (G-rest-50)'s row.",
@@ -1797,7 +1797,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/store.ts:143",
     check:
       "Drafts (and their assets) only to writers: list, by id, by tag, assets list, asset JSON, asset download.",
-    system: "apps/repo/src/releases/releases-ops.ts:265",
+    system: "apps/repo/src/releases/releases-ops.ts:255",
     anchor: "const drafts = await readerMayWrite(access);",
     status: "same",
     how: "[G-release-11] SYSTEM also hides `uploading` assets from non-writers (432, 651).",
@@ -1843,7 +1843,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:500",
     check:
       'Asset name: characters outside [A-Za-z0-9._+@~-] become ".", all-dots refused, ≤255.',
-    system: "apps/repo/src/releases/releases-ops.ts:467",
+    system: "apps/repo/src/releases/releases-ops.ts:457",
     anchor: "-gone.bytes,",
     status: "different",
     how: "[G-release-15] As strong for what the rule guards: names keep `\"`, spaces and unicode (1..255, no / \\ or control characters), but Content-Disposition is escaped at output (releases-service.ts attachment()) and R2 keys use ids, so there's no header injection or traversal. `name=..` is accepted, though its browser_download_url is collapsed by clients, so it can't be downloaded by that link.",
@@ -1854,7 +1854,7 @@ const RELEASES: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/releases/routes.ts:30",
     check: "Asset label ≤1000 chars.",
-    system: "apps/repo/src/releases/releases-ops.ts:483",
+    system: "apps/repo/src/releases/releases-ops.ts:473",
     anchor: "async function listAssets(",
     status: "different",
     how: "[G-release-16] Stricter: a label is at most 255 characters, so a 300-character label gets 422 where main took up to 1000.",
@@ -1865,8 +1865,8 @@ const RELEASES: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/releases/store.ts:43",
     check: "At most 1000 assets per release.",
-    system: "apps/repo/src/releases/releases-ops.ts:615",
-    anchor: "const actor = actorOf(",
+    system: "apps/repo/src/releases/releases-ops.ts:605",
+    anchor: "const actor = authorOf(",
     status: "same",
     how: "[G-release-17] ",
     owner: "plat-fetch",
@@ -1877,7 +1877,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/store.ts:311",
     check:
       "Asset name unique per release; an unfinished (starter) asset of the same name is taken over at once, its upload aborted.",
-    system: "apps/repo/src/releases/releases-ops.ts:641",
+    system: "apps/repo/src/releases/releases-ops.ts:631",
     anchor:
       'if (same.state !== "uploading" || same.updatedAt + STALE_UPLOAD_MS > now)',
     status: "different",
@@ -1890,7 +1890,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:8271",
     check:
       "Owner's storage plan: room reserved before any byte is stored, 403 when over.",
-    system: "apps/repo/src/releases/releases-ops.ts:579",
+    system: "apps/repo/src/releases/releases-ops.ts:569",
     anchor: "ReleasesActor.enqueueDelete(",
     status: "same",
     how: "[G-release-19] PF2 fixed in bcca4cf72 (guards-1): an asset reserves its bytes at the owner's Tenant before anything is stored (403 past the plan), settled on completion and released on delete.",
@@ -1999,7 +1999,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:443",
     check:
       "Rate limits: core meter on every call, writes count toward the secondary limit.",
-    system: "apps/api/src/rest/rest-ops.ts:47",
+    system: "apps/api/src/rest/rest-ops.ts:57",
     anchor:
       "/** What a REST call needs: the bindings, the request and its URL. */",
     status: "same",
@@ -2011,7 +2011,7 @@ const RELEASES: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/releases/routes.ts:121",
     check: "JSON body must be an object, else 400.",
-    system: "apps/api/src/rest/rest-ops.ts:305",
+    system: "apps/api/src/rest/rest-ops.ts:353",
     anchor: "return pageResponse(deps.origin, call.url, page);",
     status: "same",
     how: "[G-release-29] ",
@@ -2023,7 +2023,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:746",
     check:
       "Renaming an asset re-applies the name rule and per-release uniqueness.",
-    system: "apps/repo/src/releases/releases-ops.ts:496",
+    system: "apps/repo/src/releases/releases-ops.ts:486",
     anchor:
       'const asset = ReleasesSql.selectAsset(sql, assetId) ?? notFound("Asset");',
     status: "same",
@@ -2036,7 +2036,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:491",
     check:
       "Deleting a release deletes its asset bytes (one batched R2 delete) and aborts its open uploads; deleting an asset reports storage.",
-    system: "apps/repo/src/releases/releases-ops.ts:364",
+    system: "apps/repo/src/releases/releases-ops.ts:354",
     anchor: "invalid(ALREADY_EXISTS);",
     status: "same",
     how: "[G-release-31] ",
@@ -2166,7 +2166,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/api.ts:201",
     check: "CI REST body capped at 1 MiB.",
-    system: "apps/api/src/rest/rest-ops.ts:430",
+    system: "apps/api/src/rest/rest-ops.ts:478",
     anchor: "if (text === undefined) throw bodyTooLarge(max);",
     status: "same",
     how: "",
@@ -2419,9 +2419,9 @@ const CI: readonly Row[] = [
     check:
       "Re-run/cancel by a job token with actions:write (subject = job) allowed.",
     system: "apps/repo/src/ci/ci-routes.ts:19",
-    anchor: "const write = [principal, COLLAB];",
-    status: "different",
-    how: "[G-ci-33] Stricter: CI write routes accept only a principal through the fronts, so a workflow step using GITHUB_TOKEN to re-run, cancel, or POST a check run or status is refused, where main allowed it per the job's permissions. Fails closed.",
+    anchor: "const jobWrite = [principal, job, COLLAB];",
+    status: "same",
+    how: "[G-ci-33] A job's token re-runs, cancels and reports checks and statuses within its permissions; secrets, variables and settings refuse it (apps/repo/test/job-token.test.ts).",
     owner: "plat-md",
   },
   {
@@ -2430,7 +2430,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1395",
     check:
       "Approve: actions:write; run must await approval (403); author's side can't approve.",
-    system: "apps/repo/src/ci/ci-http.ts:1197",
+    system: "apps/repo/src/ci/ci-http.ts:1202",
     anchor: 'const acting = await writer(access, "actions:write");',
     status: "same",
     how: "[G-ci-34] ",
@@ -2475,10 +2475,11 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/trigger.ts:111",
     check: "Runs from a job's GITHUB_TOKEN start no workflows.",
-    system: "apps/repo/src/ci/ci-dispatch-ops.ts:187",
-    anchor: "if (event.actor === null) return;",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:191",
+    anchor:
+      "if (event.actor === null || event.actor.accountId === JOB_ID) return;",
     status: "same",
-    how: "[G-ci-38] Holds because job writes carry no actor.",
+    how: "[G-ci-38] A job's git push carries no actor, and its API writes carry JOB_ID: neither starts a run.",
     owner: "plat-md",
   },
   {
@@ -3366,7 +3367,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/credentials.ts:138",
     check:
       'Malformed Authorization header (another scheme, bad base64, blank bearer) -> "invalid" -> 401 Bad credentials.',
-    system: "apps/api/src/rest/rest-ops.ts:124",
+    system: "apps/api/src/rest/rest-ops.ts:134",
     anchor:
       "if (malformedAuthorization(authorization)) throw badCredentials();",
     status: "different",
@@ -3390,7 +3391,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3.ts:707",
     check: 'Bad or unverifiable credential -> 401 "Bad credentials".',
-    system: "apps/api/src/rest/rest-ops.ts:113",
+    system: "apps/api/src/rest/rest-ops.ts:123",
     anchor:
       "* The caller, once: a stranger charged to its address, or a credential authenticated (the seal",
     status: "same",
@@ -3501,8 +3502,8 @@ const REST: readonly Row[] = [
       "CI job tokens (`ghs_`) accepted on repository routes: write role on their own repository only while the job is live, else 401/404.",
     system: "apps/repo/src/repo/can.ts:208",
     anchor: 'if (c?.kind === "job")',
-    status: "different",
-    how: "[G-rest-13] Stricter: api sends every bearer to auth's verify, which doesn't verify job tokens, so a workflow calling REST with GITHUB_TOKEN gets 401 Bad credentials where main gave its job write on its own repository. Breaks workflows using the job token.",
+    status: "same",
+    how: "[G-rest-13] api opens a job's token itself (apps/api/src/caller/job-caller.ts) and asks its repository, once a request, whether the job still runs: 401 once it doesn't, 404 at another repository. It writes as github-actions[bot], no account (JOB_ID). Merging with it is refused 403 (docs/using/ci.md).",
     owner: "plat-retire",
   },
   {
@@ -3510,11 +3511,10 @@ const REST: readonly Row[] = [
     kind: "rate",
     main: "apps/gateway/src/accounts/ratelimit.ts:76",
     check: "Job-token rate limit, 1000 per job per hour.",
-    system: "apps/auth/src/credential/credential.ts:41",
-    anchor:
-      'const VERIFIED_KINDS: ReadonlySet<TokenKind> = new Set(["p", "s", "u", "a"]);',
-    status: "different",
-    how: "[G-rest-14] Moot and as strong: job tokens are refused at verify (VERIFIED_KINDS has no job kind), so they never reach REST and there's nothing to meter; the limit must come back with them.",
+    system: "apps/repo/src/ci/ci-job-rate-ops.ts:13",
+    anchor: "perHour: 1000,",
+    status: "same",
+    how: "[G-rest-14] Charged at the job's repository with the check that it's live, 1,000 an hour of each of core and graphql, and an account's write limits.",
     owner: "plat-retire",
   },
   {
@@ -3558,7 +3558,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:732",
     check:
       "Repository name shape validated before any call: owner LOGIN and validRepoName, else 404, or 401 when anonymous.",
-    system: "packages/rest/src/names.ts:43",
+    system: "packages/rest/src/names.ts:73",
     anchor: "export async function readableRepo(",
     status: "different",
     how: "[G-rest-18] As strong: any owner/name goes to a directory lookup with no shape check, but a malformed name resolves to nothing and gets 404 as on main; an anonymous caller gets 404 instead of 401. Costs a D1 query main didn't make.",
@@ -3861,7 +3861,7 @@ const REST: readonly Row[] = [
     kind: "rate",
     main: "apps/gateway/src/auth/authorize.ts:215",
     check: "Anonymous callers: 60/min per IP on AnonLimiter, IPv6 /64.",
-    system: "apps/api/src/rest/rest-ops.ts:96",
+    system: "apps/api/src/rest/rest-ops.ts:109",
     anchor: "readonly rid: string;",
     status: "same",
     how: "[G-rest-44] The limiter fails open on a binding error (packages/lib/src/shed.ts:32). MAIN's withinAnonLimit behaviour on error was not checked.",
@@ -3909,7 +3909,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:450",
     check:
       "Conditional requests (If-None-Match / If-Modified-Since) are free unless they answer 200; GET /rate_limit is free; primary refusals are 403 and secondary 429.",
-    system: "apps/api/src/rest/rest-ops.ts:56",
+    system: "apps/api/src/rest/rest-ops.ts:66",
     anchor: 'resource: "core",',
     status: "different",
     how: "[G-rest-48] Stricter: GET /rate_limit is free (FREE_METER), primary refusals are 403 and secondary 429 with X-RateLimit-* headers (rate-charge-1, 5ef6d91fa), but a conditional request is charged as any (a 304 too), so a client polling with If-None-Match spends its 5,000/h where main's 304s were free.",
@@ -3932,7 +3932,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/index.ts:615",
     check:
       "Request body over 100 MB (Content-Length) -> 413 before routing, in every mode.",
-    system: "apps/api/src/rest/rest-ops.ts:430",
+    system: "apps/api/src/rest/rest-ops.ts:478",
     anchor: "if (text === undefined) throw bodyTooLarge(max);",
     status: "different",
     how: "[G-rest-50] Stricter: every REST JSON body api reads (bodyOf) is read as it streams and refused 413 past 1 MiB (rest-http.ts MAX_BODY_BYTES), a declared Content-Length unread; main's general cap was 100 MB. Asset uploads and job logs stream apart under their own bounds, and the edge's zone Maximum Upload Size still caps everything in production.",
@@ -3944,7 +3944,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:172",
     check:
       "JSON body must be an object, else 400; on /api/v3 an empty body means {}.",
-    system: "apps/api/src/rest/rest-ops.ts:432",
+    system: "apps/api/src/rest/rest-ops.ts:480",
     anchor: 'if (text.trim() === "") return {};',
     status: "same",
     how: '[G-rest-51] bodyOf reads no body (or only whitespace) as {}, as main /api/v3 did and gh\'s POST forks needs; anything else must parse as a JSON object, else 400 "Problems parsing JSON".',
@@ -4459,7 +4459,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:724",
     check:
       "GET /repos/:o/:r/teams (metadata:read; org repos only; a team re-made under its slug isn't listed)",
-    system: "apps/api/src/rest/collaborator-ops.ts:272",
+    system: "apps/api/src/rest/collaborator-ops.ts:266",
     anchor: "const page = await TenantClient.repoTeams(",
     status: "different",
     how: "[G-rest-95] Served from the org Tenant's team grants (GET /reach/repos/:id/teams, now paged by team id rather than cut at 100), each team with its grant's permission. Stricter: the Tenant shows them to the repository's maintainers and admins, so a reader or a metadata-only token that main answered gets 403, and anonymous gets 401. A repository no org owns answers [] to a reader, as main did. A team's grant goes with the team (removeTeam deletes its grants), so a team re-made under its slug is a new team with no grant.",
@@ -4736,7 +4736,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:135",
     check:
       "Path grants on the edited paths, and on the default branch `.githost/register.ts` writable only by an admin or a grant naming it.",
-    system: "apps/repo/src/commits/commits-ops.ts:234",
+    system: "apps/repo/src/commits/commits-ops.ts:239",
     anchor: "answer.paths.check(",
     status: "same",
     how: "[G-rest-118] Same: commitFiles checks the edited paths, known whole, against the caller's path grants, and on the default branch refuses .githost/register.ts to a non-admin without a grant naming .githost/ (path-gate.ts pathGate), as main's pathsWritable did.",
@@ -4748,7 +4748,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:144",
     check:
       "protectedPush on the commit: force or linear-history rule of the branch's protection.",
-    system: "apps/repo/src/commits/commits-ops.ts:418",
+    system: "apps/repo/src/commits/commits-ops.ts:426",
     anchor: "forced: false,",
     status: "same",
     how: "[G-rest-119] Same by construction: commitFiles builds one single-parent commit on the tip it applies over (the transaction refuses a moved tip), so it is never forced and has no merges: main's protectedPush could refuse neither. Lock and the pull-request requirement are can()'s (G-392).",
@@ -4760,7 +4760,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:176",
     check:
       "Push hooks judge the server-side commit; a change to the hooks registration (register.ts or builtins in .githost/config) by a non-admin without a .githost/ grant is refused.",
-    system: "apps/repo/src/commits/commits-ops.ts:348",
+    system: "apps/repo/src/commits/commits-ops.ts:359",
     anchor: ": await PushHooksWrite.judgeWrite(access, {",
     status: "same",
     how: "[G-rest-120] Same since rev-git's hooks-wire: commitFiles, behind PUT/DELETE contents and POST /files, judges each commit as a push of it by the caller (PushHooksWrite.judgeWrite: registered hooks, builtins, and a change to the registration by a non-admin without a .githost/ grant refused), a refusal a 422 with the hooks' lines and nothing moved; the runs and any registration land with the ref (commitWrite).",
@@ -4832,7 +4832,7 @@ const REST: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5431",
     check: "commitNow: ref must pass validRefName and be under refs/heads/.",
-    system: "apps/repo/src/commits/commits-ops.ts:97",
+    system: "apps/repo/src/commits/commits-ops.ts:102",
     anchor:
       'fail(422, "validation", "branch: " + req.branch + " isn\'t a branch name");',
     status: "same",
@@ -4844,7 +4844,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/repo.ts:5437",
     check: "At most COMMIT_MAX_EDITS=100 files per server-side commit, 422.",
-    system: "apps/repo/src/commits/commits-ops.ts:99",
+    system: "apps/repo/src/commits/commits-ops.ts:104",
     anchor: "if (req.edits.length > Commits.MAX_EDITS)",
     status: "same",
     how: "The Repo's checkRequest: at most MAX_EDITS (100) files per commit, else 422.",
@@ -4855,7 +4855,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/repo.ts:5443",
     check: "At most COMMIT_MAX_BYTES=1 MiB of content per commit, 413.",
-    system: "apps/repo/src/commits/commits-ops.ts:120",
+    system: "apps/repo/src/commits/commits-ops.ts:125",
     anchor: "if (bytes > Commits.MAX_BYTES)",
     status: "same",
     how: "The Repo's checkRequest: at most MAX_BYTES (1 MiB) of content per commit, else 413. api reads a files body of at most 2 MiB (Base64's third more, and the paths), refused 413 before it's held whole.",
@@ -4867,7 +4867,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5472",
     check:
       "A new branch must not exist (422); without from, a missing branch is a 404 unless the repository is empty.",
-    system: "apps/repo/src/commits/commits-ops.ts:155",
+    system: "apps/repo/src/commits/commits-ops.ts:160",
     anchor: 'req.branch + " exists: commit to it, or name a new branch"',
     status: "same",
     how: "The Repo's parentAt: a new branch (from) that exists is 422; without from, a missing branch is 404 unless the repository is empty and expect is null.",
@@ -4879,7 +4879,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5491",
     check:
       "Compare-and-swap: the tip must equal expect when any edit has no base, else 409.",
-    system: "apps/repo/src/commits/commits-ops.ts:178",
+    system: "apps/repo/src/commits/commits-ops.ts:183",
     anchor: "if (!based && req.expect !== tip)",
     status: "same",
     how: "The Repo's parentAt: when any edit has no base, the tip must be expect, else 409; with every base given the commit goes on the tip now and the bases are checked there.",
@@ -4891,7 +4891,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5572",
     check:
       "Committer path rules: normalized (no empty, `.` or `..` segment, no leading or trailing /), no `.git` segment in any case, no NUL, no path given twice, file/dir clashes refused with 422.",
-    system: "apps/repo/src/commits/commits-ops.ts:109",
+    system: "apps/repo/src/commits/commits-ops.ts:114",
     anchor: "if (!validPath(e.path))",
     status: "same",
     how: "The Repo's checkRequest: no empty, . or .. segment, no .git segment in any case, no NUL, at most 4096 bytes, no path twice (422); the commit crate refuses a file/directory clash (422, commit.rs).",
@@ -4902,7 +4902,7 @@ const REST: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5569",
     check: "Per-edit base conflict, 409 naming the files.",
-    system: "apps/repo/src/commits/commits-ops.ts:324",
+    system: "apps/repo/src/commits/commits-ops.ts:335",
     anchor: 'fail(409, "changed", "changed since you read it: " + named);',
     status: "same",
     how: "The commit crate checks each edit's base against the tip it commits on: 409 naming the files, nothing written. Typed changed, or gone when none of the files is there now, so a contents delete can answer 404.",
@@ -5320,7 +5320,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:448",
     check:
       "v3 meter: core cost 1 per request, conditional requests charged 0 then 1 only if 200, rate headers on every answer.",
-    system: "apps/api/src/rest/rest-ops.ts:55",
+    system: "apps/api/src/rest/rest-ops.ts:65",
     anchor: "const WRITE_METER: Meter = {",
     status: "different",
     how: "[G-rest-168] As strong or stricter: READ_METER charges 1 for every request, If-None-Match included (main charged 0 for a 304), and anonymous callers are limited per IP bucket; no rate headers are sent.",
@@ -5667,7 +5667,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/pulls/protection.ts:934",
     check: "PUT .../branches/*rest/protection requires settings:write.",
-    system: "packages/rest/src/names.ts:219",
+    system: "packages/rest/src/names.ts:249",
     anchor: "await deps.repo.get({ repoId: found.repo.id });",
     status: "different",
     how: "[G-rest-198] As strong since 77dc78c99 (rest-parity-2): an unknown bypass login is answered only after the Repo has read the repository to the caller, so a stranger gets 404 whether or not the private repository exists, as on main; settings:write is then the Repo's (G-472). Only a reader without settings:write who names an unknown login gets 422 where main said 403: refused either way, and nothing they can't read is disclosed.",
@@ -6165,7 +6165,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:738",
     check:
       "PUT collaborators/:username: authorize()+can(members:admin) run before any lookup of the login, so a caller who can't read the repo gets 404 whatever the body.",
-    system: "packages/rest/src/names.ts:219",
+    system: "packages/rest/src/names.ts:249",
     anchor: "await deps.repo.get({ repoId: found.repo.id });",
     status: "different",
     how: "[G-rest-241] Since rest-parity-2 (77dc78c99, 050e33d13), as strong: every answer that depends on the repository existing comes after a read to the caller: an unknown login and an agent-owned repository are read by the Repo first (404 to a stranger), and a known login reaches the Tenant's requireRepoAdmin, rank 0 is 404. Only a malformed body is refused (422) before any lookup, the same for a missing repository, so it reveals nothing; main answered that 404 to a stranger.",

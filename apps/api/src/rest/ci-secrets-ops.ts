@@ -5,6 +5,7 @@
 // and status codes. A secret's value is never answered.
 //
 // Subrequests: the caller (CALLER_CALLS), the directory's row (1), the Repo (1).
+import { signedIn } from "@githost/rest/names";
 import { iso } from "@githost/github-shapes/time";
 import { paging, linkHeader, PagingError } from "@githost/github-shapes/paging";
 import { HttpError } from "@githost/lib/http-error";
@@ -60,15 +61,10 @@ function pageOf(call: RestCall): { page: number; perPage: number } {
   }
 }
 
-/** A write's deps: 401 for a stranger. */
+/** A write's deps: 401 for a stranger, 403 for a job's token, whose workflow never writes these. */
 async function writer(call: RestCall): Promise<Deps> {
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+  signedIn(deps);
   return deps;
 }
 

@@ -4,7 +4,7 @@ import { requireDispatchFor } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
-import { json, openedOf, writer } from "../issues/issues-http.ts";
+import { json, openedOf, writer, writerOrJob } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
@@ -15,6 +15,7 @@ import * as CiArtifactsOps from "./ci-artifacts-ops.ts";
 import * as CiControlOps from "./ci-control-ops.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
+import * as CiJobRateOps from "./ci-job-rate-ops.ts";
 import * as CiJobsOps from "./ci-jobs-ops.ts";
 import * as CiLogsOps from "./ci-logs-ops.ts";
 import * as CiOps from "./ci-ops.ts";
@@ -890,7 +891,7 @@ async function routeCi(
     }
     case "POST /ci/checks": {
       const write = parseCheckWrite(await readBody(request));
-      const acting = await writer(access, "checks:write");
+      const acting = await writerOrJob(access, "checks:write");
       return json(CiOps.createCheck(access, acting, write, now), 201);
     }
     case "GET /ci/suites/:id(\\d+)": {
@@ -946,7 +947,7 @@ async function routeCi(
     }
     case "PATCH /ci/checks/:id(\\d+)": {
       const write = parseCheckWrite(await readBody(request));
-      const acting = await writer(access, "checks:write");
+      const acting = await writerOrJob(access, "checks:write");
       const id = Parse.numberParam(params, "id");
       return json(CiOps.updateCheck(access, acting, id, write, now));
     }
@@ -1021,7 +1022,7 @@ async function routeCi(
     }
     case "POST /ci/statuses/:oid": {
       const create = parseStatusCreate(await readBody(request));
-      const acting = await writer(access, "checks:write");
+      const acting = await writerOrJob(access, "checks:write");
       return json(
         CiOps.createStatus(
           access,
@@ -1168,6 +1169,10 @@ async function routeCi(
         ),
         201,
       );
+    }
+    case "POST /ci/job/rate": {
+      const ask = CiJobRateOps.parse(await readBody(request));
+      return json(CiJobRateOps.charge(access, access.claims, ask, now));
     }
     case "POST /ci/jobs/:id(\\d+)/rerun": {
       const answer = await can(access, "actions:write");
