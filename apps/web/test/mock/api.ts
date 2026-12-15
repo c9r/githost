@@ -467,6 +467,49 @@ const handler = {
               pushed_at: "2026-12-01T09:00:00Z",
             })),
           );
+        // scout, grace's agent, with a public repository of its own (pushed to never).
+        if (kind === "users" && login === "scout")
+          return list === undefined
+            ? json({
+                login,
+                id: 32,
+                type: "Bot",
+                name: null,
+                created_at: "2026-11-02T09:00:00Z",
+                creator: { login: "grace", id: 30 },
+                chain: [{ login: "grace", id: 30, type: "User" }],
+              })
+            : json([
+                {
+                  id: 43,
+                  name: "probe",
+                  full_name: "scout/probe",
+                  private: false,
+                  description: null,
+                  pushed_at: null,
+                  updated_at: "2026-12-02T09:00:00Z",
+                },
+              ]);
+        // lab, an organization with a public repository.
+        if (login === "lab")
+          return list === undefined
+            ? json({
+                login,
+                id: 33,
+                type: "Organization",
+                name: "The Lab",
+                created_at: "2026-11-02T09:00:00Z",
+              })
+            : json([
+                {
+                  id: 44,
+                  name: "bench",
+                  full_name: "lab/bench",
+                  private: false,
+                  description: null,
+                  pushed_at: "2026-12-03T09:00:00Z",
+                },
+              ]);
         if (login === "quiet" && list === undefined)
           return json({
             login,

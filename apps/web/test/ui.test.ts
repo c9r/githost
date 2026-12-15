@@ -403,6 +403,22 @@ void describe("server rendering", () => {
       assert.equal(res.status, 404, path);
       assert.match(await res.text(), /Page not found/, path);
     }
+    // An agent says whose it is; its repository says when it last changed, with no push yet.
+    const scout = await (await get("/agents/scout")).text();
+    assert.match(
+      scout,
+      /class="profile-for"[^>]*>for <a href="\/grace"[^>]*>grace</,
+    );
+    assert.match(scout, /Updated <time/);
+    // An organization shows a stranger its Overview, and no tab that leads to a sign-in or a 404.
+    const lab = await get("/lab");
+    assert.equal(lab.status, 200);
+    const labPage = await lab.text();
+    assert.match(labPage, /href="\/lab\/bench"/);
+    assert.doesNotMatch(labPage, />Members</);
+    // The not-found page's Sign in comes back to the address asked for.
+    const missing = await (await get("/nobody")).text();
+    assert.match(missing, /href="\/signin\?next=%2Fnobody"/);
     // An agent's sessions, and the pages of one's own, still ask to sign in, with a way back.
     const sessions = await get("/agents/grace/sessions");
     assert.equal(sessions.status, 303);
