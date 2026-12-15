@@ -208,6 +208,28 @@ async function tenantMembersWhich(
   ).json<Reach.WhichAnswer>();
 }
 
+/** `POST /reach/roles` (repo `authorize`): each pair's role on this Tenant's repositories. */
+async function tenantRoles(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Reach.RolesBody,
+): Promise<Reach.RolesAnswer> {
+  return (
+    await callTenant(access, ref, "POST", "/reach/roles", body)
+  ).json<Reach.RolesAnswer>();
+}
+
+/** `POST /reach/teams/which` (repo `teams`): slugs to the org's team ids. 422 `too-many-slugs`. */
+async function tenantTeamsWhich(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Reach.TeamsWhichBody,
+): Promise<Reach.TeamsWhichAnswer> {
+  return (
+    await callTenant(access, ref, "POST", "/reach/teams/which", body)
+  ).json<Reach.TeamsWhichAnswer>();
+}
+
 /** `GET /reach/members` (a principal inside): with `role`, only owners or only members. */
 async function listTenantMembers(
   access: Tenant.DomainAccess,
@@ -741,10 +763,12 @@ export {
   tenantFeedHead as head,
   tenantGrant as grant,
   tenantMembersWhich as membersWhich,
+  tenantTeamsWhich as teamsWhich,
   tenantPeople as people,
   tenantReposByName as reposByName,
   tenantReviews as reviews,
   tenantRole as role,
+  tenantRoles as roles,
   tenantViewSources as viewSources,
   unlistTenantRepo as unlist,
 };

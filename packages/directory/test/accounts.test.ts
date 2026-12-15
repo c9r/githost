@@ -11,8 +11,11 @@ import {
   takeIdBlock,
   putAgent,
   retireAgent,
+  joinKeyByLoginQuery,
+  takeJoinClaim,
+  releaseJoinClaims,
 } from "../src/accounts.ts";
-import { Conflict, reads, type Writer } from "../src/d1.ts";
+import { Conflict, primary, reads, type Writer } from "../src/d1.ts";
 import {
   AGENT_IDS,
   BLOCK_SIZE,
@@ -195,7 +198,10 @@ void describe("accounts' writes", () => {
     const block = await takeIdBlock(w, owner);
     assert.ok(block !== undefined);
     const scout = block.first;
-    await putAgent(w, { id: scout, ownerId: owner, name: "Scout" });
+    assert.deepEqual(
+      await putAgent(w, { id: scout, ownerId: owner, name: "Scout" }),
+      { id: scout, ownerId: owner, name: "Scout" },
+    );
     // A retried create writes the same row again.
     await putAgent(w, { id: scout, ownerId: owner, name: "Scout" });
     await putAgent(w, { id: scout + 1, ownerId: owner, name: "helper" });
@@ -261,5 +267,120 @@ void describe("accounts' writes", () => {
       ["c", "d"],
     );
     assert.equal(p2.next, undefined);
+  });
+});
+
+void describe("join keys", () => {
+  void it("reads a claim's key by login in any case, and takes it over only with that key", async () => {
+    const { d1, w } = fresh();
+    const made = await createAccount(w, {
+      login: "Octo",
+      type: "User",
+      joinKey: "k1",
+    });
+    const [[row]] = await primary(w.reads, [joinKeyByLoginQuery("OCTO")]);
+    assert.deepEqual({ ...row }, { id: made.id, type: "User", join_key: "k1" });
+    assert.equal(await takeJoinClaim(w, "octo", "other"), undefined);
+    assert.deepEqual(await takeJoinClaim(w, "Octo", "k1"), {
+      id: made.id,
+      type: "User",
+    });
+    // Taken over once: the key is gone, so neither a second take nor a sweep finds it.
+    assert.equal(await takeJoinClaim(w, "Octo", "k1"), undefined);
+    assert.deepEqual(await releaseJoinClaims(w, ["k1"]), []);
+    assert.equal(
+      count(d1, "SELECT COUNT(*) AS n FROM accounts WHERE login_lc = 'octo'"),
+      1,
+    );
+    // An account made without a key reads as null, and is never released.
+    const plain = await createAccount(w, { login: "plain", type: "User" });
+    const [[p]] = await primary(w.reads, [joinKeyByLoginQuery("plain")]);
+    assert.deepEqual({ ...p }, { id: plain.id, type: "User", join_key: null });
+  });
+
+  void it("refuses a second claim with the same key, writing nothing", async () => {
+    const { d1, w } = fresh();
+    await createAccount(w, { login: "a", type: "User", joinKey: "k" });
+    await assert.rejects(
+      createAccount(w, { login: "b", type: "User", joinKey: "k" }),
+      Conflict,
+    );
+    assert.equal(
+      count(d1, "SELECT COUNT(*) AS n FROM accounts WHERE login_lc = 'b'"),
+      0,
+    );
+  });
+
+  void it("frees abandoned claims with their tenants, and leaves any that something hangs from", async () => {
+    const { d1, w } = fresh();
+    const gone = await createAccount(w, {
+      login: "gone",
+      type: "User",
+      joinKey: "g",
+    });
+    const repo = await createAccount(w, {
+      login: "repo",
+      type: "User",
+      joinKey: "r",
+    });
+    const block = await createAccount(w, {
+      login: "block",
+      type: "User",
+      joinKey: "b",
+    });
+    const maker = await createAccount(w, {
+      login: "maker",
+      type: "User",
+      joinKey: "m",
+    });
+    await createAccount(w, {
+      login: "made",
+      type: "Organization",
+      creatorId: maker.id,
+    });
+    d1.db
+      .prepare(
+        "INSERT INTO repos (owner_id, name, name_lc, created_at, at) VALUES (?, 'x', 'x', 0, 0)",
+      )
+      .run(repo.id);
+    assert.notEqual(await takeIdBlock(w, block.id), undefined);
+    const freed = await releaseJoinClaims(w, ["g", "r", "b", "m", "unknown"]);
+    assert.deepEqual(freed, [gone.id]);
+    for (const t of ["accounts", "tenants", "account_tenants"])
+      assert.equal(
+        count(
+          d1,
+          "SELECT COUNT(*) AS n FROM " + t + " WHERE id = " + String(gone.id),
+        ),
+        0,
+      );
+    assert.equal(
+      count(
+        d1,
+        "SELECT COUNT(*) AS n FROM tenants WHERE id = " + String(repo.id),
+      ),
+      1,
+    );
+    // The login is free again, for anyone.
+    const again = await createAccount(w, { login: "Gone", type: "User" });
+    assert.notEqual(again.id, gone.id);
+    // Nothing to free costs nothing; too many is refused before any write.
+    assert.deepEqual(await releaseJoinClaims(w, []), []);
+    await assert.rejects(
+      releaseJoinClaims(
+        w,
+        Array.from({ length: 101 }, (_, i) => String(i)),
+      ),
+      /101/,
+    );
+  });
+
+  void it("a sweep that frees a claim first leaves the late join nothing to take", async () => {
+    const { w } = fresh();
+    await createAccount(w, { login: "late", type: "User", joinKey: "l" });
+    assert.equal((await releaseJoinClaims(w, ["l"])).length, 1);
+    assert.equal(await takeJoinClaim(w, "late", "l"), undefined);
+    const [rows] = await primary(w.reads, [joinKeyByLoginQuery("late")]);
+    assert.deepEqual(rows, []);
   });
 });

@@ -1,0 +1,332 @@
+// The pulls aspect's endpoint handlers, on PULLS_ROUTES, in issues-http.ts's shape: the router
+// matches the table, can() runs once with the token action, and one op runs. A pull's title, body,
+// labels and conversation are its issue part's, served by the issues routes.
+import { HttpError } from "@githost/lib/http-error";
+import type { Routing } from "@githost/lib/routing";
+import { listVersions } from "@githost/lib/versions";
+import type { Env } from "../cloudflare.ts";
+import {
+  DEFAULT_LIMIT,
+  json,
+  noContent,
+  openedOf,
+  readBody,
+  writer,
+} from "../issues/issues-http.ts";
+import * as Parse from "../issues/issues-parse.ts";
+import * as IssuesSql from "../issues/issues-sql.ts";
+import type * as Issues from "../issues/issues.ts";
+import { readerOf } from "../repo/acting.ts";
+import { can } from "../repo/can.ts";
+import type * as Repo from "../repo/repo.ts";
+import { matchRoute, requireAccepted } from "../route-guard.ts";
+import * as PullsOps from "./pulls-ops.ts";
+import * as PullsParse from "./pulls-parse.ts";
+import { PULLS_ROUTES } from "./pulls-routes.ts";
+import * as PullsSql from "./pulls-sql.ts";
+import * as Pulls from "./pulls.ts";
+
+/** How many pulls a commit page lists. */
+const COMMIT_PULLS = 100;
+
+function notFound(message: string): never {
+  throw new HttpError({ status: 404, type: "not-found", message });
+}
+
+/** Every route of PULLS_ROUTES: the row, the caller, one op. */
+async function routePulls(
+  access: Repo.ContextAccess,
+  routing: Routing<Env>,
+): Promise<Response> {
+  const { request, url } = routing;
+  const { route, params } = matchRoute(
+    PULLS_ROUTES,
+    request.method,
+    url.pathname,
+  );
+  requireAccepted(route, openedOf(access));
+  const { sql, entity } = access.context;
+  const repoId = entity.repoId;
+  const now = Date.now();
+  const number = (): number => Parse.numberParam(params, "number");
+  const reviewId = (): number => Parse.numberParam(params, "reviewId");
+  const commentId = (): number => Parse.numberParam(params, "commentId");
+
+  switch (route.method + " " + route.path) {
+    case "GET /pulls": {
+      await can(access, "pulls:read");
+      return json(
+        PullsSql.list(
+          sql,
+          repoId,
+          PullsParse.parsePullQuery(url, repoId),
+          Parse.queryLimit(url, DEFAULT_LIMIT),
+        ),
+      );
+    }
+    case "POST /pulls": {
+      const open = PullsParse.parsePullOpen(await readBody(request));
+      const acting = await writer(access, "pulls:write");
+      return json(PullsOps.openPull(access, acting, open, now), 201);
+    }
+    case "GET /pulls/:number(\\d+)": {
+      await can(access, "pulls:read");
+      return json(PullsOps.mustPull(access, number()));
+    }
+    case "GET /pulls/:number(\\d+)/page": {
+      const answer = await can(access, "pulls:read");
+      await MergeArranged.settlePull(
+        access,
+        MergeQueuePath.domainPath,
+        number(),
+      );
+      return json(
+        PullsOps.readPullPage(access, readerOf(access, answer), number(), {
+          timelineFrom: Parse.queryInt(url, "timeline_from"),
+        }),
+      );
+    }
+    case "PATCH /pulls/:number(\\d+)": {
+      const { patch, mentions } = PullsParse.parsePullPatch(
+        await readBody(request),
+      );
+      const acting = await writer(access, "pulls:write");
+      return json(
+        PullsOps.editPull(
+          access,
+          acting,
+          { number: number(), patch, mentions },
+          now,
+        ),
+      );
+    }
+    case "POST /pulls/:number(\\d+)/requested_reviewers":
+    case "DELETE /pulls/:number(\\d+)/requested_reviewers": {
+      const { accounts, teams } = PullsParse.parseReviewers(
+        await readBody(request),
+      );
+      const acting = await writer(access, "pulls:write");
+      return json(
+        PullsOps.requestReviewers(
+          access,
+          acting,
+          {
+            number: number(),
+            accounts,
+            teams,
+            mode: route.method === "POST" ? "add" : "remove",
+          },
+          now,
+        ),
+      );
+    }
+    case "GET /pulls/:number(\\d+)/reviews": {
+      await can(access, "pulls:read");
+      PullsOps.mustPull(access, number());
+      return json(
+        PullsSql.selectReviews(
+          sql,
+          repoId,
+          number(),
+          Parse.queryAfter(url),
+          Parse.queryLimit(url, DEFAULT_LIMIT),
+        ),
+      );
+    }
+    case "POST /pulls/:number(\\d+)/reviews": {
+      const review = PullsParse.parseReview(await readBody(request));
+      const acting = await writer(access, "pulls:review");
+      return json(
+        PullsOps.submitReview(access, acting, number(), review, now),
+        201,
+      );
+    }
+    case "GET /pulls/:number(\\d+)/reviews/pending": {
+      const acting = await writer(access, "pulls:read");
+      return json(
+        PullsOps.pendingReview(access, acting, number()) ??
+          notFound("no pending review"),
+      );
+    }
+    case "POST /pulls/:number(\\d+)/reviews/pending/comments": {
+      const comment = PullsParse.parseLineComment(await readBody(request));
+      const acting = await writer(access, "pulls:review");
+      PullsOps.addPendingComment(access, acting, number(), comment, now);
+      return json(
+        PullsOps.pendingReview(access, acting, number()) ??
+          notFound("no pending review"),
+        201,
+      );
+    }
+    case "POST /pulls/:number(\\d+)/reviews/pending/events": {
+      const { event, body } = PullsParse.parseSubmit(await readBody(request));
+      const acting = await writer(access, "pulls:review");
+      return json(
+        PullsOps.submitPending(access, acting, number(), event, body, now),
+      );
+    }
+    case "DELETE /pulls/:number(\\d+)/reviews/pending": {
+      const acting = await writer(access, "pulls:review");
+      PullsOps.discardPending(access, acting, number(), now);
+      return noContent();
+    }
+    case "PUT /pulls/:number(\\d+)/reviews/:reviewId(\\d+)": {
+      const { body } = Parse.parseText(await readBody(request));
+      const acting = await writer(access, "pulls:review");
+      return json(
+        PullsOps.editReview(access, acting, number(), reviewId(), body, now),
+      );
+    }
+    case "PUT /pulls/:number(\\d+)/reviews/:reviewId(\\d+)/dismissals": {
+      const message = PullsParse.parseDismissal(await readBody(request));
+      const acting = await writer(access, "pulls:write");
+      return json(
+        PullsOps.dismissReview(
+          access,
+          acting,
+          number(),
+          reviewId(),
+          message,
+          now,
+        ),
+      );
+    }
+    case "GET /pulls/:number(\\d+)/comments": {
+      await can(access, "pulls:read");
+      PullsOps.mustPull(access, number());
+      return json(
+        PullsSql.selectReviewComments(
+          sql,
+          repoId,
+          number(),
+          Parse.queryAfter(url),
+          Parse.queryLimit(url, DEFAULT_LIMIT),
+        ),
+      );
+    }
+    case "POST /pulls/:number(\\d+)/comments": {
+      const comment = PullsParse.parseLineComment(await readBody(request));
+      const acting = await writer(access, "pulls:write");
+      return json(
+        PullsOps.commentOnLine(access, acting, number(), comment, now),
+        201,
+      );
+    }
+    case "GET /pulls/:number(\\d+)/threads": {
+      await can(access, "pulls:read");
+      return json(
+        PullsOps.threads(
+          access,
+          number(),
+          Parse.queryAfter(url),
+          Parse.queryLimit(url, Pulls.PAGE_THREADS),
+        ),
+      );
+    }
+    case "PATCH /pulls/comments/:commentId(\\d+)": {
+      const { body } = Parse.parseText(await readBody(request));
+      const acting = await writer(access, "pulls:write");
+      return json(
+        PullsOps.editLineComment(access, acting, commentId(), body, now),
+      );
+    }
+    case "DELETE /pulls/comments/:commentId(\\d+)": {
+      const acting = await writer(access, "pulls:write");
+      PullsOps.deleteLineComment(access, acting, commentId(), now);
+      return noContent();
+    }
+    case "GET /pulls/comments/:commentId(\\d+)/reactions": {
+      await can(access, "pulls:read");
+      PullsOps.mustReviewComment(access, commentId());
+      return json({
+        items: IssuesSql.selectReactions(
+          sql,
+          "review-comment",
+          commentId(),
+          Parse.queryLimit(url, DEFAULT_LIMIT),
+        ),
+        next: null,
+      });
+    }
+    case "POST /pulls/comments/:commentId(\\d+)/reactions": {
+      const content = Parse.parseReaction(await readBody(request));
+      const acting = await writer(access, "pulls:write");
+      const added = PullsOps.reactOnLine(
+        access,
+        acting,
+        commentId(),
+        content,
+        now,
+      );
+      const reaction: Issues.ReactionVal = {
+        subject: "review-comment",
+        subjectId: commentId(),
+        account: acting.actor.accountId,
+        content,
+        at: now,
+      };
+      return json(reaction, added ? 201 : 200);
+    }
+    case "DELETE /pulls/comments/:commentId(\\d+)/reactions/:content": {
+      const acting = await writer(access, "pulls:write");
+      PullsOps.unreactOnLine(
+        access,
+        acting,
+        commentId(),
+        Parse.reactionParam(params),
+        now,
+      );
+      return noContent();
+    }
+    case "PUT /pulls/comments/:commentId(\\d+)/resolution": {
+      const resolved = PullsParse.parseResolution(await readBody(request));
+      const acting = await writer(access, "pulls:write");
+      PullsOps.resolveThread(access, acting, commentId(), resolved, now);
+      return noContent();
+    }
+    case "GET /commits/:oid/pulls": {
+      await can(access, "pulls:read");
+      const oid = PullsParse.oid(Parse.param(params, "oid"), "oid");
+      return json({
+        items: PullsSql.selectCommitPulls(sql, oid, COMMIT_PULLS).flatMap(
+          (n) => {
+            const pull = PullsSql.select(sql, repoId, n);
+            return pull === undefined ? [] : [pull];
+          },
+        ),
+      });
+    }
+    case "GET /pulls/versions": {
+      const acting = await writer(access, "pulls:read");
+      const thing = url.searchParams.get("thing");
+      if (thing === null) return Parse.contract("thing is required");
+      if (!PullsOps.mayReadHistory(access, acting, thing))
+        return notFound("no such thing " + thing);
+      const items = listVersions(sql, PullsSql.VERSIONS_TABLE, thing, {
+        before: Parse.queryInt(url, "before"),
+        limit: Parse.queryLimit(url, DEFAULT_LIMIT),
+      });
+      if (!thing.startsWith("pending/")) return json({ items });
+      // A discarded pending review is its author's alone, as it was while pending: anyone else
+      // finds nothing, as for a missing thing.
+      const own = items.filter((v) => v.actor === acting.actor.accountId);
+      if (own.length < items.length || own.length === 0)
+        return notFound("no such thing " + thing);
+      return json({ items: own });
+    }
+    case "POST /pulls/versions/restore": {
+      const restore = Parse.parseRestore(await readBody(request));
+      const acting = await writer(access, "pulls:write");
+      PullsOps.restoreVersion(access, acting, restore, now);
+      return noContent();
+    }
+    default:
+      throw new HttpError({
+        status: 501,
+        type: "not-implemented",
+        message: route.method + " " + route.path + " has no handler",
+      });
+  }
+}
+
+export { routePulls };

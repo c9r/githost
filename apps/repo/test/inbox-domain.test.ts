@@ -245,7 +245,6 @@ const personRepo: Inbox.RepoRef = {
   repoId: REPOS.personRepo,
   tenantId: A.person,
   visibility: "public",
-  ownerType: "User",
 };
 
 /** A delivery on issue `n` of `repo`, its state in facets (or none). */
@@ -474,6 +473,108 @@ describe("the Inbox's edge", () => {
     });
     expect(self.status).toBe(422);
     await self.text();
+  });
+});
+
+// ---- a Repo's stream (notify at ingest) ----
+
+describe("a Repo's stream of notifications", () => {
+  beforeEach(buildWorld);
+
+  const stream = { kind: "repo", id: REPOS.personRepo, epoch: 0 } as const;
+  const item = (
+    seq: number,
+    d: unknown = delivery(20 + seq, { event: "r.0." + String(seq) }),
+  ) => ({
+    seq,
+    at: 1_700_000_000_000,
+    type: "inbox/delivery",
+    delivery: d,
+  });
+  const send = (
+    name: string,
+    events: readonly unknown[],
+    s: unknown = stream,
+  ) =>
+    ok(name, "POST", "/replication/deliver", repoSvc("replication"), {
+      stream: s,
+      events,
+    });
+
+  it("applies in order, acks a resend again without applying it twice, and answers a gap", async () => {
+    const name = await fresh("person");
+    expect(await send(name, [item(1), item(2)])).toEqual({
+      acked: 2,
+      refused: [],
+    });
+    expect(await send(name, [item(2), item(3)])).toEqual({
+      acked: 3,
+      refused: [],
+    });
+    expect(await send(name, [item(6)])).toEqual({ resendFrom: 4 });
+    await settle(name);
+    const list = await threadsOf(name, "person");
+    expect(
+      list.threads
+        .map((t) => t.subject.number)
+        .sort((x, y) => (x ?? 0) - (y ?? 0)),
+    ).toEqual([21, 22, 23]);
+  });
+
+  it("refuses an event that isn't a delivery and acks past it", async () => {
+    const name = await fresh("person");
+    expect(await send(name, [item(1), item(2, { event: "" })])).toEqual({
+      acked: 2,
+      refused: [2],
+    });
+  });
+
+  it("restarts at a transfer's newer epoch, and answers an older epoch 410", async () => {
+    const name = await fresh("person");
+    await send(name, [item(1), item(2)]);
+    expect(await send(name, [item(1)], { ...stream, epoch: 1 })).toEqual({
+      acked: 1,
+      refused: [],
+    });
+    const old = await call(
+      name,
+      "POST",
+      "/replication/deliver",
+      repoSvc("replication"),
+      {
+        stream,
+        events: [item(3)],
+      },
+    );
+    expect(old.status).toBe(410);
+    expect(await old.json()).toMatchObject({ type: "stream-superseded" });
+  });
+
+  it("takes a stream without an epoch as epoch 0", async () => {
+    const name = await fresh("person");
+    expect(
+      await send(name, [item(1)], { kind: "repo", id: REPOS.personRepo }),
+    ).toEqual({ acked: 1, refused: [] });
+    expect(await send(name, [item(1), item(2)])).toEqual({
+      acked: 2,
+      refused: [],
+    });
+  });
+
+  it("refuses the stream route to anyone but repo's replication seal", async () => {
+    const name = await fresh("person");
+    const res = await call(
+      name,
+      "POST",
+      "/replication/deliver",
+      repoSvc("deliver"),
+      {
+        stream,
+        events: [item(1)],
+      },
+    );
+    expect(res.status).toBe(401);
+    await res.text();
   });
 });
 
@@ -1194,5 +1295,113 @@ describe("the agents' channel and the wake", () => {
     expect(next.frames[0]).toEqual({ kind: "hello", pending: 1 });
     expect(next.frames[1]?.kind).toBe("ready");
     next.ws.close(1000, "bye");
+  });
+});
+
+describe("taking without the channel, and a narrowed token", () => {
+  beforeEach(() => {
+    fake = freshFake();
+  });
+
+  const otherRepo: Inbox.RepoRef = { ...personRepo, repoId: 777 };
+
+  /** A call with person's seal on a token limited to `repos`. */
+  async function narrowed(
+    name: string,
+    method: string,
+    path: string,
+    repos: readonly number[],
+  ): Promise<Response> {
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...principal("person"),
+        token: { id: "tok-1", scopes: {}, repos, refs: null, paths: null },
+      },
+    });
+    return stubOf(name).fetch("https://inbox.local" + path, {
+      method,
+      headers: { Authorization: "Bearer " + seal },
+    });
+  }
+
+  async function takeAs(
+    name: string,
+    repos: readonly number[] | null,
+  ): Promise<Inbox.TakeAnswer> {
+    const res =
+      repos === null
+        ? await call(name, "POST", "/deliveries/take", as("person"))
+        : await narrowed(name, "POST", "/deliveries/take", repos);
+    expect(res.status).toBe(200);
+    const v: unknown = await res.json();
+    if (typeof v !== "object" || v === null || !("deliveries" in v))
+      throw new Error("not a take");
+    return { deliveries: Array.isArray(v.deliveries) ? v.deliveries : [] };
+  }
+
+  it("takes what's ready at once, leased, and nothing more until the lease ends", async () => {
+    const name = await fresh("person");
+    expect(await takeAs(name, null)).toEqual({ deliveries: [] });
+    await deliver(name, delivery(1, { event: "t1" }));
+    await settle(name);
+    const first = await takeAs(name, null);
+    expect(first.deliveries).toHaveLength(1);
+    expect(first.deliveries[0]?.thread).toMatchObject({ reason: "mention" });
+    expect(await takeAs(name, null)).toEqual({ deliveries: [] });
+    await ok(
+      name,
+      "POST",
+      "/deliveries/" + (first.deliveries[0]?.deliveryId ?? "") + "/ack",
+      as("person"),
+    );
+    expect(await statsOf(name, "person")).toMatchObject({ taken: 1 });
+  });
+
+  it("shows a token narrowed to some repositories only their notifications", async () => {
+    const name = await fresh("person");
+    await deliver(name, delivery(1, { event: "s1" }));
+    await deliver(name, delivery(2, { event: "s2", repo: otherRepo }));
+    await settle(name);
+    const mine = [REPOS.personRepo];
+    const list = await narrowed(name, "GET", "/threads", mine);
+    const listed: unknown = await list.json();
+    expect(listed).toMatchObject({
+      threads: [{ repo: { repoId: REPOS.personRepo } }],
+    });
+    expect(Reflect.get(Object(listed), "threads")).toHaveLength(1);
+    const count = await narrowed(name, "GET", "/threads/count", mine);
+    expect(await count.json()).toEqual({ unread: 1 });
+    expect(await unread(name, "person")).toBe(2);
+    // The other repository's thread is as if it weren't there, and its delivery can't be acked.
+    const all = await takeAs(name, null);
+    const other = all.deliveries.find(
+      (d) => d.thread.repo?.repoId === otherRepo.repoId,
+    );
+    if (other === undefined) throw new Error("no other delivery");
+    const hidden = await narrowed(
+      name,
+      "GET",
+      "/threads/" + String(other.thread.threadId),
+      mine,
+    );
+    expect(hidden.status).toBe(404);
+    await hidden.text();
+    const acked = await narrowed(
+      name,
+      "POST",
+      "/deliveries/" + other.deliveryId + "/ack",
+      mine,
+    );
+    expect(acked.status).toBe(204);
+    expect(await statsOf(name, "person")).toMatchObject({ taken: 0 });
+    // After the leases end, a narrowed take leases only what's in scope.
+    await settle(name, 5 * 60_000);
+    const scoped = await takeAs(name, mine);
+    expect(scoped.deliveries.map((d) => d.thread.repo?.repoId)).toEqual([
+      REPOS.personRepo,
+    ]);
+    expect(await takeAs(name, [])).toEqual({ deliveries: [] });
   });
 });

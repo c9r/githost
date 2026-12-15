@@ -21,6 +21,20 @@ async function verifyCredential(
   return response.json<Credential.Verified>();
 }
 
+/** `POST /service/acceptance/agents`: the acceptance interface's new agent and its token. */
+async function createAcceptanceAgent(
+  access: Client.ServiceAccess,
+  body: Service.AcceptanceAgentBody,
+): Promise<Service.AcceptanceAgent> {
+  const response = await Client.callService(
+    access,
+    "POST",
+    "/service/acceptance/agents",
+    { json: body },
+  );
+  return response.json<Service.AcceptanceAgent>();
+}
+
 /** `GET /service/signin/info`: what the sign-in page shows. */
 async function getSignInInfo(
   access: Client.ServiceAccess,
@@ -198,6 +212,7 @@ async function disconnect(
 }
 
 export {
+  createAcceptanceAgent,
   verifyCredential,
   getSignInInfo,
   getSignInSettings,

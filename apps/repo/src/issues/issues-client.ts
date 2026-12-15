@@ -1,0 +1,543 @@
+// The issues aspect's typed client (backend-client): one function per route in issues-routes.ts,
+// each one call to the repository's object `r<repoId>`. The caller passes the seal it acts with
+// (a person's or agent's, a job's), or none for an anonymous read. People go both ways as account
+// ids: the front resolves logins (assignees, @mentions) before it calls.
+import type { DomainResponse, DomainStub } from "@githost/lib/domain-fetch";
+import { fetchDomain, formatAuthorization } from "@githost/lib/domain-fetch";
+import { fromHttpErrorResponse } from "@githost/lib/http-error";
+import type { VersionSummary } from "@githost/lib/versions";
+import { pathSegment as seg, queryString as query } from "../client-url.ts";
+import type * as Repo from "../repo/repo.ts";
+import type * as Issues from "./issues.ts";
+
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+/** The binding as far as the clients use it (env.RepoDomain satisfies it), and the caller's seal. */
+interface CollabAccess {
+  readonly RepoDomain: { getByName(name: string): DomainStub };
+  readonly token: string | undefined;
+}
+
+/** Who a write mentions, resolved to account ids by the front. */
+interface Mentions {
+  readonly mentions?: readonly Repo.AccountId[] | undefined;
+}
+
+/** One call to repository `repoId`; a non-2xx answer is thrown as the HttpError it carries. */
+async function callRepo(
+  access: CollabAccess,
+  repoId: number,
+  method: Method,
+  path: string,
+  body?: unknown,
+): Promise<DomainResponse> {
+  const stub = access.RepoDomain.getByName("r" + String(repoId));
+  const response = await fetchDomain(stub, "https://repo.local" + path, {
+    method,
+    headers: {
+      ...formatAuthorization(access.token),
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  return response;
+}
+
+function issuePath(number: number): string {
+  return "/issues/" + seg(number);
+}
+
+function commentPath(commentId: number): string {
+  return "/issues/comments/" + seg(commentId);
+}
+
+// issues
+
+/** `GET /issues`: a page with open and closed counts. */
+async function listIssues(
+  access: CollabAccess,
+  repoId: number,
+  q: Issues.Query,
+): Promise<Issues.List<Issues.Val>> {
+  const path =
+    "/issues" +
+    query({
+      state: q.state ?? null,
+      labels: q.labels === undefined ? null : q.labels.join(","),
+      assignee: q.assignee ?? null,
+      author: q.author ?? null,
+      mentioned: q.mentioned ?? null,
+      milestone: q.milestone ?? null,
+      since: q.since ?? null,
+      sort: q.sort ?? null,
+      direction: q.direction ?? null,
+      pulls: q.pulls ?? false,
+      cursor: q.cursor ?? null,
+      limit: q.limit ?? null,
+    });
+  return (await callRepo(access, repoId, "GET", path)).json<
+    Issues.List<Issues.Val>
+  >();
+}
+
+/** `POST /issues`. */
+async function openIssue(
+  access: CollabAccess,
+  repoId: number,
+  create: Issues.Create & Mentions,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(access, repoId, "POST", "/issues", create)
+  ).json<Issues.Val>();
+}
+
+/** `GET /issues/:n`. */
+async function getIssue(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(access, repoId, "GET", issuePath(number))
+  ).json<Issues.Val>();
+}
+
+/** `GET /issues/:n/page`: the issue page's one read. */
+async function readIssuePage(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  params: Issues.PageParams = {},
+): Promise<Issues.PageRead> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      issuePath(number) +
+        "/page" +
+        query({ timeline_from: params.timelineFrom ?? null }),
+    )
+  ).json<Issues.PageRead>();
+}
+
+/** `PATCH /issues/:n`. */
+async function editIssue(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  patch: Issues.Patch & Mentions,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(access, repoId, "PATCH", issuePath(number), patch)
+  ).json<Issues.Val>();
+}
+
+/** `PUT /issues/:n/lock`, or `DELETE` to unlock. */
+async function lockIssue(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  lock: Issues.Lock,
+): Promise<void> {
+  if (lock.locked)
+    await callRepo(access, repoId, "PUT", issuePath(number) + "/lock", {
+      reason: lock.reason,
+    });
+  else await callRepo(access, repoId, "DELETE", issuePath(number) + "/lock");
+}
+
+/** `POST /issues/:n/labels` (add) or `PUT` (replace). */
+async function labelIssue(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  labels: readonly string[],
+  mode: "add" | "replace",
+): Promise<Issues.Val> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      mode === "add" ? "POST" : "PUT",
+      issuePath(number) + "/labels",
+      { labels },
+    )
+  ).json<Issues.Val>();
+}
+
+/** `DELETE /issues/:n/labels/:name`. */
+async function unlabelIssue(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  name: string,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "DELETE",
+      issuePath(number) + "/labels/" + seg(name),
+    )
+  ).json<Issues.Val>();
+}
+
+/** `POST /issues/:n/assignees` (add) or `DELETE` (remove). */
+async function assignIssue(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  assignees: readonly Repo.AccountId[],
+  mode: "add" | "remove",
+): Promise<Issues.Val> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      mode === "add" ? "POST" : "DELETE",
+      issuePath(number) + "/assignees",
+      { assignees },
+    )
+  ).json<Issues.Val>();
+}
+
+// comments
+
+/** `GET /issues/:n/comments`. */
+async function listComments(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  page: Repo.PageParams = {},
+): Promise<Repo.Page<Issues.CommentVal>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      issuePath(number) +
+        "/comments" +
+        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
+    )
+  ).json<Repo.Page<Issues.CommentVal>>();
+}
+
+/** `POST /issues/:n/comments`. */
+async function commentOn(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  comment: { readonly body: string } & Mentions,
+): Promise<Issues.CommentVal> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      issuePath(number) + "/comments",
+      comment,
+    )
+  ).json<Issues.CommentVal>();
+}
+
+/** `GET /issues/:n/timeline`: a page of items from an offset (`cursor`). */
+async function listTimeline(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  page: Repo.PageParams = {},
+): Promise<Repo.Page<Issues.TimelineItem>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      issuePath(number) +
+        "/timeline" +
+        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
+    )
+  ).json<Repo.Page<Issues.TimelineItem>>();
+}
+
+/** `GET /issues/comments/:id`. */
+async function getComment(
+  access: CollabAccess,
+  repoId: number,
+  commentId: number,
+): Promise<Issues.CommentVal> {
+  return (
+    await callRepo(access, repoId, "GET", commentPath(commentId))
+  ).json<Issues.CommentVal>();
+}
+
+/** `PATCH /issues/comments/:id`. */
+async function editComment(
+  access: CollabAccess,
+  repoId: number,
+  commentId: number,
+  edit: { readonly body: string } & Mentions,
+): Promise<Issues.CommentVal> {
+  return (
+    await callRepo(access, repoId, "PATCH", commentPath(commentId), edit)
+  ).json<Issues.CommentVal>();
+}
+
+/** `DELETE /issues/comments/:id`. */
+async function deleteComment(
+  access: CollabAccess,
+  repoId: number,
+  commentId: number,
+): Promise<void> {
+  await callRepo(access, repoId, "DELETE", commentPath(commentId));
+}
+
+// reactions
+
+function reactionsPath(
+  subject: "issue" | "issue-comment",
+  subjectId: number,
+): string {
+  return (
+    (subject === "issue" ? issuePath(subjectId) : commentPath(subjectId)) +
+    "/reactions"
+  );
+}
+
+/** `GET …/reactions` on an issue or a comment. */
+async function listReactions(
+  access: CollabAccess,
+  repoId: number,
+  subject: "issue" | "issue-comment",
+  subjectId: number,
+  limit?: number,
+): Promise<Repo.Page<Issues.ReactionVal>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      reactionsPath(subject, subjectId) + query({ limit: limit ?? null }),
+    )
+  ).json<Repo.Page<Issues.ReactionVal>>();
+}
+
+/** `POST …/reactions`: the reaction, new or already there. */
+async function react(
+  access: CollabAccess,
+  repoId: number,
+  subject: "issue" | "issue-comment",
+  subjectId: number,
+  content: Issues.Reaction,
+): Promise<Issues.ReactionVal> {
+  return (
+    await callRepo(access, repoId, "POST", reactionsPath(subject, subjectId), {
+      content,
+    })
+  ).json<Issues.ReactionVal>();
+}
+
+/** `DELETE …/reactions/:content`: the caller's own. */
+async function unreact(
+  access: CollabAccess,
+  repoId: number,
+  subject: "issue" | "issue-comment",
+  subjectId: number,
+  content: Issues.Reaction,
+): Promise<void> {
+  await callRepo(
+    access,
+    repoId,
+    "DELETE",
+    reactionsPath(subject, subjectId) + "/" + seg(content),
+  );
+}
+
+// labels and milestones
+
+/** `GET /labels`: a page by name. */
+async function listLabels(
+  access: CollabAccess,
+  repoId: number,
+  page: Repo.PageParams = {},
+): Promise<Repo.Page<Issues.LabelVal>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/labels" +
+        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
+    )
+  ).json<Repo.Page<Issues.LabelVal>>();
+}
+
+/** `GET /labels?q=`: a picker narrowed past its first page. */
+async function pickLabels(
+  access: CollabAccess,
+  repoId: number,
+  q: string,
+  limit?: number,
+): Promise<Issues.Picker<Issues.LabelVal>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/labels" + query({ q, limit: limit ?? null }),
+    )
+  ).json<Issues.Picker<Issues.LabelVal>>();
+}
+
+/** `PUT /labels/:name`: create, or edit (rename with `newName`). */
+async function saveLabel(
+  access: CollabAccess,
+  repoId: number,
+  save: Issues.LabelSave,
+): Promise<Issues.LabelVal> {
+  const { name, ...body } = save;
+  return (
+    await callRepo(access, repoId, "PUT", "/labels/" + seg(name), body)
+  ).json<Issues.LabelVal>();
+}
+
+/** `DELETE /labels/:name`. */
+async function deleteLabel(
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+): Promise<void> {
+  await callRepo(access, repoId, "DELETE", "/labels/" + seg(name));
+}
+
+/** `GET /milestones`. */
+async function listMilestones(
+  access: CollabAccess,
+  repoId: number,
+  state: Issues.State | "all",
+  page: Repo.PageParams = {},
+): Promise<Repo.Page<Issues.MilestoneVal>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/milestones" +
+        query({
+          state,
+          cursor: page.cursor ?? null,
+          limit: page.limit ?? null,
+        }),
+    )
+  ).json<Repo.Page<Issues.MilestoneVal>>();
+}
+
+/** `POST /milestones` (no number) or `PATCH /milestones/:n`. */
+async function saveMilestone(
+  access: CollabAccess,
+  repoId: number,
+  save: Issues.MilestoneSave,
+): Promise<Issues.MilestoneVal> {
+  const { number, ...body } = save;
+  return (
+    await callRepo(
+      access,
+      repoId,
+      number === undefined ? "POST" : "PATCH",
+      number === undefined ? "/milestones" : "/milestones/" + seg(number),
+      body,
+    )
+  ).json<Issues.MilestoneVal>();
+}
+
+/** `DELETE /milestones/:n`. */
+async function deleteMilestone(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+): Promise<void> {
+  await callRepo(access, repoId, "DELETE", "/milestones/" + seg(number));
+}
+
+// bodies, history
+
+/** `GET /issues/link-facts`: which `#n` exist here and which are pulls. */
+async function linkFacts(
+  access: CollabAccess,
+  repoId: number,
+  numbers: readonly number[],
+): Promise<Issues.LinkFacts> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/issues/link-facts" + query({ numbers }),
+    )
+  ).json<Issues.LinkFacts>();
+}
+
+/** `GET /issues/versions`: a thing's history, newest first. */
+async function listVersions(
+  access: CollabAccess,
+  repoId: number,
+  thing: string,
+  page: { readonly before?: number; readonly limit?: number } = {},
+): Promise<{ readonly items: readonly VersionSummary[] }> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/issues/versions" +
+        query({
+          thing,
+          before: page.before ?? null,
+          limit: page.limit ?? null,
+        }),
+    )
+  ).json<{ readonly items: readonly VersionSummary[] }>();
+}
+
+/** `POST /issues/versions/restore`. */
+async function restoreVersion(
+  access: CollabAccess,
+  repoId: number,
+  restore: Issues.Restore,
+): Promise<void> {
+  await callRepo(access, repoId, "POST", "/issues/versions/restore", restore);
+}
+
+export type { CollabAccess, Mentions, Method };
+export {
+  callRepo,
+  listIssues as list,
+  openIssue as open,
+  getIssue as get,
+  readIssuePage as page,
+  editIssue as edit,
+  lockIssue as lock,
+  labelIssue as label,
+  unlabelIssue as unlabel,
+  assignIssue as assign,
+  listComments,
+  commentOn,
+  listTimeline,
+  getComment,
+  editComment,
+  deleteComment,
+  listReactions,
+  react,
+  unreact,
+  listLabels,
+  pickLabels,
+  saveLabel,
+  deleteLabel,
+  listMilestones,
+  saveMilestone,
+  deleteMilestone,
+  linkFacts,
+  listVersions,
+  restoreVersion,
+};

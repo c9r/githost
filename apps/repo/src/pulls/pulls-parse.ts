@@ -1,0 +1,177 @@
+// The pulls aspect's request parsing, on the issues aspect's field readers. Branches arrive
+// resolved to oids (the front reads this repository's refs, or a fork's through its own route), and
+// people as account ids.
+import * as Parse from "../issues/issues-parse.ts";
+import type * as Repo from "../repo/repo.ts";
+import type * as Pulls from "./pulls.ts";
+
+const OID = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+
+function oid(v: unknown, field: string): Repo.Oid {
+  const s = Parse.str(v, field);
+  return OID.test(s) ? s : Parse.contract(field + " must be a full object id");
+}
+
+function branch(v: unknown, field: string): Pulls.Branch {
+  const b = Parse.record(v);
+  return {
+    ref: Parse.str(b["ref"], field + ".ref"),
+    oid: oid(b["oid"], field + ".oid"),
+    repoId: Parse.id(b["repoId"], field + ".repoId"),
+  };
+}
+
+const VERDICTS: readonly Pulls.ReviewVerdict[] = [
+  "APPROVE",
+  "REQUEST_CHANGES",
+  "COMMENT",
+];
+const SIDES: readonly Pulls.DiffSide[] = ["LEFT", "RIGHT"];
+
+/** POST /pulls. */
+function parsePullOpen(body: unknown): {
+  readonly create: Pulls.Create;
+  readonly mentions: readonly Repo.AccountId[];
+} {
+  const b = Parse.record(body);
+  return {
+    create: {
+      title: Parse.str(b["title"], "title"),
+      body: Parse.optStr(b["body"], "body"),
+      head: branch(b["head"], "head"),
+      base: branch(b["base"], "base"),
+      draft: Parse.optBool(b["draft"], "draft"),
+      maintainerCanModify: Parse.optBool(
+        b["maintainerCanModify"],
+        "maintainerCanModify",
+      ),
+    },
+    mentions: Parse.optIds(b["mentions"], "mentions") ?? [],
+  };
+}
+
+/** PATCH /pulls/:n. */
+function parsePullPatch(body: unknown): {
+  readonly patch: Pulls.Patch;
+  readonly mentions: readonly Repo.AccountId[];
+} {
+  const b = Parse.record(body);
+  return {
+    patch: {
+      title: Parse.optStr(b["title"], "title"),
+      body: Parse.optStr(b["body"], "body"),
+      state: Parse.optOneOf(["open", "closed"], b["state"], "state"),
+      base: b["base"] === undefined ? undefined : branch(b["base"], "base"),
+      draft: Parse.optBool(b["draft"], "draft"),
+      maintainerCanModify: Parse.optBool(
+        b["maintainerCanModify"],
+        "maintainerCanModify",
+      ),
+    },
+    mentions: Parse.optIds(b["mentions"], "mentions") ?? [],
+  };
+}
+
+/** POST/DELETE /pulls/:n/requested_reviewers. */
+function parseReviewers(body: unknown): {
+  readonly accounts: readonly Repo.AccountId[];
+  readonly teams: readonly number[];
+} {
+  const b = Parse.record(body);
+  return {
+    accounts: Parse.optIds(b["reviewers"], "reviewers") ?? [],
+    teams: Parse.optIds(b["teams"], "teams") ?? [],
+  };
+}
+
+function lineComment(v: unknown, field: string): Pulls.ReviewCommentCreate {
+  const c = Parse.record(v);
+  return {
+    path: Parse.str(c["path"], field + ".path"),
+    body: Parse.str(c["body"], field + ".body"),
+    line: Parse.id(c["line"], field + ".line"),
+    side: Parse.optOneOf(SIDES, c["side"], field + ".side"),
+    startLine: Parse.optId(c["startLine"], field + ".startLine"),
+    startSide: Parse.optOneOf(SIDES, c["startSide"], field + ".startSide"),
+    diffHunk: Parse.optStr(c["diffHunk"], field + ".diffHunk"),
+    inReplyTo: Parse.optId(c["inReplyTo"], field + ".inReplyTo"),
+  };
+}
+
+/** POST /pulls/:n/comments and …/reviews/pending/comments. */
+function parseLineComment(body: unknown): Pulls.ReviewCommentCreate {
+  return lineComment(body, "comment");
+}
+
+/** POST /pulls/:n/reviews. */
+function parseReview(body: unknown): Pulls.ReviewCreate {
+  const b = Parse.record(body);
+  const comments = b["comments"];
+  if (comments !== undefined && !Array.isArray(comments))
+    return Parse.contract("comments must be an array");
+  return {
+    event: Parse.optOneOf(VERDICTS, b["event"], "event"),
+    body: Parse.optStr(b["body"], "body"),
+    commitOid:
+      b["commitOid"] === undefined
+        ? undefined
+        : oid(b["commitOid"], "commitOid"),
+    comments: comments?.map((c: unknown, i) =>
+      lineComment(c, "comments[" + String(i) + "]"),
+    ),
+    teams: Parse.optIds(b["teams"], "teams"),
+  };
+}
+
+/** POST /pulls/:n/reviews/pending/events. */
+function parseSubmit(body: unknown): {
+  readonly event: Pulls.ReviewVerdict;
+  readonly body: string | undefined;
+} {
+  const b = Parse.record(body);
+  return {
+    event: Parse.oneOf(VERDICTS, b["event"], "event"),
+    body: Parse.optStr(b["body"], "body"),
+  };
+}
+
+function parseDismissal(body: unknown): string {
+  return Parse.str(Parse.record(body)["message"], "message");
+}
+
+function parseResolution(body: unknown): boolean {
+  return Parse.bool(Parse.record(body)["resolved"], "resolved");
+}
+
+/** GET /pulls's query. A head branch is this repository's unless `head_repo` names a fork. */
+function parsePullQuery(url: URL, repoId: number): Pulls.Query {
+  const q = url.searchParams;
+  const headRef = q.get("head_ref");
+  return {
+    state: Parse.queryOneOf(url, "state", ["open", "closed", "all"]),
+    head:
+      headRef === null
+        ? undefined
+        : {
+            repoId: Parse.queryInt(url, "head_repo") ?? repoId,
+            ref: headRef,
+          },
+    base: q.get("base") ?? undefined,
+    sort: Parse.queryOneOf(url, "sort", ["created", "updated"]),
+    direction: Parse.queryOneOf(url, "direction", ["asc", "desc"]),
+    cursor: q.get("cursor") ?? undefined,
+  };
+}
+
+export {
+  oid,
+  parsePullOpen,
+  parsePullPatch,
+  parseReviewers,
+  parseLineComment,
+  parseReview,
+  parseSubmit,
+  parseDismissal,
+  parseResolution,
+  parsePullQuery,
+};

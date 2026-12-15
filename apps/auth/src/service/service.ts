@@ -65,6 +65,31 @@ const JOIN_ERRORS = [
 ] as const;
 type ServiceJoinError = (typeof JOIN_ERRORS)[number];
 
+/** Why auth refused someone new, in `/join/refused?reason=<reason>`. */
+const JOIN_REFUSALS = [
+  /** The instance admits only the invited, and they weren't. */
+  "invite",
+  /** None of their verified addresses is at a domain the instance admits. */
+  "domain",
+  /** The instance asks for a verified address, and the provider gave none. */
+  "email_unverified",
+  /** Another person signs in with that address: sign in as them, and link this one. */
+  "email_in_use",
+] as const;
+type ServiceJoinRefusal = (typeof JOIN_REFUSALS)[number];
+
+/** POST /service/acceptance/agents: the acceptance interface's new agent (api's POST /acceptance/agents). */
+interface ServiceAcceptanceAgentBody {
+  readonly name: string;
+}
+
+/** The agent made, and its token, shown once. */
+interface ServiceAcceptanceAgent {
+  readonly name: string;
+  readonly accountId: number;
+  readonly token: string;
+}
+
 /** The codes POST /signin/claim puts in `/join/claim?error=<code>`. */
 const CLAIM_ERRORS = [
   /** The claim code is wrong. */
@@ -224,11 +249,14 @@ interface ServiceConnectionList {
 export type {
   ServiceProvider as Provider,
   ServiceJoinMode as JoinMode,
+  ServiceAcceptanceAgent as AcceptanceAgent,
+  ServiceAcceptanceAgentBody as AcceptanceAgentBody,
   ServiceSignInInfo as SignInInfo,
   ServicePublicPlan as PublicPlan,
   ServiceSignInError as SignInError,
   ServiceJoinError as JoinError,
   ServiceClaimError as ClaimError,
+  ServiceJoinRefusal as JoinRefusal,
   ServiceSignInPolicy as SignInPolicy,
   ServiceSignInSettings as SignInSettings,
   ServiceInvite as Invite,
@@ -244,4 +272,4 @@ export type {
   ServiceConnection as Connection,
   ServiceConnectionList as ConnectionList,
 };
-export { CLAIM_ERRORS, JOIN_ERRORS, SIGNIN_ERRORS };
+export { CLAIM_ERRORS, JOIN_ERRORS, JOIN_REFUSALS, SIGNIN_ERRORS };

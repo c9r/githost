@@ -426,6 +426,9 @@ importers:
       '@cloudflare/workers-types':
         specifier: 'catalog:'
         version: 5.20261211.1
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.5
       cf:
         specifier: 'catalog:'
         version: 1.1.0(@types/node@24.19.5)
@@ -739,6 +742,9 @@ importers:
       '@githost/directory':
         specifier: workspace:*
         version: link:../directory
+      '@githost/engine':
+        specifier: workspace:*
+        version: link:../../apps/engine
       '@githost/github-shapes':
         specifier: workspace:*
         version: link:../github-shapes
