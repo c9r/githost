@@ -400,6 +400,33 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/subscription",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The caller's subscription to a repository they read, which is their mute of it ({subscribed: false, ignored: true}); 404 when there's none, or for a repository they can't read: rest getRepoSubscription (≤3). 401 for anonymous.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/subscription",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{ignored?}: ignored mutes a repository the caller reads, otherwise unmutes it; 422 when ignored isn't a boolean; a full credential's (the Inbox refuses a fine-grained token): rest setRepoSubscription (≤3). 401 for anonymous.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/subscription",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "204: unmutes a repository the caller reads; a full credential's: rest deleteRepoSubscription (≤3). 401 for anonymous.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/collaborators/:username",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
