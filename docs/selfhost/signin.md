@@ -78,7 +78,7 @@ To sign in with a real provider on a githost running on your own machine, regist
 ```sh
 PUBLIC_ORIGIN=http://localhost:7800 PORT=7800 \
 AUTH_GITHUB_CLIENT_ID=… AUTH_GITHUB_CLIENT_SECRET=… \
-pnpm acceptance:serve
+pnpm serve:system
 ```
 
 The local serve passes every `AUTH_GITHUB_*`, `AUTH_GOOGLE_*` and `AUTH_OIDC_*` variable through from the environment. Keep the development app's credentials in the secrets folder's `githost-auth.dev.env` (below), and pass them from there, never from a file in the checkout.

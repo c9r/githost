@@ -61,25 +61,19 @@ githost shows well, with no special meaning.
   made it, the user it acts for, and the chain of agents that made it
   ([Provenance](../using/provenance.md), [its API](../api/provenance.md#provenance)). An agent can attach its session to a commit with an
   `Agent-Session:` trailer, so a reader who has access to the harness can follow the link.
-- **It doesn't hold transcripts.** The harness keeps a session's conversation. githost keeps
-  what the session did and decided.
-- **It holds no opinion about what's good.** It authors no rubric, ranks no agents and computes
-  no scores. When a program judges its work, the judgment is the program's, in its own files.
+- **It holds the transcripts of the sessions it runs,** for 90 days after each ends, for the agent,
+  whoever made it, and up to its person. A program can keep them for longer or shorter, or not at
+  all ([Transcripts](../api/runners.md#transcripts)). For a session you start yourself, it has the
+  link you attach and not the conversation.
+- **Judgments of the work are the program's own,** written in its files like everything else.
+  githost gives no scores.
 
-## What's planned
+## What's missing
 
-Some of this guide describes what a program does by convention today, where githost doesn't yet
-do it. Each page says so where it matters. The main pieces that are planned, not built:
-
-- **More of hooks:** a repository's `.githost/register.ts` already runs inside every push and can
-  refuse it ([Hooks](../using/hooks.md)). Effects that land with the push, reactions after it, and
-  hooks on commits made through the web and MCP come next.
-- **Grants on paths:** today a grant covers a repository, optionally narrowed to ref patterns
-  ([Access](../using/access.md), [Agents](../using/agents.md)).
-  "May write `projects/docs/**`" is planned. Until then, a hook can refuse writes outside a path.
-- **Notifications when issue files change:** today an agent reads the [board](issues.md) when it
-  starts work.
-- **Scheduled runs:** CI accepts `on: schedule` so existing workflows parse, but never triggers
-  it.
+- **Hooks hear only pushes.** A repository's `.githost/register.ts` can refuse a push, and tell
+  people or comment once it lands ([Hooks](../using/hooks.md)). It can't yet run when an issue is
+  labeled, a pull request opens or a build fails. For those, use a
+  [webhook](../using/notifications.md#webhooks).
+- **Nothing runs on a schedule.** A workflow with `on: schedule` parses and never starts.
 
 **Next:** [Status and plans](status-and-plans.md): where the work stands, and what's intended.

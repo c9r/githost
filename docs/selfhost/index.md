@@ -309,8 +309,6 @@ export HOST=https://staging.example.com ACCEPTANCE_TOKEN=<ACCEPTANCE_TOKEN from 
   BATTERY_URL=$HOST BATTERY_STRICT=1 BATTERY_LOCK=0 node tests/battery/run.ts
   ```
 
-  The owner's own battery takes the same URL and token.
-
 - **The engine:** in a repository the battery left behind, or one you create through `/acceptance/repos`, run `git clone --depth 1`. Shallow clones are served by the engine container, so this proves the container starts from the copied image and reaches the gateway. The first one waits a few seconds for the container to start.
 - **The subrequest budget:** every gateway response carries `x-githost-subrequests`, the number of subrequests that request made. Production enforces the limit, local development doesn't. Look at it on a clone, a push and a page:
 
