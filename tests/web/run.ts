@@ -4867,42 +4867,6 @@ try {
       );
       const projv = await audit("/acceptance/rec/projects", projects.html);
       expect(projv.length === 0, projv.join("\n    "));
-      // The table: a real table, its columns the view's fields, each group a row group that ends
-      // with Add item; `fields=` picks and orders the columns, `sort=-key` sorts descending.
-      const table = await b.get("/acceptance/rec/projects?view=list");
-      const heads = (html: string) =>
-        [
-          ...(/<thead>([\s\S]*?)<\/thead>/.exec(html)?.[1] ?? "").matchAll(
-            /class="bt-head-in"[^>]*>([^<]+)/g,
-          ),
-        ].map((m) => m[1]);
-      expect(
-        table.status === 200 &&
-          table.html.includes('<table class="btable"') &&
-          heads(table.html).join(",") ===
-            "Title,State,Assignees,Labels,Progress,Due,Project,Updated" &&
-          table.html.includes('scope="rowgroup"') &&
-          /class="bt-add-a"[^>]*>[\s\S]*?Add item/.test(table.html) &&
-          table.html.includes("issues/new?kind=file"),
-        `the table: ${table.status}, heads ${heads(table.html).join(",")}`,
-      );
-      const picked = await b.get(
-        "/acceptance/rec/projects?view=list&fields=due,title,nope&sort=-due",
-      );
-      expect(
-        picked.status === 200 &&
-          heads(picked.html).join(",") === "Title,Due" &&
-          /aria-sort="descending"[^>]*>[\s\S]*?Due/.test(picked.html) &&
-          // Its head's menu moves it, hides it and sorts it back; each a link that keeps the rest.
-          picked.html.includes("sort=due") &&
-          picked.html.includes("fields=title"),
-        `fields and sort from the URL: ${picked.status}, heads ${heads(picked.html).join(",")}`,
-      );
-      const tablev = await audit(
-        "/acceptance/rec/projects?view=list",
-        table.html,
-      );
-      expect(tablev.length === 0, tablev.join("\n    "));
       // A repository's root is its Overview, so Code opens at /tree, the files at the top.
       expect(
         r.html.includes('href="/acceptance/rec/tree"') &&
@@ -5426,6 +5390,39 @@ try {
       );
       const lv = await audit(byWho, lanes.html);
       expect(lv.length === 0, lv.join("\n    "));
+      // The table: a real table, its columns the view's fields, each group a row group that ends
+      // with Add item; `fields=` picks and orders the columns, `sort=-key` sorts descending.
+      const table = await b.get(`${page}?view=list`);
+      const heads = (html: string) =>
+        [
+          ...(/<thead[^>]*>([\s\S]*?)<\/thead>/.exec(html)?.[1] ?? "").matchAll(
+            /class="bt-head-in"[^>]*>([^<]+)/g,
+          ),
+        ].map((m) => m[1]);
+      expect(
+        table.status === 200 &&
+          table.html.includes('<table class="btable"') &&
+          heads(table.html).join(",") ===
+            "Title,State,Assignees,Labels,Progress,Due,Project,Updated" &&
+          table.html.includes('scope="rowgroup"') &&
+          /class="bt-add-a"[^>]*>[\s\S]*?Add item/.test(table.html) &&
+          table.html.includes("issues/new?kind=file"),
+        `the table: ${table.status}, heads ${heads(table.html).join(",")}, table ${table.html.includes('<table class="btable"')}, rowgroup ${table.html.includes('scope="rowgroup"')}, add ${table.html.includes("issues/new?kind=file")}`,
+      );
+      const picked = await b.get(
+        `${page}?view=list&fields=due,title,nope&sort=-due`,
+      );
+      expect(
+        picked.status === 200 &&
+          heads(picked.html).join(",") === "Title,Due" &&
+          /aria-sort="descending"[^>]*>[\s\S]*?Due/.test(picked.html) &&
+          // Its head's menu moves it, hides it and sorts it back; each a link that keeps the rest.
+          picked.html.includes("sort=due") &&
+          picked.html.includes("fields=title"),
+        `fields and sort from the URL: ${picked.status}, heads ${heads(picked.html).join(",")}`,
+      );
+      const tablev = await audit(`${page}?view=list`, table.html);
+      expect(tablev.length === 0, tablev.join("\n    "));
       const given = await b.post(byWho, {
         path: "launch/issues/copy.md",
         assignee: "ada",
