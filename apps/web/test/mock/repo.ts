@@ -368,6 +368,8 @@ const reviewEntries = [
       reviewState: "none",
       mergeable: "conflicting",
       waitingOn: { kind: "author", accounts: [2 ** 40 + 1] },
+      myVerdict: null,
+      verdictsMore: false,
       additions: 80,
       deletions: 12,
       changedFiles: 3,
@@ -403,6 +405,8 @@ const reviewEntries = [
       reviewState: "approved",
       mergeable: "clean",
       waitingOn: { kind: "merger", accounts: [101] },
+      myVerdict: { state: "approved", current: true },
+      verdictsMore: false,
       additions: 40,
       deletions: 3,
       changedFiles: 2,
@@ -425,11 +429,84 @@ const reviewEntries = [
       reviewState: "none",
       mergeable: "unknown",
       waitingOn: { kind: "nobody", accounts: [] },
+      myVerdict: null,
+      verdictsMore: false,
       additions: 12,
       deletions: 0,
       changedFiles: 1,
     },
   },
+];
+
+// The feed's tail, as the merged reads encode one (`c1.` and base64url).
+const FEED_TAIL = "c1.W1sxLCI5Il1d";
+const FEED_GONE = "c1.Z29uZQ";
+const feedEvent = (
+  seq: number,
+  actorId: number,
+  kind: string,
+  payload: Record<string, unknown>,
+  subject: { kind: string; id: string },
+  title: string | null,
+) => ({
+  seq,
+  at: Date.UTC(2026, 11, 14, 12, seq),
+  repoId: 7,
+  actorId,
+  kind,
+  payload,
+  subject,
+  title,
+  tenantId: 1,
+});
+// Newest first, as a page answers.
+const feedEvents = [
+  feedEvent(
+    6,
+    101,
+    "issues.comment_created",
+    { issue: 5, isPull: false },
+    { kind: "issue-comment", id: "61" },
+    null,
+  ),
+  feedEvent(
+    5,
+    101,
+    "pulls.review_submitted",
+    { pull: 3, state: "APPROVED", commitOid: "c".repeat(40) },
+    { kind: "review", id: "51" },
+    null,
+  ),
+  feedEvent(
+    4,
+    2 ** 40 + 1,
+    "pulls.opened",
+    { title: "Stream large files", draft: false, head: "stream", base: "main" },
+    { kind: "pull", id: "4" },
+    "Stream large files",
+  ),
+  feedEvent(
+    3,
+    101,
+    "issues.labeled",
+    { label: "bug" },
+    { kind: "issue", id: "5" },
+    "Quoted newlines split rows",
+  ),
+  feedEvent(
+    2,
+    2 ** 40 + 1,
+    "refs.pushed",
+    {
+      ref: "refs/heads/stream",
+      old: "0".repeat(40),
+      new: "b".repeat(40),
+      forced: null,
+      session: null,
+    },
+    { kind: "ref", id: "refs/heads/stream" },
+    null,
+  ),
 ];
 
 export default {
@@ -466,6 +543,29 @@ export default {
                 : true),
         ),
         cursor: null,
+      });
+    }
+    // The merged feed: atlas's five events newest first, and a tail with nothing new since.
+    if (request.method === "GET" && url.pathname === "/reads/events") {
+      const after = url.searchParams.get("after");
+      const before = url.searchParams.get("cursor");
+      // A cursor past the feed's window.
+      if (after === FEED_GONE || before === FEED_GONE)
+        return json(
+          { type: "cursor-gone", message: "cursor is past the window" },
+          410,
+        );
+      if (after !== null && after !== "" && after !== FEED_TAIL)
+        return json(
+          { type: "contract", message: "cursor is not one this read gave" },
+          400,
+        );
+      return json({
+        events: after === null || after === "" ? feedEvents : [],
+        cursor: null,
+        tail: FEED_TAIL,
+        // One owner's feed past the reads' 16 sources.
+        ...(after === null || after === "" ? { omitted: 1 } : {}),
       });
     }
     const action = /^\/code\/([a-z]+)$/.exec(url.pathname)?.[1];
@@ -585,6 +685,7 @@ const pull = (
   changedFiles: 1,
   reviewComments: 0,
   sessions: null,
+  sessionsTotal: null,
 });
 const pulls = [
   pull(3, "Quote-aware CSV parsing", BUILDER, {
@@ -703,6 +804,173 @@ function emptyRepo(request: Request): Response {
   return json({ items: [], next: null });
 }
 
+// atlas's CI, in repo's shapes (plat-actors' ci-runs): one workflow, two runs (builder-1's #4,
+// failed in test; ada's #5, waiting for a runner), #4's two jobs, and a check run (30) that isn't
+// a job's.
+const CI_HEAD = "c".repeat(40);
+const ciAgent = { accountId: BUILDER, ownerId: ADA };
+const ciAda = { accountId: ADA, ownerId: null };
+const ciWorkflow = {
+  repoId: 7,
+  workflowId: 1,
+  path: ".githost/workflows/ci.yml",
+  name: "CI",
+  state: "active",
+  createdAt: now - 72 * H,
+  updatedAt: now - 72 * H,
+};
+const ciRun = (runId: number, over: Record<string, unknown>) => ({
+  repoId: 7,
+  runId,
+  version: "1",
+  workflowId: 1,
+  workflowPath: ciWorkflow.path,
+  workflowName: "CI",
+  runNumber: runId - 7,
+  attempt: 1,
+  title: "Parse quoted fields",
+  event: "push",
+  headOid: CI_HEAD,
+  headBranch: "main",
+  actor: ciAgent,
+  triggeringActor: ciAgent,
+  status: "completed",
+  conclusion: "failure",
+  suiteId: runId,
+  cancelRequested: false,
+  approved: null,
+  dispatch: null,
+  pulls: [],
+  createdAt: now - 4 * H,
+  updatedAt: now - 4 * H + 90_000,
+  startedAt: now - 4 * H,
+  ...over,
+});
+const ciRuns = [
+  ciRun(12, {
+    title: "Read headers",
+    actor: ciAda,
+    triggeringActor: ciAda,
+    status: "queued",
+    conclusion: null,
+    dispatch: { state: "pending", tries: 2, nextAt: null, error: "no runner" },
+    createdAt: now - H,
+    updatedAt: now - H,
+    startedAt: now - H,
+  }),
+  ciRun(11, {}),
+];
+const ciCheck = (
+  checkId: number,
+  over: Record<string, unknown>,
+): Record<string, unknown> => ({
+  repoId: 7,
+  checkId,
+  version: "1",
+  kind: "job",
+  runId: 11,
+  attempt: 1,
+  suiteId: 11,
+  key: null,
+  needs: [],
+  headOid: CI_HEAD,
+  headBranch: "main",
+  name: "",
+  status: "completed",
+  conclusion: "success",
+  steps: [],
+  startedAt: now - 4 * H,
+  completedAt: now - 4 * H + 40_000,
+  creator: ciAgent,
+  detailsUrl: null,
+  externalId: null,
+  output: {
+    title: null,
+    summary: null,
+    text: null,
+    annotations: 0,
+    annotationsDropped: 0,
+  },
+  log: "stored",
+  logExpiresAt: null,
+  workflowName: "CI",
+  runEvent: "push",
+  summaryBytes: null,
+  createdAt: now - 4 * H,
+  updatedAt: now - 4 * H,
+  ...over,
+});
+const step = (number: number, name: string, conclusion: string) => ({
+  number,
+  name,
+  status: "completed",
+  conclusion,
+  startedAt: now - 4 * H,
+  completedAt: now - 4 * H + 10_000,
+});
+const ciJobs = [
+  ciCheck(21, {
+    key: "build",
+    name: "build",
+    steps: [step(1, "Check out", "success"), step(2, "Build", "success")],
+  }),
+  ciCheck(22, {
+    key: "test",
+    name: "test",
+    needs: ["build"],
+    conclusion: "failure",
+    steps: [step(1, "Check out", "success"), step(2, "Run tests", "failure")],
+  }),
+];
+
+/** repo's CI routes for atlas, or undefined for a path that isn't one. */
+function ciAnswer(url: URL): Response | undefined {
+  const p = url.pathname;
+  if (p === "/ci/workflows") return json({ items: [ciWorkflow], next: null });
+  if (p === "/ci/runs" || p === "/ci/workflows/1/runs") {
+    const status = url.searchParams.get("status");
+    const branch = url.searchParams.get("branch");
+    return json({
+      items: ciRuns.filter(
+        (r) =>
+          (status === null || r.status === status || r.conclusion === status) &&
+          (branch === null || r.headBranch === branch),
+      ),
+      next: null,
+    });
+  }
+  const run = /^\/ci\/runs\/(\d+)(\/jobs)?$/.exec(p);
+  if (run !== null) {
+    const r = ciRuns.find((x) => x.runId === Number(run[1]));
+    if (r === undefined)
+      return json({ type: "not-found", message: "Not Found" }, 404);
+    return run[2] === undefined
+      ? json(r)
+      : json({
+          // An attempt the run never had has no jobs.
+          items:
+            r.runId === 11 &&
+            Number(url.searchParams.get("attempt") ?? r.attempt) <= r.attempt
+              ? ciJobs
+              : [],
+          next: null,
+        });
+  }
+  const job = /^\/ci\/(jobs|checks)\/(\d+)$/.exec(p);
+  if (job !== null) {
+    const id = Number(job[2]);
+    const found =
+      ciJobs.find((j) => j.checkId === id) ??
+      (job[1] === "checks" && id === 30
+        ? ciCheck(30, { kind: "check", runId: null, name: "lint" })
+        : undefined);
+    return found === undefined
+      ? json({ type: "not-found", message: "Not Found" }, 404)
+      : json(found);
+  }
+  return undefined;
+}
+
 /** The repository's object: its view and its refs, to a caller with a seal. */
 export class RepoDomain {
   /** Which repository this object is: `r7` is atlas, `r8` empty-repo (no refs, no collab). */
@@ -715,6 +983,10 @@ export class RepoDomain {
     if (request.headers.get("authorization") === null)
       return json({ type: "not-found", message: "Not Found" }, 404);
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/ci/")) {
+      const ci = ciAnswer(url);
+      if (ci !== undefined) return ci;
+    }
     if (url.pathname === "/")
       return json({
         repo: {
@@ -750,6 +1022,28 @@ export class RepoDomain {
         protectedRefs: ["refs/heads/main"],
         openPulls: 2,
       });
+    // #4's merge box: it conflicts in two of 102 paths kept and counted.
+    if (request.method === "GET" && url.pathname === "/pulls/4/merge") {
+      const method = (state: string) => ({
+        state,
+        reason: null,
+        conflicts: ["src/read.ts", "src/stream.ts"],
+        conflictCount: 102,
+      });
+      return json({
+        gate: {
+          methods: {
+            merge: method("conflict"),
+            squash: method("conflict"),
+            rebase: method("conflict"),
+          },
+        },
+        allowed: ["merge", "squash", "rebase"],
+        autoMerge: null,
+        canMerge: false,
+        canAutoMerge: false,
+      });
+    }
     // The pull requests a commit landed in: a1… merged as #3.
     const landed = /^\/commits\/([0-9a-f]{40})\/pulls$/.exec(url.pathname)?.[1];
     if (landed !== undefined)
@@ -851,6 +1145,7 @@ export class RepoDomain {
         timeline: {
           total: items.length,
           head: items,
+          headNext: null,
           middle: null,
           tailFrom: items.length,
           tail: [],

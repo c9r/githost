@@ -5,9 +5,11 @@ import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { json, openedOf, readBody } from "../issues/issues-http.ts";
+import * as RecordEvent from "../events/record.ts";
 import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
+import * as ProvenanceActor from "./provenance-actor.ts";
 import * as ProvenanceSql from "./provenance-sql.ts";
 import { PROVENANCE_ROUTES } from "./provenance-routes.ts";
 import { sessionError, validateSession } from "./session.ts";
@@ -57,17 +59,50 @@ async function routeProvenance(
   requireAccepted(route, openedOf(access));
   const allowed = await can(access, "contents:write");
   const req = parseAttach(await readBody(request));
-  const result = access.context.storage.transactionSync(() =>
-    ProvenanceSql.attachSessions(
-      access.context.sql,
+  const { context } = access;
+  const now = Date.now();
+  const actor: Repo.Actor | null =
+    allowed.subject.accountId === null
+      ? null
+      : {
+          accountId: allowed.subject.accountId,
+          ownerId: allowed.subject.ownerId,
+        };
+  const result = context.storage.transactionSync(() => {
+    const r = ProvenanceSql.attachSessions(
+      context.sql,
       {
         id: allowed.subject.accountId,
         admin: allowed.role === "admin",
       },
       req.commits,
       req.session,
-    ),
-  );
+    );
+    // Open pulls whose head is one of the commits keep the session (the gateway's attach): the
+    // first page here, the rest queued, so every one gets it however many there are.
+    if (r.ok && actor !== null)
+      ProvenanceActor.pullSessionsPage(context.sql, context.entity.repoId, {
+        oids: r.commits,
+        session: r.session,
+        agentId: actor.accountId,
+        at: now,
+        after: 0,
+      });
+    // The gateway's `provenance` event: who attached which session to which commits.
+    if (r.ok)
+      RecordEvent.event(
+        context,
+        {
+          type: "provenance.session_attached",
+          actor,
+          subject: { kind: "commit", id: r.commits[0] ?? "" },
+          payload: { session: r.session, commits: [...r.commits] },
+        },
+        now,
+        { act: ActsSql.put(context.sql, allowed.act) },
+      );
+    return r;
+  });
   return json(result, 200);
 }
 
