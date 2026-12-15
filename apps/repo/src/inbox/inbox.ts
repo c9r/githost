@@ -30,10 +30,11 @@ interface RepoRef {
   readonly visibility: "public" | "private" | "internal";
 }
 
-/** Who caused something: an account, and for an agent, its owner. */
+/** Who caused something: an account (actor-ref.ts makes one). */
 interface ActorRef {
   readonly accountId: number;
   readonly kind: "User" | "Bot";
+  /** An agent's owner; null for a person, and for an agent whose owner its sender didn't know. */
   readonly ownerId: number | null;
 }
 
