@@ -30,6 +30,7 @@ import type { CodeFailed, RepoName } from "../packs/packs.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import * as SearchSql from "../search/search-sql.ts";
 import * as CommitsOps from "../search/commits-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import type * as Engine from "../repo/engine-port.ts";
@@ -458,6 +459,8 @@ async function answerOf(
       return search(call, p);
     case "searchCommits":
       return searchCommits(call, p);
+    case "searchIndex":
+      return searchIndex(call);
   }
 }
 
@@ -518,6 +521,19 @@ async function search(call: CodeCall, p: Params): Answer<"search"> {
     indexed: manifest.indexed,
     behind,
   };
+}
+
+/** What the code index holds: the Repo's own manifest (search/search-sql.ts), no engine call. */
+function searchIndex(call: CodeCall): Answer<"searchIndex"> {
+  const m = SearchSql.selectStatus(call.context.sql);
+  return Promise.resolve({
+    indexed: m.indexed,
+    updatedAt: m.updatedAt,
+    segments: m.segments.length,
+    documents: m.segments.reduce((n, x) => n + x.docs, 0),
+    bytes: m.segments.reduce((n, x) => n + x.bytes, 0),
+    stats: m.stats,
+  });
 }
 
 /** Commit search over the Repo's own index of HEAD's branch's history (search/commits-ops.ts). */

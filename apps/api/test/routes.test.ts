@@ -1089,6 +1089,10 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
     "/api/v3/search/commits",
     "/api/v3/search/commits?q=wrap+repo:a/b+repo:a/c+repo:a/d+repo:a/e+repo:a/f",
   ],
+  [
+    "/api/v3/search/index/:owner/:repo",
+    "/api/v3/search/index/acceptance/atlas",
+  ],
   // A login and a repository named: every call the search makes.
   [
     "/api/v3/search/issues",
@@ -2502,6 +2506,7 @@ describe("each route's subrequest bound", () => {
       "/api/v3/search/commits": 3 + Search.BOUNDS.searchCommits,
       "/api/v3/search/issues": 3 + Search.BOUNDS.searchIssues,
       "/api/v3/search/repositories": 3 + Search.BOUNDS.searchRepositories,
+      "/api/v3/search/index/:owner/:repo": 3 + Search.BOUNDS.searchIndex,
       "/api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
       "/api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
       "/api/repos/:owner/:repo/board/columns":

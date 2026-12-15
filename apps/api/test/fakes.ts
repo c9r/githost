@@ -1158,6 +1158,24 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
         },
       },
     };
+  // The code index's status: acceptance/hidden is one the caller can't read.
+  if (s.method === "POST" && s.path === "/code/searchIndex")
+    return JSON.stringify(s.body).includes('"name":"hidden"')
+      ? { status: 200, body: { ok: false, status: 404, message: "not found" } }
+      : {
+          status: 200,
+          body: {
+            ok: true,
+            value: {
+              indexed: "c".repeat(40),
+              updatedAt: Date.UTC(2026, 11, 15, 12, 0, 0),
+              segments: 2,
+              documents: 5,
+              bytes: 150,
+              stats: null,
+            },
+          },
+        };
   if (s.method === "POST" && s.path === "/code/search")
     return {
       status: 200,

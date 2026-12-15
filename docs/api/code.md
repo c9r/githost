@@ -128,7 +128,7 @@ Repository search (`/search/repositories`) stays across everything you can read.
 `/search/issues` below), e.g. `involves:@me is:open`.
 
 Code search reads the **default branch**, as indexed after its last push or merge there
-(usually within a few seconds; see `search/index` below).
+(usually within a few seconds; see `search/index/:owner/:repo` below).
 
 ### `GET /api/v3/search/code?q=<query>&page=1&per_page=30`
 
@@ -164,7 +164,7 @@ As [GitHub's `/search/code`](https://docs.github.com/rest/search/search#search-c
 - **Cost:** your credential check 1, each named repository 1 (access and its index's manifest),
   the engine 1: 3 for one repository, 7 for five.
 
-### `GET /api/v3/search/index/:repo` (our addition)
+### `GET /api/v3/search/index/:owner/:repo` (our addition)
 
 What the code index holds for a repository you read: `{repository, indexed, updated_at, segments, documents, bytes, stats}`.
 `indexed` is the default-branch commit the index reflects (null before the first indexing);
