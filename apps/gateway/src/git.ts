@@ -51,6 +51,7 @@ import {
 import { type PushPaths, remoteLines } from "./overlap/store";
 import { judge, SKIP_OPTION, specHeader } from "./pushhooks/push";
 import type { EngineHooks } from "./pushhooks/types";
+import { EngineNotUp, engineNotUp } from "./engine-up";
 
 const AGENT = "agent=githost/0.1";
 const UPLOAD_CAPS = [
@@ -517,6 +518,7 @@ export async function receivePack(
     checked = await res.json<EngineReceive>();
   } catch (e) {
     if (cap?.over() === true) return tooLarge();
+    if (e instanceof EngineNotUp) return engineNotUp(e);
     return new Response(`engine unavailable: ${(e as Error).message}\n`, {
       status: 502,
     });

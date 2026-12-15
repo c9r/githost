@@ -24,6 +24,7 @@ import {
   readsNamed,
 } from "./engine-auth";
 import { localSized } from "./engine-size";
+import { EngineNotUp } from "./engine-up";
 import { BodyTooLarge, isStrict, MAX_OUTGOING_BODY } from "./limits";
 
 export { BUDGET, Budget, SubrequestBudgetExceeded } from "./budget-count";
@@ -127,10 +128,16 @@ export async function engineFetch(
     b?.spend(`engine ${new URL(url).pathname}`);
     // No Engine DO: the same sizing by object count, kept here (engine-size.ts).
     const repo = /^\/repos\/([^/]+)\//.exec(new URL(url).pathname)?.[1];
+    // A local engine that doesn't answer (still building, or gone) is EngineNotUp: a 503 with
+    // Retry-After (engine-up.ts), never a 500 or 502.
+    const reach: typeof rawFetch = (input, i) =>
+      rawFetch(input, i).catch((e: unknown) => {
+        throw new EngineNotUp(new URL(url).origin, e);
+      });
     res =
       repo === undefined
-        ? await rawFetch(url, init)
-        : await localSized(env, repo, url, init, rawFetch);
+        ? await reach(url, init)
+        : await localSized(env, repo, url, init, reach);
   }
   // Strict mode: a Container's outgoing body is capped (bounded bodies).
   const len = Number(res.headers.get("content-length") ?? 0);

@@ -19,6 +19,7 @@
 //      leave the serve's sockets as they were and send nothing to Node per request.
 // It starts its own serve on a free port (tests/port.ts). Node built-ins only.
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import http from "node:http";
 import {
   chmodSync,
@@ -114,6 +115,29 @@ const git = (args: string[], cwd?: string) =>
     },
   );
 
+/** An agent made through POST /acceptance/agents. */
+interface Agent {
+  name: string;
+  token: string;
+}
+
+/** A receive-pack request creating main with an empty pack: enough to reach the engine. */
+function earlyPushBody(): Uint8Array {
+  const pkt = (s: string) =>
+    `${(Buffer.byteLength(s) + 4).toString(16).padStart(4, "0")}${s}`;
+  const head = Buffer.from([0x50, 0x41, 0x43, 0x4b, 0, 0, 0, 2, 0, 0, 0, 0]);
+  const pack = Buffer.concat([head, createHash("sha1").update(head).digest()]);
+  return Buffer.concat([
+    Buffer.from(
+      pkt(
+        `${"0".repeat(40)} ${"1".repeat(40)} refs/heads/main\0report-status\n`,
+      ),
+    ),
+    Buffer.from("0000"),
+    pack,
+  ]);
+}
+
 // 1. Cold engine: remove the binary so serve has to build it before the engine can listen.
 const engineBin = join(targetDir, "release/githost-engine");
 if (existsSync(engineBin)) rmSync(engineBin);
@@ -142,7 +166,71 @@ const child = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
   detached: true,
 });
 serverPid = child.pid;
-child.stderr.pipe(log);
+// The engine is up once serve logs "engine on" (scripts/serve.ts); until then, check 1b's watcher
+// records what healthz and a push get.
+/** Set from serve's output: the engine is listening; the ready line was printed. */
+const cold1 = { engineUp: false, ready: false };
+/** Read fresh after each await: the flag changes while the watcher waits. */
+const engineIsUp = (): boolean => cold1.engineUp;
+createInterface({ input: child.stderr }).on("line", (l) => {
+  log.write(l + "\n");
+  if (/\[serve\] engine on /.test(l)) cold1.engineUp = true;
+});
+/** What the cold start answered before the engine was up (check 1b). */
+const early = {
+  healthz: [] as { status: number; retryAfter: string | null; body: string }[],
+  push: undefined as
+    | { status: number; retryAfter: string | null; body: string }
+    | undefined,
+};
+const watcher = (async () => {
+  // The writer and repository check 1b pushes to, made once the gateway takes them.
+  let pushTo: { name: string; token: string } | undefined;
+  while (!cold1.ready && !engineIsUp()) {
+    try {
+      const r = await fetch(`${BASE}/healthz`);
+      const body = await r.text();
+      // Recorded only if the engine still wasn't up once the answer came back.
+      if (!engineIsUp())
+        early.healthz.push({
+          status: r.status,
+          retryAfter: r.headers.get("retry-after"),
+          body,
+        });
+      if (early.push === undefined && !engineIsUp()) {
+        pushTo ??= await (async () => {
+          const a = await admin<Agent>("POST", "/acceptance/agents", {
+            name: "early",
+          });
+          await admin("POST", "/acceptance/repos", {
+            name: "early",
+            writers: ["early"],
+            readers: [],
+          });
+          return a;
+        })();
+        const p = await fetch(`${BASE}/acceptance/early.git/git-receive-pack`, {
+          method: "POST",
+          headers: {
+            authorization: `Basic ${btoa(`${pushTo.name}:${pushTo.token}`)}`,
+            "content-type": "application/x-git-receive-pack-request",
+          },
+          body: earlyPushBody(),
+        });
+        const text = await p.text();
+        if (!engineIsUp())
+          early.push = {
+            status: p.status,
+            retryAfter: p.headers.get("retry-after"),
+            body: text,
+          };
+      }
+    } catch {
+      // The gateway isn't listening yet, or the directory isn't ready for the admin calls.
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+})();
 await new Promise<void>((resolve, reject) => {
   const t = setTimeout(
     () => reject(new Error("no ready line in 10 min")),
@@ -152,6 +240,7 @@ await new Promise<void>((resolve, reject) => {
     log.write(l + "\n");
     if (l.includes("ready")) {
       clearTimeout(t);
+      cold1.ready = true;
       resolve();
     }
   });
@@ -165,11 +254,6 @@ await new Promise<void>((resolve, reject) => {
 });
 
 // Nothing between "ready" and the first engine-bound request: that's the moment under test.
-/** An agent made through POST /acceptance/agents. */
-interface Agent {
-  name: string;
-  token: string;
-}
 let cold: Agent | undefined;
 await check(
   "cold engine: a push and a clone work as soon as ready is printed",
@@ -196,6 +280,41 @@ await check(
     expect(
       readFileSync(join(tmp, "dst/a.txt"), "utf8") === "cold\n",
       "the clone doesn't have the pushed file",
+    );
+  },
+);
+
+// 1b. Before the engine was up: healthz never said ok, and git traffic that needs the engine got a
+// 503 with Retry-After, never a 500, a 502 or a dropped connection (apps/gateway/src/engine-up.ts).
+// The dogfood once answered healthz 200 while every fetch was 500 and every push 502.
+await watcher;
+await check(
+  "cold engine: until it's up, healthz says not ready and a push gets 503 with Retry-After",
+  () => {
+    const ok = early.healthz.filter((h) => h.status === 200);
+    expect(
+      ok.length === 0,
+      `healthz answered 200 before the engine was up: ${ok[0]?.body}`,
+    );
+    for (const h of early.healthz)
+      expect(
+        h.status === 503 &&
+          h.retryAfter !== null &&
+          h.body.startsWith("not ready"),
+        `healthz before the engine: ${h.status} ${h.body}`,
+      );
+    // The gateway answers well before cargo has built the engine, so the window is seen.
+    expect(
+      early.healthz.length > 0,
+      "the gateway never answered before the engine was up",
+    );
+    expect(
+      early.push !== undefined,
+      "no push was answered before the engine was up",
+    );
+    expect(
+      early.push.status === 503 && early.push.retryAfter !== null,
+      `a push before the engine: ${early.push.status} ${early.push.body}`,
     );
   },
 );
