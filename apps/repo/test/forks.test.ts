@@ -1676,6 +1676,8 @@ describe("forks", () => {
                 duplicates: 0,
                 commits: [feature],
                 fastForward: true,
+                tooLarge: false,
+                headMissing: false,
                 forgotten: [],
               };
             },
