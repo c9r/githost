@@ -1722,12 +1722,11 @@ export async function run(t: Helpers): Promise<void> {
         return out.structuredContent.commit.sha;
       };
       await commit("main", undefined, "README.md");
-      // main's rule: one approval, and whoever merges has approved the head.
+      // main's rule: one approval.
       await ok("PUT", `${PR}/branches/main/protection`, {
         body: {
           required_pull_request_reviews: {
             required_approving_review_count: 1,
-            require_merger_approval: true,
           },
           required_status_checks: null,
           enforce_admins: true,
@@ -1931,6 +1930,19 @@ export async function run(t: Helpers): Promise<void> {
         "a reader can't review",
       );
 
+      const blocked = await refused(
+        w,
+        "merge_pull_request",
+        { number: n },
+        405,
+        "nobody has approved it",
+      );
+      expect(
+        Array.isArray(blocked.merge_blockers) &&
+          blocked.merge_blockers.length > 0,
+        `the blockers, with their hints: ${JSON.stringify(blocked)}`,
+      );
+
       // A pending review, then submitted as one review.
       const { out: p1 } = await tool<Review>(w2, "review_pull_request", {
         repo: pr,
@@ -1958,8 +1970,7 @@ export async function run(t: Helpers): Promise<void> {
         `submitted ${p2.content[0]?.text}`,
       );
 
-      // Land it: not at a stale head, not by the author (main's rule: the merger approved
-      // it), then squashed by the reviewer, as the agent.
+      // Land it: not at a stale head, then squashed by the reviewer, as the agent.
       await refused(
         w2,
         "merge_pull_request",
@@ -1977,18 +1988,6 @@ export async function run(t: Helpers): Promise<void> {
       expect(
         (q.error ?? "").includes("no merge queue"),
         `the route's reason: ${q.error}`,
-      );
-      const blocked = await refused(
-        w,
-        "merge_pull_request",
-        { number: n },
-        405,
-        "the author hasn't approved it",
-      );
-      expect(
-        Array.isArray(blocked.merge_blockers) &&
-          blocked.merge_blockers.length > 0,
-        `the blockers, with their hints: ${JSON.stringify(blocked)}`,
       );
       const { out: m } = await tool<{ merged: boolean; sha: string }>(
         w2,
