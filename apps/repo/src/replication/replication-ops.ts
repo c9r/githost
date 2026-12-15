@@ -22,7 +22,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Events from "../events/events.ts";
-import { deliveryOf } from "../inbox/inbox-json.ts";
+import { decisionEntryOf, deliveryOf } from "../inbox/inbox-json.ts";
 import type * as Stream from "../inbox/stream/stream.ts";
 import type * as Notify from "../notify/notify.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -113,9 +113,14 @@ function inboxOutbox(
   };
 }
 
-/** An Inbox stream's row, read back: append wrote it from a Notify.Item, so it parses. */
+/** An Inbox stream's row, read back: append wrote it from a Notify.OutboxItem, so it parses. */
 function inboxEvent(v: unknown): Stream.Event | null {
   if (!isObject(v) || !isInt(v.seq) || !isInt(v.at)) return null;
+  if (v.type === "inbox/decision") {
+    const decision = decisionEntryOf(v.decision);
+    if (typeof decision === "string") return null;
+    return { seq: v.seq, at: v.at, type: "inbox/decision", decision };
+  }
   if (v.type !== "inbox/delivery" || !isObject(v.delivery)) return null;
   const delivery = deliveryOf(v.delivery);
   if (typeof delivery === "string") return null;
