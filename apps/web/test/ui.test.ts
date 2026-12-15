@@ -1523,6 +1523,11 @@ void describe("server rendering", () => {
       await post({ action: "member", login: "nobody", role: "member" }),
       /there's no user or agent nobody/,
     );
+    // An agent can't be invited: it could never accept.
+    await done(
+      await post({ action: "member", login: "ada/builder-1", role: "member" }),
+      /builder-1 is an agent, and only a person can be a member of an organization/,
+    );
     await done(
       await post({ action: "delete-team", team: "nope" }),
       /there's no team nope/,
@@ -1572,6 +1577,8 @@ void describe("server rendering", () => {
     // The org's: Team, subscribed; a checkout says so in words, as main did.
     const org = await get("/orgs/acceptance/settings");
     assert.match(org, /Team plan/);
+    // auth's period end is Stripe's, in seconds.
+    assert.match(org, /It renews on <time[^>]*>[^<]*2027<\/time>/);
     // A team's page is about the team.
     assert.doesNotMatch(
       await get("/orgs/acceptance/settings?team=core"),
@@ -1765,8 +1772,12 @@ void describe("server rendering", () => {
       await fetch(`${base}/orgs/acceptance/invitation`, { headers: { cookie } })
     ).text();
     // builder-1 is ada's; scout's invitation and hopper's aren't hers to answer.
-    assert.match(page, /ada\/builder-1/);
+    assert.match(page, /invited <strong[^>]*>builder-1<\/strong> to join/);
     assert.match(page, /grace/);
+    // An agent can't be a member: its person is told so first, and offered only Decline.
+    assert.match(page, /class="flash flash-attention/);
+    assert.match(page, /builder-1 can't join acceptance: only a person/);
+    assert.doesNotMatch(page, /value="accept"/);
     assert.doesNotMatch(page, /scout/);
     assert.doesNotMatch(page, /hopper/);
     const post = (action: string, id: string) =>
@@ -1788,13 +1799,20 @@ void describe("server rendering", () => {
     assert.equal(accepted.status, 303);
     assert.match(
       where(accepted),
-      /only a person can be a member of an organization/,
+      /builder-1 can't join acceptance: only a person can be a member of an organization\. Ask acceptance's owners to invite you, its person, instead\./,
     );
+    // The stop reads as attention, not danger.
+    const stop = await (
+      await fetch(new URL(accepted.headers.get("location") ?? "", base), {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(stop, /class="flash flash-attention/);
     const declined = await post("decline", "8");
     assert.equal(declined.status, 303);
     assert.match(
       where(declined),
-      /^\/notifications\?done=Declined ada\/builder-1's invitation to acceptance/,
+      /^\/notifications\?done=Declined builder-1's invitation to acceptance/,
     );
     // One the Tenant no longer has.
     const gone = await post("accept", "70");

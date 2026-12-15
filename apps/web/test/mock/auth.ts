@@ -152,7 +152,8 @@ function planRoutes(
               status: "active",
               plan: "team",
               cancelAtPeriodEnd: false,
-              currentPeriodEnd: Date.UTC(2027, 0, 1),
+              // Stripe's, and so auth's, in seconds.
+              currentPeriodEnd: Date.UTC(2027, 0, 1) / 1000,
             }
           : null,
         paymentFailedAt: null,
