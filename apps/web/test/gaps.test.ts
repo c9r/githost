@@ -51,7 +51,6 @@ const CEILING: readonly string[] = [
   "token-repo-check",
   "repo-row-facts",
   // plat-web's, for design-head's dates on the commit page; asked of platform-lead (2026-12-15).
-  "commit-push-ref",
   "watch-purge",
   "deleted-by",
   "agent-repos",

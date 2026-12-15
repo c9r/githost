@@ -246,6 +246,8 @@ function land(
         write,
         RefsSql.lastLogSeq(sql),
         now,
+        "push",
+        ref,
       );
   }
   const pack = out.pack;
