@@ -2339,7 +2339,7 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 4,
+    subrequests: CALLER_CALLS + 5,
     summary:
       "A page of submitted reviews, oldest first, the caller's own pending one last: rest listReviews (≤5). Link rel=next.",
   },
