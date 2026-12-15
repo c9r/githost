@@ -26,7 +26,7 @@ import { chromium, type Page } from "playwright-core";
 import { gCritter, gSilhouette } from "./mark/g-critter.ts";
 import { favicon, safe } from "./mark/icons.ts";
 import { lockup, wordOf } from "./mark/lockup.ts";
-import { SOCIAL, socialCard } from "./mark/social.ts";
+import { LINE, SOCIAL, socialCard } from "./mark/social.ts";
 import { UPLOADS } from "./kit.ts";
 
 // What page.evaluate() runs against: the page's own globals (scripts have no DOM lib).
@@ -116,10 +116,12 @@ const shots: {
   },
   {
     path: "apps/web/public/social-card.png",
-    html: socialCard(
-      lockup(word, "day"),
-      font("host-grotesk/files/host-grotesk-latin-600-normal.woff2"),
-    ),
+    html: socialCard({
+      lockup: lockup(word, "day"),
+      mark: gCritter("day", 600, { ground: "none", bleed: true, label: "" }),
+      line: LINE,
+      font: font("host-grotesk/files/host-grotesk-latin-600-normal.woff2"),
+    }),
     ...SOCIAL,
   },
 ];
