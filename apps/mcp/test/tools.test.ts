@@ -16,7 +16,10 @@ import type * as Session from "@githost/auth/session";
 import type * as Inbox from "@githost/repo/inbox";
 import type * as Issues from "@githost/repo/issues";
 import type * as Pulls from "@githost/repo/pulls";
-import { parseDelivery } from "../../../plugins/githost/hooks/register.ts";
+import {
+  parseDelivery,
+  render,
+} from "../../../plugins/githost/hooks/register.ts";
 import {
   claimAt,
   DIRECTORY,
@@ -111,6 +114,17 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
       repo: "mona/kiosk",
       path: "decisions/ship.md",
       decided: "no",
+    },
+    tell_about_decision: {
+      repo: "mona/kiosk",
+      path: "decisions/ship.md",
+      number: 9,
+      why: "It ships on Friday.",
+    },
+    reply_to_decision: {
+      repo: "mona/kiosk",
+      path: "decisions/ship.md",
+      text: "I looked in src/.",
     },
     commit_files: {
       repo: "mona/kiosk",
@@ -651,6 +665,12 @@ function repoAnswer(s: Sent): Answer {
         more: true,
       },
     };
+  if (s.path === "/answers/tell")
+    return {
+      status: 200,
+      body: { how: "told", accountId: SCOUT, number: at(s.body, "number") },
+    };
+  if (s.path === "/answers/reply") return { status: 201, body: {} };
   if (s.path === "/commits" && s.method === "POST")
     return {
       status: 201,
@@ -1223,6 +1243,78 @@ describe("each tool", () => {
     expect(at(bad.body, "result", "structuredContent", "error")).toBe(
       "id is required: the thread's id",
     );
+  });
+
+  it("an answer reaches the session as the person's words first, what's asked, and who passed it on apart", async () => {
+    const answered = (
+      item: Inbox.Change,
+      threadId: number,
+    ): NonNullable<Inbox.TakeAnswer["delivery"]>["threads"][number] => ({
+      threadId,
+      repo: { repoId: 501, tenantId: 1, visibility: "private" },
+      subject: {
+        type: "File",
+        path: "api/decisions/where.md",
+        title: "Where do results live?",
+        url: "/repos/501/record/file?path=x",
+      },
+      reason: "answer",
+      unread: true,
+      updatedAt: 0,
+      lastReadAt: null,
+      actor: { accountId: SCOUT, kind: "Bot", ownerId: PERSON.id },
+      relation: "tree",
+      role: null,
+      retiredMentionId: null,
+      watch: null,
+      reach: "now",
+      change: { by: [SCOUT], items: [item], text: "answered" },
+      text: null,
+    });
+    const said = {
+      choice: "postgres",
+      words: "We run several servers.\nOne file won't do.",
+      byId: PERSON.id,
+    };
+    const taken: Inbox.TakeAnswer = {
+      delivery: {
+        deliveryId: "0123456789abcdef",
+        more: 0,
+        leaseUntil: 0,
+        threads: [
+          answered({ kind: "answered", was: "sqlite", ...said }, 4),
+          answered(
+            { kind: "told", number: 9, why: "It opens the file.", ...said },
+            5,
+          ),
+        ],
+      },
+    };
+    const w = fakeWorld({ inbox: () => ({ status: 200, body: taken }) });
+    const r = await callTool(w, w.accounts.agent.token, "take_delivery", {});
+    const d = parseDelivery(at(r.body, "result", "structuredContent"));
+    const text = d === null || d === undefined ? "" : render(d);
+    const page = /Read: (\S+)/.exec(text)?.[1] ?? "";
+    expect(page).toMatch(
+      /\/mona\/kiosk\/decisions\/api\/decisions\/where\.md$/,
+    );
+    const lines = text.split("\n");
+    expect(lines[1]).toBe(
+      '- mona/kiosk:api/decisions/where.md "Where do results live?":',
+    );
+    expect(lines.slice(2, 4)).toEqual([
+      "  mona changed the answer from sqlite to postgres",
+      "  > We run several servers. One file won't do.",
+    ]);
+    expect(lines[4]).toContain("tell each one yourself with");
+    expect(lines[4]).not.toMatch(/wrong|incorrect|your guess/i);
+    expect(lines.slice(7, 11)).toEqual([
+      "  mona answered: postgres",
+      "  > We run several servers. One file won't do.",
+      "  mona/scout thinks it may reach #9:",
+      "  > It opens the file.",
+    ]);
+    expect(lines[11]).toContain("reply_to_decision");
   });
 
   it("take_delivery hands githost's plugin a delivery it reads, a message whole with its sender", async () => {
@@ -2564,6 +2656,70 @@ describe("the decision tools", () => {
       at(arrayAt(at(sent(w).at(-1)?.body, "edits"))[0], "content"),
     );
     expect(content).toContain("decided: no\nreported: true\n---");
+  });
+
+  it("keeps a reason with its answer, on one line, and asks whoever wrote down a reported one to pass it on", async () => {
+    const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
+    const r = await callTool(
+      w,
+      w.accounts.agent.token,
+      "record_reported_decision",
+      {
+        repo: "mona/kiosk",
+        path: "decisions/ship.md",
+        decided: "no",
+        because: "Not on a Friday.\nAsk me Monday.",
+      },
+    );
+    expect(
+      String(at(arrayAt(at(sent(w).at(-1)?.body, "edits"))[0], "content")),
+    ).toContain(
+      "decided: no\nbecause: Not on a Friday. Ask me Monday.\nreported: true\n---",
+    );
+    expect(
+      String(at(r.body, "result", "structuredContent", "request")),
+    ).toContain("tell_about_decision");
+    const long = await callTool(w, w.accounts.person.token, "decide", {
+      repo: "mona/kiosk",
+      path: "decisions/ship.md",
+      option: "yes",
+      because: "x".repeat(501),
+    });
+    expect(at(long.body, "result", "isError")).toBe(true);
+  });
+
+  it("tell_about_decision passes an answer on about one piece of work, by its number or its agent, and names who heard", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const tell = (args: Record<string, unknown>) =>
+      callTool(w, w.accounts.agent.token, "tell_about_decision", {
+        repo: "mona/kiosk",
+        path: "decisions/ship.md",
+        why: "It ships on Friday.",
+        ...args,
+      });
+    const r = await tell({ number: 9 });
+    await tell({ agent: "mona/scout" });
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      login: "mona/scout",
+      number: 9,
+      result: "told",
+    });
+    expect(sent(w).map((c) => c.body)).toEqual([
+      {
+        path: "decisions/ship.md",
+        number: 9,
+        accountId: null,
+        why: "It ships on Friday.",
+      },
+      {
+        path: "decisions/ship.md",
+        number: null,
+        accountId: SCOUT,
+        why: "It ships on Friday.",
+      },
+    ]);
+    for (const args of [{}, { number: 9, agent: "mona/scout" }])
+      expect(at((await tell(args)).body, "result", "isError")).toBe(true);
   });
 });
 

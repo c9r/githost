@@ -1,0 +1,226 @@
+// The answers aspect's DO SQL. Every statement is synchronous, so a caller composes them in one
+// transaction. Nothing prunes these rows: each answer has at most TOLD_MAX told and REPLIES_MAX
+// replies, and they're the record of how a change of mind traveled.
+import type { SqlStorage } from "@cloudflare/workers-types";
+import type { Migration } from "@githost/lib/migrate";
+import migration0001 from "../../migrations/answers/0001-answers.sql";
+import type * as Repo from "../repo/repo.ts";
+import type * as Answers from "./answers.ts";
+
+const answersMigrations: readonly Migration[] = [
+  { aspect: "answers", version: 1, name: "answers", sql: migration0001 },
+];
+
+type AnswerRow = {
+  readonly path: string;
+  readonly version: number;
+  readonly choice: string | null;
+  readonly words: string | null;
+  readonly byId: number | null;
+  readonly at: number;
+};
+
+const ANSWER_COLUMNS = "path, version, choice, words, by_id AS byId, at";
+
+function selectAnswer(
+  sql: SqlStorage,
+  ref: Answers.Ref,
+): Answers.Val | undefined {
+  return sql
+    .exec<AnswerRow>(
+      "SELECT " + ANSWER_COLUMNS + " FROM answers WHERE path = ?",
+      ref.path,
+    )
+    .toArray()[0];
+}
+
+/** Put an answer in: the first version, or one past the version it replaces. */
+function putAnswer(
+  sql: SqlStorage,
+  answer: Omit<Answers.Val, "version">,
+): Answers.Val {
+  return sql
+    .exec<AnswerRow>(
+      "INSERT INTO answers (path, version, choice, words, by_id, at) VALUES (?, 1, ?, ?, ?, ?) " +
+        "ON CONFLICT (path) DO UPDATE SET version = version + 1, choice = excluded.choice, " +
+        "words = excluded.words, by_id = excluded.by_id, at = excluded.at " +
+        "RETURNING " +
+        ANSWER_COLUMNS,
+      answer.path,
+      answer.choice,
+      answer.words,
+      answer.byId,
+      answer.at,
+    )
+    .one();
+}
+
+type ToldRow = {
+  readonly toldId: number;
+  readonly accountId: number;
+  readonly number: number | null;
+  readonly why: string | null;
+  readonly byId: number | null;
+  readonly reached: number;
+  readonly at: number;
+};
+
+type ToldWorkRow = ToldRow & {
+  readonly title: string | null;
+  readonly isPull: number | null;
+  readonly state: string | null;
+  readonly mergedAt: number | null;
+};
+
+const toldOf = (r: ToldRow): Answers.ToldVal => ({
+  toldId: r.toldId,
+  accountId: r.accountId,
+  number: r.number,
+  why: r.why,
+  byId: r.byId,
+  reached: r.reached !== 0,
+  at: r.at,
+});
+
+function workOf(r: ToldWorkRow): Answers.Work | null {
+  if (r.number === null || r.title === null) return null;
+  return {
+    number: r.number,
+    title: r.title,
+    isPull: r.isPull === 1,
+    state:
+      r.mergedAt !== null ? "merged" : r.state === "closed" ? "closed" : "open",
+  };
+}
+
+/** Who was told of this version, in order, each with the work it was about as it stands now. */
+function selectTold(
+  sql: SqlStorage,
+  answer: Pick<Answers.Val, "path" | "version">,
+  limit: number,
+): Answers.After["told"] {
+  return sql
+    .exec<ToldWorkRow>(
+      "SELECT t.told_id AS toldId, t.account_id AS accountId, t.number, t.why, t.by_id AS byId, " +
+        "t.reached, t.at, i.title, i.is_pull AS isPull, i.state, i.merged_at AS mergedAt " +
+        "FROM answer_told t LEFT JOIN issues i ON i.number = t.number " +
+        "WHERE t.path = ? AND t.version = ? ORDER BY t.told_id LIMIT ?",
+      answer.path,
+      answer.version,
+      limit,
+    )
+    .toArray()
+    .map((r) => ({ ...toldOf(r), work: workOf(r) }));
+}
+
+function countTold(
+  sql: SqlStorage,
+  answer: Pick<Answers.Val, "path" | "version">,
+): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM answer_told WHERE path = ? AND version = ?",
+      answer.path,
+      answer.version,
+    )
+    .one().n;
+}
+
+/** Record one account told; undefined when it already was, about the same work. */
+function insertTold(
+  sql: SqlStorage,
+  answer: Pick<Answers.Val, "path" | "version">,
+  told: Omit<Answers.ToldVal, "toldId">,
+): Answers.ToldVal | undefined {
+  const row = sql
+    .exec<ToldRow>(
+      "INSERT OR IGNORE INTO answer_told (path, version, account_id, number, why, by_id, reached, at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING told_id AS toldId, account_id AS accountId, " +
+        "number, why, by_id AS byId, reached, at",
+      answer.path,
+      answer.version,
+      told.accountId,
+      told.number,
+      told.why,
+      told.byId,
+      told.reached ? 1 : 0,
+      told.at,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : toldOf(row);
+}
+
+type ReplyRow = {
+  readonly replyId: number;
+  readonly accountId: number;
+  readonly text: string;
+  readonly at: number;
+};
+
+const REPLY_COLUMNS = "reply_id AS replyId, account_id AS accountId, text, at";
+
+/** What was said back to this version, in order. */
+function selectReplies(
+  sql: SqlStorage,
+  answer: Pick<Answers.Val, "path" | "version">,
+  limit: number,
+): Answers.ReplyVal[] {
+  return sql
+    .exec<ReplyRow>(
+      "SELECT " +
+        REPLY_COLUMNS +
+        " FROM answer_replies WHERE path = ? AND version = ? ORDER BY reply_id LIMIT ?",
+      answer.path,
+      answer.version,
+      limit,
+    )
+    .toArray();
+}
+
+function countReplies(
+  sql: SqlStorage,
+  answer: Pick<Answers.Val, "path" | "version">,
+): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM answer_replies WHERE path = ? AND version = ?",
+      answer.path,
+      answer.version,
+    )
+    .one().n;
+}
+
+function insertReply(
+  sql: SqlStorage,
+  answer: Pick<Answers.Val, "path" | "version">,
+  reply: {
+    readonly accountId: Repo.AccountId;
+    readonly text: string;
+    readonly at: Repo.Millis;
+  },
+): Answers.ReplyVal {
+  return sql
+    .exec<ReplyRow>(
+      "INSERT INTO answer_replies (path, version, account_id, text, at) VALUES (?, ?, ?, ?, ?) " +
+        "RETURNING " +
+        REPLY_COLUMNS,
+      answer.path,
+      answer.version,
+      reply.accountId,
+      reply.text,
+      reply.at,
+    )
+    .one();
+}
+
+export {
+  answersMigrations as migrations,
+  countReplies,
+  countTold,
+  insertReply,
+  insertTold,
+  putAnswer as put,
+  selectAnswer as select,
+  selectReplies,
+  selectTold,
+};

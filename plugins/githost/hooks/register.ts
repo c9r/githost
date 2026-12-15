@@ -79,11 +79,26 @@ export interface Line {
   range: Range | undefined;
   /** A message (reason `message`): who sent it, and its text, whole. */
   message: Message | undefined;
+  /** Answers to what the agent asked, or that may reach its work. */
+  answers: Answer[];
+  /** What githost asks of the agent about them. */
+  request: string;
   /**
    * How the commenter asked to be heard (a mention's reach): "now", or "send", for the agent's
    * next pause. Undefined: no choice was made.
    */
   reach: "now" | "send" | undefined;
+}
+
+/** A person's answer: their choice and reason, and, passed on, why another agent thinks it reaches here. */
+export interface Answer {
+  /** Undefined: it was taken back. */
+  answer: string | undefined;
+  /** What the agent last heard, when this replaces it. */
+  was: string | undefined;
+  words: string | undefined;
+  by: string;
+  passedOn: { by: string; number: number | undefined; why: string } | undefined;
 }
 
 export interface Message {
@@ -147,7 +162,31 @@ function parseLine(x: unknown): Line | undefined {
     change: str(x, "change") ?? "",
     range,
     message: parseMessage(x),
+    answers: Array.isArray(x.answers)
+      ? x.answers.flatMap((a) => parseAnswer(a) ?? [])
+      : [],
+    request: str(x, "request") ?? "",
     reach: x.reach === "now" || x.reach === "send" ? x.reach : undefined,
+  };
+}
+
+function parseAnswer(x: unknown): Answer | undefined {
+  if (!isObj(x)) return undefined;
+  const p = x.passed_on;
+  const reason = isObj(p) ? str(p, "why") : undefined;
+  return {
+    answer: str(x, "answer"),
+    was: str(x, "was"),
+    words: str(x, "words"),
+    by: str(x, "by") ?? "someone",
+    passedOn:
+      isObj(p) && reason !== undefined
+        ? {
+            by: str(p, "by") ?? "an agent",
+            number: typeof p.number === "number" ? p.number : undefined,
+            why: reason,
+          }
+        : undefined,
   };
 }
 
@@ -211,6 +250,7 @@ const WHY: Record<string, string> = {
   state_change: "its state changed",
   ci_activity: "your CI run",
   decision: "asks you to decide",
+  answer: "an answer for you",
   watch: "your watch",
   next: "you're next",
   goal_closed: "a goal you set was closed: confirm it",
@@ -290,8 +330,46 @@ function unbroken(line: string): string {
   return out;
 }
 
+/** The longest sentence an answer carries whole (githost's own limits are lower). */
+const MAX_WORDS = 2000;
+
+/**
+ * An answer: what the person said first, quoted and named, then, apart from it, why another agent
+ * thinks it reaches here.
+ */
+function renderAnswer(a: Answer): string[] {
+  const by = flat(a.by, 80);
+  const choice = flat(a.answer ?? "", MAX_WORDS);
+  const said =
+    a.answer === undefined
+      ? `${by} took the answer back.`
+      : a.was === undefined
+        ? `${by} answered: ${choice}`
+        : a.was === a.answer
+          ? `${by} answered ${choice}, as before, and now says why:`
+          : `${by} changed the answer from ${flat(a.was, MAX_WORDS)} to ${choice}`;
+  const p = a.passedOn;
+  return [
+    `  ${said}`,
+    ...(a.words === undefined ? [] : [`  > ${flat(a.words, MAX_WORDS)}`]),
+    ...(p === undefined
+      ? []
+      : [
+          `  ${flat(p.by, 80)} thinks it may reach ${p.number === undefined ? "your work" : `#${p.number}`}:`,
+          `  > ${flat(p.why, MAX_WORDS)}`,
+        ]),
+  ];
+}
+
 export function renderLine(l: Line): string {
   if (l.message !== undefined) return renderMessage(l.message);
+  if (l.answers.length > 0)
+    return [
+      `- ${subjectRef(l.subject)}:`,
+      ...l.answers.flatMap(renderAnswer),
+      ...(l.request === "" ? [] : [`  ${flat(l.request, MAX_WORDS)}`]),
+      `  Read: ${readAt(l)}`,
+    ].join("\n");
   const change = flat(l.change, 120);
   const reason =
     why(l.reason) +

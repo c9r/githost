@@ -52,6 +52,7 @@ const TOLD_REASONS: readonly Inbox.Reason[] = [
   "assign",
   "comment",
   "decision",
+  "answer",
   "state_change",
   "goal_closed",
   "next",
@@ -277,7 +278,9 @@ function record(
         : NotifyState.UNCHANGED,
       reason,
     );
-  for (const [accountId, reason] of recipients)
+  for (const [accountId, reason] of recipients) {
+    // Told what it says another way (IssuesOps.CommentPost.heard).
+    if (accountId === event.payload.heard) continue;
     outbox.put(Notify.inboxDest(accountId), {
       type: "inbox/delivery",
       at: event.at,
@@ -288,6 +291,7 @@ function record(
         reach: choiceFor(event, accountId),
       },
     });
+  }
   // The actor's own change is a look: their thread on the item is read up to it.
   if (event.actor !== null)
     outbox.put(Notify.inboxDest(event.actor.accountId), {

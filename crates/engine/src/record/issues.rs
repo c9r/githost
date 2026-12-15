@@ -2,8 +2,8 @@
 //! and of every decision file (docs/API.md "Decisions"), for the record's decisions.
 //!
 //! A decision is any `*.md` under `<project>/<decisions>/` (`decisions:` in `.githost/config`). Its
-//! keys are `options`, `recommend`, `for`, `decided` and `reported`; who decided is never a key: it
-//! is the commit that set `decided` (`decided_by`, found by `setters`), whose pusher githost's own
+//! keys are `options`, `recommend`, `for`, `decided`, `because` and `reported`; who decided is never a key: it
+//! is the commit that set `decided` and `because` as they stand (`decided_by`, found by `setters`), whose pusher githost's own
 //! provenance knows. Decision files also carry their blob id and body, for their page.
 //!
 //! An issue is any `*.md` under `<project>/<issues>/`, where `issues:` in `.githost/config` names
@@ -50,7 +50,7 @@ const VALUE_CHARS: usize = 500;
 /// A decision's options kept, and its body kept (bytes, after the front matter).
 const OPTIONS: usize = 20;
 const BODY_BYTES: usize = 16 * 1024;
-/// Commits a pass walks to find who set `decided`: in the push's range, then in history (all
+/// Commits a pass walks to find who gave a decision's answer: in the push's range, then in history (all
 /// pending files at once), each within its own tree and entry budgets.
 const SETTER_RANGE: usize = 500;
 const SETTER_HISTORY: usize = 2000;
@@ -654,9 +654,10 @@ impl Rec<'_> {
     /// Finds, for the files in `out` (decisions; issues and comments for `asked_by`, there
     /// `added_by`, and `changed_by`), the commits that matter to the record, each as
     /// `{sha, subject, at, author}`, newest first:
-    /// - `decided_by`, on every decision with `decided`: the commit whose file says `decided:
-    ///   <value>` while none of its parents' does (a merge that only carries the value in is not
-    ///   it); null with `known: false` when the walks didn't find it.
+    /// - `decided_by`, on every decision with `decided`: the commit whose file gives this answer
+    ///   with this reason (`decided:` and `because:`) while none of its parents' does (a merge that
+    ///   only carries it in is not it); null with `known: false` when the walks didn't find it.
+    ///   The two are one: words someone else edited later aren't shown as the decider's.
     /// - `asked_by`, on the paths in `added`: the commit where the file exists and in none of its
     ///   parents; null when not found.
     /// - `feedback_by`, on the paths in `grew`: the commit whose "## Feedback" section is longer
@@ -685,7 +686,7 @@ impl Rec<'_> {
                 continue;
             }
             let path = f["path"].as_str().unwrap_or_default().to_string();
-            let decided = if comment { None } else { decided_value(&f["front"]) };
+            let decided = if comment { None } else { answer_value(&f["front"]) };
             if decided.is_none() && !comment {
                 f["decided_by"] = Value::Null;
                 f["known"] = json!(true);
@@ -954,9 +955,9 @@ impl Rec<'_> {
         Ok(self.entry_path(tree, path)?.map(|(_, id)| id))
     }
 
-    /// A decision blob's `decided` value.
+    /// A decision blob's answer with its reason (`answer_value`).
     fn decided_in(&self, id: ObjectId) -> Res<Option<String>> {
-        Ok(decided_value(&Value::Object(self.front(id)?.1)))
+        Ok(answer_value(&Value::Object(self.front(id)?.1)))
     }
 
     /// A file's first heading and front matter.
@@ -1025,10 +1026,20 @@ fn feedback(body: &str) -> String {
     out.trim().to_string()
 }
 
-/// A decision's answer: `decided` as a string (a list's first item), if any and not empty.
-fn decided_value(front: &Value) -> Option<String> {
-    let v = &front["decided"];
-    v.as_str().or_else(|| v.get(0).and_then(Value::as_str)).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+/// A key's value as one string (a list's first item), if any and not empty.
+fn one_value<'a>(front: &'a Value, key: &str) -> Option<&'a str> {
+    let v = &front[key];
+    v.as_str().or_else(|| v.get(0).and_then(Value::as_str)).map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// A decision's answer as it was given: `decided`, and `because` after it when there's a reason.
+/// Front-matter values are one line, so the newline between them is in neither. None while open.
+fn answer_value(front: &Value) -> Option<String> {
+    let decided = one_value(front, "decided")?;
+    Some(match one_value(front, "because") {
+        Some(because) => format!("{decided}\n{because}"),
+        None => decided.to_string(),
+    })
 }
 
 /// `title`, else the first heading, else the file name without `.md`.

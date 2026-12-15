@@ -26,6 +26,7 @@ import type {
   CodeRecordProject,
 } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
+import * as AnswersOps from "../answers/answers-ops.ts";
 import * as NotifyState from "../notify/notify-state.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -662,6 +663,16 @@ function forOf(front: Record_.Front | undefined): string[] {
   ].slice(0, MAX_NAMED);
 }
 
+/**
+ * The agent whose belief a decision file corrects (`assumed_by:`): the file is the person's, and the
+ * agent is who hears it, as whoever asked a question hears its answer.
+ */
+function assumerOf(front: Record_.Front | undefined): string | null {
+  const v = front?.["assumed_by"];
+  const name = (typeof v === "string" ? v : v?.[0])?.trim().replace(/^@/, "");
+  return name === undefined || name === "" ? null : name.toLowerCase();
+}
+
 /** Whether a decision file says it's decided (`decided: <value>`). */
 function decidedOf(front: Record_.Front | undefined): boolean {
   const v = front?.["decided"];
@@ -847,6 +858,7 @@ function namesOf(
         ...forOf(f.front),
         // And whom it asked before, who may be asked no longer.
         ...forOf(frontOf(priorOf(sql, f.path)?.front)),
+        ...[assumerOf(f.front)].flatMap((n) => (n === null ? [] : [n])),
       ])
         out.add(n);
     if ("deleted" in f) {
@@ -962,10 +974,14 @@ interface FileTells {
   readonly own: ReadonlyMap<Repo.AccountId, NotifyState.Change>;
   /** The actor was among them: never told, but it saw what it did, so its thread moves past it. */
   readonly look: boolean;
+  /** A decision's answer changed: kept for its page once the rows are in (AnswersOps.answered). */
+  readonly answer: Omit<AnswersOps.Answered, "path" | "toldIds"> | null;
 }
 
 /** The most accounts one file's event tells (notify reads no more of a `tell`). */
 const TELL_MAX = 20;
+/** Of them, accounts told an earlier answer that hear a changed one: the rest go to whoever it asks. */
+const ANSWER_TOLD = 15;
 
 /**
  * Whom a diff tells, by issue file: each @name its body or a comment's names that it didn't before
@@ -1000,6 +1016,7 @@ function tellsOf(
     readonly own: Map<number, NotifyState.Change>;
     comments: number;
     change: NotifyState.Change;
+    answer: FileTells["answer"];
   }
   const out = new Map<string, Entry>();
   const entryOf = (path: string, actor: Repo.AccountId | null): Entry => {
@@ -1012,6 +1029,7 @@ function tellsOf(
       own: new Map(),
       comments: 0,
       change: NotifyState.UNCHANGED,
+      answer: null,
     };
     out.set(path, entry);
     return entry;
@@ -1033,8 +1051,9 @@ function tellsOf(
         : null;
   for (const f of files) {
     if (!("deleted" in f) && f.kind === "decision") {
-      // A decision file: whom `for:` newly names (decision), and its asker when it's decided or
-      // someone else's feedback grew (never the one who did it).
+      // A decision file: whom `for:` newly names (decision); its asker, and everyone told the answer
+      // it had, when the answer or its reason changes or is taken back (answer); its asker when
+      // someone else's feedback grew (comment). Never the one who did it.
       const was = prior(f.path);
       const by = f.changed_by ?? f.asked_by ?? null;
       const entry = entryOf(
@@ -1048,20 +1067,56 @@ function tellsOf(
         decidedOf(f.front),
         decidedOf(frontOf(was?.front)),
       ];
+      const assumer = assumerOf(f.front);
+      const asker =
+        assumer !== null
+          ? people.account(assumer)
+          : ((f.asked_by === undefined || f.asked_by === null
+              ? parseWho(was?.added_by ?? null)
+              : people.who(f.asked_by.author)
+            )?.accountId ?? null);
+      // Compared by what the file says, not by whether the walk found the commit: one it didn't
+      // (known: false) and finds later isn't a new answer.
+      const given = AnswersOps.givenIn(f.front);
+      const before = AnswersOps.givenIn(frontOf(was?.front));
+      if (!AnswersOps.sameAnswer(given, before)) {
+        const who = f.decided_by ?? by;
+        const byId = who === null ? null : people.who(who.author).accountId;
+        entry.answer = { given, byId, askerId: asker };
+        const change = NotifyState.facet(
+          "answer",
+          AnswersOps.answerFacet(
+            before,
+            parseWho(was?.decided_by ?? null)?.accountId ?? null,
+          ),
+          AnswersOps.answerFacet(given, byId),
+        );
+        for (const id of [
+          ...(asker === null ? [] : [asker]),
+          ...AnswersOps.toldOf(sql, f, ANSWER_TOLD),
+        ]) {
+          tell.set(id, "answer");
+          own.set(id, change);
+          // It's what they're waiting for, or building on: an agent that's asleep is woken for it.
+          entry.reach.set(id, "now");
+        }
+      }
       for (const name of new Set([...named, ...had])) {
         const id = people.account(name);
         if (id === null) continue;
         const asked = named.includes(name) && !isDecided;
-        const before = had.has(name) && !wasDecided;
-        if (asked !== before)
-          own.set(id, NotifyState.flag("asked", before, asked));
-        if (asked !== before || !had.has(name)) tell.set(id, "decision");
+        const wasAsked = had.has(name) && !wasDecided;
+        if (asked !== wasAsked)
+          own.set(
+            id,
+            NotifyState.both(
+              own.get(id) ?? NotifyState.UNCHANGED,
+              NotifyState.flag("asked", wasAsked, asked),
+            ),
+          );
+        if ((asked !== wasAsked || !had.has(name)) && !tell.has(id))
+          tell.set(id, "decision");
       }
-      const asker =
-        (f.asked_by === undefined || f.asked_by === null
-          ? parseWho(was?.added_by ?? null)
-          : people.who(f.asked_by.author)
-        )?.accountId ?? null;
       if (was !== undefined && isDecided !== wasDecided)
         entry.change = NotifyState.facet(
           "state",
@@ -1073,13 +1128,8 @@ function tellsOf(
           entry.change,
           NotifyState.facet("feedback", "", f.changed_by?.sha ?? "added"),
         );
-      if (asker !== null && !tell.has(asker)) {
-        // Decided by the file itself (`decided:`), not by whether the walk found the commit: one
-        // it didn't (known: false) and finds later isn't a new decision.
-        if (isDecided !== wasDecided && (isDecided || was !== undefined))
-          tell.set(asker, "state_change");
-        else if (f.feedback_added === true) tell.set(asker, "comment");
-      }
+      if (asker !== null && !tell.has(asker) && f.feedback_added === true)
+        tell.set(asker, "comment");
       continue;
     }
     if ("deleted" in f) {
@@ -1199,7 +1249,7 @@ function tellsOf(
         ? { accountId, reason }
         : { accountId, reason, reach };
     });
-    if (tell.length > 0 || look)
+    if (tell.length > 0 || look || e.answer !== null)
       result.set(path, {
         actor: e.actor,
         tell,
@@ -1207,6 +1257,7 @@ function tellsOf(
         change: e.change,
         own: e.own,
         look,
+        answer: e.answer,
       });
   }
   return result;
@@ -1256,6 +1307,7 @@ function nextTells(
       change: NotifyState.UNCHANGED,
       own: new Map(),
       look: false,
+      answer: null,
     };
     const own = new Map(e.own);
     // A card that led one column and leads another now led all along.
@@ -1394,6 +1446,14 @@ function applyIssues(
               ),
             );
       const told = new Set(t.tell.map((x) => x.accountId));
+      if (t.answer !== null) {
+        AnswersOps.answered(
+          sql,
+          { path, ...t.answer, toldIds: new Set(told) },
+          now,
+        );
+        if (told.size === 0 && !t.look) continue;
+      }
       RecordEvent.event(
         context,
         {
@@ -1988,6 +2048,7 @@ function conversation(
     file: fullOf(r),
     decision:
       r.kind === "decision" ? factsOf(r, decidedPushes(sql, [r])) : null,
+    after: r.kind === "decision" ? AnswersOps.after(sql, r) : null,
     comments: comments.slice(0, Record_.PAGE_COMMENTS).map(fullOf),
     commentsMore: comments.length > Record_.PAGE_COMMENTS,
     // Counted only past a page: a page that isn't full is the whole thread.

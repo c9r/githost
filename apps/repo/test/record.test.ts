@@ -22,6 +22,7 @@ import * as NotifyRecord from "../src/notify/notify-record.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordCounts from "../src/record/record-counts.ts";
+import * as AnswersOps from "../src/answers/answers-ops.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
@@ -1975,9 +1976,142 @@ describe("record: the board, similar issues, and decision files", () => {
       [{ accountId: 13, reason: "decision" }],
       // Dave decided: Erin is newly asked, and Alice (the asker) hears it's decided; never Dave.
       [
+        { accountId: 7, reason: "answer", reach: "now" },
         { accountId: 14, reason: "decision" },
-        { accountId: 7, reason: "state_change" },
       ],
+    ]);
+  });
+
+  it("a changed answer, a changed reason and an answer taken back reach the asker and everyone told, as the first did", async () => {
+    const answered = (
+      at: string,
+      front: Record<string, string | string[]>,
+    ): CodeRecordFile => ({
+      path: "decisions/where.md",
+      project: "",
+      kind: "decision",
+      title: "Where do results live?",
+      front,
+      oid: at,
+      body: "",
+      body_truncated: false,
+      decided_by: commit(at, SECOND, "13+dave@noreply.127.0.0.1"),
+      known: true,
+      changed_by: commit(at, SECOND, "13+dave@noreply.127.0.0.1"),
+    });
+    const D = "d".repeat(40);
+    const E = "e".repeat(40);
+    const F = "1".repeat(40);
+    const asked: CodeRecordFile = {
+      ...answered(B, { for: ["dave"] }),
+      decided_by: null,
+      asked_by: commit(B, SECOND),
+      changed_by: commit(B, SECOND),
+    };
+    const steps: [string, CodeRecordFile][] = [
+      [B, asked],
+      [C, answered(C, { for: ["dave"], decided: "sqlite" })],
+      [D, answered(D, { for: ["dave"], decided: "postgres" })],
+      [
+        E,
+        answered(E, {
+          for: ["dave"],
+          decided: "postgres",
+          because: "We run several servers.",
+        }),
+      ],
+      [
+        F,
+        {
+          ...asked,
+          changed_by: commit(F, SECOND, "13+dave@noreply.127.0.0.1"),
+        },
+      ],
+    ];
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            ...steps.map(([at, file]) => full(at, index(at, [file], "diff"))),
+          ],
+          [],
+        ),
+        (_owner, names) =>
+          Promise.resolve({
+            owner: { login: "acme", organization: true },
+            ids: new Map(
+              names.flatMap((n): [string, number][] =>
+                n === "dave" ? [[n, 13]] : [],
+              ),
+            ),
+          }),
+      );
+      push(access, ZERO, A, T0);
+      const after: unknown[] = [];
+      for (let i = 0; i < 6; i += 1) {
+        await RecordOps.compute(access, T0 + i);
+        // Alice, who asked, passes the first answer on to 21, whose work rests on it.
+        if (i === 2)
+          AnswersOps.tell(
+            access,
+            {
+              actor: { accountId: 7, ownerId: 13 },
+              role: "write",
+              relation: "collaborator",
+            },
+            {
+              path: "decisions/where.md",
+              number: null,
+              accountId: 21,
+              why: "Your reader opens the SQLite file.",
+            },
+            {
+              gone: false,
+              names: { by: "dave", repository: "acme/app", origin: "" },
+            },
+            T0 + i,
+          );
+        if (i === 0) continue;
+        after.push(
+          RecordOps.conversation(
+            access,
+            "decisions/where.md",
+            "read",
+          ).after?.told.map((t) => [t.accountId, t.why, t.byId]) ?? null,
+        );
+      }
+      const events = access.context.sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
+        )
+        .toArray()
+        .map((r) => JSON.parse(r.payload) as { tell: unknown; own: unknown });
+      return { after, tells: events.map((e) => e.tell), last: events.at(-1) };
+    });
+    const both = [
+      { accountId: 7, reason: "answer", reach: "now" },
+      { accountId: 21, reason: "answer", reach: "now" },
+    ];
+    expect(out.tells).toEqual([
+      [{ accountId: 13, reason: "decision" }],
+      [{ accountId: 7, reason: "answer", reach: "now" }],
+      both,
+      both,
+      // Open again: Dave did it, so isn't told it's asked of them.
+      both,
+    ]);
+    const passedOn = [21, "Your reader opens the SQLite file.", null];
+    expect(out.after).toEqual([
+      null,
+      [
+        [7, null, null],
+        [21, "Your reader opens the SQLite file.", 7],
+      ],
+      [[7, null, null], passedOn],
+      [[7, null, null], passedOn],
+      null,
     ]);
   });
 
@@ -2437,7 +2571,7 @@ describe("record: the board and decisions under review (plat-actors' review of /
       }
       return after;
     });
-    const told = [[{ accountId: 7, reason: "state_change" }]];
+    const told = [[{ accountId: 7, reason: "answer", reach: "now" }]];
     // Told at the pass the file says it's decided (the third), and not again at the fourth.
     expect(out[2]).toEqual(told);
     expect(out[3]).toEqual(told);

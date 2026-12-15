@@ -14,6 +14,7 @@ import {
   IMPORTS_SERVICE_ROUTES,
 } from "./imports/imports-table.ts";
 import { ISSUES_ROUTES } from "./issues/issues-routes.ts";
+import { ANSWERS_ROUTES } from "./answers/answers-routes.ts";
 import { DECISIONS_ROUTES } from "./decisions/decisions-routes.ts";
 import { PROVENANCE_ROUTES } from "./provenance/provenance-routes.ts";
 import { PUSH_HOOKS_ROUTES } from "./pushhooks/pushhooks-routes.ts";
@@ -54,6 +55,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...MERGE_ROUTES,
     ...MERGE_QUEUE_ROUTES,
     ...DECISIONS_ROUTES,
+    ...ANSWERS_ROUTES,
     ...RECORD_ROUTES,
     ...PROVENANCE_ROUTES,
     ...PUSH_HOOKS_ROUTES,

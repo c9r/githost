@@ -87,9 +87,19 @@ export function withoutKeys(lines: string[], keys: string[]): string[] {
   return out;
 }
 
+/** The longest `because:`: the engine keeps no more of a value (issues.rs VALUE_CHARS). */
+export const BECAUSE_MAX = 500;
+
+/** A reason as front matter keeps it: one line, its words as they were given; undefined when blank. */
+export function becauseOf(text: string | undefined): string | undefined {
+  const line = (text ?? "").replace(/\s+/g, " ").trim();
+  return line === "" ? undefined : line;
+}
+
 /**
  * The file with its answer set (or, with `decided` undefined, removed: the decision reopens).
- * `reported` marks an answer given in words and recorded by someone else. Refused when the file
+ * `because` is the reason in the words of whoever answered; it belongs to this answer, so an
+ * earlier answer's goes with it. `reported` marks an answer given in words and recorded by someone else. Refused when the file
  * has no front matter, so it isn't a decision, or when it lists options and the answer isn't one
  * of them (an answer reported in words may be anything).
  */
@@ -97,6 +107,7 @@ export function withDecided(
   text: string,
   decided: string | undefined,
   reported = false,
+  because?: string,
 ): { text: string } | { refused: "not a decision" | "not an option" } {
   const front = frontOf(text);
   if (front === null) return { refused: "not a decision" };
@@ -111,8 +122,11 @@ export function withDecided(
   )
     return { refused: "not an option" };
   const lines = [
-    ...withoutKeys(front.lines, ["decided", "reported"]),
+    ...withoutKeys(front.lines, ["decided", "because", "reported"]),
     ...(decided !== undefined ? [`decided: ${yamlValue(decided)}`] : []),
+    ...(decided !== undefined && because !== undefined
+      ? [`because: ${yamlValue(because)}`]
+      : []),
     ...(decided !== undefined && reported ? ["reported: true"] : []),
   ];
   return {

@@ -74,6 +74,7 @@ const TELLS_BY_NAME: ReadonlySet<Events.Type> = new Set<Events.Type>([
   "decisions.reopened",
   "decisions.withdrawn",
   "record.file_changed",
+  "answers.told",
 ]);
 
 /** Does this event type notify anyone? */

@@ -5,6 +5,9 @@
  * per option for whoever the API says can decide (`viewer.can_decide`); a tap commits `decided`
  * to the file on the default branch as them (repo's POST /commits against the blob the page was drawn
  * from, so a file changed since is refused, not decided), and the page comes back with Undo.
+ * Beside the options is one sentence for why. It's kept in the file as they wrote it (`because:`), and
+ * githost takes it with the answer to whoever asked; under the answer, the page shows who has been told
+ * and what they said back (components/record/DecisionHeard.astro).
  * Nobody else sees buttons: someone not asked sees the options as a list, and someone asked who
  * can't write here gets one quiet line saying so. The file's text is laid out once: its context
  * under the title, each option's first paragraph on its button (the rest under "More about"),
@@ -21,6 +24,7 @@ import Icon from "../../../../components/Icon.astro";
 import Label from "../../../../components/Label.astro";
 import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
+import DecisionHeard from "../../../../components/record/DecisionHeard.astro";
 import * as CommitsClient from "@githost/repo/commits-client";
 import * as RecordClient from "@githost/repo/record-client";
 import { HttpError } from "@githost/lib/http-error";
@@ -33,7 +37,7 @@ import type { User } from "../../../../lib/collab";
 import { onRepo, people } from "../../../../lib/repo/collab";
 import { decisionPageOf, decisionPeople } from "../../../../lib/repo/decision";
 import { repoPage } from "../../../../lib/repo/page";
-import { withDecided, withFeedback, withFor } from "@githost/lib/front-matter";
+import { BECAUSE_MAX, becauseOf, withDecided, withFeedback, withFor } from "@githost/lib/front-matter";
 // The file with its answer, undefined when it isn't a decision file, or UNLISTED when the file
 // (newer than the index) doesn't list the answer.
 const UNLISTED = Symbol("unlisted");
@@ -73,6 +77,8 @@ type Act = "decide" | "undo" | "feedback" | "hand";
 const ACTS: readonly string[] = ["decide", "undo", "feedback", "hand"];
 const CHANGED = "Someone changed this decision since the page loaded. Reload to see it.";
 let error: string | undefined;
+// What they wrote, kept in its box when the answer is refused.
+let lastWhy = "";
 if (Astro.request.method === "POST") {
   // A form, or nothing: a body that isn't one (no Content-Type, say) is the client's mistake.
   const form = await Astro.request.formData().catch(() => null);
@@ -81,6 +87,8 @@ if (Astro.request.method === "POST") {
   const answer = String(form.get("answer") ?? "").trim();
   const note = String(form.get("note") ?? "").trim();
   const to = String(form.get("to") ?? "").trim().replace(/^@/, "");
+  const why = becauseOf(String(form.get("because") ?? ""));
+  lastWhy = why ?? "";
   const was = d.decided ?? "";
   const base = String(form.get("base") ?? "");
   if (!d.viewer.can_decide) error = "You can't decide this one.";
@@ -88,6 +96,7 @@ if (Astro.request.method === "POST") {
   else {
     const act = raw as Act;
     if (act === "decide" && (answer === "" || (d.options.length > 0 && !d.options.includes(answer)))) error = "Choose one of the options.";
+    else if (why !== undefined && why.length > BECAUSE_MAX) error = `Keep the reason to ${BECAUSE_MAX} characters: it's ${why.length} now.`;
     else if (act === "feedback" && note === "") error = "Write the feedback first.";
     else if (act === "hand" && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(to)) error = "Choose who to hand it to.";
     else if (!/^[0-9a-f]{40,64}$/.test(base)) error = "That form is from an older page. Reload to see the decision as it is.";
@@ -100,7 +109,7 @@ if (Astro.request.method === "POST") {
           : text === null ? undefined
           : act === "feedback" ? withFeedback(text, note)
           : act === "hand" ? withFor(text, [to])
-          : decidedText(withDecided(text, answer === "" ? undefined : answer));
+          : decidedText(withDecided(text, answer === "" ? undefined : answer, false, why));
         if (next === null) error = CHANGED;
         else if (next === undefined) error = `${path} has no front matter, so it isn't a decision file.`;
         else if (next === UNLISTED) error = `${answer} isn't one of the options any more. Reload to see the decision as it is.`;
@@ -114,7 +123,7 @@ if (Astro.request.method === "POST") {
           // The page that comes back is drawn from this commit, not the index, which catches up within
           // moments: what was decided (or reopened), and the blob its forms act on next.
           const at = done.blobs[path] ?? "";
-          const q = act === "decide" ? { decided: answer, was } : act === "undo" ? { undone: "1", now: answer } : act === "feedback" ? { sent: "feedback" } : { handed: to };
+          const q = act === "decide" ? { decided: answer, was, ...(d.because !== null ? { was_because: d.because } : {}) } : act === "undo" ? { undone: "1", now: answer } : act === "feedback" ? { sent: "feedback" } : { handed: to };
           return Astro.redirect(`${here}?${new URLSearchParams({ ...q, ...(at !== "" ? { at } : {}) })}`, 303);
         }
       } catch (e) {
@@ -130,6 +139,7 @@ const params = Astro.url.searchParams;
 // Just decided here: what was chosen, and what it was before (Undo puts that back; "" reopens).
 const justDecided = params.get("decided") ?? undefined;
 const before = params.get("was") ?? "";
+const beforeWhy = params.get("was_because") ?? "";
 const undone = params.get("undone") === "1";
 // What Undo put back ("" reopened it).
 const now = params.get("now") ?? "";
@@ -146,6 +156,8 @@ const decided =
 const at = params.get("at") ?? "";
 const base = /^[0-9a-f]{40,64}$/.test(at) ? at : d.oid;
 const open = decided === undefined;
+// Whoever asked, when it isn't the viewer: who hears the answer first.
+const asker = d.asked_by?.login !== null && d.asked_by?.login !== Astro.locals.me?.name ? d.asked_by?.login : undefined;
 const project = d.project;
 const folder = path.includes("/") ? `${path.slice(0, path.lastIndexOf("/") + 1)}` : path;
 const asked = handed !== undefined ? [handed] : d.for.length > 0 ? d.for : null;
@@ -197,8 +209,9 @@ const crumbs = [
         <form method="post" action={here} class="dc-undo">
           <input type="hidden" name="action" value="undo" />
           <input type="hidden" name="answer" value={before} />
+          {beforeWhy !== "" && <input type="hidden" name="because" value={beforeWhy} />}
           <input type="hidden" name="base" value={base} />
-          <span>Committed as you.</span>
+          <span>Committed as you.{asker !== undefined && <> {asker} is being told now, and asked to find whose work it touches and pass it on.</>}</span>
           <Button type="submit" size="sm" icon="history">Undo</Button>
         </form>
       </Flash>
@@ -210,13 +223,29 @@ const crumbs = [
     {!open && justDecided === undefined && !undone && (
       <section class="dc-answer sheet padded" aria-label="The answer">
         <p class="dc-answer-h"><Icon name="check" class="dc-ok" /> <strong>{decided}</strong></p>
+        {d.because !== null && <blockquote class="dc-because">{d.because}</blockquote>}
         <p class="small muted">
           {by && decider !== undefined ? (
             <>{d.reported ? "Recorded by" : "Decided by"} <Who name={decider} kind={deciderKind} size={16} /> <Time at={Date.parse(by.at)} /> in <a href={commitPath(name, by.sha)} class="mono">{short(by.sha)}</a>{d.reported && <>, as told to them</>}{by.pusher === null && <>; pushed before githost kept a record of who pushed it</>}.</>
           ) : d.known ? "Decided outside githost's record of who pushed it." : "Who decided and when isn't known yet: the commit that set it is further back than githost has read."}
         </p>
+        {canDecide && decided !== undefined && (
+          <details class="dc-act">
+            <summary>{d.because === null ? "Say why" : "Change the reason"}</summary>
+            <form method="post" action={here} class="stack-sm">
+              <input type="hidden" name="action" value="decide" />
+              <input type="hidden" name="answer" value={decided} />
+              <input type="hidden" name="base" value={base} />
+              <label for="dc-why-now">Why, in a sentence</label>
+              <textarea id="dc-why-now" name="because" rows="2" required maxlength={BECAUSE_MAX} aria-describedby="dc-why-now-hint">{d.because ?? ""}</textarea>
+              <span id="dc-why-now-hint" class="hint">Everyone who has the answer hears this too, as you wrote it.</span>
+              <Button type="submit">Save</Button>
+            </form>
+          </details>
+        )}
       </section>
     )}
+    {!open && justDecided === undefined && !undone && d.heard.length > 0 && <DecisionHeard repo={name} heard={d.heard} decider={by?.author.login ?? undefined} />}
 
     <section class="dc-options" aria-labelledby="options-h">
       <h2 id="options-h" class="dc-h">{open ? "Options" : "The options"}</h2>
@@ -224,6 +253,11 @@ const crumbs = [
         <form method="post" action={here} class="dc-choices">
           <input type="hidden" name="action" value="decide" />
           <input type="hidden" name="base" value={base} />
+          <div class="dc-why stack-sm">
+            <label for="dc-why">Why, in a sentence <span class="muted">(optional)</span></label>
+            <textarea id="dc-why" name="because" rows="2" maxlength={BECAUSE_MAX} aria-describedby="dc-why-hint">{error !== undefined ? lastWhy : ""}</textarea>
+            <span id="dc-why-hint" class="hint">Kept with your answer, under your name.{asker !== undefined && ` ${asker} gets it as you wrote it, and so does everyone they pass it on to.`}</span>
+          </div>
           {shown.map((o) => <div class="dc-option"><DecisionChoice option={o} detail={detail(o)} recommended={o === d.recommend} chosen={o === decided} open={open} />{about(o) !== undefined && <details class="dc-about"><summary class="small">More about {o}</summary><div class="markdown" set:html={about(o)} /></details>}</div>)}
           {more.length > 0 && (
             <div class="dc-rest">
@@ -238,6 +272,8 @@ const crumbs = [
           <input type="hidden" name="base" value={base} />
           <label for="dc-answer">The answer</label>
           <input id="dc-answer" name="answer" type="text" required maxlength="200" autocomplete="off" />
+          <label for="dc-why">Why, in a sentence <span class="muted">(optional)</span></label>
+          <textarea id="dc-why" name="because" rows="2" maxlength={BECAUSE_MAX}>{error !== undefined ? lastWhy : ""}</textarea>
           <Button type="submit" variant="primary">Decide</Button>
         </form>
       ) : d.options.length > 0 ? (
@@ -307,6 +343,9 @@ const crumbs = [
   .dc-list { margin: 0; padding-left: var(--space-4); }
   .dc-list .chosen { font-weight: var(--fw-semibold); }
   .dc-answer-h { margin: 0 0 var(--space-1); font-size: var(--text-lg); }
+  .dc-because { margin: 0 0 var(--space-2); padding-inline-start: var(--space-3); border-inline-start: 2px solid var(--border-default); max-inline-size: var(--measure); overflow-wrap: anywhere; }
+  .dc-why { font-size: var(--text-base); margin-block-end: var(--space-2); }
+  .dc-why textarea { width: 100%; }
   .dc-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3); }
   .dc-free input { max-width: 24rem; }
   .dc-rest { display: flex; flex-direction: column; gap: var(--space-2); }

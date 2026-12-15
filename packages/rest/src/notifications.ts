@@ -42,6 +42,8 @@ import {
 } from "./names.ts";
 import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 
+export { ANSWER_REQUEST } from "@githost/github-shapes/notifications";
+
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
   listNotifications: 2,
@@ -102,6 +104,10 @@ function peopleOf(t: Thread): number[] {
     if (t.actor.ownerId !== null) ids.push(t.actor.ownerId);
   }
   if (t.retiredMentionId !== null) ids.push(t.retiredMentionId);
+  // Whoever gave an answer, though it was passed on by someone else.
+  for (const c of t.change?.items ?? [])
+    if ((c.kind === "answered" || c.kind === "told") && c.byId !== null)
+      ids.push(c.byId);
   return ids;
 }
 

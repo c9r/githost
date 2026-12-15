@@ -1,0 +1,134 @@
+// The answers aspect's HTTP surface: can() once at the edge, the lookups a write needs, then
+// AnswersOps in one transaction. Bodies are parsed here.
+import { HttpError } from "@githost/lib/http-error";
+import type { Routing } from "@githost/lib/routing";
+import type { Env } from "../cloudflare.ts";
+import { json, mustReach, openedOf, readBody } from "../issues/issues-http.ts";
+import * as Parse from "../issues/issues-parse.ts";
+import { actingOf } from "../repo/acting.ts";
+import { can } from "../repo/can.ts";
+import type * as Repo from "../repo/repo.ts";
+import { matchRoute, requireAccepted } from "../route-guard.ts";
+import * as Answers from "./answers.ts";
+import * as AnswersOps from "./answers-ops.ts";
+import { ANSWERS_ROUTES } from "./answers-routes.ts";
+
+/** A text someone must write: trimmed, 1 to `max` characters. */
+function words(v: unknown, field: string, max: number): string {
+  const s = Parse.str(v, field).trim();
+  if (s === "" || s.length > max)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: field + " is 1 to " + String(max) + " characters",
+    });
+  return s;
+}
+
+function parseTell(body: unknown): Answers.Tell {
+  const b = Parse.record(body);
+  const { number, accountId } = b;
+  return {
+    path: Parse.str(b.path, "path"),
+    number:
+      number === undefined || number === null
+        ? null
+        : Parse.id(number, "number"),
+    accountId:
+      accountId === undefined || accountId === null
+        ? null
+        : Parse.id(accountId, "accountId"),
+    why: words(b.why, "why", Answers.WHY_MAX),
+  };
+}
+
+/**
+ * @route POST /answers/tell
+ */
+async function postTell(
+  access: Repo.ContextAccess,
+  request: Request,
+  now: number,
+): Promise<Response> {
+  const answer = await can(access, "issues:write");
+  const input = parseTell(await readBody(request));
+  const { context } = access;
+  const { entity, ports, sql } = context;
+  const accountId = AnswersOps.targetOf(sql, input);
+  const { answer: given } = context.storage.transactionSync(() =>
+    AnswersOps.mustBeDecided(sql, input),
+  );
+  const gone = (await ports.directory.ended([accountId])).has(accountId);
+  if (!gone) await mustReach(access, "accountId", [accountId], "people");
+  const logins = await ports.directory.logins([
+    entity.ownerId,
+    ...(given.byId === null ? [] : [given.byId]),
+  ]);
+  return json(
+    AnswersOps.tell(
+      access,
+      actingOf(access, answer),
+      input,
+      {
+        gone,
+        names: {
+          by: given.byId === null ? undefined : logins.get(given.byId),
+          repository: (logins.get(entity.ownerId) ?? "") + "/" + entity.name,
+          origin: context.env.PUBLIC_ORIGIN,
+        },
+      },
+      now,
+    ),
+  );
+}
+
+/**
+ * @route POST /answers/reply
+ */
+async function postReply(
+  access: Repo.ContextAccess,
+  request: Request,
+  now: number,
+): Promise<Response> {
+  const answer = await can(access, "issues:write");
+  const b = Parse.record(await readBody(request));
+  return json(
+    AnswersOps.reply(
+      access,
+      actingOf(access, answer),
+      {
+        path: Parse.str(b.path, "path"),
+        text: words(b.text, "text", Answers.REPLY_MAX),
+      },
+      now,
+    ),
+    201,
+  );
+}
+
+/**
+ * @route /answers
+ */
+async function routeAnswers(
+  access: Repo.ContextAccess,
+  routing: Routing<Env>,
+): Promise<Response> {
+  const { request, url } = routing;
+  const { route } = matchRoute(ANSWERS_ROUTES, request.method, url.pathname);
+  requireAccepted(route, openedOf(access));
+  const now = Date.now();
+  switch (route.path) {
+    case "/answers/tell":
+      return postTell(access, request, now);
+    case "/answers/reply":
+      return postReply(access, request, now);
+    default:
+      throw new HttpError({
+        status: 404,
+        type: "not-found",
+        message: "no such route",
+      });
+  }
+}
+
+export { routeAnswers };
