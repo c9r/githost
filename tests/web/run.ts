@@ -6452,6 +6452,7 @@ try {
       const anon = browser();
       for (const [path, status] of [
         ["/signin/claim", 200],
+        ["/signin/link?for=ada", 200],
         ["/signin/username?provider=github&login=ada", 200],
         ["/signin/refused?reason=domain&provider=github&as=a%40b.example", 403],
       ] as [string, number][]) {

@@ -1180,7 +1180,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     (parts[0] === "me" && parts[1] === "identities") ||
     (parts[0] === "admin" && (parts[1] === "signin" || parts[1] === "instance"))
   ) {
-    const r = await signInRoutes(req, env, parts, auth);
+    const r = await signInRoutes(req, env, parts, auth, url);
     if (r !== null) return r;
   }
   if (

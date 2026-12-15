@@ -3,7 +3,9 @@
 
 export const SIGNIN_ERRORS: Record<string, string> = {
   state:
-    "That sign-in had expired or didn't start in this browser. Start again.",
+    "That sign-in didn't finish: it took longer than ten minutes, it started in another browser or at another address for this instance, or the Back button returned to a sign-in that had already finished. Start again.",
+  host: "That sign-in started at another address for this instance, where it can't finish. You're at its own address now: start again here.",
+  link: "That sign-in link has expired, was already used, or was replaced by a newer one. Ask an administrator for a new one.",
   denied: "Sign-in was canceled at the provider.",
   provider:
     "The provider couldn't be reached, or answered in a way githost didn't expect. Try again; if it keeps happening, tell this instance's administrator.",

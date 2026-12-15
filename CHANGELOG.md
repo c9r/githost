@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **New — sign-in links:** an administrator can give an existing person a one-time sign-in link (`POST /api/admin/signin/links`). Whoever opens it and continues with any enabled provider has that identity connected to the account and is signed in, whatever the join policy. It replaces issuing a token for recovery, and lets in accounts an administrator made ([Sign-in](docs/selfhost/signin.md#recovery)). Someone signed in is never signed in again: `/signin` says who they are and points to Settings → Sign-in methods, where providers are connected, and a provider's answer that reaches a signed-in browser changes nothing. The invite-only refusal tells existing account holders how to get in, and a sign-in started at another address for the instance (127.0.0.1 rather than its `PUBLIC_ORIGIN`) is sent to start again at its own address instead of ending in a state error. **Migrations:** the Registry adds a `SignInLink` table (signin v2). No action needed.
 - **Change — waking:** a wake message may carry `writers`, the authors of what waits who can write to its repository where the agent can too. Any one of them wakes an asleep agent, as its own tree does. Nothing sends it yet: notify's rebuilt Inbox will. No action needed.
 ## v0.9.0 (2026-12-15, 6f9e7e9c)
 

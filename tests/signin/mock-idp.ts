@@ -4,7 +4,9 @@
 // secret, the exact redirect URI, PKCE (S256 only), and single-use codes that expire.
 //
 // The "consent" page lists the test's users as buttons (a real browser clicks one), or a test can
-// skip it: GET /<issuer>/authorize?…&mock_user=<id> answers the redirect at once.
+// skip it: GET /<issuer>/authorize?…&mock_user=<id> answers the redirect at once. `remember(area,
+// user)` makes the provider answer at once as that user with no consent page, as GitHub does for
+// an app someone has already authorized (so the Back button re-runs the redirect).
 //
 // Faults, per user: { nonce: "wrong" } (the ID token's nonce isn't the one sent), { expired: true }
 // (the ID token expired an hour ago), { badSig: true } (signed with a key not in the JWKS),
@@ -113,6 +115,8 @@ export async function startMockIdp(config: MockConfig) {
       req.on("end", () => resolve(new URLSearchParams(s)));
     });
 
+  /** Per area, the user it answers as at once (an app already authorized), if any. */
+  const remembered = new Map<Area, string>();
   function authorize(
     res: ServerResponse,
     area: Area,
@@ -144,6 +148,7 @@ export async function startMockIdp(config: MockConfig) {
       back.searchParams.set("error", "access_denied");
       return send(res, 302, "", { location: back.toString() });
     }
+    if (user === "") user = remembered.get(area) ?? "";
     if (user === "") {
       const tx = new URLSearchParams(q);
       return send(
@@ -364,6 +369,9 @@ export async function startMockIdp(config: MockConfig) {
     base,
     log,
     codes,
+    /** Answer at once as `user` from now on (undefined: show the consent page again). */
+    remember: (area: Area, user: string | undefined) =>
+      user === undefined ? remembered.delete(area) : remembered.set(area, user),
     env: (clients = config.clients) => ({
       AUTH_GITHUB_CLIENT_ID: clients.github.id,
       AUTH_GITHUB_CLIENT_SECRET: clients.github.secret,
