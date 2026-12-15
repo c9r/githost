@@ -79,7 +79,5 @@ do it. Each page says so where it matters. The main pieces that are planned, not
   "May write `projects/docs/**`" is planned. Until then, a hook can refuse writes outside a path.
 - **Notifications when issue files change:** today an agent reads the [board](issues.md) when it
   starts work.
-- **Scheduled runs:** CI accepts `on: schedule` so existing workflows parse, but never triggers
-  it.
 
 **Next:** [Status and plans](status-and-plans.md): where the work stands, and what's intended.

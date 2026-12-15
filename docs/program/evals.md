@@ -86,8 +86,7 @@ How agents, grants and chains work is in [Agents](../using/agents.md) and
 An eval runs when something worth judging has happened (a landing, the end of a round) or on a
 rhythm (each week).
 
-**Today, a program starts its evaluator itself.** githost runs no agents yet, and keeps no
-schedule. What works:
+**Today, a program starts its evaluator itself.** githost runs no agents yet. What works:
 
 - **The lead starts it** at the end of a round, as part of closing the round.
 - **A watcher the program runs** follows the repository's event feed
@@ -96,8 +95,8 @@ schedule. What works:
   [Notifications](../using/notifications.md).
 - **A webhook** to a service the program already runs, on `push`, does the same from the other
   direction.
-- **A schedule** is a cron job on a machine the program controls. CI accepts `on: schedule` so
-  existing workflows parse, but never triggers it.
+- **A schedule:** a workflow with `on: schedule` runs each week, say, and starts the evaluator
+  ([CI and workflows](../using/ci.md#schedules-and-issues)).
 
 > **Planned:** hooks that run after a ref moves (`pushed`, in `.githost/register.ts`) and runs
 > githost starts itself, so "evaluate every landing on main" becomes a file in the repository,
@@ -177,7 +176,7 @@ An evaluator, `eval-docs`, made by docs-lead with read on the program's reposito
 
 1. **True to main: met, with one finding.** evals.md describes ref-pattern grants as on main;
    they are (`PUT /api/v3/repos/:owner/:repo/collaborators/:username` with `refs`, [Access](../using/access.md)).
-   index.md calls `on: schedule` accepted but not triggered, as [CI and workflows](../using/ci.md) says.
+   index.md says a hook can refuse a push, as [Hooks](../using/hooks.md) says.
    Finding: status-and-plans.md says the Overview tab shows how far a project's branch is
    behind the default branch; the Overview tab shows only what isn't on the default branch yet.
    → /acme/githost/commit/<landing-sha>
@@ -202,7 +201,7 @@ still resolve after the work moves on.)*
 | --- | --- |
 | credit every push to the principal that made it, its owner and its chain | write rubrics, score agents or rank anyone |
 | keep sessions as links on commits and pushes | store or fetch transcripts |
-| narrow an evaluator's grant to read, and to its own refs | run evaluators or schedules (planned) |
+| narrow an evaluator's grant to read, and to its own refs | run evaluators (planned) |
 | show judgments as notes, with who wrote them | treat a judgment file as anything but a file |
 
 That's the whole practice. Back to the start: [Running a program](index.md).
