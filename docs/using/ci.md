@@ -363,6 +363,9 @@ Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` an
   live there), `actions` and `metadata`. GitHub's other scopes (`packages`, `id-token`,
   `deployments`, ...) grant nothing here; no job token can reach secrets, webhooks or
   administration.
+- It can't create or change a file in `.github/workflows/`, whatever `permissions:` gives it, as on
+  GitHub: not with a push, a commit through the API, or a merge. Merging a branch whose workflow
+  changes are already on the default branch is fine.
 - A pull request from a fork gets it **read-only**, whatever `permissions:` asks (see [Secrets](#secrets)).
 - It works only while the job runs: refused once the job completes, is cancelled, or a newer
   attempt starts, and after 24 hours in any case. It is masked in every log byte.

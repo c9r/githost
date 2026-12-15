@@ -773,7 +773,16 @@ describe("RepoService POST /git/receive", () => {
 
   it("takes a push as a CI job's own seal while its job runs, by its permissions, and not once a re-run replaces it", async () => {
     const r = await repository("private");
-    const { engine } = fakeEngine((h) => stored(h));
+    // The engine's answer for each branch: `plants` adds a workflow.
+    const { engine, calls } = fakeEngine((h) =>
+      stored(h, {
+        paths_outside: h.commands.map(({ ref }) =>
+          ref === "refs/heads/plants"
+            ? { ref, outside: [".github/workflows/new.yml"], count: 1 }
+            : { ref },
+        ),
+      }),
+    );
     const actor: Repo.Actor = { accountId: OWNER_ID, ownerId: null };
     const { runId, write, read } = await sql(r.repoId, (s) => {
       const { workflowId } = CiRunsSql.registerWorkflow(
@@ -891,6 +900,23 @@ describe("RepoService POST /git/receive", () => {
     expect(
       await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/from-job")),
     ).toBeDefined();
+    // As on GitHub, whatever its permissions, it can't create or change a workflow.
+    expect(calls[0]?.head.pathGrant).toEqual({
+      s: [],
+      n: [".github/workflows/"],
+    });
+    expect(await send(writer, "refs/heads/plants")).toEqual({
+      report: {
+        unpack: "ok",
+        refs: [
+          {
+            ref: "refs/heads/plants",
+            error:
+              "a workflow's GITHUB_TOKEN can't create or change files in .github/workflows/; this changes .github/workflows/new.yml",
+          },
+        ],
+      },
+    });
     // A job has no ended work of its own: refs/heads/ended/* isn't its to write.
     expect(
       await send(writer, "refs/heads/ended/builder-7/20261213T2315Z"),

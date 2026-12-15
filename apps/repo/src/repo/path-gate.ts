@@ -11,6 +11,35 @@ interface PathScope {
   readonly source: string;
   /** Folders (`projects/geocoding/`) and files (`AGENTS.md`). */
   readonly paths: readonly string[];
+  /** `paths` are the ones the caller may not change, and it may change every other. */
+  readonly except?: boolean;
+}
+
+/**
+ * A job's limit: as GitHub's GITHUB_TOKEN, it can't create or change a workflow, whatever its
+ * `permissions`, so a run can't leave behind a workflow that outlives it.
+ */
+const JOB_SCOPE: PathScope = {
+  source: "a workflow's GITHUB_TOKEN",
+  paths: [".github/workflows/"],
+  except: true,
+};
+
+/** The limits as the engine takes them (pathgrant.rs Spec), or null without any. */
+function engineScopes(
+  scopes: readonly PathScope[],
+): { s: string[][]; n?: string[] } | null {
+  if (scopes.length === 0) return null;
+  const not = scopes.filter((s) => s.except === true).flatMap((s) => s.paths);
+  return {
+    s: scopes.filter((s) => s.except !== true).map((s) => [...s.paths]),
+    ...(not.length > 0 ? { n: not } : {}),
+  };
+}
+
+/** Whether `sc` lets its caller change `path`. */
+function permits(sc: PathScope, path: string): boolean {
+  return sc.paths.some((e) => inside(path, e)) !== (sc.except === true);
 }
 
 /** A path write's refusal. */
@@ -41,11 +70,14 @@ function pathsAllowed(
   if (first === undefined) return { ok: true };
   for (const p of changed)
     for (const sc of scopes)
-      if (!sc.paths.some((e) => inside(p, e)))
+      if (!permits(sc, p))
         return {
           ok: false,
           status: 403,
-          reason: `${sc.source} allows writing ${sc.paths.join(", ")} only; this changes ${p}`,
+          reason:
+            sc.except === true
+              ? `${sc.source} can't create or change files in ${sc.paths.join(", ")}; this changes ${p}`
+              : `${sc.source} allows writing ${sc.paths.join(", ")} only; this changes ${p}`,
           path: p,
           source: sc.source,
         };
@@ -91,8 +123,8 @@ function hooksAllowed(
 interface PathGate {
   readonly limited: boolean;
   /**
-   * A grant gives the caller the hooks: its own grant names them, or its write is path-limited, so
-   * a write its check let through changes only paths its limits all name.
+   * A grant gives the caller the hooks: its own grant names them, or its write is limited to named
+   * paths, so a write its check let through changes only paths its limits all name.
    */
   readonly hooksGranted: boolean;
   /** The limits themselves: a push hands them to the engine, which answers what lies outside. */
@@ -109,15 +141,19 @@ function pathGate(
   grantsHooks: boolean,
 ): PathGate {
   const limited = scopes.length > 0;
+  // A limit that only excepts some paths (a job's) names no others, so it gives no one the hooks.
+  const named = scopes.some((s) => s.except !== true);
   const admin = rank(role) >= rank("admin");
   return {
     limited,
-    hooksGranted: limited || grantsHooks,
+    hooksGranted: named || grantsHooks,
     scopes,
     needed: (ref) => limited || (toDefault(ref) && !admin),
     check: (ref, changed, complete) => {
-      if (limited) return pathsAllowed(scopes, changed, complete);
+      const allowed = pathsAllowed(scopes, changed, complete);
+      if (!allowed.ok) return allowed;
       if (
+        !named &&
         toDefault(ref) &&
         !admin &&
         !grantsHooks &&
@@ -130,4 +166,11 @@ function pathGate(
 }
 
 export type { PathScope, PathRefusal, PathAnswer, PathGate };
-export { HOOKS_PATH, hooksAllowed, pathsAllowed, pathGate };
+export {
+  HOOKS_PATH,
+  JOB_SCOPE,
+  engineScopes,
+  hooksAllowed,
+  pathsAllowed,
+  pathGate,
+};

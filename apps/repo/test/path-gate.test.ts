@@ -1,8 +1,54 @@
 import { describe, expect, it } from "vitest";
-import { HOOKS_PATH, pathGate } from "../src/repo/path-gate.ts";
+import {
+  engineScopes,
+  HOOKS_PATH,
+  JOB_SCOPE,
+  pathGate,
+} from "../src/repo/path-gate.ts";
 
 const MAIN = "refs/heads/main";
 const toDefault = (ref: string): boolean => ref === MAIN;
+
+describe("pathGate: a CI job", () => {
+  const CI = ".github/workflows/ci.yml";
+
+  it("may change anything but the workflows, on any branch", () => {
+    const gate = pathGate([JOB_SCOPE], "write", toDefault, false);
+    for (const ref of [MAIN, "refs/heads/topic"]) {
+      expect(gate.needed(ref)).toBe(true);
+      expect(
+        gate.check(ref, ["src/a.ts", ".github/dependabot.yml"], true),
+      ).toEqual({ ok: true });
+      expect(gate.check(ref, ["src/a.ts", CI], true)).toMatchObject({
+        ok: false,
+        path: CI,
+        reason:
+          "a workflow's GITHUB_TOKEN can't create or change files in .github/workflows/; this changes " +
+          CI,
+      });
+    }
+  });
+
+  it("isn't given the hooks by its limit", () => {
+    const gate = pathGate([JOB_SCOPE], "write", toDefault, false);
+    expect(gate.hooksGranted).toBe(false);
+    expect(gate.check(MAIN, [HOOKS_PATH], true)).toMatchObject({
+      ok: false,
+      path: HOOKS_PATH,
+    });
+  });
+
+  it("reaches the engine as what may not change, apart from what may", () => {
+    expect(engineScopes([])).toBeNull();
+    expect(engineScopes([JOB_SCOPE])).toEqual({
+      s: [],
+      n: [".github/workflows/"],
+    });
+    expect(
+      engineScopes([{ source: "this token", paths: ["docs/"] }, JOB_SCOPE]),
+    ).toEqual({ s: [["docs/"]], n: [".github/workflows/"] });
+  });
+});
 
 describe("pathGate: grants add", () => {
   it("lets an unrestricted writer whose own grant names .githost/ change the hooks", () => {

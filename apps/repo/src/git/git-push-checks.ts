@@ -104,8 +104,10 @@ function updateRefusal(
     scopes.length > 0 &&
     (branch || c.ref.startsWith("refs/tags/")) &&
     c.new !== ZERO_OID
-  )
-    return pathRefusal(scopes, facts.outside.get(c.ref));
+  ) {
+    const refused = pathRefusal(scopes, facts.outside.get(c.ref));
+    if (refused !== null) return refused;
+  }
   if (hooksRule && c.new !== ZERO_OID && facts.githost === c.ref) {
     const ch = facts.changed.get(c.ref) ?? null;
     const r = hooksAllowed(ch?.paths ?? [], ch !== null && !ch.truncated);
