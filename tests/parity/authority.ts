@@ -4982,9 +4982,10 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:2052",
       check:
         "At most 3 other repositories' issues are cross-referenced from one write (MAX_FOREIGN_REFS).",
-      system: null,
-      status: "missing",
-      how: "System sends up to MAX_CROSS_REFS = 10 (issues-xref.ts:19): looser fan-out (10 foreign Repo calls and timeline events per body edit/comment instead of 3).",
+      system: "apps/repo/src/issues/issues-xref.ts:19",
+      anchor: "const MAX_CROSS_REFS = 3",
+      status: "same",
+      how: "MAX_CROSS_REFS = 3: a body tells at most 3 other repositories' issues, the gateway's MAX_FOREIGN_REFS (issues-xref.test pins 3).",
       owner: "collab-port",
     },
     {
@@ -5004,9 +5005,10 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/issues/routes.ts:570",
       check: "GET /issues/:n/lists: each picker's q is cut to 100 characters.",
-      system: null,
-      status: "missing",
-      how: "System readLists passes q unbounded into the label and milestone picker LIKE queries (issues-ops.ts:1868); only the request size bounds it.",
+      system: "apps/repo/src/issues/issues-http.ts:241",
+      anchor: "slice(0, MAX_PICKER_Q)",
+      status: "same",
+      how: 'GET /issues/:n/lists cuts q to MAX_PICKER_Q = 100 before the label and milestone pickers (collab-http "narrows the pickers" finds a 100-character label with a longer q).',
       owner: "collab-port",
     },
     {
@@ -5016,8 +5018,8 @@ export const area: Area = {
       check:
         "GET /issues/:n/comments on an issue file refuses offsets past MAX_FILE_COMMENTS (deep listing goes through the conversation cursor).",
       system: null,
-      status: "missing",
-      how: "Route not ported for issue files: system /issues/:n serves database issues only; issue-file comments are read via /record/file. The cap has no counterpart because the path does not exist.",
+      status: "declined",
+      how: "Covered by the issue-file path that exists: an issue file's comments are read through GET /record/file, which answers the first PAGE_COMMENTS with commentsMore and takes no offset, so there is no deep offset to refuse. The database-issue route keeps its own limits. collab-lead's call.",
       owner: "collab-port",
     },
     {
