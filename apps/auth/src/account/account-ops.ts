@@ -684,6 +684,7 @@ export {
   endAccountIn,
   isOrgOwner,
   isPersonOwner,
+  isId,
   isRecord,
   isSelf,
   isSiteAdmin,

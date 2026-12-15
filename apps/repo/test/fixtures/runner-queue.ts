@@ -88,6 +88,7 @@ const RUNNER_QUEUE_FIXTURES = {
       ],
       folders: [],
       jobs: [],
+      openJobs: 0,
       jobsPrunedBefore: null,
     },
     match: ["sessions", "jobsPrunedBefore"],

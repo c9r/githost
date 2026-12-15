@@ -240,6 +240,8 @@ interface ViewAnswer {
     readonly at: number;
   }[];
   readonly jobs: readonly StoredJob[];
+  /** Jobs queued or leased, not done: with none, and no session up, the runner has nothing to do. */
+  readonly openJobs: number;
   /** Done jobs at or before this (ms) may be gone. */
   readonly jobsPrunedBefore: number | null;
 }

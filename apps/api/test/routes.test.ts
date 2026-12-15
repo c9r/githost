@@ -96,6 +96,7 @@ function runnerWorld(): FakeWorld {
               sessions: [],
               folders: [],
               jobs: [],
+              openJobs: 0,
               jobsPrunedBefore: null,
             },
           }

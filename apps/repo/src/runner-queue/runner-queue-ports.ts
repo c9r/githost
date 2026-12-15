@@ -60,8 +60,11 @@ async function boot(env: Env, runner: Ctx.Boot): Promise<Ctx.Booted> {
       },
     );
     if (res.ok) {
-      await res.body?.cancel();
-      return { kind: "up" };
+      const failed: unknown = Reflect.get(Object(await res.json()), "failed");
+      return {
+        kind: "up",
+        error: typeof failed === "string" ? failed.slice(0, 300) : null,
+      };
     }
     const error = await refusalText(new Response(res.body, res));
     return { kind: FINAL.has(res.status) ? "refused" : "retry", error };

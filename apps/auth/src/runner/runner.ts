@@ -1,9 +1,11 @@
 // The runner aspect's wire types: the machines a person or an org registers to run its agents'
 // sessions. The owner's object keeps the list and each runner's credential (its hash); the runner's
-// job queue is its RunnerQueue, in repo.
+// job queue is its RunnerQueue, in repo. A `container` runner is githost's own, one for each agent
+// that runs in one (program projects/runner/notebooks/hosted.md): nobody registers it, and it speaks
+// the same protocol, signed for by the engine Worker.
 
-/** What a runner is. Only `local` exists yet; the others are the same protocol elsewhere. */
-const RUNNER_KINDS = ["local"] as const;
+/** What a runner is: a computer someone registered, or the container githost runs an agent in. */
+const RUNNER_KINDS = ["local", "container"] as const;
 type RunnerKind = (typeof RUNNER_KINDS)[number];
 
 /** A runner's name, at most, in characters. */
@@ -14,6 +16,8 @@ const MAX_RUNNERS = 100;
 const MAX_CAPACITY = 64;
 /** A runner's capacity when its owner doesn't say. */
 const DEFAULT_CAPACITY = 4;
+/** What a container's runner is called, where a session says where it runs. */
+const CONTAINER_NAME = "githost container";
 /** A runner is online when it called within this long. */
 const ONLINE_MS = 3 * 60_000;
 
@@ -40,9 +44,11 @@ interface RunnerDef extends RunnerRef {
   readonly name: string;
   readonly kind: RunnerKind;
   readonly capacity: number;
-  /** SHA-256 of its credential, hex. */
-  readonly hash: string;
-  /** The person who registered it. */
+  /** SHA-256 of its credential, hex; null for a container, which has none. */
+  readonly hash: string | null;
+  /** The one agent a container is for; null for a computer. */
+  readonly agentId: number | null;
+  /** The person who registered it, or first started the container's agent. */
   readonly createdBy: number;
 }
 
@@ -59,7 +65,8 @@ type RunnerRow = {
   readonly name: string;
   readonly kind: string;
   readonly capacity: number;
-  readonly hash: string;
+  readonly hash: string | null;
+  readonly agentId: number | null;
   readonly createdBy: number;
   readonly createdAt: number;
   readonly lastUsedAt: number | null;
@@ -80,6 +87,7 @@ function fromRunnerRow(row: RunnerRow): RunnerVal {
     kind: row.kind,
     capacity: row.capacity,
     hash: row.hash,
+    agentId: row.agentId,
     createdBy: row.createdBy,
     createdAt: row.createdAt,
     lastUsedAt: row.lastUsedAt,
@@ -127,7 +135,8 @@ interface RunnerList {
 /** POST /runners. */
 interface RunnerCreateBody {
   readonly name: string;
-  readonly kind: RunnerKind;
+  /** Only a computer is registered: githost makes its containers' runners itself. */
+  readonly kind: "local";
   /** Null: DEFAULT_CAPACITY. */
   readonly capacity: number | null;
 }
@@ -155,8 +164,17 @@ interface RunnerVerified {
 interface RunnerPickBody {
   /** The agent whose session starts. */
   readonly agentId: number;
-  /** The runner asked for; null: the least loaded one online. */
+  /** The person starting it. */
+  readonly by: number;
+  /** The runner asked for; null: a container when the owner has a Claude key, else the least loaded computer online. */
   readonly runner: string | null;
+}
+
+/** A container's runner, as its RunnerQueue's row needs it beside the job's agent and owner. */
+interface RunnerContainer {
+  readonly runnerId: string;
+  readonly ownerType: "User" | "Organization";
+  readonly name: string;
 }
 
 /** POST /runners/pick's answer. */
@@ -170,11 +188,17 @@ type RunnerPick =
       readonly live: number;
       readonly seenAt: number | null;
       readonly online: boolean;
+      /** For a container: what its RunnerQueue is constructed with. Null for a computer. */
+      readonly container: RunnerContainer | null;
     }
   | { readonly picked: false; readonly why: "none" | "full" | "offline" };
 
 /** How a runner stands, as pick answers it. */
-function pickedOf(load: RunnerLoad, now: number): RunnerPick {
+function pickedOf(
+  load: RunnerLoad,
+  now: number,
+  container: RunnerContainer | null = null,
+): RunnerPick {
   const seenAt = load.runner.lastUsedAt;
   return {
     picked: true,
@@ -184,6 +208,7 @@ function pickedOf(load: RunnerLoad, now: number): RunnerPick {
     live: load.live,
     seenAt,
     online: seenAt !== null && now - seenAt < ONLINE_MS,
+    container,
   };
 }
 
@@ -225,10 +250,12 @@ export type {
   RunnerCreated as Created,
   RunnerCapacity as Capacity,
   RunnerVerified as Verified,
+  RunnerContainer as Container,
   RunnerPickBody as PickBody,
   RunnerPick as Pick,
 };
 export {
+  CONTAINER_NAME,
   DEFAULT_CAPACITY,
   MAX_CAPACITY,
   MAX_RUNNER_NAME,

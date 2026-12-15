@@ -97,7 +97,7 @@ async function receiveAsk(context: Ctx.Context): Promise<void> {
   }
   storage.transactionSync(() => {
     if (JobsSql.countOpen(sql) === 0) return;
-    BootSql.recordAnswer(sql, answer.kind === "retry" ? answer.error : null);
+    BootSql.recordAnswer(sql, answer.error);
     const wait = Math.min(ASK_MAX_MS, ASK_FIRST_MS * 2 ** (asked.asks - 1));
     queueAsk(context, after + wait);
   });

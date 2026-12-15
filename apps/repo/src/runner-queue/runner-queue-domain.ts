@@ -401,6 +401,7 @@ class RunnerQueueDomain extends DurableObject<Env> {
       sessions: SessionsSql.selectLive(sql).map(SessionsSql.view),
       folders: SessionsSql.selectFolders(sql),
       jobs: JobsSql.selectRecent(sql, 20).map(JobsSql.stored),
+      openJobs: JobsSql.countOpen(sql),
       jobsPrunedBefore: JobsSql.selectPrunedBefore(sql),
     };
   }

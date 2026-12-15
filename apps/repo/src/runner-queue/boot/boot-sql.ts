@@ -59,7 +59,7 @@ function countAsk(sql: SqlStorage, now: number): BootRow {
     .one();
 }
 
-/** How the last ask went: null when the container is up. */
+/** How the last ask went: null when the container is up and none before it failed. */
 function recordAnswer(sql: SqlStorage, error: string | null): void {
   sql
     .exec<BootRow>(

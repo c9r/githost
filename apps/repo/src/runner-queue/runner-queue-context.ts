@@ -21,7 +21,8 @@ interface RunnerQueueBoot {
  * shown to the person whose agent it is.
  */
 type RunnerQueueBooted =
-  | { readonly kind: "up" }
+  /** `error`: how the container before this one failed, when it did: it may again. */
+  | { readonly kind: "up"; readonly error: string | null }
   | { readonly kind: "retry"; readonly error: string }
   | { readonly kind: "refused"; readonly error: string };
 

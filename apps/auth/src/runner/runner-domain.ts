@@ -59,6 +59,11 @@ async function postVerify(access: Account.ContextAccess): Promise<Response> {
   );
 }
 
+/** POST /runner/container: the engine's claim for an agent's container, to its runner's seal. */
+async function postContainer(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(await RunnerOps.verifyContainer(access, Date.now()));
+}
+
 /** POST /runners/pick: the runner an owned agent's session goes to. */
 async function postPick(
   access: Account.ContextAccess,
@@ -72,6 +77,7 @@ export {
   deleteRunner,
   getRunner,
   getRunners,
+  postContainer,
   postPick,
   postRunners,
   postVerify,

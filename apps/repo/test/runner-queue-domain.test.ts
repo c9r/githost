@@ -41,7 +41,7 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
     sent: [],
     reads: [],
     boots: [],
-    booted: { kind: "up" },
+    booted: { kind: "up", error: null },
     failSends: false,
     orgOwners: new Map(),
   };
@@ -914,7 +914,7 @@ describe("a container runner", () => {
       },
     ]);
     // The agent is free: it starts again, and the wait begins afresh.
-    f.booted = { kind: "up" };
+    f.booted = { kind: "up", error: null };
     await ok(CN, "POST", "/jobs", session("session"), firstJob("c-2"));
     await later(0);
     expect(await takeAs()).toMatchObject({ session: "c-2" });
