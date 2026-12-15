@@ -185,6 +185,8 @@ function stub(object: string, handler: Handler, count: () => void) {
         const value = await Promise.resolve(
           handler(object, init?.method ?? "GET", new URL(input), body),
         );
+        // A streamed answer (a blob's bytes) as RepoService sends it, headers and all.
+        if (value instanceof Response) return value;
         return new Response(JSON.stringify(value), {
           status: 200,
           headers: { "Content-Type": "application/json" },

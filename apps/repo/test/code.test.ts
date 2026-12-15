@@ -351,6 +351,7 @@ describe("RepoService /code", () => {
             author: { name: "A", email: "a@example.com", at: 1 },
             committer: { name: "A", email: "a@example.com", at: 1 },
             message: "m",
+            tree: "9".repeat(40),
             pushedBy: null,
             provenance: {
               pushed_by: null,
@@ -504,6 +505,7 @@ describe("RepoService /code", () => {
           author: { name: "A", email: "a@example.com", at: 1 },
           committer: { name: "A", email: "a@example.com", at: 1 },
           message: "m",
+          tree: "9".repeat(40),
           pushedBy: { agent: "acme/scout", at: 5_000, seq: 7, ref: null },
           provenance: {
             pushed_by: {
@@ -743,6 +745,92 @@ describe("RepoService /code", () => {
         refs: { issues: { "1": false }, accounts: {}, full: "acme/md" },
       },
     ]);
+  });
+
+  it("answers contents at a ref, at most CONTENTS_DIR_MAX entries, and git/trees by a tree's id or a ref's commit", async () => {
+    const calls = await repository(
+      3130,
+      "contents",
+      "private",
+      REFS,
+      (action) => ({
+        ok: true,
+        value:
+          action === "contents"
+            ? {
+                type: "dir",
+                name: "",
+                path: "docs",
+                oid: "d".repeat(40),
+                entries: [],
+                truncated: false,
+                total: 0,
+              }
+            : { sha: "d".repeat(40), url: "u", tree: [], truncated: false },
+      }),
+    );
+    const a = access(owner, serviceEngine([]));
+    const repo = { owner: "acme", name: "contents" };
+    const listed = await codeClient.read(a, {
+      repo,
+      action: "contents",
+      params: { ref: "dev", path: "docs", limit: 5000 },
+    });
+    expect(listed).toMatchObject({
+      ok: true,
+      value: { type: "dir", ref: "refs/heads/dev", commit: DEV },
+    });
+    await codeClient.read(a, {
+      repo,
+      action: "gitTree",
+      params: { sha: "d".repeat(40), recursive: true, api: "https://h/api" },
+    });
+    await codeClient.read(a, {
+      repo,
+      action: "gitTree",
+      params: { sha: "dev", api: "https://h/api" },
+    });
+    expect(calls.map((c) => [c.action, c.params])).toEqual([
+      ["contents", { commit: DEV, path: "docs", limit: 1000 }],
+      [
+        "object",
+        {
+          oid: "d".repeat(40),
+          kind: "tree",
+          recursive: true,
+          api: "https://h/api",
+        },
+      ],
+      [
+        "object",
+        { oid: DEV, kind: "tree", recursive: false, api: "https://h/api" },
+      ],
+    ]);
+  });
+
+  it("streams a blob by its id as the engine's object, base64 when asked, and refuses a malformed one", async () => {
+    await repository(3112, "object", "public", REFS, () => {
+      throw new Error("a blob's bytes skip the Domain's engine");
+    });
+    const streamed: CodeRequest[] = [];
+    const a = access(stranger, serviceEngine(streamed));
+    const repo = { owner: "acme", name: "object" };
+    const out = await codeClient.stream(a, {
+      repo,
+      action: "blob",
+      params: { oid: "7".repeat(40), encoding: "base64" },
+    });
+    expect(out).toMatchObject({ ok: true, oid: "7".repeat(40), ref: null });
+    expect(streamed.map((c) => [c.action, c.params])).toEqual([
+      ["object", { oid: "7".repeat(40), kind: "blob", encoding: "base64" }],
+    ]);
+    expect(
+      await codeClient.stream(a, {
+        repo,
+        action: "blob",
+        params: { oid: "abc" },
+      }),
+    ).toEqual({ ok: false, status: 404, value: { message: "blob not found" } });
   });
 
   it("streams a blob from the engine through RepoService, and passes on its refusal", async () => {
