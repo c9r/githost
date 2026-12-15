@@ -1,0 +1,474 @@
+// GitHub's notification threads and subscriptions, and our mutes and watches, copied field for
+// field from the gateway (events/notifications.ts threadOut, api/v3-mutes.ts, api/v3-watches.ts
+// watchOut, and push/copy.ts for a thread's `summary`). The values are the Inbox's (apps/repo's
+// inbox/inbox.ts), read structurally; they carry ids, and a front hands the shapes the names its
+// one bulk directory read found. A name it didn't find is left out, never invented.
+import { iso } from "./time.ts";
+import type { Account } from "./users.ts";
+
+/** One change to a subject since its reader last saw it (Inbox.Change). */
+export type ChangeFacts =
+  | { readonly kind: "assigned"; readonly on: boolean }
+  | { readonly kind: "review_requested"; readonly on: boolean }
+  | { readonly kind: "comments"; readonly count: number }
+  | { readonly kind: "mentioned" }
+  | { readonly kind: "goal"; readonly to: string }
+  | { readonly kind: "message"; readonly text: string }
+  | {
+      readonly kind: "edited";
+      readonly field: "title" | "body" | "labels" | "milestone";
+    }
+  | { readonly kind: "state"; readonly to: "open" | "closed" | "decided" }
+  | { readonly kind: "asked"; readonly on: boolean }
+  | { readonly kind: "feedback" }
+  | {
+      readonly kind: "head";
+      readonly from: string;
+      readonly to: string;
+      readonly commits?: number | undefined;
+    }
+  | {
+      readonly kind: "range";
+      readonly from: string;
+      readonly to: string;
+      readonly paths: readonly string[];
+      readonly total: number;
+      readonly globs?: readonly string[] | undefined;
+    }
+  | { readonly kind: "next"; readonly on: boolean }
+  | { readonly kind: "said"; readonly hook: string; readonly text: string }
+  | { readonly kind: "event"; readonly reason: string };
+
+/** What a watch's notification covers (Inbox.WatchMatch). */
+export interface WatchMatchFacts {
+  readonly watchId: string;
+  readonly ref: string;
+  readonly before: string;
+  readonly after: string;
+  readonly paths: readonly string[];
+  readonly total: number;
+}
+
+/** The parts of an Inbox thread its shape reads (Inbox.Thread's fields). */
+export interface ThreadFacts {
+  readonly threadId: number;
+  readonly subject: {
+    readonly type: string;
+    readonly title: string;
+    readonly url: string;
+  };
+  readonly reason: string;
+  readonly unread: boolean;
+  readonly updatedAt: number;
+  readonly lastReadAt: number | null;
+  readonly actor: {
+    readonly accountId: number;
+    readonly kind: "User" | "Bot";
+    readonly ownerId: number | null;
+  } | null;
+  readonly retiredMentionId: number | null;
+  readonly watch: WatchMatchFacts | null;
+  readonly change: {
+    readonly by: readonly number[];
+    readonly items: readonly ChangeFacts[];
+  } | null;
+  readonly text: string | null;
+}
+
+/** What a thread's shape needs besides the Inbox's value. */
+export interface ThreadShaping<R> {
+  readonly origin: string;
+  /** The thread's repository, shaped; null for an account notice. */
+  readonly repository: R | null;
+  /** The account an id names, from the front's one bulk directory read; undefined when it had none. */
+  readonly people: (id: number) => Account | undefined;
+}
+
+/** Who caused a thread's latest update, as the gateway named them: an agent with its owner's login. */
+export interface ThreadActor {
+  readonly login: string;
+  readonly type: string;
+  readonly owner?: string | undefined;
+}
+
+const threadUrl = (origin: string, threadId: number): string =>
+  origin + "/api/v3/notifications/threads/" + String(threadId);
+
+/** The thread's actor, or null when there's none or its name wasn't found. */
+function actorOf<R>(t: ThreadFacts, s: ThreadShaping<R>): ThreadActor | null {
+  if (t.actor === null) return null;
+  const a = s.people(t.actor.accountId);
+  if (a === undefined) return null;
+  const owner =
+    t.actor.ownerId === null ? undefined : s.people(t.actor.ownerId);
+  return owner === undefined
+    ? { login: a.login, type: t.actor.kind }
+    : { login: a.login, type: t.actor.kind, owner: owner.login };
+}
+
+/** GitHub's notification thread, with our `actor`, `summary`, `message`, `watch` and `retired_mention`. */
+export function threadShape<R>(t: ThreadFacts, s: ThreadShaping<R>) {
+  const url = threadUrl(s.origin, t.threadId);
+  const actor = actorOf(t, s);
+  const retired =
+    t.retiredMentionId === null ? undefined : s.people(t.retiredMentionId);
+  return {
+    id: String(t.threadId),
+    /** null only on an account notice, never in GitHub's list. */
+    repository: s.repository,
+    subject: {
+      title: t.subject.title,
+      url: t.subject.url.startsWith("/")
+        ? s.origin + t.subject.url
+        : t.subject.url,
+      latest_comment_url: null,
+      type: t.subject.type,
+    },
+    reason: t.reason,
+    unread: t.unread,
+    updated_at: iso(t.updatedAt),
+    last_read_at: iso(t.lastReadAt),
+    url,
+    subscription_url: url + "/subscription",
+    /** Ours: who caused the latest update. */
+    actor,
+    /** Ours: what changed since you last saw it, in the words a push uses; null once read. */
+    summary:
+      t.change === null
+        ? null
+        : notificationSummary(
+            {
+              reason: t.reason,
+              actor: actor ?? undefined,
+              change: {
+                by: t.change.by.flatMap((id) => {
+                  const p = s.people(id);
+                  return p === undefined ? [] : [p.login];
+                }),
+                items: t.change.items,
+              },
+            },
+            actor?.login,
+          ),
+    /** Ours: a message's whole text; its sender is `actor`. */
+    ...(t.text === null ? {} : { message: { text: t.text } }),
+    /** Ours: a watch's thread names the watch and what it covers since it rang. */
+    ...(t.watch === null
+      ? {}
+      : {
+          watch: {
+            id: t.watch.watchId,
+            ref: t.watch.ref,
+            before: t.watch.before,
+            after: t.watch.after,
+            paths: t.watch.paths,
+            total: t.watch.total,
+          },
+        }),
+    /** Ours: the retired agent a mention named; it reached you as its nearest active ancestor. */
+    ...(retired === undefined
+      ? {}
+      : { retired_mention: { login: retired.login } }),
+  };
+}
+
+/** A mute as its subscription shapes read it. */
+export interface MuteFacts {
+  readonly kind: "repo" | "thread" | "subject";
+  readonly key: string;
+  readonly label: string;
+  readonly createdAt: number;
+}
+
+/** GitHub's thread subscription: `ignored` when the thread is muted (undefined: not muted). */
+export function threadSubscriptionShape(
+  origin: string,
+  threadId: number,
+  mute: Pick<MuteFacts, "createdAt"> | undefined,
+) {
+  const url = threadUrl(origin, threadId);
+  return {
+    subscribed: mute === undefined,
+    ignored: mute !== undefined,
+    reason: null,
+    created_at: iso(mute?.createdAt),
+    url: url + "/subscription",
+    thread_url: url,
+  };
+}
+
+/**
+ * GitHub's repository subscription. githost has no repository-wide watching (it watches paths),
+ * so `subscribed` is false; `ignored` is a mute of the repository.
+ */
+export function repoSubscriptionShape(
+  origin: string,
+  fullName: string,
+  mute: Pick<MuteFacts, "createdAt"> | undefined,
+) {
+  const url = origin + "/api/v3/repos/" + fullName;
+  return {
+    subscribed: false,
+    ignored: mute !== undefined,
+    reason: null,
+    created_at: iso(mute?.createdAt),
+    url: url + "/subscription",
+    repository_url: url,
+  };
+}
+
+/** Ours (`GET /user/mutes`): a mute, its repository by full name (null when it has none). */
+export const muteShape = (m: MuteFacts, repository: string | null) => ({
+  kind: m.kind,
+  target: m.key,
+  repository,
+  label: m.label,
+  created_at: iso(m.createdAt),
+});
+
+/** The parts of an Inbox watch its shape reads (Inbox.Watch's fields). */
+export interface WatchFacts {
+  readonly watchId: string;
+  readonly ref: string | null;
+  readonly paths: readonly string[];
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly lastRangAt: number | null;
+}
+
+const branchOf = (ref: string | null): string | null =>
+  ref !== null && ref.startsWith("refs/heads/")
+    ? ref.slice("refs/heads/".length)
+    : null;
+
+/** Ours (`GET /user/watches`): a watch in its repository, with when it last rang. */
+export function watchShape<R>(
+  origin: string,
+  w: WatchFacts,
+  repo: { readonly owner: string; readonly name: string; readonly shaped: R },
+) {
+  return {
+    id: w.watchId,
+    url:
+      origin +
+      "/api/v3/repos/" +
+      encodeURIComponent(repo.owner) +
+      "/" +
+      encodeURIComponent(repo.name) +
+      "/watches/" +
+      encodeURIComponent(w.watchId),
+    repository: repo.shaped,
+    paths: w.paths,
+    /** null: the default branch, whichever it is when a push arrives. */
+    ref: w.ref,
+    branch: branchOf(w.ref),
+    created_at: iso(w.createdAt),
+    updated_at: iso(w.updatedAt),
+    last_rang_at: iso(w.lastRangAt),
+  };
+}
+
+// A thread's summary: the gateway's push/copy.ts bodyOf, whyOf and changeOf, as they are.
+
+const BODY_MAX = 140;
+
+const cut = (s: string, n: number): string =>
+  s.length <= n ? s : s.slice(0, Math.max(1, n - 1)).trimEnd() + "…";
+
+/** What the summary reads: the reason, the actor, the change with its authors by login. */
+export interface SummaryFacts {
+  readonly reason: string;
+  readonly actor?: ThreadActor | undefined;
+  readonly change: {
+    readonly by: readonly string[];
+    readonly items: readonly ChangeFacts[];
+  };
+  /** The reader's login, when known. */
+  readonly login?: string | undefined;
+}
+
+/** Why it's yours, in GitHub's words for the reason. */
+function whyOf(s: SummaryFacts): string {
+  const reason = s.reason;
+  switch (reason) {
+    case "mention":
+    case "team_mention":
+      return "You were mentioned";
+    case "assign":
+      return "Assigned to you";
+    case "review_requested":
+      return "Review requested";
+    case "author":
+      return "You opened it";
+    case "comment":
+      return "You commented";
+    case "hook": {
+      // Named for the hook, on the push it reacted to (the actor's owner).
+      const said = s.change.items.find((c) => c.kind === "said");
+      const hook =
+        said?.kind === "said"
+          ? "register.ts's hook " + said.hook
+          : "A hook in this repository";
+      const pusher = s.actor?.owner;
+      return pusher === undefined ? hook : hook + ", on " + pusher + "'s push";
+    }
+    case "state_change":
+      return "You closed or reopened it";
+    case "delegated": {
+      // It concerns an agent: named, with who made it (brand: never "your agent", never "owned by").
+      const a = s.actor;
+      if (a?.owner === undefined) return "An agent you made";
+      const you =
+        s.login !== undefined &&
+        s.login.toLowerCase() === a.owner.toLowerCase();
+      return a.login + ", an agent " + (you ? "you" : a.owner) + " made";
+    }
+    case "watch": {
+      const range = s.change.items.find((c) => c.kind === "range");
+      const glob = range?.kind === "range" ? range.globs?.[0] : undefined;
+      const what =
+        glob === undefined
+          ? commonDir(range?.kind === "range" ? range.paths : [])
+          : globWords(glob);
+      return what === "" ? "Watching" : "Watching " + what;
+    }
+    case "decision":
+      return "Decision needed";
+    case "next":
+      return "You're next";
+    case "goal_closed":
+      return "Goal closed: confirm it";
+    case "goal":
+      return "Your goal";
+    case "message":
+      // The title is the message's first line; the summary names its sender.
+      return "Message";
+    case "subscribed":
+    case "manual":
+      return "Subscribed";
+    default:
+      return reason.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+  }
+}
+
+const EDITED: Readonly<
+  Record<Extract<ChangeFacts, { kind: "edited" }>["field"], string>
+> = {
+  title: "title edited",
+  body: "description edited",
+  labels: "labels changed",
+  milestone: "milestone changed",
+};
+
+/** One change as a phrase; undefined when the reason already says it. */
+function changeOf(c: ChangeFacts, reason: string): string | undefined {
+  switch (c.kind) {
+    case "assigned":
+      if (c.on && reason === "assign") return undefined;
+      return c.on ? "assigned to you" : "unassigned";
+    case "review_requested":
+      if (c.on && reason === "review_requested") return undefined;
+      return c.on ? "review requested" : "review request withdrawn";
+    case "comments":
+      return c.count === 1
+        ? "1 new comment"
+        : String(c.count) + " new comments";
+    case "mentioned":
+      return reason === "mention" ? undefined : "you were mentioned";
+    case "edited":
+      return EDITED[c.field];
+    case "state":
+      return c.to === "open" ? "reopened" : c.to;
+    case "asked":
+      if (c.on && reason === "decision") return undefined;
+      return c.on ? "decision asked of you" : "no longer asked of you";
+    case "feedback":
+      return "new feedback";
+    case "head":
+      return c.commits === undefined
+        ? "new commits"
+        : c.commits === 1
+          ? "1 new commit"
+          : String(c.commits) + " new commits";
+    case "range":
+      return c.total === 1 && c.paths[0] !== undefined
+        ? c.paths[0] + " changed"
+        : // A watch's why already names the directory ("Watching launch/").
+          String(c.total) +
+            " files changed" +
+            (reason === "watch" ? "" : under(commonDir(c.paths)));
+    case "next":
+      if (c.on && reason === "next") return undefined;
+      return c.on ? "you're next" : "no longer next";
+    case "goal":
+      return c.to === "" ? "cleared" : c.to;
+    case "message":
+      return undefined;
+    case "said":
+      // The title is what the hook said; the line names the hook.
+      return reason === "hook" ? undefined : c.text;
+    case "event":
+      return c.reason.replace(/_/g, " ");
+  }
+}
+
+/** A watch's glob as Settings › Watching says it: "launch/" for `launch/**`, "everything" for `**`. */
+function globWords(glob: string): string {
+  if (glob === "**") return "everything";
+  return glob.endsWith("/**") && !/[*?]/.test(glob.slice(0, -3))
+    ? glob.slice(0, -2)
+    : glob;
+}
+
+const under = (dir: string): string => (dir === "" ? "" : " under " + dir);
+
+/** "src/" when every named path shares a directory; "" when they don't. */
+function commonDir(paths: readonly string[]): string {
+  const first = paths[0];
+  if (first === undefined) return "";
+  let dir = first.includes("/")
+    ? first.slice(0, first.lastIndexOf("/") + 1)
+    : "";
+  for (const p of paths)
+    while (dir !== "" && !p.startsWith(dir))
+      dir = dir.slice(0, dir.slice(0, -1).lastIndexOf("/") + 1);
+  return dir;
+}
+
+/**
+ * "You were mentioned · 3 new comments from ana, bo". `shown` is who the reader already sees
+ * named beside the line (the thread's actor): "from" with only them is left out.
+ */
+export function notificationSummary(s: SummaryFacts, shown?: string): string {
+  const parts = [whyOf(s)];
+  const said = s.change.items
+    .map((c) => changeOf(c, s.reason))
+    .filter((p): p is string => p !== undefined)
+    .slice(0, 2);
+  // Comments alone: no more names than comments (one comment has one author).
+  const counted = s.change.items.flatMap((c) =>
+    c.kind === "comments" ? [c.count] : [],
+  );
+  const comments =
+    counted.length > 0 && counted.length === s.change.items.length
+      ? counted.reduce((n, c) => n + c, 0)
+      : Infinity;
+  // A hook's notice is the hook's: whyOf names it and the push, not its actor.
+  const people =
+    s.reason === "hook"
+      ? []
+      : s.change.by.slice(0, Math.min(s.change.by.length, comments));
+  const by = people.slice(0, 2);
+  const onlyShown =
+    shown !== undefined &&
+    people.length === 1 &&
+    people[0]?.toLowerCase() === shown.toLowerCase();
+  const from =
+    by.length > 0 && !onlyShown
+      ? "from " + by.join(", ") + (people.length > 2 ? " and others" : "")
+      : "";
+  // "3 new comments from ana, bo"; with nothing else to say, "from planner".
+  const what = [said.join(", "), from].filter((x) => x !== "").join(" ");
+  if (what !== "") parts.push(what);
+  return cut(parts.join(" · "), BODY_MAX);
+}

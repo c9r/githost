@@ -17,6 +17,7 @@ import {
 import type { repoListShape } from "@githost/github-shapes/repos";
 import { simpleUser } from "@githost/github-shapes/users";
 import {
+  get as getTenant,
   members as tenantMembers,
   membersWhich,
   teams as tenantTeams,
@@ -37,7 +38,7 @@ import { tenantRepoPage } from "./listing.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
-  getOrg: 3,
+  getOrg: 4,
   orgRepos: 2,
   orgMembers: 4,
   orgTeams: 3,
@@ -46,13 +47,13 @@ export const BOUNDS = {
 
 /**
  * The caller's standing in `org`: anonymous callers stand nowhere, with no call; anyone else, a
- * site administrator too, is asked of the org's Tenant (membersWhich: 1 call).
+ * site administrator too, is asked of the org's Tenant (membersWhich: 1 call). The base role is
+ * getOrg's to read (only members see it); here it's null.
  */
 async function standing(
   deps: Deps,
   org: DirectoryAccount,
 ): Promise<OrgStanding> {
-  // The Tenant has no read of its base role yet (only PUT /reach/base), so members see "none".
   const baseRole = null;
   const v = deps.viewer;
   if (v === undefined) return { member: false, role: null, baseRole };
@@ -71,13 +72,17 @@ async function standing(
 
 /**
  * `GET /orgs/:org`, with the caller's standing (members see the base role and their own).
- * Calls: directory accountByLogin, then auth getAccount and Tenant membersWhich (3).
+ * Calls: directory accountByLogin, then auth getAccount, Tenant membersWhich and, for a signed-in
+ * caller, the Tenant's GET / for the base role, together (4; 2 for an anonymous caller).
  */
 export async function getOrg(deps: Deps, login: string) {
   const org = await orgNamed(deps, login);
-  const [view, s] = await Promise.all([
+  const [view, s, base] = await Promise.all([
     getAccount(deps.auth, { accountId: org.id }),
     standing(deps, org),
+    deps.viewer === undefined
+      ? null
+      : getTenant(deps.tenant, { tenantId: org.id }).then((t) => t.base),
   ]);
   return orgShape(
     deps.origin,
@@ -87,7 +92,7 @@ export async function getOrg(deps: Deps, login: string) {
       name: view.name,
       createdAt: view.createdAt,
     },
-    s,
+    { ...s, baseRole: s.member ? base : null },
   );
 }
 
@@ -111,9 +116,9 @@ export type MemberRoleFilter = "all" | "admin" | "member";
 
 /**
  * `GET /orgs/:org/members`: members see the active members, by id (`admin`: the owners;
- * `member`: the rest); others see the public ones, and no membership is public here, so their
- * page is empty. Calls: directory accountByLogin, Tenant membersWhich, Tenant members, then
- * directory accountsByIds for the page (4).
+ * `member`: the rest, filtered in the Tenant's read, so pages stay full); others see the public
+ * ones, and no membership is public here, so their page is empty. Calls: directory
+ * accountByLogin, Tenant membersWhich, Tenant members, then directory accountsByIds (4).
  */
 export async function orgMembers(
   deps: Deps,
@@ -128,15 +133,14 @@ export async function orgMembers(
   const answer = await tenantMembers(
     deps.tenant,
     { tenantId: org.id },
-    { after, limit, role: null },
+    {
+      after,
+      limit,
+      role: want === "all" ? null : want === "admin" ? "owner" : "member",
+    },
   );
-  // The Tenant pages every membership; the role is filtered here, so a page may come up short.
   const ids = answer.members
-    .filter(
-      (m) =>
-        m.state === "active" &&
-        (want === "all" || (want === "admin") === (m.role === "owner")),
-    )
+    .filter((m) => m.state === "active")
     .map((m) => m.accountId);
   const people = await accountsByIds(deps.directory, ids);
   const items: ReturnType<typeof simpleUser>[] = [];
@@ -174,8 +178,7 @@ export async function orgTeams(
         id: t.teamId,
         slug: t.slug,
         name: t.name,
-        // The Tenant's team page doesn't count members.
-        members: null,
+        members: t.members,
       }),
     ),
     next: answer.next === null ? null : cursorOf("id", answer.next),

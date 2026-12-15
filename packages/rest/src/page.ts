@@ -24,13 +24,25 @@ export interface PageQuery {
 export const DEFAULT_LIMIT = 30;
 export const MAX_LIMIT = 100;
 
-/** What a cursor wraps: a name key, an id key, or another service's own cursor. */
-export type CursorKind = "name" | "id" | "reads";
+/**
+ * What a cursor wraps: a name key, an id key, or another service's own cursor (repo's merged
+ * reads, and each of the Inbox's lists, whose cursors differ in form).
+ */
+export type CursorKind =
+  | "name"
+  | "id"
+  | "reads"
+  | "threads"
+  | "mutes"
+  | "watches";
 
 const PREFIX: Readonly<Record<CursorKind, string>> = {
   name: "n",
   id: "i",
   reads: "r",
+  threads: "t",
+  mutes: "m",
+  watches: "w",
 };
 
 const invalid = (message: string): HttpError =>
