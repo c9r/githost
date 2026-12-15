@@ -241,7 +241,7 @@ async function removeKept(
       by,
       at: now,
     });
-    ReclaimOps.markReclaim(sql, now);
+    ReclaimOps.askReclaim(sql, now);
   });
 }
 
