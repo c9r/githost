@@ -70,19 +70,46 @@ function configOf(p: Parsed): Record_.Config {
 /** The longest `transcripts_days` counts (main's cap): ten years. */
 const MAX_TRANSCRIPT_DAYS = 3650;
 
+/** `transcripts:` as written: kept, not kept, or neither. Any case, since off is easily `Off`. */
+function keeps(v: unknown): boolean | undefined {
+  if (v === undefined) return true;
+  const said = typeof v === "string" ? v.toLowerCase() : "";
+  if (said === "off" || said === "false") return false;
+  return said === "keep" || said === "on" || said === "true" ? true : undefined;
+}
+
+/** `transcripts_days:` as written (the engine's parse keeps every value a string), or undefined. */
+function daysOf(v: unknown): number | undefined {
+  return typeof v === "string" && /^0*[1-9]\d*$/.test(v)
+    ? Math.min(Number(v), MAX_TRANSCRIPT_DAYS)
+    : undefined;
+}
+
 /**
- * How its sessions' transcripts are kept: `transcripts: off` keeps none (0 days), `transcripts_days:
- * <n>` keeps them n days, and neither is githost's default (null). A config that doesn't parse says
- * nothing, so the default stands, as main had it.
+ * How its sessions' transcripts are kept: `transcripts: off` (or false) keeps none (0 days),
+ * `transcripts_days: <n>` keeps them n days, and neither is githost's default (null). A value that
+ * says neither is the default, with a warning (settingWarnings). A config that doesn't parse is
+ * null too, and its error goes with it (RecordOps.transcripts): the start is refused.
  */
 function transcriptDaysOf(p: Parsed): number | null {
   if ("error" in p) return null;
-  if (p.keys["transcripts"] === "off") return 0;
+  if (keeps(p.keys["transcripts"]) === false) return 0;
+  return daysOf(p.keys["transcripts_days"]) ?? null;
+}
+
+/** What its sessions' settings say that githost doesn't read, as the page's warnings. */
+function settingWarnings(p: Parsed): string[] {
+  if ("error" in p) return [];
+  const out: string[] = [];
+  if (keeps(p.keys["transcripts"]) === undefined)
+    out.push("transcripts: takes keep or off, so transcripts are kept");
   const days = p.keys["transcripts_days"];
-  return typeof days === "number" && Number.isInteger(days) && days > 0
-    ? Math.min(days, MAX_TRANSCRIPT_DAYS)
-    : null;
+  if (days !== undefined && daysOf(days) === undefined)
+    out.push(
+      "transcripts_days: takes a whole number of days, so the default stands",
+    );
+  return out;
 }
 
 export type { Parsed };
-export { configOf, transcriptDaysOf };
+export { configOf, settingWarnings, transcriptDaysOf };

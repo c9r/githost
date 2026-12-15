@@ -1837,25 +1837,32 @@ async function counted(
 
 /** `owner/site` in the directory, and how its Repo says transcripts are kept. */
 const SITE = 900;
-async function site(how: { days: number | null } | "down"): Promise<string> {
+async function site(
+  how: { days: number | null; error?: string; owner?: number } | "down",
+): Promise<string> {
+  const ownerId = (how === "down" ? undefined : how.owner) ?? ACCOUNTS.person;
   const owner = await env.directory
     .prepare("SELECT login FROM accounts WHERE id = ?")
-    .bind(ACCOUNTS.person)
+    .bind(ownerId)
     .first<{ login: string }>();
   await env.directory
     .prepare(
-      "INSERT OR IGNORE INTO repos (id, owner_id, name, name_lc, created_at, state, at) " +
+      "INSERT OR REPLACE INTO repos (id, owner_id, name, name_lc, created_at, state, at) " +
         "VALUES (?, ?, 'site', 'site', 0, 'ready', 0) RETURNING id",
     )
-    .bind(SITE, ACCOUNTS.person)
+    .bind(SITE, ownerId)
     .all();
   await runInDurableObject(
     env.RepoDomain.getByName("r" + String(SITE)),
     async (_instance, state) => {
       await state.storage.deleteAll();
       if (how === "down") await state.storage.put("down", true);
-      else if (how.days !== null)
-        await state.storage.put("transcriptDays", how.days);
+      else {
+        if (how.days !== null)
+          await state.storage.put("transcriptDays", how.days);
+        if (how.error !== undefined)
+          await state.storage.put("configError", how.error);
+      }
     },
   );
   return (owner?.login ?? "") + "/site";
@@ -1932,6 +1939,23 @@ describe("how a session's transcript is kept", () => {
     const next = await started({ resume: true, goal: { repo, number: 8 } });
     expect(field((await jobs()).at(-1), "spec", "resumes")).toBe(id);
     expect(await keptOf(next)).toBe(0);
+  });
+
+  it("only the agent's owner's repository decides: another's that says off changes nothing", async () => {
+    await world();
+    const repo = await site({ days: 0, owner: ACCOUNTS.admin });
+    const id = await started({ goal: { repo, number: 7 } });
+    expect(field((await jobs()).at(-1), "spec", "transcripts")).toBeUndefined();
+    expect(await appendAs(id)).toEqual({ bytes: 3, final: false });
+  });
+
+  it("a config that doesn't parse refuses the start, naming the line", async () => {
+    await world();
+    const repo = await site({ days: null, error: "line 2: an empty value" });
+    const answer = await start({ goal: { repo, number: 7 } });
+    expect(answer.status).toBe(422);
+    expect(text(answer.body, "message")).toContain("line 2: an empty value");
+    expect(await jobs()).toEqual([]);
   });
 
   it("a repository that doesn't answer refuses the start, and nothing is recorded", async () => {

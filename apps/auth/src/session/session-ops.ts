@@ -542,9 +542,11 @@ function reposOf(
 
 /**
  * How long the goal's repository keeps its sessions' transcripts (2: its id, then its Repo's
- * setting): 0 for none, null for the default, or when there's no such repository. A repository that
- * doesn't answer refuses the start (503): recording against its setting can't be taken back, and
- * the start can be asked again.
+ * setting): 0 for none, null for the default. Only a repository of the agent's own owner decides it:
+ * whoever answers for the agent decides whether it's recorded, so naming a stranger's repository
+ * that says off changes nothing (1). One that doesn't answer (503), or whose config doesn't parse
+ * (422, its line), refuses the start: recording against its setting can't be taken back, and the
+ * start can be asked again.
  */
 async function keptDays(
   access: Account.ContextAccess,
@@ -553,7 +555,8 @@ async function keptDays(
   const { context } = access;
   const [owner = "", name = ""] = goal.repo.split("/");
   const repo = await repoByName(reads(context.env.directory), owner, name);
-  if (repo === undefined) return null;
+  if (repo === undefined || repo.ownerId !== refreshAgent(context).ownerId)
+    return null;
   const token = await signService({
     keys: context.env.SERVICE_KEYS,
     purpose: "session",
@@ -561,12 +564,12 @@ async function keptDays(
     acting: { for: context.entity.accountId },
     rid: access.rid,
   });
+  let kept: Awaited<ReturnType<typeof RecordClient.readTranscripts>>;
   try {
-    const kept = await RecordClient.readTranscripts(
+    kept = await RecordClient.readTranscripts(
       { RepoDomain: context.env.RepoDomain, token },
       repo.id,
     );
-    return kept.days;
   } catch (error) {
     if (error instanceof HttpError && error.status === 404) return null;
     console.error("session/start: transcripts setting", repo.id, error);
@@ -578,6 +581,16 @@ async function keptDays(
         " didn't say how its transcripts are kept, so nothing was started: try again",
     });
   }
+  if (kept.error !== null)
+    throw new HttpError({
+      status: 422,
+      type: "bad-config",
+      message:
+        goal.repo +
+        "'s .githost/config doesn't parse, so it can't say whether to keep a transcript, and nothing was started: " +
+        kept.error,
+    });
+  return kept.days;
 }
 
 /** Queue a wake for `session` on its runner. */

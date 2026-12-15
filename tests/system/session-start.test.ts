@@ -188,6 +188,62 @@ void describe("a session's start on serve:system", () => {
     strictEqual(field(refused.body, "final"), true);
   });
 
+  void it("refuses the start when the goal's repository has a config that doesn't parse", async () => {
+    // A push that breaks the default branch's config is refused, so it arrives as another branch
+    // that then becomes the default (an import or a restore can bring one too).
+    await repository("broken", {
+      ".githost/config": "status: MARK.md\ntranscripts: off\n",
+    });
+    const at = join(dir, "broken");
+    writeFileSync(
+      join(at, ".githost/config"),
+      "status: MARK.md\ntranscripts: off\njust words\n",
+    );
+    const url = base.replace("://", "://ines:" + person + "@");
+    for (const args of [
+      ["commit", "-q", "-a", "-m", "a typo"],
+      ["push", "-q", url + "/ines/broken.git", "main:next"],
+    ])
+      execFileSync(
+        "git",
+        ["-c", "user.name=ines", "-c", "user.email=ines@example.com", ...args],
+        { cwd: at, stdio: ["ignore", "ignore", "pipe"], timeout: 60_000 },
+      );
+    const moved = await call("PATCH", "/api/v3/repos/ines/broken", {
+      default_branch: "next",
+    });
+    strictEqual(moved.status, 200);
+    let error: unknown = null;
+    for (let i = 0; i < 100 && typeof error !== "string"; i++) {
+      await new Promise((r) => setTimeout(r, 300));
+      const record = await call("GET", "/api/repos/ines/broken/record");
+      error = field(record.body, "config_error");
+    }
+    await made("/api/v3/user/agents", { name: "b1" });
+    const refused = await call("POST", "/api/v3/users/ines%2Fb1/sessions", {
+      runner: runner.id,
+      goal: { repo: "ines/broken", path: "issues/a.md" },
+    });
+    strictEqual(refused.status, 422);
+    ok(JSON.stringify(refused.body).includes("line 3"));
+  });
+
+  void it("keeps one for the days it says, as the config is really parsed", async () => {
+    await repository("week", {
+      ".githost/config": "status: MARK.md\ntranscripts_days: 7\n",
+    });
+    const record = await call("GET", "/api/repos/ines/week/record");
+    strictEqual(
+      JSON.stringify(field(record.body, "config_warnings")),
+      "[]",
+      "transcripts_days is a known key",
+    );
+    const { id } = await started("w1", {
+      goal: { repo: "ines/week", path: "issues/a.md" },
+    });
+    strictEqual((await upload(id)).status, 200);
+  });
+
   void it("keeps one when it says nothing", async () => {
     await repository("plain", { ".githost/config": "status: MARK.md\n" });
     const { id, job } = await started("p1", {
