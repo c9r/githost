@@ -99,6 +99,7 @@ interface Registered {
 }
 import type { FakeRunner } from "./fake-runner.ts";
 import { startFakeRunner } from "./fake-runner.ts";
+import { oldGateway } from "../../scripts/old-gateway.ts";
 
 export const PLANS = {
   default: "free",
@@ -238,7 +239,7 @@ async function ok<T = unknown>(
 
 async function serve(runner: FakeRunner) {
   const log = createWriteStream(join(tmp, "serve.log"));
-  const child = spawn("pnpm", ["acceptance:serve"], {
+  const child = spawn(process.execPath, oldGateway(), {
     cwd: root,
     env: {
       ...process.env,

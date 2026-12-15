@@ -59,6 +59,7 @@ import {
 import { defaultOrder } from "./order.ts";
 import type { AddressInfo } from "node:net";
 import type { IncomingHttpHeaders } from "node:http";
+import { oldGateway } from "../../scripts/old-gateway.ts";
 
 // The API shapes this file reads (only the fields it reads), named where `ok<…>` / `call<…>` take them.
 interface Pull {
@@ -560,7 +561,7 @@ async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
   // The fake runner leaves most dispatches without a completed run, so one repository passes 20 in
   // flight; CI's limit on that is apps/gateway/test/ci-inflight.test.ts's to check, not this run's.
-  const child = spawn("pnpm", ["acceptance:serve"], {
+  const child = spawn(process.execPath, oldGateway(), {
     cwd: root,
     env: {
       ...process.env,
@@ -819,7 +820,9 @@ async function main() {
         const over = await sh("git", ["push", remote(F, alice), ...specs], w);
         expect(
           over.code !== 0 &&
-            /this host accepts at most 20 refs\/for refs in one push/.test(over.stderr),
+            /this host accepts at most 20 refs\/for refs in one push/.test(
+              over.stderr,
+            ),
           `21 refs/for refs: ${over.stderr}`,
         );
         eq((await pulls()).length, 0, "nothing opened by the refused push");

@@ -37,6 +37,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { lock, targetDir } from "../../scripts/build.ts";
 import { servePort } from "../port.ts";
+import { oldGateway } from "../../scripts/old-gateway.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const PORT = await servePort();
@@ -121,7 +122,7 @@ if (existsSync(engineBin)) rmSync(engineBin);
 const log = createWriteStream(join(tmp, "serve.log"));
 const watchTrace = join(tmp, "watches");
 const loopbackTrace = join(tmp, "loopback");
-const child = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
+const child = spawn(process.execPath, oldGateway(), {
   cwd: root,
   // The bin cache off: cargo must build the engine, which is what this checks.
   env: {
@@ -527,7 +528,7 @@ await check(
     chmodSync(fake, 0o755);
     // The web UI as serve.ts reads a prebuilt one: <dir>/web/.cloudflare (its Build Output).
     symlinkSync(join(root, "apps/web"), join(pre, "web"));
-    const c = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
+    const c = spawn(process.execPath, oldGateway(), {
       cwd: root,
       env: {
         ...process.env,
