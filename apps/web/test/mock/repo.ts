@@ -328,6 +328,140 @@ export default {
   },
 };
 
+// The collab answers (issues and pulls), in repo's shapes. People are ids the directory seed names:
+// ada (101) and her agent builder-1.
+const ADA = 101;
+const BUILDER = 2 ** 40 + 1;
+const label = (labelId: number, name: string, color: string) => ({
+  repoId: 7,
+  labelId,
+  name,
+  color,
+  description: null,
+  isDefault: false,
+});
+const BUG = label(1, "bug", "d73a4a");
+const DOCS = label(2, "docs", "0075ca");
+const issue = (
+  number: number,
+  title: string,
+  author: number,
+  o: {
+    state?: "open" | "closed";
+    labels?: unknown[];
+    assignees?: number[];
+    comments?: number;
+    isPull?: boolean;
+    at?: number;
+    closedAt?: number | null;
+    mergedAt?: number | null;
+  } = {},
+) => ({
+  repoId: 7,
+  number,
+  title,
+  body: "",
+  author: { accountId: author, ownerId: author === BUILDER ? ADA : null },
+  version: "1",
+  isPull: o.isPull ?? false,
+  authorRelation: "MEMBER",
+  state: o.state ?? "open",
+  stateReason: null,
+  locked: false,
+  lockReason: null,
+  labels: o.labels ?? [],
+  assignees: o.assignees ?? [],
+  milestone: null,
+  comments: o.comments ?? 0,
+  reactions: { total: 0, counts: {} },
+  createdAt: (o.at ?? now) - 24 * H,
+  updatedAt: o.at ?? now,
+  closedAt: o.closedAt ?? null,
+  closedBy: null,
+  mergedAt: o.mergedAt ?? null,
+});
+const pull = (
+  number: number,
+  title: string,
+  author: number,
+  o: {
+    head: string;
+    merged?: boolean;
+    mergeable?: "clean" | "conflicting" | "unknown";
+    reviewState?: "none" | "approved" | "changes_requested";
+    waitingOn?: { kind: string; accounts: number[] };
+    labels?: unknown[];
+    at: number;
+  },
+) => ({
+  repoId: 7,
+  number,
+  head: { ref: o.head, oid: oid(0xa0 + number), repoId: 7, goneAt: null },
+  base: { ref: "main", oid: oid(0xa1), repoId: 7 },
+  draft: false,
+  version: "1",
+  issue: issue(number, title, author, {
+    isPull: true,
+    state: o.merged === true ? "closed" : "open",
+    labels: o.labels,
+    at: o.at,
+    closedAt: o.merged === true ? o.at : null,
+    mergedAt: o.merged === true ? o.at : null,
+  }),
+  maintainerCanModify: true,
+  merged:
+    o.merged === true
+      ? {
+          at: o.at,
+          by: { accountId: ADA, ownerId: null },
+          oid: oid(0xa1),
+          method: "squash",
+        }
+      : null,
+  mergeable: o.mergeable ?? "unknown",
+  rebaseable: null,
+  reviewState: o.reviewState ?? "none",
+  waitingOn: o.waitingOn ?? { kind: "nobody", accounts: [] },
+  requestedReviewers: [],
+  requestedTeams: [],
+  authorRelation: "MEMBER",
+  commits: 1,
+  additions: 10,
+  deletions: 2,
+  changedFiles: 1,
+  reviewComments: 0,
+  sessions: null,
+});
+const pulls = [
+  pull(3, "Quote-aware CSV parsing", BUILDER, {
+    head: "agents/builder-1/csv",
+    mergeable: "conflicting",
+    waitingOn: { kind: "author", accounts: [BUILDER] },
+    labels: [BUG],
+    at: now - H,
+  }),
+  pull(2, "Document the parse API", ADA, {
+    head: "docs",
+    mergeable: "clean",
+    reviewState: "approved",
+    waitingOn: { kind: "merger", accounts: [ADA] },
+    labels: [DOCS],
+    at: now - 3 * H,
+  }),
+  pull(1, "Initial parser", ADA, { head: "parser", merged: true, at: now - 48 * H }),
+];
+
+/** A list's page with both states' counts, as GET /issues and GET /pulls answer. */
+function listed<T>(all: T[], state: (x: T) => string, asked: string | null): Response {
+  const counts = {
+    open: all.filter((x) => state(x) === "open").length,
+    closed: all.filter((x) => state(x) === "closed").length,
+  };
+  const want = asked ?? "open";
+  const items = want === "all" ? all : all.filter((x) => state(x) === want);
+  return json({ items, next: null, counts });
+}
+
 /** The repository's object: its view and its refs, to a caller with a seal. */
 export class RepoDomain {
   fetch(request: Request): Response {
@@ -404,6 +538,8 @@ export class RepoDomain {
           : [],
       });
     }
+    if (url.pathname === "/pulls")
+      return listed(pulls, (p) => p.issue.state, url.searchParams.get("state"));
     if (url.pathname === "/refs") {
       // A page of refs under the prefix, by name, as repo pages them: past `limit`, `next` names the last.
       const prefix = url.searchParams.get("prefix") ?? "";

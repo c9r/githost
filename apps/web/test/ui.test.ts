@@ -481,6 +481,24 @@ void describe("server rendering", () => {
     assert.match(page, /href="\/acceptance\/atlas\/pull\/3"[^>]*>#3/);
   });
 
+  void test("Pull requests lists repo's pulls, naming their people from the directory", async () => {
+    const get = async (q: string) =>
+      (
+        await fetch(`${base}/acceptance/atlas/pulls${q}`, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).text();
+    const open = await get("");
+    // Both states' counts come with the page; an agent author reads as owner/name, for its owner.
+    assert.match(open, /href="\/acceptance\/atlas\/pull\/3"/);
+    assert.match(open, /href="\/acceptance\/atlas\/pull\/2"/);
+    assert.doesNotMatch(open, /href="\/acceptance\/atlas\/pull\/1"/);
+    assert.match(open, /ada\/builder-1/);
+    const closed = await get("?state=closed");
+    assert.match(closed, /href="\/acceptance\/atlas\/pull\/1"/);
+    assert.match(closed, /merged/);
+  });
+
   void test("a ref picker past its first 100 branches says so, and links them all", async () => {
     const page = await (
       await fetch(
