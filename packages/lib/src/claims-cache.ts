@@ -107,6 +107,18 @@ async function sealCacheKey(credential: string): Promise<string> {
   return "seal:" + (await sha256(credential));
 }
 
+/**
+ * Drop the seal cached for `credential`, so the next request verifies it with auth afresh: what a
+ * front does when a Domain answers 401 `grant-stale` (claims.ts checkGrantVersion), before retrying
+ * that request once. True when there was one to drop.
+ */
+async function forget(
+  cache: ClaimsCache,
+  credential: string,
+): Promise<boolean> {
+  return cache.entries.delete(await sealCacheKey(credential));
+}
+
 /** A caller's key for its service claim to `ref.callee` for `ref.purpose`, acting as `ref.acting` says. */
 async function serviceCacheKey(ref: ClaimsServiceCacheRef): Promise<string> {
   const acting =
@@ -128,6 +140,7 @@ export type {
 export {
   CACHE_MARGIN_MS,
   createCache,
+  forget,
   getCached,
   putCached,
   sealCacheKey,

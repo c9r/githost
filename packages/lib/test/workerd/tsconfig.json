@@ -1,0 +1,23 @@
+{
+  // lib's workerd tests, compiled as a Worker's are once it adopts lib (design/lib.md, "How a
+  // Worker adopts it"): the runtime's globals and modules and the vitest plugin's names, from lib's
+  // own declarations, and nothing of Node's. A Worker names them as types entries
+  // (@githost/lib/runtime and the rest); lib can't name itself there (TypeScript doesn't resolve a
+  // package's own name in `types`), so it includes the files.
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "target": "es2024",
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "lib": ["es2024"],
+    "types": ["@cloudflare/vitest-plugin/types"],
+    "noEmit": true
+  },
+  "include": [
+    ".",
+    "../../src/runtime.d.ts",
+    "../../src/runtime-modules.d.ts",
+    "../../src/vitest-globals.d.ts",
+    "../../src/sql.d.ts"
+  ]
+}

@@ -3,7 +3,7 @@
   "description": "A v2 prefix over a payload that says v 3, validly signed",
   "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImlkIjoxLCJraW5kIjoidXNlciIsImxvZ2luIjoicm9vdCIsIm93bmVyIjpudWxsLCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjN9.XAFG8TFj2y3a1U3Yzv1P24Gz7hKGwdjmjF20MyTRwZ3TsA24gOxIfw8WFCYXDAe2eXUmwDbbQehidS47eLJDCQ"
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImdyYW50VmVyc2lvbiI6bnVsbCwiaWQiOjEsImtpbmQiOiJ1c2VyIiwibG9naW4iOiJyb290Iiwib3duZXIiOm51bGwsInNlc3Npb24iOm51bGwsInRva2VuIjpudWxsfSwidiI6M30._C4wzAgwi22CMRAcwtvzANRIEOSuUwhhawTUA0VuNs-3FYGzgzxxkFklltY3rId-C1v6AJ5kyxpOAkyVv1koCQ"
   },
   "expect": {
     "outcome": "refused",

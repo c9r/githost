@@ -3,7 +3,7 @@
   "description": "A connector with a fine-grained token: every narrowing stated",
   "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImlkIjo1LCJraW5kIjoiY29ubmVjdG9yIiwibG9naW4iOiJhbmEiLCJvd25lciI6bnVsbCwic2Vzc2lvbiI6bnVsbCwidG9rZW4iOnsiaWQiOiJ0b2stMiIsInBhdGhzIjpbImRvY3MvIl0sInJlZnMiOlsicmVmcy9oZWFkcy9tYWluIl0sInJlcG9zIjpbNyw5XSwic2NvcGVzIjp7ImNvbnRlbnRzIjoid3JpdGUiLCJpc3N1ZXMiOiJyZWFkIn19fSwidiI6Mn0.HpLG7yISbQN511ULIXzf--zCqyxJEb4FTyX7XJPxL8R8nfDW3GhoOqGCQ7cwefJyyz-OJXdO0D3NxhEzP4sCAQ"
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImdyYW50VmVyc2lvbiI6bnVsbCwiaWQiOjUsImtpbmQiOiJjb25uZWN0b3IiLCJsb2dpbiI6ImFuYSIsIm93bmVyIjpudWxsLCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6eyJpZCI6InRvay0yIiwicGF0aHMiOlsiZG9jcy8iXSwicmVmcyI6WyJyZWZzL2hlYWRzL21haW4iXSwicmVwb3MiOls3LDldLCJzY29wZXMiOnsiY29udGVudHMiOiJ3cml0ZSIsImlzc3VlcyI6InJlYWQifX19LCJ2IjoyfQ.FrIjkD2_vFN0eoberyugYH9b9spvHnOwO0OoP56O0ALYZvWXk2hYuC9XGMysdGWrV0lCRRsAnJpBNiSqTJPuBA"
   },
   "expect": {
     "outcome": "opened",
@@ -31,7 +31,8 @@
           "docs/"
         ]
       },
-      "session": null
+      "session": null,
+      "grantVersion": null
     }
   }
 }

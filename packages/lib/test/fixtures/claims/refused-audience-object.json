@@ -3,7 +3,7 @@
   "description": "A principal's seal addressed to an object (r7), as the HMAC version did: aud names Workers",
   "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJhdXRoIiwia2lkIjoiazIiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiY2hhaW4iOltdLCJpZCI6MSwia2luZCI6InVzZXIiLCJsb2dpbiI6InJvb3QiLCJvd25lciI6bnVsbCwic2Vzc2lvbiI6bnVsbCwidG9rZW4iOm51bGx9LCJ2IjoyfQ.WYWP0D646fC5KiDJUlP5Fo1gh2f0FYaFkdgufubLvoSOxyZkH7F72jj3P5UmQsMsCJVtUkcCXIoV4K-Jo8CiDw"
+    "Authorization": "Bearer v2.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJhdXRoIiwia2lkIjoiazIiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiY2hhaW4iOltdLCJncmFudFZlcnNpb24iOm51bGwsImlkIjoxLCJraW5kIjoidXNlciIsImxvZ2luIjoicm9vdCIsIm93bmVyIjpudWxsLCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.wiqC4UyxgNJesV9iH90qspqoz0CKxq6t2fKUt2wUkcbq6UnT3pu_VpQCMfvLoFxZ_rEb6xw3nXkiI6_RY7yvAA"
   },
   "expect": {
     "outcome": "refused",
