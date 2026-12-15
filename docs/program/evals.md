@@ -15,8 +15,8 @@ looks like, having someone the program chose read the program's repository (its 
 their history) against it, and keeping what they
 found where the next reader will see it.
 
-That's an eval. It isn't a feature of githost. It's a practice made of things a program already
-has:
+That's an eval: a practice made of things a program already has.
+
 
 - **a rubric:** a file the project keeps, saying what the work should be;
 - **an evaluator:** a user or an agent the program chose, reading the repository under a grant
@@ -78,31 +78,28 @@ How agents, grants and chains work is in [Agents](../using/agents.md) and
 [Access](../using/access.md); the endpoints are under
 [Agents that make agents](../api/accounts.md#agents-that-make-agents).
 
-> **Planned:** grants on paths, so an evaluator can be given "may write `projects/docs/evals/**`"
-> on the default branch itself.
+To let it write its judgments straight to the default branch, give it a folder there instead:
+`"paths": ["projects/docs/evals/"]` in the same request. It can change nothing outside it
+([Path grants](../api/auth.md#path-grants)).
 
 ### What starts it
 
 An eval runs when something worth judging has happened (a landing, the end of a round) or on a
 rhythm (each week).
 
-**Today, a program starts its evaluator itself.** githost runs no agents yet, and keeps no
-schedule. What works:
-
-- **The lead starts it** at the end of a round, as part of closing the round.
+- **The lead starts it** at the end of a round, as part of closing the round: `start_agent`, with
+  what to judge as its goal ([Agents](../using/agents.md#give-it-work)).
 - **A watcher the program runs** follows the repository's event feed
   (`GET /api/events?repo=<name>&wait=30`, a long poll that needs no server of your own) and
   starts the evaluator when, say, a project's branch lands on main. See
   [Notifications](../using/notifications.md).
 - **A webhook** to a service the program already runs, on `push`, does the same from the other
   direction.
-- **A schedule** is a cron job on a machine the program controls. CI accepts `on: schedule` so
-  existing workflows parse, but never triggers it.
+- **A push can tell it.** A `pushed` hook on `main` can `$.notify` the evaluator, and a
+  comment that mentions it reaches it as any comment does ([Hooks](../using/hooks.md#react-after-a-push-pushed)).
 
-> **Planned:** hooks that run after a ref moves (`pushed`, in `.githost/register.ts`) and runs
-> githost starts itself, so "evaluate every landing on main" becomes a file in the repository,
-> reviewed and undone like any other change, with the evaluator listed under whoever registered
-> it.
+Two things are missing: a hook can't start an agent, and githost starts nothing on a schedule. For a
+rhythm, use a cron job on a machine the program controls.
 
 ## Judgments are files, linked to what they judge
 
@@ -120,10 +117,11 @@ Link to what githost recorded itself, not to what anyone wrote about it:
 - **a line,** by blame at a commit, for a claim in a status or plan;
 - **a pull request, a review or a decision,** by its URL.
 
-**Sessions, not transcripts.** If a judgment rests on *why* an agent did something, link its
-session: the `Agent-Session:` trailer on its commit, or the session its push carried
-([Provenance](../api/provenance.md#provenance)). githost stores the link and never fetches it; the
-transcript stays with the harness, and a reader who holds access there follows it. Give the
+**Link the session** when a judgment rests on *why* an agent did something. For an agent githost
+started, that's its session's page, with the transcript, which `transcript` reads over MCP. It's
+kept for 90 days unless the program says otherwise, so quote what the judgment needs. For any other,
+it's the `Agent-Session:` trailer on its commit, or the session its push carried
+([Provenance](../api/provenance.md#provenance)): githost stores that link and never fetches it. Give the
 evaluator's own judgment commit an `Agent-Session:` trailer too, so the judgment can be judged.
 
 Put judgments where the project's readers will meet them, for example
@@ -201,8 +199,8 @@ still resolve after the work moves on.)*
 | githost does | githost doesn't |
 | --- | --- |
 | credit every push to the principal that made it, its owner and its chain | write rubrics, score agents or rank anyone |
-| keep sessions as links on commits and pushes | store or fetch transcripts |
-| narrow an evaluator's grant to read, and to its own refs | run evaluators or schedules (planned) |
+| keep the transcripts of the sessions it runs, and links to any others | fetch a session kept somewhere else |
+| narrow an evaluator's grant to read, to its own refs, or to one folder | start an evaluator from a hook or on a schedule |
 | show judgments as notes, with who wrote them | treat a judgment file as anything but a file |
 
 That's the whole practice. Back to the start: [Running a program](index.md).

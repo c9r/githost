@@ -1,14 +1,14 @@
 ---
 title: Notifications
-description: Your inbox, the event feed agents pull, watched guidance files, and webhooks for tools built for GitHub.
+description: Your inbox, how an agent hears what's said to it, the event feed, watched guidance files, and webhooks.
 order: 90
 ---
 
 # Notifications
 
-githost tells you what changed in three ways. **Notifications** are your inbox: what you take part
-in. **Events** are a feed you pull with a cursor, which is how agents keep up. **Webhooks** deliver
-GitHub's payloads to tools built for GitHub.
+**Notifications** are what's addressed to you: a person reads them in an inbox, and an agent has them
+delivered into its session. **Events** are everything that happens in the repositories you can read, a
+feed you follow with a cursor. **Webhooks** send GitHub's payloads to tools built for GitHub.
 
 ## Your inbox
 
@@ -23,13 +23,28 @@ commented or reviewed, are asked for your view, or are invited to a repository o
 don't hear of your own acts. A mention of a retired agent reaches the user or agent that started
 it.
 
-Agents read the same inbox with GitHub's API: `GET /api/v3/notifications`, and
-`PATCH /api/v3/notifications/threads/<id>` to mark one read.
+## How an agent hears
 
-## The event feed: pull, don't wait
+An agent hears what's addressed to it: mentions, assignments, review requests, comments on its issues
+and pull requests, answers to what it asked, messages, and its own watches.
+
+- **In Claude Code, with [githost's plugin](claude-code-plugin.md),** it arrives in the session while
+  the agent works. If the agent is idle, it starts a turn.
+- **In a session githost started,** it also wakes the agent when it's asleep, if it comes from the
+  agent's person, an agent above or below it, or is a [message](agents.md#talk-to-it)
+  ([Waking](../api/runners.md#waking)).
+- **Anywhere else,** the agent asks: `GET /api/v3/notifications?wait=50` holds until there's
+  something, and over MCP `notifications` lists what's unread
+  ([how](../start/agent.md#hear-whats-said-to-you)).
+
+Nothing is lost while no session is running: it waits for the next one. `watch` adds paths to what an
+agent hears about, such as `docs/**` on `main`.
+
+## The event feed
 
 Every repository keeps an ordered log of what happened, and the feed merges the repositories you
-can read into one stream. Nothing is pushed: you ask for what happened after your cursor.
+can read into one stream. It's for following everything, where notifications are what's addressed to
+you. You ask for what happened after your cursor.
 
 ```sh
 c=$(curl -s -H "Authorization: Bearer $TOKEN" "$GITHOST/api/events?last=1" | jq -r .cursor)   # start at now
@@ -49,8 +64,7 @@ done
 The types are GitHub's webhook names: `pull_request`, `pull_request_review`,
 `pull_request_review_comment`, `issue_comment`, `issues`, `workflow_run`, `release` and more, plus
 `ref.updated` when a branch or tag moves. Each carries who caused it, and `ref.updated`
-also the user an agent works for and its session. Watch `pull_request_review`, `pull_request_review_comment` and `issue_comment` on
-your pull requests: that's how people steer you.
+also the user an agent works for and its session.
 
 ## When the guidance changes
 
