@@ -20,7 +20,10 @@ import { HttpError } from "@githost/lib/http-error";
 import { directR2, presignPart } from "@githost/lib/presign";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
-import type { Command as EngineCommand } from "@githost/engine/contract";
+import type {
+  Command as EngineCommand,
+  ImportRequest,
+} from "@githost/engine/contract";
 import { opened, type RefReport, type Report } from "../git/git.ts";
 import { storageKey, readPrefixes } from "../git/git-fetch.ts";
 import {
@@ -32,6 +35,10 @@ import {
 } from "../git/git-receive.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import * as Protection from "../protection/protection.ts";
+import * as ProtectionSql from "../protection/protection-sql.ts";
+import type { PathScope } from "../repo/path-gate.ts";
+import { mostSpecific, normalizePattern } from "../repo/patterns.ts";
 import { can, subjectOf } from "../repo/can.ts";
 import { mintPacksGrant } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -49,6 +56,7 @@ import {
   TOO_MANY_IMPORT_UPDATES,
   PART,
   PART_URL_SECONDS,
+  type Asked,
   type ImportCommit,
   type ImportFinish,
   type ImportFinished,
@@ -161,9 +169,14 @@ async function finish(
   id: string,
   req: ImportFinish,
 ): Promise<ImportFinished> {
-  const row = await openImport(access, id);
+  requireService(opened(access), API_IMPORTS);
+  const { paths } = await can(access, "contents:write");
+  const row = ImportsSql.select(access.context.sql, id) ?? unknown();
   const { context } = access;
-  if (req.tips.length > MAX_REF_UPDATES)
+  if (
+    req.tips.length > MAX_REF_UPDATES ||
+    (req.asked?.length ?? 0) > MAX_REF_UPDATES
+  )
     throw new HttpError({
       status: 413,
       type: "too-large",
@@ -232,6 +245,7 @@ async function finish(
     );
     return PacksSql.select(context.sql);
   });
+  const checks = importChecks(context, req.asked, paths);
   const keys = packs.map((p) => p.key);
   const live = new Set(keys);
   const scope = {
@@ -259,7 +273,55 @@ async function finish(
       object: importObject(prefix, id),
       key,
       tips: [...req.tips],
+      ...checks,
     },
+  };
+}
+
+/** The most current values a bundle's import sends the engine (importChecks). */
+const CURRENT_REFS = 10_000;
+
+/**
+ * What the engine needs for the checks a push gets (receive-pack's protect and path grants): the
+ * updates with their olds resolved now, or for a bundle's own refs the current values they may
+ * move (every ref's for a path-limited writer, else those under a protection rule, at most
+ * CURRENT_REFS; a protected ref past it goes unchecked, so commit refuses it), the default branch,
+ * and the writer's scopes.
+ */
+function importChecks(
+  context: Repo.Context,
+  asked: readonly Asked[] | null,
+  paths: { readonly limited: boolean; readonly scopes: readonly PathScope[] },
+): Pick<ImportRequest, "updates" | "current" | "head" | "pathGrant"> {
+  const { sql } = context;
+  const headRef = "refs/heads/" + context.entity.defaultBranch;
+  const headOid = RefsSql.select(sql, headRef)?.oid;
+  const rules = ProtectionSql.list(sql).map(Protection.summary);
+  return {
+    updates:
+      asked?.map((u): [string, string, string] => [
+        u.ref,
+        u.old ?? RefsSql.select(sql, u.ref)?.oid ?? ZERO_OID,
+        u.new,
+      ]) ?? null,
+    current:
+      asked !== null || (!paths.limited && rules.length === 0)
+        ? []
+        : RefsSql.selectMany(sql, {
+            prefix: "",
+            after: "",
+            limit: CURRENT_REFS,
+          })
+            .filter(
+              (r) =>
+                paths.limited ||
+                mostSpecific(normalizePattern(r.name), rules) !== null,
+            )
+            .map((r): [string, string] => [r.name, r.oid]),
+    head: headOid === undefined ? null : { ref: headRef, oid: headOid },
+    pathGrant: paths.limited
+      ? { s: paths.scopes.map((s) => [...s.paths]) }
+      : null,
   };
 }
 
@@ -272,11 +334,13 @@ async function commit(
   const once = roleOnce(access);
   const { paths } = await can(once, "contents:write");
   const { sql } = access.context;
+  const sent = new Map(req.current);
   const wanted: EngineCommand[] = (
     req.asked ?? req.refs.map((r) => ({ ref: r.ref, old: null, new: r.oid }))
   ).map((u) => ({
     ref: u.ref,
-    old: u.old ?? RefsSql.select(sql, u.ref)?.oid ?? ZERO_OID,
+    old:
+      u.old ?? sent.get(u.ref) ?? RefsSql.select(sql, u.ref)?.oid ?? ZERO_OID,
     new: u.new,
   }));
   const refused: RefReport[] = [];

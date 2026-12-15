@@ -182,6 +182,7 @@ async function complete(
   const finished = await call<ImportFinished>(`${id}/finish`, {
     parts,
     tips: (asked ?? []).map((u) => u.new),
+    asked,
   });
   // The object stays until a commit applies it: a refusal, a rejection or a failure leaves it for
   // another complete (imports-ops.ts finish) until the import expires.
@@ -197,7 +198,14 @@ async function complete(
     `${id}/commit`,
     {
       receive: finished.receive,
-      asked,
+      // The olds finish resolved and the engine checked: what each ref applies against.
+      asked:
+        finished.engine.updates?.map(([ref, old, to]) => ({
+          ref,
+          old,
+          new: to,
+        })) ?? null,
+      current: finished.engine.current,
       refs: answer.refs,
       outcome: outcomeOf({ kind: "received", ...answer }),
     },
