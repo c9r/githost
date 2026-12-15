@@ -26,6 +26,7 @@ import {
   engineInbound,
   engineProxyKey,
   type EngineSecrets,
+  mintEgress,
 } from "../src/egress-auth.ts";
 import type { Command, GrantScope, Purpose } from "../src/engine.ts";
 import { scopeDigest } from "../src/grants.ts";
@@ -173,6 +174,7 @@ before(async () => {
   });
   const enginePort = await freePort();
   const egressPort = await freePort();
+  egressUrl = `http://127.0.0.1:${egressPort}`;
   const engineRing = keys.service.engine;
   assert.ok(engineRing !== undefined);
   const built = (await readBuildOutput(DIR)).workers.default;
@@ -253,6 +255,7 @@ before(async () => {
   });
   await mf.ready;
   const secrets = secretsOf(engineRing);
+  egressSecrets = secrets;
   const bin = join(
     process.env.CARGO_TARGET_DIR ?? join(ROOT, "target"),
     "debug",
@@ -298,6 +301,9 @@ const work = join(tmp, "work");
 let tip = "";
 let first = 0;
 const packKey = `${REPO}/1700000000000-0000-test.pack`;
+/** EngineEgress's socket, and the secrets its tokens derive from (set by `before`). */
+let egressUrl = "";
+let egressSecrets: EngineSecrets = [];
 
 void describe("EngineDomain", () => {
   void it("stores a push's pack in R2 through the egress, under a push grant", async () => {
@@ -492,6 +498,63 @@ void describe("engine clients", () => {
     objects2 = v.objects;
   });
 
+  void it("merges under a push grant into a pack under its prefix, and refuses a code grant", async () => {
+    const scope: GrantScope = {
+      read: [REPO],
+      keys: [packKey, second],
+      forget: [],
+    };
+    const key = `${REPO}/1700000000002-0000-merge.pack`;
+    const merge = async (
+      g: string,
+      k: string,
+      extra: Record<string, unknown> = {},
+    ): Promise<Response> =>
+      domain(
+        "/code/merge",
+        JSON.stringify({
+          grant: g,
+          scope,
+          action: "merge",
+          params: {
+            key: k,
+            ours: tip,
+            theirs: tip2,
+            method: "merge",
+            // A merge commit even where main could fast-forward: something to write.
+            fastForward: false,
+            dryRun: false,
+            message: "Merge",
+            name: "octo",
+            email: "octo@example.com",
+            ...extra,
+          },
+        }),
+      );
+    assert.equal((await merge(await grant("code", scope), key)).status, 403);
+    // Nor through params: EngineDomain sets `write` after them, from the grant alone.
+    assert.equal(
+      (await merge(await grant("code", scope), key, { write: REPO })).status,
+      403,
+    );
+    // A push grant's write is its own repository, so no key elsewhere.
+    const push = await grant("push", scope, REPO);
+    assert.equal((await merge(push, "r999999/merge.pack")).status, 403);
+    const res = await merge(push, key);
+    assert.equal(res.status, 200, await res.clone().text());
+    const v = record(await res.json());
+    assert.equal(v.method, "merge");
+    assert.deepEqual(v.rewritten, []);
+    assert.equal(record(v.pack).key, key);
+    const r2 = await mf.getR2Bucket("packs", "githost-engine");
+    assert.ok(
+      (await r2.head(`packs/${key}`)) !== null,
+      "the merge's pack is in R2",
+    );
+    // Repo never committed it: gone, as an abandoned merge's pack is, for the listing below.
+    await r2.delete(`packs/${key}`);
+  });
+
   void it("fetches through upload-pack and EngineService tmp, which deletes the built pack", async () => {
     const scope: GrantScope = {
       read: [REPO],
@@ -672,5 +735,40 @@ void describe("engine clients", () => {
       403,
     );
     assert.equal((await put(push, "r999999/other.pack")).status, 403);
+  });
+
+  void it("lets a read's egress write only the tmp/ objects it builds, and a writing call's its packs", async () => {
+    const call = async (
+      writes: boolean,
+      method: "PUT" | "DELETE" | "POST",
+      key: string,
+    ): Promise<number> => {
+      const e = await mintEgress(egressSecrets, REPO, [], writes);
+      assert.ok(e !== undefined);
+      const res = await fetch(`${egressUrl}/internal/packs/${key}`, {
+        method,
+        headers: { "x-githost-egress": e.token },
+        ...(method === "PUT" ? { body: "x" } : {}),
+      });
+      await res.body?.cancel();
+      return res.status;
+    };
+    const r2 = await mf.getR2Bucket("packs", "githost-engine");
+    const lasting = `${REPO}/1700000000003-0000-egress.pack`;
+    assert.equal(await call(false, "PUT", lasting), 403);
+    assert.equal(await call(false, "POST", `${lasting}/uploads`), 403);
+    assert.equal(await r2.head(`packs/${lasting}`), null);
+    const archive = `${REPO}/archive-${"a".repeat(40)}-${"b".repeat(16)}.zip`;
+    assert.equal(await call(false, "PUT", archive), 201);
+    assert.ok((await r2.head(`tmp/${archive}`)) !== null, "a read's archive");
+    assert.equal(await call(true, "PUT", lasting), 201);
+    assert.ok(
+      (await r2.head(`packs/${lasting}`)) !== null,
+      "a writing call's pack",
+    );
+    assert.equal(await call(false, "DELETE", lasting), 403);
+    assert.equal(await call(true, "DELETE", lasting), 204);
+    assert.equal(await call(true, "PUT", "r999999/1-x.pack"), 403);
+    await r2.delete(`tmp/${archive}`);
   });
 });

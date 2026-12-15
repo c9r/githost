@@ -14,6 +14,7 @@ import {
 } from "./collab";
 import type {
   Board,
+  RecordProject,
   ColumnChange,
   DecisionPage,
   FileConversation,
@@ -252,15 +253,51 @@ export interface LogEntry {
     | "release"
     | "fork"
     | "suggestion"
-    | "bypass";
+    | "bypass"
+    | "restore"
+    | "expired";
   pull_request?: number;
+  /** The kept tip this update made of its old tip (a force push or deletion), while it's kept
+   *  (docs/api/archived-refs.md); null or absent otherwise. */
+  archived?: string | null;
   /** Whom the agent acted for (provenance), or null. */
   on_behalf_of?: { login: string; id: number | null } | null;
+}
+/** A kept tip (`GET /api/v3/repos/{o}/{r}/archived-refs`, docs/api/archived-refs.md). */
+export interface ArchivedRef {
+  /** refs/archive/<ref without refs/>/<yyyymmddThhmmssZ>[-n] */
+  name: string;
+  ref: string;
+  sha: string;
+  archived_at: string;
+  expires_at: string;
+  /** Who made the update that replaced it, from its ref log row. */
+  archived_by?: {
+    login: string;
+    type: "User" | "Bot";
+    agent_owner?: { login: string } | null;
+  } | null;
+  reason?: "force_push" | "deletion" | "restore";
+}
+/** A page of kept tips, and the `before` cursor of the next page (from the Link header), or null. */
+export interface ArchivedRefs {
+  items: ArchivedRef[];
+  next: string | null;
 }
 export interface Signature {
   name: string;
   email: string;
   at: number;
+}
+/** GET …/tree/commits: each entry's last commit, by name; the commits each named once. */
+export interface TreeCommits {
+  ref: string;
+  commit: string;
+  entries: Record<string, string>;
+  commits: Record<string, Commit>;
+  complete: boolean;
+  /** When `complete` is false: the entries left out last changed before this (ms). */
+  before: number | null;
 }
 export interface Commit {
   oid: string;
@@ -1345,6 +1382,17 @@ export function api(
     },
     /** The organizations the signed-in account belongs to (lib/orgs.ts reads it). */
     myOrgs: () => call<unknown[]>("GET", "/me/orgs"),
+    /** Creates an organization the signed-in person owns (POST /api/orgs; lib/orgs.ts createOrg). */
+    createOrg: (b: {
+      login: string;
+      fullName: string | null;
+      baseRole: "none" | "read" | "write" | "admin";
+      owners: string[];
+    }) =>
+      call<{ login: string; id: number }>("POST", "/orgs", undefined, {
+        ...b,
+        fullName: b.fullName ?? undefined,
+      }),
     /** A GitHub-shaped read from /api/v3 (lib/orgs.ts and other adapters own the shapes). */
     v3: <T>(path: string) => call<T>("GET", `/v3${path}`),
     /** `v3` with the answer's headers, for a list that says it was cut (x-githost-truncated). */
@@ -1624,8 +1672,58 @@ export function api(
     refs: (r: string) => call<Ref[]>("GET", `${repo(r)}/refs`),
     log: (
       r: string,
-      q: { limit?: number | undefined; before?: number | undefined } = {},
+      q: {
+        limit?: number | undefined;
+        before?: number | undefined;
+        /** One ref's updates only (refs/heads/x): a branch's history of tips. */
+        ref?: string | undefined;
+      } = {},
     ) => call<LogEntry[]>("GET", `${repo(r)}/log`, q),
+    /** A page of kept tips (`ref=` one ref's, newest first; `deleted=1`: each deleted ref's latest).
+     *  One call; `next` is the next page's `before`. */
+    archivedRefs: async (
+      r: string,
+      q: {
+        ref?: string | undefined;
+        deleted?: 1 | undefined;
+        before?: string | undefined;
+        per_page?: number | undefined;
+      } = {},
+    ): Promise<ArchivedRefs> => {
+      const { data, headers } = await send<ArchivedRef[] | null>(
+        "GET",
+        `${v3(r)}/archived-refs`,
+        q,
+      );
+      const m = /<([^>]*)>; rel="next"/.exec(headers.get("link") ?? "");
+      const next =
+        m !== null
+          ? new URL(m[1]!, "http://x").searchParams.get("before")
+          : null;
+      return { items: data ?? [], next };
+    },
+    /** Whether a branch exists (`GET …/branches/{branch}`: 404 says no). One call. */
+    branchExists: async (r: string, branch: string): Promise<boolean> => {
+      try {
+        await call<unknown>(
+          "GET",
+          `${v3(r)}/branches/${branch.split("/").map(seg).join("/")}`,
+        );
+        return true;
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return false;
+        throw e;
+      }
+    },
+    /** Put a kept tip back at its ref, or at `ref` (a new branch). 403: the viewer can't push it;
+     *  422: a protected tip whose rule refuses force pushes; 404: unknown or expired; 409: stale. */
+    restoreArchived: (r: string, body: { archive: string; ref?: string }) =>
+      call<{ ref: string; sha: string }>(
+        "POST",
+        `${v3(r)}/archived-refs/restore`,
+        undefined,
+        body,
+      ),
     commits: (
       r: string,
       q: {
@@ -1647,6 +1745,15 @@ export function api(
         limit?: number | undefined;
       },
     ) => call<Tree>("GET", `${repo(r)}/tree`, q),
+    /**
+     * Each entry's last commit, for a folder's listing (docs/api/repositories.md): one bounded walk.
+     * Past its cap `complete` is false, and the entries it didn't reach are absent: each last
+     * changed before `before`.
+     */
+    treeCommits: (
+      r: string,
+      q: { ref?: string | undefined; path?: string | undefined },
+    ) => call<TreeCommits>("GET", `${repo(r)}/tree/commits`, q),
     /** The directory's README, or null when it has none. */
     readme: (
       r: string,
@@ -1683,6 +1790,14 @@ export function api(
         cursor?: number | undefined;
       },
     ) => call<SubjectPage>("GET", `${repo(r)}/conversations`, q),
+    /** Every project, the root first, in path order, at most 100 (docs/api/projects.md): one Repo DO read. */
+    projects: (r: string) =>
+      call<{
+        projects: RecordProject[];
+        next: string | null;
+        truncated: boolean;
+        pending: boolean;
+      }>("GET", `${repo(r)}/projects`),
     /** A project's board (docs/api/record.md): 404 without `issues:` and `board:`, or when `project` names none. */
     board: (r: string, project = "", due?: string) =>
       call<Board>("GET", `${repo(r)}/record/board`, {
@@ -1724,13 +1839,19 @@ export function api(
         "GET",
         `${repo(r)}/conversations/${seg(`file:${path}`)}`,
       ),
-    /** Comment on an issue file: a commit as the caller, beside it. */
-    commentOnFile: (r: string, path: string, markdown: string) =>
+    /** Comment on an issue file: a commit as the caller, beside it. `reach`: how each mentioned agent
+     *  hears it (lib/reach.ts), when the form chose; else the server's defaults. */
+    commentOnFile: (
+      r: string,
+      path: string,
+      markdown: string,
+      reach: Record<string, "now" | "send"> = {},
+    ) =>
       call<{ entry: string; commit: { sha: string } | null }>(
         "POST",
         `${repo(r)}/conversations/${seg(`file:${path}`)}/entries`,
         undefined,
-        { markdown },
+        { markdown, ...(Object.keys(reach).length > 0 ? { reach } : {}) },
       ),
     /**
      * Edit a comment (`markdown`), or delete it (null), on an issue file (`file:<path>`) or a

@@ -1,0 +1,32 @@
+---
+// A person's or an agent's profile as a stranger sees it (signed out): its name, its kind, whom an
+// agent works with, when it joined, and its public repositories, from the reads that answer anyone
+// (GET /users/:u and /users/:u/repos). The full profile's reads (its activity, its sessions, what it
+// holds) are for those signed in. pages/agents/[...name].astro rewrites a stranger here, and the
+// middleware lets a stranger through (middleware.ts profileRead).
+//
+// The not-found page for a login that doesn't exist, or in which the stranger can see nothing (no
+// public repository): its existence isn't theirs to learn, as on an organization's page.
+import AccountRepos from "../../../components/AccountRepos.astro";
+import Time from "../../../components/Time.astro";
+import ProfileLayout from "../../../layouts/ProfileLayout.astro";
+import { loginParam } from "../../../lib/format";
+import { pageParam } from "../../../lib/paging";
+import { loadAccount, loadAccountRepos } from "../../../lib/users";
+
+const login = loginParam(Astro.params.name);
+const { api } = Astro.locals;
+const at = pageParam(Astro.url);
+const [account, repoPage] = await Promise.all([loadAccount(api, login), loadAccountRepos(api, login, "User", at)]);
+if (account === null || account.type === "Organization") return Astro.rewrite("/404");
+if (at === 1 && (repoPage?.total.n ?? 0) === 0) return Astro.rewrite("/404");
+const here = Astro.locals.profileAt ?? Astro.url.pathname;
+const tabs = [{ label: "Overview", href: here, icon: "book" as const, current: true }];
+---
+<ProfileLayout login={account.login} name={account.name} kind={account.type} owner={account.owner} tabs={tabs}>
+  <Fragment slot="facts">
+    {account.createdAt && <><dt>Since</dt><dd><Time at={account.createdAt} /></dd></>}
+  </Fragment>
+  {account.bio && <p class="prose">{account.bio}</p>}
+  <AccountRepos login={account.login} page={repoPage} />
+</ProfileLayout>

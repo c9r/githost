@@ -1,5 +1,5 @@
-// Repository search over DB_ACCOUNTS (projects/platform/notebooks/search.md, S2): the Registry's
-// repos and repo_facts, mirrored, with repos_fts over name and description
+// Repository search over DB_ACCOUNTS (projects/platform/notebooks/search.md, S2): the directory's
+// repos and repo_facts, with repos_fts over name and description
 // (migrations/d1-accounts/0002-repos-fts.sql). One batch (one subrequest): a bounded count and a
 // page. Over the whole directory (a site administrator's search) every query walks an index, at
 // most DIRECTORY_WALK rows (issue admin-repo-search-scans-directory): by recency

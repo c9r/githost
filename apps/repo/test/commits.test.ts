@@ -271,6 +271,32 @@ describe("POST /commits", () => {
     expect(r.message).toMatch(/has moved/);
   });
 
+  it("refuses a commit whose rewritten directories hold more than MAX_DIR_ROWS entries, storing nothing", async () => {
+    const r = await withCollab(async (base) => {
+      const w = world(base);
+      const c = await first(w);
+      // The engine answers a root as wide as the cap allows, plus one.
+      const wide: Rows = Array.from(
+        { length: CommitsOps.MAX_DIR_ROWS + 1 },
+        (_, i) => ["f" + String(i), 0o100644, "e".repeat(40)],
+      );
+      w.roots.set(c.commit, wide);
+      const out = await refused(
+        CommitsOps.commitFiles(w.access, owner(), {
+          branch: "main",
+          expect: c.commit,
+          message: "x\n",
+          edits: [edit("NOTES.md", "n\n")],
+        }),
+      );
+      return { out, puts: w.calls.filter((x) => x.startsWith("put")).length };
+    });
+    expect(r.out.status).toBe(422);
+    expect(r.out.message).toMatch(/20001 entries/);
+    // Only the first commit's pack was stored.
+    expect(r.puts).toBe(1);
+  });
+
   it("starts a new branch only with from, and from only while it doesn't exist", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base);
