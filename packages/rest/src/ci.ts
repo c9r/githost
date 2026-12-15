@@ -127,7 +127,8 @@ const UNKEPT_FILTERS = ["check_name", "status", "app_id"] as const;
 /**
  * `GET /repos/:owner/:repo/commits/:ref/check-runs`: the newest check run of each name at a commit
  * (GitHub's `filter=latest`, its default), named by sha or by branch. A page of them in GitHub's
- * envelope; `total_count` counts this page's runs, and a next page is the Link header's. 4 calls:
+ * envelope; `total_count` is the commit's count, Repo's with the page, and a next page is the
+ * Link header's. 4 calls:
  * the repository, a branch's tip, the runs, their creators' names.
  */
 export async function listCheckRuns(
@@ -167,7 +168,7 @@ export async function listCheckRuns(
   };
   return {
     body: {
-      total_count: page.items.length,
+      total_count: page.total,
       check_runs: page.items.map((c) => checkRunShape(s, c)),
     },
     next: page.next === null ? null : cursorOf("id", page.next),

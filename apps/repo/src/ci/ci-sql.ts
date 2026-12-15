@@ -457,6 +457,25 @@ function selectChecksAt(
     .map((r) => fromCheckRow(repoId, r, retention));
 }
 
+/** The most check runs a commit's count walks (countChecksAt). */
+const MAX_COUNTED_CHECKS = 5000;
+
+/**
+ * How many check runs count at `head` (the newest per name), up to MAX_COUNTED_CHECKS: one walk of
+ * ci_check_latest's primary key, bounded whatever the commit holds. Reported runs are capped at
+ * 1000 a commit (ci-ops.ts) and a workflow's jobs by its run, so the cap isn't reached in
+ * practice; past it the count says MAX_COUNTED_CHECKS.
+ */
+function countChecksAt(sql: SqlStorage, head: Repo.Oid): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM ci_check_latest WHERE head_oid = ? LIMIT ?)",
+      head,
+      MAX_COUNTED_CHECKS,
+    )
+    .one().n;
+}
+
 /**
  * The newest check run per name at `head`, failing first, then pending, then passing, each by name,
  * after (`rank`, `name`): ci_check_latest_rank's order, so a page is one index range.
@@ -693,13 +712,11 @@ function selectRollup(
       oid,
     )
     .toArray()
-    .map(
-      (r): Ci.CheckCount => ({
-        status: r.status,
-        conclusion: r.conclusion,
-        count: r.n,
-      }),
-    );
+    .map((r): Ci.CheckCount => ({
+      status: r.status,
+      conclusion: r.conclusion,
+      count: r.n,
+    }));
   const statusCounts = sql
     .exec<{ state: Ci.StatusState; n: number }>(
       "SELECT s.state AS state, COUNT(*) AS n FROM ci_status_latest l " +
@@ -872,6 +889,8 @@ export {
   updateCheck,
   selectChecksAt,
   selectChecksByState,
+  countChecksAt,
+  MAX_COUNTED_CHECKS,
   commitStates,
   MAX_COMBINED,
   insertStatus,

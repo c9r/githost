@@ -49,13 +49,19 @@ async function updateCheck(
   ).json<Ci.CheckVal>();
 }
 
-/** `GET /ci/commits/:oid/checks`: the newest check run per name at a commit, by name. */
+/** A page of a commit's check runs, with how many count there in all. */
+type CheckPage = Repo.Page<Ci.CheckVal> & { readonly total: number };
+
+/**
+ * `GET /ci/commits/:oid/checks`: the newest check run per name at a commit, by name, with their
+ * count.
+ */
 async function listChecks(
   access: CollabAccess,
   repoId: number,
   oid: Repo.Oid,
   q: CheckListParams,
-): Promise<Repo.Page<Ci.CheckVal>> {
+): Promise<CheckPage> {
   const params = query({
     cursor: q.cursor ?? null,
     limit: q.limit ?? null,
@@ -68,7 +74,7 @@ async function listChecks(
       "GET",
       "/ci/commits/" + seg(oid) + "/checks" + params,
     )
-  ).json<Repo.Page<Ci.CheckVal>>();
+  ).json<CheckPage>();
 }
 
 /** `GET /ci/states`: each commit's rolled-up state, in the order asked (at most 100 commits). */
@@ -507,7 +513,7 @@ interface JobListParams extends Repo.PageParams {
   readonly attempt?: number | undefined;
 }
 
-export type { CheckListParams, JobListParams, RerunWhich };
+export type { CheckListParams, CheckPage, JobListParams, RerunWhich };
 export {
   getRetention,
   setRetention,

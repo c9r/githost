@@ -1119,7 +1119,7 @@ function fakeCi(s: Sent): Answer | undefined {
       path: "/ci/checks",
       body: { headOid: listed[1], name: "test" },
     });
-    return { status: 200, body: { items: [one?.body], next: "3" } };
+    return { status: 200, body: { items: [one?.body], next: "3", total: 2 } };
   }
   if (s.method === "POST" && s.path === "/ci/checks")
     return {
