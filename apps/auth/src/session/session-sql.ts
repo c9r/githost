@@ -7,12 +7,14 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type * as Inbound from "@githost/lib/inbound";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/session/0001-initial.sql";
+import migration0002 from "../../migrations/session/0002-renewed-by.sql";
 import type * as Budget from "../budget/budget.ts";
 import * as Session from "./session.ts";
 
 /** The session aspect's migrations, spread into the Domain's list. Append only. */
 const sessionMigrations: readonly Migration[] = [
   { aspect: "session", version: 1, name: "initial", sql: migration0001 },
+  { aspect: "session", version: 2, name: "renewed-by", sql: migration0002 },
 ];
 
 const COLUMNS =
@@ -47,6 +49,23 @@ function selectSession(
     )
     .toArray()[0];
   return row === undefined ? undefined : Session.fromRow(row);
+}
+
+/** The session that renewed `ref` (its `renews` is ref's id): the newest, if more than one did. */
+function selectRenewedBy(
+  sql: SqlStorage,
+  ref: Session.Ref,
+): Session.RenewedBy | null {
+  return (
+    sql
+      .exec<Session.RenewedBy>(
+        "SELECT id, startedAt, startedBy FROM Session WHERE accountId = ? AND renews = ? " +
+          "ORDER BY startedAt DESC LIMIT 1",
+        ref.accountId,
+        ref.id,
+      )
+      .toArray()[0] ?? null
+  );
 }
 
 /** The agent's live session (starting, running or asleep): at most one. */
@@ -681,6 +700,7 @@ export type {
   SessionPruned as Pruned,
 };
 export {
+  selectRenewedBy,
   sessionMigrations as migrations,
   advanceMoveSeq,
   clearGuide,
