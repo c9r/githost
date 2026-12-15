@@ -2,7 +2,9 @@
 // claimed a login and stopped before linking its identity holds that login with its join key
 // (signin-flow.ts join). The same identity's next join takes it over; one nobody comes back for is
 // freed here once it's JOIN_WINDOW_MS old, so no name is held forever. Each run takes at most
-// SWEEP_BATCH stale joins: 2 subrequests, whatever is waiting.
+// SWEEP_BATCH stale joins: 2 subrequests, whatever is waiting. The cron runs it every minute, so a
+// backlog drains at SWEEP_BATCH a minute (6,000 an hour), and an empty run is one D1 statement.
+// Faster is a setting: a larger batch (up to the directory's 100 keys a release) or more runs.
 //
 // The joins rows go first, in one statement: a join that starts again meanwhile either stamped
 // its row before (so it isn't stale, and isn't taken) or finds none and gets a fresh key, which

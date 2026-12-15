@@ -384,7 +384,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "session",
     method: "POST",
     path: "/session",
-    accepts: [principal],
+    accepts: [principal, service(FRONTS, "session")],
     subrequests: 2,
     summary:
       "Start the agent's session (mayRun: an administrator, its person owner or its chain): the owner's /runners/pick, then RunnerQueue's enqueue.",
@@ -393,7 +393,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "session",
     method: "DELETE",
     path: "/session",
-    accepts: [principal],
+    accepts: [principal, service(FRONTS, "session")],
     subrequests: 2,
     summary:
       "Stop it: RunnerQueue's stop job. Its grant version reaches its home Tenant (1) first, so the stop bites on the agent's next request.",
@@ -402,7 +402,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "session",
     method: "PUT",
     path: "/session/goal",
-    accepts: [principal],
+    accepts: [principal, service(FRONTS, "session")],
     subrequests: 1,
     summary: "Set or clear its goal, with a message: RunnerQueue's wake.",
   },
@@ -410,7 +410,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "session",
     method: "PUT",
     path: "/session/role",
-    accepts: [principal],
+    accepts: [principal, service(FRONTS, "session")],
     subrequests: 1,
     summary: "Set or clear its guide: RunnerQueue's wake.",
   },
@@ -418,7 +418,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "session",
     method: "POST",
     path: "/session/wake",
-    accepts: [principal],
+    accepts: [principal, service(FRONTS, "session")],
     subrequests: 1,
     summary:
       "Wake the agent's asleep session now (mayRun): RunnerQueue's wake. Renew is POST /session with `fresh`.",
@@ -485,7 +485,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "usage",
     method: "POST",
     path: "/session/usage",
-    accepts: [principal],
+    accepts: [principal, service(FRONTS, "session")],
     subrequests: 1,
     summary:
       "The agent itself reports its turns' usage on a session: each turn once (a retry counts once), priced, and spent from its budget. The turn that spends the budget tells its creator's Inbox (1), once.",
