@@ -2,7 +2,7 @@
 // the caller's seal on the one RepoService call, what only api checks (401 before any call, a
 // part's length), and RepoService's answer passed on as it came (409 here).
 import { describe, expect, it } from "vitest";
-import { fakeWorld } from "./fakes.ts";
+import { claimAt, fakeWorld } from "./fakes.ts";
 import { call } from "./http.ts";
 
 const ID = "00000000-0000-4000-8000-000000000001";
@@ -47,6 +47,48 @@ describe("imports", () => {
         `POST /imports/acceptance/pin/${ID}/complete`,
       ]),
     );
+    for (const s of sent)
+      expect(await claimAt(s, "repo")).toEqual({
+        iss: "api",
+        purpose: "imports",
+        acting: "on",
+      });
+  });
+
+  it("keeps the owner form for a repository named imports", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const started = await call(w, "POST", "/api/repos/acme/imports/imports", {
+      auth,
+    });
+    expect(started.status).toBe(201);
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo-service")
+        .map((s) => s.method + " " + s.path),
+    ).toEqual(["POST /imports/acme/imports"]);
+  });
+
+  it("answers 413 for a part over 64 MiB and 405 for a method a route doesn't take, before any call", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const big = await call(w, "PUT", `/api/repos/pin/imports/${ID}/parts/1`, {
+      auth,
+      raw: "x",
+      headers: { "content-length": String((64 << 20) + 1) },
+    });
+    expect(big.status).toBe(413);
+    expect(
+      (await call(w, "GET", "/api/repos/pin/imports", { auth })).status,
+    ).toBe(405);
+    expect(
+      (
+        await call(w, "DELETE", `/api/repos/pin/imports/${ID}/complete`, {
+          auth,
+        })
+      ).status,
+    ).toBe(405);
+    expect(w.sent.filter((s) => s.to === "repo-service")).toEqual([]);
   });
 
   it("refuses a stranger 401 before any call, and a part without its length 411", async () => {

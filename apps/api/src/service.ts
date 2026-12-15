@@ -17,16 +17,16 @@ import * as CodeOps from "./rest/code-ops.ts";
 import * as ProvenanceOps from "./rest/provenance-ops.ts";
 import * as RecordOps from "./rest/record-ops.ts";
 import { importsRoute } from "./rest/imports-ops.ts";
-
-/** An import's id (repo's imports.ts IMPORT_ID). */
-const IMPORT_ID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
 import * as RunnerOps from "./runner/runner-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
+
+/** An import's id (repo's imports.ts IMPORT_ID). */
+const IMPORT_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 type ApiRouting = Routing<Bindings>;
 

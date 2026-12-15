@@ -19,8 +19,14 @@ import { callerOf, WRITE_METER, type RestCall } from "./rest-ops.ts";
 /** A part's most bytes (repo's imports.ts PART): checked here too, before anything is sent. */
 const PART = 64 << 20;
 
+/** complete's body at most: 10,000 parts' {partNumber, etag} and 5,000 updates fit well under it. */
+const MAX_COMPLETE = 2 << 20;
+
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+
+const notAllowed = (): HttpError =>
+  new HttpError({ status: 405, type: "method", message: "Method Not Allowed" });
 
 /** The caller's access to RepoService's imports: 401 for a stranger. */
 async function access(call: RestCall): Promise<ImportsClient.ImportsAccess> {
@@ -56,7 +62,7 @@ async function importsRoute(
   const { method } = call.request;
   const [id, what, n] = rest;
   if (id === undefined) {
-    if (method !== "POST") throw notFound();
+    if (method !== "POST") throw notAllowed();
     return json(
       await ImportsClient.start(await access(call), owner, name),
       201,
@@ -78,7 +84,13 @@ async function importsRoute(
       const length = call.request.headers.get("content-length") ?? "";
       const bytes = /^\d{1,11}$/.test(length) ? Number(length) : NaN;
       const body = call.request.body;
-      if (body === null || !(bytes > 0 && bytes <= PART))
+      if (bytes > PART)
+        throw new HttpError({
+          status: 413,
+          type: "too-large",
+          message: `a part is at most ${String(PART)} bytes`,
+        });
+      if (body === null || !(bytes > 0))
         throw new HttpError({
           status: 411,
           type: "length-required",
@@ -96,17 +108,20 @@ async function importsRoute(
         ),
       );
     }
-    throw notFound();
+    throw notAllowed();
   }
-  if (what === "complete" && rest.length === 2 && method === "POST") {
+  if (what === "complete" && rest.length === 2) {
+    if (method !== "POST") throw notAllowed();
+    const declared = Number(call.request.headers.get("content-length") ?? 0);
+    const text = declared > MAX_COMPLETE ? "" : await call.request.text();
+    if (declared > MAX_COMPLETE || text.length > MAX_COMPLETE)
+      throw new HttpError({
+        status: 413,
+        type: "too-large",
+        message: `complete's body is at most ${String(MAX_COMPLETE)} bytes`,
+      });
     const a = await access(call);
-    const answer = await ImportsClient.complete(
-      a,
-      owner,
-      name,
-      id,
-      await call.request.text(),
-    );
+    const answer = await ImportsClient.complete(a, owner, name, id, text);
     return new Response(answer.body, {
       status: answer.status,
       headers: { "Content-Type": "application/json" },
