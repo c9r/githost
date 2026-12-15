@@ -330,8 +330,33 @@ async function uploadSummary(
   await response.body?.cancel();
 }
 
+/**
+ * The runner's artifact reads for download-artifact, on its dispatch's claims, passed on to
+ * RepoService: `rest` is `/runs/:runId/artifacts` (its run's list) or `/artifacts/:id/zip` (one
+ * ZIP, streamed). One subrequest (RepoService makes at most 2).
+ */
+async function runnerArtifactRead(
+  access: CiServiceAccess,
+  repoId: number,
+  dispatchId: string,
+  rest: string,
+): Promise<WorkersResponse> {
+  const response = await fetchDomainStream(
+    access.RepoService,
+    "https://repo/ci/" +
+      String(repoId) +
+      "/dispatches/" +
+      encodeURIComponent(dispatchId) +
+      rest,
+    { method: "GET", headers: formatAuthorization(access.token) },
+  );
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  return response;
+}
+
 export type { CiServiceAccess, CiServiceReadAccess, RunLogsDownload };
 export {
+  runnerArtifactRead,
   uploadSummary,
   artifactUploadCall,
   downloadArtifact,

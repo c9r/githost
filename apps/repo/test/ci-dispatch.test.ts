@@ -2772,6 +2772,42 @@ describe("artifacts", () => {
     expect(zip.status, await zip.clone().text()).toBe(200);
     expect(zip.headers.get("content-length")).toBe(String(bytes.length));
     expect(await zip.text()).toBe(bytes);
+    // download-artifact, on the dispatch's claims: its run's list, and the ZIP.
+    const runs = await service(
+      w,
+      "GET",
+      "/dispatches/" + r.id + "/runs/" + String(r.runId) + "/artifacts",
+      r.seal,
+    );
+    expect(runs.status, await runs.clone().text()).toBe(200);
+    expect(await runs.json()).toEqual({
+      artifacts: [
+        { id: s.artifactId, name: "dist", size: bytes.length, digest: "" },
+      ],
+    });
+    const runnerZip = await service(
+      w,
+      "GET",
+      "/dispatches/" + r.id + "/artifacts/" + String(s.artifactId) + "/zip",
+      r.seal,
+    );
+    expect(runnerZip.status, await runnerZip.clone().text()).toBe(200);
+    expect(await runnerZip.text()).toBe(bytes);
+    // Not another run's.
+    expect(
+      (
+        await service(
+          w,
+          "GET",
+          "/dispatches/" +
+            r.id +
+            "/runs/" +
+            String(r.runId + 1000) +
+            "/artifacts",
+          r.seal,
+        )
+      ).status,
+    ).toBe(403);
     // A stranger can't read a private repository's artifacts.
     expect(
       (

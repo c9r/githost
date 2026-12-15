@@ -1236,6 +1236,19 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     /^\/ci\/\d+\/dispatches\/[^/]+\/jobs\/\d+\/summary$/.test(s.path)
   )
     return { status: 201, body: null };
+  if (
+    s.method === "GET" &&
+    /^\/ci\/\d+\/dispatches\/[^/]+\/runs\/\d+\/artifacts$/.test(s.path)
+  )
+    return {
+      status: 200,
+      body: { artifacts: [{ id: 12, name: "dist", size: 4, digest: "" }] },
+    };
+  if (
+    s.method === "GET" &&
+    /^\/ci\/\d+\/dispatches\/[^/]+\/artifacts\/\d+\/zip$/.test(s.path)
+  )
+    return { status: 200, body: null, text: "PK artifact" };
   if (s.method === "GET" && /^\/ci\/\d+\/artifacts\/\d+\/zip$/.test(s.path))
     return { status: 200, body: null, text: "PK artifact" };
   // A running job's live part, on its dispatch's claims: counted and stored, 204.
