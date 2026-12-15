@@ -373,19 +373,14 @@ function withStates(
     };
     const x = r.schema["x-githost"];
     const cols = isObject(x) ? x["columns"] : undefined;
-    if (
-      renamed !== undefined &&
-      isObject(x) &&
-      isObject(cols) &&
-      renamed.from in cols
-    )
+    if (renamed !== undefined && isObject(x) && isObject(cols))
       schema["x-githost"] = {
         ...x,
+        // A leftover look under the new name (not a state until now) gives way to the column's own.
         columns: Object.fromEntries(
-          Object.entries(cols).map(([k, v]) => [
-            k === renamed.from ? renamed.to : k,
-            v,
-          ]),
+          Object.entries(cols).flatMap(([k, v]) =>
+            k === renamed.to ? [] : [[k === renamed.from ? renamed.to : k, v]],
+          ),
         ),
       };
     return JSON.stringify(schema, null, 2) + "\n";
@@ -398,9 +393,12 @@ function withStates(
   );
   const cols = doc.getIn(["x-githost", "columns"]);
   if (renamed !== undefined && isMap(cols)) {
-    const pair = cols.items.find(
-      (it) => isScalar(it.key) && it.key.value === renamed.from,
-    );
+    // Keys compared as text: YAML reads `1:` as a number. A leftover look under the new name gives
+    // way to the column's own, so the map never holds the key twice.
+    const named = (it: (typeof cols.items)[number], name: string) =>
+      isScalar(it.key) && String(it.key.value) === name;
+    cols.items = cols.items.filter((it) => !named(it, renamed.to));
+    const pair = cols.items.find((it) => named(it, renamed.from));
     if (pair !== undefined && isScalar(pair.key)) pair.key.value = renamed.to;
   }
   return doc.toString({ flowCollectionPadding: false, lineWidth: 0 });
