@@ -19,6 +19,7 @@ interface Env {
   readonly RUNNER: string;
   readonly AGENTS: string;
   readonly TOKENS: string;
+  readonly SESSIONS: string;
 }
 
 const json = (body: string): Response =>
@@ -44,6 +45,8 @@ export class AccountDomain {
     if (tokens !== undefined) return tokens;
     const agents = await agentRoutes(this, request.method, path, request);
     if (agents !== undefined) return agents;
+    const sessions = sessionRoutes(this, request.method, path);
+    if (sessions !== undefined) return sessions;
     const plan = planRoutes(this, request.method, path);
     if (plan !== undefined) return plan;
     if (request.method === "GET" && path === "/")
@@ -442,3 +445,29 @@ export default {
     return new Response("not in the mock", { status: 404 });
   },
 };
+
+/** An agent's sessions, transcripts and budget: builder-1's (SESSIONS); any other agent has none. */
+function sessionRoutes(
+  at: AccountDomain,
+  method: string,
+  path: string,
+): Response | undefined {
+  const fixture = record(JSON.parse(at.env.SESSIONS));
+  if (at.name !== fixture.account) return undefined;
+  const byId = record(fixture.byId);
+  const notFound = () => refused(404, "no-session", "Not Found");
+  if (method === "GET" && path.startsWith("/session/")) {
+    const one = byId[decodeURIComponent(path.slice("/session/".length))];
+    return one === undefined ? notFound() : json(JSON.stringify(one));
+  }
+  if (method === "GET" && path.startsWith("/transcripts/")) {
+    const id = decodeURIComponent(path.slice("/transcripts/".length));
+    if (byId[id] === undefined) return notFound();
+    return json(
+      JSON.stringify({ from: 0, text: "", next: null, final: id === "s1" }),
+    );
+  }
+  if (method === "GET" && path === "/budget")
+    return json(JSON.stringify(fixture.budget));
+  return undefined;
+}

@@ -11,6 +11,8 @@ import { CREDENTIAL_FIXTURES } from "@githost/auth/fixtures/credential";
 import { ACCOUNT_FIXTURES } from "@githost/auth/fixtures/account";
 import { RUNNER_FIXTURES } from "@githost/auth/fixtures/runner";
 import { AGENTS_FIXTURES } from "@githost/auth/fixtures/agents";
+import { SESSION_FIXTURES } from "@githost/auth/fixtures/session";
+import type * as Session from "@githost/auth/session";
 import type * as Agents from "@githost/auth/agents";
 import type * as Runner from "@githost/auth/runner";
 import type * as Account from "@githost/auth/account";
@@ -154,6 +156,66 @@ function tokens(): {
 }
 
 /**
+ * ada/builder-1's sessions (its Account, a<AGENT+1>), from auth's by-id fixture: s2 running on
+ * ada's laptop runner (r1) on atlas's issue 3, renewing s1, which ended; s2's transcript is
+ * empty so far. Its budget is auth's fixture's.
+ */
+function sessions(): {
+  readonly account: string;
+  readonly byId: Record<string, Session.Detail>;
+  readonly budget: unknown;
+} {
+  const base = SESSION_FIXTURES.sessionById.answer;
+  const at = Date.UTC(2026, 11, 9, 10, 0, 0);
+  const s1: Session.Detail = {
+    ...base,
+    id: "s1",
+    state: "ended",
+    since: at - 3_600_000,
+    startedAt: at - 7_200_000,
+    startedBy: 101,
+    goalSetBy: 101,
+    goalSetAt: at - 7_200_000,
+    endedAt: at - 3_600_000,
+    endedWhy: "renewed",
+    endedBy: 101,
+    renewedBy: { id: "s2", startedAt: at - 3_600_000, startedBy: 101 },
+  };
+  const s2: Session.Detail = {
+    ...base,
+    id: "s2",
+    state: "running",
+    since: at - 3_600_000,
+    startedAt: at - 3_600_000,
+    startedBy: 101,
+    goal: { repo: "acceptance/atlas", number: 3 },
+    goalSetBy: 101,
+    goalSetAt: at - 3_600_000,
+    renews: "s1",
+    usage: {
+      activity: "working",
+      activitySince: at - 60_000,
+      activityAt: at - 60_000,
+      models: [
+        {
+          model: "claude-opus-5-5",
+          uncached: 50_000,
+          cached: 120_000,
+          output: 3_100,
+          cacheCreation: 8_000,
+          cacheRead: 120_000,
+        },
+      ],
+    },
+  };
+  return {
+    account: `a${String(AGENT + 1)}`,
+    byId: { s1, s2 },
+    budget: SESSION_FIXTURES.budgetView.answer,
+  };
+}
+
+/**
  * The agents the stand-in's owners have, from auth's fixtures of listing and creating one: ada's
  * builder-1 (live, as the directory has it) and old-bot (revoked), the acceptance org's scout;
  * and the answer a create takes its shape from (its token, shown once).
@@ -214,6 +276,7 @@ export function mockAuth(signIn: Service.SignInInfo): WorkerOptions {
         RUNNER: { type: "text", value: JSON.stringify(runner()) },
         AGENTS: { type: "text", value: JSON.stringify(agents()) },
         TOKENS: { type: "text", value: JSON.stringify(tokens()) },
+        SESSIONS: { type: "text", value: JSON.stringify(sessions()) },
         OPENED: {
           type: "text",
           value: JSON.stringify({

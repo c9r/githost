@@ -12,47 +12,44 @@ import StateLabel from "../../../../components/StateLabel.astro";
 import Time from "../../../../components/Time.astro";
 import Transcript from "../../../../islands/Transcript.tsx";
 import Layout from "../../../../layouts/Layout.astro";
-import { ApiError } from "../../../../lib/api";
+import { HttpError } from "@githost/lib/http-error";
+import { sessionPage, type SessionPage } from "../../../../lib/account/sessions";
 import { agentPath, agentsPath, blobPath, loginParam, issuePath, treePath, runnersPath, sessionPath, sessionsPath, span } from "../../../../lib/format";
-import { flash, load } from "../../../../lib/page";
+import { flash } from "../../../../lib/page";
 import { issueFilePath } from "../../../../lib/record";
-import { endedWords, failedWhy, budgetWords, goalWords, listRunners, usageWords, loadSessions, readTranscript, shownState, transcriptApi, type Runner } from "../../../../lib/sessions";
+import { endedWords, failedWhy, budgetWords, goalWords, usageWords, shownState } from "../../../../lib/sessions";
 import { anchor, parse } from "../../../../lib/transcript";
 import { sessionActs } from "../../../../lib/acts";
 import Icon from "../../../../components/Icon.astro";
-import { loadAccount } from "../../../../lib/users";
 
 const name = loginParam(Astro.params.name);
 const id = Astro.params.id!;
-const { api, me } = Astro.locals;
+const { services, me } = Astro.locals;
 const offset = Math.max(0, Number(Astro.url.searchParams.get("offset") ?? 0) || 0);
-const data = await load(Astro, () => Promise.all([loadSessions(api, name), readTranscript(api, name, id, offset), api.activity(name, { last: 50, limit: 50 }), loadAccount(api, name)]));
-if (data instanceof Response) return data;
-const [sess, page, feed, account] = data;
-const s = sess?.sessions.find((x) => x.id === id);
-if (sess === null || s === undefined) return Astro.rewrite("/404");
-const owner = account?.owner ?? null;
-let runners: Runner[] = [];
-if (owner !== null) {
-  try {
-    runners = await listRunners(api, owner === me?.name ? null : owner);
-  } catch (e) {
-    if (!(e instanceof ApiError) || e.status >= 500) throw e;
-  }
+let read: SessionPage;
+try {
+  read = await sessionPage(services, name, id, offset);
+} catch (e) {
+  if (e instanceof HttpError && (e.status === 403 || e.status === 404)) return Astro.rewrite("/404");
+  throw e;
 }
-const runner = runners.find((r) => r.id === s.runner)?.name ?? null;
+const s = read.session;
+const owner = read.agent.owner;
+const runner = read.runners.find((r) => r.id === s.runner)?.name ?? null;
 const isLive = s.state !== "ended";
-const isCurrent = sess.compact.session === s.id;
+// An agent has one live session: a live one is its current one.
+const isCurrent = isLive;
 // The agent's budget is the agent's: it shows on its live session only.
-const budget = isLive && isCurrent ? sess.budget : null;
+const budget = read.budget;
 const state = shownState(s, budget);
 const canAct = me?.name !== name && isLive && isCurrent;
 const limited = budget !== null && budget.budget !== null;
-const newer = sess.sessions.find((x) => x.renews === s.id);
-const older = s.renews !== null ? sess.sessions.find((x) => x.id === s.renews) : undefined;
-const resumedFrom = s.resumes !== null ? sess.sessions.find((x) => x.id === s.resumes) : undefined;
+const newer = read.renewedBy ?? undefined;
+const older = read.older;
+const resumedFrom = read.resumedFrom;
 const here = sessionPath(name, id);
-const acts = sessionActs(feed.events, { id, start: s.startedAt, end: s.endedAt, url: here });
+const acts = sessionActs([...read.events], { id, start: s.startedAt, end: s.endedAt, url: here });
+const page = read.transcript;
 // The line each act follows, where the first page reaches it (the island places the rest).
 const lineOf = new Map<string, number>();
 if (offset === 0) for (const [n, as] of anchor(parse(page.text).rows, acts)) for (const a of as) lineOf.set(a.key, n);
@@ -121,7 +118,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
       {page.text === "" && !isLive && offset === 0 ? (
         <Blankslate icon="history" title="No transcript" level={3}>This session sent no transcript. A runner keeps one when <code>transcripts</code> is <code>keep</code>, the default for sessions githost starts.</Blankslate>
       ) : (
-        <Transcript client:load agent={name} session={id} page={here} api={transcriptApi(name, id)} start={s.startedAt} end={s.endedAt} state={state} text={page.text} next={page.next} bytes={page.bytes} complete={page.complete} acts={acts} turns={s.usage?.turns ?? 0} />
+        <Transcript client:load agent={name} session={id} page={here} api={`/-/read/transcript?${new URLSearchParams({ agent: name, session: id })}`} start={s.startedAt} end={s.endedAt} state={state} text={page.text} next={page.next} bytes={page.end} complete={page.final} acts={acts} turns={s.usage?.turns ?? 0} />
       )}
     </section>
   </div>
