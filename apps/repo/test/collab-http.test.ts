@@ -14,6 +14,7 @@ import type * as Reach from "../src/tenant/reach/reach.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import { CI_FIXTURES } from "./fixtures/ci.ts";
 import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
+import { COMMITS_FIXTURES } from "./fixtures/commits.ts";
 import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -449,6 +450,7 @@ describe("the collab fixtures, replayed against the Domain", () => {
   for (const f of [
     ...Object.values(COLLAB_FIXTURES),
     ...Object.values(CI_FIXTURES),
+    ...Object.values(COMMITS_FIXTURES),
   ]) {
     it(f.name, async () => {
       const stub = await world();
