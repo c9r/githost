@@ -4,8 +4,12 @@
 import { createExecutionContext, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import worker from "../src/index";
+import { envWith } from "./env-with";
 
-const bound = {
+const bound: {
+  idFromName(name: string): unknown;
+  get(id: unknown): { fetch(req: Request): Promise<Response> };
+} = {
   idFromName: (name: string) => name,
   get: () => ({
     fetch: () => Promise.resolve(new Response("engine", { status: 200 })),
@@ -21,7 +25,7 @@ describe("/internal/ with the EngineDomain binding", () => {
     it(`GET ${path} is 404`, async () => {
       const res = await worker.fetch(
         new Request(`http://h${path}`),
-        { ...env, EngineDomain: bound },
+        envWith({ EngineDomain: bound }),
         createExecutionContext(),
       );
       expect(res.status).toBe(404);
