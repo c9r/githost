@@ -55,9 +55,9 @@ const ACCOUNT_ROUTES: readonly AuthRoute[] = [
     method: "POST",
     path: "/",
     accepts: [service(["auth"], "create")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Construct the account (auth's create, after the directory claim). Calls the Tenant's POST / first: an external resource goes first.",
+      "Construct the account (auth's create, after the directory claim). External resources go first: the Tenant's POST / (people and organizations; an agent's home is its owner's Tenant), then its Inbox's POST /, both S(auth, \"construct\").",
   },
   {
     aspect: "account",
@@ -404,9 +404,9 @@ const ACCOUNT_ROUTES: readonly AuthRoute[] = [
     method: "POST",
     path: "/session/moved",
     accepts: [service(["auth"], "runner-queue/moved")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "A runner moved the session (githost-session-moved): applied if its seq is newer.",
+      "A runner moved the session (githost-session-moved): applied if its seq is newer. A move to asleep tells the agent's Inbox (POST /asleep).",
   },
   {
     aspect: "session",
