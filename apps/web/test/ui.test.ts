@@ -1683,8 +1683,9 @@ void describe("server rendering", () => {
     const page = await res.text();
     assert.match(page, /No commits yet/);
     assert.doesNotMatch(page, /No README yet/);
-    // identify, the unread count, the repository (2), refs (2), log, pulls: no README or record.
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "8");
+    // identify, the unread count, the repository (2), who is added directly, refs (2), log, pulls:
+    // no README or record.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "9");
   });
 
   void test("/tree at the root is Code's front page; in a folder, its entries under its latest commit", async () => {
