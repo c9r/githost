@@ -1,7 +1,8 @@
 // The Tenant's retention (design/tenant.md, `retention/prune`): the feed keeps 90 days, the review
-// index drops what closed more than 90 days ago, and rejected events go with the feed's window. One
-// prune is a page of each in one transaction, with no call; a full page queues the next at once,
-// and otherwise the next runs a day later while anything prunable remains.
+// index drops what closed more than 90 days ago, and rejected events go with the feed's window.
+// Pruning goes in bounded steps, however much a day wrote: one step deletes at most PRUNE_PAGE rows
+// of each table in one transaction, with no call. A full page queues the next step at once, and
+// one that comes up short leaves the next look a day away while anything prunable remains.
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as FeedSql from "../feed/feed-sql.ts";
@@ -35,7 +36,7 @@ function written(context: Tenant.Context, now: number): void {
     arm(context, now + PRUNE_EVERY_MS);
 }
 
-/** `retention/prune`: clear the mark, prune a page of each, and queue the next. One transaction. */
+/** `retention/prune`, one step: clear the mark, prune a page of each, and queue the next. */
 function prune(context: Tenant.Context, now: number): void {
   const { sql } = context;
   context.storage.transactionSync(() => {
