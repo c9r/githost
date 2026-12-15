@@ -7,6 +7,8 @@ import migration0001 from "../../../migrations/views/0001-views.sql";
 import migration0002 from "../../../migrations/views/0002-received.sql";
 import migration0003 from "../../../migrations/views/0003-received-limits.sql";
 import migration0004 from "../../../migrations/views/0004-received-grants.sql";
+import migration0005 from "../../../migrations/views/0005-actor-feed.sql";
+import type * as Feed from "../feed/feed.ts";
 import type * as Reach from "../reach/reach.ts";
 import type * as Views from "./views.ts";
 
@@ -15,6 +17,7 @@ const viewsMigrations: readonly Migration[] = [
   { aspect: "views", version: 2, name: "received", sql: migration0002 },
   { aspect: "views", version: 3, name: "received-limits", sql: migration0003 },
   { aspect: "views", version: 4, name: "received-grants", sql: migration0004 },
+  { aspect: "views", version: 5, name: "actor-feed", sql: migration0005 },
 ];
 
 // ---- a home's sources ----
@@ -405,6 +408,89 @@ function selectGrants(
     .toArray();
 }
 
+// ---- an agent's activity, at its home ----
+
+/** An event the agent acted in at `tenantId`, kept once by (tenant, seq). */
+function putActed(
+  sql: SqlStorage,
+  accountId: number,
+  tenantId: number,
+  e: Feed.Item,
+): void {
+  sql
+    .exec(
+      "INSERT INTO actor_feed (account_id, tenant_id, seq, at, repo_id, kind, payload, " +
+        "subject_kind, subject_id, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT (account_id, tenant_id, seq) DO NOTHING RETURNING seq",
+      accountId,
+      tenantId,
+      e.seq,
+      e.at,
+      e.repoId,
+      e.kind,
+      JSON.stringify(e.payload),
+      e.subject?.kind ?? null,
+      e.subject?.id ?? null,
+      e.title,
+    )
+    .toArray();
+}
+
+type ActedRow = {
+  readonly tenantId: number;
+  readonly seq: number;
+  readonly at: number;
+  readonly repoId: number;
+  readonly kind: string;
+  readonly payload: string;
+  readonly subjectKind: string | null;
+  readonly subjectId: string | null;
+  readonly title: string | null;
+};
+
+/**
+ * The account's activity at or after `since`, before `before` (at, tenant, seq; null: the newest),
+ * newest first, at most `limit`: one index.
+ */
+function selectActed(
+  sql: SqlStorage,
+  accountId: number,
+  since: number,
+  before: readonly [number, number, number] | null,
+  limit: number,
+): ActedRow[] {
+  return sql
+    .exec<ActedRow>(
+      "SELECT tenant_id AS tenantId, seq, at, repo_id AS repoId, kind, payload, " +
+        "subject_kind AS subjectKind, subject_id AS subjectId, title FROM actor_feed " +
+        "WHERE account_id = ? AND at >= ?" +
+        (before === null ? "" : " AND (at, tenant_id, seq) < (?, ?, ?)") +
+        " ORDER BY at DESC, tenant_id DESC, seq DESC LIMIT ?",
+      accountId,
+      since,
+      ...(before ?? []),
+      limit,
+    )
+    .toArray();
+}
+
+/** Prune activity from before `cutoff`, oldest first, at most `limit` rows. How many went. */
+function pruneActed(sql: SqlStorage, cutoff: number, limit: number): number {
+  return sql
+    .exec(
+      "DELETE FROM actor_feed WHERE rowid IN " +
+        "(SELECT rowid FROM actor_feed WHERE at < ? ORDER BY at LIMIT ?) RETURNING seq",
+      cutoff,
+      limit,
+    )
+    .toArray().length;
+}
+
+/** Whether any activity is held (retention keeps looking while some is). */
+function anyActed(sql: SqlStorage): boolean {
+  return sql.exec("SELECT 1 FROM actor_feed LIMIT 1").toArray().length > 0;
+}
+
 /** A stored JSON list of patterns, or null for every one. */
 function patterns(stored: string | null): readonly string[] | null {
   if (stored === null) return null;
@@ -414,8 +500,12 @@ function patterns(stored: string | null): readonly string[] | null {
     : null;
 }
 
-export type { CursorRow, GrantRow, ReceivedRow, SourceRow };
+export type { ActedRow, CursorRow, GrantRow, ReceivedRow, SourceRow };
 export {
+  putActed,
+  selectActed,
+  pruneActed,
+  anyActed,
   putGrant,
   removeGrant,
   removeGrantsFrom,
