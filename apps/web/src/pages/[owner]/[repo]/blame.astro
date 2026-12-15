@@ -117,8 +117,9 @@ const seen = new Set<string>();
               const meta = (
                 <span class="bl-meta">
                   <span class="bl-who">{p.who}</span>{p.owner && <span class="bl-for"> for {p.owner}</span>}
-                  {p.pushedBy && <span class="bl-claim"> · pushed by {p.pushedBy}{p.pushedFor && <> for {p.pushedFor}</>}</span>}
+                  {/* The date beside the author it belongs to, then who pushed it (design-head). */}
                   <span class="bl-dot" aria-hidden="true"> · </span><Time at={c.committer.at} />
+                  {p.pushedBy && <span class="bl-claim"> · pushed by {p.pushedBy}{p.pushedFor && <> for {p.pushedFor}</>}</span>}
                   {p.session && <><span class="bl-dot" aria-hidden="true"> · </span><Session url={p.session} /></>}
                 </span>
               );
