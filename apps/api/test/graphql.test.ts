@@ -272,7 +272,10 @@ describe("the plan's sources", () => {
     expect([
       sourceOf("createPullRequest").cost,
       sourceOf("createRepository").cost,
-    ]).toEqual([RestPulls.BOUNDS.openStoredPull, RestRepos.BOUNDS.createUserRepo]);
+    ]).toEqual([
+      RestPulls.BOUNDS.openStoredPull,
+      RestRepos.BOUNDS.createUserRepo,
+    ]);
   });
 });
 
@@ -527,6 +530,56 @@ describe("a fork head's repository", () => {
     const r = await gql(w, q("nameWithOwner isPrivate"), { id: PR_ID });
     expect(answerOf(r)).toEqual({
       data: { node: { isCrossRepository: true, headRepository: null } },
+      errors: [],
+    });
+    bounded(r);
+  });
+
+  it("is a fork, and names its parent as the caller reads it", async () => {
+    const w = forkWorld("seen");
+    const r = await gql(
+      w,
+      '{ repository(owner:"mona",name:"pin"){ isFork parent{ nameWithOwner isPrivate description viewerPermission owner{ login } } } }',
+    );
+    expect(answerOf(r)).toEqual({
+      data: {
+        repository: {
+          isFork: true,
+          parent: {
+            nameWithOwner: "acceptance/pin",
+            isPrivate: false,
+            description: "The pin",
+            viewerPermission: "WRITE",
+            owner: { login: "acceptance" },
+          },
+        },
+      },
+      errors: [],
+    });
+    bounded(r);
+    expect(w.sent.filter((s) => s.path === "/reads/readable")).toHaveLength(1);
+  });
+
+  it("answers no parent for one the caller can't read", async () => {
+    const w = fakeWorld({
+      repos: [FORK],
+      repo: (s) =>
+        s.name === "r" + String(FORK.id) && s.method === "GET" && s.path === "/"
+          ? {
+              status: 200,
+              body: {
+                ...FORK_VIEW,
+                repo: { ...FORK_VIEW.repo, parentId: 999 },
+              },
+            }
+          : undefined,
+    });
+    const r = await gql(
+      w,
+      '{ repository(owner:"mona",name:"pin"){ isFork parent{ nameWithOwner } } }',
+    );
+    expect(answerOf(r)).toEqual({
+      data: { repository: { isFork: true, parent: null } },
       errors: [],
     });
     bounded(r);

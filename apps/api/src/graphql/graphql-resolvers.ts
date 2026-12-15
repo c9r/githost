@@ -5,7 +5,11 @@
 // each field may load is fixed in graphql-sources.ts, which graphql-plan.ts charges. Nothing here
 // decides access or changes state on its own: every Domain decides on the seal.
 import { Kind, type GraphQLResolveInfo, type SelectionSetNode } from "graphql";
-import { accountNodeId, type Account, type AccountType } from "@githost/github-shapes/users";
+import {
+  accountNodeId,
+  type Account,
+  type AccountType,
+} from "@githost/github-shapes/users";
 import { nodeId, parseNodeId, type NodeType } from "@githost/github-shapes/ids";
 import { repoHtmlUrl } from "@githost/github-shapes/repos";
 import { iso } from "@githost/github-shapes/time";
@@ -23,6 +27,7 @@ import {
   accountOf,
   nameKey,
   type GraphqlData,
+  type GraphqlOtherRepo,
   type GraphqlRepo,
   type GraphqlScopes,
   type Named,
@@ -131,7 +136,10 @@ const encodeCursor = (c: ListCursor): string =>
   b64u("L" + String(c.skip) + ":" + c.from);
 
 const badCursor = (c: string): GqlFail =>
-  new GqlFail("UNPROCESSABLE", "`" + c + "` does not appear to be a valid cursor.");
+  new GqlFail(
+    "UNPROCESSABLE",
+    "`" + c + "` does not appear to be a valid cursor.",
+  );
 
 /** The place `after` names: the first page's start when none is given. */
 function cursorAfter(after: string | null | undefined): ListCursor {
@@ -179,7 +187,8 @@ function connection<T>(
   };
 }
 
-const emptyConnection = <T>(): Connection<T> => connection<T>([], 0, false, false);
+const emptyConnection = <T>(): Connection<T> =>
+  connection<T>([], 0, false, false);
 
 /** A connection over items already in hand (labels, assignees, review requests). */
 function sliceConnection<T>(all: readonly T[], a: PageArgs): Connection<T> {
@@ -327,7 +336,11 @@ const notFoundNode = (id: string): GqlFail =>
   );
 
 /** The opened repository `owner/name`, or NOT_FOUND (as for an outsider: no existence leak). */
-function scopeOf(ctx: GraphqlContext, owner: string, name: string): GraphqlRepo {
+function scopeOf(
+  ctx: GraphqlContext,
+  owner: string,
+  name: string,
+): GraphqlRepo {
   const r = ctx.scopes.byName.get(nameKey(owner, name));
   if (r === undefined) throw notFoundRepo(owner + "/" + name);
   return r;
@@ -338,7 +351,11 @@ function scopeOfNode(
   ctx: GraphqlContext,
   id: string,
   want: readonly NodeType[] | undefined,
-): { readonly scope: GraphqlRepo; readonly type: NodeType; readonly key: string } {
+): {
+  readonly scope: GraphqlRepo;
+  readonly type: NodeType;
+  readonly key: string;
+} {
   const n = parseNodeId(id);
   if (n === undefined || (want !== undefined && !want.includes(n.type)))
     throw notFoundNode(id);
@@ -375,6 +392,8 @@ interface RepoFacts {
   readonly pushedAt: string | null;
   readonly permission: Repo.Permission | null;
   readonly settings: Repo.Settings | null;
+  /** The repository it's a fork of; null when it isn't one, or isn't known here. */
+  readonly parentId: number | null;
 }
 
 function factsOf(r: GraphqlRepo): RepoFacts {
@@ -393,6 +412,26 @@ function factsOf(r: GraphqlRepo): RepoFacts {
     pushedAt: iso(v.pushedAt),
     permission: r.view.permission,
     settings: v.settings,
+    parentId: v.parentId,
+  };
+}
+
+/** A repository read beside the opened ones (a parent), from its Tenant entry and its names. */
+function otherFactsOf(o: GraphqlOtherRepo): RepoFacts {
+  const e = o.entry;
+  return {
+    id: e.repoId,
+    owner: { id: o.dir.ownerId, login: o.dir.owner, type: o.dir.ownerType },
+    name: o.dir.name,
+    visibility: e.visibility,
+    description: e.description,
+    defaultBranch: e.defaultBranch,
+    createdAt: iso(e.createdAt),
+    updatedAt: iso(e.updatedAt),
+    pushedAt: iso(e.pushedAt),
+    permission: e.role,
+    settings: null,
+    parentId: e.parentId,
   };
 }
 
@@ -402,7 +441,11 @@ class RepositoryNode {
   /** The opened repository, when it is one; a fork head or a new one answers from its facts. */
   readonly scope: GraphqlRepo | undefined;
   private readonly f: RepoFacts;
-  constructor(ctx: GraphqlContext, scope: GraphqlRepo | undefined, f: RepoFacts) {
+  constructor(
+    ctx: GraphqlContext,
+    scope: GraphqlRepo | undefined,
+    f: RepoFacts,
+  ) {
     this.ctx = ctx;
     this.scope = scope;
     this.f = f;
@@ -451,7 +494,7 @@ class RepositoryNode {
     return (this.f.visibility ?? "private").toUpperCase();
   }
   isFork(): boolean {
-    return false;
+    return this.f.parentId !== null;
   }
   isArchived(): boolean {
     return this.f.settings?.archived === true;
@@ -477,8 +520,14 @@ class RepositoryNode {
   viewerPermission(): string | null {
     return this.f.permission === null ? null : PERMISSION[this.f.permission];
   }
-  parent(): null {
-    return null;
+  /** The repository it's a fork of, as the caller reads it (the `repoParent` read); null for none. */
+  async parent(): Promise<RepositoryNode | null> {
+    const id = this.f.parentId;
+    if (id === null) return null;
+    const o = await this.ctx.data.otherRepo(id);
+    return o === null
+      ? null
+      : new RepositoryNode(this.ctx, undefined, otherFactsOf(o));
   }
   description(): string | null {
     return this.f.description;
@@ -535,7 +584,9 @@ class RepositoryNode {
       );
     return new IssueNode(this.ctx, r, a.number, j);
   }
-  async issueOrPullRequest(a: NumberArgs): Promise<IssueNode | PullRequestNode> {
+  async issueOrPullRequest(
+    a: NumberArgs,
+  ): Promise<IssueNode | PullRequestNode> {
     const r = this.opened();
     const j = await this.ctx.data
       .issue(r, a.number)
@@ -551,12 +602,15 @@ class RepositoryNode {
       : new IssueNode(this.ctx, r, a.number, j);
   }
   /** A branch's merge queue (the default branch's without `branch`): no call until a field needs its data. */
-  mergeQueue(a: { readonly branch: string | null | undefined }): MergeQueueNode {
+  mergeQueue(a: {
+    readonly branch: string | null | undefined;
+  }): MergeQueueNode {
     const r = this.opened();
     return new MergeQueueNode(
       this.ctx,
       r,
-      given(a.branch) ?? r.view.repo.defaultBranch.replace(/^refs\/heads\//, ""),
+      given(a.branch) ??
+        r.view.repo.defaultBranch.replace(/^refs\/heads\//, ""),
     );
   }
   async pullRequest(a: NumberArgs): Promise<PullRequestNode> {
@@ -606,7 +660,10 @@ class RepositoryNode {
     if (assignee === null || author === null || mentioned === null)
       return emptyConnection();
     const labels = a.labels ?? f?.labels ?? [];
-    const order = orderOf(a.orderBy, givenNumber(a.first) === undefined && givenNumber(a.last) !== undefined);
+    const order = orderOf(
+      a.orderBy,
+      givenNumber(a.first) === undefined && givenNumber(a.last) !== undefined,
+    );
     const at = cursorAfter(a.after);
     const n = wanted(a);
     const q: Issues.Query = {
@@ -639,9 +696,18 @@ class RepositoryNode {
     const list = await this.ctx.data.issues(r, q);
     const c = list.value.counts;
     const total =
-      q.state === "open" ? c.open : q.state === "closed" ? c.closed : c.open + c.closed;
-    return pageConnection(list.value, at, n, total, (v) =>
-      new IssueNode(this.ctx, r, v.number, { value: v, names: list.names }),
+      q.state === "open"
+        ? c.open
+        : q.state === "closed"
+          ? c.closed
+          : c.open + c.closed;
+    return pageConnection(
+      list.value,
+      at,
+      n,
+      total,
+      (v) =>
+        new IssueNode(this.ctx, r, v.number, { value: v, names: list.names }),
     );
   }
   async pullRequests(a: PullsArgs): Promise<Connection<PullRequestNode>> {
@@ -665,7 +731,10 @@ class RepositoryNode {
           : closed || states.length === 0;
     const head = given(a.headRefName);
     const base = given(a.baseRefName);
-    const order = orderOf(a.orderBy, givenNumber(a.first) === undefined && givenNumber(a.last) !== undefined);
+    const order = orderOf(
+      a.orderBy,
+      givenNumber(a.first) === undefined && givenNumber(a.last) !== undefined,
+    );
     const at = cursorAfter(a.after);
     const n = wanted(a);
     const q: Pulls.Query = {
@@ -681,7 +750,11 @@ class RepositoryNode {
     const list = await this.ctx.data.pulls(r, q);
     const c = list.value.counts;
     const total =
-      state === "open" ? c.open : state === "closed" ? c.closed : c.open + c.closed;
+      state === "open"
+        ? c.open
+        : state === "closed"
+          ? c.closed
+          : c.open + c.closed;
     const kept = list.value.items.filter(keep);
     return pageConnection(
       { items: kept, next: list.value.next },
@@ -905,7 +978,9 @@ abstract class Conversation {
   async assignees(a: PageArgs): Promise<Connection<ActorNode>> {
     const s = await this.shared();
     return sliceConnection(
-      s.value.assignees.map((id) => new ActorNode(this.ctx, accountOf(s.names, id))),
+      s.value.assignees.map(
+        (id) => new ActorNode(this.ctx, accountOf(s.names, id)),
+      ),
       a,
     );
   }
@@ -933,7 +1008,11 @@ abstract class Conversation {
     const total = (await this.shared()).value.comments;
     const last = givenNumber(a.last);
     const at = cursorAfter(a.after);
-    if (last !== undefined && givenNumber(a.first) === undefined && given(a.after) === undefined) {
+    if (
+      last !== undefined &&
+      givenNumber(a.first) === undefined &&
+      given(a.after) === undefined
+    ) {
       const tail = await this.ctx.data.lastComments(
         this.scope,
         this.number,
@@ -946,8 +1025,12 @@ abstract class Conversation {
       ...(at.from === "" ? {} : { cursor: at.from }),
       limit: Math.min(100, at.skip + Math.max(1, n)),
     });
-    return pageConnection(page.value, at, n, total, (c) =>
-      new CommentNode(this.ctx, this.scope, c, page.names),
+    return pageConnection(
+      page.value,
+      at,
+      n,
+      total,
+      (c) => new CommentNode(this.ctx, this.scope, c, page.names),
     );
   }
   projectItems(): Connection<never> {
@@ -1135,7 +1218,8 @@ class PullRequestNode extends Conversation {
     // A pull request opened by a refs/for push has no head branch, only refs/pull/<n>/head: null,
     // as GitHub answers for a head with no branch to fetch, so `gh pr checkout` fetches
     // refs/pull/<n>/head instead of looking for a branch named pull/<n>/head.
-    if (short(head.ref) === "pull/" + String(this.number) + "/head") return null;
+    if (short(head.ref) === "pull/" + String(this.number) + "/head")
+      return null;
     if (head.repoId === this.scope.dir.id)
       return new RepositoryNode(this.ctx, this.scope, factsOf(this.scope));
     const fork = p.names.repos.get(head.repoId);
@@ -1160,6 +1244,7 @@ class PullRequestNode extends Conversation {
       pushedAt: null,
       permission: null,
       settings: null,
+      parentId: null,
     });
   }
   async headRepositoryOwner(): Promise<ActorNode | null> {
@@ -1264,7 +1349,11 @@ class PullRequestNode extends Conversation {
     const last = givenNumber(a.last);
     const first = givenNumber(a.first);
     const wantsHead =
-      last !== undefined ? last >= 1 : first !== undefined ? total <= first : true;
+      last !== undefined
+        ? last >= 1
+        : first !== undefined
+          ? total <= first
+          : true;
     const items =
       wantsHead && given(a.after) === undefined
         ? [{ node: head, cursor: encodeCursor({ from: "", skip: total }) }]
@@ -1347,7 +1436,8 @@ class PullRequestNode extends Conversation {
    * from its last 100; with a cursor, the `comments` read from it.
    */
   override async comments(a: PageArgs): Promise<Connection<CommentNode>> {
-    if (!this.byNumber || given(a.after) !== undefined) return await super.comments(a);
+    if (!this.byNumber || given(a.after) !== undefined)
+      return await super.comments(a);
     const v = await this.view();
     const total = v.value.pull.issue.comments;
     const last = givenNumber(a.last);
@@ -1378,7 +1468,10 @@ class PullRequestNode extends Conversation {
 }
 
 /** Whether a field's selection asks any of `names`, through inline fragments and fragment spreads. */
-function selectsAny(info: GraphQLResolveInfo, names: ReadonlySet<string>): boolean {
+function selectsAny(
+  info: GraphQLResolveInfo,
+  names: ReadonlySet<string>,
+): boolean {
   const seen = new Set<string>();
   const within = (set: SelectionSetNode | undefined): boolean =>
     set !== undefined &&
@@ -1581,11 +1674,15 @@ class MergeQueueEntryNode {
   /** The group's commit, once built (what will land). */
   headCommit(): CommitNode | null {
     const g = this.e.group;
-    return g === null ? null : new CommitNode(this.ctx, this.r, g.head, undefined);
+    return g === null
+      ? null
+      : new CommitNode(this.ctx, this.r, g.head, undefined);
   }
   baseCommit(): CommitNode | null {
     const g = this.e.group;
-    return g === null ? null : new CommitNode(this.ctx, this.r, g.base, undefined);
+    return g === null
+      ? null
+      : new CommitNode(this.ctx, this.r, g.base, undefined);
   }
   pullRequest(): PullRequestNode {
     return this.pr ?? new PullRequestNode(this.ctx, this.r, this.e.number, {});
@@ -1649,7 +1746,10 @@ class CommitNode {
     if (this.pr !== undefined) {
       const fromView = await this.pr.headChecks();
       if (fromView === undefined)
-        throw new GqlFail("FORBIDDEN", "Resource not accessible by integration");
+        throw new GqlFail(
+          "FORBIDDEN",
+          "Resource not accessible by integration",
+        );
       r = fromView;
     } else
       r = await this.ctx.data.rollup(
@@ -1734,7 +1834,10 @@ class RollupNode {
   contexts(a: PageArgs) {
     const r = this.rollup;
     const total = r.checkRunsTotal + r.statusesTotal;
-    const page: { readonly node: CheckRunNode | StatusContextNode; readonly cursor: string }[] = [
+    const page: {
+      readonly node: CheckRunNode | StatusContextNode;
+      readonly cursor: string;
+    }[] = [
       ...r.checks.map((c) => ({
         node: new CheckRunNode(this.ctx, this.r, c, this.pr),
         cursor: b64u("c:" + c.name),
@@ -1744,7 +1847,10 @@ class RollupNode {
         cursor: b64u("s:" + s.context),
       })),
     ];
-    if (rollupCursorOf(given(a.after) ?? null) !== rollupCursorOf(this.ctx.plan.contextsAfter))
+    if (
+      rollupCursorOf(given(a.after) ?? null) !==
+      rollupCursorOf(this.ctx.plan.contextsAfter)
+    )
       throw new GqlFail(
         "UNPROCESSABLE",
         "Every `contexts` in a request must ask from the same cursor; split the query.",
@@ -1784,7 +1890,10 @@ class RollupNode {
       ).filter((x) => CHECK_STATES.has(x.state)),
       statusContextCount: r.statusesTotal,
       statusContextCountsByState: byState(
-        r.statusCounts.map((s) => ({ state: s.state.toUpperCase(), count: s.count })),
+        r.statusCounts.map((s) => ({
+          state: s.state.toUpperCase(),
+          count: s.count,
+        })),
       ),
     };
   }
@@ -1799,7 +1908,10 @@ async function isRequired(
   if (pr === undefined) return false;
   const id = given(a.pullRequestId);
   const number = givenNumber(a.pullRequestNumber);
-  if ((id !== undefined && id !== pr.id()) || (number !== undefined && number !== pr.number))
+  if (
+    (id !== undefined && id !== pr.id()) ||
+    (number !== undefined && number !== pr.number)
+  )
     throw new GqlFail(
       "UNPROCESSABLE",
       "isRequired answers for the pull request this commit was reached from",
@@ -1855,7 +1967,9 @@ class CheckRunNode {
   detailsUrl(): string | null {
     if (this.c.detailsUrl !== null) return this.c.detailsUrl;
     const run = this.c.runId;
-    return run === null ? null : this.runUrl(run) + "/job/" + String(this.c.checkId);
+    return run === null
+      ? null
+      : this.runUrl(run) + "/job/" + String(this.c.checkId);
   }
   checkSuite() {
     const run = this.c.runId;
@@ -1871,7 +1985,11 @@ class CheckRunNode {
               runNumber: 0,
               url: this.runUrl(run),
               workflow: {
-                id: nodeId("Workflow", naming(this.r), this.c.workflowName ?? ""),
+                id: nodeId(
+                  "Workflow",
+                  naming(this.r),
+                  this.c.workflowName ?? "",
+                ),
                 name: this.c.workflowName ?? "",
               },
             },
@@ -1887,7 +2005,11 @@ class StatusContextNode {
   private readonly r: GraphqlRepo;
   private readonly s: Ci.StatusVal;
   private readonly pr: PullRequestNode | undefined;
-  constructor(r: GraphqlRepo, s: Ci.StatusVal, pr: PullRequestNode | undefined) {
+  constructor(
+    r: GraphqlRepo,
+    s: Ci.StatusVal,
+    pr: PullRequestNode | undefined,
+  ) {
     this.r = r;
     this.s = s;
     this.pr = pr;
@@ -1946,15 +2068,19 @@ const mutationFail =
   (op: string) =>
   (e: unknown): never => {
     if (e instanceof GqlFail && e.type !== "NOT_FOUND")
-      throw new GqlFail(e.type, e.message !== "" ? e.message : "could not " + op);
+      throw new GqlFail(
+        e.type,
+        e.message !== "" ? e.message : "could not " + op,
+      );
     throw e;
   };
 
 const MERGE_METHOD = (m: string | null | undefined): Pulls.MergeMethod =>
   m === "SQUASH" ? "squash" : m === "REBASE" ? "rebase" : "merge";
 
-const mutationId = (i: { readonly clientMutationId: string | null | undefined }) =>
-  i.clientMutationId ?? null;
+const mutationId = (i: {
+  readonly clientMutationId: string | null | undefined;
+}) => i.clientMutationId ?? null;
 
 interface CreateRepositoryArgs {
   readonly name: string;
@@ -2050,7 +2176,10 @@ const rootValue = {
         "createRepository creates repositories for the viewer; for an organization use POST /orgs/{org}/repos",
       );
     if (i.template === true)
-      throw new GqlFail("UNPROCESSABLE", "template repositories are not supported");
+      throw new GqlFail(
+        "UNPROCESSABLE",
+        "template repositories are not supported",
+      );
     const description = given(i.description);
     const made = await ctx.data
       .createRepository(
@@ -2077,6 +2206,7 @@ const rootValue = {
         pushedAt: m.pushed_at,
         permission: m.role_name,
         settings: null,
+        parentId: null,
       }),
     };
   },
@@ -2100,7 +2230,9 @@ const rootValue = {
         title: i.title,
         body: i.body ?? "",
         ...(labels.length > 0 ? { labels } : {}),
-        ...(milestone !== undefined && Number.isSafeInteger(milestone) && milestone > 0
+        ...(milestone !== undefined &&
+        Number.isSafeInteger(milestone) &&
+        milestone > 0
           ? { milestone }
           : {}),
       })
@@ -2111,9 +2243,7 @@ const rootValue = {
     };
   },
   async addComment(
-    {
-      input: i,
-    }: Input<{ readonly subjectId: string; readonly body: string }>,
+    { input: i }: Input<{ readonly subjectId: string; readonly body: string }>,
     ctx: GraphqlContext,
   ) {
     const subject = conversationOf(ctx, i.subjectId, ["Issue", "PullRequest"]);
@@ -2193,11 +2323,16 @@ const rootValue = {
     // From a fork: rest createPull's fork path (head "owner:branch", head_repo naming the fork),
     // which reads the fork's head on the caller's seal itself. The id need only parse.
     const headRepo = given(i.headRepositoryId);
-    let fork: { readonly head: string; readonly head_repo?: string } | null = null;
+    let fork: { readonly head: string; readonly head_repo?: string } | null =
+      null;
     if (headRepo !== undefined && headRepo !== i.repositoryId) {
       const h = parseNodeId(headRepo);
-      if (h === undefined || h.type !== "Repository") throw notFoundNode(headRepo);
-      fork = { head: h.owner + ":" + branch, head_repo: h.owner + "/" + h.name };
+      if (h === undefined || h.type !== "Repository")
+        throw notFoundNode(headRepo);
+      fork = {
+        head: h.owner + ":" + branch,
+        head_repo: h.owner + "/" + h.name,
+      };
     } else if (i.headRefName.includes(":"))
       // "owner:branch" alone: the owner's repository of the base's name, as REST takes it.
       fork = { head: i.headRefName };
@@ -2209,7 +2344,8 @@ const rootValue = {
         ...fork,
         base: i.baseRefName,
         draft: i.draft === true,
-        ...(i.maintainerCanModify === undefined || i.maintainerCanModify === null
+        ...(i.maintainerCanModify === undefined ||
+        i.maintainerCanModify === null
           ? {}
           : { maintainer_can_modify: i.maintainerCanModify }),
       })
@@ -2231,7 +2367,8 @@ const rootValue = {
         "comments (by diff position) are not supported; use threads",
       );
     const comments = (i.threads ?? []).map((t) => {
-      if (t === null) throw new GqlFail("UNPROCESSABLE", "a review thread is null");
+      if (t === null)
+        throw new GqlFail("UNPROCESSABLE", "a review thread is null");
       const start = givenNumber(t.startLine);
       return {
         path: t.path,
@@ -2245,7 +2382,9 @@ const rootValue = {
       };
     });
     const event =
-      i.event === "APPROVE" || i.event === "REQUEST_CHANGES" || i.event === "COMMENT"
+      i.event === "APPROVE" ||
+      i.event === "REQUEST_CHANGES" ||
+      i.event === "COMMENT"
         ? VERDICTS[i.event]
         : undefined;
     const r = await ctx.data
@@ -2316,7 +2455,13 @@ const rootValue = {
       .catch(mutationFail("add the pull request to the merge queue"));
     return {
       clientMutationId: mutationId(i),
-      mergeQueueEntry: new MergeQueueEntryNode(ctx, s.scope, e.value, e.names, s),
+      mergeQueueEntry: new MergeQueueEntryNode(
+        ctx,
+        s.scope,
+        e.value,
+        e.names,
+        s,
+      ),
     };
   },
   async dequeuePullRequest(

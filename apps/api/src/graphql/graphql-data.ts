@@ -22,6 +22,10 @@ import * as MergeQueueClient from "@githost/repo/merge-queue-client";
 import type * as Pulls from "@githost/repo/pulls";
 import * as PullsClient from "@githost/repo/pulls-client";
 import type * as Repo from "@githost/repo/repo";
+import {
+  readable as readReadable,
+  type ReadableAnswer,
+} from "@githost/repo/reads";
 import type { Deps } from "@githost/rest/deps";
 import { namesOf, type Names } from "@githost/rest/names";
 import * as RestPulls from "@githost/rest/pulls";
@@ -95,7 +99,11 @@ const nameKey = (owner: string, name: string): string =>
 
 /** The ids an actor names: the account, and an agent's owner. */
 const actorIds = (a: Repo.Actor | null): number[] =>
-  a === null ? [] : a.ownerId === null ? [a.accountId] : [a.accountId, a.ownerId];
+  a === null
+    ? []
+    : a.ownerId === null
+      ? [a.accountId]
+      : [a.accountId, a.ownerId];
 
 /** The ids an issue (or a pull's issue part) names. */
 const issueIds = (i: Issues.Val): number[] => [
@@ -148,6 +156,7 @@ class GraphqlData {
   private readonly queues = new Memo<Named<MergeQueue.QueueVal>>();
   private readonly logins = new Memo<ReadonlyMap<string, DirectoryAccount>>();
   private readonly forkViews = new Memo<Repo.View | null>();
+  private readonly others = new Memo<GraphqlOtherRepo | null>();
   readonly deps: Deps;
 
   constructor(deps: Deps) {
@@ -222,6 +231,24 @@ class GraphqlData {
     });
   }
 
+  /**
+   * A repository not opened for the request (a fork's parent), as the caller reads it: its Tenant
+   * entry from repo's merged `readable` on the caller's seal (1), and its owner from the
+   * directory's names (1), in parallel (the `repoParent` source, 2). null when the caller can't
+   * read it or the directory no longer names it.
+   */
+  otherRepo(repoId: number): Promise<GraphqlOtherRepo | null> {
+    return this.others.once("other " + String(repoId), async () => {
+      const [found, names] = await Promise.all([
+        readReadable(this.deps.reads, { names: [], ids: [repoId] }),
+        namesOf(this.deps, [repoId], []),
+      ]);
+      const entry = found.found.find((f) => f.repo.repoId === repoId)?.repo;
+      const dir = names.repos.get(repoId);
+      return entry === undefined || dir === undefined ? null : { entry, dir };
+    });
+  }
+
   /** The accounts `logins` name (by lower-cased login): one directory query, part of `issueList`. */
   accounts(
     logins: readonly string[],
@@ -234,10 +261,13 @@ class GraphqlData {
 
   /** `issue` source: the Repo's GET /issues/:n (1) and its names (1). */
   issue(r: GraphqlRepo, number: number): Promise<Named<Issues.Val>> {
-    return this.issueReads.once("issue " + r.dir.id + " " + number, async () => {
-      const v = await IssuesClient.get(this.deps.collab, r.dir.id, number);
-      return await this.named(v, [], issueIds(v));
-    });
+    return this.issueReads.once(
+      "issue " + r.dir.id + " " + number,
+      async () => {
+        const v = await IssuesClient.get(this.deps.collab, r.dir.id, number);
+        return await this.named(v, [], issueIds(v));
+      },
+    );
   }
 
   /** `issueList` source: a page of issues (1) and its names (1). */
@@ -245,10 +275,13 @@ class GraphqlData {
     r: GraphqlRepo,
     q: Issues.Query,
   ): Promise<Named<Issues.List<Issues.Val>>> {
-    return this.issueLists.once("issues " + r.dir.id + " " + JSON.stringify(q), async () => {
-      const list = await IssuesClient.list(this.deps.collab, r.dir.id, q);
-      return await this.named(list, [], list.items.flatMap(issueIds));
-    });
+    return this.issueLists.once(
+      "issues " + r.dir.id + " " + JSON.stringify(q),
+      async () => {
+        const list = await IssuesClient.list(this.deps.collab, r.dir.id, q);
+        return await this.named(list, [], list.items.flatMap(issueIds));
+      },
+    );
   }
 
   /** `pullList` source: a page of pull requests (1) and its names and head forks (1). */
@@ -256,14 +289,17 @@ class GraphqlData {
     r: GraphqlRepo,
     q: Pulls.Query,
   ): Promise<Named<Issues.List<Pulls.Listed>>> {
-    return this.pullLists.once("pulls " + r.dir.id + " " + JSON.stringify(q), async () => {
-      const list = await PullsClient.list(this.deps.collab, r.dir.id, q);
-      return await this.named(
-        list,
-        list.items.flatMap((p) => forkIdsOf(r.dir.id, p)),
-        list.items.flatMap(pullIds),
-      );
-    });
+    return this.pullLists.once(
+      "pulls " + r.dir.id + " " + JSON.stringify(q),
+      async () => {
+        const list = await PullsClient.list(this.deps.collab, r.dir.id, q);
+        return await this.named(
+          list,
+          list.items.flatMap((p) => forkIdsOf(r.dir.id, p)),
+          list.items.flatMap(pullIds),
+        );
+      },
+    );
   }
 
   /** `comments` source: a page of a conversation's comments, oldest first (1), and its names (1). */
@@ -372,7 +408,11 @@ class GraphqlData {
   }
 
   /** `checks` source: a commit's checks rolled up, a page of contexts from `cursor` (1). */
-  rollup(r: GraphqlRepo, oid: string, cursor: string | null): Promise<Ci.Rollup> {
+  rollup(
+    r: GraphqlRepo,
+    oid: string,
+    cursor: string | null,
+  ): Promise<Ci.Rollup> {
     return this.rollups.once(
       "rollup " + r.dir.id + " " + oid + " " + (cursor ?? ""),
       async () =>
@@ -397,7 +437,10 @@ class GraphqlData {
       return await this.named(
         q,
         [],
-        q.entries.flatMap((e) => [...actorIds(e.enqueuer), ...actorIds(e.author)]),
+        q.entries.flatMap((e) => [
+          ...actorIds(e.enqueuer),
+          ...actorIds(e.author),
+        ]),
       );
     });
   }
@@ -409,7 +452,9 @@ class GraphqlData {
     r: GraphqlRepo,
     create: Issues.Create,
   ): Promise<Named<Issues.Val>> {
-    const v = await failing(IssuesClient.open(this.deps.collab, r.dir.id, create));
+    const v = await failing(
+      IssuesClient.open(this.deps.collab, r.dir.id, create),
+    );
     return await failing(this.named(v, [], issueIds(v)));
   }
 
@@ -446,9 +491,7 @@ class GraphqlData {
     const p = await failing(
       PullsClient.edit(this.deps.collab, r.dir.id, number, patch),
     );
-    return await failing(
-      this.named(p, forkIdsOf(r.dir.id, p), pullIds(p)),
-    );
+    return await failing(this.named(p, forkIdsOf(r.dir.id, p), pullIds(p)));
   }
 
   /**
@@ -486,7 +529,9 @@ class GraphqlData {
     number: number,
     req: Parameters<typeof MergeClient.mergePull>[3],
   ): Promise<void> {
-    await failing(MergeClient.mergePull(this.deps.collab, r.dir.id, number, req));
+    await failing(
+      MergeClient.mergePull(this.deps.collab, r.dir.id, number, req),
+    );
   }
 
   /** `enablePullRequestAutoMerge`: the Repo's PUT /pulls/:n/auto-merge (1). */
@@ -538,6 +583,12 @@ class GraphqlData {
   }
 }
 
+/** A repository read beside the opened ones: its Tenant entry as the caller reads it, and its names. */
+interface GraphqlOtherRepo {
+  readonly entry: ReadableAnswer["found"][number]["repo"];
+  readonly dir: DirectoryRepo;
+}
+
 /** The account an id names, as the read's names have it ("ghost" for one the directory lost). */
 function accountOf(names: Names, id: number): Account {
   return names.accounts.get(id) ?? { id, login: "ghost", type: "User" };
@@ -545,6 +596,7 @@ function accountOf(names: Names, id: number): Account {
 
 export type {
   GqlFailType,
+  GraphqlOtherRepo,
   GraphqlRepo,
   GraphqlRepoAsk,
   GraphqlScopes,
