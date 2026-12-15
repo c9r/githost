@@ -285,7 +285,7 @@ function swapRepack(
   if (job.inputs.length > 0) PacksSql.bumpCacheEpoch(sql);
   // Objects kept packs hold were left out, so it overlaps none of them; `merged` names what it
   // holds, so a push the engine checked against the packs it replaced isn't counted as overlapping
-  // it (insertPack's `known`).
+  // it (Overlap).
   if (value.objects > 0)
     PacksSql.insert(
       sql,
@@ -293,12 +293,15 @@ function swapRepack(
         key: value.key,
         objects: value.objects,
         bytes: value.bytes,
-        duplicates: 0,
         agent: "githost",
         cut,
         merged: job.inputs,
       },
-      null,
+      {
+        kind: "counted",
+        duplicates: 0,
+        against: PacksSql.select(sql).map((p) => p.key),
+      },
       now,
     );
   else PacksSql.insertGarbage(sql, value.key, "repack stored nothing", now);

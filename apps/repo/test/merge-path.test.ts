@@ -1046,6 +1046,7 @@ describe("MergePath", () => {
       });
       const limited: Reach.RoleAnswer = {
         role: "write",
+        inside: true,
         epoch: 1,
         refs: [],
         paths: [{ accountId: OTHER, login: "helper", patterns: ["docs/"] }],
@@ -1185,6 +1186,7 @@ describe("MergePath", () => {
                 ...context.ports.tenant,
                 role: async () => ({
                   role,
+                  inside: true,
                   epoch: 1,
                   refs: [],
                   paths: [],
@@ -1210,6 +1212,7 @@ describe("MergePath", () => {
               owner: OWNER,
               chain: [OWNER],
               token: null,
+              credential: { kind: "token", id: "t-agent" },
               grantVersion: 3,
               session: null,
             },

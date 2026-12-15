@@ -94,6 +94,7 @@ export const resources: ResourcesOf = (mode) => {
       "R2_ACCESS_KEY_ID",
       "R2_SECRET_ACCESS_KEY",
     ],
+    required: ["SERVICE_KEYS", "DATA_KEYS", "VAPID_KEYS"],
     // Its worst route, consumer batch or alarm (src/routes.ts).
     subrequests: maxSubrequests(),
     // RepoService's /git/fetch pipes a streamed fetch's pack from EngineService to git.

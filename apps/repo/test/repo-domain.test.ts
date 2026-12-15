@@ -32,7 +32,12 @@ const MEMBER = 33;
 interface Fakes {
   readonly calls: string[];
   /** Whether the Tenant takes deliveries; while false, each one fails as unreachable. */
-  readonly tenant: { up: boolean; full: boolean };
+  readonly tenant: {
+    up: boolean;
+    full: boolean;
+    /** The role anyone gets from the repository being public, which puts no one inside. */
+    floor: Reach.RoleAnswer["role"];
+  };
   /** Every event the Tenant took, in order. */
   readonly sent: { readonly type: string; readonly createdAt?: number }[];
   /** The engine's R2 (enginePacks): the keys stored, and its list and delete calls. */
@@ -48,7 +53,7 @@ function fakes(
 ): Fakes {
   const calls: string[] = [];
   const renamedRepos = new Set<number>();
-  const tenant = { up: true, full: false };
+  const tenant: Fakes["tenant"] = { up: true, full: false, floor: null };
   const sent: { readonly type: string; readonly createdAt?: number }[] = [];
   const stored = new Set<string>();
   const packCalls: string[] = [];
@@ -76,7 +81,8 @@ function fakes(
         role: async (_t, q) => {
           calls.push(`role ${String(q.accountId)}`);
           return {
-            role: roles.get(q.accountId) ?? null,
+            role: roles.get(q.accountId) ?? tenant.floor,
+            inside: (roles.get(q.accountId) ?? null) !== null,
             epoch: 1,
             refs: [],
             paths: [],
@@ -199,6 +205,7 @@ const user = (id: number): Principal => ({
   chain: [],
   token: null,
   grantVersion: null,
+  credential: { kind: "signed-in" },
   session: null,
 });
 
@@ -343,6 +350,7 @@ describe("Repo shell", () => {
 
   it("says who is inside, keeps no record before a pass, and gives only an administrator the payer's usage", async () => {
     const f = fakes(new Map([[MEMBER, "read"]]));
+    f.tenant.floor = "read";
     const { stub } = await repo("public", f);
     const view = async (
       headers: Record<string, string>,

@@ -585,7 +585,12 @@ subrequests at most).
   (`- [Ship it](ship-it.md)`): a plain list item, with no box, ticked or not, since the child carries
   its own state). Items in fenced code don't count. The parent's blob is
   compare-and-swapped, and a taken child name takes the next (`-2`), once, then 409. 422 when
-  there's no such unticked item, or for a database issue. 201 `{subject, commit}`: the child.
+  there's no such unticked item. 201 `{subject, commit}`: the child.
+  A database issue's checklist is promoted the same way, by its number, with MCP's `promote`
+  (`subject: "issue:<n>"`): a new issue, and the item in the parent's body made a plain line naming
+  it (`- Ship it (#12)`), in one transaction, for the parent's author or triage and up. The parent
+  shows on the new issue's timeline, and its body's prior text is kept as an edit's is. 422 on a
+  pull request. A number that names an issue file promotes that file's item.
 
 ### Numbers for issue files
 
@@ -600,31 +605,38 @@ through them too), so a client can view, close, reopen and comment on one by its
 
 - `GET /issues/<n>` answers GitHub's issue JSON from the index: the title, the opening's text as
   `body`, state, labels, assignees and comment count from the file, `html_url` its page, and
-  `githost: {path, branch}` naming it. A file has no milestone, reactions or lock.
-- `GET /issues/<n>/comments` answers the comments on its conversation's first page (the first
-  50), each with `githost: {path}` naming its file.
+  `githost: {path, branch}` naming it (`branch` null on the default branch), with
+  `truncated: true` when the text is past 16 KiB and the file has the rest. `assignees` are the
+  accounts the file names; a name with no account here isn't one. A file has no milestone,
+  reactions or lock: setting one is a 422.
+- `GET /issues/<n>/comments` answers its comment files, oldest first, a page at a time, each with
+  `githost` naming its file. `/timeline` has the same comments, and `/events` none: what changed
+  in the file is its history, in git.
 - `POST /issues/<n>/comments` with `{body}` is a comment file, as `POST …/conversations/<subject>/entries`.
 - A comment file's `id` is its own: given the first time githost sees the file (above 1500000000,
   clear of the database's comment ids) and kept while the file is there. Deleting a comment before
   it leaves it the same id, and a deleted comment's id names nothing again. `GET`, `PATCH {body}`
   and `DELETE /issues/comments/<id>` read, edit and delete the file, as its conversation's
-  `…/entries/<entry>` does, for its author or anyone who may triage; an id whose file has gone is
-  a 404 (ceilings: 4 to read, 10 to edit, 9 to delete).
+  `…/entries/<entry>` does, for anyone who may write to the repository; an id whose file has gone is
+  a 404.
 - `PATCH /issues/<n>` with `state`, `labels`, `assignees` (or `assignee`) sets them in the file's
-  front matter, as `PATCH …/conversations/<subject>`, and answers the issue as it now reads. A
+  front matter, in one commit as you, and answers the issue as it now reads, as do `/labels` and
+  `/assignees`. Opening an open file leaves its column as it is. A
   `title` or `body` is a 422: they are the file's text, changed by a commit.
 
-The database is asked first; only a number it doesn't hold costs one more Repo DO read, and a
-write by number costs that read again after its commit (ceilings: 5 for a read, 10 for a comment,
-with its new id, 11 for a `PATCH`).
+A number is one request to the repository either way: its Repo object knows which kind it is.
+
+Reading one takes `contents: read`, since it's a file, and every write takes `contents: write`.
+MCP's `issues`, `issue`, `comment`, `update_issue`, `edit_comment` and `delete_comment` take the same
+numbers and ids, and say `file`, the path.
 
 `GET /issues` lists the numbered issue files beside the database's issues and pull requests, as
 one list: one sort (`created` is the number, `updated` the file's last change or comment,
 `comments` its comment count), one page, one `Link`. The filters reach the files: `state` (by each
 file's own project's schema, as the board and the Issues tab read it), `labels` (all of them), `assignee` (a login, `none` or
 `*`), `creator` (the author of the commit that added the file), `mentioned` (in its text) and
-`since`. A file has no milestone, so `milestone` other than `none`, or `pulls=true`, leaves files
-out. Still one Repo DO read.
+`since`. A file has no milestone, so `milestone` other than `none` leaves files
+out, and a caller who may not read the contents is given the issues alone.
 
 GitHub's closing keywords close issue files too: "Fixes #12" (or close, closes, closed, fix,
 fixed, resolve, resolves, resolved, before `#n` or `owner/repo#n` naming this repository) in a

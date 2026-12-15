@@ -103,12 +103,11 @@ async function repository(
           key: `r${String(repoId)}/1700000000000-p.pack`,
           objects: 10,
           bytes: 1000,
-          duplicates: 0,
           agent: "acme",
           cut: null,
           merged: null,
         },
-        null,
+        PacksSql.UNCOUNTED,
         1,
       );
       context.sql.exec(
@@ -382,12 +381,11 @@ describe("the Repo's maintenance holds the object only for its transactions", ()
             key: pack,
             objects: 1,
             bytes: 10,
-            duplicates: 0,
             agent: "acme",
             cut: null,
             merged: null,
           },
-          null,
+          PacksSql.UNCOUNTED,
           2,
         );
         c.sql.exec(

@@ -239,10 +239,12 @@ function entryOf(
  */
 function list(
   context: Tenant.Context,
-  reader: Directory.Reader,
+  asked: Directory.Reader,
   q: Reviews.Query,
   now: number,
 ): Reviews.ReviewsAnswer {
+  // One public repository's, which the reader's token or grant leaves out: a visitor's page.
+  const reader = DirectoryOps.readerOn(context, asked, q.repoId, now);
   const self = reader.kind === "account" ? (reader.accounts[0] ?? null) : null;
   if (q.filter !== "all" && self === null)
     return {

@@ -2105,6 +2105,8 @@ function similar(access: Repo.ContextAccess, title: string): Record_.Similar {
 }
 
 export {
+  issueKeysOf,
+  assigneesOf,
   quietPaths,
   put,
   issuesFolderOf,

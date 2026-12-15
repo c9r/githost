@@ -199,6 +199,90 @@ describe("agents", () => {
   });
 });
 
+describe("managing an organization's agents", () => {
+  const grant = {
+    permissions: { issues: "write" },
+    repositories: ["acceptance/pin"],
+  };
+
+  it("makes one with a grant in a token's shape, its repositories as the caller reads them", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const make = (asked: unknown) =>
+      call(w, "POST", "/api/v3/orgs/acceptance/agents", {
+        auth,
+        body: { name: "builder", grant: asked },
+      });
+    expect((await make({ ...grant, refs: ["main"] })).status).toBe(201);
+    expect(
+      w.sent.find((s) => s.to === "account" && s.path === "/agents")?.body,
+    ).toEqual({
+      name: "builder",
+      displayName: null,
+      budget: null,
+      grant: {
+        scopes: { issues: "write" },
+        repos: [501],
+        refs: ["main"],
+        paths: null,
+        expiresAt: null,
+      },
+    });
+    // Every repository is said, never left out; one the caller can't read isn't there.
+    for (const wrong of [
+      "all",
+      { permissions: {} },
+      { ...grant, repositories: ["nobody/secret"] },
+      { ...grant, permissions: { issues: "admin" } },
+    ])
+      expect((await make(wrong)).status, JSON.stringify(wrong)).toBe(422);
+    expect(
+      w.sent.filter((s) => s.to === "account" && s.path === "/agents").length,
+    ).toBe(1);
+  });
+
+  it("replaces an agent's token at its own object, the new one answered once", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/v3/agents/acceptance/w/token", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect([r.status, r.body]).toMatchObject([
+      201,
+      { revoked: false, token: "ghp_agentnew" },
+    ]);
+    expect(
+      w.sent.filter((s) => s.to === "account").map((s) => [s.method, s.path]),
+    ).toEqual([
+      ["GET", "/agents/w"],
+      ["POST", "/tokens/replace"],
+    ]);
+  });
+
+  it("goes to auth on a fine-grained token with agents: write, which restores and retires nothing; any other is refused here", async () => {
+    const w = fakeWorld();
+    const status = async (as: "manager" | "wide", path: string) =>
+      (
+        await call(w, "POST", "/api/v3" + path, {
+          auth: "Bearer " + w.accounts[as].token,
+          body: { name: "builder", grant },
+        })
+      ).status;
+    const made = "/orgs/acceptance/agents";
+    const agent = "/agents/acceptance/w";
+    expect(await status("manager", made)).toBe(201);
+    expect(await status("manager", agent + "/token")).toBe(201);
+    expect(await status("manager", agent + "/revoke")).toBe(200);
+    for (const path of [
+      "/user/agents",
+      agent + "/restore",
+      "/users/acceptance/w/retire",
+    ])
+      expect(await status("manager", path), path).toBe(403);
+    for (const path of [made, agent + "/token", agent + "/revoke"])
+      expect(await status("wide", path), path).toBe(403);
+  });
+});
+
 describe("POST /api/v3/admin/users/:username/authorizations", () => {
   it("makes the caller's own full token at their Account object, on the bearer's own text", async () => {
     const w = fakeWorld();
