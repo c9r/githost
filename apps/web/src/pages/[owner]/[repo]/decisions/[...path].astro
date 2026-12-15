@@ -141,7 +141,8 @@ const [doc, { writers, cut: writersCut }] = await Promise.all([
         .catch(() => ({ cut: false, writers: [] }))
     : Promise.resolve({ cut: false, writers: [] }),
 ]);
-// Two to four options are all buttons; past four, the recommended one leads and the rest fold under "Other options…".
+// Two to four options are all full buttons; past four, the recommended one leads as a full button and
+// the rest follow as compact ones, a line each, every one in view: the choice's shape shows at once.
 const shown = d.options.length <= 4 ? d.options : d.options.filter((o) => o === d.recommend || o === decided);
 const more = d.options.filter((o) => !shown.includes(o));
 // Each option says what it means on its button (its section's first paragraph); the rest of its
@@ -207,10 +208,10 @@ const crumbs = [
           <input type="hidden" name="base" value={base} />
           {shown.map((o) => <div class="dc-option"><DecisionChoice option={o} detail={detail(o)} recommended={o === d.recommend} chosen={o === decided} open={open} />{about(o) !== undefined && <details class="dc-about"><summary class="small">More about {o}</summary><div class="markdown" set:html={about(o)} /></details>}</div>)}
           {more.length > 0 && (
-            <details class="dc-more">
-              <summary class="small">Other options…</summary>
-              <div class="dc-choices">{more.map((o) => <div class="dc-option"><DecisionChoice option={o} detail={detail(o)} recommended={o === d.recommend} chosen={o === decided} open={open} />{about(o) !== undefined && <details class="dc-about"><summary class="small">More about {o}</summary><div class="markdown" set:html={about(o)} /></details>}</div>)}</div>
-            </details>
+            <div class="dc-rest">
+              <p class="dc-or small muted">{shown.length > 0 ? `Or one of the ${more.length} others:` : `One of ${more.length}:`}</p>
+              {more.map((o) => <div class="dc-option"><DecisionChoice option={o} detail={detail(o)} recommended={o === d.recommend} chosen={o === decided} open={open} compact />{about(o) !== undefined && <details class="dc-about"><summary class="small">More about {o}</summary><div class="markdown" set:html={about(o)} /></details>}</div>)}
+            </div>
           )}
         </form>
       ) : canDecide ? (
@@ -288,8 +289,8 @@ const crumbs = [
   .dc-answer-h { margin: 0 0 var(--space-1); font-size: var(--text-lg); }
   .dc-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3); }
   .dc-free input { max-width: 24rem; }
-  .dc-more > summary { cursor: pointer; color: var(--fg-muted); padding-block: var(--space-2); }
-  .dc-more > .dc-choices { margin-top: var(--space-2); }
+  .dc-rest { display: flex; flex-direction: column; gap: var(--space-2); }
+  .dc-or { margin: var(--space-2) 0 0; }
   .dc-other { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-4); }
   .dc-act > summary { cursor: pointer; color: var(--fg-link, inherit); padding-block: var(--space-1); }
   .dc-act > form { margin-top: var(--space-2); }
