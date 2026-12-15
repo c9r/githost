@@ -10,12 +10,14 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/reach/0001-reach.sql";
 import migration0002 from "../../../migrations/reach/0002-agent-grants.sql";
+import migration0003 from "../../../migrations/reach/0003-lists.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
 
 const reachMigrations: readonly Migration[] = [
   { aspect: "reach", version: 1, name: "reach", sql: migration0001 },
   { aspect: "reach", version: 2, name: "agent-grants", sql: migration0002 },
+  { aspect: "reach", version: 3, name: "lists", sql: migration0003 },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -133,6 +135,33 @@ function reachRank(options: RankOptions): Rank {
   };
 }
 
+/** A rank as SQL over a `repos` row `r`, bound: what a list selects per row. */
+interface RankSql {
+  readonly sql: string;
+  readonly args: readonly number[];
+}
+
+/**
+ * The lowest rank over a principal and each link of its chain, as SQL over a `repos` row `r` (a
+ * list computes it per row). One account's is its own rank; MIN over several is SQLite's scalar
+ * MIN, which a single argument would make an aggregate.
+ */
+function lowestRank(
+  accounts: readonly number[],
+  options: RankOptions,
+): RankSql {
+  const rank = reachRank(options);
+  const args = accounts.flatMap((a) => rank.args(a));
+  if (accounts.length === 1) return { sql: rank.sql, args };
+  return {
+    sql: "MIN(" + accounts.map(() => rank.sql).join(", ") + ")",
+    args,
+  };
+}
+
+/** A signed-out reader's rank: read on a public repository, nothing else. */
+const PUBLIC_RANK: RankSql = { sql: TERMS.public.sql, args: [] };
+
 /** An account's rank on one repository (0 when the repository isn't here). */
 function rankOn(
   sql: SqlStorage,
@@ -213,11 +242,23 @@ function countOwners(sql: SqlStorage): number {
     .one().n;
 }
 
+/** Members by account id after `after`; with a role, only those holding it (members_by_role). */
 function listMembers(
   sql: SqlStorage,
   after: number,
   limit: number,
+  role: Reach.MemberRole | null,
 ): MemberRow[] {
+  if (role !== null)
+    return sql
+      .exec<MemberRow>(
+        "SELECT account_id AS accountId, role FROM members WHERE role = ? AND account_id > ? " +
+          "ORDER BY account_id LIMIT ?",
+        role,
+        after,
+        limit,
+      )
+      .toArray();
   return sql
     .exec<MemberRow>(
       "SELECT account_id AS accountId, role FROM members WHERE account_id > ? " +
@@ -226,6 +267,17 @@ function listMembers(
       limit,
     )
     .toArray();
+}
+
+/** The org's base role (null: none, and always for a person's Tenant). */
+function selectBase(sql: SqlStorage): Reach.Role | null {
+  return (
+    sql
+      .exec<{ readonly role: Reach.Role | null }>(
+        "SELECT role FROM base WHERE id = 1",
+      )
+      .toArray()[0]?.role ?? null
+  );
 }
 
 /** Of `ids` (≤ 100; the caller bounds them), the members and their roles. */
@@ -257,9 +309,11 @@ type TeamRow = {
   readonly teamId: number;
   readonly slug: string;
   readonly name: string;
+  /** Its members, kept by triggers on team_members (reach 0003). */
+  readonly members: number;
 };
 
-const TEAM_COLUMNS = "team_id AS teamId, slug, name";
+const TEAM_COLUMNS = "team_id AS teamId, slug, name, members";
 
 /** A new team; its id is the next after the highest ever used (ids aren't reused while rows hold them). */
 function insertTeam(sql: SqlStorage, slug: string, name: string): TeamRow {
@@ -440,7 +494,8 @@ function repoTeams(
 ): (TeamRow & { readonly role: Reach.Role })[] {
   return sql
     .exec<TeamRow & { readonly role: Reach.Role }>(
-      "SELECT t.team_id AS teamId, t.slug AS slug, t.name AS name, g.role AS role " +
+      "SELECT t.team_id AS teamId, t.slug AS slug, t.name AS name, t.members AS members, " +
+        "g.role AS role " +
         "FROM team_grants g JOIN teams t ON t.team_id = g.team_id " +
         "WHERE g.repo_id = ? ORDER BY t.team_id LIMIT 100",
       repoId,
@@ -748,6 +803,7 @@ function selectGrant(sql: SqlStorage, accountId: number): GrantRow | undefined {
 }
 
 export type {
+  RankSql,
   AccessRow,
   GrantRow,
   InvitationRow,
@@ -767,6 +823,9 @@ export {
   selectMember,
   countOwners,
   listMembers,
+  lowestRank,
+  PUBLIC_RANK,
+  selectBase,
   whichMembers,
   putBase,
   insertTeam,

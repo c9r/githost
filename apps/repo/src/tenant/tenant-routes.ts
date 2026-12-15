@@ -9,7 +9,12 @@
 // A route a principal calls may be acting for an agent, so its bound counts one read of the agent's
 // grant version at its home Tenant (`GET /reach/grants/:accountId`, system-design.md's claims; 401
 // grant-stale on an older seal). A Tenant that is the agent's home reads its own row instead.
-import { principal, service, type Route } from "@githost/lib/route-table";
+import {
+  anonymous,
+  principal,
+  service,
+  type Route,
+} from "@githost/lib/route-table";
 
 const TENANT_ROUTES: readonly Route[] = [
   // tenant
@@ -28,7 +33,7 @@ const TENANT_ROUTES: readonly Route[] = [
     path: "/",
     accepts: [principal, service(["auth", "repo"], "tenant")],
     subrequests: 1,
-    summary: "The entity.",
+    summary: "The entity, and an org's base role (null for a person's).",
   },
   {
     aspect: "tenant",
@@ -54,10 +59,10 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "directory",
     method: "GET",
     path: "/directory/repos",
-    accepts: [principal, service(["auth"], "list")],
+    accepts: [anonymous, principal, service(["auth"], "list")],
     subrequests: 1,
     summary:
-      "Repositories by repoId ascending (?after=&limit=, ≤100): ranked for a principal, all of them for Account.",
+      "Repositories in GitHub's orders (?sort=name|created&direction=&ownerId=&cursor=&limit=, ≤100), by a keyset on (key, repoId): what a principal reaches by the one rule, within an agent's grant and the token, each with the reader's role; public ones signed out; all of them for Account acting for an id.",
   },
   {
     aspect: "directory",
@@ -130,7 +135,8 @@ const TENANT_ROUTES: readonly Route[] = [
     path: "/reach/members",
     accepts: [principal],
     subrequests: 1,
-    summary: "The org's members, paged (?after=&limit=).",
+    summary:
+      "The org's members by account id, paged (?after=&limit=), only owners or only members with ?role= (an index, in the read).",
   },
   {
     aspect: "reach",
@@ -164,7 +170,7 @@ const TENANT_ROUTES: readonly Route[] = [
     path: "/reach/teams",
     accepts: [principal],
     subrequests: 1,
-    summary: "The org's teams, paged.",
+    summary: "The org's teams by id, paged, each with its member count.",
   },
   {
     aspect: "reach",

@@ -2,11 +2,14 @@
 // them from the Repo and Account streams; nothing else does.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/directory/0001-directory.sql";
+import migration0002 from "../../../migrations/directory/0002-order.sql";
 import type { Migration } from "@githost/lib/migrate";
+import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Directory from "./directory.ts";
 
 const directoryMigrations: readonly Migration[] = [
   { aspect: "directory", version: 1, name: "directory", sql: migration0001 },
+  { aspect: "directory", version: 2, name: "order", sql: migration0002 },
 ];
 
 /** A repository as stored: the entry without its owner's login, which accounts or the reader resolves. */
@@ -15,6 +18,7 @@ type RepoRow = {
   readonly name: string;
   readonly ownerId: number;
   readonly visibility: Directory.Visibility;
+  readonly createdAt: number;
 };
 
 type AccountRow = {
@@ -26,24 +30,26 @@ type AccountRow = {
 };
 
 const REPO_COLUMNS =
-  "r.repo_id AS repoId, r.name AS name, r.owner_id AS ownerId, r.visibility AS visibility";
+  "r.repo_id AS repoId, r.name AS name, r.owner_id AS ownerId, r.visibility AS visibility, " +
+  "r.created_at AS createdAt";
 /** The same columns, unqualified, for RETURNING. */
 const REPO_RETURNING =
-  "repo_id AS repoId, name, owner_id AS ownerId, visibility";
+  "repo_id AS repoId, name, owner_id AS ownerId, visibility, created_at AS createdAt";
 const ACCOUNT_COLUMNS =
   "account_id AS accountId, login, kind, name, owner_id AS ownerId";
 
 function putRepo(sql: SqlStorage, r: RepoRow): RepoRow {
   return sql
     .exec<RepoRow>(
-      "INSERT INTO repos (repo_id, name, owner_id, visibility) VALUES (?, ?, ?, ?) " +
+      "INSERT INTO repos (repo_id, name, owner_id, visibility, created_at) VALUES (?, ?, ?, ?, ?) " +
         "ON CONFLICT (repo_id) DO UPDATE SET name = excluded.name, owner_id = excluded.owner_id, " +
-        "visibility = excluded.visibility RETURNING " +
+        "visibility = excluded.visibility, created_at = excluded.created_at RETURNING " +
         REPO_RETURNING,
       r.repoId,
       r.name,
       r.ownerId,
       r.visibility,
+      r.createdAt,
     )
     .one();
 }
@@ -108,15 +114,78 @@ function selectRepo(sql: SqlStorage, repoId: number): RepoRow | undefined {
     .toArray()[0];
 }
 
-/** Every repository after `after`, by id: Account's listing (deletion, billing). */
-function listRepos(sql: SqlStorage, after: number, limit: number): RepoRow[] {
+/** Where a page of a repository list starts: after this row's key and id, in the list's order. */
+interface RepoKeyset {
+  /** The sort's key: the lowercased name, or created_at. */
+  readonly key: string | number;
+  readonly repoId: number;
+}
+
+/** One page of a repository list, before the reader's reach filters it. */
+interface RepoPageQuery {
+  readonly ownerId: number | null;
+  readonly sort: Directory.RepoSort;
+  readonly direction: Directory.Direction;
+  readonly after: RepoKeyset | null;
+  /** Only these (an agent's grant naming its repositories, ≤ MAX_GRANT_REPOS); null: any. */
+  readonly repoIds: readonly number[] | null;
+  readonly rank: ReachSql.RankSql;
+  readonly limit: number;
+}
+
+/** A row of a list: the repository, its owner's login, its sort key, and the reader's rank. */
+type ListedRow = RepoRow & {
+  readonly ownerLogin: string;
+  readonly nameLc: string;
+  readonly rank: number;
+};
+
+const SORT_COLUMNS: Readonly<Record<Directory.RepoSort, string>> = {
+  name: "r.name_lc",
+  created: "r.created_at",
+};
+
+/**
+ * The next `limit` repositories in the list's order, after `after`: a keyset over (key, repo_id),
+ * read through repos_by_name or repos_by_created (or their owner-first twins), so a page costs its
+ * rows at any size. The rank is computed per row and filtered by the caller, which bounds its scan.
+ */
+function repoPage(sql: SqlStorage, q: RepoPageQuery): ListedRow[] {
+  const key = SORT_COLUMNS[q.sort];
+  const desc = q.direction === "desc";
+  const where: string[] = [];
+  const args: (string | number)[] = [];
+  if (q.ownerId !== null) {
+    where.push("r.owner_id = ?");
+    args.push(q.ownerId);
+  }
+  if (q.after !== null) {
+    where.push("(" + key + ", r.repo_id) " + (desc ? "<" : ">") + " (?, ?)");
+    args.push(q.after.key, q.after.repoId);
+  }
+  if (q.repoIds !== null) {
+    if (q.repoIds.length === 0) return [];
+    where.push("r.repo_id IN (" + q.repoIds.map(() => "?").join(", ") + ")");
+    args.push(...q.repoIds);
+  }
+  const order = desc ? " DESC" : "";
   return sql
-    .exec<RepoRow>(
+    .exec<ListedRow>(
       "SELECT " +
         REPO_COLUMNS +
-        " FROM repos AS r WHERE r.repo_id > ? ORDER BY r.repo_id LIMIT ?",
-      after,
-      limit,
+        ", COALESCE(o.login, '') AS ownerLogin, r.name_lc AS nameLc, " +
+        q.rank.sql +
+        " AS rank FROM repos AS r LEFT JOIN accounts AS o ON o.account_id = r.owner_id" +
+        (where.length === 0 ? "" : " WHERE " + where.join(" AND ")) +
+        " ORDER BY " +
+        key +
+        order +
+        ", r.repo_id" +
+        order +
+        " LIMIT ?",
+      ...q.rank.args,
+      ...args,
+      q.limit,
     )
     .toArray();
 }
@@ -206,7 +275,7 @@ function selectAccounts(sql: SqlStorage, ids: readonly number[]): AccountRow[] {
     .toArray();
 }
 
-export type { RepoRow, AccountRow };
+export type { RepoRow, AccountRow, ListedRow, RepoKeyset, RepoPageQuery };
 export {
   directoryMigrations as migrations,
   REPO_COLUMNS,
@@ -215,7 +284,7 @@ export {
   setVisibility,
   removeRepo,
   selectRepo,
-  listRepos,
+  repoPage,
   putAccount,
   renameAccount,
   setAccountName,
