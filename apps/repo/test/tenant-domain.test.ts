@@ -1167,6 +1167,32 @@ describe("lists", () => {
 
   const names = (l: Listed): unknown[] => l.repos.map((r) => r["name"]);
 
+  it("drops a deleted repository from the lists, and a restore lists it again as itself", async () => {
+    await deliver(tenantName("person"), { kind: "repo", id: 601 }, [
+      { type: "repo/deleted", seq: 2, at: 5000, repoId: 601 },
+    ]);
+    expect(names(await list(as("person"), "limit=100"))).toEqual([
+      "alpha",
+      "charlie",
+      "kiosk",
+    ]);
+    await deliver(tenantName("person"), { kind: "repo", id: 601 }, [
+      {
+        type: "repo/created",
+        seq: 3,
+        at: 9000,
+        repoId: 601,
+        name: "Bravo",
+        ownerId: A.person,
+        visibility: "private",
+        createdAt: 3000,
+      },
+    ]);
+    const byCreated = await list(as("person"), "sort=created&limit=100");
+    const bravo = byCreated.repos.find((r) => r["name"] === "Bravo");
+    expect(bravo?.["createdAt"]).toBe(3000);
+  });
+
   it("orders by name case-insensitively by default, newest first by created, and one owner's alone", async () => {
     expect(names(await list(as("person"), "limit=100"))).toEqual([
       "alpha",
