@@ -116,6 +116,7 @@ async function repository(
                     patterns: tenant.paths,
                   },
                 ],
+          hooks: false,
           grantVersion: null,
           grant: null,
           teams: [],

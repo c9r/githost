@@ -826,6 +826,8 @@ async function canAs(
       pathScopes(f),
       role,
       (ref) => normalizePattern(ref) === defaultRef,
+      // The Tenant's answer, when it was asked (the owner, an admin, is answered without it).
+      f.reach?.hooks === true,
     ),
   };
 }
