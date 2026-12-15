@@ -286,6 +286,7 @@ export {
   bodyOf,
   callerOf,
   depsFor,
+  depsOf,
   originOf,
   getOrg,
   getOrgMembers,

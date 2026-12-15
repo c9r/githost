@@ -106,6 +106,13 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/settings/connections", "Connections"],
   ["/settings/sign-in", "Sign-in methods"],
   ["/settings/profile", "Profile"],
+  ["/orgs", "Your organizations"],
+  ["/orgs/acceptance/people", "Acceptance"],
+  ["/orgs/acceptance/teams", "Acceptance"],
+  ["/settings/runners", "Runners"],
+  ["/settings/runners/r1", "laptop"],
+  ["/orgs/acceptance/settings/runners", "Acceptance"],
+  ["/orgs/acceptance/settings/runners/r2", "Acceptance"],
   ["/settings/instance/sign-in?claimed=1", "Instance sign-in"],
   ["/", "Home"],
   ["/repos", "Repositories"],
@@ -116,6 +123,9 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/notifications", "Notifications"],
   ["/notifications?view=all", "Notifications"],
   ["/notifications/42", "Message from grace"],
+  ["/search?q=atlas", "Search"],
+  ["/search?type=issues", "Search"],
+  ["/acceptance/atlas/search?q=parse", "Search atlas"],
   ["/agents/builder-1?confirm=rotate", "builder-1"],
   ["/agents/builder-1?confirm=revoke", "builder-1"],
   ["/agents/old-bot", "old-bot"],
@@ -553,6 +563,49 @@ void describe("server rendering", () => {
     assert.equal(res.headers.get("x-githost-web-subrequests"), "3");
   });
 
+  void test("search finds the repositories the viewer reads, by name, in one call", async () => {
+    const res = await fetch(`${base}/search?q=atl`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    assert.match(page, /href="\/acceptance\/atlas"/);
+    assert.match(page, /A CSV toolkit written by agents\./);
+    // identify, the unread count, and the merged reads' search.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "3");
+    const none = await (
+      await fetch(`${base}/search?q=zzz`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(none, /No results/);
+    // A cursor the reads didn't give is the first page; an over-long query says so, not a 500.
+    for (const c of ["", "edited"]) {
+      const first = await fetch(`${base}/search?q=atl&cursor=${c}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+      assert.equal(first.status, 200);
+      assert.doesNotMatch(await first.text(), />\s*Newest\s*</);
+    }
+    const long = await fetch(`${base}/search?q=${"a".repeat(300)}`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(long.status, 200);
+    assert.match(await long.text(), /at most 256 characters/);
+  });
+
+  void test("a repository's search says what isn't searchable yet", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/search?q=parse&type=commits`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(
+      page,
+      /Searching code and commits isn(?:'|&#39;)t available yet/,
+    );
+  });
+
   void test("signed out, / is the front page, in the instance's name", async () => {
     const res = await fetch(`${base}/`);
     const page = await res.text();
@@ -572,6 +625,23 @@ void describe("server rendering", () => {
       })
     ).text();
     assert.match(page, /href="\/acceptance\/atlas\/pull\/3"[^>]*>#3/);
+  });
+
+  void test("every code page's header names the owner, the viewer's role and the open pulls", async () => {
+    for (const p of ["branches", "tags", "commits", "blob?path=README.md"]) {
+      const page = await (
+        await fetch(`${base}/acceptance/atlas/${p}`, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).text();
+      assert.match(page, /class="repo-owner"[^>]*>acceptance</, p);
+      assert.match(page, /Your role: <\/span>/, p);
+      assert.match(
+        page,
+        /Pull requests<\/span>\s*<span class="counter"[^>]*><span class="sr-only">, <\/span>[1-9]/,
+        p,
+      );
+    }
   });
 
   void test("Pull requests lists repo's pulls, naming their people from the directory", async () => {
@@ -754,6 +824,83 @@ void describe("server rendering", () => {
     );
     assert.equal(zip.headers.get("set-cookie"), null);
     await zip.arrayBuffer();
+  });
+
+  void test("the org pages read the org's Tenant: its members with their roles, its teams, and the viewer's orgs", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const people = await get("/orgs/acceptance/people");
+    assert.match(people, /href="\/ada"[^>]*>ada<\/a>/);
+    assert.match(people, /grace/);
+    // An agent is named owner/name and marked as one; a pending invitation isn't a member yet.
+    assert.match(
+      people,
+      /acceptance\/scout<\/a><span class="op-kind"[^>]*>agent/,
+    );
+    assert.doesNotMatch(people, /hopper/);
+    assert.match(people, />Owner</);
+    const teams = await get("/orgs/acceptance/teams");
+    assert.match(teams, /Core/);
+    assert.match(teams, /2 members/);
+    assert.match(teams, /Reviewers/);
+    const mine = await get("/orgs");
+    assert.match(mine, /href="\/acceptance"[^>]*>acceptance<\/a>/);
+    assert.match(mine, /Owner/);
+    // No such org: not found.
+    const missing = await fetch(`${base}/orgs/no-such-org/people`, {
+      headers: { cookie },
+    });
+    assert.equal(missing.status, 404);
+  });
+
+  void test("the runners pages read auth's runners and each runner's queue, and show a new credential once", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (path: string, form: Record<string, string>) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    assert.match(await get("/settings/runners"), /laptop/);
+    const one = await get("/settings/runners/r1");
+    // The queue's view, its agents named through the directory, and who registered it.
+    assert.match(one, /acceptance\/scout/);
+    assert.match(one, /claude: not logged in on this machine/);
+    assert.match(one, /120 GB/);
+    assert.match(one, /by ada/);
+    assert.match(await get("/orgs/acceptance/settings/runners"), /rack/);
+    assert.match(await get("/orgs/acceptance/settings/runners/r2"), /rack/);
+    // A runner that isn't yours is not found.
+    const missing = await fetch(`${base}/settings/runners/r2`, {
+      headers: { cookie },
+    });
+    assert.equal(missing.status, 404);
+    // Registering shows the credential in this response, never in a URL.
+    const made = await post("/settings/runners", {
+      action: "register",
+      name: "desk",
+      capacity: "2",
+    });
+    assert.equal(made.status, 200);
+    assert.match(await made.text(), /ghn_shownonce/);
+    const removed = await post("/settings/runners/r1", {
+      action: "remove",
+      id: "r1",
+      name: "laptop",
+    });
+    assert.equal(removed.status, 303);
+    assert.match(
+      removed.headers.get("location") ?? "",
+      /done=laptop\+is\+removed/,
+    );
   });
 
   void test("the profile reads and writes the viewer's own Account on auth", async () => {

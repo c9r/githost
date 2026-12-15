@@ -132,6 +132,11 @@ function translate(
     default:
       break;
   }
+  const number = Number(event.subject.id);
+  const about =
+    (event.subject.kind === "issue" || event.subject.kind === "pull") &&
+    Number.isSafeInteger(number) &&
+    number > 0;
   const feed: Outgoing = {
     type: "feed/event",
     repoId,
@@ -139,12 +144,10 @@ function translate(
     kind: event.type,
     payload: feedPayload(event.payload),
     involved: event.mentions ?? [],
+    subject: { kind: event.subject.kind, id: event.subject.id },
+    // The title as it stands at the event, so every row names what it's about.
+    title: about ? (IssuesSql.selectRow(sql, number)?.title ?? null) : null,
   };
-  const number = Number(event.subject.id);
-  const about =
-    (event.subject.kind === "issue" || event.subject.kind === "pull") &&
-    Number.isSafeInteger(number) &&
-    number > 0;
   if (about) return [feed, review(sql, repoId, number)];
   // A push moves pushedAt, which the Tenant's `pushed` order reads.
   return event.type === "refs.pushed" ? [feed, facts(repo)] : [feed];

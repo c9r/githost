@@ -216,7 +216,7 @@ class AccountDomain extends DurableObject<Env> {
       case "POST /acceptance/agents":
         return await AgentsDomain.postAcceptanceAgents(access, request);
       case "GET /agents":
-        return AgentsDomain.getAgents(access, url);
+        return await AgentsDomain.getAgents(access, url);
       case "GET /agents/:name":
         return AgentsDomain.getAgent(access, params["name"] ?? "");
       case "GET /tree":
@@ -271,6 +271,8 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postUndo(access, request);
       case "GET /session":
         return SessionDomain.getSession(access);
+      case "GET /session/reach":
+        return SessionDomain.getReach(access);
       case "GET /session/list":
         return SessionDomain.getList(access, url);
       case "GET /session/token":

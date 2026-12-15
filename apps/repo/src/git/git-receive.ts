@@ -34,7 +34,8 @@ import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as Protection from "../protection/protection.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
-import { can, subjectOf } from "../repo/can.ts";
+import { recordedSession } from "../provenance/session.ts";
+import { can, decidingClaims, subjectOf } from "../repo/can.ts";
 import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
@@ -301,6 +302,13 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
     if (going.length === 0 || (req.atomic && refusals.length > 0))
       return end("push refused", "atomic push failed", "ok", refusals);
 
+    const claims = decidingClaims(access.claims);
+    const session = recordedSession(
+      context.env.PUBLIC_ORIGIN,
+      req.session,
+      subject.login,
+      claims !== undefined && "session" in claims ? claims.session : null,
+    );
     const actor: Repo.Actor | null =
       subject.accountId === null
         ? null
@@ -312,7 +320,7 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
         by: actor,
         kind: subject.kind === "agent" ? "agent" : "user",
         reason: "push",
-        session: null,
+        session,
         chain: subject.chain,
         login: subject.login,
       },
@@ -336,6 +344,7 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
             old: u.old,
             new: u.new,
             forced: u.forced ?? null,
+            session,
           },
         },
         now,
