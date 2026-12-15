@@ -1098,9 +1098,29 @@ void describe("server rendering", () => {
       /href="\/acceptance\/atlas\/pull\/3\/files\?replies=1#discussion_r71"/,
     );
     assert.doesNotMatch(conversation, /discussion_r73/);
+    // Files changed, as first drawn, has the page read's threads: the cut one links to itself whole.
+    const cut = await get("/files");
+    assert.match(
+      cut,
+      /href="\/acceptance\/atlas\/pull\/3\/files\?replies=1#discussion_r71"[^>]*>Show every reply</,
+    );
     const files = await get("/files?replies=1");
     assert.match(files, /id="discussion_r73"/);
     assert.doesNotMatch(files, /Later replies/);
+  });
+
+  void test("the sidebar's verdicts count reviews outside the timeline window, and sentences name the agent by its own name", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/pull/3`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    const side = /id="side-reviewers"[\s\S]*?<\/section>/.exec(page)?.[0] ?? "";
+    // ada approved before the window's comment: the approval stands, not "commented".
+    assert.match(side, /[Aa]pproved/);
+    assert.doesNotMatch(side, /commented/);
+    assert.match(page, /Ask builder-1 to rebase/);
+    assert.doesNotMatch(page, /Ask ada\/builder-1 to rebase/);
   });
 
   void test("a merge queue is repo's, in line, and a branch without one has no queue page", async () => {

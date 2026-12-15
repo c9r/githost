@@ -21,18 +21,20 @@ const file = (filename: string, lines: number): PullFile => ({
 });
 
 void test("a file past the per-file budget is held as large, without its patch or tokens", () => {
-  const [big, small] = budgeted(
+  const out = budgeted(
     [file("big.ts", DIFF_LINES_FILE + 1), file("small.ts", 10)],
     undefined,
   );
-  assert.equal(big?.held, "large");
-  assert.equal(big?.patch, undefined);
-  assert.equal(big?.hl, undefined);
-  assert.equal(small?.held, undefined);
-  assert.notEqual(small?.patch, undefined);
+  assert.deepEqual(
+    out.map((f) => [f.held, f.patch === undefined, f.hl === undefined]),
+    [
+      ["large", true, true],
+      [undefined, false, false],
+    ],
+  );
 });
 
-void test("files past the page's budget are held, and a later small one still fits if it can", () => {
+void test("once the page's budget is spent, every later file is held, however small", () => {
   const per = DIFF_LINES_FILE;
   const count = Math.floor(DIFF_LINES_PAGE / per);
   const files = [
@@ -49,13 +51,17 @@ void test("the file asked for is drawn whatever its size, and spends nothing", (
     [file("big.ts", DIFF_LINES_FILE * 2), file("next.ts", DIFF_LINES_FILE)],
     "big.ts",
   );
-  assert.equal(out[0]?.held, undefined);
-  assert.equal(out[1]?.held, undefined);
+  assert.deepEqual(
+    out.map((f) => f.held),
+    [undefined, undefined],
+  );
 });
 
 void test("a file with no patch (binary, or too large to diff) is left as it is", () => {
   const { patch: _patch, ...binary } = file("logo.png", 0);
-  const [out] = budgeted([binary], undefined);
-  assert.equal(out?.held, undefined);
-  assert.equal(out?.patch, undefined);
+  const out = budgeted([binary], undefined);
+  assert.deepEqual(
+    out.map((f) => [f.held, f.patch]),
+    [[undefined, undefined]],
+  );
 });

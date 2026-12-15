@@ -189,6 +189,20 @@ const failed = (status: number, error: string) =>
   json({ ok: false, status, value: { error } });
 const answered = (value: unknown) => json({ ok: true, value });
 
+/** The stand-in pull request's one changed file. */
+const pullDiff = [
+  {
+    path: "src/parse.ts",
+    oldPath: null,
+    status: "modified",
+    additions: 2,
+    deletions: 1,
+    binary: false,
+    patch:
+      '@@ -1,2 +1,3 @@\n export function parse(s) {\n-  return s.split(",");\n+  // Commas inside quotes stay in their field.\n+  return fields(s);\n',
+  },
+];
+
 /** One /code action, as RepoService answers it after the Repo DO and the engine. */
 function code(action: string, p: Record<string, unknown>): Response {
   const ref = typeof p.ref === "string" ? p.ref : "refs/heads/main";
@@ -211,20 +225,16 @@ function code(action: string, p: Record<string, unknown>): Response {
         totalCommits: 2,
         page: Number(p.page ?? 1),
         commits: commits.slice(0, 2).reverse(),
-        files: [
-          {
-            path: "src/parse.ts",
-            oldPath: null,
-            status: "modified",
-            additions: 2,
-            deletions: 1,
-            binary: false,
-            patch:
-              '@@ -1,2 +1,3 @@\n export function parse(s) {\n-  return s.split(",");\n+  // Commas inside quotes stay in their field.\n+  return fields(s);\n',
-          },
-        ],
+        files: pullDiff,
         filesTruncated: false,
         totalFiles: 1,
+      });
+    // A pull request's changed files, a page at a time, as diff answers them.
+    case "diff":
+      return answered({
+        mergeBase: oid(0xa2),
+        files: Number(p.page ?? 1) === 1 ? pullDiff : [],
+        totalFiles: pullDiff.length,
       });
     case "history":
       return answered({ commits: commits.slice(0, 1), next: null, scanned: 3 });
@@ -1226,7 +1236,7 @@ export class RepoDomain {
           added: signed,
           changed: signed,
           edited: false,
-          body: "",
+          body: "# Ship 0.2 this week?\n\nThe parser fix is in; the docs aren't.\n\n## Ship\n\nRelease what's on main now. The docs follow in 0.2.1.\n\n## Wait\n\nHold until the docs are done, about a week.\n",
           bodyTruncated: false,
         },
         decision: {
@@ -1369,7 +1379,14 @@ export class RepoDomain {
           reactions: [],
           pull: { review: yes, approve: yes, dismiss: yes, resolve: yes },
         },
-        timeline: { total: 0, head: [], middle: null, tailFrom: 0, tail: [] },
+        timeline: {
+          total: 0,
+          head: [],
+          headNext: null,
+          middle: null,
+          tailFrom: 0,
+          tail: [],
+        },
         reviews: [commented],
         threads: {
           items: [

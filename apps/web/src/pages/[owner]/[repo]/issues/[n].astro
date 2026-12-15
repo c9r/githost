@@ -4,7 +4,7 @@
 // it; where one is withheld, a line says why. A pull request's number redirects to its page.
 import { issueEntries } from "../../../../lib/entries";
 import MoreRow from "../../../../components/MoreRow.astro";
-import { windowRows, windowEntries, windowRuns, chunkAttrs, isCommented, isReviewed, TIMELINE_FROM, TIMELINE_CHUNK } from "../../../../lib/timeline";
+import { windowRows, windowEntries, windowRuns, chunkAttrs, isCommented, isReviewed, TIMELINE_AFTER, TIMELINE_CHUNK, timelineCursor } from "../../../../lib/timeline";
 import Box from "../../../../components/Box.astro";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
@@ -16,7 +16,7 @@ import EventRow from "../../../../components/collab/EventRow.astro";
 import IssueState from "../../../../components/collab/IssueState.astro";
 import NextBand from "../../../../components/collab/NextBand.astro";
 import IdentityMark from "../../../../components/IdentityMark.astro";
-import { intParam, menuQuery, menusOf, withParam } from "../../../../lib/paging";
+import { menuQuery, menusOf, withParam } from "../../../../lib/paging";
 import Sidebar from "../../../../components/collab/Sidebar.astro";
 import Locked from "../../../../components/collab/Locked.astro";
 import SideLinked from "../../../../components/collab/SideLinked.astro";
@@ -58,13 +58,13 @@ if (Astro.request.method === "POST") {
 }
 
 const menuQ = menuQuery(Astro.url);
-const timelineFrom = intParam(Astro.url, TIMELINE_FROM);
+const timelineAfter = timelineCursor(Astro.url.searchParams.get(TIMELINE_AFTER));
 // The repository (2); the conversation in one read, with the first 100 labels and milestones
 // (…/issues/:n/page, 1); each menu narrowed by what was typed in its filter (…/issues/:n/lists, 1
 // each, only then); then, in parallel, the people it names (1) and its bodies as HTML (at most 3).
 // At most 9.
 const data = await load(Astro, async () => {
-  const page = await onRepo(s, "repo issue page", (a) => IssuesClient.page(a, found.repoId, num, timelineFrom === null ? {} : { timelineFrom }));
+  const page = await onRepo(s, "repo issue page", (a) => IssuesClient.page(a, found.repoId, num, timelineAfter === undefined ? {} : { timelineAfter }));
   if (page.issue.isPull) return null;
   const narrowed = (q: string) => (q === "" ? null : onRepo(s, "repo triage lists", (a) => IssuesClient.readLists(a, found.repoId, num, q, 100)));
   // One read answers both menus for one query: a second only when they're narrowed differently.
@@ -104,7 +104,7 @@ const msNames = new Map(milestones.items.map((m) => [m.number, m.title]));
 const held = windowEntries(win);
 const comments = held.filter(isCommented);
 const events = held.filter((e): e is IssueEvent => !isCommented(e) && !isReviewed(e));
-const timeline = windowRuns(windowRows(win, (f) => withParam(Astro.url, TIMELINE_FROM, f, TIMELINE_CHUNK)), (run) =>
+const timeline = windowRuns(windowRows(win, (f) => withParam(Astro.url, TIMELINE_AFTER, f, TIMELINE_CHUNK)), (run) =>
   issueEntries(run.filter(isCommented), run.filter((e): e is IssueEvent => !isCommented(e) && !isReviewed(e))),
 );
 const editing = Astro.url.searchParams.get("edit") === "1" && can.can_edit.ok;

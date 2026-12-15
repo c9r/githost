@@ -28,7 +28,11 @@ export function budgeted(
     if (f.patch === undefined || f.filename === open) return f;
     const n = linesOf(f.patch);
     const held: BudgetedFile["held"] =
-      n > DIFF_LINES_FILE ? "large" : spent + n > DIFF_LINES_PAGE ? "page" : undefined;
+      n > DIFF_LINES_FILE
+        ? "large"
+        : spent + n > DIFF_LINES_PAGE
+          ? "page"
+          : undefined;
     if (held === undefined) {
       spent += n;
       return f;
