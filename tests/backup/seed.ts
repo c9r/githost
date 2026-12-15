@@ -225,21 +225,25 @@ export async function seed({
   const m: Manifest = { base, principals: {}, org: null, repos: {}, notes: [] };
 
   // ---- Principals ----
+  // A person is made without a token (only the account itself makes its first full-access one),
+  // then given one as GitHub Enterprise does: a site administrator's impersonation token.
   const human = async (
     name: string,
     isAdmin: boolean,
-  ): Promise<SeedPrincipal> => ({
-    name,
-    token: (
-      await api<Token>("POST", "/api/principals", {
-        name,
-        kind: "user",
-        admin: isAdmin,
-      })
-    ).token,
-    kind: "user",
-    admin: isAdmin,
-  });
+  ): Promise<SeedPrincipal> => {
+    await api("POST", "/api/principals", {
+      name,
+      kind: "user",
+      admin: isAdmin,
+      token: false,
+    });
+    const { token } = await api<Token>(
+      "POST",
+      `/api/v3/admin/users/${encodeURIComponent(name)}/authorizations`,
+      { scopes: ["repo", "admin:org", "user"], note: "backup seed" },
+    );
+    return { name, token, kind: "user", admin: isAdmin };
+  };
   const ada = await human("ada", true); // a human administrator
   const hal = await human("hal", false); // a plain human
   const accAgent = async (name: string): Promise<SeedPrincipal> => ({
