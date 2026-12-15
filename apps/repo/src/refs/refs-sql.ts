@@ -35,14 +35,34 @@ function selectRef(sql: SqlStorage, name: string): Refs.Val | undefined {
 }
 
 /** Refs by name, after `after`, at most `limit`. */
-function selectRefs(sql: SqlStorage, after: string, limit: number): Refs.Val[] {
+/** The highest code point: `prefix + TOP` bounds every name that starts with `prefix` (BINARY order). */
+const TOP = "\u{10FFFF}";
+
+/** Refs under `prefix`, by name, after `after`, at most `limit`: one range of the primary key. */
+function selectRefs(sql: SqlStorage, q: Refs.ListQuery): Refs.Val[] {
   return sql
     .exec<RefRow>(
-      "SELECT name, oid, peeled FROM refs WHERE name > ? ORDER BY name LIMIT ?",
-      after,
-      limit,
+      "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name > ? AND name < ? ORDER BY name LIMIT ?",
+      q.prefix,
+      q.after,
+      q.prefix + TOP,
+      q.limit,
     )
     .toArray();
+}
+
+type RefCountsRow = { readonly branches: number; readonly tags: number };
+
+/** How many branches and tags: two ranges of the primary key. */
+function countRefs(sql: SqlStorage): Refs.Counts {
+  return sql
+    .exec<RefCountsRow>(
+      "SELECT (SELECT count(*) FROM refs WHERE name >= 'refs/heads/' AND name < ?) AS branches, " +
+        "(SELECT count(*) FROM refs WHERE name >= 'refs/tags/' AND name < ?) AS tags",
+      "refs/heads/" + TOP,
+      "refs/tags/" + TOP,
+    )
+    .one();
 }
 
 /**
@@ -160,6 +180,7 @@ export {
   refsMigrations as migrations,
   selectRef as select,
   selectRefs as selectMany,
+  countRefs as count,
   applyRefCommands as apply,
   selectRefLog as selectLog,
 };

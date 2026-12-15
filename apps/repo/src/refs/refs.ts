@@ -26,6 +26,20 @@ type RefResult =
   | { readonly name: string; readonly ok: true }
   | { readonly name: string; readonly ok: false; readonly reason: string };
 
+/** `GET /refs`: refs under `prefix` (`refs/heads/`, `refs/tags/`, or "" for all), by name. */
+interface RefListQuery {
+  readonly prefix: string;
+  /** The last name of the previous page, or "". */
+  readonly after: string;
+  readonly limit: number;
+}
+
+/** `GET /refs/counts`: the repository home's branch and tag counts. */
+interface RefCounts {
+  readonly branches: number;
+  readonly tags: number;
+}
+
 /** Who moves the refs and why: recorded on each command's ref_log row. */
 interface RefWrite {
   readonly by: Repo.Actor | null;
@@ -53,5 +67,7 @@ export type {
   RefResult as Result,
   RefLogQuery as LogQuery,
   RefWrite as Write,
+  RefListQuery as ListQuery,
+  RefCounts as Counts,
 };
 export { ZERO_OID, LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX };
