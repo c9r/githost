@@ -1,0 +1,331 @@
+// git's protocol against repo's fixtures (apps/repo/test/fixtures/packs): each request git builds is
+// the fixture's request, and each answer, replayed, becomes what a git client reads.
+import { describe, expect, it } from "vitest";
+import refsReceiveV0 from "@githost/repo/fixtures/packs/refs-receive-v0.json" with { type: "json" };
+import refsUploadV2 from "@githost/repo/fixtures/packs/refs-upload-v2.json" with { type: "json" };
+import refsUnborn from "@githost/repo/fixtures/packs/refs-unborn.json" with { type: "json" };
+import fetchStream from "@githost/repo/fixtures/packs/fetch-stream.json" with { type: "json" };
+import fetchEngine from "@githost/repo/fixtures/packs/fetch-engine.json" with { type: "json" };
+import fetchRefused from "@githost/repo/fixtures/packs/fetch-refused.json" with { type: "json" };
+import receiveOk from "@githost/repo/fixtures/packs/receive-ok.json" with { type: "json" };
+import receiveRefused from "@githost/repo/fixtures/packs/receive-refused.json" with { type: "json" };
+import {
+  Framed,
+  infoRefsBody,
+  isFetchLine,
+  isReceiveLine,
+  lsRefsBody,
+  MAX_RECEIVE_HEAD,
+  readReceive,
+  readUpload,
+  refsForInfo,
+  refsForLsRefs,
+  renderFetch,
+  renderReceive,
+} from "../src/protocol.ts";
+import type { RefsResult } from "@githost/repo/packs";
+import { pkt, WireError } from "../src/wire/wire.ts";
+
+const repo = { owner: "acme", name: "widgets" };
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+/** A fixture's answer as repo sends it: JSON lines, and each string naming raw bytes as those bytes. */
+function answer(
+  lines: readonly unknown[],
+  raw: (name: string) => Uint8Array,
+): ReadableStream<Uint8Array> {
+  const parts = lines.map((l) =>
+    typeof l === "string" ? raw(l) : enc.encode(`${JSON.stringify(l)}\n`),
+  );
+  return new ReadableStream({
+    start(c) {
+      // One byte at a time for the first part, so a line split across chunks is read whole.
+      parts.forEach((p, i) => {
+        if (i > 0) return c.enqueue(p);
+        for (const b of p) c.enqueue(new Uint8Array([b]));
+      });
+      c.close();
+    },
+  });
+}
+
+async function all(s: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+  return new Uint8Array(await new Response(s).arrayBuffer());
+}
+
+/** pkt-lines, decoded: text for data lines, "0000"/"0001" for flush and delim, bands kept as `<band>|text`. */
+function pkts(b: Uint8Array, bands = false): string[] {
+  const out: string[] = [];
+  let at = 0;
+  while (at < b.length) {
+    const n = Number.parseInt(dec.decode(b.subarray(at, at + 4)), 16);
+    if (n === 0 || n === 1) {
+      out.push(n === 0 ? "0000" : "0001");
+      at += 4;
+      continue;
+    }
+    const body = b.subarray(at + 4, at + n);
+    out.push(
+      bands ? `${body[0]}|${dec.decode(body.subarray(1))}` : dec.decode(body),
+    );
+    at += n;
+  }
+  return out;
+}
+
+const PACK = enc.encode("PACK....pretend pack bytes....trailer");
+
+function raw(name: string): Uint8Array {
+  if (name === "the raw pack") return PACK;
+  const m = /^(\d+) bytes/.exec(name);
+  if (m !== null) {
+    // The engine's own lines: a NAK, padded with a shallow line to the stated length.
+    const nak = pkt("NAK\n");
+    const pad = Number(m[1]) - nak.length;
+    return new Uint8Array([
+      ...pkt(`shallow ${"3".repeat(pad - 13)}\n`),
+      ...nak,
+    ]);
+  }
+  throw new Error(`fixture names bytes this test doesn't make: ${name}`);
+}
+
+describe("refs", () => {
+  it("asks /git/refs what the fixtures ask, for info/refs and ls-refs", () => {
+    expect(refsForInfo(repo, "receive-pack", false)).toEqual(
+      refsReceiveV0.request,
+    );
+    expect(
+      refsForLsRefs(repo, [
+        "symrefs",
+        "peel",
+        "unborn",
+        "ref-prefix refs/heads/",
+      ]),
+    ).toEqual(refsUploadV2.request);
+    expect(refsForLsRefs(repo, ["symrefs", "peel", "unborn"])).toEqual(
+      refsUnborn.request,
+    );
+  });
+
+  it("advertises receive-pack with repo's capabilities and peeled tags", () => {
+    const lines = pkts(
+      infoRefsBody("receive-pack", false, refsReceiveV0.response),
+    );
+    expect(lines[0]).toBe("# service=git-receive-pack\n");
+    expect(lines[1]).toBe("0000");
+    expect(lines[2]).toMatch(/^2{40} refs\/heads\/main\0/);
+    const caps = (lines[2] ?? "").split("\0")[1]?.trim().split(" ") ?? [];
+    expect(caps).toEqual(
+      expect.arrayContaining(["report-status", "atomic", "push-options"]),
+    );
+    expect(caps.at(-1)).toBe("agent=githost/0.1");
+    expect(lines).toContain(`${"5".repeat(40)} refs/tags/v1\n`);
+    // receive-pack never advertises peeled tags; upload-pack does.
+    expect(lines.some((l) => l.includes("^{}"))).toBe(false);
+    expect(lines.at(-1)).toBe("0000");
+    const upload = pkts(
+      infoRefsBody("upload-pack", false, refsReceiveV0.response),
+    );
+    expect(upload).toContain(`${"1".repeat(40)} refs/tags/v1^{}\n`);
+    expect(upload[2]).toMatch(/symref=HEAD:refs\/heads\/main/);
+  });
+
+  it("answers v2 info/refs with the capability advertisement only", () => {
+    const lines = pkts(
+      infoRefsBody("upload-pack", true, refsUploadV2.response),
+    );
+    expect(lines[0]).toBe("version 2\n");
+    expect(lines.some((l) => l.startsWith("ls-refs"))).toBe(true);
+    expect(lines.some((l) => l.startsWith("fetch"))).toBe(true);
+  });
+
+  it("lists refs for ls-refs, and nothing but the flush for an unborn HEAD", () => {
+    const r: RefsResult = refsUploadV2.response;
+    // A ref-prefix that HEAD doesn't match leaves HEAD out, as git's own server does.
+    expect(pkts(lsRefsBody(["symrefs", "ref-prefix refs/heads/"], r))).toEqual([
+      `${"2".repeat(40)} refs/heads/main\n`,
+      "0000",
+    ]);
+    expect(pkts(lsRefsBody(["symrefs"], r))).toEqual([
+      `${"2".repeat(40)} HEAD symref-target:refs/heads/main\n`,
+      `${"2".repeat(40)} refs/heads/main\n`,
+      "0000",
+    ]);
+    expect(
+      pkts(lsRefsBody(["symrefs", "unborn"], refsUnborn.response)),
+    ).toEqual(["0000"]);
+  });
+});
+
+describe("fetch", () => {
+  it("reads a v0 shallow fetch into the fixture's head", () => {
+    const body = new Uint8Array([
+      ...pkt(
+        `want ${"2".repeat(40)} multi_ack_detailed side-band-64k ofs-delta shallow\n`,
+      ),
+      ...pkt("deepen 1\n"),
+      ...enc.encode("0000"),
+      ...pkt("done\n"),
+    ]);
+    const call = readUpload(repo, body, false);
+    expect(call.kind).toBe("fetch");
+    if (call.kind !== "fetch") return;
+    expect(call.head).toEqual(fetchEngine.request.head);
+    expect(call.max).toBe(65515);
+  });
+
+  it("refuses a request it can't parse, as WireError", () => {
+    expect(() => readUpload(repo, enc.encode("zzzz"), false)).toThrow(
+      WireError,
+    );
+  });
+
+  it("renders a streamed fetch: packfile, then the pack on band 1, then the flush", async () => {
+    const out = await all(
+      renderFetch(new Framed(answer(fetchStream.response, raw)), {
+        v2: true,
+        caps: fetchStream.request.head.caps,
+        done: true,
+        max: 65515,
+      }),
+    );
+    expect(pkts(out, true)).toEqual([
+      `${"packfile\n".charCodeAt(0)}|${"packfile\n".slice(1)}`,
+      `1|${dec.decode(PACK)}`,
+      "0000",
+    ]);
+  });
+
+  it("writes the engine's lines verbatim, progress on band 2, the pack on the band it names", async () => {
+    const out = await all(
+      renderFetch(new Framed(answer(fetchEngine.response, raw)), {
+        v2: false,
+        caps: fetchEngine.request.head.caps,
+        done: true,
+        max: 65515,
+      }),
+    );
+    const engine = raw("53 bytes");
+    expect(out.subarray(0, engine.length)).toEqual(engine);
+    expect(pkts(out.subarray(engine.length), true)).toEqual([
+      "2|Counting objects: 3, done.\n",
+      `1|${dec.decode(PACK)}`,
+      "0000",
+    ]);
+  });
+
+  it("turns repo's refusal into git's ERR line", async () => {
+    const out = await all(
+      renderFetch(new Framed(answer(fetchRefused.response, raw)), {
+        v2: false,
+        caps: [],
+        done: true,
+        max: 0,
+      }),
+    );
+    const [line] = pkts(out);
+    expect(line).toMatch(/^ERR /);
+  });
+
+  it("refuses a line from repo that isn't a FetchLine", async () => {
+    const s = renderFetch(
+      new Framed(answer([{ stream: { acks: "no" } }], raw)),
+      {
+        v2: false,
+        caps: [],
+        done: true,
+        max: 0,
+      },
+    );
+    await expect(all(s)).rejects.toThrow(/unexpected line/);
+  });
+
+  it("checks every fixture's lines", () => {
+    for (const l of [
+      ...fetchStream.response,
+      ...fetchEngine.response,
+      ...fetchRefused.response,
+    ])
+      if (typeof l !== "string") expect(isFetchLine(l)).toBe(true);
+    for (const l of [...receiveOk.response, ...receiveRefused.response])
+      expect(isReceiveLine(l)).toBe(true);
+  });
+});
+
+describe("receive", () => {
+  const [cmd] = receiveOk.request.head.commands;
+
+  function pushBody(
+    caps: string,
+    pack: Uint8Array,
+  ): ReadableStream<Uint8Array> {
+    return answer(["commands", "pack"], (n) =>
+      n === "commands"
+        ? new Uint8Array([
+            ...pkt(`${cmd.old} ${cmd.new} ${cmd.ref}\0${caps}\n`),
+            ...enc.encode("0000"),
+          ])
+        : pack,
+    );
+  }
+
+  it("reads the command list into the fixture's head and leaves the pack unread", async () => {
+    const call = await readReceive(
+      repo,
+      new Framed(
+        pushBody("report-status side-band-64k agent=git/2.50.0", PACK),
+      ),
+    );
+    expect(call.head).toEqual(receiveOk.request.head);
+    expect(call.max).toBe(65515);
+    expect(call.pack).not.toBeNull();
+    expect(await all(call.pack!)).toEqual(PACK);
+  });
+
+  it("refuses a ref name git wouldn't accept, before repo sees it", async () => {
+    const bad = answer(
+      ["c"],
+      () =>
+        new Uint8Array([
+          ...pkt(`${cmd.old} ${cmd.new} refs/heads/a..b\0report-status\n`),
+          ...enc.encode("0000"),
+        ]),
+    );
+    await expect(readReceive(repo, new Framed(bad))).rejects.toThrow(WireError);
+  });
+
+  it("refuses a command list longer than its bound", async () => {
+    const line = pkt(`${cmd.old} ${cmd.new} refs/heads/${"x".repeat(900)}\n`);
+    const many = new ReadableStream<Uint8Array>({
+      start(c) {
+        for (let n = 0; n <= MAX_RECEIVE_HEAD / line.length + 1; n++)
+          c.enqueue(line);
+        c.close();
+      },
+    });
+    await expect(readReceive(repo, new Framed(many))).rejects.toThrow(/over/);
+  });
+
+  it("renders progress on band 2 and the report as report-status", async () => {
+    const out = await all(
+      renderReceive(new Framed(answer(receiveOk.response, raw)), {
+        max: 65515,
+        quiet: false,
+      }),
+    );
+    const lines = pkts(out, true);
+    expect(lines[0]).toBe("2|Resolving deltas: 100% (2/2), done.\n");
+    const report = lines
+      .slice(1)
+      .filter((l) => l.startsWith("1|"))
+      .map((l) => l.slice(2))
+      .join("");
+    expect(pkts(enc.encode(report))).toEqual([
+      "unpack ok\n",
+      "ok refs/heads/main\n",
+      "0000",
+    ]);
+  });
+});

@@ -8,7 +8,8 @@
     "./reads": "./src/reads/index.ts",
     "./repo": "./src/repo/repo.ts",
     "./runner-queue": "./src/runner-queue/index.ts",
-    "./tenant": "./src/tenant/index.ts"
+    "./tenant": "./src/tenant/index.ts",
+    "./fixtures/packs/*": "./test/fixtures/packs/*"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

@@ -1,0 +1,616 @@
+// git's side of the git protocol (program projects/platform/notebooks/git-port.md): turning a
+// client's request into repo's structured calls, and repo's structured answers back into what the
+// client reads. Nothing here calls anything: index.ts makes the calls, so each function is tested
+// against repo's fixtures alone.
+import type {
+  Command,
+  FetchHead,
+  FetchLine,
+  ReceiveHead,
+  ReceiveLine,
+  RefsRequest,
+  RefsResult,
+  RepoName,
+} from "@githost/repo/packs";
+import {
+  advertise,
+  advertiseV2,
+  DELIM,
+  FLUSH,
+  lsRefs,
+  pkt,
+  receiveCommands,
+  reportStatus,
+  sideband,
+  uploadRequest,
+  v2Request,
+  validRefName,
+  WireError,
+} from "./wire/wire.ts";
+
+export const AGENT = "agent=githost/0.1";
+
+/** What git itself offers for upload-pack; repo adds none today. */
+export const UPLOAD_CAPS: readonly string[] = [
+  "multi_ack_detailed",
+  "side-band-64k",
+  "side-band",
+  "ofs-delta",
+  "no-progress",
+  "allow-tip-sha1-in-want",
+  "allow-reachable-sha1-in-want",
+  "shallow",
+  "deepen-since",
+  "deepen-not",
+  "deepen-relative",
+  "filter",
+  "include-tag",
+  AGENT,
+];
+
+/** What git itself offers for receive-pack; repo adds what it decides per repository (atomic, push-options). */
+export const RECEIVE_CAPS: readonly string[] = [
+  "report-status",
+  "delete-refs",
+  "no-thin",
+  "ofs-delta",
+  "side-band-64k",
+  "quiet",
+  AGENT,
+];
+
+export type Service = "upload-pack" | "receive-pack";
+
+/** The most a receive-pack command list may take (system-design: git refuses a head over 1 MB). */
+export const MAX_RECEIVE_HEAD = 1024 * 1024;
+
+/** The side-band payload size a client asked for: v2 and side-band-64k 65515, side-band 995, else 0. */
+export function sidebandMax(v2: boolean, caps: readonly string[]): number {
+  if (v2 || caps.includes("side-band-64k")) return 65515;
+  return caps.includes("side-band") ? 995 : 0;
+}
+
+// ---- info/refs and ls-refs ----
+
+/** The /git/refs call for an info/refs request. */
+export function refsForInfo(
+  repo: RepoName,
+  service: Service,
+  v2: boolean,
+): RefsRequest {
+  return {
+    repo,
+    service,
+    protocol: v2 && service === "upload-pack" ? 2 : 0,
+    symrefs: true,
+    peel: true,
+    unborn: false,
+  };
+}
+
+/** The /git/refs call for a v2 ls-refs command, from its arguments. */
+export function refsForLsRefs(repo: RepoName, args: string[]): RefsRequest {
+  const prefixes = args
+    .filter((a) => a.startsWith("ref-prefix "))
+    .map((a) => a.slice("ref-prefix ".length));
+  return {
+    repo,
+    service: "upload-pack",
+    protocol: 2,
+    ...(prefixes.length > 0 ? { refPrefixes: prefixes } : {}),
+    symrefs: args.includes("symrefs"),
+    peel: args.includes("peel"),
+    unborn: args.includes("unborn"),
+  };
+}
+
+/** HEAD's target when it's born, as crates/wire takes it. */
+function headOf(r: RefsResult): string | null {
+  return r.head.oid === null ? null : r.head.target;
+}
+
+/**
+ * info/refs' body. v2 upload-pack answers git's capability advertisement only: the refs come with
+ * ls-refs, and /git/refs was still asked, so an unreadable repository is refused here as in v0.
+ */
+export function infoRefsBody(
+  service: Service,
+  v2: boolean,
+  r: RefsResult,
+): Uint8Array {
+  if (v2 && service === "upload-pack") return advertiseV2(AGENT);
+  const own = service === "upload-pack" ? UPLOAD_CAPS : RECEIVE_CAPS;
+  return advertise({
+    service: `git-${service}`,
+    refs: r.refs.map((x) => ({
+      name: x.name,
+      oid: x.oid,
+      peeled: x.peeled ?? null,
+    })),
+    head: headOf(r),
+    capabilities: [...own.filter((c) => c !== AGENT), ...r.capabilities, AGENT],
+  });
+}
+
+/** A v2 ls-refs answer. */
+export function lsRefsBody(args: string[], r: RefsResult): Uint8Array {
+  return lsRefs({
+    refs: r.refs.map((x) => ({
+      name: x.name,
+      oid: x.oid,
+      peeled: x.peeled ?? null,
+    })),
+    head: headOf(r),
+    args,
+  });
+}
+
+// ---- upload-pack ----
+
+/** An upload-pack request, read: a v2 ls-refs, or a fetch with what /git/fetch takes. */
+export type UploadCall =
+  | { kind: "ls-refs"; args: string[] }
+  | {
+      kind: "fetch";
+      head: FetchHead;
+      max: number;
+      done: boolean;
+      caps: string[];
+    };
+
+/** Parse an upload-pack request body (already read whole: the gateway's bound, MAX_REQUEST_BODY). */
+export function readUpload(
+  repo: RepoName,
+  body: Uint8Array,
+  v2: boolean,
+): UploadCall {
+  if (v2) {
+    const cmd = v2Request(body);
+    if (cmd.command === "ls-refs") return { kind: "ls-refs", args: cmd.args };
+    if (cmd.command !== "fetch")
+      throw new WireError(`unknown command ${cmd.command}`);
+  }
+  const req = uploadRequest(body, v2);
+  const caps = req.capabilities;
+  const depth = /^deepen (\d+)$/.exec(req.deepen ?? "");
+  const since = /^deepen-since (\d+)$/.exec(req.deepen ?? "");
+  if (req.deepen !== null && depth === null && since === null)
+    throw new WireError(`bad deepen line: ${req.deepen}`);
+  const head: FetchHead = {
+    repo,
+    protocol: v2 ? 2 : 0,
+    wants: req.wants,
+    haves: req.haves,
+    shallow: req.shallow,
+    deepen: depth !== null ? Number(depth[1]) : null,
+    deepenSince: since !== null ? Number(since[1]) : null,
+    deepenNot: req.deepen_not,
+    filter: req.filter,
+    done: req.done,
+    caps: req.deepen_relative ? [...caps, "deepen-relative"] : caps,
+  };
+  return {
+    kind: "fetch",
+    head,
+    max: sidebandMax(v2, caps),
+    done: req.done,
+    caps,
+  };
+}
+
+/**
+ * The negotiation lines before a streamed pack, as the engine writes them (the gateway's
+ * `negotiation`): v2's acknowledgments, `ready` and `packfile`; v0's ACKs, and before `done` a
+ * `ready` and NAK with no pack. `pack`: whether the pack follows.
+ */
+export function negotiation(
+  v2: boolean,
+  caps: readonly string[],
+  done: boolean,
+  common: readonly string[],
+): { lines: Uint8Array; pack: boolean } {
+  const out: Uint8Array[] = [];
+  if (v2) {
+    if (!done) {
+      out.push(pkt("acknowledgments\n"));
+      for (const id of common) out.push(pkt(`ACK ${id}\n`));
+      out.push(pkt("ready\n"), DELIM);
+    }
+    out.push(pkt("packfile\n"));
+  } else {
+    const detailed = caps.includes("multi_ack_detailed");
+    const multi = detailed || caps.includes("multi_ack");
+    common.forEach((id, i) => {
+      if (detailed) out.push(pkt(`ACK ${id} common\n`));
+      else if (multi) out.push(pkt(`ACK ${id} continue\n`));
+      else if (i === 0) out.push(pkt(`ACK ${id}\n`));
+    });
+    const last = common[common.length - 1];
+    if (!done) {
+      if (last !== undefined) out.push(pkt(`ACK ${last} ready\n`));
+      out.push(pkt("NAK\n"));
+    } else if (last === undefined) out.push(pkt("NAK\n"));
+    else if (multi) out.push(pkt(`ACK ${last}\n`));
+  }
+  return { lines: concat(out), pack: v2 || done };
+}
+
+/** The side-band size the engine's answer is framed at: 0 none, 1 side-band, 2 side-band-64k. */
+function engineMax(band: 0 | 1 | 2): number {
+  return band === 2 ? 65515 : band === 1 ? 995 : 0;
+}
+
+/**
+ * /git/fetch's answer (NDJSON head lines, then bytes) as the client reads it. A refusal can only be
+ * the first line, and index.ts reads that one before choosing a status, so here it's an error.
+ */
+export function renderFetch(
+  answer: Framed,
+  call: { v2: boolean; caps: readonly string[]; done: boolean; max: number },
+): ReadableStream<Uint8Array> {
+  const progress = !call.caps.includes("no-progress");
+  let max = call.max;
+  let pack = false;
+  return new ReadableStream<Uint8Array>(
+    {
+      // Each pull enqueues or closes before it returns: a pull that only read a line (progress
+      // the client didn't ask for, the `{pack}` marker) reads on, or the stream would stall.
+      async pull(c) {
+        for (;;) {
+          if (pack) {
+            const chunk = await answer.read();
+            if (chunk === null) {
+              if (max > 0) c.enqueue(FLUSH);
+              return c.close();
+            }
+            return c.enqueue(sideband(chunk, max));
+          }
+          const line = await answer.line(isFetchLine);
+          if (line === null) return c.close();
+          if ("refused" in line || "error" in line) {
+            const text = "refused" in line ? line.message : line.error;
+            c.enqueue(pkt(`ERR ${oneLine(text)}\n`));
+            return c.close();
+          }
+          if ("progress" in line) {
+            if (progress && max > 0)
+              return c.enqueue(sideband(encoder.encode(line.progress), max, 2));
+            continue;
+          }
+          if ("stream" in line) {
+            const n = negotiation(
+              call.v2,
+              call.caps,
+              call.done,
+              line.stream.acks,
+            );
+            c.enqueue(shallowInfo(call.v2, line.stream.shallowInfo));
+            c.enqueue(n.lines);
+            if (!n.pack) return c.close();
+            return;
+          }
+          if ("engine" in line) {
+            max = engineMax(line.engine.sideband);
+            return c.enqueue(await answer.bytes(line.engine.bytes));
+          }
+          pack = true;
+        }
+      },
+      async cancel(reason) {
+        await answer.cancel(reason);
+      },
+    },
+    { highWaterMark: 1 },
+  );
+}
+
+/** v2's shallow-info section, or v0's shallow lines; nothing when both lists are empty. */
+function shallowInfo(
+  v2: boolean,
+  s: { shallow: string[]; unshallow: string[] },
+): Uint8Array {
+  if (s.shallow.length === 0 && s.unshallow.length === 0)
+    return new Uint8Array(0);
+  const lines = [
+    ...s.shallow.map((id) => pkt(`shallow ${id}\n`)),
+    ...s.unshallow.map((id) => pkt(`unshallow ${id}\n`)),
+  ];
+  return v2
+    ? concat([pkt("shallow-info\n"), ...lines, DELIM])
+    : concat([...lines, FLUSH]);
+}
+
+// ---- receive-pack ----
+
+/** A receive-pack request, read: the head /git/receive takes, the sideband the client asked for, and the pack. */
+export interface ReceiveCall {
+  head: ReceiveHead;
+  max: number;
+  quiet: boolean;
+  /** The pack, or null when every command is a deletion. */
+  pack: ReadableStream<Uint8Array> | null;
+}
+
+/**
+ * Read the command list off a receive-pack body, at most MAX_RECEIVE_HEAD bytes of it, leaving the
+ * rest unread for the pack. A ref name git wouldn't accept is refused here, before repo sees it.
+ */
+export async function readReceive(
+  repo: RepoName,
+  body: Framed,
+): Promise<ReceiveCall> {
+  const parsed = await body.until(MAX_RECEIVE_HEAD, receiveCommands);
+  if (parsed === null)
+    throw new WireError(`command list over ${MAX_RECEIVE_HEAD} bytes`);
+  for (const c of parsed.commands)
+    if (!validRefName(c.ref)) throw new WireError(`bad ref name ${c.ref}`);
+  const caps = parsed.capabilities;
+  const agent = caps.find((c) => c.startsWith("agent=")) ?? null;
+  const commands: Command[] = parsed.commands.map((c) => ({
+    ref: c.ref,
+    old: c.old,
+    new: c.new,
+  }));
+  const deletesOnly = commands.every((c) => /^0{40}$/.test(c.new));
+  return {
+    head: {
+      repo,
+      commands,
+      options: {
+        atomic: caps.includes("atomic"),
+        pushOptions: parsed.options,
+        quiet: caps.includes("quiet"),
+        agent: agent === null ? null : agent.slice("agent=".length),
+      },
+    },
+    max: sidebandMax(false, caps),
+    quiet: caps.includes("quiet"),
+    pack: deletesOnly ? (await body.cancel("no pack"), null) : body.rest(),
+  };
+}
+
+/** /git/receive's answer (NDJSON) as the client reads it: progress on band 2, then report-status. */
+export function renderReceive(
+  answer: Framed,
+  call: { max: number; quiet: boolean },
+): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(c) {
+        let line = await answer.line(isReceiveLine);
+        // Progress the client didn't ask for is skipped here, so this pull still enqueues.
+        while (
+          line !== null &&
+          "progress" in line &&
+          (call.quiet || call.max === 0)
+        )
+          line = await answer.line(isReceiveLine);
+        if (line === null) return c.close();
+        if ("progress" in line)
+          return c.enqueue(
+            sideband(encoder.encode(line.progress), call.max, 2),
+          );
+        if ("refused" in line) {
+          c.enqueue(
+            reportStatus({
+              unpack_error: line.message,
+              results: [],
+              sideband: call.max,
+            }),
+          );
+          return c.close();
+        }
+        c.enqueue(
+          reportStatus({
+            unpack_error:
+              line.report.unpack === "ok" ? null : line.report.unpack,
+            results: line.report.refs.map((r) => ({
+              ref: r.ref,
+              error: "error" in r ? r.error : null,
+            })),
+            sideband: call.max,
+          }),
+        );
+        c.close();
+      },
+      async cancel(reason) {
+        await answer.cancel(reason);
+      },
+    },
+    { highWaterMark: 1 },
+  );
+}
+
+// ---- a framed stream: NDJSON lines, counted bytes, then the rest ----
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+/** A byte stream read a line, a count or a parse at a time, then handed on whole. */
+export class Framed {
+  private reader: ReadableStreamDefaultReader<Uint8Array>;
+  private buf: Uint8Array = new Uint8Array(0);
+  private ended = false;
+
+  constructor(stream: ReadableStream<Uint8Array>) {
+    this.reader = stream.getReader();
+  }
+
+  private async more(): Promise<boolean> {
+    if (this.ended) return false;
+    const { done, value } = await this.reader.read();
+    if (done) {
+      this.ended = true;
+      return false;
+    }
+    this.buf = concat([this.buf, value]);
+    return true;
+  }
+
+  private take(n: number): Uint8Array {
+    const out = this.buf.slice(0, n);
+    this.buf = this.buf.slice(n);
+    return out;
+  }
+
+  /** The next NDJSON line, checked by `is`; null at the end. A line that doesn't check throws. */
+  async line<T>(is: (v: unknown) => v is T): Promise<T | null> {
+    for (;;) {
+      const nl = this.buf.indexOf(0x0a);
+      if (nl >= 0) {
+        const text = decoder.decode(this.take(nl + 1)).trim();
+        if (text === "") continue;
+        const v: unknown = JSON.parse(text);
+        if (!is(v))
+          throw new Error(
+            `repo answered an unexpected line: ${text.slice(0, 200)}`,
+          );
+        return v;
+      }
+      if (this.buf.length > MAX_LINE)
+        throw new Error(`repo answered a line over ${MAX_LINE} bytes`);
+      if (!(await this.more())) {
+        if (this.buf.length === 0) return null;
+        throw new Error("repo's answer ended inside a line");
+      }
+    }
+  }
+
+  /** Exactly `n` bytes. */
+  async bytes(n: number): Promise<Uint8Array> {
+    while (this.buf.length < n)
+      if (!(await this.more())) throw new Error("repo's answer ended early");
+    return this.take(n);
+  }
+
+  /** The next chunk of the rest, or null at the end. */
+  async read(): Promise<Uint8Array | null> {
+    if (this.buf.length > 0) return this.take(this.buf.length);
+    return (await this.more()) ? this.take(this.buf.length) : null;
+  }
+
+  /**
+   * Parse a prefix with `parse` (null: needs more bytes), reading at most `limit` bytes for it;
+   * the bytes it consumed are dropped. null when it needs more than `limit`.
+   */
+  async until<T extends { consumed: number }>(
+    limit: number,
+    parse: (b: Uint8Array) => T | null,
+  ): Promise<T | null> {
+    for (;;) {
+      const got = parse(this.buf);
+      if (got !== null) {
+        this.take(got.consumed);
+        return got;
+      }
+      if (this.buf.length > limit) return null;
+      if (!(await this.more())) throw new WireError("request ended early");
+    }
+  }
+
+  /** What's left, as a stream. */
+  rest(): ReadableStream<Uint8Array> {
+    return new ReadableStream<Uint8Array>(
+      {
+        pull: async (c) => {
+          const chunk = await this.read();
+          if (chunk === null) c.close();
+          else c.enqueue(chunk);
+        },
+        cancel: (reason) => this.cancel(reason),
+      },
+      { highWaterMark: 1 },
+    );
+  }
+
+  async cancel(reason: unknown): Promise<void> {
+    this.ended = true;
+    await this.reader.cancel(reason);
+  }
+}
+
+/** The longest NDJSON line git reads from repo (a progress line, a report of many refs). */
+const MAX_LINE = 4 * 1024 * 1024;
+
+function concat(parts: readonly Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((n, b) => n + b.length, 0));
+  let at = 0;
+  for (const b of parts) {
+    out.set(b, at);
+    at += b.length;
+  }
+  return out;
+}
+
+function oneLine(s: string): string {
+  return s.replace(/[\r\n]+/g, " ");
+}
+
+// ---- checking repo's lines ----
+
+type Json = Record<string, unknown>;
+
+function isRecord(v: unknown): v is Json {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function isStrings(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((x) => typeof x === "string");
+}
+
+function isRefused(v: Json): boolean {
+  return (
+    (v.refused === "auth" ||
+      v.refused === "not-found" ||
+      v.refused === "forbidden") &&
+    typeof v.message === "string"
+  );
+}
+
+export function isFetchLine(v: unknown): v is FetchLine {
+  if (!isRecord(v)) return false;
+  if ("refused" in v) return isRefused(v);
+  if ("error" in v) return typeof v.error === "string";
+  if ("progress" in v) return typeof v.progress === "string";
+  if ("pack" in v) return v.pack === true;
+  if ("stream" in v) {
+    const s = v.stream;
+    return (
+      isRecord(s) &&
+      isStrings(s.acks) &&
+      typeof s.ready === "boolean" &&
+      isRecord(s.shallowInfo) &&
+      isStrings(s.shallowInfo.shallow) &&
+      isStrings(s.shallowInfo.unshallow)
+    );
+  }
+  if ("engine" in v) {
+    const e = v.engine;
+    return (
+      isRecord(e) &&
+      typeof e.bytes === "number" &&
+      Number.isSafeInteger(e.bytes) &&
+      e.bytes >= 0 &&
+      (e.sideband === 0 || e.sideband === 1 || e.sideband === 2)
+    );
+  }
+  return false;
+}
+
+export function isReceiveLine(v: unknown): v is ReceiveLine {
+  if (!isRecord(v)) return false;
+  if ("refused" in v) return isRefused(v);
+  if ("progress" in v) return typeof v.progress === "string";
+  if (!("report" in v) || !isRecord(v.report)) return false;
+  const r = v.report;
+  return (
+    typeof r.unpack === "string" &&
+    Array.isArray(r.refs) &&
+    r.refs.every(
+      (x) =>
+        isRecord(x) &&
+        typeof x.ref === "string" &&
+        (x.ok === true || typeof x.error === "string"),
+    )
+  );
+}
