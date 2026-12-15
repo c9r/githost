@@ -95,10 +95,10 @@ A whole repository, out and back in bounded pieces. `pnpm backup` drives these, 
 - `POST …/restore/:id/commit` → `{rows}`. Replaces the repository's tables with the export's in one transaction.
 
 ### Imports: `/api/repos/:repo/imports` (writers)
-History too large for one push (a request carries at most 100 MB) arrives as an import: a git
-bundle (v2 or v3) or a pack, uploaded in parts, then checked and applied like a push. The ref
+A repository's history can arrive as an import: a git bundle (v2 or v3) or a pack of any size,
+uploaded in parts, then checked and applied like a push. The ref
 updates go through the same rules, compare-and-swap and ref log as a push, credited to the caller.
-[Large pushes](../using/repositories.md#large-pushes) shows it end to end with `curl`.
+[Imports](../using/repositories.md#imports) shows it end to end with `curl`.
 - `POST …/imports` → `201 {id, partSize}`. `partSize` is 64 MiB.
 - `PUT …/imports/:id/parts/:n` with the bytes → `{partNumber, etag}`. `n` is 1 to 10,000; every
   part but the last is exactly `partSize`.
