@@ -88,7 +88,14 @@ function findChrome() {
   return candidates.find((p) => p !== undefined && existsSync(p));
 }
 
-const PAGES: readonly (readonly [path: string, heading: string])[] = [
+// Pages as ada sees them, signed in; "signed out" pages as a stranger does (/signin's form is
+// only shown signed out: signed in, it says who you are).
+const PAGES: readonly (readonly [
+  path: string,
+  heading: string,
+  who?: "signed out",
+])[] = [
+  ["/signin", "Sign in", "signed out"],
   ["/signin", "You're already signed in"],
   ["/", "Home"],
   ["/repos", "Repositories"],
@@ -573,9 +580,10 @@ void describe("axe in jsdom (structure, names, ARIA; no layout, so contrast is c
   void test("every page is axe-clean", async () => {
     const { JSDOM, VirtualConsole } = require("jsdom") as Jsdom;
     const failures: string[] = [];
-    for (const [path, heading] of PAGES) {
+    for (const [path, heading, who] of PAGES) {
       const res = await fetch(base + path, {
-        headers: { cookie: "githost_session=s-ada" },
+        headers:
+          who === "signed out" ? {} : { cookie: "githost_session=s-ada" },
       });
       const html = await res.text();
       const dom = new JSDOM(html, {
@@ -660,9 +668,15 @@ void describe("in a browser", () => {
       void test(`every page is axe-clean (${scheme}, ${width})`, async (t) => {
         if (browser === undefined) return t.skip(browserError);
         const ctx = await signedIn(scheme, width);
-        const page = await ctx.newPage();
+        const signedInPage = await ctx.newPage();
+        const out = await browser.newContext({
+          colorScheme: scheme,
+          viewport: { width, height: width < 600 ? 844 : 900 },
+        });
+        const signedOutPage = await out.newPage();
         const failures: string[] = [];
-        for (const [path, heading] of PAGES) {
+        for (const [path, heading, who] of PAGES) {
+          const page = who === "signed out" ? signedOutPage : signedInPage;
           // "load", not "networkidle": the activity island long-polls, so the network is never idle.
           await page.goto(base + path, { waitUntil: "load" });
           const h1 = (await page.locator("h1").first().innerText()).trim();
@@ -721,6 +735,7 @@ void describe("in a browser", () => {
             );
         }
         await ctx.close();
+        await out.close();
         assert.deepEqual(failures, [], `\n${failures.join("\n")}`);
       });
     }
