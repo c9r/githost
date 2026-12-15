@@ -1156,6 +1156,61 @@ export class InboxDomain {
       });
     if (request.method === "DELETE" && /^\/watches\/[\w.~-]+$/.test(path))
       return new Response(null, { status: 204 });
+    // ada's one push device, with quiet hours; a change, test or removal answers as the Inbox
+    // does and keeps nothing.
+    const device = {
+      deviceId: "d1",
+      name: "Pixel 8",
+      channel: "webpush",
+      pushService: "Google",
+      quiet: { start: 22 * 60, end: 7 * 60, zone: "Europe/Berlin" },
+      createdAt: now - 48 * H,
+      lastUsedAt: now - H,
+    };
+    if (request.method === "GET" && path === "/devices")
+      return json({ devices: [device] });
+    if (request.method === "PATCH" && path === "/devices/d1")
+      return json({ ...device, name: "Work phone" });
+    if (request.method === "DELETE" && path === "/devices/d1")
+      return new Response(null, { status: 204 });
+    if (request.method === "POST" && path === "/devices/d1/test")
+      return json({ result: "sent" });
+    // What ada muted: a thread and a subject in atlas, and the whole of atlas.
+    if (request.method === "GET" && path === "/mutes")
+      return json({
+        mutes: [
+          {
+            kind: "thread",
+            key: "41",
+            label: "Flaky checkout test",
+            repoId: 7,
+            until: null,
+            createdAt: now - H,
+          },
+          {
+            kind: "subject",
+            key: "7|PullRequest|3",
+            label: "Add a cache",
+            repoId: 7,
+            until: null,
+            createdAt: now - 2 * H,
+          },
+          {
+            kind: "repo",
+            key: "7",
+            label: "acceptance/atlas",
+            repoId: 7,
+            until: null,
+            createdAt: now - 3 * H,
+          },
+        ],
+        next: null,
+      });
+    if (
+      request.method === "DELETE" &&
+      /^\/mutes\/(repo|thread|subject)\/[^/]+$/.test(path)
+    )
+      return new Response(null, { status: 204 });
     if (path === "/messages") return json({ messageId: "m2" });
     if (
       request.method === "POST" &&

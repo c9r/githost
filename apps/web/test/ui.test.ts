@@ -114,6 +114,9 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/orgs/acceptance/settings/runners", "Acceptance"],
   ["/orgs/acceptance/agents", "Acceptance"],
   ["/settings/watching", "Watching"],
+  ["/settings/notifications", "Notifications"],
+  ["/settings/notifications?edit=d1", "Notifications"],
+  ["/settings/notifications?confirm=remove&id=d1", "Notifications"],
   ["/orgs/acceptance/settings", "Acceptance"],
   ["/orgs/acceptance/settings?team=core", "Acceptance"],
   ["/orgs/acceptance/invitation", "Invitation to acceptance"],
@@ -1106,6 +1109,88 @@ void describe("server rendering", () => {
     await done(
       await post({ action: "delete-team", team: "nope" }),
       /there's no team nope/,
+    );
+  });
+
+  void test("notification settings read and change the viewer's Inbox: devices, mutes, watches", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const page = await (
+      await fetch(`${base}/settings/notifications`, { headers: { cookie } })
+    ).text();
+    // The device with its quiet hours; the three mutes, a subject's as people say it; the count
+    // of watches from one page; and push off on this instance.
+    assert.match(page, /Pixel 8/);
+    assert.match(page, /Quiet 22:00–07:00/);
+    assert.match(page, /Flaky checkout test/);
+    assert.match(page, /Pull request #3 in/);
+    assert.match(page, /The whole repository/);
+    assert.match(page, /3 watches/);
+    assert.match(page, /aren't set up on this instance/);
+    const post = (form: Record<string, string>) =>
+      fetch(`${base}/settings/notifications`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const done = async (r: Response, re: RegExp) => {
+      assert.equal(r.status, 303);
+      assert.match(
+        decodeURIComponent(
+          (r.headers.get("location") ?? "").replaceAll("+", " "),
+        ),
+        re,
+      );
+    };
+    await done(
+      await post({
+        action: "save",
+        id: "d1",
+        name: "Work phone",
+        quiet: "on",
+        start: "21:00",
+        end: "06:30",
+        zone: "Europe/Berlin",
+      }),
+      /done=Saved Work phone/,
+    );
+    await done(
+      await post({
+        action: "save",
+        id: "d1",
+        name: "Work phone",
+        quiet: "on",
+        start: "9pm",
+        end: "06:30",
+        zone: "Europe/Berlin",
+      }),
+      /failed=That didn't work: quiet_hours.start must be a time/,
+    );
+    await done(
+      await post({ action: "test", id: "d1", name: "Pixel 8" }),
+      /done=Sent a test to Pixel 8/,
+    );
+    await done(
+      await post({ action: "remove", id: "d1", name: "Pixel 8" }),
+      /done=Removed Pixel 8/,
+    );
+    await done(
+      await post({
+        action: "unmute",
+        kind: "subject",
+        target: "7|PullRequest|3",
+        name: "“Add a cache”",
+      }),
+      /done=Unmuted “Add a cache”/,
+    );
+    // Push is off here: subscribing is refused in words.
+    await done(
+      await post({ action: "subscribe", subscription: "{}" }),
+      /failed=That didn't work: push notifications aren't set up/,
     );
   });
 
