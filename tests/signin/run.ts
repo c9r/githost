@@ -1332,7 +1332,7 @@ async function ownerPath(
           const now = Date.now();
           if (now - moved > STALL || now - t0 > CAP)
             throw new Error(
-              `${what}: ${now - moved > STALL ? `nothing moved for ${STALL / 1000} s` : `not there after ${CAP / 1000} s`}, at ${at()}; hops: ${hops.join(", ") || "none"}`,
+              `${what}: ${now - moved > STALL ? `nothing moved for ${STALL / 1000} s` : `not there after ${CAP / 1000} s`}, at ${at()}; hops: ${hops.length > 0 ? hops.join(", ") : "none"}`,
             );
         }
       }
