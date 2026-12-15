@@ -158,7 +158,8 @@ async function receiveMergeCompute(
  * merge/auto. Asks the gate as the auto-merge's enabler; when it passes, the merge goes through
  * plat-actors' MergePath (the gate again, the engine's merge, one transaction for the ref and the
  * pull), which isn't in the Domain yet: until then a due auto-merge waits, logged, for the next
- * cause. A hook's refusal turns auto-merge off with its lines (MergeOps.autoMergeRefused).
+ * cause. A refusal (a hook's lines, or the enabler's path grants) turns auto-merge off with why
+ * (MergeOps.autoMergeRefused).
  */
 function receiveMergeAuto(
   access: Repo.ContextAccess,
@@ -167,7 +168,7 @@ function receiveMergeAuto(
   const due = MergeOps.attemptDue(access, message.number);
   if (due === null) return Promise.resolve();
   // TODO(plat-actors MergePath): `await MergePath.merge(context, acting of due.auto.enabledBy,
-  // pull, due.auto.method)`; on `{refused: "hooks", lines}` call MergeOps.autoMergeRefused.
+  // pull, due.auto.method)`; on a Merge.Refusal (hooks or paths) call MergeOps.autoMergeRefused.
   console.info(
     `merge/auto: pull ${String(message.number)} is ready to merge; MergePath isn't wired yet`,
   );

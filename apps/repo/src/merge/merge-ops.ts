@@ -408,13 +408,19 @@ function disableAutoMerge(
   });
 }
 
-/** MergePath refused auto-merge (a push hook): it's turned off, with the hook's reason. */
+/** MergePath refused auto-merge (a push hook, or the enabler's path grants): it's turned off, with why. */
 function autoMergeRefused(
   access: Repo.ContextAccess,
   number: number,
-  lines: readonly string[],
+  refusal: Merge.Refusal,
   now: number,
 ): void {
+  const reason =
+    refusal.refused === "paths"
+      ? refusal.reason
+      : refusal.lines.length === 0
+        ? null
+        : refusal.lines.join("\n");
   const { context } = access;
   context.storage.transactionSync(() => {
     const prior = MergeSql.selectAutoMerge(context.sql, number);
@@ -427,7 +433,7 @@ function autoMergeRefused(
       number,
       {
         event: "auto_merge_refused",
-        reason: lines.length === 0 ? null : lines.join("\n"),
+        reason,
       },
       "merge.auto_merge_refused",
       now,

@@ -147,7 +147,17 @@ interface MergeBox {
   readonly canAutoMerge: boolean;
 }
 
+/**
+ * MergePath's refusal after the gate passed: a push hook's (its lines), or the caller's path grants
+ * (the paths it may not write, as a reason). Auto-merge turns itself off with it; the queue removes
+ * the entry with it.
+ */
+type Refusal =
+  | { readonly refused: "hooks"; readonly lines: readonly string[] }
+  | { readonly refused: "paths"; readonly reason: string };
+
 export type {
+  Refusal,
   MethodState,
   Methods,
   OwnerSet,
