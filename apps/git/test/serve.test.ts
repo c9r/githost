@@ -289,12 +289,17 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
     expect(asked.ip).toBe(0);
   });
 
-  it("a shed anonymous request is challenged, so git sends the credentials it holds", async () => {
+  it("anonymous git past its own limit is 429 with Retry-After, in words git prints, and repo isn't asked", async () => {
     const shed = world({ admit: false });
     const res = await serveGit(new Request(URL_REFS), shed.deps, "r");
-    expect(res.status).toBe(401);
-    expect(res.headers.get("www-authenticate")).toContain("Basic");
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("10");
+    expect(res.headers.get("www-authenticate")).toBeNull();
+    expect(await res.text()).toMatch(
+      /^Too many anonymous git requests from your address\. Try again in 10 s/,
+    );
     expect(shed.asked.verify).toEqual([]);
+    expect(shed.asked.claims).toEqual([]);
   });
 
   it("a credential that verified isn't charged to the IP again, nor verified again", async () => {

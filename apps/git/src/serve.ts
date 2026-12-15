@@ -23,7 +23,11 @@ import {
   type Service,
 } from "./protocol.ts";
 import { WireError } from "./wire/wire.ts";
-import { ANON_PERIOD_S, CREDENTIAL_PERIOD_S } from "@githost/lib/shed";
+import {
+  ANON_PERIOD_S,
+  CREDENTIAL_PERIOD_S,
+  GIT_PERIOD_S,
+} from "@githost/lib/shed";
 import type { Fetcher } from "@cloudflare/workers-types";
 
 /** RepoService calls per request at most: the first, then grant-pending's waits and grant-stale's one retry. */
@@ -57,7 +61,7 @@ export interface GitDeps {
     seal: string | null,
     rid: string,
   ): Promise<string>;
-  /** The per-IP limiter for what hasn't verified: false when it sheds. */
+  /** Anonymous git's own per-IP limiter: false when it sheds. */
   admitAnonymous(ip: string | null): Promise<boolean>;
   /** The per-IP limiter for checking a credential, apart from anonymous probes: false when it sheds. */
   admitVerify(ip: string | null): Promise<boolean>;
@@ -365,14 +369,21 @@ async function identify(
 ): Promise<Caller | Response> {
   const credential = basicCredential(req);
   const ip = req.headers.get("cf-connecting-ip");
-  // Shed with a challenge, not a 429: git asks anonymously first on every command and sends its
-  // credentials only when challenged, so a 429 here would refuse authenticated git (a CI box, many
-  // agents behind one address) for its probes. A client with credentials answers the challenge,
-  // charged to its own bucket; one without sees the repository as private, which is all it learns.
+  // Anonymous git has a bucket of its own per address (GitLimiter, 200 in 10 s), apart from the
+  // API's and page views', so a clone, a CI box's fetches and an ls-remote loop never meet the
+  // API's 60 a minute. Past it: 429 with Retry-After, in words git prints. A challenge here would
+  // read to a signed-out caller as a private repository and ask for a password it doesn't need.
+  // git probes anonymously before sending credentials, so an authenticated client behind an
+  // address that has spent the bucket waits too; at 200 in 10 s that's a runaway, not a CI box.
   if (credential === null)
     return (await deps.admitAnonymous(ip))
       ? { kind: "anonymous" }
-      : challenge();
+      : tooMany(
+          GIT_PERIOD_S,
+          "Too many anonymous git requests from your address. Try again in " +
+            String(GIT_PERIOD_S) +
+            " s, or sign in: authenticated git has a limit of its own.",
+        );
   const cached = await deps.cachedSeal(credential);
   if (cached !== undefined)
     return (await deps.admitCredential(credential))
@@ -387,8 +398,8 @@ async function identify(
   return v.refused === "rate" ? tooMany(v.retryAfter) : challenge();
 }
 
-function tooMany(retryAfter: number): Response {
-  return new Response("rate limit exceeded\n", {
+function tooMany(retryAfter: number, message = "rate limit exceeded"): Response {
+  return new Response(message + "\n", {
     status: 429,
     headers: { "retry-after": String(retryAfter), ...NO_CACHE },
   });

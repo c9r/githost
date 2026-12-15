@@ -272,6 +272,21 @@ export function anonLimiter(mode: Mode): RateLimitResource {
 }
 
 /**
+ * Anonymous git per IP (an IPv6 client is its /64), apart from AnonLimiter: git clones and fetches
+ * come in bursts (a clone is about 3 requests; ls-remote 1 or 2), and CI boxes and NATs put many
+ * behind one address, so 200 in 10 s, and spending it never spends the address's API calls or page
+ * views, nor the reverse. Past it, git gets 429 with Retry-After (apps/git src/serve.ts).
+ */
+export function gitLimiter(mode: Mode): RateLimitResource {
+  return {
+    binding: "GitLimiter",
+    namespaceId: localNamespace(mode, "1003"),
+    limit: 200,
+    period: 10,
+  };
+}
+
+/**
  * Each presented credential, shed in front of the Durable Objects (program
  * rate-limit-binding.md): far above any rate GitHub's limits allow, so only a runaway loop meets
  * it. Shed once per request, by the public Worker it arrives at (the router for githost.ai's host,
