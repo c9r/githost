@@ -6632,9 +6632,9 @@ try {
         "triage or close offered to a reader",
       );
       expect(
-        r.html.includes("Only people with write access can set labels") &&
+        r.html.includes("Only people with triage access can set labels") &&
           r.html.includes(
-            "Only the author and people with write access can close",
+            "Only the author and people with triage access can close",
           ),
         "no reason shown",
       );
