@@ -210,7 +210,10 @@ interface ReviewCreate {
   readonly comments?: readonly ReviewCommentCreate[] | undefined;
   /** The reviewer's teams (code owners), resolved by the route. */
   readonly teams?: readonly number[] | undefined;
-  /** The accounts the summary mentions, and how the agents among them hear it (issues-reach.ts). */
+  /**
+   * The accounts the summary mentions, in the order the text names them, and how the agents among
+   * them hear it (issues-reach.ts). A review tells at most 50 accounts in all, the first named.
+   */
   readonly mentions?: readonly Repo.AccountId[] | undefined;
   readonly reach?: Issues.ReachChoices | undefined;
 }
@@ -228,7 +231,10 @@ interface ReviewCommentCreate {
   readonly diffHunk?: string | undefined;
   /** A reply: the comment it answers (its thread's root or any reply in it). */
   readonly inReplyTo?: number | undefined;
-  /** The accounts it mentions, and how the agents among them hear it (issues-reach.ts). */
+  /**
+   * The accounts it mentions, in the order the text names them, and how the agents among them hear
+   * it (issues-reach.ts). A review tells at most 50 accounts in all, the first named.
+   */
   readonly mentions?: readonly Repo.AccountId[] | undefined;
   readonly reach?: Issues.ReachChoices | undefined;
 }
