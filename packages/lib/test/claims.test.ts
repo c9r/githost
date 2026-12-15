@@ -1297,6 +1297,23 @@ void describe("an agent's grant version", () => {
       assert.deepEqual(await refusalOf(sign(auth, sub)), badClaims);
   });
 
+  void it("names an agent's owner, which says where its grant is, and no one else's", async () => {
+    at(T0);
+    const auth = await principalKey();
+    for (const sub of [
+      { ...agent, owner: null },
+      { ...user, owner: 5 },
+      { ...connector, owner: 5 },
+    ]) {
+      assert.deepEqual(
+        await refusalOf(open(await signRaw(auth, payloadOf(auth, sub)))),
+        invalid,
+        JSON.stringify(sub),
+      );
+      assert.deepEqual(await refusalOf(sign(auth, sub)), badClaims);
+    }
+  });
+
   void it("passes only an equal version: grant-stale for an older seal, grant-pending for a newer one", () => {
     assert.deepEqual(verdict({ ...agent, grantVersion: 3 }, 3), undefined);
     assert.deepEqual(verdict({ ...agent, grantVersion: 2 }, 3), stale);
