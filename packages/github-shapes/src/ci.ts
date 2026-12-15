@@ -580,3 +580,43 @@ export const statusPayload = (s: Shaping, x: StatusFacts) => ({
   ...statusShape(s, x),
   name: s.repo.owner + "/" + s.repo.name,
 });
+
+/** What an artifact's shape needs: GitHub's fields, in our words. */
+export interface ArtifactFacts {
+  readonly artifactId: number;
+  readonly runId: number;
+  readonly name: string;
+  readonly bytes: number;
+  readonly digest: string | null;
+  readonly state: "uploading" | "ready" | "expired";
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly expiresAt: number;
+  readonly headOid: string | null;
+  readonly headBranch: string | null;
+}
+
+/** GitHub's artifact. */
+export function artifactShape(s: Naming, a: ArtifactFacts) {
+  const url = apiOf(s) + "/actions/artifacts/" + String(a.artifactId);
+  return {
+    id: a.artifactId,
+    node_id: node(s, "Artifact", a.artifactId),
+    name: a.name,
+    size_in_bytes: a.bytes,
+    url,
+    archive_download_url: url + "/zip",
+    expired: a.state === "expired",
+    digest: a.digest,
+    created_at: new Date(a.createdAt).toISOString(),
+    updated_at: new Date(a.updatedAt).toISOString(),
+    expires_at: new Date(a.expiresAt).toISOString(),
+    workflow_run: {
+      id: a.runId,
+      repository_id: s.repo.id,
+      head_repository_id: s.repo.id,
+      head_branch: a.headBranch,
+      head_sha: a.headOid,
+    },
+  };
+}

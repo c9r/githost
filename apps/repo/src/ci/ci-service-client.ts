@@ -234,8 +234,107 @@ async function downloadRunLogs(
   return { kind: "zip", body: response.body, size };
 }
 
+/**
+ * `GET /ci/:repoId/artifacts/:artifactId/zip`: an artifact's ZIP, streamed (pipe it on, never
+ * buffer it), with its length and name. One subrequest (RepoService makes 2). 410 once expired.
+ */
+async function downloadArtifact(
+  access: CiServiceReadAccess,
+  repoId: number,
+  artifactId: number,
+): Promise<Response> {
+  const response = await fetchDomainStream(
+    access.RepoService,
+    "https://repo/ci/" +
+      String(repoId) +
+      "/artifacts/" +
+      String(artifactId) +
+      "/zip",
+    { method: "GET", headers: formatAuthorization(access.token) },
+  );
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  return response;
+}
+
+/**
+ * The runner's artifact upload calls, passed on to RepoService as they came:
+ * `…/dispatches/:id/jobs/:jobId/artifacts` and below it `/:artifactId/parts/:n`, `/complete` and
+ * `/abort`. `rest` is the path after `/artifacts`. One subrequest (RepoService makes at most 3).
+ */
+async function artifactUploadCall(
+  access: CiServiceAccess,
+  repoId: number,
+  dispatchId: string,
+  jobId: number,
+  rest: string,
+  init: {
+    readonly method: "POST" | "PUT";
+    readonly headers: Readonly<Record<string, string>>;
+    readonly body: ReadableStream<Uint8Array>;
+  },
+): Promise<Response> {
+  const response = await fetchDomainStream(
+    access.RepoService,
+    "https://repo/ci/" +
+      String(repoId) +
+      "/dispatches/" +
+      encodeURIComponent(dispatchId) +
+      "/jobs/" +
+      String(jobId) +
+      "/artifacts" +
+      rest,
+    {
+      method: init.method,
+      headers: { ...formatAuthorization(access.token), ...init.headers },
+      body: init.body,
+    },
+  );
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  return response;
+}
+
+/**
+ * `PUT /ci/:repoId/dispatches/:id/jobs/:jobId/summary`: a job's step summary, `bytes` long (at most
+ * 1 MiB). One subrequest (RepoService makes 2).
+ */
+async function uploadSummary(
+  access: CiServiceAccess,
+  repoId: number,
+  dispatchId: string,
+  jobId: number,
+  summary: {
+    readonly bytes: number;
+    readonly body: ReadableStream<Uint8Array>;
+  },
+): Promise<void> {
+  const response = await fetchDomainStream(
+    access.RepoService,
+    "https://repo/ci/" +
+      String(repoId) +
+      "/dispatches/" +
+      encodeURIComponent(dispatchId) +
+      "/jobs/" +
+      String(jobId) +
+      "/summary",
+    {
+      method: "PUT",
+      headers: {
+        ...formatAuthorization(access.token),
+        "Content-Length": String(summary.bytes),
+        "Content-Type": "text/markdown; charset=utf-8",
+      },
+      body: summary.body,
+    },
+  );
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  await response.body?.cancel();
+}
+
 export type { CiServiceAccess, CiServiceReadAccess, RunLogsDownload };
 export {
+  uploadSummary,
+  artifactUploadCall,
+  downloadArtifact,
   downloadJobLog,
   downloadRunLogs,
   runLogsFilename,

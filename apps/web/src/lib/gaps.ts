@@ -26,12 +26,6 @@ export const GAPS = {
     closes:
       "rev-authority (the inventory), each missing row's owner (its check)",
   },
-  "parity-git": {
-    missing:
-      "main's checks in git fetch and push, imports, forks, releases, CI, limits and sheds, and rest's repository routes, not all located (tests/parity/git.ts)",
-    meanwhile: "the switch waits",
-    closes: "rev-git (the inventory), each missing row's owner (its check)",
-  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }

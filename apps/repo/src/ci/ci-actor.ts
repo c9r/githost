@@ -5,8 +5,11 @@
 // (ci-retention-ops.ts). One is queued at a time (ci_prune_armed), at most daily unless a step found
 // a full batch or the retention was shortened.
 // ci/drop-parts: a job's live log parts deleted, a while after its whole log replaced them (ci-logs-ops.ts).
+// ci/expire-artifacts: artifacts past their expiry retired, their bytes queued for deletion
+// (ci-artifacts-ops.ts), queued for each artifact's expiry as it's reserved.
 import type * as Queue from "@githost/lib/queue";
 import type * as Repo from "../repo/repo.ts";
+import * as CiArtifactsOps from "./ci-artifacts-ops.ts";
 import * as CiChargeOps from "./ci-charge-ops.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import * as CiLogsOps from "./ci-logs-ops.ts";
@@ -24,7 +27,8 @@ type CiMessage =
   | CiDispatchMessage
   | CiPruneMessage
   | CiChargeOps.ChargeMessage
-  | CiLogsOps.DropPartsMessage;
+  | CiLogsOps.DropPartsMessage
+  | CiArtifactsOps.ExpireArtifactsMessage;
 
 function receiveCiMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
@@ -39,6 +43,8 @@ function receiveCiMessage(
       return CiRetentionOps.prune(access.context, Date.now());
     case "ci/drop-parts":
       return CiLogsOps.dropParts(access.context, message);
+    case "ci/expire-artifacts":
+      return CiArtifactsOps.receiveExpiry(access.context, Date.now());
   }
 }
 
@@ -66,6 +72,12 @@ const ciPolicies: Queue.Policies<CiMessage> = {
     why: "The parts are a copy of the whole log, read only while the job ran: lost, they stay in R2 until the bucket's lifecycle rule on ci/ takes them, and no reader sees a difference. Its receiver never throws.",
     // One EngineService /logs/delete of at most MAX_LOG_PARTS keys.
     cost: 1,
+  },
+  "ci/expire-artifacts": {
+    kind: "may-be-dropped",
+    why: "Each artifact queues one for its own expiry, and each step retires every artifact due: lost, the next one's step retires this one's too, and until then it lists as it did, downloadable a while past expires_at. Its bytes go through releases/delete-objects, which retries. Its receiver never throws.",
+    // SQL only: the deletes and settles are queued.
+    cost: 0,
   },
 };
 
