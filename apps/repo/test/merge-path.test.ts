@@ -16,6 +16,7 @@ import * as RefsSql from "../src/refs/refs-sql.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import { pathGate, type PathScope } from "../src/repo/path-gate.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import { noEngine } from "./fixtures/engine-fake.ts";
 import {
   AGENT,
   OWNER,
@@ -56,6 +57,7 @@ function world(
   const calls: World["calls"] = [];
   const tenant: string[] = [];
   const engine: Engine.Port = {
+    ...noEngine,
     code(action, params) {
       const p = params as Record<string, unknown>;
       calls.push({ action, params: p });
