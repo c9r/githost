@@ -439,8 +439,9 @@ function applyEvent(
       TenantSql.bumpEpoch(sql);
       return true;
     case "repo/removed":
-      ViewsOps.repoGone(context, e.repoId, Date.now());
-      DirectorySql.removeRepo(sql, e.repoId);
+      ViewsOps.repoGone(context, e.repoId, Date.now(), () =>
+        DirectorySql.removeRepo(sql, e.repoId),
+      );
       FeedSql.removeRepoEvents(sql, e.repoId);
       ReviewsSql.removeRepoReviews(sql, e.repoId);
       TenantSql.bumpEpoch(sql);
