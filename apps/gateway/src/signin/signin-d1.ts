@@ -48,12 +48,18 @@ function settingsQuery(): Query<{ key: string; value: string }[]> {
   return { sql: "SELECT key, value FROM SignInSetting", params: [] };
 }
 
-function settingsOf(rows: { key: string; value: string }[]): SignIn.Settings {
+function settingsOf(
+  env: object,
+  rows: { key: string; value: string }[],
+): SignIn.Settings {
   const by = new Map(rows.map((r) => [r.key, r.value]));
-  return settingsFrom((k) => {
-    const v = by.get(k);
-    return v === undefined ? undefined : JSON.parse(v);
-  });
+  return settingsFrom(
+    (k) => {
+      const v = by.get(k);
+      return v === undefined ? undefined : JSON.parse(v);
+    },
+    (env as { SIGNIN_JOIN?: string }).SIGNIN_JOIN,
+  );
 }
 
 function upsertSettingQuery(
@@ -371,7 +377,7 @@ async function admission(
     openInviteQuery(ext.emails),
     policyQuery(),
   ] as const);
-  const settings = settingsOf(rows);
+  const settings = settingsOf(env, rows);
   const claimable = claimWanted && settings.claimed === null;
   return {
     admit: admit(
@@ -543,7 +549,7 @@ export async function signinAdmin(
     settingsQuery(),
     invitesQuery(),
   ] as const);
-  return { ...settingsOf(rows), invites };
+  return { ...settingsOf(env, rows), invites };
 }
 
 /** The instance's name: one batch, with the settings after it. */
@@ -555,7 +561,7 @@ export async function setInstanceName(
     upsertSettingQuery("name", name),
     settingsQuery(),
   ] as const);
-  return settingsOf(rows);
+  return settingsOf(env, rows);
 }
 
 /** The join policy: one batch, with the settings after it. */
@@ -571,7 +577,7 @@ export async function setSigninPolicy(
       : settingsQuery(),
     settingsQuery(),
   ] as const);
-  return settingsOf(rows);
+  return settingsOf(env, rows);
 }
 
 /** Invite an email: "ok", "exists", or "full" (MAX_INVITES). One batch. */

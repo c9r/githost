@@ -73,7 +73,11 @@ const budget = budgetRecorder(join(root, "apps/web/src/pages"));
 const axeSource = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
 let failures = 0;
 
+// WEB_ONLY=a,b: run only the checks whose name contains one of these (a change's own checks, when
+// the whole suite won't finish in the time there is). Unset: every check.
+const only = (process.env.WEB_ONLY ?? "").split(",").map((s) => s.trim()).filter((s) => s !== "");
 async function check(name: string, fn: () => void | Promise<void>) {
+  if (only.length > 0 && !only.some((s) => name.includes(s))) return;
   const t = Date.now();
   try {
     await fn();
@@ -2097,9 +2101,9 @@ try {
         ["/acceptance/blank/log", "No ref updates"],
         ["/acceptance/blank/pulls", "No pull requests yet"],
         ["/acceptance/blank/issues", "No open issues"],
-        ["/acceptance/blank/projects", "No projects yet"],
-        // No project yet: the board says how one starts, or shows its empty columns; never an error.
-        ["/acceptance/blank/projects/board", "Board"],
+        // Projects opens on the board: with no project yet it says how one starts, or shows its empty
+        // columns; never an error.
+        ["/acceptance/blank/projects", "Board"],
       ];
       for (const [path, text] of blanks) {
         const r = await b.get(path);
@@ -4441,7 +4445,7 @@ try {
         form.html.includes("Start project"),
         "no Start project form for a writer",
       );
-      const r = await wb.post(page, { name: "Field notes", parent: "" });
+      const r = await wb.post(page, { op: "start", name: "Field notes", parent: "" });
       expect(
         r.status === 303 &&
           (r.location ?? "").includes("made=field-notes%2FSTATUS.md"),
@@ -4458,7 +4462,7 @@ try {
       );
       const v = await audit(page, after.html);
       expect(v.length === 0, v.join("\n    "));
-      const again = await wb.post(page, { name: "Field notes", parent: "" });
+      const again = await wb.post(page, { op: "start", name: "Field notes", parent: "" });
       expect(
         again.status === 200 &&
           again.html.includes("Not started.") &&
@@ -4679,7 +4683,8 @@ try {
         join(rw, "projects", "maps", "notes.md"),
         "# Tile cache notes\n\nWarm the last 4,000 tiles.\n",
       );
-      // A project folder named board: /projects/board is the board, so its page is …/board/overview.
+      // A project folder named board: /projects/board was the old board's address, so its board is
+      // …/board/board and its page …/board/overview.
       mkdirSync(join(rw, "board"), { recursive: true });
       writeFileSync(
         join(rw, "board", "STATUS.md"),
@@ -4732,13 +4737,13 @@ try {
       );
       const v = await audit("/acceptance/rec", r.html);
       expect(v.length === 0, v.join("\n    "));
-      const p = await b.get("/acceptance/rec/projects/projects/maps");
+      const p = await b.get("/acceptance/rec/projects/projects/maps/overview");
       expect(
         p.status === 200 &&
           p.html.includes("Prefetch along routes is in review."),
         `the project's page, with its branch's status: ${p.status}`,
       );
-      const pv = await audit("/acceptance/rec/projects/projects/maps", p.html);
+      const pv = await audit("/acceptance/rec/projects/projects/maps/overview", p.html);
       expect(pv.length === 0, pv.join("\n    "));
       const missing = await b.get("/acceptance/rec/projects/projects/nowhere");
       expect(
@@ -4796,16 +4801,22 @@ try {
         ["/acceptance/rec/record", "/acceptance/rec"],
         [
           "/acceptance/rec/record/projects/maps?x=1",
-          "/acceptance/rec/projects/projects/maps?x=1",
+          "/acceptance/rec/projects/projects/maps/overview?x=1",
         ],
         [
           "/acceptance/rec/record/projects/maps/notes.md",
           "/acceptance/rec/issues/projects/maps/notes.md",
         ],
-        ["/acceptance/rec/board", "/acceptance/rec/projects/board"],
+        ["/acceptance/rec/board", "/acceptance/rec/projects"],
         [
           "/acceptance/rec/board/projects/maps?by=assignees",
-          "/acceptance/rec/projects/projects/maps/board?by=assignees",
+          "/acceptance/rec/projects/projects/maps?by=assignees",
+        ],
+        // The board's old addresses under /projects: a project's board is its own address now.
+        ["/acceptance/rec/projects/board", "/acceptance/rec/projects"],
+        [
+          "/acceptance/rec/projects/projects/maps/board?lanes=assignee",
+          "/acceptance/rec/projects/projects/maps?lanes=assignee",
         ],
       ] as const) {
         const moved = await b.get(from);
@@ -4814,32 +4825,31 @@ try {
           `${from}: ${moved.status} ${moved.location} (wanted 301 ${to})`,
         );
       }
-      // Projects: the root first (its page is the Overview), then each project; the tab is current.
+      // Projects opens on every project's board; its picker offers each project's board, and the
+      // tab is current.
       const projects = await b.get("/acceptance/rec/projects");
       expect(
         projects.status === 200 &&
+          projects.html.includes("ppick-btn") &&
           projects.html.includes(
             'href="/acceptance/rec/projects/projects/maps"',
           ) &&
-          projects.html.includes('href="/acceptance/rec"') &&
+          projects.html.includes('href="/acceptance/rec#projects"') &&
           /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Projects</.test(
             projects.html,
           ),
-        `the Projects tab lists the projects: ${projects.status}`,
+        `the Projects tab opens on the board, with the picker: ${projects.status}`,
       );
-      // /projects/board is always the board; a project folder named board is at …/board/overview.
+      // A project folder named board: its board is …/board/board, its page …/board/overview.
       const folder = await b.get("/acceptance/rec/projects/board/overview");
-      const everyBoard = await b.get("/acceptance/rec/projects/board");
+      const folderBoard = await b.get("/acceptance/rec/projects/board/board");
       expect(
-        projects.html.includes(
-          'href="/acceptance/rec/projects/board/overview"',
-        ) &&
+        projects.html.includes('href="/acceptance/rec/projects/board/board"') &&
           folder.status === 200 &&
           folder.html.includes("The board folder keeps its own status.") &&
-          everyBoard.status === 200 &&
-          everyBoard.html.includes('class="board-h') &&
-          !everyBoard.html.includes("The board folder keeps its own status."),
-        `a folder named board: its page ${folder.status}, the board ${everyBoard.status}`,
+          folderBoard.status === 200 &&
+          folderBoard.html.includes("ppick-btn"),
+        `a folder named board: its page ${folder.status}, its board ${folderBoard.status}`,
       );
       const projv = await audit("/acceptance/rec/projects", projects.html);
       expect(projv.length === 0, projv.join("\n    "));
@@ -5148,7 +5158,7 @@ try {
         (s) => !s.pending && s.columns.length > 0,
         "the board built from the push",
       );
-      const page = "/acceptance/brd/projects/launch/board";
+      const page = "/acceptance/brd/projects/launch";
       const r = await b.get(page);
       expect(r.status === 200, `the board: ${r.status}`);
       const col = (name: string, n: number) =>
@@ -5182,9 +5192,9 @@ try {
       );
       const v = await audit(page, r.html);
       expect(v.length === 0, v.join("\n    "));
-      const rec = await b.get("/acceptance/brd/projects/launch");
+      const rec = await b.get("/acceptance/brd/projects/launch/overview");
       expect(
-        rec.html.includes('href="/acceptance/brd/projects/launch/board"') &&
+        rec.html.includes('href="/acceptance/brd/projects/launch"') &&
           rec.html.includes("Warm the tiles"),
         "the project's Record links its board, and For you lists the issue assigned to ada",
       );
@@ -5194,7 +5204,7 @@ try {
         /<h1[^>]*>launch<\/h1>/.test(rec.html) &&
           !/<h1[^>]*class="[^"]*repo-title/.test(rec.html) &&
           /3 open · 1 in doing · updated/.test(rec.html) &&
-          /class="btn[^"]*"[^>]*href="\/acceptance\/brd\/projects\/launch\/board"|href="\/acceptance\/brd\/projects\/launch\/board"[^>]*class="btn/.test(
+          /class="btn[^"]*"[^>]*href="\/acceptance\/brd\/projects\/launch"|href="\/acceptance\/brd\/projects\/launch"[^>]*class="btn/.test(
             rec.html,
           ),
         `the project's head: its name, what's open, Board: ${/<h1[^>]*>[^<]*<\/h1>/.exec(rec.html)?.[0] ?? "no h1"} ${/\d+ open[^<]*/.exec(rec.html)?.[0] ?? "no meta"}`,
@@ -5207,7 +5217,7 @@ try {
           rec.html.includes('aria-label="Move “Write the launch copy”"'),
         "Being worked follows the status, with the open columns' cards, Next on each top card, and a writer's Move menus",
       );
-      const none = await b.get("/acceptance/brd/projects/nowhere/board");
+      const none = await b.get("/acceptance/brd/projects/nowhere");
       expect(none.status === 404, `a board for no project: ${none.status}`);
 
       // Steering: a writer's cards each carry a Move menu offering only what it will do; a move
@@ -5241,9 +5251,10 @@ try {
         `Move to top commits and comes back: ${moved.status} ${moved.location}`,
       );
       const after = await b.get(moved.location ?? page);
+      // From the Todo column's heading to Doing's (the strip of columns above names them too).
       const todo = after.html.slice(
-        after.html.indexOf(">Todo <"),
-        after.html.indexOf(">Doing <"),
+        after.html.search(/board-col-h"[^>]*>Todo </),
+        after.html.search(/board-col-h"[^>]*>Doing </),
       );
       expect(
         after.html.includes("Moved to the top:") &&
@@ -5288,7 +5299,7 @@ try {
         across.status === 303 &&
           there.html.includes("Moved to Doing:") &&
           there.html.lastIndexOf("Write the launch copy") >
-            there.html.indexOf(">Doing <"),
+            there.html.search(/board-col-h"[^>]*>Doing </),
         `a move to another column writes its state: ${across.status}`,
       );
       // The issue's own page tells its history, a run of one person's moves as one row: to the
@@ -5327,31 +5338,33 @@ try {
       });
       expect(bare.status === 400, `a post that isn't a form: ${bare.status}`);
 
-      // By assignee: a lane each, by name, then nobody's; each lane its queue (furthest along
-      // first), its top card Now, each card saying its state; Reassign moves a card to a lane.
+      // Swimlanes by assignee (the old `by=assignees` address still opens them): a lane each, by
+      // name, then nobody's, each the board's columns again with done folded; a lane's Move menu
+      // reassigns.
       const byWho = `${page}?by=assignees`;
       const lanes = await b.get(byWho);
-      // Where a lane's head is, counting from the lanes (the page's header names the viewer too).
-      const lane = (html: string, who: string) => {
-        const from = html.indexOf('class="board-cols');
-        const at = html.indexOf(
-          who === "" ? ">No one assigned<" : `>${who}</`,
-          from,
+      // Where a lane's head is.
+      const lane = (html: string, who: string) =>
+        html.search(
+          new RegExp(
+            `board-lane-h"[^>]*>(?:<span[^>]*>)?${who === "" ? "No one assigned" : who}(?:</span>)? <`,
+          ),
         );
-        return from >= 0 && at >= 0 ? at : -1;
+      // Whether a card is in someone's lane: between their lane's head and the next lane's.
+      const inLane = (html: string, who: string, title: string) => {
+        const from = lane(html, who);
+        const next = html.indexOf('class="board-lane-h"', from + 1);
+        const at = html.indexOf(title, from);
+        return from >= 0 && at > from && (next < 0 || at < next);
       };
       expect(
         lanes.status === 200 &&
           lane(lanes.html, "ada") >= 0 &&
           lane(lanes.html, "ada") < lane(lanes.html, "builder") &&
           lane(lanes.html, "builder") < lane(lanes.html, "") &&
-          !lanes.html.includes("Pick a date</a>") &&
-          />Now</.test(lanes.html) &&
-          /board-state"[^>]*>Doing ·/.test(lanes.html) &&
-          /aria-current="page"[^>]*>By assignee|By assignee<\/a>/.test(
-            lanes.html,
-          ),
-        `lanes by name, nobody's last, done left out, Now on top, each card's state: ${lanes.status}`,
+          /<details[^>]*class="board-col[^"]*"/.test(lanes.html) &&
+          lanes.html.includes("in lanes by assignee"),
+        `lanes by name, nobody's last, done folded, said in the summary: ${lanes.status}`,
       );
       const menu = lanes.html.slice(
         lanes.html.indexOf("Move “Write the launch copy”"),
@@ -5371,13 +5384,11 @@ try {
       const now = await b.get(given.location ?? byWho);
       expect(
         given.status === 303 &&
-          (given.location ?? "").includes("by=assignees") &&
+          (given.location ?? "").includes("lanes=assignee") &&
           now.html.includes("Reassigned to ada:") &&
-          now.html.lastIndexOf("Write the launch copy") >
-            lane(now.html, "ada") &&
           lane(now.html, "ada") >= 0 &&
-          !now.html.includes(">No one assigned<"),
-        `Reassign commits and the lanes come back with the card in its new lane: ${given.status} ${given.location}`,
+          inLane(now.html, "ada", "Write the launch copy"),
+        `Reassign commits and the lanes come back with the card in its new lane: ${given.status} ${given.location} (said ${now.html.includes("Reassigned to ada:")}, ada's lane ${lane(now.html, "ada")}, card in it ${inLane(now.html, "ada", "Write the launch copy")}, lanes ${(now.html.match(/board-lane-h"[^>]*>(?:<span[^>]*>)?[^<]*/g) ?? []).map((x) => x.replace(/.*>/, "")).join("|")})`,
       );
       const given2 = await api<{ content: string }>(
         "GET",
@@ -5403,13 +5414,13 @@ try {
           .filter(
             (k) => k.updated !== null && Date.parse(k.updated) > statusAt,
           ).length;
-        const html = (await b.get("/acceptance/brd/projects/launch")).html;
+        const html = (await b.get("/acceptance/brd/projects/launch/overview")).html;
         const line = /Written by[\s\S]{0,8000}?<\/p>/.exec(html)?.[0] ?? "";
         const ok = Number.isFinite(statusAt)
           ? /(just now|ago)<\/time>/.test(line) &&
             (since > 0
               ? line.includes(
-                  `<a href="/acceptance/brd/projects/launch/board">${since === 1 ? "1 card" : `${since} cards`} changed since</a>`,
+                  `<a href="/acceptance/brd/projects/launch">${since === 1 ? "1 card" : `${since} cards`} changed since</a>`,
                 )
               : !line.includes("changed since"))
           : line === "";
@@ -5565,12 +5576,12 @@ try {
         fromBoard.html.indexOf(">Ship the docs</a>"),
       );
       expect(
-        /Part of Ship the docs<\/p>/.test(fromBoard.html) &&
-          /1 of 2 done/.test(goalCard.slice(0, goalCard.indexOf("</li>"))) &&
+        /Part of Ship the docs<\/span>/.test(fromBoard.html) &&
+          /1 of 2<span[^>]*> done/.test(goalCard.slice(0, goalCard.indexOf("</li>"))) &&
           /Part of <code[^>]*>launch\/issues\/gone\.md<\/code> \(not found\)/.test(
             fromBoard.html,
           ),
-        `cards name their parent and a goal its progress: ${/<p class="board-progress[\s\S]*?<\/p>/.exec(fromBoard.html)?.[0].replace(/<[^>]*>/g, "") ?? "no progress"}`,
+        `cards name their parent and a goal its progress: ${/<span class="board-progress[\s\S]*?<\/span><\/span>/.exec(fromBoard.html)?.[0].replace(/<[^>]*>/g, "") ?? "no progress"}`,
       );
     },
   );
@@ -5635,7 +5646,7 @@ try {
           break;
         await new Promise((ok) => setTimeout(ok, 250));
       }
-      const page = await b.get("/acceptance/dvg/projects/launch/board");
+      const page = await b.get("/acceptance/dvg/projects/launch");
       const card = (title: string) => {
         const at = page.html.indexOf(`>${title}</a>`);
         return at < 0
@@ -5655,7 +5666,7 @@ try {
           .replace(/\s+/g, " ")
           .slice(0, 300)}`,
       );
-      const v = await audit("/acceptance/dvg/projects/launch/board", page.html);
+      const v = await audit("/acceptance/dvg/projects/launch", page.html);
       expect(v.length === 0, v.join("\n    "));
       // The issue page says it too, beside the file it's read from.
       const issuePage = await b.get(
@@ -6031,7 +6042,7 @@ try {
         pressed(file.html) === "false",
         `a file in it is a watch of its own: ${pressed(file.html)}`,
       );
-      const project = await b.get("/acceptance/brd/projects/launch");
+      const project = await b.get("/acceptance/brd/projects/launch/overview");
       expect(
         pressed(project.html) === "true",
         `the project page is the same watch (its folder; it has no branch of its own): ${pressed(project.html)}`,

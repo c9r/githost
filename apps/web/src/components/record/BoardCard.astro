@@ -1,20 +1,24 @@
 ---
 /**
- * One issue file on a board: its title, linking to its issue page, and the goal it's part of; a
- * goal's children, how many are done; then what a person scans for: whose it is, its labels, the
- * date it's due by (said in words once it's past), the project below the page's it comes from, the
- * branch when it isn't the default, and when it last changed. A file its branch and the default
- * branch both changed since they met (`diverged`) says so, linking the default branch's version
- * (the card shows the branch's), until a merge settles it. Your name on a card says it's yours,
- * and a screen reader hears it too. The whole card is the link (its title stretched over it), so the names on it are text, not links of their own.
+ * One issue file on a board: what someone scans a column for, and nothing the column already says.
+ * Its top line marks the column's Next card and names the goal it's part of; then its title, the
+ * whole card's link; then one footer of facts (the date it's due by, in words once past, its
+ * children done of all, its labels) with its assignees' marks at the end, agents square and people
+ * round. Nobody assigned shows nothing. Its project shows only when it's below the board's, its
+ * branch only when it isn't the default, and a file both sides changed (`diverged`) says so,
+ * linking the default branch's version.
+ *
+ * Steering: the Move menu (⋯) for someone who may reorder, the way every move can be made with one
+ * press, a keyboard or a screen reader, and without JavaScript. With JavaScript the card also drags
+ * (BoardDrag): `data-path` and `data-title` say what it is, and Space on its link picks it up.
  *
  * @example <BoardCard repo="acme/plans" card={card} base="main" page="" me="ada" />
  */
+import Icon from "../Icon.astro";
+import IdentityMark from "../IdentityMark.astro";
 import Menu from "../Menu.astro";
 import Due from "./Due.astro";
 import Label from "../Label.astro";
-import Time from "../Time.astro";
-import Who from "../Who.astro";
 import { titleOf } from "../../lib/board-order";
 import { blobPath } from "../../lib/format";
 import { issueFilePath, shortRef, type Card } from "../../lib/record";
@@ -32,8 +36,10 @@ interface Props {
   next?: boolean;
   /** The word that marks it: "Next" atop a column, "Now" atop an assignee's lane. */
   nextWord?: string;
-  /** Its state, said in its meta line where the place it's drawn doesn't (an assignee's lane). */
+  /** Its state, said in its footer where the place it's drawn doesn't (an assignee's lane). */
   stateWord?: string | undefined;
+  /** Just moved here: marked with the landing edge, its menu button focused. */
+  landed?: boolean;
   /**
    * Steering, for someone who may reorder: the Move menu, offering what the board page will do
    * from where the card stands. Without it the card is read-only.
@@ -46,34 +52,31 @@ interface Props {
     action: string;
     /** Just moved: its menu button takes focus, so the keyboard carries on from it. */
     focus: boolean;
-    /** In an assignee's lane: whose lane it's in (null: nobody's) and whom it can go to instead. Rank moves are the board by state's. */
+    /** In an assignee's lane: whose lane it's in (null: nobody's) and whom it can go to instead. */
     lane?: { from: string | null; to: string[] } | undefined;
   } | undefined;
 }
-const { repo, card, base, page, me, next = false, nextWord = "Next", stateWord, steer } = Astro.props;
+const { repo, card, base, page, me, next = false, nextWord = "Next", stateWord, landed = false, steer } = Astro.props;
 const branch = card.branch !== null ? shortRef(card.branch) : null;
 const mine = me !== undefined && card.assignees.some((a) => a.replace(/^@/, "").toLowerCase() === me.toLowerCase());
 // The project as the page names it: relative to the board's, and nothing when it's the board's own.
 const from = card.project !== page ? (page !== "" && card.project.startsWith(`${page}/`) ? card.project.slice(page.length + 1) : card.project) : "";
-const at = card.updated === null ? Number.NaN : Date.parse(card.updated);
+const people = card.assignees.map((a) => a.replace(/^@/, ""));
+const facts = card.due !== null || (card.children !== null && card.children.total > 0) || card.labels.length > 0 || people.length > 0 || stateWord !== undefined;
 ---
-<li class:list={["board-card", { steer: steer !== undefined, next }]}>
-  {next && <p class="board-next"><span class="board-next-t">{nextWord}</span></p>}
-  <a class="board-card-t" href={issueFilePath(repo, card.path)}>{card.title}</a>
+<li class:list={["board-card", { steer: steer !== undefined, next, landed }]} data-path={card.path} data-title={card.title} data-movable={steer !== undefined ? "" : undefined}>
+  {(next || card.parent !== null) && (
+    <p class="board-card-top small">
+      {next && <span class="board-next-t">{nextWord}</span>}
+      {card.parent !== null && <span class="board-parent muted">Part of {card.parent.title ?? <><code>{card.parent.path}</code> (not found)</>}</span>}
+    </p>
+  )}
+  <a class="board-card-t" href={issueFilePath(repo, card.path)} aria-describedby={steer !== undefined ? "board-drag-hint" : undefined}>{card.title}</a>
   {mine && <span class="sr-only">(assigned to you)</span>}
-  {card.parent !== null && <p class="board-parent small muted">Part of {card.parent.title ?? <><code>{card.parent.path}</code> (not found)</>}</p>}
-  {/* Who and when on the first line, where on a second; each separator ends the item before it,
-      so a wrapped line never starts with one. */}
-  <p class="board-card-m small muted">
-    {stateWord !== undefined && <span class="board-state">{stateWord} ·</span>}
-    <span>{card.assignees.length > 0 ? card.assignees.map((a, i) => <>{i > 0 && ", "}<Who name={a.replace(/^@/, "")} size={16} link={false} /></>) : "No one assigned"}{Number.isFinite(at) && " ·"}</span>
-    {Number.isFinite(at) && <span><Time at={at} /></span>}
-  </p>
-  {card.due !== null && <p class="board-card-m small muted"><Due date={card.due} past={card.past_due} /></p>}
   {(from !== "" || branch !== null) && (
     <p class="board-card-m small muted">
-      {from !== "" && <span>{from}{branch !== null && " ·"}</span>}
-      {branch !== null && <span>on <code>{branch}</code></span>}
+      {from !== "" && <span>{from.split("/").at(-1)}</span>}
+      {branch !== null && <span class="board-branch" title={`Read from its branch, ${branch}`}><Icon name="git-branch" /><span class="sr-only">read from {branch}</span></span>}
     </p>
   )}
   {card.diverged && (
@@ -85,13 +88,29 @@ const at = card.updated === null ? Number.NaN : Date.parse(card.updated);
       )}
     </p>
   )}
-  {card.children !== null && card.children.total > 0 && (
-    <p class="board-progress small">
-      <span class="board-progress-bar" aria-hidden="true"><span style={`width: ${Math.round((100 * card.children.closed) / card.children.total)}%`}></span></span>
-      <span>{card.children.closed} of {card.children.total} done</span>
-    </p>
+  {facts && (
+    <div class="board-card-f">
+      <p class="board-card-facts small">
+        {stateWord !== undefined && <span class="board-state">{stateWord}</span>}
+        {card.due !== null && <span class="muted"><Due date={card.due} past={card.past_due} /></span>}
+        {card.children !== null && card.children.total > 0 && (
+          <span class="board-progress muted">
+            <span class="board-progress-bar" aria-hidden="true"><span style={`width: ${Math.round((100 * card.children.closed) / card.children.total)}%`}></span></span>
+            <span>{card.children.closed} of {card.children.total}<span class="sr-only"> done</span></span>
+          </span>
+        )}
+        {card.labels.map((l) => <Label size="sm">{l}</Label>)}
+      </p>
+      {people.length > 0 && (
+        <p class="board-people" title={people.join(", ")}>
+          <span class="sr-only">Assigned to {people.join(", ")}</span>
+          {people.slice(0, 3).map((a) => <IdentityMark name={a} size={20} />)}
+          {people.length > 3 && <span class="small muted" aria-hidden="true">+{people.length - 3}</span>}
+        </p>
+      )}
+    </div>
   )}
-  {card.labels.length > 0 && <p class="board-card-l">{card.labels.map((l) => <Label size="sm">{l}</Label>)}</p>}
+  <p class="board-saving small muted" role="status" hidden>Saving…</p>
   {steer !== undefined && (
     <Menu label={`Move “${card.title}”`} icon="kebab-horizontal" align="end" summaryClass="btn btn-sm btn-invisible board-move-b" class="board-move" focus={steer.focus}>
       <form method="post" action={steer.action} class="board-move-menu">
@@ -113,31 +132,37 @@ const at = card.updated === null ? Number.NaN : Date.parse(card.updated);
             {steer.lane.to.map((who) => <button type="submit" name="assignee" value={who}>Move to {who}</button>)}
           </>
         )}
-        <p class="board-move-note small muted">Saved as a commit by you.</p>
+        <p class="board-move-note small muted">Saved as a commit by you. You can also drag a card, or press Space on it and use the arrow keys.</p>
       </form>
     </Menu>
   )}
 </li>
 <style>
-  .board-card { position: relative; display: grid; gap: var(--space-1); padding: var(--space-3) var(--sheet-inset); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-card); }
-  .board-card-t { font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; line-height: var(--lh-tight); text-decoration: none; }
+  .board-card { position: relative; display: grid; gap: var(--space-2); padding: var(--space-3) var(--sheet-inset); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-card); box-shadow: 0 1px 0 color-mix(in srgb, var(--fg-default) 4%, transparent); }
+  .board-card-top { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-2); margin: 0; min-width: 0; }
+  .board-card-t { font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; line-height: var(--lh-tight); text-decoration: none; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: clip; }
   .board-card-t::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
   .board-card:hover { border-color: var(--border-control); }
   .board-card:hover .board-card-t, .board-card-t:focus-visible { text-decoration: underline; }
   .board-card:has(.board-card-t:focus-visible) { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
-  .board-card-t:focus-visible { outline: none; }
+  .board-card-t:focus-visible { outline: none; box-shadow: none; }
   .board-card-m { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-1); row-gap: 2px; margin: 0; }
   .board-card-m code { font-size: inherit; }
-  /* Both sides changed it: said in the attention color, its link above the card's stretched one. */
+  .board-branch { display: inline-flex; align-self: center; color: var(--fg-muted); }
   .board-diverged { color: var(--fg-attention); }
   .board-card-a { position: relative; z-index: 1; }
-  .board-card-l { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0; }
-  /* Steering: the Move menu at the top right, above the stretched link. With a fine pointer it
-     shows when the card is hovered or holds focus (so Tab still reaches it); on touch, always. */
+  /* The footer: facts on the left, wrapping; the assignees' marks pinned to the right. */
+  .board-card-f { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-2); }
+  .board-card-facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin: 0; min-width: 0; }
+  .board-people { display: flex; flex: none; align-items: center; margin: 0 0 0 auto; }
+  .board-people > :global(.mark) + :global(.mark) { margin-inline-start: -4px; box-shadow: 0 0 0 2px var(--bg-canvas); }
+  .board-parent { overflow-wrap: anywhere; min-width: 0; }
+  .board-state { color: var(--fg-default); font-weight: var(--fw-medium); }
+  .board-saving { margin: 0; }
+  /* Steering: the Move menu at the top right, above the stretched link; with a fine pointer it shows
+     when the card is hovered or holds focus (so Tab still reaches it); on touch, always. */
   .board-card.steer { padding-right: calc(var(--space-3) + 2rem); }
-  /* A Menu (a popover, in the top layer, so no card after it covers it). Its button sits at the
-     card's top right, above the stretched link. */
-  .board-card :global(.board-move) { position: absolute; top: calc(var(--space-2)); right: var(--space-2); z-index: 2; }
+  .board-card :global(.board-move) { position: absolute; top: var(--space-2); right: var(--space-2); z-index: 2; }
   .board-card :global(.board-move-b) { padding-inline: var(--space-1); color: var(--fg-muted); }
   @media (pointer: fine) {
     .board-card :global(.board-move:not(:has(:popover-open))) { opacity: 0; }
@@ -150,18 +175,18 @@ const at = card.updated === null ? Number.NaN : Date.parse(card.updated);
   .board-move-menu button:disabled { color: var(--fg-subtle); cursor: default; background: none; }
   .board-move-h { margin: var(--space-1) var(--space-3) 0; padding-top: var(--space-2); border-top: 1px solid var(--border-muted); }
   .board-move-h.first { margin-top: 0; padding-top: var(--space-1); border-top: 0; }
-  /* The goal a card is part of, under its title; a goal's own children, done of all, with a thin bar. */
-  .board-parent { margin: 0; overflow-wrap: anywhere; }
-  .board-progress { display: flex; align-items: baseline; gap: var(--space-2); margin: 0; color: var(--fg-muted); }
-  /* The track is an outline in the control border (3.6:1 on the card, both schemes), so its length
-     reads at 0 done; the fill is solid (7.5:1 and up). A filled track at 3:1 would leave the fill
-     hard to tell from it. */
-  .board-progress-bar { flex: 0 0 4rem; height: 6px; border-radius: var(--radius-full); box-shadow: inset 0 0 0 1px var(--border-control); overflow: hidden; }
-  .board-progress-bar > span { display: block; height: 100%; background: var(--fg-done); border-radius: inherit; }
-  .board-state { color: var(--fg-default); }
   .board-move-note { margin: var(--space-1) var(--space-3) var(--space-1); padding-top: var(--space-2); border-top: 1px solid var(--border-muted); max-width: 13rem; }
-  /* Next: the column's top card, said in words above its title. */
-  .board-next { margin: 0; }
+  /* A goal's children, done of all, with a thin bar: an outline track (readable at 0) and a solid fill. */
+  .board-progress { display: inline-flex; align-items: center; gap: var(--space-1); }
+  .board-progress-bar { flex: 0 0 2.5rem; width: 2.5rem; height: 6px; border-radius: var(--radius-full); box-shadow: inset 0 0 0 1px var(--border-control); overflow: hidden; }
+  .board-progress-bar > span { display: block; height: 100%; background: var(--fg-done); border-radius: inherit; }
+  /* Next: the column's top card, a small word in its top line. */
   .board-next-t { font-weight: var(--fw-semibold); color: var(--fg-accent); text-transform: uppercase; letter-spacing: 0.04em; font-size: var(--text-xs, 0.75rem); }
-  .board-card.next { border-color: var(--border-control); }
+  /* Just moved: the landing edge, an accent bar at the start that eases out (still, under reduced motion). */
+  .board-card.landed { box-shadow: inset 3px 0 0 var(--fg-accent); animation: board-land 2.4s ease-out 0.6s forwards; }
+  @keyframes board-land { to { box-shadow: inset 3px 0 0 transparent; } }
+  @media (prefers-reduced-motion: reduce) { .board-card.landed { animation: none; } }
+  /* Dragging (BoardDrag): the card left behind is a slot, the lifted copy floats with a calm shadow. */
+  .board-card.saving { opacity: 0.85; }
+  .board-card.saving .board-saving { display: block; }
 </style>
