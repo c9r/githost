@@ -1007,6 +1007,7 @@ class TenantDomain extends DurableObject<Env> {
           "events",
           "repos",
           "recent",
+          "pushed",
           "reviews",
           "waiting",
           "search",
