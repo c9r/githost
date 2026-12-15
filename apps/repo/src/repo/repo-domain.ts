@@ -26,6 +26,8 @@ import * as SearchSql from "../search/search-sql.ts";
 import { routeWatches } from "../watches/watches-http.ts";
 import { routeForks } from "../forks/forks-http.ts";
 import * as ForksSql from "../forks/forks-sql.ts";
+import { routeExport } from "../export/export-http.ts";
+import * as ExportSql from "../export/export-sql.ts";
 import { routeImports } from "../imports/imports-http.ts";
 import * as ImportsSql from "../imports/imports-sql.ts";
 import { routeOverlap } from "../overlap/overlap-http.ts";
@@ -105,6 +107,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...OverlapSql.migrations,
   ...ForksSql.migrations,
   ...ImportsSql.migrations,
+  ...ExportSql.migrations,
   ...SearchSql.migrations,
 ];
 
@@ -150,6 +153,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   overlaps: routeOverlap,
   forks: routeForks,
   imports: routeImports,
+  export: routeExport,
 };
 
 /** The service claims construction takes: repo's own create (RepoService). */

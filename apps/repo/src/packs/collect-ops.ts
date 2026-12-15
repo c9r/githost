@@ -107,4 +107,4 @@ async function collect(context: Repo.Context): Promise<void> {
 }
 
 export type { PacksCollectMessage as CollectMessage };
-export { COLLECT_PAGE, collect };
+export { COLLECT_PAGE, collect, rearm };

@@ -6,6 +6,7 @@ import type { Job } from "@githost/engine/contract";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as ExportSql from "../export/export-sql.ts";
 import migration0001 from "../../migrations/packs/0001-packs.sql";
 import migration0002 from "../../migrations/packs/0002-pack-jobs.sql";
 import migration0003 from "../../migrations/packs/0003-receive-seal.sql";
@@ -197,7 +198,7 @@ function insertGarbage(
 
 /**
  * Up to `limit` garbage keys stored at or before `before`, oldest first, none of them listed again
- * (a key re-listed stays in R2).
+ * (a key re-listed stays in R2) or pinned by an open export (export-sql.ts).
  */
 function selectCollectable(
   sql: SqlStorage,
@@ -206,7 +207,9 @@ function selectCollectable(
 ): string[] {
   return sql
     .exec<{ key: string }>(
-      "SELECT g.key FROM pack_garbage g WHERE g.at <= ? AND NOT EXISTS (SELECT 1 FROM packs p WHERE p.key = g.key) ORDER BY g.at LIMIT ?",
+      "SELECT g.key FROM pack_garbage g WHERE g.at <= ? AND NOT EXISTS (SELECT 1 FROM packs p WHERE p.key = g.key) AND " +
+        ExportSql.PINNED +
+        " ORDER BY g.at LIMIT ?",
       before,
       limit,
     )
@@ -235,10 +238,15 @@ function selectRepacked(sql: SqlStorage, keys: readonly string[]): Set<string> {
   );
 }
 
-/** When the oldest garbage left was recorded, or undefined when there's none. */
+/**
+ * When the oldest garbage left was recorded, or undefined when there's none. An open export's
+ * pinned packs aren't counted: its end arms collect again (ExportOps).
+ */
 function selectGarbageOldest(sql: SqlStorage): number | undefined {
   const [row] = sql
-    .exec<{ at: number | null }>("SELECT MIN(at) AS at FROM pack_garbage")
+    .exec<{ at: number | null }>(
+      "SELECT MIN(g.at) AS at FROM pack_garbage g WHERE " + ExportSql.PINNED,
+    )
     .toArray();
   return row?.at ?? undefined;
 }
