@@ -24,6 +24,8 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     notifications: { reason: "watch", all: true },
     read_notification: { id: "7" },
     ack_delivery: { id: "d-1" },
+    take_delivery: {},
+    send: { to: ["hubot", "mona/scout"], text: "the build is green" },
     watches: {},
     issues: { repo: "mona/kiosk", assignee: "hubot", labels: ["bug"] },
     issue: { repo: "mona/kiosk", number: 7 },
@@ -227,6 +229,10 @@ function answerFor(s: Sent): Answer {
     };
   if (s.path.startsWith("/watches"))
     return { status: 200, body: { watches: [], next: null } };
+  if (s.path === "/deliveries/take")
+    return { status: 200, body: { deliveries: [] } };
+  if (s.path === "/messages")
+    return { status: 200, body: { messageId: "m-" + s.name } };
   return { status: 204, body: null };
 }
 
@@ -584,5 +590,45 @@ describe("the pull request tools", () => {
     expect(w.repoCalls().filter((s) => s.path === "/pulls/7/reviews")).toEqual(
       [],
     );
+  });
+});
+
+describe("send", () => {
+  it("resolves people and owned agents in one batch, messages each Inbox, and names who refused", async () => {
+    const w = fakeWorld({
+      inbox: (s) =>
+        s.name === "i102"
+          ? {
+              status: 403,
+              body: { type: "forbidden", message: "not under your root" },
+            }
+          : answerFor(s),
+    });
+    const r = await callTool(w, w.accounts.agent.token, "send", {
+      to: ["HUBOT", "mona/scout", "nobody"],
+      text: "the build is green",
+    });
+    expect(w.repoCalls().map((s) => [s.to, s.name, s.path])).toEqual([
+      ["directory", "", "2"],
+      ["inbox", "i102", "/messages"],
+      ["inbox", "i" + String(SCOUT), "/messages"],
+    ]);
+    expect(w.repoCalls()[2]?.body).toEqual({
+      text: "the build is green",
+      repoId: null,
+    });
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      sent: [{ to: "mona/scout", id: "m-i" + String(SCOUT) }],
+      refused: [
+        { to: "HUBOT", status: 403, error: "not under your root" },
+        { to: "nobody", status: 404, error: "no such account" },
+      ],
+    });
+    const many = await callTool(w, w.accounts.agent.token, "send", {
+      to: ["a", "b", "c", "d"],
+      text: "hi",
+    });
+    expect(at(many.body, "result", "isError")).toBe(true);
   });
 });
