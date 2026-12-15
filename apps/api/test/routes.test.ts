@@ -361,6 +361,12 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     { days: 30 },
   ],
   [
+    "POST",
+    R_ + "/actions/workflows/:workflow_id/dispatches",
+    PIN_ + "/actions/workflows/ci.yml/dispatches",
+    { ref: "main" },
+  ],
+  [
     "GET",
     R_ + "/commits/:ref/check-runs",
     PIN_ + "/commits/" + SHA_ + "/check-runs",
@@ -1559,6 +1565,7 @@ describe("each route's subrequest bound", () => {
       "GET /actions/runs/:run_id/attempts/:attempt_number/logs": 3 + 2,
       "GET /actions/permissions/artifact-and-log-retention": 3 + 2,
       "PUT /actions/permissions/artifact-and-log-retention": 3 + 2,
+      "POST /actions/workflows/:workflow_id/dispatches": 3 + 2,
       "GET /commits/:ref/check-runs": 3 + Ci.BOUNDS.listCheckRuns,
       "POST /check-runs": 3 + Ci.BOUNDS.createCheckRun,
       "GET /check-runs/:check_run_id/annotations":

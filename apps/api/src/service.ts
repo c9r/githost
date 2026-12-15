@@ -630,6 +630,16 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await get(() => CiOps.getRunLogs(call, b, c, runId, attempt));
     }
     if (
+      tail.length === 4 &&
+      tail[0] === "actions" &&
+      tail[1] === "workflows" &&
+      tail[2] !== undefined &&
+      tail[3] === "dispatches"
+    ) {
+      if (routing.request.method !== "POST") return notAllowed();
+      return await CiOps.postWorkflowDispatch(call, b, c, tail[2]);
+    }
+    if (
       tail.length === 3 &&
       tail[0] === "actions" &&
       tail[1] === "permissions" &&
