@@ -269,7 +269,13 @@ const INBOX_FIXTURES = {
     caller: { kind: "seal", as: "person" },
     body: { until: null },
     status: 200,
-    answer: { kind: "repo", key: "501", until: null },
+    answer: {
+      kind: "repo",
+      key: "501",
+      repoId: REPOS.personRepo,
+      until: null,
+      createdAt: 0,
+    },
     match: ["kind", "key", "until"],
   } satisfies Fixture<Inbox.MutePut, Inbox.Mute>,
   theOwnerRegistersAPushDevice: {

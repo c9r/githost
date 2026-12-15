@@ -110,6 +110,15 @@ const INBOX_ROUTES: readonly Route[] = [
     summary: "Mark subjects read (a page the principal looked at).",
   },
   {
+    aspect: "threads",
+    method: "POST",
+    path: "/messages",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "A message from the principal to this Inbox's owner, as a Message thread. Mutes apply.",
+  },
+  {
     aspect: "channel",
     method: "GET",
     path: "/channel",
