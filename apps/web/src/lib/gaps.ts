@@ -62,8 +62,9 @@ export const GAPS = {
     missing:
       "who queued a pull and its merge group, on GET /pulls/:n (its queue place and state are there)",
     meanwhile:
-      "a queued pull's own pages (its conversation's merge box and header) don't show it in the queue; the queue page and Pull requests do",
-    closes: "collab-port (the whole queue entry on PullVal)",
+      "a queued pull's own pages (its conversation's merge box and header), and /pulls across repositories, don't show it in the queue; the queue page and a repository's Pull requests do",
+    closes:
+      "collab-port (the whole queue entry on PullVal), plat-git (a queue place on the merged reviews' pulls)",
   },
   "recent-pushes": {
     missing:

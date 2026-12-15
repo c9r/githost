@@ -755,6 +755,7 @@ const reviewEntries = [
       additions: 80,
       deletions: 12,
       changedFiles: 3,
+      revision: 3,
     },
   },
   {
@@ -792,6 +793,7 @@ const reviewEntries = [
       additions: 40,
       deletions: 3,
       changedFiles: 2,
+      revision: 1,
     },
   },
   {
@@ -816,6 +818,7 @@ const reviewEntries = [
       additions: 12,
       deletions: 0,
       changedFiles: 1,
+      revision: 1,
     },
   },
 ];
