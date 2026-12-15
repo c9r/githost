@@ -26,9 +26,13 @@ interface Props {
   target: string;
   /** Words after the name: " as a member". */
   after?: string;
+  /** The invitee as a sentence names it: an agent by its own name, "builder-1". */
+  named?: string | undefined;
+  /** Whether the invitee can take it; when not, only Decline is offered, after the `stop` slot. */
+  acceptable?: boolean | undefined;
 }
-const { action, id, invitee, self, inviter, what, target, after = "" } = Astro.props;
-const whom = self ? "you" : invitee;
+const { action, id, invitee, self, inviter, what, target, after = "", named = invitee, acceptable = true } = Astro.props;
+const whom = self ? "you" : named;
 ---
 <form method="post" action={action} class="inv">
   {id !== undefined && <input type="hidden" name="id" value={id} />}
@@ -36,13 +40,14 @@ const whom = self ? "you" : invitee;
   <p class="inv-what">
     {inviter
       ? <><strong>{inviter}</strong> invited <strong>{whom}</strong> to {what} <strong>{target}</strong>{after}.</>
-      : <><strong>{self ? "You are" : `${invitee} is`}</strong> invited to {what} <strong>{target}</strong>{after}.</>}
-    {!self && <> You can accept for <strong>{invitee}</strong>.</>}
+      : <><strong>{self ? "You are" : `${named} is`}</strong> invited to {what} <strong>{target}</strong>{after}.</>}
+    {!self && acceptable && <> You can accept for <strong>{named}</strong>.</>}
   </p>
+  <slot name="stop" />
   <p class="auth-note"><slot /></p>
   <div class="inv-actions">
-    <Button type="submit" name="action" value="accept" variant="primary" size="lg" aria-label={self ? undefined : `Accept for ${invitee}`}>Accept</Button>
-    <Button type="submit" name="action" value="decline" size="lg" aria-label={self ? undefined : `Decline for ${invitee}`}>Decline</Button>
+    {acceptable && <Button type="submit" name="action" value="accept" variant="primary" size="lg" aria-label={self ? undefined : `Accept for ${named}`}>Accept</Button>}
+    <Button type="submit" name="action" value="decline" size="lg" aria-label={self ? undefined : `Decline for ${named}`}>Decline</Button>
   </div>
 </form>
 <style>
