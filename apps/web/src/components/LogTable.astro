@@ -48,7 +48,11 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
       const kept = keptOf(l);
       // The replaced tip links to its commit while it's reachable: kept, or (within the window, where
       // a non-fast-forward would have been kept) left in the new tip's history by a fast-forward.
-      const oldHref = kept || (what === "updated" && l.at > now - RESTORE_WINDOW_DAYS * 86_400_000) ? commitPath(repo, l.old) : undefined;
+      // A tag's id is an annotated tag's own object as often as a commit, which the log can't tell
+      // apart: unlinked, rather than a link to a commit page that isn't there. The ref links the tag.
+      const tag = l.ref.startsWith("refs/tags/");
+      const idHref = (oid: string) => (tag ? undefined : commitPath(repo, oid));
+      const oldHref = kept || (what === "updated" && l.at > now - RESTORE_WINDOW_DAYS * 86_400_000) ? idHref(l.old) : undefined;
       const again = kept && restore ? restore(kept.name) : undefined;
       return (
         <tr>
@@ -56,9 +60,9 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
           <td class="clip"><Who name={l.agent} kind={l.kind} saidFor={l.on_behalf_of?.login} /></td>
           {!oneRef && <td class="refcell"><Ref name={l.ref} href={l.pull_request ? pullPath(repo, l.pull_request) : refHref?.(l.ref)} /></td>}
           <td class="nowrap ink-links">
-            {what === "created" && <>created at <Oid oid={l.new} href={commitPath(repo, l.new)} /></>}
+            {what === "created" && <>created at <Oid oid={l.new} href={idHref(l.new)} /></>}
             {what === "deleted" && <>deleted, was <Oid oid={l.old} href={oldHref} /></>}
-            {what === "updated" && <><Oid oid={l.old} href={oldHref} /> → <Oid oid={l.new} href={commitPath(repo, l.new)} /></>}
+            {what === "updated" && <><Oid oid={l.old} href={oldHref} /> → <Oid oid={l.new} href={idHref(l.new)} /></>}
           </td>
           <td><Label size="sm">{kept && what === "updated" && l.reason === "push" ? "force push" : reasonLabel(l.reason)}</Label></td>
           <td class="nowrap muted"><Time at={l.at} /></td>
