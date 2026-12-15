@@ -2,6 +2,7 @@
 // reach's members' logins, retention's scheduled prune, usage's notices to auth, and views'
 // deliveries to homes.
 import type * as Queue from "@githost/lib/queue";
+import * as FactsActor from "./facts/facts-actor.ts";
 import * as ReachActor from "./reach/reach-actor.ts";
 import * as RetentionActor from "./retention/retention-actor.ts";
 import type * as Tenant from "./tenant.ts";
@@ -9,6 +10,7 @@ import * as UsageActor from "./usage/usage-actor.ts";
 import * as ViewsActor from "./views/views-actor.ts";
 
 type TenantMessage =
+  | FactsActor.Message
   | ReachActor.Message
   | RetentionActor.Message
   | UsageActor.Message
@@ -20,6 +22,8 @@ async function receiveTenantMessage(
 ): Promise<void> {
   // By the whole type, which narrows the message for each aspect's receiver.
   switch (message.type) {
+    case "facts/write":
+      return FactsActor.receive(access, message);
     case "reach/logins":
     case "reach/member-left":
       return ReachActor.receive(access, message);
@@ -40,6 +44,7 @@ async function receiveTenantMessage(
 }
 
 const tenantPolicies: Queue.Policies<TenantMessage> = {
+  ...FactsActor.policies,
   ...ReachActor.policies,
   ...RetentionActor.policies,
   ...UsageActor.policies,
