@@ -1161,7 +1161,7 @@ const IMPORTS: readonly Row[] = [
     check:
       'A missing `old` is resolved from state read before the engine runs, so a push that lands during the import fails CAS with "stale info".',
     system: "apps/repo/src/imports/imports-ops.ts:337",
-    anchor: "? { s: paths.scopes.map((s) => [...s.paths]) }",
+    anchor: "pathGrant: engineScopes(paths.scopes),",
     status: "same",
     how: "[G-import-32] Fixed in e21c9dfd2: a missing old is resolved before the engine runs (importChecks) and commit applies against the value it sent, so a push that lands during the import fails compare-and-swap, as on main.",
     owner: "plat-d1",
