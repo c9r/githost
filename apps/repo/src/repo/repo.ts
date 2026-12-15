@@ -15,7 +15,7 @@ import type {
   SqlStorage,
 } from "@cloudflare/workers-types";
 import type { Env } from "../cloudflare.ts";
-import type { Claims, IssuerName } from "../lib/claims.ts";
+import type { Claims, IssuerName } from "@githost/lib/claims";
 import type * as Directory from "./directory-port.ts";
 import type * as Tenant from "./tenant-port.ts";
 

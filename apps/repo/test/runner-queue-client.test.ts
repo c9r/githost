@@ -1,7 +1,7 @@
 // The RunnerQueue client against its contract fixtures (as tenant-client.test.ts).
 
 import { describe, it } from "vitest";
-import type { DomainStub } from "../src/lib/domain-fetch.ts";
+import type { DomainStub } from "@githost/lib/domain-fetch";
 import type * as RunnerQueue from "../src/runner-queue/runner-queue.ts";
 import * as RunnerQueueClient from "../src/runner-queue/runner-queue-client.ts";
 import { replay } from "./client-replay.ts";

@@ -2,7 +2,7 @@
 // the union here, with its receiver and policies: a type without a policy doesn't compile
 // (Queue.Policies). And the request bodies the composing routes read, parsed once at the edge: a
 // body this deploy can't read is a 400 contract error, never a guess.
-import { HttpError } from "../lib/http-error.ts";
+import { HttpError } from "@githost/lib/http-error";
 import type * as Queue from "@githost/lib/queue";
 import * as RepoActor from "./repo-actor.ts";
 import type * as Repo from "./repo.ts";

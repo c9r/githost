@@ -9,10 +9,11 @@
     "types": [
       "@cloudflare/vitest-plugin/types",
       "@githost/lib/runtime",
+      "@githost/lib/runtime-modules",
       "@githost/lib/vitest-globals"
     ],
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": [".", "../src", "../../gateway/src/runtime-modules.d.ts"]
+  "include": [".", "../src"]
 }

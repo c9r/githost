@@ -11,7 +11,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { Claims } from "../src/lib/claims.ts";
+import type { Principal } from "@githost/lib/claims";
 import * as JobsSql from "../src/runner-queue/jobs/jobs-sql.ts";
 import type * as Ctx from "../src/runner-queue/runner-queue-context.ts";
 import type { RunnerQueueDomain } from "../src/runner-queue/runner-queue-domain.ts";
@@ -67,15 +67,14 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
   };
 }
 
-const user = (id: number): Claims => ({
+const user = (id: number): Principal => ({
   kind: "user",
   id,
   login: "u" + String(id),
   owner: null,
   chain: [],
   token: null,
-  siteAdmin: false,
-  grant: null,
+  session: null,
   grantVersion: null,
 });
 
@@ -92,8 +91,7 @@ const agentClaims = (
     owner,
     chain: [],
     token: null,
-    siteAdmin: false,
-    grant: null,
+    session: null,
     grantVersion,
   },
 });
@@ -101,19 +99,15 @@ const agentClaims = (
 /** Claims a test seals as they are, for what the fixture callers don't name. */
 interface Sealed {
   readonly kind: "claims";
-  readonly claims: Claims;
+  readonly claims: Principal;
 }
 
-async function sealOf(
-  caller: Caller | Sealed,
-  object: string,
-): Promise<string | null> {
+async function sealOf(caller: Caller | Sealed): Promise<string | null> {
   if ("claims" in caller)
     return testSeal({
       iss: "auth",
       key: TEST_KEYS.authPrivate,
       sub: caller.claims,
-      aud: [object],
     });
   switch (caller.kind) {
     case "anonymous":
@@ -123,7 +117,6 @@ async function sealOf(
         iss: "auth",
         key: TEST_KEYS.authPrivate,
         sub: user(A[caller.as]),
-        aud: [object],
       });
     case "runner":
       return testSeal({
@@ -135,7 +128,6 @@ async function sealOf(
           owner: A[caller.owner],
           queues: [],
         },
-        aud: [object],
       });
     case "service":
       return testSeal({
@@ -145,9 +137,10 @@ async function sealOf(
         sub: {
           kind: "service",
           purpose: caller.purpose,
-          for: caller.for === null ? null : A[caller.for],
+          ...(caller.for === null
+            ? { anonymous: true as const }
+            : { for: A[caller.for] }),
         },
-        aud: [object],
       });
     default:
       return null;
@@ -162,7 +155,7 @@ async function call(
   body: unknown = null,
   headers: Record<string, string> = {},
 ): Promise<Response> {
-  const seal = await sealOf(caller, object);
+  const seal = await sealOf(caller);
   return env.RunnerQueueDomain.getByName(object).fetch(
     "https://queue.local" + path,
     {

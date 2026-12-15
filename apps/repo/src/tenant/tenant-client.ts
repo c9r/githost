@@ -7,8 +7,8 @@ import {
   fetchDomain,
   formatAuthorization,
   type DomainResponse,
-} from "../lib/domain-fetch.ts";
-import { fromHttpErrorResponse } from "../lib/http-error.ts";
+} from "@githost/lib/domain-fetch";
+import { fromHttpErrorResponse } from "@githost/lib/http-error";
 import type * as Directory from "./directory/directory.ts";
 import type * as Feed from "./feed/feed.ts";
 import type * as Ingest from "./ingest/ingest.ts";

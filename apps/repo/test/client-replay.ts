@@ -5,10 +5,10 @@
 
 import { expect } from "vitest";
 import type {
-  DomainInit,
+  DomainRequestInit,
   DomainResponse,
   DomainStub,
-} from "../src/lib/domain-fetch.ts";
+} from "@githost/lib/domain-fetch";
 import type { Fixture } from "./fixtures/fixture.ts";
 
 /** What the fake namespace saw: one entry per call. */
@@ -30,7 +30,10 @@ function fakeNamespace(
   return {
     getByName(name: string): DomainStub {
       return {
-        async fetch(input: string, init?: DomainInit): Promise<DomainResponse> {
+        async fetch(
+          input: string,
+          init?: DomainRequestInit,
+        ): Promise<DomainResponse> {
           const url = new URL(input);
           const headers = new Headers(init?.headers);
           const text = typeof init?.body === "string" ? init.body : null;

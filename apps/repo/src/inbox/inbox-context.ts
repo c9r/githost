@@ -7,7 +7,7 @@ import type {
   SqlStorage,
 } from "@cloudflare/workers-types";
 import type { Env } from "../cloudflare.ts";
-import type { OpenedClaims } from "../lib/claims.ts";
+import type { OpenedClaims } from "@githost/lib/claims";
 import type * as Inbox from "./inbox.ts";
 
 /** A browser's PushSubscription as a device keeps it (its keys flat). */

@@ -18,14 +18,20 @@ import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import type { Env } from "../cloudflare.ts";
 import {
+  checkGrantVersion,
   getAuthClaims,
   importIssuerKeys,
   type OpenedClaims,
-} from "../lib/claims.ts";
-import { HttpError } from "../lib/http-error.ts";
-import { toHttpErrorResponse } from "../lib/http-error-response.ts";
+} from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
+import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
-import { isService, matchRoute, requireAccepted } from "../route-guard.ts";
+import {
+  actingAgent,
+  isService,
+  matchRoute,
+  requireAccepted,
+} from "../route-guard.ts";
 import * as DirectoryOps from "./directory/directory-ops.ts";
 import * as DirectorySql from "./directory/directory-sql.ts";
 import { MAX_LIST_REPOS } from "./directory/directory.ts";
@@ -272,7 +278,7 @@ class TenantDomain extends DurableObject<Env> {
       this.env.PRINCIPAL_PUBLIC_KEYS,
       this.env.SERVICE_PUBLIC_KEYS,
     );
-    const opened = await getAuthClaims(request, { keys, self: this.self() });
+    const opened = await getAuthClaims(request, { keys, self: "repo" });
     const { route, params } = matchRoute(
       TENANT_ROUTES,
       request.method,
@@ -317,18 +323,12 @@ class TenantDomain extends DurableObject<Env> {
    */
   async requireFreshGrant(opened: OpenedClaims | undefined): Promise<void> {
     const context = this.context;
-    if (opened === undefined || context === undefined) return;
-    const c = opened.claims;
-    if (c.kind !== "agent" || c.owner === null) return;
+    const c = actingAgent(opened);
+    if (opened === undefined || context === undefined || c === undefined)
+      return;
+    if (c.owner === null) return;
     const latest = (await TenantAuth.homeGrant(context, c.id, c.owner)).version;
-    if (latest === 0) return;
-    if (c.grantVersion === null || c.grantVersion < latest)
-      throw new HttpError({
-        status: 401,
-        type: "grant-stale",
-        message:
-          "This agent's grant has changed: fetch a fresh seal and retry once.",
-      });
+    checkGrantVersion(opened.claims, latest);
   }
 
   /**

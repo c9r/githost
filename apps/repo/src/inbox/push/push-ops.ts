@@ -10,7 +10,7 @@
 // is written after its own send, from the row as read before it (a mute or a read meanwhile is
 // caught by the next drain's guards).
 import type * as Queue from "@githost/lib/queue";
-import { HttpError } from "../../lib/http-error.ts";
+import { HttpError } from "@githost/lib/http-error";
 import {
   isInt,
   isObject,
