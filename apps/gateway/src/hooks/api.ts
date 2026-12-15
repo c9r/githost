@@ -104,7 +104,7 @@ function parseConfig(
   } catch {
     return unprocessable("config.url is not a URL");
   }
-  const refused = hookTargetRefusal(u, c.env);
+  const refused = hookTargetRefusal(u);
   if (refused !== null) unprocessable(`config.url ${refused}`);
   const ct = o.content_type ?? prev?.content_type ?? "form";
   if (ct !== "json" && ct !== "form")
@@ -171,10 +171,7 @@ async function updated(
 
 /** Queue a ping or a redelivery: one send to `hook-deliveries`. */
 async function enqueue(c: V3Ctx, m: DeliveryMessage): Promise<void> {
-  const queue = c.env.HookDeliveriesQueue;
-  if (queue === undefined)
-    return ghFail(503, "webhook deliveries are not configured");
-  await queue.send(m, { contentType: "json" });
+  await c.env.HookDeliveriesQueue.send(m, { contentType: "json" });
 }
 
 const ping = (c: V3Ctx, h: HookRow) =>

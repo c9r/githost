@@ -218,12 +218,35 @@ type Row = {
   due: number | null;
   fired: string | null;
   at: number;
+  reach: Reach | null;
+  /** Something still waits in it: settling, or fired, not yet delivered and its thread unread. */
+  pending: number;
 };
+
+/** How a mentioned agent hears a slot's pending change (migrations/notify/0006-reach.sql). */
+export type Reach = "now" | "send";
+
+/**
+ * The reach of a slot's pending change once a line with `next` folds in: `now` wins, then no
+ * choice; `send` only when every line pending since the slot was last clear asked for it.
+ */
+export function foldReach(
+  pending: Reach | null | undefined,
+  next: Reach | undefined,
+): Reach | null {
+  if (pending === undefined) return next ?? null;
+  if (pending === "now" || next === "now") return "now";
+  if (pending === null || next === undefined) return null;
+  return "send";
+}
 
 const load = (sql: SqlStorage, key: string): Row | undefined =>
   sql
     .exec<Row>(
-      "SELECT key, login, repo, subject, reason, seen, now, actor, by, watch, retired_mention, admin, first_at, due, fired, at FROM slots WHERE key = ?",
+      `SELECT s.key, s.login, s.repo, s.subject, s.reason, s.seen, s.now, s.actor, s.by, s.watch, s.retired_mention, s.admin, s.first_at, s.due, s.fired, s.at, s.reach,
+         (s.first_at IS NOT NULL OR (s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired)
+           AND EXISTS (SELECT 1 FROM threads th WHERE th.key = s.key AND th.unread = 1 AND th.done = 0))) AS pending
+       FROM slots s WHERE s.key = ?`,
       key,
     )
     .toArray()[0];
@@ -272,6 +295,8 @@ export interface SlotDelivery {
   watch?: WatchMatch | undefined;
   retired_mention?: string | undefined;
   admin?: boolean | undefined;
+  /** A mention's reach, as its commenter chose: `send` never wakes, and waits for a pause. */
+  reach?: Reach | undefined;
   state?: SlotState | undefined;
 }
 
@@ -335,12 +360,12 @@ export function deliverSlot(
     watch = old !== undefined ? widen(old, d.watch) : d.watch;
   }
   sql.exec(
-    `INSERT INTO slots (key, login, repo, subject, reason, seen, now, actor, by, watch, retired_mention, admin, first_at, due, at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO slots (key, login, repo, subject, reason, seen, now, actor, by, watch, retired_mention, admin, first_at, due, at, updated_at, reach)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (key) DO UPDATE SET login = excluded.login, repo = excluded.repo, subject = excluded.subject, reason = excluded.reason,
        seen = excluded.seen, now = excluded.now, actor = excluded.actor, by = excluded.by, watch = excluded.watch,
        retired_mention = excluded.retired_mention, admin = excluded.admin, first_at = excluded.first_at, due = excluded.due,
-       at = MAX(slots.at, excluded.at), updated_at = excluded.updated_at`,
+       at = MAX(slots.at, excluded.at), updated_at = excluded.updated_at, reach = excluded.reach`,
     key,
     d.login,
     JSON.stringify(d.repo),
@@ -357,6 +382,7 @@ export function deliverSlot(
     due,
     d.at,
     t,
+    foldReach(row?.pending === 1 ? row.reach : undefined, d.reach),
   );
   return due;
 }
@@ -857,6 +883,11 @@ export interface Line {
     | undefined;
   /** A message's whole text (reason `message`). */
   text?: string | undefined;
+  /**
+   * How the commenter asked the agent to hear it (a mention's reach): `now`, or `send`, for its
+   * next pause, never interrupting a step or starting a turn. Absent: no choice was made.
+   */
+  reach?: Reach | undefined;
 }
 
 export interface AgentDelivery {
@@ -929,8 +960,9 @@ export function readyLines(
       repo: string;
       watch: string | null;
       actor: string | null;
+      reach: Reach | null;
     }>(
-      `SELECT s.key, s.fired, s.change, th.id, th.reason, th.subject, th.repo, th.watch, th.actor ${READY} AND ${w}
+      `SELECT s.key, s.fired, s.change, th.id, th.reason, th.subject, th.repo, th.watch, th.actor, s.reach ${READY} AND ${w}
        ORDER BY th.updated_at, th.id LIMIT ?`,
       t,
       ...wa,
@@ -980,6 +1012,7 @@ export function readyLines(
       ...(w !== undefined
         ? { range: { seen: w.before, now: w.after, paths: w.paths } }
         : {}),
+      ...(r.reach !== null ? { reach: r.reach } : {}),
       ...(message !== undefined && actor !== undefined
         ? {
             from: {

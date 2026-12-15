@@ -23,7 +23,7 @@ import {
   sameId,
   samePrincipal,
 } from "../auth/can";
-import type { Kind } from "../registry";
+import type { Kind } from "../directory/directory";
 import { readMeta } from "./access";
 import {
   actorOf as eventActor,

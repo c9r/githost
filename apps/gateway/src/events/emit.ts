@@ -105,6 +105,12 @@ export type NotifySpec = {
     watch?: WatchMatch | undefined;
     /** This participant's own state in the subject (events/slots.ts): {assigned: "1"} for an assignee. */
     state?: FacetChange | undefined;
+    /**
+     * How a mentioned agent hears this, as its commenter chose and collab judged (issues/reach.ts):
+     * `now` interrupts a working agent or wakes an asleep one; `send` is read at its next pause and
+     * never wakes it. Absent: no choice was made, and the default for the agent's state applies.
+     */
+    reach?: "now" | "send" | undefined;
   }[];
   /** The subject's state for everyone told (events/slots.ts): a comment count, the issue's fields' digest. */
   state?: FacetChange | undefined;
@@ -188,14 +194,14 @@ export interface StateMessage {
     updated_at: number;
     data: unknown;
   }[];
-  /** For the Registry's repository search (registry.ts repo_facts): present only when it changed, or pushed_at moved an hour. */
+  /** For the directory's repository search (directory/facts-d1.ts repo_facts): present only when it changed, or pushed_at moved an hour. */
   registry?: RepoFacts | undefined;
 }
 
-/** pushed_at reaches the Registry only when it moves this far (S2: ≤1 write per repository per hour). */
+/** pushed_at reaches the directory only when it moves this far (S2: ≤1 write per repository per hour). */
 export const PUSHED_AT_STEP_MS = 3_600_000;
 
-/** What repository search shows of a repository, as its Repo DO last sent it to the Registry. */
+/** What repository search shows of a repository, as its Repo DO last sent it to the directory. */
 export interface RepoFacts {
   description: string | null;
   default_branch: string | null;
@@ -725,8 +731,8 @@ export interface OutboxState {
 
 export interface OutboxHost {
   sql: SqlStorage;
-  /** The `events` queue, or undefined without queues. */
-  queue: Queue | undefined;
+  /** The `events` queue. */
+  queue: Queue;
   storage: DurableObjectStorage;
   /** Sent events kept past the 7 days, newest first (a repository: REPO_EVENTS_MAX; pruneOutbox). */
   keepNewest?: number | undefined;
@@ -792,7 +798,7 @@ export class Outbox {
     const { sql } = this.h;
     const src = sourceOf(sql);
     const queue = this.h.queue;
-    if (src === undefined || queue === undefined) return false;
+    if (src === undefined) return false;
     const rows = sql
       .exec<Row>(
         "SELECT seq, type, action, actor, at, payload, notify FROM repo_events WHERE sent = 0 ORDER BY seq LIMIT ?",
