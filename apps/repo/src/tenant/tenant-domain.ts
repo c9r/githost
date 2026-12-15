@@ -1162,15 +1162,25 @@ class TenantDomain extends DurableObject<Env> {
         return json(
           ViewsOps.receive(context, receiveOf(await readObject(request))),
         );
-      case "GET /views/invitations":
+      case "GET /views/invitations": {
+        // The principal's own, or with ?accountId= an agent's homed here, to whoever answers for
+        // it (its person, an owner of its organization); anyone else gets the 404 of no such list.
+        const url = new URL(request.url);
+        const p = TenantAuth.principalOf(access);
+        const asked = url.searchParams.has("accountId")
+          ? requiredIntParam(url, "accountId")
+          : p.id;
+        if (asked !== p.id && !(await ReachOps.answersFor(access, p, asked)))
+          return notFound();
         return json(
           ViewsOps.received(
             context,
-            TenantAuth.principalOf(access).id,
-            new URL(request.url).searchParams.get("cursor"),
+            asked,
+            url.searchParams.get("cursor"),
             Date.now(),
           ),
         );
+      }
       case "GET /views/repos": {
         const url = new URL(request.url);
         return json(

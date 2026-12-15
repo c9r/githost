@@ -361,3 +361,29 @@ describe("invitations and the caller's memberships at GitHub's paths", () => {
     ).toBe(404);
   });
 });
+
+describe("an agent's received repository invitations", () => {
+  it("are read at its home, its owner's Tenant, for the agent asked", async () => {
+    const r = await asPerson(
+      "GET",
+      "/api/v3/users/mona%2Fscout/repository_invitations",
+    );
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject([
+      { id: 4194316, repository: { full_name: "acceptance/pin" } },
+    ]);
+    expect(r.w.sent.find((s) => s.to === "tenant")).toMatchObject({
+      name: "t101",
+      method: "GET",
+      path: "/views/invitations?accountId=" + String(2 ** 40 + 1025),
+    });
+    expect(
+      (
+        await asPerson(
+          "GET",
+          "/api/v3/users/mona/nobody/repository_invitations",
+        )
+      ).status,
+    ).toBe(404);
+  });
+});

@@ -440,6 +440,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         { kind: "login", login },
         rest[0],
       );
+    if (what === "repository_invitations" && rest.length === 0)
+      return await get(() => OrgV3Ops.getAgentInvitations(call, login));
     const id = rest[0];
     if (
       what === "repository_invitations" &&

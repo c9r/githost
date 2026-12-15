@@ -2962,6 +2962,50 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     expect(await sources()).toEqual({ sources: [], total: 0 });
   });
 
+  it("shows an agent's received invitations at its home to its person, and to no one else", async () => {
+    // The agent as the directory has it: person's, from its id block and its row.
+    await applyDirectory(env.directory);
+    await env.directory
+      .prepare("INSERT OR REPLACE INTO id_blocks (b, owner_id) VALUES (?, ?)")
+      .bind(blockOf(A.agent), A.person)
+      .run();
+    await addAccount(env.directory, { id: A.person, login: "mona" });
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'scout', 'scout')",
+      )
+      .bind(A.agent, A.person)
+      .run();
+    const made = await ok(org(), "POST", "/reach/invitations", as("person"), {
+      kind: "repo",
+      repoId: REPOS.orgRepo,
+      inviteeId: A.agent,
+      role: "read",
+      refs: null,
+      paths: null,
+    });
+    const inviteId = Number(Reflect.get(Object(made), "inviteId"));
+    await drainOrg();
+    const path = "/views/invitations?accountId=" + String(A.agent);
+    expect(
+      await ok(tenantName("person"), "GET", path, as("person")),
+    ).toMatchObject({
+      invitations: [{ tenantId: A.org, inviteId, inviteeId: A.agent }],
+    });
+    // The person's own list doesn't hold it; a stranger can't read the agent's.
+    expect(
+      await ok(tenantName("person"), "GET", "/views/invitations", as("person")),
+    ).toMatchObject({ invitations: [] });
+    const stranger = await call(
+      tenantName("person"),
+      "GET",
+      path,
+      as("stranger"),
+    );
+    expect(stranger.status).toBe(404);
+    await stranger.text();
+  });
+
   it("tells another owner's agent's home of an invitation, its home read from the directory", async () => {
     // person's agent, which org's Tenant holds no row for: its owner from the directory's id blocks.
     await applyDirectory(env.directory);

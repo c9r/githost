@@ -1234,6 +1234,13 @@ const ORG_V3: readonly (readonly [string, string, string, unknown, number])[] =
     ],
     [
       "GET",
+      "/api/v3/users/:agent/repository_invitations",
+      "/api/v3/users/mona%2Fscout/repository_invitations",
+      undefined,
+      OrgV3.BOUNDS.agentInvitations,
+    ],
+    [
+      "GET",
       "/api/v3/orgs/:org/invitations",
       "/api/v3/orgs/acceptance/invitations",
       undefined,

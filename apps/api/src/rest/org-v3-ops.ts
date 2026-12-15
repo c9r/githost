@@ -69,6 +69,7 @@ const BOUNDS = {
   userMembership: Invitations.BOUNDS.userMembership,
   answerMembership: Invitations.BOUNDS.answerMembership,
   agentInvitation: 1 + Invitations.BOUNDS.acceptReceivedInvitation,
+  agentInvitations: 1 + Invitations.BOUNDS.listReceivedInvitations,
 } as const;
 
 /** The longest login asked for: an agent's `owner/name` at its longest. */
@@ -555,9 +556,34 @@ async function answerAgentInvitation(
   return new Response(null, { status: 204 });
 }
 
+/**
+ * @route GET /api/v3/users/:agent/repository_invitations
+ * An agent's received repository invitations, as GET /user/repository_invitations lists the
+ * caller's: at its home (its owner's Tenant), which shows them to whoever answers for it (its
+ * person, an owner of its organization) and answers anyone else 404.
+ */
+async function getAgentInvitations(
+  call: RestCall,
+  agent: string,
+): Promise<Response> {
+  const deps = await depsOf(call);
+  if (!agent.includes("/") || agent.length > MAX_LOGIN) return notFound();
+  const found = (await agentsByLogins(deps.directory, [agent])).get(
+    agent.toLowerCase(),
+  );
+  if (found === undefined) return notFound();
+  const page = await Invitations.listReceivedInvitations(
+    deps,
+    pageQueryOf(call.url),
+    { accountId: found.id, ownerId: found.ownerId },
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
 export {
   BOUNDS,
   answerAgentInvitation,
+  getAgentInvitations,
   deleteOrgInvitation,
   deleteRepoInvitation,
   getOrgInvitations,

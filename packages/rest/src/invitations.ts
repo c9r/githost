@@ -62,12 +62,16 @@ export const BOUNDS = {
 export async function listReceivedInvitations(
   deps: Deps,
   q: PageQuery,
+  agent: { readonly accountId: number; readonly ownerId: number } | null = null,
 ): Promise<Page<ReturnType<typeof invitationShape>>> {
   const viewer = signedIn(deps);
+  // An agent's are at its home, its owner's Tenant, which shows them to whoever answers for it.
+  const inviteeId = agent?.accountId ?? viewer.accountId;
   const page = await receivedInvitations(
     deps.tenant,
-    { tenantId: viewer.accountId },
+    { tenantId: agent?.ownerId ?? viewer.accountId },
     keyOf(q, "invitations") ?? null,
+    agent === null ? null : agent.accountId,
   );
   const repoInvitations = page.invitations.filter(
     (i): i is Views.ReceivedInvitation & { readonly repoId: number } =>
@@ -76,7 +80,7 @@ export async function listReceivedInvitations(
   const names = await namesOf(
     deps,
     repoInvitations.map((i) => i.repoId),
-    [viewer.accountId, ...repoInvitations.map((i) => i.invitedBy)],
+    [inviteeId, ...repoInvitations.map((i) => i.invitedBy)],
   );
   const person = (id: number): Account =>
     names.accounts.get(id) ?? { id, login: "ghost", type: "User" };
@@ -93,7 +97,7 @@ export async function listReceivedInvitations(
             repo: { repoId: d.id, name: d.name },
             owner: { id: d.ownerId, login: d.owner, type: d.ownerType },
             cloneUrl: cloneUrl(deps.origin, d.owner, d.name),
-            invitee: person(viewer.accountId),
+            invitee: person(inviteeId),
             inviter: person(i.invitedBy),
             now,
           },

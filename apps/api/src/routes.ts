@@ -634,6 +634,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/users/:agent/repository_invitations",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "An agent's received repository invitations, GitHub's shape, for whoever answers for it (its person, its org's owners: its home Tenant decides; others 404): rest listReceivedInvitations (≤3: the agent from the directory, its home's GET /views/invitations?accountId=, the names).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,

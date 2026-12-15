@@ -860,18 +860,22 @@ async function hideTenantView(
   await callTenant(access, ref, "POST", "/views/hide", body);
 }
 
-/** `GET /views/invitations` (a principal, at its home): what it has received, a page at a time. */
+/**
+ * `GET /views/invitations` (a principal, at its home): what it has received, a page at a time; with
+ * `accountId`, an agent's homed there, for whoever answers for it.
+ */
 async function tenantReceivedInvitations(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   cursor: string | null = null,
+  accountId: number | null = null,
 ): Promise<Views.ReceivedAnswer> {
   return (
     await callTenant(
       access,
       ref,
       "GET",
-      "/views/invitations" + query({ cursor }),
+      "/views/invitations" + query({ cursor, accountId }),
     )
   ).json<Views.ReceivedAnswer>();
 }
