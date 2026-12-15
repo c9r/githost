@@ -234,27 +234,6 @@ async function listInboxWatches(
   ).json<Inbox.WatchesAnswer>();
 }
 
-/** `PUT /watches/:watchId` (the owner, or repo `watch`). */
-async function putInboxWatch(
-  access: Inbox.DomainAccess,
-  ref: Inbox.Ref,
-  watchId: string,
-  body: Inbox.WatchPut,
-): Promise<Inbox.Watch> {
-  return (
-    await callInbox(access, ref, "PUT", "/watches/" + seg(watchId), body)
-  ).json<Inbox.Watch>();
-}
-
-/** `DELETE /watches/:watchId` (the owner). */
-async function deleteInboxWatch(
-  access: Inbox.DomainAccess,
-  ref: Inbox.Ref,
-  watchId: string,
-): Promise<void> {
-  await callInbox(access, ref, "DELETE", "/watches/" + seg(watchId));
-}
-
 // decisions
 
 /** `POST /feed` (repo `feed`). Applied by version. */
@@ -489,7 +468,6 @@ export {
   deleteInbox as delete,
   deleteInboxDevice as deleteDevice,
   deleteInboxMute as deleteMute,
-  deleteInboxWatch as deleteWatch,
   deliverToInbox as deliver,
   feedInboxDecisions as feed,
   getInbox as get,
@@ -511,7 +489,6 @@ export {
   patchInboxDevice as patchDevice,
   putInboxDevice as putDevice,
   putInboxMute as putMute,
-  putInboxWatch as putWatch,
   replicateToInbox as replicate,
   searchInboxInvolved as involved,
   testInboxDevice as testDevice,

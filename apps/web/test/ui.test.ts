@@ -1943,7 +1943,7 @@ void describe("server rendering", () => {
     );
   });
 
-  void test("Watching lists the viewer's Inbox watches by repository, and unwatches one", async () => {
+  void test("Watching lists the viewer's Inbox watches by repository, and unwatches one in its repository", async () => {
     const cookie = `githost_session=${SESSION}`;
     const page = await (
       await fetch(`${base}/settings/watching`, { headers: { cookie } })
@@ -1960,6 +1960,7 @@ void describe("server rendering", () => {
       body: new URLSearchParams({
         action: "unwatch",
         repo: "acceptance/atlas",
+        repoId: "7",
         id: "w1",
       }),
       headers: {
@@ -1974,6 +1975,39 @@ void describe("server rendering", () => {
       gone.headers.get("location") ?? "",
       /done=Unwatched\+in\+acceptance%2Fatlas/,
     );
+  });
+
+  void test("Watch and Unwatch on a page go to the repository, and back to the page", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const send = (action: string, glob: string) =>
+      fetch(`${base}/acceptance/atlas/watch`, {
+        method: "POST",
+        body: new URLSearchParams({
+          action,
+          glob,
+          ref: "refs/heads/main",
+          base: "main",
+          back: "/acceptance/atlas/tree/main/src",
+        }),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    for (const [action, glob] of [
+      ["watch", "docs/"],
+      // The repository's own list has src/** on main: Unwatch finds it there and deletes it.
+      ["unwatch", "src/"],
+    ] as const) {
+      const r = await send(action, glob);
+      assert.equal(r.status, 303);
+      assert.equal(
+        r.headers.get("location"),
+        "/acceptance/atlas/tree/main/src",
+      );
+    }
   });
 
   void test("the profile reads and writes the viewer's own Account on auth", async () => {

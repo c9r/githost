@@ -23,11 +23,13 @@ interface FeedItem {
 
 /**
  * `recent`: repositories by last update, newest first (a reader's recent repositories).
+ * `pushed`: repositories by last push, newest first (one never pushed comes last).
  * `waiting`: open pull requests, the longest waiting first (reviews' filters apply).
  */
 type PullKind =
   | "repos"
   | "recent"
+  | "pushed"
   | "reviews"
   | "waiting"
   | "events"

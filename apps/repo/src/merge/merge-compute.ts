@@ -2,6 +2,8 @@
 // when the gate it reads isn't for the pull's current head and base tip. The engine fails two ways
 // (engine-port.ts): a refusal is an answer, recorded and shown; a transient failure throws, and
 // nothing is recorded.
+import * as Overlap from "../overlap/overlap.ts";
+import * as OverlapOps from "../overlap/overlap-ops.ts";
 import type { CodeActions } from "@githost/engine/contract";
 import { codeGrant } from "../code/code-ops.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -85,6 +87,8 @@ async function computeNow(
     theirs: params.head,
     owners: params.owners,
     size: true,
+    // The pull request's paths against its base, for the overlap index: in this call, +0.
+    paths: Overlap.REF_PATHS,
   });
   if (!answer.ok) {
     MergeOps.recordCheck(
@@ -120,6 +124,18 @@ async function computeNow(
     },
     value.size ?? null,
   );
+  const paths = value.paths;
+  if (paths !== undefined)
+    context.storage.transactionSync(() => {
+      OverlapOps.measured(
+        access,
+        number,
+        params.head,
+        paths.paths,
+        paths.truncated,
+        Date.now(),
+      );
+    });
 }
 
 export { computeNow };

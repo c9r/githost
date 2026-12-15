@@ -406,7 +406,10 @@ function fireSlot(
     }
     const m = match;
     const globs =
-      repo === null ? undefined : WatchesSql.select(sql, m.watchId)?.paths;
+      repo === null
+        ? undefined
+        : WatchesSql.select(sql, { repoId: repo.repoId, watchId: m.watchId })
+            ?.paths;
     change.items = change.items.map((c) =>
       c.kind === "range"
         ? {
@@ -453,7 +456,12 @@ function fireSlot(
     return undefined;
   }
   const threadId = ThreadsSql.ring(sql, write);
-  if (match !== null && !open) WatchesSql.rang(sql, match.watchId, row.at);
+  if (match !== null && !open && repo !== null)
+    WatchesSql.rang(
+      sql,
+      { repoId: repo.repoId, watchId: match.watchId },
+      row.at,
+    );
   SlotsSql.settleRing(sql, key, t, tokenOf(now), JSON.stringify(settled));
   return {
     threadId,
