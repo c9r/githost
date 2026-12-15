@@ -8,6 +8,7 @@
 // routes.ts.
 import { HttpError } from "@githost/lib/http-error";
 import { createRepo } from "@githost/repo/repo-service-client";
+import * as Activity from "@githost/rest/activity";
 import * as Archived from "@githost/rest/archived";
 import * as Collaborators from "@githost/rest/collaborators";
 import * as Invitations from "@githost/rest/invitations";
@@ -108,6 +109,27 @@ async function putSiteAdmin(
   return new Response(null, { status: 204 });
 }
 
+/** @route GET /api/v3/repos/:owner/:repo/activity */
+async function getActivity(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const p = call.url.searchParams;
+  const page = await Activity.listActivity(
+    deps,
+    owner,
+    name,
+    {
+      direction: p.get("direction") ?? undefined,
+      ref: p.get("ref") ?? undefined,
+    },
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
 /** @route GET /api/v3/user/repository_invitations */
 async function getReceivedInvitations(call: RestCall): Promise<Response> {
   const deps = await depsOf(call, READ_METER);
@@ -172,6 +194,7 @@ async function postRestoreArchived(
 
 export {
   answerInvitation,
+  getActivity,
   getArchivedRefs,
   getReceivedInvitations,
   patchUser,

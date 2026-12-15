@@ -187,3 +187,29 @@ describe("REST v3 received invitations", () => {
     expect(w.sent.filter((s) => s.to === "tenant")).toEqual([]);
   });
 });
+
+describe("REST v3 repository activity", () => {
+  it("answers the ref log as GitHub's activities, with Link's next and per_page held to 100", async () => {
+    const w = fakeWorld();
+    const r = await call(
+      w,
+      "GET",
+      "/api/v3/repos/acceptance/pin/activity?direction=asc&per_page=500",
+      { auth: "Bearer " + w.accounts.person.token },
+    );
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject([
+      {
+        id: 6,
+        ref: "refs/heads/main",
+        activity_type: "branch_creation",
+        actor: { login: "mona" },
+      },
+    ]);
+    expect(r.headers.get("link")).toMatch(/rel="next"/);
+    const log = w.sent.find(
+      (s) => s.to === "repo" && s.path.startsWith("/log"),
+    );
+    expect(log?.path).toBe("/log?after=0&limit=100");
+  });
+});

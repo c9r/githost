@@ -245,6 +245,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     const tail = s.slice(3);
     if (tail[0] === "pulls" || tail[0] === "merge-queue")
       return await routePulls(call, routing.request.method, b, c, tail);
+    if (tail.length === 1 && tail[0] === "activity")
+      return await get(() => ReposOps.getActivity(call, b, c));
     if (tail.length === 1 && tail[0] === "archived-refs")
       return await get(() => ReposOps.getArchivedRefs(call, b, c));
     if (

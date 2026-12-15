@@ -245,6 +245,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/activity",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?direction=asc|desc&ref=&per_page=: the ref log as GitHub's repository activities ({id, before, after, ref, timestamp, activity_type, actor}), a page at a time with Link's next: directory repoByName (1), the Repo's GET /log, which decides who may read it (1), the actors' names (1) (rest listActivity).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/user/repository_invitations",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
