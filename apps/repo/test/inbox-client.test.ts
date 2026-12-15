@@ -109,6 +109,11 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         F.theOwnerMutesARepository.body,
       ),
   },
+  theHomeFeedReadsItsMark: {
+    f: F.theHomeFeedReadsItsMark,
+    call: (a) =>
+      InboxClient.mark(a, person, "feed", F.theHomeFeedReadsItsMark.body),
+  },
   theOwnerRegistersAPushDevice: {
     f: F.theOwnerRegistersAPushDevice,
     call: (a) =>

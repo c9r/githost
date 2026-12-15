@@ -297,6 +297,7 @@ type MuteKind = "repo" | "thread" | "subject";
 
 interface Mute {
   readonly kind: MuteKind;
+  readonly label: string;
   /** The repository's id, the thread's id, or the subject's key. */
   readonly key: string;
   /** The repository it's in (a repository mute's own id); null for an account notice's subject. */
@@ -305,18 +306,63 @@ interface Mute {
   readonly createdAt: number;
 }
 
-interface DevicePut {
+/** Quiet hours: no push between start and end (minutes after midnight) in the zone (IANA). */
+interface Quiet {
+  readonly start: number;
+  readonly end: number;
+  readonly zone: string;
+}
+
+/** A browser's PushSubscription. The endpoint is a credential: it's never answered back. */
+interface Subscription {
   readonly endpoint: string;
   readonly keys: { readonly p256dh: string; readonly auth: string };
-  readonly name: string;
+}
+
+/**
+ * `PUT /devices/:deviceId`. A renewed subscription (the service worker's pushsubscriptionchange)
+ * names the device it replaces in `renews`, and keeps that device's name and quiet hours unless
+ * these give new ones. 422 `full` past the device cap.
+ */
+interface DevicePut {
+  readonly subscription: Subscription;
+  /** Required unless `renews` is set. */
+  readonly name: string | null;
+  readonly quiet: Quiet | null;
+  readonly renews: string | null;
+}
+
+/** `PATCH /devices/:deviceId`: rename, or set or clear quiet hours. */
+interface DevicePatch {
+  readonly name?: string | undefined;
+  readonly quiet?: Quiet | null | undefined;
 }
 
 interface Device {
   readonly deviceId: string;
   readonly name: string;
-  readonly enabled: boolean;
+  /** How it's reached: "webpush" today. */
+  readonly channel: "webpush";
+  /** The push service's host, for the reader ("Apple", "Google"); never the endpoint. */
+  readonly pushService: string;
+  readonly quiet: Quiet | null;
   readonly createdAt: number;
+  /** When a push last reached it, or a test did. */
   readonly lastUsedAt: number | null;
+}
+
+/**
+ * `POST /marks/:thing`: a read marker for something that isn't a thread (the home feed, a
+ * project's record). Moves it to `at` unless it's already later (two tabs can't move it back);
+ * `at: 0` only reads.
+ */
+interface MarkBody {
+  readonly at: number;
+}
+
+interface MarkAnswer {
+  /** Where the mark stood before this call; null if never set. */
+  readonly previous: number | null;
 }
 
 interface ViewingBody {
@@ -373,16 +419,13 @@ interface MutesAnswer {
 }
 
 interface MutePut {
+  /** What's muted, in words: an issue's title, a repository's full name. */
+  readonly label: string;
   readonly until: number | null;
 }
 
 interface DevicesAnswer {
   readonly devices: readonly Device[];
-}
-
-interface DevicePatch {
-  readonly name?: string | undefined;
-  readonly enabled?: boolean | undefined;
 }
 
 interface StatsAnswer {
@@ -404,6 +447,10 @@ interface MessageAnswer {
 }
 
 export type {
+  Quiet,
+  Subscription,
+  MarkBody,
+  MarkAnswer,
   MessageBody,
   MessageAnswer,
   InboxDomainAccess as DomainAccess,
