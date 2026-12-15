@@ -139,6 +139,31 @@ function insertIdentityQuery(
   ];
 }
 
+/**
+ * Link an identity to a signed-in person: refused when the person has MAX_IDENTITIES; an identity
+ * that's someone's already is left as it is. The batch's last result is whose the identity is now.
+ */
+function linkIdentityQuery(
+  identity: IdentityVal,
+): readonly [
+  Query<{ reason: string }[]>,
+  Query<IdentityRow[]>,
+  Query<IdentityRow[]>,
+] {
+  const [admission, insert] = insertIdentityQuery(identity);
+  return [
+    admission,
+    {
+      ...insert,
+      sql: insert.sql.replace(
+        ") RETURNING ",
+        ") ON CONFLICT (provider, issuer, subject) DO NOTHING RETURNING ",
+      ),
+    },
+    identityQuery(identity),
+  ];
+}
+
 /** A sign-in with this identity: when, and the provider's latest verified email if it sent one. */
 function touchIdentityQuery(
   ref: IdentityRef,
@@ -329,6 +354,7 @@ function deleteAdminQuery(accountId: number): Query<{ account_id: number }[]> {
 
 export type { IdentityRef, IdentityRow, IdentityVal, InviteRow };
 export {
+  linkIdentityQuery,
   MAX_IDENTITIES,
   MAX_INVITES,
   SIGNIN_MIGRATIONS,
