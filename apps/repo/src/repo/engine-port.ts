@@ -14,6 +14,8 @@ import type {
   JobAccepted,
   JobRequest,
   ListPage,
+  ReceiveAnswer,
+  ReceiveHead,
   LogRange,
   SearchCodeRequest,
   SearchCodeResult,
@@ -46,6 +48,11 @@ interface EnginePort {
     action: CodeAction,
     params: EngineParams,
   ): Promise<EngineAnswer<T>>;
+  /**
+   * A push with no objects of its own, checked as git's is (EngineDomain receive-pack with an empty
+   * pack): a ref moved to a commit stored already. One subrequest.
+   */
+  receiveNothing(head: ReceiveHead): Promise<ReceiveAnswer>;
   /**
    * One page of the packs stored under `repo` (its storage key), or of its code search segments
    * (`area` "search", keys whole), for collection: EngineService list, under a job grant that writes

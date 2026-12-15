@@ -189,4 +189,4 @@ function commitWrite(
 }
 
 export type { Write, WriteJudged };
-export { commitWrite, judgeWrite, writeJudged };
+export { commitWrite, judgeWrite, leafOf, writeJudged };

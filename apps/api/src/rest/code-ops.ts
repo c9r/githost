@@ -395,13 +395,12 @@ async function listTags(
 }
 
 /**
- * @route GET /api/v3/repos/:owner/:repo/git/refs/tags
- * @route GET /api/v3/repos/:owner/:repo/git/refs/tags/*
- * @route GET /api/v3/repos/:owner/:repo/git/matching-refs/tags
- * @route GET /api/v3/repos/:owner/:repo/git/matching-refs/tags/*
- * @route GET /api/v3/repos/:owner/:repo/git/ref/tags/*
+ * @route GET /api/v3/repos/:owner/:repo/git/refs
+ * @route GET /api/v3/repos/:owner/:repo/git/refs/*
+ * @route GET /api/v3/repos/:owner/:repo/git/matching-refs/*
+ * @route GET /api/v3/repos/:owner/:repo/git/ref/*
  */
-async function getGitTagRefs(
+async function getGitRefs(
   call: RestCall,
   owner: string,
   name: string,
@@ -434,7 +433,7 @@ async function getGitTag(
 export {
   searchIndex,
   listTags,
-  getGitTagRefs,
+  getGitRefs,
   getGitTag,
   getArchive,
   getBlame,

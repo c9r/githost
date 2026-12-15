@@ -158,6 +158,19 @@ function branchesAt(sql: SqlStorage, oid: string, limit: number): string[] {
     .map((r) => r.name);
 }
 
+/** What up to `limit` refs point at (tags peeled), each once: `first`'s, then by name. */
+function selectTips(sql: SqlStorage, first: string, limit: number): Repo.Oid[] {
+  const oids = sql
+    .exec<{ oid: string }>(
+      "SELECT COALESCE(peeled, oid) AS oid FROM refs ORDER BY name <> ?, name LIMIT ?",
+      first,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.oid);
+  return [...new Set(oids)];
+}
+
 type RefCountsRow = { readonly branches: number; readonly tags: number };
 
 /** How many branches and tags: two ranges of the primary key. */
@@ -610,6 +623,7 @@ export {
   selectRefs as selectMany,
   targetsWithPrefix,
   branchesAt,
+  selectTips,
   countRefs as count,
   selectFacts,
   applyRefCommands as apply,

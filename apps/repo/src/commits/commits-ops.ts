@@ -589,4 +589,4 @@ function release(
 }
 
 export type { Onto };
-export { MAX_DIR_ROWS, commitFiles, dirsOn };
+export { MAX_DIR_ROWS, commitFiles, dirsOn, hold, release };

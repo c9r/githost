@@ -838,6 +838,19 @@ function selectRootMoved(sql: SqlStorage, queries: readonly string[]): boolean {
   );
 }
 
+/** Whether one of `queries`' roots is `oid`. */
+function isRoot(
+  sql: SqlStorage,
+  queries: readonly string[],
+  oid: string,
+): boolean {
+  return queries.some(
+    (q) =>
+      sql.exec(`SELECT 1 FROM (${q}) r WHERE r.oid = ? LIMIT 1`, oid).toArray()
+        .length > 0,
+  );
+}
+
 /** A page of the job's roots after `after`, in order: what its roots object is written from. */
 function selectRootsPage(
   sql: SqlStorage,
@@ -1043,6 +1056,7 @@ export type {
   ReceiveVal as Receive,
 };
 export {
+  isRoot,
   COLLECT_GRACE_MS,
   REPACKED,
   selectRepacked,

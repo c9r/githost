@@ -14,6 +14,9 @@ const noEngine: Engine.Port = {
   code(_granted, action) {
     return unexpected(action);
   },
+  receiveNothing() {
+    return unexpected("receiveNothing");
+  },
   listPacks() {
     return unexpected("listPacks");
   },

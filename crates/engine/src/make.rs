@@ -7,7 +7,7 @@
 //!   was here already. `value` is the object as the API shows it. Everything it names must be here
 //!   and of the right kind, as a push's objects must, else 422. `names` are the ids it names
 //!   directly: what holding this one holds too.
-//! - `reach`: `{oid, tips, old?}` → `{kind, peeled, known, forward}`: whether `oid` is a commit one of
+//! - `reach`: `{oid, tips, old?}` → `{kind, known, forward}`: whether `oid` is a commit one of
 //!   `tips` reaches, and whether moving a ref there from `old` only adds to it.
 //!
 //! `strangers` (and `oid` in `reach`) are ids the caller isn't known to reach. A repository's packs
@@ -155,7 +155,7 @@ fn mode_of(mode: &str) -> Option<EntryKind> {
 
 /// A tree from `base` with `entries` laid over it: a path's entry replaced, or taken out when it has
 /// neither `sha` nor `content`. Nested paths make the trees on their way.
-fn tree(g: &gix::Repository, base: Option<String>, entries: Vec<Entry>, fresh: &mut Fresh) -> Made<(ObjectId, Vec<ObjectId>)> {
+fn tree(g: &gix::Repository, base: Option<String>, entries: Vec<Entry>, unknown: Option<ObjectId>, fresh: &mut Fresh) -> Made<(ObjectId, Vec<ObjectId>)> {
     if entries.len() > MAX_ENTRIES {
         return refused(format!("at most {MAX_ENTRIES} entries in one tree request"));
     }
@@ -165,7 +165,11 @@ fn tree(g: &gix::Repository, base: Option<String>, entries: Vec<Entry>, fresh: &
         Some(b) => {
             let id = id_of(b, "base_tree")?;
             // GitHub takes a commit here too, as its tree.
-            let Some(t) = g.try_find_object(id)?.and_then(|o| o.peel_to_tree().ok()) else {
+            let found = match g.try_find_object(id)? {
+                Some(o) if unknown != Some(id) && matches!(o.kind, Kind::Tree | Kind::Commit) => o.peel_to_tree().ok(),
+                _ => None,
+            };
+            let Some(t) = found else {
                 return refused("base_tree is not a valid tree");
             };
             names.push(t.id);
@@ -219,14 +223,11 @@ fn tree(g: &gix::Repository, base: Option<String>, entries: Vec<Entry>, fresh: &
     Ok((made.map_err(|e| Fail::Broken(e.to_string().into()))?, names))
 }
 
-/// The first of `ids` that isn't a commit some tip reaches, walking no further than compare does.
-/// `Err`: the caps' 422.
+/// The first commit of `ids` that no tip reaches (anything else is judged by its kind), walking no
+/// further than compare does. `Err`: the caps' 422.
 fn unreached(g: &gix::Repository, ids: &[ObjectId], tips: &[ObjectId]) -> Result<Option<ObjectId>, Value> {
     for &id in ids {
-        if kind_of(g, id).ok().flatten() != Some(Kind::Commit) {
-            return Ok(Some(id));
-        }
-        if !tips.contains(&id) && !super::code::reached(g, id, tips)? {
+        if kind_of(g, id).ok().flatten() == Some(Kind::Commit) && !tips.contains(&id) && !super::code::reached(g, id, tips)? {
             return Ok(Some(id));
         }
     }
@@ -277,7 +278,7 @@ fn compose(g: &gix::Repository, o: &Value) -> Made<Composed> {
             (fresh.add(g, Kind::Blob, data)?, Kind::Blob, Vec::new())
         }
         Ask::Tree { base, entries } => {
-            let (id, names) = tree(g, base, entries, &mut fresh)?;
+            let (id, names) = tree(g, base, entries, unknown, &mut fresh)?;
             (id, Kind::Tree, names)
         }
         Ask::Commit { tree, parents, author, committer, message, signature } => {
@@ -355,7 +356,7 @@ pub(crate) fn reach(g: &gix::Repository, o: &Value) -> Res<Out> {
     let tips = api::oids(o, "tips")?;
     let kind = kind_of(g, id)?;
     let known = match unreached(g, &[id], &tips) {
-        Ok(u) => u.is_none(),
+        Ok(u) => u.is_none() && kind == Some(Kind::Commit),
         Err(v) => return Ok(Out::Json(422, v)),
     };
     let old = o.get("old").and_then(Value::as_str).map(|s| ObjectId::from_hex(s.as_bytes())).transpose()?;
@@ -538,5 +539,10 @@ mod tests {
         let child = |parent: &str| json!({"strangers": [parent], "tips": [head], "object": {"kind": "commit", "tree": tree, "parents": [parent], "author": who(), "committer": who(), "message": "m"}});
         assert!(compose(&g, &child(&first)).is_ok());
         assert_eq!(refusal(&g, child(&side)), refusal(&g, child(&"1".repeat(40))));
+        // Nor is its tree had by naming it as the base.
+        let over = |base: &str| json!({"strangers": [base], "tips": [head], "object": {"kind": "tree", "base": base, "entries": []}});
+        assert!(compose(&g, &over(&first)).is_ok());
+        assert!(compose(&g, &over(&tree)).is_ok());
+        assert_eq!(refusal(&g, over(&side)), refusal(&g, over(&"1".repeat(40))));
     }
 }

@@ -1,5 +1,5 @@
-// A repository's tags as REST v3 gives them (the gateway's releases/routes.ts tag reads): the tag
-// list, the git refs under refs/tags/ three ways, and an annotated tag object by its id. The Repo
+// A repository's tags and refs as REST v3 gives them: the tag list, the git refs three ways, and an
+// annotated tag object by its id. The Repo
 // object decides who may read (contents:read; others not found): the refs come from its GET /refs
 // on the caller's seal, the tag object from repo's code read on the caller's `code` claim.
 //
@@ -23,6 +23,7 @@ export const BOUNDS = {
 } as const;
 
 const TAGS = "refs/tags/";
+const REFS = "refs/";
 const HEX40 = /^[0-9a-f]{40}$/;
 
 const notFound = (): HttpError =>
@@ -83,24 +84,27 @@ export interface GitRef {
   };
 }
 
-function refOut(repo: Repo, r: RefVal): GitRef {
-  const type = r.peeled === null ? "commit" : "tag";
+/** A ref as GitHub gives it, at an object of `type`. */
+export function gitRefOf(
+  repo: Pick<Repo, "id" | "owner" | "name" | "api">,
+  ref: string,
+  sha: string,
+  type: string,
+): GitRef {
   return {
-    ref: r.name,
-    node_id: nodeId("Ref", repo, r.name),
-    url: repo.api + "/git/" + r.name,
+    ref,
+    node_id: nodeId("Ref", repo, ref),
+    url: repo.api + "/git/" + ref,
     object: {
-      sha: r.oid,
+      sha,
       type,
-      url:
-        repo.api +
-        "/git/" +
-        (type === "tag" ? "tags" : "commits") +
-        "/" +
-        r.oid,
+      url: repo.api + "/git/" + kindOf(type) + "/" + sha,
     },
   };
 }
+
+const refOut = (repo: Repo, r: RefVal): GitRef =>
+  gitRefOf(repo, r.name, r.oid, r.peeled === null ? "commit" : "tag");
 
 /** One of GitHub's tags list: the tag's name and the commit it names. */
 export interface TagItem {
@@ -137,9 +141,9 @@ export async function listTags(
 }
 
 /**
- * `git/refs/tags[/<rest>]` (an exact ref: that one object; else the refs under it, 404 for none),
- * `git/matching-refs/tags[/<rest>]` (the refs starting with it, maybe none), `git/ref/tags/<rest>`
- * (that one ref, 404 for none). At most 2 Repo reads: the exact name, then the page under it.
+ * `rest` is the ref's name without `refs/`: `heads/main`, `tags/v1`. `git/refs[/<rest>]` (an exact
+ * ref: that one object; else the refs starting with it, 404 for none), `git/matching-refs/<rest>`
+ * (the refs starting with it, maybe none), `git/ref/<rest>` (that one ref, 404 for none). At most 2 Repo reads: the exact name, then the page under it.
  */
 export async function getGitRefs(
   deps: Deps,
@@ -150,7 +154,7 @@ export async function getGitRefs(
   q: PageQuery,
 ): Promise<GitRef | Page<GitRef>> {
   const repo = await repoOf(deps, owner, name);
-  const full = TAGS + rest;
+  const full = REFS + rest;
   if (mode !== "matching" && rest !== "") {
     const one = await listRefs(deps.collab, repo.id, {
       prefix: full,
@@ -219,12 +223,18 @@ export async function getGitTag(
       params: { sha },
     }),
   );
-  const api =
+  return gitTagOf(
     deps.origin +
-    "/api/v3/repos/" +
-    encodeURIComponent(owner) +
-    "/" +
-    encodeURIComponent(name);
+      "/api/v3/repos/" +
+      encodeURIComponent(owner) +
+      "/" +
+      encodeURIComponent(name),
+    t,
+  );
+}
+
+/** A tag object as GitHub gives it, its URLs under `api`. */
+export function gitTagOf(api: string, t: CodeTagObject): GitTag {
   return {
     node_id: "TAG_" + t.sha,
     tag: t.tag,
