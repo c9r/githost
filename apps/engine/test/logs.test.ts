@@ -1,0 +1,229 @@
+// A CI job's log (src/logs.ts; service.ts reads the framed head first, in workerd): stored whole at the one key its log grant names, and read back a
+// bounded range at a time. A Map stands in for R2, and a pass-through stream for workerd's
+// FixedLengthStream, which checks the length the head declared.
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import type { Packs } from "@githost/lib/claims";
+import { importIssuerKeys } from "@githost/lib/claims";
+import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
+import { HttpError } from "@githost/lib/http-error";
+import type { R2Bucket } from "@cloudflare/workers-types";
+import { makeKeys } from "../../../config/keys.ts";
+import type { GrantScope, Purpose } from "../src/engine.ts";
+import { scopeDigest } from "../src/grants.ts";
+import {
+  LOG_SIZE_HEADER,
+  logRangeRoute,
+  MAX_LOG_RANGE,
+  type SizedStream,
+  storeLog,
+} from "../src/logs.ts";
+
+const keys = makeKeys();
+const issuer = await importIssuerKeys(keys.principalPublic, keys.servicePublic);
+const REPO = "r7";
+const KEY = `ci/${REPO}/logs/42`;
+
+/** workerd's FixedLengthStream: the bytes pass through, and a different count is an error. */
+class FixedLengthStream extends TransformStream<Uint8Array, Uint8Array> {
+  constructor(expected: number) {
+    let seen = 0;
+    super({
+      transform(chunk, c) {
+        seen += chunk.byteLength;
+        c.enqueue(chunk);
+      },
+      flush() {
+        if (seen !== expected)
+          throw new Error(`${String(seen)} bytes, not ${String(expected)}`);
+      },
+    });
+  }
+}
+/** Node's streams are typed apart from workerd's, which the route names; at run time they're one. */
+const sized = (bytes: number): SizedStream =>
+  new FixedLengthStream(bytes) as unknown as SizedStream;
+
+/** R2 as the routes use it: put a stream, and get a range (refused past the end, as R2 does). */
+function bucket(): { packs: R2Bucket; stored: Map<string, Uint8Array> } {
+  const stored = new Map<string, Uint8Array>();
+  const fake = {
+    async put(key: string, body: ReadableStream<Uint8Array>) {
+      const bytes = new Uint8Array(await new Response(body).arrayBuffer());
+      stored.set(key, bytes);
+      return { key, size: bytes.byteLength };
+    },
+    get(key: string, o: { range: { offset: number; length: number } }) {
+      const bytes = stored.get(key);
+      if (bytes === undefined) return Promise.resolve(null);
+      if (o.range.offset > bytes.byteLength)
+        return Promise.reject(new Error("InvalidRange"));
+      const part = bytes.slice(o.range.offset, o.range.offset + o.range.length);
+      return Promise.resolve({
+        size: bytes.byteLength,
+        body: new Response(part).body,
+      });
+    },
+  };
+  return { packs: fake as unknown as R2Bucket, stored };
+}
+
+async function grant(
+  purpose: Purpose,
+  scope: GrantScope,
+  write: string | null,
+): Promise<string> {
+  const ring = keys.service.repo;
+  assert.ok(ring !== undefined);
+  const key = await importSigningKey(ring, { iss: "repo", ring: "service" });
+  const sub: Packs = {
+    kind: "packs",
+    purpose,
+    for: null,
+    repo: REPO,
+    write,
+    digest: await scopeDigest(scope),
+  };
+  return signClaims(key, {
+    sub,
+    aud: ["engine"],
+    exp: Date.now() + 5 * 60_000,
+    rid: "test",
+  });
+}
+
+const streamOf = (bytes: Uint8Array): ReadableStream<Uint8Array> =>
+  new Response(bytes).body as ReadableStream<Uint8Array>;
+
+/** The status a route answered, or the HttpError it threw. */
+async function statusOf(call: Promise<Response>): Promise<number> {
+  try {
+    return (await call).status;
+  } catch (e) {
+    assert.ok(e instanceof HttpError, String(e));
+    return e.status;
+  }
+}
+
+const scopeOf = (key: string): GrantScope => ({
+  read: [REPO],
+  keys: [key],
+  forget: [],
+});
+
+void describe("CI logs", () => {
+  void it("stores a log at its grant's one key, and reads it back a range at a time", async () => {
+    const r2 = bucket();
+    const ctx = { packs: r2.packs, keys: issuer };
+    const scope = scopeOf(KEY);
+    const write = await grant("log", scope, REPO);
+    const log = new TextEncoder().encode("step 1\nstep 2 ✓\n");
+    const put = await storeLog(
+      { grant: write, scope, key: KEY, bytes: log.byteLength },
+      streamOf(log),
+      ctx,
+      sized,
+    );
+    assert.deepEqual(await put.json(), { key: KEY, bytes: log.byteLength });
+    assert.deepEqual(r2.stored.get(KEY), log);
+
+    const read = await grant("log", scope, null);
+    const range = await logRangeRoute(
+      { grant: read, scope, key: KEY, from: 7, length: 8 },
+      ctx,
+    );
+    assert.equal(range.headers.get(LOG_SIZE_HEADER), String(log.byteLength));
+    assert.deepEqual(
+      new Uint8Array(await range.arrayBuffer()),
+      log.slice(7, 15),
+    );
+    // Past the end is 416; a log never stored is 404.
+    assert.equal(
+      await statusOf(
+        logRangeRoute(
+          { grant: read, scope, key: KEY, from: log.byteLength + 1, length: 1 },
+          ctx,
+        ),
+      ),
+      416,
+    );
+    const other = scopeOf(`ci/${REPO}/logs/43`);
+    assert.equal(
+      await statusOf(
+        logRangeRoute(
+          {
+            grant: await grant("log", other, null),
+            scope: other,
+            key: `ci/${REPO}/logs/43`,
+            from: 0,
+            length: 1,
+          },
+          ctx,
+        ),
+      ),
+      404,
+    );
+  });
+
+  void it("refuses another key, a read grant's put, another purpose, and a range past its bound", async () => {
+    const r2 = bucket();
+    const ctx = { packs: r2.packs, keys: issuer };
+    const scope = scopeOf(KEY);
+    const write = await grant("log", scope, REPO);
+    const body = new Uint8Array([1, 2, 3]);
+    const put = (g: string, s: GrantScope, key: string): Promise<number> =>
+      statusOf(
+        storeLog(
+          { grant: g, scope: s, key, bytes: 3 },
+          streamOf(body),
+          ctx,
+          sized,
+        ),
+      );
+    // Another job's log, under this grant: its scope names one key.
+    assert.equal(await put(write, scope, `ci/${REPO}/logs/43`), 403);
+    // A key outside ci/, or another repository's.
+    assert.equal(await put(write, scope, `${REPO}/1-a.pack`), 400);
+    const theirs = scopeOf("ci/r8/logs/42");
+    assert.equal(
+      await put(await grant("log", theirs, REPO), theirs, "ci/r8/logs/42"),
+      403,
+    );
+    // A grant that writes nothing, and a push grant, store no log.
+    assert.equal(await put(await grant("log", scope, null), scope, KEY), 403);
+    assert.equal(await put(await grant("push", scope, REPO), scope, KEY), 403);
+    // A scope changed after sealing.
+    assert.equal(
+      await put(write, scopeOf(`ci/${REPO}/logs/44`), `ci/${REPO}/logs/44`),
+      401,
+    );
+    assert.equal(r2.stored.size, 0);
+    // A range over the bound, or of nothing.
+    for (const length of [0, MAX_LOG_RANGE + 1])
+      assert.equal(
+        await statusOf(
+          logRangeRoute(
+            { grant: write, scope, key: KEY, from: 0, length },
+            ctx,
+          ),
+        ),
+        400,
+      );
+    // A code grant reads no log.
+    assert.equal(
+      await statusOf(
+        logRangeRoute(
+          {
+            grant: await grant("code", scope, null),
+            scope,
+            key: KEY,
+            from: 0,
+            length: 1,
+          },
+          ctx,
+        ),
+      ),
+      403,
+    );
+  });
+});

@@ -1120,6 +1120,28 @@ export interface PutRequest extends Granted {
   bytes: number;
 }
 
+/**
+ * POST /logs/put (framed): a CI job's log, `bytes` long (at most logs.ts MAX_LOG), stored at `key`,
+ * the one log the grant's scope names (`ci/<repo>/logs/<job id>`), under a `log` grant that writes.
+ */
+export interface LogPutRequest extends Granted {
+  key: string;
+  bytes: number;
+}
+
+/** POST /logs/range: `length` bytes at most (logs.ts MAX_LOG_RANGE) of the log at `key`, from `from`. */
+export interface LogRangeRequest extends Granted {
+  key: string;
+  from: number;
+  length: number;
+}
+
+/** A log range's answer: the bytes as stored (perhaps ending inside a character), and the log's size. */
+export interface LogRange {
+  bytes: Uint8Array;
+  size: number;
+}
+
 /** POST /packs/list: one page of the orphan sweep under the grant's write prefix. */
 export interface ListRequest extends Granted {
   cursor: string | null;
@@ -1246,6 +1268,14 @@ export interface EngineServiceClient {
     req: Omit<PutRequest, "bytes">,
     pack: Uint8Array,
   ): Promise<{ key: string; bytes: number }>;
+  /** POST /logs/put: `log`, `req.bytes` long, stored at `req.key`. */
+  logPut(
+    access: ServiceAccess,
+    req: LogPutRequest,
+    log: ReadableStream<Uint8Array>,
+  ): Promise<{ key: string; bytes: number }>;
+  /** POST /logs/range: a bounded range of a stored log, and its size. */
+  logRange(access: ServiceAccess, req: LogRangeRequest): Promise<LogRange>;
   importStart(access: ServiceAccess, req: ImportStart): Promise<ImportUpload>;
   importPart(
     access: ServiceAccess,
