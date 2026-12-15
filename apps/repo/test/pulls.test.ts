@@ -664,6 +664,44 @@ describe("pulls: threads and merging", () => {
     expect(out.root).toBe(out.first);
   });
 
+  it("leaves a locked pull's threads to those who write here: its author reading only is refused", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const root = PullsOps.commentOnLine(
+        access,
+        owner,
+        n,
+        { path: "a.ts", line: 1, body: "Why?" },
+        T0 + 1,
+      );
+      // The pull's author, now holding only read.
+      const author = acting(AGENT, "read", OWNER);
+      // Unlocked, its author resolves and reopens it.
+      PullsOps.resolveThread(access, author, root.commentId, true, T0 + 2);
+      PullsOps.resolveThread(access, author, root.commentId, false, T0 + 2);
+      IssuesOps.lockIssue(
+        access,
+        owner,
+        n,
+        { locked: true, reason: "too heated" },
+        T0 + 3,
+      );
+      const locked = thrown(() =>
+        PullsOps.resolveThread(access, author, root.commentId, true, T0 + 4),
+      ).status;
+      PullsOps.resolveThread(access, owner, root.commentId, true, T0 + 5);
+      return {
+        locked,
+        resolved: PullsSql.selectThreadRow(
+          access.context.sql,
+          root.commentId,
+        )?.resolvedAt,
+      };
+    });
+    expect(out.locked).toBe(403);
+    expect(out.resolved).toBe(T0 + 5);
+  });
+
   it("resolves a thread, outdates its line on a push, and closes the issue part on merge", async () => {
     const out = await withCollab((access) => {
       const { sql } = access.context;
