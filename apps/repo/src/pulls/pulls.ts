@@ -196,6 +196,8 @@ interface ReviewVal extends ReviewRef, Repo.Versioned {
   readonly commitOid: Repo.Oid;
   /** null while pending. */
   readonly submittedAt: Repo.Millis | null;
+  /** The accounts that handed the review on, in order, when it was given through a decision. */
+  readonly delegatedBy: readonly Repo.AccountId[];
 }
 
 /** POST /pulls/:n/reviews. Without `event`, the review stays pending (the author's draft). */

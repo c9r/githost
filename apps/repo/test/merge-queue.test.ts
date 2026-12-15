@@ -1,0 +1,806 @@
+// The merge queue over real DO SQL, with a fake MergePath: entering (ALLGREEN only, jumps for
+// bypassers), groups built one at a time on the group ahead, landing re-judged on the enqueuer's
+// grants, removals with GitHub's reasons, base moves, head moves, and every change arming the
+// base's next deadline.
+import * as ActsSql from "../src/acts/acts-sql.ts";
+import type * as Acts from "../src/acts/acts.ts";
+import { actOf } from "./fixtures/acts.ts";
+import { describe, expect, it } from "vitest";
+import * as MergeActor from "../src/merge/merge-actor.ts";
+import * as MergeQueueActor from "../src/merge-queue/merge-queue-actor.ts";
+import * as MergeQueueOps from "../src/merge-queue/merge-queue-ops.ts";
+import type * as Path from "../src/merge-queue/merge-queue-path.ts";
+import * as MergeQueueSql from "../src/merge-queue/merge-queue-sql.ts";
+import * as MergeSql from "../src/merge/merge-sql.ts";
+import * as MergeOps from "../src/merge/merge-ops.ts";
+import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Protection from "../src/protection/protection.ts";
+import * as PullsOps from "../src/pulls/pulls-ops.ts";
+import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import type * as Repo from "../src/repo/repo.ts";
+import {
+  AGENT,
+  OWNER,
+  T0,
+  acting,
+  eventTypes,
+  queued,
+  thrown,
+  withAct,
+  withCollab,
+} from "./fixtures/collab-world.ts";
+
+const A = "a".repeat(40);
+const G1 = "1".repeat(40);
+const G2 = "2".repeat(40);
+
+const config: Protection.QueueConfig = {
+  timeout: 60,
+  grouping: "ALLGREEN",
+  maxBuild: 5,
+  maxMerge: 5,
+  minMerge: 1,
+  minWait: 0,
+  method: "SQUASH",
+};
+
+function protect(
+  access: Repo.ContextAccess,
+  queue: Protection.QueueConfig | null,
+  contexts: readonly string[] = [],
+  more: Partial<Protection.Rule> = {},
+): void {
+  ProtectionSql.put(
+    access.context.sql,
+    "main",
+    {
+      ...Protection.MIGRATED,
+      reviews: null,
+      checks:
+        contexts.length === 0 ? null : { strict: false, contexts, runner: [] },
+      mergeQueue: queue,
+      ...more,
+    },
+    OWNER,
+    T0,
+  );
+}
+
+/** A pull from `head` onto main, with a mergeability check recorded so the gate reads it checked. */
+function open(access: Repo.ContextAccess, ref: string, head: string): number {
+  const n = PullsOps.openPull(
+    access,
+    acting(AGENT, "write", OWNER),
+    {
+      create: {
+        title: "Change " + ref,
+        head: { ref, oid: head, repoId: 1001 },
+        base: { ref: "main", oid: A, repoId: 1001 },
+      },
+      mentions: [],
+    },
+    T0,
+  ).number;
+  const clean = { state: "clean" as const, reason: null, conflicts: [] };
+  MergeSql.putCheck(access.context.sql, n, {
+    head,
+    tip: A,
+    methods: { merge: clean, squash: clean, rebase: clean },
+    owners: null,
+    at: T0,
+  });
+  return n;
+}
+
+function world(access: Repo.ContextAccess): void {
+  access.context.sql.exec(
+    "INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?)",
+    A,
+  );
+}
+
+const owner: MergeQueueOps.Enterer = {
+  acting: acting(OWNER, "admin"),
+  bypass: false,
+};
+const bypasser: MergeQueueOps.Enterer = {
+  acting: acting(OWNER, "admin"),
+  bypass: true,
+};
+/** MergePath's prepare letting the owner land, as can() answered them. */
+const LANDS: Path.LandVerdict = {
+  ok: true,
+  acting: acting(OWNER, "admin"),
+  bypass: false,
+};
+
+interface FakeCalls {
+  groups: Path.GroupAsk[];
+  lands: Path.LandAsk[];
+  refs: Path.RefWrite[];
+}
+
+/** A MergePath answering groups in turn from `groups`, and landings with `verdict`. */
+function fakePath(
+  groups: Path.GroupAnswer[],
+  verdict: Path.LandVerdict,
+  calls: FakeCalls,
+): Path.Path {
+  return {
+    group: (_a, ask) => {
+      calls.groups.push(ask);
+      const next = groups.shift();
+      return next === undefined
+        ? Promise.reject(new Error("no more groups"))
+        : Promise.resolve(next);
+    },
+    prepareLand: (_a, ask) => {
+      calls.lands.push(ask);
+      return Promise.resolve(verdict);
+    },
+    applyLand: (access, ask) => {
+      access.context.sql.exec(
+        "UPDATE refs SET oid = ? WHERE name = ?",
+        ask.groupHead,
+        "refs/heads/" + ask.base,
+      );
+      PullsSql.update(access.context.sql, {
+        number: ask.number,
+        merged: {
+          at: T0,
+          by: ask.enqueuer,
+          oid: ask.groupHead,
+          method: ask.method,
+        },
+      });
+      return "ok";
+    },
+    writeRefs: (_a, writes) => {
+      calls.refs.push(...writes);
+    },
+  };
+}
+
+/** The act that entered pull `number` in the queue. */
+function entryAct(
+  access: Repo.ContextAccess,
+  number: number,
+): Acts.Val | undefined {
+  const { sql } = access.context;
+  const entry = MergeQueueSql.selectEntry(sql, number);
+  return entry?.by;
+}
+
+/** The pull's last removed_from_merge_queue timeline item: its code and detail. */
+function removalOf(
+  access: Repo.ContextAccess,
+  number: number,
+): { readonly code: unknown; readonly detail: unknown } {
+  const row = access.context.sql
+    .exec<{ data: string }>(
+      "SELECT data FROM issue_events WHERE number = ? AND event = 'removed_from_merge_queue' " +
+        "ORDER BY event_id DESC LIMIT 1",
+      number,
+    )
+    .toArray()[0];
+  const data: unknown = row === undefined ? null : JSON.parse(row.data);
+  return typeof data === "object" && data !== null
+    ? { code: Reflect.get(data, "code"), detail: Reflect.get(data, "detail") }
+    : { code: null, detail: null };
+}
+
+/** Run the queue's due build and land messages in order (what the drain would do), `rounds` times. */
+async function drain(
+  access: Repo.ContextAccess,
+  path: Path.Path,
+  rounds = 6,
+): Promise<void> {
+  for (let i = 0; i < rounds; i += 1) {
+    const rows = access.context.sql
+      .exec<{ messageId: number; payload: string }>(
+        "SELECT messageId, payload FROM actor_queue WHERE type IN ('merge-queue/build', 'merge-queue/land') ORDER BY messageId LIMIT 1",
+      )
+      .toArray();
+    const row = rows[0];
+    if (row === undefined) return;
+    access.context.sql.exec(
+      "DELETE FROM actor_queue WHERE messageId = ?",
+      row.messageId,
+    );
+    const message: unknown = JSON.parse(row.payload);
+    await MergeQueueActor.receiveWith(
+      path,
+      access,
+      message as MergeQueueActor.Message,
+    );
+  }
+}
+
+describe("merge queue: entering", () => {
+  it("refuses a base without a queue, a HEADGREEN queue plainly, and a jump by someone who can't bypass", async () => {
+    const out = await withCollab((access) => {
+      world(access);
+      const n = open(access, "a", G1);
+      const calls = { groups: [], lands: [], refs: [] };
+      const path = fakePath([], LANDS, calls);
+      const none = thrown(() =>
+        MergeQueueOps.enqueue(access, path, owner, n, {}, T0),
+      );
+      protect(access, { ...config, grouping: "HEADGREEN" });
+      const headgreen = thrown(() =>
+        MergeQueueOps.enqueue(access, path, owner, n, {}, T0),
+      );
+      protect(access, config);
+      const jump = thrown(() =>
+        MergeQueueOps.enqueue(access, path, owner, n, { jump: true }, T0),
+      );
+      const moved = thrown(() =>
+        MergeQueueOps.enqueue(access, path, owner, n, { expectedHead: G2 }, T0),
+      );
+      return {
+        none: [none.status, none.message],
+        headgreen: [headgreen.status, headgreen.message],
+        jump: jump.status,
+        moved: moved.status,
+      };
+    });
+    expect(out.none).toEqual([422, "main has no merge queue"]);
+    expect(out.headgreen[0]).toBe(422);
+    expect(out.headgreen[1]).toMatch(
+      /HEADGREEN, which githost doesn't support/,
+    );
+    expect(out.jump).toBe(403);
+    expect(out.moved).toBe(409);
+  });
+
+  it("queues in order, builds the first group at once, and arms its stall deadline", async () => {
+    const out = await withCollab((access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      const b = open(access, "b", G2);
+      const calls = { groups: [], lands: [], refs: [] };
+      const path = fakePath([], LANDS, calls);
+      const first = MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      const second = MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
+      const again = MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
+      return {
+        positions: [first.position, second.position, again.position],
+        states: MergeQueueSql.selectBase(access.context.sql, "main").map(
+          (e) => e.state,
+        ),
+        messages: queued(access),
+        timeline: eventTypes(access).filter((t) => t.startsWith("merge_queue")),
+      };
+    });
+    expect(out.positions).toEqual([1, 2, 2]);
+    expect(out.states).toEqual(["building", "queued"]);
+    expect(
+      out.messages.filter((m) => m.type === "merge-queue/build"),
+    ).toHaveLength(1);
+    expect(out.messages).toContainEqual({
+      type: "merge-queue/tick",
+      scheduled: T0 + MergeQueueOps.STEP_STALL_MS,
+    });
+    expect(out.timeline).toEqual(["merge_queue.added", "merge_queue.added"]);
+  });
+
+  it("lets a bypasser jump to the front, rebuilding the groups behind it", async () => {
+    const out = await withCollab(async (access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      const b = open(access, "b", G2);
+      const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+      const path = fakePath([{ ok: true, oid: "3".repeat(40) }], LANDS, calls);
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      // a's group builds; a waits on checks it doesn't need, so it lands... stop before that:
+      // b jumps while a's group exists.
+      await drain(access, path, 1);
+      MergeQueueOps.enqueue(access, path, bypasser, b, { jump: true }, T0);
+      return {
+        order: MergeQueueSql.selectBase(access.context.sql, "main").map((e) => [
+          e.number,
+          e.state,
+        ]),
+        dropped: calls.refs.filter((r) => r.new === null).map((r) => r.ref),
+        a,
+        b,
+      };
+    });
+    expect(out.order[0]).toEqual([out.b, "building"]);
+    expect(out.order[1]?.[0]).toBe(out.a);
+    expect(out.dropped).toHaveLength(1);
+  });
+});
+
+describe("merge queue: building and landing", () => {
+  it("builds each group on the one ahead and lands them in order through MergePath", async () => {
+    const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+    const out = await withCollab(async (access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      const b = open(access, "b", G2);
+      const path = fakePath(
+        [
+          { ok: true, oid: "3".repeat(40) },
+          { ok: true, oid: "4".repeat(40) },
+        ],
+        LANDS,
+        calls,
+      );
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
+      await drain(access, path, 8);
+      return {
+        left: MergeQueueSql.selectBase(access.context.sql, "main").length,
+        merged: [
+          PullsSql.selectRow(access.context.sql, a)?.mergedAt,
+          PullsSql.selectRow(access.context.sql, b)?.mergedAt,
+        ],
+        tip: access.context.sql
+          .exec<{ oid: string }>(
+            "SELECT oid FROM refs WHERE name = 'refs/heads/main'",
+          )
+          .one().oid,
+        a,
+      };
+    });
+    expect(calls.groups.map((g) => [g.onto, g.method])).toEqual([
+      [A, "squash"],
+      ["3".repeat(40), "squash"],
+    ]);
+    expect(calls.groups[0]?.message).toBe(`Change a (#${String(out.a)})`);
+    expect(calls.lands.map((l) => [l.groupBase, l.groupHead])).toEqual([
+      [A, "3".repeat(40)],
+      ["3".repeat(40), "4".repeat(40)],
+    ]);
+    expect(out.left).toBe(0);
+    expect(out.merged).toEqual([T0, T0]);
+    expect(out.tip).toBe("4".repeat(40));
+    // Each group's ref was written, then dropped once it landed.
+    expect(calls.refs.filter((r) => r.new !== null)).toHaveLength(2);
+    expect(calls.refs.filter((r) => r.new === null)).toHaveLength(2);
+  });
+
+  it("re-judges the enqueuer at landing: a refusal removes it with BRANCH_PROTECTIONS and turns auto-merge off", async () => {
+    const out = await withCollab(async (access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+      const path = fakePath(
+        [{ ok: true, oid: "3".repeat(40) }],
+        {
+          ok: false,
+          refused: "paths",
+          reason: "may not write .github/workflows/ci.yml",
+        },
+        calls,
+      );
+      const withAuto: Repo.ContextAccess = {
+        ...access,
+        context: {
+          ...access.context,
+          entity: {
+            ...access.context.entity,
+            settings: {
+              ...access.context.entity.settings,
+              allowAutoMerge: true,
+            },
+          },
+        },
+      };
+      MergeOps.enableAutoMerge(
+        withAuto,
+        acting(OWNER, "admin"),
+        a,
+        { method: "squash" },
+        T0,
+      );
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      await drain(access, path, 4);
+      return {
+        lands: calls.lands.length,
+        queued: MergeQueueSql.selectEntry(access.context.sql, a),
+        merged: PullsSql.selectRow(access.context.sql, a)?.mergedAt,
+        auto: MergeSql.selectAutoMerge(access.context.sql, a),
+        removed: removalOf(access, a),
+      };
+    });
+    expect(out.lands).toBe(1);
+    expect(out.queued).toBeUndefined();
+    expect(out.merged).toBeNull();
+    expect(out.auto).toBeNull();
+    expect(out.removed.code).toBe("BRANCH_PROTECTIONS");
+    expect(out.removed.detail).toMatch(
+      /may not write .github\/workflows\/ci.yml/,
+    );
+  });
+
+  it("removes a conflicting group (MERGE_CONFLICT) and one the engine can't build three times", async () => {
+    const out = await withCollab(async (access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      const b = open(access, "b", G2);
+      const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+      const path = fakePath(
+        [
+          { ok: false, conflict: ["src/a.ts", "src/b.ts"] },
+          { ok: false, failed: "engine down" },
+          { ok: false, failed: "engine down" },
+          { ok: false, failed: "engine down" },
+        ],
+        LANDS,
+        calls,
+      );
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
+      await drain(access, path, 8);
+      return {
+        left: MergeQueueSql.selectBase(access.context.sql, "main").length,
+        builds: calls.groups.map((g) => g.number),
+        a,
+        b,
+      };
+    });
+    expect(out.builds).toEqual([out.a, out.b, out.b, out.b]);
+    expect(out.left).toBe(0);
+  });
+
+  it("waits on the rule's required checks, and the tick removes a group past its timeout (CI_TIMEOUT)", async () => {
+    const out = await withCollab(async (access) => {
+      world(access);
+      protect(access, config, ["ci/test"]);
+      const a = open(access, "a", G1);
+      const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+      const path = fakePath([{ ok: true, oid: "3".repeat(40) }], LANDS, calls);
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      await drain(access, path, 2);
+      const waiting = MergeQueueSql.selectEntry(access.context.sql, a)?.state;
+      const checksAt =
+        MergeQueueSql.selectEntry(access.context.sql, a)?.checksAt ?? 0;
+      const due = checksAt + config.timeout * 60_000;
+      // The build's stall tick was armed first and is earlier; when it runs it
+      // finds nothing stalled and arms the checks' deadline in its place.
+      for (const t of queued(access).filter(
+        (m) => m.type === "merge-queue/tick" && m.scheduled < due,
+      ))
+        MergeQueueOps.tick(access, path, "main", t.scheduled, t.scheduled);
+      const ticks = queued(access).filter((m) => m.type === "merge-queue/tick");
+      MergeQueueOps.tick(access, path, "main", due, due);
+      return {
+        waiting,
+        due,
+        ticks,
+        after: MergeQueueSql.selectEntry(access.context.sql, a),
+      };
+    });
+    expect(out.waiting).toBe("awaiting_checks");
+    expect(out.ticks.map((t) => t.scheduled)).toContain(out.due);
+    expect(out.after).toBeUndefined();
+  });
+});
+
+describe("merge queue: what moves under it", () => {
+  it("a pushed head leaves the queue with auto-merge kept, and a deleted base clears it", async () => {
+    const out = await withCollab((access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      const b = open(access, "b", G2);
+      const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+      const path = fakePath([], LANDS, calls);
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
+      MergeQueueOps.headMoved(
+        access,
+        path,
+        acting(AGENT, "write", OWNER),
+        {
+          number: a,
+          head: "5".repeat(40),
+          base: A,
+          forced: false,
+          pastPaths: false,
+          changedPaths: [],
+          keepApprovals: false,
+          act: actOf(AGENT, OWNER),
+        },
+        T0 + 1,
+      );
+      const afterPush = MergeQueueSql.selectBase(
+        access.context.sql,
+        "main",
+      ).map((e) => e.number);
+      access.context.sql.exec(
+        "DELETE FROM refs WHERE name = 'refs/heads/main'",
+      );
+      MergeQueueOps.baseMoved(access, path, "main", null, T0 + 2);
+      // The push's transaction only drops the groups; the tick, armed for now, clears the entries.
+      const afterDelete = MergeQueueSql.selectBase(access.context.sql, "main");
+      const armed = queued(access).filter(
+        (m) => m.type === "merge-queue/tick" && m.scheduled === T0 + 2,
+      ).length;
+      MergeQueueOps.tick(access, path, "main", T0 + 2, T0 + 2);
+      return {
+        afterPush,
+        afterDelete: afterDelete.map((e) => e.state),
+        armed,
+        afterTick: MergeQueueSql.selectBase(access.context.sql, "main"),
+        removal: removalOf(access, b),
+        b,
+      };
+    });
+    expect(out.afterPush).toEqual([out.b]);
+    expect(out.afterDelete).toEqual(["queued"]);
+    expect(out.armed).toBe(1);
+    expect(out.afterTick).toEqual([]);
+    expect(out.removal).toEqual({
+      code: "QUEUE_CLEARED",
+      detail: "main was deleted",
+    });
+  });
+
+  it("only the tick due now runs: a superseded one is a no-op", async () => {
+    const out = await withCollab((access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      const path = fakePath([], LANDS, { groups: [], lands: [], refs: [] });
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      MergeQueueOps.tick(access, path, "main", T0 + 1, T0 + 1);
+      return MergeQueueSql.selectEntry(access.context.sql, a)?.state;
+    });
+    expect(out).toBe("building");
+  });
+
+  it("verdictOf: no contexts passes; a failure fails; a missing context waits", () => {
+    expect(MergeQueueOps.verdictOf([], [])).toBe("success");
+    expect(
+      MergeQueueOps.verdictOf(
+        ["a", "b"],
+        [
+          { context: "a", state: "success" },
+          { context: "b", state: "failure" },
+        ],
+      ),
+    ).toBe("failure");
+    expect(
+      MergeQueueOps.verdictOf(["a", "b"], [{ context: "a", state: "success" }]),
+    ).toBe("pending");
+  });
+});
+
+/** The base's armed tick mark, as merge_queue_ticks holds it. */
+function armedDue(access: Repo.ContextAccess): number | null {
+  return (
+    access.context.sql
+      .exec<{ due: number }>(
+        "SELECT due FROM merge_queue_ticks WHERE base = 'main'",
+      )
+      .toArray()[0]?.due ?? null
+  );
+}
+
+const REVIEWS = {
+  count: 0,
+  dismissStale: false,
+  lastPush: false,
+  codeOwners: false,
+};
+
+describe("merge queue: judged as things stand", () => {
+  it("a tick judges each entry as it stands after the removals before it (only the broken head goes)", async () => {
+    const out = await withCollab((access) => {
+      world(access);
+      protect(access, config, ["ci/test"]);
+      const a = open(access, "a", G1);
+      const b = open(access, "b", G2);
+      const path = fakePath([], LANDS, { groups: [], lands: [], refs: [] });
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
+      // Both groups built, and both failed: b's group contains a's change.
+      access.context.sql.exec(
+        "UPDATE merge_queue_entries SET state = 'failed', group_base = ?, group_head = ?, group_ref = 'refs/heads/gh-readonly-queue/main/pr-' || number",
+        A,
+        G1,
+      );
+      MergeQueueOps.tick(access, path, "main", armedDue(access) ?? T0, T0 + 5);
+      return {
+        left: MergeQueueSql.selectBase(access.context.sql, "main").map((e) => [
+          e.number,
+          e.state,
+        ]),
+        removedA: removalOf(access, a).code,
+        removedB: removalOf(access, b).code,
+        b,
+      };
+    });
+    expect(out.removedA).toBe("CI_FAILURE");
+    expect(out.removedB).toBeNull();
+    expect(out.left).toEqual([[out.b, "building"]]);
+  });
+
+  it("re-reads the group's checks at landing: one that reran after passing holds it back", async () => {
+    const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+    const out = await withCollab(async (access) => {
+      world(access);
+      protect(access, config, ["ci/test"]);
+      const a = open(access, "a", G1);
+      const path = fakePath([{ ok: true, oid: "3".repeat(40) }], LANDS, calls);
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      await drain(access, path, 1);
+      // Passed once (as a check's success would settle it), then the check reran: none now.
+      access.context.sql.exec(
+        "UPDATE merge_queue_entries SET state = 'mergeable' WHERE number = ?",
+        a,
+      );
+      MergeQueueOps.schedule(access, "main", T0 + 1);
+      await drain(access, path, 2);
+      return {
+        state: MergeQueueSql.selectEntry(access.context.sql, a)?.state,
+        merged: PullsSql.selectRow(access.context.sql, a)?.mergedAt,
+      };
+    });
+    expect(out.state).toBe("awaiting_checks");
+    expect(out.merged).toBeNull();
+  });
+
+  it("waits at landing for code owners on the base's new tip, then lands when they're worked out", async () => {
+    const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+    const owners = {
+      file: "CODEOWNERS",
+      sets: [],
+      truncated: false,
+      error: null,
+    };
+    const out = await withCollab(async (access) => {
+      world(access);
+      protect(access, config, [], {
+        reviews: { ...REVIEWS, codeOwners: true },
+      });
+      const a = open(access, "a", G1);
+      const b = open(access, "b", G2);
+      for (const [n, head] of [
+        [a, G1],
+        [b, G2],
+      ] as const) {
+        const check = MergeSql.selectCheck(access.context.sql, n);
+        if (check !== undefined)
+          MergeSql.putCheck(access.context.sql, n, { ...check, head, owners });
+      }
+      const path = fakePath(
+        [
+          { ok: true, oid: "3".repeat(40) },
+          { ok: true, oid: "4".repeat(40) },
+        ],
+        LANDS,
+        calls,
+      );
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
+      await drain(access, path, 8);
+      const waiting = MergeQueueSql.selectEntry(access.context.sql, b)?.state;
+      const compute = queued(access).some((m) => m.type === "merge/compute");
+      // merge/compute records b at the new tip, and the landing goes again.
+      const check = MergeSql.selectCheck(access.context.sql, b);
+      if (check !== undefined)
+        MergeSql.putCheck(access.context.sql, b, {
+          ...check,
+          tip: "3".repeat(40),
+        });
+      MergeQueueOps.computed(access, b, T0 + 1);
+      await drain(access, path, 2);
+      return {
+        waiting,
+        compute,
+        merged: PullsSql.selectRow(access.context.sql, b)?.mergedAt,
+        removed: removalOf(access, b).code,
+      };
+    });
+    expect(out.waiting).toBe("locked");
+    expect(out.compute).toBe(true);
+    expect(out.removed).toBeNull();
+    expect(out.merged).toBe(T0);
+  });
+
+  it("a step that never finishes is tried again from the tick, then removed after three tries", async () => {
+    const out = await withCollab((access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      const path = fakePath([], LANDS, { groups: [], lands: [], refs: [] });
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      const states: (string | undefined)[] = [];
+      for (let i = 0; i < 3; i += 1) {
+        const due = armedDue(access);
+        if (due === null) break;
+        MergeQueueOps.tick(access, path, "main", due, due);
+        states.push(MergeQueueSql.selectEntry(access.context.sql, a)?.state);
+      }
+      return { states, removal: removalOf(access, a) };
+    });
+    expect(out.states).toEqual(["building", "building", undefined]);
+    expect(out.removal.code).toBe("UNKNOWN_REMOVAL_REASON");
+    expect(out.removal.detail).toMatch(/build didn't finish after 3 tries/);
+  });
+
+  it("a stalled head's removal resets the one behind it, which the same tick leaves be", async () => {
+    const out = await withCollab((access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      const b = open(access, "b", G2);
+      const path = fakePath([], LANDS, { groups: [], lands: [], refs: [] });
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
+      // Both stalled on their last try: a's removal resets b, which starts over.
+      access.context.sql.exec(
+        "UPDATE merge_queue_entries SET state = 'building', attempts = 2, step_at = ?",
+        T0,
+      );
+      MergeQueueOps.tick(
+        access,
+        path,
+        "main",
+        armedDue(access) ?? T0,
+        T0 + MergeQueueOps.STEP_STALL_MS,
+      );
+      return {
+        removedA: removalOf(access, a).code,
+        removedB: removalOf(access, b).code,
+        left: MergeQueueSql.selectBase(access.context.sql, "main").map(
+          (e) => e.number,
+        ),
+        b,
+      };
+    });
+    expect(out.removedA).toBe("UNKNOWN_REMOVAL_REASON");
+    expect(out.removedB).toBeNull();
+    expect(out.left).toEqual([out.b]);
+  });
+
+  it("a tick mark already past never blocks a new deadline (a tick that threw is dropped)", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      return [
+        MergeQueueSql.armTick(sql, "main", T0 + 100, T0),
+        MergeQueueSql.armTick(sql, "main", T0 + 200, T0 + 10),
+        MergeQueueSql.armTick(sql, "main", T0 + 300, T0 + 150),
+        MergeQueueSql.armTick(sql, "main", T0 + 100, T0 + 150),
+      ];
+    });
+    expect(out).toEqual([true, false, true, true]);
+  });
+
+  it("auto-merge on a strict base enters the queue with its head behind: the queue builds on the tip", async () => {
+    const out = await withCollab(async (access) => {
+      world(access);
+      protect(access, config, [], {
+        checks: { strict: true, contexts: ["ci/test"], runner: [] },
+      });
+      const a = open(access, "a", G1);
+      MergeSql.putAutoMerge(
+        access.context.sql,
+        a,
+        {
+          method: "squash",
+          commitTitle: null,
+          commitMessage: null,
+          enabledBy: { accountId: OWNER, ownerId: null },
+        },
+        T0,
+      );
+      await MergeActor.receive(
+        { context: access.context },
+        { type: "merge/auto", number: a },
+      );
+      return MergeQueueSql.selectEntry(access.context.sql, a);
+    });
+    expect(out?.state).toBe("building");
+    expect(out?.enqueuer.accountId).toBe(OWNER);
+  });
+});

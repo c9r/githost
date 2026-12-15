@@ -408,6 +408,22 @@ async function commitPulls(
   ).json<{ readonly items: readonly Pulls.Stored[] }>();
 }
 
+/** `GET /pulls/heads?refs=`: the open pulls from these branches (at most 100 names). */
+async function pullsForHeads(
+  access: CollabAccess,
+  repoId: number,
+  refs: readonly string[],
+): Promise<{ readonly items: readonly Pulls.Stored[] }> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/pulls/heads" + query({ refs: refs.join(",") }),
+    )
+  ).json<{ readonly items: readonly Pulls.Stored[] }>();
+}
+
 /** `GET /pulls/versions`. */
 async function listVersions(
   access: CollabAccess,
@@ -464,6 +480,7 @@ export {
   unreactOnLine,
   resolveThread,
   commitPulls,
+  pullsForHeads,
   listVersions,
   restoreVersion,
 };
