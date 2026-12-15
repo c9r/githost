@@ -149,6 +149,21 @@ function tellInboxDelete(
   });
 }
 
+/**
+ * The repository's purge began (RepoOps.beginPurge, in its transaction): every watcher's Inbox copy
+ * of every watch here is removed through the outbox stream, which the purge drains before it wipes.
+ * One read and ≤ REPO_GLOBS outbox rows, local SQL; the rows go when the wipe takes the tables.
+ */
+function forgetAll(context: Repo.Context, now: number): void {
+  const out = ReplicationOps.inboxOutbox(context, context.entity, now);
+  for (const ref of WatchesSql.selectAllRefs(context.sql))
+    out.put(Notify.inboxDest(ref.accountId), {
+      type: "inbox/watch-delete",
+      at: now,
+      watch: { repoId: context.entity.repoId, watchId: ref.watchId },
+    });
+}
+
 /** Write `def` as the watch, within the repository's glob cap; its prior row is kept. In a transaction. */
 function write(
   access: Repo.ContextAccess,
@@ -708,6 +723,7 @@ export {
   restore,
   sweep,
   refMoved,
+  forgetAll,
   ringStep,
   watchTitle,
   facets,

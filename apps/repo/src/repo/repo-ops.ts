@@ -14,6 +14,7 @@ import * as PacksActor from "../packs/packs-actor.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import * as WatchesOps from "../watches/watches-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -357,6 +358,8 @@ function beginPurge(
   if (current?.state !== "deleted") return false;
   RepoSql.startPurge(context.sql, by?.accountId ?? null, now);
   RepoSql.setState(context.sql, "deleting", now);
+  // Its watchers' Inbox copies go before the purge's drain, so Watching lists none of them.
+  WatchesOps.forgetAll(context, now);
   RecordEvent.event(
     context,
     {
