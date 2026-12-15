@@ -30,7 +30,7 @@
     "fmt": "oxfmt '**/*.ts' '**/*.tsx'",
     "fmt:check": "oxfmt --check '**/*.ts' '**/*.tsx'",
     "check:workers": "node --test config/check.ts",
-    "test:system": "node --test tests/system/*.test.ts"
+    "test:system": "node --test --test-concurrency=1 tests/system/*.test.ts"
   },
   "devDependencies": {
     "@cloudflare/build-output-utils": "catalog:",

@@ -105,6 +105,41 @@ export const GAPS = {
       "Search's links to your recent repositories pick from the first 100 you read, by id",
     closes: "plat-git (a sort on /reads/repos)",
   },
+  "cross-repo-titles": {
+    missing:
+      "an issue or pull request in another repository that mentions this one: its name and title, and whether the viewer may read it",
+    meanwhile:
+      "mentions from other repositories are left out, so none names a repository the viewer can't read",
+    closes:
+      "collab-port (Issues.Source with the source's name and title, given only when the viewer may read it)",
+  },
+  "milestone-search": {
+    missing:
+      "a search of a repository's closed milestones (repo's /milestones?q= reads open ones only)",
+    meanwhile:
+      "the Issues list's milestone menu, searched, finds every open milestone but only the first 100 closed ones",
+    closes: "collab-port (a state filter on repo's /milestones?q=)",
+  },
+  "agent-activity": {
+    missing:
+      "each agent's repositories count, last push and last activity, in its owner's list",
+    meanwhile: "an agent's row says when it was created",
+    closes: "plat-git (the owner's Tenant, for a page of agent ids)",
+  },
+  "members-by-login": {
+    missing:
+      "an org's members paged in login order (the Tenant pages them by account id)",
+    meanwhile: "each page of 50 is sorted by login on its own",
+    closes:
+      "plat-git (the directory's members of an org, by login, with a login cursor)",
+  },
+  "comment-reach": {
+    missing:
+      "a comment's reach: how each agent it mentions hears it (main's reach line, interrupt or wake)",
+    meanwhile:
+      "the reach line's choice isn't sent with a comment on a ported page, so runner's default applies",
+    closes: "collab-port (reach on repo's comment write) with runner-server",
+  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }

@@ -320,8 +320,6 @@ export interface ListFilter {
   milestone?: string | undefined;
   author?: string | undefined;
   page?: number | undefined;
-  /** A page past the first, by repo's list cursor. */
-  cursor?: string | undefined;
 }
 /** Target: `/<owner>/<repo>/pulls`. */
 export const repoPullsPath = (repo: string, state?: string | ListFilter) =>

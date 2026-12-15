@@ -227,12 +227,23 @@ function treeFor(viewer: Viewer | undefined, near: Tree | undefined): Tree {
 }
 
 function authHandler(viewer: Viewer | undefined, near: Tree | undefined) {
-  return (object: string, method: string, url: URL): unknown => {
+  return (object: string, method: string, url: URL, body: unknown): unknown => {
     const id = Number(object.slice(1));
     if (method === "GET" && url.pathname === "/") {
       const v = profiles.get(id);
       if (v === undefined) throw notFound();
       return v;
+    }
+    // A profile change and a site administrator's flag, as auth answers them (the account itself).
+    if (method === "PATCH" && url.pathname === "/") {
+      const v = profiles.get(id);
+      if (v === undefined) throw notFound();
+      return { ...v, ...(body as object) };
+    }
+    if (method === "PUT" && url.pathname === "/site-admin") {
+      const v = profiles.get(id);
+      if (v === undefined) throw notFound();
+      return { ...v, ...(body as object) };
     }
     if (method === "GET" && url.pathname === "/agents/helper" && id === MONA)
       return AGENT_KEY;
@@ -321,6 +332,17 @@ function tenantHandler(
 ): unknown {
   const id = Number(object.slice(1));
   const path = method + " " + url.pathname;
+  // A grant, and an invitation, as the owner's Tenant makes them.
+  if (method === "PUT" && url.pathname.startsWith("/reach/access/"))
+    return null;
+  if (path === "POST /reach/invitations")
+    return {
+      ...(body as object),
+      inviteId: 12,
+      invitedBy: MONA,
+      createdAt: 1_700_000_000_000,
+      expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
+    };
   // The org's Tenant, with a base role of read; a person's has none.
   if (path === "GET /")
     return {
@@ -348,6 +370,7 @@ function tenantHandler(
         rest.length > limit && last !== undefined
           ? last.name.toLowerCase()
           : null,
+      count: null,
     } satisfies Directory.ListReposAnswer;
   }
   if (path === "POST /reach/members/which") {
@@ -378,6 +401,7 @@ function tenantHandler(
       members: p.items,
       next: p.next,
       total: asked.length,
+      cursor: null,
     } satisfies Reach.MembersAnswer;
   }
   if (path === "GET /reach/teams" && id === ORG) {

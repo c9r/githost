@@ -119,6 +119,9 @@ const PAGES: readonly (readonly [
   ["/settings/runners/r1", "laptop"],
   ["/orgs/acceptance/settings/runners", "Acceptance"],
   ["/orgs/acceptance/settings/runners/r2", "Acceptance"],
+  ["/settings/agents", "Agents"],
+  ["/settings/agents?new=1", "Agents"],
+  ["/settings/agents?confirm=restore&login=ada/old-bot", "Agents"],
   ["/settings/instance/sign-in?claimed=1", "Instance sign-in"],
   ["/", "Home"],
   ["/repos", "Repositories"],
@@ -755,15 +758,64 @@ void describe("server rendering", () => {
     const open = await get("");
     assert.match(open, /href="\/acceptance\/atlas\/issues\/5"/);
     assert.doesNotMatch(open, /href="\/acceptance\/atlas\/issues\/4"/);
-    // The label menu lists repo's labels, and the milestone menu its milestones.
+    // The label menu lists repo's labels, and the milestone menu its milestones of both states.
     assert.match(open, /v1\.0/);
+    assert.match(open, /v0\.9/);
     assert.match(open, /label=docs/);
+    // Searched, the milestone menu still finds a closed one.
+    assert.match(await get("?milestones_q=0.9"), /v0\.9/);
     const closed = await get("?state=closed");
     assert.match(closed, /href="\/acceptance\/atlas\/issues\/4"/);
     const byAgent = await get("?assignee=ada%2Fbuilder-1");
     assert.match(byAgent, /href="\/acceptance\/atlas\/issues\/5"/);
+    // More people than one directory lookup takes: one batch names them all, the unknown by id.
+    const crowd = await fetch(`${base}/acceptance/atlas/issues?label=crowd`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(crowd.status, 200);
+    assert.match(await crowd.text(), /Crowd 59/);
     const byNoOne = await get("?assignee=nobody-here");
     assert.doesNotMatch(byNoOne, /href="\/acceptance\/atlas\/issues\/5"/);
+  });
+
+  void test("an issue reads repo's page: its body as HTML, comments and events named, and a comment posts", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/issues/5`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(
+      page,
+      /<p>On it: an empty file is zero rows, not an error\.<\/p>/,
+    );
+    assert.match(page, /ada\/builder-1/);
+    // The timeline draws the assignment, and the header counts the open pull requests.
+    assert.match(page, /assigned/);
+    assert.match(
+      page,
+      /<span class="sr-only">, <\/span>2<span class="sr-only"> open<\/span>/,
+    );
+    const pull = await fetch(`${base}/acceptance/atlas/issues/3`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+      redirect: "manual",
+    });
+    assert.equal(pull.status, 301);
+    assert.equal(pull.headers.get("location"), "/acceptance/atlas/pull/3");
+    const posted = await fetch(`${base}/acceptance/atlas/issues/5`, {
+      method: "POST",
+      body: new URLSearchParams({ action: "comment", body: "Thanks @ada" }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.equal(posted.status, 303);
+    assert.match(
+      posted.headers.get("location")!,
+      /done=Comment\+posted.*#issuecomment-52$/,
+    );
   });
 
   void test("a ref picker past its first 100 branches says so, and links them all", async () => {
@@ -831,6 +883,8 @@ void describe("server rendering", () => {
     );
     assert.doesNotMatch(people, /hopper/);
     assert.match(people, />Owner</);
+    // By login, as main lists them.
+    assert.match(people, /acceptance\/scout[\s\S]*>ada<[\s\S]*>grace</);
     const teams = await get("/orgs/acceptance/teams");
     assert.match(teams, /Core/);
     assert.match(teams, /2 members/);
@@ -892,6 +946,70 @@ void describe("server rendering", () => {
       removed.headers.get("location") ?? "",
       /done=laptop\+is\+removed/,
     );
+  });
+
+  void test("the agents pages read and write the owner's agents on auth, and show a new token once", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (path: string, form: Record<string, string>) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const mine = await get("/settings/agents");
+    assert.match(mine, /ada\/builder-1/);
+    assert.match(mine, /Builder/);
+    assert.match(mine, /ada\/old-bot/);
+    // Paging links land on the list.
+    assert.doesNotMatch(mine, /href="[^"]*after=[^"#]*"/);
+    // A post naming another owner's agent acts on none of the viewer's.
+    const crafted = await post("/settings/agents", {
+      action: "revoke",
+      login: "acceptance/builder-1",
+    });
+    assert.equal(crafted.status, 303);
+    assert.match(crafted.headers.get("location") ?? "", /failed=/);
+    // Creating shows its first token in this response, never in a URL.
+    const made = await post("/settings/agents", {
+      action: "create",
+      login: "deployer",
+      name: "",
+    });
+    assert.equal(made.status, 200);
+    const page = await made.text();
+    assert.match(page, /ada\/deployer/);
+    assert.match(page, /ghp_shownonce/);
+    // A name in use is the form's error, as auth refuses it.
+    const taken = await post("/settings/agents", {
+      action: "create",
+      login: "taken",
+      name: "",
+    });
+    assert.equal(taken.status, 200);
+    assert.match(await taken.text(), /That login won(&#39;|')t do/);
+    const revoked = await post("/settings/agents", {
+      action: "revoke",
+      login: "ada/builder-1",
+    });
+    assert.equal(revoked.status, 303);
+    assert.match(
+      revoked.headers.get("location") ?? "",
+      /done=ada%2Fbuilder-1\+is\+revoked/,
+    );
+    // Restoring shows its new token once, too.
+    const restored = await post("/settings/agents", {
+      action: "restore",
+      login: "ada/old-bot",
+    });
+    assert.equal(restored.status, 200);
+    assert.match(await restored.text(), /ghp_shownonce/);
   });
 
   void test("the profile reads and writes the viewer's own Account on auth", async () => {
