@@ -29,6 +29,7 @@ import * as Users from "@githost/rest/users";
 import * as Watches from "@githost/rest/watches";
 import * as NotificationsRest from "@githost/rest/notifications";
 import * as Push from "@githost/rest/push";
+import * as AgentsRest from "@githost/rest/agents";
 import * as DecisionsRest from "@githost/rest/decisions";
 import * as Tags from "@githost/rest/tags";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
@@ -299,6 +300,34 @@ const USER_INBOX_CALLS: readonly (readonly [
     { at: 1 },
   ],
 ];
+
+/** The caller's own agents (user-agents-ops.ts). */
+const USER_AGENTS_CALLS: readonly (readonly [
+  string,
+  string,
+  string,
+  unknown,
+])[] = [
+  ["GET", "/api/v3/user/agents", "/api/v3/user/agents", undefined],
+  [
+    "DELETE",
+    "/api/v3/user/agents/:login",
+    "/api/v3/user/agents/scout",
+    undefined,
+  ],
+  [
+    "POST",
+    "/api/v3/user/agents/:login/restore",
+    "/api/v3/user/agents/scout/restore",
+    undefined,
+  ],
+];
+
+/** A route of the caller's own agents, but creating one (principals-ops.ts). */
+const userAgentsRoute = (key: string): boolean =>
+  /^(GET \/api\/v3\/user\/agents|DELETE \/api\/v3\/user\/agents\/:login|POST \/api\/v3\/user\/agents\/:login\/restore)$/.test(
+    key,
+  );
 
 /** A route of the caller's own Inbox. */
 const userInboxRoute = (path: string): boolean =>
@@ -2278,6 +2307,7 @@ const CASES: readonly Case[] = [
     ...HOOK_CALLS,
     ...ACCOUNT_CALLS,
     ...USER_INBOX_CALLS,
+    ...USER_AGENTS_CALLS,
   ].map(([method, route, path, body]): Case => ({
     method,
     route,
@@ -2501,6 +2531,21 @@ describe("each route's subrequest bound", () => {
     });
   });
 
+  it("the caller's own agents: the caller's 3 and rest's agents BOUNDS", () => {
+    expect(
+      Object.fromEntries(
+        REST_ROUTES.filter((r) => userAgentsRoute(r.method + " " + r.path)).map(
+          (r) => [r.method + " " + r.path, r.subrequests],
+        ),
+      ),
+    ).toEqual({
+      "GET /api/v3/user/agents": 3 + AgentsRest.BOUNDS.listOwnAgents,
+      "DELETE /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.revokeOwnAgent,
+      "POST /api/v3/user/agents/:login/restore":
+        3 + AgentsRest.BOUNDS.restoreOwnAgent,
+    });
+  });
+
   it("the caller's own Inbox: the caller's 3 and rest's push and watches BOUNDS", () => {
     expect(
       Object.fromEntries(
@@ -2538,6 +2583,7 @@ describe("each route's subrequest bound", () => {
             !r.path.startsWith("/api/orgs/") &&
             r.path !== "/api/repos/:repo/teams/:slug" &&
             !userInboxRoute(r.path) &&
+            !userAgentsRoute(r.method + " " + r.path) &&
             !accountRoute(r.method + " " + r.path) &&
             !notificationsRoute(r.path),
         ).map((r) => [r.path, r.subrequests]),

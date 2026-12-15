@@ -37,6 +37,7 @@ import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as InstanceOps from "./rest/instance-ops.ts";
 import * as PushHooksOps from "./rest/pushhooks-ops.ts";
 import * as UserInbox from "./rest/user-inbox-ops.ts";
+import * as UserAgents from "./rest/user-agents-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as OrgPeopleOps from "./rest/org-people-ops.ts";
 import * as RepoTeamGrantOps from "./rest/repo-team-grant-ops.ts";
@@ -385,7 +386,22 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   if (a === "notifications")
     return await routeNotifications(call, routing.request.method, s);
   if (s.length === 2 && a === "user" && b === "agents")
-    return await post(() => PrincipalsOps.postAgent(call, undefined));
+    return routing.request.method === "POST"
+      ? await PrincipalsOps.postAgent(call, undefined)
+      : await get(() => UserAgents.getAgents(call));
+  // One of the caller's own agents (rest/user-agents-ops.ts), by name or `owner%2Fname`.
+  if (s.length === 3 && a === "user" && b === "agents" && c !== undefined)
+    return routing.request.method === "DELETE"
+      ? await UserAgents.deleteAgent(call, c)
+      : notAllowed();
+  if (
+    s.length === 4 &&
+    a === "user" &&
+    b === "agents" &&
+    c !== undefined &&
+    s[3] === "restore"
+  )
+    return await post(() => UserAgents.postRestore(call, c));
   if (s.length === 3 && a === "orgs" && b !== undefined && c === "agents")
     return await post(() => PrincipalsOps.postAgent(call, b));
   const act = s[3];
