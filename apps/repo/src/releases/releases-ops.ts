@@ -183,6 +183,7 @@ function settleTag(
   tag: string,
   target: string,
   draft: boolean,
+  checked: string | undefined,
   now: number,
 ): void {
   const { context } = access;
@@ -190,6 +191,14 @@ function settleTag(
   if (RefsSql.select(context.sql, ref) !== undefined) return;
   const oid = targetTip(context.sql, target) ?? invalid(BAD_TARGET);
   if (draft) return;
+  // The tag went away while can() was asked, which then didn't check creating it: never create a
+  // ref the caller wasn't checked for. They ask again, and that check covers it.
+  if (checked !== ref)
+    throw new HttpError({
+      status: 409,
+      type: "conflict",
+      message: ref + " changed while creating the release; try again",
+    });
   const actor = actorOf(answer);
   const write: Refs.Write = {
     act: answer.act,
@@ -289,18 +298,14 @@ async function createRelease(
   const { context } = access;
   if (!validTag(create.tag)) invalid("tag_name is not a valid tag name");
   const draft = create.draft ?? false;
-  const answer = await writer(
-    access,
-    false,
-    "Release",
-    tagToCreate(context.sql, create.tag, draft),
-  );
+  const checked = tagToCreate(context.sql, create.tag, draft);
+  const answer = await writer(access, false, "Release", checked);
   const actor = actorOf(answer);
   return context.storage.transactionSync(() => {
     if (ReleasesSql.selectRowByTag(context.sql, create.tag) !== undefined)
       invalid(ALREADY_EXISTS);
     const target = create.target ?? context.entity.defaultBranch;
-    settleTag(access, answer, create.tag, target, draft, now);
+    settleTag(access, answer, create.tag, target, draft, checked, now);
     const made = ReleasesSql.insert(context.sql, {
       repoId: context.entity.repoId,
       tag: create.tag,
@@ -331,16 +336,12 @@ async function updateRelease(
     invalid("tag_name is not a valid tag name");
   const before =
     ReleasesSql.selectRow(context.sql, releaseId) ?? notFound("Release");
-  const answer = await writer(
-    access,
-    before.draft !== 0,
-    "Release",
-    tagToCreate(
-      context.sql,
-      patch.tag ?? before.tag,
-      patch.draft ?? before.draft !== 0,
-    ),
+  const checked = tagToCreate(
+    context.sql,
+    patch.tag ?? before.tag,
+    patch.draft ?? before.draft !== 0,
   );
+  const answer = await writer(access, before.draft !== 0, "Release", checked);
   const actor = actorOf(answer);
   return context.storage.transactionSync(() => {
     const current =
@@ -354,7 +355,7 @@ async function updateRelease(
         invalid(ALREADY_EXISTS);
     }
     if (tag !== current.tag || target !== current.target || !draft)
-      settleTag(access, answer, tag, target, draft, now);
+      settleTag(access, answer, tag, target, draft, checked, now);
     const wasDraft = current.draft !== 0;
     const updated =
       ReleasesSql.update(context.sql, releaseId, {
@@ -392,6 +393,13 @@ async function deleteRelease(
     ReleasesActor.enqueueDelete(
       context,
       gone.assetIds.map((id) => assetKey(gone.release.repoId, id)),
+      now,
+    );
+    ReleasesActor.enqueueSettle(
+      context,
+      "release-gone:" + String(releaseId),
+      -gone.bytes,
+      undefined,
       now,
     );
     releaseEvent(context, "releases.deleted", actor, gone.release, now);
@@ -488,6 +496,13 @@ async function deleteAsset(
   context.storage.transactionSync(() => {
     const gone =
       ReleasesSql.deleteAsset(context.sql, assetId) ?? notFound("Asset");
+    ReleasesActor.enqueueSettle(
+      context,
+      "asset-gone:" + String(gone.assetId),
+      -gone.bytes,
+      undefined,
+      now,
+    );
     ReleasesActor.enqueueDelete(
       context,
       [assetKey(gone.repoId, gone.assetId)],
@@ -527,6 +542,19 @@ async function reserveAsset(
   const actor = actorOf(
     await writer(access, before.draft !== 0, "Release", undefined),
   );
+  // The owner's storage plan, as main's storageRoom: refused past it, before anything is written.
+  const repo = context.entity;
+  const held = await context.ports.tenant.reserve(repo.tenantId, {
+    repoId: repo.repoId,
+    bytes: reserve.bytes,
+    use: "release-asset",
+  });
+  if (!held.ok)
+    throw new HttpError({
+      status: 403,
+      type: "over-limit",
+      message: held.message,
+    });
   return context.storage.transactionSync(() => {
     const release =
       ReleasesSql.selectRow(context.sql, releaseId) ?? notFound("Release");
@@ -541,6 +569,13 @@ async function reserveAsset(
         invalid(ALREADY_EXISTS);
       ReleasesSql.deleteAsset(context.sql, same.assetId);
       replaced.push(assetKey(same.repoId, same.assetId));
+      ReleasesActor.enqueueSettle(
+        context,
+        "asset-gone:" + String(same.assetId),
+        -same.bytes,
+        undefined,
+        now,
+      );
     }
     if (ReleasesSql.countAssets(context.sql, releaseId) >= MAX_ASSETS)
       invalid("a release has at most " + String(MAX_ASSETS) + " assets");
@@ -556,6 +591,14 @@ async function reserveAsset(
     });
     ReleasesSql.bump(context.sql, releaseId);
     ReleasesActor.enqueueDelete(context, replaced, now);
+    // Counted while its row exists: the reserve settled as the row goes in.
+    ReleasesActor.enqueueSettle(
+      context,
+      "asset:" + String(asset.assetId),
+      asset.bytes,
+      held.reservationId,
+      now,
+    );
     return { asset, key: assetKey(asset.repoId, asset.assetId) };
   });
 }
