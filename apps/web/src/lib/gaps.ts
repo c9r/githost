@@ -129,16 +129,17 @@ export const GAPS = {
   },
   "admin-principals": {
     missing:
-      "a site administrator's /agents as main had it: every account in the directory by login, with how many repositories each reaches (its home's count)",
+      "every agent in the directory on a site administrator's /agents, by login, with how many repositories each reaches",
     meanwhile:
-      "a site administrator's /agents lists their own Tenant's users and agents, as anyone's does, with every site administrator beside them",
-    closes: "plat-git (each account's repository count in the directory)",
+      "a site administrator's /agents lists every person, with their counts, and only the administrator's own agents",
+    closes:
+      "plat-git (a directory page of agents with their repository counts)",
   },
   "agent-repos": {
     missing:
-      "an agent's repositories with its role in each, across the Tenants it's granted on",
+      "on /agents, which repositories each of the owner's agents writes or reads (main named them); on an agent's page, its repositories for a viewer its home doesn't answer",
     meanwhile:
-      "/agents doesn't say which repositories an agent writes or reads, and an agent's page lists them only to the agent, its chain and its home's owners",
+      "/agents counts each agent's repositories (/feed/agents), and its page lists them to the agent, its chain and its home's owners",
     closes: "plat-git (agent-repos)",
   },
 } as const satisfies Record<
