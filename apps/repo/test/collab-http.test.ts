@@ -1813,6 +1813,10 @@ describe("what agents said, over HTTP", () => {
     expect(await remove(home, 3, by)).toBe(204);
     expect(await remove(home, 4, by)).toBe(204);
     expect(told()).toHaveLength(2);
+    expect(await call(stub, null, "GET", "/statuses/55/1")).toMatchObject({
+      status: 200,
+      body: { text: "", assuming: [], removed: { by: AGENT } },
+    });
     // The copy that arrives after its removal isn't kept.
     await send(stub, mine, "POST", "/statuses", said(4, 7));
     const all = await call(stub, null, "GET", "/statuses");

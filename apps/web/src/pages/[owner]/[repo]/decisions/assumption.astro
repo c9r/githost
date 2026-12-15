@@ -62,10 +62,12 @@ if (data instanceof Response) return data;
 const [answers, status] = data;
 const answered = answers[0];
 if (answered !== undefined) return Astro.redirect(decisionPath(name, answered.path), 303);
-// A status that was removed has no beliefs left to answer; an id is its home's, so the agent has to match.
-const belief = status?.assuming[ref.n - 1];
+// A status that was removed has no words left to answer: the page says so, and takes nothing.
+const removed = status !== undefined && status.removed !== null;
+const belief = removed ? "This was removed" : status?.assuming[ref.n - 1];
 if (status === undefined || belief === undefined) return Astro.rewrite("/404");
 const account = (await namedByIds(await s.directory(), [status.agentId])).agents.get(status.agentId);
+// An id is its home's, so the agent has to match.
 if (account?.login.toLowerCase() !== ref.agent.toLowerCase()) return Astro.rewrite("/404");
 // Its guess can outlive it: what it built is still there, and nobody is there to hear.
 const gone = account.retiredAt !== undefined || account.revoked;
@@ -77,7 +79,7 @@ const { issue } = status;
 const issueFile = issue !== null && "path" in issue && (!("repoId" in issue) || issue.repoId === found.repoId) ? issue.path : undefined;
 const path = answerPath(ref, belief, issueFile);
 const here = assumptionPath(name, ref);
-const canWrite = repo.permissions?.push === true;
+const canWrite = repo.permissions?.push === true && !removed;
 
 let error: string | undefined;
 let last = "";
@@ -86,7 +88,8 @@ if (Astro.request.method === "POST") {
   if (form === null) return new Response("Send the page's form: application/x-www-form-urlencoded or multipart/form-data.\n", { status: 400, headers: { "content-type": "text/plain; charset=utf-8" } });
   const said = becauseOf(String(form.get("said") ?? ""));
   last = said ?? "";
-  if (!canWrite) error = "You can't write to this repository.";
+  if (removed) error = "What it was assuming has been removed.";
+  else if (!canWrite) error = "You can't write to this repository.";
   else if (said === undefined) error = "Write your sentence first.";
   else if (said.length > SAID_MAX) error = `Keep it to ${SAID_MAX} characters: it's ${said.length} now.`;
   else {
@@ -115,7 +118,7 @@ const keptSaid = typeof kept?.content === "string" ? frontValue(frontOf(kept.con
     <header class="stack">
       <Breadcrumbs items={[{ label: "Projects", href: projectsPath(name) }]} />
       <PageHeader title={belief} id="as-h">
-        <span slot="description" class="muted small"><Who name={ref.agent} kind="agent" saidFor={me.name} size={16} /> said it was assuming this <Time at={status.at} />, while on: {status.text}</span>
+        <span slot="description" class="muted small"><Who name={ref.agent} kind="agent" saidFor={me.name} size={16} />{removed ? <> said what it was assuming <Time at={status.at} />, and the words have been removed since.</> : <> said it was assuming this <Time at={status.at} />, while on: {status.text}</>}</span>
       </PageHeader>
     </header>
     {typeof keptSaid === "string" ? (
@@ -133,7 +136,7 @@ const keptSaid = typeof kept?.content === "string" ? frontValue(frontOf(kept.con
             <span id="as-hint" class="hint">A sentence is enough, and so is “that's right”. {gone ? <>{agent} is retired, so it won't hear this; it's here for whoever works on this next.</> : <>{agent} gets it as you wrote it, under your name, and so does everyone it passes it on to.</>} It's kept in <code>{path}</code>{repo.visibility === "public" && <>, and this repository is public, so anyone can read it and what {agent} was assuming</>}.</span>
             <Button type="submit" variant="primary">Send</Button>
           </form>
-        ) : <p class="small muted">An answer is kept in this repository, and you can't write here. Ask an admin for write access.</p>}
+        ) : !removed && <p class="small muted">An answer is kept in this repository, and you can't write here. Ask an admin for write access.</p>}
       </>
     )}
   </article>
