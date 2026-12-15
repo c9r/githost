@@ -22,6 +22,8 @@ import { noEngine } from "./fixtures/engine-fake.ts";
 const OWNER = 11;
 const OTHER = 22;
 const MEMBER = 33;
+/** An agent of OWNER's that owns a repository. */
+const AGENT_OWNED = 44;
 
 interface Fakes {
   readonly calls: string[];
@@ -62,6 +64,7 @@ function fakes(
         teamIds: async () => [],
         expandTeams: async (_t, slugs) => {
           calls.push(`expandTeams ${slugs.join(",")}`);
+          if (slugs.includes("down")) throw new Error("the Tenant is down");
           return slugs.flatMap((slug, i) => {
             const members = teams.get(slug);
             return members === undefined
@@ -121,6 +124,8 @@ let next = 1000;
 async function repo(
   visibility: Repo.Visibility,
   f: Fakes,
+  /** The owner, when not OWNER: an agent's repository, whose payer stays OWNER. */
+  ownerId = OWNER,
 ): Promise<{
   stub: DurableObjectStub<RepoDomain>;
   name: string;
@@ -145,7 +150,7 @@ async function repo(
     },
     body: JSON.stringify({
       repoId,
-      ownerId: OWNER,
+      ownerId,
       tenantId: OWNER,
       name: "web",
       visibility,
@@ -309,6 +314,28 @@ describe("team mentions over HTTP", () => {
       teams: Array.from({ length: 17 }, (_, i) => "t" + String(i)),
     });
     expect(tooMany.status).toBe(400);
+  });
+
+  it("goes ahead without team mentions when they can't be expanded, and asks nothing in an agent's repository", async () => {
+    const f = fakes(new Map([[OWNER, "admin"]]), new Map([["core", [OTHER]]]));
+    const { stub } = await repo("public", f);
+    const down = await call(stub, OWNER, "POST", "/issues", {
+      title: "Ask @acme/down",
+      teams: ["down"],
+    });
+    expect(down.status).toBe(201);
+    const agents = await repo("public", f, AGENT_OWNED);
+    const opened = await call(agents.stub, OWNER, "POST", "/issues", {
+      title: "Ask @bot/core",
+      teams: ["core"],
+    });
+    expect(opened.status).toBe(201);
+    expect(f.calls.filter((c) => c.startsWith("expandTeams"))).toEqual([
+      "expandTeams down",
+    ]);
+    while (await runDurableObjectAlarm(stub));
+    while (await runDurableObjectAlarm(agents.stub));
+    expect(f.told.filter((t) => t.endsWith("team_mention"))).toEqual([]);
   });
 });
 
