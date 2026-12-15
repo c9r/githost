@@ -277,7 +277,8 @@ void describe("deleted repositories (the restore window)", () => {
   void it("hides a deleted one from every read but its owner's list, holds its name, and restores it", async () => {
     const { w, octo } = await fresh();
     const id = await ready(w, octo, "cat");
-    assert.equal(await markDeleted(w, id, 1000, 77), true);
+    // Deleted by its owner: the list names them by login, joined in its one query.
+    assert.equal(await markDeleted(w, id, 1000, octo), true);
     assert.equal(
       await markDeleted(w, id, 2000, 78),
       false,
@@ -303,7 +304,8 @@ void describe("deleted repositories (the restore window)", () => {
         name: "cat",
         createdAt: listed.items[0]?.createdAt,
         deletedAt: 1000,
-        deletedBy: 77,
+        deletedBy: octo,
+        deletedByLogin: "octo",
       },
     ]);
     assert.equal(listed.next, undefined);
