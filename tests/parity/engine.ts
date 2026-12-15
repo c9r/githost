@@ -256,11 +256,9 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1820",
     check:
       "Point-in-time recovery of a repository's or account's object is for administrators only (403), on a full credential.",
-    system: null,
-    status: "missing",
-    how:
-      UNPORTED +
-      "; scripts/backup.ts still calls it, and the system has no other way to recover a corrupted Domain.",
+    system: "apps/api/src/admin/admin-pitr.ts:114",
+    status: "different",
+    how: "Stronger: a person on their own full credential (agents, connectors and tokens 403 first), whom auth's GET /service/site-admin says is one (403); and only api's S(api, admin) opens RepoDomain's and AccountDomain's POST /pitr and /pitr/restart (packages/lib/src/pitr.ts), served before either reads its own state. apps/api/test/admin.test.ts, apps/repo/test/repo-domain.test.ts, apps/auth/test/fixtures/account.ts",
     owner: "plat-record",
   },
   {
@@ -269,9 +267,9 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1822",
     check:
       "Recovery's object is repo or account (400); the old registry is refused with a pointer to D1 time travel.",
-    system: null,
-    status: "missing",
-    how: UNPORTED + ".",
+    system: "apps/api/src/admin/admin-pitr.ts:68",
+    status: "same",
+    how: "",
     owner: "plat-record",
   },
   {
@@ -280,9 +278,9 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1831",
     check:
       "Recovery names a non-empty bookmark or a parseable ISO 8601 time (400).",
-    system: null,
-    status: "missing",
-    how: UNPORTED + ".",
+    system: "apps/api/src/admin/admin-pitr.ts:71",
+    status: "same",
+    how: "",
     owner: "plat-record",
   },
   {
@@ -291,9 +289,9 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1847",
     check:
       "Recovery's repository is owner/name within 200 characters, its account within 100 (400).",
-    system: null,
-    status: "missing",
-    how: UNPORTED + ".",
+    system: "apps/api/src/admin/admin-pitr.ts:80",
+    status: "different",
+    how: "Within 200 and 100 characters (400) as main's; the repository must be owner/name (400). Then the name must be on the directory's primary (404), where main addressed an object by name whether or not one existed. An account may be an agent's owner/name. apps/api/test/admin.test.ts",
     owner: "plat-record",
   },
   {
@@ -302,9 +300,9 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1857",
     check:
       "A recovery the storage refuses (no history, past 30 days) answers 422 with the reason, not 500.",
-    system: null,
-    status: "missing",
-    how: UNPORTED + ".",
+    system: "packages/lib/src/pitr.ts:74",
+    status: "same",
+    how: "",
     owner: "plat-record",
   },
   // ---- POST /api/admin/mirror/sync ----
@@ -315,10 +313,8 @@ const ADMIN: readonly Row[] = [
     check:
       "Syncing D1's read copies is for administrators only, and never a fine-grained token's (403).",
     system: null,
-    status: "missing",
-    how:
-      UNPORTED +
-      "; scripts/system.ts applies D1's migrations at deploy instead, so declining it is likely, with docs/selfhost/deploy.md's step changed.",
+    status: "declined",
+    how: "Nothing to sync: on the system the directory D1 is written directly (packages/directory), not mirrored from writer objects as main's src/mirror-sync.ts copied it, so there are no read copies to bring up to date. A deploy migrates each D1 as scripts/system.ts's migrateSystem does locally. docs/selfhost/deploy.md's step 8 describes main's deploy and stays until main is retired.",
     owner: "plat-record",
   },
   // ---- GET /api/admin/export/accounts ----
