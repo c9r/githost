@@ -2243,6 +2243,49 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toEqual([2]);
   });
 
+  it("searches bodies and comments too, as each update carries them, up to 16,000 characters", async () => {
+    const t = tenantName("org");
+    const withText = (
+      seq: number,
+      number: number,
+      text: string,
+      over: Partial<Reviews.Entry> = {},
+    ): Ingest.StreamEvent => {
+      const e = review(seq, number, over);
+      if (e.type !== "review/upsert") throw new Error("not a review");
+      return { ...e, text };
+    };
+    await deliver(t, orgStream, [
+      withText(2, 1, "The token expires\nSeen on staging too", {
+        kind: "issue",
+        title: "Login fails",
+      }),
+      withText(3, 2, "x ".repeat(8_000) + "zeppelin"),
+      // An older sender sends no text: its title alone is found.
+      review(4, 3, { title: "Quiet one" }),
+    ]);
+    const found = async (q: string): Promise<number[]> =>
+      reviewsOf(
+        await ok(
+          t,
+          "GET",
+          "/reviews?filter=all&state=all&q=" + encodeURIComponent(q),
+          as("member"),
+        ),
+      ).reviews.map((r) => r.number);
+    expect(await found("token")).toEqual([1]);
+    expect(await found("staging login")).toEqual([1]);
+    expect(await found("quiet")).toEqual([3]);
+    // Past 16,000 characters the text isn't kept.
+    expect(await found("zeppelin")).toEqual([]);
+    // A new comment arrives as the item's next update: its words replace the old text's.
+    await deliver(t, orgStream, [
+      withText(5, 1, "The token expires\nFixed by rotating keys"),
+    ]);
+    expect(await found("rotating")).toEqual([1]);
+    expect(await found("staging")).toEqual([]);
+  });
+
   it("lists an invitee's own pending invitations at the org, and no one else's", async () => {
     const t = tenantName("org");
     const mine = await ok(t, "GET", "/reach/invitations", as("stranger"));

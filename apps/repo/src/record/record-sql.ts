@@ -394,11 +394,98 @@ function selectFiles(sql: SqlStorage, q: Record_.FilesQuery): ListedRow[] {
     .toArray();
 }
 
-/** Issue files not in `closed` (the schema's closed state), most recently changed first, at most `limit`. */
 /** The `limit` issue files changed last (record_files_changed), newest first. */
 function selectRecentIssues(sql: SqlStorage, limit: number): ListedRow[] {
   return sql
     .exec<ListedRow & Record<string, SqlStorageValue>>(RECENT_ISSUES, limit)
+    .toArray();
+}
+
+/** `f.project` is `project` or below it: the clause and its arguments (the root's is everything). */
+function underProject(project: string): {
+  readonly where: string;
+  readonly args: (string | number)[];
+} {
+  const under = project === "" ? "" : project + "/";
+  return {
+    where: "(f.project = ? OR substr(f.project, 1, ?) = ?)",
+    args: [project, under.length, under],
+  };
+}
+
+/** A decision is open while its `decided:` is empty (a list's first item read as its value). */
+const OPEN_DECISION =
+  "TRIM(COALESCE(json_extract(f.front, '$.decided[0]'), json_extract(f.front, '$.decided'), '')) = ''";
+
+/**
+ * Decisions in `project` and below, open or decided: open ones newest first, decided ones most
+ * recently decided first (unknown last). At most `limit`.
+ */
+function selectDecisions(
+  sql: SqlStorage,
+  project: string,
+  open: boolean,
+  limit: number,
+): ListedRow[] {
+  const u = underProject(project);
+  return sql
+    .exec<ListedRow & Record<string, SqlStorageValue>>(
+      LISTED +
+        " WHERE f.kind = 'decision' AND " +
+        u.where +
+        (open
+          ? " AND " +
+            OPEN_DECISION +
+            " ORDER BY f.changed_at IS NULL, f.changed_at DESC, f.path"
+          : " AND NOT " +
+            OPEN_DECISION +
+            " ORDER BY f.decided_at IS NULL, f.decided_at DESC, f.path") +
+        " LIMIT ?",
+      ...u.args,
+      limit,
+    )
+    .toArray();
+}
+
+/** How many decisions in `project` and below are open. */
+function countOpenDecisions(sql: SqlStorage, project: string): number {
+  const u = underProject(project);
+  return sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM record_files f WHERE f.kind = 'decision' AND " +
+        u.where +
+        " AND " +
+        OPEN_DECISION,
+      ...u.args,
+    )
+    .one().n;
+}
+
+/**
+ * Open issues in `project` and below that `assignees:` gives `login` (case aside, an "@" allowed),
+ * `state:` not `closed`: newest first, at most `limit`.
+ */
+function selectAssigned(
+  sql: SqlStorage,
+  project: string,
+  login: string,
+  closed: string,
+  limit: number,
+): ListedRow[] {
+  const u = underProject(project);
+  return sql
+    .exec<ListedRow & Record<string, SqlStorageValue>>(
+      LISTED +
+        " WHERE f.kind = 'issue' AND " +
+        u.where +
+        " AND COALESCE(f.state, '') != ? " +
+        "AND EXISTS (SELECT 1 FROM json_each(f.front, '$.assignees') a WHERE lower(ltrim(a.value, '@')) = ?) " +
+        "ORDER BY f.changed_at IS NULL, f.changed_at DESC, f.path LIMIT ?",
+      ...u.args,
+      closed,
+      login.toLowerCase(),
+      limit,
+    )
     .toArray();
 }
 
@@ -578,6 +665,9 @@ export {
   pruneHistory,
   selectListed,
   selectFiles,
+  selectDecisions,
+  countOpenDecisions,
+  selectAssigned,
   selectComments,
   selectRecentIssues,
   RECENT_ISSUES,
