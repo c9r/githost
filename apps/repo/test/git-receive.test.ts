@@ -227,20 +227,24 @@ async function sql<T>(
 }
 
 /**
- * Run the Domain's queue now, its scheduled messages too, an alarm at a time until it's empty: each
- * alarm stops at its subrequest budget (routes.ts ALARM_BUDGETS) and leaves the rest to the next.
+ * Run the Domain's queue now, its scheduled messages too: alarms until nothing is left to claim, as
+ * an alarm stops at the Domain's subrequest budget and the next one carries on. A message that
+ * reschedules itself (ci/dispatch with no runner) is run once.
  */
 async function drain(repoId: number): Promise<void> {
   await runInDurableObject(
     domain(repoId),
     async (instance: RepoDomain, state: DurableObjectState) => {
-      const queued = (): number =>
-        state.storage.sql
-          .exec<{ n: number }>("SELECT count(*) AS n FROM actor_queue")
-          .one().n;
-      for (let i = 0; i < 20 && queued() > 0; i++) {
-        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+      state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+      for (let i = 0; i < 5; i++) {
         await instance.alarm();
+        const due = state.storage.sql
+          .exec<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM actor_queue WHERE claimedAt IS NULL AND scheduled <= ?",
+            Date.now(),
+          )
+          .one().n;
+        if (due === 0) break;
       }
     },
   );

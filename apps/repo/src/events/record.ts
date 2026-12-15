@@ -27,7 +27,7 @@ function recordEvent(
     ReplicationOps.inboxOutbox(context, repo, now),
   );
   // CI triggers on the event as recorded: a push to a branch or tag becomes a pending dispatch.
-  CiDispatchOps.record(context, { ...event, seq }, now);
+  CiDispatchOps.record(context, repo.repoId, { ...event, seq }, now);
   return seq;
 }
 
