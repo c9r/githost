@@ -3787,6 +3787,9 @@ const atlasRelease02 = {
 
 /** An agent of the acceptance org (directory id, past AGENT_IDS): acceptance/scout. */
 const SCOUT = 2 ** 40 + 2;
+/** Made by scout: lookout acts with its role on atlas, and courier is shut out of it. */
+const LOOKOUT = 2 ** 40 + 14;
+const COURIER = 2 ** 40 + 15;
 
 /** A Tenant's answers by its object's name: t1, the acceptance org; t101, ada's home. */
 const TENANTS: Record<
@@ -4016,13 +4019,23 @@ const TENANTS: Record<
                 // A stand-in's cap, to show the line: an owner with no role here (hopper).
                 limitedBy: { accountId: 103, role: null },
               },
+              {
+                accountId: LOOKOUT,
+                role: "write",
+                sources: [{ kind: "maker", maker: SCOUT, role: "write" }],
+                refs: null,
+                paths: null,
+              },
             ]
               .map((p) => ({ limitedBy: null, ...p }))
               .filter(
                 (p) =>
                   url.searchParams.get("affiliation") !== "direct" ||
-                  p.sources.some((x) => x.kind === "direct"),
+                  p.sources.some(
+                    (x) => x.kind === "direct" || x.kind === "maker",
+                  ),
               ),
+            shutOut: [{ accountId: COURIER, maker: SCOUT }],
             next: null,
             trimmed: false,
           });
@@ -4037,9 +4050,13 @@ const TENANTS: Record<
     // A repository admin's direct grants and invitations; nothing is kept.
     if (/^\/reach\/access\/7\/\d+$/.test(url.pathname)) {
       if (method === "DELETE") return new Response(null, { status: 204 });
-      // The grant as it stands now, as the Tenant answers a change.
+      // A PUT answers the grant as it now stands, with the limits it didn't name as they were.
       if (method === "PUT")
-        return json({ role: "write", refs: null, paths: null });
+        return json({
+          refs: null,
+          paths: null,
+          ...(typeof body === "object" ? body : {}),
+        });
     }
     if (method === "POST" && url.pathname === "/reach/invitations")
       return json({

@@ -172,7 +172,11 @@ async function getReach(call: RestCall, agentLogin: string): Promise<Response> {
       ),
     },
     { tenantId },
-    { repos: [repo.id], accounts: [viewer, agent.id, ...chain] },
+    {
+      repos: [repo.id],
+      accounts: [viewer, agent.id, ...chain],
+      chains: TenantClient.Reach.chainsOf([agent.id, ...chain]),
+    },
   );
   const roleOf = (id: number): number =>
     rankOf(roles.find((r) => r.accountId === id)?.role);
