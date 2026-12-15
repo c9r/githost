@@ -44,8 +44,8 @@ githost works on any of them. A push over the limit is refused at Cloudflare's e
 - Node.js 24 (24.15 or later) or 26, the current LTS lines. It runs githost's TypeScript scripts directly.
 - pnpm 12.29.0, the version the repository pins (`packageManager` in package.json). `corepack enable` gives you it, and another pnpm switches to it.
 - Rust, through [rustup](https://rustup.rs), with the WebAssembly target: `rustup target add wasm32-unknown-unknown`. The gateway's git protocol code is Rust compiled to WebAssembly, and it's built on your machine.
-
-You don't need Docker. The engine and CI runner images are built by this repository's GitHub Actions ([images](#container-images)).
+- Docker, running (Docker Desktop or OrbStack). It builds the engine and CI runner images ([Container images](#container-images)).
+- cf, Cloudflare's CLI: the repository's own, `pnpm exec cf`, signed in once as its `githost` profile ([Sign in to Cloudflare](#sign-in-to-cloudflare)).
 
 ## Install
 
@@ -141,21 +141,19 @@ The first run takes a few minutes. A new custom domain needs a minute or two for
 
 `githost.config.jsonc` holds the instance's choices. Edit it and rerun `pnpm selfhost` to apply them.
 
-| Setting              | Flag             | What it is                                                                                                                                                                                     |
-| -------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `host`               | `--host`         | The hostname. Git URLs (`https://<host>/<owner>/<repo>.git`), the web UI and sign-in callbacks all derive from it.                                                                             |
-| `accountId`          | `--account`      | The Cloudflare account.                                                                                                                                                                        |
-| `prefix`             | `--prefix`       | The name prefix for Workers, D1, R2 and queues (default `githost`). A second instance in the same account, such as a staging one, needs its own prefix and its own config file (`--config`).   |
-| `images.from`        | `--images`       | `prebuilt` (default): CI's images. `docker`: build them on your machine with Docker, for a modified engine or runner.                                                                          |
-| `images.source`      | `--image-source` | Where prebuilt images come from (default `ghcr.io/c9r`). If you deploy a fork, point this at your fork's owner, after its own Actions have built them.                                         |
-| `signin`             |                  | Sign-in providers (below).                                                                                                                                                                     |
-| `push.subject`       |                  | A `mailto:` or `https:` address where the browser vendors' push services can reach whoever runs the instance ([Push notifications](push.md)). Default: the instance's origin.                  |
-| `acceptance`         | `--acceptance`   | Turns on the `/acceptance/*` administration interface used by githost's test battery, and prints its token once. Off by default. Without it, those routes answer 404.                          |
-| `rateLimitNamespace` |                  | The anonymous rate limiter's `namespace_id` (default 1001). It must be unique in the account.                                                                                                  |
-| `sourceRepo`         |                  | The repository the docs pages link to as their source and for "Suggest a change", such as your fork's `https://github.com/<you>/githost` (default githost's upstream).                         |
-| `hooks`              |                  | Push hooks (a repository's `.githost/register.ts`): on unless `false`. They run in Dynamic Workers, billed per use ([Deploying](deploy.md#push-hooks-run-in-the-worker-loader-on-by-default)). |
-| `vars`               |                  | The gateway's optional settings, such as `PLANS` ([Deploying](deploy.md#optional-settings)).                                                                                                   |
-| `eventShards`        |                  | No longer used: githost's queues aren't sharded. An instance that had it set drains its shard queues on the next deploy, then you remove it ([Upgrading](upgrading.md#event-shards)).          |
+| Setting              | Flag                     | What it is                                                                                                                                                                                     |
+| -------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `host`               | `--host`                 | The hostname. Git URLs (`https://<host>/<owner>/<repo>.git`), the web UI and sign-in callbacks all derive from it.                                                                             |
+| `accountId`          | `--account`              | The Cloudflare account.                                                                                                                                                                        |
+| `prefix`             | `--prefix`               | The name prefix for Workers, D1, R2 and queues (default `githost`). A second instance in the same account, such as a staging one, needs its own prefix and its own config file (`--config`).   |
+| `signin`             |                          | Sign-in providers (below).                                                                                                                                                                     |
+| `push.subject`       |                          | A `mailto:` or `https:` address where the browser vendors' push services can reach whoever runs the instance ([Push notifications](push.md)). Default: the instance's origin.                  |
+| `acceptance`         | `--acceptance`           | Turns on the `/acceptance/*` administration interface used by githost's test battery, and prints its token once. Off by default. Without it, those routes answer 404.                          |
+| `rateLimitNamespace` | `--rate-limit-namespace` | The anonymous rate limiter's `namespace_id` (default 1001). It must be unique in the account.                                                                                                  |
+| `sourceRepo`         |                          | The repository the docs pages link to as their source and for "Suggest a change", such as your fork's `https://github.com/<you>/githost` (default githost's upstream).                         |
+| `hooks`              |                          | Push hooks (a repository's `.githost/register.ts`): on unless `false`. They run in Dynamic Workers, billed per use ([Deploying](deploy.md#push-hooks-run-in-the-worker-loader-on-by-default)). |
+| `vars`               |                          | The gateway's optional settings, such as `PLANS` ([Deploying](deploy.md#optional-settings)).                                                                                                   |
+| `eventShards`        |                          | No longer used: githost's queues aren't sharded. An instance that had it set drains its shard queues on the next deploy, then you remove it ([Upgrading](upgrading.md#event-shards)).          |
 
 ## Rotating secrets
 
@@ -198,27 +196,9 @@ The gateway's secrets are declared in its `cloudflare.config.ts` (from `apps/gat
 
 ## Container images
 
-The engine (git packing, merges, repacks) and the CI runner run as Cloudflare Containers. A container deployed this way runs only an image from the account's own Cloudflare registry, pinned by digest (Cloudflare's [image management](https://developers.cloudflare.com/containers/platform-details/image-management/) docs). It can't pull from Docker Hub or GitHub's registry directly. So:
+The engine (git packing, merges, repacks) and the CI runner run as Cloudflare Containers. A container deployed this way runs only an image from the account's own Cloudflare registry, pinned by digest (Cloudflare's [image management](https://developers.cloudflare.com/containers/platform-details/image-management/) docs). So `pnpm selfhost` builds each image on your machine with Docker, for `linux/amd64`, pushes it to `registry.cloudflare.com/<account>/<prefix>-{engine,runner}` with short-lived credentials from `cf containers registries credentials generate`, and pins it by digest.
 
-- **GitHub Actions builds the images** ([.github/workflows/images.yml](../../.github/workflows/images.yml)) for `linux/amd64` and publishes them to `ghcr.io/c9r/githost-engine` and `githost-runner`.
-- Each image is tagged `src-<hash>`, a hash of everything its Dockerfile copies at that commit. A commit that doesn't change the engine reuses the engine image built before it, and the image you deploy always matches the code you deploy.
-- **`pnpm selfhost` copies** the image matching your checkout into your account's registry over the registry protocol, with short-lived credentials from `cf containers registries credentials generate`, and pins it by digest. You need no Docker and no GitHub account.
-
-**Private images.** A package in GitHub's registry is private until its owner makes it public. `pnpm selfhost` can still pull it, with a GitHub token that may read it:
-
-1. Push this repository to a GitHub repository of your own, and let its **images** workflow run (Actions tab). It runs on every push to `main` that changes what the images are built from, and you can start it by hand (**Run workflow**). The packages it publishes, `ghcr.io/<owner>/githost-engine` and `githost-runner`, are private.
-2. Create a [personal access token (classic)](https://github.com/settings/tokens/new) with only the **read:packages** scope, as a user who can see those packages. GitHub's registry doesn't take fine-grained tokens.
-3. Run setup with it in the environment, for that run only:
-
-   ```sh
-   GITHOST_GHCR_USER=<your GitHub user> GITHOST_GHCR_TOKEN=ghp_... pnpm selfhost --image-source ghcr.io/<owner>
-   ```
-
-   The token goes only to GitHub's registry, to get a pull token for the two packages, and it's never written anywhere. `GITHOST_GHCR_USER` is the GitHub user the token belongs to; a token without it stops the run. Once the images are in your Cloudflare registry, they stay there: later runs need the token only when an image changed.
-
-**Without a token.** `pnpm selfhost` pulls the images anonymously, which works once the packages are public. When an image can't be read that way and Docker is running (Docker Desktop or OrbStack), it leaves that image to the deploy, which builds it from its Dockerfile for `linux/amd64`. That takes a while the first time, and on Apple silicon longer still, under emulation. With neither, it stops at this step and names both ways on.
-
-If you changed `crates/` yourself, either push your fork and let its Actions build (`--image-source ghcr.io/<you>`), or build on your machine with Docker (`--images docker`). The command warns you if your working tree's engine sources differ from what's committed.
+Each image is tagged `src-<hash>`, a hash of everything its Dockerfile copies at that commit. A deploy whose engine didn't change finds the image already in the registry and builds nothing. The first build takes a while, and longer on Apple silicon, where `linux/amd64` runs under emulation: turn on Rosetta in Docker Desktop's settings.
 
 ## Why a command, not a "Deploy to Cloudflare" button
 
@@ -249,13 +229,12 @@ The dry run and githost's gate check everything that doesn't need a Cloudflare a
 
 - **`cf` against a real account:** creating D1 databases, the bucket, lifecycle rules and queues, and the error codes `pnpm selfhost` reads as "doesn't exist" (`[7404]`, `[10006]`, `[10007]`, `[11000]`) and "R2 isn't enabled" (`[10042]`).
 - **The API token permissions** [listed above](#the-api-token), if you deploy with a token rather than the `githost` profile, as the minimum that works: Cloudflare doesn't document what containers and the registry credentials need, nor whether a custom domain needs DNS Edit and Zone Read beyond Workers Routes Edit. To find out, a later token can leave those two rows out, and the next run shows whether anything fails.
-- **The image copy:** that GitHub's registry hands a pull token for a private package to a classic `read:packages` token sent as Basic credentials to its token endpoint (and serves public packages anonymously), and that Cloudflare's registry accepts the copy (monolithic blob uploads, the manifest type) and runs the result. Until the images are published publicly, a token is needed ([Container images](#container-images)).
-- **The images themselves,** if you build them in your own fork: the workflow and both Dockerfiles.
+- **The images:** both Dockerfiles building for `linux/amd64`, and `docker push` to Cloudflare's registry with the generated credentials.
 - **Secrets through `cf deploy --secrets-file`** on the first deploy, and kept across later deploys that don't pass them.
 - **The custom domain** coming up, and the wait for it before migrating.
 - **The CI sandbox in a Container:** whether bubblewrap starts inside a Cloudflare Container (it needs user namespaces). The runner logs its isolation mode in every job's log. If bubblewrap doesn't start, CI refuses every job until the coming container-as-boundary mode lands. If it does start, that mode never triggers.
 - **Rotating `INTERNAL_SECRET` with containers running:** engine and runner containers started before the rotation may hold the old credential until they stop (the engine after 2 idle minutes, the runner after 5). Watch for refused internal calls in that window.
-- **Container startup** in production: the engine and runner starting from the copied images, reaching the gateway, and `git clone --depth 1` (the engine path) working.
+- **Container startup** in production: the engine and runner starting from the pushed images, reaching the gateway, and `git clone --depth 1` (the engine path) working.
 - **Rollback** with `wrangler rollback` putting back a version whose containers and Durable Objects behave, and point-in-time recovery of D1 and Durable Objects.
 - **Sign-in round-trips** with real GitHub, Google and OIDC providers, beyond the local mock.
 - **What [Deploying](deploy.md) already lists:** subrequest counts against real R2, how the edge delivers a large push body, and the anonymous rate limit.
@@ -275,7 +254,7 @@ A new account's first deploy is best a staging instance: the same code under its
 `pnpm selfhost` checks these too, before it builds or creates anything (step 3 below, **Preflight**), but finding out now saves a run. Before the first deploy, `dig +short staging.example.com` should print nothing, and `dig +short NS example.com` should print two `*.ns.cloudflare.com` names.
 
 - cf's `githost` profile is signed in to that account ([Sign in to Cloudflare](#sign-in-to-cloudflare)), or `CLOUDFLARE_API_TOKEN` holds [the API token](#the-api-token), scoped to that account and the `example.com` zone.
-- The images can be pulled without a token, or Docker is running ([Container images](#container-images)).
+- Docker is running ([Container images](#container-images)).
 - Sign-in: staging has OAuth apps of its own, never production's: a Google client and a GitHub app registered with `https://staging.example.com/signin/google/callback` and `…/signin/github/callback` ([Sign-in](signin.md)), their pairs in `githost-auth.staging.env`.
 
 With `--env staging` the run reads only `githost-auth.staging.env` and keeps staging's keys in `githost-gateway.staging.env`, with its hostname: a run that would use one environment's files for another's host stops and names the file it expected. It saves its settings in a config file of its own, `githost.staging.jsonc` (files named `githost.*.jsonc` are gitignored), so production keeps the default `githost.config.jsonc`. The rate limiter's namespace has to differ from production's (1001 by default) and from every other id in the account, or the two would share counters; 2001 here.

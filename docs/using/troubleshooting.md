@@ -344,8 +344,7 @@ This section is for whoever runs an instance, when `pnpm selfhost` stops with an
 - **"… isn't a release"** (a warning): the checkout isn't on a release tag, so it hasn't passed the acceptance battery. Check out the release it names, unless you mean to deploy this commit.
 - **"…'s nameservers … aren't Cloudflare's"** (a warning): the zone must be on your account and Active for the custom domain. Set the nameservers the dashboard shows (the zone's **Overview**) at your registrar. A partial (CNAME) setup can be fine.
 - **"wrangler isn't logged in"**: run `pnpm exec wrangler login` in `apps/gateway`, or set `CLOUDFLARE_API_TOKEN`.
-- **"no image ghcr.io/…:src-…"**: CI hasn't published the images for this commit yet. Wait for the `images` workflow, or use `--images docker`. On a fork, set `--image-source` to your fork's owner.
-- **"token 401" or "token 403" from ghcr.io**: the packages are private. Set `GITHOST_GHCR_TOKEN` to a classic token with `read:packages`, from a user who can see them ([Container images](../selfhost/index.md#container-images)).
+- **"Docker isn't running"**: the deploy builds the engine and runner images with Docker. Start Docker Desktop (or OrbStack) and rerun.
 - **The command waits for `https://<host>` for minutes**: the custom domain is still being set up. Check in the Cloudflare dashboard (Workers & Pages → githost-gateway → Settings → Domains & Routes) that the domain is active and that no other DNS record already uses the hostname. When it's active, rerun `pnpm selfhost`.
 - **A custom domain error at deploy**: the hostname's zone must be on the same account, and nothing else (a DNS record, another Worker) can already own the hostname.
 - **"account … isn't one this login can use"**: `githost.config.jsonc` names an account your current login can't reach. Log in as the right user, or change `accountId`.
