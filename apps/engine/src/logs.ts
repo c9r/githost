@@ -30,6 +30,9 @@ export interface SizedStream {
   readonly writable: R2Sink<Uint8Array>;
 }
 
+/** R2's error code for a range that starts past the object's end, in its binding's messages. */
+const INVALID_RANGE = "10039";
+
 /** A job log's key: `ci/<repo>/logs/<job id>`. */
 const LOG_KEY = /^ci\/([^/]+)\/logs\/[1-9][0-9]{0,15}$/;
 
@@ -75,11 +78,14 @@ export async function storeLog(
     throw bad(`A log stores 0 to ${String(MAX_LOG)} bytes`);
   // R2 takes a stream of a known length; `sized` checks the bytes match it (workerd's FixedLengthStream).
   const fixed = sized(bytes);
-  const piped = rest.pipeTo(fixed.writable);
-  const stored = await ctx.packs.put(key, fixed.readable, {
-    httpMetadata: { contentType: "text/plain; charset=utf-8" },
-  });
-  await piped;
+  // Both at once: a body shorter or longer than `bytes` fails the pipe and the put together, and
+  // neither rejection is left unhandled.
+  const [stored] = await Promise.all([
+    ctx.packs.put(key, fixed.readable, {
+      httpMetadata: { contentType: "text/plain; charset=utf-8" },
+    }),
+    rest.pipeTo(fixed.writable),
+  ]);
   return Response.json({ key, bytes: stored.size });
 }
 
@@ -103,12 +109,18 @@ export async function logRangeRoute(
   let found: Awaited<ReturnType<R2Bucket["get"]>>;
   try {
     found = await ctx.packs.get(key, { range: { offset: from, length } });
-  } catch {
-    // R2 refuses a range that starts past the object's end.
+  } catch (e) {
+    // R2 refuses a range that starts past the object's end with InvalidRange (10039), which its
+    // binding appends to the message. Anything else is R2 failing, never the log's end.
+    if (e instanceof Error && e.message.includes(INVALID_RANGE))
+      throw new HttpError({
+        status: 416,
+        type: "range",
+        message: `${key} has no byte ${String(from)}`,
+      });
     throw new HttpError({
-      status: 416,
-      type: "range",
-      message: `${key} has no byte ${String(from)}`,
+      status: 502,
+      message: `${key} couldn't be read: ${e instanceof Error ? e.message : String(e)}`,
     });
   }
   if (found === null)
