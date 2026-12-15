@@ -440,7 +440,7 @@ function rowOf(
     body_truncated: f.body_truncated ? 1 : 0,
     branch: f.kind === "decision" ? null : (f.branch ?? null),
     diverged: f.kind === "issue" && f.diverged === true ? 1 : 0,
-    oid: f.oid ?? null,
+    oid: "oid" in f ? f.oid : null,
     added_sha: added.sha,
     added_at: added.at,
     added_by: added.by,
