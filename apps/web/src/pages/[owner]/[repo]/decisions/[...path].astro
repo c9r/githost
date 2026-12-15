@@ -230,7 +230,7 @@ const crumbs = [
       </Flash>
     )}
     {undone && !error && <Flash variant="default" title="Undone." focus>The decision is back as it was.</Flash>}
-    {sent && !error && <Flash variant="success" title="Feedback sent." focus>Added under Feedback in <code>{path}</code>. It's still open.</Flash>}
+    {sent && !error && <Flash variant="success" title="Feedback sent." focus>Added under Feedback in <code>{path}</code>. {open ? "It's still open." : "The answer stands."}</Flash>}
     {handed !== undefined && !error && <Flash variant="success" title={`Handed to ${handed}.`} focus>They decide it now.</Flash>}
 
     {!open && justDecided === undefined && !undone && (
@@ -329,7 +329,7 @@ const crumbs = [
               <input type="hidden" name="base" value={base} />
               <label for="dc-note" class="sr-only">Feedback</label>
               <textarea id="dc-note" name="note" rows="3" required placeholder="Something else…" aria-describedby="dc-note-hint"></textarea>
-              <span id="dc-note-hint" class="hint">Added under Feedback in the file. It stays open.</span>
+              <span id="dc-note-hint" class="hint">Added under Feedback in the file. {open ? "It stays open." : "The answer stands; to change it, or say why, use the boxes above."}</span>
               <Button type="submit">Send feedback</Button>
             </form>
           </details>
