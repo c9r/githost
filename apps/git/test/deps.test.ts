@@ -11,6 +11,7 @@ import { importIssuerKeys, openClaims } from "@githost/lib/claims";
 import type * as Claims from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import type * as Rate from "@githost/lib/ratelimit";
+import { CREDENTIAL_FIXTURES } from "@githost/auth/fixtures/credential";
 import { describe, expect, it } from "vitest";
 import { gitDeps } from "../src/deps.ts";
 import type { GitEnv } from "../src/env.ts";
@@ -277,4 +278,51 @@ describe("git's isolate caches and limiter", () => {
     expect(await deps.admitAnonymous("192.0.2.1")).toBe(false);
     expect(keys).toEqual(["192.0.2.1", "192.0.2.1"]);
   });
+});
+
+/** auth's fixtures for its git caller: what git sends AuthService, and what it gets back. */
+const AUTH_FIXTURES = Object.values(CREDENTIAL_FIXTURES).filter(
+  (f) => f.caller.kind === "service" && f.caller.iss === "git",
+);
+
+describe("auth's contract fixtures for git", () => {
+  it("has some to replay", () => {
+    expect(AUTH_FIXTURES.length).toBeGreaterThan(0);
+  });
+
+  for (const f of AUTH_FIXTURES)
+    it(f.name, async () => {
+      if (f.body === null || !("credential" in f.body))
+        throw new Error("not a service verify");
+      const exp = Date.now() + 60_000;
+      const seal = await sealFor(exp);
+      // A fixture's seal stands for one auth mints; the replay signs a real one in its place.
+      const fixed: unknown = f.answer;
+      const answer =
+        typeof fixed === "object" && fixed !== null && "seal" in fixed
+          ? { ...fixed, seal }
+          : fixed;
+      const seen: Seen[] = [];
+      const deps = gitDeps(env(fakeAuth(seen, f.status, answer)), NO_PACKS);
+      const got = await deps.verify(f.body.credential, f.body.rid);
+
+      expect(seen).toHaveLength(1);
+      expect(new URL(seen[0]?.url ?? "").pathname).toBe(f.path);
+      expect(seen[0]?.body).toEqual(f.body);
+      const bearer = (seen[0]?.authorization ?? "").replace(/^Bearer /, "");
+      const opened = await openClaims(bearer, {
+        keys: KEYS,
+        self: "auth",
+        now: Date.now(),
+      });
+      expect(opened.iss).toBe(f.caller.kind === "service" ? f.caller.iss : "");
+      expect(opened.claims).toEqual({
+        kind: "service",
+        purpose: f.caller.kind === "service" ? f.caller.purpose : "",
+        acting: { kind: "anonymous" },
+      });
+      expect(got).toEqual(
+        f.status === 200 ? { seal, exp } : { refused: "credential" },
+      );
+    });
 });
