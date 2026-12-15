@@ -18,6 +18,7 @@ import type { Action } from "../repo/actions.ts";
 import { allows, can } from "../repo/can.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as RecordNumbers from "../record/record-numbers.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import type * as Issues from "./issues.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
@@ -166,6 +167,162 @@ function versionsOf(
   });
 }
 
+/**
+ * An issues route whose number, or comment id, is an issue file's (record/record-numbers.ts):
+ * undefined when it isn't, and the route is the issues aspect's own.
+ */
+async function routeFile(
+  access: Repo.ContextAccess,
+  { request, url }: Routing<Env>,
+  key: string,
+  params: Readonly<Record<string, string>>,
+  now: number,
+): Promise<Response | undefined> {
+  const onComment = key.includes(" /issues/comments/:commentId");
+  if (onComment) {
+    const id = Parse.numberParam(params, "commentId");
+    if (!RecordNumbers.isFileComment(id)) return undefined;
+    switch (key) {
+      case "GET /issues/comments/:commentId(\\d+)":
+        return json(await RecordNumbers.readComment(access, id));
+      case "PATCH /issues/comments/:commentId(\\d+)": {
+        const { body } = Parse.parseText(await readBody(request));
+        return json(await RecordNumbers.editComment(access, id, body, now));
+      }
+      case "DELETE /issues/comments/:commentId(\\d+)":
+        await RecordNumbers.deleteComment(access, id, now);
+        return noContent();
+      case "GET /issues/comments/:commentId(\\d+)/reactions":
+        await RecordNumbers.readComment(access, id);
+        return json({ items: [], next: null });
+      default:
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: "this comment is a file, which takes no reactions",
+        });
+    }
+  }
+  if (!key.includes(" /issues/:number")) return undefined;
+  const f = RecordNumbers.fileAt(
+    access.context.sql,
+    Parse.numberParam(params, "number"),
+  );
+  if (f === undefined) return undefined;
+  const limit = (): number => Parse.queryLimit(url, DEFAULT_LIMIT);
+  switch (key) {
+    case "GET /issues/:number(\\d+)":
+      return json(await RecordNumbers.read(access, f));
+    case "GET /issues/:number(\\d+)/page":
+      return json(await RecordNumbers.page(access, f, pageParams(url)));
+    case "PATCH /issues/:number(\\d+)": {
+      const { patch } = Parse.parseIssuePatch(await readBody(request));
+      return json(await RecordNumbers.edit(access, f, patch, now));
+    }
+    case "GET /issues/:number(\\d+)/comments": {
+      const last = lastOf(url);
+      return json(
+        await RecordNumbers.comments(
+          access,
+          f,
+          last === undefined
+            ? { offset: Parse.queryAfter(url), limit: limit() }
+            : { last },
+        ),
+      );
+    }
+    case "POST /issues/:number(\\d+)/comments": {
+      const { body, mentions, reach } = Parse.parseText(
+        await readBody(request),
+      );
+      return json(
+        await RecordNumbers.comment(access, f, { body, mentions, reach }, now),
+        201,
+      );
+    }
+    case "GET /issues/:number(\\d+)/timeline":
+      return json(
+        await RecordNumbers.timeline(
+          access,
+          f,
+          Parse.timelineCursor(url, "cursor")?.offset ?? 0,
+          limit(),
+        ),
+      );
+    // What changed in a file is its history, in git: no events of ours, and no reactions.
+    case "GET /issues/:number(\\d+)/events":
+    case "GET /issues/:number(\\d+)/reactions":
+      await RecordNumbers.read(access, f);
+      return json({ items: [], next: null });
+    case "POST /issues/:number(\\d+)/labels":
+    case "DELETE /issues/:number(\\d+)/labels/:name": {
+      const add = request.method === "POST";
+      const names = add
+        ? Parse.parseLabelNames(await readBody(request))
+        : [Parse.param(params, "name")];
+      return json(
+        await RecordNumbers.label(
+          access,
+          f,
+          names,
+          add ? "add" : "remove",
+          now,
+        ),
+      );
+    }
+    case "PUT /issues/:number(\\d+)/labels": {
+      const names = Parse.parseLabelNames(await readBody(request));
+      return json(await RecordNumbers.edit(access, f, { labels: names }, now));
+    }
+    case "POST /issues/:number(\\d+)/assignees":
+    case "DELETE /issues/:number(\\d+)/assignees": {
+      const accounts = Parse.parseAccounts(await readBody(request));
+      const how = request.method === "POST" ? "add" : "remove";
+      return json(
+        await RecordNumbers.change(
+          access,
+          f,
+          { assignees: { accounts, how } },
+          now,
+        ),
+      );
+    }
+    case "POST /issues/:number(\\d+)/cross-references":
+    case "GET /issues/:number(\\d+)/lists":
+      return undefined;
+    default:
+      return RecordNumbers.notOfAFile(
+        f,
+        key.includes("/lock")
+          ? "a file can't be locked"
+          : "a file takes no reactions",
+      );
+  }
+}
+
+/** GET …/page's parameters, checked here (400) and read again by the window. */
+function pageParams(url: URL): Issues.PageParams {
+  return {
+    timelineAfter:
+      Parse.timelineCursor(url, "timeline_after") === undefined
+        ? undefined
+        : (url.searchParams.get("timeline_after") ?? undefined),
+    timelineFrom: Parse.queryInt(url, "timeline_from"),
+  };
+}
+
+/** GET …/comments' `last`: the last N, oldest first, with no page after them. */
+function lastOf(url: URL): number | undefined {
+  const last = Parse.queryInt(url, "last");
+  if (last !== undefined && (last < 1 || last > MAX_PAGE))
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "last must be between 1 and " + String(MAX_PAGE),
+    });
+  return last;
+}
+
 /** Every route of ISSUES_ROUTES: the row, the caller, one op. */
 async function routeIssues(
   access: Repo.ContextAccess,
@@ -186,14 +343,26 @@ async function routeIssues(
   const issueAction = (issues: Action, pulls: Action): Action =>
     actionFor(access, number(), issues, pulls);
 
-  switch (route.method + " " + route.path) {
+  const key = route.method + " " + route.path;
+  const onFile = await routeFile(access, routing, key, params, now);
+  if (onFile !== undefined) return onFile;
+  switch (key) {
     case "GET /issues": {
       await allows(access, "issues:read");
+      const query = Parse.parseIssueQuery(url);
+      if (query.files === true)
+        return json(
+          await RecordNumbers.list(
+            access,
+            query,
+            Parse.queryLimit(url, DEFAULT_LIMIT),
+          ),
+        );
       return json(
         IssuesSql.list(
           sql,
           repoId,
-          Parse.parseIssueQuery(url),
+          query,
           Parse.queryLimit(url, DEFAULT_LIMIT),
         ),
       );
@@ -222,14 +391,12 @@ async function routeIssues(
         issueAction("issues:read", "pulls:read"),
       );
       return json(
-        PullsOps.readIssuePage(access, readerOf(access, answer), number(), {
-          // Checked here (400), read again by the window.
-          timelineAfter:
-            Parse.timelineCursor(url, "timeline_after") === undefined
-              ? undefined
-              : (url.searchParams.get("timeline_after") ?? undefined),
-          timelineFrom: Parse.queryInt(url, "timeline_from"),
-        }),
+        PullsOps.readIssuePage(
+          access,
+          readerOf(access, answer),
+          number(),
+          pageParams(url),
+        ),
       );
     }
     case "GET /issues/:number(\\d+)/lists": {
@@ -367,15 +534,8 @@ async function routeIssues(
     case "GET /issues/:number(\\d+)/comments": {
       await can(access, issueAction("issues:read", "pulls:read"));
       IssuesOps.mustIssue(access, number());
-      // `last`: the last N, oldest first, with no page after them.
-      const last = Parse.queryInt(url, "last");
+      const last = lastOf(url);
       if (last !== undefined) {
-        if (last < 1 || last > MAX_PAGE)
-          throw new HttpError({
-            status: 400,
-            type: "contract",
-            message: "last must be between 1 and " + String(MAX_PAGE),
-          });
         return json({
           items: IssuesSql.selectLastComments(sql, repoId, number(), last),
           next: null,

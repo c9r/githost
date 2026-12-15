@@ -95,7 +95,28 @@ interface IssueDef extends IssueRef {
   readonly author: Repo.Actor;
 }
 
+/**
+ * Whom a value names when no account here is known for it (a commit's author by an address githost
+ * didn't write): no account has this id, so the fronts show GitHub's "ghost".
+ */
+const NOBODY: Repo.AccountId = 0;
+
+/** The file an issue or a comment is, when it's one in the repository's record and not a row here. */
+interface IssueFile {
+  readonly path: string;
+  /** The branch it's on when that isn't the default one; null for the default branch. */
+  readonly branch: string | null;
+  /** Its author as git names them, whether or not they have an account. */
+  readonly author: string | null;
+  /** An issue's assignees as its front matter writes them; those with an account are in `assignees`. */
+  readonly assignees: readonly string[];
+  /** `body` is the start of a longer text: the file has the rest. */
+  readonly truncated: boolean;
+}
+
 interface IssueVal extends IssueDef, Repo.Versioned {
+  /** Absent for an issue that isn't a file (record/record-numbers.ts reads one by its number). */
+  readonly file?: IssueFile | undefined;
   /** True for a pull request's issue part. Its pull fields come from the pulls aspect. */
   readonly isPull: boolean;
   readonly authorRelation: IssueAuthorRelation;
@@ -155,6 +176,8 @@ interface IssueQuery extends Repo.PageParams {
   readonly direction?: "asc" | "desc" | undefined;
   /** Include pull requests (GitHub's issue lists do). */
   readonly pulls?: boolean | undefined;
+  /** Include the issue files that have numbers, for a caller who may read the repository's contents. */
+  readonly files?: boolean | undefined;
 }
 
 interface CommentRef extends Repo.Ref {
@@ -179,6 +202,8 @@ interface ReachMark {
 }
 
 interface CommentVal extends CommentRef, CommentDef, Repo.Versioned {
+  /** Absent for a comment that isn't a file. */
+  readonly file?: IssueFile | undefined;
   readonly authorRelation: IssueAuthorRelation;
   readonly reactions: IssueReactionCounts;
   readonly createdAt: Repo.Millis;
@@ -611,6 +636,7 @@ export type {
   IssueActingFacts as ActingFacts,
   IssueRef as Ref,
   IssueDef as Def,
+  IssueFile as File,
   IssueVal as Val,
   IssueCreate as Create,
   IssuePatch as Patch,
@@ -649,6 +675,7 @@ export type {
   IssueRestore as Restore,
 };
 export {
+  NOBODY,
   MAX_ASSIGNEES,
   MAX_BODY,
   MAX_LABELS,

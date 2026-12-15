@@ -32,6 +32,7 @@ import { repoPage } from "../../../../lib/repo/page";
 import * as IssuesClient from "@githost/repo/issues-client";
 import { issuePath, newIssuePath, plural, pullPath, repoParam } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
+import { issueFilePath } from "../../../../lib/record";
 import { linkedPulls } from "../../../../lib/linked";
 
 const name = repoParam(Astro.params);
@@ -66,7 +67,9 @@ const timelineAfter = timelineCursor(Astro.url.searchParams.get(TIMELINE_AFTER))
 // are any). At most 10.
 const data = await load(Astro, async () => {
   const page = await onRepo(s, "repo issue page", (a) => IssuesClient.page(a, found.repoId, num, timelineAfter === undefined ? {} : { timelineAfter }));
-  if (page.issue.isPull) return null;
+  if (page.issue.isPull) return pullPath(name, num);
+  // An issue file's number: its page is the file's.
+  if (page.issue.file !== undefined) return issueFilePath(name, page.issue.file.path);
   const narrowed = (q: string) => (q === "" ? null : onRepo(s, "repo triage lists", (a) => IssuesClient.readLists(a, found.repoId, num, q, 100)));
   // One read answers both menus for one query: a second only when they're narrowed differently.
   const [byLabel, byOther] = await Promise.all([narrowed(menuQ.labels), menuQ.milestones === menuQ.labels ? null : narrowed(menuQ.milestones)]);
@@ -88,7 +91,7 @@ const data = await load(Astro, async () => {
   };
 });
 if (data instanceof Response) return data;
-if (data === null) return Astro.redirect(pullPath(name, num), 301);
+if (typeof data === "string") return Astro.redirect(data, 302);
 const issue = issueOf(data.page.issue, data.who, data.page.viewer, data.issueHtml);
 const win = windowOf(data.page.timeline, data.who, { origin: Astro.url.origin, here: place, readable: data.readable }, data.html);
 // The menus as the Sidebar reads them: one page each, with repo's totals.

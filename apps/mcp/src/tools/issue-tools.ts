@@ -1,8 +1,8 @@
 // The issue tools (program design/mcp.md, "Issues"): issues, issue, open_issue, update_issue,
 // comment, edit_comment and delete_comment, onto the repository object's issues routes
-// (repo/issues-client.ts) with S(mcp, collab) on the caller's seal. In the target the database
-// issues are the only issues; issue files come back with the record and conversations aspects,
-// and `promote` with them (collab-port, 2026-12-14).
+// (repo/issues-client.ts) with S(mcp, collab) on the caller's seal. An issue file's number works in
+// every one of them, as an issue's does: the Repo answers for it with the same values and the file
+// they came from, which the tools show as `file`.
 //
 // Every tool resolves `owner/name` and the logins it names in one directory batch, then makes one
 // Repo call; a read names the people in its answer with one more batch. The Repo takes and answers
@@ -12,6 +12,7 @@
 // rest's shared shapes when rest's issues area lands (design/mcp.md, "Shared REST composition").
 import { namedByIds, type Named } from "@githost/directory/read";
 import * as InboxClient from "@githost/repo/inbox";
+import { NOBODY } from "@githost/repo/issues";
 import type * as Issues from "@githost/repo/issues";
 import * as IssuesClient from "@githost/repo/issues-client";
 import {
@@ -54,6 +55,31 @@ function issueIds(issue: Issues.Val): number[] {
   ];
 }
 
+/** Whom a value names: their login, or for a file's author with no account here, git's name. */
+function authorOf(
+  named: Named,
+  v: {
+    readonly author: { readonly accountId: number };
+    readonly file?: Issues.File | undefined;
+  },
+): string | null {
+  return v.author.accountId === NOBODY
+    ? (v.file?.author ?? null)
+    : loginOf(named, v.author.accountId);
+}
+
+/** The file a value is, and whether its text here is cut short (`read_file` has the rest). */
+const fileView = (
+  file: Issues.File | undefined,
+): Readonly<Record<string, unknown>> =>
+  file === undefined
+    ? {}
+    : {
+        file: file.path,
+        ...(file.branch === null ? {} : { branch: file.branch }),
+        ...(file.truncated ? { truncated: true } : {}),
+      };
+
 function issueView(
   issue: Issues.Val,
   named: Named,
@@ -65,8 +91,10 @@ function issueView(
     state: issue.state,
     state_reason: issue.stateReason,
     pull_request: issue.isPull,
-    author: loginOf(named, issue.author.accountId),
-    assignees: issue.assignees.map((id) => loginOf(named, id)),
+    author: authorOf(named, issue),
+    // As the file writes them, so one with no account here is still named.
+    assignees:
+      issue.file?.assignees ?? issue.assignees.map((id) => loginOf(named, id)),
     labels: issue.labels.map((l) => l.name),
     milestone: issue.milestone?.title ?? null,
     locked: issue.locked,
@@ -76,6 +104,7 @@ function issueView(
     closed_at: iso(issue.closedAt),
     closed_by: loginOf(named, issue.closedBy?.accountId ?? null),
     url: page,
+    ...fileView(issue.file),
   };
 }
 
@@ -85,10 +114,11 @@ function commentView(
 ): Record<string, unknown> {
   return {
     id: c.commentId,
-    author: loginOf(named, c.author.accountId),
+    author: authorOf(named, c),
     body: c.body,
     created_at: iso(c.createdAt),
     updated_at: iso(c.updatedAt),
+    ...fileView(c.file),
   };
 }
 
@@ -119,7 +149,7 @@ const issues: Tool = {
   name: "issues",
   title: "List issues",
   description:
-    "Issues in a repository, open ones by default, newest first, with open and closed counts. Pull requests are left out.",
+    "Issues in a repository, open ones by default, newest first, with open and closed counts. An issue kept as a file names it (`file`). Pull requests are left out.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -191,6 +221,7 @@ const issues: Tool = {
         sort,
         labels,
         assignee: who,
+        files: true,
         cursor: str(a, "cursor"),
         limit: limit ?? 30,
       }),
@@ -259,7 +290,12 @@ const issue: Tool = {
             subjects: [
               {
                 repoId,
-                type: page.issue.isPull ? "PullRequest" : "Issue",
+                // A file's news is its own kind (repo/notify-record.ts).
+                type: page.issue.isPull
+                  ? "PullRequest"
+                  : page.issue.file === undefined
+                    ? "Issue"
+                    : "File",
                 number,
                 path: null,
               },
