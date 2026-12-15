@@ -518,10 +518,12 @@ mkdirSync(instanceDir, { recursive: true });
 const instanceFile = join(instanceDir, "instance.json");
 writeFileSync(instanceFile, JSON.stringify(instance, null, 2) + "\n");
 say(`  ${relative(root, instanceFile)}`);
-for (const w of WORKERS)
+for (const w of WORKERS) {
+  const names = Object.keys(secretsByRole.get(w.role) ?? {});
   say(
-    `  ${workerName(w.role)}${HOSTS[w.role] !== undefined ? ` (${HOSTS[w.role]}${w.www === true ? `, www.${HOSTS[w.role]}` : ""})` : ""}: secrets ${Object.keys(secretsByRole.get(w.role) ?? {}).join(", ") || "none"}`,
+    `  ${workerName(w.role)}${HOSTS[w.role] !== undefined ? ` (${HOSTS[w.role]}${w.www === true ? `, www.${HOSTS[w.role]}` : ""})` : ""}: secrets ${names.length > 0 ? names.join(", ") : "none"}`,
   );
+}
 
 // Leaves first: each Worker after every Worker it binds in production.
 const order: Role[] = [];
