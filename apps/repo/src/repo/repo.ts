@@ -110,6 +110,10 @@ interface RepoView {
   readonly repo: RepoVal;
   /** null for an anonymous caller. */
   readonly permission: RepoPermission | null;
+  /** No ref yet: GitHub's default_branch is null until the first push. */
+  readonly empty: boolean;
+  /** The protected ref patterns, in the order they were protected (our `protected_refs`). */
+  readonly protectedRefs: readonly string[];
 }
 
 /** PATCH / takes any of these. */

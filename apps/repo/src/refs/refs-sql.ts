@@ -34,7 +34,11 @@ function selectRef(sql: SqlStorage, name: string): Refs.Val | undefined {
     .toArray()[0];
 }
 
-/** Refs by name, after `after`, at most `limit`. */
+/** Whether the repository has any ref yet: an empty one answers default_branch null (GitHub's). */
+function hasRefs(sql: SqlStorage): boolean {
+  return sql.exec("SELECT 1 FROM refs LIMIT 1").toArray().length > 0;
+}
+
 /** The highest code point: `prefix + TOP` bounds every name that starts with `prefix` (BINARY order). */
 const TOP = "\u{10FFFF}";
 
@@ -179,6 +183,7 @@ export type { RefRow as Row, RefLogRow as LogRow };
 export {
   refsMigrations as migrations,
   selectRef as select,
+  hasRefs,
   selectRefs as selectMany,
   countRefs as count,
   applyRefCommands as apply,
