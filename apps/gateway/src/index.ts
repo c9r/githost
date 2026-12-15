@@ -6,7 +6,7 @@ import type {
 import { BINDINGS } from "./bindings";
 import { DEAD_BATCH, deadConsumer } from "./events/dead";
 import { answerStranger } from "./auth/strangers";
-import { CLIENT_IP_HEADER, clientKey } from "./auth/client";
+import { CLIENT_IP_HEADER, clientKey, withinAnonLimit } from "./auth/client";
 import { type Env, json, publicOrigin, repoStub, accountStub } from "./env";
 import { isJsonObject, type JsonObject, parseJson } from "./json";
 import { prewarm } from "./prewarm";
@@ -710,19 +710,16 @@ export default handler;
 /**
  * A signed-out page view of a public repository (apps/web's middleware, once per page): the client
  * address's page-view limit, on the anonymous limiter under its own key (one call). 204 within it,
- * 429 with Retry-After past it; no address (local development) or no binding isn't limited.
+ * 429 with Retry-After past it; no address (local development) isn't limited.
  */
 async function anonymousPageView(
   env: Env,
   ip: string | null,
 ): Promise<Response> {
   const ok =
-    ip === null || ip === "" || env.AnonLimiter === undefined
+    ip === null || ip === ""
       ? true
-      : await env.AnonLimiter.limit({ key: `page:${clientKey(ip)}` }).then(
-          (r) => r.success,
-          () => true,
-        );
+      : await withinAnonLimit(env, `page:${clientKey(ip)}`);
   if (ok) return new Response(null, { status: 204 });
   return new Response(
     JSON.stringify({

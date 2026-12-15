@@ -23,6 +23,7 @@
 import { validLogin } from "../accounts/names";
 import { SESSION_MS } from "../accounts/tokens";
 import { authenticate } from "../auth/authorize";
+import { withinAnonLimit } from "../auth/client";
 import {
   cookie,
   HOST_SESSION_COOKIE,
@@ -158,7 +159,7 @@ async function signInLink(
   url: URL,
   origin: string,
 ): Promise<Response> {
-  if (!(await allowed(env, `signin:${clientIp(req)}`)))
+  if (!(await withinAnonLimit(env, `signin:${clientIp(req)}`)))
     return redirect(errorPage("account", "busy"));
   const code = (url.searchParams.get("code") ?? "").slice(0, 200);
   const l =
@@ -348,7 +349,7 @@ async function start(
   }
   // Every instance may have strangers on it: starts are limited per address, like any anonymous
   // caller (the AnonLimiter binding, accounts/ratelimit.ts), so nobody can churn flows or guess claims.
-  if (!(await allowed(env, `signin:${clientIp(req)}`)))
+  if (!(await withinAnonLimit(env, `signin:${clientIp(req)}`)))
     return redirect(errorPage(intent, "busy"));
   let claimHash: string | undefined;
   if (intent === "claim") {
@@ -570,7 +571,7 @@ async function join(
   // Sign-ups are limited per address too (every attempt counts, valid or not). Each account also
   // needs an identity not yet linked, so this caps how fast one address can try. 429, with the username page saying to try again later;
   // the pending cookie stays, so resubmitting the form later works.
-  if (!(await allowed(env, `signup:${clientIp(req)}`)))
+  if (!(await withinAnonLimit(env, `signup:${clientIp(req)}`)))
     return busyJoin(env, origin, back("busy"));
   if (!validLogin(login)) return redirect(back("invalid"));
   if (claimHash !== undefined && !(await claimCurrent(env, claimHash)))
@@ -611,15 +612,6 @@ async function join(
 
 const clientIp = (req: Request) =>
   req.headers.get("cf-connecting-ip") ?? "local";
-
-/** Under the per-address limit (AnonLimiter)? A limiter that fails lets the request through, as authorize.ts does. */
-const allowed = (env: Env, key: string): Promise<boolean> =>
-  env.AnonLimiter !== undefined
-    ? env.AnonLimiter.limit({ key }).then(
-        (r) => r.success,
-        () => true,
-      )
-    : Promise.resolve(true);
 
 /** The username page with its "too many" notice, as a 429 (one WebService call; a plain 429 without the web UI). */
 async function busyJoin(
