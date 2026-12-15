@@ -4,6 +4,7 @@
 // Tenant's own (tenant/reach, tenant/usage), so nothing is translated.
 import type * as Ingest from "../tenant/ingest/ingest.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
+import type * as Status from "../tenant/status/status.ts";
 import type * as Usage from "../tenant/usage/usage.ts";
 import type * as Repo from "./repo.ts";
 
@@ -76,6 +77,15 @@ interface TenantPort {
     tenantId: Repo.AccountId,
     body: Ingest.DeliverBody,
   ): Promise<Ingest.DeliverAnswer>;
+  /**
+   * `DELETE /statuses/:id` at the agent's home: its status, which named an issue here, is removed by
+   * someone this repository lets delete comments. Nothing where the home has no such status.
+   */
+  removeStatus(
+    homeId: Repo.AccountId,
+    statusId: number,
+    body: Status.RemovedFrom,
+  ): Promise<void>;
   /** `DELETE /directory/repos/:repoId`. 204 also when already gone. */
   unlist(tenantId: Repo.AccountId, repoId: number): Promise<void>;
   /**

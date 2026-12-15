@@ -2846,7 +2846,10 @@ const CASES: readonly Case[] = [
         },
       });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
-      expect(r.body).toEqual(SAID);
+      expect(r.body).toEqual({
+        ...SAID,
+        readers: "Anyone can read it, because acceptance/pin is public.",
+      });
       expect(
         w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
       ).toEqual({
@@ -2886,6 +2889,65 @@ const CASES: readonly Case[] = [
           ? [{ agent: "mona/scout", status: SAID }]
           : [SAID],
       );
+      return w;
+    },
+  })),
+  {
+    method: "GET",
+    route: "/api/v3/repos/:owner/:repo/agent-statuses",
+    name: "what agents said about an issue, one of them removed",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "GET", PIN_ + "/agent-statuses?issue=7", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toEqual([
+        {
+          id: 4,
+          at: "2026-12-03T00:00:00.000Z",
+          agent: "mona/scout",
+          text: "",
+          issue: { number: 7 },
+          assuming: [],
+          removed: { by: "mona", at: "2026-12-04T00:00:00.000Z" },
+        },
+      ]);
+      expect(r.headers.get("link")).toContain("before=4");
+      expect(w.sent.some((s) => s.path === "/statuses?number=7&limit=30")).toBe(
+        true,
+      );
+      return w;
+    },
+  },
+  ...(
+    [
+      [
+        "/api/v3/users/:agent/statuses/:id",
+        "/api/v3/users/mona/scout/statuses/4",
+        "/statuses/4",
+      ],
+      [
+        "/api/v3/repos/:owner/:repo/agent-statuses/:agent/:id",
+        PIN_ + "/agent-statuses/mona%2Fscout/4",
+        "/statuses/101/4",
+      ],
+    ] as const
+  ).map(([route, path, sent]): Case => ({
+    method: "DELETE",
+    route,
+    name: "a status removed",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "DELETE", path, {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(204);
+      expect(
+        w.sent.filter((s) => s.method === "DELETE").map((s) => s.path),
+      ).toEqual([sent]);
       return w;
     },
   })),

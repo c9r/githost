@@ -43,7 +43,7 @@ import {
   stopAgent,
   transcript,
 } from "./supervisor-tools.ts";
-import { status, statuses } from "./status-tools.ts";
+import { removeStatus, status, statuses } from "./status-tools.ts";
 import type { Tool } from "./tool.ts";
 import {
   compare,
@@ -76,6 +76,7 @@ import { unwatch, watch } from "./watch-tools.ts";
 /** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
 const AGENT_TOOLS: readonly Tool[] = [
   status,
+  removeStatus,
   issues,
   issue,
   openIssue,

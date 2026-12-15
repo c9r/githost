@@ -153,6 +153,11 @@ function fakes(
           acked: b.events.at(-1)?.seq ?? 0,
           refused: [],
         }),
+        removeStatus: async (homeId, statusId, from) => {
+          calls.push(
+            `removeStatus ${String(homeId)}/${String(statusId)} r${String(from.repoId)} by ${String(from.by)}`,
+          );
+        },
         unlist: async (_t, repoId) => {
           calls.push(`unlist ${String(repoId)}`);
         },
@@ -1630,6 +1635,186 @@ describe("merge routes for someone who can't read", () => {
       (await call(stub, OWNER, "GET", "/pulls/999/merge")).body,
     ).toMatchObject({
       message: "pull request 999 not found",
+    });
+  });
+});
+
+describe("what agents said, over HTTP", () => {
+  const AGENT = 2 ** 40 + 7;
+  const STRANGE = 2 ** 40 + 8;
+  const HOME = 55;
+  const agent = async (
+    id: number,
+    issues: "read" | "write" = "write",
+  ): Promise<Record<string, string>> => ({
+    Authorization:
+      "Bearer " +
+      (await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          ...user(id),
+          kind: "agent",
+          login: "mona/a" + String(id),
+          owner: HOME,
+          chain: [HOME],
+          grantVersion: 0,
+          token: {
+            id: "t1",
+            scopes: { issues },
+            repos: "all",
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            agentsOrg: null,
+          },
+        },
+      })),
+    "Content-Type": "application/json",
+  });
+  const said = (statusId: number, number: number, homeId = HOME) => ({
+    homeId,
+    statusId,
+    at: statusId * 10,
+    text: "On " + String(number),
+    issue: { number },
+    assuming: ["Not checked"],
+  });
+  const send = async (
+    stub: DurableObjectStub<RepoDomain>,
+    headers: Record<string, string>,
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<{ status: number; body: unknown }> => {
+    const res = await stub.fetch("https://repo" + path, {
+      method,
+      headers,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await res.text();
+    const parsed: unknown = text === "" ? null : JSON.parse(text);
+    return { status: res.status, body: parsed };
+  };
+  const texts = async (
+    stub: DurableObjectStub<RepoDomain>,
+    who: number | null,
+    q: string,
+  ): Promise<unknown> => {
+    const r = await call(stub, who, "GET", "/statuses" + q);
+    if (r.status !== 200) return r.status;
+    const list: unknown = Reflect.get(Object(r.body), "statuses");
+    if (!Array.isArray(list)) throw new Error("not a statuses answer");
+    return list.map((x): unknown => Reflect.get(Object(x), "text"));
+  };
+
+  it("keeps one from an agent with a role here and issues:write, for whoever reads the issues", async () => {
+    const f = fakes(new Map([[AGENT, "write"]]));
+    const { stub } = await repo("public", f);
+    const mine = await agent(AGENT);
+    const kept = await send(stub, mine, "POST", "/statuses", said(1, 7));
+    expect(kept).toEqual({ status: 201, body: { visibility: "public" } });
+    // Again, as a retry would: kept once.
+    await send(stub, mine, "POST", "/statuses", said(1, 7));
+    await send(stub, mine, "POST", "/statuses", said(2, 8));
+    expect(await texts(stub, null, "")).toEqual(["On 8", "On 7"]);
+    expect(await texts(stub, null, "?number=7")).toEqual(["On 7"]);
+    expect(await texts(stub, null, "?newest=true")).toEqual(["On 8"]);
+    expect(await texts(stub, null, "?agentId=" + String(AGENT))).toEqual([
+      "On 8",
+      "On 7",
+    ]);
+    const refusal = async (
+      headers: Record<string, string>,
+      body: unknown,
+    ): Promise<unknown> => {
+      const r = await send(stub, headers, "POST", "/statuses", body);
+      return [r.status, Reflect.get(Object(r.body), "type")];
+    };
+    // A public repository's readers may comment; a stranger's agent still isn't one of those here.
+    expect(await refusal(await agent(STRANGE), said(1, 7))).toEqual([
+      403,
+      "no-role",
+    ]);
+    expect(await refusal(await agent(AGENT, "read"), said(3, 7))).toEqual([
+      403,
+      "forbidden",
+    ]);
+    expect(await refusal(mine, said(3, 7, 56))).toEqual([403, "not-an-agent"]);
+    expect(
+      await refusal(
+        { ...(await as(OWNER)), "Content-Type": "application/json" },
+        said(3, 7),
+      ),
+    ).toEqual([403, "not-an-agent"]);
+    expect(await texts(stub, null, "")).toEqual(["On 8", "On 7"]);
+  });
+
+  it("is read only by those who read the repository, as they stand", async () => {
+    const roles = new Map<number, Reach.RoleAnswer["role"]>([
+      [AGENT, "write"],
+      [MEMBER, "read"],
+    ]);
+    const { stub } = await repo("private", fakes(roles));
+    await send(stub, await agent(AGENT), "POST", "/statuses", said(1, 7));
+    expect(await texts(stub, MEMBER, "")).toEqual(["On 7"]);
+    expect(await texts(stub, OTHER, "")).toBe(404);
+    expect(await texts(stub, null, "")).toBe(404);
+  });
+
+  it("is removed by its agent or triage, at the home first, its place kept; from the home, before or after it arrives", async () => {
+    const f = fakes(
+      new Map([
+        [AGENT, "write"],
+        [STRANGE, "read"],
+        [MEMBER, "triage"],
+      ]),
+    );
+    const { stub, repoId } = await repo("public", f);
+    const mine = await agent(AGENT);
+    for (const id of [1, 2, 3])
+      await send(stub, mine, "POST", "/statuses", said(id, 7));
+    const remove = async (
+      headers: Record<string, string>,
+      id: number,
+      q = "",
+    ): Promise<number> =>
+      (await send(stub, headers, "DELETE", `/statuses/55/${String(id)}${q}`))
+        .status;
+    expect(await remove(await agent(STRANGE), 1)).toBe(403);
+    expect(await remove(mine, 9)).toBe(404);
+    expect(await remove(mine, 1)).toBe(204);
+    expect(await remove(await as(MEMBER), 2)).toBe(204);
+    const told = () => f.calls.filter((c) => c.startsWith("removeStatus"));
+    expect(told()).toEqual([
+      `removeStatus 55/1 r${String(repoId)} by ${String(AGENT)}`,
+      `removeStatus 55/2 r${String(repoId)} by ${String(MEMBER)}`,
+    ]);
+    // Again: nothing to do.
+    expect(await remove(mine, 2)).toBe(204);
+    const home = {
+      Authorization:
+        "Bearer " +
+        (await testSeal({
+          iss: "repo",
+          key: TEST_KEYS.repoPrivate,
+          sub: { kind: "service", purpose: "status", anonymous: true },
+        })),
+    };
+    const by = `?by=55&agentId=${String(AGENT)}`;
+    expect(await remove(home, 3, by)).toBe(204);
+    expect(await remove(home, 4, by)).toBe(204);
+    expect(told()).toHaveLength(2);
+    // The copy that arrives after its removal isn't kept.
+    await send(stub, mine, "POST", "/statuses", said(4, 7));
+    const all = await call(stub, null, "GET", "/statuses");
+    expect(all.body).toMatchObject({
+      statuses: [
+        { statusId: 4, text: "", issue: null, removed: { by: 55 } },
+        { statusId: 3, text: "", assuming: [], removed: { by: 55 } },
+        { statusId: 2, text: "", removed: { by: MEMBER } },
+        { statusId: 1, text: "", removed: { by: AGENT } },
+      ],
     });
   });
 });

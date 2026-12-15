@@ -29,7 +29,18 @@ interface StatusDef {
   readonly assuming: readonly string[];
 }
 
-/** A status as kept. It never changes. */
+/** Who removed a status, and when. */
+interface StatusRemoved {
+  readonly by: number;
+  readonly at: number;
+}
+
+/** A removal judged by the repository whose issue the status named. */
+interface StatusRemovedFrom extends StatusRemoved {
+  readonly repoId: number;
+}
+
+/** A status as kept. It never changes; removed, its words are gone and the rest stays. */
 interface StatusVal extends StatusDef {
   /** Unique at this Tenant, so a status is named by its agent (whose owner says which) and its id. */
   readonly id: number;
@@ -37,6 +48,8 @@ interface StatusVal extends StatusDef {
   readonly agentId: number;
   /** The session it spoke in, when its credential was that session's own; else null. */
   readonly session: string | null;
+  /** Set once it's removed: `text` and `assuming` are then empty. */
+  readonly removed: StatusRemoved | null;
 }
 
 /** Whose statuses: one agent's, those of the agents one account made, or every agent's here. */
@@ -118,6 +131,8 @@ export type {
   StatusNamed as Named,
   StatusIssue as Issue,
   StatusDef as Def,
+  StatusRemoved as Removed,
+  StatusRemovedFrom as RemovedFrom,
   StatusVal as Val,
   StatusOf as Of,
   StatusListQuery as ListQuery,

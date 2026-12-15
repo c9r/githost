@@ -166,6 +166,7 @@ async function world(): Promise<World> {
         settle: () => Promise.resolve(),
         deliver: (_t, b) =>
           Promise.resolve({ acked: b.events.at(-1)?.seq ?? 0, refused: [] }),
+        removeStatus: () => Promise.resolve(),
         unlist: () => Promise.resolve(),
         usage: () =>
           Promise.resolve({

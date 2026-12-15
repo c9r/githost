@@ -5,7 +5,7 @@
  * wrote it, and one sentence of yours. The sentence becomes a decision file in this repository,
  * committed as you, and githost takes it to the agent, as it does the answer to a question. From then
  * on this address leads to that file's page, which says who has been told and what they said back.
- * Only whoever the agent answers to reads what it was assuming; to anyone else there's no such page.
+ * Whoever can read the status can read this (docs/api/statuses.md); to anyone else there's no such page.
  */
 import Layout from "../../../../layouts/Layout.astro";
 import Breadcrumbs from "../../../../components/Breadcrumbs.astro";
@@ -14,8 +14,10 @@ import Flash from "../../../../components/Flash.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
+import { agentsByLogins } from "@githost/directory/read";
 import * as AnswersClient from "@githost/repo/answers-client";
 import * as CommitsClient from "@githost/repo/commits-client";
+import * as SaidClient from "@githost/repo/said-client";
 import * as Tenant from "@githost/repo/tenant";
 import { becauseOf, frontOf, frontValue } from "@githost/lib/front-matter";
 import { HttpError } from "@githost/lib/http-error";
@@ -35,33 +37,41 @@ const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const repo = found.detail;
 
-// Whose agent it is decides where its statuses are: the viewer's own, or this repository's owner's.
-const home = ref.agent.slice(0, ref.agent.indexOf("/")).toLowerCase();
-const tenantId = home === me.name.toLowerCase() ? s.viewerId : home === repo.owner.toLowerCase() ? found.view.repo.ownerId : undefined;
-if (tenantId === undefined) return Astro.rewrite("/404");
+const agentAccount = (await agentsByLogins(await s.directory(), [ref.agent])).get(ref.agent.toLowerCase());
+if (agentAccount === undefined || agentAccount.ownerId === null) return Astro.rewrite("/404");
+const homeId = agentAccount.ownerId;
 const { TenantDomain } = await s.env();
-// The repository, then what was said here to this belief (1) and the status it's in (1), together; a
-// post adds the commit, and the page after it reads the file that commit made (1).
+/** Undefined where this viewer can't read it, or it isn't there. */
+const unread = (e: unknown): undefined => {
+  if (e instanceof HttpError && (e.status === 403 || e.status === 404)) return undefined;
+  throw e;
+};
+/** The status: this repository's copy where it named an issue here (1), else from the agent's home (1). */
+const readStatus = async () =>
+  (await onRepo(s, "repo status", (a) => SaidClient.get(a, found.repoId, { homeId, statusId: ref.status })).catch(unread)) ??
+  (await s.withSeal((on) => {
+    s.budget.spend("tenant status");
+    return Tenant.status({ TenantDomain, token: on ?? undefined }, { tenantId: homeId }, ref.status);
+  }).catch(unread));
+// The repository, the agent (1), then what was said here to this belief (1) and the status it's in
+// (1 or 2), together; a post adds the commit, and the page after it reads the file that commit made (1).
 const data = await load(Astro, () =>
-  Promise.all([
-    onRepo(s, "repo answers", (a) => AnswersClient.about(a, found.repoId, [beliefKey(ref)])),
-    s.withSeal((on) => {
-      s.budget.spend("tenant status");
-      return Tenant.status({ TenantDomain, token: on ?? undefined }, { tenantId }, ref.status);
-    }),
-  ]),
+  Promise.all([onRepo(s, "repo answers", (a) => AnswersClient.about(a, found.repoId, [beliefKey(ref)])), readStatus()]),
 );
 if (data instanceof Response) return data;
 const [answers, status] = data;
-const belief = status.assuming[ref.n - 1];
-if (belief === undefined) return Astro.rewrite("/404");
 const answered = answers[0];
 if (answered !== undefined) return Astro.redirect(decisionPath(name, answered.path), 303);
+// A status that was removed has no beliefs left to answer; an id is its home's, so the agent has to match.
+const belief = status?.agentId === agentAccount.id ? status.assuming[ref.n - 1] : undefined;
+if (status === undefined || belief === undefined) return Astro.rewrite("/404");
 
 const agent = agentShown(ref.agent, me.name);
 const branch = (repo.defaultBranch ?? "refs/heads/main").replace(/^refs\/heads\//, "");
+// An issue file in this repository says which project it's in.
 const { issue } = status;
-const path = answerPath(ref, belief, issue !== null && issue.repoId === found.repoId && "path" in issue ? issue.path : undefined);
+const issueFile = issue !== null && "path" in issue && (!("repoId" in issue) || issue.repoId === found.repoId) ? issue.path : undefined;
+const path = answerPath(ref, belief, issueFile);
 const here = assumptionPath(name, ref);
 const canWrite = repo.permissions?.push === true;
 
