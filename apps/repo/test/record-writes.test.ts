@@ -990,32 +990,38 @@ describe("record: writes", () => {
     expect(out.last).toBe(422);
   });
 
-  it("won't start a project's views from a parent's views.yaml it can't read", async () => {
-    const broken = "views:\n  - name: [unclosed\n";
-    const fake: Fake = {
-      files: new Map([
-        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
-        ["issues/views.yaml", { text: broken, oid: await blobOid(broken) }],
-      ]),
-      records: [first(A, undefined, ["", "web"])],
-      calls: [],
-    };
-    const out = await withCollab(async (plain) => {
-      const access = withFake(plain, fake);
-      await started(access);
-      fake.calls.length = 0;
-      const status = await refused(
-        RecordViews.changeViews(access, owner(), "web", {
-          op: "add",
-          view: { name: "Mine", layout: "board", query: "assignee:@me" },
-          after: null,
-        }),
-      );
-      return { status, calls: [...fake.calls] };
-    });
-    expect(out.status).toBe(422);
-    expect(out.calls).not.toContain("put");
-  });
+  it.each([
+    ["not YAML", "views:\n  - name: [unclosed\n"],
+    ["views: not a list", "views: just a sentence\n"],
+    ["a list of what aren't views", "- 1\n- 2\n"],
+  ])(
+    "won't start a project's views from a parent's views.yaml it can't read (%s)",
+    async (_, broken) => {
+      const fake: Fake = {
+        files: new Map([
+          ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+          ["issues/views.yaml", { text: broken, oid: await blobOid(broken) }],
+        ]),
+        records: [first(A, undefined, ["", "web"])],
+        calls: [],
+      };
+      const out = await withCollab(async (plain) => {
+        const access = withFake(plain, fake);
+        await started(access);
+        fake.calls.length = 0;
+        const status = await refused(
+          RecordViews.changeViews(access, owner(), "web", {
+            op: "add",
+            view: { name: "Mine", layout: "board", query: "assignee:@me" },
+            after: null,
+          }),
+        );
+        return { status, calls: [...fake.calls] };
+      });
+      expect(out.status).toBe(422);
+      expect(out.calls).not.toContain("put");
+    },
+  );
 
   it("writes a schema's columns in place: YAML keeps its comments, JSON is rewritten", () => {
     const yaml =

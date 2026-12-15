@@ -130,14 +130,17 @@ async function changeViews(
         "validation",
         `${nearest.path} is too large to start this project's views from: change it with git`,
       );
-    const broken = ViewsFile.unreadable(nearest.text);
+    // Whatever it doesn't read (not YAML, or YAML of the wrong shape) would be left out of the new
+    // file, and so hidden here: each warning is something left out.
+    const parsed = ViewsFile.parseViews(nearest.text);
+    const broken = parsed.warnings[0];
     if (broken !== undefined)
       RecordWrites.fail(
         422,
         "validation",
         `${nearest.path}: ${broken} Fix it with git before this project saves views of its own.`,
       );
-    inherited = ViewsFile.parseViews(nearest.text).views;
+    inherited = parsed.views;
   }
   const w = ViewsFile.writeViews(
     fromOwn ? ownFile.text : null,
