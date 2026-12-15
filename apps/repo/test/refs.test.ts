@@ -602,8 +602,10 @@ describe("refs", () => {
           )
           .toArray();
         expect(next).toEqual([{ scheduled: now + RESTORE_WINDOW_MS }]);
-        // Run twice, as at-least-once may: the same end.
+        // Run twice, as at-least-once may: the same end. Time moves for the mark as for the
+        // message: one the mark isn't due for is a stale repeat, and does nothing.
         sql.exec("UPDATE kept_tips SET at = ?", old);
+        sql.exec("UPDATE kept_expiry SET due = 0");
         sql.exec("UPDATE actor_queue SET scheduled = 0, heldUntil = NULL");
         await instance.alarm();
         expect(sql.exec("SELECT 1 FROM kept_tips").toArray()).toEqual([]);

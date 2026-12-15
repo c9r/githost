@@ -13,7 +13,9 @@
 //   `GET /log`), with `?ref=` for one ref's. Each update says whether the tip it replaced is kept.
 //
 // `GET /refs/kept` and `POST /refs/kept/:seq/restore`: kept tips (refs-sql.ts), the undo for a
-// deletion or a force push, for RESTORE_WINDOW_DAYS.
+// deletion or a force push, for RESTORE_WINDOW_DAYS. `POST /refs/kept/expire` (api's `kept-expire`
+// seal): an administrator's expiry of them now (RefsSql.askExpireKept), the gateway's
+// /api/admin/repos/:r/kept/expire.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import type { OpenedClaims } from "@githost/lib/claims";
@@ -29,6 +31,8 @@ import * as RefsOps from "./refs-ops.ts";
 import * as RefsSql from "./refs-sql.ts";
 
 const ACCEPTANCE = { iss: ["api"], purpose: "acceptance" } as const;
+/** An administrator's expiry of kept tips: api's, once auth has said they're a site administrator. */
+const KEPT_EXPIRE = { iss: ["api"], purpose: "kept-expire" } as const;
 
 /** The built-in acceptance org (the directory's account 1): agents it owns are named bare. */
 const ACCEPTANCE_ORG_ID = 1;
@@ -203,13 +207,46 @@ function parseKeptRestore(body: unknown): Refs.KeptRestore {
   return { ref };
 }
 
-/** `/refs/kept`, `/refs/kept/:seq/restore`. */
+/** POST /refs/kept/expire's body: `{}` (now), or `{"before"}` in ms, at most now. */
+function parseKeptExpire(body: unknown, now: number): number {
+  const before: unknown =
+    typeof body === "object" && body !== null && !Array.isArray(body)
+      ? Reflect.get(body, "before")
+      : undefined;
+  if (before === undefined || before === null) return now;
+  if (typeof before !== "number" || !Number.isSafeInteger(before))
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "before must be a time in milliseconds",
+    });
+  return Math.min(before, now);
+}
+
+/** `/refs/kept`, `/refs/kept/expire`, `/refs/kept/:seq/restore`. */
 async function routeKept(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
   path: string,
+  opened: OpenedClaims | undefined,
 ): Promise<Response> {
   const [segment, rest] = nextPathSegment(path);
+  if (segment === "expire" && isPathEnd(rest)) {
+    if (routing.request.method !== "POST") return notAllowed();
+    requireService(opened, KEPT_EXPIRE);
+    const now = Date.now();
+    const body: unknown = await routing.request.json().catch(() => ({}));
+    const before = parseKeptExpire(body, now);
+    const { context } = access;
+    const kept = context.storage.transactionSync(() =>
+      RefsSql.askExpireKept(context.sql, before, now),
+    );
+    const answer: Refs.KeptExpired = {
+      before: new Date(before).toISOString(),
+      kept,
+    };
+    return Response.json(answer, { status: 202 });
+  }
   if (segment === undefined) {
     if (routing.request.method !== "GET") return notAllowed();
     await allows(access, "contents:read");
@@ -266,9 +303,10 @@ async function routeKept(
 async function routeRefs(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
+  opened: OpenedClaims | undefined,
 ): Promise<Response> {
   const [segment, rest] = nextPathSegment(routing.path);
-  if (segment === "kept") return routeKept(access, routing, rest);
+  if (segment === "kept") return routeKept(access, routing, rest, opened);
   if (routing.request.method !== "GET") return notAllowed();
   if (segment === "counts" && isPathEnd(rest)) {
     await allows(access, "contents:read");
