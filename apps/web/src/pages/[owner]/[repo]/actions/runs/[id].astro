@@ -1,9 +1,9 @@
 ---
 // A workflow run: its state, what started it, its jobs as a graph of stages (a job waits for
-// the jobs it `needs`), and for writers re-run / re-run failed / cancel. Earlier attempts with
-// ?attempt=<n>. On repo's CI client (lib/ci/read.ts): the repository (2), the run and a page of
-// its jobs (2), the people they name (1). A writer's re-run or cancel is one more call; approving
-// a fork's run isn't served yet (ci-approve), nor its logs as one download (ci-log-download).
+// the jobs it `needs`), and for writers re-run / re-run failed / cancel, or approve a fork's run
+// that waits for them. Earlier attempts with ?attempt=<n>. On repo's CI client (lib/ci/read.ts): the repository (2), the run and a page of
+// its jobs (2), the people they name (1). A writer's re-run, cancel or approval is one more call.
+// Its logs as one download aren't served yet (ci-log-download).
 import Button from "../../../../../components/Button.astro";
 import Flash from "../../../../../components/Flash.astro";
 import Icon from "../../../../../components/Icon.astro";
@@ -33,19 +33,19 @@ const { me } = Astro.locals;
 const here = runPath(name, id);
 
 // A writer's re-run or cancel (one call to repo's CI client, after the repository's read); a
-// refusal comes back as the page's flash. Approving a fork's run isn't served (ci-approve).
+// refusal comes back as the page's flash. Approving a fork's run that waits for a writer, the same.
 const DONE: Record<RunControl, string> = {
   rerun: "Re-running every job. A new attempt has started.",
   "rerun-failed": "Re-running the failed jobs and the jobs that need them.",
   cancel: "Canceling. Running jobs stop within a few seconds.",
+  approve: "Approved. The run starts as soon as a runner takes it.",
 };
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   const action = String(form.get("action") ?? "");
   const runN = /^\d+$/.test(id) ? Number(id) : null;
   const say = (key: "done" | "failed", text: string) => Astro.redirect(`${here}?${new URLSearchParams({ [key]: text })}`, 303);
-  if (action === "approve") return say("failed", gap("ci-approve", "Approving a run from a fork isn't available yet."));
-  if (runN === null || (action !== "rerun" && action !== "rerun-failed" && action !== "cancel")) return say("failed", "Unknown action.");
+  if (runN === null || (action !== "rerun" && action !== "rerun-failed" && action !== "cancel" && action !== "approve")) return say("failed", "Unknown action.");
   try {
     const repo = await readRepo(Astro.locals.services, name);
     if (repo.moved) return say("failed", "This repository moved: try again from its new name.");
@@ -78,8 +78,6 @@ const live = run.status !== "completed";
 const runTook = tookOf(run.run_started_at, run.updated_at, !live, run.conclusion);
 // A run from a fork whose author can't write here, waiting for someone who can (POST …/approve).
 const waiting = !attempt && run.conclusion === "action_required";
-// Approving it isn't served on repo's CI client yet: no button (forks aren't ported either).
-const canApprove = gap<boolean>("ci-approve", false);
 const failed = jobs.some((j) => j.conclusion === "failure" || j.conclusion === "cancelled" || j.conclusion === "timed_out");
 
 // Stages: a job's stage is one past the latest stage of the jobs it needs.
@@ -111,7 +109,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
           {writer && !attempt && (
             <div class="row run-actions">
               {waiting ? (
-                canApprove && <form method="post" action={here}><input type="hidden" name="action" value="approve" /><Button type="submit" variant="primary" icon="check">Approve and run</Button></form>
+                <form method="post" action={here}><input type="hidden" name="action" value="approve" /><Button type="submit" variant="primary" icon="check">Approve and run</Button></form>
               ) : live ? (
                 <form method="post" action={here}><input type="hidden" name="action" value="cancel" /><Button type="submit" variant="outline-danger" icon="stop" disabled={run.cancel_requested}>{run.cancel_requested ? "Canceling…" : "Cancel run"}</Button></form>
               ) : (
@@ -129,7 +127,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
         <Flash variant="attention" title="This run is from a fork and hasn't started.">
           It comes from a pull request from a fork by <Who name={run.actor.login} kind={run.actor.type === "Bot" ? "Bot" : "User"} />, who can't write to this repository, so its workflows start once someone who can approves them.
           {writer ? " Read the pull request's changes first: approved, they run with no secrets and a read-only token, but they run." : " Someone with write access approves it."}
-          {" "}Agents: <code>POST {ciApiPath(name)}/actions/runs/{run.id}/approve</code>.
+          {" "}Agents: <code class="api-call">POST {ciApiPath(name)}/actions/runs/{run.id}/approve</code>.
         </Flash>
       )}
       {attempt && <Flash variant="attention" title="Earlier attempt">This is attempt {attempt} of {run.run_attempt}. <a href={here}>See the latest attempt</a>.</Flash>}
@@ -202,6 +200,8 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
 </Layout>
 <style>
   .run-actions form { display: inline; }
+  /* A long API path breaks anywhere rather than run past the banner on a phone. */
+  .api-call { overflow-wrap: anywhere; }
   /* The run at a glance: one row of facts, small labels over values, as GitHub's run summary. */
   .sum { padding: var(--space-4) var(--card-pad); }
   /* After a banner (an earlier attempt, a run waiting for approval), the stack's room, which margin 0 took. */
