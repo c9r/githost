@@ -15,6 +15,11 @@ interface RecipientsInput {
   readonly mentions: readonly number[];
   /** The account the event names: an assigned account, or a requested reviewer. */
   readonly named: number | null;
+  /** Whom an event tells by name, and why (a decision's holder, asker and delegators). */
+  readonly told: readonly {
+    readonly accountId: number;
+    readonly reason: Inbox.Reason;
+  }[];
 }
 
 /** What the author is told, by event type; a type not here notifies no one. */
@@ -42,14 +47,34 @@ const NAMED_REASON: Partial<Readonly<Record<Events.Type, Inbox.Reason>>> = {
   "pulls.review_requested": "review_requested",
 };
 
+/**
+ * Event types that tell exactly whom they name (`told`), and nobody else: a decision's events
+ * tell its holder, its asker and its delegators, never the item's author for being the author.
+ */
+const TELLS_BY_NAME: ReadonlySet<Events.Type> = new Set<Events.Type>([
+  "decisions.asked",
+  "decisions.delegated",
+  "decisions.taken_back",
+  "decisions.decided",
+  "decisions.reopened",
+  "decisions.withdrawn",
+]);
+
 /** Does this event type notify anyone? */
 function notifies(type: Events.Type): boolean {
-  return AUTHOR_REASON[type] !== undefined;
+  return AUTHOR_REASON[type] !== undefined || TELLS_BY_NAME.has(type);
 }
 
 function recipientsOf(input: RecipientsInput): Notify.Recipients {
   const authorReason = AUTHOR_REASON[input.type];
   const out = new Map<number, Inbox.Reason>();
+  if (TELLS_BY_NAME.has(input.type)) {
+    // The first reason given an account is its own: the holder's before a delegator's.
+    for (const t of input.told)
+      if (!out.has(t.accountId)) out.set(t.accountId, t.reason);
+    if (input.actorId !== null) out.delete(input.actorId);
+    return out;
+  }
   if (authorReason === undefined) return out;
   out.set(input.authorId, authorReason);
   for (const a of input.assignees) out.set(a, "assign");
