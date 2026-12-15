@@ -2453,7 +2453,7 @@ void describe("server rendering", () => {
     assert.match(page, /ada\/old-bot[\s\S]*?revoked/);
     // Revoked last: after the other owners' agents too.
     const scoutAt = page.indexOf(">scout</a>");
-    assert.ok(scoutAt >= 0 && scoutAt < page.indexOf("ada/old-bot</a>"));
+    assert.ok(scoutAt >= 0 && scoutAt < page.indexOf(">old-bot</a>"));
     assert.match(
       page,
       />scout<\/a>[\s\S]{0,200}?for <a href="\/acceptance"[^>]*>acceptance<\/a>/,
@@ -2468,8 +2468,14 @@ void describe("server rendering", () => {
       users,
       />hopper<[\s\S]*?administrator[\s\S]*?Can read and change every repository/,
     );
-    // ada is the owner, not one of her Users.
-    assert.doesNotMatch(users, />ada</);
+    // ada finds herself first: a site administrator (design-head: the viewer's own row stays).
+    assert.match(
+      users,
+      />ada<[\s\S]*?administrator[\s\S]*?Can read and change every repository/,
+    );
+    assert.ok(users.indexOf(">ada<") < users.indexOf(">grace<"));
+    // Her revoked agent reads by its short name for her, as its neighbors do.
+    assert.match(page, />old-bot<\/a>[\s\S]{0,200}?for <a href="\/ada"/);
     assert.doesNotMatch(page, /1970/);
     assert.doesNotMatch(
       page.slice(page.indexOf('id="people-h"')),
@@ -2480,16 +2486,18 @@ void describe("server rendering", () => {
     const short = await get("/agents?uafter=103.hopper");
     assert.match(short, /None on this page\./);
     assert.doesNotMatch(short, /No one else yet/);
-    assert.match(
-      await get("/agents?uafter=5.unknown"),
-      /Writes <a href="\/ada\/notes"/,
-    );
-    // The org's: its agent scout, and ada, its owner, administering every repository.
+    // A refused cursor reads from the start, the site administrators of that range with it.
+    const restart = await get("/agents?uafter=5.unknown");
+    assert.match(restart, /Writes <a href="\/ada\/notes"/);
+    assert.match(restart, />hopper<[\s\S]*?administrator/);
+    // More repositories than one directory read names: the rows say there's more, never a 500.
+    assert.match(await get("/agents?uafter=300.overflow"), /Users/);
+    // The org's: its agent scout; grace, a member, by the base role and above it (design-head).
     const org = await get("/agents?org=acceptance");
     assert.match(org, /acceptance\/scout/);
     assert.match(
       org.slice(org.indexOf('id="people-h"')),
-      />ada<[\s\S]*?Administers every repository/,
+      />grace<[\s\S]*?Writes every repository in acceptance<\/span><span class="ag-dot"[^>]*>admin on <a href="\/acceptance\/atlas"/,
     );
     // An agent sees its person's, as main showed it.
     const asAgent = await (
