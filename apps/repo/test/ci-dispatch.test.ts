@@ -1439,6 +1439,7 @@ const ownerAnswer: CanAnswer = {
   },
   pushes: true,
   bypass: null,
+  refs: [],
   paths: pathGate([], "admin", () => false, false),
 };
 
@@ -2782,6 +2783,7 @@ describe("a fork's runs", () => {
     actor,
     role: "write",
     relation: "collaborator",
+    refs: [],
   });
 
   it("holds a non-writer's run for approval, which the author can't give and a writer's starts read-only", async () => {
