@@ -1,0 +1,19 @@
+{
+  "route": "POST /warm",
+  "request": {
+    "grant": "v2.fixture.push",
+    "scope": {
+      "read": [
+        "acme/9f2c"
+      ],
+      "keys": [
+        "acme/9f2c/1700000000000-a1.pack",
+        "acme/9f2c/1700000100000-b2.pack"
+      ],
+      "forget": []
+    },
+    "objects": 120,
+    "bytes": 48211
+  },
+  "response": null
+}
