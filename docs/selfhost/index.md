@@ -169,6 +169,7 @@ pnpm selfhost --rotate INTERNAL_SECRET
 | `JOB_TOKEN_KEYS`   | Signs CI jobs' `GITHUB_TOKEN`s. The old keys are replaced, not kept beside the new ones, so jobs running at that moment lose their token. Rotate it when no jobs are running.                                  |
 | `VAPID_KEYS`       | The Web Push key pair. Every subscribed device stops getting notifications until its owner turns them on again in Settings › Notifications, and the command says so. Rotate it only if the private key leaked. |
 | `ADMIN_CLAIM`      | The first-admin claim (the same as `--new-claim`).                                                                                                                                                             |
+| `R2_ACCESS_KEY_ID` | R2's S3 credentials (with `R2_SECRET_ACCESS_KEY`): a new bucket-scoped API token, and the old one deleted once the gateway has the new one. Imports in progress at that moment fail their next part. |
 | `ACCEPTANCE_TOKEN` | The acceptance interface's token, when it's on. The new one is kept in `githost-gateway.prod.env`; the command names the file and doesn't print the value.                                                     |
 
 Each rotated value replaces the old one in [the secrets folder](#the-secrets-folder).
@@ -304,6 +305,7 @@ export HOST=https://staging.example.com ACCEPTANCE_TOKEN=<ACCEPTANCE_TOKEN from 
 ```
 
 - **Health:** `curl -sS $HOST/healthz` answers `ok`.
+- **Imports straight to R2:** an import's part goes to R2 by the URL the gateway presigns with its R2 S3 credentials: `POST /api/repos/<owner>/<repo>/imports` answers `direct: true`, `GET …/imports/<id>/parts/1` a URL, R2 answers the `PUT` with 200 and an `ETag`, and the import completes.
 - **Storage that cleans up after itself:** the packs bucket's lifecycle rules, read with `cf` through the same sign-in the deploy uses: `tmp/` expires after a day, `ci/live/` after 7, and incomplete multipart uploads are aborted after 2. A missing one means temporary objects or unfinished uploads pile up as billed storage; rerun `pnpm selfhost` to put it back. By hand: `pnpm exec cf r2 buckets lifecycle get <prefix>-packs` in `apps/gateway`.
 - **The battery:** githost's stand-in for the acceptance battery, run from the repository against the deployed URL. It honors the 100 MB request cap of a Free or Pro zone, as the host enforces it locally too: the large repository arrives through the import API. `BATTERY_LOCK=0` skips a lock that only githost's own test machines use. It ends with every check passing.
 

@@ -9,7 +9,7 @@
 // Answers follow Cloudflare's envelope ({ success, errors, messages, result }) and its error codes:
 // 7404 (no such D1 database), 7500 (a SQL error), 10006 (no such bucket), 10007 (no such Worker or
 // object), 10042 (R2 isn't enabled), 11000 (no such queue).
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -39,6 +39,8 @@ export interface DryState {
   >;
   queues: string[];
   workers: Record<string, { secrets: string[]; deploys?: number }>;
+  /** Account API tokens. `value` is what Cloudflare shows once, on creation. */
+  tokens?: { id: string; name: string; value: string; policies: unknown }[];
   /** Zones on another account: the login reaches none of them (tests set it). */
   otherZones?: string[];
   /** R2 isn't enabled on the account: every R2 call fails as Cloudflare's does (10042). Tests set it. */
@@ -422,6 +424,43 @@ export async function startDryApi({
       return {
         result: w.secrets.map((name) => ({ name, type: "secret_text" })),
       };
+    }
+
+    // Account API tokens
+    if (seg[0] === "tokens") {
+      state.tokens ??= [];
+      const id = seg[1];
+      if (id === undefined && method === "GET") {
+        rec("read");
+        const list = state.tokens.map((t) => ({
+          id: t.id,
+          name: t.name,
+          status: "active",
+          policies: t.policies,
+        }));
+        return { result: list, info: page(list.length) };
+      }
+      if (id === undefined && method === "POST") {
+        rec("create");
+        const { name, policies } = json<{ name: string; policies: unknown }>();
+        const t = {
+          id: randomBytes(16).toString("hex"),
+          name,
+          value: randomBytes(30).toString("base64url"),
+          policies,
+        };
+        state.tokens.push(t);
+        save();
+        return { result: { ...t, status: "active" } };
+      }
+      if (id !== undefined && method === "DELETE") {
+        rec("delete");
+        if (!state.tokens.some((t) => t.id === id))
+          throw notFound(1003, "Token not found");
+        state.tokens = state.tokens.filter((t) => t.id !== id);
+        save();
+        return { result: { id } };
+      }
     }
 
     // The account's container registry
