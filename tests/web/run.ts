@@ -5785,8 +5785,10 @@ try {
       expect(/<section class="rm rm-z-month"/.test(r.html) || /class="rm rm-z-month[^"]*"/.test(r.html), "the timeline is drawn");
       expect(/<nav[^>]*aria-label="Layout"[\s\S]*?>Roadmap<\/span>/.test(r.html), "Roadmap is in the layout switch");
       expect(/class="rm-gname"[^>]*>Ship the release</.test(r.html), "grouped by goal: the parent heads its group");
-      expect(/class="rm-mile-t"[^>]*>Ship the release<span class="rm-mile-d"[^>]*> · [A-Z][a-z]{2} \d{1,2}(, \d{4})? · 1 late/.test(r.html), `the goal's date is a milestone on the ruler, with its late child: ${/class="rm-mile-t"[\s\S]{0,200}/.exec(r.html)?.[0]}`);
+      expect(/class="rm-mile-t"[^>]*>Ship the release<span class="rm-mile-d"[^>]*> · [A-Z][a-z]{2} \d{1,2}(, \d{4})? · 1 ends after it/.test(r.html), `the goal's date is a milestone on the ruler, with its late child: ${/class="rm-mile-t"[\s\S]{0,200}/.exec(r.html)?.[0]}`);
       expect(/aria-label="Write the docs: [^"]*ends after Ship the release/.test(r.html), "a child that ends after its goal says so");
+      // It says so on the bar too, in words that don't read as overdue, and its title sits inside whenever it fits.
+      expect(/ends after its goal/.test(r.html) && !/rm-late-w[^>]*> · late</.test(r.html), "ending after the goal is said as that, never as late");
       expect(/aria-label="Draft the notes: due [A-Z][a-z]{2} \d{1,2}(, \d{4})?, no start/.test(r.html), "an item with only a due date says it has no start");
       expect(/1 not scheduled/.test(r.html), "the undated item is folded and counted");
       expect(/class="rm-agenda"/.test(r.html), "the phone's agenda is drawn too");
