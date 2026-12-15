@@ -5,7 +5,8 @@
 //
 // - A JSON action: 2 subrequests (D1, RepoDomain, which calls the engine itself). Its answer is
 //   RepoDomain's, unchanged.
-// - A streamed action (blob, archive): 3 (D1, RepoDomain's plan, EngineDomain). The bytes are piped
+// - A streamed action (blob, archive): ≤ 5 (D1, RepoDomain's plan, then for a blob the cache's get;
+//   on a miss EngineDomain, and the cache's put for a blob of at most 1 MiB). The bytes are piped
 //   from the engine into the answer, never through a Domain (an archive's EngineDomain builds into
 //   R2 and reads back itself); the answer's headers say what they are
 //   (`x-githost-oid`, `x-githost-size`, `x-githost-ref`), and a refusal or failure is JSON without
@@ -29,6 +30,13 @@ import {
   isReadAction,
   isStreamAction,
 } from "./code.ts";
+import {
+  MAX_VALUE,
+  blobKeyOf,
+  getBlob,
+  putBlob,
+  type BlobFacts,
+} from "./code-cache.ts";
 import { parseCodeBody } from "./code-messages.ts";
 
 const notFound = (): never => {
@@ -70,18 +78,47 @@ async function routeCodeService(
   if (!isStreamAction(action)) return res;
   const planned = await res.json<StreamPlanned>();
   if (!("ok" in planned) || !planned.ok) return json(planned);
+  const key =
+    planned.cache === null
+      ? null
+      : await blobKeyOf(planned.cache, planned.plan.params);
+  const kept = key === null ? null : await getBlob(env.reads, key);
+  if (kept !== null)
+    return bytesAnswer(
+      kept.bytes,
+      kept.facts,
+      kept.bytes.byteLength,
+      planned.ref,
+    );
   const out = await engine.domain.code(
     { EngineDomain: env.EngineDomain },
     planned.plan,
   );
   if (out.kind === "json") return json(engineFailure(out.status, out.value));
+  const facts = { status: out.status, type: out.type, oid: out.oid };
+  // A small blob is read whole and kept; a larger one (or one of unknown size) streams through.
+  if (key !== null && out.size !== null && out.size <= MAX_VALUE) {
+    const bytes = await new Response(out.body).arrayBuffer();
+    if (out.status === 200) await putBlob(env.reads, key, bytes, facts);
+    return bytesAnswer(bytes, facts, out.size, planned.ref);
+  }
+  return bytesAnswer(out.body, facts, out.size, planned.ref);
+}
+
+/** A stream's answer: its bytes, and its headers saying what they are. */
+function bytesAnswer(
+  body: BodyInit | null,
+  facts: BlobFacts,
+  size: number | null,
+  ref: string | null,
+): Response {
   const headers = new Headers({
-    "Content-Type": out.type,
-    "x-githost-oid": out.oid,
+    "Content-Type": facts.type,
+    "x-githost-oid": facts.oid,
   });
-  if (out.size !== null) headers.set("x-githost-size", String(out.size));
-  if (planned.ref !== null) headers.set("x-githost-ref", planned.ref);
-  return new Response(out.body, { status: out.status, headers });
+  if (size !== null) headers.set("x-githost-size", String(size));
+  if (ref !== null) headers.set("x-githost-ref", ref);
+  return new Response(body, { status: facts.status, headers });
 }
 
 /**

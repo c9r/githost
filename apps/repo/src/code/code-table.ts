@@ -12,9 +12,9 @@ const CODE_SERVICE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/code/:action",
     accepts: CODE,
-    subrequests: 3,
+    subrequests: 5,
     summary:
-      "A code read (CodeReadRequest → CodeAnswered | CodeFailed | Refused; a stream's bytes): the directory D1, then RepoDomain /code/:action, which answers a JSON action itself; a blob's or an archive's bytes come from EngineDomain, piped (an archive's built and read back there).",
+      "A code read (CodeReadRequest → CodeAnswered | CodeFailed | Refused; a stream's bytes): the directory D1, then RepoDomain /code/:action, which answers a JSON action itself; a blob's bytes from the code cache (KV `reads`, 1) or from EngineDomain (1), kept when at most 1 MiB (1); an archive's from EngineDomain, piped (built and read back there).",
   },
 ];
 

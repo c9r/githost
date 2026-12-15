@@ -708,6 +708,52 @@ describe("RepoService /code", () => {
     expect(domain).toEqual([]);
   });
 
+  it("keeps a small blob's bytes: the engine streams it once, again after a repack's swap, and a refused reader reaches neither", async () => {
+    await repository(3121, "kept", "private", REFS, () => {
+      throw new Error("a blob's bytes skip the Domain's engine");
+    });
+    const streamed: CodeRequest[] = [];
+    const read = async (claim: string) => {
+      const out = await codeClient.stream(
+        access(claim, serviceEngine(streamed)),
+        {
+          repo: { owner: "acme", name: "kept" },
+          action: "blob",
+          params: { ref: "main", path: "a.txt" },
+        },
+      );
+      if (!("ok" in out) || !out.ok || out.body === null) return out;
+      return { ...out, body: await textOf(out.body) };
+    };
+    const first = await read(owner);
+    expect(first).toEqual({
+      ok: true,
+      status: 200,
+      type: "application/octet-stream",
+      body: "hello\n",
+      oid: "7".repeat(40),
+      size: 6,
+      ref: "refs/heads/main",
+    });
+    expect(await read(owner)).toEqual(first);
+    expect(streamed).toHaveLength(1);
+    const kept = async () =>
+      (await env.reads.list({ prefix: "blob/3121/" })).keys.length;
+    expect(await kept()).toBe(1);
+    await runInDurableObject(
+      stub(3121),
+      (_: RepoDomain, state: DurableObjectState) => {
+        PacksSql.bumpCacheEpoch(state.storage.sql);
+      },
+    );
+    expect(await read(owner)).toEqual(first);
+    expect(streamed).toHaveLength(2);
+    // The Repo DO's plan is the gate: a stranger is refused before the cache or the engine.
+    expect(await read(stranger)).toMatchObject({ refused: "auth" });
+    expect(streamed).toHaveLength(2);
+    expect(await kept()).toBe(2);
+  });
+
   it("plans an archive under the gateway's name, and answers its size alone for head", async () => {
     await repository(3109, "arch", "public", REFS, () => {
       throw new Error("an archive's bytes skip the Domain's engine");
