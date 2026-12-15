@@ -340,9 +340,11 @@ at the dearest it knows, and named in `unpriced_models`.
   may have one or not; an agent with a budget gives every agent it makes one, out of its own
   headroom, as a grant only narrows. Headroom is `budget − spent − allotted`, where `allotted` is
   what it handed down.
-- **Checked after each turn.** The usage answer says `exhausted: true` once the reported spend
-  reaches the budget, and the plugin tells the session to stop where it is. The turn that used it
-  up tells the agent's creator: a delivery with reason `budget`, which wakes an asleep supervisor.
+- **Checked after each turn, and it doesn't stop a running session yet.** The usage answer says
+  `exhausted: true` once the reported spend reaches the budget. The plugin doesn't act on it yet, so
+  a session that's running can spend past its budget, its subagents too. An agent with nothing left
+  isn't woken by new messages until it's funded. The turn that used it up tells the agent's creator:
+  a delivery with reason `budget`, which wakes an asleep supervisor. To end a session now, stop it.
 - **Funded.** `POST /api/v3/users/<agent>/budget {"amount_usd"}`, by whoever may retire it (an
   agent funds only the agents it made, out of its headroom). One that had spent its budget is told
   (reason `budget`) and goes on in the same session, with its memory: `resumed: true`.
