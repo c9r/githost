@@ -2237,6 +2237,9 @@ void describe("server rendering", () => {
     // by its short name for its owner; grace, granted two, under Users, with no epoch join date.
     assert.match(page, /href="\/agents\/ada\/builder-1"/);
     assert.match(page, /ada\/old-bot[\s\S]*?revoked/);
+    // Revoked last: after the other owners' agents too.
+    const scoutAt = page.indexOf(">scout</a>");
+    assert.ok(scoutAt >= 0 && scoutAt < page.indexOf("ada/old-bot</a>"));
     assert.match(
       page,
       />scout<\/a>[\s\S]{0,200}?for <a href="\/acceptance"[^>]*>acceptance<\/a>/,
