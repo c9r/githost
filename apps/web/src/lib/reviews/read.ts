@@ -64,48 +64,73 @@ export function namedOf(u: User): Named {
   };
 }
 
+/** The merged reads' answer: one call. */
+export function readReviews(
+  s: Services,
+  ask: ReviewsAsk,
+): Promise<ReadsClient.ReviewsAnswer> {
+  return s.withSeal(async (on) => {
+    const { reads } = await s.rest(on);
+    s.budget.spend("repo reads reviews");
+    return ReadsClient.reviews(reads, ask);
+  });
+}
+
+/** Repositories' full names by id, from the directory: one call, none for none. */
+export type RepoNames = (id: number) => string | undefined;
+export async function repoNames(
+  s: Services,
+  ids: readonly number[],
+): Promise<RepoNames> {
+  if (ids.length === 0) return () => undefined;
+  s.budget.spend("directory repos by id");
+  const repos = await reposByIds(await s.directory(), [...new Set(ids)]);
+  return (id) => {
+    const r = repos.get(id);
+    return r === undefined ? undefined : `${r.owner}/${r.name}`;
+  };
+}
+
+/** The accounts an entry names: its author, and whom an open pull request waits on. */
+export const reviewIds = (entries: readonly Listed[]): number[] =>
+  entries.flatMap((e) => [e.authorId, ...(e.pull?.waitingOn.accounts ?? [])]);
+
+/** Entries as rows, named; one whose repository the directory no longer has (deleted since) is left out. */
+export function reviewRows(
+  entries: readonly Listed[],
+  who: People,
+  repo: RepoNames,
+): ReviewRow[] {
+  return entries.flatMap((entry) => {
+    const r = repo(entry.repoId);
+    if (r === undefined) return [];
+    return [
+      {
+        entry,
+        repo: r,
+        author: namedOf(who(entry.authorId)),
+        waitingOn: waitingOf(entry, who),
+      },
+    ];
+  });
+}
+
 /** A page of the viewer's issues and pull requests, most recently updated first. */
 export async function reviewsPage(
   s: Services,
   ask: ReviewsAsk,
 ): Promise<ReviewsPage> {
-  const answer = await s.withSeal(async (on) => {
-    const { reads } = await s.rest(on);
-    s.budget.spend("repo reads reviews");
-    return ReadsClient.reviews(reads, ask);
-  });
+  const answer = await readReviews(s, ask);
   const entries = answer.reviews;
   if (entries.length === 0) return { rows: [], next: answer.cursor };
-  const ids = entries.flatMap((e) => [
-    e.authorId,
-    ...(e.pull?.waitingOn.accounts ?? []),
+  const [who, repo] = await Promise.all([
+    people(s, reviewIds(entries)),
+    repoNames(
+      s,
+      entries.map((e) => e.repoId),
+    ),
   ]);
-  const [who, repos] = await Promise.all([
-    people(s, ids),
-    (async () => {
-      s.budget.spend("directory repos by id");
-      return reposByIds(
-        await s.directory(),
-        entries.map((e) => e.repoId),
-      );
-    })(),
-  ]);
-  return {
-    // An entry whose repository the directory no longer has (deleted since) is left out.
-    rows: entries.flatMap((entry) => {
-      const r = repos.get(entry.repoId);
-      if (r === undefined) return [];
-      return [
-        {
-          entry,
-          repo: `${r.owner}/${r.name}`,
-          author: namedOf(who(entry.authorId)),
-          waitingOn: waitingOf(entry, who),
-        },
-      ];
-    }),
-    next: answer.cursor,
-  };
+  return { rows: reviewRows(entries, who, repo), next: answer.cursor };
 }
 
 function waitingOf(entry: Listed, who: People): WaitingOn {
