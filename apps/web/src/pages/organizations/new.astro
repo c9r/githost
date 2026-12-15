@@ -3,7 +3,7 @@
 // the role every member gets on every one of its repositories. The signed-in person owns it at
 // once. auth decides who may and which names are free (lib/account/org-new.ts): its refusal (a bad
 // or reserved name, a taken one) is shown on the form, with what was typed kept; on success, the
-// organization's page. People only: the administrator token and agents get a 404, as the "+" menu
+// organization's page (which says when the base role asked for was refused and is still Read). People only: the administrator token and agents get a 404, as the "+" menu
 // doesn't offer it to them.
 //
 // Calls: a GET none; a POST 2 at most (auth's POST /service/accounts, then the org's Tenant's base
@@ -34,7 +34,8 @@ if (Astro.request.method === "POST") {
   const asked = form.get("base");
   base = BASE_ROLES.find((r) => r.value === asked)?.value ?? "read";
   const r = await createOrganization(services, { login, fullName, base });
-  if ("login" in r) return Astro.redirect(orgPath(r.login), 303);
+  // Made, its base role left at Read: the org's page says so, with the way to its settings.
+  if ("login" in r) return Astro.redirect(`${orgPath(r.login)}${r.baseLeftRead ? "?made=base-read" : ""}`, 303);
   formError = r.formError;
   badName = r.badName;
 }
