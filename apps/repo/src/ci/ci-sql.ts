@@ -2,10 +2,13 @@
 // keeps the newest per (head, name) and per (oid, context) in ci_check_latest and ci_status_latest,
 // with its rank, so every read here is an index walk of what counts, however often a check reran.
 import type { SqlStorage } from "@cloudflare/workers-types";
+import type { JobPerms } from "@githost/lib/claims";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/ci/0001-checks.sql";
 import migration0002 from "../../migrations/ci/0002-runs.sql";
 import migration0003 from "../../migrations/ci/0003-dispatches.sql";
+import migration0004 from "../../migrations/ci/0004-registrations.sql";
+import migration0005 from "../../migrations/ci/0005-job-perms.sql";
 import type * as Merge from "../merge/merge.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
@@ -14,6 +17,8 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 1, name: "checks", sql: migration0001 },
   { aspect: "ci", version: 2, name: "runs", sql: migration0002 },
   { aspect: "ci", version: 3, name: "dispatches", sql: migration0003 },
+  { aspect: "ci", version: 4, name: "registrations", sql: migration0004 },
+  { aspect: "ci", version: 5, name: "job-perms", sql: migration0005 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
@@ -217,6 +222,8 @@ interface JobPlace {
   readonly attempt: number;
   readonly key: string;
   readonly needs: readonly string[];
+  /** Its claims' permissions as registered (lib's capPerms); null for DEFAULT_JOB_PERMS. */
+  readonly perms?: JobPerms | null | undefined;
 }
 
 function insertCheck(
@@ -231,8 +238,8 @@ function insertCheck(
     .exec<{ checkId: number }>(
       "INSERT INTO ci_checks (kind, run_id, attempt, job_key, needs, suite_id, head_oid, head_branch, name, " +
         "status, conclusion, started_at, completed_at, creator_id, creator_owner_id, details_url, external_id, " +
-        "output_title, output_summary, output_text, created_at, updated_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING check_id AS checkId",
+        "output_title, output_summary, output_text, perms, created_at, updated_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING check_id AS checkId",
       c.kind,
       c.job?.runId ?? null,
       c.job?.attempt ?? null,
@@ -253,6 +260,9 @@ function insertCheck(
       c.output?.title ?? null,
       c.output?.summary ?? null,
       c.output?.text ?? null,
+      c.job?.perms === undefined || c.job.perms === null
+        ? null
+        : JSON.stringify(c.job.perms),
       now,
       now,
     )
@@ -540,16 +550,16 @@ function combinedStatus(
     )
     .toArray();
   const statuses = rows.map((r) => fromStatusRow(repoId, r));
-  const worst = sql
-    .exec<{ rank: number | null }>(
-      "SELECT MIN(rank) AS rank FROM ci_status_latest WHERE oid = ?",
+  const { worst, total } = sql
+    .exec<{ worst: number | null; total: number }>(
+      "SELECT MIN(rank) AS worst, count(*) AS total FROM ci_status_latest WHERE oid = ?",
       oid,
     )
-    .one().rank;
+    .one();
   const state: Ci.StatusState =
     worst === 0 ? "failure" : worst === 2 ? "success" : "pending";
   const newest = statuses.reduce((n, s) => Math.max(n, s.statusId), 0);
-  return { oid, state, statuses, version: String(newest) };
+  return { oid, state, statuses, totalCount: total, version: String(newest) };
 }
 
 /**

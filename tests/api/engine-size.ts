@@ -233,6 +233,69 @@ async function main(): Promise<void> {
   );
 
   await check(
+    "engine size: a chunked push of many refs past its class still reads the refusal (the engine drains the body), and pushing again lands",
+    async () => {
+      // As githost.ai saw it: a push of branches and tags, its body over git's http.postBuffer, so
+      // sent chunked. The engine refuses it after the pack's header; unless it reads the rest of
+      // the body first, git writes into a closed connection and prints only "unexpected
+      // disconnect while reading sideband packet".
+      const many = await admin<{ url: string }>("/acceptance/repos", {
+        name: `many-${R}`,
+        writers: [a.name],
+        readers: [],
+      });
+      const m = join(tmp, "many");
+      await git(tmp, "init", "-q", "-b", "main", m);
+      await git(
+        m,
+        "remote",
+        "add",
+        "origin",
+        many.url.replace("://", `://${a.name}:${a.token}@`),
+      );
+      await commitFiles(m, "seed", 1);
+      expect(
+        (await git(m, "push", "-q", "origin", "main")).code === 0,
+        "seed push",
+      );
+      await commitFiles(m, "small", 1);
+      expect(
+        (await git(m, "push", "-q", "origin", "main")).code === 0,
+        "small push",
+      );
+      // 10 branches and their tags, each with 200 KB that doesn't compress: a body of about 2 MB,
+      // more than the connection buffers, so git is still sending when the engine refuses.
+      for (let i = 0; i < 10; i++) {
+        await git(m, "checkout", "-q", "-B", `b${i}`, "main");
+        writeFileSync(join(m, `b${i}.bin`), randomBytes(200_000));
+        await commitFiles(m, `b${i}`, 1);
+        await git(m, "tag", `v${i}`);
+      }
+      const push = () =>
+        git(
+          m,
+          "-c",
+          "http.postBuffer=1024",
+          "push",
+          "origin",
+          "refs/heads/*:refs/heads/*",
+          "refs/tags/*:refs/tags/*",
+        );
+      const refused = await push();
+      expect(
+        refused.code !== 0,
+        `the push past the class landed: ${refused.out}`,
+      );
+      expect(
+        /push again/.test(refused.out),
+        `git didn't read the refusal: ${refused.out}`,
+      );
+      const again = await push();
+      expect(again.code === 0, `pushing again was refused too: ${again.out}`);
+    },
+  );
+
+  await check(
     "engine size: a repository whose packs outgrow its class's bytes moves up, with no refusal",
     async () => {
       const grow = await admin<{ url: string }>("/acceptance/repos", {
@@ -338,10 +401,6 @@ async function main(): Promise<void> {
         );
         const big = await git(g, "push", "-q", "origin", "main");
         expect(big.code === 0, `the 8 MB push: ${big.out}`);
-        expect(
-          [...packs()].some((f) => !before.has(f)),
-          `the poll's control: the engine's cache gained no pack after the push (${before.size} before)`,
-        );
         const tip = (await git(g, "rev-parse", "HEAD")).out.trim();
         const url = grow.url.replace("://", `://${a.name}:${a.token}@`);
         const clones = await Promise.all(
@@ -357,6 +416,13 @@ async function main(): Promise<void> {
             c.code === 0 && c.head === tip,
             `a shallow clone: ${c.out} ${c.head}`,
           );
+        // The control, after the clones: the engine adopts a pushed pack into its cache when a
+        // later request names it (ensure_packs), and the clones are such requests. Right after
+        // the push, it waits on whatever the gateway's alarm asks the engine next, a race.
+        expect(
+          [...packs()].some((f) => !before.has(f)),
+          `the poll's control: the engine's cache gained no pack after the push and the clones (${before.size} before)`,
+        );
         expect(polls > 10, `the engine's disk was polled ${polls} times`);
         expect(
           temporaries.size === 0,

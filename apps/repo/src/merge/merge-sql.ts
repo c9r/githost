@@ -8,6 +8,7 @@ import migration0002 from "../../migrations/merge/0002-auto-merge-decision.sql";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Merge from "./merge.ts";
+import { MAX_CONFLICT_PATHS } from "./merge.ts";
 
 const mergeMigrations: readonly Migration[] = [
   { aspect: "merge", version: 1, name: "merge", sql: migration0001 },
@@ -68,16 +69,35 @@ const numbers = (v: unknown): number[] =>
 
 function methodStateOf(v: unknown): Merge.MethodState {
   if (typeof v !== "object" || v === null)
-    return { state: "unavailable", reason: UNREADABLE, conflicts: [] };
+    return {
+      state: "unavailable",
+      reason: UNREADABLE,
+      conflicts: [],
+      conflictCount: 0,
+    };
   const state: unknown = Reflect.get(v, "state");
   const reason: unknown = Reflect.get(v, "reason");
   const found = METHOD_STATES.find((s) => s === state);
   if (found === undefined)
-    return { state: "unavailable", reason: UNREADABLE, conflicts: [] };
+    return {
+      state: "unavailable",
+      reason: UNREADABLE,
+      conflicts: [],
+      conflictCount: 0,
+    };
+  const conflicts = strings(Reflect.get(v, "conflicts"));
+  const count: unknown = Reflect.get(v, "conflictCount");
   return {
     state: found,
     reason: typeof reason === "string" ? reason : null,
-    conflicts: strings(Reflect.get(v, "conflicts")),
+    conflicts: conflicts.slice(0, MAX_CONFLICT_PATHS),
+    // A check stored before the count kept every path: its list is the count.
+    conflictCount:
+      typeof count === "number" &&
+      Number.isSafeInteger(count) &&
+      count >= conflicts.length
+        ? count
+        : conflicts.length,
   };
 }
 

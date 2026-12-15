@@ -182,6 +182,113 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/archived-refs",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?ref= or ?deleted=1: kept tips (ours), newest first, each named refs/archive/<ref>/<ts>Z-<seq>: rest archivedRefs (≤3). Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/archived-refs/restore",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{archive, ref?}: a kept tip put back, a ref update like a push on the caller's seal: rest restoreArchived (≤2). {ref, sha}; 404 for a name that isn't kept.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/orgs/:org/repos",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{name, private?, visibility?, description?}: a repository in the organization, made by repo's service on S(api, create) on the caller's seal; the org's Tenant lets its owners, members and own agents create, as it reserves the slot: rest createOrgRepo (≤4). 201 with Location; 403 for one it doesn't let; 404 no such org; 422 for a name taken.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/user/repos",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{name, private?, visibility?, description?}: a repository under the caller's own account, made by repo's service on S(api, create) on the caller's seal: rest createUserRepo (≤3). 201 with Location; 422 for a name taken.",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/user",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name?, bio?}: the caller's own profile, at their Account object: rest updateViewer (≤2). 422 for a field githost doesn't keep.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/users/:username/site_admin",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub Enterprise's promote: auth's PUT /site-admin on the caller's seal, which admits only a site administrator: rest putSiteAdmin (≤2). 204.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/users/:username/site_admin",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary: "GitHub Enterprise's demote, as PUT: rest putSiteAdmin (≤2). 204.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/collaborators/:username",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{permission?}: a person invited (201, GitHub's repository invitation) or an owned agent granted at once (204), by the owner's Tenant on the caller's seal: rest putCollaborator (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/activity",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?direction=asc|desc&ref=&per_page=: the ref log as GitHub's repository activities ({id, before, after, ref, timestamp, activity_type, actor}), a page at a time with Link's next: directory repoByName (1), the Repo's GET /log, which decides who may read it (1), the actors' names (1) (rest listActivity).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/user/repository_invitations",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The caller's unexpired repository invitations as GitHub's, oldest first, in the home Tenant's pages: its GET /views/invitations and the names (rest listReceivedInvitations, ≤2). 401 signed out.",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/user/repository_invitations/:invitation_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "Accept, as the invitee: the inviting Tenant, named by the wire id, POST /reach/invitations/:inviteId/accept (rest acceptReceivedInvitation, 1). 204; 404 for someone else's or no invitation.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/user/repository_invitations/:invitation_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "Decline, as the invitee: the inviting Tenant's DELETE /reach/invitations/:inviteId (rest declineReceivedInvitation, 1). 204; 404 for someone else's or no invitation.",
+  },
+  {
+    aspect: "rest",
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/check-runs",
     accepts: [raw],
@@ -323,6 +430,24 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "{title, body?, assignees?, labels?, milestone?}: an issue, opened by the Repo object on the caller's seal, its assignees' logins (people and owner/name agents) read as ids: rest createIssue (≤3). 201 with Location; 401 for anonymous; 422 invalid or an unknown login.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/provenance/sessions",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{commits (≤100 full SHAs), session}: attaches a session to commits whose push the Repo object recorded, all or nothing, once per commit; the caller must be each commit's pusher, its owner or a repository admin: rest attachSessions (≤2). 201 {session, via, commits}; 401 for anonymous; 403 or 422 naming the commits at fault.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/record",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?project=<path>&brief=true: the repository's record page, the root's or a project's (its status, plan, projects, notes, branches, activity; an admin's for-you lines): rest getRecord (≤3). 404 for an unknown project.",
   },
   {
     aspect: "rest",

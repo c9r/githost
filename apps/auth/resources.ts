@@ -116,5 +116,10 @@ export const resources: ResourcesOf = (mode) => ({
     AUTH_GITHUB_API_URL: "",
     AUTH_OIDC_ISSUER: "",
     AUTH_OIDC_NAME: "",
+    // The operator's plans (src/plan/plan-config.ts): off unless set.
+    PLANS: "",
+    // Stripe's API origin ("" is api.stripe.com) and a portal configuration ("" the default).
+    STRIPE_API_BASE: "",
+    STRIPE_PORTAL_CONFIGURATION: "",
   },
 });

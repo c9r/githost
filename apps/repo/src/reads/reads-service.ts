@@ -256,9 +256,11 @@ async function mergedPage<T, R>(
   readonly cursor: string | null;
   /** Each source's head, when this was a first page and every source answered with one. */
   readonly tail: string | null;
+  /** Sources past MAX_SOURCES, not read. */
+  readonly omitted: number;
 }> {
   const before = Merge.decodeCursor(q.cursor);
-  const { ids, sigs } = await sourcesOf(env, reader);
+  const { ids, omitted, sigs } = await sourcesOf(env, reader);
   const sources: Reads.SourceRef[] = ids
     .filter((id) => before.get(id) !== Merge.END)
     .map((tenantId) => ({
@@ -267,7 +269,8 @@ async function mergedPage<T, R>(
       epoch: sigs.get(tenantId)?.epoch ?? 0,
       cursor: kind.sourceCursor(before.get(tenantId) ?? null),
     }));
-  if (sources.length === 0) return { items: [], cursor: null, tail: null };
+  if (sources.length === 0)
+    return { items: [], cursor: null, tail: null, omitted };
   const answer = await ReadsClient.sources(
     { RepoService: ports.self, token: await onSeal(env, reader, "sources") },
     {
@@ -305,6 +308,7 @@ async function mergedPage<T, R>(
       q.cursor === null && heads.size === ids.length
         ? Merge.encodeCursor(heads)
         : null,
+    omitted,
   };
 }
 
@@ -314,6 +318,8 @@ async function sourcesOf(
   reader: Reader,
 ): Promise<{
   readonly ids: readonly number[];
+  /** Sources past MAX_SOURCES, not read. */
+  readonly omitted: number;
   readonly sigs: ReadonlyMap<
     number,
     { readonly sig: string | null; readonly epoch: number }
@@ -326,14 +332,24 @@ async function sourcesOf(
     },
     { tenantId: reader.home },
   );
+  const all = [
+    reader.home,
+    ...held.sources.map((s) => s.sourceId).filter((id) => id !== reader.home),
+  ];
+  // The home holds the first 16 by id and counts them all: what neither it nor this read reaches
+  // is left out, and the answer says how many.
+  const others =
+    held.total - (held.sources.some((s) => s.sourceId === reader.home) ? 1 : 0);
   return {
-    ids: [
-      reader.home,
-      ...held.sources.map((s) => s.sourceId).filter((id) => id !== reader.home),
-    ].slice(0, MAX_SOURCES),
+    ids: all.slice(0, MAX_SOURCES),
+    omitted: Math.max(0, 1 + others - MAX_SOURCES),
     sigs: new Map(held.sources.map((s) => [s.sourceId, s])),
   };
 }
+
+/** `omitted` for an answer: present only when sources were left out. */
+const omittedOf = (n: number): { readonly omitted?: number } =>
+  n > 0 ? { omitted: n } : {};
 
 /**
  * The tail: what each source added after its position, oldest first. With nothing new and `wait`,
@@ -354,7 +370,7 @@ async function tailRead(
   },
 ): Promise<Reads.EventsAnswer> {
   let positions: Merge.Positions = Merge.decodeCursor(q.after);
-  const { ids, sigs } = await sourcesOf(env, reader);
+  const { ids, omitted, sigs } = await sourcesOf(env, reader);
   const step = Math.min(PROBE_EVERY_S, q.wait / 2) * 1000;
   for (let probe = 1; ; probe++) {
     const sources: Reads.SourceRef[] = ids
@@ -366,7 +382,12 @@ async function tailRead(
         cursor: String(Merge.tailSeq(positions.get(tenantId))),
       }));
     if (sources.length === 0)
-      return { events: [], cursor: null, tail: q.after };
+      return {
+        events: [],
+        cursor: null,
+        tail: q.after,
+        ...omittedOf(omitted),
+      };
     const answer = await ReadsClient.sources(
       { RepoService: ports.self, token: await onSeal(env, reader, "sources") },
       {
@@ -404,6 +425,7 @@ async function tailRead(
         events: merged.items,
         cursor: null,
         tail: Merge.encodeCursor(positions),
+        ...omittedOf(omitted),
       };
     await scheduler.wait(step);
   }
@@ -662,6 +684,7 @@ async function routeReadsService(
       const answer: Reads.ReposAnswer = {
         repos: page.items,
         cursor: page.cursor,
+        ...omittedOf(page.omitted),
       };
       return json(answer);
     }
@@ -687,6 +710,7 @@ async function routeReadsService(
       const answer: Reads.ReviewsAnswer = {
         reviews: page.items,
         cursor: page.cursor,
+        ...omittedOf(page.omitted),
       };
       return json(answer);
     }
@@ -715,6 +739,7 @@ async function routeReadsService(
       const answer: Reads.SearchAnswer = {
         repos: page.items,
         cursor: page.cursor,
+        ...omittedOf(page.omitted),
       };
       return json(answer);
     }
@@ -767,6 +792,7 @@ async function routeReadsService(
         events: page.items,
         cursor: page.cursor,
         tail: page.tail,
+        ...omittedOf(page.omitted),
       };
       return json(answer);
     }

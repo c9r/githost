@@ -138,7 +138,7 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/members",
-    accepts: [principal],
+    accepts: [principal, service(["auth"], "members")],
     subrequests: 1,
     summary:
       "The org's members by account id, paged (?after=&limit=), only owners or only members with ?role= (an index, in the read), and the total of the role asked (a trigger-kept count).",
@@ -481,6 +481,15 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary: "Hide an item, at the reader's own home only.",
+  },
+  {
+    aspect: "views",
+    method: "GET",
+    path: "/views/invitations",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "At the principal's home: the invitations it has received from other Tenants, unexpired, oldest first, ≤100 a page with `cursor`. Each names its tenantId, where it's accepted or declined.",
   },
   {
     aspect: "views",

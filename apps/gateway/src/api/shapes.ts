@@ -11,7 +11,7 @@ export const iso = (ms: number | null | undefined): string | null =>
 /** A text (a name, a bio, a description) on GitHub's wire: an empty one is null. */
 export const textOrNull = (s: string): string | null => (s === "" ? null : s);
 
-/** A stable numeric id for accounts that don't have one yet (today's Registry principals). */
+/** A stable numeric id for accounts that don't have one yet (today's directory principals). */
 export function provisionalId(login: string): number {
   let h = 0x811c9dc5;
   for (const ch of login.toLowerCase()) {

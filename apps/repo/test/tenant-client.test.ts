@@ -229,6 +229,11 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     call: (a) =>
       TenantClient.membersWhich(a, org, F.accountAsksWhichAccountsAreThe.body),
   },
+  accountPagesTheOrgsOwners: {
+    f: F.accountPagesTheOrgsOwners,
+    call: (a) =>
+      TenantClient.members(a, org, { after: 0, limit: 8, role: "owner" }),
+  },
   moreIdsThanAPageIs: {
     f: F.moreIdsThanAPageIs,
     call: (a) => TenantClient.membersWhich(a, org, F.moreIdsThanAPageIs.body),
@@ -288,6 +293,16 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
   aPushPastTheLimitIs: {
     f: F.aPushPastTheLimitIs,
     call: (a) => TenantClient.reserve(a, person, F.aPushPastTheLimitIs.body),
+  },
+  repoReservesAMembersCreateInTheOrg: {
+    f: F.repoReservesAMembersCreateInTheOrg,
+    call: (a) =>
+      TenantClient.reserve(a, org, F.repoReservesAMembersCreateInTheOrg.body),
+  },
+  aStrangersCreateInTheOrgIsRefused: {
+    f: F.aStrangersCreateInTheOrgIsRefused,
+    call: (a) =>
+      TenantClient.reserve(a, org, F.aStrangersCreateInTheOrgIsRefused.body),
   },
   repoSettlesThePushTwiceCounted: {
     f: F.repoSettlesThePushTwiceCounted,
