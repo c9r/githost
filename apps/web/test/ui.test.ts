@@ -198,6 +198,8 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas/queue/main", "Merge queue for main"],
   ["/acceptance/atlas/decisions/decisions/release.md", "Ship 0.2 this week?"],
   ["/acceptance/atlas/decisions/decisions/nope.md", "Page not found"],
+  ["/acceptance/atlas/issues/issues/csv/quoting.md", "Quote-aware fields"],
+  ["/acceptance/atlas/issues/issues/csv/nope.md", "Page not found"],
   ["/acceptance/atlas/issues/5", "Empty input crashes parse()"],
   ["/acceptance/empty-repo/issues", "Issues"],
   ["/acceptance/nope", "Page not found"],
@@ -1284,6 +1286,58 @@ void describe("server rendering", () => {
     assert.match(page, /Pull request #2/);
     assert.match(page, /queued by/);
     assert.equal((await get("docs")).status, 404);
+  });
+
+  void test("an issue file is repo's record conversation, and its forms commit against the blob the page showed", async () => {
+    const at = `${base}/acceptance/atlas/issues/issues/csv/quoting.md`;
+    const page = await (
+      await fetch(at, { headers: { cookie: `githost_session=${SESSION}` } })
+    ).text();
+    assert.match(page, /Part of\s*<a[^>]*>CSV 1\.0<\/a>/);
+    assert.match(page, /Backslash escapes/);
+    assert.match(page, /1 of 2 done/);
+    assert.match(page, /Started on the field splitter\./);
+    assert.match(page, new RegExp(`name="base" value="${"c1".repeat(20)}"`));
+    const post = (fields: Record<string, string>) =>
+      fetch(at, {
+        method: "POST",
+        body: new URLSearchParams(fields),
+        headers: {
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+          cookie: `githost_session=${SESSION}`,
+        },
+        redirect: "manual",
+      }).then((r) =>
+        decodeURIComponent(r.headers.get("location") ?? "").replace(/\+/g, " "),
+      );
+    assert.match(await post({ markdown: "Looks right." }), /done=Commented\./);
+    assert.match(
+      await post({ markdown: "Done.", action: "close", base: "c1".repeat(20) }),
+      /done=Closed\./,
+    );
+    // A close from a page with no blob is refused, and one from a page read before a change is too.
+    assert.match(
+      await post({ action: "close" }),
+      /failed=That form is from an older page/,
+    );
+    assert.match(
+      await post({ action: "close", base: "ab".repeat(20) }),
+      /failed=issues\/csv\/quoting\.md changed since it was read/,
+    );
+    assert.match(
+      await post({
+        action: "edit-comment",
+        entry: "issues/csv/quoting/1.md",
+        markdown: "Started on the splitter.",
+        base: "c2".repeat(20),
+      }),
+      /done=Comment updated\./,
+    );
+    assert.match(
+      await post({ action: "promote", item: "Doubled quotes" }),
+      /done=Made an issue: Doubled quotes/,
+    );
   });
 
   void test("a decision is repo's record file, decidable by an administrator when it asks no one", async () => {

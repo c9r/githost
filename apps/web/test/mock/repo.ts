@@ -263,7 +263,20 @@ function code(action: string, p: Record<string, unknown>): Response {
             total: entries.length,
           });
     }
+    // An issue file rendered: its title, text and checklist, as the engine renders Markdown.
     case "readme":
+      if (path === "issues/csv/quoting.md")
+        return answered({
+          ref,
+          commit: oid(0xa0),
+          path,
+          name: "quoting.md",
+          oid: oid(0xc1),
+          size: 120,
+          markup: "markdown",
+          html: '<h1>Quote-aware fields</h1>\n<p>Commas inside quotes stay in their field.</p>\n<ul class="contains-task-list">\n<li class="task-list-item"><input type="checkbox" disabled> Doubled quotes</li>\n</ul>\n',
+          truncated: false,
+        });
       return answered({
         ref,
         commit: oid(0xa0),
@@ -1477,6 +1490,168 @@ export class RepoDomain {
         ],
       });
     }
+    // The record's writes: a comment, an issue's or comment's edit (409 when the blob it read has
+    // changed), a comment's removal and a checklist line promoted, each one commit.
+    const written = (path: string) =>
+      json({ path, commit: oid(0xe1), number: null }, 201);
+    if (request.method === "POST" && url.pathname === "/record/comments")
+      return written("issues/csv/quoting/2.md");
+    if (request.method === "POST" && url.pathname === "/record/promote")
+      return written("issues/csv/escapes.md");
+    if (
+      (request.method === "PATCH" || request.method === "DELETE") &&
+      url.pathname === "/record/file"
+    ) {
+      const b: unknown =
+        request.method === "PATCH" ? await request.json() : null;
+      const base =
+        request.method === "DELETE"
+          ? url.searchParams.get("base")
+          : typeof b === "object" && b !== null && "base" in b
+            ? b.base
+            : null;
+      return base === oid(0xc1) || base === oid(0xc2)
+        ? written(url.searchParams.get("path") ?? "issues/csv/quoting.md")
+        : json(
+            {
+              type: "conflict",
+              message: "issues/csv/quoting.md changed since it was read",
+            },
+            409,
+          );
+    }
+    // The record: an issue file, open in "doing", with a comment, a parent and two children.
+    if (
+      url.pathname === "/record/file" &&
+      url.searchParams.get("path") === "issues/csv/quoting.md"
+    ) {
+      const by = (who: number, name: string, at: number) => ({
+        sha: oid(0xd2),
+        at,
+        author: { accountId: who, name },
+      });
+      const file = (
+        path: string,
+        kind: string,
+        title: string,
+        body: string,
+        added: ReturnType<typeof by>,
+        blob: string,
+      ) => ({
+        path,
+        project: "csv",
+        kind,
+        number: kind === "issue" ? 12 : null,
+        id: kind === "comment" ? 1 : null,
+        issue: kind === "comment" ? "issues/csv/quoting.md" : null,
+        title,
+        front:
+          kind === "issue"
+            ? {
+                state: "doing",
+                assignees: ["builder-1"],
+                labels: ["parser"],
+                due: "2026-12-20",
+                parent: "../csv.md",
+              }
+            : {},
+        state: kind === "issue" ? "doing" : null,
+        branch: null,
+        diverged: false,
+        oid: blob,
+        added,
+        changed: added,
+        edited: false,
+        body,
+        bodyTruncated: false,
+      });
+      return json({
+        file: file(
+          "issues/csv/quoting.md",
+          "issue",
+          "Quote-aware fields",
+          "Commas inside quotes stay in their field.\n\n- [ ] Doubled quotes\n",
+          by(ADA, "Ada", now - 4 * H),
+          oid(0xc1),
+        ),
+        decision: null,
+        comments: [
+          file(
+            "issues/csv/quoting/1.md",
+            "comment",
+            "",
+            "Started on the field splitter.",
+            by(BUILDER, "Builder One", now - 2 * H),
+            oid(0xc2),
+          ),
+        ],
+        commentsMore: false,
+        history: [
+          {
+            sha: oid(0xd3),
+            at: now - 3 * H,
+            author: { accountId: BUILDER, name: "Builder One" },
+            changed: { state: { old: "todo", new: "doing" } },
+            body: false,
+            comments: [],
+            created: false,
+          },
+          {
+            sha: oid(0xd2),
+            at: now - 4 * H,
+            author: { accountId: ADA, name: "Ada" },
+            changed: {},
+            body: true,
+            comments: [],
+            created: true,
+          },
+        ],
+        parent: {
+          path: "issues/csv.md",
+          found: true,
+          title: "CSV 1.0",
+          state: "open",
+          movedTo: null,
+        },
+        children: {
+          total: 2,
+          incomplete: false,
+          counts: { done: 1, todo: 1 },
+          closed: 1,
+          items: [
+            {
+              path: "issues/csv/quoting/escapes.md",
+              number: 13,
+              title: "Backslash escapes",
+              state: "open",
+              column: "todo",
+              assignees: [],
+              due: null,
+            },
+            {
+              path: "issues/csv/quoting/bom.md",
+              number: 14,
+              title: "Skip a BOM",
+              state: "closed",
+              column: "done",
+              assignees: ["builder-1"],
+              due: null,
+            },
+          ],
+          more: false,
+          late: [],
+          lateMore: false,
+          stale: { count: 0, paths: [] },
+        },
+        schema: {
+          state: { key: "state", closed: "done" },
+          due: "due",
+          parent: "parent",
+          rank: "rank",
+        },
+        viewer: { write: true, comment: true, triage: true },
+      });
+    }
     // The record: one decision file, open, asked of no one (so of the administrators), from ada.
     if (url.pathname === "/record/file") {
       const path = url.searchParams.get("path") ?? "";
@@ -1506,6 +1681,7 @@ export class RepoDomain {
           added: signed,
           changed: signed,
           edited: false,
+          oid: oid(0xb1),
           body: "# Ship 0.2 this week?\n\nThe parser fix is in; the docs aren't.\n\n## Ship\n\nRelease what's on main now. The docs follow in 0.2.1.\n\n## Wait\n\nHold until the docs are done, about a week.\n",
           bodyTruncated: false,
         },
@@ -1518,6 +1694,10 @@ export class RepoDomain {
         comments: [],
         commentsMore: false,
         history: [],
+        parent: null,
+        children: null,
+        schema: null,
+        viewer: { write: true, comment: true, triage: true },
       });
     }
     // The viewer's open decisions on a subject: none.
