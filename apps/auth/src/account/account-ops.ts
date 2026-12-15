@@ -185,6 +185,23 @@ function requireNotSession(access: Account.ContextAccess): void {
 }
 
 /**
+ * A full credential: a signed-in person, or a full-access token. A fine-grained token is narrower
+ * than whatever it would make, so it never makes, rotates or revokes a credential or an agent, for
+ * its own account or (with a site administrator's) anyone else's. No permission a token can hold
+ * grants it. 403 otherwise.
+ */
+function requireFullCredential(access: Account.ContextAccess): void {
+  const principal = principalOf(access);
+  if (principal !== undefined && principal.token !== null)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "A fine-grained token makes no credentials or agents: use a full-access token or sign in",
+    });
+}
+
+/**
  * Self, its person owner, an owner of the organization that owns it (1), or a site administrator
  * (1): 403 otherwise.
  */
@@ -544,6 +561,7 @@ async function putSiteAdmin(
 }
 
 export {
+  requireFullCredential,
   requireNotSession,
   constructExternal,
   endAccount,

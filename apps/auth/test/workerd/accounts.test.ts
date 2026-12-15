@@ -79,4 +79,26 @@ describe("creating an account", () => {
       (await sentTo(env.TenantDomain, "t" + String(idOf(made.body))))[0]?.body,
     ).toMatchObject({ kind: "User", firstOwner: null });
   });
+
+  it("makes nothing on a fine-grained token, a person's or an administrator's", async () => {
+    await makeWorld(SERVICE_FIXTURES.createOrg);
+    const narrow = await serviceSeal("api", "create", {
+      on: await principalSeal("person", "fine-grained"),
+    });
+    expect(
+      (
+        await create(narrow, {
+          login: "octo-labs",
+          type: "Organization",
+          name: "",
+        })
+      ).status,
+    ).toBe(403);
+    const admin = await serviceSeal("api", "create", {
+      on: await principalSeal("admin", "fine-grained"),
+    });
+    expect(
+      (await create(admin, { login: "hubot2", type: "User", name: "" })).status,
+    ).toBe(403);
+  });
 });
