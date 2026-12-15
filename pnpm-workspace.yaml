@@ -5,6 +5,12 @@ allowBuilds:
   workerd: true
 minimumReleaseAgeExclude:
   - '@cloudflare/workers-types@5.20261211.1'
+# One @cloudflare/workers-types for the whole workspace: miniflare pins its own, and two copies in
+# one program (apps/web's node tests compile app modules beside scripts/workers.ts's miniflare)
+# leave web's `declare module "@cloudflare/workers-types"` augmentation and `cloudflare:workers`
+# unresolved.
+overrides:
+  '@cloudflare/workers-types': 'catalog:'
 # Every external dependency's version, in one place; packages name it as `catalog:`.
 catalog:
   '@astrojs/check': '0.9.12'
