@@ -23,6 +23,7 @@ import type {
   Granted,
   ImportRequest,
   ImportResult,
+  PathsOutside,
   ReceiveAnswer,
   ReceiveHead as EngineReceiveHead,
 } from "@githost/engine/contract";
@@ -2108,6 +2109,37 @@ describe("RepoService POST /git/receive", () => {
     expect(JSON.stringify(got)).toContain("src/main.rs");
     expect(JSON.stringify(got)).toContain("(and 1 more)");
     expect(JSON.stringify(got)).not.toContain('"ok":true');
+  });
+
+  it("refuses a path-limited writer's tag that holds changes outside its paths, or that the engine didn't check", async () => {
+    const tagged = async (paths_outside: PathsOutside[]) => {
+      const r = await repository("private");
+      r.tenant.paths = ["docs/"];
+      const { engine } = fakeEngine((h) => stored(h, { paths_outside }));
+      const got = await push(
+        await pushClaim(OTHER),
+        r.name,
+        [{ ref: "refs/tags/v1", old: ZERO_OID, new: A }],
+        engine,
+      );
+      const ref = await sql(r.repoId, (s) => RefsSql.select(s, "refs/tags/v1"));
+      return { got: JSON.stringify(got), made: ref?.oid === A };
+    };
+    const outside = await tagged([
+      {
+        ref: "refs/tags/v1",
+        outside: [".github/workflows/ci.yml"],
+        count: 1,
+      },
+    ]);
+    expect(outside.got).toContain("this changes .github/workflows/ci.yml");
+    expect(outside.made).toBe(false);
+    const unchecked = await tagged([]);
+    expect(unchecked.got).toContain("larger than githost checks");
+    expect(unchecked.made).toBe(false);
+    const inside = await tagged([{ ref: "refs/tags/v1" }]);
+    expect(inside.got).toContain('"ok":true');
+    expect(inside.made).toBe(true);
   });
 
   it("refuses a writer's change to .githost/register.ts on the default branch, unless an admin's or a grant's names .githost/", async () => {
