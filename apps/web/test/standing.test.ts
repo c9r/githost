@@ -2,7 +2,7 @@
 // line says. The page is acted on without checking, so each case here is one it must not get wrong.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assumedFor } from "../src/lib/standing/assumed.ts";
+import { assumedFor, elsewhereNamed } from "../src/lib/standing/assumed.ts";
 import { inRankOrder } from "../src/lib/board-order.ts";
 import {
   countWords,
@@ -364,6 +364,10 @@ void test("an issue the pull request closes or links decides which statuses are 
     assert.deepEqual(shown(text), ["since", "before"], text);
   for (const text of ["Fixes #3", "fixes: ada/maps#3", "/ada/maps/issues/3"])
     assert.deepEqual(shown(text), ["three"], text);
+  // Where a teammate's agent is read: the other repository its pull request names, never its own.
+  const other = "For /ada/board/blob/main/web/issues/job.md, fixes #3";
+  assert.equal(elsewhereNamed(other, "ada/maps"), "ada/board");
+  assert.equal(elsewhereNamed(other, "Ada/Board"), null);
   // A number that's only mentioned says nothing about what it's for.
   assert.deepEqual(shown("Follows #3"), ["other work"]);
   // It named no issue, so it isn't known to be about other work.

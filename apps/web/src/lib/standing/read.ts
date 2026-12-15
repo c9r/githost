@@ -3,9 +3,9 @@
 // the viewer. ./standing.ts puts them together; this reads and names them.
 //
 // Bounds, in subrequests, after the repository's own two (lib/repo/page.ts): the board, the record
-// summary, the open pull requests and the agents' statuses together (4, or 5 when the repository isn't the viewer's own); the first card's
+// summary, the open pull requests and the agents' statuses together (5, or 6 when the repository isn't the viewer's own); the first card's
 // history (1), for who put it first; which other repositories a status names the viewer may read
-// (1, only when one does); and everyone named (1). At most 8, whatever the repository holds.
+// (1, only when one does); and everyone named (1). At most 9, whatever the repository holds.
 
 import { HttpError } from "@githost/lib/http-error";
 import type * as Record_ from "@githost/repo/record";
@@ -47,6 +47,8 @@ export interface StandingPage extends Standing<Record_.Card> {
   readonly words: string | null;
   /** Open cards nobody has given a place. */
   readonly unranked: number;
+  /** Whether every agent whose beliefs are listed is the viewer's own. */
+  readonly assumingYours: boolean;
   /** The board, just after a push, is still being read. */
   readonly pending: boolean;
   readonly decisions: readonly Decision[];
@@ -98,6 +100,7 @@ export async function readStanding(
   owner: string,
 ): Promise<StandingPage> {
   const { repoId } = found;
+  const full = found.detail.full_name ?? `${owner}/${found.detail.name}`;
   const [board, summary, reviews, said] = await Promise.all([
     onRepo(s, "repo board", (a) =>
       RecordClient.readBoard(a, repoId, { project: "" }),
@@ -115,7 +118,7 @@ export async function readStanding(
       limit: PULLS_READ,
       sort: "waiting",
     }),
-    agentsNow(s, repoId, found.view.repo.tenantId),
+    agentsNow(s, repoId, found.view.repo.tenantId, full),
   ]);
   const open = openCards(board);
   const firsts = firstsOf(inRankOrder(open));
@@ -186,6 +189,11 @@ export async function readStanding(
             more: said.more,
             yours: said.agents.every((a) => a.ownerId === s.viewerId),
           }),
+    assumingYours: standing.assuming.every((a) =>
+      said.agents.some(
+        (x) => x.agentId === a.agentId && x.ownerId === s.viewerId,
+      ),
+    ),
     unranked: open.length - standing.rows.length,
     pending: board?.pending ?? false,
     decisions: asked.map((d) => decisionOf(d, d.decision, who)),
@@ -203,7 +211,7 @@ export async function readStanding(
         {
           repoId,
           number: e.number,
-          repo: found.detail.full_name ?? `${owner}/${found.detail.name}`,
+          repo: full,
           text: e.title,
           openedAt: e.createdAt,
         },

@@ -40,6 +40,7 @@ import { bodies, decisionIds, decisionOf, labelOf, lineCommentOf, milestoneOf, o
 import { repoIssueWrites } from "../../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../../lib/repo/page";
 import { repoPullWrites } from "../../../../../lib/repo/pull-writes";
+import { elsewhereNamed } from "../../../../../lib/standing/assumed";
 import { assumedBy } from "../../../../../lib/standing/agents";
 import Session from "../../../../../components/Session.astro";
 import { after, failure, issueAction, mergeFailure, pullAction } from "../../../../../lib/collab-forms";
@@ -108,6 +109,7 @@ const data = await load(Astro, async () => {
   const sessions = whole.sessions ?? [];
   const lineComments = page.threads.items.flatMap((t) => t.comments);
   const comments = [...page.timeline.head, ...(page.timeline.middle?.items ?? []), ...page.timeline.tail].flatMap((t) => (t.kind === "comment" ? [t.comment] : []));
+  const elsewhere = elsewhereNamed(`${page.pull.issue.title}\n${page.pull.issue.body ?? ""}`, repo.full_name ?? name);
   const [who, html, readable] = await Promise.all([
     nameAll(s, [
       ...pullIds(page.pull),
@@ -121,7 +123,7 @@ const data = await load(Astro, async () => {
       ...(whole.queueEntry === null ? [] : queueIds([whole.queueEntry])),
     ]),
     bodies(s, place, [page.pull.issue.body, ...comments.map((c) => c.body), ...page.reviews.map((r) => r.body), ...lineComments.map((c) => c.body)]),
-    readableNames(s, sourceRepoIds(page.timeline, found.repoId)),
+    readableNames(s, sourceRepoIds(page.timeline, found.repoId), me === null || elsewhere === null ? [] : [elsewhere]),
   ]);
   return {
     page,
@@ -135,6 +137,7 @@ const data = await load(Astro, async () => {
     whole,
     who,
     readable,
+    elsewhere: [...readable].find(([, full]) => full.toLowerCase() === elsewhere?.toLowerCase()) ?? null,
     labels: byLabel?.labels ?? page.labels,
     milestones: (menuQ.milestones === menuQ.labels ? byLabel : byOther)?.milestones ?? page.milestones,
     html: {
@@ -195,7 +198,7 @@ const can = abilities(me, repo, pull, reviews.items);
 // first 100 by login, or those starting with what was typed in its filter.
 const assignees = can.can_label.ok ? await load(Astro, () => assignable(s, me !== null, repo.full_name ?? name, menuQ.assignees)) : { items: [], more: false };
 if (assignees instanceof Response) return assignees;
-// What its author was assuming (1, only an agent of the viewer's or of an owner they are), for the
+// What its author was assuming (1, only an agent's), for the
 // merge box. Left out while a filter is typed in a menu, whose own reads take the room.
 const assumed =
   me === null || (pull.state !== "open" && !pull.merged) || menuQ.labels !== "" || menuQ.milestones !== ""
@@ -209,6 +212,7 @@ const assumed =
         openedAt: page.pull.issue.createdAt,
         mergedAt: pull.merged_at === null ? null : Date.parse(pull.merged_at),
         owner: { id: found.view.repo.tenantId, login: name.split("/")[0] ?? "" },
+        elsewhere: data.elsewhere === null ? null : { id: data.elsewhere[0], name: data.elsewhere[1] },
       });
 const people = menuList<User>(assignees.items, assignees.items.length + (assignees.more ? 1 : 0));
 // A comment's ⋯ menu (Edit, Delete): its author's, or anyone's who may triage, as on the issue page.

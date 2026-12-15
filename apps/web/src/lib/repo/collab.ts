@@ -531,18 +531,27 @@ export function sourceRepoIds(
 }
 
 /**
- * Which of `ids` the viewer reads now, each by its current `owner/name`: one readable read, none
+ * Which of `ids`, and of `names` (`owner/name`), the viewer reads now, each by its current `owner/name`: one readable read, none
  * for none. A repository they can't read is absent exactly as one that's gone (cross-repo-titles).
  */
 export async function readableNames(
   s: Services,
   ids: readonly number[],
+  names: readonly string[] = [],
 ): Promise<ReadonlyMap<number, string>> {
-  if (ids.length === 0) return new Map();
+  if (ids.length === 0 && names.length === 0) return new Map();
   return s.withSeal(async (on) => {
     s.budget.spend("repo reads readable");
     const { reads } = await s.rest(on);
-    const { found } = await ReadsClient.readable(reads, { names: [], ids });
+    const { found } = await ReadsClient.readable(reads, {
+      names: names.flatMap((full) => {
+        const [owner, name] = full.split("/");
+        return owner === undefined || name === undefined
+          ? []
+          : [{ owner, name }];
+      }),
+      ids: ids.slice(0, ReadsClient.MAX_READABLE - names.length),
+    });
     return new Map(
       found.map((f) => [f.repo.repoId, f.repo.ownerLogin + "/" + f.repo.name]),
     );

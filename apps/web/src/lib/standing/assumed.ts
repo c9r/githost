@@ -55,6 +55,16 @@ function issuesNamed(text: string): Ref[] {
   ];
 }
 
+/** The first repository other than its own, `repo`, whose issue a pull request's text closes or links. */
+export function elsewhereNamed(text: string, repo: string): string | null {
+  const here = repo.toLowerCase();
+  return (
+    issuesNamed(text).find(
+      (r) => r.repo !== null && r.repo.toLowerCase() !== here,
+    )?.repo ?? null
+  );
+}
+
 /** The beliefs a pull request's author left, newest first, each once. `said`: its statuses, newest first. */
 export function assumedFor(
   said: readonly Status[],

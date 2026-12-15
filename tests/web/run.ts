@@ -5564,14 +5564,14 @@ try {
   );
 
   await check(
-    "where the work stands: what's first, what ada's agent says and is assuming, and what's ready for her; its pull request says it above the merge, then that it was; nobody signed out reads a word of it",
+    "where the work stands: what's first, what the agents say and are assuming, and what's ready for her; its pull request says it above the merge, then that it was; nobody signed out reads a word of it",
     async () => {
       const { url: surl } = await api<{ url: string }>(
         "POST",
         "/acceptance/repos",
         { body: { name: "stand", writers: ["builder"], readers: [] } },
       );
-      // ada's own agent: its statuses are hers to read, and builder's (acceptance-agents') aren't.
+      // ada's own agent. builder is a teammate's: she hears it here because it names an issue here.
       const guide = await principal(ada.token, {
         kind: "agent",
         name: "guide",
@@ -5650,7 +5650,7 @@ try {
       const order = [
         ">What comes first<",
         "Reading the ferry",
-        ">What your agents are assuming<",
+        ">What the agents are assuming<",
         "I haven't asked the harbor.",
         ">Ready for you<",
         "Add the ferry times",
@@ -5660,8 +5660,8 @@ try {
         `the sections in their order, each with its own: ${order.join(" ")}`,
       );
       expect(
-        !r.html.includes("The route has") && !r.html.includes("Drawing the"),
-        "an agent that isn't hers says nothing here",
+        r.html.includes("The route has") && r.html.includes("Drawing the"),
+        "a teammate's agent is heard where it named an issue",
       );
       const v = await audit(standing, r.html);
       expect(v.length === 0, v.join("\n    "));

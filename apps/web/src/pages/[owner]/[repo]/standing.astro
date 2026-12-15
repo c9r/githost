@@ -6,7 +6,7 @@
  *
  * Reading it changes nothing: no marker moves, so a glance on a phone hides nothing later.
  *
- * Subrequests, at most 10: the repository (2), then lib/standing/read.ts (8).
+ * Subrequests, at most 11: the repository (2), then lib/standing/read.ts (9).
  */
 import Blankslate from "../../../components/Blankslate.astro";
 import Time from "../../../components/Time.astro";
@@ -27,7 +27,7 @@ const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const data = await load(Astro, () => readStanding(Astro.locals.services, found, name.split("/")[0] ?? ""));
 if (data instanceof Response) return data;
-const { first, tied, rows, also, quiet, assuming, words, putBy, putByViewer, unranked, decisions, pulls, who, named, mayRead } = data;
+const { first, tied, rows, also, quiet, assuming, assumingYours, words, putBy, putByViewer, unranked, decisions, pulls, who, named, mayRead } = data;
 
 /** Cards always listed; past them, only the ones an agent is on. */
 const LISTED = 5;
@@ -103,7 +103,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
 
     {assuming.length > 0 && (
       <section class="st-sec" aria-labelledby="assuming-h">
-        <h2 id="assuming-h">What your agents are assuming</h2>
+        <h2 id="assuming-h">{assumingYours ? "What your agents are assuming" : "What the agents are assuming"}</h2>
         <ul class="sheet">
           {assuming.slice(0, OPEN).map((a) => (
             <li class="st-card" id={`said-${a.agentId}-${a.said.id}-${a.index}`}>
@@ -176,7 +176,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
           </details>
         )}
         {quiet.length > 0 && (
-          <p class="st-quiet">Working here too: {quiet.map((a, i) => { const u = who(a.agentId); return <>{i > 0 && ", "}<Who name={u.login} kind={u.type} size={16} saidFor={u.agent_owner?.login} /></>; })}. No word from {quiet.length === 1 ? "it" : "them"} yet.</p>
+          <p class="st-quiet">No word yet from {quiet.map((a, i) => { const u = who(a.agentId); return <>{i > 0 && ", "}<Who name={u.login} kind={u.type} size={16} saidFor={u.agent_owner?.login} /></>; })}.</p>
         )}
       </section>
     )}
