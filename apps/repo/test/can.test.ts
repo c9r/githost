@@ -18,7 +18,13 @@ import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import { MIGRATED } from "../src/protection/protection.ts";
 import type * as Protection from "../src/protection/protection.ts";
 import type { Action } from "../src/repo/actions.ts";
-import { allows, can, type Params } from "../src/repo/can.ts";
+import {
+  allows,
+  can,
+  canStill,
+  type Answer,
+  type Params,
+} from "../src/repo/can.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
@@ -114,7 +120,7 @@ interface Counted {
  */
 async function decideCounted(
   c: Case,
-  by: "can" | "allows",
+  by: "can" | "allows" | "canStill" | "push" | "guide",
   visibility: "public" | "private" = "public",
   more: readonly Action[] = [],
 ): Promise<Counted> {
@@ -246,6 +252,21 @@ async function decideCounted(
       const outcome = async (): Promise<Outcome> => {
         try {
           const ctx = { context, claims: c.claims, iss: "auth" as const };
+          if (by === "canStill") {
+            // Queued work acting as the claims' account: no seal, only the act that armed it.
+            if (c.claims === undefined || c.claims.kind !== "agent")
+              throw new Error("canStill cases are an agent's");
+            const act = actOf(c.claims.id, c.claims.owner, {
+              chain: c.claims.chain,
+            });
+            const a = await canStill(
+              { context, claims: undefined, iss: undefined },
+              { ...act, credential: { ...act.credential, ...c.armed } },
+              c.action,
+              c.params,
+            );
+            return { ok: true, role: a.role, bypass: a.bypass };
+          }
           if (by === "allows") {
             await allows(ctx, c.action, c.params);
             return { ok: true, role: "allowed", bypass: null };
@@ -569,6 +590,45 @@ describe("can: an agent's grant", () => {
         reach: { role: "read", grantVersion: 2 },
       }),
     ).toMatchObject({ ok: true });
+  });
+
+  it("acts as an agent for queued work (canStill) as its grant stands now, within the credential it armed the work with", async () => {
+    // A merge queue landing as the agent that enqueued: no seal now, only what its act recorded.
+    const queued = (armed: number, g = grant()) =>
+      decideCounted(
+        {
+          claims: agent(g, AGENT_OWNER, 1),
+          action,
+          params,
+          // Its grant changed since it armed the work: what it says now is what counts.
+          reach: { role: "write", grantVersion: 4 },
+          armed,
+        },
+        "canStill",
+      ).then((d) => d.outcome);
+    expect(await queued(4)).toMatchObject({ ok: true });
+    // Narrowed or revoked since it armed the work: its home's version moved on (A-91).
+    expect(await queued(1)).toEqual(refused(401, "grant-stale"));
+    // Its grant, read live, still bounds it.
+    expect(await queued(4, grant({ repos: [2] }))).toEqual(
+      refused(404, "not-found"),
+    );
+    expect(
+      await writes({}, grant({ scopes: { contents: "read" } })),
+    ).toMatchObject({ ok: false });
+    // Widened since, it still does no more than the credential it armed the work with let it.
+    expect(await writes({ scopes: { contents: "write" } })).toMatchObject({
+      ok: true,
+    });
+    expect(await writes({ scopes: { contents: "read" } })).toMatchObject({
+      ok: false,
+    });
+    expect(
+      await writes({ refs: [["refs/heads/topic"], ["refs/heads/*"]] }),
+    ).toMatchObject({ ok: true });
+    expect(
+      await writes({ refs: [["refs/heads/*"], ["refs/heads/agent/*"]] }),
+    ).toMatchObject({ ok: false });
   });
 
   it("refuses an unrestricted agent's seal from before its token was revoked, and accepts the fresh one", async () => {
