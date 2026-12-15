@@ -21,7 +21,7 @@ import { MAX_PAGE } from "../repo/repo.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RecordNumbers from "../record/record-numbers.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
-import type * as Issues from "./issues.ts";
+import * as Issues from "./issues.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as Path from "../merge-queue/merge-queue-path.ts";
@@ -679,6 +679,10 @@ async function routeIssues(
           subjectId,
           Parse.queryLimit(url, DEFAULT_LIMIT),
           Parse.reactionsCursor(url),
+          {
+            skip: skipParam(url),
+            content: Parse.queryOneOf(url, "content", Issues.REACTIONS),
+          },
         ),
       );
     }

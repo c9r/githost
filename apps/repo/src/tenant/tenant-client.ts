@@ -545,6 +545,7 @@ async function tenantPeople(
           affiliation: q.affiliation,
           after: q.after,
           limit: q.limit,
+          skip: skipOf(q),
         }),
     )
   ).json<Reach.PeopleAnswer>();
@@ -1026,7 +1027,7 @@ async function listTenantRepoTeams(
       "/reach/repos/" +
         seg(repoId) +
         "/teams" +
-        query({ after: q?.after ?? null, limit: q?.limit ?? null }),
+        (q === undefined ? "" : pageOf(q)),
     )
   ).json<Reach.RepoTeamsAnswer>();
 }

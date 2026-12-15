@@ -4,6 +4,7 @@
 // resolved on its owner's Account object. Repositories come from the owner's Tenant, which
 // answers only those the caller reaches.
 
+import { MAX_MERGED_SKIP } from "@githost/lib/page-skip";
 import {
   getAccount,
   setSiteAdmin,
@@ -37,7 +38,7 @@ import {
   cursorOf,
   emptyPage,
   keyOf,
-  limitOf,
+  spanOf,
   type Page,
   type PageQuery,
 } from "./page.ts";
@@ -148,7 +149,7 @@ export async function userRepos(
   login: string,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof repoListShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const after = keyOf(q, "name");
   if (login.includes("/")) {
     const parts = splitAgentLogin(login);
@@ -156,7 +157,10 @@ export async function userRepos(
     await agentNamed(deps, parts.owner, parts.name);
     return emptyPage();
   }
-  return tenantRepoPage(deps, await accountNamed(deps, login), after, limit);
+  return tenantRepoPage(deps, await accountNamed(deps, login), after, {
+    limit,
+    skip,
+  });
 }
 
 /**
@@ -168,12 +172,13 @@ export async function accountRepos(
   deps: Deps,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof repoListShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q, MAX_MERGED_SKIP);
   const after = keyOf(q, "reads");
   if (deps.viewer === undefined) return emptyPage();
   const answer = await readRepos(deps.reads, {
     cursor: after ?? null,
     limit,
+    skip,
   });
   const owners = await accountsByIds(
     deps.directory,

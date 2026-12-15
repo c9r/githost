@@ -40,7 +40,7 @@ import {
   signedIn,
   type Names,
 } from "./names.ts";
-import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
+import { cursorOf, keyOf, spanOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -142,7 +142,10 @@ async function threadPage(
   place: ThreadPlace | undefined,
 ): Promise<Page<NotificationThread>> {
   const ref = inboxOf(deps);
-  const limit = limitOf({ limit: q.limit ?? NOTIFICATIONS_LIMIT });
+  const { limit, skip } = spanOf({
+    ...q,
+    limit: q.limit ?? NOTIFICATIONS_LIMIT,
+  });
   const cursor = keyOf(q, "threads");
   const answer = await inboxThreads(deps.inbox, ref, {
     all: q.all === true,
@@ -153,6 +156,7 @@ async function threadPage(
     place,
     cursor: cursor ?? null,
     limit,
+    skip,
   });
   const names = await namesOf(
     deps,

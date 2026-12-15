@@ -20,7 +20,7 @@ import { namesOf, notFound } from "./names.ts";
 import {
   cursorOf,
   idKeyOf,
-  limitOf,
+  spanOf,
   type Page,
   type PageQuery,
 } from "./page.ts";
@@ -101,14 +101,14 @@ export async function archivedRefs(
     throw invalid(
       "ref must be a branch or tag: refs/heads/<branch> or refs/tags/<tag>",
     );
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const after = idKeyOf(q);
   const before = after === 0 ? undefined : after;
   const d = await repoNamed(deps, owner, name);
   const page =
     f.deleted === true
-      ? await listDeleted(deps.collab, d.id, { before, limit })
-      : await listKept(deps.collab, d.id, { ref: f.ref, before, limit });
+      ? await listDeleted(deps.collab, d.id, { before, limit, skip })
+      : await listKept(deps.collab, d.id, { ref: f.ref, before, limit, skip });
   const names = await namesOf(
     deps,
     [],

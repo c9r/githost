@@ -14,7 +14,7 @@ import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
 import { membersWhich } from "@githost/repo/tenant";
 import type { Deps } from "./deps.ts";
 import { accountNamed, notFound, signedIn } from "./names.ts";
-import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
+import { cursorOf, keyOf, spanOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -76,7 +76,7 @@ export async function listDeletedRepos(
   q: PageQuery,
 ): Promise<Page<DeletedRepoShape>> {
   const viewer = signedIn(deps);
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const before = deletedKeyOf(q);
   const owner = await accountNamed(deps, login);
   if (owner.type === "Organization") {
@@ -87,7 +87,13 @@ export async function listDeletedRepos(
     );
     if (!which.owners.includes(viewer.accountId)) throw notFound();
   } else if (owner.id !== viewer.accountId) throw notFound();
-  const page = await deletedRepos(deps.directory, owner.id, before, limit);
+  const page = await deletedRepos(
+    deps.directory,
+    owner.id,
+    before,
+    limit,
+    skip,
+  );
   return {
     items: page.items.map((r) => shape(owner.login, r)),
     next:

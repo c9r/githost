@@ -1073,6 +1073,7 @@ class TenantDomain extends DurableObject<Env> {
           repoId,
           intParam(url, "after", 0),
           limit,
+          skipParam(url),
         );
         const last = teams.at(-1);
         const answer: RepoTeamsAnswer = {
@@ -1145,6 +1146,7 @@ class TenantDomain extends DurableObject<Env> {
           affiliation: oneOf(url, "affiliation", ["all", "direct", "outside"]),
           after: url.searchParams.get("after"),
           limit: limitParam(url, PAGE),
+          skip: skipParam(url),
         });
         return json(answer);
       }

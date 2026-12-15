@@ -404,6 +404,8 @@ interface PeopleQuery {
   readonly after: string | null;
   /** 1–100. */
   readonly limit: number;
+  /** People to pass over first; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 /** `GET /reach/users`: the Users list, a page at a time by login. */

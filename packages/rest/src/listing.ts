@@ -15,7 +15,7 @@ export async function tenantRepoPage(
   deps: Deps,
   owner: DirectoryAccount,
   after: string | undefined,
-  limit: number,
+  { limit, skip }: { readonly limit: number; readonly skip: number },
 ): Promise<Page<ReturnType<typeof repoListShape>>> {
   const answer = await listRepos(
     deps.tenant,
@@ -27,6 +27,7 @@ export async function tenantRepoPage(
       direction: null,
       cursor: after ?? null,
       limit,
+      skip,
     },
   );
   const account = shapeAccount(owner);

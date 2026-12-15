@@ -2252,7 +2252,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "A line comment's reactions, the first per_page, newest first: rest listCommentReactions (≤3).",
+      "A line comment's reactions (?content), a page, oldest first: rest listCommentReactions (≤3).",
   },
   {
     aspect: "rest",
@@ -2341,7 +2341,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 4,
     summary:
-      "A page of submitted reviews, oldest first, the caller's own pending one last: rest listReviews (≤4). Link rel=next.",
+      "A page of submitted reviews, oldest first, the caller's own pending one last: rest listReviews (≤5). Link rel=next.",
   },
   {
     aspect: "rest",
@@ -3243,7 +3243,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "?content: a comment's reactions, the first per_page: rest listReactions (≤3).",
+      "?content: a page of a comment's reactions: rest listReactions (≤3).",
   },
   {
     aspect: "rest",
@@ -3261,7 +3261,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "?content: an issue's reactions, the first per_page: rest listReactions (≤3).",
+      "?content: a page of an issue's reactions: rest listReactions (≤3).",
   },
   {
     aspect: "rest",

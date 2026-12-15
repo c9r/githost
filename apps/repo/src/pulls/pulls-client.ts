@@ -512,14 +512,21 @@ async function listLineReactions(
   access: CollabAccess,
   repoId: number,
   commentId: number,
-  limit?: number,
+  page: Issues.ReactionsQuery = {},
 ): Promise<Repo.Page<Issues.ReactionVal>> {
   return (
     await callRepo(
       access,
       repoId,
       "GET",
-      linePath(commentId) + "/reactions" + query({ limit: limit ?? null }),
+      linePath(commentId) +
+        "/reactions" +
+        query({
+          cursor: page.cursor ?? null,
+          limit: page.limit ?? null,
+          skip: skipOf(page),
+          content: page.content ?? null,
+        }),
     )
   ).json<Repo.Page<Issues.ReactionVal>>();
 }

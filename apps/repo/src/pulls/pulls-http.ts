@@ -19,7 +19,7 @@ import {
 } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
-import type * as Issues from "../issues/issues.ts";
+import * as Issues from "../issues/issues.ts";
 import { actingOf, readerOf } from "../repo/acting.ts";
 import {
   allows,
@@ -675,6 +675,10 @@ async function routePulls(
           commentId(),
           Parse.queryLimit(url, DEFAULT_LIMIT),
           Parse.reactionsCursor(url),
+          {
+            skip: skipParam(url),
+            content: Parse.queryOneOf(url, "content", Issues.REACTIONS),
+          },
         ),
       );
     }

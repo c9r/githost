@@ -1635,18 +1635,25 @@ function selectReactions(
   subjectId: number,
   limit: number,
   after?: Issues.ReactionCursor,
+  q: {
+    readonly skip?: number | undefined;
+    readonly content?: Issues.Reaction | undefined;
+  } = {},
 ): ReactionPage {
   const a = after ?? { at: -1, account: -1, content: "" };
   const rows = sql
     .exec<{ account: number; content: string; at: number }>(
-      "SELECT account_id AS account, content, at FROM reactions WHERE subject_kind = ? AND subject_id = ? " +
-        "AND (at, account_id, content) > (?, ?, ?) ORDER BY at, account_id, content LIMIT ?",
+      "SELECT account_id AS account, content, at FROM reactions WHERE subject_kind = ?1 AND subject_id = ?2 " +
+        "AND (at, account_id, content) > (?3, ?4, ?5) AND (?6 IS NULL OR content = ?6) " +
+        "ORDER BY at, account_id, content LIMIT ?7 OFFSET ?8",
       subject,
       subjectId,
       a.at,
       a.account,
       a.content,
+      q.content ?? null,
       limit + 1,
+      q.skip ?? 0,
     )
     .toArray();
   const page = rows.slice(0, limit);

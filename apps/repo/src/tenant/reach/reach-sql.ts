@@ -720,16 +720,18 @@ function repoTeams(
   repoId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): (TeamRow & { readonly role: Reach.Role })[] {
   return sql
     .exec<TeamRow & { readonly role: Reach.Role }>(
       "SELECT t.team_id AS teamId, t.slug AS slug, t.name AS name, t.members AS members, " +
         "g.role AS role " +
         "FROM team_grants g JOIN teams t ON t.team_id = g.team_id " +
-        "WHERE g.repo_id = ? AND g.team_id > ? ORDER BY g.team_id LIMIT ?",
+        "WHERE g.repo_id = ? AND g.team_id > ? ORDER BY g.team_id LIMIT ? OFFSET ?",
       repoId,
       after,
       limit,
+      skip,
     )
     .toArray();
 }

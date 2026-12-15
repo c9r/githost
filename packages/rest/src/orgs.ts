@@ -36,7 +36,7 @@ import {
   emptyPage,
   idKeyOf,
   keyOf,
-  limitOf,
+  spanOf,
   type Page,
   type PageQuery,
 } from "./page.ts";
@@ -118,9 +118,12 @@ export async function orgRepos(
   login: string,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof repoListShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const after = keyOf(q, "name");
-  return tenantRepoPage(deps, await orgNamed(deps, login), after, limit);
+  return tenantRepoPage(deps, await orgNamed(deps, login), after, {
+    limit,
+    skip,
+  });
 }
 
 /** `?role=` of `GET /orgs/:org/members`. */
@@ -138,7 +141,7 @@ export async function orgMembers(
   login: string,
   q: PageQuery & { readonly role?: MemberRoleFilter | undefined },
 ): Promise<Page<ReturnType<typeof simpleUser>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const after = idKeyOf(q);
   const org = await orgNamed(deps, login);
   if (!(await standing(deps, org)).member) return emptyPage();
@@ -149,6 +152,7 @@ export async function orgMembers(
     {
       after,
       limit,
+      skip,
       role: want === "all" ? null : want === "admin" ? "owner" : "member",
     },
   );
@@ -177,14 +181,14 @@ export async function orgTeams(
   login: string,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof teamShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const after = idKeyOf(q);
   const org = await orgNamed(deps, login);
   if (!(await standing(deps, org)).member) throw notFound();
   const answer = await tenantTeams(
     deps.tenant,
     { tenantId: org.id },
-    { after, limit },
+    { after, limit, skip },
   );
   return {
     items: answer.teams.map((t) =>
@@ -216,7 +220,7 @@ export async function userOrgs(
   deps: Deps,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof orgListShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const after = idKeyOf(q);
   const v = deps.viewer;
   if (v === undefined || isAgentId(v.accountId)) return emptyPage();
@@ -228,7 +232,7 @@ export async function userOrgs(
     .map((s) => s.sourceId)
     .filter((id) => id > after)
     .sort((a, b) => a - b);
-  const page = ids.slice(0, limit);
+  const page = ids.slice(skip, skip + limit);
   const orgs = await accountsByIds(deps.directory, page);
   const items: ReturnType<typeof orgListShape>[] = [];
   for (const id of page) {
@@ -240,7 +244,9 @@ export async function userOrgs(
   return {
     items,
     next:
-      ids.length > limit && last !== undefined ? cursorOf("id", last) : null,
+      ids.length > skip + limit && last !== undefined
+        ? cursorOf("id", last)
+        : null,
   };
 }
 
@@ -376,14 +382,14 @@ export async function orgTeamMembers(
   slug: string,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof simpleUser>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const after = idKeyOf(q);
   const { org, team } = await teamAsking(deps, orgLogin, slug);
   const answer = await tenantTeamMembers(
     deps.tenant,
     { tenantId: org.id },
     team.teamId,
-    { after, limit },
+    { after, limit, skip },
   );
   const { accounts } = await namesOf(deps, [], answer.accountIds);
   const items: ReturnType<typeof simpleUser>[] = [];
@@ -450,7 +456,7 @@ export async function orgTeamRepos(
   only: readonly number[] | "all",
 ): Promise<Page<ReturnType<typeof repoListShape>>> {
   signedIn(deps);
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const after = idKeyOf(q);
   if (!TEAM_SLUG.test(slug)) throw notFound();
   const org = await orgNamed(deps, orgLogin);
@@ -458,7 +464,7 @@ export async function orgTeamRepos(
     deps.tenant,
     { tenantId: org.id },
     slug,
-    { after, limit },
+    { after, limit, skip },
   );
   const owner = { id: org.id, login: org.login, type: org.type };
   return {

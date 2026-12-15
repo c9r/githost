@@ -383,14 +383,20 @@ async function listReactions(
   repoId: number,
   subject: "issue" | "issue-comment",
   subjectId: number,
-  limit?: number,
+  page: Issues.ReactionsQuery = {},
 ): Promise<Repo.Page<Issues.ReactionVal>> {
   return (
     await callRepo(
       access,
       repoId,
       "GET",
-      reactionsPath(subject, subjectId) + query({ limit: limit ?? null }),
+      reactionsPath(subject, subjectId) +
+        query({
+          cursor: page.cursor ?? null,
+          limit: page.limit ?? null,
+          skip: skipOf(page),
+          content: page.content ?? null,
+        }),
     )
   ).json<Repo.Page<Issues.ReactionVal>>();
 }
