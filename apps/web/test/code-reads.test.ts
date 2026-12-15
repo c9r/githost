@@ -406,6 +406,19 @@ void describe("blobs and raw bytes", () => {
     assert.equal(bin.headers.get("content-type"), "application/octet-stream");
     assert.deepEqual([...new Uint8Array(await bin.arrayBuffer())], [0, 1]);
   });
+
+  void test("repo's own stream reaches the response untouched, so the runtime pipes it", async () => {
+    const image = bytesStream(new Uint8Array([137, 80]));
+    const png = await reads(() => streamed(image)).code.raw("a/b", {
+      path: "logo.png",
+    });
+    assert.equal(png.body, image);
+    const tarball = bytesStream(new Uint8Array([31, 139]));
+    const archive = await reads(() =>
+      streamed(tarball, { ref: "refs/heads/main" }),
+    ).code.archive("a/b", "main", "tar.gz");
+    assert.equal(archive.body, tarball);
+  });
 });
 
 void describe("raw bytes can't run on the page host", () => {

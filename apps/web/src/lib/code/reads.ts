@@ -30,7 +30,7 @@ import { repoPath } from "../format.ts";
 import type { Person } from "../directory/people.ts";
 import {
   INLINE,
-  streamFrom,
+  bodyOf,
   TREE_MAX,
   blobOut,
   readCapped,
@@ -466,9 +466,7 @@ export function codeReads(d: CodeReadDeps) {
       };
       if (s.size !== null) headers["content-length"] = String(s.size);
       return new Response(
-        method === "HEAD" || s.body === null
-          ? null
-          : streamFrom(s.body.getReader()),
+        method === "HEAD" || s.body === null ? null : bodyOf(s.body),
         { headers },
       );
     },
