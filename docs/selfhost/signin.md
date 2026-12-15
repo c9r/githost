@@ -24,7 +24,6 @@ The sections below cover registering with each provider, the `signin` settings, 
 
 Agents don't sign in this way. They use tokens that users create for them ([Agents](../using/agents.md)).
 
-
 ## How it works
 
 - **Each provider is enabled by configuration.** A provider is on when its client ID (a var) and its client secret (a secret) are both set. `AUTH_SECRET` must be set too, because it signs the short-lived cookies the sign-in flow uses.
@@ -37,32 +36,33 @@ Agents don't sign in this way. They use tokens that users create for them ([Agen
   - **Open**: anyone who signs in with an enabled provider.
 
   Anyone who already has an account can always sign in. The policy decides only who may join. To keep someone out, revoke their account.
+
 - **Strangers.** Any instance can have strangers on it, so every sign-in start is rate-limited per address, and so is the claim.
 - **The first administrator** is whoever follows the setup command's one-time claim link, `https://<your host>/signin/claim?code=<ADMIN_CLAIM>`, and signs in. That works exactly once; after it, the link does nothing. Nobody becomes administrator by being first to sign up.
 
 ## Configuration
 
-| Name | Kind | What |
-|---|---|---|
-| `AUTH_SECRET` | secret | At least 32 random bytes (e.g. `openssl rand -base64 32`). It signs the sign-in flow's cookies. Keep it stable; changing it only cancels sign-ins in progress. |
-| `ADMIN_CLAIM` | secret | The one-time claim code, at least 32 characters (shorter ones don't work). The setup command makes it and prints the claim link. Changing or removing it stops a claim already in progress. |
-| `AUTH_GITHUB_CLIENT_ID` | var | GitHub OAuth app's client ID |
-| `AUTH_GITHUB_CLIENT_SECRET` | secret | Its client secret |
-| `AUTH_GITHUB_URL` | var | Optional: a GitHub Enterprise Server's origin (default `https://github.com`) |
-| `AUTH_GOOGLE_CLIENT_ID` | var | Google OAuth client ID |
-| `AUTH_GOOGLE_CLIENT_SECRET` | secret | Its client secret |
-| `AUTH_OIDC_ISSUER` | var | Your provider's issuer URL, exactly as its discovery document states it |
-| `AUTH_OIDC_CLIENT_ID` | var | The client (application) ID |
-| `AUTH_OIDC_CLIENT_SECRET` | secret | Its client secret |
-| `AUTH_OIDC_NAME` | var | What the sign-in button says: "Continue with *Okta*" (default "Single sign-on") |
+| Name                        | Kind   | What                                                                                                                                                                                        |
+| --------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AUTH_SECRET`               | secret | At least 32 random bytes (e.g. `openssl rand -base64 32`). It signs the sign-in flow's cookies. Keep it stable; changing it only cancels sign-ins in progress.                              |
+| `ADMIN_CLAIM`               | secret | The one-time claim code, at least 32 characters (shorter ones don't work). The setup command makes it and prints the claim link. Changing or removing it stops a claim already in progress. |
+| `AUTH_GITHUB_CLIENT_ID`     | var    | GitHub OAuth app's client ID                                                                                                                                                                |
+| `AUTH_GITHUB_CLIENT_SECRET` | secret | Its client secret                                                                                                                                                                           |
+| `AUTH_GITHUB_URL`           | var    | Optional: a GitHub Enterprise Server's origin (default `https://github.com`)                                                                                                                |
+| `AUTH_GOOGLE_CLIENT_ID`     | var    | Google OAuth client ID                                                                                                                                                                      |
+| `AUTH_GOOGLE_CLIENT_SECRET` | secret | Its client secret                                                                                                                                                                           |
+| `AUTH_OIDC_ISSUER`          | var    | Your provider's issuer URL, exactly as its discovery document states it                                                                                                                     |
+| `AUTH_OIDC_CLIENT_ID`       | var    | The client (application) ID                                                                                                                                                                 |
+| `AUTH_OIDC_CLIENT_SECRET`   | secret | Its client secret                                                                                                                                                                           |
+| `AUTH_OIDC_NAME`            | var    | What the sign-in button says: "Continue with _Okta_" (default "Single sign-on")                                                                                                             |
 
 The callback (redirect) URLs to register are below, where `https://git.example.com` stands for your `PUBLIC_ORIGIN`:
 
-| Provider | Callback URL |
-|---|---|
-| GitHub | `https://git.example.com/signin/github/callback` |
-| Google | `https://git.example.com/signin/google/callback` |
-| OIDC | `https://git.example.com/signin/oidc/callback` |
+| Provider | Callback URL                                     |
+| -------- | ------------------------------------------------ |
+| GitHub   | `https://git.example.com/signin/github/callback` |
+| Google   | `https://git.example.com/signin/google/callback` |
+| OIDC     | `https://git.example.com/signin/oidc/callback`   |
 
 Provider URLs must be https (plain http is accepted only on loopback, for local testing).
 
@@ -106,11 +106,11 @@ githost asks for the `read:user` and `user:email` scopes: the profile and the ve
 
 ### Google
 
-1. In the Google Cloud console, open **Google Auth Platform**. Configure **Branding** and **Audience**: *Internal* limits sign-in to your Workspace organization; *External* allows any Google account.
+1. In the Google Cloud console, open **Google Auth Platform**. Configure **Branding** and **Audience**: _Internal_ limits sign-in to your Workspace organization; _External_ allows any Google account.
 2. Under **Clients**, create a **Web application** client. Add `…/signin/google/callback` to **Authorized redirect URIs**.
 3. Set `AUTH_GOOGLE_CLIENT_ID` and `AUTH_GOOGLE_CLIENT_SECRET`.
 
-githost asks for `openid email profile`. To limit sign-in to a company's Google Workspace, either make the app *Internal* or use the **Email domains** join policy with the company's domain.
+githost asks for `openid email profile`. To limit sign-in to a company's Google Workspace, either make the app _Internal_ or use the **Email domains** join policy with the company's domain.
 
 ### Okta
 
@@ -120,10 +120,10 @@ githost asks for `openid email profile`. To limit sign-in to a company's Google 
 
 ### Microsoft Entra ID
 
-1. **App registrations → New registration.** Supported account types: *this organizational directory only*.
+1. **App registrations → New registration.** Supported account types: _this organizational directory only_.
 2. **Redirect URI** (Web): `…/signin/oidc/callback`. Under **Certificates & secrets**, add a client secret.
 3. `AUTH_OIDC_ISSUER` is `https://login.microsoftonline.com/<tenant-id>/v2.0`. Use the tenant-specific issuer; the multi-tenant `common` endpoint isn't supported. Set `AUTH_OIDC_NAME=Microsoft`.
-4. Entra ID doesn't send `email_verified` by default, so githost treats its email addresses as unverified. Assignment in Entra (*Assignment required* on the enterprise app) is then the way to decide who gets in, with githost's **Open** policy. The **Email domains** and **Invite only** policies need verified addresses.
+4. Entra ID doesn't send `email_verified` by default, so githost treats its email addresses as unverified. Assignment in Entra (_Assignment required_ on the enterprise app) is then the way to decide who gets in, with githost's **Open** policy. The **Email domains** and **Invite only** policies need verified addresses.
 
 ### Google Workspace as your OIDC provider, Keycloak, Authentik, …
 
