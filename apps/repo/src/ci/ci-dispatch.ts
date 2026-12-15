@@ -2,6 +2,7 @@
 // wire shape is the runner's own (crates/runner reads it unchanged, the gateway's `Dispatch`), so
 // the runner's port to the engine needs no translation.
 import type { JobPerms } from "@githost/lib/claims";
+import type * as Events from "../events/events.ts";
 import type * as Repo from "../repo/repo.ts";
 
 /** A pull request's part of a dispatch, as the runner reads it (GitHub's `pull_request` context). */
@@ -62,6 +63,8 @@ interface DispatchDef extends DispatchRef {
   readonly actorId: Repo.AccountId | null;
   /** That actor's owner, for an agent. */
   readonly actorOwnerId: Repo.AccountId | null;
+  /** Whose act its runs are, for register.ts's hooks. A fork's is a stranger's, whoever started it. */
+  readonly standing: Events.Standing;
 }
 
 type DispatchState = "pending" | "sent" | "refused" | "failed" | "cancelled";
@@ -82,6 +85,7 @@ type DispatchRow = {
   readonly body: string;
   readonly actorId: number | null;
   readonly actorOwnerId: number | null;
+  readonly standing: Events.Standing;
   readonly state: DispatchState;
   readonly tries: number;
   readonly nextAt: number | null;

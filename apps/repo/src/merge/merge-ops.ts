@@ -359,6 +359,8 @@ function emitFor(
       payload,
     },
     now,
+    // Whoever it acts for queued or armed a merge, which takes writing here.
+    by === null ? "stranger" : "writer",
   );
 }
 

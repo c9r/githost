@@ -322,7 +322,7 @@ describe("MergePath", () => {
               {
                 module: "register.ts",
                 name: "no-merges",
-                event: "push",
+                event: "pre-receive",
                 ref: null,
                 paths: ["**"],
                 content: false,
@@ -403,7 +403,7 @@ describe("MergePath", () => {
       ref: "refs/heads/main",
       head: ["refs/heads/main", A],
     });
-    expect(out.asked[0]).toBe("/push");
+    expect(out.asked[0]).toBe("/pre-receive");
     expect(out.done).toMatchObject({ ok: false, status: 422, type: "hooks" });
     expect(out.done.ok === false && out.done.message).toContain(
       "register.ts's hook no-merges refused refs/heads/main:\n  no merges on Fridays",

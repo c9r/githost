@@ -557,6 +557,9 @@ importers:
 
   apps/hooks:
     dependencies:
+      '@githost/github-shapes':
+        specifier: workspace:*
+        version: link:../../packages/github-shapes
       '@githost/lib':
         specifier: workspace:*
         version: link:../../packages/lib

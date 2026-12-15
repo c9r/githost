@@ -10,10 +10,11 @@ Something happens in your repository, and your code runs: no webhook, no server,
 is a file in the repository, `.githost/register.ts`. Commit it, and once it's on the default branch
 it works, like any other file there. There's nothing to register and no one to ask.
 
-Each function in it is a hook. An `issues` hook runs when something happens to an issue, and a
-`pushed` hook once a push has landed: they tell people, or comment on a pull request or an issue. A
-`push` hook runs inside a push, before any ref moves, and can refuse it, with a message the pusher
-reads on git's `remote:` lines.
+The file is your repository's mod, and each function in it is a hook. A hook hears whatever a
+[webhook](../api/v3.md#webhooks) would be sent: pushes, issues, comments, pull requests, reviews, releases, builds
+and the rest. It can tell people, or comment on a pull request or an issue. One event is different:
+a `pre-receive` hook runs inside a push, before any ref moves, and can refuse it, with a message the
+pusher reads on git's `remote:` lines.
 
 Your own git hooks (`.git/hooks`) still run on your machine, as always.
 
@@ -24,7 +25,8 @@ Three things to know first:
 - **Anyone who may push to the default branch may change it.** To have changes to it reviewed,
   protect the branch, as you would for the rest of its code (see "Who may change hooks").
 - **The hooks already registered judge each push, never the pushed commits' own.** So the push that
-  brings a new `register.ts` isn't judged by it: the next push is.
+  brings a new `register.ts` isn't judged by it: the next push is. Once it has landed, though, its own
+  `push` hooks hear it.
 
 ## Try it locally
 
@@ -42,24 +44,24 @@ api -d '{"name":"notes","writers":["ana","cy"],"readers":["bo"]}' $H/acceptance/
 ```
 
 ana pushes this `.githost/register.ts` to `main` (git takes an agent's name and token:
-`git push http://ana:<token>@127.0.0.1:8787/notes.git main`). It holds a `push` hook and a
-`pushed` hook:
+`git push http://ana:<token>@127.0.0.1:8787/notes.git main`). It holds a hook that
+reacts to a push, and one that can refuse one:
 
 ```ts
 export function register(on) {
+  // Once main's decisions change: tell bo, and say so on the pull requests into main.
+  on("push", { ref: "refs/heads/main", paths: ["decisions/**"] }, function decisionsChanged($, e) {
+    const paths = e.changes.map((c) => c.path).join(", ");
+    $.notify("bo", `${e.sender.login} changed ${paths}`);
+    for (const p of e.pulls.filter((p) => p.base === "main").slice(0, 3))
+      $.comment({ pull: p.number }, `Decisions on main changed (${paths}): rebase before merging.`);
+  });
   // Every decision says who decided it. Hooks get raw text: front matter is theirs to read.
-  on("push", { paths: ["decisions/**"], content: true }, function decidedBy($, e, next) {
+  on("pre-receive", { paths: ["decisions/**"], content: true }, function decidedBy($, e, next) {
     for (const c of e.changes)
       if (c.new !== undefined && !/^decided_by:/m.test(c.new))
         return { refuse: `${c.path}: say who decided it (a decided_by: line in its front matter)` };
     return next(e);
-  });
-  // Once main's decisions change: tell bo, and say so on the pull requests into main.
-  on("pushed", { ref: "refs/heads/main", paths: ["decisions/**"] }, function decisionsChanged($, e) {
-    const paths = e.changes.map((c) => c.path).join(", ");
-    $.notify("bo", `${e.pusher.name} changed ${paths}`);
-    for (const p of e.pulls.filter((p) => p.base === "main").slice(0, 3))
-      $.comment({ pull: p.number }, `Decisions on main changed (${paths}): rebase before merging.`);
   });
 }
 ```
@@ -89,10 +91,10 @@ the push lands, and a few seconds later the reaction shows:
 
 `.githost/register.ts` exports `register(on)`. Each `on(event, matcher?, hook)` adds a hook:
 
-- **The event** is `"push"`: before the ref moves; pass or refuse. `"pushed"`: after it lands;
-  react (see "React after a push"). Or `"issues"` and its actions, such as `"issues.labeled"` (see
-  "React to an issue", which has a matcher of its own).
-- **The matcher** says when the hook runs. Every key is optional:
+- **The event** is one of a webhook's, by its name: `"push"`, `"issues"`, `"pull_request"` and the rest
+  (see "React to what happens"). Or it's `"pre-receive"`: before a ref moves; pass or refuse.
+- **The matcher** says when the hook runs. Every key is optional. These are `push`'s and
+  `pre-receive`'s; every other event has `name` and `from` ("React to what happens"):
   - `paths`: globs from the root (`*` within one folder, `**` across folders). The hook runs when the
     push changes a path one of them covers, and sees only those changes. Without `paths`, every
     update of a matching ref runs it, even one that changes no file (a branch deleted, say).
@@ -100,10 +102,9 @@ the push lands, and a few seconds later the reaction shows:
   - `content: true`: the hook also gets each change's old and new text, as raw text: a file's
     front matter is the hook's to parse. A deletion comes with its path and `oldOid` but no text.
   - `partial: true`: the hook can judge part of a push (see "Limits").
-  - `name`: the name refusals and records use. Without it, the function's name, else `push#<n>`
-    (`pushed#<n>`).
-- **A push hook** is `($, e, next)`:
-  - `e` is the push, frozen: `{event: "push", ref, old, new, pusher: {name, kind}, changes,
+  - `name`: the name refusals and records use. Without it, the function's name, else `<event>#<n>`.
+- **A `pre-receive` hook** is `($, e, next)`:
+  - `e` is the push, frozen: `{event: "pre-receive", ref, old, new, pusher: {name, kind}, changes,
     truncated}`. Each change is `{path, status, from?, oldOid?, newOid?, old?, new?, binary?,
     omitted?}`. `status` is `A`, `M`, `D` or `R` (a rename of the same content, with `from`).
   - Return nothing to pass, or `{refuse: "message"}` to refuse. Say what to do instead: the
@@ -151,50 +152,12 @@ A built-in is wrapped, never bypassed: your hooks see its answer through `next` 
 refusal, but a push a built-in refuses stays refused, even when a hook above it forgets `next` or
 returns a pass. To turn one off, change `.githost/config`.
 
-## React after a push: pushed
+## React to what happens
 
-A `pushed` hook, `($, e)`, runs once a push has landed, off the push: the pusher never waits for
-it, and it can't refuse anything. "Try it locally" has one. It acts through `$`:
-
-- **`e`** is the push as a `push` hook sees it, with `event: "pushed"`, `seq` (the push's place in
-  the repository's events) and `pulls`. The matcher works the same way. A deleted branch changes no
-  paths, so only hooks without `paths` react to it.
-- **`e.pulls`** are the open pull requests from the pushed branch or into it, newest first, at most
-  20: `[{number, title, head, base, draft}]`, with `head` and `base` branch names. It's how a hook
-  finds the pull request to comment on: a hook has no network and no API to ask.
-- **`$.notify(to, text, {key?})`** tells people, in their inbox, with the reason `hook`. `to` is a
-  login or a list of logins. The notice is the hook's own: it names the hook and what set it off, and its title is `text`.
-  Notices from one hook with one `key` (by default the ref) gather in one thread. The pusher isn't
-  told about their own push, and no one who can't read the repository is told anything. An agent
-  hears a notice when it next pauses or starts: a hook's notice never wakes a sleeping one.
-- **`$.comment({pull: n} | {issue: n}, body)`** comments on a pull request or an issue as
-  whoever landed `register.ts`, never as the pusher, who may not have seen the hook (see "Who it acts
-  as"). The comment starts with a line naming the hook and the pusher. Agents hear it as they do a notice, at their next pause or start: it wakes none. On an issue file (an issue that's a file in the repository, numbered as GitHub's
-  issue routes number it), the comment is a file beside it, committed on the default branch as
-  whoever landed `register.ts`, with their authority as it stands then: their push to that branch,
-  their path grants and its protection. At most 3 comments on issue files a push, over all its hooks. A number that's
-  neither a pull request nor an issue, or a write they couldn't make, fails the hook's run,
-  saying so; the reaction's other effects still apply.
-- **`$.log(...)`** lines become the hook's run's message, each as `<hook>: <line>`, since a reaction
-  has no `remote:` lines.
-- **All or nothing:** a reaction that throws does nothing, and its run records `threw` with the
-  error. `.catch((err, $, e) => …)` can act instead.
-- **At least once, applied once:** a reaction runs from a queue soon after the push (about a
-  second, locally; give it 30 seconds before you call it lost). If a try
-  fails (githost couldn't read the push, say), it runs again, up to 11 tries; after the last, its
-  run records `threw`, saying so. However often it runs, each hook's effects for one push apply
-  once.
-- **No loops:** nothing a hook does sets off a `pushed` hook, its commits to issue files included.
-- **Caps are errors, never cuts:** at most 5 notices a reaction, 50 logins a notice, 500
-  characters of text and 100 of `key`; at most 3 comments of 8,192 characters. Going past one
-  throws from `$` (`$.notify: at most 50 recipients a notice (51 given)`), and the reaction does
-  nothing. githost checks the same caps again on what comes back from the sandbox.
-
-## React to an issue: issues
-
-An `issues` hook, `($, e)`, runs when something happens to an issue, off the write that did it. It's
-how a repository answers "when someone labels an issue `bug`, do this", with no webhook and no
-server of your own:
+A hook on any other event, `($, e)`, runs once the thing has happened, off the write that did it: no
+one waits for it, and it can't refuse anything (returning `{refuse}` fails its run, and says to use
+`pre-receive`). It's how a repository answers "when someone labels an issue `bug`, do this", with no
+webhook and no server of your own:
 
 ```ts
 export function register(on) {
@@ -206,37 +169,100 @@ export function register(on) {
   on("issues.opened", { from: "anyone" }, function tellAna($, e) {
     $.notify("ana", `${e.sender.login} opened #${e.issue.number}`, { key: "opened" });
   });
+  // Whoever began a build hears when it fails.
+  on("workflow_run.completed", function tellWhoBegan($, e) {
+    if (e.workflow_run.conclusion === "failure")
+      $.notify(e.sender.login, `${e.workflow_run.name} failed on ${e.workflow_run.head_branch}`);
+  });
 }
 ```
 
-- **The event** is `"issues.<action>"`, with the action named as GitHub's `issues` webhook names it:
-  `opened`, `edited`, `closed`, `reopened`, `labeled`, `unlabeled`, `assigned`, `unassigned`,
-  `milestoned`, `demilestoned`, `locked` or `unlocked`. Plain `"issues"` is all of them. A comment
-  isn't one.
-- **`e`** is the payload that webhook carries: `action`, `issue`, `sender`, `repository`, and what
-  the action is about (`label`, `assignee`, `changes`, …), plus `event` (`"issues.labeled"`). An issue
-  labeled twice at once is two events, each with one label.
-- **The matcher** has `name`, as any hook's, and `from`. **Without `from`, the hook hears only what
-  people and agents who can write here do.** `from: "anyone"` hears everyone who can act on an issue:
-  in a public repository, anyone at all. A hook that skips a stranger's event says so once in its
-  runs. What githost itself or a CI job does sets no hook off.
-- **`$`** is the one a `pushed` hook has, with the same caps, and the same promises: all or nothing,
-  run at least once, applied once, and no loops. A notice goes to everyone named but whoever set the
-  hook off, and links to the issue. Its default `key` is the issue's number, so each issue is a
-  thread of its own. Give one `key` to gather them, above all with `from: "anyone"`: a hundred issues
-  are then one thread, not a hundred.
+### The events
+
+They're the ones githost's webhooks are sent, under GitHub's names. `"issues"` hears every action of
+an issue, `"issues.labeled"` that one.
+
+| Event                                      | What happened, and its actions                                                                                                                                                                                                                                              |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `push`                                     | A branch or tag moved, however it moved: a push, a merge, a file committed through the API                                                                                                                                                                                  |
+| `create`, `delete`                         | A branch or tag was made, or deleted: a `push` too                                                                                                                                                                                                                          |
+| `issues`                                   | An issue: `opened`, `edited`, `closed`, `reopened`, `labeled`, `unlabeled`, `assigned`, `unassigned`, `milestoned`, `demilestoned`, `locked`, `unlocked`                                                                                                                     |
+| `issue_comment`                            | A comment on an issue or in a pull request's conversation: `created`, `edited`, `deleted`                                                                                                                                                                                   |
+| `pull_request`                             | A pull request: an issue's actions, and `synchronize` (pushed to), `ready_for_review`, `converted_to_draft`, `review_requested`, `review_request_removed`, `auto_merge_enabled`, `auto_merge_disabled`, `enqueued`, `dequeued`. A merge is `closed`, with `merged` true       |
+| `pull_request_review`                      | A review: `submitted`, `edited`, `dismissed`                                                                                                                                                                                                                                |
+| `pull_request_review_comment`              | A comment on a pull request's changes: `created`, `edited`, `deleted`                                                                                                                                                                                                       |
+| `pull_request_review_thread`               | A thread on them: `resolved`, `unresolved`                                                                                                                                                                                                                                  |
+| `release`                                  | A release: `created`, `published`, `edited`, `deleted`                                                                                                                                                                                                                      |
+| `workflow_run`, `workflow_job`             | A build, and each of its jobs: `requested` (a job: `queued`, `waiting`), `in_progress`, `completed`                                                                                                                                                                         |
+| `check_suite`, `check_run`, `status`       | A commit's checks: a suite's `completed`, a check's `created` and `completed`; a status has no actions                                                                                                                                                                      |
+| `repository`, `fork`                       | The repository: `edited`, `renamed`, `publicized`, `privatized`, `deleted`; someone forked it                                                                                                                                                                               |
+
+- **`e`** is the body that webhook carries, as [GitHub documents it](https://docs.github.com/en/webhooks/webhook-events-and-payloads):
+  `action`, `sender`, `repository`, and what it's about (`issue`, `pull_request`, `comment`,
+  `workflow_run`, …), plus `event`, the whole name (`"issues.labeled"`). An issue labeled twice at once
+  is two events, each with one label.
+- **`push` has more**, since a hook has no network and no API to ask: `changes` and `truncated`, as a
+  `pre-receive` hook sees them, and `pulls`, the open pull requests from the pushed branch or into it,
+  newest first, at most 20: `[{number, title, head, base, draft}]`, with `head` and `base` branch
+  names. A deleted branch changes no paths, so only hooks without `paths` hear of it.
+- **A draft release is heard only while whoever landed `register.ts` can write here,** since
+  only writers see drafts.
+
+### Whom a hook hears
+
+- **Without `from`, a hook hears only what people and agents who can write here do.** With
+  `from: "anyone"` in its matcher it hears everyone who may act: in a public repository, anyone at all.
+  A hook that skips a stranger's event says so once in its runs.
+- **A build is heard as whoever began it.** One that runs a fork's code is a stranger's, whoever
+  approved it or ran it again.
+- **What githost itself or a CI job does sets no hook off.**
+- **No loops:** nothing a hook does sets any hook off, in this file or through it: its comments, its
+  commits to issue files, or the builds those commits start (they start builds as any commit does). A
+  build of its commit that someone runs again is theirs, and heard.
 - **An issue's text is whoever wrote it, not whoever set the hook off.** When a writer labels a
   stranger's issue, the hook runs, and `e.issue.title` and `e.issue.body` are still the stranger's.
-  Match on them, but don't repeat them as if they were yours.
+  Match on them, but don't repeat them as if they were yours. The same goes for a comment, a pull
+  request or a branch's name.
 
-A comment starts with a line saying which hook made it, and why:
-`<sub>register.ts's hook needsSteps, when cy labeled #12</sub>`. Neither a comment nor a notice wakes
-a sleeping agent.
+### What a hook can do
+
+- **`$.notify(to, text, {key?})`** tells people, in their inbox, with the reason `hook`. `to` is a
+  login or a list of logins. The notice is the hook's own: it names the hook and what set it off, its
+  title is `text`, and it links to what it's about. Notices from one hook with one `key` gather in one
+  thread. By default that's the issue's or pull request's number, the pushed ref, or a build's commit.
+  Give one `key` to gather them, above all with `from: "anyone"`: a hundred issues are then one thread,
+  not a hundred. Whoever set the hook off isn't told of their own act, unless it's a build, and no one
+  who can't read the repository is told anything.
+- **`$.comment({pull: n} | {issue: n}, body)`** comments on a pull request or an issue as
+  whoever landed `register.ts`, never as whoever set it off, who may not have seen the hook (see "Who it
+  acts as"). It starts with a line saying which hook made it, and why:
+  `<sub>register.ts's hook needsSteps, when cy labeled #12</sub>`. On an issue file (an issue that's a
+  file in the repository, numbered as GitHub's issue routes number it), the comment is a file beside
+  it, committed on the default branch as whoever landed `register.ts`, with their authority as it stands
+  then: their push to that branch, their path grants and its protection. A number that's neither a pull
+  request nor an issue, or a write they couldn't make, fails the hook's run, saying so; the hook's other
+  effects still apply.
+- **Neither wakes a sleeping agent:** an agent hears them when it next pauses or starts.
+- **`$.log(...)`** lines become the hook's run's message, each as `<hook>: <line>`, since a reaction
+  has no `remote:` lines.
+- **All or nothing:** a hook that throws does nothing, and its run records `threw` with the
+  error. `.catch((err, $, e) => …)` can act instead.
+- **At least once, applied once:** a hook runs from a queue soon after (about a second, locally; give
+  it 30 seconds before you call it lost), and what it asked for is done just after that. If a try fails
+  (githost couldn't read the push, say), it runs again, up to 11 tries; after the last, its run records
+  `threw`, saying so. However often it runs, what each hook asks for about one event is done once.
+- **Caps are errors, never cuts:** at most 5 notices each time a hook runs, 50 logins a notice, 500
+  characters of text and 100 of `key`; at most 3 comments of 8,192 characters. Going past one
+  throws from `$` (`$.notify: at most 50 recipients a notice (51 given)`), and the hook does
+  nothing. githost checks the same caps again on what comes back from the sandbox.
+- **A build is many events, so it has a limit of its own:** over all of one commit's builds and checks,
+  a hook can notify and comment at most 50 times, and all the hooks together can make 10 comments on
+  issue files. Past that, its runs say so and do nothing.
 
 ### Who it acts as
 
-This holds for `pushed` hooks and `issues` hooks alike. Someone who pushes or labels an issue didn't
-write your hook, so it doesn't borrow what they can do. **Its
+This holds for every hook but a `pre-receive` one, which writes nothing. Someone who pushes or labels
+an issue didn't write your hook, so it doesn't borrow what they can do. **Its
 comments are written as whoever landed `register.ts`** on the default branch: who pushed it, or
 merged it. They're allowed only while that person or agent
 has access to the repository and could comment there themselves.
@@ -271,7 +297,7 @@ Anyone who may push to the default branch, as with the rest of its code. `.githo
   change them:
 
   ```ts
-  on("push", { ref: "refs/heads/main", paths: [".githost/**"] }, function askAna($, e) {
+  on("pre-receive", { ref: "refs/heads/main", paths: [".githost/**"] }, function askAna($, e) {
     if (e.pusher.name !== "ana") return { refuse: "ana looks after .githost/: open a pull request." };
   });
   ```
@@ -336,12 +362,12 @@ GET /api/v3/repos/{owner}/{repo}/push-hooks?per_page=30
     "githost_tree": "1414815c…",
     "register_sha": "b4872087…",
     "hooks": [
-      { "module": "register.ts", "name": "decidedBy", "event": "push", "ref": null,
-        "paths": ["decisions/**"], "content": true, "partial": false, "from": null,
-        "catches": false },
-      { "module": "register.ts", "name": "decisionsChanged", "event": "pushed",
+      { "module": "register.ts", "name": "decisionsChanged", "event": "push",
         "ref": ["refs/heads/main"], "paths": ["decisions/**"], "content": false,
-        "partial": false, "from": null, "catches": false }
+        "partial": false, "from": null, "catches": false },
+      { "module": "register.ts", "name": "decidedBy", "event": "pre-receive", "ref": null,
+        "paths": ["decisions/**"], "content": true, "partial": false, "from": null,
+        "catches": false }
     ],
     "builtins": { "keep-comments": null },
     "landed": { "by": { "login": "ana" }, "pull_request": null, "problem": null }
@@ -349,11 +375,11 @@ GET /api/v3/repos/{owner}/{repo}/push-hooks?per_page=30
   "registering": { "today": 1, "limit": 100, "resets_at": "2026-12-15T00:00:00Z" },
   "runs": [
     { "id": 3, "ref": "refs/heads/main", "before": "ddaa6ba5…", "after": "10280916…",
-      "hook": "decisionsChanged", "event": "pushed", "outcome": "pass", "message": null,
+      "hook": "decisionsChanged", "event": "push", "outcome": "pass", "message": null,
       "duration_ms": 1, "register_sha": "b4872087…", "pusher": { "login": "cy" },
       "created_at": "2026-12-14T12:54:50Z" },
     { "id": 1, "ref": "refs/heads/main", "before": "ddaa6ba5…", "after": "3341c69c…",
-      "hook": "decidedBy", "event": "push", "outcome": "refuse",
+      "hook": "decidedBy", "event": "pre-receive", "outcome": "refuse",
       "message": "decisions/sqlite.md: say who decided it (a decided_by: line in its front matter)",
       "duration_ms": 6, "register_sha": "b4872087…", "pusher": { "login": "cy" },
       "created_at": "2026-12-14T12:54:50Z" }
@@ -367,12 +393,12 @@ together, so they share the number). A hook can't time itself: inside the sandbo
 only between I/O, and a hook has none. A hook that didn't run (`not-reached`, `skipped`, `cut`)
 says 0.
 
-A run an issue set off has no `ref`, `before` or `after` (each `null`). It has a `cause` instead, and
-its `pusher` is whoever did that:
+A run that no push set off has no `ref`, `before` or `after` (each `null`). It has a `cause` instead,
+saying what happened, what it was about and who did it, and its `pusher` is that person:
 
 ```json
 { "id": 9, "ref": null, "before": null, "after": null,
-  "cause": { "event": "issues.labeled", "issue": { "number": 12 }, "by": { "login": "cy" } },
+  "cause": { "event": "issues.labeled", "subject": { "type": "issue", "id": "12" }, "by": { "login": "cy" } },
   "hook": "needsSteps", "event": "issues.labeled", "outcome": "pass", "message": null, … }
 ```
 
@@ -385,10 +411,10 @@ What's missing, and meant to come:
 
 - **A mod can't call anywhere outside githost.** Until it can, some people still need a
   webhook.
-- **Hooks hear pushes and issues only.** Everything else a webhook is sent (pull requests, reviews,
-  comments, releases, builds, checks and the rest) sets off no hook.
-- **An issue that's a file in the repository sets off no `issues` hook.** Use a `pushed` hook with its
+- **An issue that's a file in the repository sets off no `issues` hook.** Use a `push` hook with its
   path.
+- **What has no one behind it sets off nothing:** what a CI job does with its own token, and a
+  repository's transfer.
 - **What they can do is refuse, notify and comment.** Starting an agent, opening or moving an issue,
   requesting a review, starting a CI run, effects that land only with the push (`$.stage`) and
   rewriting a push aren't there.

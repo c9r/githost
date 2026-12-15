@@ -103,7 +103,7 @@ interface RefWrite {
   readonly chain: readonly Repo.AccountId[];
   /** Who, by name as their seal said: the acceptance log's `agent`. Absent: no one by name. */
   readonly login?: string | null | undefined;
-  /** A `pushed` hook's own write, by its name (pushhooks-actor.ts): it sets off no `pushed` hook. */
+  /** A register.ts's hook's own write, by its name (pushhooks-effects.ts): it sets off no hook. */
   readonly hook?: string | undefined;
 }
 

@@ -3,7 +3,7 @@
 // count start read (commit counts them). Runs in RepoService on a push, between the engine's answer
 // and commit, and in RepoDomain on its own writes (pushhooks-write.ts). Pure but for the leaf.
 //
-// Subrequests: none when nothing matches; one /push when a program hook matches; one /register
+// Subrequests: none when nothing matches; one /pre-receive when a program hook matches; one /register
 // when the update brings a new register.ts. Fixed, whatever the push carries.
 import {
   register as leafRegister,
@@ -11,17 +11,18 @@ import {
   type HooksService,
 } from "@githost/hooks/client";
 import { HOOKS_WALL_MS } from "@githost/hooks/contract";
-import type {
-  Builtins,
-  EngineChange,
-  EngineConfig,
-  EngineGithost,
-  EngineHooks,
-  HookEvent,
-  Registration,
-  Run,
-  SandboxRef,
-  Verdict as HookVerdict,
+import {
+  reactsTo,
+  type Builtins,
+  type EngineChange,
+  type EngineConfig,
+  type EngineGithost,
+  type EngineHooks,
+  type HookEvent,
+  type Registration,
+  type Run,
+  type SandboxRef,
+  type Verdict as HookVerdict,
 } from "@githost/hooks/types";
 import type { HookChanges, HookSpec } from "@githost/engine/contract";
 import { ZERO_OID } from "../refs/refs.ts";
@@ -52,11 +53,14 @@ const NEVER = "\u0000";
 
 /**
  * The engine's matchers for `reg`'s hooks of `event`: every hook in registration order (another
- * event's matching nothing), then, for `push`, keep-comments (paths only) if on. A registration
+ * event's matching nothing), then, for `pre-receive`, keep-comments (paths only) if on. A registration
  * that fails its checks sends none: judge() refuses for it, and the engine still answers the
  * .githost/ push that fixes it.
  */
-function matchers(reg: Registration, event: HookEvent = "push"): HookSpec["m"] {
+function matchers(
+  reg: Registration,
+  event: HookEvent = "pre-receive",
+): HookSpec["m"] {
   if (registrationProblem(reg) !== null) return [];
   const out: HookSpec["m"] = reg.hooks.map((h) =>
     h.event === event
@@ -64,7 +68,7 @@ function matchers(reg: Registration, event: HookEvent = "push"): HookSpec["m"] {
       : { p: [NEVER], c: false, b: false },
   );
   const kept = reg.builtins[BUILTIN];
-  if (event === "push" && kept !== null)
+  if (event === "pre-receive" && kept !== null)
     out.push({ p: kept, c: false, b: true });
   return out;
 }
@@ -72,7 +76,7 @@ function matchers(reg: Registration, event: HookEvent = "push"): HookSpec["m"] {
 /** The engine's spec for `reg`, null without one: what ReceiveHead.hooks carries. */
 function specOf(
   reg: Registration | null,
-  event: HookEvent = "push",
+  event: HookEvent = "pre-receive",
 ): HookSpec | null {
   return reg === null ? null : { m: matchers(reg, event) };
 }
@@ -113,6 +117,20 @@ function refMatches(pattern: string, ref: string): boolean {
     can = next;
   }
   return can[ref.length] === 1;
+}
+
+/** The hooks of `reg` that hear `event`, by index: a push's, those whose `ref` covers the one it moved. */
+function hearers(
+  reg: Registration,
+  event: string,
+  ref: string | null,
+): number[] {
+  return reg.hooks.flatMap((h, i) =>
+    reactsTo(h, event) &&
+    (ref === null || h.ref === null || h.ref.some((p) => refMatches(p, ref)))
+      ? [i]
+      : [],
+  );
 }
 
 /** Refs hooks judge: branches, not the merge queue's own. */
@@ -406,7 +424,7 @@ async function judge(x: JudgeInput): Promise<Verdict> {
     old: u.old,
     new: u.new,
     hook,
-    event: "push",
+    event: "pre-receive",
     outcome,
     message,
     ms,
@@ -432,7 +450,7 @@ async function judge(x: JudgeInput): Promise<Verdict> {
       );
     // The program's hooks that match: by ref, and by path (a hook without paths: every update).
     const matched = reg.hooks.flatMap((h, i) =>
-      h.event === "push" &&
+      h.event === "pre-receive" &&
       (h.ref === null ? true : h.ref.some((p) => refMatches(p, u.ref))) &&
       (h.paths === null || changes.some((c) => c.m.includes(i)) || cut.has(i))
         ? [i]
@@ -504,6 +522,7 @@ async function judge(x: JudgeInput): Promise<Verdict> {
       old: u.old,
       new: u.new,
       changes: changes.filter((c) => c.m.some((i) => matched.includes(i))),
+      cut: matched.filter((i) => cut.has(i)),
       hooks: matched,
       builtin: kc,
     });
@@ -588,6 +607,7 @@ export {
   judged,
   keepComments,
   matchers,
+  hearers,
   refMatches,
   register,
   specOf,

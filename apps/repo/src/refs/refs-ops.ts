@@ -15,7 +15,6 @@ import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import { recordedSession } from "../provenance/session.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
-import { pusherOf } from "../repo/acting.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import { can, decidingClaims } from "../repo/can.ts";
@@ -23,7 +22,6 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
 import { isRefName, keptName, ZERO_OID } from "./refs.ts";
 import * as RefsSql from "./refs-sql.ts";
-import * as PushHooksActor from "../pushhooks/pushhooks-actor.ts";
 import * as OverlapOps from "../overlap/overlap-ops.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import type * as PushHooks from "../pushhooks/pushhooks.ts";
@@ -94,12 +92,12 @@ function applyRefs(
       WatchesOps.refMoved(access, write, c, now);
       // A moved branch joins the overlap index (overlap/fold, armed here; a deleted one leaves it).
       OverlapOps.refMoved(access, write, c, now);
-      // The registration's `pushed` hooks react to it, off this write (pushhooks/pushed).
-      PushHooksActor.refMoved(access, write, c, now);
     }
-    // The default branch moved (not created or deleted): what it gained may close issues.
+    // The default branch moved (not created or deleted): what it gained may close issues. Not by a
+    // hook's commit, whose message quotes a title anyone may have written.
     if (
       r.ok &&
+      write.hook === undefined &&
       c !== undefined &&
       r.name === defaultRef &&
       c.old !== ZERO_OID &&
@@ -279,6 +277,7 @@ async function restoreKept(
         },
       },
       now,
+      "writer",
     );
     return { ref: target, oid: kept.oid };
   });
@@ -464,6 +463,7 @@ async function deleteRef(
         },
       },
       now,
+      "writer",
     );
     return { ref, oid: current.oid, kept: RefsSql.lastLogSeq(context.sql) };
   });

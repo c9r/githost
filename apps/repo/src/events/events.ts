@@ -205,6 +205,13 @@ interface EventDef {
   readonly teamMentions?: readonly Repo.AccountId[] | undefined;
 }
 
+/**
+ * Whose act an event was, as they stood when they did it, for register.ts's hooks: `writer`, someone
+ * who could write here; `stranger`, someone who couldn't, whom a hook hears only when it says so;
+ * `mod`, a hook's own, which sets none off.
+ */
+type EventStanding = "writer" | "stranger" | "mod";
+
 interface EventVal extends EventDef {
   readonly seq: number;
   readonly at: Repo.Millis;
@@ -212,6 +219,8 @@ interface EventVal extends EventDef {
 
 export type {
   EventJson as Json,
+  EventBy as By,
+  EventStanding as Standing,
   EventSubject as Subject,
   EventSubjectKind as SubjectKind,
   EventType as Type,

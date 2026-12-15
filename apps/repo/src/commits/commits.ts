@@ -32,7 +32,7 @@ interface CommitRequest {
   readonly from?: string | undefined;
   readonly message: string;
   readonly edits: readonly CommitEdit[];
-  /** A `pushed` hook's own commit, by its name: it sets off no `pushed` hook (Refs.Write.hook). */
+  /** A register.ts's hook's own commit, by its name: it sets off no hook (Refs.Write.hook). */
   readonly hook?: string | undefined;
 }
 

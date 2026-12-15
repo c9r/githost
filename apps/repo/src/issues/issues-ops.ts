@@ -26,6 +26,7 @@ import * as RecordEvent from "../events/record.ts";
 import type * as Events from "../events/events.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { rank, type Role } from "../repo/actions.ts";
+import { standingOf } from "../repo/acting.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesSql from "./issues-sql.ts";
@@ -169,7 +170,7 @@ function emit(
       teamMentions,
     },
     now,
-    acting?.role ?? null,
+    standingOf(acting),
   );
 }
 

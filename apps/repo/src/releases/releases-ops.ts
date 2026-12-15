@@ -191,6 +191,7 @@ function releaseEvent(
       },
     },
     now,
+    "writer",
   );
 }
 
@@ -258,6 +259,7 @@ function settleTag(
       },
     },
     now,
+    "writer",
   );
 }
 

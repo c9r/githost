@@ -15,6 +15,7 @@ import type {
 } from "@cloudflare/workers-types";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { HooksService } from "@githost/hooks/client";
+import type { SandboxEventInput } from "@githost/hooks/types";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type {
@@ -791,6 +792,7 @@ describe("RepoService POST /git/receive", () => {
           triggeringActor: actor,
           status: "in_progress",
           pulls: [],
+          standing: "writer",
         },
         1,
       );
@@ -2150,7 +2152,7 @@ describe("push hooks on a push", () => {
   const GITHOST_TREE = "f".repeat(40);
   const HOOK = {
     name: "no-secrets",
-    event: "push",
+    event: "pre-receive",
     ref: null,
     paths: ["**"],
     from: null,
@@ -2182,7 +2184,7 @@ describe("push hooks on a push", () => {
           const result =
             path === "/register"
               ? answers.register
-              : path === "/push" &&
+              : path === "/pre-receive" &&
                   answers.push !== undefined &&
                   body.input !== undefined
                 ? answers.push(body.input)
@@ -2315,7 +2317,7 @@ describe("push hooks on a push", () => {
     expect(fe.calls[0]?.head.hooks).toEqual({
       m: [{ p: ["**"], c: false, b: false }],
     });
-    expect(calls.map((c) => c.path)).toEqual(["/push"]);
+    expect(calls.map((c) => c.path)).toEqual(["/pre-receive"]);
     expect(got.report.refs).toEqual([
       { ref: "refs/heads/topic", error: "refused by hook no-secrets" },
     ]);
@@ -2575,11 +2577,11 @@ describe("push hooks on a push", () => {
   });
 });
 
-describe("pushed reactions", () => {
+describe("a push's hooks", () => {
   const MAIN = "refs/heads/main";
   const PUSHED = {
     name: "tell",
-    event: "pushed",
+    event: "push",
     ref: [MAIN],
     paths: null,
     content: false,
@@ -2587,26 +2589,22 @@ describe("pushed reactions", () => {
     catches: false,
   };
 
-  it("runs a ref's pushed hooks off the write: notices to readers only, a comment it can't make recorded, each hook once", async () => {
+  it("runs a ref's `push` hooks off the write: notices to readers only, a comment it can't make recorded, each hook once", async () => {
     const r = await repository("private");
     r.tenant.role = "admin";
-    const pushedCalls: {
-      pusher: { name: string };
-      ref: string;
-      hooks: number[];
-    }[] = [];
+    const reacted: SandboxEventInput[] = [];
     const leaf: HooksService = {
       fetch: async (url, init) => {
         const path = new URL(url).pathname;
         const body = JSON.parse(init.body) as {
-          input?: { pusher: { name: string }; ref: string; hooks: number[] };
+          input?: SandboxEventInput;
         };
-        if (path === "/pushed" && body.input !== undefined)
-          pushedCalls.push(body.input);
+        if (path === "/event" && body.input !== undefined)
+          reacted.push(body.input);
         const result =
           path === "/register"
             ? { hooks: [PUSHED] }
-            : path === "/pushed"
+            : path === "/event"
               ? {
                   runs: [
                     {
@@ -2663,7 +2661,10 @@ describe("pushed reactions", () => {
           ): Promise<Engine.Answer<T>> =>
             asked[1] === "history"
               ? { ok: true, value: { commits: [{ oid: A }], next: null } as T }
-              : ports.engine.code<T>(...asked),
+              : // What a push's webhook body reads: the commits it brought.
+                ["log", "commit", "compare"].includes(asked[1])
+                ? { ok: false, status: 404, message: "not here" }
+                : ports.engine.code<T>(...asked),
         },
         directory: {
           ...ports.directory,
@@ -2678,6 +2679,18 @@ describe("pushed reactions", () => {
                     : [],
               ),
             ),
+        },
+        webhooks: {
+          ...ports.webhooks,
+          names: async () => ({
+            people: new Map([
+              [
+                OWNER_ID,
+                { id: OWNER_ID, login: "acme", type: "User" as const },
+              ],
+            ]),
+            forks: new Map(),
+          }),
         },
         tenant: {
           ...ports.tenant,
@@ -2716,8 +2729,9 @@ describe("pushed reactions", () => {
     );
     expect(got).toContain('"ok":true');
     await drain(r.repoId);
-    // The push that registers a hook doesn't run it: it reacts to the pushes after.
-    expect(pushedCalls).toEqual([]);
+    // The push that brings a hook is the first it hears, as a workflow's is.
+    expect(reacted.map((x) => x.payload["after"])).toEqual([A]);
+    delivered.length = 0;
     const next = fakeEngine((h) => stored(h));
     expect(
       JSON.stringify(
@@ -2734,10 +2748,17 @@ describe("pushed reactions", () => {
       ),
     ).toContain('"ok":true');
     await drain(r.repoId);
-    expect(pushedCalls).toEqual([
+    expect(reacted.slice(1)).toEqual([
       expect.objectContaining({
-        pusher: expect.objectContaining({ name: "acme" }),
-        ref: MAIN,
+        event: "push",
+        key: MAIN,
+        payload: expect.objectContaining({
+          ref: MAIN,
+          before: A,
+          after: B,
+          sender: expect.objectContaining({ login: "acme" }) as unknown,
+          pulls: [],
+        }) as unknown,
         hooks: [0],
       }),
     ]);
@@ -2749,66 +2770,35 @@ describe("pushed reactions", () => {
         d.delivery.reason,
       ]),
     ).toEqual([["Hook", "tell|k", "hook"]]);
-    const after = await sql(r.repoId, (s) => ({
-      runs: PushHooksSql.selectRuns(s, 10, null),
-      applied: [
-        ...PushHooksSql.selectPushedApplied(
-          s,
-          `${String(RefsSql.lastLogSeq(s))}:${MAIN}`,
-        ),
-      ],
-    }));
-    expect(after.runs.map((x) => [x.hook, x.event, x.outcome])).toEqual([
-      ["tell", "pushed", "threw"],
+    const after = await sql(r.repoId, (s) =>
+      PushHooksSql.selectRuns(s, 10, null),
+    );
+    expect(after.map((x) => [x.hook, x.event, x.outcome, x.new])).toEqual([
+      ["tell", "push", "threw", B],
+      ["tell", "push", "threw", A],
     ]);
-    expect(after.runs[0]?.message).toContain("#99");
-    expect(after.applied).toEqual(["tell"]);
-    // Again (a retry of the same update): the hook already applied, so it doesn't run.
+    expect(after[0]?.message).toContain("#99");
+    // Again (a retry of the same event): the hook already heard it, so it doesn't run.
     await sql(r.repoId, (s) =>
       QueueSql.enqueue(
         s,
         {
-          type: "pushhooks/pushed",
-          event: `${String(RefsSql.lastLogSeq(s))}:${MAIN}`,
-          ref: MAIN,
-          old: A,
-          new: B,
-          pusher: {
-            name: "acme",
-            kind: "user",
-            accountId: OWNER_ID,
-            ownerId: null,
-          },
+          type: "pushhooks/event",
+          seq: s
+            .exec<{ seq: number }>(
+              "SELECT max(seq) AS seq FROM repo_events WHERE type = 'refs.pushed'",
+            )
+            .one().seq,
+          event: "push",
+          action: null,
+          standing: "writer",
           attempt: 1,
         },
         { priority: 0, scheduled: 0 },
       ),
     );
     await drain(r.repoId);
-    expect(pushedCalls).toHaveLength(1);
-    // A write with no login at hand (the merge queue's): the directory names its pusher.
-    await sql(r.repoId, (s) =>
-      QueueSql.enqueue(
-        s,
-        {
-          type: "pushhooks/pushed",
-          event: `999:${MAIN}`,
-          ref: MAIN,
-          old: A,
-          new: B,
-          pusher: {
-            name: null,
-            kind: "user",
-            accountId: OWNER_ID,
-            ownerId: null,
-          },
-          attempt: 1,
-        },
-        { priority: 0, scheduled: 0 },
-      ),
-    );
-    await drain(r.repoId);
-    expect(pushedCalls[1]?.pusher.name).toBe("acme");
+    expect(reacted).toHaveLength(2);
   });
 });
 

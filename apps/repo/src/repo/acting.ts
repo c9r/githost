@@ -6,6 +6,8 @@ import { HttpError } from "@githost/lib/http-error";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Refs from "../refs/refs.ts";
+import type * as Events from "../events/events.ts";
+import { rank } from "./actions.ts";
 import type { Answer as CanAnswer } from "./can.ts";
 import type * as Repo from "./repo.ts";
 
@@ -101,7 +103,15 @@ function pusherOf(
         ? "owner"
         : "collaborator",
     chain: write.chain,
+    ...(write.hook === undefined ? {} : { mod: true }),
   };
 }
 
-export { actingOf, pusherOf, readerOf, relationOf };
+/** Whose act it is, for the hooks that may hear it (events.ts Standing). */
+function standingOf(
+  by: Pick<Issues.Acting, "role" | "mod"> | null,
+): Events.Standing {
+  if (by?.mod === true) return "mod";
+  return rank(by?.role) >= rank("write") ? "writer" : "stranger";
+}
+

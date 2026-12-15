@@ -247,6 +247,7 @@ async function editRepo(
         },
       },
       now,
+      "writer",
     );
     // Public no longer: the beacon's kept "public" purged once this commits (repo-actor.ts).
     if (current.visibility === "public" && after.visibility !== "public")
@@ -283,6 +284,7 @@ async function removeRepo(
         payload: { name: current.name },
       },
       now,
+      "writer",
     );
     if (current.visibility === "public") enqueueBeaconPurge(context, now);
     const restorableUntil = now + RESTORE_WINDOW_MS;

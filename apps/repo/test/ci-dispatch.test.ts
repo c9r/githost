@@ -445,8 +445,20 @@ describe("ci/dispatch", () => {
           seq: 41,
         };
         state.storage.transactionSync(() => {
-          CiDispatchOps.record(context, context.entity.repoId, event, 1);
-          CiDispatchOps.record(context, context.entity.repoId, event, 2);
+          CiDispatchOps.record(
+            context,
+            context.entity.repoId,
+            event,
+            "writer",
+            1,
+          );
+          CiDispatchOps.record(
+            context,
+            context.entity.repoId,
+            event,
+            "writer",
+            2,
+          );
         });
       },
     );

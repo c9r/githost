@@ -173,7 +173,7 @@ async function commit(
   edits: readonly Commits.Edit[],
   /** The tip the write was planned at: a branch moved since is a 409. */
   expect?: Repo.Oid,
-  /** A `pushed` hook's own write, by its name (Commits.Request.hook). */
+  /** A register.ts's hook's own write, by its name (Commits.Request.hook). */
   hook?: string,
 ): Promise<Commits.Committed> {
   const branch = branchOf(access.context);
@@ -325,7 +325,7 @@ function planIssue(
 
 /**
  * POST /record/comments: a comment file beside issue file `issue`, as the caller. `hook`: a
- * register.ts's hook's comment (pushhooks-actor.ts), which sets off no hook and wakes no agent.
+ * register.ts's hook's comment (pushhooks-effects.ts), which sets off no hook and wakes no agent.
  */
 async function comment(
   access: Repo.ContextAccess,

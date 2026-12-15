@@ -20,6 +20,7 @@ import * as PullsOps from "../pulls/pulls-ops.ts";
 import { MAX_TRACKING } from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Refs from "../refs/refs.ts";
+import { standingOf } from "../repo/acting.ts";
 import { ZERO_OID } from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { allows, can, canAsCaller, canStill, subjectOf } from "../repo/can.ts";
@@ -134,6 +135,7 @@ async function snapshot(
         },
       },
       now,
+      standingOf(answer),
     );
     const page: Forks.RefsPage = req.defaultBranchOnly
       ? defaultOnly(context.sql, entity.defaultBranch)

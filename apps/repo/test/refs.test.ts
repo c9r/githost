@@ -936,7 +936,7 @@ describe("refs", () => {
                 {
                   module: "register.ts",
                   name: "freeze",
-                  event: "push",
+                  event: "pre-receive",
                   ref: null,
                   // No path filter: every update to any ref, a deletion's too.
                   paths: null,
@@ -998,7 +998,7 @@ describe("refs", () => {
       old: undefined,
       runs: ["refuse", "refuse"],
     });
-    expect(asked).toEqual(["/push", "/push"]);
+    expect(asked).toEqual(["/pre-receive", "/pre-receive"]);
   });
 
   it("refuses a restore over a protected branch that doesn't allow force pushes", async () => {

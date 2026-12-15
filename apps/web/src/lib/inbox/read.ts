@@ -12,7 +12,14 @@ import { accountByLogin, agentsByLogins } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
 import * as Notifications from "@githost/rest/notifications";
-import { issuePath, pullPath, repoPath } from "../format";
+import {
+  commitPath,
+  issuePath,
+  pullPath,
+  releasePath,
+  repoPath,
+  runPath,
+} from "../format";
 import { FEED_MARK } from "../page";
 import type { Services } from "../services/request";
 
@@ -26,6 +33,30 @@ export const numberOf = (t: Thread): string | null =>
 const handleOf = (full: string): string =>
   full.startsWith("acceptance/") ? full.slice("acceptance/".length) : full;
 
+/**
+ * The page of what a hook's notice is about, from its URL: whatever set the hook off. Null: nothing
+ * with a page of its own (a fork, a branch deleted).
+ */
+function hookPage(repo: string, url: string): string | null {
+  const [, kind, id] =
+    /\/(pulls|issues|commits|actions\/runs|releases\/tags)\/([^?#]+)$/.exec(
+      url,
+    ) ?? [];
+  if (kind === undefined || id === undefined) return null;
+  switch (kind) {
+    case "pulls":
+      return pullPath(repo, id);
+    case "issues":
+      return issuePath(repo, id);
+    case "commits":
+      return commitPath(repo, id);
+    case "actions/runs":
+      return runPath(repo, id);
+    default:
+      return releasePath(repo, id.split("/").map(decodeURIComponent).join("/"));
+  }
+}
+
 /** The page a thread with a repository opens: its pull, its issue, or else its repository's. */
 export function pageOf(
   t: Thread & { repository: NonNullable<Thread["repository"]> },
@@ -36,6 +67,8 @@ export function pageOf(
   // An issue file with its number opens as the issue it is (its subject URL is the issue's).
   if (n !== null && (t.subject.type === "Issue" || t.subject.type === "File"))
     return issuePath(r, n);
+  if (t.subject.type === "Hook")
+    return hookPage(r, t.subject.url) ?? repoPath(r);
   // GitHub's URL for accepting or declining (design-pages builds the page).
   if (t.subject.type === "RepositoryInvitation")
     return `${repoPath(r)}/invitations`;

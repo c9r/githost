@@ -28,8 +28,9 @@ import * as RecordText from "../src/record/record-text.ts";
 import * as RecordViews from "../src/record/record-views.ts";
 import * as ViewsFile from "../src/record/record-views-file.ts";
 import * as RecordWrites from "../src/record/record-writes.ts";
-import * as PushHooksActor from "../src/pushhooks/pushhooks-actor.ts";
-import type * as PushHooksEffects from "../src/pushhooks/pushhooks-effects.ts";
+import * as RecordEvent from "../src/events/record.ts";
+import * as PushHooksEvents from "../src/pushhooks/pushhooks-events.ts";
+import * as PushHooksEffects from "../src/pushhooks/pushhooks-effects.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import type { HooksService } from "@githost/hooks/client";
 import * as RefsOps from "../src/refs/refs-ops.ts";
@@ -1730,8 +1731,8 @@ describe("record: writes", () => {
 });
 
 // Suggestions commit through the same commit path these fakes serve (commits-ops.ts commitFiles).
-describe("record: a pushed hook's comment on an issue file", () => {
-  it("commits it as the writer it names, naming the hook, sets off no pushed hook, and marks the run when a write is refused", async () => {
+describe("record: a hook's comment on an issue file", () => {
+  it("commits it as the writer it names, naming the hook, sets off no hook, and marks the run when a write is refused", async () => {
     const fake: Fake = {
       files: new Map([
         ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
@@ -1786,7 +1787,29 @@ describe("record: a pushed hook's comment on an issue file", () => {
         ...base,
         context: {
           ...base.context,
-          ports: { ...base.context.ports, hooks: leaf },
+          ports: {
+            ...base.context.ports,
+            hooks: leaf,
+            engine: {
+              ...base.context.ports.engine,
+              code: async <T>(
+                ...asked: Parameters<Engine.Port["code"]>
+              ): Promise<Engine.Answer<T>> =>
+                // What a push's webhook body reads: the commits it brought.
+                ["log", "commit", "compare"].includes(asked[1])
+                  ? { ok: false, status: 404, message: "not here" }
+                  : base.context.ports.engine.code<T>(...asked),
+            },
+            webhooks: {
+              ...base.context.ports.webhooks,
+              names: async () => ({
+                people: new Map([
+                  [OWNER, { id: OWNER, login: "octo", type: "User" as const }],
+                ]),
+                forks: new Map(),
+              }),
+            },
+          },
         },
       };
       const { sql } = access.context;
@@ -1802,7 +1825,7 @@ describe("record: a pushed hook's comment on an issue file", () => {
                 {
                   module: "register.ts",
                   name: "say",
-                  event: "pushed",
+                  event: "push",
                   ref: null,
                   paths: null,
                   content: false,
@@ -1833,95 +1856,60 @@ describe("record: a pushed hook's comment on an issue file", () => {
           },
         ),
       );
-      const queued = (type: string) =>
+      const queued = <T>(type: string): T[] =>
         sql
           .exec<{ payload: string }>(
             "SELECT payload FROM actor_queue WHERE type = ? ORDER BY messageId",
             type,
           )
           .toArray()
-          .map(
-            (r) => JSON.parse(r.payload) as PushHooksEffects.CommentFileMessage,
-          );
-      const pushedBefore = queued("pushhooks/pushed").length;
+          .map((r) => JSON.parse(r.payload) as T);
+      sql.exec("DELETE FROM actor_queue WHERE type = 'pushhooks/event'");
       const tip = RefsSql.select(sql, "refs/heads/main")?.oid ?? A;
-      await PushHooksActor.receivePushed(access, {
-        type: "pushhooks/pushed",
-        event: "7:refs/heads/main",
-        ref: "refs/heads/main",
-        old: A,
-        new: tip,
-        pusher: { name: "octo", kind: "user", accountId: OWNER, ownerId: null },
-        attempt: 1,
-      });
-      const files = queued("pushhooks/comment-file");
+      RecordEvent.event(
+        access.context,
+        {
+          type: "refs.pushed",
+          actor: { accountId: OWNER, ownerId: null },
+          subject: { kind: "ref", id: "refs/heads/main" },
+          payload: { ref: "refs/heads/main", old: A, new: tip },
+        },
+        T0,
+        "writer",
+      );
+      for (const m of queued<PushHooksEvents.EventMessage>("pushhooks/event"))
+        await PushHooksEvents.receiveEvent(access, m);
+      sql.exec("DELETE FROM actor_queue WHERE type = 'pushhooks/event'");
+      for (const m of queued<PushHooksEffects.EffectsMessage>(
+        "pushhooks/effects",
+      ))
+        await PushHooksEffects.receiveEffects(access, m);
+      const files = queued<PushHooksEffects.CommentFileMessage>(
+        "pushhooks/comment-file",
+      );
       // The first as whoever landed it, who may; the second as a stranger, who may not.
       const [mine, theirs] = files;
       if (mine === undefined || theirs === undefined)
         throw new Error("two file comments queued");
-      await PushHooksActor.receiveCommentFile(access, mine);
-      await PushHooksActor.receiveCommentFile(access, {
+      await PushHooksEffects.receiveCommentFile(access, mine);
+      await PushHooksEffects.receiveCommentFile(access, {
         ...theirs,
         writer: { accountId: 9, ownerId: null, grantVersion: null },
       });
-      const loops = queued("pushhooks/pushed").length - pushedBefore;
+      const loops = queued("pushhooks/event").length;
       const count = () =>
         RecordOps.conversation(access, issue.path, "admin").comments.length;
       const before = count();
       // An agent's: refused once its grant moved on since it pushed, or where its version wasn't
       // kept; made at the version it pushed with.
       const byAgent = async (grantVersion: number | null) => {
-        await PushHooksActor.receiveCommentFile(access, {
+        await PushHooksEffects.receiveCommentFile(access, {
           ...theirs,
-          run: null,
           writer: { accountId: AGENT, ownerId: OWNER, grantVersion },
         });
         return count() - before;
       };
       const agents = [await byAgent(2), await byAgent(null), await byAgent(3)];
-      // The push says who set the hook off, which is all its reaction takes from it.
-      sql.exec("DELETE FROM actor_queue WHERE type = 'pushhooks/pushed'");
-      const sealed: Repo.ContextAccess = {
-        ...access,
-        iss: "auth",
-        claims: {
-          kind: "agent",
-          id: AGENT,
-          login: "octo/helper",
-          owner: OWNER,
-          chain: [OWNER],
-          token: null,
-          credential: { kind: "token", id: "t-agent" },
-          grantVersion: 3,
-          session: null,
-        },
-      };
-      access.context.storage.transactionSync(() =>
-        RefsOps.apply(
-          sealed,
-          [{ name: "refs/heads/side", old: ZERO, new: A }],
-          {
-            by: { accountId: AGENT, ownerId: OWNER },
-            kind: "agent",
-            reason: "push",
-            session: null,
-            chain: [OWNER],
-          },
-          T0 + 9_000,
-          true,
-        ),
-      );
-      const armed = sql
-        .exec<{ payload: string }>(
-          "SELECT payload FROM actor_queue WHERE type = 'pushhooks/pushed'",
-        )
-        .toArray()
-        .map(
-          (r) =>
-            (JSON.parse(r.payload) as PushHooksActor.PushedMessage).pusher
-              .accountId,
-        );
-      sql.exec("DELETE FROM actor_queue WHERE type = 'pushhooks/pushed'");
       return {
         files: files.map((f) => [f.hook, f.number, f.path, f.body]),
         comments: RecordOps.conversation(
@@ -1932,7 +1920,6 @@ describe("record: a pushed hook's comment on an issue file", () => {
         loops,
         before,
         agents,
-        armed,
         runs: PushHooksSql.selectRuns(sql, 10, null).map((r) => [
           r.hook,
           r.event,
@@ -1950,15 +1937,14 @@ describe("record: a pushed hook's comment on an issue file", () => {
     expect(out.before).toBe(1);
     expect(out.agents).toEqual([0, 1]);
     expect(out.comments).toHaveLength(2);
-    expect(out.armed).toEqual([AGENT]);
     expect(out.loops).toBe(0);
     expect(out.runs).toEqual([
       [
         "say",
-        "pushed",
+        "push",
         "threw",
         expect.stringMatching(
-          /^couldn't comment on #9999: not an issue; #\d+: /,
+          /^couldn't comment on #9999: not an issue; couldn't comment on #\d+: /,
         ),
       ],
     ]);

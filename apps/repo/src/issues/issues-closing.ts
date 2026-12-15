@@ -158,7 +158,7 @@ function closeOne(
       ? null
       : recorded({
           actor: by,
-          role: null,
+          role: "write",
           relation:
             by.accountId === access.context.entity.ownerId
               ? "owner"

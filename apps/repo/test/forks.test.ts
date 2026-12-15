@@ -611,7 +611,7 @@ describe("forks", () => {
               {
                 module: "register.ts",
                 name: "no-syncs",
-                event: "push",
+                event: "pre-receive",
                 ref: null,
                 paths: ["**"],
                 content: false,

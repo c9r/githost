@@ -78,7 +78,7 @@ function writeJudged(
   if (reg.builtins[BUILTIN] !== null) return true;
   return reg.hooks.some(
     (h) =>
-      h.event === "push" &&
+      h.event === "pre-receive" &&
       (h.ref === null || h.ref.some((p) => PushHooksJudge.refMatches(p, ref))),
   );
 }

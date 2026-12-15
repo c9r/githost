@@ -304,7 +304,7 @@ describe("POST /commits", () => {
                 {
                   module: "register.ts",
                   name: "no-notes",
-                  event: "push",
+                  event: "pre-receive",
                   ref: null,
                   paths: ["**"],
                   content: false,
@@ -419,7 +419,7 @@ describe("POST /commits", () => {
       });
     const no = await judge({ refuse: "no notes on Fridays", by: "no-notes" });
     expect(no.asked[0]).toMatch(/^push-hooks \[\["refs\/heads\/main",/);
-    expect(no.asked[1]).toBe("/push");
+    expect(no.asked[1]).toBe("/pre-receive");
     expect(no.made).toMatchObject({ ok: false, status: 422, type: "hooks" });
     expect(no.made.ok === false && no.made.message).toContain(
       "no notes on Fridays",
@@ -449,7 +449,7 @@ describe("POST /commits", () => {
               {
                 module: "register.ts",
                 name: "tell",
-                event: "pushed",
+                event: "push",
                 ref: null,
                 paths: null,
                 content: false,
@@ -489,15 +489,15 @@ describe("POST /commits", () => {
           .toArray()
           .map((r) => r.login),
         pushers: sql
-          .exec<{ name: string }>(
-            "SELECT payload ->> '$.pusher.name' AS name FROM actor_queue WHERE type = 'pushhooks/pushed'",
+          .exec<{ id: number; standing: string }>(
+            "SELECT e.actor_id AS id, q.payload ->> '$.standing' AS standing FROM actor_queue q JOIN repo_events e ON e.seq = q.payload ->> '$.seq' WHERE q.type = 'pushhooks/event'",
           )
           .toArray()
-          .map((r) => r.name),
+          .map((r) => [r.id, r.standing]),
       };
     });
     expect(out.log).toEqual(["octo", "octo"]);
-    expect(out.pushers).toEqual(["octo"]);
+    expect(out.pushers).toEqual([[OWNER, "writer"]]);
     // Who pushed the commit, as a decision's page reads it.
     expect(out.push).toEqual({ agentId: OWNER, login: "octo" });
   });

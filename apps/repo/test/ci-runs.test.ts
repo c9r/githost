@@ -73,6 +73,7 @@ const run = (
   triggeringActor: person,
   status: "queued",
   pulls: [],
+  standing: "writer",
   ...over,
 });
 
