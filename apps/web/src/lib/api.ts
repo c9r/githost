@@ -911,7 +911,6 @@ export interface Connection {
   ends_at: number;
 }
 
-
 /** The engine refused a walk over its caps (blame, log, compare): a 422 whose error is its "Timeout: …".
  *  Not a type guard: false says nothing about whether `e` is an ApiError. */
 export function overCap(e: unknown): boolean {
