@@ -227,20 +227,24 @@ async function sql<T>(
 }
 
 /**
- * Run the Domain's queue now, its scheduled messages too, an alarm at a time until it's empty: each
- * alarm stops at its subrequest budget (routes.ts ALARM_BUDGETS) and leaves the rest to the next.
+ * Run the Domain's queue now, its scheduled messages too: alarms until nothing is left to claim, as
+ * an alarm stops at the Domain's subrequest budget and the next one carries on. A message that
+ * reschedules itself (ci/dispatch with no runner) is run once.
  */
 async function drain(repoId: number): Promise<void> {
   await runInDurableObject(
     domain(repoId),
     async (instance: RepoDomain, state: DurableObjectState) => {
-      const queued = (): number =>
-        state.storage.sql
-          .exec<{ n: number }>("SELECT count(*) AS n FROM actor_queue")
-          .one().n;
-      for (let i = 0; i < 20 && queued() > 0; i++) {
-        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+      state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+      for (let i = 0; i < 5; i++) {
         await instance.alarm();
+        const due = state.storage.sql
+          .exec<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM actor_queue WHERE claimedAt IS NULL AND scheduled <= ?",
+            Date.now(),
+          )
+          .one().n;
+        if (due === 0) break;
       }
     },
   );
@@ -371,6 +375,70 @@ const OWNER = user(OWNER_ID, "acme");
 const OTHER = user(OTHER_ID, "other");
 
 describe("RepoService POST /git/receive", () => {
+  it("commits a push whose claim expired while its pack uploaded, and only on that claim", async () => {
+    const r = await repository("private");
+    // git's claim lives 1 s here; the pack takes longer than that and the 5 s skew together.
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: OWNER,
+    });
+    const short = await testSeal({
+      iss: "git",
+      key: TEST_KEYS.gitPrivate,
+      sub: { kind: "service", purpose: "push", on: seal },
+      expMs: 1_000,
+    });
+    const other = await testSeal({
+      iss: "git",
+      key: TEST_KEYS.gitPrivate,
+      sub: { kind: "service", purpose: "push", on: seal },
+      expMs: -10_000,
+    });
+    let late: number | undefined;
+    const { engine } = fakeEngine((h) => stored(h));
+    const slow: EnginePort = {
+      ...engine,
+      domain: {
+        ...engine.domain,
+        receivePack: async (access, head, pack) => {
+          await new Promise((resolve) => setTimeout(resolve, 6_500));
+          // Another expired claim, naming this receive, isn't let in late.
+          const [row] = await sql(r.repoId, (q) =>
+            q.exec<{ id: string }>("SELECT id FROM receives").toArray(),
+          );
+          if (row === undefined) throw new Error("no receive");
+          const res = await domain(r.repoId).fetch(
+            "https://repo/git/receive/commit",
+            {
+              method: "POST",
+              headers: {
+                authorization: "Bearer " + other,
+                "content-type": "application/json",
+                "x-githost-receive": row.id,
+              },
+              body: "{}",
+            },
+          );
+          late = res.status;
+          await res.arrayBuffer();
+          return engine.domain.receivePack(access, head, pack);
+        },
+      },
+    };
+    expect(
+      await push(
+        short,
+        r.name,
+        [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+        slow,
+      ),
+    ).toEqual({
+      report: { unpack: "ok", refs: [{ ref: "refs/heads/main", ok: true }] },
+    });
+    expect(late).toBe(401);
+  }, 30_000);
+
   it("creates a branch: the engine is granted the push, the ref and the pack are recorded, and the usage settles", async () => {
     const r = await repository("private");
     const { engine, calls } = fakeEngine((h) => stored(h));
