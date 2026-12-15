@@ -210,6 +210,32 @@ describe("refs", () => {
     expect(person.status).toBe(403);
   });
 
+  it("names the acceptance holder's agents bare, as the org's", async () => {
+    const stub = await fresh("refs-log-holder");
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        RefsSql.apply(
+          state.storage.sql,
+          [{ name: "refs/heads/main", old: ZERO_OID, new: A }],
+          pushBy(1_100_000_000_001, 2, "acceptance-agents/w"),
+          1,
+          true,
+        );
+      },
+    );
+    const acceptance = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: { kind: "service", purpose: "acceptance", anonymous: true },
+    });
+    const res = await stub.fetch("https://repo/log?format=acceptance", {
+      headers: { authorization: "Bearer " + acceptance },
+    });
+    const log = await res.json<Refs.AcceptanceLogEntry[]>();
+    expect(log.map((e) => e.agent)).toEqual(["w"]);
+  });
+
   it("streams an empty log as an empty array", async () => {
     const stub = await fresh("refs-log-empty");
     const acceptance = await testSeal({

@@ -142,6 +142,7 @@ function emit(
   payload: { readonly [key: string]: Events.Json },
   now: number,
   mentions?: readonly Repo.AccountId[],
+  teamMentions?: readonly Repo.AccountId[],
 ): void {
   RecordEvent.event(
     access.context,
@@ -151,6 +152,7 @@ function emit(
       subject,
       payload,
       mentions,
+      teamMentions,
     },
     now,
   );
@@ -479,6 +481,8 @@ function stateOf(row: IssuesSql.IssueRow): StoredState {
 interface IssueOpen {
   readonly create: Issues.Create;
   readonly mentions: readonly Repo.AccountId[];
+  /** The members of the teams the body mentions (NotifyTeams.expand). */
+  readonly teamMentions?: readonly Repo.AccountId[] | undefined;
 }
 
 /**
@@ -519,6 +523,7 @@ function openIssue(
       { title },
       now,
       open.mentions,
+      open.teamMentions,
     );
     if (atLeast(acting, "triage")) {
       const row = mustIssueRow(access, number);
@@ -807,6 +812,8 @@ interface CommentPost {
   readonly mentions: readonly Repo.AccountId[];
   /** How mentioned agents hear it, as asked: judged here (issues-reach.ts). */
   readonly reach?: Issues.ReachChoices;
+  /** The members of the teams the comment mentions (NotifyTeams.expand). */
+  readonly teamMentions?: readonly Repo.AccountId[] | undefined;
 }
 
 /** POST /issues/:n/comments. A locked conversation takes comments only from write access up. */
@@ -856,6 +863,7 @@ function commentOn(
       },
       now,
       post.mentions,
+      post.teamMentions,
     );
     return comment;
   });

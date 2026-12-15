@@ -388,8 +388,23 @@ async function seedDirectory(): Promise<void> {
 }
 
 async function resetWorld(): Promise<void> {
-  // The world's accounts, and the acceptance org (directory id 1), which auth makes on first use.
-  for (const id of [...Object.values(ACCOUNTS), 1]) {
+  // The world's accounts, the acceptance org (directory id 1) and the holder of the acceptance
+  // agents (its id the directory's, claimed on first use), which auth makes on first use.
+  // Before the first test's migrations the directory has no accounts table yet, and no holder.
+  const migrated = await env.directory
+    .prepare(
+      "SELECT 1 AS one FROM sqlite_master WHERE type = 'table' AND name = 'accounts'",
+    )
+    .first<{ one: number }>();
+  const holder =
+    migrated === null
+      ? null
+      : await env.directory
+          .prepare("SELECT id FROM accounts WHERE login_lc = ?")
+          .bind("acceptance-agents")
+          .first<{ id: number }>();
+  const extra = holder === null ? [1] : [1, holder.id];
+  for (const id of [...Object.values(ACCOUNTS), ...extra]) {
     await runInDurableObject(
       env.AccountDomain.getByName(Account.objectName({ accountId: id })),
       async (instance, state) => {

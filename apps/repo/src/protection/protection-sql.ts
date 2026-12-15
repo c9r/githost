@@ -48,6 +48,26 @@ function listRules(sql: SqlStorage): Protection.Val[] {
     .map(fromProtectionRow);
 }
 
+/** The rule written for exactly `pattern` (normalized), or undefined when it isn't protected. */
+function selectRule(
+  sql: SqlStorage,
+  pattern: string,
+): Protection.Val | undefined {
+  return sql
+    .exec<ProtectionRow>(
+      "SELECT pattern, rule, updated_by AS updatedBy, updated_at AS updatedAt FROM protection WHERE pattern = ?",
+      normalizePattern(pattern),
+    )
+    .toArray()
+    .map(fromProtectionRow)[0];
+}
+
+/** How many patterns are protected. */
+function countRules(sql: SqlStorage): number {
+  return sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM protection").one()
+    .n;
+}
+
 /** Protect `pattern` with `rule` (null: the migrated rule), keeping its place if already protected. */
 function putRule(
   sql: SqlStorage,
@@ -78,6 +98,8 @@ export type { ProtectionRow as Row };
 export {
   protectionMigrations as migrations,
   listRules as list,
+  selectRule as select,
+  countRules as count,
   putRule as put,
   deleteRule as remove,
 };
