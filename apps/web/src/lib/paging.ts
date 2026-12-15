@@ -315,30 +315,41 @@ export const idKey = (k: string): boolean => /^[1-9]\d{0,14}$/.test(k);
 export const nameKey = (k: string): boolean =>
   /^[A-Za-z0-9._-]{1,100}$/.test(k);
 
-/** The page `url` asks for, its keys checked by `valid`: one that isn't a key is left out. */
-export function keyAt(url: URL, valid: (k: string) => boolean = idKey): KeyAt {
-  const a = url.searchParams.get("after") ?? "";
+/**
+ * The page `url` asks for, its keys checked by `valid`: one that isn't a key is left out. `list`
+ * names the list's own parameters (`<list>after`, `<list>trail`) where a page has several.
+ */
+export function keyAt(
+  url: URL,
+  valid: (k: string) => boolean = idKey,
+  list = "",
+): KeyAt {
+  const a = url.searchParams.get(`${list}after`) ?? "";
   const after = valid(a) ? a : null;
-  const trail = (url.searchParams.get("trail") ?? "")
+  const trail = (url.searchParams.get(`${list}trail`) ?? "")
     .split(",")
     .filter(valid)
     .slice(-TRAIL_MAX);
   return { after, trail: after === null ? [] : trail };
 }
 
-/** The Previous and Next links of a page read by key (`next`: the key the next page starts after). */
+/**
+ * The Previous and Next links of a page read by key (`next`: the key the next page starts after),
+ * for the list `list` names (keyAt).
+ */
 export function keyLinks(
   url: URL,
   at: KeyAt,
   next: string | null,
+  list = "",
 ): { previous: string | undefined; next: string | undefined } {
   const to = (after: string | null, trail: string[]): string => {
     const u = new URL(url);
     u.searchParams.delete("page");
-    if (after === null) u.searchParams.delete("after");
-    else u.searchParams.set("after", after);
-    if (trail.length === 0) u.searchParams.delete("trail");
-    else u.searchParams.set("trail", trail.join(","));
+    if (after === null) u.searchParams.delete(`${list}after`);
+    else u.searchParams.set(`${list}after`, after);
+    if (trail.length === 0) u.searchParams.delete(`${list}trail`);
+    else u.searchParams.set(`${list}trail`, trail.join(","));
     return `${u.pathname}${u.search}`;
   };
   return {
@@ -353,10 +364,10 @@ export function keyLinks(
   };
 }
 
-/** This page's own `after` and `trail`, as a query to keep on links that stay on it. */
-export function keyQuery(at: KeyAt): Record<string, string> {
+/** This page's own `after` and `trail` (for the list `list` names), as a query to keep on links that stay on it. */
+export function keyQuery(at: KeyAt, list = ""): Record<string, string> {
   const q: Record<string, string> = {};
-  if (at.after !== null) q.after = at.after;
-  if (at.trail.length > 0) q.trail = at.trail.join(",");
+  if (at.after !== null) q[`${list}after`] = at.after;
+  if (at.trail.length > 0) q[`${list}trail`] = at.trail.join(",");
   return q;
 }

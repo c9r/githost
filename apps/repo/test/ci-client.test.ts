@@ -86,6 +86,10 @@ const CASES: Readonly<Record<keyof typeof F | keyof typeof G, Case>> = {
     f: G.aCheckRunIsNotAJob,
     call: (a) => CiClient.getJob(a, R, 1),
   },
+  aJobsLogBeforeItsStored: {
+    f: G.aJobsLogBeforeItsStored,
+    call: (a) => CiClient.jobLog(a, R, 3),
+  },
 };
 
 describe("the ci client", () => {

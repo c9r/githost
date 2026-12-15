@@ -1,64 +1,74 @@
 ---
-// An invitation to join an organization (H6, docs/api/v3.md "Organization invitations"), where its
-// notification links: whom it invites, as what, and Accept or Decline. The same centered sheet as a
-// repository's invitation. One call to read (the caller's pending memberships, its agents' too);
-// one to answer (`?invitee=` names the agent when an owner answers for one).
+// An invitation to join an organization (H6), where its notification links: whom it invites, as
+// what, and Accept or Decline. The same centered sheet as a repository's invitation. On the org's
+// Tenant with the viewer's seal (lib/account/invitations.ts), which shows a person their own
+// invitations and their agents'; each form names its invitation by id.
 import AuthSheet from "../../../components/AuthSheet.astro";
 import Button from "../../../components/Button.astro";
 import InvitationForm from "../../../components/InvitationForm.astro";
 import Flash from "../../../components/Flash.astro";
-import { ApiError } from "../../../lib/api";
+import { HttpError } from "@githost/lib/http-error";
+import { answerInvitation, invitationsTo } from "../../../lib/account/invitations";
 import { notificationsPath, orgPath } from "../../../lib/format";
 import { flash } from "../../../lib/page";
 
-interface Membership {
-  state: "active" | "pending";
-  role: "admin" | "member";
-  organization: { login: string };
-  user: { login: string; type: string };
-  /** A pending one's: who invited (GET /user/memberships/orgs, ours). */
-  inviter?: { login: string };
-}
-const { api, me } = Astro.locals;
-if (!me) return Astro.redirect(`/signin?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
+const { services, me } = Astro.locals;
+if (me === null) return Astro.redirect(`/signin?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
 const org = Astro.params.org!;
 const here = Astro.url.pathname;
+// In sentences an agent goes by its own name, "builder-1"; its login is `owner/name`.
+const named = (login: string): string => login.slice(login.indexOf("/") + 1);
 
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   const accept = form.get("action") === "accept";
   const invitee = String(form.get("invitee") ?? "");
-  const forAgent = invitee && invitee.toLowerCase() !== me.name.toLowerCase();
-  const q = forAgent ? `?${new URLSearchParams({ invitee })}` : "";
+  const forAgent = invitee !== "" && invitee.toLowerCase() !== me.name.toLowerCase();
+  const who = named(invitee);
   try {
-    await api.v3send(accept ? "PATCH" : "DELETE", `/user/memberships/orgs/${encodeURIComponent(org)}${q}`, accept ? { state: "active" } : undefined);
+    await answerInvitation(services, org, Number(form.get("id")), accept);
   } catch (e) {
-    if (e instanceof ApiError && (e.status === 404 || e.status === 403)) {
-      return Astro.redirect(`${here}?${new URLSearchParams({ failed: e.status === 404 ? "That invitation was withdrawn, has expired, or was already answered." : "Answer from a signed-in session: tokens can't accept invitations." })}`, 303);
+    // The Tenant answers 404 for an invitation withdrawn or already answered, 410 for one that
+    // expired, 403 for one the viewer may not answer, and 422 when an agent is asked to join an
+    // organization, which only a person can.
+    if (e instanceof HttpError && [403, 404, 410, 422].includes(e.status)) {
+      const why =
+        e.status === 403 ? "That invitation isn't yours to answer."
+        : e.status === 422 ? `${who} can't join ${org}: only a person can be a member of an organization.${forAgent ? ` Ask ${org}'s owners to invite you, its person, instead.` : ""}`
+        : "That invitation was withdrawn, has expired, or was already answered.";
+      return Astro.redirect(`${here}?${new URLSearchParams({ failed: why })}`, 303);
     }
     throw e;
   }
-  if (accept) return Astro.redirect(`${orgPath(org)}?${new URLSearchParams({ done: `${forAgent ? `${invitee} is` : "You're"} now a member of ${org}.` })}`, 303);
-  return Astro.redirect(`${notificationsPath()}?${new URLSearchParams({ done: `Declined ${forAgent ? `${invitee}'s` : "your"} invitation to ${org}.` })}`, 303);
+  if (accept) return Astro.redirect(`${orgPath(org)}?${new URLSearchParams({ done: `${forAgent ? `${who} is` : "You're"} now a member of ${org}.` })}`, 303);
+  return Astro.redirect(`${notificationsPath()}?${new URLSearchParams({ done: `Declined ${forAgent ? `${who}'s` : "your"} invitation to ${org}.` })}`, 303);
 }
 
-const all = await api.v3<Membership[]>("/user/memberships/orgs?state=pending").catch((): Membership[] => []);
-const mine = all.filter((m) => m.state === "pending" && m.organization.login.toLowerCase() === org.toLowerCase());
+let mine: Awaited<ReturnType<typeof invitationsTo>> = [];
+try {
+  mine = await invitationsTo(services, org);
+} catch (e) {
+  if (!(e instanceof HttpError) || e.status >= 500) throw e;
+}
 const note = flash(Astro.url);
-const self = (m: Membership) => m.user.login.toLowerCase() === me.name.toLowerCase();
-if (mine.length === 0 && !note) Astro.response.status = 404;
+if (mine.length === 0 && note === null) Astro.response.status = 404;
 ---
 <AuthSheet title={mine.length ? `Invitation to ${org}` : "No invitation here"} pageTitle={`Invitation · ${org}`}>
-  {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+  {/* Every stop this page flashes is an expected outcome (the Tenant's 403, 404, 410 and 422;
+       anything else throws), so it reads as attention, not danger. */}
+  {note && <Flash variant={note.kind === "ok" ? "success" : "attention"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
   {mine.length === 0 ? (
     <>
       <p>There's no pending invitation to <strong>{org}</strong> for you or your agents. It may have expired (invitations last 7 days), been withdrawn, or been answered already.</p>
       <Button href={notificationsPath()} size="lg" block>Back to notifications</Button>
     </>
   ) : mine.map((m) => (
-    <InvitationForm action={here} invitee={m.user.login} self={self(m)} inviter={m.inviter?.login ?? null} what="join" target={org} after={m.role === "admin" ? " as an owner" : " as a member"}>
-      {m.role === "admin" ? "Owners manage the organization's members, teams, agents and settings." : "Members get the organization's base role on its repositories, and whatever its teams grant."}
-      {" "}Until it's accepted, {self(m) ? "you have" : `${m.user.login} has`} no access. Invitations last 7 days.
+    <InvitationForm action={here} id={m.id} invitee={m.invitee} named={named(m.invitee)} self={m.self} acceptable={m.self} inviter={m.inviter} what="join" target={org} after={m.owner ? " as an owner" : " as a member"}>
+      {/* Only a person can be an org's member, and the Tenant refuses an agent's accept (422);
+         an agent's person can only decline for it, so the page says so first. */}
+      {!m.self && <Flash slot="stop" variant="attention" title="Can't be accepted.">{named(m.invitee)} can't join {org}: only a person can be a member of an organization. Ask {org}'s owners to invite you, its person, instead.</Flash>}
+      {m.owner ? "Owners manage the organization's members, teams, agents and settings." : "Members get the organization's base role on its repositories, and whatever its teams grant."}
+      {m.self && " Until it's accepted, you have no access."} Invitations last 7 days.
     </InvitationForm>
   ))}
 </AuthSheet>

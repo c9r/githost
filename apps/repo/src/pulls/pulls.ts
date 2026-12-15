@@ -242,6 +242,12 @@ interface ReviewCommentCreate {
   /** The engine's diff hunk for the line, computed by the route. */
   readonly diffHunk?: string | undefined;
   /**
+   * The head the commenter read the diff at. A comment whose head has moved since is refused (409),
+   * so its line lands where it was read; in a review, it must be the review's own. A reply ignores
+   * it: it sits where the comment it answers does.
+   */
+  readonly commitOid?: Repo.Oid | undefined;
+  /**
    * A reply: the comment it answers (its thread's root or any reply in it). A reply sits on that
    * comment's path and line, whatever these say, as GitHub's does.
    */
@@ -295,6 +301,8 @@ interface ReviewThreadVal {
   readonly comments: readonly ReviewCommentVal[];
   /** The thread has more live comments than `comments` holds. */
   readonly more: boolean;
+  /** Its live replies, all told (the root aside): kept with every write, never counted on read. */
+  readonly replies: number;
 }
 
 /** A pending review as its author sees it: the review and its draft comments. */
@@ -321,6 +329,19 @@ const PAGE_THREAD_COMMENTS = 10;
 /** The most comment bytes (bodies and hunks) one page of threads carries; it ends early past it. */
 const MAX_THREAD_BYTES = 4 * 1024 * 1024;
 
+/** How many reviewers' standing reviews the pull page carries (PullVerdicts). */
+const PAGE_VERDICTS = 100;
+
+/**
+ * Each reviewer's standing review: their latest approval or change request (dismissed, when it was),
+ * or their latest comment while they've given neither. The most recent first, at most PAGE_VERDICTS;
+ * `total` counts every reviewer who has one.
+ */
+interface PullVerdicts {
+  readonly items: readonly ReviewVal[];
+  readonly total: number;
+}
+
 /**
  * GET /pulls/:n/page: everything the conversation tab reads, in one call. The timeline is the issue
  * part's window; `reviews` holds the reviews its `reviewed` events name, in that window only. The
@@ -331,6 +352,8 @@ interface PullPageRead {
   readonly viewer: PullViewer;
   readonly timeline: Issues.TimelineWindow;
   readonly reviews: readonly ReviewVal[];
+  /** The sidebar's reviewers: each one's standing review, whatever the timeline window holds. */
+  readonly verdicts: PullVerdicts;
   readonly threads: Repo.Page<ReviewThreadVal>;
   /** The caller's own pending review, if they have one. */
   readonly pending: PendingReviewVal | null;
@@ -374,6 +397,7 @@ export type {
   PullViewerAction as ViewerAction,
   PullViewer as Viewer,
   PullPageRead as PageRead,
+  PullVerdicts as Verdicts,
 };
 export {
   MAX_REVIEW_COMMENTS,
@@ -381,5 +405,6 @@ export {
   MAX_REQUESTED,
   PAGE_THREAD_COMMENTS,
   PAGE_THREADS,
+  PAGE_VERDICTS,
   MAX_THREAD_BYTES,
 };

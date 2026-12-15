@@ -16,8 +16,10 @@ export const GAPS = {
     closes: "plat-actors (Repo.View: a direct-grant flag beside permission)",
   },
   "repo-record": {
-    missing: "whether the default branch has .githost/config (the Record tab)",
-    meanwhile: "no Record tab",
+    missing:
+      "whether the default branch has .githost/config (the Record tab) and its projects",
+    meanwhile:
+      "no Record tab, and New issue opens plain issues, not issue files in a project's folder (no Project select, no Done when)",
     closes: "plat-actors (Repo.View: record)",
   },
   "plan-warnings": {
@@ -26,14 +28,16 @@ export const GAPS = {
     closes: "plat-actors (plans on Repo.View for admins)",
   },
   "commit-checks": {
-    missing: "each commit's checks, rolled up",
-    meanwhile: "no check marks beside commits",
+    missing:
+      "each commit's checks, rolled up, and a pull request head's check runs and required checks",
+    meanwhile:
+      "no check marks beside commits, and no checks in a pull request's merge box or Files changed",
     closes: "plat-actors (CI's commit states)",
   },
   watches: {
     missing: "the viewer's watches in one repository",
     meanwhile:
-      "Watch shows as not watching even where the viewer already watches",
+      "Watch shows as not watching even where the viewer already watches, and Unwatch finds a watch only among the viewer's first 100",
     closes: "plat-git (watches filtered by repository)",
   },
   "tag-releases": {
@@ -122,6 +126,34 @@ export const GAPS = {
       "the Issues list's milestone menu, searched, finds every open milestone but only the first 100 closed ones",
     closes: "collab-port (a state filter on repo's /milestones?q=)",
   },
+  "pull-suggestions": {
+    missing:
+      "applying a review comment's suggested change onto a pull request's head",
+    meanwhile:
+      "Apply suggestion is refused with a 422 that says it can't be done here yet",
+    closes: "collab-port (a route that commits a suggestion onto the head)",
+  },
+  "pull-overlaps": {
+    missing:
+      "other open work changing a pull request's files (the gateway's overlap row)",
+    meanwhile: "the merge box shows no overlap row",
+    closes:
+      "plat-actors (an index of open pulls' changed paths, kept as heads move, answered with a cap and a count)",
+  },
+  "queue-pulls": {
+    missing:
+      "each queued pull request's title and author on its merge-queue entry",
+    meanwhile:
+      'a merge queue lists each entry as "Pull request #n", with no author',
+    closes: "collab-port (title and author on MergeQueue.EntryVal)",
+  },
+  "pending-comments": {
+    missing: "one comment of a pending review, by id, to edit or delete",
+    meanwhile:
+      "a pending comment's edit and delete are refused with a 422; the whole review can still be discarded",
+    closes:
+      "collab-port (ids on PendingReviewVal's comments, and their edit and delete)",
+  },
   "ci-logs": {
     missing: "a job's log, stored or live, and its step-by-step output",
     meanwhile:
@@ -165,6 +197,36 @@ export const GAPS = {
     closes:
       "plat-git (the directory's members of an org, by login, with a login cursor)",
   },
+  "reviewer-verdicts": {
+    missing:
+      "each reviewer's latest verdict on a pull request (the page read holds only its window's reviews)",
+    meanwhile:
+      "the sidebar counts the first 100 reviews and the window's; past them it says earlier ones aren't counted",
+    closes:
+      "collab-port (each reviewer's latest verdict on the page read, kept as a row, capped with a count)",
+  },
+  "line-comment-head": {
+    missing:
+      "a line comment anchored at the head its form was drawn on (repo's ReviewCommentCreate has no commit)",
+    meanwhile:
+      "a line comment lands at the pull's current head, so after a push in between it can sit on a moved line",
+    closes: "collab-port (commitOid on ReviewCommentCreate)",
+  },
+  "decision-pusher": {
+    missing:
+      "who pushed the commit that set a decision file's `decided:` (DecisionFacts carries only its author)",
+    meanwhile:
+      'a decision reads "Decided by" the commit\'s author, with no word on who pushed it',
+    closes:
+      "collab-port (the deciding commit's first pusher on DecisionFacts, from plat-record's commit pushes)",
+  },
+  "invitation-agent-owner": {
+    missing:
+      "an owner of the org that owns an agent answering the agent's invitations (only the org's Tenant knows its owners)",
+    meanwhile:
+      "an org's agents' invitations aren't listed to its owners; the agent's person owner answers for it",
+    closes: "plat-git (the inviting Tenant, from auth's chain on the seal)",
+  },
   "comment-reach": {
     missing:
       "a comment's reach: how each agent it mentions hears it (main's reach line, interrupt or wake)",
@@ -201,6 +263,13 @@ export const GAPS = {
     meanwhile: "an organization's page has no description under its name",
     closes:
       "plat-retire (a description on auth's Account profile, set by org owners)",
+  },
+  "token-repo-check": {
+    missing:
+      "which of a list of repositories the viewer can read, in one bounded read (to check a token's typed names)",
+    meanwhile:
+      "a token lists at most 8 repositories by name, each read as the viewer may see it",
+    closes: "plat-git (a batched visibility read on repo's reads)",
   },
 } as const satisfies Record<
   string,

@@ -862,21 +862,15 @@ describe("membership", () => {
     ).toMatchObject({ role: null });
   });
 
-  it("refuses an org invitation accepted with an agent's seal", async () => {
-    const inv = await ok(t(), "POST", "/reach/invitations", as("person"), {
+  it("refuses to invite an agent to the org, since only a person's seal could accept", async () => {
+    const res = await call(t(), "POST", "/reach/invitations", as("person"), {
       kind: "org",
       repoId: null,
       inviteeId: A.agent,
       role: "member",
     });
-    const id = Number(Reflect.get(Object(inv), "inviteId"));
-    const res = await call(
-      t(),
-      "POST",
-      "/reach/invitations/" + String(id) + "/accept",
-      as("agent"),
-    );
     expect(res.status).toBe(422);
+    await res.text();
   });
 
   it("lets the person who owns an invited agent accept for it, as the directory names its owner", async () => {
@@ -1470,6 +1464,163 @@ describe("lists", () => {
     );
     expect(bad.status).toBe(400);
     await bad.text();
+  });
+
+  it("lists a repository's people by login, each with its sources, trimmed for a reader outside the org", async () => {
+    const o = tenantName("org");
+    const repo = String(REPOS.orgRepo);
+    const team = await ok(o, "POST", "/reach/teams", as("person"), {
+      slug: "core",
+      name: "Core",
+    });
+    const teamId = String(Reflect.get(Object(team), "teamId"));
+    await ok(
+      o,
+      "PUT",
+      "/reach/teams/" + teamId + "/members/" + String(A.member),
+      as("person"),
+    );
+    await ok(
+      o,
+      "PUT",
+      "/reach/teams/" + teamId + "/grants/" + repo,
+      as("person"),
+      {
+        role: "write",
+      },
+    );
+    // A direct grant: the stranger is outside the org.
+    await ok(
+      o,
+      "PUT",
+      "/reach/access/" + repo + "/" + String(A.stranger),
+      as("person"),
+      { role: "read", refs: ["refs/heads/docs/*"], paths: null },
+    );
+    await addAccount(env.directory, { id: A.person, login: "mona" });
+    await addAccount(env.directory, { id: A.member, login: "Lisa" });
+    await addAccount(env.directory, { id: A.stranger, login: "hubot" });
+    await runInDurableObject(
+      env.TenantDomain.getByName(o),
+      async (instance: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+        await instance.alarm();
+      },
+    );
+    const people = (who: Account, q = ""): Promise<unknown> =>
+      ok(o, "GET", "/reach/people?repoId=" + repo + q, as(who));
+    // hubot, lisa, mona: by login, whatever the ids or case.
+    expect(await people("member")).toEqual({
+      people: [
+        {
+          accountId: A.stranger,
+          role: "read",
+          sources: [{ kind: "direct", role: "read" }],
+          refs: ["refs/heads/docs/*"],
+          paths: null,
+        },
+        {
+          accountId: A.member,
+          role: "write",
+          sources: [
+            { kind: "team", team: "core", role: "write" },
+            { kind: "org", role: "read" },
+          ],
+          refs: null,
+          paths: null,
+        },
+        {
+          accountId: A.person,
+          role: "admin",
+          sources: [{ kind: "org", role: "admin" }],
+          refs: null,
+          paths: null,
+        },
+      ],
+      next: null,
+      trimmed: false,
+    });
+    // A page at a time, by the cursor.
+    const first = await people("member", "&limit=2");
+    const next: unknown = Reflect.get(Object(first), "next");
+    expect(typeof next).toBe("string");
+    expect(
+      await people(
+        "member",
+        "&limit=2&after=" + encodeURIComponent(String(next)),
+      ),
+    ).toMatchObject({ people: [{ accountId: A.person }], next: null });
+    // Only direct grants, and only to people outside the org.
+    expect(await people("member", "&affiliation=outside")).toMatchObject({
+      people: [{ accountId: A.stranger }],
+    });
+    // Outside the org and only reading: direct grants alone, and no outside list.
+    expect(await people("stranger")).toMatchObject({
+      people: [{ accountId: A.stranger }],
+      trimmed: true,
+    });
+    const outside = await call(
+      o,
+      "GET",
+      "/reach/people?repoId=" + repo + "&affiliation=outside",
+      as("stranger"),
+    );
+    expect(outside.status).toBe(403);
+    await outside.text();
+    const bad = await call(
+      o,
+      "GET",
+      "/reach/people?repoId=" + repo + "&after=nope",
+      as("member"),
+    );
+    expect(bad.status).toBe(400);
+    await bad.text();
+  });
+
+  it("shows a person's repository's people to who reads it, and not to someone reading it only because it's public", async () => {
+    const t = tenantName("person");
+    const repo = String(REPOS.personRepo);
+    expect(
+      await ok(t, "GET", "/reach/people?repoId=" + repo, as("person")),
+    ).toMatchObject({
+      people: [
+        { accountId: A.person, role: "admin", sources: [{ kind: "owner" }] },
+      ],
+      trimmed: false,
+    });
+    const publicOnly = await call(
+      t,
+      "GET",
+      "/reach/people?repoId=" + repo,
+      as("stranger"),
+    );
+    expect(publicOnly.status).toBe(403);
+    await publicOnly.text();
+  });
+
+  it("filters invitations by kind and by repository", async () => {
+    const o = tenantName("org");
+    await ok(o, "POST", "/reach/invitations", as("person"), {
+      kind: "repo",
+      repoId: REPOS.orgRepo,
+      inviteeId: A.stranger,
+      role: "write",
+    });
+    const kinds = async (q: string): Promise<unknown[]> => {
+      const v: unknown = await ok(
+        o,
+        "GET",
+        "/reach/invitations" + q,
+        as("person"),
+      );
+      const list: unknown = Reflect.get(Object(v), "invitations");
+      if (!Array.isArray(list)) throw new Error("not an invitations answer");
+      return list.map((i): unknown => Reflect.get(Object(i), "kind"));
+    };
+    expect(await kinds("?kind=org")).toEqual(["org"]);
+    expect(await kinds("?kind=repo")).toEqual(["repo"]);
+    expect(await kinds("?repoId=" + String(REPOS.orgRepo))).toEqual(["repo"]);
+    expect((await kinds("")).length).toBe(2);
   });
 
   it("answers the org's totals from counts its writes keep, through a role change and a team's removal", async () => {

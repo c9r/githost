@@ -472,6 +472,42 @@ function tenantHandler(
       total: orgTeams.length,
     } satisfies Reach.TeamsAnswer;
   }
+  if (path === "GET /reach/people" && id === MONA) {
+    // mona's kiosk: its owner, a direct grant to stranger, and a grantee the directory no longer
+    // names; a page by login, as the Tenant answers it (its cursor is the Tenant's own).
+    const all: Reach.Person[] = [
+      {
+        accountId: MONA,
+        role: "admin",
+        sources: [{ kind: "owner", role: "admin" }],
+        refs: null,
+        paths: null,
+      },
+      {
+        accountId: GONE,
+        role: "read",
+        sources: [{ kind: "direct", role: "read" }],
+        refs: null,
+        paths: null,
+      },
+      {
+        accountId: STRANGER,
+        role: "write",
+        sources: [{ kind: "direct", role: "write" }],
+        refs: ["refs/heads/docs/*"],
+        paths: ["docs/**"],
+      },
+    ];
+    const after = url.searchParams.get("after");
+    const from = after === null ? 0 : Number(after);
+    const limit = Number(url.searchParams.get("limit"));
+    const page = all.slice(from, from + limit);
+    return {
+      people: page,
+      next: from + limit < all.length ? String(from + limit) : null,
+      trimmed: url.searchParams.get("affiliation") === "direct",
+    } satisfies Reach.PeopleAnswer;
+  }
   if (path === "GET /views/sources")
     return (
       sources.get(id) ??

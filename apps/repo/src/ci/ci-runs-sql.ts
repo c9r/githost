@@ -561,8 +561,25 @@ function requestCancel(sql: SqlStorage, runId: number, now: number): void {
 }
 
 export type { WorkflowInsert, RunInsert, RunFilter, JobUpdate, JobState };
+/** A job's log, stored: its size and when, and the job's version moved so readers see it. */
+function setJobLog(
+  sql: SqlStorage,
+  jobId: number,
+  bytes: number,
+  now: number,
+): void {
+  sql.exec(
+    "UPDATE ci_checks SET log_bytes = ?, log_at = ?, version = version + 1, updated_at = ? WHERE check_id = ? AND kind = 'job'",
+    bytes,
+    now,
+    now,
+    jobId,
+  );
+}
+
 export {
   RUN_WINDOW,
+  setJobLog,
   MAX_JOBS_PAGE,
   registerWorkflow,
   selectWorkflow,
