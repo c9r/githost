@@ -738,12 +738,17 @@ function emptyRepo(request: Request): Response {
 
 /** The repository's object: its view and its refs, to a caller with a seal. */
 export class RepoDomain {
-  /** Which repository this object is: `r7` is atlas, `r8` empty-repo (no refs, no collab). */
+  /** Which repository this object is: `r7` is atlas, `r8` empty-repo (no refs, no collab), `r9`
+   * hopper's private diary, which refuses the viewer as a stranger's private repository does. */
   readonly empty: boolean;
+  readonly hidden: boolean;
   constructor(ctx: { id: { name?: string | undefined } }) {
     this.empty = ctx.id.name === "r8";
+    this.hidden = ctx.id.name === "r9";
   }
   fetch(request: Request): Response {
+    if (this.hidden)
+      return json({ type: "not-found", message: "Not Found" }, 404);
     if (this.empty) return emptyRepo(request);
     if (request.headers.get("authorization") === null)
       return json({ type: "not-found", message: "Not Found" }, 404);

@@ -171,6 +171,13 @@ export const GAPS = {
     closes:
       "plat-git (Tenant's people: a reader rule, sources with team and role, a login cursor)",
   },
+  "token-repo-check": {
+    missing:
+      "which of a list of repositories the viewer can read, in one bounded read (to check a token's typed names)",
+    meanwhile:
+      "a token lists at most 8 repositories by name, each read as the viewer may see it",
+    closes: "plat-git (a batched visibility read on repo's reads)",
+  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }
