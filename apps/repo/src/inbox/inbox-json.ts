@@ -1,0 +1,358 @@
+// Reading the Inbox's shapes from JSON without casts: request bodies, and the JSON columns its own
+// aspects wrote (a subject, a watch's match, a slot's facets, a net change). Each reader builds a
+// fresh value from what it checked, and answers undefined for anything that doesn't fit, so a body
+// becomes a 400 and a stored value that doesn't parse is skipped, never trusted.
+import {
+  isInt,
+  isIntOrNull,
+  isObject,
+  isStr,
+  isStrs,
+  type Json,
+} from "../tenant/tenant-parse.ts";
+import type * as Inbox from "./inbox.ts";
+
+/** A slot's facets: name to value (the contract's SlotState.now and .was). */
+type Facets = Readonly<Record<string, string>>;
+
+const SUBJECT_TYPES: readonly Inbox.SubjectType[] = [
+  "Issue",
+  "PullRequest",
+  "Commit",
+  "Release",
+  "CheckSuite",
+  "Discussion",
+  "File",
+  "AccountNotice",
+  "Session",
+  "Message",
+  "RepositoryInvitation",
+  "OrganizationInvitation",
+  "Hook",
+];
+
+const REASONS: readonly Inbox.Reason[] = [
+  "author",
+  "assign",
+  "comment",
+  "mention",
+  "review_requested",
+  "team_mention",
+  "state_change",
+  "ci_activity",
+  "manual",
+  "delegated",
+  "account",
+  "invitation",
+  "subscribed",
+  "watch",
+  "hook",
+  "next",
+  "goal_closed",
+  "decision",
+  "goal",
+  "message",
+  "budget",
+];
+
+const VISIBILITIES: readonly Inbox.RepoRef["visibility"][] = [
+  "public",
+  "private",
+  "internal",
+];
+
+const INVOLVED_KINDS: readonly Inbox.Involved["kind"][] = [
+  "issue",
+  "pull",
+  "commit",
+  "file",
+  "session",
+];
+
+function oneOf<T extends string>(
+  list: readonly T[],
+  v: unknown,
+): T | undefined {
+  return list.find((x) => x === v);
+}
+
+const isSubjectType = (v: unknown): v is Inbox.SubjectType =>
+  oneOf(SUBJECT_TYPES, v) !== undefined;
+
+const isReason = (v: unknown): v is Inbox.Reason =>
+  oneOf(REASONS, v) !== undefined;
+
+/** JSON text as a value, or undefined when it isn't JSON. */
+function parseText(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** An optional field: absent or null is undefined; otherwise it must pass `check`. */
+function optional<T>(
+  v: unknown,
+  check: (x: unknown) => x is T,
+): { ok: true; value: T | undefined } | { ok: false } {
+  if (v === undefined || v === null) return { ok: true, value: undefined };
+  return check(v) ? { ok: true, value: v } : { ok: false };
+}
+
+function repoRefOf(v: unknown): Inbox.RepoRef | undefined {
+  if (!isObject(v) || !isInt(v.repoId) || !isInt(v.tenantId)) return undefined;
+  const visibility = oneOf(VISIBILITIES, v.visibility);
+  const ownerType = oneOf(["User", "Organization"] as const, v.ownerType);
+  if (visibility === undefined || ownerType === undefined) return undefined;
+  return { repoId: v.repoId, tenantId: v.tenantId, visibility, ownerType };
+}
+
+function subjectOf(v: unknown): Inbox.Subject | undefined {
+  if (!isObject(v) || !isSubjectType(v.type)) return undefined;
+  if (!isStr(v.title) || !isStr(v.url)) return undefined;
+  const number = optional(v.number, isInt);
+  const path = optional(v.path, isStr);
+  const id = optional(v.id, isStr);
+  if (!number.ok || !path.ok || !id.ok) return undefined;
+  return {
+    type: v.type,
+    title: v.title,
+    url: v.url,
+    ...(number.value === undefined ? {} : { number: number.value }),
+    ...(path.value === undefined ? {} : { path: path.value }),
+    ...(id.value === undefined ? {} : { id: id.value }),
+  };
+}
+
+function actorOf(v: unknown): Inbox.ActorRef | undefined {
+  if (!isObject(v) || !isInt(v.accountId) || !isIntOrNull(v.ownerId))
+    return undefined;
+  const kind = oneOf(["User", "Bot"] as const, v.kind);
+  if (kind === undefined) return undefined;
+  return { accountId: v.accountId, kind, ownerId: v.ownerId };
+}
+
+function watchMatchOf(v: unknown): Inbox.WatchMatch | undefined {
+  if (
+    !isObject(v) ||
+    !isStr(v.watchId) ||
+    !isStr(v.ref) ||
+    !isStr(v.before) ||
+    !isStr(v.after) ||
+    !isStrs(v.paths) ||
+    !isInt(v.total)
+  )
+    return undefined;
+  return {
+    watchId: v.watchId,
+    ref: v.ref,
+    before: v.before,
+    after: v.after,
+    paths: v.paths,
+    total: v.total,
+  };
+}
+
+function facetsOf(v: unknown): Facets | undefined {
+  if (!isObject(v)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, x] of Object.entries(v)) {
+    if (!isStr(x)) return undefined;
+    out[k] = x;
+  }
+  return out;
+}
+
+function slotStateOf(v: unknown): Inbox.SlotState | undefined {
+  if (!isObject(v) || !isInt(v.v)) return undefined;
+  const now = facetsOf(v.now);
+  const was = facetsOf(v.was);
+  if (now === undefined || was === undefined) return undefined;
+  return { v: v.v, now, was };
+}
+
+const EDITED_FIELDS = ["title", "body", "labels", "milestone"] as const;
+const STATES = ["open", "closed", "decided"] as const;
+
+function changeOf(v: unknown): Inbox.Change | undefined {
+  if (!isObject(v)) return undefined;
+  const on = typeof v.on === "boolean" ? v.on : undefined;
+  switch (v.kind) {
+    case "assigned":
+    case "review_requested":
+    case "asked":
+    case "next":
+      return on === undefined ? undefined : { kind: v.kind, on };
+    case "comments":
+      return isInt(v.count) ? { kind: "comments", count: v.count } : undefined;
+    case "mentioned":
+      return { kind: "mentioned" };
+    case "feedback":
+      return { kind: "feedback" };
+    case "goal":
+      return isStr(v.to) ? { kind: "goal", to: v.to } : undefined;
+    case "message":
+      return isStr(v.text) ? { kind: "message", text: v.text } : undefined;
+    case "edited": {
+      const field = oneOf(EDITED_FIELDS, v.field);
+      return field === undefined ? undefined : { kind: "edited", field };
+    }
+    case "state": {
+      const to = oneOf(STATES, v.to);
+      return to === undefined ? undefined : { kind: "state", to };
+    }
+    case "head": {
+      const commits = optional(v.commits, isInt);
+      if (!isStr(v.from) || !isStr(v.to) || !commits.ok) return undefined;
+      return {
+        kind: "head",
+        from: v.from,
+        to: v.to,
+        ...(commits.value === undefined ? {} : { commits: commits.value }),
+      };
+    }
+    case "range": {
+      const globs = optional(v.globs, isStrs);
+      if (
+        !isStr(v.from) ||
+        !isStr(v.to) ||
+        !isStrs(v.paths) ||
+        !isInt(v.total) ||
+        !globs.ok
+      )
+        return undefined;
+      return {
+        kind: "range",
+        from: v.from,
+        to: v.to,
+        paths: v.paths,
+        total: v.total,
+        ...(globs.value === undefined ? {} : { globs: globs.value }),
+      };
+    }
+    case "said":
+      return isStr(v.hook) && isStr(v.text)
+        ? { kind: "said", hook: v.hook, text: v.text }
+        : undefined;
+    case "event":
+      return isStr(v.reason) ? { kind: "event", reason: v.reason } : undefined;
+    default:
+      return undefined;
+  }
+}
+
+function netChangeOf(v: unknown): Inbox.NetChange | undefined {
+  if (!isObject(v) || !isIdList(v.by) || !isStr(v.text)) return undefined;
+  if (!Array.isArray(v.items)) return undefined;
+  const items: Inbox.Change[] = [];
+  for (const x of v.items) {
+    const c = changeOf(x);
+    if (c === undefined) return undefined;
+    items.push(c);
+  }
+  return { by: v.by, items, text: v.text };
+}
+
+const isIdList = (v: unknown): v is readonly number[] =>
+  Array.isArray(v) && v.every(isInt);
+
+function involvedOf(v: unknown): Inbox.Involved | undefined {
+  if (!isObject(v)) return undefined;
+  const kind = oneOf(INVOLVED_KINDS, v.kind);
+  if (
+    kind === undefined ||
+    !isStr(v.key) ||
+    !isStr(v.title) ||
+    !isStr(v.body) ||
+    !isIntOrNull(v.authorId) ||
+    !isInt(v.updatedAt)
+  )
+    return undefined;
+  return {
+    kind,
+    key: v.key,
+    title: v.title,
+    body: v.body,
+    authorId: v.authorId,
+    updatedAt: v.updatedAt,
+  };
+}
+
+/** A nullable field read with `read`: null stays null, anything else must read. */
+function nullable<T>(
+  v: unknown,
+  read: (x: unknown) => T | undefined,
+): { ok: true; value: T | null } | { ok: false } {
+  if (v === null || v === undefined) return { ok: true, value: null };
+  const value = read(v);
+  return value === undefined ? { ok: false } : { ok: true, value };
+}
+
+/** `POST /deliver`'s body, or a message naming what doesn't fit. */
+function deliveryOf(body: Json): Inbox.Delivery | string {
+  if (!isStr(body.event) || body.event === "" || body.event.length > 512)
+    return "event must be a string of 1–512 characters";
+  if (!isInt(body.at)) return "at must be a time in milliseconds";
+  const subject = subjectOf(body.subject);
+  if (subject === undefined) return "subject must be a Subject";
+  const repo = nullable(body.repo, repoRefOf);
+  if (!repo.ok) return "repo must be a RepoRef or null";
+  if (body.reason !== null && !isReason(body.reason))
+    return "reason must be a Reason or null";
+  const involved = nullable(body.involved, involvedOf);
+  if (!involved.ok) return "involved must be an Involved or null";
+  const actor = nullable(body.actor, actorOf);
+  if (!actor.ok) return "actor must be an ActorRef or null";
+  if (!isIntOrNull(body.retiredMentionId))
+    return "retiredMentionId must be an id or null";
+  const watch = nullable(body.watch, watchMatchOf);
+  if (!watch.ok) return "watch must be a WatchMatch or null";
+  const state = nullable(body.state, slotStateOf);
+  if (!state.ok) return "state must be a SlotState or null";
+  if (typeof body.look !== "boolean" || typeof body.admin !== "boolean")
+    return "look and admin must be booleans";
+  return {
+    event: body.event,
+    repo: repo.value,
+    subject,
+    reason: body.reason,
+    involved: involved.value,
+    actor: actor.value,
+    retiredMentionId: body.retiredMentionId,
+    watch: watch.value,
+    state: state.value,
+    look: body.look,
+    admin: body.admin,
+    at: body.at,
+  };
+}
+
+/** A stored JSON column read with `read`; undefined when it's null or doesn't read. */
+function stored<T>(
+  text: string | null,
+  read: (v: unknown) => T | undefined,
+): T | undefined {
+  return text === null ? undefined : read(parseText(text));
+}
+
+export type { Facets };
+export {
+  REASONS,
+  SUBJECT_TYPES,
+  actorOf,
+  changeOf,
+  deliveryOf,
+  facetsOf,
+  involvedOf,
+  isIdList,
+  isReason,
+  isSubjectType,
+  netChangeOf,
+  parseText,
+  repoRefOf,
+  slotStateOf,
+  stored,
+  subjectOf,
+  watchMatchOf,
+};

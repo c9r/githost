@@ -1,0 +1,1199 @@
+// The Inbox Domain itself: every contract fixture replayed against it (the callee's half of
+// test/inbox-client.test.ts), and the invariants its writes keep: unread counts, read marks,
+// settling (fold, priority, net nothing, any order), mutes, readability, the device cap and the
+// push-service allowlist, quiet hours, the list's order, the agents' channel and the wake.
+//
+// Each test builds its world through the Domain's own routes. The ports are fakes on the instance
+// (as RepoDomain's tests set theirs): the clock, which a test moves past a settle window; the push
+// service; the wake queue; and the Tenant reads. The actor queue runs by calling the alarm.
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import type {
+  DurableObjectState,
+  DurableObjectStub,
+  WebSocket,
+} from "@cloudflare/workers-types";
+import { beforeEach, describe, expect, it } from "vitest";
+import type * as Ctx from "../src/inbox/inbox-context.ts";
+import type { InboxDomain } from "../src/inbox/inbox-domain.ts";
+import type * as Inbox from "../src/inbox/inbox.ts";
+import * as RetentionOps from "../src/inbox/retention/retention-ops.ts";
+import {
+  DEVICES_FULL_MESSAGE,
+  MAX_DEVICES,
+  PUSH_SERVICE_MESSAGE,
+} from "../src/inbox/inbox.ts";
+import type { Claims, IssuerName } from "../src/lib/claims.ts";
+import {
+  ACCOUNTS,
+  REPOS,
+  type Account,
+  type Caller,
+  type Fixture,
+} from "./fixtures/fixture.ts";
+import { INBOX_FIXTURES } from "./fixtures/inbox.ts";
+import { TEST_KEYS } from "./keys.ts";
+import { testSeal } from "./seal.ts";
+
+const A = ACCOUNTS;
+
+const LOGINS: Readonly<Record<Account, string>> = {
+  person: "mona",
+  stranger: "hubot",
+  org: "octo-org",
+  member: "lisa",
+  newOrg: "new-org",
+  agent: "mona-bot",
+  orgAgent: "octo-bot",
+};
+
+const KEYS: Partial<Readonly<Record<IssuerName, string>>> = {
+  auth: TEST_KEYS.authPrivate,
+  repo: TEST_KEYS.repoPrivate,
+};
+
+/** The grant version auth seals for person's agent, and its home holds (the fake's default). */
+const AGENT_GRANT = 3;
+
+function principal(as: Account): Claims {
+  const owner = as === "agent" ? A.person : as === "orgAgent" ? A.org : null;
+  return {
+    kind: owner === null ? "user" : "agent",
+    id: A[as],
+    login: LOGINS[as],
+    owner,
+    chain: [],
+    token: null,
+    siteAdmin: false,
+    grant: null,
+    grantVersion: owner === null ? null : AGENT_GRANT,
+  };
+}
+
+async function sealFor(caller: Caller, object: string): Promise<string | null> {
+  switch (caller.kind) {
+    case "anonymous":
+    case "runner":
+      return null;
+    case "seal":
+      return testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: principal(caller.as),
+        aud: [object],
+      });
+    case "service": {
+      const key = KEYS[caller.iss];
+      if (key === undefined) throw new Error("no test key for " + caller.iss);
+      return testSeal({
+        iss: caller.iss,
+        key,
+        sub: {
+          kind: "service",
+          purpose: caller.purpose,
+          for: caller.for === null ? null : A[caller.for],
+        },
+        aud: [object],
+      });
+    }
+  }
+}
+
+// ---- the fakes ----
+
+interface Fake {
+  /** Added to the real clock: a test moves time past a settle window by raising it. */
+  skew: number;
+  pushes: { readonly endpoint: string; readonly push: Ctx.Push }[];
+  pushOutcome: Ctx.PushOutcome;
+  wakes: Inbox.WakeMessage[];
+  wakeThrows: boolean;
+  readable: Map<number, boolean>;
+  readableThrows: boolean;
+  readableCalls: number;
+  grantVersion: number;
+  /** Outside calls made, by port. */
+  calls: string[];
+}
+
+const freshFake = (): Fake => ({
+  skew: 0,
+  pushes: [],
+  pushOutcome: { kind: "sent" },
+  wakes: [],
+  wakeThrows: false,
+  readable: new Map(),
+  readableThrows: false,
+  readableCalls: 0,
+  grantVersion: AGENT_GRANT,
+  calls: [],
+});
+
+let fake: Fake = freshFake();
+
+const ports: Ctx.Ports = {
+  now: () => Date.now() + fake.skew,
+  push: {
+    async send(address, push) {
+      fake.calls.push("push");
+      fake.pushes.push({ endpoint: address.endpoint, push });
+      return fake.pushOutcome;
+    },
+  },
+  wake: {
+    async send(message) {
+      fake.calls.push("wake");
+      if (fake.wakeThrows) throw new Error("the wake queue is down");
+      fake.wakes.push(message);
+    },
+  },
+  tenant: {
+    async grantVersion() {
+      fake.calls.push("grantVersion");
+      return fake.grantVersion;
+    },
+    async readable(repo) {
+      fake.calls.push("readable");
+      fake.readableCalls++;
+      if (fake.readableThrows) throw new Error("the Tenant is down");
+      return fake.readable.get(repo.repoId) ?? true;
+    },
+  },
+};
+
+const inboxName = (as: Account): string => "i" + String(A[as]);
+const stubOf = (name: string): DurableObjectStub =>
+  env.InboxDomain.getByName(name);
+
+async function withFakes(name: string): Promise<void> {
+  await runInDurableObject(stubOf(name), (d: InboxDomain) => {
+    d.ports = ports;
+  });
+}
+
+async function call(
+  object: string,
+  method: string,
+  path: string,
+  caller: Caller,
+  body: unknown = null,
+  headers: Readonly<Record<string, string>> = {},
+): Promise<Response> {
+  const seal = await sealFor(caller, object);
+  return stubOf(object).fetch("https://inbox.local" + path, {
+    method,
+    headers: {
+      ...headers,
+      ...(seal === null ? {} : { Authorization: "Bearer " + seal }),
+      ...(body === null ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === null ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+/** A call that must succeed; its JSON answer, or null for 204. */
+async function ok(
+  object: string,
+  method: string,
+  path: string,
+  caller: Caller,
+  body: unknown = null,
+): Promise<unknown> {
+  const res = await call(object, method, path, caller, body);
+  const text = await res.text();
+  if (res.status >= 300)
+    throw new Error(
+      method + " " + path + " → " + String(res.status) + " " + text,
+    );
+  return text === "" ? null : JSON.parse(text);
+}
+
+const auth = (purpose: string): Caller => ({
+  kind: "service",
+  iss: "auth",
+  purpose,
+  for: null,
+});
+const repoSvc = (purpose: string): Caller => ({
+  kind: "service",
+  iss: "repo",
+  purpose,
+  for: null,
+});
+const as = (who: Account): Caller => ({ kind: "seal", as: who });
+
+/** Run the actor queue as the alarm would, until nothing is due now. */
+async function runQueue(name: string): Promise<void> {
+  for (let i = 0; i < 6; i++)
+    await runInDurableObject(stubOf(name), (d: InboxDomain) => d.alarm());
+}
+
+/** Move the clock past every settle window, then run the queue. */
+async function settle(name: string, ms = 10 * 60_000): Promise<void> {
+  fake.skew += ms;
+  await runQueue(name);
+}
+
+async function fresh(who: Account): Promise<string> {
+  const name = inboxName(who);
+  await withFakes(name);
+  await ok(name, "DELETE", "/", auth("delete"));
+  await ok(name, "POST", "/", auth("construct"), { accountId: A[who] });
+  return name;
+}
+
+const personRepo: Inbox.RepoRef = {
+  repoId: REPOS.personRepo,
+  tenantId: A.person,
+  visibility: "public",
+  ownerType: "User",
+};
+
+/** A delivery on issue `n` of `repo`, its state in facets (or none). */
+function delivery(
+  n: number,
+  over: Partial<Inbox.Delivery> & { readonly event: string },
+): Inbox.Delivery {
+  return {
+    repo: personRepo,
+    subject: {
+      type: "Issue",
+      number: n,
+      title: "Issue " + String(n),
+      url: "/repos/" + String(REPOS.personRepo) + "/issues/" + String(n),
+    },
+    reason: "mention",
+    involved: null,
+    actor: { accountId: A.stranger, kind: "User", ownerId: null },
+    retiredMentionId: null,
+    watch: null,
+    state: null,
+    look: false,
+    admin: false,
+    at: 1_700_000_000_000 + n,
+    ...over,
+  };
+}
+
+const deliver = (name: string, d: Inbox.Delivery): Promise<unknown> =>
+  ok(name, "POST", "/deliver", repoSvc("deliver"), d);
+
+async function threadsOf(
+  name: string,
+  who: Account,
+  query = "",
+): Promise<Inbox.ThreadsAnswer> {
+  const got = await ok(name, "GET", "/threads" + query, as(who));
+  if (!isThreads(got)) throw new Error("not a threads answer");
+  return got;
+}
+
+const isThreads = (v: unknown): v is Inbox.ThreadsAnswer =>
+  typeof v === "object" && v !== null && "threads" in v && "next" in v;
+
+const isStats = (v: unknown): v is Inbox.StatsAnswer =>
+  typeof v === "object" && v !== null && "hours" in v;
+
+/** The stats summed over the hours they span (a test's clock can cross an hour). */
+async function statsOf(
+  name: string,
+  who: Account,
+): Promise<{ delivered: number; pushed: number; taken: number }> {
+  const got = await ok(name, "GET", "/stats", as(who));
+  if (!isStats(got)) throw new Error("not a stats answer");
+  const sum = { delivered: 0, pushed: 0, taken: 0 };
+  for (const h of got.hours) {
+    sum.delivered += h.delivered;
+    sum.pushed += h.pushed;
+    sum.taken += h.taken;
+  }
+  return sum;
+}
+
+async function unread(name: string, who: Account): Promise<number> {
+  const got = await ok(name, "GET", "/threads/count", as(who));
+  return typeof got === "object" && got !== null && "unread" in got
+    ? Number(got.unread)
+    : -1;
+}
+
+const subscription = (endpoint: string): Inbox.Subscription => ({
+  endpoint,
+  keys: { p256dh: "BPk", auth: "aGk" },
+});
+
+// ---- the fixtures' world ----
+
+/** test/fixtures/inbox.ts's world, through the routes: person's and agent's Inboxes, settled. */
+async function buildWorld(): Promise<void> {
+  fake = freshFake();
+  for (const who of ["person", "stranger", "agent"] as const) {
+    await withFakes(inboxName(who));
+    await ok(inboxName(who), "DELETE", "/", auth("delete"));
+  }
+  const person = inboxName("person");
+  await ok(person, "POST", "/", auth("construct"), { accountId: A.person });
+  await ok(inboxName("agent"), "POST", "/", auth("construct"), {
+    accountId: A.agent,
+  });
+  await deliver(
+    person,
+    INBOX_FIXTURES.theNotifydeliverConsumerDeliversAMention.body,
+  );
+  await ok(
+    person,
+    "POST",
+    "/feed",
+    repoSvc("feed"),
+    INBOX_FIXTURES.repoFeedsAnOpenDecision.body,
+  );
+  await ok(person, "POST", "/marks/feed", as("person"), {
+    at: 1_700_000_000_000,
+  });
+  // Settled before the devices register, so none has been used yet.
+  await settle(person);
+  for (let i = 1; i <= MAX_DEVICES; i++)
+    await ok(person, "PUT", "/devices/dev-" + String(i), as("person"), {
+      subscription: subscription("https://push.example.test/" + String(i)),
+      name: "Device " + String(i),
+      quiet: null,
+      renews: null,
+    });
+}
+
+/** Same keys, and each value the same kind of JSON value (null matching null only). */
+function sameShape(got: unknown, want: unknown): boolean {
+  if (want === null || got === null) return want === got;
+  if (Array.isArray(want)) return Array.isArray(got);
+  if (typeof want !== "object") return typeof got === typeof want;
+  if (typeof got !== "object" || Array.isArray(got)) return false;
+  const g = Object.keys(got).toSorted();
+  const w = Object.keys(want).toSorted();
+  return JSON.stringify(g) === JSON.stringify(w);
+}
+
+async function replayAgainstDomain(
+  f: Fixture<unknown, unknown>,
+): Promise<void> {
+  if (f.object === null) throw new Error("an Inbox fixture names its object");
+  const res = await call(f.object.name, f.method, f.path, f.caller, f.body);
+  const text = await res.text();
+  expect({ status: res.status, text }).toMatchObject({ status: f.status });
+  const got: unknown = text === "" ? null : JSON.parse(text);
+  if (f.answer === null) {
+    expect(got).toBeNull();
+    return;
+  }
+  expect(typeof got).toBe("object");
+  if (got === null || typeof got !== "object" || typeof f.answer !== "object")
+    return;
+  for (const field of f.match)
+    expect(Reflect.get(got, field), field).toEqual(
+      Reflect.get(f.answer, field),
+    );
+  for (const [field, want] of Object.entries(f.answer))
+    if (!f.match.includes(field))
+      expect(sameShape(Reflect.get(got, field), want), field).toBe(true);
+}
+
+describe("the Inbox against its contract fixtures", () => {
+  beforeEach(buildWorld);
+  for (const [key, f] of Object.entries(INBOX_FIXTURES))
+    it(key + ": " + f.name, async () => {
+      await replayAgainstDomain(f);
+    });
+});
+
+// ---- the edge ----
+
+describe("the Inbox's edge", () => {
+  beforeEach(buildWorld);
+
+  it("answers another principal's seal as if there were no Inbox", async () => {
+    const res = await call(
+      inboxName("person"),
+      "GET",
+      "/threads",
+      as("stranger"),
+    );
+    expect(res.status).toBe(404);
+    await res.text();
+  });
+
+  it("refuses an agent's older seal once its home holds a newer grant", async () => {
+    fake.grantVersion = AGENT_GRANT + 1;
+    const res = await call(inboxName("agent"), "GET", "/threads", as("agent"));
+    expect(res.status).toBe(401);
+    expect(await res.json()).toMatchObject({ type: "grant-stale" });
+  });
+
+  it("answers 404 to everything but construction before it's constructed", async () => {
+    const name = inboxName("stranger");
+    const res = await call(name, "GET", "/threads", as("stranger"));
+    expect(res.status).toBe(404);
+    await res.text();
+  });
+
+  it("makes no outside call on a delivery: settling runs on the queue", async () => {
+    const name = inboxName("person");
+    fake.calls = [];
+    await deliver(
+      name,
+      delivery(9, {
+        event: "e-9",
+        repo: { ...personRepo, visibility: "private" },
+      }),
+    );
+    expect(fake.calls).toEqual([]);
+    await settle(name);
+    expect(fake.calls).toContain("readable");
+  });
+
+  it("takes a message from another principal, as a Message thread", async () => {
+    const name = inboxName("person");
+    const sent = await ok(name, "POST", "/messages", as("stranger"), {
+      text: "Can you look at the kiosk build?\nIt drops a frame.",
+      repoId: null,
+    });
+    expect(
+      typeof sent === "object" && sent !== null && "messageId" in sent
+        ? typeof sent.messageId
+        : null,
+    ).toBe("string");
+    await settle(name);
+    const list = await threadsOf(name, "person");
+    const m = list.threads.find((t) => t.subject.type === "Message");
+    expect(m).toMatchObject({
+      reason: "message",
+      subject: { title: "Can you look at the kiosk build?" },
+      text: "Can you look at the kiosk build?\nIt drops a frame.",
+      actor: { accountId: A.stranger, kind: "User" },
+    });
+    const self = await call(name, "POST", "/messages", as("person"), {
+      text: "hi",
+      repoId: null,
+    });
+    expect(self.status).toBe(422);
+    await self.text();
+  });
+});
+
+// ---- settling and reading ----
+
+describe("threads: settling, counts and reads", () => {
+  beforeEach(() => {
+    fake = freshFake();
+  });
+
+  it("counts unread threads, and reads and done take them out", async () => {
+    const name = await fresh("stranger");
+    await deliver(name, delivery(1, { event: "a" }));
+    await deliver(name, delivery(2, { event: "b" }));
+    await deliver(name, delivery(3, { event: "c" }));
+    expect(await unread(name, "stranger")).toBe(0);
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(3);
+    const list = await threadsOf(name, "stranger");
+    const [first, second] = list.threads;
+    if (first === undefined || second === undefined) throw new Error("threads");
+    await ok(
+      name,
+      "POST",
+      "/threads/" + String(first.threadId) + "/read",
+      as("stranger"),
+    );
+    expect(await unread(name, "stranger")).toBe(2);
+    await ok(
+      name,
+      "POST",
+      "/threads/" + String(second.threadId) + "/done",
+      as("stranger"),
+    );
+    expect(await unread(name, "stranger")).toBe(1);
+    const all = await threadsOf(name, "stranger", "?all=true");
+    expect(all.threads.map((t) => t.threadId)).not.toContain(second.threadId);
+    expect(
+      all.threads.find((t) => t.threadId === first.threadId),
+    ).toMatchObject({
+      unread: false,
+      change: null,
+    });
+    const gone = await call(
+      name,
+      "GET",
+      "/threads/" + String(second.threadId),
+      as("stranger"),
+    );
+    expect(gone.status).toBe(404);
+    await gone.text();
+  });
+
+  it("forgets a thread 152 days after its last update, and keeps a newer one", async () => {
+    const name = await fresh("stranger");
+    await deliver(name, delivery(1, { event: "old-1" }));
+    await deliver(name, delivery(2, { event: "old-2" }));
+    await settle(name);
+    expect(
+      (await threadsOf(name, "stranger", "?all=true")).threads,
+    ).toHaveLength(2);
+    fake.skew += RetentionOps.KEEP_MS + 3_600_000;
+    await deliver(
+      name,
+      delivery(3, { event: "new-3", at: Date.now() + fake.skew }),
+    );
+    await settle(name);
+    const left = (await threadsOf(name, "stranger", "?all=true")).threads;
+    expect(left.map((t) => t.subject.title)).toEqual(["Issue 3"]);
+  });
+
+  it("marks read up to a time, in one repository only when it names one", async () => {
+    const name = await fresh("stranger");
+    const other: Inbox.RepoRef = { ...personRepo, repoId: 601 };
+    await deliver(name, delivery(1, { event: "a", at: 1000 }));
+    await deliver(name, delivery(2, { event: "b", at: 2000, repo: other }));
+    await deliver(name, delivery(3, { event: "c", at: 3000 }));
+    await settle(name);
+    await ok(name, "POST", "/threads/read", as("stranger"), {
+      lastReadAt: 2500,
+      repoId: REPOS.personRepo,
+    });
+    const left = await threadsOf(name, "stranger");
+    expect(
+      left.threads.map((t) => t.updatedAt).toSorted((a, b) => a - b),
+    ).toEqual([2000, 3000]);
+    await ok(name, "POST", "/threads/read", as("stranger"), {
+      lastReadAt: 2500,
+      repoId: null,
+    });
+    expect(
+      (await threadsOf(name, "stranger")).threads.map((t) => t.updatedAt),
+    ).toEqual([3000]);
+  });
+
+  it("reading a subject moves what was seen: the next change says only what's new", async () => {
+    const name = await fresh("stranger");
+    const comments = (v: number, n: number): Inbox.Delivery =>
+      delivery(4, {
+        event: "c" + String(v),
+        reason: "comment",
+        state: {
+          v,
+          now: { comments: String(n) },
+          was: { comments: String(n - 1) },
+        },
+      });
+    await deliver(name, comments(1, 1));
+    await deliver(name, comments(2, 2));
+    await settle(name);
+    const [t1] = (await threadsOf(name, "stranger")).threads;
+    expect(t1?.change?.items).toEqual([{ kind: "comments", count: 2 }]);
+    await ok(name, "POST", "/subjects/read", as("stranger"), {
+      subjects: [
+        { repoId: REPOS.personRepo, type: "Issue", number: 4, path: null },
+      ],
+    });
+    expect(await unread(name, "stranger")).toBe(0);
+    await deliver(name, comments(3, 3));
+    await settle(name);
+    const [t2] = (await threadsOf(name, "stranger")).threads;
+    expect(t2?.change?.items).toEqual([{ kind: "comments", count: 1 }]);
+  });
+
+  it("folds into an unread thread silently, and rings again only when the reason rises", async () => {
+    const name = await fresh("stranger");
+    await deliver(
+      name,
+      delivery(5, {
+        event: "c1",
+        reason: "comment",
+        at: 1000,
+        state: { v: 1, now: { comments: "1" }, was: { comments: "0" } },
+      }),
+    );
+    await settle(name);
+    await deliver(
+      name,
+      delivery(5, {
+        event: "c2",
+        reason: "comment",
+        at: 2000,
+        state: { v: 2, now: { comments: "2" }, was: { comments: "1" } },
+      }),
+    );
+    await settle(name);
+    const [folded] = (await threadsOf(name, "stranger")).threads;
+    expect(folded).toMatchObject({ updatedAt: 1000, reason: "comment" });
+    expect(folded?.change?.items).toEqual([{ kind: "comments", count: 2 }]);
+    await deliver(
+      name,
+      delivery(5, {
+        event: "r3",
+        reason: "review_requested",
+        at: 3000,
+        state: { v: 3, now: { review: "1" }, was: { review: "0" } },
+      }),
+    );
+    await settle(name);
+    const [rang] = (await threadsOf(name, "stranger")).threads;
+    expect(rang).toMatchObject({ updatedAt: 3000, reason: "review_requested" });
+  });
+
+  it("settles a change undone within its window to nothing, in either order", async () => {
+    for (const order of [
+      [1, 2],
+      [2, 1],
+    ] as const) {
+      const name = await fresh("stranger");
+      for (const v of order)
+        await deliver(
+          name,
+          delivery(6, {
+            event: "as" + String(v),
+            reason: "assign",
+            state: {
+              v,
+              now: { assigned: v === 1 ? "1" : "0" },
+              was: { assigned: v === 1 ? "0" : "1" },
+            },
+          }),
+        );
+      await settle(name);
+      expect(await unread(name, "stranger")).toBe(0);
+    }
+  });
+
+  it("ignores an event it has seen; a late older version moves what was seen, not what is", async () => {
+    const name = await fresh("stranger");
+    const d = delivery(7, {
+      event: "same",
+      reason: "assign",
+      state: { v: 5, now: { assigned: "1" }, was: { assigned: "0" } },
+    });
+    await deliver(name, d);
+    await deliver(name, d);
+    await settle(name);
+    const list = await threadsOf(name, "stranger");
+    expect(list.threads).toHaveLength(1);
+    expect(list.threads[0]?.change?.items).toEqual([
+      { kind: "assigned", on: true },
+    ]);
+    // Another subject: assigned at 5, and late, unassigned at 3. Before 3 it was assigned, as it is.
+    await deliver(name, {
+      ...d,
+      subject: { ...d.subject, number: 8 },
+      event: "eight",
+    });
+    await deliver(name, {
+      ...d,
+      subject: { ...d.subject, number: 8 },
+      event: "older",
+      state: { v: 3, now: { assigned: "0" }, was: { assigned: "1" } },
+    });
+    await settle(name);
+    const after = await threadsOf(name, "stranger");
+    expect(after.threads.map((t) => t.subject.number)).toEqual([7]);
+  });
+
+  it("lists newest first, a page at a time", async () => {
+    const name = await fresh("stranger");
+    for (const n of [1, 2, 3])
+      await deliver(
+        name,
+        delivery(n, { event: "p" + String(n), at: n * 1000 }),
+      );
+    await settle(name);
+    const page1 = await threadsOf(name, "stranger", "?limit=2");
+    expect(page1.threads.map((t) => t.updatedAt)).toEqual([3000, 2000]);
+    expect(page1.next).not.toBeNull();
+    const page2 = await threadsOf(
+      name,
+      "stranger",
+      "?limit=2&cursor=" + encodeURIComponent(page1.next ?? ""),
+    );
+    expect(page2.threads.map((t) => t.updatedAt)).toEqual([1000]);
+    expect(page2.next).toBeNull();
+  });
+
+  it("fires a private repository's slot only once the principal reads it", async () => {
+    const name = await fresh("stranger");
+    const secret: Inbox.RepoRef = {
+      ...personRepo,
+      repoId: 777,
+      visibility: "private",
+    };
+    fake.readable.set(777, false);
+    await deliver(name, delivery(1, { event: "x", repo: secret }));
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(0);
+    expect(fake.readableCalls).toBe(1);
+    // The Tenant failing: the slot waits and settles once it answers, with no new delivery.
+    fake.readable.set(777, true);
+    fake.readableThrows = true;
+    await deliver(name, delivery(2, { event: "y", repo: secret }));
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(0);
+    fake.readableThrows = false;
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(1);
+  });
+
+  it("delivers an account notice at once, as its own thread", async () => {
+    const name = await fresh("stranger");
+    await ok(name, "POST", "/deliver", auth("deliver"), {
+      ...delivery(0, { event: "notice-1" }),
+      repo: null,
+      subject: {
+        type: "AccountNotice",
+        title: "80% used",
+        url: "/settings/billing",
+      },
+      reason: "account",
+      actor: null,
+    });
+    expect(await unread(name, "stranger")).toBe(1);
+    expect((await threadsOf(name, "stranger")).threads[0]).toMatchObject({
+      repo: null,
+      reason: "account",
+    });
+  });
+});
+
+// ---- mutes ----
+
+describe("mutes", () => {
+  beforeEach(() => {
+    fake = freshFake();
+  });
+
+  it("a repository mute drops what waits and what comes, until it's lifted", async () => {
+    const name = await fresh("stranger");
+    await deliver(name, delivery(1, { event: "m1" }));
+    await ok(
+      name,
+      "PUT",
+      "/mutes/repo/" + String(REPOS.personRepo),
+      as("stranger"),
+      {
+        label: "mona/kiosk",
+        until: null,
+      },
+    );
+    await deliver(name, delivery(2, { event: "m2" }));
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(0);
+    const listed = await ok(name, "GET", "/mutes", as("stranger"));
+    expect(listed).toMatchObject({
+      mutes: [{ kind: "repo", key: "501" }],
+      next: null,
+    });
+    await ok(
+      name,
+      "DELETE",
+      "/mutes/repo/" + String(REPOS.personRepo),
+      as("stranger"),
+    );
+    await deliver(name, delivery(3, { event: "m3" }));
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(1);
+  });
+
+  it("a thread mute holds only that subject, and a mute until a time ends then", async () => {
+    const name = await fresh("stranger");
+    await deliver(name, delivery(1, { event: "t1" }));
+    await settle(name);
+    const [t] = (await threadsOf(name, "stranger")).threads;
+    if (t === undefined) throw new Error("no thread");
+    await ok(
+      name,
+      "POST",
+      "/threads/" + String(t.threadId) + "/read",
+      as("stranger"),
+    );
+    await ok(
+      name,
+      "PUT",
+      "/mutes/thread/" + String(t.threadId),
+      as("stranger"),
+      {
+        label: "Issue 1",
+        until: Date.now() + fake.skew + 60 * 60_000,
+      },
+    );
+    await deliver(name, delivery(1, { event: "t2", at: 2000 }));
+    await deliver(name, delivery(2, { event: "t3" }));
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(1);
+    fake.skew += 2 * 60 * 60_000;
+    await deliver(name, delivery(1, { event: "t4", at: 3000 }));
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(2);
+    const missing = await call(
+      name,
+      "PUT",
+      "/mutes/thread/999",
+      as("stranger"),
+      { label: "x", until: null },
+    );
+    expect(missing.status).toBe(404);
+    await missing.text();
+  });
+});
+
+// ---- devices and pushes ----
+
+describe("push: devices, the allowlist, quiet hours", () => {
+  beforeEach(() => {
+    fake = freshFake();
+  });
+
+  const put = (
+    name: string,
+    id: string,
+    endpoint: string,
+    extra: Partial<Inbox.DevicePut> = {},
+  ) =>
+    call(name, "PUT", "/devices/" + id, as("stranger"), {
+      subscription: subscription(endpoint),
+      name: "Phone",
+      quiet: null,
+      renews: null,
+      ...extra,
+    });
+
+  it("refuses a device past the cap, readably, and a renewal isn't one more", async () => {
+    const name = await fresh("stranger");
+    for (let i = 1; i <= MAX_DEVICES; i++) {
+      const res = await put(
+        name,
+        "d" + String(i),
+        "https://fcm.googleapis.com/fcm/send/" + String(i),
+      );
+      expect(res.status).toBe(200);
+      await res.text();
+    }
+    const full = await put(
+      name,
+      "d11",
+      "https://fcm.googleapis.com/fcm/send/11",
+    );
+    expect(full.status).toBe(422);
+    expect(await full.json()).toEqual({
+      type: "full",
+      message: DEVICES_FULL_MESSAGE,
+    });
+    const renewed = await put(
+      name,
+      "d11",
+      "https://fcm.googleapis.com/fcm/send/11b",
+      {
+        name: null,
+        renews: "d1",
+      },
+    );
+    expect(renewed.status).toBe(200);
+    expect(await renewed.json()).toMatchObject({
+      deviceId: "d11",
+      name: "Phone",
+      pushService: "fcm.googleapis.com",
+    });
+    const listed = await ok(name, "GET", "/devices", as("stranger"));
+    expect(
+      typeof listed === "object" && listed !== null && "devices" in listed
+        ? Array.isArray(listed.devices)
+        : false,
+    ).toBe(true);
+    const ids =
+      typeof listed === "object" &&
+      listed !== null &&
+      "devices" in listed &&
+      Array.isArray(listed.devices)
+        ? listed.devices.map((d: unknown) =>
+            typeof d === "object" && d !== null && "deviceId" in d
+              ? d.deviceId
+              : null,
+          )
+        : [];
+    expect(ids).toHaveLength(MAX_DEVICES);
+    expect(ids).not.toContain("d1");
+    expect(JSON.stringify(listed)).not.toContain("send/");
+  });
+
+  it("allows only a known push service's endpoint", async () => {
+    const name = await fresh("stranger");
+    for (const endpoint of [
+      "https://169.254.169.254/latest",
+      "http://fcm.googleapis.com/fcm/send/1",
+      "https://user:pw@fcm.googleapis.com/fcm/send/1",
+      "https://evil.example/push.apple.com",
+      "not a url",
+    ]) {
+      const res = await put(name, "x", endpoint);
+      expect(res.status, endpoint).toBe(422);
+      expect(await res.json()).toEqual({
+        type: "push-service",
+        message: PUSH_SERVICE_MESSAGE,
+      });
+    }
+    for (const endpoint of [
+      "https://fcm.googleapis.com/fcm/send/1",
+      "https://updates.push.services.mozilla.com/wpush/v2/1",
+      "https://web.push.apple.com/1",
+      "https://wns2-par02p.notify.windows.com/w/?token=1",
+      "https://push.example.test/operator",
+    ]) {
+      const res = await put(name, "y", endpoint);
+      expect(res.status, endpoint).toBe(200);
+      await res.text();
+    }
+  });
+
+  it("holds a push in quiet hours, and sends it when they end", async () => {
+    const name = await fresh("stranger");
+    const start = Date.now() + fake.skew + 10 * 60_000;
+    const minute = Math.floor((start % 86_400_000) / 60_000);
+    await (await put(name, "loud", "https://push.example.test/loud")).text();
+    await (
+      await put(name, "quiet", "https://push.example.test/quiet", {
+        quiet: {
+          start: (minute + 1435) % 1440,
+          end: (minute + 120) % 1440,
+          zone: "UTC",
+        },
+      })
+    ).text();
+    await deliver(name, delivery(1, { event: "q1" }));
+    await settle(name);
+    expect(fake.pushes.map((p) => p.endpoint)).toEqual([
+      "https://push.example.test/loud",
+    ]);
+    expect(fake.pushes[0]?.push).toMatchObject({
+      title: "#1 Issue 1",
+      body: "You were mentioned",
+    });
+    await settle(name, 3 * 60 * 60_000);
+    expect(fake.pushes.map((p) => p.endpoint)).toEqual([
+      "https://push.example.test/loud",
+      "https://push.example.test/quiet",
+    ]);
+  });
+
+  it("sends no push for what was read before the drain, and removes a device that's gone", async () => {
+    const name = await fresh("stranger");
+    await (await put(name, "p", "https://push.example.test/p")).text();
+    fake.pushOutcome = { kind: "gone" };
+    await deliver(name, delivery(1, { event: "g1" }));
+    await settle(name);
+    expect(fake.pushes).toHaveLength(1);
+    expect(await ok(name, "GET", "/devices", as("stranger"))).toEqual({
+      devices: [],
+    });
+    const test = await call(name, "POST", "/devices/p/test", as("stranger"));
+    expect(test.status).toBe(404);
+    await test.text();
+  });
+
+  it("answers a test push with what the service said, and counts by the hour", async () => {
+    const name = await fresh("stranger");
+    await (await put(name, "t", "https://push.example.test/t")).text();
+    fake.pushOutcome = { kind: "retry", after: 0 };
+    expect(await ok(name, "POST", "/devices/t/test", as("stranger"))).toEqual({
+      result: "retry",
+    });
+    fake.pushOutcome = { kind: "sent" };
+    await deliver(name, delivery(1, { event: "s1" }));
+    await settle(name);
+    expect(await statsOf(name, "stranger")).toEqual({
+      delivered: 1,
+      pushed: 1,
+      taken: 0,
+    });
+  });
+});
+
+// ---- the agents' channel and the wake ----
+
+/** Open the agent's channel; its frames as they come. */
+async function openChannel(
+  name: string,
+): Promise<{ ws: WebSocket; frames: Inbox.ChannelFrame[] }> {
+  const res = await call(name, "GET", "/channel", as("agent"), null, {
+    Upgrade: "websocket",
+  });
+  expect(res.status).toBe(101);
+  const ws = res.webSocket;
+  if (ws === null) throw new Error("no WebSocket");
+  const frames: Inbox.ChannelFrame[] = [];
+  ws.addEventListener("message", (e) => {
+    if (typeof e.data !== "string") return;
+    const v: unknown = JSON.parse(e.data);
+    if (
+      typeof v === "object" &&
+      v !== null &&
+      "kind" in v &&
+      (v.kind === "hello" || v.kind === "ready")
+    )
+      frames.push(
+        v.kind === "hello"
+          ? { kind: "hello", pending: "pending" in v ? Number(v.pending) : 0 }
+          : readyOf(v),
+      );
+  });
+  ws.accept();
+  return { ws, frames };
+}
+
+function readyOf(v: object): Inbox.ChannelFrame {
+  const deliveries =
+    "deliveries" in v && Array.isArray(v.deliveries) ? v.deliveries : [];
+  return {
+    kind: "ready",
+    deliveries: deliveries.flatMap((d: unknown) =>
+      typeof d === "object" &&
+      d !== null &&
+      "deliveryId" in d &&
+      typeof d.deliveryId === "string" &&
+      "leaseUntil" in d &&
+      typeof d.leaseUntil === "number" &&
+      "thread" in d &&
+      isThread(d.thread)
+        ? [
+            {
+              deliveryId: d.deliveryId,
+              leaseUntil: d.leaseUntil,
+              thread: d.thread,
+            },
+          ]
+        : [],
+    ),
+  };
+}
+
+const isThread = (v: unknown): v is Inbox.Thread =>
+  typeof v === "object" && v !== null && "threadId" in v && "subject" in v;
+
+async function until(check: () => boolean | Promise<boolean>): Promise<void> {
+  for (let i = 0; i < 100; i++) {
+    if (await check()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error("timed out");
+}
+
+const openSockets = (name: string): Promise<number> =>
+  runInDurableObject(
+    stubOf(name),
+    (_d: InboxDomain, state: DurableObjectState) =>
+      state.getWebSockets().length,
+  );
+
+describe("the agents' channel and the wake", () => {
+  beforeEach(() => {
+    fake = freshFake();
+  });
+
+  it("refuses a plain GET: the channel is a WebSocket", async () => {
+    const name = await fresh("agent");
+    const res = await call(name, "GET", "/channel", as("agent"));
+    expect(res.status).toBe(426);
+    await res.text();
+  });
+
+  it("says hello, sends what settles as a ready frame, and stops offering it once acked", async () => {
+    const name = await fresh("agent");
+    const { ws, frames } = await openChannel(name);
+    await until(() => frames.length >= 1);
+    expect(frames[0]).toEqual({ kind: "hello", pending: 0 });
+    await deliver(name, delivery(1, { event: "w1" }));
+    await settle(name);
+    await until(() => frames.length >= 2);
+    const ready = frames[1];
+    if (ready?.kind !== "ready") throw new Error("not ready");
+    expect(ready.deliveries).toHaveLength(1);
+    const [d] = ready.deliveries;
+    expect(d?.thread).toMatchObject({ reason: "mention", unread: true });
+    // Unacked past its lease, it's offered again, with the same id.
+    await settle(name, 5 * 60_000);
+    await until(() => frames.length >= 3);
+    const again = frames[2];
+    expect(
+      again?.kind === "ready" ? again.deliveries[0]?.deliveryId : null,
+    ).toBe(d?.deliveryId);
+    await ok(
+      name,
+      "POST",
+      "/deliveries/" + (d?.deliveryId ?? "") + "/ack",
+      as("agent"),
+    );
+    await ok(
+      name,
+      "POST",
+      "/deliveries/" + (d?.deliveryId ?? "") + "/ack",
+      as("agent"),
+    );
+    await settle(name, 5 * 60_000);
+    expect(frames).toHaveLength(3);
+    expect(await statsOf(name, "agent")).toMatchObject({
+      delivered: 1,
+      taken: 1,
+    });
+    ws.close(1000, "done");
+  });
+
+  it("wakes an agent that stopped listening while work waits, and says when it took", async () => {
+    const name = await fresh("agent");
+    // Never listened: nothing to wake.
+    await deliver(name, delivery(1, { event: "n1" }));
+    await settle(name);
+    expect(fake.wakes).toEqual([]);
+    const first = await openChannel(name);
+    await until(() => first.frames.length >= 2);
+    first.ws.close(1000, "bye");
+    await until(async () => (await openSockets(name)) === 0);
+    await deliver(
+      name,
+      delivery(2, {
+        event: "n2",
+        actor: { accountId: A.member, kind: "User", ownerId: null },
+      }),
+    );
+    // The wake queue refusing: nothing is marked said, and the successor sends it.
+    fake.wakeThrows = true;
+    await settle(name);
+    expect(fake.wakes).toEqual([]);
+    fake.wakeThrows = false;
+    await settle(name, 2 * 60_000);
+    expect(fake.wakes).toHaveLength(1);
+    expect(fake.wakes[0]).toMatchObject({
+      kind: "wake",
+      agentId: A.agent,
+      reasons: ["mention"],
+    });
+    const w = fake.wakes[0];
+    expect(
+      w?.kind === "wake" ? [...w.authors].toSorted((a, b) => a - b) : [],
+    ).toEqual([A.stranger, A.member].toSorted((a, b) => a - b));
+    // Listening again after a wake was said: a "took" goes on the queue.
+    const second = await openChannel(name);
+    await runQueue(name);
+    expect(fake.wakes.at(-1)).toMatchObject({ kind: "took", agentId: A.agent });
+    second.ws.close(1000, "bye");
+  });
+
+  it("offers again what a session that went asleep held, and closes its channels", async () => {
+    const name = await fresh("agent");
+    const { frames } = await openChannel(name);
+    await deliver(name, delivery(1, { event: "s1" }));
+    await settle(name);
+    await until(() => frames.length >= 2);
+    await ok(name, "POST", "/asleep", auth("asleep"), {
+      sessionId: "s-1",
+      at: 0,
+    });
+    await until(async () => (await openSockets(name)) === 0);
+    const next = await openChannel(name);
+    await until(() => next.frames.length >= 2);
+    expect(next.frames[0]).toEqual({ kind: "hello", pending: 1 });
+    expect(next.frames[1]?.kind).toBe("ready");
+    next.ws.close(1000, "bye");
+  });
+});
