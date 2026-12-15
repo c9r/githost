@@ -13,13 +13,41 @@ export interface Thread {
   /** Anchored to an earlier head: the line may have moved since. */
   outdated: boolean;
   suggestion: boolean;
-  /** It has more comments than the read that brought it holds (repo's per-thread cap). */
-  more?: boolean | undefined;
+  /** Replies past the ones the read that brought it holds (repo's per-thread cap); absent when none. */
+  later?: number | undefined;
 }
 
-/** The threads whose roots `cut` names marked as having more comments than were read. */
-export function withMore(ts: Thread[], cut: ReadonlySet<number>): Thread[] {
-  return ts.map((t) => (cut.has(t.root.id) ? { ...t, more: true } : t));
+/** The threads whose roots `cut` names marked with how many later replies the read left out. */
+export function withMore(
+  ts: Thread[],
+  cut: ReadonlyMap<number, number>,
+): Thread[] {
+  return ts.map((t) => {
+    const later = cut.get(t.root.id);
+    return later === undefined ? t : { ...t, later };
+  });
+}
+
+/**
+ * Each cut thread of a read, by its root, with the replies it left out: repo's `replies` (every live
+ * reply) less those it carried, at least 1 since the read says there are more.
+ */
+export function laterReplies(
+  items: readonly {
+    threadId: number;
+    more: boolean;
+    replies: number;
+    comments: readonly unknown[];
+  }[],
+): Map<number, number> {
+  return new Map(
+    items
+      .filter((t) => t.more)
+      .map((t): [number, number] => [
+        t.threadId,
+        Math.max(1, t.replies - (t.comments.length - 1)),
+      ]),
+  );
 }
 
 export function threads(comments: ReviewComment[], head: string): Thread[] {
