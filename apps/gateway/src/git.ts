@@ -426,7 +426,8 @@ export async function receivePack(
   )
     return tooLarge();
   // A declared length is enforced by the runtime, so only a chunked body needs the counting
-  // cap (a JS transform on every chunk). Behind acceptance:serve's front every body is declared.
+  // cap (a JS transform on every chunk). git sends a large push chunked, so under STRICT=1 it is
+  // counted here, locally as in production (acceptance:serve has nothing in front of workerd).
   const raw = requestBody(req);
   const cap =
     strict && req.headers.get("content-length") === null

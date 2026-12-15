@@ -4,7 +4,7 @@
 // (no-unsafe-*), and code apps/web reaches in the gateway misses its Workers types. `pnpm lint` and
 // `pnpm typecheck` run this first: it runs `astro sync` (about 10 s) when the types are missing or
 // were generated from other inputs than now, and otherwise does nothing. The inputs are the content
-// config, the Astro config, web's wrangler config and the lockfile (which pins Astro and the adapter):
+// config, the Astro config, web's cloudflare.config.ts and the lockfile (which pins Astro and the adapter):
 // a stamp of their hash, kept beside the types, says which ones they were made from.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -19,7 +19,7 @@ const stamp = join(web, ".astro", "githost-sync-inputs");
 const inputs = [
   join(web, "src", "content.config.ts"),
   join(web, "astro.config.ts"),
-  join(web, "wrangler.jsonc"),
+  join(web, "cloudflare.config.ts"),
   join(root, "pnpm-lock.yaml"),
 ];
 

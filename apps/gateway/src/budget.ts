@@ -294,7 +294,8 @@ function countedD1<T extends D1Database | D1DatabaseSession>(
   });
 }
 
-export type BindingKind = "durable-object" | "r2" | "service" | "d1";
+export type { BindingKind } from "./bindings";
+import type { BindingKind } from "./bindings";
 
 /**
  * An Env whose every binding counts its calls against `budget`. Bindings are classified by

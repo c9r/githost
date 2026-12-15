@@ -11,18 +11,19 @@
 // - R2: until R2 is enabled on the account no bucket can be made, and every R2 call fails with
 //   Cloudflare's code 10042 ("not entitled"). Refused, saying where in the dashboard to enable it.
 // - The hostname, on a first deploy only (after one, its record is the instance's own): a DNS record
-//   already on it is refused. wrangler would replace it without asking (its custom-domain publish
-//   overrides a conflicting record when its output isn't a terminal, as here). A hostname answering
+//   already on it is refused. `cf deploy` would replace it without asking (its custom-domain publish
+//   overrides a conflicting record when its output isn't a terminal, as here: cf 1.1.0's deploy sets
+//   override_existing_dns_record then). A hostname answering
 //   only through a wildcard has no record of its own, so it passes. A zone whose nameservers aren't
 //   Cloudflare's is warned about: a custom domain needs the zone Active on Cloudflare, which a
 //   partial (CNAME) setup may still be.
 //
 // DNS goes through `Lookup`, so the dry run answers from its pretend account (scripts/selfhost/
-// wrangler.ts, dryLookup) and never touches the network; dnsLookup is the real one. Node built-ins only.
+// dry-api.ts, dryLookup) and never touches the network; dnsLookup is the real one. Node built-ins only.
 import { randomBytes } from "node:crypto";
 import { Resolver } from "node:dns/promises";
 import type { Git } from "./stops.ts";
-import { said, type WranglerResult } from "./wrangler.ts";
+import { errorCodes, said, type CfResult } from "./cf.ts";
 
 /** One thing the preflight found. */
 export interface Finding {
@@ -98,17 +99,16 @@ export function checkCheckout(
 }
 
 /** Cloudflare's answer to an R2 call on an account without R2: code 10042, NotEntitled (r2/api/error-codes). */
-export function isR2NotEnabled(r: WranglerResult): boolean {
+export function isR2NotEnabled(r: CfResult): boolean {
   return (
     r.code !== 0 &&
-    /\[code: 10042\]|\(10042\)|enable R2|not entitled/i.test(
-      r.stderr + r.stdout,
-    )
+    (errorCodes(r).includes(10042) ||
+      /enable R2|not entitled/i.test(r.stderr + r.stdout))
   );
 }
 
-/** R2, from `wrangler r2 bucket list`: refused when it isn't enabled on the account. */
-export function checkR2(r: WranglerResult, account: string): Finding {
+/** R2, from `cf r2 buckets list`: refused when it isn't enabled on the account. */
+export function checkR2(r: CfResult, account: string): Finding {
   if (r.code === 0) return { level: "ok", message: "R2 enabled" };
   if (isR2NotEnabled(r))
     return {
@@ -160,7 +160,7 @@ export async function checkHostname(
         level: "refuse",
         message: [
           `${host} already has a DNS record (${records.slice(0, 3).join("; ")}). The gateway's custom domain makes its own`,
-          "record and certificate, and wrangler replaces a record in its way without asking. If it's yours to replace,",
+          "record and certificate, and `cf deploy` replaces a record in its way without asking. If it's yours to replace,",
           `delete it (Cloudflare dashboard › ${parent} › DNS › Records) and rerun once lookups stop answering (up to`,
           "the record's TTL). Otherwise choose another hostname with --host.",
         ].join("\n"),

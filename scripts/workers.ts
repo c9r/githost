@@ -1,0 +1,174 @@
+// The Workers of `pnpm acceptance:serve`: the gateway's and the web UI's Build Output
+// (`cf build --mode local` and `astro build`, .cloudflare/output/v1/) run in one
+// Miniflare, in serve's own process.
+//
+// Why Miniflare directly, not `cf dev` or `vite preview` (program projects/selfhost/notebooks/deps.md,
+// "Where this points for serve"): serve runs one prebuilt build with no network after install, and
+// every request should reach workerd with no Node hop. `vite preview` puts Vite's Node server and
+// dispatchFetch in front of every request and fetches workers.cloudflare.com at start; `cf dev` and
+// `wrangler dev` add a proxy Worker, an inspector and watchers. Miniflare is the layer all of them
+// build on, documented for advanced use (developers.cloudflare.com/workers/testing/miniflare/), and
+// v5 takes the same configuration shape as cloudflare.config.ts. Since v5, Miniflare discovers no
+// modules itself: the Build Output's manifest, as @cloudflare/build-output-utils resolves it, is
+// the module graph.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  type BuildOutputWorker,
+  readBuildOutput,
+} from "@cloudflare/build-output-utils";
+import { Log, LogLevel, Miniflare, type WorkerOptions } from "miniflare";
+
+/** A Worker's module, as Miniflare takes it. */
+type Module = NonNullable<
+  WorkerOptions["config"]["manifest"]
+>["modules"][string];
+
+/** Module types whose contents Miniflare takes as text; the rest as bytes. */
+const TEXT = new Set([
+  "esm",
+  "cjs",
+  "text",
+  "json",
+  "python",
+  "python-requirement",
+  "sourcemap",
+]);
+
+/** A binding from the Build Output, as Miniflare takes it. The two packages' types differ only for
+ * Hyperdrive (Miniflare requires its `dev` settings), which githost doesn't use. */
+type Binding = NonNullable<BuildOutputWorker["config"]["env"]>[string];
+function binding(name: string, b: Binding) {
+  if (b.type === "hyperdrive")
+    throw new Error(
+      `${name}: a Hyperdrive binding, which serve doesn't support`,
+    );
+  return b;
+}
+
+/** An export from the Build Output, as Miniflare takes it. They differ only for a Durable Object
+ * with a Container, which a local build doesn't declare: serve runs the engine and the runner as
+ * native processes instead (scripts/serve.ts). */
+type Export = NonNullable<BuildOutputWorker["config"]["exports"]>[string];
+/** The exports a Container can attach to: SQLite-backed Durable Objects. */
+type SqliteExport = Extract<Export, { storage: "sqlite" }>;
+const isSqlite = (e: Export): e is SqliteExport =>
+  "storage" in e && e.storage === "sqlite";
+function exported(name: string, e: Export) {
+  if (!isSqlite(e)) return e;
+  if (e.container !== undefined)
+    throw new Error(
+      `${name}: a Container, which a local build doesn't declare (build with --mode local)`,
+    );
+  return { ...e, container: undefined };
+}
+
+/** One Worker's Build Output as Miniflare's options, with `text` set as text bindings over its env. */
+function workerOptions(
+  w: BuildOutputWorker,
+  text: Record<string, string>,
+): WorkerOptions {
+  const { manifest, assets, env, exports, ...config } = w.config;
+  if (manifest === undefined || w.bundleDir === undefined)
+    throw new Error(`${w.configPath}: a Worker with no bundle`);
+  const bundle = w.bundleDir;
+  const modules: Record<string, Module> = {};
+  for (const [name, m] of Object.entries(manifest.modules)) {
+    const bytes = readFileSync(join(bundle, name));
+    modules[name] = TEXT.has(m.type)
+      ? { type: m.type, contents: bytes.toString("utf8") }
+      : { type: m.type, contents: new Uint8Array(bytes) };
+  }
+  return {
+    config: {
+      ...config,
+      env: {
+        ...Object.fromEntries(
+          Object.entries(env ?? {}).map(([k, b]) => [k, binding(k, b)]),
+        ),
+        ...Object.fromEntries(
+          Object.entries(text).map(([k, value]) => [
+            k,
+            { type: "text", value },
+          ]),
+        ),
+      },
+      ...(exports !== undefined
+        ? {
+            exports: Object.fromEntries(
+              Object.entries(exports).map(([k, e]) => [k, exported(k, e)]),
+            ),
+          }
+        : {}),
+      manifest: { mainModule: manifest.mainModule, modules },
+      ...(w.assetsDir !== undefined
+        ? {
+            assets: {
+              ...assets,
+              directory: w.assetsDir,
+              hasUserWorker: true,
+            },
+          }
+        : {}),
+    },
+  };
+}
+
+export interface Project {
+  /** The app's directory: its Build Output is <dir>/.cloudflare/output/v1. */
+  dir: string;
+  /** Values for text bindings, set over the Build Output's own (serve's vars and local secrets). */
+  text: Record<string, string>;
+}
+
+/**
+ * Start `workers` in one Miniflare on 127.0.0.1:`port`, the first one receiving requests, with
+ * Durable Objects, D1, R2 and the rest persisted under `persist`. A Project is read from its Build
+ * Output; any other Worker is given as Miniflare takes it (a test's mock of another Worker).
+ */
+export async function startWorkers({
+  workers,
+  port,
+  persist,
+  onLog,
+}: {
+  workers: readonly (Project | WorkerOptions)[];
+  port: number;
+  persist: string;
+  onLog: (line: string) => void;
+}): Promise<Miniflare> {
+  const options = await Promise.all(
+    workers.map(async (w) =>
+      "dir" in w
+        ? workerOptions((await readBuildOutput(w.dir)).workers.default, w.text)
+        : w,
+    ),
+  );
+  const mf = new Miniflare({
+    host: "127.0.0.1",
+    port,
+    workers: options,
+    resourcePersistencePath: persist,
+    // Nothing in another process to find, and no registry folder to watch.
+    enableDevRegistry: false,
+    // No fetch of the request.cf object from workers.cloudflare.com: no network after install.
+    cf: false,
+    // Nothing reads Miniflare's per-request lines; the Workers' own console output still comes through.
+    logRequests: false,
+    log: new LineLog(onLog),
+  });
+  await mf.ready;
+  return mf;
+}
+
+/** Miniflare's log, one line at a time to `onLog`. */
+class LineLog extends Log {
+  readonly #onLog: (line: string) => void;
+  constructor(onLog: (line: string) => void) {
+    super(LogLevel.INFO);
+    this.#onLog = onLog;
+  }
+  override log(message: string): void {
+    for (const l of message.split("\n")) this.#onLog(l);
+  }
+}

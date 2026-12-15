@@ -56,8 +56,9 @@ gh repo clone acceptance/demo
 ```
 
 Go and git proxy `*.localhost` names (only `localhost` itself and loopback addresses bypass a
-proxy). The front, `scripts/front.ts`, accepts absolute-form requests for exactly these two
-host names and rewrites them onto the production paths:
+proxy). Serve's `$PORT` is workerd itself, which takes those absolute-form requests with the URL
+whole, and routes exactly these two host names to a small Worker of serve's own
+(`scripts/gh-local.ts`, never deployed), which rewrites them onto the production paths:
 
 | gh sends | the gateway gets |
 |---|---|
@@ -65,7 +66,8 @@ host names and rewrites them onto the production paths:
 | `http://api.github.localhost/<path>` | `/api/v3/<path>` |
 | `http://github.localhost/<path>` | `/<path>` (git, the UI) |
 
-Any other absolute-form target, and `CONNECT`, gets `403`: the front is not an open proxy.
+Another port on those hosts gets `403`. Any other absolute-form target goes to the gateway, which
+answers it as itself and forwards nothing, and workerd refuses `CONNECT`: serve is not an open proxy.
 gh follows the URLs githost builds (pagination `Link`s, a run's `jobs_url`). Locally these are
 `PUBLIC_ORIGIN` (`http://127.0.0.1:$PORT`). Go doesn't proxy loopback addresses, so gh reaches them
 directly, and treats them as an enterprise host, sending `GH_ENTERPRISE_TOKEN`. Hence both tokens.
@@ -75,10 +77,10 @@ In production they are on `GH_HOST` itself.
 hosts, which includes `github.localhost`. It doesn't for enterprise hosts, nor whenever
 `GH_ENTERPRISE_TOKEN` is set. Turn it off when you point gh at githost: `GH_TELEMETRY=false`,
 `DO_NOT_TRACK=1`, or `gh config set telemetry disabled`. If it isn't off, it goes through
-`HTTPS_PROXY` as `CONNECT cafe.github.com:443`, which the local front refuses. `tests/gh` sets
-`GH_TELEMETRY=false` and `GH_ENTERPRISE_TOKEN`, and fails if the front refuses any request during
-the run: gh, and git under it, may reach only the host.
-Production has no front, and nothing in the gateway depends on this mapping. URLs the gateway
+`HTTPS_PROXY` as `CONNECT cafe.github.com:443`, which serve refuses. `tests/gh` sets
+`GH_TELEMETRY=false` and `GH_ENTERPRISE_TOKEN`, and fails if gh, or git under it, tries to reach
+anything but the host.
+Production has no such Worker, and nothing in the gateway depends on this mapping. URLs the gateway
 builds still use `PUBLIC_ORIGIN` (`http://127.0.0.1:$PORT` locally), which gh reaches directly.
 
 ### What works
