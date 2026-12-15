@@ -1,22 +1,20 @@
-# The engine and CI runner Container images, built here so nobody deploying githost needs Docker.
+# The engine and CI runner Container images, built for linux/amd64 on every push to main that
+# changes them, and pushed to the Cloudflare account's own registry:
 #
-# Each image is tagged three ways:
-#   src-<hash>  what `pnpm selfhost` copies: the hash of every input of its Dockerfile at this
-#               commit (scripts/selfhost/images.ts), so a commit that doesn't change an image
-#               reuses the image built before it, and the image always matches the code deployed
-#   sha-<commit>, and the release tag (v1.2.3) on tags: for people
-# When src-<hash> already exists, nothing is rebuilt; the new tags point at the existing image.
+#   registry.cloudflare.com/<account>/githost-{engine,runner}:src-<hash>
 #
-# Images go to ghcr.io/<owner>/githost-engine and githost-runner. A fork's images go to the fork's
-# owner; deploy them with `pnpm selfhost --image-source ghcr.io/<owner>`. GHCR packages start
-# private: make both public (package settings, "Change visibility") so `pnpm selfhost` can pull
-# them anonymously. That, and running this at all, is the repository owner's call.
+# src-<hash> is the hash of every input of the image's Dockerfile at this commit
+# (scripts/selfhost/images.ts), the tag `pnpm selfhost` looks for. A deploy whose commit has CI's
+# image uses it; otherwise it builds the image itself with Docker, under the same tag. When the tag
+# is already in the registry, nothing is rebuilt.
+#
+# Secrets: CLOUDFLARE_IMAGES_TOKEN, an API token for the account that may generate push
+# credentials for its registry, and CLOUDFLARE_ACCOUNT_ID. Without them the job does nothing.
 name: images
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
     paths:
       - "crates/**"
       - "Cargo.toml"
@@ -30,7 +28,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: images-${{ github.ref }}
@@ -38,8 +35,7 @@ concurrency:
 
 jobs:
   image:
-    # GitHub only: it needs Docker actions githost's runner doesn't have (a githost instance that
-    # hosts this repository, such as the program's own, skips it instead of failing each push).
+    # GitHub only: it needs Docker, which githost's own runner doesn't have.
     if: github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -47,68 +43,78 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: githost-engine
+          - key: engine
             dockerfile: crates/engine/Dockerfile
-          - name: githost-runner
+          - key: runner
             dockerfile: crates/runner/Dockerfile
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_IMAGES_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
+      - name: Configured?
+        id: configured
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::CLOUDFLARE_IMAGES_TOKEN or CLOUDFLARE_ACCOUNT_ID isn't set: nothing pushed."
+            echo "yes=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v7
+        if: steps.configured.outputs.yes == 'true'
 
       # The tag is computed by scripts/selfhost/images.ts, run by Node directly: Node 24 or newer.
       - uses: actions/setup-node@v7
+        if: steps.configured.outputs.yes == 'true'
         with:
           node-version: 24
 
-      - name: Tags
-        id: tags
+      - name: Tag
+        id: tag
+        if: steps.configured.outputs.yes == 'true'
         run: |
-          owner="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
-          image="ghcr.io/${owner}/${{ matrix.name }}"
+          echo "::add-mask::$CLOUDFLARE_ACCOUNT_ID"
           src="$(node scripts/selfhost/images.ts tag ${{ matrix.dockerfile }})"
-          tags="${image}:${src},${image}:sha-${GITHUB_SHA}"
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then tags="${tags},${image}:${GITHUB_REF_NAME}"; fi
-          echo "image=${image}" >> "$GITHUB_OUTPUT"
-          echo "src=${src}" >> "$GITHUB_OUTPUT"
-          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
+          echo "image=registry.cloudflare.com/${CLOUDFLARE_ACCOUNT_ID}/githost-${{ matrix.key }}:${src}" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      # Short-lived push credentials for the account's registry, from cf (the same call
+      # `pnpm selfhost` makes), straight into docker login.
+      - name: Registry login
+        if: steps.configured.outputs.yes == 'true'
+        run: |
+          creds="$(npx --yes cf@1.1.0 containers registries credentials generate registry.cloudflare.com --expiration-minutes 60 --permissions push --permissions pull)"
+          user="$(printf '%s' "$creds" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);process.stdout.write(j.username??"v1")})')"
+          pass="$(printf '%s' "$creds" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.stdout.write(JSON.parse(s).password)})')"
+          echo "::add-mask::$pass"
+          printf '%s' "$pass" | docker login registry.cloudflare.com --username "$user" --password-stdin
 
       - uses: docker/setup-buildx-action@v4
+        if: steps.configured.outputs.yes == 'true'
 
       - name: Already built?
         id: existing
+        if: steps.configured.outputs.yes == 'true'
         run: |
-          if docker buildx imagetools inspect "${{ steps.tags.outputs.image }}:${{ steps.tags.outputs.src }}" > /dev/null 2>&1; then
+          if docker buildx imagetools inspect "${{ steps.tag.outputs.image }}" > /dev/null 2>&1; then
             echo "found=true" >> "$GITHUB_OUTPUT"
           else
             echo "found=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build and push
-        if: steps.existing.outputs.found == 'false'
+        if: steps.configured.outputs.yes == 'true' && steps.existing.outputs.found == 'false'
         uses: docker/build-push-action@v7
         with:
           context: .
           file: ${{ matrix.dockerfile }}
           platforms: linux/amd64
           push: true
-          # One plain image manifest, no attestation index: what Cloudflare's registry is sure to take.
+          # One plain image manifest, no attestation index: what Cloudflare's registry takes.
           provenance: false
-          tags: ${{ steps.tags.outputs.tags }}
+          tags: ${{ steps.tag.outputs.image }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.licenses=MIT
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,scope=${{ matrix.name }},mode=max,ignore-error=true
-
-      - name: Tag the existing image
-        if: steps.existing.outputs.found == 'true'
-        run: |
-          args=""
-          for t in $(echo "${{ steps.tags.outputs.tags }}" | tr ',' ' '); do args="$args -t $t"; done
-          docker buildx imagetools create $args "${{ steps.tags.outputs.image }}:${{ steps.tags.outputs.src }}"
+          cache-from: type=gha,scope=githost-${{ matrix.key }}
+          cache-to: type=gha,scope=githost-${{ matrix.key }},mode=max,ignore-error=true

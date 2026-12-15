@@ -1,25 +1,31 @@
 ---
 /**
- * A project's page under Projects, at its folder's path: /projects/<path>, its status, plan, board
- * and who's working in it (RecordHome). Its board is /projects/<path>/board ([...path]/board.astro).
- * The root project's page is the repository's Overview, at its root.
+ * A project under Projects: /projects/<path> is its board (or `?view=list`), the same page as every
+ * project's at its scope (ProjectsPage); /projects/<path>/overview is its status, plan, sub-projects
+ * and latest changes (RecordHome). /projects/<path>/board, the older address, answers 301 to the
+ * board's, except where the folder is itself named board or overview (lib/record.ts boardPath).
  */
 import Layout from "../../../../layouts/Layout.astro";
+import ProjectsPage from "../../../../components/record/ProjectsPage.astro";
 import RecordHome from "../../../../components/record/RecordHome.astro";
+import { boardPage } from "../../../../lib/board-page";
 import { repoPath, repoParam } from "../../../../lib/format";
 import { viewerCan } from "../../../../lib/can";
 import { projectView } from "../../../../lib/record-views";
-import { projectOf } from "../../../../lib/record";
+import { boardPath, projectRoute } from "../../../../lib/record";
 
 const name = repoParam(Astro.params);
-// A project folder named `board` or `overview` is at <its path>/overview (recordPath).
-const path = projectOf((Astro.params.path ?? "").replace(/^\/+|\/+$/g, ""));
-if (path === "") return Astro.redirect(`${repoPath(name)}/projects`, 301);
-const view = await projectView(Astro, name, path);
+const route = projectRoute((Astro.params.path ?? "").replace(/^\/+|\/+$/g, ""));
+if (route.page === "board" && !route.canonical) return Astro.redirect(`${boardPath(name, route.project)}${Astro.url.search}`, 301);
+if (route.page === "overview" && route.project === "") return Astro.redirect(repoPath(name), 301);
+const page = route.page === "board" ? await boardPage(Astro, route.project) : null;
+if (page instanceof Response) return page;
+const view = route.page === "overview" ? await projectView(Astro, name, route.project) : null;
 if (view instanceof Response) return view;
-// Null only with missing: "none" (the Overview's); here a project without a record is a 404.
-if (view === null) return Astro.rewrite("/404");
+if (route.page === "overview" && view === null) return Astro.rewrite("/404");
 ---
-<Layout title={`${view.record.project?.name || path} · Projects · ${view.repo.name}`} repo={{ name, tab: "projects", detail: view.repo }}>
-  <RecordHome repo={name} record={view.record} statusHtml={view.statusHtml} seenAt={view.seenAt} watches={view.watches} planHtml={view.planHtml} board={view.board} canWrite={viewerCan(view.repo, "contents:write")} />
-</Layout>
+{page !== null ? <ProjectsPage page={page} /> : view !== null && (
+  <Layout title={`${view.record.project?.name || route.project} · Projects · ${view.repo.name}`} repo={{ name, tab: "projects", detail: view.repo }}>
+    <RecordHome repo={name} record={view.record} statusHtml={view.statusHtml} seenAt={view.seenAt} watches={view.watches} planHtml={view.planHtml} board={view.board} canWrite={viewerCan(view.repo, "contents:write")} />
+  </Layout>
+)}

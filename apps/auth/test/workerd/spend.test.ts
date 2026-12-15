@@ -7,6 +7,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, inject, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
+import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as BudgetOps from "../../src/budget/budget-ops.ts";
 import * as BudgetMoneyOps from "../../src/budget/budget-money-ops.ts";
 import * as BudgetSpendOps from "../../src/budget/budget-spend-ops.ts";
@@ -17,6 +18,7 @@ import type { Env } from "../../src/cloudflare.ts";
 import type { Caller } from "../../src/route-guard.ts";
 import { ACCOUNT_ROUTES } from "../../src/routes.ts";
 import type * as Session from "../../src/session/session.ts";
+import * as SessionOps from "../../src/session/session-ops.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
 import * as UsageOps from "../../src/usage/usage-ops.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
@@ -84,6 +86,9 @@ async function call(
     body: text === "" ? null : JSON.parse(text),
   };
 }
+
+/** A matcher, typed (vitest types it `any`). */
+const anyNumber: unknown = expect.any(Number);
 
 const seal = (as: FixtureAccount): Promise<string> =>
   principalSeal(as, "session");
@@ -797,6 +802,75 @@ async function counted(
   });
   return calls;
 }
+
+describe("the owner's list", () => {
+  it("shows the agent's usage and budget: a report and a fund each re-mark its push", async () => {
+    await world();
+    await inAgent(ACCOUNTS.person, (context) => {
+      if (AgentsSql.selectOwned(context.sql, ACCOUNTS.agent) !== undefined)
+        return;
+      AgentsSql.insertOwned(context.sql, {
+        accountId: ACCOUNTS.agent,
+        name: "scout",
+        displayName: "scout",
+        creatorId: ACCOUNTS.person,
+        createdAt: Date.now(),
+      });
+      AgentsSql.markMade(context.sql, ACCOUNTS.agent);
+    });
+    /** Whether the agent's push to its owner is queued, then the push run as its queue would. */
+    const push = (): Promise<boolean> =>
+      inAgent(ACCOUNTS.agent, async (context) => {
+        const queued =
+          context.sql
+            .exec(
+              "SELECT messageId FROM actor_queue WHERE type = 'session/listed'",
+            )
+            .toArray().length > 0;
+        context.sql
+          .exec(
+            "DELETE FROM actor_queue WHERE type = 'session/listed' RETURNING messageId",
+          )
+          .toArray();
+        await SessionOps.tellListed(context, 0);
+        return queued;
+      });
+    const listed = async (): Promise<unknown> => {
+      const answer = await call(
+        ACCOUNTS.person,
+        await seal("person"),
+        "GET",
+        "/agents",
+        null,
+      );
+      expect(answer.status).toBe(200);
+      return field(answer.body, "agents", "0");
+    };
+    // Nothing reported or funded yet: none of either.
+    expect(await listed()).toMatchObject({ usage: null, budget: null });
+    const at = Date.now();
+    expect(
+      (await report([turn("t1", at, 100), turn("t2", at + 1, 50)])).status,
+    ).toBe(200);
+    expect(await push()).toBe(true);
+    expect(await listed()).toMatchObject({
+      usage: {
+        tokens: { uncached: 0, cached: 0, output: 150 },
+        activity: "working",
+        activitySince: anyNumber,
+      },
+      budget: { budget: null, spent: 3_000, allotted: 0, exhaustedAt: null },
+    });
+    // A repeat records nothing, and marks nothing.
+    expect((await report([turn("t1", at, 100)])).status).toBe(200);
+    expect(await push()).toBe(false);
+    await funded(1_000_000);
+    expect(await push()).toBe(true);
+    expect(await listed()).toMatchObject({
+      budget: { budget: 1_003_000, spent: 3_000 },
+    });
+  });
+});
 
 describe("each route's calls, within its row", () => {
   it("POST /session/usage: the exhausting turn's one delivery", async () => {

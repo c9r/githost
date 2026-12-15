@@ -33,6 +33,11 @@ interface ReserveBody {
   readonly use: Use;
   /** Also take a repository's slot (a create, or a transfer in). */
   readonly repo?: boolean | undefined;
+  /**
+   * A create by someone other than the owner (an org's member making a repository in it): the
+   * Tenant refuses, 403 `forbidden`, unless they may create here. Absent: the owner's own create.
+   */
+  readonly creator?: number | undefined;
 }
 
 /** 403 `over-limit` refuses, with the readable text (it names the largest repositories). */

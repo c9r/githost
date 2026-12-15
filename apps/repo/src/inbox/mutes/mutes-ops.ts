@@ -67,6 +67,9 @@ function targetOf(
   }
 }
 
+/** Mutes in force an Inbox holds at most: one more is refused until some end or are lifted. */
+const MAX_MUTES = 1_000;
+
 function putMute(
   context: Ctx.Context,
   kind: Inbox.MuteKind,
@@ -77,6 +80,13 @@ function putMute(
   const sql = context.sql;
   return context.storage.transactionSync(() => {
     const { target, repoId } = targetOf(context, kind, key);
+    if (MutesSql.countOthers(sql, now, kind, key) >= MAX_MUTES)
+      throw new HttpError({
+        status: 422,
+        type: "too-many-mutes",
+        message:
+          "At most " + String(MAX_MUTES) + " mutes at once; lift some first",
+      });
     const mute = MutesSql.put(
       sql,
       { kind, key, target, repoId, label: put.label, until: put.until },
@@ -93,4 +103,4 @@ function putMute(
   });
 }
 
-export { kindOf, mutePutOf, putMute };
+export { MAX_MUTES, kindOf, mutePutOf, putMute };

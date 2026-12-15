@@ -10,6 +10,11 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, describe, it } from "node:test";
 import { servePort } from "../port.ts";
+import {
+  countSubrequests,
+  describeCount,
+  summarizeCount,
+} from "./subrequests.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 const ADMIN = "t";
@@ -36,7 +41,12 @@ void describe("mcp on serve:system", () => {
     base = `http://127.0.0.1:${String(port)}`;
     const child = spawn(process.execPath, ["scripts/serve-system.ts"], {
       cwd: ROOT,
-      env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: ADMIN },
+      env: {
+        ...process.env,
+        PORT: String(port),
+        ACCEPTANCE_TOKEN: ADMIN,
+        GITHOST_COUNT_SUBREQUESTS: "1",
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     serve = child;
@@ -118,8 +128,8 @@ void describe("mcp on serve:system", () => {
     });
     strictEqual(field(init, "serverInfo", "name"), "githost");
     const me = await tool("whoami", {});
-    strictEqual(field(me, "login"), "acceptance/w1");
-    strictEqual(field(me, "owner"), "acceptance");
+    strictEqual(field(me, "login"), "acceptance-agents/w1");
+    strictEqual(field(me, "owner"), "acceptance-agents");
   });
 
   void it("opens an issue in the Repo and lists it back; the Inbox answers", async () => {
@@ -133,13 +143,29 @@ void describe("mcp on serve:system", () => {
     const issues = field(listed, "issues");
     ok(Array.isArray(issues) && issues.length === 1, JSON.stringify(listed));
     strictEqual(field(issues[0], "title"), "assembled");
-    strictEqual(field(issues[0], "author"), "acceptance/w1");
+    strictEqual(field(issues[0], "author"), "acceptance-agents/w1");
     const inbox = await tool("notifications", {});
     ok(Array.isArray(field(inbox, "threads")), JSON.stringify(inbox));
+  });
+
+  void it("reads the record page through the Repo, on mcp's claim", async () => {
+    // Nothing pushed yet: the page is on its way (pending), with its parts empty.
+    const page = await tool("record", { repo: "acceptance/r1" });
+    strictEqual(field(page, "pending"), true, JSON.stringify(page));
+    ok(Array.isArray(field(page, "branches")), JSON.stringify(page));
+    strictEqual(field(page, "branches_truncated"), false);
+    const top = await tool("record", { repo: "acceptance/r1", brief: true });
+    strictEqual(field(top, "brief"), true, JSON.stringify(top));
   });
 
   void it("left no failed delivery or error in the serve's log", () => {
     ok(!/delivery to inbox\S* failed/.test(log), log.slice(-4000));
     ok(!/SQLITE_ERROR/.test(log), log.slice(-4000));
+  });
+  void it("kept every invocation within its route's subrequest bound", async (t) => {
+    const count = await countSubrequests(base);
+    for (const line of summarizeCount(count)) t.diagnostic(line);
+    ok(count.invocations.length > 0, "the serve recorded no invocation");
+    strictEqual(describeCount(count), "");
   });
 });
