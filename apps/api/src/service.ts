@@ -772,6 +772,12 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         return await DecisionsOps.postDecisionAct(call, b, c, id);
       return await get(() => DecisionsOps.getDecision(call, b, c, id));
     }
+    // Who else is changing these files (main's api/v3-overlaps.ts; rest/watches-ops.ts).
+    if (tail.length === 1 && tail[0] === "overlaps")
+      return await get(() => WatchesOps.overlaps(call, b, c));
+    // The caller's watches in the repository (main's api/v3-watches.ts; rest/watches-ops.ts).
+    if (tail[0] === "watches" && tail.length <= 2)
+      return await WatchesOps.watches(call, b, c, tail[1]);
     // The caller's subscription to the repository: their mute of it (rest/watches-ops.ts).
     if (tail.length === 1 && tail[0] === "notifications") {
       if (routing.request.method === "GET")
@@ -1220,10 +1226,19 @@ async function routePulls(
     if (method === "PUT") return await PullsOps.putMerge(call, owner, name, n);
     return notAllowed();
   }
-  if (s.length === 3 && c === "requested_reviewers")
-    return await only("GET", () =>
-      PullsOps.getRequestedReviewers(call, owner, name, n),
-    );
+  if (s.length === 3 && c === "requested_reviewers") {
+    if (method === "GET")
+      return await PullsOps.getRequestedReviewers(call, owner, name, n);
+    if (method === "POST" || method === "DELETE")
+      return await PullsOps.changeRequestedReviewers(
+        call,
+        owner,
+        name,
+        n,
+        method === "POST" ? "add" : "remove",
+      );
+    return notAllowed();
+  }
   if (s.length === 4 && c === "reviews" && id !== undefined)
     return await only("GET", () =>
       PullsOps.getReview(call, owner, name, n, id),

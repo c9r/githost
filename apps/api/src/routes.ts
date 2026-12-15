@@ -724,6 +724,51 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/overlaps",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?ref= (a branch or full ref; optionally &path=) other work sharing paths with it, or ?path= every active branch changing it; 422 without either. Newest push first, ≤per_page (default and most 50), each {path, ref, branch, pull_request, agent, on_behalf_of, pushed_at}; x-githost-truncated when more share them: rest listOverlaps (≤3). The Repo checks contents:read.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/watches",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The caller's watches in a repository they read (ours, main's v3-watches): each {id, url, repository, paths, ref, branch, created_at, updated_at}: rest repoWatches (≤2). 401 for anonymous.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/watches/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One of the caller's watches; 404 when there's none: rest readRepoWatch (≤2). 401 for anonymous.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/watches/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{paths (or path): ≤10 globs, ref?: a branch or full ref, null the default branch}: make or replace the caller's watch; a push by someone else that changes a match rings it once. 201 created, 200 replaced; 422 the globs or ref: rest putRepoWatch (≤2). 401 for anonymous.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/watches/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "204: the caller's watch removed (kept as a version); 404 when there's none: rest deleteRepoWatch (≤2). 401 for anonymous.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/subscription",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
@@ -1742,6 +1787,24 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 4,
     summary:
       "{users, teams}: who the pull request asks to review, from rest getPull (≤4).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/requested_reviewers",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "{reviewers: logins (an agent as owner/name), team_reviewers: the org's team slugs, ≤15 together}: ask them to review; 201 with the pull request. Teams are named by the org's Tenant on the caller's seal; the Repo decides who may ask and be asked (422 a non-collaborator, the author). rest requestReviewers (≤5).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/requested_reviewers",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "{reviewers, team_reviewers}: withdraw those requests; 200 with the pull request. rest requestReviewers (≤5).",
   },
   {
     aspect: "rest",
