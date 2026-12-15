@@ -5,6 +5,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import type * as Queue from "@githost/lib/queue";
 import * as DecisionsActor from "../decisions/decisions-actor.ts";
+import * as RecordActor from "../record/record-actor.ts";
 import * as IssuesActor from "../issues/issues-actor.ts";
 import * as MergeActor from "../merge/merge-actor.ts";
 import * as MergeQueueActor from "../merge-queue/merge-queue-actor.ts";
@@ -30,6 +31,7 @@ type RepoDomainMessage =
   | MergeActor.Message
   | MergeQueueActor.Message
   | DecisionsActor.Message
+  | RecordActor.Message
   | ProtectionActor.Message;
 
 async function receiveRepoDomainMessage(
@@ -65,6 +67,8 @@ async function receiveRepoDomainMessage(
       );
     case "decisions":
       return DecisionsActor.receive(access, message as DecisionsActor.Message);
+    case "record":
+      return RecordActor.receive(access, message as RecordActor.Message);
     case "protection":
       return ProtectionActor.receive(
         access,
@@ -85,6 +89,7 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...MergeActor.policies,
   ...MergeQueueActor.policies,
   ...DecisionsActor.policies,
+  ...RecordActor.policies,
   ...PacksActor.policies,
   ...ProtectionActor.policies,
 };
