@@ -2172,6 +2172,7 @@ const user = (id: number, login: string): Principal => ({
   chain: [],
   token: null,
   session: null,
+  credential: { kind: "signed-in" },
   grantVersion: null,
 });
 

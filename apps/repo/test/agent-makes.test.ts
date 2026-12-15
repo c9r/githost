@@ -42,6 +42,7 @@ function agent(
     chain,
     token: null,
     session: null,
+    credential: { kind: "signed-in" },
     grantVersion,
   };
 }
@@ -54,6 +55,7 @@ const person: Principal = {
   chain: [],
   token: null,
   session: null,
+  credential: { kind: "signed-in" },
   grantVersion: null,
 };
 const scout = agent(AGENT, PERSON, [PERSON]);

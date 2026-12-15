@@ -890,6 +890,8 @@ describe("can: a credential never sees less than a visitor with none", () => {
     repos: [2],
     refs: null,
     paths: null,
+    expiresAt: null,
+    agentsOrg: null,
     ...over,
   });
   const job = (

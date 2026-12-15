@@ -1751,6 +1751,8 @@ describe("lists", () => {
         repos,
         refs: null,
         paths: null,
+        expiresAt: null,
+        agentsOrg: null,
       },
     });
     const listed = async (sub: Principal, query: string): Promise<Listed> => {
@@ -4373,6 +4375,8 @@ describe("the feed and reviews, as a reader sees them", () => {
           repos: [999],
           refs: null,
           paths: null,
+          expiresAt: null,
+          agentsOrg: null,
         },
       },
     });

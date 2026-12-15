@@ -881,6 +881,8 @@ describe("forks", () => {
         repos: [1],
         refs: null,
         paths: null,
+        expiresAt: null,
+        agentsOrg: null,
       },
     };
     expect(await listed(user(PARENT, "openly"))).toEqual([990_002, 990_001]);
