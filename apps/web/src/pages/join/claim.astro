@@ -1,0 +1,89 @@
+---
+// The first administrator: the setup command prints `/join/claim?code=<ADMIN_CLAIM>`. Whoever
+// follows it, signs in with a provider and claims becomes this instance's administrator, once;
+// after that the code does nothing. Never "first to sign up wins".
+//
+// Two steps, both auth's (its signin-flow.ts). Signed out, a provider button posts the code with
+// intent=claim to /signin/<provider>: auth checks it, seals its hash into a short-lived HttpOnly
+// cookie (which lets someone new past the join policy) and brings the browser back here signed in.
+// Signed in, "Claim as <name>" posts to /signin/claim, which takes the cookie (or a code typed
+// here) and makes the account the administrator. (The page keeps the default same-origin
+// Referrer-Policy: no-referrer would make browsers send `Origin: null` on its forms, which auth
+// refuses.)
+import AuthSheet from "../../components/AuthSheet.astro";
+import Button from "../../components/Button.astro";
+import Flash from "../../components/Flash.astro";
+import ProviderButton from "../../components/ProviderButton.astro";
+import { CLAIM_ERRORS, claimInProgress, errorText, noSignInInfo } from "../../lib/signin";
+
+const q = Astro.url.searchParams;
+const err = q.get("error");
+const code = (q.get("code") ?? "").slice(0, 200);
+// No sign-in info: shown as not claimable.
+const info = await Astro.locals.services.signInInfo().catch(() => noSignInInfo);
+const me = Astro.locals.me;
+const claimed = err === "claimed" || !info.claimOpen;
+const error = err && err !== "claimed" ? (CLAIM_ERRORS[err] ?? errorText(err)) : null;
+// A code to type: auth said the one it had didn't match, or there's none to send. Starting a
+// sign-in always sends one; the claim itself can take the cookie a started sign-in proved.
+const typeCode =
+  err === "code" || (code === "" && (me === null || !claimInProgress(Astro.cookies)));
+if (claimed) Astro.response.status = 410;
+// Signing out comes back here with the code, so it isn't lost.
+const here = "/join/claim" + (code !== "" ? `?code=${encodeURIComponent(code)}` : "");
+---
+<AuthSheet title="Claim this instance" sub={claimed || me !== null ? undefined : "Only follow this link if you ran the setup. It works once."}>
+  {claimed ? (
+    <>
+      <p>{CLAIM_ERRORS.claimed}</p>
+      <Button href="/signin" size="lg" block>Sign in</Button>
+    </>
+  ) : me !== null ? (
+    <>
+      {error && <div id="claim-error"><Flash variant="danger" title="Not claimed." focus>{error}</Flash></div>}
+      <p>You're signed in as <strong>{me.name}</strong>. Claiming makes <strong>{me.name}</strong> this instance's administrator: you'll decide who may join, invite people, and manage its settings.</p>
+      <form method="post" action="/signin/claim" class="claim-form">
+        {typeCode ? (
+          <div class="field">
+            <label for="code">Claim code</label>
+            <input id="code" name="code" type="text" class="mono" required autocomplete="off" spellcheck="false" autocapitalize="none" autofocus aria-describedby={`code-hint${error ? " claim-error" : ""}`} aria-invalid={err === "code" ? "true" : undefined} />
+            <span class="hint" id="code-hint">The setup command printed it at the end of its claim link.</span>
+          </div>
+        ) : code !== "" && <input type="hidden" name="code" value={code} />}
+        <Button variant="primary" type="submit" size="lg" block>Claim as {me.name}</Button>
+      </form>
+      <form method="post" action="/signin/out" class="claim-out">
+        <input type="hidden" name="next" value={here} />
+        Not you? <Button variant="link" type="submit">Sign out</Button>
+      </form>
+    </>
+  ) : (
+    <>
+      {error && <div id="claim-error"><Flash variant="danger" title="Not claimed." focus>{error}</Flash></div>}
+      <p>You're setting up a new githost. Sign in, and your account becomes this instance's first administrator. You can then choose who may join and invite others.</p>
+      {!info.providers.length ? (
+        <Flash variant="attention" live>No sign-in provider is configured yet. Configure GitHub, Google or your OIDC provider (see <a href="/docs/selfhost/signin">Sign-in providers</a>), then come back to this link.</Flash>
+      ) : typeCode ? (
+        <form method="post" class="claim-form">
+          <input type="hidden" name="intent" value="claim" />
+          <div class="field">
+            <label for="code">Claim code</label>
+            <input id="code" name="code" type="text" class="mono" required autocomplete="off" spellcheck="false" autocapitalize="none" autofocus aria-describedby={`code-hint${error ? " claim-error" : ""}`} aria-invalid={err === "code" ? "true" : undefined} />
+            <span class="hint" id="code-hint">The setup command printed it at the end of its claim link.</span>
+          </div>
+          <ul class="auth-providers" aria-label="Claim by signing in with">
+            {info.providers.map((p) => <li><ProviderButton id={p.id} name={p.name} within /></li>)}
+          </ul>
+        </form>
+      ) : (
+        <ul class="auth-providers" aria-label="Claim by signing in with">
+          {info.providers.map((p) => <li><ProviderButton id={p.id} name={p.name} intent="claim" fields={code !== "" ? { code } : {}} /></li>)}
+        </ul>
+      )}
+    </>
+  )}
+</AuthSheet>
+<style>
+  .claim-form { display: grid; gap: var(--space-3); }
+  .claim-out { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); text-align: center; }
+</style>
