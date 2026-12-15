@@ -778,13 +778,15 @@ function whoOf(
     repo === undefined
       ? null
       : (roles.get(pairKey(repo.repoId, actorId)) ?? null);
-  // Its person, or, for an organization's agent, the person its chain starts from.
-  if (
-    actorId === chain.owner ||
-    (chain.chain.includes(actorId) && !isAgentId(actorId))
-  )
-    return { relation: "person", role };
-  if (chain.chain.includes(actorId)) return { relation: "tree", role };
+  if (actorId === chain.owner) return { relation: "person", role };
+  if (chain.chain.includes(actorId)) {
+    if (isAgentId(actorId)) return { relation: "tree", role };
+    // Who an organization's agent's chain starts from made it, and may have left since: the chain
+    // doesn't say. A message was let in by asking the organization. On a line, a role in one of the
+    // organization's repositories says they're still there; anything less isn't taken for it.
+    if (repo === undefined || (repo.tenantId === chain.owner && role !== null))
+      return { relation: "person", role };
+  }
   if (repo === undefined) return NO_ONE;
   const teammate =
     writes(role ?? undefined) && writes(roles.get(pairKey(repo.repoId, self)));
@@ -857,6 +859,9 @@ async function settle(
       const answer = await context.ports.tenant.roles(turn.tenantId, {
         repos: [...turn.repos],
         accounts: [...turn.accounts],
+        // Held by a grant, a team or membership: that a repository is public says nothing about who's
+        // asking, and who has left an organization still reads its public ones.
+        granted: true,
       });
       const roles = new Map<string, Role>();
       for (const x of answer.roles)
