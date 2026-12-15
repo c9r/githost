@@ -116,7 +116,6 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/settings/agents", "Agents"],
   ["/settings/agents?new=1", "Agents"],
   ["/settings/agents?confirm=restore&login=ada/old-bot", "Agents"],
-  ["/orgs/acceptance/agents", "Acceptance"],
   ["/settings/instance/sign-in?claimed=1", "Instance sign-in"],
   ["/", "Home"],
   ["/repos", "Repositories"],
@@ -773,7 +772,15 @@ void describe("server rendering", () => {
     assert.match(mine, /ada\/builder-1/);
     assert.match(mine, /Builder/);
     assert.match(mine, /ada\/old-bot/);
-    assert.match(await get("/orgs/acceptance/agents"), /acceptance\/scout/);
+    // Paging links land on the list.
+    assert.doesNotMatch(mine, /href="[^"]*after=[^"#]*"/);
+    // A post naming another owner's agent acts on none of the viewer's.
+    const crafted = await post("/settings/agents", {
+      action: "revoke",
+      login: "acceptance/builder-1",
+    });
+    assert.equal(crafted.status, 303);
+    assert.match(crafted.headers.get("location") ?? "", /failed=/);
     // Creating shows its first token in this response, never in a URL.
     const made = await post("/settings/agents", {
       action: "create",

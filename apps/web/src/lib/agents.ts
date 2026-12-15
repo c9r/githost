@@ -1,8 +1,11 @@
-// An agent's row as the agents lists show it (OwnedAgent), and the gateway's list of the agents
-// you started (/api/v3/user/agents), still read by the home page. The agents settings pages read
-// and write through auth instead (lib/account/agents.ts). One subrequest a call.
+// An agent's row as the agents lists show it (OwnedAgent), and the gateway's agents calls still in
+// use: the home page's list of yours, and an org's agents (/api/v3/orgs/:org/agents, managed by its
+// owners), whose page stays on the gateway until auth lets an org's owners list and manage them.
+// Your own agents' page reads and writes through auth (lib/account/agents.ts). One subrequest a
+// call.
 import { ApiError, type Api } from "./api";
 import { paged, type Paged } from "./paging";
+import { formText } from "./form";
 
 export interface OwnedAgent {
   login: string;
@@ -80,4 +83,109 @@ export async function listMyAgents(
   page = 1,
 ): Promise<Paged<OwnedAgent>> {
   return (await listAgents(api, null, page)) ?? paged([], new Headers(), 1, 50);
+}
+
+export async function createAgent(
+  api: Api,
+  login: string,
+  name?: string | null,
+  org?: string | null,
+): Promise<OwnedAgent> {
+  return agent(
+    await api.v3send<Json>("POST", base(org), {
+      login,
+      ...(name !== undefined && name !== null && name !== "" ? { name } : {}),
+    }),
+  );
+}
+
+/** Revokes the agent: every token and session ends and stays ended (minting a token answers 409)
+ *  until it is restored. The account, its grants (granting nothing) and its history stay. */
+export async function revokeAgent(
+  api: Api,
+  login: string,
+  org?: string | null,
+): Promise<void> {
+  await api.v3send<void>("DELETE", `${base(org)}/${encodeURIComponent(login)}`);
+}
+
+/** The one way back from a revocation; the agent then needs a new token. */
+export async function restoreAgent(
+  api: Api,
+  login: string,
+  org?: string | null,
+): Promise<OwnedAgent> {
+  return agent(
+    await api.v3send<Json>(
+      "POST",
+      `${base(org)}/${encodeURIComponent(login)}/restore`,
+    ),
+  );
+}
+
+/** The agents pages' POST (create, revoke, restore), for /settings/agents and /orgs/:org/agents:
+ *  where to redirect (303), or the create form's error to show. API refusals other than a bad
+ *  login come back as a `failed=` flash; a 5xx throws. */
+export async function agentsAction(
+  api: Api,
+  form: FormData,
+  at: {
+    org?: string | null;
+    here: string;
+    tokensFor: (login: string, q?: Record<string, string>) => string;
+  },
+): Promise<{ redirect: string } | { formError: string } | null> {
+  const action = formText(form, "action");
+  const login = formText(form, "login").trim();
+  const flash = (q: Record<string, string>) =>
+    `${at.here}?${new URLSearchParams(q)}`;
+  try {
+    if (action === "create") {
+      const name = formText(form, "name").trim();
+      if (login === "")
+        return {
+          formError: "Give the agent a login: letters, digits and hyphens.",
+        };
+      const a = await createAgent(
+        api,
+        login,
+        name !== "" ? name : null,
+        at.org,
+      );
+      return {
+        redirect: at.tokensFor(a.login, {
+          new: "1",
+          done: `${a.login} is created. Give it a token so it can work.`,
+        }),
+      };
+    }
+    if (action === "revoke") {
+      await revokeAgent(api, login, at.org);
+      return {
+        redirect: flash({
+          done: `${login} is revoked: its tokens and sessions have ended, and it can't get new ones until it's restored.`,
+        }),
+      };
+    }
+    if (action === "restore") {
+      await restoreAgent(api, login, at.org);
+      return {
+        redirect: at.tokensFor(login, {
+          new: "1",
+          done: `${login} is restored. Its old tokens and sessions stay ended: give it a new token.`,
+        }),
+      };
+    }
+    return null;
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    if (action === "create")
+      return {
+        formError:
+          e.status === 422
+            ? `That login won't do: ${e.message}.`
+            : `The agent wasn't created: ${e.message}.`,
+      };
+    return { redirect: flash({ failed: `That didn't work: ${e.message}.` }) };
+  }
 }

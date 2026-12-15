@@ -10,7 +10,7 @@
  */
 import type { ShownToken } from "../lib/account/agents";
 import type { OwnedAgent } from "../lib/agents";
-import { exactly } from "../lib/paging";
+import type { Tally } from "../lib/paging";
 import CloneUrl from "./CloneUrl.astro";
 import Count from "./Count.astro";
 import Pagination from "./Pagination.astro";
@@ -26,11 +26,17 @@ interface Props {
   /** A page of the agents (lib/account/agents.ts listOwned), by name. */
   agents: readonly OwnedAgent[];
   /** How many there are in all. */
-  total: number;
-  /** The pages before and after this one, and this page's own paging query (kept by confirmations). */
+  total: Tally;
+  /** Keyed paging: the pages before and after this one, and this page's own paging query (kept by
+   *  confirmations). */
   previous?: string | undefined;
   following?: string | undefined;
+  /** Numbered paging instead (an org's agents, on the gateway): this page, the last, the next. */
+  numbered?: { page: number; last: number | null; next: number | null } | undefined;
   at?: Record<string, string>;
+  /** Creating and restoring answer the agent's token here, shown once (auth's agents); without it
+   *  the page sends you on to the agent's tokens instead (the gateway's, an org's agents). */
+  mints?: boolean;
   /** A token just made for an agent (created or restored), shown once. */
   shown?: ShownToken | null;
   /** The page's own URL, without a query: forms post here, confirmations link here. */
@@ -50,12 +56,15 @@ interface Props {
   /** The empty list's text. */
   empty: string;
 }
-const { agents, total, previous, following, at = {}, shown = null, here, tokensFor, manage = false, heading, showForm = false, formError = null, confirm = null, confirmLogin = null, empty } = Astro.props;
+const { agents, total, previous, following, numbered, mints = false, at = {}, shown = null, here, tokensFor, manage = false, heading, showForm = false, formError = null, confirm = null, confirmLogin = null, empty } = Astro.props;
 const target = manage ? agents.find((a) => a.login === confirmLogin) : undefined;
 // Where you are in the list stays through Revoke… and Restore… and their posts.
 const back = Object.keys(at).length > 0 ? `${here}?${new URLSearchParams(at)}` : here;
 const confirmHref = (kind: "revoke" | "restore", login: string) => `${here}?${new URLSearchParams({ ...at, confirm: kind, login })}`;
-const single = previous === undefined && following === undefined;
+const single = numbered !== undefined ? numbered.page === 1 && numbered.next === null : previous === undefined && following === undefined;
+// Every paging link lands on the list, not the page's top.
+const onList = (href: string | undefined) => (href === undefined ? undefined : `${href}#agents-h`);
+const pageHref = (n: number) => (n > 1 ? `${here}?page=${n}#agents-h` : `${here}#agents-h`);
 /** The activity feed keeps 90 days: past them, an agent's last activity isn't known. */
 const QUIET_MS = 90 * 86_400_000;
 ---
@@ -63,7 +72,7 @@ const QUIET_MS = 90 * 86_400_000;
   <Flash variant="success" title={shown.why === "created" ? `${shown.agent} is created.` : `${shown.agent} is restored.`} focus>
     <span class="ap-once">
       {shown.why === "created" ? "Its token is below." : "Its old tokens and sessions stay ended; here is its new token."}
-      {" "}Copy it now: it's shown only this once. It reaches {shown.view.repositories === "all" ? "whatever the agent is granted" : plural(shown.view.repositories.length, "repository", "repositories") + " of what the agent is granted"}{shown.view.expiresAt === null ? " and doesn't expire" : <> until <Time at={shown.view.expiresAt} format="long" /></>}. Next, add the agent to a repository or a team.
+      {" "}Copy it now: it's shown only this once, and not again if you reload. It reaches {shown.view.repositories === "all" ? "whatever the agent is granted" : plural(shown.view.repositories.length, "repository", "repositories") + " of what the agent is granted"}{shown.view.expiresAt === null ? " and doesn't expire" : <> until <Time at={shown.view.expiresAt} format="long" /></>}. Next, add the agent to a repository or a team.
     </span>
     <CloneUrl id="agent-token" url={shown.secret} label={`Token for ${shown.agent}`} labelHidden copyLabel="Copy token" />
   </Flash>
@@ -86,7 +95,7 @@ const QUIET_MS = 90 * 86_400_000;
         </div>
       </div>
       <div class="set-foot">
-        <p class="set-foot-note">Its first token is shown once, when it's created; then add it to a repository or a team.</p>
+        <p class="set-foot-note">{mints ? "Its first token is shown once, when it's created; then add it to a repository or a team." : "Next: give it a token, then a repository or a team."}</p>
         <Button href={here}>Cancel</Button>
         <Button type="submit" variant="primary" name="action" value="create">Create agent</Button>
       </div>
@@ -98,7 +107,7 @@ const QUIET_MS = 90 * 86_400_000;
   <div class="set-head">
     <h2 id="agents-h">{heading}</h2>
     {/* One page: active and revoked counted from it. Longer: the API's total. */}
-    {agents.length > 0 && (single ? <p class="set-count">{plural(agents.filter((a) => !a.revoked).length, "active agent")}{agents.some((a) => a.revoked) ? `, ${agents.filter((a) => a.revoked).length} revoked` : ""}</p> : <p class="set-count"><Count n={exactly(total)} one="agent" /></p>)}
+    {agents.length > 0 && (single ? <p class="set-count">{plural(agents.filter((a) => !a.revoked).length, "active agent")}{agents.some((a) => a.revoked) ? `, ${agents.filter((a) => a.revoked).length} revoked` : ""}</p> : <p class="set-count"><Count n={total} one="agent" /></p>)}
   </div>
   <div class="set-sheet">
     {agents.length === 0 ? (
@@ -130,13 +139,13 @@ const QUIET_MS = 90 * 86_400_000;
             </div>
             {target === a && confirm === "revoke" && !a.revoked && (
               <Confirm level={3} id="revoke" title={`Revoke ${a.login}?`} action={back} value="revoke" confirm="Yes, revoke it" cancel={back}>
-                Every token and session of {a.login} ends now, and it can't get new ones until it's restored. Any agents it made are revoked with it, each restored on its own. Its account, grants and history stay.
+                Every token and session of {a.login} ends now, and it can't get new ones until it's restored.{mints && " Any agents it made are revoked with it, each restored on its own."} Its account, grants and history stay.
                 <input slot="fields" type="hidden" name="login" value={a.login} />
               </Confirm>
             )}
             {target === a && confirm === "restore" && a.revoked && (
               <Confirm level={3} id="restore" title={`Restore ${a.login}?`} action={back} value="restore" confirm="Restore it" cancel={back} neutral>
-                Its grants work again with the new token it gets now, shown once. Its old tokens and sessions stay ended.
+                {mints ? "Its grants work again with the new token it gets now, shown once. Its old tokens and sessions stay ended." : "Its grants work again once it has a token. Its old tokens and sessions stay ended: you'll give it a new token next."}
                 <input slot="fields" type="hidden" name="login" value={a.login} />
               </Confirm>
             )}
@@ -145,7 +154,9 @@ const QUIET_MS = 90 * 86_400_000;
       </ul>
     )}
   </div>
-  <Pagination label="Agent pages" previous={previous} following={following} />
+  {numbered !== undefined
+    ? <Pagination label="Agent pages" page={numbered.page} last={numbered.last} next={numbered.next} href={pageHref} />
+    : <Pagination label="Agent pages" previous={onList(previous)} following={onList(following)} />}
 </section>
 <style>
   .ap-once { display: block; margin-bottom: var(--space-2); }
