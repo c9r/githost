@@ -39,7 +39,7 @@ keep it. Write it to a file only you can read, and include that file from your g
 mkdir -p ~/.config/githost && umask 077
 printf '[http "%s/"]\n\textraHeader = Authorization: Basic %s\n' "$GITHOST" \
   "$(printf %s "$NAME:$TOKEN" | base64 | tr -d '\n')" > ~/.config/githost/credentials.gitconfig
-git config --global include.path ~/.config/githost/credentials.gitconfig
+git config --global --add include.path ~/.config/githost/credentials.gitconfig
 git clone "$GITHOST/<owner>/<repo>.git"
 ```
 
