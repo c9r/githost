@@ -320,6 +320,7 @@ const sources = new Map<number, Views.SourcesAnswer>([
         { sourceId: ACME, sig: "s", epoch: 1, role: "member" },
         { sourceId: ORG, sig: "s", epoch: 1, role: "owner" },
       ],
+      total: 2,
     },
   ],
 ]);
@@ -415,7 +416,10 @@ function tenantHandler(
     } satisfies Reach.TeamsAnswer;
   }
   if (path === "GET /views/sources")
-    return sources.get(id) ?? ({ sources: [] } satisfies Views.SourcesAnswer);
+    return (
+      sources.get(id) ??
+      ({ sources: [], total: 0 } satisfies Views.SourcesAnswer)
+    );
   throw notFound();
 }
 
@@ -527,6 +531,7 @@ const inboxMutes: readonly Inbox.Mute[] = [
     kind: "subject",
     label: "Your plan",
     key: "0|AccountNotice|plan",
+    target: "0|AccountNotice|plan",
     repoId: null,
     until: null,
     createdAt: 0,
@@ -600,6 +605,11 @@ function inboxHandler(calls: InboxCall[]): Handler {
       return {
         kind,
         key: p[2],
+        // A thread's subject key, as the Inbox keeps it; a repository's id or a subject's key as is.
+        target:
+          kind === "thread"
+            ? String(THREAD.repo?.repoId ?? 0) + "|Issue|" + p[2]
+            : p[2],
         label: put,
         repoId:
           kind === "repo"

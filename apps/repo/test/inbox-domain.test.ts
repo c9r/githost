@@ -1015,6 +1015,56 @@ describe("mutes", () => {
     fake = freshFake();
   });
 
+  it("holds at most 1,000 mutes in force and 1,000 watches; a change to one held is taken", async () => {
+    const name = await fresh("stranger");
+    await runInDurableObject(stubOf(name), (_: InboxDomain, state) => {
+      for (let i = 0; i < 1_000; i++) {
+        state.storage.sql.exec(
+          "INSERT INTO mutes (kind, key, target, repo_id, label, until, created_at) VALUES ('thread', ?, ?, NULL, 'm', NULL, 0)",
+          String(i + 1),
+          String(i + 1),
+        );
+        state.storage.sql.exec(
+          "INSERT INTO watches (watch_id, repo_id, ref, paths, created_at, updated_at) VALUES (?, ?, NULL, '[]', 0, 0)",
+          "w-" + String(i),
+          REPOS.personRepo,
+        );
+      }
+    });
+    const mute = await call(
+      name,
+      "PUT",
+      "/mutes/repo/" + String(REPOS.personRepo),
+      as("stranger"),
+      { label: "mona/kiosk", until: null },
+    );
+    expect(mute.status).toBe(422);
+    expect(await mute.json()).toMatchObject({ type: "too-many-mutes" });
+    const watch = {
+      repoId: REPOS.personRepo,
+      ref: "refs/heads/main",
+      paths: ["src/**"],
+    };
+    const more = await call(
+      name,
+      "PUT",
+      "/watches/w-new",
+      as("stranger"),
+      watch,
+    );
+    expect(more.status).toBe(422);
+    expect(await more.json()).toMatchObject({ type: "too-many-watches" });
+    const again = await call(
+      name,
+      "PUT",
+      "/watches/w-1",
+      as("stranger"),
+      watch,
+    );
+    expect(again.status).toBe(200);
+    await again.text();
+  });
+
   it("a repository mute drops what waits and what comes, until it's lifted", async () => {
     const name = await fresh("stranger");
     await deliver(name, delivery(1, { event: "m1" }));
@@ -1059,7 +1109,7 @@ describe("mutes", () => {
       "/threads/" + String(t.threadId) + "/read",
       as("stranger"),
     );
-    await ok(
+    const muted = await ok(
       name,
       "PUT",
       "/mutes/thread/" + String(t.threadId),
@@ -1069,6 +1119,11 @@ describe("mutes", () => {
         until: Date.now() + fake.skew + 60 * 60_000,
       },
     );
+    // The thread's subject, so a list names it ("Issue #1") without reading the thread.
+    expect(muted).toMatchObject({
+      key: String(t.threadId),
+      target: String(REPOS.personRepo) + "|Issue|1",
+    });
     await deliver(name, delivery(1, { event: "t2", at: 2000 }));
     await deliver(name, delivery(2, { event: "t3" }));
     await settle(name);
