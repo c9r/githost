@@ -66,7 +66,7 @@ interface Built {
   readonly name: string;
   readonly env: Readonly<Record<string, Binding>>;
   readonly exports: Readonly<Record<string, { readonly type: string }>>;
-  readonly limits: { readonly subrequests?: number };
+  readonly limits: { readonly subrequests?: number; readonly cpuMs?: number };
   readonly triggers: readonly {
     readonly type: string;
     readonly name?: string;
@@ -310,6 +310,12 @@ for (const c of CASES) {
           b.limits.subrequests,
           subrequestLimit(declared),
           `${spec.role}: limits.subrequests is its declared bound plus the margin`,
+        );
+        // Its CPU: what it declares (a Worker on a streamed fetch's path), or the default.
+        strictEqual(
+          b.limits.cpuMs,
+          RESOURCES[spec.role](c.mode).cpuMs,
+          `${spec.role}: limits.cpuMs is its declared cpuMs`,
         );
         const crons = RESOURCES[spec.role](c.mode).crons ?? [];
         deepStrictEqual(

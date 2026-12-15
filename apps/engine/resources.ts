@@ -1,7 +1,12 @@
 // The engine Worker's resources (config/resources.ts; system-design.md): the Containers, their
 // egress, and R2, which it declares (packs, archives, CI logs and artifacts). It holds nothing
 // else, and calls nothing in the platform: its pack-job reports go to repo by queue.
-import { NONE, VERIFY_VARS, type ResourcesOf } from "../../config/resources.ts";
+import {
+  NONE,
+  STREAM_CPU_MS,
+  VERIFY_VARS,
+  type ResourcesOf,
+} from "../../config/resources.ts";
 import { engineMaxSubrequests } from "./src/routes.ts";
 
 export const resources: ResourcesOf = (mode) => ({
@@ -34,6 +39,8 @@ export const resources: ResourcesOf = (mode) => ({
   secrets: ["SERVICE_KEYS"],
   // Its route table's largest bound (src/routes.ts): EngineDomain's archive, by the Container's start.
   subrequests: engineMaxSubrequests(),
+  // EngineService's concat hashes a streamed fetch's bytes as they pass.
+  cpuMs: STREAM_CPU_MS,
   vars: {
     ...VERIFY_VARS,
     ENGINE_URL:

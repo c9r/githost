@@ -1242,6 +1242,28 @@ export interface AdoptResult extends Forgotten {
  */
 export const JOB_DEADLINE_MS = 30 * 60_000;
 
+/**
+ * Most bytes one POST /packs/concat carries; repo's stream plans send a larger fetch to the
+ * engine (packs/plan.ts). A concat is one invocation of EngineService, of RepoService that pipes
+ * it, and of git that frames it, so its CPU grows with its bytes in each, and past a Worker's CPU
+ * limit the runtime cuts the pack off mid-stream: the client reads "early EOF". MAX_STREAM_PACKS
+ * full packs at the default merge cap fit, and the bytes' CPU, at STREAM_CPU_MS_PER_GIB times
+ * STREAM_CPU_MARGIN, fits each of those Workers' `cpuMs` (test/stream-cost.test.ts).
+ */
+export const MAX_STREAM_BYTES = 32 * 2 ** 30;
+
+/**
+ * CPU a streamed fetch spends per GiB it carries (ms), measured on the gateway over 1 MiB slices:
+ * native SHA-1 for the trailer, as crypto.DigestStream hashes (0.57 s), and side-band framing
+ * (0.17 s), in V8 on Apple silicon, 2026-12-15 (program projects/platform/notebooks/mainfix.md).
+ * The system splits that work, hashing in EngineService and framing in git, so each Worker
+ * spends a part of it; the whole is held against each. Hashing in wasm cost 2.1 s.
+ */
+export const STREAM_CPU_MS_PER_GIB = 750;
+
+/** How much more a production core, and R2 handing over the bytes, may cost than measured. */
+export const STREAM_CPU_MARGIN = 4;
+
 /** POST /jobs: start one; the engine answers 202 once it has it, and reports by queue. */
 export interface JobRequest extends Granted, Sizing {
   /** repo's pack_jobs row: echoed in the report, which repo checks against the row. */

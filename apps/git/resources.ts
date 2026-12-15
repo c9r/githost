@@ -7,6 +7,7 @@ import {
   gitLimiter,
   gitStartLimiter,
   NONE,
+  STREAM_CPU_MS,
   VERIFY_VARS,
   type ResourcesOf,
   LOCAL_ORIGIN,
@@ -24,5 +25,7 @@ export const resources: ResourcesOf = (mode) => ({
   secrets: ["SERVICE_KEYS"],
   // Its route table's largest bound (src/routes.ts).
   subrequests: maxSubrequests(),
+  // A streamed fetch's pack passes through, framed in side-band as it goes.
+  cpuMs: STREAM_CPU_MS,
   vars: { ...VERIFY_VARS, PUBLIC_ORIGIN: LOCAL_ORIGIN },
 });
