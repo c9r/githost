@@ -201,7 +201,7 @@ import { handleOf } from "./search/names";
 import type { SearchEnv } from "./search/seam";
 import { matchesAny, normalizePattern } from "./patterns";
 import { commentPath, commentText } from "./conversations/shape";
-import { alarmBy, alone, retain, retainBy } from "./retention";
+import { alarmBy, alone, retain, retainBy, RETRY_FIRST_MS } from "./retention";
 import { warnIfLarge } from "./storagewatch";
 import * as ov from "./overlap/store";
 import { PUSHED_PULLS, type PushedPull } from "./pushhooks/types";
@@ -3476,7 +3476,7 @@ export class Repo extends CountedDurableObject<Env> {
           });
           if (failed !== undefined) {
             console.error(`reclaim ${repo}: ${failed}`);
-            await this.alarmBy(Date.now() + ALARM_RETRY_MS);
+            await this.alarmBy(Date.now() + RETRY_FIRST_MS);
           }
         }
         console.log(
