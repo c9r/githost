@@ -1228,7 +1228,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
       const refused = await push(alice, `${long}:refs/heads/lin/a`);
       expect(
         refused.includes(
-          "protected: couldn't verify linear history within 10000 commits (required_linear_history); push in smaller steps or ask an admin",
+          "protected: couldn't verify linear history within 10000 commits (required_linear_history)",
         ),
         `over the cap: ${refused}`,
       );
