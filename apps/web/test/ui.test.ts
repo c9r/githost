@@ -1649,6 +1649,22 @@ void describe("server rendering", () => {
     assert.match(page, /via team/);
   });
 
+  void test("Repositories lists the viewer's from repo's merged reads, with recent activity", async () => {
+    const page = await (
+      await fetch(`${base}/repos`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(page, /1 repository<\/span>|1 repository/);
+    assert.match(
+      page,
+      /href="\/acceptance\/atlas"[^>]*>acceptance\/atlas<\/a>/,
+    );
+    assert.match(page, /Your role: <\/span>admin/);
+    assert.match(page, /Pushed <time/);
+    assert.match(page, /Recent activity/);
+  });
+
   void test("notification settings read and change the viewer's Inbox: devices, mutes, watches", async () => {
     const cookie = `githost_session=${SESSION}`;
     const page = await (
