@@ -1,0 +1,40 @@
+// Every route the repo Worker serves, by Domain: each Domain's table lives in its own
+// `<domain>-routes.ts`, owned by its owner, and this file only gathers them. The most subrequests
+// any one invocation makes is what worker-config.md's `limits.subrequests` is set from, and the
+// contract test holds it under the production limit.
+
+import type { Consumer, Route } from "./route-types";
+import { INBOX_ROUTES } from "./inbox/inbox-routes";
+import { TENANT_ROUTES } from "./tenant/tenant-routes";
+
+/** Each Domain's object routes, by the class that serves them. */
+const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
+  TenantDomain: TENANT_ROUTES,
+  InboxDomain: INBOX_ROUTES,
+};
+
+/** The Worker's service-scope routes (no Domain entered). */
+const SERVICE_ROUTES: readonly Route[] = [];
+
+/** The queues the Worker consumes. */
+const CONSUMERS: readonly Consumer[] = [];
+
+/** The production subrequest limit every invocation stays comfortably within (charter). */
+const SUBREQUEST_CEILING = 16;
+
+function maxSubrequests(): number {
+  return Math.max(
+    0,
+    ...Object.values(OBJECT_ROUTES).flatMap((t) => t.map((r) => r.subrequests)),
+    ...SERVICE_ROUTES.map((r) => r.subrequests),
+    ...CONSUMERS.map((c) => c.maxBatchSize * c.subrequestsPerMessage),
+  );
+}
+
+export {
+  CONSUMERS,
+  OBJECT_ROUTES,
+  SERVICE_ROUTES,
+  SUBREQUEST_CEILING,
+  maxSubrequests,
+};

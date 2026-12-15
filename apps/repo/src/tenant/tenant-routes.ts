@@ -1,0 +1,398 @@
+// Every route the Tenant Domain serves (program design/tenant.md, "Routes"). Paths are within the
+// Tenant's object, `t<accountId>`. The edge reads the claims once, before the gate, and checks
+// `aud`; then a Tenant not constructed answers 404 to everything but `POST /`.
+//
+// Issuers: `auth` is Account (construct, its stream, delete, list, which, usage) and the principal
+// seals fronts carry; `repo` is the repo Worker's own code (Repo, another Tenant, the merge).
+
+import { principal, service, type Route } from "../route-types";
+
+const TENANT_ROUTES: readonly Route[] = [
+  // tenant
+  {
+    aspect: "tenant",
+    method: "POST",
+    path: "/",
+    accepts: [service(["auth"], "construct")],
+    subrequests: 0,
+    summary:
+      "Construct (Account's create, for a person or an org; never for an agent). 201, or 409 once constructed. The body must name this object.",
+  },
+  {
+    aspect: "tenant",
+    method: "GET",
+    path: "/",
+    accepts: [principal, service(["auth", "repo"], "tenant")],
+    subrequests: 0,
+    summary: "The entity.",
+  },
+  {
+    aspect: "tenant",
+    method: "DELETE",
+    path: "/",
+    accepts: [service(["auth"], "delete")],
+    subrequests: 0,
+    summary:
+      "Delete (a step of Account's deletion saga): deleteAll, which also ends the alarm. Idempotent.",
+  },
+  // ingest
+  {
+    aspect: "ingest",
+    method: "POST",
+    path: "/replication/deliver",
+    accepts: [service(["auth", "repo"], "replication")],
+    subrequests: 0,
+    summary:
+      "A batch of ≤100 events from one stream, applied in one transaction. Answers {acked, refused} or {resendFrom}. Recipients are computed here; the send runs on the next alarm turn.",
+  },
+  // directory
+  {
+    aspect: "directory",
+    method: "GET",
+    path: "/directory/repos",
+    accepts: [principal, service(["auth"], "list")],
+    subrequests: 0,
+    summary:
+      "Repositories by repoId ascending (?after=&limit=, ≤100): ranked for a principal, all of them for Account.",
+  },
+  {
+    aspect: "directory",
+    method: "POST",
+    path: "/directory/repos/by-name",
+    accepts: [principal, service(["repo"], "resolve")],
+    subrequests: 0,
+    summary: "≤100 names to repositories, ranked for the principal.",
+  },
+  {
+    aspect: "directory",
+    method: "GET",
+    path: "/directory/search",
+    accepts: [principal],
+    subrequests: 0,
+    summary: "Search the Tenant's repositories (?q=&cursor=&limit=), ranked.",
+  },
+  {
+    aspect: "directory",
+    method: "DELETE",
+    path: "/directory/repos/:repoId",
+    accepts: [service(["repo"], "unlist")],
+    subrequests: 0,
+    summary:
+      "Unlist (Repo's delete saga). 204 also when already gone; a newer repoId under the same name is untouched.",
+  },
+  {
+    aspect: "directory",
+    method: "POST",
+    path: "/directory/accounts/which",
+    accepts: [principal, service(["repo"], "accounts")],
+    subrequests: 0,
+    summary: "≤100 account ids to their logins, kinds and names, for display.",
+  },
+  // reach
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/role",
+    accepts: [service(["repo"], "authorize")],
+    subrequests: 0,
+    summary:
+      "{role, epoch} for ?repoId=&accountId=&chain= (≤8 ids): the lowest role over the principal and each link. 400 chain-too-long.",
+  },
+  {
+    aspect: "reach",
+    method: "POST",
+    path: "/reach/members/which",
+    accepts: [service(["auth"], "members"), principal],
+    subrequests: 0,
+    summary:
+      "{ids ≤100} to {members, owners}. 422 too-many-ids, never truncated.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/members",
+    accepts: [principal],
+    subrequests: 0,
+    summary: "The org's members, paged (?after=&limit=).",
+  },
+  {
+    aspect: "reach",
+    method: "PUT",
+    path: "/reach/members/:accountId",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Add a member or change their role (an org owner). A demotion clears the member's source at their home in the request (1). Refuses last-owner and not-a-user.",
+  },
+  {
+    aspect: "reach",
+    method: "DELETE",
+    path: "/reach/members/:accountId",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Remove a member (an org owner, or the member leaving), and their team memberships, in one transaction; their home's source is cleared in the request (1). Refuses last-owner.",
+  },
+  {
+    aspect: "reach",
+    method: "PUT",
+    path: "/reach/base",
+    accepts: [principal],
+    subrequests: 0,
+    summary: "The org's base role (an org owner). Bumps the epoch.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/teams",
+    accepts: [principal],
+    subrequests: 0,
+    summary: "The org's teams, paged.",
+  },
+  {
+    aspect: "reach",
+    method: "PUT",
+    path: "/reach/teams/:teamId",
+    accepts: [principal],
+    subrequests: 0,
+    summary: "Create or rename a team (an org owner).",
+  },
+  {
+    aspect: "reach",
+    method: "DELETE",
+    path: "/reach/teams/:teamId",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "Delete a team with its members and grants, in one transaction (an org owner).",
+  },
+  {
+    aspect: "reach",
+    method: "PUT",
+    path: "/reach/teams/:teamId/members/:accountId",
+    accepts: [principal],
+    subrequests: 0,
+    summary: "Add a team member, who must be an org member (not-a-member).",
+  },
+  {
+    aspect: "reach",
+    method: "DELETE",
+    path: "/reach/teams/:teamId/members/:accountId",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Remove a team member; their home's source is cleared in the request (1).",
+  },
+  {
+    aspect: "reach",
+    method: "PUT",
+    path: "/reach/teams/:teamId/grants/:repoId",
+    accepts: [principal],
+    subrequests: 0,
+    summary: "Grant a team a role on a repository (a repository admin).",
+  },
+  {
+    aspect: "reach",
+    method: "DELETE",
+    path: "/reach/teams/:teamId/grants/:repoId",
+    accepts: [principal],
+    subrequests: 0,
+    summary: "Withdraw a team's grant. Bumps the epoch.",
+  },
+  {
+    aspect: "reach",
+    method: "PUT",
+    path: "/reach/access/:repoId/:accountId",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "A direct grant (a repository admin). A non-member's grant is an outbox item to their home.",
+  },
+  {
+    aspect: "reach",
+    method: "DELETE",
+    path: "/reach/access/:repoId/:accountId",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Withdraw a direct grant; a non-member's home is told in the request (1), so it's gone at once.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/people",
+    accepts: [principal],
+    subrequests: 0,
+    summary: "Who reaches a repository, and how (?repoId=&after=&limit=).",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/invitations",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "The Tenant's open invitations (an org owner or a repository admin sees theirs).",
+  },
+  {
+    aspect: "reach",
+    method: "POST",
+    path: "/reach/invitations",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "Invite (an org owner, or a repository admin for a repository). An outbox item tells the invitee's home.",
+  },
+  {
+    aspect: "reach",
+    method: "DELETE",
+    path: "/reach/invitations/:inviteId",
+    accepts: [principal],
+    subrequests: 0,
+    summary: "Revoke an invitation, or decline it as the invitee.",
+  },
+  {
+    aspect: "reach",
+    method: "POST",
+    path: "/reach/invitations/:inviteId/accept",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "Accept as the invitee: the invitation goes and the membership or grant is written, in one transaction.",
+  },
+  // usage
+  {
+    aspect: "usage",
+    method: "POST",
+    path: "/usage/reserve",
+    accepts: [service(["repo"], "admit")],
+    subrequests: 0,
+    summary:
+      "Hold bytes (and a repository's slot) before a push or an upload, in one transaction. 403 over-limit with the readable refusal.",
+  },
+  {
+    aspect: "usage",
+    method: "POST",
+    path: "/usage/settle",
+    accepts: [service(["repo"], "usage")],
+    subrequests: 0,
+    summary:
+      "Settle a reservation, or apply a counter change (repack, create, delete), idempotent by id.",
+  },
+  {
+    aspect: "usage",
+    method: "POST",
+    path: "/usage/ci/admit",
+    accepts: [service(["repo"], "admit")],
+    subrequests: 0,
+    summary:
+      "May a new CI dispatch start: 403 over-limit past the period's minutes. A running one is never stopped.",
+  },
+  {
+    aspect: "usage",
+    method: "POST",
+    path: "/usage/ci/charge",
+    accepts: [service(["repo"], "usage")],
+    subrequests: 0,
+    summary:
+      "Charge CI seconds once per key, in their period. The 80% and 100% notices go out through notify, once a period each.",
+  },
+  {
+    aspect: "usage",
+    method: "POST",
+    path: "/usage/engine",
+    accepts: [service(["repo"], "usage")],
+    subrequests: 0,
+    summary: "Record engine time per push (for the operator; never limited).",
+  },
+  {
+    aspect: "usage",
+    method: "GET",
+    path: "/usage",
+    accepts: [service(["auth"], "usage"), principal],
+    subrequests: 0,
+    summary:
+      "Limits, counters and warnings: for Account's billing, or for the owner (an org's owners).",
+  },
+  // feed
+  {
+    aspect: "feed",
+    method: "GET",
+    path: "/feed/pull",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "One page ranked for the reader (?kind=&cursor=&limit=), scanning ≤2,000 rows, with the reader's (sig, epoch).",
+  },
+  {
+    aspect: "feed",
+    method: "GET",
+    path: "/feed/head",
+    accepts: [principal, service(["repo"], "head")],
+    subrequests: 0,
+    summary: "(seq, at, epoch): what the merge's head cache holds.",
+  },
+  {
+    aspect: "feed",
+    method: "GET",
+    path: "/feed/events",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "The home's own and pushed events, paged; 410 cursor-gone outside the window.",
+  },
+  {
+    aspect: "feed",
+    method: "GET",
+    path: "/feed/agents",
+    accepts: [principal],
+    subrequests: 0,
+    summary: "Per-agent activity counts, for the owner's agents page.",
+  },
+  // reviews
+  {
+    aspect: "reviews",
+    method: "GET",
+    path: "/reviews",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "Pull requests and issues (?filter=&state=&cursor=&limit=), ranked for the reader.",
+  },
+  // views
+  {
+    aspect: "views",
+    method: "POST",
+    path: "/views/receive",
+    accepts: [service(["repo"], "views")],
+    subrequests: 0,
+    summary:
+      "Ordered items from another Tenant's outbox, applied once each. Answers {applied} or {resendFrom}.",
+  },
+  {
+    aspect: "views",
+    method: "POST",
+    path: "/views/hide",
+    accepts: [principal],
+    subrequests: 0,
+    summary: "Hide an item, at the reader's own home only.",
+  },
+  {
+    aspect: "views",
+    method: "GET",
+    path: "/views/sources",
+    accepts: [principal],
+    subrequests: 0,
+    summary: "The orgs the home reads, with their (sig, epoch).",
+  },
+  {
+    aspect: "views",
+    method: "PUT",
+    path: "/views/sources/:sourceId",
+    accepts: [principal],
+    subrequests: 0,
+    summary: "Record the (sig, epoch) a source answered, after a miss.",
+  },
+];
+
+export { TENANT_ROUTES };
