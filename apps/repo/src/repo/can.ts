@@ -9,6 +9,8 @@
 // for a missing one; one who can read but lacks the action gets forbidden, naming what it needs.
 import type { Claims, Token as ClaimsToken } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import * as CiRunsSql from "../ci/ci-runs-sql.ts";
+import type * as Issues from "../issues/issues.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import type * as Protection from "../protection/protection.ts";
 import {
@@ -184,10 +186,16 @@ async function factsOf(
     grantVersion: principal?.grantVersion ?? null,
     jobPerms: c?.kind === "job" ? c.perms : null,
   };
+  // A job's token holds write here while its job runs (its run's current attempt, not completed),
+  // and nothing once it ends or a re-run replaces it (mint.ts promises this check).
   if (c?.kind === "job")
     return {
       ...base,
-      role: c.repoId === repo.repoId ? "write" : null,
+      role:
+        c.repoId === repo.repoId &&
+        CiRunsSql.jobLive(access.context.sql, c.run, c.job, c.attempt)
+          ? "write"
+          : null,
       reach: null,
       grant: null,
       latest: null,
