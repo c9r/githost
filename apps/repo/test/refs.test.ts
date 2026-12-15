@@ -15,6 +15,7 @@ import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 
 type LogPage = Repo.Page<Repo.RefUpdate>;
+type RefPage = Repo.Page<Refs.Val>;
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -202,5 +203,49 @@ describe("refs", () => {
     expect((await open.fetch("https://repo/log?limit=1001")).status).toBe(400);
     const closed = await fresh("refs-private");
     expect((await closed.fetch("https://repo/log")).status).toBe(404);
+  });
+
+  it("lists refs under a prefix by name, page by page, and counts branches and tags", async () => {
+    const open = await fresh("refs-list", "public");
+    await runInDurableObject(
+      open,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        RefsSql.apply(
+          state.storage.sql,
+          [
+            { name: "refs/heads/main", old: ZERO_OID, new: A },
+            { name: "refs/heads/topic", old: ZERO_OID, new: B },
+            { name: "refs/heads/topic2", old: ZERO_OID, new: B },
+            { name: "refs/tags/v1", old: ZERO_OID, new: C, peeled: A },
+          ],
+          pushBy(7, 11),
+          1,
+        );
+      },
+    );
+    const first = await (
+      await open.fetch("https://repo/refs?prefix=refs/heads/&limit=2")
+    ).json<RefPage>();
+    expect(first.items.map((r) => r.name)).toEqual([
+      "refs/heads/main",
+      "refs/heads/topic",
+    ]);
+    const second = await (
+      await open.fetch(
+        "https://repo/refs?prefix=refs/heads/&limit=2&after=" +
+          String(first.next),
+      )
+    ).json<RefPage>();
+    expect(second.items.map((r) => r.name)).toEqual(["refs/heads/topic2"]);
+    expect(second.next).toBeNull();
+    const tags = await (
+      await open.fetch("https://repo/refs?prefix=refs/tags/")
+    ).json<RefPage>();
+    expect(tags.items).toEqual([{ name: "refs/tags/v1", oid: C, peeled: A }]);
+    const counts = await (
+      await open.fetch("https://repo/refs/counts")
+    ).json<Refs.Counts>();
+    expect(counts).toEqual({ branches: 3, tags: 1 });
+    expect((await open.fetch("https://repo/refs/nope")).status).toBe(404);
   });
 });

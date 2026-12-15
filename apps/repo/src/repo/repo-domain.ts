@@ -214,6 +214,8 @@ class RepoDomain extends DurableObject<Env> {
         return this.routeEvents(access, next);
       case "log":
         return RefsDomain.routeLog(access, next, opened);
+      case "refs":
+        return RefsDomain.routeRefs(access, next);
     }
     const aspect = Object.hasOwn(ASPECT_ROUTES, segment)
       ? ASPECT_ROUTES[segment]
