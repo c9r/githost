@@ -28,7 +28,8 @@
     "ui:same": "node scripts/ui-same.ts",
     "lint": "node scripts/astro-types.ts && oxlint",
     "fmt": "oxfmt '**/*.ts' '**/*.tsx'",
-    "fmt:check": "oxfmt --check '**/*.ts' '**/*.tsx'"
+    "fmt:check": "oxfmt --check '**/*.ts' '**/*.tsx'",
+    "check:workers": "node --test config/check.ts"
   },
   "devDependencies": {
     "@cloudflare/build-output-utils": "catalog:",
@@ -36,6 +37,7 @@
     "@octokit/plugin-throttling": "catalog:",
     "@octokit/rest": "catalog:",
     "@types/node": "catalog:",
+    "cf": "catalog:",
     "miniflare": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
@@ -43,6 +45,7 @@
     "pixelmatch": "catalog:",
     "playwright-core": "catalog:",
     "pngjs": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "wrangler": "catalog:"
   }
 }
