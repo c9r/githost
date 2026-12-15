@@ -1,10 +1,8 @@
-// The RunnerQueue's ports as the Worker wires them: the session-moved queue, and the two Tenant
-// reads an owner check may need (an agent's grant version at its home; an org's owners). Each is
-// one subrequest; a route makes at most one (runner-queue-routes.ts).
+// The RunnerQueue's ports as the Worker wires them: the session-moved queue, and the Tenant read an
+// owner check may need (an org's owners). Each is one subrequest; a route makes at most one
+// (runner-queue-routes.ts).
 import type { Env } from "../cloudflare.ts";
-import { HttpError } from "@githost/lib/http-error";
 import { mintRepoSeal } from "../repo/mint.ts";
-import { noGrant } from "../tenant/reach/reach-grant.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import type * as Ctx from "./runner-queue-context.ts";
 
@@ -31,21 +29,6 @@ function portsFromEnv(env: Env): Ctx.Ports {
   return {
     async sendMoves(messages) {
       await env.SessionMovedQueue.sendBatch(messages.map((body) => ({ body })));
-    },
-    async grantVersion(agentId, homeId) {
-      try {
-        return (
-          await TenantClient.grant(
-            await tenantAccess(env, homeId, "authorize", agentId),
-            { tenantId: homeId },
-            agentId,
-          )
-        ).version;
-      } catch (error) {
-        // No grant at the agent's home: refused, never read as unrestricted (fail closed).
-        if (error instanceof HttpError && error.status === 404) noGrant();
-        throw error;
-      }
     },
     async orgOwners(orgId, ids) {
       return (

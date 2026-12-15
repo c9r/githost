@@ -2455,9 +2455,10 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/ci/store.ts:1231",
     check: "Fork runs get no secrets.",
-    system: null,
-    status: "missing",
-    how: "[G-ci-37] Rests on a missing feature: the system has no CI secrets yet (the secrets row), so nothing is withheld from fork runs; the rule must come back with secrets.",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:75",
+    anchor: "const fork = row.headRepoId !== repoId;",
+    status: "different",
+    how: "[G-ci-37] As strong as main: no run gets secrets, a fork's or not. The system keeps no CI secrets (G-211), and a dispatch's wire (ci-dispatch.ts DispatchWire) has no field that could carry one. A fork pull's dispatch is still marked `fork` here, the mark main's runner reads to withhold secrets and give the jobs read-only tokens, so the rule holds the day secrets come (their owner adds them to the wire only where `fork` is absent).",
     owner: "plat-md",
   },
   {
@@ -2944,9 +2945,10 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/api/agents.ts:234",
     check:
       "Main's RunnerQueue methods are reached only from the runners routes (a person, or an org owner) and the sessions routes (mayRun), so an agent can't enqueue, revoke or resize a runner's queue directly.",
-    system: null,
-    status: "missing",
-    how: "[G-ci-80] Latent: no front forwards agent claims to repo's RunnerQueue today. If one does, an agent sends `POST /jobs {spec:{kind:\"stop\"}, agentId:<sibling>, ownerId}` and stops a sibling agent's session with no mayRun check, or calls `POST /revoke` and disables its owner's runner.",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:302",
+    anchor: 'if (c?.kind === "user") {',
+    status: "same",
+    how: "RunnerQueue's owner check admits only a person: the row's owner, or an owner of the org on the row. An agent's seal gets 404 at construct, revoke, capacity and POST /jobs, even its owner's agent, as at auth's runner routes. Stops and starts reach the queue only through auth's session and wake seals, after mayRun there, or through repo's dispatch. Tested in runner-queue-domain.test.ts (\"never an agent\").",
     owner: "plat-md",
   },
   {
@@ -3039,9 +3041,10 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4859",
     check:
       "reading a transcript (session logs) needs mayRun: person owner, chain, or site admin.",
-    system: null,
-    status: "missing",
-    how: "[G-ci-88] Weaker in part: the agent itself may read its own transcripts, which main didn't allow. Stricter in part: a site admin's read gets 404 where main served it.",
+    system: "apps/auth/src/transcript/transcript-ops.ts:240",
+    anchor: "if (await AccountOps.isSiteAdmin(access)) return;",
+    status: "same",
+    how: "The transcript read admits the agent itself, its person owner, its chain (still a member), or a site administrator, as main's did: mayRun, or the agent's own login. Anyone else gets 404. The administrator check is asked only when nothing nearer settles it, and the route's bound is 3 (chain, administrator, R2). Tested in transcript.test.ts.",
     owner: "plat-md",
   },
   {

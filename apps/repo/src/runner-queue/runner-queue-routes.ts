@@ -5,9 +5,9 @@
 // call: moves go to the outbox, and only the alarm's drain sends them.
 
 //
-// A route a principal calls may be acting for an agent, so its bound counts one read of the agent's
-// grant version at its home Tenant (`GET /reach/grants/:accountId`, system-design.md's claims; 401
-// grant-stale on an older seal). A Tenant that is the agent's home reads its own row instead.
+// A principal is a person, never an agent (404), as at auth's runner routes: a runner runs its
+// owner's agents' sessions, so no agent registers, sizes, revokes or enqueues on one. A route a
+// principal calls counts one read: an org's owners at its Tenant, when the row is an org's.
 import {
   principal,
   runner,
@@ -61,7 +61,7 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     ],
     subrequests: 1,
     summary:
-      "Enqueue a job (dispatch, session start, wake, fresh, stop, retire); the agent's owner is checked against the row. Sends 'ready' on the channel.",
+      "Enqueue a job (dispatch, session start, wake, fresh, stop, retire): auth's session or wake seal (mayRun was checked there), repo's dispatch, or the row's person owner. Sends 'ready' on the channel.",
   },
   {
     aspect: "channel",
