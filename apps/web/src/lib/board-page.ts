@@ -13,11 +13,13 @@
  * expected outcome (attention), with the board as it stands.
  */
 import type { AstroGlobal } from "astro";
-import { ApiError, type Readme } from "./api";
+import { ApiError, type Blob, type Readme } from "./api";
 import { place, placeAt, reassigned, titleOf, unread, withAssignees, withWritten, writtenOf, writtenParams, type Move, type Placed, type Written } from "./board-order";
 import { viewerCan } from "./can";
 import { failure } from "./collab-forms";
 import { withKeys } from "../../../gateway/src/repo/front-matter";
+import { parseViews, writeViews, type SavedView, type ViewOp } from "../../../gateway/src/repo/views-file";
+import { changes, currentView, mergedParams, savedParams, settingsOf, settingsToSave, viewQuery, viewSaid } from "./views-page";
 import { hasQualifier, matcher, setQualifier, valuesFor, type Context, type Item, type Query } from "../../../gateway/src/repo/view-query";
 import { repoParam } from "./format";
 import { load } from "./page";
@@ -218,6 +220,36 @@ export type BoardPage = {
   href: (change: Partial<Omit<Arrangement, "filters">> & { filters?: Edit }) => string;
   /** Another project's board, keeping the view and its arrangement but not the filters. */
   scopeHref: (project: string) => string;
+  /** Saved views: the tabs, the current one, what the URL changed, and where they're written. */
+  views: ViewsState;
+};
+
+export type ViewsState = {
+  list: SavedView[];
+  /** No views.yaml anywhere: one built-in view, the board. */
+  builtIn: boolean;
+  current: SavedView;
+  index: number;
+  /** The settings the URL changed from the view's: the tab's dot. */
+  changed: ("layout" | "group" | "sort" | "query")[];
+  /** The file the tabs came from (the project's own, or a project's above it); null: none yet. */
+  from: string | null;
+  /** The file Save writes: this project's own. */
+  path: string;
+  warnings: string[];
+  /** The URL named a view that isn't here. */
+  missing: string | null;
+  /** May the viewer write the file? Readers change and share the URL; they don't save. */
+  canSave: boolean;
+  /** A view's own address (its tab). */
+  href: (v: SavedView) => string;
+  /** The current view's saved settings, for Save's conflict check. */
+  was: string;
+  /** What the last write said, from its redirect. */
+  said: string | null;
+  error: { text: string; kind: "danger" | "attention" } | undefined;
+  /** The New view and Rename forms' values after a refusal. */
+  form: { op: string; name: string } | undefined;
 };
 
 /** Read the page (and handle its posts) for the project at `project` ("" for every project). */
@@ -225,10 +257,20 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
   const name = repoParam(Astro.params);
   const { api } = Astro.locals;
   const me = Astro.locals.me?.name;
-  const arrangement = arrangementOf(Astro.url.searchParams, me);
   const due = undefined;
+  // Saved views: this project's views.yaml, else the root's (views-ux DIRECTION §1). The issue
+  // folder is `issues/` in the project's folder; a renamed folder (.githost/config) waits for the
+  // board read to serve views.yaml itself (collab-port).
+  const folder = (p: string) => `${p !== "" ? `${p}/` : ""}issues`;
+  const viewsPath = `${folder(project)}/views.yaml`;
+  const readBlob = (path: string) =>
+    api.blob(name, { path }).catch((e: unknown) => {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 422)) return null;
+      throw e;
+    });
   const data = await load(Astro, () =>
     Promise.all([
+      readBlob(viewsPath),
       api.repo(name),
       api.board(name, project, due).catch((e: unknown) => {
         if (e instanceof ApiError && e.status === 404) return null;
@@ -238,7 +280,14 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
     ]),
   );
   if (data instanceof Response) return data;
-  const [repo, read, listed] = data as [BoardPage["repo"], Board | null, Awaited<ReturnType<typeof api.projects>> | null];
+  const [ownViews, repo, read, listed] = data as [Blob | null, BoardPage["repo"], Board | null, Awaited<ReturnType<typeof api.projects>> | null];
+  const rootViewsPath = `${folder("")}/views.yaml`;
+  const upViews = ownViews === null && project !== "" ? await readBlob(rootViewsPath) : null;
+  const viewsBlob = ownViews ?? upViews;
+  const viewsFile = viewsBlob?.content != null ? parseViews(viewsBlob.content) : { views: [], warnings: [] };
+  const { view: cur, index: curIndex, missing } = currentView(viewsFile.views, Astro.url.searchParams);
+  const savedArrangement = arrangementOf(savedParams(cur), me);
+  const arrangement = arrangementOf(mergedParams(cur, Astro.url.searchParams), me);
   // No board: a path that isn't a project is a 404; otherwise the record says which it is.
   const rec = read === null ? await loadRecord(api, name, project) : null;
   if (read === null && rec === null) return Astro.rewrite("/404");
@@ -250,17 +299,15 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
     const s = new URLSearchParams(q).toString();
     return s !== "" ? `${here}?${s}` : here;
   };
+  const viewHref = (next: Arrangement) => withQuery(viewQuery(cur, curIndex === 0, savedArrangement, next));
   const href: BoardPage["href"] = (change) => {
     const { filters: e, ...rest } = change;
     const next: Arrangement = { ...arrangement, ...rest, filters: { q: e !== undefined ? edited(arrangement.filters.q, e) : arrangement.filters.q } };
-    return withQuery(arrangementParams(next));
+    return viewHref(next);
   };
-  const scopeHref = (p: string) => {
-    const kept: Arrangement = { ...arrangement, filters: { q: "" } };
-    const s = new URLSearchParams(arrangementParams(kept)).toString();
-    return `${boardPath(name, p)}${s !== "" ? `?${s}` : ""}`;
-  };
-  const back = (q: [string, string][]) => withQuery([...arrangementParams(arrangement), ...q]);
+  // Another project has views of its own (or its parent's), so it opens on its first.
+  const scopeHref = (p: string) => boardPath(name, p);
+  const back = (q: [string, string][]) => withQuery([...viewQuery(cur, curIndex === 0, savedArrangement, arrangement), ...q]);
 
   const written: Written[] = read !== null ? unread(read, writtenOf(Astro.url.searchParams)) : [];
   const drawn = read !== null ? withWritten(read, written) : null;
@@ -270,6 +317,66 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
   const canStart = viewerCan(repo, "contents:write") && repo.defaultBranch !== null;
 
   let error: BoardPage["error"];
+  let viewError: ViewsState["error"];
+  let viewForm: ViewsState["form"];
+  const canSave = me !== undefined && viewerCan(repo, "contents:write") && repo.defaultBranch !== null;
+  const slugHref = (slug: string, first: boolean) => (first ? here : `${here}?${new URLSearchParams({ view: slug })}`);
+
+  /**
+   * A write from the view menu: one commit to this project's views.yaml, as the viewer. It reads
+   * the file afresh, applies the one change (a save only if that view is as the page read it), and
+   * commits with the blob it read as `base`, so a write racing another is 409 and says so.
+   */
+  async function writeView(op: string, form: (k: string) => string): Promise<Response | { error: ViewsState["error"]; form: ViewsState["form"] }> {
+    const said = (text: string, kind: "danger" | "attention" = "danger", f?: ViewsState["form"]) => ({ error: { text, kind }, form: f });
+    if (!canSave) return said("You can't change this project's views. You can still change the view here and share its link.");
+    const target = form("name");
+    let change: ViewOp;
+    switch (op) {
+      case "view-save": {
+        let was: Omit<SavedView, "slug" | "name">;
+        try {
+          was = JSON.parse(form("was")) as Omit<SavedView, "slug" | "name">;
+        } catch {
+          return said("That save didn't say which version of the view it changed. Save again.");
+        }
+        change = { op: "save", name: target, was, view: settingsToSave(cur, arrangement) };
+        break;
+      }
+      case "view-add": {
+        const blank = form("from") === "blank";
+        const base: SavedView = blank ? { name: "", slug: "", layout: "board", query: "" } : { ...cur, ...settingsToSave(cur, arrangement) };
+        change = { op: "add", view: { ...settingsOf(base), name: form("to") }, after: cur.name };
+        break;
+      }
+      case "view-rename":
+        change = { op: "rename", name: target, to: form("to") };
+        break;
+      case "view-move":
+        change = { op: "move", name: target, by: form("by") === "-1" ? -1 : 1 };
+        break;
+      case "view-delete":
+        change = { op: "delete", name: target };
+        break;
+      default:
+        return said("That isn't something the view menu does.");
+    }
+    const fresh = await readBlob(viewsPath);
+    // A project writing its first file keeps the views it showed (its parent's), then changes them.
+    const inherited = fresh === null && upViews?.content != null ? parseViews(upViews.content).views : [];
+    const w = writeViews(fresh?.content ?? null, change, fresh === null && inherited.length === 0 && viewsFile.views.length === 0 && op !== "view-add" ? [cur] : inherited);
+    const formBack = op === "view-add" || op === "view-rename" ? { op, name: form("to") } : undefined;
+    if ("refused" in w) return said(w.refused, w.kind === "conflict" ? "attention" : "danger", formBack);
+    try {
+      await api.commitFiles(name, { message: w.message, edits: [{ path: viewsPath, content: w.text, base: (fresh?.oid ?? null) as string }] });
+    } catch (e) {
+      if (!(e instanceof ApiError)) throw e;
+      return e.status === 409 ? said("Someone changed the views as you saved. Here they are as they stand; your change is still in this page's address.", "attention") : said(e.message);
+    }
+    const first = parseViews(w.text).views[0]?.slug === w.slug;
+    const to = op === "view-delete" ? slugHref(w.slug, first) : slugHref(w.slug, first);
+    return Astro.redirect(`${to}${to.includes("?") ? "&" : "?"}${new URLSearchParams({ vsaid: w.message })}`, 303);
+  }
   let columnForm: ColumnForm | undefined;
   let start: StartForm | undefined;
   const columnSaid = (e: ApiError): string => {
@@ -286,7 +393,12 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
       return typeof v === "string" ? v : "";
     };
     const op = text("op");
-    if (op === "start") {
+    if (op.startsWith("view-")) {
+      const outcome = await writeView(op, text);
+      if (outcome instanceof Response) return outcome;
+      viewError = outcome.error;
+      viewForm = outcome.form;
+    } else if (op === "start") {
       const values = { name: text("name").trim(), parent: text("parent").trim() };
       if (values.name === "") start = { ...values, error: "Give the project a name.", taken: null };
       else {
@@ -446,5 +558,22 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
     started: made !== null ? { path: made, as: params.get("as") ?? "" } : null,
     href,
     scopeHref,
+    views: {
+      list: viewsFile.views.length > 0 ? viewsFile.views : [cur],
+      builtIn: viewsFile.views.length === 0,
+      current: cur,
+      index: curIndex,
+      changed: changes(savedArrangement, arrangement),
+      from: ownViews !== null ? viewsPath : upViews !== null ? rootViewsPath : null,
+      path: viewsPath,
+      warnings: viewsFile.warnings,
+      missing,
+      canSave,
+      href: (v) => slugHref(v.slug, (viewsFile.views[0] ?? cur).slug === v.slug),
+      was: JSON.stringify(settingsOf(cur)),
+      said: viewSaid(params.get("vsaid")),
+      error: viewError,
+      form: viewForm,
+    },
   };
 }
