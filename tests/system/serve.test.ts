@@ -1,6 +1,6 @@
 // `pnpm serve:system` (scripts/serve-system.ts), as acceptance:serve will be at the switch: it
 // builds and starts the whole system with the native engine standing in for the Container, says
-// "ready" only once the router answers, and on SIGTERM stops everything it started and removes
+// "ready" only once web answers, and on SIGTERM stops everything it started and removes
 // its state.
 import { ok, strictEqual } from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -13,7 +13,7 @@ import { servePort } from "../port.ts";
 const ROOT = join(import.meta.dirname, "../..");
 
 void describe("serve:system", () => {
-  void it("is ready with the router answering, and stops whole", async () => {
+  void it("is ready with web answering, and stops whole", async () => {
     const port = await servePort("");
     const serve = spawn(process.execPath, ["scripts/serve-system.ts"], {
       cwd: ROOT,

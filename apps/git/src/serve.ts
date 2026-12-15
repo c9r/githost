@@ -23,6 +23,7 @@ import {
   type Service,
 } from "./protocol.ts";
 import { WireError } from "./wire/wire.ts";
+import { ANON_PERIOD_S, CREDENTIAL_PERIOD_S } from "@githost/lib/shed";
 import type { Fetcher } from "@cloudflare/workers-types";
 
 /** The acceptance interface's repositories (`/<name>.git`) belong to this org (charter, "Acceptance"). */
@@ -60,7 +61,9 @@ export interface GitDeps {
     rid: string,
   ): Promise<string>;
   /** The per-IP limiter for what hasn't verified: false when it sheds. */
-  admitAnonymous(ip: string): Promise<boolean>;
+  admitAnonymous(ip: string | null): Promise<boolean>;
+  /** A verified (seal-cached) credential's own bucket: false when it sheds. */
+  admitCredential(credential: string): Promise<boolean>;
   /** The seal cached for a credential, if still good. */
   cachedSeal(credential: string): Promise<string | undefined>;
   cacheSeal(credential: string, seal: string, exp: number): Promise<void>;
@@ -336,15 +339,17 @@ async function identify(
   rid: string,
 ): Promise<Caller | Response> {
   const credential = basicCredential(req);
-  const ip = req.headers.get("cf-connecting-ip") ?? "unknown";
+  const ip = req.headers.get("cf-connecting-ip");
   if (credential === null)
     return (await deps.admitAnonymous(ip))
       ? { kind: "anonymous" }
-      : tooMany(60);
+      : tooMany(ANON_PERIOD_S);
   const cached = await deps.cachedSeal(credential);
   if (cached !== undefined)
-    return { kind: "credential", credential, seal: cached };
-  if (!(await deps.admitAnonymous(ip))) return tooMany(60);
+    return (await deps.admitCredential(credential))
+      ? { kind: "credential", credential, seal: cached }
+      : tooMany(CREDENTIAL_PERIOD_S);
+  if (!(await deps.admitAnonymous(ip))) return tooMany(ANON_PERIOD_S);
   const v = await deps.verify(credential, rid);
   if ("seal" in v) {
     await deps.cacheSeal(credential, v.seal, v.exp);

@@ -65,10 +65,13 @@ function world(o: {
     n: number,
   ) => Promise<ReadableStream<Uint8Array>>;
   admit?: boolean;
+  /** What the CredentialLimiter answers a seal-cached credential. */
+  admitCredential?: boolean;
 }) {
   const asked = {
     verify: [] as string[],
     ip: 0,
+    credential: [] as string[],
     claims: [] as string[],
     refs: [] as RefsRequest[],
     fetch: [] as FetchHead[],
@@ -118,6 +121,10 @@ function world(o: {
     async admitAnonymous() {
       asked.ip++;
       return o.admit ?? true;
+    },
+    async admitCredential(c) {
+      asked.credential.push(c);
+      return o.admitCredential ?? true;
     },
     async cachedSeal(c) {
       return seals.get(c);
@@ -269,6 +276,25 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
       );
     expect(asked.verify).toEqual(["ghp_x"]);
     expect(asked.ip).toBe(1);
+    // Once verified, it's charged to its own bucket instead, each time.
+    expect(asked.credential).toEqual(["ghp_x", "ghp_x"]);
+  });
+
+  it("a verified credential over its own bucket is shed, and repo isn't asked", async () => {
+    const { deps, asked } = world({ admitCredential: false });
+    const call = () =>
+      serveGit(
+        new Request(URL_REFS, {
+          headers: { authorization: basic("u", "ghp_x") },
+        }),
+        deps,
+        "r",
+      );
+    expect((await call()).status).toBe(200);
+    const shed = await call();
+    expect(shed.status).toBe(429);
+    expect(shed.headers.get("retry-after")).toBe("10");
+    expect(asked.refs).toHaveLength(1);
   });
 });
 

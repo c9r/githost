@@ -139,7 +139,7 @@ function instanceFile(hooks: boolean): string {
         })),
       },
       vars: {},
-      ...(w.role === "router" ? { host: "git.example.com" } : {}),
+      ...(w.role === "web" ? { host: "git.example.com" } : {}),
       ...(w.role === "mcp" ? { host: "mcp.example.com" } : {}),
     };
   }
@@ -596,7 +596,7 @@ void it("an instance can't set MCP_ORIGIN for one Worker, nor leave mcp without 
 
 void it("a cycle is found, naming the Workers along it", () => {
   const g = new Map<Role, Set<Role>>([
-    ["router", new Set<Role>(["git"])],
+    ["web", new Set<Role>(["git"])],
     ["git", new Set<Role>(["repo"])],
     ["repo", new Set<Role>(["auth"])],
     ["auth", new Set<Role>(["repo"])],
