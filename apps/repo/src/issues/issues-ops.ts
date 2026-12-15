@@ -1622,6 +1622,113 @@ function sweep(access: Repo.ContextAccess, now: number): SweepStep {
   });
 }
 
+// ---- the page read ----
+
+/** How many labels and milestones a page's pickers carry; `q` on the list routes narrows past it. */
+const PICKER_LIMIT = 100;
+
+const ALLOWED: Issues.Allowance = { allowed: true, reason: null, hint: null };
+
+function refused(reason: string, hint: string | null): Issues.Allowance {
+  return { allowed: false, reason, hint };
+}
+
+/**
+ * What `acting` may do on issue `row`, and why not: the same rules the ops enforce, asked ahead so
+ * the page can disable a control and say why. null is an anonymous caller.
+ */
+function viewerOf(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  row: IssuesSql.IssueRow,
+): Issues.Viewer {
+  if (acting === null) {
+    const signIn = refused("You're not signed in.", "Sign in to take part.");
+    return {
+      account: null,
+      role: null,
+      can: {
+        comment: signIn,
+        edit: signIn,
+        close: signIn,
+        triage: signIn,
+        lock: signIn,
+        react: signIn,
+      },
+      reactions: [],
+    };
+  }
+  const triage = atLeast(acting, "triage");
+  const own = isAuthor(acting, row.authorId);
+  const locked =
+    row.locked !== 0 && !atLeast(acting, "write")
+      ? refused(
+          "This conversation is locked to collaborators.",
+          row.lockReason === null
+            ? null
+            : "It was locked as " + row.lockReason + ".",
+        )
+      : ALLOWED;
+  const needsTriage = refused(
+    "This needs triage access to the repository.",
+    "Ask a maintainer for triage access.",
+  );
+  const ownOrTriage =
+    own || triage
+      ? ALLOWED
+      : refused(
+          "Only the author or someone with triage access can do this.",
+          null,
+        );
+  return {
+    account: acting.actor.accountId,
+    role: acting.role,
+    can: {
+      comment: locked,
+      edit: ownOrTriage,
+      close: ownOrTriage,
+      triage: triage ? ALLOWED : needsTriage,
+      lock: triage ? ALLOWED : needsTriage,
+      react: locked,
+    },
+    reactions: IssuesSql.selectOwnReactions(
+      access.context.sql,
+      "issue",
+      row.number,
+      acting.actor.accountId,
+    ),
+  };
+}
+
+/**
+ * GET /issues/:n/page: the issue, what the caller may do, the timeline window and the pickers, in
+ * one read. A pull's issue part reads the same; the pull page adds its own.
+ */
+function readIssuePage(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  number: number,
+  params: Issues.PageParams,
+): Issues.PageRead {
+  const { context } = access;
+  const sql = context.sql;
+  const repoId = context.entity.repoId;
+  const row = mustIssueRow(access, number);
+  const issue = mustIssue(access, number);
+  return {
+    issue,
+    viewer: viewerOf(access, acting, row),
+    timeline: IssuesSql.selectTimelineWindow(
+      sql,
+      repoId,
+      number,
+      params.timelineFrom,
+    ),
+    labels: IssuesSql.selectLabelPicker(sql, repoId, "", PICKER_LIMIT),
+    milestones: IssuesSql.selectMilestonePicker(sql, repoId, "", PICKER_LIMIT),
+  };
+}
+
 export type {
   SweepStep,
   IssueOpen as Open,
@@ -1654,4 +1761,7 @@ export {
   deleteMilestone,
   restoreVersion,
   sweep,
+  viewerOf,
+  readIssuePage,
+  PICKER_LIMIT,
 };

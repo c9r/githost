@@ -3,6 +3,14 @@
 // its issue part, served by the issues routes with its number. Merging, auto-merge and the queue
 // are the merge aspect's routes (next stage).
 //
+// Path parameters written `:name(\d+)` match digits only (route-guard.ts), so `/pulls/versions` and
+// `/pulls/comments/…` can't fall into `/pulls/:number`.
+//
+// TODO: PUT /pulls/:number/merge and PUT /pulls/:number/update-branch run the engine and then the
+// ref update on POST /commits' path (RepoService, with hooks): plat-actors adds them to this table
+// with their real bounds. GET /pulls/:number/files and GET /pulls/:number/commits are code reads,
+// the engine's through plat-pack's code aspect; they join the table when that aspect serves them.
+//
 // Bounds, as issues-routes.ts: can() once (at most 1), then one transaction here. The front
 // resolves branches to oids before POST /pulls and PATCH's base: from this repository's refs in the
 // same object, read by the handler (0), or for a fork's head, by the front's call to the fork's
@@ -26,7 +34,7 @@ const PULLS_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "A page of pull requests: state, head (repoId and ref), base, sort, direction, cursor, limit (at most 100).",
+      "A page of pull requests, with open and closed counts under the same filters (Issues.List): state, head (repoId and ref), base, sort, direction, cursor, limit (at most 100).",
   },
   {
     aspect: "pulls",
@@ -40,7 +48,7 @@ const PULLS_ROUTES: readonly Route[] = [
   {
     aspect: "pulls",
     method: "GET",
-    path: "/pulls/:number",
+    path: "/pulls/:number(\\d+)",
     accepts: read,
     subrequests: 3,
     summary:
@@ -49,16 +57,16 @@ const PULLS_ROUTES: readonly Route[] = [
   {
     aspect: "pulls",
     method: "GET",
-    path: "/pulls/:number/page",
+    path: "/pulls/:number(\\d+)/page",
     accepts: read,
     subrequests: 3,
     summary:
-      "The pull page's one read: the pull, the first page of its timeline with reviews, its threads, the caller's permission and own pending review. Shape settled with plat-web.",
+      "The pull page's one read (Pulls.PageRead): the pull, the viewer's allowances (the issue's and the review controls'), the issue part's timeline window with the reviews it names (`timeline_from` for a middle slice), the first threads, the caller's own pending review, and the label and milestone pickers.",
   },
   {
     aspect: "pulls",
     method: "PATCH",
-    path: "/pulls/:number",
+    path: "/pulls/:number(\\d+)",
     accepts: write,
     subrequests: 1,
     summary:
@@ -67,7 +75,7 @@ const PULLS_ROUTES: readonly Route[] = [
   {
     aspect: "pulls",
     method: "POST",
-    path: "/pulls/:number/requested_reviewers",
+    path: "/pulls/:number(\\d+)/requested_reviewers",
     accepts: write,
     subrequests: 1,
     summary:
@@ -76,7 +84,7 @@ const PULLS_ROUTES: readonly Route[] = [
   {
     aspect: "pulls",
     method: "DELETE",
-    path: "/pulls/:number/requested_reviewers",
+    path: "/pulls/:number(\\d+)/requested_reviewers",
     accepts: write,
     subrequests: 1,
     summary: "Withdraw review requests. The prior set is kept.",
@@ -84,7 +92,7 @@ const PULLS_ROUTES: readonly Route[] = [
   {
     aspect: "pulls",
     method: "GET",
-    path: "/pulls/:number/reviews",
+    path: "/pulls/:number(\\d+)/reviews",
     accepts: read,
     subrequests: 1,
     summary: "A page of submitted reviews, oldest first. Never a pending one.",
@@ -92,7 +100,7 @@ const PULLS_ROUTES: readonly Route[] = [
   {
     aspect: "pulls",
     method: "POST",
-    path: "/pulls/:number/reviews",
+    path: "/pulls/:number(\\d+)/reviews",
     accepts: write,
     subrequests: 1,
     summary:
@@ -101,7 +109,7 @@ const PULLS_ROUTES: readonly Route[] = [
   {
     aspect: "pulls",
     method: "GET",
-    path: "/pulls/:number/reviews/pending",
+    path: "/pulls/:number(\\d+)/reviews/pending",
     accepts: [principal],
     subrequests: 1,
     summary: "The caller's own pending review and its draft comments, or 404.",
@@ -109,7 +117,7 @@ const PULLS_ROUTES: readonly Route[] = [
   {
     aspect: "pulls",
     method: "POST",
-    path: "/pulls/:number/reviews/pending/comments",
+    path: "/pulls/:number(\\d+)/reviews/pending/comments",
     accepts: [principal],
     subrequests: 1,
     summary: "Add a draft comment to the caller's pending review.",
@@ -117,7 +125,7 @@ const PULLS_ROUTES: readonly Route[] = [
   {
     aspect: "pulls",
     method: "POST",
-    path: "/pulls/:number/reviews/pending/events",
+    path: "/pulls/:number(\\d+)/reviews/pending/events",
     accepts: [principal],
     subrequests: 1,
     summary:
@@ -126,7 +134,7 @@ const PULLS_ROUTES: readonly Route[] = [
   {
     aspect: "pulls",
     method: "DELETE",
-    path: "/pulls/:number/reviews/pending",
+    path: "/pulls/:number(\\d+)/reviews/pending",
     accepts: [principal],
     subrequests: 1,
     summary:
@@ -135,7 +143,7 @@ const PULLS_ROUTES: readonly Route[] = [
   {
     aspect: "pulls",
     method: "PUT",
-    path: "/pulls/:number/reviews/:reviewId",
+    path: "/pulls/:number(\\d+)/reviews/:reviewId(\\d+)",
     accepts: write,
     subrequests: 1,
     summary: "Edit a review's body (its author). The prior body is kept.",
@@ -143,7 +151,7 @@ const PULLS_ROUTES: readonly Route[] = [
   {
     aspect: "pulls",
     method: "PUT",
-    path: "/pulls/:number/reviews/:reviewId/dismissals",
+    path: "/pulls/:number(\\d+)/reviews/:reviewId(\\d+)/dismissals",
     accepts: write,
     subrequests: 1,
     summary:
@@ -152,7 +160,7 @@ const PULLS_ROUTES: readonly Route[] = [
   {
     aspect: "pulls",
     method: "GET",
-    path: "/pulls/:number/comments",
+    path: "/pulls/:number(\\d+)/comments",
     accepts: read,
     subrequests: 1,
     summary: "A page of the pull's review comments, oldest first.",
@@ -160,7 +168,7 @@ const PULLS_ROUTES: readonly Route[] = [
   {
     aspect: "pulls",
     method: "POST",
-    path: "/pulls/:number/comments",
+    path: "/pulls/:number(\\d+)/comments",
     accepts: write,
     subrequests: 1,
     summary:
@@ -169,7 +177,7 @@ const PULLS_ROUTES: readonly Route[] = [
   {
     aspect: "pulls",
     method: "GET",
-    path: "/pulls/:number/threads",
+    path: "/pulls/:number(\\d+)/threads",
     accepts: read,
     subrequests: 1,
     summary:
@@ -178,7 +186,7 @@ const PULLS_ROUTES: readonly Route[] = [
   {
     aspect: "pulls",
     method: "PATCH",
-    path: "/pulls/comments/:commentId",
+    path: "/pulls/comments/:commentId(\\d+)",
     accepts: write,
     subrequests: 1,
     summary:
@@ -187,7 +195,7 @@ const PULLS_ROUTES: readonly Route[] = [
   {
     aspect: "pulls",
     method: "DELETE",
-    path: "/pulls/comments/:commentId",
+    path: "/pulls/comments/:commentId(\\d+)",
     accepts: write,
     subrequests: 1,
     summary:
@@ -195,8 +203,33 @@ const PULLS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "pulls",
+    method: "GET",
+    path: "/pulls/comments/:commentId(\\d+)/reactions",
+    accepts: read,
+    subrequests: 1,
+    summary: "A page of a review comment's reactions.",
+  },
+  {
+    aspect: "pulls",
+    method: "POST",
+    path: "/pulls/comments/:commentId(\\d+)/reactions",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "React to a review comment: 201 when new, 200 when already there. A locked conversation takes reactions from write up.",
+  },
+  {
+    aspect: "pulls",
+    method: "DELETE",
+    path: "/pulls/comments/:commentId(\\d+)/reactions/:content",
+    accepts: write,
+    subrequests: 1,
+    summary: "Remove the caller's own reaction to a review comment. 204.",
+  },
+  {
+    aspect: "pulls",
     method: "PUT",
-    path: "/pulls/comments/:commentId/resolution",
+    path: "/pulls/comments/:commentId(\\d+)/resolution",
     accepts: write,
     subrequests: 1,
     summary:

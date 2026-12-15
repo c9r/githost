@@ -3,7 +3,9 @@
 // numbers, and no invocation passes the production subrequest limit.
 
 import { describe, expect, it } from "vitest";
+import { HttpError } from "@githost/lib/http-error";
 import type { Accepts, Route } from "@githost/lib/route-table";
+import { matchRoute } from "../src/route-guard.ts";
 import * as Routes from "../src/routes.ts";
 import type { Caller, Fixture } from "./fixtures/fixture.ts";
 import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
@@ -32,7 +34,13 @@ const SERVICE_FIXTURES: readonly Fixture<unknown, unknown>[] = [
 ];
 
 function pattern(route: string): RegExp {
-  return new RegExp("^" + route.replace(/:[a-zA-Z]+/g, "[^/]+") + "(\\?.*)?$");
+  return new RegExp(
+    "^" +
+      route
+        .replace(/:[a-zA-Z]+\(\\d\+\)/g, "\\d+")
+        .replace(/:[a-zA-Z]+/g, "[^/]+") +
+      "(\\?.*)?$",
+  );
 }
 
 function accepts(a: Accepts, c: Caller): boolean {
@@ -96,6 +104,12 @@ function checkFixture(
   const route = table.find((r) => r.method === f.method && r.path === f.route);
   expect(route, f.method + " " + f.route).toBeDefined();
   expect(f.path).toMatch(pattern(f.route));
+  // The Domain's own matcher picks this row for this path: no literal falls into a parameter.
+  if (cls !== null)
+    expect(
+      matchRoute(table, f.method, f.path.split("?")[0] ?? "").route.path,
+      f.method + " " + f.path,
+    ).toBe(f.route);
   expect(
     route?.accepts.some((a) => accepts(a, f.caller)),
     "the route accepts this caller",
@@ -117,4 +131,25 @@ describe("the fixtures", () => {
       checkFixture(f, Routes.SERVICE_ROUTES, null),
     );
   }
+});
+
+describe("digit-only parameters", () => {
+  const table: readonly Route[] = Routes.OBJECT_ROUTES["RepoDomain"] ?? [];
+  const status = (method: string, path: string): number => {
+    try {
+      matchRoute(table, method, path);
+      return 200;
+    } catch (e) {
+      return e instanceof HttpError ? e.status : 500;
+    }
+  };
+
+  it("keep a literal out of :number whatever the method", () => {
+    expect(status("PATCH", "/issues/versions")).toBe(405);
+    expect(status("GET", "/issues/comments")).toBe(404);
+    expect(status("GET", "/issues/abc")).toBe(404);
+    expect(matchRoute(table, "PATCH", "/issues/12").params).toEqual({
+      number: "12",
+    });
+  });
 });

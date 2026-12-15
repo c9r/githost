@@ -769,6 +769,14 @@ function settleReview(
   // Reviewing answers the request, as on GitHub.
   PullsSql.deleteReviewer(sql, row.number, "account", acting.actor.accountId);
   decide(access, row.number);
+  // The review's place in the timeline: the page reads the review itself by this id.
+  IssuesSql.insertEvent(
+    sql,
+    row.number,
+    acting.actor,
+    { event: "reviewed", reviewId, state },
+    now,
+  );
   IssuesOps.emit(
     access,
     acting,
@@ -1679,8 +1687,120 @@ export type {
   ReviewersChange,
   WaitingFacts,
 };
+// ---- the page read ----
+
+const ALLOWED: Issues.Allowance = { allowed: true, reason: null, hint: null };
+
+function refused(reason: string, hint: string | null): Issues.Allowance {
+  return { allowed: false, reason, hint };
+}
+
+/** The review controls' allowances: the same rules submitReview, dismissReview and resolveThread keep. */
+function pullAllowances(
+  sql: SqlStorage,
+  acting: Issues.Acting | null,
+  issue: IssuesSql.IssueRow,
+  base: Issues.Viewer,
+): Readonly<Record<Pulls.ViewerAction, Issues.Allowance>> {
+  if (acting === null) {
+    const signIn = refused("You're not signed in.", "Sign in to review.");
+    return {
+      review: signIn,
+      approve: signIn,
+      dismiss: signIn,
+      resolve: signIn,
+    };
+  }
+  const review =
+    issue.state !== "open"
+      ? refused("This pull request is closed.", null)
+      : base.can.comment;
+  const own = issue.authorId === acting.actor.accountId;
+  const write = IssuesOps.atLeast(acting, "write");
+  return {
+    review,
+    approve: !review.allowed
+      ? review
+      : own
+        ? refused("You can't approve your own pull request.", null)
+        : ALLOWED,
+    dismiss: write
+      ? ALLOWED
+      : refused("Dismissing a review needs write access.", null),
+    resolve:
+      own || write
+        ? ALLOWED
+        : refused(
+            "Only the pull request's author or someone with write access can resolve a thread.",
+            null,
+          ),
+  };
+}
+
+/** The reviews a timeline window's `reviewed` events name, in the window's order. */
+function windowReviews(
+  access: Repo.ContextAccess,
+  number: number,
+  timeline: Issues.TimelineWindow,
+): Pulls.ReviewVal[] {
+  const items = [
+    ...timeline.head,
+    ...(timeline.middle?.items ?? []),
+    ...timeline.tail,
+  ];
+  return items.flatMap((item) => {
+    if (item.kind !== "event" || item.event.data.event !== "reviewed")
+      return [];
+    const review = PullsSql.selectReview(
+      access.context.sql,
+      access.context.entity.repoId,
+      number,
+      item.event.data.reviewId,
+    );
+    return review === undefined ? [] : [review];
+  });
+}
+
+/**
+ * GET /pulls/:n/page: the pull, what the caller may do, the issue part's timeline window with the
+ * reviews it names, the first threads, and the caller's own pending review.
+ */
+function readPullPage(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  number: number,
+  params: Issues.PageParams,
+): Pulls.PageRead {
+  const pull = mustPull(access, number);
+  const issueRow = mustIssueRow(access, number);
+  const page = IssuesOps.readIssuePage(access, acting, number, params);
+  const own =
+    acting === null ? undefined : pendingReview(access, acting, number);
+  return {
+    pull,
+    viewer: {
+      ...page.viewer,
+      pull: pullAllowances(acting, issueRow, page.viewer),
+    },
+    timeline: page.timeline,
+    reviews: windowReviews(access, number, page.timeline),
+    threads: PullsSql.selectThreads(
+      access.context.sql,
+      access.context.entity.repoId,
+      number,
+      0,
+      Pulls.PAGE_THREADS,
+      Pulls.PAGE_THREAD_COMMENTS,
+    ),
+    pending: own ?? null,
+    labels: page.labels,
+    milestones: page.milestones,
+  };
+}
+
 export {
   MAX_TRACKING,
+  readPullPage,
   waitingOn,
   refreshWaiting,
   openPull,

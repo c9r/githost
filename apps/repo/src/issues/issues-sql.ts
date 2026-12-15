@@ -103,6 +103,9 @@ const COMMENT_COLUMNS =
   "author_relation AS authorRelation, body, created_at AS createdAt, updated_at AS updatedAt, " +
   "deleted_at AS deletedAt, version";
 
+const EVENT_COLUMNS =
+  "event_id AS eventId, number, actor_id AS actorId, actor_owner_id AS actorOwnerId, at, data";
+
 type EventRow = {
   readonly eventId: number;
   readonly number: number;
@@ -223,6 +226,16 @@ function fromCommentRow(
 }
 
 /** A stored event's data: written by insertEvent from a typed EventData, so its shape is known. */
+function fromEventRow(row: EventRow): Issues.EventVal {
+  return {
+    eventId: row.eventId,
+    issue: row.number,
+    actor: row.actorId === null ? null : actorOf(row.actorId, row.actorOwnerId),
+    at: row.at,
+    data: eventData(row.data),
+  };
+}
+
 function eventData(data: string): Issues.EventData {
   const parsed: unknown = JSON.parse(data);
   if (
@@ -468,14 +481,9 @@ function selectIssues(
   repoId: number,
   query: Issues.Query,
   limit: number,
-): Repo.Page<Issues.Val> {
+): Issues.List<Issues.Val> {
   const where: string[] = [];
   const values: (string | number)[] = [];
-  const state = query.state ?? "open";
-  if (state !== "all") {
-    where.push("i.state = ?");
-    values.push(state);
-  }
   if (query.pulls !== true) where.push("i.is_pull = 0");
   if (query.author !== undefined) {
     where.push("i.author_id = ?");
@@ -523,6 +531,12 @@ function selectIssues(
   if (query.since !== undefined) {
     where.push("i.updated_at >= ?");
     values.push(query.since);
+  }
+  const counts = countStates(sql, "issues i", where, values);
+  const state = query.state ?? "open";
+  if (state !== "all") {
+    where.push("i.state = ?");
+    values.push(state);
   }
   const sort = query.sort ?? "created";
   const key =
@@ -573,7 +587,40 @@ function selectIssues(
       rows.length > limit && last !== undefined
         ? encodeCursor({ key: last.sortKey, number: last.number })
         : null,
+    counts,
   };
+}
+
+/**
+ * Open and closed counts over `from` (which names the issues table `i`) under `where`: a list's
+ * tabs, in one aggregate over the same filters as its page.
+ */
+function countStates(
+  sql: SqlStorage,
+  from: string,
+  where: readonly string[],
+  values: readonly (string | number)[],
+): Issues.Counts {
+  const row = sql
+    .exec<{ open: number | null; closed: number | null }>(
+      "SELECT SUM(i.state = 'open') AS open, SUM(i.state = 'closed') AS closed FROM " +
+        from +
+        (where.length > 0 ? " WHERE " + where.join(" AND ") : ""),
+      ...values,
+    )
+    .toArray()[0];
+  return { open: row?.open ?? 0, closed: row?.closed ?? 0 };
+}
+
+/** How many open pulls the repository has: the repo header's count. */
+function countOpenPulls(sql: SqlStorage): number {
+  return (
+    sql
+      .exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM issues WHERE is_pull = 1 AND state = 'open'",
+      )
+      .toArray()[0]?.n ?? 0
+  );
 }
 
 // ---- labels ----
@@ -1290,6 +1337,25 @@ function selectReactions(
     });
 }
 
+/** The reactions `account` left on one subject: the viewer's own, which the page shows pressed. */
+function selectOwnReactions(
+  sql: SqlStorage,
+  subject: Issues.ReactionSubject,
+  subjectId: number,
+  account: Repo.AccountId,
+): Issues.Reaction[] {
+  return sql
+    .exec<{ content: string }>(
+      "SELECT content FROM reactions WHERE subject_kind = ? AND subject_id = ? AND account_id = ? " +
+        "ORDER BY at",
+      subject,
+      subjectId,
+      account,
+    )
+    .toArray()
+    .flatMap((row) => Issues.REACTIONS.filter((r) => r === row.content));
+}
+
 /** Add a reaction; whether it's new (a repeat is no change). */
 function insertReaction(
   sql: SqlStorage,
@@ -1362,8 +1428,9 @@ function selectEvents(
 ): Repo.Page<Issues.EventVal> {
   const rows = sql
     .exec<EventRow>(
-      "SELECT event_id AS eventId, number, actor_id AS actorId, actor_owner_id AS actorOwnerId, at, data " +
-        "FROM issue_events WHERE number = ? AND event_id > ? ORDER BY event_id LIMIT ?",
+      "SELECT " +
+        EVENT_COLUMNS +
+        " FROM issue_events WHERE number = ? AND event_id > ? ORDER BY event_id LIMIT ?",
       number,
       after,
       limit + 1,
@@ -1371,16 +1438,149 @@ function selectEvents(
     .toArray();
   const page = rows.slice(0, limit);
   return {
-    items: page.map((row) => ({
-      eventId: row.eventId,
-      issue: row.number,
-      actor:
-        row.actorId === null ? null : actorOf(row.actorId, row.actorOwnerId),
-      at: row.at,
-      data: eventData(row.data),
-    })),
+    items: page.map(fromEventRow),
     next:
       rows.length > limit ? String(page[page.length - 1]?.eventId ?? 0) : null,
+  };
+}
+
+// ---- the timeline window ----
+
+/** The live comments and events of an issue as (kind, id), in time order: one timeline. */
+const TIMELINE_KEYS =
+  "SELECT 'comment' AS kind, comment_id AS id, created_at AS at FROM issue_comments " +
+  "WHERE number = ?1 AND deleted_at IS NULL " +
+  "UNION ALL SELECT 'event' AS kind, event_id AS id, at FROM issue_events WHERE number = ?1";
+
+function countTimeline(sql: SqlStorage, number: number): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM (" + TIMELINE_KEYS + ")",
+      number,
+    )
+    .one().n;
+}
+
+/** Items [offset, offset + limit) of an issue's timeline. */
+function selectTimeline(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+  offset: number,
+  limit: number,
+): Issues.TimelineItem[] {
+  if (limit <= 0) return [];
+  const keys = sql
+    .exec<{ kind: string; id: number }>(
+      "SELECT kind, id FROM (" +
+        TIMELINE_KEYS +
+        ") ORDER BY at, kind, id LIMIT ?2 OFFSET ?3",
+      number,
+      limit,
+      offset,
+    )
+    .toArray();
+  return keys.flatMap((key): Issues.TimelineItem[] => {
+    if (key.kind === "comment") {
+      const comment = selectComment(sql, repoId, key.id);
+      return comment === undefined ? [] : [{ kind: "comment", comment }];
+    }
+    const event = selectEvent(sql, key.id);
+    return event === undefined ? [] : [{ kind: "event", event }];
+  });
+}
+
+function selectEvent(
+  sql: SqlStorage,
+  eventId: number,
+): Issues.EventVal | undefined {
+  const row = sql
+    .exec<EventRow>(
+      "SELECT " + EVENT_COLUMNS + " FROM issue_events WHERE event_id = ?",
+      eventId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromEventRow(row);
+}
+
+/**
+ * An issue's timeline window: the head, the tail, and a middle slice from `from` when asked. The
+ * slice is clamped to lie between the head and the tail; an empty one is still a slice.
+ */
+function selectTimelineWindow(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+  from: number | undefined,
+): Issues.TimelineWindow {
+  const total = countTimeline(sql, number);
+  const headCount = Math.min(total, Issues.TIMELINE_HEAD);
+  const tailFrom = Math.max(headCount, total - Issues.TIMELINE_TAIL);
+  let middle: Issues.TimelineWindow["middle"] = null;
+  if (from !== undefined) {
+    const start = Math.min(Math.max(from, headCount), tailFrom);
+    const end = Math.min(start + Issues.TIMELINE_SLICE, tailFrom);
+    middle = {
+      from: start,
+      items: selectTimeline(sql, repoId, number, start, end - start),
+    };
+  }
+  return {
+    total,
+    head: selectTimeline(sql, repoId, number, 0, headCount),
+    middle,
+    tailFrom,
+    tail: selectTimeline(sql, repoId, number, tailFrom, total - tailFrom),
+  };
+}
+
+// ---- pickers ----
+
+/** The first `limit` live labels whose name contains `q` (any case), and how many match in all. */
+function selectLabelPicker(
+  sql: SqlStorage,
+  repoId: number,
+  q: string,
+  limit: number,
+): Issues.Picker<Issues.LabelVal> {
+  const filter =
+    " FROM labels l WHERE l.deleted_at IS NULL AND instr(lower(l.name), lower(?)) > 0";
+  return {
+    items: sql
+      .exec<LabelRow>(
+        "SELECT " + LABEL_COLUMNS + filter + " ORDER BY l.name LIMIT ?",
+        q,
+        limit,
+      )
+      .toArray()
+      .map((row) => fromLabelRow(repoId, row)),
+    total: sql.exec<{ n: number }>("SELECT COUNT(*) AS n" + filter, q).one().n,
+  };
+}
+
+/** The first `limit` open milestones whose title contains `q`, soonest due first, and the total. */
+function selectMilestonePicker(
+  sql: SqlStorage,
+  repoId: number,
+  q: string,
+  limit: number,
+): Issues.Picker<Issues.MilestoneVal> {
+  const filter =
+    " FROM milestones m WHERE m.deleted_at IS NULL AND m.state = 'open' " +
+    "AND instr(lower(m.title), lower(?)) > 0";
+  return {
+    items: sql
+      .exec<MilestoneRow>(
+        "SELECT " +
+          MILESTONE_COLUMNS +
+          filter +
+          " ORDER BY m.due_on IS NULL, m.due_on, m.number LIMIT ?",
+        q,
+        limit,
+      )
+      .toArray()
+      .map((row) => fromMilestoneRow(repoId, row)),
+    total: sql.exec<{ n: number }>("SELECT COUNT(*) AS n" + filter, q).one().n,
   };
 }
 
@@ -1480,6 +1680,14 @@ export {
   deleteReaction,
   insertEvent,
   selectEvents,
+  selectEvent,
+  selectOwnReactions,
+  selectTimeline,
+  selectTimelineWindow,
+  selectLabelPicker,
+  selectMilestonePicker,
+  countStates,
+  countOpenPulls,
   fromLabelRow,
   fromMilestoneRow,
 };

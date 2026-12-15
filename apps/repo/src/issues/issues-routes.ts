@@ -10,6 +10,9 @@
 //
 // Writes accept a job too: a CI job's token with `issues: write` comments and labels, as GitHub's
 // GITHUB_TOKEN does. can() checks the job's permissions block.
+//
+// Path parameters written `:name(\d+)` match digits only (route-guard.ts), so `/issues/versions` and
+// `/issues/comments/…` can't fall into `/issues/:number`.
 import {
   anonymous,
   job,
@@ -28,7 +31,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "A page of issues (and pull requests with `pulls=true`): state, labels, assignee, author, mentioned, milestone, since, sort, direction, cursor, limit (at most 100).",
+      "A page of issues (and pull requests with `pulls=true`), with open and closed counts under the same filters (Issues.List): state, labels, assignee, author, mentioned, milestone, since, sort, direction, cursor, limit (at most 100).",
   },
   {
     aspect: "issues",
@@ -42,7 +45,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "GET",
-    path: "/issues/:number",
+    path: "/issues/:number(\\d+)",
     accepts: read,
     subrequests: 1,
     summary: "An issue, or a pull request's issue part.",
@@ -50,16 +53,16 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "GET",
-    path: "/issues/:number/page",
+    path: "/issues/:number(\\d+)/page",
     accepts: read,
     subrequests: 1,
     summary:
-      "The issue page's one read: the issue, the first page of its timeline (comments and events in order), the caller's permission and reactions. Shape settled with plat-web.",
+      "The issue page's one read (Issues.PageRead): the issue, the viewer's allowances with reasons and hints and own reactions, the timeline window (head, tail, and a middle slice from `timeline_from`), and the label and milestone pickers (the first 100 and totals).",
   },
   {
     aspect: "issues",
     method: "PATCH",
-    path: "/issues/:number",
+    path: "/issues/:number(\\d+)",
     accepts: write,
     subrequests: 1,
     summary:
@@ -68,7 +71,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "PUT",
-    path: "/issues/:number/lock",
+    path: "/issues/:number(\\d+)/lock",
     accepts: write,
     subrequests: 1,
     summary: "Lock the conversation, with an optional reason (triage). 204.",
@@ -76,7 +79,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "DELETE",
-    path: "/issues/:number/lock",
+    path: "/issues/:number(\\d+)/lock",
     accepts: write,
     subrequests: 1,
     summary: "Unlock the conversation (triage). 204.",
@@ -84,7 +87,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "POST",
-    path: "/issues/:number/labels",
+    path: "/issues/:number(\\d+)/labels",
     accepts: write,
     subrequests: 1,
     summary:
@@ -93,7 +96,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "PUT",
-    path: "/issues/:number/labels",
+    path: "/issues/:number(\\d+)/labels",
     accepts: write,
     subrequests: 1,
     summary: "Replace the issue's labels (triage).",
@@ -101,7 +104,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "DELETE",
-    path: "/issues/:number/labels/:name",
+    path: "/issues/:number(\\d+)/labels/:name",
     accepts: write,
     subrequests: 1,
     summary: "Take a label off the issue (triage). 404 if it isn't on it.",
@@ -109,7 +112,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "POST",
-    path: "/issues/:number/assignees",
+    path: "/issues/:number(\\d+)/assignees",
     accepts: write,
     subrequests: 1,
     summary: "Add assignees by account id (triage). At most 10.",
@@ -117,7 +120,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "DELETE",
-    path: "/issues/:number/assignees",
+    path: "/issues/:number(\\d+)/assignees",
     accepts: write,
     subrequests: 1,
     summary: "Remove assignees by account id (triage).",
@@ -125,7 +128,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "GET",
-    path: "/issues/:number/comments",
+    path: "/issues/:number(\\d+)/comments",
     accepts: read,
     subrequests: 1,
     summary: "A page of the issue's comments, oldest first.",
@@ -133,7 +136,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "POST",
-    path: "/issues/:number/comments",
+    path: "/issues/:number(\\d+)/comments",
     accepts: write,
     subrequests: 1,
     summary:
@@ -142,7 +145,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "GET",
-    path: "/issues/:number/timeline",
+    path: "/issues/:number(\\d+)/timeline",
     accepts: read,
     subrequests: 1,
     summary:
@@ -151,7 +154,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "GET",
-    path: "/issues/comments/:commentId",
+    path: "/issues/comments/:commentId(\\d+)",
     accepts: read,
     subrequests: 1,
     summary: "A comment by id.",
@@ -159,7 +162,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "PATCH",
-    path: "/issues/comments/:commentId",
+    path: "/issues/comments/:commentId(\\d+)",
     accepts: write,
     subrequests: 1,
     summary:
@@ -168,7 +171,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "DELETE",
-    path: "/issues/comments/:commentId",
+    path: "/issues/comments/:commentId(\\d+)",
     accepts: write,
     subrequests: 1,
     summary:
@@ -177,7 +180,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "GET",
-    path: "/issues/:number/reactions",
+    path: "/issues/:number(\\d+)/reactions",
     accepts: read,
     subrequests: 1,
     summary: "A page of the issue's reactions, each with its account.",
@@ -185,7 +188,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "POST",
-    path: "/issues/:number/reactions",
+    path: "/issues/:number(\\d+)/reactions",
     accepts: write,
     subrequests: 1,
     summary:
@@ -194,7 +197,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "DELETE",
-    path: "/issues/:number/reactions/:content",
+    path: "/issues/:number(\\d+)/reactions/:content",
     accepts: write,
     subrequests: 1,
     summary: "Remove the caller's own reaction. 204.",
@@ -202,7 +205,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "GET",
-    path: "/issues/comments/:commentId/reactions",
+    path: "/issues/comments/:commentId(\\d+)/reactions",
     accepts: read,
     subrequests: 1,
     summary: "A page of a comment's reactions.",
@@ -210,7 +213,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "POST",
-    path: "/issues/comments/:commentId/reactions",
+    path: "/issues/comments/:commentId(\\d+)/reactions",
     accepts: write,
     subrequests: 1,
     summary: "React to a comment: 201 when new, 200 when already there.",
@@ -218,7 +221,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "DELETE",
-    path: "/issues/comments/:commentId/reactions/:content",
+    path: "/issues/comments/:commentId(\\d+)/reactions/:content",
     accepts: write,
     subrequests: 1,
     summary: "Remove the caller's own reaction to a comment. 204.",
@@ -229,7 +232,8 @@ const ISSUES_ROUTES: readonly Route[] = [
     path: "/labels",
     accepts: read,
     subrequests: 1,
-    summary: "A page of the repository's labels, by name.",
+    summary:
+      "A page of the repository's labels, by name; `q` narrows to names containing it (a picker past its first 100), with the total.",
   },
   {
     aspect: "issues",
@@ -269,7 +273,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "PATCH",
-    path: "/milestones/:number",
+    path: "/milestones/:number(\\d+)",
     accepts: write,
     subrequests: 1,
     summary:
@@ -278,7 +282,7 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "DELETE",
-    path: "/milestones/:number",
+    path: "/milestones/:number(\\d+)",
     accepts: write,
     subrequests: 1,
     summary:

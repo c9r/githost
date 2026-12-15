@@ -442,3 +442,130 @@ describe("actingOf", () => {
     expect(out).toEqual(["owner", "collaborator", "none"]);
   });
 });
+
+describe("issues: the page read", () => {
+  it("windows a long timeline into head, middle slice and tail, in time order", async () => {
+    const out = await withCollab((access) => {
+      const n = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "Long", labels: ["bug"] }, mentions: [] },
+        T0,
+      ).number;
+      for (let i = 1; i <= 100; i++)
+        IssuesOps.commentOn(
+          access,
+          person,
+          { number: n, body: "c" + String(i), mentions: [] },
+          T0 + i,
+        );
+      return {
+        plain: IssuesOps.readIssuePage(access, owner, n, {}).timeline,
+        sliced: IssuesOps.readIssuePage(access, null, n, { timelineFrom: 30 })
+          .timeline,
+        late: IssuesOps.readIssuePage(access, null, n, { timelineFrom: 95 })
+          .timeline.middle,
+      };
+    });
+    const label = (item: { kind: string }): string =>
+      item.kind === "comment" ? "comment" : "event";
+    // One labeled event at T0, then 100 comments.
+    expect(out.plain.total).toBe(101);
+    expect(out.plain.head.length).toBe(20);
+    expect(label(out.plain.head[0] ?? { kind: "" })).toBe("event");
+    expect(out.plain.middle).toBeNull();
+    expect(out.plain.tailFrom).toBe(81);
+    expect(out.plain.tail.length).toBe(20);
+    const bodies = (items: readonly { kind: string }[]): string[] =>
+      items.flatMap((item) =>
+        "comment" in item &&
+        typeof item.comment === "object" &&
+        item.comment !== null &&
+        "body" in item.comment &&
+        typeof item.comment.body === "string"
+          ? [item.comment.body]
+          : [],
+      );
+    expect(bodies(out.plain.tail).at(-1)).toBe("c100");
+    expect(out.sliced.middle?.from).toBe(30);
+    expect(bodies(out.sliced.middle?.items ?? [])).toEqual(
+      Array.from({ length: 50 }, (_, i) => "c" + String(30 + i)),
+    );
+    // A slice never runs into the tail.
+    expect(out.late).toEqual({ from: 81, items: [] });
+  });
+
+  it("says what the caller may do and why not, and folds in the pickers", async () => {
+    const out = await withCollab((access) => {
+      for (const name of ["bug", "docs", "debt"])
+        IssuesOps.saveLabel(
+          access,
+          owner,
+          { name, color: "ededed" },
+          T0,
+        );
+      const n = IssuesOps.openIssue(
+        access,
+        person,
+        { create: { title: "Mine" }, mentions: [] },
+        T0 + 1,
+      ).number;
+      IssuesOps.lockIssue(
+        access,
+        owner,
+        n,
+        { locked: true, reason: "too heated" },
+        T0 + 2,
+      );
+      return {
+        author: IssuesOps.readIssuePage(access, person, n, {}),
+        stranger: IssuesOps.readIssuePage(access, other, n, {}).viewer.can,
+        anonymous: IssuesOps.readIssuePage(access, null, n, {}).viewer,
+        picked: IssuesSql.selectLabelPicker(access.context.sql, 1001, "D", 1),
+      };
+    });
+    expect(out.author.viewer.can.edit.allowed).toBe(true);
+    expect(out.author.viewer.can.comment).toEqual({
+      allowed: false,
+      reason: "This conversation is locked to collaborators.",
+      hint: "It was locked as too heated.",
+    });
+    expect(out.author.viewer.can.triage.allowed).toBe(false);
+    expect(out.stranger.edit.allowed).toBe(false);
+    expect(out.anonymous.account).toBeNull();
+    expect(out.anonymous.can.react.hint).toBe("Sign in to take part.");
+    expect(out.author.labels.total).toBe(3);
+    expect(out.author.labels.items.map((l) => l.name)).toEqual([
+      "bug",
+      "debt",
+      "docs",
+    ]);
+    expect(out.picked.total).toBe(2);
+    expect(out.picked.items.map((l) => l.name)).toEqual(["debt"]);
+  });
+
+  it("counts open and closed under the list's other filters", async () => {
+    const counts = await withCollab((access) => {
+      for (const title of ["a", "b", "c"])
+        IssuesOps.openIssue(
+          access,
+          owner,
+          { create: { title, labels: title === "c" ? [] : ["bug"] }, mentions: [] },
+          T0,
+        );
+      IssuesOps.editIssue(
+        access,
+        owner,
+        { number: 1, patch: { state: "closed" }, mentions: [] },
+        T0 + 1,
+      );
+      return {
+        all: IssuesSql.list(access.context.sql, 1001, {}, 10).counts,
+        bug: IssuesSql.list(access.context.sql, 1001, { labels: ["bug"], state: "closed" }, 10)
+          .counts,
+      };
+    });
+    expect(counts.all).toEqual({ open: 2, closed: 1 });
+    expect(counts.bug).toEqual({ open: 1, closed: 1 });
+  });
+});

@@ -391,3 +391,45 @@ describe("pulls: every change can be undone", () => {
     expect(out.back?.comments.map((c) => c.body)).toEqual(["Note."]);
   });
 });
+
+describe("pulls: the page read", () => {
+  it("puts a submitted review in the timeline and reads it with the window", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const review = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "APPROVE" },
+        T0 + 1,
+      );
+      return {
+        review,
+        author: PullsOps.readPullPage(access, agent, n, {}),
+        anonymous: PullsOps.readPullPage(access, null, n, {}).viewer.pull,
+        reader: PullsOps.readPullPage(access, reader, n, {}).viewer.pull,
+      };
+    });
+    const events = out.author.timeline.head.flatMap((item) =>
+      item.kind === "event" ? [item.event.data] : [],
+    );
+    expect(events).toContainEqual({
+      event: "reviewed",
+      reviewId: out.review.reviewId,
+      state: "APPROVED",
+    });
+    expect(out.author.reviews.map((r) => r.reviewId)).toEqual([
+      out.review.reviewId,
+    ]);
+    expect(out.author.pull.reviewState).toBe("approved");
+    expect(out.author.pending).toBeNull();
+    expect(out.author.viewer.pull.review.allowed).toBe(true);
+    expect(out.author.viewer.pull.approve.reason).toBe(
+      "You can't approve your own pull request.",
+    );
+    expect(out.author.viewer.pull.resolve.allowed).toBe(true);
+    expect(out.reader.approve.allowed).toBe(true);
+    expect(out.reader.dismiss.allowed).toBe(false);
+    expect(out.anonymous.review.hint).toBe("Sign in to review.");
+  });
+});
