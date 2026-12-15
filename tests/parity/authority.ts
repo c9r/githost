@@ -6134,11 +6134,11 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/consumer.ts:495",
       check:
         "Landing a queue entry re-authorizes the enqueuer now (can(pulls:merge) on the base, fresh teams) and re-checks their path grants over the change; a refusal removes the entry (BRANCH_PROTECTIONS).",
-      system: "apps/repo/src/merge-queue/merge-queue-path.ts:94",
-      anchor: "prepareLand: () =>",
-      status: "different",
-      how: "The queue's MergePath is unwired (domainPath = unwiredPath, merge-queue-path.ts:105): prepareLand refuses every landing, so nothing lands without this check. It must be implemented when the path is wired.",
-      owner: "plat-actors",
+      system: "apps/repo/src/merge/merge-path.ts:813",
+      anchor: "async function queuePrepareLand(",
+      status: "same",
+      how: "queuePrepareLand re-asks can(pulls:merge) on the base as the enqueuer now (fresh teams) and their path grants over the change (queuePathsRefusal); a refusal is the verdict that removes the entry with BRANCH_PROTECTIONS (merge-queue-ops.ts land). The queue's path is wired (domainPath).",
+      owner: "plat-gql",
     },
     {
       id: "A-506",
@@ -6158,11 +6158,11 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/consumer.ts:592",
       check:
         "A queue group's build is judged by push hooks as the enqueuer, never as admin, and a .githost/ change through the queue is refused (adminOnly).",
-      system: "apps/repo/src/merge-queue/merge-queue-path.ts:93",
-      anchor: "group: () => Promise.resolve({ ok: false, failed: NOT_WIRED }),",
-      status: "different",
-      how: "The queue's group build is unwired and answers every build as failed, so no group is built or lands; the hooks judgement is not implemented and must be when the path is wired.",
-      owner: "plat-actors",
+      system: "apps/repo/src/merge/merge-path.ts:635",
+      anchor: "async function queueGroup(",
+      status: "same",
+      how: "queueGroup judges the base moving to the group with the push hooks (PushHooksWrite.judgeWrite) as the enqueuer, admin false and hooksGranted false, so a .githost/ change is refused with adminOnly's line; a refusal removes the entry (BRANCH_PROTECTIONS).",
+      owner: "plat-gql",
     },
     {
       id: "A-508",

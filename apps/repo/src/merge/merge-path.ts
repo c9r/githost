@@ -50,6 +50,9 @@ import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import * as PushHooksSql from "../pushhooks/pushhooks-sql.ts";
 import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import * as MergeOps from "./merge-ops.ts";
+import { actingOf } from "../repo/acting.ts";
+import { canStill } from "../repo/can.ts";
+import type * as QueuePath from "../merge-queue/merge-queue-path.ts";
 import type * as Merge from "./merge.ts";
 import { MAX_CONFLICT_PATHS } from "./merge.ts";
 
@@ -93,7 +96,9 @@ interface Made {
   /** A rebase's commits as [original, new], in order; empty for any other method. */
   readonly rewritten: readonly (readonly [Repo.Oid, Repo.Oid])[];
   /** The push hooks' inputs the engine answered with the merge; null: none (judged on its own). */
-  readonly hooks: (HookChanges & { readonly error?: string | undefined }) | null;
+  readonly hooks:
+    | (HookChanges & { readonly error?: string | undefined })
+    | null;
 }
 
 function refused(
@@ -624,8 +629,319 @@ function apply(
   });
 }
 
+// ---- the merge queue's path (merge-queue-path.ts): a group built and landed as MergePath does ----
+
+/**
+ * A group: the pull's head merged onto `onto` as a new commit by the engine (never a fast-forward),
+ * as the enqueuer, its pack recorded, and the base's push hooks judged on the base moving to it.
+ * The Tenant's reserve 1, the directory's logins 1, forks/lend ≤1, the engine's merge 1, the hooks
+ * leaf ≤2 (and the engine's push-hooks ≤1). An engine unreachable throws: the queue tries again.
+ */
+async function queueGroup(
+  access: Repo.ContextAccess,
+  ask: QueuePath.GroupAsk,
+): Promise<QueuePath.GroupAnswer> {
+  const { context } = access;
+  const pull = PullsSql.selectRow(context.sql, ask.number);
+  if (pull === undefined) return { ok: false, failed: "the pull is gone" };
+  const fork = pull.headRepoId !== context.entity.repoId;
+  const borrowed = fork ? await ForksOps.borrowedFor(context, ask.number) : [];
+  const repo = context.entity;
+  const held = await context.ports.tenant.reserve(repo.tenantId, {
+    repoId: repo.repoId,
+    bytes: 0,
+    use: "push",
+  });
+  if (!held.ok) return { ok: false, failed: held.message };
+  const now = Date.now();
+  const id = crypto.randomUUID();
+  const key =
+    storageKey(repo.repoId) +
+    "/" +
+    String(now) +
+    "-" +
+    crypto.randomUUID() +
+    ".pack";
+  const exp = now + REQUEST_GRANT_MS;
+  context.storage.transactionSync(() => {
+    PacksSql.insertReceive(context.sql, {
+      id,
+      packKey: key,
+      reservation: held.reservationId,
+      exp,
+      sealHash: null,
+      startedAt: now,
+    });
+    QueueSql.enqueue<PacksActor.ReceiveExpireMessage>(
+      context.sql,
+      { type: "packs/receive-expire", id },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: exp },
+    );
+  });
+  const by = ask.enqueuer.accountId;
+  const logins = await context.ports.directory.logins([by]);
+  const committer = identityOf(
+    logins.get(by) ?? "githost",
+    by,
+    noreplyHost(context.env.PUBLIC_ORIGIN),
+  );
+  const baseRef = fullRef(ask.base);
+  const headRef = "refs/heads/" + repo.defaultBranch;
+  const headTip = RefsSql.select(context.sql, headRef)?.oid;
+  const spec = PushHooksJudge.specOf(
+    PushHooksSql.selectRegistration(context.sql)?.registration ?? null,
+  );
+  const r = await context.ports.engine.code<CodeActions["merge"]["answer"]>(
+    await grantWith(context, by, "push", borrowed),
+    "merge",
+    {
+      ...(fork ? { carry: true } : {}),
+      key,
+      ours: ask.onto,
+      theirs: ask.head,
+      method: ask.method,
+      fastForward: false,
+      dryRun: false,
+      message: ask.message,
+      ...committer,
+      now: Math.floor(Date.now() / 1000),
+      hooks: {
+        ref: baseRef,
+        ...(spec === null
+          ? {}
+          : { spec: encodeURIComponent(JSON.stringify(spec)) }),
+        head: headTip === undefined ? [headRef] : [headRef, headTip],
+      },
+    },
+  );
+  const end = (answer: QueuePath.GroupAnswer, reason: string) =>
+    context.storage.transactionSync((): QueuePath.GroupAnswer => {
+      const receive = PacksSql.takeReceive(context.sql, id);
+      if (receive !== undefined)
+        PacksActor.expireReceive(context, receive, reason, Date.now());
+      return answer;
+    });
+  if (!r.ok) {
+    if (r.status >= 500) {
+      end({ ok: false, failed: r.message }, "engine unreachable");
+      throw new HttpError({
+        status: 503,
+        type: "unavailable",
+        message: r.message,
+      });
+    }
+    return end({ ok: false, failed: r.message }, "merge refused");
+  }
+  const out = r.value;
+  if (out.method === "up-to-date" || out.method === "fast-forward")
+    return end(
+      { ok: false, failed: "the head is already in the base" },
+      "nothing to merge",
+    );
+  if (out.conflicts.length > 0 && out.pack === undefined)
+    return end(
+      { ok: false, conflict: out.conflicts.slice(0, MAX_CONFLICT_PATHS) },
+      "conflicts",
+    );
+  if (out.method !== ask.method)
+    return end(
+      {
+        ok: false,
+        failed:
+          "merge method " + ask.method + " is not supported by this engine yet",
+      },
+      "method unsupported",
+    );
+  const pack =
+    out.pack === undefined || out.pack.objects === 0 ? null : out.pack;
+  const judged = await PushHooksWrite.judgeWrite(access, {
+    ref: baseRef,
+    old: ask.onto,
+    new: out.oid,
+    // As the enqueuer, never as admin: a change to the hooks never goes through the queue.
+    admin: false,
+    hooksGranted: false,
+    adminOnly:
+      "a change to .githost/ doesn't go through the merge queue: an admin merges it",
+    pack: pack === null ? null : key,
+    given: out.hooks ?? null,
+  });
+  if ("refused" in judged)
+    return end(
+      { ok: false, refused: "hooks", lines: judged.refused.split("\n") },
+      "hooks refused",
+    );
+  return context.storage.transactionSync((): QueuePath.GroupAnswer => {
+    const { sql } = context;
+    const at = Date.now();
+    const receive = PacksSql.takeReceive(sql, id);
+    if (receive === undefined)
+      return { ok: false, failed: "the group's build took too long" };
+    if (pack === null) {
+      PacksSql.insertGarbage(sql, receive.packKey, "no pack written", at);
+      PacksActor.enqueueSettle(context, receive, 0);
+    } else {
+      PacksSql.insert(
+        sql,
+        {
+          key: receive.packKey,
+          objects: pack.objects,
+          bytes: pack.bytes,
+          duplicates: 1,
+          agent: String(by),
+          cut: null,
+          merged: null,
+        },
+        null,
+        at,
+      );
+      JobsOps.noteInsert(sql, at);
+      PacksActor.enqueueSettle(context, receive, pack.bytes);
+    }
+    // The runs are the base's push hooks for this merge, recorded with the group they judged.
+    PushHooksWrite.commitWrite(access, judged.verdict, true, at);
+    return { ok: true, oid: out.oid };
+  });
+}
+
+/**
+ * The enqueuer as can() answers now, kept for the landing's apply (the same step, the next
+ * transaction): by pull and group head.
+ */
+const landing = new Map<string, Issues.Acting>();
+const landingKey = (ask: QueuePath.LandAsk): string =>
+  String(ask.number) + " " + ask.groupHead;
+
+/**
+ * A landing's prepare: the enqueuer may still merge into the base (can() pulls:merge, 1) and their
+ * path grants cover the pull's changes (forks/lend and the dry run, ≤2, only when path-limited).
+ */
+async function queuePrepareLand(
+  access: Repo.ContextAccess,
+  ask: QueuePath.LandAsk,
+): Promise<QueuePath.LandVerdict> {
+  let answer: Awaited<ReturnType<typeof canStill>>;
+  try {
+    answer = await canStill(access, ask.by, "pulls:merge", {
+      ref: fullRef(ask.base),
+    });
+  } catch (error) {
+    if (!(error instanceof HttpError) || error.status >= 500) throw error;
+    return { ok: false, refused: "merge", reason: error.message };
+  }
+  const paths = await queuePathsRefusal(access, answer.paths, ask.number);
+  if (paths !== null) {
+    if (paths.type === "paths")
+      return { ok: false, refused: "paths", reason: paths.message };
+    throw new HttpError({
+      status: 503,
+      type: "unavailable",
+      message: paths.message,
+    });
+  }
+  const acting = actingOf(access, answer);
+  landing.set(landingKey(ask), acting);
+  return { ok: true, acting, bypass: answer.bypass !== null };
+}
+
+/**
+ * A landing's apply, inside the queue's transaction: the base from the group's base to its head
+ * (RefsOps.apply, the one door), the pull merged as the enqueuer, its head deleted when the
+ * repository says so. "moved" when the base isn't at the group's base.
+ */
+function queueApplyLand(
+  access: Repo.ContextAccess,
+  ask: QueuePath.LandAsk,
+): "ok" | "moved" {
+  const { sql } = access.context;
+  const now = Date.now();
+  const acting = landing.get(landingKey(ask));
+  landing.delete(landingKey(ask));
+  if (acting === undefined) return "moved";
+  const write: Refs.Write = {
+    // Their act as queuePrepareLand judged it, named as they are now.
+    act: { ...acting.act, login: login ?? acting.act.login },
+    reason: "queue",
+    session: null,
+    chain: [],
+  };
+  const [result] = RefsOps.apply(
+    access,
+    [
+      {
+        name: fullRef(ask.base),
+        old: ask.groupBase,
+        new: ask.groupHead,
+        forced: false,
+      },
+    ],
+    write,
+    now,
+    true,
+  );
+  if (result?.ok !== true) return "moved";
+  ProvenanceSql.recordCommits(
+    sql,
+    [ask.groupHead],
+    write,
+    RefsSql.lastLogSeq(sql),
+    now,
+    "push",
+    fullRef(ask.base),
+  );
+  const pull = PullsSql.selectRow(sql, ask.number);
+  PullsOps.recordMerged(access, acting, ask.number, {
+    at: now,
+    by: ask.enqueuer,
+    oid: ask.groupHead,
+    method: ask.method,
+  });
+  if (pull !== undefined && pull.headRepoId === access.context.entity.repoId)
+    RefsOps.deleteMergedHead(
+      access,
+      write,
+      { ref: pull.headRef, oid: ask.head },
+      now,
+    );
+  return "ok";
+}
+
+/** The queue's own refs (gh-readonly-queue/…), written as the enqueuer: no hooks, never kept. */
+function queueWriteRefs(
+  access: Repo.ContextAccess,
+  writes: readonly QueuePath.RefWrite[],
+  by: Repo.Actor,
+): void {
+  if (writes.length === 0) return;
+  const results = RefsOps.apply(
+    access,
+    writes.map((w) => ({
+      name: w.ref,
+      old: w.old ?? ZERO_OID,
+      new: w.new ?? ZERO_OID,
+      forced: true,
+    })),
+    {
+      by,
+      kind: by.ownerId === null ? "user" : "agent",
+      reason: "queue",
+      session: null,
+      chain: [],
+    },
+    Date.now(),
+    true,
+  );
+  const failed = results.find((r) => !r.ok);
+  if (failed !== undefined && !failed.ok)
+    throw new Error("the queue's ref write was refused: " + failed.reason);
+}
+
 export type { MergeAs as As };
 export {
+  queueApplyLand,
+  queueGroup,
+  queuePrepareLand,
+  queueWriteRefs,
   identityOf,
   mergePull as merge,
   noreplyHost,

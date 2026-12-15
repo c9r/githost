@@ -1,11 +1,12 @@
-// What the merge queue needs of plat-actors' MergePath and refs ops, as one interface (settled with
-// plat-actors, 2026-12-14), so the queue's steps are tested with fakes and the Domain wires the real
-// thing when it lands. Until then `unwiredPath` answers every build as failed (so an entry leaves
-// after its attempts, plainly) and refuses every landing: nothing merges half-way.
+// What the merge queue needs of MergePath and refs ops, as one interface (settled with plat-actors,
+// 2026-12-14), so the queue's steps are tested with fakes. `domainPath` is the real one
+// (merge-path.ts's queue functions); `unwiredPath` answers every build as failed and refuses every
+// landing, for tests that want nothing to merge.
 import type * as Acts from "../acts/acts.ts";
 import type * as Issues from "../issues/issues.ts";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as MergePath from "../merge/merge-path.ts";
 
 /** Build a group: `head` merged onto `onto` as a new commit (never a fast-forward), as `by`, its enqueuer. */
 interface GroupAsk {
@@ -102,8 +103,15 @@ const unwiredPath: QueuePath = {
   },
 };
 
-/** The Domain's MergePath for the queue: plat-actors' once it lands. */
-const domainPath: QueuePath = unwiredPath;
+/** The Domain's MergePath for the queue (merge-path.ts): the engine's merge, then RefsOps.apply. */
+const domainPath: QueuePath = {
+  group: (access, ask) => MergePath.queueGroup(access, ask),
+  prepareLand: (access, ask) => MergePath.queuePrepareLand(access, ask),
+  applyLand: (access, ask) => MergePath.queueApplyLand(access, ask),
+  writeRefs: (access, writes, by) => {
+    MergePath.queueWriteRefs(access, writes, by);
+  },
+};
 
 export type {
   GroupAsk,
