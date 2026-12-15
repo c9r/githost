@@ -46,6 +46,8 @@ const start = {
     goalSetBy: ACCOUNTS.person,
     goalVersion: 0,
     endedBy: null,
+    wokenBy: null,
+    wokenAt: null,
     kept: null,
     guide: null,
   },

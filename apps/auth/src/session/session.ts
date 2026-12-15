@@ -91,6 +91,9 @@ interface SessionView {
   readonly goalSetBy: number;
   readonly goalVersion: number;
   readonly endedBy: number | null;
+  /** Who last woke it, and when ("Woken by …"); null until something does. */
+  readonly wokenBy: number | null;
+  readonly wokenAt: number | null;
   readonly kept: readonly Inbound.KeptWork[] | null;
   readonly guide: SessionGuide | null;
 }
@@ -381,6 +384,8 @@ type SessionRow = {
   readonly goalSetBy: number;
   readonly goalVersion: number;
   readonly endedBy: number | null;
+  readonly wokenBy: number | null;
+  readonly wokenAt: number | null;
   readonly kept: string | null;
   readonly lastMoveSeq: number;
   readonly gRole: string | null;
@@ -548,6 +553,8 @@ function fromSessionRow(row: SessionRow): SessionVal {
     goalSetBy: row.goalSetBy,
     goalVersion: row.goalVersion,
     endedBy: row.endedBy,
+    wokenBy: row.wokenBy,
+    wokenAt: row.wokenAt,
     kept: row.kept === null ? null : decodeKept(row.kept),
     guide: guideOfRow(row),
     lastMoveSeq: row.lastMoveSeq,
@@ -580,6 +587,8 @@ function viewOfSession(session: SessionVal): SessionView {
     goalSetBy: session.goalSetBy,
     goalVersion: session.goalVersion,
     endedBy: session.endedBy,
+    wokenBy: session.wokenBy,
+    wokenAt: session.wokenAt,
     kept: session.kept,
     guide: session.guide,
   };

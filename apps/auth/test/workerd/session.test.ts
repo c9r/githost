@@ -671,6 +671,7 @@ describe("goal and role", () => {
     expect((await jobs()).at(-1)).toMatchObject({
       spec: { kind: "wake", session: id, by: "mona" },
     });
+    expect(await newest()).toMatchObject({ wokenBy: ACCOUNTS.person });
     // Running: read at its next turn, no wake.
     await move(moveOf(id, 2, "running"));
     const count = (await jobs()).length;
@@ -930,6 +931,8 @@ describe("the wake check", () => {
       ownerId: ACCOUNTS.person,
       agent: { login: "mona/scout" },
     });
+    // The session says who woke it ("Woken by …").
+    expect(await newest()).toMatchObject({ wokenBy: ACCOUNTS.person });
     // Its own deliveries wake nothing.
     expect(await wakeCheck({ authors: [AGENT] })).toEqual({
       wake: false,
@@ -946,6 +949,8 @@ describe("the wake check", () => {
         asked: { id: stranger, chain: [], ownerId: null },
       }),
     ).toEqual({ wake: false, why: "not-trusted" });
+    // Refused or asked about: who woke it last stands.
+    expect(await newest()).toMatchObject({ wokenBy: ACCOUNTS.person });
     // Below the agent, by its chain.
     expect(
       await wakeCheck({
@@ -953,6 +958,10 @@ describe("the wake check", () => {
         asked: { id: stranger, chain: [AGENT, ACCOUNTS.person], ownerId: null },
       }),
     ).toMatchObject({ wake: true, ask: null });
+    expect(await newest()).toMatchObject({
+      wokenBy: stranger,
+      wokenAt: expect.any(Number) as unknown,
+    });
     // A message from under the same root.
     expect(
       await wakeCheck({

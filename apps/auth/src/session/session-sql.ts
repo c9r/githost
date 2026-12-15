@@ -18,7 +18,7 @@ const sessionMigrations: readonly Migration[] = [
 const COLUMNS =
   "accountId, id, runner, runnerOwnerId, harness, state, since, startedAt, startedBy, goal, " +
   "message, renews, resumes, resumed, freshWhy, nativeId, workdir, endedAt, endedWhy, unheardAt, " +
-  "goalSetAt, goalSetBy, goalVersion, endedBy, kept, lastMoveSeq";
+  "goalSetAt, goalSetBy, goalVersion, endedBy, wokenBy, wokenAt, kept, lastMoveSeq";
 
 /** A session row with its guide's columns: the one SELECT every read shares. */
 const SELECT =
@@ -118,7 +118,7 @@ function insertSession(
       "INSERT INTO Session (" +
         COLUMNS +
         ") VALUES (?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, " +
-        "NULL, NULL, ?, ?, 0, NULL, NULL, 0) RETURNING id",
+        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0) RETURNING id",
       def.accountId,
       def.id,
       def.runner,
@@ -289,6 +289,27 @@ function markUnheard(sql: SqlStorage, ref: Session.Ref, now: number): boolean {
       .exec(
         "UPDATE Session SET unheardAt = ? WHERE accountId = ? AND id = ? AND state = 'running' " +
           "AND unheardAt IS NULL RETURNING id",
+        now,
+        ref.accountId,
+        ref.id,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** Something woke it: `by` at `now` ("Woken by …"). True when the live session took it. */
+function markWoken(
+  sql: SqlStorage,
+  ref: Session.Ref,
+  by: number,
+  now: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE Session SET wokenBy = ?, wokenAt = ? WHERE accountId = ? AND id = ? " +
+          "AND state IN ('running', 'asleep') RETURNING id",
+        by,
         now,
         ref.accountId,
         ref.id,
@@ -669,6 +690,7 @@ export {
   listSessions as list,
   markHeard,
   markListed,
+  markWoken,
   markUnheard,
   moveSession as move,
   noteHeard,
