@@ -2,6 +2,7 @@
 // sign-in page shows, the administrators' settings, invitations, and a person's linked identities.
 // The fronts call them with a service claim naming the person (`for`); an administrator's route
 // asks that person's own Account whether they're one (the seal never says), then reads or writes D1.
+import * as PlanConfig from "../plan/plan-config.ts";
 import { Conflict, Refused, reads } from "@githost/directory/d1";
 import { isUpgrading } from "../error-response.ts";
 import { accountByLogin, type DirectoryAccount } from "@githost/directory/read";
@@ -85,9 +86,8 @@ async function getInfo(access: SignInAccess): Promise<Response> {
     join: settings.join,
     providers: providerList(access.env),
     claimOpen: settings.claimed === null,
-    // Plans and billing come with the plan aspect.
-    plans: null,
-    billing: false,
+    plans: PlanConfig.publicPlans(access.env),
+    billing: (access.env.STRIPE_SECRET_KEY ?? "") !== "",
   };
   return AccountOps.json(info);
 }
