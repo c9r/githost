@@ -236,6 +236,8 @@ interface TreeAdopted {
 /** POST /tree/children, at the creator's object. */
 interface TreeChildBody {
   readonly childId: number;
+  /** The creator's grant version the child's grant was checked against (TreeMaking); absent: none was. */
+  readonly grantVersion?: number | undefined;
 }
 
 /**
@@ -466,6 +468,7 @@ export type {
   TreeChildBody as ChildBody,
   TreeMakingBody as MakingBody,
   TreeMaking as Making,
+  AgentsGrantBody as NarrowBody,
   TreeRevoked as Revoked,
   TreeRestored as Restored,
   TreeListedMark as ListedMark,

@@ -42,6 +42,16 @@ async function postRechain(
   return new Response(null, { status: 204 });
 }
 
+/** POST /tree/narrow: the creator's grant narrowed; this agent keeps what lies within it. */
+async function postNarrow(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = TreeOps.parseNarrow(await AccountOps.readJson(request));
+  await TreeOps.narrow(access, body, Date.now());
+  return new Response(null, { status: 204 });
+}
+
 /** PUT /creator: adopt the agent (TreeOps.adopt). */
 async function putCreator(
   access: Account.ContextAccess,
@@ -71,7 +81,19 @@ async function postChild(
     childId <= 0
   )
     throw invalidChild();
-  TreeOps.addChild(access, childId, Date.now());
+  const version = AccountOps.isRecord(body) ? body["grantVersion"] : undefined;
+  if (
+    version !== undefined &&
+    (typeof version !== "number" ||
+      !Number.isSafeInteger(version) ||
+      version < 0)
+  )
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "grantVersion: a grant's version, or absent",
+    });
+  TreeOps.addChild(access, { childId, grantVersion: version }, Date.now());
   return new Response(null, { status: 204 });
 }
 
@@ -116,6 +138,7 @@ export {
   deleteMaking,
   postChild,
   postMaking,
+  postNarrow,
   postRechain,
   postRestore,
   postRetire,

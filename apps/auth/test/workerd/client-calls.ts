@@ -314,6 +314,14 @@ const CALLS = {
     const ref = refOf(f);
     return AgentsClient.startMaking(access, ref, f.body);
   },
+  "POST /tree/narrow": (
+    f: Fixture<Agents.NarrowBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.narrowAgent(access, ref, f.body);
+  },
   "DELETE /tree/making/:id": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);

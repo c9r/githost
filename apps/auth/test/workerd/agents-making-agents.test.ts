@@ -21,6 +21,7 @@ import {
   makeWorld,
   principalSeal,
   runnerSeal,
+  serviceSeal,
   stubOf,
 } from "./replay.ts";
 
@@ -304,6 +305,83 @@ describe("an agent makes an agent", () => {
       "/agents/lead",
     );
     expect(field(late.body, "revoked")).toBe(true);
+  });
+});
+
+describe("narrowing an agent that made agents", () => {
+  const NARROW: Agents.Grant = {
+    ...GRANT,
+    scopes: { contents: "read" },
+    repos: [502],
+  };
+  const grantOf = (id: number) =>
+    within(id, (c) => AgentsSql.selectGrant(c.sql, id));
+  const narrowTo = async (id: number, grant: Agents.Grant) =>
+    await send(id, await principalSeal("person", "session"), "PUT", "/grant", {
+      grant,
+    });
+
+  it("reaches its child and grandchild, each keeping only what lies within it", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", GRANT)));
+    const helper = madeOf(await makes(worker, body("helper", READ)));
+    expect((await narrowTo(maker.id, NARROW)).status).toBe(200);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect(await grantOf(worker.id)).toEqual({ version: 1, grant: NARROW });
+    await runDurableObjectAlarm(stub(worker.id));
+    // The helper had 501 alone, which its lead no longer reaches.
+    expect(await grantOf(helper.id)).toEqual({
+      version: 1,
+      grant: { ...READ, repos: [] },
+    });
+    // Nothing is left to do: the same grant again leaves them as they are.
+    expect((await narrowTo(maker.id, NARROW)).status).toBe(200);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect((await grantOf(worker.id))?.version).toBe(1);
+  });
+
+  it("leaves no access, never every path, when no path is left", async () => {
+    await world();
+    const both = { ...GRANT, paths: ["src/", "docs/"] };
+    const maker = await lead(both);
+    const worker = madeOf(
+      await makes(maker, body("worker", { ...GRANT, paths: ["src/"] })),
+    );
+    expect(
+      (await narrowTo(maker.id, { ...GRANT, paths: ["docs/"] })).status,
+    ).toBe(200);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect((await grantOf(worker.id))?.grant).toMatchObject({
+      scopes: {},
+      repos: [],
+    });
+  });
+
+  it("reaches a child whose grant was checked before the narrowing and arrived after", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", GRANT)));
+    // As if the narrowing ran, and found no account, while the worker was being made.
+    await within(maker.id, (c) =>
+      AgentsSql.upsertGrant(c.sql, maker.id, { version: 1, grant: NARROW }),
+    );
+    const told = async (grantVersion: number) =>
+      (
+        await send(
+          maker.id,
+          await serviceSeal("auth", "tree", { for: maker.id }),
+          "POST",
+          "/tree/children",
+          { childId: worker.id, grantVersion },
+        )
+      ).status;
+    expect(await told(1)).toBe(204);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect((await grantOf(worker.id))?.grant).toEqual(GRANT);
+    expect(await told(0)).toBe(204);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect((await grantOf(worker.id))?.grant).toEqual(NARROW);
   });
 });
 

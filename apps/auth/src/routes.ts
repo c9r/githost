@@ -331,6 +331,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "tree",
     method: "POST",
+    path: "/tree/narrow",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 1,
+    summary:
+      "At an agent whose creator's grant narrowed (auth `tree`, for that creator): its own grant becomes what lies within it, at the next version, delivered to its home Tenant (1), and the agents it made hear it from its queue. 403 from anyone but its creator. Told again, it changes nothing.",
+  },
+  {
+    aspect: "tree",
+    method: "POST",
     path: "/tree/making",
     accepts: [service(["auth"], "tree")],
     subrequests: 6,
@@ -811,6 +820,7 @@ const NARROWING: readonly {
   readonly path: string;
 }[] = [
   { method: "PUT", path: "/grant" },
+  { method: "POST", path: "/tree/narrow" },
   { method: "DELETE", path: "/tokens/:tokenId" },
   { method: "POST", path: "/tokens/:tokenId/rotate" },
   { method: "POST", path: "/tokens/made-by" },

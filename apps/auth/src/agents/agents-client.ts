@@ -226,6 +226,17 @@ async function cancelMaking(
   );
 }
 
+/** `POST /tree/narrow`: a creator's narrower grant reaches the child (auth `tree`, for the creator). */
+async function narrowAgent(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Agents.NarrowBody,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/tree/narrow", {
+    json: body,
+  });
+}
+
 /** `POST /tree/rechain`: a retiring creator moves its child up (auth `tree`, for the creator). */
 async function rechainAgent(
   access: Client.AccountAccess,
@@ -275,6 +286,7 @@ export {
   listAgents,
   revokeAccount,
   markAgentListed,
+  narrowAgent,
   rechainAgent,
   restoreAgent,
   retireAgent,

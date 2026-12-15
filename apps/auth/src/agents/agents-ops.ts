@@ -27,6 +27,7 @@ import { signService } from "../sign.ts";
 import * as Session from "../session/session.ts";
 import * as SessionSql from "../session/session-sql.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
+import * as TreeOps from "../tree/tree-ops.ts";
 import * as TreeSql from "../tree/tree-sql.ts";
 import * as AgentsClient from "./agents-client.ts";
 import * as AgentsSql from "./agents-sql.ts";
@@ -93,6 +94,50 @@ function excessOf(current: Agents.Grant | null, next: Agents.Grant): string[] {
 function sameGrant(a: Agents.Grant | null, b: Agents.Grant | null): boolean {
   if (a === null || b === null) return a === b;
   return excessOf(a, b).length === 0 && excessOf(b, a).length === 0;
+}
+
+/** The entries two lists share, null in either being "every". */
+function shared(
+  a: readonly string[] | null,
+  b: readonly string[] | null,
+): readonly string[] | null {
+  if (a === null) return b;
+  return b === null ? a : a.filter((entry) => b.includes(entry));
+}
+
+/**
+ * What `own` allows within `above` (its creator's): what a child keeps when its creator's grant
+ * narrows. With no path left it's no access at all: a grant can't say "no path", and leaving
+ * `paths` out would say every one.
+ */
+function withinGrant(
+  own: Agents.Grant | null,
+  above: Agents.Grant,
+): Agents.Grant {
+  if (own === null) return above;
+  const scopes: Record<string, "read" | "write"> = {};
+  for (const [name, level] of Object.entries(own.scopes)) {
+    const most = above.scopes[name];
+    if (most !== undefined) scopes[name] = most === "read" ? "read" : level;
+  }
+  const aboveRepos = above.repos;
+  const paths = shared(own.paths, above.paths);
+  if (paths?.length === 0) return Agents.EMPTY_GRANT;
+  return {
+    scopes,
+    repos:
+      own.repos === "all"
+        ? aboveRepos
+        : aboveRepos === "all"
+          ? own.repos
+          : own.repos.filter((id) => aboveRepos.includes(id)),
+    refs: shared(own.refs, above.refs),
+    paths,
+    expiresAt:
+      own.expiresAt === null || above.expiresAt === null
+        ? (own.expiresAt ?? above.expiresAt)
+        : Math.min(own.expiresAt, above.expiresAt),
+  };
 }
 
 /**
@@ -222,7 +267,10 @@ async function setRestoredGrant(
   return await writeGrant(access, current.version, body.grant, now);
 }
 
-/** A grant written at the next version, its fact recorded and delivered to the home Tenant. */
+/**
+ * A grant written at the next version, its fact recorded and delivered to the home Tenant. The agents
+ * it made keep only what lies within it: told from its queue, a page a step (tree-ops narrowPage).
+ */
 async function writeGrant(
   access: Account.ContextAccess,
   version: number,
@@ -231,20 +279,24 @@ async function writeGrant(
 ): Promise<Agents.GrantView> {
   const { context } = access;
   const { sql, entity } = context;
-  const view = AgentsSql.upsertGrant(sql, entity.accountId, {
-    version: version + 1,
-    grant,
+  const view = context.storage.transactionSync(() => {
+    const view = AgentsSql.upsertGrant(sql, entity.accountId, {
+      version: version + 1,
+      grant,
+    });
+    StreamOps.record(
+      context,
+      {
+        type: "account/grant",
+        accountId: entity.accountId,
+        version: view.version,
+        grant: homeGrant(entity, view.grant),
+      },
+      now,
+    );
+    TreeOps.queueNarrow(context, 0, now);
+    return view;
   });
-  StreamOps.record(
-    context,
-    {
-      type: "account/grant",
-      accountId: entity.accountId,
-      version: view.version,
-      grant: homeGrant(entity, view.grant),
-    },
-    now,
-  );
   await deliverGrantChange(access, "The grant is saved");
   return view;
 }
@@ -752,14 +804,13 @@ async function startMaking(
   makerId: number,
   body: Agents.MakingBody,
   inserted: boolean,
-): Promise<readonly number[]> {
+): Promise<Agents.Making> {
   try {
-    const making = await AgentsClient.startMaking(
+    return await AgentsClient.startMaking(
       await makerAccess(access, makerId),
       { accountId: makerId },
       body,
     );
-    return making.chain;
   } catch (error) {
     if (inserted && isRefusal(error))
       AgentsSql.deleteUnmade(access.context.sql, body.childId);
@@ -826,15 +877,16 @@ async function makeOwned(
   }
   const agentRef: Account.Ref = { accountId: held.accountId };
   let { chain } = lineage;
+  let grantVersion: number | undefined;
   if (by === "agent") {
     if (body.grant === null)
       throw new Error("an agent's child without a grant");
-    chain = await startMaking(
+    ({ chain, grantVersion } = await startMaking(
       access,
       creatorId,
       { childId: held.accountId, grant: body.grant, budget: body.budget },
       inserted,
-    );
+    ));
   }
   const construct = await signService({
     keys: context.env.SERVICE_KEYS,
@@ -904,12 +956,12 @@ async function makeOwned(
     : null;
   // Its creator records the child a revoke reaches it through: here when the creator is the owner,
   // else at the creator's own Account (1), before it counts as made. An agent's maker recorded it
-  // already: told again now it exists, a revoke that ran meanwhile reaches it.
+  // already: told again now it exists, a revoke that ran, or a grant that narrowed, meanwhile reaches it.
   if (creatorId !== owner.accountId)
     await AgentsClient.addChild(
       await makerAccess(access, creatorId),
       { accountId: creatorId },
-      { childId: held.accountId },
+      { childId: held.accountId, grantVersion },
     );
   // Made: it counts among the owner's agents.
   const made = context.storage.transactionSync(() => {
@@ -1237,5 +1289,8 @@ export {
   parseGrant,
   parseGrantBody,
   sealGrantVersion,
+  sameGrant,
   setGrant,
+  withinGrant,
+  writeGrant,
 };
