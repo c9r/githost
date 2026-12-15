@@ -1,5 +1,6 @@
 // A role's guide as it's assembled (src/guide/guide.ts): `.githost/config` parsed as config.rs
-// parses it, the roles folder it names, CLAUDE.md's imports, and the cut at GUIDE_MAX on a line.
+// parses it, the roles folder and the transcripts it says, CLAUDE.md's imports, and the cut at
+// GUIDE_MAX on a line.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -9,6 +10,7 @@ import {
   importsOf,
   parseConfig,
   rolesOf,
+  transcriptsOf,
 } from "../src/guide/guide.ts";
 import { PLATFORM_GUIDE } from "../src/guide/platform-guide.ts";
 
@@ -51,6 +53,33 @@ void describe("the config", () => {
     for (const bad of ["roles: ../up\n", "roles: /abs\n", "roles: [a, b]\n"])
       assert.equal(rolesOf(parseConfig(bad)), "roles", bad);
     assert.equal(rolesOf(parseConfig("roles: a\nroles: b\n")), "roles");
+  });
+});
+
+void describe("transcripts", () => {
+  void it("are kept unless `transcripts: off`, for `transcripts_days` whole days at most 3650", () => {
+    const of = (text: string) => transcriptsOf(parseConfig(text));
+    assert.deepEqual(transcriptsOf({ keys: {} }), { keep: true, days: null });
+    assert.deepEqual(of("transcripts: off\n"), { keep: false, days: null });
+    assert.deepEqual(of("transcripts: keep\ntranscripts_days: 7\n"), {
+      keep: true,
+      days: 7,
+    });
+    assert.deepEqual(of("transcripts_days: '30'\n"), { keep: true, days: 30 });
+    assert.deepEqual(of("transcripts_days: 99999\n"), {
+      keep: true,
+      days: 3650,
+    });
+    for (const bad of ["0", "-1", "1.5", "soon"])
+      assert.deepEqual(of("transcripts_days: " + bad + "\n"), {
+        keep: true,
+        days: null,
+      });
+    // A config that doesn't parse says nothing, `off` included.
+    assert.deepEqual(of("transcripts: off\ntranscripts: off\n"), {
+      keep: true,
+      days: null,
+    });
   });
 });
 

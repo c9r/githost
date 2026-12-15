@@ -5,7 +5,9 @@
 //
 // A role's guide is at most 2 calls, whatever the files: the program's tip with its config, the
 // role's file under `roles/` and CLAUDE.md; then, at the commit that answered, the role's file
-// when the config keeps roles elsewhere and CLAUDE.md's imports, if either is wanted.
+// when the config keeps roles elsewhere and CLAUDE.md's imports, if either is wanted. A goal
+// repository's transcripts config is 1 call (none when it's the program, whose config the guide's
+// first call read).
 import { HttpError } from "@githost/lib/http-error";
 import { read as readCode } from "@githost/repo/code-client";
 import type { CodeFailed, Refused, SurfaceAccess } from "@githost/repo/packs";
@@ -144,5 +146,21 @@ async function readGuide(
   return { guide, config };
 }
 
+/**
+ * How `repo`'s sessions' transcripts are kept, as its config at its tip says (1 call). A repository
+ * the agent can't read, an empty one, or one without a config says nothing: githost's default.
+ */
+async function readTranscripts(
+  code: SurfaceAccess,
+  repo: string,
+): Promise<Guide.Transcripts> {
+  const out = await readFiles(code, repo, undefined, [Guide.CONFIG_PATH]);
+  return Guide.transcriptsOf(
+    Guide.configOf(
+      "files" in out ? (out.files.get(Guide.CONFIG_PATH) ?? null) : null,
+    ),
+  );
+}
+
 export type { GuideAsk as Ask, GuideOfRole as OfRole };
-export { codeAccess, readGuide };
+export { codeAccess, readGuide, readTranscripts };

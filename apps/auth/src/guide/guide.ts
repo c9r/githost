@@ -6,8 +6,10 @@
 // with its `@path` imports read one level deep (at most MAX_IMPORTS). At most GUIDE_MAX bytes; a
 // longer one is cut on a line, saying so at the cut. Ported from the gateway's src/runners/guide.ts.
 //
-// The roles folder is `.githost/config`'s. The gateway read it from its record's stored parse
-// (record.ts rolesConfig); here the file is read with the role and parsed as
+// A goal repository's `.githost/config` says how its sessions' transcripts are kept: `transcripts:
+// keep|off` (keep without one) and `transcripts_days: <n>` (githost's default without one); a
+// program's says where its roles are (`roles:`). The gateway read these from its record's stored
+// parse (record.ts transcriptsConfig, rolesConfig); here the file is read, and parsed as
 // crates/engine/src/config.rs does.
 import { PLATFORM_GUIDE } from "./platform-guide.ts";
 
@@ -15,6 +17,8 @@ import { PLATFORM_GUIDE } from "./platform-guide.ts";
 const GUIDE_MAX = 64 * 1024;
 /** Most CLAUDE.md imports read. */
 const MAX_IMPORTS = 4;
+/** Most days a transcript is kept, whatever a config says. */
+const MAX_TRANSCRIPT_DAYS = 3650;
 
 /** The repository config's path. */
 const CONFIG_PATH = ".githost/config";
@@ -33,6 +37,12 @@ interface GuideRead {
   readonly cut: boolean;
   /** The files it was assembled from, in order. */
   readonly files: readonly string[];
+}
+
+/** How a repository's sessions' transcripts are kept: `days` null for githost's default. */
+interface GuideTranscripts {
+  readonly keep: boolean;
+  readonly days: number | null;
 }
 
 /** What `.githost/config` says, as config.rs parses it: its keys, or the line that didn't parse. */
@@ -190,6 +200,28 @@ function rolesOf(config: GuideConfig): string {
     : "roles";
 }
 
+/**
+ * How the config keeps its sessions' transcripts (record.ts transcriptsConfig): kept unless
+ * `transcripts: off`; `transcripts_days` a whole number of days, at most MAX_TRANSCRIPT_DAYS, else
+ * githost's default. A config that doesn't parse says nothing. The parse gives strings, so the days
+ * are read from one (the gateway's check for a number never matched what config.rs gives).
+ */
+function transcriptsOf(config: GuideConfig): GuideTranscripts {
+  if ("error" in config) return { keep: true, days: null };
+  const days = config.keys["transcripts_days"];
+  const n =
+    typeof days === "number"
+      ? days
+      : typeof days === "string" && /^\d{1,9}$/.test(days.trim())
+        ? Number(days.trim())
+        : NaN;
+  return {
+    keep: config.keys["transcripts"] !== "off",
+    days:
+      Number.isInteger(n) && n > 0 ? Math.min(n, MAX_TRANSCRIPT_DAYS) : null,
+  };
+}
+
 /** A file's text, or null for none (a config not there says nothing). */
 function configOf(text: string | null): GuideConfig {
   return text === null ? { keys: {} } : parseConfig(text);
@@ -294,7 +326,12 @@ function assemble(parts: GuideParts): GuideRead {
   };
 }
 
-export type { GuideConfig as Config, GuideParts as Parts, GuideRead as Read };
+export type {
+  GuideConfig as Config,
+  GuideParts as Parts,
+  GuideRead as Read,
+  GuideTranscripts as Transcripts,
+};
 export {
   CLAUDE_PATH,
   CONFIG_PATH,
@@ -306,4 +343,5 @@ export {
   importsOf,
   parseConfig,
   rolesOf,
+  transcriptsOf,
 };

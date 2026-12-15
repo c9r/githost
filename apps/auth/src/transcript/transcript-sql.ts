@@ -33,6 +33,30 @@ function selectTranscript(
     .toArray()[0];
 }
 
+/**
+ * A new session's transcript, kept `keepDays` after its session ends (0: none at all, its
+ * repository's `transcripts: off`); nothing for null, githost's default, which no row says too.
+ * The gateway's TranscriptsSql.begin.
+ */
+function beginTranscript(
+  sql: SqlStorage,
+  ref: Transcript.Ref,
+  keepDays: number | null,
+): void {
+  if (keepDays === null) return;
+  sql
+    .exec(
+      "INSERT INTO Transcript (" +
+        COLUMNS +
+        ") VALUES (?, ?, 0, 0, 0, NULL, ?, 0) ON CONFLICT (accountId, session) DO NOTHING " +
+        "RETURNING session",
+      ref.accountId,
+      ref.session,
+      keepDays,
+    )
+    .toArray();
+}
+
 /** A key to delete from R2 once `after` passes. */
 function markGone(
   sql: SqlStorage,
@@ -509,6 +533,7 @@ function deleteRetention(sql: SqlStorage, accountId: number): void {
 export {
   transcriptMigrations as migrations,
   appendPart,
+  beginTranscript as begin,
   clearMerge,
   markMerge,
   selectMergeDue,

@@ -33,6 +33,9 @@ import * as Session from "../../src/session/session.ts";
 import * as SessionOps from "../../src/session/session-ops.ts";
 import * as SessionQueue from "../../src/session/session-queue.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
+import * as Transcript from "../../src/transcript/transcript.ts";
+import * as TranscriptSql from "../../src/transcript/transcript-sql.ts";
+import * as UsageSql from "../../src/usage/usage-sql.ts";
 import { REPO_FILES } from "../fixtures/repo-files.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import {
@@ -882,8 +885,9 @@ describe("a role's guide", () => {
     expect(
       guide.endsWith("# The program\n\nWrite plainly.\n\nKeep the record.\n"),
     ).toBe(true);
-    // Each read: auth's session claim on the agent's own seal, for this session, to repo.
-    expect(claims).toHaveLength(2);
+    // Each read (the program's two, the goal's config): auth's session claim on the agent's own
+    // seal, for this session, to repo.
+    expect(claims).toHaveLength(3);
     const keys = await importIssuerKeys(
       env.PRINCIPAL_PUBLIC_KEYS,
       env.SERVICE_PUBLIC_KEYS,
@@ -966,6 +970,70 @@ describe("a role's guide", () => {
     );
     expect(none).toMatchObject({ status: 422, body: { type: "no-role" } });
     expect(field(await newest(), "guide")).toMatchObject({ role: "scout" });
+  });
+});
+
+describe("a session's transcript", () => {
+  /** The transcript row a start began for `session`, if any. */
+  const transcriptOf = (session: string) =>
+    inAccount(AGENT, (context) =>
+      TranscriptSql.select(context.sql, { accountId: AGENT, session }),
+    );
+
+  it("keeps none when its goal's repository says `transcripts: off`: the runner uploads none", async () => {
+    await world();
+    const id = await started({ goal: { repo: "mona/crew", number: 1 } });
+    expect((await jobs()).at(-1)).toMatchObject({
+      spec: { kind: "start", session: id, transcripts: false },
+    });
+    const row = await transcriptOf(id);
+    expect(row).toMatchObject({ keepDays: 0, bytes: 0 });
+    if (row === undefined) throw new Error("no transcript");
+    expect(Transcript.check(row, 0, 10)).toEqual({ refused: "closed" });
+  });
+
+  it("keeps it the days its goal's repository says; a renew keeps them; no config is the default", async () => {
+    await world();
+    const first = await started({ goal: { repo: "mona/brief", number: 1 } });
+    expect(await transcriptOf(first)).toMatchObject({ keepDays: 7 });
+    expect(field((await jobs()).at(-1), "spec", "transcripts")).toBeUndefined();
+    await move(moveOf(first, 1, "running"));
+    const renew = await start({ fresh: true, goal: null });
+    expect(renew.status).toBe(201);
+    const second = text(renew.body, "id");
+    expect(await transcriptOf(second)).toMatchObject({ keepDays: 7 });
+    // A goal whose repository has no config: githost's default, no row until its runner appends.
+    await move(moveOf(second, 1, "running"));
+    const third = await start({
+      fresh: true,
+      goal: { repo: "mona/site", number: 7 },
+    });
+    expect(third.status).toBe(201);
+    expect(await transcriptOf(text(third.body, "id"))).toBeUndefined();
+  });
+
+  it("reads the goal's config with the guide when the goal is in the program", async () => {
+    await world();
+    const calls = await counted(await seal("person"), (a) =>
+      SessionOps.startSession(
+        a,
+        startBody({
+          goal: { repo: "mona/crew", path: "issues/next.md" },
+          role: { role: "lead", program: "mona/crew" },
+        }),
+        Date.now(),
+      ),
+    );
+    // The owner's pick, the program's two reads (its roles are in crew/), the runner: no third.
+    expect(calls).toEqual([
+      "a" + String(ACCOUNTS.person),
+      "repo",
+      "repo",
+      "rr1",
+    ]);
+    expect((await jobs()).at(-1)).toMatchObject({
+      spec: { transcripts: false },
+    });
   });
 });
 
@@ -1889,7 +1957,7 @@ async function counted(
 }
 
 describe("each route's calls, within its row", () => {
-  it("a site administrator's acts: its own Account's check, then the owner's pick, the program, the home and the runner", async () => {
+  it("a site administrator's acts: its own Account's check, then the owner's pick, the program and the goal's config, the home and the runner", async () => {
     await world();
     const admin = await seal("admin");
     const self = "a" + String(ACCOUNTS.admin);
@@ -1905,13 +1973,14 @@ describe("each route's calls, within its row", () => {
       [
         "POST /session",
         async (a) => {
-          // A role whose CLAUDE.md imports a note: the program's two reads.
+          // A role whose CLAUDE.md imports a note (the program's two reads), and a goal in
+          // another repository (its config).
           const role = { role: "lead", program: "mona/program" };
           id = (
             await SessionOps.startSession(a, startBody({ role }), Date.now())
           ).id;
         },
-        [self, owner, "repo", "repo", runner],
+        [self, owner, "repo", "repo", "repo", runner],
       ],
       [
         "PUT /session/goal",

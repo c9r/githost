@@ -11,7 +11,7 @@
 // call). Anyone else is answered 404, as if there were no such agent.
 //
 // Interleaving: the awaits are an administrator's check, the owner's pick, a role's guide read from
-// its program (the guide aspect, ≤ 2), a seal's signing, the RunnerQueue's enqueue, the home
+// its program and its goal repository's config (the guide aspect, ≤ 3), a seal's signing, the RunnerQueue's enqueue, the home
 // Tenant's grant delivery and the Inbox's asleep. After each, what a write rests on is read again,
 // and the writes run in one synchronous transaction. A start is recorded before its enqueue and
 // undone here when the enqueue fails (POST /session/undo is the same undo, for a start whose
@@ -40,13 +40,14 @@ import * as BudgetOps from "../budget/budget-ops.ts";
 import * as BudgetSpendOps from "../budget/budget-spend-ops.ts";
 import * as LedgerSql from "../budget/ledger-sql.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
-import type * as Guide from "../guide/guide.ts";
+import * as Guide from "../guide/guide.ts";
 import * as GuideOps from "../guide/guide-ops.ts";
 import * as RunnerClient from "../runner/runner-client.ts";
 import * as RunnerSql from "../runner/runner-sql.ts";
 import { signService } from "../sign.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import * as TranscriptOps from "../transcript/transcript-ops.ts";
+import * as TranscriptSql from "../transcript/transcript-sql.ts";
 import * as UsageSql from "../usage/usage-sql.ts";
 import * as Session from "./session.ts";
 import * as SessionClient from "./session-client.ts";
@@ -631,6 +632,10 @@ function writeGuide(
   });
 }
 
+/** Do two `owner/name`s name the same repository (names are case-insensitive)? */
+const sameRepo = (a: string, b: string): boolean =>
+  a.toLowerCase() === b.toLowerCase();
+
 /**
  * After an await, the live session is still the one a start found: none for a start, else the one
  * it renews (409 busy, or 404 no-session when that one is gone), as it stands now.
@@ -653,7 +658,9 @@ function requireStillLive(
  * same runner; `resume`: resume its last stopped session's conversation, on that runner, if it
  * can). Recorded here as starting, then queued on the runner; a failed enqueue is undone. Named no
  * runner and resuming or renewing none, the owner picks one (1 call). Its role (asked, or a renewed
- * session's) has its guide read from its program at its tip first (≤ 2 calls).
+ * session's) has its guide read from its program at its tip first (≤ 2 calls), and a goal given
+ * has its repository's config say how its transcript is kept (1 call, none when the goal is in the
+ * program): `transcripts: off` keeps none, and the runner uploads none.
  */
 async function startSession(
   access: Account.ContextAccess,
@@ -703,19 +710,37 @@ async function startSession(
   // A renew keeps its session's goal unless given one; a role likewise, read again.
   const goal = body.goal ?? renewed?.goal ?? null;
   const role = roleToRead(body.role, renewed);
-  const read =
-    role === null
+  const code =
+    role === null && body.goal === null
       ? null
-      : await GuideOps.readGuide(
-          await GuideOps.codeAccess(access, ref.id),
-          role,
-        );
-  if (read !== null) {
+      : await GuideOps.codeAccess(access, ref.id);
+  const read =
+    code === null || role === null
+      ? null
+      : await GuideOps.readGuide(code, role);
+  // Its transcript is kept as a goal given says (its repository's config: the program's, read with
+  // the guide, when the goal is there); a renew's as the session it renews was; else the default.
+  const transcripts =
+    code === null || body.goal === null
+      ? undefined
+      : read !== null && sameRepo(read.guide.program, body.goal.repo)
+        ? Guide.transcriptsOf(read.config)
+        : await GuideOps.readTranscripts(code, body.goal.repo);
+  if (code !== null) {
     // After the reads, as after the pick.
     agent = requireRunnable(refreshAgent(context));
     renewed = requireStillLive(context, renewed);
   }
   const guide = read?.guide ?? null;
+  const keepDays =
+    transcripts !== undefined
+      ? transcripts.keep
+        ? transcripts.days
+        : 0
+      : renewed === undefined
+        ? null
+        : (TranscriptSql.select(sql, { accountId, session: renewed.id })
+            ?.keepDays ?? null);
   const prior: SessionRenewed | null =
     renewed === undefined
       ? null
@@ -738,7 +763,8 @@ async function startSession(
       now,
     );
     if (guide !== null) writeGuide(context, ref, guide, by.id, now);
-    // Sessions let go take their transcripts at the next retention pass.
+    TranscriptSql.begin(sql, { accountId, session: ref.id }, keepDays);
+    // Sessions let go take their usage rows now, and their transcripts at the next retention pass.
     const pruned = SessionSql.prune(sql, accountId);
     if (pruned.ids.length > 0) TranscriptOps.scheduleAfterChange(context);
     recompact(context);
@@ -760,6 +786,8 @@ async function startSession(
     goal: goal ?? undefined,
     message: body.message ?? undefined,
     repos: reposOf(goal, origin),
+    // Its goal's repository keeps no transcripts: the runner uploads none.
+    transcripts: keepDays === 0 ? false : undefined,
   };
   try {
     const queue = await runnerQueueAccess(access, "session");

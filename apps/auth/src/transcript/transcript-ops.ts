@@ -21,8 +21,9 @@
 // transcript is still due. So a transcript holds about bytes / SMALL parts however long its
 // session runs (2,064 at the very most: see MAX_PARTS), and an append past MAX_PARTS is refused.
 //
-// Not ported: a goal repository's `transcripts:` config (its keepDays): every transcript is kept
-// TRANSCRIPT_DAYS.
+// How long: a goal repository's `.githost/config` (`transcripts: off`, `transcripts_days`), read at
+// the session's start (the session aspect) and kept as its transcript's keepDays; 0 keeps none, so
+// every append is refused as closed. Without one, TRANSCRIPT_DAYS.
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
