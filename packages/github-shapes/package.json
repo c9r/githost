@@ -1,0 +1,28 @@
+{
+  "name": "@githost/github-shapes",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./ids": "./src/ids.ts",
+    "./etag": "./src/etag.ts",
+    "./paging": "./src/paging.ts",
+    "./permissions": "./src/permissions.ts",
+    "./time": "./src/time.ts",
+    "./users": "./src/users.ts",
+    "./repos": "./src/repos.ts",
+    "./people": "./src/people.ts",
+    "./issues": "./src/issues.ts",
+    "./pulls": "./src/pulls.ts",
+    "./ci": "./src/ci.ts",
+    "./releases": "./src/releases.ts",
+    "./webhooks": "./src/webhooks.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}
