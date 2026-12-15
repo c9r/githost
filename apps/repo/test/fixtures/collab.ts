@@ -255,6 +255,18 @@ const COLLAB_FIXTURES = {
     { body: string; mentions: readonly number[] },
     Issues.CommentVal
   >,
+  aReaderCantReadAnothersCommentHistory: {
+    name: "a reader asks for another person's comment history and finds nothing",
+    method: "GET",
+    route: "/issues/versions",
+    path: "/issues/versions?thing=comment%2F1",
+    object: personRepo,
+    caller: { kind: "seal", as: "stranger" },
+    body: null,
+    status: 404,
+    answer: { type: "not-found", message: "no such thing comment/1" },
+    match: [],
+  } satisfies Fixture<null, { items: readonly VersionSummary[] }>,
   theOwnerRestoresABody: {
     name: "the owner restores an issue body's prior version",
     method: "POST",

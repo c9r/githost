@@ -300,16 +300,19 @@ async function routePulls(
       const acting = await writer(access, "pulls:read");
       const thing = url.searchParams.get("thing");
       if (thing === null) return Parse.contract("thing is required");
+      if (!PullsOps.mayReadHistory(access, acting, thing))
+        return notFound("no such thing " + thing);
       const items = listVersions(sql, PullsSql.VERSIONS_TABLE, thing, {
         before: Parse.queryInt(url, "before"),
         limit: Parse.queryLimit(url, DEFAULT_LIMIT),
       });
-      // A discarded pending review is its author's alone, as it was while pending.
-      return json({
-        items: thing.startsWith("pending/")
-          ? items.filter((v) => v.actor === acting.actor.accountId)
-          : items,
-      });
+      if (!thing.startsWith("pending/")) return json({ items });
+      // A discarded pending review is its author's alone, as it was while pending: anyone else
+      // finds nothing, as for a missing thing.
+      const own = items.filter((v) => v.actor === acting.actor.accountId);
+      if (own.length < items.length || own.length === 0)
+        return notFound("no such thing " + thing);
+      return json({ items: own });
     }
     case "POST /pulls/versions/restore": {
       const restore = Parse.parseRestore(await readBody(request));
