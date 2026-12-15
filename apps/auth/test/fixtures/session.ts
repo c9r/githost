@@ -108,11 +108,36 @@ const wakeCheck = {
   path: "/session/wake-check",
   account: "agent",
   caller: { kind: "service", iss: "auth", purpose: "inbox/wake", for: "agent" },
-  body: { authors: [ACCOUNTS.person], at: 0 },
+  body: {
+    authors: [ACCOUNTS.person],
+    at: 0,
+    reasons: [],
+    writer: null,
+    asked: null,
+  },
   status: 200,
   answer: { wake: false, why: "no-session" },
   match: ["wake", "why"],
 } satisfies Fixture<Session.WakeCheckBody, Session.WakeCheck>;
+
+/** The agent tells its person owner it's asleep on r1 (fixtures.test.ts places r1 first). */
+const listed = {
+  name: "an agent tells its owner its compact state",
+  method: "PUT",
+  route: "/session/listed",
+  path: "/session/listed",
+  account: "person",
+  caller: { kind: "service", iss: "auth", purpose: "session", for: "agent" },
+  body: {
+    agentId: ACCOUNTS.agent,
+    generation: 1,
+    compact: { state: "asleep", since: 0, session: "s1" },
+    runner: "r1",
+  },
+  status: 204,
+  answer: null,
+  match: [],
+} satisfies Fixture<Session.ListedBody, null>;
 
 const sessionToken = {
   name: "a runner with no session here gets none",
@@ -382,6 +407,7 @@ const SESSION_FIXTURES = {
   startStranger,
   moved,
   wakeCheck,
+  listed,
   sessionToken,
   usage,
   transcriptCheck,

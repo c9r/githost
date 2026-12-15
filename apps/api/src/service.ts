@@ -1,6 +1,6 @@
 // api's service scope (backend-service): every route is here, since api defines no Domain. The
-// acceptance interface's three (acceptance/) and an administrator's sign-in links (admin/). The
-// REST v3 and GraphQL surfaces come later, through @githost/rest's compositions. routes.ts
+// acceptance interface's three (acceptance/), an administrator's sign-in links (admin/) and REST v3
+// (rest/), through @githost/rest's compositions; GraphQL comes later. routes.ts
 // API_ROUTES lists them, with what each accepts and its bound.
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { HttpError } from "@githost/lib/http-error";
@@ -9,6 +9,8 @@ import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import * as Acceptance from "./acceptance/acceptance.ts";
 import * as AcceptanceOps from "./acceptance/acceptance-ops.ts";
 import * as AdminOps from "./admin/admin-ops.ts";
+import * as PrincipalsOps from "./rest/principals-ops.ts";
+import * as RestOps from "./rest/rest-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
 
 type ApiRouting = Routing<Bindings>;
@@ -110,10 +112,98 @@ async function routeSignInLinks(routing: ApiRouting): Promise<Response> {
     : notAllowed();
 }
 
+/** A path's segments, decoded; undefined when one doesn't decode or is empty. */
+function segmentsOf(path: string): string[] | undefined {
+  const out: string[] = [];
+  let rest = path;
+  while (!isPathEnd(rest)) {
+    const [s, tail] = nextPathSegment(rest);
+    if (s === undefined || s === "") return undefined;
+    try {
+      out.push(decodeURIComponent(s));
+    } catch {
+      return undefined;
+    }
+    rest = tail;
+  }
+  return out;
+}
+
+/**
+ * @route /api/v3
+ */
+async function routeV3(routing: ApiRouting): Promise<Response> {
+  const s = segmentsOf(routing.path);
+  if (s === undefined) return notFound();
+  const call: RestOps.RestCall = {
+    env: routing.env,
+    request: routing.request,
+    url: routing.url,
+  };
+  const get = (answer: () => Promise<Response>): Promise<Response> =>
+    routing.request.method === "GET" ? answer() : Promise.resolve(notAllowed());
+  const [a, b, c] = s;
+  const post = (answer: () => Promise<Response>): Promise<Response> =>
+    routing.request.method === "POST"
+      ? answer()
+      : Promise.resolve(notAllowed());
+  if (s.length === 2 && a === "admin" && b === "users")
+    return await post(() => PrincipalsOps.postAdminUser(call));
+  if (s.length === 2 && a === "admin" && b === "organizations")
+    return await post(() => PrincipalsOps.postAdminOrganization(call));
+  if (s.length === 2 && a === "user" && b === "agents")
+    return await post(() => PrincipalsOps.postAgent(call, undefined));
+  if (s.length === 3 && a === "orgs" && b !== undefined && c === "agents")
+    return await post(() => PrincipalsOps.postAgent(call, b));
+  const act = s[3];
+  if (
+    s.length === 4 &&
+    a === "agents" &&
+    b !== undefined &&
+    c !== undefined &&
+    (act === "revoke" || act === "restore")
+  )
+    return await post(() => PrincipalsOps.postAgentState(call, b, c, act));
+  if (s.length === 2 && a === "users" && b !== undefined)
+    return await get(() => RestOps.getUser(call, b));
+  if (s.length === 3 && a === "users" && b !== undefined && c === "repos")
+    return await get(() => RestOps.getUserRepos(call, b));
+  if (s.length === 2 && a === "user" && b === "repos")
+    return await get(() => RestOps.getViewerRepos(call));
+  if (s.length === 2 && a === "user" && b === "orgs")
+    return await get(() => RestOps.getViewerOrgs(call));
+  if (a === "orgs" && b !== undefined) {
+    if (s.length === 2) return await get(() => RestOps.getOrg(call, b));
+    if (s.length === 3 && c === "repos")
+      return await get(() => RestOps.getOrgRepos(call, b));
+    if (s.length === 3 && c === "members")
+      return await get(() => RestOps.getOrgMembers(call, b));
+    if (s.length === 3 && c === "teams")
+      return await get(() => RestOps.getOrgTeams(call, b));
+  }
+  if (s.length === 2 && a === "repositories" && b !== undefined)
+    return await get(() => RestOps.getRepoById(call, b));
+  if (s.length === 3 && a === "repos" && b !== undefined && c !== undefined)
+    return await get(() => RestOps.getRepo(call, b, c));
+  if (
+    s.length === 4 &&
+    a === "repos" &&
+    b !== undefined &&
+    c !== undefined &&
+    s[3] === "pulls"
+  )
+    return routing.request.method === "POST"
+      ? await RestOps.postPull(call, b, c)
+      : notAllowed();
+  return notFound();
+}
+
 /**
  * @route /api
  */
 async function routeApi(routing: ApiRouting): Promise<Response> {
+  const [v3, rest] = nextPathSegment(routing.path);
+  if (v3 === "v3") return await routeV3({ ...routing, path: rest });
   const [admin, p1] = nextPathSegment(routing.path);
   const [signin, p2] = nextPathSegment(p1);
   const [links, path] = nextPathSegment(p2);

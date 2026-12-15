@@ -46,6 +46,33 @@ async function logAfter(
   ).json<Repo.Page<Repo.RefUpdate>>();
 }
 
+/**
+ * `GET /log?before=&limit=`: up to `limit` ref updates before seq `before` (from the newest when
+ * undefined), newest first, or one ref's with `ref`. A page's `next` is the `before` of the next.
+ */
+async function logBefore(
+  access: CollabAccess,
+  repoId: number,
+  q: LogBeforeParams,
+): Promise<Repo.Page<Repo.RefUpdate>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/log" +
+        query({ before: q.before ?? null, limit: q.limit, ref: q.ref ?? null }),
+    )
+  ).json<Repo.Page<Repo.RefUpdate>>();
+}
+
+/** logBefore's page: a seq to continue below (a previous page's `next`), its size, one ref's only. */
+interface LogBeforeParams {
+  readonly before?: number | undefined;
+  readonly limit: number;
+  readonly ref?: string | undefined;
+}
+
 /** RepoDomain as a streamed answer needs it: a real Response, its body piped on. */
 interface StreamAccess {
   readonly RepoDomain: {
@@ -95,5 +122,5 @@ async function branchTip(
   return first !== undefined && first.name === name ? first.oid : undefined;
 }
 
-export type { StreamAccess };
-export { acceptanceLog, branchTip, listRefs as list, logAfter };
+export type { LogBeforeParams, StreamAccess };
+export { acceptanceLog, branchTip, listRefs as list, logAfter, logBefore };

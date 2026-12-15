@@ -26,6 +26,8 @@ import * as AccountOps from "../account/account-ops.ts";
 import * as AccountSql from "../account/account-sql.ts";
 import * as ConnectorOps from "../connector/connector-ops.ts";
 import * as RateLimitOps from "../ratelimit/ratelimit-ops.ts";
+import * as Session from "../session/session.ts";
+import * as SessionSql from "../session/session-sql.ts";
 import * as Credential from "./credential.ts";
 import * as CredentialSql from "./credential-sql.ts";
 
@@ -160,23 +162,37 @@ function parseVerifyBody(body: unknown): Credential.VerifyBody {
   return { aud, rid, meter };
 }
 
-/**
- * POST /verify's body at the Account: a front's, and `via`, the Worker that asked, when named (auth's
- * service scope sets it from the caller's claim; absent, only a connector is refused).
- */
-function parseAccountVerifyBody(body: unknown): Credential.AccountVerifyBody {
-  const parsed = parseVerifyBody(body);
+/** A credential's text is at most this long: a token is far shorter, and anything longer is junk. */
+const MAX_CREDENTIAL_LENGTH = 256;
+
+/** POST /service/credentials/verify's body: a front's, with the raw credential in it. */
+function parseServiceVerifyBody(body: unknown): Credential.ServiceVerifyBody {
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  const { credential } = body;
+  if (
+    typeof credential !== "string" ||
+    credential.length === 0 ||
+    credential.length > MAX_CREDENTIAL_LENGTH
+  )
+    throw invalid("credential: the raw token");
+  return { ...parseVerifyBody(body), credential };
+}
+
+/** POST /verify/front's body: the front's, and `via`, the front auth's service scope verified for. */
+function parseFrontVerifyBody(body: unknown): Credential.FrontVerifyBody {
+  const parsed = parseServiceVerifyBody(body);
   const via: unknown = AccountOps.isRecord(body) ? body["via"] : undefined;
-  if (via === undefined) return parsed;
-  if (!isIssuerName(via)) throw invalid("via: the Worker that asked");
+  if (!isIssuerName(via)) throw invalid("via: the front verified for");
   return { ...parsed, via };
 }
 
 /**
- * What verify is asked: the raw credential, the Worker that asked, the Workers the seal is for, the
- * request's id and meter.
+ * What verify is asked: the raw credential, the front it's verified for, the Workers the seal is
+ * for, the request's id and meter.
  */
-interface CredentialVerifyParams extends Credential.AccountVerifyBody {
+interface CredentialVerifyParams extends Credential.VerifyBody {
+  /** The front auth verifies for (POST /verify/front), or undefined at the raw /verify. */
+  readonly via?: IssuerName | undefined;
   readonly credential: string;
   readonly now: number;
 }
@@ -192,6 +208,8 @@ async function verify(
 ): Promise<Credential.Verified> {
   if (Credential.verifiable(params.credential)?.kind === "u")
     return await verifyConnector(context, params);
+  if (Credential.verifiable(params.credential)?.kind === "a")
+    return await verifySessionToken(context, params);
   const token = await liveToken(context, params.credential, params.now);
   const entity = context.entity;
   // Before anything is charged: an agent whose grant has expired is refused, never sealed.
@@ -229,21 +247,140 @@ async function verify(
     viewer: token.kind === "s" ? { siteAdmin: entity.siteAdmin } : null,
   };
   if (rate !== null && rate.refused !== null) return { seal: null, ...answer };
+  const seal = await signPrincipal(
+    context,
+    principalOf(entity, token, grantVersion, chain),
+    params,
+  );
+  return { seal, ...answer };
+}
+
+/** A principal seal for `principal`, addressed as verify was asked, expiring CLAIMS_MS from now. */
+async function signPrincipal(
+  context: Account.Context,
+  principal: Principal,
+  params: CredentialVerifyParams,
+): Promise<string> {
   const key = await importSigningKey(context.env.PRINCIPAL_KEYS, {
     iss: "auth",
     ring: "principal",
   });
-  const seal = await signClaims(
+  return await signClaims(
     key,
     {
-      sub: principalOf(entity, token, grantVersion, chain),
+      sub: principal,
       aud: params.aud,
       exp: params.now + CLAIMS_MS,
       rid: params.rid,
     },
     params.now,
   );
+}
+
+/**
+ * Verify an agent's session token (kind `a`): its hash a SessionToken row of this agent's, not
+ * expired, standing for a session that isn't ended (stopping still verifies, so the runner can push
+ * the work home; a retired agent's only within the last hour). Its seal names the session, and no
+ * token limits: the agent's grant narrows it. Its requests charge the account's buckets.
+ */
+async function verifySessionToken(
+  context: Account.Context,
+  params: CredentialVerifyParams,
+): Promise<Credential.Verified> {
+  const parsed = Credential.verifiable(params.credential);
+  if (
+    parsed === null ||
+    parsed.kind !== "a" ||
+    parsed.accountId !== context.entity.accountId
+  )
+    throw badCredentials();
+  const hash = await Credential.hash(params.credential);
+  const entity = refreshEntity(context);
+  const token = CredentialSql.selectSessionToken(context.sql, hash);
+  if (
+    entity.type !== "Bot" ||
+    token === undefined ||
+    token.accountId !== entity.accountId ||
+    token.expiresAt <= params.now
+  )
+    throw badCredentials();
+  const session = SessionSql.select(context.sql, {
+    accountId: entity.accountId,
+    id: token.session,
+  });
+  if (!Session.mayHoldToken(entity, session, params.now))
+    throw badCredentials();
+  const grantVersion = AgentsOps.sealGrantVersion(context, params.now);
+  const chain =
+    AgentsSql.selectTree(context.sql, entity.accountId)?.chain ?? [];
+  const rate =
+    params.meter === null
+      ? null
+      : RateLimitOps.charge(context.sql, {
+          accountId: entity.accountId,
+          meter: params.meter,
+          tokenId: null,
+          now: params.now,
+        });
+  const answer = {
+    principal: {
+      accountId: entity.accountId,
+      login: entity.login,
+      type: entity.type,
+      ownerId: entity.ownerId,
+    },
+    kind: "a" as const,
+    limits: null,
+    scopes: null,
+    expiresAt: token.expiresAt,
+    rate,
+    viewer: null,
+  };
+  if (rate !== null && rate.refused !== null) return { seal: null, ...answer };
+  const seal = await signPrincipal(
+    context,
+    {
+      kind: "agent",
+      id: entity.accountId,
+      login: entity.login,
+      owner: entity.ownerId,
+      chain,
+      grantVersion,
+      token: null,
+      session: token.session,
+    },
+    params,
+  );
   return { seal, ...answer };
+}
+
+/** What a session token is minted for: the agent's session the runner holds, now. */
+interface CredentialSessionTokenParams {
+  readonly session: string;
+  readonly now: number;
+}
+
+/**
+ * Mint an agent's session token (kind `a`, an hour): the one place one is made. Only its hash is
+ * kept, beside the session it stands for; the caller (the session aspect's GET /session/token) has
+ * checked the runner holds that session. The text is answered once.
+ */
+async function mintSessionToken(
+  context: Account.Context,
+  params: CredentialSessionTokenParams,
+): Promise<Credential.SessionTokenMinted> {
+  const accountId = context.entity.accountId;
+  const token = Credential.mint("a", accountId);
+  const hash = await Credential.hash(token);
+  const expiresAt = params.now + Session.SESSION_TOKEN_MS;
+  CredentialSql.insertSessionToken(context.sql, {
+    accountId,
+    hash,
+    session: params.session,
+    createdAt: params.now,
+    expiresAt,
+  });
+  return { token, expiresAt };
 }
 
 /**
@@ -343,7 +480,8 @@ interface CredentialRunnerSeal {
 
 /**
  * A runner's seal (lib's ClaimsRunner), the one place it is minted: addressed to repo, whose
- * RunnerQueue it calls, naming its own queue only. Its expiry is this object's clock plus CLAIMS_MS.
+ * RunnerQueue it calls, and to auth, whose session token and transcript routes it calls, naming its
+ * own queue only. Its expiry is this object's clock plus CLAIMS_MS.
  */
 async function sealRunner(
   context: Account.Context,
@@ -362,7 +500,8 @@ async function sealRunner(
         owner: params.owner,
         queues: [params.runner],
       },
-      aud: ["repo"],
+      // repo's RunnerQueue, and auth's own session token and transcript routes.
+      aud: ["repo", "auth"],
       exp: params.now + CLAIMS_MS,
       rid: params.rid,
     },
@@ -723,12 +862,14 @@ export {
   endSession,
   openSession,
   parseTokenBody,
-  parseAccountVerifyBody,
+  parseFrontVerifyBody,
+  parseServiceVerifyBody,
   parseVerifyBody,
   retain,
   revokeToken,
   rotateToken,
   sealRunner,
+  mintSessionToken,
   signIn,
   verify,
   viewOf,

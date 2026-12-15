@@ -72,6 +72,8 @@ interface RunVal extends RunRef, Repo.Versioned {
   readonly suiteId: number;
   readonly cancelRequested: boolean;
   readonly approved: CiApproval | null;
+  /** Why its latest attempt's jobs get no secrets and a read-only token; null when they have both. */
+  readonly noSecrets: string | null;
   readonly dispatch: CiDispatchState | null;
   /** The pulls whose head this run is for (numbers). */
   readonly pulls: readonly number[];
@@ -173,6 +175,16 @@ interface CombinedStatus extends Repo.Versioned {
   readonly statuses: readonly StatusVal[];
 }
 
+/**
+ * A commit's rolled-up state over its newest check run per name and newest status per context:
+ * failure when any fails, pending when any is pending, success when all pass, null when nothing
+ * reported (GET /ci/states, a commit list's marks).
+ */
+interface CommitState {
+  readonly oid: Repo.Oid;
+  readonly state: StatusState | null;
+}
+
 interface ArtifactVal extends Repo.Ref {
   readonly artifactId: number;
   readonly runId: number;
@@ -253,6 +265,7 @@ export type {
   StatusState,
   StatusVal,
   CombinedStatus,
+  CommitState,
   ArtifactVal,
   CacheVal,
   CheckWrite,

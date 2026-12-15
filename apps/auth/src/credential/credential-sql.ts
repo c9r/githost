@@ -4,12 +4,19 @@
 
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/credential/0001-initial.sql";
+import migration0002 from "../../migrations/credential/0002-session-tokens.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Credential from "./credential.ts";
 
 /** The credential aspect's migrations, spread into the Domain's list. Append only. */
 const credentialMigrations: readonly Migration[] = [
   { aspect: "credential", version: 1, name: "initial", sql: migration0001 },
+  {
+    aspect: "credential",
+    version: 2,
+    name: "session-tokens",
+    sql: migration0002,
+  },
 ];
 
 const TOKEN_COLUMNS =
@@ -323,6 +330,54 @@ function selectNextEndedDue(sql: SqlStorage, accountId: number): number | null {
   return row.ended === null ? null : row.ended + ENDED_TOKEN_KEEP_MS;
 }
 
+const SESSION_TOKEN_COLUMNS = "accountId, hash, session, createdAt, expiresAt";
+
+/** Expired session tokens one mint deletes, at most. */
+const PRUNE_SESSION_TOKENS = 20;
+
+/** Keep a session token's hash; a few expired ones go first. */
+function insertSessionToken(
+  sql: SqlStorage,
+  token: Credential.SessionTokenVal,
+): Credential.SessionTokenVal {
+  sql
+    .exec(
+      "DELETE FROM SessionToken WHERE accountId = ? AND hash IN (SELECT hash FROM SessionToken " +
+        "WHERE accountId = ? AND expiresAt <= ? LIMIT ?) RETURNING hash",
+      token.accountId,
+      token.accountId,
+      token.createdAt,
+      PRUNE_SESSION_TOKENS,
+    )
+    .toArray();
+  return sql
+    .exec<Credential.SessionTokenVal>(
+      "INSERT INTO SessionToken (" +
+        SESSION_TOKEN_COLUMNS +
+        ") VALUES (?, ?, ?, ?, ?) RETURNING " +
+        SESSION_TOKEN_COLUMNS,
+      token.accountId,
+      token.hash,
+      token.session,
+      token.createdAt,
+      token.expiresAt,
+    )
+    .one();
+}
+
+/** A session token by its hash, expired or not; undefined when none has it. */
+function selectSessionToken(
+  sql: SqlStorage,
+  hash: string,
+): Credential.SessionTokenVal | undefined {
+  return sql
+    .exec<Credential.SessionTokenVal>(
+      "SELECT " + SESSION_TOKEN_COLUMNS + " FROM SessionToken WHERE hash = ?",
+      hash,
+    )
+    .toArray()[0];
+}
+
 export type { TokenPage as Page, CredentialRetentionVal as RetentionVal };
 export {
   credentialMigrations as migrations,
@@ -342,6 +397,8 @@ export {
   upsertRetention,
   deleteRetention,
   selectNextEndedDue as nextEndedDue,
+  insertSessionToken,
+  selectSessionToken,
   MAX_LIVE_TOKENS,
   ENDED_TOKEN_KEEP_MS,
   RETENTION_PAGE,
