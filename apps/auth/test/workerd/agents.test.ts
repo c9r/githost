@@ -205,6 +205,7 @@ describe("the acceptance interface's agents", () => {
       (s) => s.path === "/",
     );
     expect(field(tenant?.body, "firstOwner")).toBeNull();
+    expect(field(tenant?.body, "ownerless")).toBe(true);
 
     // Its token verifies, as `acceptance/<name>`.
     const verified = await env.AccountDomain.getByName(
