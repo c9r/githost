@@ -724,6 +724,42 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/watches",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The caller's watches in a repository they read (ours, main's v3-watches): each {id, url, repository, paths, ref, branch, created_at, updated_at}: rest repoWatches (≤2). 401 for anonymous.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/watches/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One of the caller's watches; 404 when there's none: rest readRepoWatch (≤2). 401 for anonymous.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/watches/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{paths (or path): ≤10 globs, ref?: a branch or full ref, null the default branch}: make or replace the caller's watch; a push by someone else that changes a match rings it once. 201 created, 200 replaced; 422 the globs or ref: rest putRepoWatch (≤2). 401 for anonymous.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/watches/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "204: the caller's watch removed (kept as a version); 404 when there's none: rest deleteRepoWatch (≤2). 401 for anonymous.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/subscription",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,

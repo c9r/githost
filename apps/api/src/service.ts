@@ -726,6 +726,9 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         return await DecisionsOps.postDecisionAct(call, b, c, id);
       return await get(() => DecisionsOps.getDecision(call, b, c, id));
     }
+    // The caller's watches in the repository (main's api/v3-watches.ts; rest/watches-ops.ts).
+    if (tail[0] === "watches" && tail.length <= 2)
+      return await WatchesOps.watches(call, b, c, tail[1]);
     // The caller's subscription to the repository: their mute of it (rest/watches-ops.ts).
     if (tail.length === 1 && tail[0] === "notifications") {
       if (routing.request.method === "GET")
