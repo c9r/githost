@@ -347,6 +347,18 @@ const TENANT_FIXTURES = {
     },
     match: ["people", "next", "trimmed"],
   } satisfies Fixture<null, Reach.PeopleAnswer>,
+  theOwnerListsThePeopleInItsRepositories: {
+    name: "the org's owner lists the people in its repositories: direct grantees, by login (none yet)",
+    method: "GET",
+    route: "/reach/grantees",
+    path: "/reach/grantees?limit=100",
+    object: tenant("org"),
+    caller: { kind: "seal", as: "person" },
+    body: null,
+    status: 200,
+    answer: { people: [], next: null },
+    match: ["people", "next"],
+  } satisfies Fixture<null, Reach.GranteesAnswer>,
   aMemberPullsTheOrgsRepositories: {
     name: "the merge pulls a member's page of the org's repositories, with their signature",
     method: "GET",

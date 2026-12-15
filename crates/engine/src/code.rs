@@ -51,7 +51,7 @@ pub fn valid_repo(name: &str) -> bool {
     rest.is_none() && a.is_some_and(super::valid_repo) && b.is_none_or(super::valid_repo)
 }
 
-pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
+pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) -> Out {
     match (|| -> Res<Out> {
         let o: Value = serde_json::from_slice(body)?;
         let repo = o.get("repo").and_then(Value::as_str).unwrap_or("");
@@ -140,7 +140,7 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
                 let write = o.get("write").and_then(Value::as_str);
                 let key = o.get("key").and_then(Value::as_str);
                 if write == Some(repo) && key.is_some_and(|k| super::valid_key(k, repo)) {
-                    api::merge(cfg, repo, g, o)?
+                    api::merge(cfg, repo, g, o, max_objects)?
                 } else {
                     Out::Json(403, json!({"error": "a merge writes only under a grant's own repository"}))
                 }
@@ -1430,7 +1430,7 @@ mod tests {
             grants: std::sync::Arc::default(),
             fill: std::sync::Arc::default(),
         };
-        let status = |body: Value| match handle(&cfg, "merge", &serde_json::to_vec(&body).unwrap()) {
+        let status = |body: Value| match handle(&cfg, "merge", &serde_json::to_vec(&body).unwrap(), None) {
             Out::Json(s, _) => s,
             _ => 0,
         };
@@ -1472,7 +1472,7 @@ mod tests {
         };
         // An empty repository and no params: each action may refuse its input, but none may be
         // unknown.
-        let unknown = |n: &str| match handle(&cfg, n, br#"{"repo":"arms","packs":[]}"#) {
+        let unknown = |n: &str| match handle(&cfg, n, br#"{"repo":"arms","packs":[]}"#, None) {
             Out::Json(404, v) => v["error"] == "unknown action",
             _ => false,
         };

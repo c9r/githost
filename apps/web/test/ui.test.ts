@@ -173,6 +173,9 @@ const PAGES: readonly (readonly [
     `/acceptance/atlas/commit/${"a1".repeat(20)}`,
     "parse: split on commas outside quotes",
   ],
+  // A history pushed in one go (test/mock/repo.ts legacy): it reads old, by each commit's date.
+  ["/acceptance/legacy/commits", "Commits"],
+  [`/acceptance/legacy/commit/${"c3".repeat(20)}`, "Moon phases for November"],
   // A folder is the repository's page, as its front page is: its name is the h1.
   ["/acceptance/atlas/tree?ref=refs/heads/main", "atlas"],
   ["/acceptance/atlas/tree?ref=refs/heads/main&path=src", "atlas"],
@@ -689,6 +692,47 @@ void describe("server rendering", () => {
         `Pushed by[\\s\\S]*?builder-1[\\s\\S]*?datetime="${pushed}"[\\s\\S]*?verified`,
       ),
     );
+  });
+
+  void test("a history pushed in one go reads old: legacy's pages date each commit by its own committer date", async () => {
+    const get = async (path: string) =>
+      (
+        await fetch(`${base}${path}`, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).text();
+    const pushed = "2026-12-08T10:00:00.000Z";
+    const history = await get("/acceptance/legacy/commits");
+    for (const day of [
+      "Nov 24, 2026",
+      "Nov 10, 2026",
+      "Oct 27, 2026",
+      "Oct 13, 2026",
+      "Oct 6, 2026",
+    ])
+      assert.match(history, new RegExp(`Commits on ${day}`));
+    assert.ok(
+      !history.includes(`datetime="${pushed}"`),
+      "no row dated by the push",
+    );
+    const file = await get(
+      "/acceptance/legacy/blob?ref=refs%2Fheads%2Fmain&path=tides.md",
+    );
+    assert.ok(
+      file.includes('datetime="2026-11-10T16:45:00.000Z"'),
+      "the file's last change, by its commit",
+    );
+    assert.ok(!file.includes(`datetime="${pushed}"`));
+    const blame = await get(
+      "/acceptance/legacy/blame?ref=refs%2Fheads%2Fmain&path=tides.md",
+    );
+    assert.ok(blame.includes('datetime="2026-10-06T09:00:00.000Z"'));
+    const moons = await get(`/acceptance/legacy/commit/${"c3".repeat(20)}`);
+    assert.match(
+      moons,
+      /Authored by[\s\S]*?datetime="2026-10-20T14:00:00.000Z"[\s\S]*?committed[\s\S]*?datetime="2026-10-27T08:15:00.000Z"/,
+    );
+    assert.match(moons, new RegExp(`Pushed by[\\s\\S]*?datetime="${pushed}"`));
   });
 
   void test("the inbox groups threads by repository, with messages apart, in a fixed number of calls", async () => {
