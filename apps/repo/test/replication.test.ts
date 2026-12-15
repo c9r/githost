@@ -157,7 +157,12 @@ describe("replication: recording", () => {
         0,
         parseEvent,
       );
-      return { types: pending(access), facts: events[1], review: events[3] };
+      return {
+        types: pending(access),
+        facts: events[1],
+        feed: events[2],
+        review: events[3],
+      };
     });
     expect(out.types).toEqual([
       "repo/created#1",
@@ -170,6 +175,13 @@ describe("replication: recording", () => {
       repoId: repo.repoId,
       parentId: null,
       pushedAt: null,
+    });
+    // The feed row names what it's about, with the title as it stands at the event.
+    expect(out.feed).toMatchObject({
+      type: "feed/event",
+      kind: "issues.opened",
+      subject: { kind: "issue", id: "1" },
+      title: "Broken",
     });
     expect(out.review).toMatchObject({
       type: "review/upsert",

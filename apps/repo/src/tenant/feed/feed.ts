@@ -4,6 +4,7 @@
 // role signature and the Tenant's epoch, which key the merge's page cache.
 
 import type * as Directory from "../directory/directory.ts";
+import type * as Ingest from "../ingest/ingest.ts";
 import type * as Reviews from "../reviews/reviews.ts";
 
 /** An event as a feed shows it. */
@@ -14,6 +15,10 @@ interface FeedItem {
   readonly actorId: number | null;
   readonly kind: string;
   readonly payload: Readonly<Record<string, unknown>>;
+  /** What the event is about (an issue's or a pull request's number, a ref's name); null before it was kept. */
+  readonly subject: Ingest.Subject | null;
+  /** An issue's or a pull request's title at the event; null for any other subject. */
+  readonly title: string | null;
 }
 
 type PullKind = "repos" | "reviews" | "events" | "search";
@@ -93,7 +98,11 @@ interface AgentStats {
   readonly agentId: number;
   /** Counted to at most 1,000: a busier agent reads 1000. */
   readonly events: number;
+  /** Its latest event in the feed's window, and its latest push. */
   readonly lastAt: number | null;
+  readonly lastPushAt: number | null;
+  /** The repositories here it holds a grant on, directly or through a team. */
+  readonly repos: number;
 }
 
 interface AgentsAnswer {
