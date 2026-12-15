@@ -162,12 +162,6 @@ export const GAPS = {
       "a running job's page shows its steps as they stand; reload for more",
     closes: "plat-actors (the live log tail on repo's CI client)",
   },
-  "agent-activity": {
-    missing:
-      "each agent's repositories count, last push and last activity, for an org's members (the Tenant's /feed/agents answers its owners)",
-    meanwhile: "a member's rows say when each was created",
-    closes: "plat-git (/feed/agents opened to an org's members)",
-  },
   "members-by-login": {
     missing:
       "an org's members paged in login order (the Tenant pages them by account id)",
@@ -259,15 +253,6 @@ export const GAPS = {
     meanwhile:
       "/agents doesn't say which repositories an agent writes or reads, and an agent's page has no Repositories list",
     closes: "plat-git (agent-repos)",
-  },
-
-  "watch-purge": {
-    missing:
-      "ending a watch whose repository was deleted: its Repo answers 404, and nothing drops the Inbox's copy when the repository is purged",
-    meanwhile:
-      "Watching lists a deleted repository's watches with no Unwatch, and they stay after the purge",
-    closes:
-      "collab-watches-port (watch-delete on purge, or the Inbox ending its own copy)",
   },
 } as const satisfies Record<
   string,
