@@ -179,10 +179,11 @@ token takes up to 60 seconds to apply; see
 everywhere at once, it says so (503) and keeps retrying, and the agent is paused, refused everything,
 until the change is in force: it never keeps its old reach in the meantime.
 
-- **Stop** (**Stop…** on its page): its session ends once its computer has
-  pushed its unfinished work, which can take up to an hour. From the moment you stop it, that session
-  can only read and save its work to a new `ended/<agent>/…` branch. Tokens you made for it still
-  work, and the agents it started carry on.
+- **Stop** (**Stop…** on its page): its computer ends the session, then
+  pushes its unfinished work. From the moment you stop it, that session can only read and save its work
+  to a new `ended/<agent>/…` branch. If githost can't reach that computer, the session can keep
+  running there, and spending, until it's back. Tokens you made for it still work after a stop, and the
+  agents it started carry on.
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token and
   session ends at once. Every agent below it is revoked too, typically within a second. An agent
   still using its token is told it was revoked, and when. Its name, grants and history stay.
