@@ -13,7 +13,7 @@ import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { IssuerName, Principal } from "@githost/lib/claims";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
-import type * as Feed from "../src/tenant/feed/feed.ts";
+import * as Feed from "../src/tenant/feed/feed.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import * as ReachSql from "../src/tenant/reach/reach-sql.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
@@ -1932,5 +1932,125 @@ describe("retention", () => {
     );
     expect(rejected).toHaveLength(1);
     expect(rejected[0]?.event).toContain('"elsewhere"');
+  });
+});
+
+describe("the fed-views pull, and the reader's signature", () => {
+  beforeEach(buildWorld);
+
+  const t = (): string => tenantName("org");
+
+  /** A pull's signature, epoch and how many rows it carried of its kind. */
+  async function pulled(
+    caller: Caller,
+    query: string,
+  ): Promise<{ sig: string; epoch: number; rows: number }> {
+    const v: unknown = await ok(t(), "GET", "/feed/pull?" + query, caller);
+    if (typeof v !== "object" || v === null) throw new Error("not a pull");
+    const sig: unknown = Reflect.get(v, "sig");
+    const epoch: unknown = Reflect.get(v, "epoch");
+    const kind = new URLSearchParams(query).get("kind") ?? "events";
+    const rows: unknown = Reflect.get(v, kind);
+    if (
+      typeof sig !== "string" ||
+      typeof epoch !== "number" ||
+      !Array.isArray(rows)
+    )
+      throw new Error("not a pull");
+    return { sig, epoch, rows: rows.length };
+  }
+
+  it("signs readers the rule ranks alike with one signature, and others apart", async () => {
+    const member = await pulled(as("member"), "kind=repos");
+    expect(member.rows).toBe(1);
+    expect(member.sig).not.toBe(Feed.NO_SIG);
+    // The org's owner ranks differently: its own signature, still a cacheable one.
+    const owner = await pulled(as("person"), "kind=repos");
+    expect(owner.sig).not.toBe(member.sig);
+    expect(owner.sig).not.toBe(Feed.NO_SIG);
+    // stranger joins as a member: the same inputs, so the same signature.
+    await ok(t(), "POST", "/reach/invitations/1/accept", as("stranger"));
+    expect((await pulled(as("stranger"), "kind=repos")).sig).toBe(member.sig);
+    // member joins a team: its inputs change, and only its signature with them.
+    const team = await ok(t(), "POST", "/reach/teams", as("person"), {
+      slug: "core",
+      name: "Core",
+    });
+    const teamId = String(Reflect.get(Object(team), "teamId"));
+    await ok(
+      t(),
+      "PUT",
+      "/reach/teams/" + teamId + "/members/" + String(A.member),
+      as("person"),
+    );
+    const inTeam = await pulled(as("member"), "kind=repos");
+    expect(inTeam.sig).not.toBe(member.sig);
+    expect((await pulled(as("stranger"), "kind=repos")).sig).toBe(member.sig);
+  });
+
+  it("never signs a page that's the reader's alone", async () => {
+    // A direct grant: an outside collaborator's page is theirs.
+    await ok(
+      t(),
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.stranger),
+      as("person"),
+      { role: "write" },
+    );
+    expect(await pulled(as("stranger"), "kind=repos")).toMatchObject({
+      sig: Feed.NO_SIG,
+      rows: 1,
+    });
+    // The org's own agent: the owner term reads the account itself.
+    expect((await pulled(as("orgAgent"), "kind=repos")).sig).toBe(Feed.NO_SIG);
+    // The reader's own reviews.
+    expect(
+      (await pulled(as("member"), "kind=reviews&filter=involved")).sig,
+    ).toBe(Feed.NO_SIG);
+    expect(
+      (await pulled(as("member"), "kind=reviews&filter=all")).sig,
+    ).not.toBe(Feed.NO_SIG);
+  });
+
+  it("answers the Tenant's epoch, which a rule input's change moves", async () => {
+    const before = await pulled(as("member"), "kind=events");
+    await ok(t(), "PUT", "/reach/base", as("person"), { base: "write" });
+    const after = await pulled(as("member"), "kind=events");
+    expect(after.epoch).toBeGreaterThan(before.epoch);
+    // The base role is an input too: the signature moves with it.
+    expect(after.sig).not.toBe(before.sig);
+  });
+
+  it("pages events as the feed does, and refuses an unknown kind", async () => {
+    await deliver(t(), { kind: "repo", id: REPOS.orgRepo }, [
+      {
+        type: "feed/event",
+        seq: 2,
+        at: 1,
+        repoId: REPOS.orgRepo,
+        actorId: A.person,
+        kind: "push",
+        payload: {},
+        involved: [],
+      },
+    ]);
+    const page: unknown = await ok(
+      t(),
+      "GET",
+      "/feed/pull?kind=events&limit=10",
+      as("member"),
+    );
+    const feed: unknown = await ok(
+      t(),
+      "GET",
+      "/feed/events?limit=10",
+      as("member"),
+    );
+    expect(Reflect.get(Object(page), "events")).toEqual(
+      Reflect.get(Object(feed), "events"),
+    );
+    expect(
+      (await call(t(), "GET", "/feed/pull?kind=teams", as("member"))).status,
+    ).toBe(400);
   });
 });

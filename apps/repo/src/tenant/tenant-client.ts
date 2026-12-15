@@ -566,7 +566,14 @@ async function pullTenantFeed(
       access,
       ref,
       "GET",
-      "/feed/pull" + query({ kind: q.kind, cursor: q.cursor, limit: q.limit }),
+      "/feed/pull" +
+        query({
+          kind: q.kind,
+          cursor: q.cursor,
+          limit: q.limit,
+          filter: q.filter,
+          state: q.state,
+        }),
     )
   ).json<Feed.PullAnswer>();
 }

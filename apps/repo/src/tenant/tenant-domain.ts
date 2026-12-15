@@ -803,10 +803,34 @@ class TenantDomain extends DurableObject<Env> {
     }
   }
 
-  /** The feed's reads; the fed-views pull is still to come (piece C's second half). */
-  feed(access: Tenant.ContextAccess, key: string, url: URL): Response {
+  /** The feed's reads, and the fed-views pull. */
+  async feed(
+    access: Tenant.ContextAccess,
+    key: string,
+    url: URL,
+  ): Promise<Response> {
     const context = access.context;
     switch (key) {
+      case "GET /feed/pull": {
+        const kind = oneOf(url, "kind", ["events", "repos", "reviews"]);
+        const reviews = kind === "reviews";
+        const filter = oneOf(url, "filter", ["all", "involved", "authored"]);
+        const state = oneOf(url, "state", ["open", "closed", "all"]);
+        return json(
+          await FeedOps.pull(
+            context,
+            TenantAuth.readerOf(access),
+            {
+              kind,
+              cursor: cursorParam(url),
+              limit: limitParam(url, PAGE_LIMIT),
+              filter: reviews ? filter : null,
+              state: reviews ? state : null,
+            },
+            Date.now(),
+          ),
+        );
+      }
       case "GET /feed/events":
         return json(
           FeedOps.events(
