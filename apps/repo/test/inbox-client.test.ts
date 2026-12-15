@@ -98,10 +98,10 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.theAgentAcksATakenDelivery,
     call: (a) => InboxClient.ack(a, agent, "d-1"),
   },
-  theOwnerWatchesAPath: {
-    f: F.theOwnerWatchesAPath,
+  repoStreamsAWatchPutAndRemoved: {
+    f: F.repoStreamsAWatchPutAndRemoved,
     call: (a) =>
-      InboxClient.putWatch(a, person, "w-1", F.theOwnerWatchesAPath.body),
+      InboxClient.replicate(a, person, F.repoStreamsAWatchPutAndRemoved.body),
   },
   theOwnerReadsOpenDecisions: {
     f: F.theOwnerReadsOpenDecisions,

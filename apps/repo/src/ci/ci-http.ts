@@ -6,7 +6,6 @@ import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { json, openedOf, readBody, writer } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
-import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
@@ -162,6 +161,18 @@ function pageOf<T>(
   };
 }
 
+async function writesHere(
+  access: Repo.ContextAccess,
+  actor: Repo.Actor,
+): Promise<boolean> {
+  try {
+    return true;
+  } catch (e) {
+    if (e instanceof HttpError && e.status < 500) return false;
+    throw e;
+  }
+}
+
 async function routeCi(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -184,10 +195,16 @@ async function routeCi(
       const id = Parse.param(params, "id");
       requireDispatchFor(openedOf(access), repoId, id);
       const reg = CiDispatchOps.parseRegister(await readBody(request));
+      // A fork's pull: its runs wait for approval unless its author writes here (one Tenant call).
+      const author = CiDispatchOps.forkAuthorOf(sql, repoId, {
+        dispatchId: id,
+      });
+      const hold = author !== null && !(await writesHere(access, author));
       const { made, registered } = CiDispatchOps.registerRun(
-        access.context,
+        access,
         { dispatchId: id },
         reg,
+        hold,
         now,
       );
       return json(registered, made ? 201 : 200);
@@ -423,6 +440,18 @@ async function routeCi(
         notFoundAs("job", jobId);
       return json(
         CiControlOps.rerun(access, answer, runId, { kind: "job", jobId }, now),
+        201,
+      );
+    }
+    case "POST /ci/runs/:id(\\d+)/approve": {
+      const acting = await writer(access, "actions:write");
+      return json(
+        CiControlOps.approve(
+          access,
+          acting,
+          Parse.numberParam(params, "id"),
+          now,
+        ),
         201,
       );
     }

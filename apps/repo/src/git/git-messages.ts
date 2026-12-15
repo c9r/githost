@@ -16,6 +16,7 @@ import type {
 import type { PathScope } from "../repo/path-gate.ts";
 import type {
   ReceiveCommit,
+  PushChanged,
   ReceiveOutcome,
   ReceiveStart,
   RefReport,
@@ -220,6 +221,49 @@ function outsides(v: unknown): PathsOutside[] {
   }));
 }
 
+const OID = /^[0-9a-f]{40}$/;
+
+/** A pushed branch's changed paths, as git-service capped them; absent on the wire reads as none. */
+function changes(v: unknown): PushChanged[] {
+  if (v === undefined) return [];
+  return list(v, "outcome.changed", (c, at) => {
+    const ch = c.changed;
+    if (ch === null) return { ref: str(c.ref, at + ".ref"), changed: null };
+    if (!isRecord(ch))
+      return contract(at + ".changed must be an object or null");
+    const paths = strings(ch.paths, at + ".changed.paths");
+    const raw = ch.oids;
+    let oids: [string, string][] | null = null;
+    if (raw !== null) {
+      if (!Array.isArray(raw) || raw.length !== paths.length)
+        return contract(
+          at + ".changed.oids must pair with its paths, or be null",
+        );
+      oids = raw.map((o: unknown) =>
+        Array.isArray(o) &&
+        typeof o[0] === "string" &&
+        typeof o[1] === "string" &&
+        OID.test(o[0]) &&
+        OID.test(o[1])
+          ? [o[0], o[1]]
+          : contract(at + ".changed.oids must be [before, after] ids"),
+      );
+    }
+    return {
+      ref: str(c.ref, at + ".ref"),
+      changed: {
+        paths,
+        reverted:
+          ch.reverted === undefined
+            ? []
+            : strings(ch.reverted, at + ".changed.reverted"),
+        oids,
+        truncated: bool(ch.truncated, at + ".changed.truncated"),
+      },
+    };
+  });
+}
+
 function outcome(v: unknown): ReceiveOutcome {
   if (!isRecord(v)) return contract("outcome must be an object");
   if (v.kind === "too-large")
@@ -248,6 +292,7 @@ function outcome(v: unknown): ReceiveOutcome {
     protect: protects(v.protect),
     outside: outsides(v.outside),
     forgotten: strings(v.forgotten, "outcome.forgotten"),
+    changed: changes(v.changed),
     commits: oids(v.commits, "outcome.commits"),
     sessions: strings(v.sessions, "outcome.sessions"),
   };
