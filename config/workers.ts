@@ -91,6 +91,8 @@ export const WORKERS: readonly WorkerSpec[] = [
     defines: [],
     // The apex's custom domain is web's (page views are most of its traffic), so www's is too.
     www: true,
+    // Strangers' pages of public repositories (apps/web/src/lib/stranger-pages.ts).
+    cached: ["Pages"],
     binds: [
       edge("auth", ["AccountDomain"]),
       edge("repo", REPO_DOMAINS),
