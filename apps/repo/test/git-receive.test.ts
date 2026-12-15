@@ -605,6 +605,27 @@ describe("RepoService POST /git/receive", () => {
         ],
       },
     });
+    // A name is shorter than 1024 bytes, counted in UTF-8 as git and main's wire crate count it.
+    const named = (n: number, ch = "x") =>
+      "refs/heads/" + ch.repeat(n - "refs/heads/".length);
+    const long = [named(1023), named(1024), "refs/heads/" + "é".repeat(507)];
+    expect(
+      await push(
+        claim,
+        r.name,
+        long.map((ref) => ({ ref, old: ZERO_OID, new: A })),
+        engine,
+      ),
+    ).toEqual({
+      report: {
+        unpack: "ok",
+        refs: [
+          { ref: long[0], ok: true },
+          { ref: long[1], error: "funny refname" },
+          { ref: long[2], error: "funny refname" },
+        ],
+      },
+    });
   });
 
   it("refuses a push to refs/archive/*, which the server keeps, even the owner's", async () => {
