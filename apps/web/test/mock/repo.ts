@@ -3757,6 +3757,9 @@ const atlasRelease02 = {
 
 /** An agent of the acceptance org (directory id, past AGENT_IDS): acceptance/scout. */
 const SCOUT = 2 ** 40 + 2;
+/** Made by scout: lookout acts with its role on atlas, and courier is shut out of it. */
+const LOOKOUT = 2 ** 40 + 14;
+const COURIER = 2 ** 40 + 15;
 
 /** A Tenant's answers by its object's name: t1, the acceptance org; t101, ada's home. */
 const TENANTS: Record<
@@ -3986,13 +3989,23 @@ const TENANTS: Record<
                 // A stand-in's cap, to show the line: an owner with no role here (hopper).
                 limitedBy: { accountId: 103, role: null },
               },
+              {
+                accountId: LOOKOUT,
+                role: "write",
+                sources: [{ kind: "maker", maker: SCOUT, role: "write" }],
+                refs: null,
+                paths: null,
+              },
             ]
               .map((p) => ({ limitedBy: null, ...p }))
               .filter(
                 (p) =>
                   url.searchParams.get("affiliation") !== "direct" ||
-                  p.sources.some((x) => x.kind === "direct"),
+                  p.sources.some(
+                    (x) => x.kind === "direct" || x.kind === "maker",
+                  ),
               ),
+            shutOut: [{ accountId: COURIER, maker: SCOUT }],
             next: null,
             trimmed: false,
           });

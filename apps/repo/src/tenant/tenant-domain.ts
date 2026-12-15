@@ -862,16 +862,19 @@ class TenantDomain extends DurableObject<Env> {
         for (const flag of ["assignable", "people", "granted"] as const)
           if (body[flag] !== undefined && typeof body[flag] !== "boolean")
             return contract(flag + " must be a boolean");
+        const viewer =
+          access.opened?.iss === "api" ? TenantAuth.principalOf(access) : null;
+        const chains = new Map(chainsOf(body.chains));
+        if (viewer !== null) chains.set(viewer.id, viewer.chain);
         const answer = ReachOps.roles(context, body.repos, body.accounts, {
           assignable: body.assignable === true,
           people: body.people === true,
           granted: body.granted === true,
-          chains: chainsOf(body.chains),
+          chains,
         });
         // A front's reach read sees only what its viewer may (repo's authorize sees all).
-        if (access.opened?.iss !== "api") return json(answer);
         return json(
-          ReachOps.rolesSeen(access, answer, TenantAuth.principalOf(access)),
+          viewer === null ? answer : ReachOps.rolesSeen(access, answer, viewer),
         );
       }
       case "POST /reach/teams/which": {

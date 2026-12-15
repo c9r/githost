@@ -27,7 +27,13 @@ export interface Collaborator {
   /** Writes limited to refs matching these; null: every ref. */
   refPatterns: string[] | null;
   /** An agent's chain caps what it does here (V2): who, and their role (null: no access). */
-  limitedBy: { login: string; permission: Permission | null } | null;
+  limitedBy: {
+    login: string;
+    type: "User" | "Bot";
+    permission: Permission | null;
+  } | null;
+  /** An agent another agent made, acting with that agent's role here: the maker's login. */
+  maker: string | null;
 }
 export interface RepoTeam {
   slug: string;

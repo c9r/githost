@@ -145,6 +145,12 @@ interface RolesBody {
 
 const MAX_ROLES_REPOS = 20;
 
+/** The `chains` of an agent and each account above it, of `line`: the agent, then its chain in order. */
+const chainsOf = (line: readonly number[]): NonNullable<RolesBody["chains"]> =>
+  line
+    .slice(0, -1)
+    .map((accountId, i) => ({ accountId, chain: line.slice(i + 1) }));
+
 /**
  * `POST /reach/access/:repoId` (api `acceptance`): direct grants for accounts whose home is
  * this Tenant (the org's own agents), at once, in one transaction: no invitations and no word to a
@@ -581,6 +587,7 @@ export {
   MAX_CHAIN,
   MAX_ROLES_ACCOUNTS,
   MAX_ROLES_REPOS,
+  chainsOf,
   MAX_WHICH,
   MAX_OWNING_ORGS_ASKED,
   ROLES,
