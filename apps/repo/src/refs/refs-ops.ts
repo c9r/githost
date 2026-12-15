@@ -120,6 +120,7 @@ async function restoreKept(
         reason: answer.bypass !== null ? "bypass" : "restore",
         session,
         chain: subject.chain,
+        login: subject.login,
       },
       now,
       true,

@@ -119,7 +119,7 @@ const REPO_ROUTES: readonly Route[] = [
     accepts: [anonymous, principal, service(["api"], "acceptance"), COLLAB],
     subrequests: 1,
     summary:
-      "The ref log: `?before=` newest first (contents:read), or `?after=` oldest first (acceptance's record).",
+      "The ref log: `?before=` newest first (contents:read), `?after=` oldest first, or `?format=acceptance` (api's acceptance claim only): the whole log as the acceptance interface's JSON array, streamed in pages, whatever its size.",
   },
   {
     aspect: "refs",
