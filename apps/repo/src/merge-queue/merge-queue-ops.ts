@@ -116,6 +116,30 @@ function entryVal(
   return valOf(e, position);
 }
 
+/** A queue entry's state as a pull shows it. */
+function pullState(e: MergeQueue.Entry): Pulls.QueueEntry["state"] {
+  return e.state === "queued"
+    ? "queued"
+    : e.state === "failed"
+      ? "failed"
+      : e.state === "locked"
+        ? "landing"
+        : "building";
+}
+
+/** GET /pulls' queue parts: where each listed pull stands in its base's queue, in one read. */
+function listedEntries(
+  access: Repo.ContextAccess,
+  numbers: readonly number[],
+): Map<number, Pulls.QueueEntry> {
+  return new Map(
+    MergeQueueSql.selectPositions(access.context.sql, numbers).map((e) => [
+      e.number,
+      { position: e.position, state: pullState(e), enqueuedAt: e.enqueuedAt },
+    ]),
+  );
+}
+
 /** Pulls.Val's queue part: where the pull stands, as the pull page shows it. */
 function pullEntry(
   access: Repo.ContextAccess,
@@ -126,14 +150,7 @@ function pullEntry(
   if (e === undefined || val === null) return null;
   return {
     position: val.position,
-    state:
-      e.state === "queued"
-        ? "queued"
-        : e.state === "failed"
-          ? "failed"
-          : e.state === "locked"
-            ? "landing"
-            : "building",
+    state: pullState(e),
     enqueuedAt: e.enqueuedAt,
   };
 }
@@ -1091,6 +1108,7 @@ function pullVal(access: Repo.ContextAccess, pull: Pulls.Stored): Pulls.Val {
 
 export type { Enterer, Removal as RemovalAsk };
 export {
+  listedEntries,
   STEP_STALL_MS,
   BUILD_ATTEMPTS,
   groupRefOf,
