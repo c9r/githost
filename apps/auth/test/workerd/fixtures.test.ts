@@ -63,6 +63,7 @@ const PORTED = new Set([
   "POST /retire",
   "GET /plan/usage",
   "PUT /plan",
+  "GET /session/:id",
   "GET /billing",
   "POST /billing/checkout",
   "POST /billing/portal",
@@ -272,6 +273,7 @@ const SETUP: Readonly<Record<string, () => Promise<void>>> = {
       byId: ACCOUNTS.agent,
     });
   },
+  "an agent's person owner reads one of its sessions": agentsSession,
   "a person lists their identities": monaOnGitHub,
   "unlinking the last way in is refused": monaOnGitHub,
   "an agent whose grant has expired is refused at verify, never sealed without one":

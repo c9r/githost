@@ -74,6 +74,11 @@ function getList(access: Account.ContextAccess, url: URL): Response {
   return AccountOps.json(SessionOps.listSessions(access, url.searchParams));
 }
 
+/** GET /session/:id. */
+function getById(access: Account.ContextAccess, id: string): Response {
+  return AccountOps.json(SessionOps.sessionById(access, id));
+}
+
 /** GET /session/token?session=. */
 async function getToken(
   access: Account.ContextAccess,
@@ -139,6 +144,7 @@ async function putListed(
 }
 
 export {
+  getById,
   deleteSession,
   getList,
   getReach,
