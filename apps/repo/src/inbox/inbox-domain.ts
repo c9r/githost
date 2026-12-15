@@ -114,8 +114,12 @@ function threadsLimit(url: URL): number {
 }
 /** A device's id, as the caller names it (web: a hash of the endpoint). */
 const DEVICE_ID = /^[A-Za-z0-9._~-]{1,128}$/;
-/** A read marker's name. */
-const THING = /^[A-Za-z0-9._:-]{1,128}$/;
+/**
+ * A read marker's name, as main took it: 1 to 300 characters, slashes included (web's project
+ * overview marks `record:<repoId>/<project>`), and no control characters. One path segment, its
+ * slashes encoded; the route decodes it.
+ */
+const THING = /^[^\p{Cc}]{1,300}$/u;
 
 /**
  * The account's own writes that take its full credential (a session, or a full-access token),

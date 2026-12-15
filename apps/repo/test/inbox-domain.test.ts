@@ -559,6 +559,30 @@ describe("the Inbox's edge", () => {
     await stranger.text();
   });
 
+  it("names a read marker as main did: slashes and up to 300 characters, never a control character", async () => {
+    const name = await fresh("stranger");
+    const mark = (thing: string, at: number) =>
+      call(
+        name,
+        "POST",
+        "/marks/" + encodeURIComponent(thing),
+        as("stranger"),
+        {
+          at,
+        },
+      );
+    // A project's record, as web's overview names it, and the record's root.
+    for (const thing of ["record:12/plans", "record:12/", "x".repeat(300)]) {
+      expect(await (await mark(thing, 5)).json()).toEqual({ previous: null });
+      expect(await (await mark(thing, 0)).json()).toEqual({ previous: 5 });
+    }
+    for (const thing of ["x".repeat(301), "a\nb"]) {
+      const res = await mark(thing, 1);
+      expect([thing.length, res.status]).toEqual([thing.length, 404]);
+      await res.text();
+    }
+  });
+
   it("takes the account's own writes only on its full credential, never a fine-grained token", async () => {
     const name = inboxName("person");
     const seal = await tokenSeal("all");
