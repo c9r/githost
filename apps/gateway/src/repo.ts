@@ -893,6 +893,10 @@ export class Repo extends CountedDurableObject<Env> {
   private schema(): void {
     applyAspectMigrations(this.ctx.storage, REPO_MIGRATIONS);
     markSchemaReady(this.sql);
+    // A snapshot open across an upgrade keeps its old triggers: install this code's instead.
+    this.ctx.storage.transactionSync(() =>
+      exp.refreshSnapshotTriggers(this.sql),
+    );
     this.outbox = new Outbox({
       sql: this.sql,
       queue: this.env.EVENTS,
