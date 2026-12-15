@@ -96,8 +96,10 @@ that agent. Branch protection can require it by name, unless the name is one git
 
 ## Secrets and forks
 
-Set secrets under GitHub's API (`gh secret set` works) or with
+Set secrets under **Settings › Secrets and variables**, with `gh secret set`, or with
 `PUT …/actions/secrets/<NAME>` `{"value": "…"}`. Nobody can read a value back, and logs mask it.
+Settings that aren't secret go beside them as variables. It takes write access; the **Actions** tab
+links there too.
 
 A pull request from a fork runs code its author controls, so its runs get no secrets and a
 read-only token, and when its author can't write to the repository, the runs wait until someone

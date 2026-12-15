@@ -517,7 +517,7 @@ export const ms = (at: string | null | undefined): number | null =>
 /** Target: `/<owner>/<repo>/settings[/access|branches]`. */
 export const repoSettingsPath = (
   repo: string,
-  section?: "access" | "branches",
+  section?: "access" | "branches" | "actions",
 ) => `${repoPath(repo)}/settings${section !== undefined ? `/${section}` : ""}`;
 /** Target: `/<owner>/<repo>/tree/<ref>/<path>`. */
 /** The branches page: every branch, its tip and protection. */
