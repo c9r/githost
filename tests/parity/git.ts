@@ -2419,9 +2419,9 @@ const CI: readonly Row[] = [
     check:
       "Re-run/cancel by a job token with actions:write (subject = job) allowed.",
     system: "apps/repo/src/ci/ci-routes.ts:19",
-    anchor: "const write = [principal, COLLAB];",
-    status: "different",
-    how: "[G-ci-33] Stricter: CI write routes accept only a principal through the fronts, so a workflow step using GITHUB_TOKEN to re-run, cancel, or POST a check run or status is refused, where main allowed it per the job's permissions. Fails closed.",
+    anchor: "const jobWrite = [principal, job, COLLAB];",
+    status: "same",
+    how: "[G-ci-33] A job's token re-runs, cancels and reports checks and statuses within its permissions; secrets, variables and settings refuse it (apps/repo/test/job-token.test.ts).",
     owner: "plat-md",
   },
   {
@@ -3501,8 +3501,8 @@ const REST: readonly Row[] = [
       "CI job tokens (`ghs_`) accepted on repository routes: write role on their own repository only while the job is live, else 401/404.",
     system: "apps/repo/src/repo/can.ts:208",
     anchor: 'if (c?.kind === "job")',
-    status: "different",
-    how: "[G-rest-13] Stricter: api sends every bearer to auth's verify, which doesn't verify job tokens, so a workflow calling REST with GITHUB_TOKEN gets 401 Bad credentials where main gave its job write on its own repository. Breaks workflows using the job token.",
+    status: "same",
+    how: "[G-rest-13] api opens a job's token itself (apps/api/src/caller/job-caller.ts) and asks its repository, once a request, whether the job still runs: 401 once it doesn't, 404 at another repository. It writes as github-actions[bot], no account (JOB_ID). Merging with it is refused 403 (docs/using/ci.md).",
     owner: "plat-retire",
   },
   {
@@ -3510,11 +3510,10 @@ const REST: readonly Row[] = [
     kind: "rate",
     main: "apps/gateway/src/accounts/ratelimit.ts:76",
     check: "Job-token rate limit, 1000 per job per hour.",
-    system: "apps/auth/src/credential/credential.ts:41",
-    anchor:
-      'const VERIFIED_KINDS: ReadonlySet<TokenKind> = new Set(["p", "s", "u", "a"]);',
-    status: "different",
-    how: "[G-rest-14] Moot and as strong: job tokens are refused at verify (VERIFIED_KINDS has no job kind), so they never reach REST and there's nothing to meter; the limit must come back with them.",
+    system: "apps/repo/src/ci/ci-job-rate-ops.ts:1",
+    anchor: "perHour: 1000,",
+    status: "same",
+    how: "[G-rest-14] Charged at the job's repository with the check that it's live, 1,000 an hour of each of core and graphql, and an account's write limits.",
     owner: "plat-retire",
   },
   {

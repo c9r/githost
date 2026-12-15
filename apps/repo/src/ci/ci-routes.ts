@@ -16,7 +16,9 @@ import {
 const COLLAB = service(FRONTS, "collab");
 
 const read = [anonymous, principal, job, COLLAB];
-const write = [principal, job, COLLAB];
+const write = [principal, COLLAB];
+/** The writes a job's token may make too, within its `permissions`: never secrets, variables or settings. */
+const jobWrite = [principal, job, COLLAB];
 
 /** The runner before its jobs exist: its dispatch claims, or api passing them on (S(api, "ci.runner") on them). */
 const runner = [dispatch, service(["api"], "ci.runner")];
@@ -395,7 +397,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "DELETE",
     path: "/ci/artifacts/:id(\\d+)",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "Delete an artifact (actions:write): gone from the API at once, its bytes queued for deletion and the owner's storage given back. 204; 404 for none.",
@@ -404,7 +406,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/checks",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "Report a check run at a commit (checks:write): {name, headOid, status?, conclusion?, detailsUrl?, externalId?, startedAt?, completedAt?, output?}. 201 with Ci.CheckVal. A conclusion completes it. output.annotations: at most 50 (else 422), each checked (422), stored up to 1000 per check run and counted past it.",
@@ -466,7 +468,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "PATCH",
     path: "/ci/checks/:id(\\d+)",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "Update a check run (its creator, checks:write): status, conclusion, links, output. Its name and commit stay. output.annotations (at most 50) are appended to those it has, in the same transaction.",
@@ -484,7 +486,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/statuses/:oid",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "Post a commit status (checks:write; tokens have no separate statuses permission yet): {state, context?, description?, targetUrl?}. 201 with Ci.StatusVal; at most 1000 per commit and context.",
@@ -600,7 +602,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/workflows/dispatches",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "A workflow_dispatch (actions:write): {workflow (a registered workflow's id, a file name under .github/workflows, or its path), ref (a branch or tag, not a sha), inputs (at most 25, 65,535 bytes as JSON)}. A dispatch the runner reads the workflow at, sent like any. 201 Ci.WorkflowDispatched; 404 no such workflow; 422 a sha, an unknown ref, a disabled workflow, too many inputs.",
@@ -609,7 +611,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/runs/:id(\\d+)/rerun",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "Re-run a finished run, every job (actions:write): a dispatch repeating the run's first, which the runner registers as the run's next attempt. 201 Ci.Rerun {runId, attempt, dispatchId}; 409 while the run is going or a re-run of it waits; 422 a disabled workflow. While it waits, GET /ci/runs/:id shows it in `dispatch` (refused: the payer's CI minutes).",
@@ -618,7 +620,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/runs/:id(\\d+)/rerun-failed-jobs",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "Re-run the latest attempt's failed, cancelled and timed-out jobs and the jobs that need them (actions:write); the rest keep their results. As /rerun; 422 when none failed.",
@@ -761,7 +763,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "DELETE",
     path: "/ci/caches",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "Delete the ready entries with ?key (and ?ref) (actions:write): at most 1000 a call, their R2 delete and their bytes' release queued. Ci.CachesDeleted {deleted, remaining}; 404 when none matches.",
@@ -770,7 +772,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "DELETE",
     path: "/ci/caches/:cacheId(\\d+)",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "Delete one ready entry (actions:write). Ci.CachesDeleted; 404 when there's none.",
@@ -921,7 +923,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/jobs/:id(\\d+)/rerun",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "Re-run one job of its run's latest attempt and the jobs that need it (actions:write). As /rerun; 404 for a job of an earlier attempt.",
@@ -930,7 +932,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/runs/:id(\\d+)/approve",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "Approve a fork's run that waits for approval (actions:write; never the pull's author or its own agents): its approval recorded, its run_approval decisions settled, and its next attempt dispatched as a re-run. 201 {runId, attempt, dispatchId}; 403 when it has no pending approval or the approver is the author's side.",
@@ -939,7 +941,7 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "POST",
     path: "/ci/runs/:id(\\d+)/cancel",
-    accepts: write,
+    accepts: jobWrite,
     subrequests: 1,
     summary:
       "Cancel a run (actions:write): its runner stops at its next job report ({cancel: true}), and a re-run still waiting to start is dropped. 202 Ci.RunVal with cancelRequested; 409 for a finished run.",
