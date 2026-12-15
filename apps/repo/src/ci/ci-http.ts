@@ -550,6 +550,26 @@ async function routeCi(
         ),
       );
     }
+    case "GET /ci/dispatches/:id/runs/:runId(\\d+)/artifacts": {
+      const id = liveDispatch(access, params, now);
+      return json(
+        CiArtifactsOps.runnerArtifacts(
+          access,
+          { dispatchId: id },
+          Parse.numberParam(params, "runId"),
+        ),
+      );
+    }
+    case "GET /ci/dispatches/:id/artifacts/:artifactId(\\d+)/zip": {
+      const id = liveDispatch(access, params, now);
+      return json(
+        CiArtifactsOps.runnerZip(
+          access,
+          { dispatchId: id },
+          Parse.numberParam(params, "artifactId"),
+        ),
+      );
+    }
     case "GET /ci/artifacts": {
       await allows(access, "actions:read");
       const run = Parse.queryInt(url, "run");
