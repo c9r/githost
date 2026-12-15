@@ -31,7 +31,13 @@ import type * as Ingest from "../tenant/ingest/ingest.ts";
 import { isInt, isObject, isStr, isStrs } from "../tenant/tenant-parse.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import * as ReplicationSql from "./replication-sql.ts";
-import { created, facts, translate } from "./replication-translate.ts";
+import {
+  NONE_ADDED,
+  created,
+  facts,
+  review,
+  translate,
+} from "./replication-translate.ts";
 import { destKey, type Delivered, type Dest } from "./replication.ts";
 
 /** What recording needs: the object's SQL, so construction can record before there's a context. */
@@ -276,6 +282,23 @@ function recordFacts(context: Recording, now: number): void {
 }
 
 /**
+ * Pull `number`'s entry as it stands, sent outside an event: a merge queue step changes where it
+ * stands without one. One entry, bounded like any event's.
+ */
+function recordReview(context: Recording, number: number, now: number): void {
+  const repo = RepoSql.select(context.sql);
+  if (repo === undefined) return;
+  const dest = tenantDest(repo);
+  ReplicationSql.append(
+    context.sql,
+    dest,
+    review(context.sql, repo.repoId, number, NONE_ADDED),
+    now,
+  );
+  scheduleDelivery(context, destKey(dest), now, 0);
+}
+
+/**
  * Queue `dest`'s delivery for `dueAt`, unless one is queued already for no later. The cursor's
  * due_at is the mark: the receiver clears it first, so at most one is queued per destination.
  */
@@ -329,6 +352,7 @@ export {
   inboxOutbox,
   record,
   recordFacts,
+  recordReview,
   scheduleDelivery,
   tenantDest,
 };

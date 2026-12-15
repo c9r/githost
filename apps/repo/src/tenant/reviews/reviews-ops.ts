@@ -191,9 +191,20 @@ function entryOf(
       ? involved.filter((x): x is number => typeof x === "number")
       : [],
     labels: labelsOf(r.labels),
+    createdAt: r.createdAt,
     updatedAt: r.updatedAt,
+    closedAt: r.closedAt,
+    mergedAt: r.mergedAt,
     comments: r.comments,
     pull: listedPull(pullOf(r.pull), r),
+    queue:
+      r.queuePosition === null || r.queueState === null || r.queuedAt === null
+        ? null
+        : {
+            position: r.queuePosition,
+            state: r.queueState,
+            enqueuedAt: r.queuedAt,
+          },
     role: reader.kind === "account" ? ReachSql.roleAt(r.rank) : null,
     waitingSince: r.kind === "pull" ? r.waitingSince : null,
   };

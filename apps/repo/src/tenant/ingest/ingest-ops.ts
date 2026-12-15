@@ -101,9 +101,14 @@ function parseReview(v: unknown): Reviews.Entry | null {
     !isIds(v.requested) ||
     !isIds(v.labelIds) ||
     v.labelIds.length > Reviews.MAX_LABELS ||
-    !isInt(v.updatedAt)
+    !isInt(v.createdAt) ||
+    !isInt(v.updatedAt) ||
+    !isIntOrNull(v.closedAt) ||
+    !isIntOrNull(v.mergedAt)
   )
     return null;
+  const queue = v.kind === "pull" ? queueOf(v.queue) : null;
+  if (queue === undefined) return null;
   // `comments` and `pull` came later: an entry sent without them is still one.
   const pull = v.kind === "pull" ? ReviewsOps.parsePull(v.pull) : null;
   return {
@@ -117,10 +122,29 @@ function parseReview(v: unknown): Reviews.Entry | null {
     assignees: v.assignees,
     requested: v.requested,
     labelIds: v.labelIds,
+    createdAt: v.createdAt,
     updatedAt: v.updatedAt,
+    closedAt: v.closedAt,
+    mergedAt: v.mergedAt,
     comments: isInt(v.comments) ? v.comments : 0,
     pull,
+    queue,
   };
+}
+
+/** A pull's queue entry, or null for none; undefined when it doesn't read. */
+function queueOf(v: unknown): Reviews.Queue | null | undefined {
+  if (v === null) return null;
+  return isObject(v) &&
+    isStr(v.base) &&
+    isInt(v.seq) &&
+    (v.state === "queued" ||
+      v.state === "building" ||
+      v.state === "landing" ||
+      v.state === "failed") &&
+    isInt(v.enqueuedAt)
+    ? { base: v.base, seq: v.seq, state: v.state, enqueuedAt: v.enqueuedAt }
+    : undefined;
 }
 
 /** A repository's label: a name, six hex digits of color, and whether it's deleted. */

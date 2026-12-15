@@ -63,11 +63,39 @@ interface ReviewEntry {
   readonly requested: readonly number[];
   /** Its labels that aren't deleted, by id (at most the Repo's MAX_LABELS): repo/label names them. */
   readonly labelIds: readonly number[];
+  readonly createdAt: number;
   readonly updatedAt: number;
+  /** When it was last closed (a merge closes too); null while open, or never closed. */
+  readonly closedAt: number | null;
+  /** When a pull request merged; null otherwise. */
+  readonly mergedAt: number | null;
   /** Comments on the conversation. */
   readonly comments: number;
   /** A pull request's own state; null for an issue. */
   readonly pull: ReviewPull | null;
+  /** A pull request's merge queue entry; null when it isn't queued, and for an issue. */
+  readonly queue: ReviewQueue | null;
+}
+
+/**
+ * A pull's merge queue entry as the Repo sends it, with every change to how it shows: its place
+ * is its base's entries ahead of it by seq, counted when it's read, so an entry leaving sends
+ * nothing for those behind it.
+ */
+interface ReviewQueue {
+  readonly base: string;
+  readonly seq: number;
+  /** As a pull shows it (the Repo's Pulls.QueueEntry state). */
+  readonly state: "queued" | "building" | "landing" | "failed";
+  readonly enqueuedAt: number;
+}
+
+/** A pull's merge queue entry as a list shows it (the Repo's own GET /pulls shape). */
+interface ReviewListedQueue {
+  /** 1 for the head of its base's queue. */
+  readonly position: number;
+  readonly state: ReviewQueue["state"];
+  readonly enqueuedAt: number;
 }
 
 /**
@@ -76,9 +104,10 @@ interface ReviewEntry {
  */
 interface ReviewListed extends Omit<
   ReviewEntry,
-  "pull" | "assignees" | "requested" | "labelIds"
+  "pull" | "assignees" | "requested" | "labelIds" | "queue"
 > {
   readonly pull: ReviewListedPull | null;
+  readonly queue: ReviewListedQueue | null;
   /** Its labels, as they're named now, by name. */
   readonly labels: readonly ReviewListedLabel[];
   readonly role: Reach.Role | null;
@@ -147,6 +176,10 @@ interface ReviewNarrow {
   readonly comments?: ReviewRange | undefined;
   /** updated: the last update, in ms since the epoch. */
   readonly updated?: ReviewRange | undefined;
+  /** created:, closed: and merged: likewise (an open entry has no closed time; an issue no merge). */
+  readonly created?: ReviewRange | undefined;
+  readonly closed?: ReviewRange | undefined;
+  readonly mergedAt?: ReviewRange | undefined;
   /** Count the matches on a first page (the answer's `total`). */
   readonly count?: boolean | undefined;
 }
@@ -211,5 +244,7 @@ export type {
   ReviewPeopleAdded as PeopleAdded,
   ReviewLabel as Label,
   ReviewListedLabel as ListedLabel,
+  ReviewQueue as Queue,
+  ReviewListedQueue as ListedQueue,
 };
 export { MAX_COUNT, MAX_LABELS, MAX_NARROW_LABELS, MAX_VERDICTS };
