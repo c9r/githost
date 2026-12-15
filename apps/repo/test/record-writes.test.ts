@@ -39,6 +39,7 @@ import { pathGate } from "../src/repo/path-gate.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import {
+  AGENT,
   OTHER,
   OWNER,
   T0,
@@ -150,7 +151,9 @@ function withFake(base: Repo.ContextAccess, fake: Fake): Repo.ContextAccess {
           logins: (ids) =>
             Promise.resolve(
               new Map(
-                ids.filter((id) => id === OWNER).map((id) => [id, "octo"]),
+                ids
+                  .filter((id) => id === OWNER || id === AGENT)
+                  .map((id) => [id, id === OWNER ? "octo" : "octo/helper"]),
               ),
             ),
           codeOwners: (_owner, names) =>
@@ -163,15 +166,15 @@ function withFake(base: Repo.ContextAccess, fake: Fake): Repo.ContextAccess {
         },
         tenant: {
           ...context.ports.tenant,
-          // Anyone but the owner is a stranger here: no role.
-          role: () =>
+          // Anyone but the owner is a stranger here: no role. The agent writes, at version 3.
+          role: (_t, q) =>
             Promise.resolve({
-              role: null,
+              role: q.accountId === AGENT ? "write" : null,
               epoch: 1,
               refs: [],
               paths: [],
               hooks: false,
-              grantVersion: null,
+              grantVersion: q.accountId === AGENT ? 3 : null,
               grant: null,
               teams: [],
             }),
@@ -1203,6 +1206,24 @@ describe("record: writes", () => {
       await RecordActor.receive({ context: access.context }, job(actOf(OWNER)));
       fake.onBlobs = undefined;
       const retried = queued().map((m) => m.tries);
+      // An agent that pushed with a credential that can't close an issue: dropped too.
+      fake.calls.length = 0;
+      const whole = actOf(AGENT, OWNER);
+      const narrow: Acts.Def = {
+        ...whole,
+        credential: { ...whole.credential, scopes: { issues: "read" } },
+      };
+      await RecordActor.receive({ context: access.context }, job(narrow));
+      const stale = { calls: [...fake.calls], queued: queued().length };
+      // With one that can, it gets as far as the owner does: the engine's read.
+      fake.onBlobs = () => {
+        throw new Error("engine down");
+      };
+      await RecordActor.receive({ context: access.context }, job(whole));
+      fake.onBlobs = undefined;
+      const current = queued().map(
+        (m) => ActsSql.select(access.context.sql, m.act).accountId,
+      );
       // The closer: one read, one commit, only the open one.
       fake.calls.length = 0;
       await RecordActor.receive({ context: access.context }, job(actOf(OWNER)));
@@ -1211,6 +1232,8 @@ describe("record: writes", () => {
       return {
         stranger,
         retried,
+        stale,
+        current,
         calls: [...fake.calls],
         wrap: state(wrap.path),
         done: state(done.path),
@@ -1218,6 +1241,8 @@ describe("record: writes", () => {
     });
     expect(out.stranger).toEqual({ calls: [], queued: 0 });
     expect(out.retried).toEqual([1]);
+    expect(out.stale).toEqual({ calls: [], queued: 1 });
+    expect(out.current).toEqual([OWNER, AGENT]);
     expect(out.calls).toEqual(["blobs", "dirs", "put"]);
     // In the index at once, as the commit left it, credited to the closer.
     expect(JSON.parse(out.wrap?.front ?? "{}")).toMatchObject({
@@ -1724,6 +1749,66 @@ describe("record: a pushed hook's comment on an issue file", () => {
         ...theirs,
         pusher: { name: "bob", kind: "user", accountId: 9, ownerId: null },
       });
+      const loops = queued("pushhooks/pushed").length - pushedBefore;
+      const count = () =>
+        RecordOps.conversation(access, issue.path, "admin").comments.length;
+      const before = count();
+      // An agent's: refused once its grant moved on since it pushed, or where its version wasn't
+      // kept; made at the version it pushed with.
+      const byAgent = async (grantVersion: number | undefined) => {
+        await PushHooksActor.receiveCommentFile(access, {
+          ...theirs,
+          run: null,
+          pusher: {
+            name: "octo/helper",
+            kind: "agent",
+            accountId: AGENT,
+            ownerId: OWNER,
+            grantVersion,
+          },
+        });
+        return count() - before;
+      };
+      const agents = [
+        await byAgent(2),
+        await byAgent(undefined),
+        await byAgent(3),
+      ];
+      // The push itself keeps that version, from the seal it was made with.
+      sql.exec("DELETE FROM actor_queue WHERE type = 'pushhooks/pushed'");
+      const sealed: Repo.ContextAccess = {
+        ...access,
+        iss: "auth",
+        claims: {
+          kind: "agent",
+          id: AGENT,
+          login: "octo/helper",
+          owner: OWNER,
+          chain: [OWNER],
+          token: null,
+          grantVersion: 3,
+          session: null,
+        },
+      };
+      access.context.storage.transactionSync(() =>
+        RefsOps.apply(
+          sealed,
+          [{ name: "refs/heads/side", old: ZERO, new: A }],
+          {
+            by: { accountId: AGENT, ownerId: OWNER },
+            kind: "agent",
+            reason: "push",
+            session: null,
+            chain: [OWNER],
+          },
+          T0 + 9_000,
+          true,
+        ),
+      );
+      const armed = queued("pushhooks/pushed").map(
+        (m) => m.pusher.grantVersion,
+      );
+      sql.exec("DELETE FROM actor_queue WHERE type = 'pushhooks/pushed'");
       return {
         files: files.map((f) => [f.hook, f.number, f.path, f.body]),
         comments: RecordOps.conversation(
@@ -1731,7 +1816,10 @@ describe("record: a pushed hook's comment on an issue file", () => {
           issue.path,
           "admin",
         ).comments.map((c) => c.path),
-        loops: queued("pushhooks/pushed").length - pushedBefore,
+        loops,
+        before,
+        agents,
+        armed,
         runs: PushHooksSql.selectRuns(sql, 10, null).map((r) => [
           r.hook,
           r.event,
@@ -1746,7 +1834,10 @@ describe("record: a pushed hook's comment on an issue file", () => {
       ["say", expect.any(Number), out.issue, "Noted." + footer],
       ["say", expect.any(Number), out.issue, "Again." + footer],
     ]);
-    expect(out.comments).toHaveLength(1);
+    expect(out.before).toBe(1);
+    expect(out.agents).toEqual([0, 1]);
+    expect(out.comments).toHaveLength(2);
+    expect(out.armed).toEqual([3]);
     expect(out.loops).toBe(0);
     expect(out.runs).toEqual([
       [

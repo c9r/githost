@@ -1,5 +1,5 @@
 // The Inbox Domain's typed client (backend-client): one function per route in inbox-routes.ts,
-// each one DO subrequest, but `GET /channel`, which api forwards as a WebSocket upgrade. The caller
+// each one DO subrequest. `GET /channel` is a WebSocket upgrade, held by waitForDelivery. The caller
 // passes the seal for the route (its purpose there, `aud: ["i<id>"]`), or the owner's.
 
 import { pathSegment as seg, queryString as query } from "../client-url.ts";
@@ -192,6 +192,70 @@ async function takeInboxDeliveries(
   return (
     await callInbox(access, ref, "POST", "/deliveries/take")
   ).json<Inbox.TakeAnswer>();
+}
+
+/** The client's end of the channel, as far as it's used: Workers' WebSocket has it. */
+interface ChannelSocket {
+  accept(): void;
+  close(code?: number, reason?: string): void;
+  addEventListener(
+    type: "message" | "close" | "error",
+    listener: (event: { readonly data?: unknown }) => void,
+  ): void;
+}
+
+const isChannelSocket = (v: unknown): v is ChannelSocket =>
+  typeof v === "object" &&
+  v !== null &&
+  "accept" in v &&
+  "close" in v &&
+  "addEventListener" in v;
+
+const isReady = (
+  v: unknown,
+): v is Extract<Inbox.ChannelFrame, { readonly kind: "ready" }> =>
+  typeof v === "object" &&
+  v !== null &&
+  "kind" in v &&
+  v.kind === "ready" &&
+  "delivery" in v;
+
+/**
+ * What's ready, or the first to be within `ms`: one subrequest, `GET /channel` (the owner). The
+ * Inbox sends what's ready as the channel opens, else when something settles, leased as a take's is,
+ * and hibernates meanwhile, so the wait is held here and not in the object. Null when `ms` pass, or
+ * the Inbox closes the channel (the agent's session went to sleep).
+ */
+async function waitForInboxDelivery(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  ms: number,
+): Promise<Inbox.TakeAnswer> {
+  const stub = access.InboxDomain.getByName(objectName(ref));
+  const response = await fetchDomain(stub, "https://inbox.local/channel", {
+    headers: { ...formatAuthorization(access.token), Upgrade: "websocket" },
+  });
+  const socket: unknown = Reflect.get(response, "webSocket");
+  if (!isChannelSocket(socket)) throw await fromHttpErrorResponse(response);
+  try {
+    return await new Promise<Inbox.TakeAnswer>((resolve) => {
+      const done = (delivery: Inbox.Taken | null): void => {
+        clearTimeout(timer);
+        resolve({ delivery });
+      };
+      const timer = setTimeout(() => done(null), ms);
+      socket.addEventListener("message", (event) => {
+        if (typeof event.data !== "string") return;
+        const frame: unknown = JSON.parse(event.data);
+        if (isReady(frame)) done(frame.delivery);
+      });
+      socket.addEventListener("close", () => done(null));
+      socket.addEventListener("error", () => done(null));
+      socket.accept();
+    });
+  } finally {
+    socket.close(1000, "done");
+  }
 }
 
 /** `POST /deliveries/:deliveryId/ack` (the owner). Idempotent. */
@@ -491,6 +555,7 @@ async function markInbox(
 
 export {
   takeInboxDeliveries as take,
+  waitForInboxDelivery as waitForDelivery,
   putInboxChain as putChain,
   markInbox as mark,
   messageInbox as message,

@@ -149,8 +149,7 @@ export async function listWorkflows(
   };
   return {
     body: {
-      // The Repo keeps no count; a repository's workflows are few, and the last page knows them all.
-      total_count: page.items.length,
+      total_count: page.total,
       workflows: page.items.map((w) => workflowShape(s, w)),
     },
     next: page.next === null ? null : cursorOf("ci", page.next),

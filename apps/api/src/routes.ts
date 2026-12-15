@@ -239,6 +239,15 @@ const ADMIN_ROUTES: readonly Route[] = [
       "{email, invitedBy?, createdAt?, usedBy?, usedAt?}: given createdAt, an invite restored as it was, its logins resolved in one directory batch (1); then auth's POST /service/signin/invites (1). 201 the invite.",
   },
   {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/me",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{name, login, id, type, kind, admin, git: {name, email}, owner?, creator?, chain?, session?}, main's (docs/api/auth.md): auth's GET /whoami at the caller's Account; an agent's GET /tree with it, and one directory batch of the names it answers to (≤3). 401 signed out.",
+  },
+  {
     aspect: "admin",
     method: "GET",
     path: "/api/instance",
@@ -950,7 +959,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "The caller's notification threads, newest first, unread unless ?all=true; ?participating=, ?since=, ?before=; Link-paged by cursor (50 a page): rest listNotifications (Inbox threads, the directory batch: 2). With ?wait= (main's agents' channel), what's ready now, each delivery leased two minutes: rest takeDeliveries (1). 401 for anonymous.",
+      "The caller's notification threads, newest first, unread unless ?all=true; ?participating=, ?since=, ?before=; Link-paged by cursor (50 a page): rest listNotifications (Inbox threads, the directory batch: 2). With ?wait= (main's agents' channel), what's ready within it (≤ 50 s), as one delivery leased two minutes: rest takeDelivery (the Inbox's take or its channel, the directory batch: 2). 401 for anonymous.",
   },
   {
     aspect: "rest",
@@ -1831,7 +1840,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 4,
     summary:
-      "A commit's statuses, GitHub's bare array, Link-paged by context: the repository (1), a branch's tip (<=1), the Repo's page (checks:read) (1), the creators' names (1) (rest listCommitStatuses).",
+      "Every status posted at a commit, newest first, GitHub's bare array, Link-paged by id: the repository (1), a branch's tip (<=1), the Repo's page (checks:read) (1), the creators' names (1) (rest listCommitStatuses).",
   },
   {
     aspect: "rest",

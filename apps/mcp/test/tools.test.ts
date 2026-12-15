@@ -13,8 +13,10 @@ import {
 } from "../src/tools/tools.ts";
 import type * as Account from "@githost/auth/account";
 import type * as Session from "@githost/auth/session";
+import type * as Inbox from "@githost/repo/inbox";
 import type * as Issues from "@githost/repo/issues";
 import type * as Pulls from "@githost/repo/pulls";
+import { parseDelivery } from "../../../plugins/githost/hooks/register.ts";
 import {
   claimAt,
   DIRECTORY,
@@ -942,7 +944,7 @@ function answerFor(s: Sent): Answer {
   if (s.path.startsWith("/watches"))
     return { status: 200, body: { watches: [], next: null } };
   if (s.path === "/deliveries/take")
-    return { status: 200, body: { deliveries: [] } };
+    return { status: 200, body: { delivery: null } };
   if (s.path === "/messages")
     return { status: 200, body: { messageId: "m-" + s.name } };
   return { status: 204, body: null };
@@ -1169,6 +1171,70 @@ describe("each tool", () => {
     expect(at(bad.body, "result", "structuredContent", "error")).toBe(
       "id is required: the thread's id",
     );
+  });
+
+  it("take_delivery hands githost's plugin a delivery it reads, a message whole with its sender", async () => {
+    const taken: Inbox.TakeAnswer = {
+      delivery: {
+        deliveryId: "0123456789abcdef",
+        more: 1,
+        leaseUntil: 0,
+        threads: [
+          {
+            threadId: 4,
+            repo: null,
+            subject: {
+              type: "Message",
+              title: "Purge on delete",
+              url: "/agents/mona/scout",
+            },
+            reason: "message",
+            unread: true,
+            updatedAt: 0,
+            lastReadAt: null,
+            actor: { accountId: SCOUT, kind: "Bot", ownerId: PERSON.id },
+            relation: "tree",
+            role: null,
+            retiredMentionId: null,
+            watch: null,
+            change: {
+              by: [SCOUT],
+              items: [{ kind: "message", text: "Purge on delete, please." }],
+              text: "message",
+            },
+            text: "Purge on delete, please.",
+          },
+        ],
+      },
+    };
+    const w = fakeWorld({ inbox: () => ({ status: 200, body: taken }) });
+    const r = await callTool(w, w.accounts.agent.token, "take_delivery", {});
+    const d = parseDelivery(at(r.body, "result", "structuredContent"));
+    expect(d?.id).toBe("0123456789abcdef");
+    expect(d?.more).toBe(1);
+    expect(d?.lines).toMatchObject([
+      {
+        thread: "4",
+        reason: "message",
+        subject: { type: "message", repo: "" },
+        change: "message by mona/scout",
+        message: {
+          from: "mona/scout",
+          kind: "agent",
+          text: "Purge on delete, please.",
+        },
+      },
+    ]);
+    const none = fakeWorld({ inbox: answerFor });
+    const empty = await callTool(
+      none,
+      none.accounts.agent.token,
+      "take_delivery",
+      {},
+    );
+    expect(
+      parseDelivery(at(empty.body, "result", "structuredContent")),
+    ).toBeNull();
   });
 
   it("ack_delivery acks the delivery; watches lists the caller's watches", async () => {

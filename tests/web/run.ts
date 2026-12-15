@@ -1367,22 +1367,18 @@ try {
           sent.location!.startsWith(`/notifications/${id}?done=`),
         `reply: ${sent.status} ${sent.location}`,
       );
-      const heard = await until(
-        () =>
-          api<{
-            delivery: {
-              lines: {
-                reason: string;
-                text?: string;
-                from?: { login: string };
-              }[];
-            } | null;
-          }>("GET", "/api/v3/notifications?wait=0", {
-            auth: `Bearer ${courier.token}`,
-          }),
-        (d) => d.delivery !== null,
-        "courier's delivery",
-      );
+      // One request, held until the reply settles: the agents' channel's wait, not a poll.
+      const heard = await api<{
+        delivery: {
+          lines: {
+            reason: string;
+            text?: string;
+            from?: { login: string };
+          }[];
+        } | null;
+      }>("GET", "/api/v3/notifications?wait=20", {
+        auth: `Bearer ${courier.token}`,
+      });
       const line = heard.delivery?.lines.find((l) => l.reason === "message");
       expect(
         line?.text === "Purge on delete, please." && line.from?.login === "ada",
@@ -3738,6 +3734,8 @@ try {
     name: "hale",
     admin: true,
   });
+  // A site administrator reads only what she's granted: hale administers atlas, as ada does.
+  await grant("atlas", hale, "admin");
   const hb = browser();
   await hb.post("/signin", { name: "hale", token: hale.token });
 
@@ -6630,9 +6628,9 @@ try {
         "triage or close offered to a reader",
       );
       expect(
-        r.html.includes("Only people with write access can set labels") &&
+        r.html.includes("Only people with triage access can set labels") &&
           r.html.includes(
-            "Only the author and people with write access can close",
+            "Only the author and people with triage access can close",
           ),
         "no reason shown",
       );
@@ -8365,11 +8363,11 @@ try {
       await git(w, "push", "-q", remote, "long");
       await until(
         () =>
-          api<unknown[]>(
+          api<{ full_name: string }>(
             "GET",
-            "/api/v3/orgs/acceptance/repos?per_page=100&page=2",
+            "/api/v3/repos/acceptance/bulk-104",
           ),
-        (rs) => rs.length > 0,
+        (r) => r.full_name === "acceptance/bulk-104",
         "repo index",
       );
       // The routes no other check requests: the check-run redirect, "mark all as seen", your

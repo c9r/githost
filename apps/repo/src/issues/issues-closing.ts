@@ -98,12 +98,19 @@ interface ClosesMessage {
 function armClosing(
   access: Repo.ContextAccess,
   by: Repo.Actor | null,
+  grantVersion: number | null,
   old: Repo.Oid,
   next: Repo.Oid,
   now: number,
 ): void {
   const { sql } = access.context;
-  const { id, created } = IssuesSql.putClosing(sql, by, old, next);
+  const { id, created } = IssuesSql.putClosing(
+    sql,
+    by,
+    grantVersion,
+    old,
+    next,
+  );
   if (created)
     QueueSql.enqueue(
       sql,
@@ -180,6 +187,7 @@ function closeOne(
 function closeFiles(
   access: Repo.ContextAccess,
   by: Repo.Actor | null,
+  grantVersion: number | null,
   numbers: readonly number[],
   commit: Repo.Oid,
   pull: number | null,
@@ -204,6 +212,7 @@ function closeFiles(
         pull,
         commit,
         by,
+        grantVersion,
         tries: 0,
       } satisfies RecordActor.CloseMessage,
       { priority: Queue.PRIORITY_BACKGROUND },
@@ -391,7 +400,7 @@ async function closesStep(
           );
       closeFiles(
         access,
-        by,
+        act,
         [...new Set(local.map((r) => r.number))].filter((x) => files.has(x)),
         n.commit.oid,
         n.pull?.number ?? null,

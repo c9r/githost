@@ -21,6 +21,7 @@
 // queued in the change's transaction (session/line) and sent from the agent's queue after the
 // request, so the request's calls stay as its row says.
 import { isAgentId } from "@githost/directory/read";
+import { gitIdentity } from "@githost/lib/git-identity";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as Queue from "@githost/lib/queue";
@@ -350,25 +351,11 @@ function newSessionId(): string {
     .join("");
 }
 
-/** The host commit emails are under: PUBLIC_ORIGIN's, or `localhost`. */
-function noreplyHost(origin: string): string {
-  try {
-    return origin.trim() === ""
-      ? "localhost"
-      : new URL(origin).hostname.toLowerCase();
-  } catch {
-    return "localhost";
-  }
-}
-
 /** The agent as its runner's job names it: its login, and its git identity (`<id>+<login>@noreply`). */
 function jobAgentOf(agent: Account.Val, origin: string): Session.JobAgent {
-  const local = agent.login.replace(/\//g, ".");
   return {
     login: agent.login,
-    name: agent.login,
-    email:
-      String(agent.accountId) + "+" + local + "@noreply." + noreplyHost(origin),
+    ...gitIdentity(agent.login, agent.accountId, origin),
   };
 }
 

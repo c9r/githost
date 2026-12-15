@@ -699,6 +699,18 @@ function fakePitr(s: Sent): Answer | undefined {
 function fakeAdminAccount(s: Sent): Answer | undefined {
   const id = Number(s.name.replace(/^\D+/, ""));
   const agent = id === SCOUT_ID;
+  // GET /whoami: the account as GET / gives it, and an agent's current session (s-1).
+  if (s.method === "GET" && s.path === "/whoami") {
+    const account = fakeAdminAccount({ ...s, path: "/" });
+    return {
+      status: 200,
+      body: {
+        account: account?.body,
+        session: agent ? { id: "s-1" } : null,
+        budget: null,
+      },
+    };
+  }
   if (s.method === "GET" && s.path === "/")
     return {
       status: 200,
@@ -2370,7 +2382,7 @@ function fakeCi(s: Sent): Answer | undefined {
     if (s.path.startsWith("/ci/workflows/3"))
       return { status: 200, body: workflow };
     if (/^\/ci\/workflows(\?|$)/.test(s.path))
-      return { status: 200, body: { items: [workflow], next: null } };
+      return { status: 200, body: { items: [workflow], next: null, total: 1 } };
   }
   if (s.method === "GET" && /^\/ci\/runs(\?|$)/.test(s.path))
     return { status: 200, body: { items: [run], next: null, total: 1 } };

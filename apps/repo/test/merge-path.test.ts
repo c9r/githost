@@ -347,7 +347,14 @@ describe("MergePath", () => {
                 {
                   ref: "refs/heads/main",
                   verdict: { refuse: "no merges on Fridays", by: "no-merges" },
-                  runs: [{ hook: "no-merges", outcome: "refuse", message: null, ms: 1 }],
+                  runs: [
+                    {
+                      hook: "no-merges",
+                      outcome: "refuse",
+                      message: null,
+                      ms: 1,
+                    },
+                  ],
                   logs: [],
                 },
               ],
@@ -357,10 +364,15 @@ describe("MergePath", () => {
       };
       const access: Repo.ContextAccess = {
         ...w.access,
-        context: { ...w.access.context, ports: { ...w.access.context.ports, hooks: leaf } },
+        context: {
+          ...w.access.context,
+          ports: { ...w.access.context.ports, hooks: leaf },
+        },
       };
       const n = openPull(access);
-      const done = await MergePath.merge(access, asOwner, n, { method: "merge" });
+      const done = await MergePath.merge(access, asOwner, n, {
+        method: "merge",
+      });
       return {
         done,
         asked,
@@ -374,7 +386,10 @@ describe("MergePath", () => {
         hooksParam: w.calls.find((c) => c.action === "merge")?.params["hooks"],
       };
     });
-    expect(out.hooksParam).toMatchObject({ ref: "refs/heads/main", head: ["refs/heads/main", A] });
+    expect(out.hooksParam).toMatchObject({
+      ref: "refs/heads/main",
+      head: ["refs/heads/main", A],
+    });
     expect(out.asked[0]).toBe("/push");
     expect(out.done).toMatchObject({ ok: false, status: 422, type: "hooks" });
     expect(out.done.ok === false && out.done.message).toContain(
@@ -1059,6 +1074,7 @@ describe("MergePath", () => {
           commitMessage: null,
           enabledBy: { accountId: OTHER, ownerId: null },
         },
+        actOf(OTHER),
         T0,
       );
       await MergeActor.receive(
@@ -1104,6 +1120,70 @@ describe("MergePath", () => {
     });
     expect(out.tip).toBe(C);
     expect(out.by).not.toBeNull();
+  });
+
+  it("merge/auto merges as an agent by what it may do now, and turns off once that isn't merging", async () => {
+    const attempt = (role: "write" | "read") =>
+      withCollab(async (base) => {
+        const w = world(base, () => merged());
+        const { context } = w.access;
+        const access: Repo.ContextAccess = {
+          ...w.access,
+          context: {
+            ...context,
+            ports: {
+              ...context.ports,
+              tenant: {
+                ...context.ports.tenant,
+                role: async () => ({
+                  role,
+                  epoch: 1,
+                  refs: [],
+                  paths: [],
+                  hooks: false,
+                  grantVersion: home,
+                  grant: null,
+                  teams: [],
+                }),
+              },
+            },
+          },
+        };
+        const n = openPull(access);
+        // Turned on by the agent's own request: its seal at version 3.
+        MergeOps.enableAutoMerge(
+          {
+            ...access,
+            iss: "auth",
+            claims: {
+              kind: "agent",
+              id: AGENT,
+              login: "octo/helper",
+              owner: OWNER,
+              chain: [OWNER],
+              token: null,
+              grantVersion: 3,
+              session: null,
+            },
+          },
+          acting(AGENT, "write", OWNER),
+          n,
+          { method: "merge" },
+          T0,
+        );
+        for (const type of ["merge/compute", "merge/auto"] as const)
+          await MergeActor.receive(
+            { context: access.context },
+            { type, number: n },
+          );
+        return {
+          tip: tipOf(access),
+          auto: MergeSql.selectAutoMerge(context.sql, n),
+        };
+      });
+    expect((await attempt(3)).tip).toBe(C);
+    // Narrowed or revoked since (A-91): nothing lands, and auto-merge is off.
+    expect(await attempt(4)).toEqual({ tip: A, auto: null });
   });
 });
 

@@ -51,6 +51,7 @@ import * as PushHooksSql from "../pushhooks/pushhooks-sql.ts";
 import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import * as MergeOps from "./merge-ops.ts";
 import { actingOf } from "../repo/acting.ts";
+import { canStill } from "../repo/can.ts";
 import type * as QueuePath from "../merge-queue/merge-queue-path.ts";
 import type * as Merge from "./merge.ts";
 import { MAX_CONFLICT_PATHS } from "./merge.ts";
@@ -528,9 +529,6 @@ function apply(
       },
       reason: "merge",
       session: null,
-      chain: [],
-      // The merger's login at merge time, so the ref log (and the acceptance log) names them.
-      login: made.login,
     };
     // Judged by a registration another write has replaced since: go again.
     if (hooks !== null && !PushHooksOps.judgedByCurrent(sql, hooks))
@@ -819,7 +817,11 @@ async function queuePrepareLand(
   access: Repo.ContextAccess,
   ask: QueuePath.LandAsk,
 ): Promise<QueuePath.LandVerdict> {
+  let answer: Awaited<ReturnType<typeof canStill>>;
   try {
+    answer = await canStill(access, ask.by, "pulls:merge", {
+      ref: fullRef(ask.base),
+    });
   } catch (error) {
     if (!(error instanceof HttpError) || error.status >= 500) throw error;
     return { ok: false, refused: "merge", reason: error.message };
@@ -854,11 +856,10 @@ function queueApplyLand(
   landing.delete(landingKey(ask));
   if (acting === undefined) return "moved";
   const write: Refs.Write = {
-    by: ask.enqueuer,
-    kind: ask.enqueuer.ownerId === null ? "user" : "agent",
+    // Their act as queuePrepareLand judged it, named as they are now.
+    act: { ...acting.act, login: login ?? acting.act.login },
     reason: "queue",
     session: null,
-    chain: [],
   };
   const [result] = RefsOps.apply(
     access,

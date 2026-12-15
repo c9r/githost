@@ -30,6 +30,7 @@ import {
   type ToolContext,
   type ToolResult,
 } from "./tool.ts";
+import { gitIdentity } from "@githost/lib/git-identity";
 
 /** Micro-dollars as USD. */
 const usd = (micro: number): number => micro / 1_000_000;
@@ -46,24 +47,6 @@ function budgetView(b: Budget.State): Record<string, unknown> {
         : usd(Math.max(0, b.budget - b.spent - b.allotted)),
     exhausted: b.exhaustedAt !== null,
     ...(b.unpriced.length > 0 ? { unpriced_models: b.unpriced } : {}),
-  };
-}
-
-/** The commit identity githost writes for an account (`<id>+<login>@noreply.<host>`, `/` as `.`). */
-function gitIdentity(
-  login: string,
-  id: number,
-  origin: string,
-): { readonly name: string; readonly email: string } {
-  let host = "localhost";
-  try {
-    host = new URL(origin).hostname.toLowerCase();
-  } catch {
-    // A malformed origin leaves the local host, as the gateway did.
-  }
-  return {
-    name: login,
-    email: String(id) + "+" + login.replace(/\//g, ".") + "@noreply." + host,
   };
 }
 

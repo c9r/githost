@@ -1030,14 +1030,14 @@ async function routeCi(
       await allows(access, "checks:read");
       const oid = CiOps.oidOf(Parse.param(params, "oid"), "sha");
       const limit = Parse.queryLimit(url, MAX_PAGE);
-      const items = CiSql.selectStatusesAt(
+      const items = CiSql.selectStatusHistory(
         sql,
         repoId,
         oid,
-        url.searchParams.get("cursor") ?? "",
+        Parse.queryAfter(url),
         limit,
       );
-      return json(pageOf(items, limit, (s) => s.context));
+      return json(pageOf(items, limit, (s) => String(s.statusId)));
     }
     case "GET /ci/commits/:oid/rollup": {
       await allows(access, "checks:read");
@@ -1067,7 +1067,11 @@ async function routeCi(
         Parse.queryAfter(url),
         limit,
       );
-      return json(pageOf(items, limit, (w) => String(w.workflowId)));
+      const page: Ci.WorkflowsPage = {
+        ...pageOf(items, limit, (w) => String(w.workflowId)),
+        total: CiRunsSql.countWorkflows(sql),
+      };
+      return json(page);
     }
     case "GET /ci/workflows/:id(\\d+)": {
       await allows(access, "actions:read");

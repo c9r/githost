@@ -233,7 +233,13 @@ async function lend(
       await canAsCaller(access, loan.caller, "contents:read");
     else await canStill(access, loan.reader, "contents:read");
   } catch (e) {
-    if (e instanceof HttpError && (e.status === 403 || e.status === 404))
+    // An agent whose grant has expired since it opened the pull (401) is an author who can't read it, said of the pull: whoever asks isn't the one to sign in again.
+    if (
+      e instanceof HttpError &&
+      (e.status === 403 ||
+        e.status === 404 ||
+        (e.status === 401 && loan.caller === null))
+    )
       throw new HttpError({
         status: 403,
         type: "unreadable",
@@ -279,7 +285,7 @@ async function borrowedFor(
       context,
       pull.headRepoId,
       null,
-      { accountId: issue.authorId, ownerId: issue.authorOwnerId },
+      ActsSql.select(context.sql, PullsSql.selectAct(context.sql, number)),
       null,
     )
   ).keys;
@@ -296,7 +302,7 @@ async function headKeys(
   context: Repo.Context,
   headRepoId: number,
   track: string | null,
-  reader: Repo.Actor,
+  reader: Acts.Def,
   caller: Principal | null,
 ): Promise<Forks.Lent> {
   const networkId = ForksSql.selectNetwork(context.sql);

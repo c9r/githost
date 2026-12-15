@@ -665,6 +665,32 @@ function selectStatusesAt(
 }
 
 /**
+ * Every status posted at `oid`, newest first (GitHub's list), before status `before` (0: from the
+ * newest), at most `limit`. One range of ci_statuses_oid, sorted: a commit holds at most
+ * MAX_STATUSES_PER_COMMIT (ci-ops.ts).
+ */
+function selectStatusHistory(
+  sql: SqlStorage,
+  repoId: number,
+  oid: Repo.Oid,
+  before: number,
+  limit: number,
+): Ci.StatusVal[] {
+  return sql
+    .exec<StatusRow>(
+      "SELECT " +
+        STATUS_COLUMNS +
+        " FROM ci_statuses s WHERE s.oid = ?1 AND (?2 = 0 OR s.status_id < ?2)" +
+        " ORDER BY s.status_id DESC LIMIT ?3",
+      oid,
+      before,
+      limit,
+    )
+    .toArray()
+    .map((r) => fromStatusRow(repoId, r));
+}
+
+/**
  * The combined status at `oid` (GitHub's): failure if any context failed or errored, else pending if
  * any is pending or none reported, else success. Its state reads the ranks, so it's right however
  * many contexts there are; its list is the first MAX_COMBINED, failing first.
@@ -1267,6 +1293,7 @@ export {
   commitStates,
   MAX_COMBINED,
   insertStatus,
+  selectStatusHistory,
   selectStatusesAt,
   combinedStatus,
   checkStates,

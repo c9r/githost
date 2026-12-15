@@ -48,6 +48,7 @@ import {
   type RpcId,
   type RpcRequest,
 } from "./transport.ts";
+import { gitIdentity } from "@githost/lib/git-identity";
 
 /** The header a 2025 client sends its session id back in. */
 const SESSION_HEADER = "mcp-session-id";
@@ -154,34 +155,26 @@ function drawsViews(call: McpCall): boolean {
   );
 }
 
-/** The host commit emails are under: the public origin's hostname, or `localhost` without one. */
-function noreplyHost(env: Bindings): string {
-  try {
-    return new URL(env.PUBLIC_ORIGIN).hostname.toLowerCase();
-  } catch {
-    return "localhost";
-  }
-}
-
 /**
  * @route POST /mcp initialize
  */
 async function initialize(call: McpCall): Promise<Response> {
   const connector = isConnector(call.caller.principal);
   const { principal } = call.caller;
-  // An agent's own token gets its git identity in the instructions (the gateway's gitIdentity:
-  // `<id>+<login>@noreply.<host>`, a scoped agent's `/` as `.`), from the seal at no call.
+  // An agent's own token gets its git identity in the instructions (lib's gitIdentity, as
+  // GET /api/me gives it), from the seal at no call.
+  const git = gitIdentity(
+    principal.login,
+    principal.id,
+    call.env.PUBLIC_ORIGIN,
+  );
   const said = connector
     ? CONNECTOR_INSTRUCTIONS
     : INSTRUCTIONS +
       " Commit as " +
-      principal.login +
+      git.name +
       " <" +
-      String(principal.id) +
-      "+" +
-      principal.login.replace(/\//g, ".") +
-      "@noreply." +
-      noreplyHost(call.env) +
+      git.email +
       ">: set git's user.name and user.email to these in every clone you push from, so your commits are attributed to you.";
   const askedRaw = call.rpc.params.protocolVersion;
   const asked = typeof askedRaw === "string" ? askedRaw : "";

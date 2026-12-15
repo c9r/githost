@@ -822,33 +822,53 @@ async function settle(
 
 // ---- the agents' channel ----
 
-/** Lines one ready frame carries at most; the rest come in the next. */
+/** Threads one delivery carries at most; the rest come in the next. */
 const DELIVERY_LINES = 20;
 /** How long a delivery is leased before it's offered again unacked. */
 const LEASE_MS = 120_000;
 
-/** A delivery's id: its thread and its ring, so the same content offered again has the same id. */
-const deliveryIdOf = (threadId: number, fired: string): string =>
-  "t" + String(threadId) + "r" + (fired.split(":")[0] ?? "0");
+const FNV_OFFSET = 0xcbf29ce484222325n;
+const FNV_PRIME = 0x100000001b3n;
 
-/** Lease what's ready within the scope (at most DELIVERY_LINES), in one transaction. */
+/**
+ * A delivery's id: 64-bit FNV-1a, in hex, of its slots and their rings, whatever order they were
+ * read in. It names a delivery within one Inbox and guards nothing, and it's computed inside the
+ * lease's transaction, so a synchronous hash does where crypto.subtle couldn't.
+ */
+function deliveryIdOf(rows: readonly SlotsSql.ReadyRow[]): string {
+  const text = JSON.stringify(
+    rows.map((r) => r.key + "\t" + r.fired).toSorted(),
+  );
+  let h = FNV_OFFSET;
+  for (const byte of new TextEncoder().encode(text))
+    h = BigInt.asUintN(64, (h ^ BigInt(byte)) * FNV_PRIME);
+  return h.toString(16).padStart(16, "0");
+}
+
+/**
+ * Lease what's ready within the scope (at most DELIVERY_LINES) as one delivery, in one transaction;
+ * null when nothing is.
+ */
 function lease(
   context: Ctx.Context,
   t: number,
   scope: Inbox.RepoScope,
-): Inbox.Takeable[] {
+): Inbox.Taken | null {
   const sql = context.sql;
   return context.storage.transactionSync(() => {
-    const out: Inbox.Takeable[] = [];
-    for (const r of SlotsSql.ready(sql, t, DELIVERY_LINES, scope)) {
+    const rows = SlotsSql.ready(sql, t, DELIVERY_LINES, scope);
+    if (rows.length === 0) return null;
+    const more = SlotsSql.countReady(sql, t, scope) - rows.length;
+    const deliveryId = deliveryIdOf(rows);
+    const leaseUntil = t + LEASE_MS;
+    const threads: Inbox.Thread[] = [];
+    for (const r of rows) {
       const thread = ThreadsSql.getByKey(sql, r.key);
       if (thread === undefined) continue;
-      const deliveryId = deliveryIdOf(r.threadId, r.fired);
-      const leaseUntil = t + LEASE_MS;
       SlotsSql.lease(sql, r.key, deliveryId + "\t" + r.fired, leaseUntil);
-      out.push({ deliveryId, thread, leaseUntil });
+      threads.push(thread);
     }
-    return out;
+    return { deliveryId, threads, more, leaseUntil };
   });
 }
 
@@ -858,7 +878,7 @@ function take(
   t: number,
   scope: Inbox.RepoScope,
 ): Inbox.TakeAnswer {
-  return { deliveries: lease(context, t, scope) };
+  return { delivery: lease(context, t, scope) };
 }
 
 /**
@@ -869,10 +889,10 @@ function take(
 function offer(context: Ctx.Context, t: number): number {
   let offered = 0;
   for (const ws of context.state.getWebSockets()) {
-    const deliveries = lease(context, t, socketScope(ws));
-    if (deliveries.length === 0) continue;
-    const frame: Inbox.ChannelFrame = { kind: "ready", deliveries };
-    offered += deliveries.length;
+    const delivery = lease(context, t, socketScope(ws));
+    if (delivery === null) continue;
+    const frame: Inbox.ChannelFrame = { kind: "ready", delivery };
+    offered += delivery.threads.length;
     try {
       ws.send(JSON.stringify(frame));
     } catch (error) {
@@ -903,13 +923,19 @@ function pending(
 }
 
 /**
- * `POST /deliveries/:deliveryId/ack`: the agent took the delivery in. Its slot, still at the token
- * it carried, is delivered; a goal or message heard is read. Idempotent: an unknown id changes nothing.
+ * `POST /deliveries/:deliveryId/ack`: the agent took the delivery in. Each of its slots within the
+ * token's scope, still at the token it carried, is delivered; a goal or message heard is read.
+ * Idempotent: an unknown id changes nothing.
  */
-function ack(context: Ctx.Context, deliveryId: string, t: number): void {
+function ack(
+  context: Ctx.Context,
+  deliveryId: string,
+  t: number,
+  scope: Inbox.RepoScope,
+): void {
   const sql = context.sql;
   context.storage.transactionSync(() => {
-    const rows = SlotsSql.ack(sql, deliveryId);
+    const rows = SlotsSql.ack(sql, deliveryId, scope);
     let taken = 0;
     for (const r of rows) {
       if (r.acked !== 1) continue;

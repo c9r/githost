@@ -27,6 +27,7 @@ type EntryRow = {
   state: MergeQueue.EntryState;
   enqueuerId: number;
   enqueuerOwnerId: number | null;
+  act: number;
   jump: number;
   enqueuedAt: number;
   gen: number;
@@ -40,7 +41,7 @@ type EntryRow = {
 
 const COLUMNS =
   "number, base, seq, head, state, enqueuer_id AS enqueuerId, enqueuer_owner_id AS enqueuerOwnerId, " +
-  "jump, enqueued_at AS enqueuedAt, gen, attempts, group_base AS groupBase, group_head AS groupHead, " +
+  "act, jump, enqueued_at AS enqueuedAt, gen, attempts, group_base AS groupBase, group_head AS groupHead, " +
   "group_ref AS groupRef, checks_at AS checksAt, step_at AS stepAt";
 
 function entryOf(r: EntryRow): MergeQueue.Entry {
@@ -51,6 +52,7 @@ function entryOf(r: EntryRow): MergeQueue.Entry {
     head: r.head,
     state: r.state,
     enqueuer: { accountId: r.enqueuerId, ownerId: r.enqueuerOwnerId },
+    by,
     jump: r.jump !== 0,
     enqueuedAt: r.enqueuedAt,
     gen: r.gen,
@@ -188,20 +190,22 @@ interface Insert {
   readonly seq: number;
   readonly head: Repo.Oid;
   readonly enqueuer: Repo.Actor;
+  readonly act: Acts.Def;
   readonly jump: boolean;
   readonly at: Repo.Millis;
 }
 
 function insertEntry(sql: SqlStorage, e: Insert): void {
   sql.exec(
-    "INSERT INTO merge_queue_entries (number, base, seq, head, state, enqueuer_id, enqueuer_owner_id, jump, enqueued_at) " +
-      "VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?)",
+    "INSERT INTO merge_queue_entries (number, base, seq, head, state, enqueuer_id, enqueuer_owner_id, act, jump, enqueued_at) " +
+      "VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)",
     e.number,
     e.base,
     e.seq,
     e.head,
     e.enqueuer.accountId,
     e.enqueuer.ownerId,
+    ActsSql.put(sql, e.act),
     e.jump ? 1 : 0,
     e.at,
   );

@@ -3,8 +3,10 @@ import { describe, it } from "node:test";
 import { HttpError } from "@githost/lib/http-error";
 import {
   BOUNDS,
+  ackDelivery,
   deleteThreadSubscription,
   getThread,
+  listInboxThreads,
   listNotices,
   listNotifications,
   markAllRead,
@@ -13,9 +15,11 @@ import {
   markThreadRead,
   repoNotifications,
   setThreadSubscription,
+  takeDelivery,
 } from "../src/notifications.ts";
 import { cursorOf } from "../src/page.ts";
 import {
+  DELIVERY,
   INBOX_NEXT,
   MESSAGE_THREAD,
   MONA,
@@ -59,6 +63,26 @@ void describe("listNotices", () => {
     // GitHub's own list never carries it.
     const gh = await listNotifications(world(mona).deps, { all: true });
     assert.ok(gh.items.every((t) => t.repository !== null));
+  });
+});
+
+void describe("listInboxThreads", () => {
+  void it("answers every thread, with a repository or not: web's /notifications lists both", async () => {
+    const { deps, counts, inboxCalls } = world(mona);
+    const page = await listInboxThreads(deps, {});
+    assert.deepEqual(
+      inboxCalls.map((c) => c.path),
+      ["/threads?limit=50"],
+    );
+    assert.deepEqual(
+      page.items.map((t) => [t.id, t.repository?.full_name ?? null]),
+      [
+        ["1", "mona/kiosk"],
+        ["2", "hubber/web"],
+        [String(MESSAGE_THREAD.threadId), null],
+      ],
+    );
+    within(counts, BOUNDS.listInboxThreads, 2);
   });
 });
 
@@ -135,6 +159,43 @@ void describe("listNotifications", () => {
     );
     within(counts, BOUNDS.listNotifications, 0);
     within(anon.counts, BOUNDS.listNotifications, 0);
+  });
+});
+
+void describe("takeDelivery", () => {
+  void it("answers one delivery of lines, a message's with its sender and whole text", async () => {
+    const { deps, counts, inboxCalls } = world(mona);
+    const { delivery } = await takeDelivery(deps, 0);
+    within(counts, BOUNDS.takeDelivery, 2);
+    assert.deepEqual(
+      inboxCalls.map((c) => c.method + " " + c.path),
+      ["POST /deliveries/take"],
+    );
+    assert.ok(delivery !== null);
+    assert.equal(delivery.id, DELIVERY);
+    assert.equal(delivery.lease_s, 120);
+    assert.equal(delivery.more, 3);
+    const line = delivery.lines.find((l) => l.reason === "message");
+    assert.ok(line !== undefined && "from" in line && "text" in line);
+    assert.equal(line.subject.type, "message");
+    assert.equal(line.subject.repo, "");
+    assert.equal(line.from.kind, "agent");
+    assert.equal(line.from.owner, "mona");
+    assert.match(line.from.login, /^mona\//);
+    assert.equal(line.text, MESSAGE_THREAD.text);
+    // The repository that has left the directory is left out.
+    assert.equal(delivery.lines.length, 3);
+    const issue = delivery.lines.find(
+      (l) => l.thread === String(THREAD.threadId),
+    );
+    assert.match(issue?.subject.url ?? "", new RegExp("^" + ORIGIN + "/"));
+  });
+
+  void it("acks a delivery by the id it gave", async () => {
+    const { deps, inboxCalls } = world(mona);
+    const { delivery } = await takeDelivery(deps, 0);
+    await ackDelivery(deps, delivery?.id ?? "");
+    assert.equal(inboxCalls.at(-1)?.path, "/deliveries/" + DELIVERY + "/ack");
   });
 });
 

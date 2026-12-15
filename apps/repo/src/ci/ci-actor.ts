@@ -7,9 +7,12 @@
 // ci/drop-parts: a job's live log parts deleted, a while after its whole log replaced them (ci-logs-ops.ts).
 // ci/expire-artifacts: artifacts past their expiry retired, their bytes queued for deletion
 // (ci-artifacts-ops.ts), queued for each artifact's expiry as it's reserved.
+// ci/abandon-artifact, ci/abandon-cache: an upload still open once nothing can finish it is failed
+// and its R2 upload aborted, queued for each as it's reserved.
 import type * as Queue from "@githost/lib/queue";
 import type * as Repo from "../repo/repo.ts";
 import * as CiArtifactsOps from "./ci-artifacts-ops.ts";
+import * as CiCachesOps from "./ci-caches-ops.ts";
 import * as CiChargeOps from "./ci-charge-ops.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import * as CiLogsOps from "./ci-logs-ops.ts";
@@ -28,7 +31,9 @@ type CiMessage =
   | CiPruneMessage
   | CiChargeOps.ChargeMessage
   | CiLogsOps.DropPartsMessage
-  | CiArtifactsOps.ExpireArtifactsMessage;
+  | CiArtifactsOps.ExpireArtifactsMessage
+  | CiArtifactsOps.AbandonArtifactMessage
+  | CiCachesOps.AbandonCacheMessage;
 
 function receiveCiMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
@@ -45,6 +50,10 @@ function receiveCiMessage(
       return CiLogsOps.dropParts(access.context, message);
     case "ci/expire-artifacts":
       return CiArtifactsOps.receiveExpiry(access.context, Date.now());
+    case "ci/abandon-artifact":
+      return CiArtifactsOps.receiveAbandon(access.context, message, Date.now());
+    case "ci/abandon-cache":
+      return CiCachesOps.receiveAbandon(access.context, message, Date.now());
   }
 }
 
@@ -78,6 +87,18 @@ const ciPolicies: Queue.Policies<CiMessage> = {
     why: "Each artifact queues one for its own expiry, and each step retires every artifact due: lost, the next one's step retires this one's too, and until then it lists as it did, downloadable a while past expires_at. Its bytes go through releases/delete-objects, which retries. Its receiver never throws.",
     // SQL only: the deletes and settles are queued.
     cost: 0,
+  },
+  "ci/abandon-artifact": {
+    kind: "must-not-be-lost",
+    why: "Scheduled for when the job's claims are dead: the only thing that fails an artifact upload nobody finished and aborts it in R2 before its retention runs out. Lost, its multipart upload stays open until the bucket's abort rule. Its receiver never throws.",
+    // R2's abort.
+    cost: 1,
+  },
+  "ci/abandon-cache": {
+    kind: "must-not-be-lost",
+    why: "Scheduled for STALE_UPLOAD_MS after the reservation: the only thing that fails a cache upload nobody finished, gives its hold back and aborts it in R2. Lost, its multipart upload stays open until the bucket's abort rule. Its receiver never throws.",
+    // R2's abort.
+    cost: 1,
   },
 };
 

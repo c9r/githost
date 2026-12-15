@@ -285,8 +285,8 @@ const INBOX_FIXTURES = {
     caller: { kind: "seal", as: "agent" },
     body: null,
     status: 200,
-    answer: { deliveries: [] },
-    match: ["deliveries"],
+    answer: { delivery: null },
+    match: ["delivery"],
   } satisfies Fixture<null, Inbox.TakeAnswer>,
   accountSaysTheAgentsChain: {
     name: "Account says an agent's upward chain",

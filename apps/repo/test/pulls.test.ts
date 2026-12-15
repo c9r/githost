@@ -955,11 +955,16 @@ describe("pulls: threads and merging", () => {
         changedFiles: 1,
       } as const;
       const stale = PullsOps.recordFacts(access, n, facts, T0);
-      const fresh = PullsOps.recordFacts(access, n, {
-        ...facts,
-        head: B,
-        mergeable: "conflicting",
-      }, T0);
+      const fresh = PullsOps.recordFacts(
+        access,
+        n,
+        {
+          ...facts,
+          head: B,
+          mergeable: "conflicting",
+        },
+        T0,
+      );
       return {
         stale,
         fresh,
@@ -1411,6 +1416,57 @@ describe("pulls: what a closed, merged or draft pull keeps", () => {
     expect(out).toBe("a branch heads at most 100 open pull requests");
   });
 
+  it("keeps the act that opened it: the account, what its chain and role were, and its credential", async () => {
+    const credential = {
+      kind: "token" as const,
+      id: "t-agent",
+      scopes: { contents: "write" as const, pull_requests: "write" as const },
+      refs: [["agent/*"]],
+      paths: [{ source: "this token", paths: ["docs/"] }],
+    };
+    const acts = await withCollab((access) => {
+      const byAgent = PullsOps.openPull(
+        {
+          ...access,
+          iss: "auth",
+          claims: {
+            kind: "agent",
+            id: AGENT,
+            login: "octo/helper",
+            owner: OWNER,
+            chain: [OWNER],
+            token: null,
+            grantVersion: 7,
+            session: null,
+          },
+        },
+        acting(AGENT, "write", OWNER),
+        {
+          create: {
+            title: "Wrap the header",
+            head: { ref: "wrap", oid: B, repoId: 1001 },
+            base: { ref: "main", oid: A, repoId: 1001 },
+          },
+          mentions: [],
+        },
+        T0,
+      ).number;
+      const { sql } = access.context;
+      return [byAgent, open(access).number].map((n) =>
+        ActsSql.select(sql, PullsSql.selectAct(sql, n)),
+      );
+    });
+    expect(acts[0]).toMatchObject({
+      accountId: AGENT,
+      ownerId: OWNER,
+      login: "octo/helper",
+      chain: [OWNER],
+      role: "write",
+      credential,
+    });
+    expect(acts[1]).toMatchObject({ accountId: AGENT, chain: [OWNER] });
+  });
+
   it("turns auto-merge off when the pull becomes a draft, queued or not", async () => {
     const out = await withCollab((access) => {
       const n = open(access).number;
@@ -1423,6 +1479,7 @@ describe("pulls: what a closed, merged or draft pull keeps", () => {
           commitMessage: null,
           enabledBy: { accountId: OWNER, ownerId: null },
         },
+        owner.act,
         T0,
       );
       MergeQueueOps.pullEdited(

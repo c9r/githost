@@ -362,6 +362,11 @@ interface CiRunsPage extends Repo.Page<RunVal> {
   readonly total: number | null;
 }
 
+/** A page of the repository's workflows, and how many it has. */
+interface CiWorkflowsPage extends Repo.Page<WorkflowVal> {
+  readonly total: number;
+}
+
 /** A page of a check suite's check runs, and how many the filter holds. */
 interface CiSuiteChecks extends Repo.Page<CheckVal> {
   readonly total: number;
@@ -570,6 +575,7 @@ export type {
   CiStatusCount as StatusCount,
   CiRollup as Rollup,
   CiSuiteChecks as SuiteChecks,
+  CiWorkflowsPage as WorkflowsPage,
   CiRerun as Rerun,
   CiStatus as Status,
   CiConclusion as Conclusion,

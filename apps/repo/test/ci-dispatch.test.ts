@@ -17,6 +17,7 @@ import type * as Ci from "../src/ci/ci.ts";
 import type * as Dispatch from "../src/ci/ci-dispatch.ts";
 import type { LogGet, LogPut } from "../src/ci/ci-service.ts";
 import * as CiArtifactsOps from "../src/ci/ci-artifacts-ops.ts";
+import * as CiCachesOps from "../src/ci/ci-caches-ops.ts";
 import * as CiControlOps from "../src/ci/ci-control-ops.ts";
 import * as CiDispatchOps from "../src/ci/ci-dispatch-ops.ts";
 import * as CiDispatchSql from "../src/ci/ci-dispatch-sql.ts";
@@ -63,6 +64,8 @@ interface World {
   readonly logs: Map<string, Uint8Array>;
   /** The roles the payer's Tenant answers, by account; anyone else's read is a mistake here. */
   readonly roles: Map<number, Reach.RoleAnswer["role"]>;
+  /** An agent's grant version at its home, by account; none: unversioned. */
+  readonly versions: Map<number, number>;
   readonly repoId: number;
   /** What the Runner answers next: taken unless set. */
   runner: Dispatch.Sent;
@@ -111,6 +114,7 @@ async function world(): Promise<World> {
     engineCalls: [],
     logs: new Map(),
     roles: new Map(),
+    versions: new Map(),
     repoId,
     runner: { kind: "taken" },
     admit: { ok: true },
@@ -138,7 +142,7 @@ async function world(): Promise<World> {
                 refs: [],
                 paths: [],
                 hooks: false,
-                grantVersion: null,
+                grantVersion: w.versions.get(q.accountId) ?? null,
                 grant: null,
                 teams: [],
               })
@@ -2417,13 +2421,14 @@ describe("a fork's runs", () => {
   const WRITER: Repo.Actor = { accountId: 78, ownerId: null };
 
   /**
-   * A pull from another repository's `fix`, by `author` (an agent with its `chain`), opened: its
-   * dispatch sent. Its dispatch id.
+   * A pull from another repository's `fix`, by `author` (an agent with its `chain`, at its grant
+   * version `version`), opened: its dispatch sent. Its dispatch id.
    */
   async function forkPull(
     w: World,
     author: Repo.Actor,
     chain: readonly number[] = [],
+    version: number | null = null,
   ): Promise<string> {
     await runInDurableObject(
       w.stub,
@@ -2629,6 +2634,22 @@ describe("a fork's runs", () => {
       jobs: [],
       cancelled: true,
     });
+  });
+
+  it("runs a writing agent's fork at the grant version it opened the pull with, and holds it once that's stale or unknown", async () => {
+    const w = await world();
+    const agent: Repo.Actor = { accountId: 80, ownerId: WRITER.accountId };
+    w.roles.set(agent.accountId, "write");
+    w.versions.set(agent.accountId, 5);
+    const held = async (version: number | null): Promise<boolean> => {
+      const id = await forkPull(w, agent, [agent.accountId], version);
+      const res = await register(w, id, [{ key: "build", name: "build" }]);
+      expect(res.status, await res.clone().text()).toBe(201);
+      return (await res.json<Dispatch.Registered>()).cancelled === true;
+    };
+    expect(await held(5)).toBe(false);
+    expect(await held(4)).toBe(true);
+    expect(await held(null)).toBe(true);
   });
 
   it("sends the variables as they stand with each dispatch, and a run's secrets only in its registration answer", async () => {
@@ -3497,5 +3518,250 @@ describe("a runner that stops answering", () => {
     expect(await runState(w, runId)).toMatchObject({ conclusion: "success" });
     expect(await rows(w)).toMatchObject([{ state: "sent" }]);
     expect(await watched(w)).toBe(0);
+  });
+});
+
+describe("CI uploads: none left open", () => {
+  /** Whether R2 still has the upload open: a part it takes. */
+  async function isOpen(key: string, uploadId: string): Promise<boolean> {
+    try {
+      await env.packs
+        .resumeMultipartUpload(key, uploadId)
+        .uploadPart(9, "probe");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The Repo's context, for a receiver the alarm would run. */
+  const inRepo = (w: World, f: (c: Repo.Context) => Promise<void>) =>
+    runInDurableObject(w.stub, async (instance: RepoDomain) => {
+      instance.context = undefined;
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("no repository");
+      await f(context);
+    });
+
+  /** When the queued message of `type` naming `field` = `id` is due. */
+  const due = (w: World, type: string, field: string, id: number) =>
+    runInDurableObject(w.stub, (_: RepoDomain, state: DurableObjectState) =>
+      state.storage.sql
+        .exec<{ scheduled: number }>(
+          "SELECT scheduled FROM actor_queue WHERE type = ? AND json_extract(payload, '$.' || ?) = ?",
+          type,
+          field,
+          id,
+        )
+        .toArray()
+        .map((r) => r.scheduled),
+    );
+
+  /** RepoService at `path` under the job, on the dispatch's claims. */
+  const door = (
+    w: World,
+    r: { id: string; build: number; seal: string },
+    path: string,
+    method: string,
+    body?: string,
+    headers: Record<string, string> = {},
+  ) =>
+    handleRepoService(
+      new Request(
+        "https://repo/ci/" +
+          String(w.repoId) +
+          "/dispatches/" +
+          r.id +
+          "/jobs/" +
+          String(r.build) +
+          path,
+        {
+          method,
+          headers: { authorization: "Bearer " + r.seal, ...headers },
+          ...(body === undefined ? {} : { body }),
+        },
+      ),
+      env,
+    );
+
+  it("caches: served, failed and abandoned, only the served entry is left, and no upload open", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const V = "d".repeat(64);
+    const start = async (key: string) => {
+      const before = Date.now();
+      const res = await door(
+        w,
+        r,
+        "/caches",
+        "POST",
+        JSON.stringify({ key, version: V, size: 5 }),
+      );
+      expect(res.status, await res.clone().text()).toBe(201);
+      const up = await res.json<{ cacheId: number; uploadId: string }>();
+      const [at] = await due(w, "ci/abandon-cache", "cacheId", up.cacheId);
+      expect(at).toBeGreaterThanOrEqual(before + CiCachesOps.STALE_UPLOAD_MS);
+      return {
+        ...up,
+        key: "ci/r" + String(w.repoId) + "/caches/" + String(up.cacheId),
+      };
+    };
+    const part = async (c: { cacheId: number; uploadId: string }) => {
+      const p = await door(
+        w,
+        r,
+        "/caches/" + String(c.cacheId) + "/parts/1",
+        "PUT",
+        "hello",
+        {
+          "x-githost-upload-id": c.uploadId,
+          "content-length": "5",
+        },
+      );
+      expect(p.status, await p.clone().text()).toBe(200);
+      return (await p.json<{ etag: string }>()).etag;
+    };
+    const complete = (c: { cacheId: number; uploadId: string }, etag: string) =>
+      door(
+        w,
+        r,
+        "/caches/" + String(c.cacheId) + "/complete",
+        "POST",
+        JSON.stringify({
+          uploadId: c.uploadId,
+          parts: [{ partNumber: 1, etag }],
+        }),
+      );
+
+    const served = await start("served");
+    expect((await complete(served, await part(served))).status).toBe(200);
+    const failed = await start("failed");
+    await part(failed);
+    expect(
+      (await complete(failed, "not-its-etag")).status,
+    ).toBeGreaterThanOrEqual(400);
+    const abandoned = await start("abandoned");
+    expect([
+      await isOpen(failed.key, failed.uploadId),
+      await isOpen(abandoned.key, abandoned.uploadId),
+    ]).toEqual([true, true]);
+
+    // Their ci/abandon-cache messages, as the alarm runs them once they're due.
+    await inRepo(w, async (context) => {
+      for (const c of [served, failed, abandoned])
+        await CiCachesOps.receiveAbandon(
+          context,
+          { type: "ci/abandon-cache", cacheId: c.cacheId },
+          Date.now() + CiCachesOps.STALE_UPLOAD_MS,
+        );
+    });
+    expect([
+      await isOpen(failed.key, failed.uploadId),
+      await isOpen(abandoned.key, abandoned.uploadId),
+    ]).toEqual([false, false]);
+    expect(await env.packs.head(served.key)).not.toBeNull();
+    expect([
+      await env.packs.head(failed.key),
+      await env.packs.head(abandoned.key),
+    ]).toEqual([null, null]);
+    // The served entry is still restorable; the others never were.
+    const found = await door(
+      w,
+      r,
+      "/caches/lookup",
+      "POST",
+      JSON.stringify({ keys: ["served", "failed", "abandoned"], version: V }),
+    );
+    expect(await found.json()).toMatchObject({ hit: { id: served.cacheId } });
+  });
+
+  it("artifacts: served, failed and abandoned, only the served one is left, and no upload open", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const jobPath = "/artifacts";
+    const bytes = "PK\u0003\u0004 an artifact";
+    const start = async (name: string) => {
+      const before = Date.now();
+      const res = await door(
+        w,
+        r,
+        jobPath,
+        "POST",
+        JSON.stringify({
+          name,
+          size: bytes.length,
+          digest: "",
+          overwrite: false,
+        }),
+      );
+      expect(res.status, await res.clone().text()).toBe(201);
+      const a = await res.json<{ artifactId: number; uploadId: string }>();
+      const [at] = await due(
+        w,
+        "ci/abandon-artifact",
+        "artifactId",
+        a.artifactId,
+      );
+      expect(at).toBeGreaterThanOrEqual(before + CiArtifactsOps.ABANDON_MS);
+      return { ...a, key: CiArtifactsOps.artifactKey(w.repoId, a.artifactId) };
+    };
+    const part = async (a: { artifactId: number; uploadId: string }) => {
+      const p = await door(
+        w,
+        r,
+        jobPath + "/" + String(a.artifactId) + "/parts/1",
+        "PUT",
+        bytes,
+        {
+          "x-githost-upload-id": a.uploadId,
+          "content-length": String(bytes.length),
+        },
+      );
+      expect(p.status, await p.clone().text()).toBe(200);
+      return p.json<{ partNumber: number; etag: string }>();
+    };
+    const complete = (
+      a: { artifactId: number; uploadId: string },
+      parts: unknown,
+    ) =>
+      door(
+        w,
+        r,
+        jobPath + "/" + String(a.artifactId) + "/complete",
+        "POST",
+        JSON.stringify({ uploadId: a.uploadId, parts }),
+      );
+
+    const served = await start("served");
+    expect((await complete(served, [await part(served)])).status).toBe(200);
+    const failed = await start("failed");
+    await part(failed);
+    expect(
+      (await complete(failed, [{ partNumber: 1, etag: "not-its-etag" }]))
+        .status,
+    ).toBeGreaterThanOrEqual(400);
+    const abandoned = await start("abandoned");
+    expect([
+      await isOpen(failed.key, failed.uploadId),
+      await isOpen(abandoned.key, abandoned.uploadId),
+    ]).toEqual([true, true]);
+
+    await inRepo(w, async (context) => {
+      for (const a of [served, failed, abandoned])
+        await CiArtifactsOps.receiveAbandon(
+          context,
+          { type: "ci/abandon-artifact", artifactId: a.artifactId },
+          Date.now() + CiArtifactsOps.ABANDON_MS,
+        );
+    });
+    expect([
+      await isOpen(failed.key, failed.uploadId),
+      await isOpen(abandoned.key, abandoned.uploadId),
+    ]).toEqual([false, false]);
+    expect(await env.packs.head(served.key)).not.toBeNull();
+    expect([
+      await env.packs.head(failed.key),
+      await env.packs.head(abandoned.key),
+    ]).toEqual([null, null]);
   });
 });

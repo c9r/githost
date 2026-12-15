@@ -5,7 +5,7 @@
 // of logs and every reader's view.
 
 /** An agent's page: `/agents/<owner>/<name>` (web's route), each segment encoded. */
-const agentPage = (login: string): string =>
+export const agentPage = (login: string): string =>
   "/agents/" + login.split("/").map(encodeURIComponent).join("/");
 
 /** A githost session's own URL: its run page, where its transcript is. */

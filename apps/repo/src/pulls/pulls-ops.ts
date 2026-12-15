@@ -24,6 +24,7 @@ import { MENTIONS_MAX } from "../issues/issues-parse.ts";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
+import { recorded } from "../repo/acting.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Pulls from "./pulls.ts";
 import * as PullsChecks from "./pulls-checks.ts";
@@ -429,7 +430,7 @@ function insertOpened(
     draft,
     maintainerCanModify: pull.maintainerCanModify,
     topic: pull.topic,
-    authorChain: acting.chain ?? [],
+    act: acting.act,
     waitingOn: draft
       ? { kind: "author", accounts: [acting.actor.accountId] }
       : { kind: "reviewers", accounts: [] },

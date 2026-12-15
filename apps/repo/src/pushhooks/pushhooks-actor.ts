@@ -65,6 +65,7 @@ interface PushedMessage {
     readonly kind: string;
     readonly accountId: number | null;
     readonly ownerId: number | null;
+    readonly grantVersion?: number | null | undefined;
   };
   /** This try, from 1. */
   readonly attempt: number;
@@ -264,7 +265,8 @@ async function react(
       ...outcomes,
       ...names(run).map((hook) => ({
         hook,
-        outcome: answer.why === "timeout" ? ("timeout" as const) : ("threw" as const),
+        outcome:
+          answer.why === "timeout" ? ("timeout" as const) : ("threw" as const),
         message: why,
         ms: answer.ms,
         effects: [],
@@ -301,7 +303,8 @@ async function readersOf(
       repos: [repo.repoId],
       accounts: accounts.slice(i, i + ROLES_PAGE),
     });
-    for (const r of got.roles) if (r.repoId === repo.repoId) readers.add(r.accountId);
+    for (const r of got.roles)
+      if (r.repoId === repo.repoId) readers.add(r.accountId);
   }
   return new Map([...ids].filter(([, id]) => readers.has(id)));
 }
@@ -330,9 +333,15 @@ function apply(
   const now = Date.now();
   context.storage.transactionSync(() => {
     const witnessed: Run[] = [];
-    const files: (FileComment & { readonly run: number; readonly hook: string })[] = [];
+    const files: (FileComment & {
+      readonly run: number;
+      readonly hook: string;
+    })[] = [];
     const repo = RepoSql.select(sql);
-    const outbox = repo === undefined ? null : ReplicationOps.inboxOutbox(context, repo, now);
+    const outbox =
+      repo === undefined
+        ? null
+        : ReplicationOps.inboxOutbox(context, repo, now);
     for (const r of runs) {
       if (!PushHooksSql.takePushed(sql, m.event, r.hook, now)) continue;
       const failed: string[] = [];
@@ -353,7 +362,8 @@ function apply(
         new: m.new,
         hook: r.hook,
         event: "pushed",
-        outcome: failed.length > 0 && r.outcome === "pass" ? "threw" : r.outcome,
+        outcome:
+          failed.length > 0 && r.outcome === "pass" ? "threw" : r.outcome,
         message:
           failed.length > 0
             ? `couldn't comment on ${failed.join("; ")}`.slice(0, 2000)
@@ -388,7 +398,11 @@ async function receiveCommentFile(
   const fail = (why: string) => {
     if (m.run !== null)
       context.storage.transactionSync(() =>
-        PushHooksSql.failRun(context.sql, m.run ?? 0, `#${String(m.number)}: ${why}`),
+        PushHooksSql.failRun(
+          context.sql,
+          m.run ?? 0,
+          `#${String(m.number)}: ${why}`,
+        ),
       );
   };
   if (m.pusher.accountId === null) {
@@ -451,7 +465,11 @@ function applyEffect(
             },
       retiredMentionId: null,
       watch: null,
-      state: { v: now, now: { [`said:${hook}`]: e.text }, was: { [`said:${hook}`]: "" } },
+      state: {
+        v: now,
+        now: { [`said:${hook}`]: e.text },
+        was: { [`said:${hook}`]: "" },
+      },
       look: false,
       admin: false,
       at: now,
@@ -459,7 +477,11 @@ function applyEffect(
     for (const login of e.to) {
       const id = readers.get(login.toLowerCase());
       if (id === undefined) continue;
-      outbox.put(Notify.inboxDest(id), { type: "inbox/delivery", at: now, delivery });
+      outbox.put(Notify.inboxDest(id), {
+        type: "inbox/delivery",
+        at: now,
+        delivery,
+      });
     }
     return null;
   }
@@ -470,8 +492,10 @@ function applyEffect(
   const row = IssuesSql.selectRow(sql, n);
   if (row === undefined)
     return `#${String(n)}: ${"pull" in e.on ? "not a pull request" : "not an issue"}`;
-  if ("pull" in e.on && row.isPull === 0) return `#${String(n)}: not a pull request`;
-  if (m.pusher.accountId === null) return `#${String(n)}: no pusher to write as`;
+  if ("pull" in e.on && row.isPull === 0)
+    return `#${String(n)}: not a pull request`;
+  if (m.pusher.accountId === null)
+    return `#${String(n)}: no pusher to write as`;
   try {
     IssuesOps.commentOn(
       access,
@@ -522,7 +546,8 @@ async function receivePushed(
           { ...m, attempt: m.attempt + 1 },
           {
             priority: Queue.PRIORITY_BACKGROUND,
-            scheduled: Date.now() + Math.min(30 * 60_000, 60_000 * 2 ** (m.attempt - 1)),
+            scheduled:
+              Date.now() + Math.min(30 * 60_000, 60_000 * 2 ** (m.attempt - 1)),
           },
         ),
       );

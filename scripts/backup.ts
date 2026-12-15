@@ -269,9 +269,26 @@ async function exportGrants(c: Client, full: string): Promise<Grants> {
     }
   return grants;
 }
-/** Where an object of the export lies in the directory: its path without the storage key. */
-const localPath = (p: string) =>
-  join("objects", ...p.replace("{key}/", "").split("/"));
+/**
+ * Where an object of the export lies in the directory: its path without the storage key, one
+ * directory per segment and the object a file named "@" and its last segment. Storage allows a key
+ * that is a prefix of another (a CI job's whole log `…/logs/1` beside its live parts
+ * `…/logs/1/parts/0`), so an object can't simply be a file where another key needs a directory.
+ * Each segment is percent-encoded, which escapes "@", so no directory starts with "@" and no two
+ * keys share a file; a segment that would be "", "." or ".." is "%" and it, which encoding never
+ * makes, so no key reaches outside objects/. Restore and verify find each file the same way, from
+ * the key contents.json lists.
+ */
+export function localPath(key: string): string {
+  const segments = key
+    .replace("{key}/", "")
+    .split("/")
+    .map((s) =>
+      s === "" || s === "." || s === ".." ? "%" + s : encodeURIComponent(s),
+    );
+  const last = segments.pop() ?? "%";
+  return join("objects", ...segments, "@" + last);
+}
 
 async function sha256File(file: string) {
   const h = createHash("sha256");

@@ -22,6 +22,7 @@ import type * as Engine from "../src/repo/engine-port.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import {
+  AGENT,
   OTHER,
   OWNER,
   PERSON,
@@ -137,14 +138,14 @@ function move(
   name: string,
   old: string,
   next: string,
+  ownerId: number | null = null,
 ): void {
   access.context.storage.transactionSync(() =>
     RefsOps.apply(
       access,
       [{ name, old, new: next }],
       {
-        by: { accountId: by, ownerId: null },
-        kind: "user",
+        act: actOf(by, ownerId, over),
         reason: "push",
         session: null,
         chain: [],
@@ -679,6 +680,7 @@ describe("closes #n for issue files", () => {
         pull: null,
         commit: C,
         by: { accountId: PERSON, ownerId: null },
+        grantVersion: null,
         tries: 0,
       },
       {
@@ -687,8 +689,57 @@ describe("closes #n for issue files", () => {
         pull: null,
         commit: C,
         by: { accountId: PERSON, ownerId: null },
+        grantVersion: null,
         tries: 0,
       },
     ]);
+  });
+
+  it("carries the grant version an agent pushed with to the jobs that close as it, and starts a new range once that changed", async () => {
+    const out = await withCollab(async (plain) => {
+      const { sql } = plain.context;
+      const file = sql
+        .exec<{ number: number }>(
+          "INSERT INTO issue_numbers (kind, path, at) VALUES ('file', 'issues/a.md', ?) RETURNING number",
+          T0,
+        )
+        .one().number;
+      const access = withLog(
+        plain,
+        chain([commitOf(D, "More"), commitOf(C, "Fixes #" + String(file))]),
+        [],
+      );
+      const narrowed = { credential: onToken(["issues/"]) };
+      move(access, AGENT, "refs/heads/main", ZERO, A, OWNER);
+      move(access, AGENT, "refs/heads/main", A, C, OWNER);
+      move(access, AGENT, "refs/heads/main", C, D, OWNER, narrowed);
+      const acts = (from: string) =>
+        sql
+          .exec<{ act: number }>("SELECT " + from)
+          .toArray()
+          .map((r) => {
+            const {
+              accountId,
+              chain: above,
+              credential,
+            } = ActsSql.select(sql, r.act);
+            return [accountId, above, credential.paths.length];
+          });
+      const ranges = acts("act FROM issue_closing ORDER BY id");
+      await drain(access);
+      return {
+        ranges,
+        jobs: access.context.sql
+          .exec<{ v: number | null }>(
+            "SELECT json_extract(payload, '$.grantVersion') AS v FROM actor_queue WHERE type = 'record/close'",
+          )
+          .toArray(),
+      };
+    });
+    expect(out.ranges).toEqual([
+      { v: 3, new: C },
+      { v: 4, new: D },
+    ]);
+    expect(out.jobs).toEqual([{ v: 3 }]);
   });
 });

@@ -170,7 +170,7 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
     accepts: [dispatch],
     subrequests: 3,
     summary:
-      "Reserve a cache entry for {key, version, size}: the Repo reserves it against the plan (with its Tenant's call) and evicts oldest-first past the repository's cap, R2 starts a multipart upload, the Repo records it. 201 {cacheId, scope, uploadId, partSize}; 409 one being written or the run over, 413 past the cap or the plan.",
+      "Reserve a cache entry for {key, version, size}: the Repo reserves it against the plan (with its Tenant's call) and evicts oldest-first past the repository's cap, R2 starts a multipart upload, the Repo records it (on a failure, R2's abort in its place). 201 {cacheId, scope, uploadId, partSize}; 409 one being written or the run over, 413 past the cap or the plan.",
   },
   {
     aspect: "ci",
@@ -487,7 +487,7 @@ const CI_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "The newest status per context at a commit, by context, paged by `cursor` (checks:read).",
+      "Every status posted at a commit, newest first, paged by `cursor` (checks:read); GET /ci/commits/:oid/status answers the newest per context.",
   },
   {
     aspect: "ci",
@@ -523,7 +523,7 @@ const CI_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "The repository's workflows, by id, paged by `cursor` (actions:read): Ci.WorkflowVal, each registered by its first run.",
+      "The repository's workflows, by id, paged by `cursor`, with their count (actions:read): Ci.WorkflowVal, each registered by its first run.",
   },
   {
     aspect: "ci",

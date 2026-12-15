@@ -327,8 +327,8 @@ type PullInsert = {
   readonly draft: boolean;
   readonly maintainerCanModify: boolean;
   readonly waitingOn: Pulls.WaitingOn;
-  /** The author's agent chain as it opened the pull ([] for a person). */
-  readonly authorChain: readonly Repo.AccountId[];
+  /** The act that opens it. */
+  readonly act: Acts.Def;
   /** A proposal's topic (its head ref is ''); null for a branch's pull. */
   readonly topic: string | null;
 };
@@ -338,6 +338,7 @@ function insertPull(sql: SqlStorage, pull: PullInsert): void {
     .exec(
       "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, draft, " +
         "maintainer_can_modify, waiting_on, act, topic) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING number",
       pull.number,
       pull.head.ref,
       pull.head.oid,
@@ -347,7 +348,7 @@ function insertPull(sql: SqlStorage, pull: PullInsert): void {
       pull.draft ? 1 : 0,
       pull.maintainerCanModify ? 1 : 0,
       JSON.stringify(pull.waitingOn),
-      JSON.stringify(pull.authorChain),
+      ActsSql.put(sql, pull.act),
       pull.topic,
     )
     .toArray();

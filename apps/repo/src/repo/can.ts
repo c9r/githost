@@ -182,6 +182,7 @@ async function factsOf(
   rule: ActionRule,
   exact: boolean,
   read: boolean,
+  arranged: Acts.Def | null,
 ): Promise<CanFacts> {
   const repo = access.context.entity;
   const c = decidingClaims(access.claims);
@@ -755,7 +756,6 @@ function canStill(
   act: Acts.Def,
   action: Action,
   params: CanParams = {},
-  chain: readonly Repo.AccountId[] = [],
 ): Promise<CanAnswer> {
   return canAs(
     { ...access, claims: undefined, iss: undefined },
@@ -769,6 +769,32 @@ function canStill(
     action,
     params,
     true,
+    act,
+  );
+}
+
+/**
+ * can() for an account as it stands now, with no act and no credential of its own here: someone a
+ * page or a message names, asked about rather than acting. An agent's `chain` caps its role as a
+ * seal's would; [] for a person, or where it isn't known.
+ */
+function canNow(
+  access: Repo.ContextAccess,
+  actor: Repo.Actor,
+  action: Action,
+  params: CanParams = {},
+  chain: readonly Repo.AccountId[] = [],
+): Promise<CanAnswer> {
+  return canStill(
+    access,
+    {
+      ...Acts.nobody,
+      ...actor,
+      chain,
+      credential: { ...Acts.nobody.credential, scopes: null },
+    },
+    action,
+    params,
   );
 }
 
@@ -830,6 +856,7 @@ async function canAs(
   action: Action,
   params: CanParams,
   exact: boolean,
+  arranged: Acts.Def | null = null,
 ): Promise<CanAnswer> {
   // Own keys only: a cast string ("constructor", say) is no action and finds no rule.
   const rule: ActionRule | undefined = Object.hasOwn(ACTIONS, action)
@@ -849,6 +876,7 @@ async function canAs(
     rule,
     exact,
     action.endsWith(":read"),
+    arranged,
   );
   checkGrantVersion(f);
   // An agent's grant bounds what it reaches before its chain does.
