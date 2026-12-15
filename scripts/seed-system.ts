@@ -154,14 +154,71 @@ const T0 = seedNow !== "" ? Date.parse(seedNow) : Date.now(),
 let SHIFT = 3 * D;
 /** `m` minutes (plus SHIFT) before the seed started, as ISO. */
 const ago = (m: number) => new Date(T0 - (m + SHIFT) * 60_000).toISOString();
+/** A browser's cookies, as sign-in sets them across its redirects. */
+const cookies = new Map<string, string>();
+/** One browser request on the host (or the IdP, by full URL), redirects not followed: the 303's Location. */
+async function browse(
+  method: string,
+  to: string,
+  form?: Record<string, string>,
+): Promise<string> {
+  const u = to.startsWith("http") ? to : BASE + to;
+  const own = u.startsWith(BASE);
+  const r = await fetch(u, {
+    method,
+    redirect: "manual",
+    headers: {
+      ...(own && cookies.size > 0
+        ? { cookie: [...cookies].map(([k, v]) => `${k}=${v}`).join("; ") }
+        : {}),
+      ...(form !== undefined
+        ? { "content-type": "application/x-www-form-urlencoded", origin: BASE }
+        : {}),
+    },
+    body: form !== undefined ? new URLSearchParams(form).toString() : null,
+  });
+  if (own)
+    for (const c of r.headers.getSetCookie()) {
+      const [pair = ""] = c.split(";");
+      const at = pair.indexOf("=");
+      cookies.set(pair.slice(0, at), pair.slice(at + 1));
+    }
+  const to2 = r.headers.get("location") ?? "";
+  if (r.status < 300 || r.status > 399 || to2 === "")
+    throw new Error(`${method} ${to} -> ${r.status} ${await r.text()}`);
+  return to2;
+}
 /**
- * The instance's first site administrator, who leads the story. For now an administrator's token
- * given as SEED_ADMIN_TOKEN (login SEED_ADMIN, "ines" by default), as claimed on a fresh instance.
+ * The instance's first site administrator, ines, who leads the story: claimed as an operator
+ * claims a fresh instance (docs/selfhost/signin.md), signing in with the OIDC provider and the
+ * setup's ADMIN_CLAIM code, then choosing the login. The provider is tests/signin's mock IdP
+ * (scripts/demo-system.ts starts it), which answers at once for `mock_user`. Or, given
+ * SEED_ADMIN_TOKEN, an administrator already claimed (login SEED_ADMIN, "ines" by default).
  */
 async function firstAdmin(): Promise<Who> {
   const name = process.env.SEED_ADMIN ?? "ines";
-  const token = must(process.env.SEED_ADMIN_TOKEN, "SEED_ADMIN_TOKEN");
-  return { name, token };
+  const given = process.env.SEED_ADMIN_TOKEN ?? "";
+  if (given !== "") return { name, token: given };
+  const code = must(
+    process.env.ADMIN_CLAIM,
+    "ADMIN_CLAIM (or SEED_ADMIN_TOKEN)",
+  );
+  const atIdp = await browse("POST", "/signin/oidc", { intent: "claim", code });
+  const callback = await browse("GET", `${atIdp}&mock_user=${name}`);
+  const join = await browse("GET", callback);
+  if (!join.startsWith("/join"))
+    throw new Error(`claim: sign-in went to ${join}, not /join`);
+  const next = await browse("POST", "/signin/join", { login: name });
+  const claimed = await browse("POST", "/signin/claim", {});
+  if (!claimed.includes("claimed=1"))
+    throw new Error(
+      `claim: after join (${next}), the claim went to ${claimed}`,
+    );
+  return { name, token: await sessionToken() };
+}
+/** A token for the signed-in browser's person, made from its session. */
+async function sessionToken(): Promise<string> {
+  throw new Error("sessionToken: waiting on auth's route (plat-retire)");
 }
 /** A person, made by the administrator, and a full token to act as them. */
 async function person(login: string, name: string): Promise<Who> {
