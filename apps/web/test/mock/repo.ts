@@ -1474,7 +1474,7 @@ export class InboxDomain {
         until: null,
       });
     if (path.startsWith("/marks/")) return json({ previous: null });
-    // The decisions asked of ada: a decision file, and a merge whose card names no subject yet.
+    // The decisions asked of ada: a decision file, and a merge the Decisions aspect holds for her.
     if (request.method === "GET" && path === "/decisions")
       return json({
         decisions: [
@@ -1496,11 +1496,19 @@ export class InboxDomain {
           },
           {
             repoId: 7,
-            path: "merge/3",
+            path: "decision/41",
             v: 1,
             open: true,
             askedAt: now - 60 * 60 * 1000,
-            card: { kind: "merge", title: "Merge Parse quoted fields" },
+            card: {
+              kind: "merge",
+              title: "Merge Parse quoted fields",
+              question: "Merge it into main?",
+              subject: { kind: "pull", number: 3 },
+              askedBy: { accountId: 2 ** 40 + 1, name: null },
+              handedBy: null,
+              updatedAt: now - 60 * 60 * 1000,
+            },
           },
         ],
         total: 2,
