@@ -15,7 +15,9 @@ import type {
   CodeProvenance,
   CodeRequest,
   Granted,
+  SearchCodeResult,
 } from "@githost/engine/contract";
+import { HttpError } from "@githost/lib/http-error";
 import { grantFor } from "../git/git-fetch.ts";
 import { cachedRead } from "./code-cache.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
@@ -23,6 +25,7 @@ import type { CodeFailed, RepoName } from "../packs/packs.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import * as SearchOps from "../search/search-ops.ts";
 import type * as Engine from "../repo/engine-port.ts";
 import { matchesAny } from "../repo/patterns.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -98,23 +101,9 @@ async function grantWith(
   );
 }
 
-/**
- * HEAD's branch: the default branch when it exists, else main, master, or the first branch by
- * name (the gateway's headRef). Undefined when there are no branches.
- */
+/** HEAD's branch (RefsSql.selectHead). Undefined when there are no branches. */
 function headRef(context: Repo.Context): string | undefined {
-  const { sql, entity } = context;
-  for (const n of [
-    "refs/heads/" + entity.defaultBranch,
-    "refs/heads/main",
-    "refs/heads/master",
-  ])
-    if (RefsSql.select(sql, n) !== undefined) return n;
-  return RefsSql.selectMany(sql, {
-    prefix: "refs/heads/",
-    after: "",
-    limit: 1,
-  })[0]?.name;
+  return RefsSql.selectHead(context.sql, context.entity.defaultBranch);
 }
 
 /**
@@ -432,10 +421,69 @@ async function answerOf(
       return branches(call, p);
     case "tags":
       return tags(call, p);
+    case "search":
+      return search(call, p);
   }
 }
 
 type Answer<A extends keyof CodeActions> = Promise<CodeActions[A]["answer"]>;
+
+/** As GitHub: only the first 1,000 results of a search are served. */
+const SEARCH_MAX_RESULTS = 1000;
+const SEARCH_PER_PAGE = 30;
+const SEARCH_MAX_PER_PAGE = 100;
+/** The longest query searched (the web's own bound). */
+const SEARCH_MAX_QUERY = 256;
+
+/**
+ * Code search over HEAD's branch: the index's manifest read, and a build asked for when it's behind
+ * (SearchOps.ask, at most once per SEARCH_ASK_MS); then one engine call over its segments, under a
+ * code grant. Nothing indexed yet: no call, no matches, `behind`.
+ */
+async function search(call: CodeCall, p: Params): Answer<"search"> {
+  const q = needString(p, "q").trim();
+  if (q === "") return fail(422, "a search needs words");
+  if (q.length > SEARCH_MAX_QUERY)
+    return fail(
+      422,
+      `a search is at most ${String(SEARCH_MAX_QUERY)} characters`,
+    );
+  const page = intParam(p, "page", 1, Number.MAX_SAFE_INTEGER);
+  const perPage = intParam(p, "per_page", SEARCH_PER_PAGE, SEARCH_MAX_PER_PAGE);
+  if ((page - 1) * perPage >= SEARCH_MAX_RESULTS)
+    return fail(
+      422,
+      `only the first ${String(SEARCH_MAX_RESULTS)} search results are available`,
+    );
+  const { context } = call;
+  const { manifest, behind } = context.storage.transactionSync(() =>
+    SearchOps.ask(context, Date.now()),
+  );
+  const empty = { total_count: 0, incomplete_results: behind, items: [] };
+  if (manifest.indexed === null || manifest.segments.length === 0)
+    return { ...empty, indexed: manifest.indexed, behind };
+  let found: SearchCodeResult;
+  try {
+    found = await context.ports.engine.searchCode({
+      ...(await codeGrant(context, call.forId)),
+      commit: manifest.indexed,
+      segments: manifest.segments.map((s) => s.key),
+      q,
+      page,
+      per_page: perPage,
+    });
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 422)
+      return fail(422, error.message);
+    throw error;
+  }
+  return {
+    ...found,
+    incomplete_results: found.incomplete_results || behind,
+    indexed: manifest.indexed,
+    behind,
+  };
+}
 
 async function tree(call: CodeCall, p: Params): Answer<"tree"> {
   const { ref, oid } = resolve(call.context, optString(p, "ref"));

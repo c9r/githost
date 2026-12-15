@@ -2,7 +2,7 @@
 // repack's inputs, a rewrite's old pack, a refused job's output, a push never committed: each is a
 // pack_garbage row, and every row arms the `collect` mark (PacksSql.insertGarbage), so none is left
 // behind. packs/collect, must-not-be-lost, takes a page of at most COLLECT_PAGE keys past their
-// grace, deletes them through EngineService (one subrequest; in a fork network, the ledger's release
+// grace (packs, and code search's superseded segments), deletes them through EngineService (one subrequest; in a fork network, the ledger's release
 // first, as the purge does: a pack a fork still borrows stays until its last borrower lets go), and
 // drops their rows once the delete answers. Then it arms itself for the next page, at once if one is
 // due, else when the oldest garbage left comes of age. A failed step is retried, doubling from 2 s
@@ -68,11 +68,13 @@ async function collect(context: Repo.Context): Promise<void> {
   if (page === undefined) return;
   const { repoId } = context.entity;
   const repo = storageKey(repoId);
-  // Only this repository's own prefix is its to delete; a row naming another's is dropped.
+  // Only this repository's own prefix is its to delete; a row naming another's is dropped. Its code
+  // search segments (search-ops.ts) are its own alone: no fork borrows them.
   const own = page.filter((k) => k.startsWith(repo + "/"));
-  if (own.length < page.length)
+  const segments = page.filter((k) => k.startsWith(`search/${repo}/`));
+  if (own.length + segments.length < page.length)
     console.warn(
-      `packs: r${String(repoId)} collect: ${String(page.length - own.length)} garbage keys outside its prefix dropped`,
+      `packs: r${String(repoId)} collect: ${String(page.length - own.length - segments.length)} garbage keys outside its prefix dropped`,
     );
   try {
     const networkId = ForksSql.selectNetwork(sql);
@@ -80,8 +82,8 @@ async function collect(context: Repo.Context): Promise<void> {
       networkId === undefined
         ? own
         : await context.ports.forks.release(networkId, repoId, own);
-    if (deletable.length > 0)
-      await context.ports.engine.deletePacks(repo, deletable);
+    const keys = [...deletable, ...segments];
+    if (keys.length > 0) await context.ports.engine.deletePacks(repo, keys);
     context.storage.transactionSync(() => {
       PacksSql.deleteGarbage(sql, page);
       PacksSql.setCount(sql, "collect-failures", 0);

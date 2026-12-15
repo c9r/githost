@@ -59,7 +59,9 @@ export async function packsRoute(
     case "delete":
       return Response.json(await deleteKeys(ctx.packs, v, field("keys")));
     default:
-      return Response.json(await list(ctx.packs, v, field("cursor")));
+      return Response.json(
+        await list(ctx.packs, v, field("cursor"), field("area")),
+      );
   }
 }
 
@@ -157,12 +159,22 @@ async function deleteKeys(
   const prefix = writePrefix(v);
   if (!isStrings(keys) || keys.length > MAX_DELETE)
     throw bad(`A delete takes at most ${String(MAX_DELETE)} keys`);
+  const segment = (k: string): boolean =>
+    k.startsWith(`search/${prefix}/`) && SEGMENT_KEY.test(k);
   for (const k of keys)
-    if (prefixOf(k) !== prefix || !(k.endsWith(".pack") || validRootsKey(k)))
-      throw outside(`${k} isn't one of this repository's packs`);
-  if (keys.length > 0) await packs.delete(keys.map(packKey));
+    if (
+      !segment(k) &&
+      (prefixOf(k) !== prefix || !(k.endsWith(".pack") || validRootsKey(k)))
+    )
+      throw outside(`${k} isn't one of this repository's packs or segments`);
+  // A segment's R2 key is its own (egress.ts); a pack's sits under packs/ (packKey).
+  if (keys.length > 0)
+    await packs.delete(keys.map((k) => (segment(k) ? k : packKey(k))));
   return { deleted: keys.length };
 }
+
+/** A code search segment's key, which is its R2 key (search.rs key_name; egress.ts). */
+const SEGMENT_KEY = /^search\/[^/]+\/[A-Za-z0-9-]+\.seg$/;
 
 /** A stored pack's key: `<repo>/<name>.pack`, one segment under the prefix. */
 const PACK_KEY = /^[^/]+\/[A-Za-z0-9._-]+\.pack$/;
@@ -228,16 +240,23 @@ export async function logPutRoute(
 /** Where stored packs live in R2 (packstore.ts packKey). */
 const STORED = "packs/";
 
-/** POST /packs/list: one page of the repository's stored packs, for the orphan sweep. */
+/**
+ * POST /packs/list: one page of the repository's stored packs, or of its code search segments
+ * (`area: "search"`, keys whole), for the orphan sweep and the purge.
+ */
 async function list(
   packs: R2Bucket,
   v: Verified,
   cursor: unknown,
+  area: unknown,
 ): Promise<ListPage> {
   const prefix = writePrefix(v);
   if (cursor !== null && typeof cursor !== "string")
     throw bad("cursor isn't a string or null");
-  const root = `${STORED}${prefix}/`;
+  if (area !== undefined && area !== "search")
+    throw bad('area is "search" or absent');
+  const strip = area === "search" ? "" : STORED;
+  const root = area === "search" ? `search/${prefix}/` : `${STORED}${prefix}/`;
   const page = await packs.list({
     prefix: root,
     limit: LIST_PAGE,
@@ -245,7 +264,7 @@ async function list(
   });
   return {
     objects: page.objects.map((o) => ({
-      key: o.key.slice(STORED.length),
+      key: o.key.slice(strip.length),
       uploaded: o.uploaded.getTime(),
       size: o.size,
     })),

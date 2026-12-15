@@ -233,6 +233,9 @@ async function repo(
 function storePacks(f: Fakes, repoId: number): void {
   for (const k of ["a", "b", "c"]) f.stored.add(`r${String(repoId)}/${k}.pack`);
   f.stored.add("r999999/other.pack");
+  // A code search segment of its own, and another repository's.
+  f.stored.add(`search/r${String(repoId)}/1-a.seg`);
+  f.stored.add("search/r999999/1-b.seg");
 }
 
 /** Run the alarm until nothing due is left (or the object is wiped): each scheduled step made due. */
@@ -682,7 +685,7 @@ describe("Repo shell", () => {
     );
     // The packs were never listed for deletion: only a purge does that, and none began.
     expect(f.packCalls).toEqual([]);
-    expect(f.stored.size).toBe(4);
+    expect(f.stored.size).toBe(6);
   });
 
   it("purges by an admin, or at the window's end, freeing the name and wiping the object", async () => {
@@ -730,7 +733,7 @@ describe("Repo shell", () => {
       // The name is free at once; the packs wait out the grace (a fetch planned before the purge
       // may still be reading them), then go a page a step. Another repository's stay.
       expect(f.packCalls, how).toEqual([]);
-      expect(f.stored.size, how).toBe(4);
+      expect(f.stored.size, how).toBe(6);
       await runInDurableObject(
         stub,
         (_instance: RepoDomain, state: DurableObjectState) => {
@@ -741,8 +744,14 @@ describe("Repo shell", () => {
         },
       );
       await drain(stub);
-      expect([...f.stored], how).toEqual(["r999999/other.pack"]);
+      expect([...f.stored], how).toEqual([
+        "r999999/other.pack",
+        "search/r999999/1-b.seg",
+      ]);
       expect(f.packCalls, how).toEqual([
+        "list search",
+        "delete",
+        "list search",
         "list",
         "delete",
         "list",

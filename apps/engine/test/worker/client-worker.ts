@@ -19,6 +19,7 @@ import type {
   ListRequest,
   PutRequest,
   ReceiveHead,
+  SearchCodeRequest,
   UploadPackHead,
 } from "../../src/engine.ts";
 
@@ -80,6 +81,10 @@ export default {
         case "startJob":
           return Response.json(
             await engineDomain.startJob(domain, head as JobRequest),
+          );
+        case "searchCode":
+          return Response.json(
+            await engineDomain.searchCode(domain, head as SearchCodeRequest),
           );
         case "concat":
           return new Response(
