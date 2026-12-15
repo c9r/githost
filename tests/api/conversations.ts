@@ -1671,15 +1671,13 @@ export async function run(t: Helpers) {
           body: `Closes #${merged}.`,
         },
       });
-      await until(
-        () =>
-          call("PUT", `/api/repos/${K}/pulls/${pr.number}/merge`, {
-            ...as,
-            body: {},
-          }),
-        (x) => x.status === 200,
-        "the merge",
-      );
+      // Nothing moves main or the head between here and the merge (the push's close above is
+      // already on main, and w pulled it): the first try merges, and a refusal says which.
+      const mg = await call("PUT", `/api/repos/${K}/pulls/${pr.number}/merge`, {
+        ...as,
+        body: {},
+      });
+      eq(mg.status, 200, `the merge ${mg.text}`);
       await closed("issues/merged.md");
       await git(w, "checkout", "-q", "main");
       await git(w, "pull", "-q", remote(K, writer), "main");
