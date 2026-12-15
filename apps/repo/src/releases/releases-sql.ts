@@ -321,25 +321,35 @@ function updateRelease(
   return row === undefined ? undefined : withAssets(sql, [row])[0];
 }
 
-/** Delete a release and every asset row it has: the release, and its assets' R2 keys' ids. */
+/**
+ * Delete a release and every asset row it has: the release, its assets' R2 keys' ids, and their
+ * bytes (every row's, uploading or not: each row's bytes are counted while it exists).
+ */
 function deleteRelease(
   sql: SqlStorage,
   releaseId: number,
-): { readonly release: ReleaseRow; readonly assetIds: number[] } | undefined {
-  const assetIds = sql
-    .exec<{ assetId: number }>(
-      "DELETE FROM release_assets WHERE release_id = ? RETURNING asset_id AS assetId",
+):
+  | {
+      readonly release: ReleaseRow;
+      readonly assetIds: number[];
+      readonly bytes: number;
+    }
+  | undefined {
+  const rows = sql
+    .exec<{ assetId: number; bytes: number }>(
+      "DELETE FROM release_assets WHERE release_id = ? RETURNING asset_id AS assetId, bytes",
       releaseId,
     )
-    .toArray()
-    .map((r) => r.assetId);
+    .toArray();
+  const assetIds = rows.map((r) => r.assetId);
+  const bytes = rows.reduce((n, r) => n + r.bytes, 0);
   const release = sql
     .exec<ReleaseRow>(
       "DELETE FROM releases WHERE release_id = ? RETURNING " + RELEASE_COLUMNS,
       releaseId,
     )
     .toArray()[0];
-  return release === undefined ? undefined : { release, assetIds };
+  return release === undefined ? undefined : { release, assetIds, bytes };
 }
 
 function selectAsset(

@@ -44,6 +44,7 @@ interface Fakes {
 
 function fakes(
   roles: ReadonlyMap<number, Reach.RoleAnswer["role"]> = new Map(),
+  room = true,
 ): Fakes {
   const calls: string[] = [];
   return {
@@ -65,9 +66,27 @@ function fakes(
             teams: [],
           };
         },
-        reserve: async () => ({ ok: true, reservationId: "res-1" }),
+        reserve: async (_t, r) => {
+          calls.push("reserve " + r.use + " " + String(r.bytes));
+          return room
+            ? { ok: true, reservationId: "res-1" }
+            : {
+                ok: false,
+                reason: "over-limit",
+                message: "storage would exceed the plan",
+              };
+        },
         admitCi: () => Promise.resolve({ ok: true as const }),
-        settle: async () => undefined,
+        settle: async (_t, b) => {
+          calls.push(
+            "settle " +
+              b.id +
+              " " +
+              String(b.bytes) +
+              " " +
+              (b.reservationId ?? "-"),
+          );
+        },
         usage: () =>
           Promise.resolve({
             limits: { unlimited: true as const, plan: "none" },
@@ -679,6 +698,75 @@ describe("releases", () => {
     await drainDeletes(stub);
     expect(await env.packs.head(keyOf(two))).toBeNull();
     expect(await queuedDeletes(stub)).toEqual([]);
+  });
+
+  it("counts an asset's bytes to the owner's storage while its row exists, and refuses one past the plan", async () => {
+    const f = fakes();
+    const repoId = nextRepo++;
+    const stub = await repo(repoId, f);
+    await as(stub, OWNER, "POST", "/releases", { tag: "v1" });
+    const upload = async (name: string): Promise<Response> =>
+      await service(
+        OWNER,
+        "POST",
+        "/repos/" + String(repoId) + "/releases/1/assets?name=" + name,
+        {
+          body: new TextEncoder().encode(name),
+          headers: {
+            "Content-Type": "text/plain",
+            "Content-Length": String(name.length),
+          },
+        },
+      );
+    const settled = async (): Promise<string[]> => {
+      for (let i = 0; i < 3; i++) await runDurableObjectAlarm(stub);
+      return f.calls.filter((c) => c.startsWith("settle "));
+    };
+    const one = await (await upload("one.txt")).json<Releases.AssetVal>();
+    const two = await (await upload("two.txt")).json<Releases.AssetVal>();
+    expect(f.calls.filter((c) => c.startsWith("reserve "))).toEqual([
+      "reserve release-asset 7",
+      "reserve release-asset 7",
+    ]);
+    expect(await settled()).toEqual([
+      "settle asset:" + String(one.assetId) + " 7 res-1",
+      "settle asset:" + String(two.assetId) + " 7 res-1",
+    ]);
+    f.calls.length = 0;
+    await as(stub, OWNER, "DELETE", "/releases/assets/" + String(one.assetId));
+    expect(await settled()).toEqual([
+      "settle asset-gone:" + String(one.assetId) + " -7 -",
+    ]);
+    f.calls.length = 0;
+    await as(stub, OWNER, "DELETE", "/releases/1");
+    expect(await settled()).toEqual(["settle release-gone:1 -7 -"]);
+
+    // Past the plan: 403, and nothing stored or counted.
+    const full = fakes(new Map(), false);
+    const fullRepo = nextRepo++;
+    const fullStub = await repo(fullRepo, full);
+    await as(fullStub, OWNER, "POST", "/releases", { tag: "v1" });
+    const refused = await service(
+      OWNER,
+      "POST",
+      "/repos/" + String(fullRepo) + "/releases/1/assets?name=big.bin",
+      {
+        body: new TextEncoder().encode("big"),
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "Content-Length": "3",
+        },
+      },
+    );
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).toMatch(/exceed the plan/);
+    for (let i = 0; i < 3; i++) await runDurableObjectAlarm(fullStub);
+    expect(full.calls.filter((c) => c.startsWith("settle "))).toEqual([]);
+    expect(
+      (
+        (await as(fullStub, OWNER, "GET", "/releases/1/assets")).body as unknown[]
+      ).length,
+    ).toBe(0);
   });
 
   it("refuses a bad tag, a taken tag and a target that isn't a branch with 422", async () => {
