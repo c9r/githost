@@ -371,7 +371,8 @@ export const agentKey = (k: string): boolean =>
 
 /**
  * A site administrator's own /agents: every agent in the directory by owner/name after
- * `agentsAfter` (an agentKey), a retired one as revoked; and every person by login after
+ * `agentsAfter` (an agentKey), retired ones left out (whether a token is revoked is auth's, so
+ * no row says); and every person by login after
  * `usersAfter`'s, each with how many repositories they own (the directory's count), the
  * administrators marked. A repository count of an agent is its home's, not the directory's, so its
  * row has none: its page lists them. Bounds: the directory 1.
@@ -404,7 +405,6 @@ async function everyoneIndex(
           name: login,
           kind: "agent",
           createdAt: null,
-          ...(a.retired_at === null ? {} : { revoked: true }),
         };
       }),
       next:
