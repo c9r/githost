@@ -32,6 +32,14 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         paths: ["../secrets"],
       }),
   },
+  aBadRefIsRefused: {
+    f: F.aBadRefIsRefused,
+    call: (a) =>
+      WatchesClient.putWatch(a, R, "up", {
+        ref: "refs/heads/../../x",
+        paths: ["**/AGENTS.md"],
+      }),
+  },
   aCallerListsTheirWatches: {
     f: F.aCallerListsTheirWatches,
     call: (a) => WatchesClient.listWatches(a, R),

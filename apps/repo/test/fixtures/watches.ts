@@ -49,6 +49,18 @@ const WATCHES_FIXTURES = {
     answer: { type: "invalid", message: 'not a path glob: "../secrets"' },
     match: ["type", "message"],
   } satisfies Fixture<WatchBody, Watches.PutAnswer>,
+  aBadRefIsRefused: {
+    name: "a watch on a ref that climbs or carries a space is refused, as main refused it",
+    method: "PUT",
+    route: "/watches/:watchId",
+    path: "/watches/up",
+    object: personRepo,
+    caller: { kind: "seal", as: "agent" },
+    body: { ref: "refs/heads/../../x", paths: ["**/AGENTS.md"] },
+    status: 422,
+    answer: { type: "invalid", message: "ref is a branch name or a full ref" },
+    match: ["type", "message"],
+  } satisfies Fixture<WatchBody, Watches.PutAnswer>,
   aCallerListsTheirWatches: {
     name: "a caller lists their watches here: none yet",
     method: "GET",
