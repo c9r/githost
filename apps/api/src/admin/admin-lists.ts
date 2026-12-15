@@ -11,9 +11,12 @@
 //
 // Subrequests: the caller's (the limiter, auth's verify on a miss: ≤ 2), auth's site-admin (1),
 // the page's D1 read (1).
-import { reads } from "@githost/directory/d1";
-import { exportAccounts } from "@githost/directory/accounts";
-import { INSTANCE_REPOS_PAGE, instanceRepos } from "@githost/directory/read";
+import {
+  exportAccounts,
+  INSTANCE_REPOS_PAGE,
+  instanceRepos,
+  reads,
+} from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import type { Bindings } from "../cloudflare.ts";
 import { siteAdmin, type AdminCall } from "./admin-ops.ts";

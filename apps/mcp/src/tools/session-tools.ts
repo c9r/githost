@@ -10,7 +10,9 @@ import type * as Budget from "@githost/auth/budget";
 import type * as Session from "@githost/auth/session";
 import { namedByIds, type Named } from "@githost/directory/read";
 import * as IssuesClient from "@githost/repo/issues-client";
+import { HttpError } from "@githost/lib/http-error";
 import {
+  COLLAB_PURPOSE,
   collab,
   isResult,
   iso,
@@ -26,6 +28,7 @@ import {
   toolResult,
   type Tool,
   type ToolContext,
+  type ToolResult,
 } from "./tool.ts";
 
 /** Micro-dollars as USD. */
@@ -100,6 +103,7 @@ function sessionView(s: Session.View, named: Named): Record<string, unknown> {
 async function goalIssue(
   ctx: ToolContext,
   goal: { readonly repo: string; readonly number: number },
+  purpose?: string,
 ): Promise<Record<string, unknown> | undefined> {
   const slash = goal.repo.indexOf("/");
   if (slash <= 0) return undefined;
@@ -111,8 +115,11 @@ async function goalIssue(
   );
   if (isResult(names)) return undefined;
   try {
-    const issue = await ctx.call("repo", (token) =>
-      IssuesClient.get(collab(ctx, token), names.repo.id, goal.number),
+    const issue = await ctx.call(
+      "repo",
+      (token) =>
+        IssuesClient.get(collab(ctx, token), names.repo.id, goal.number),
+      purpose,
     );
     return {
       title: issue.title,
@@ -170,6 +177,95 @@ const whoami: Tool = {
       if (read !== undefined) view.goal = { ...goal, ...read };
     }
     return toolResult(false, { ...who, session: view });
+  },
+};
+
+/** The `session` purpose: the Account's GET /session for the caller's seal. */
+const SESSION_PURPOSE = "session";
+
+/**
+ * The session as the plugin reads it: whole in the structured content; in the text, the guide's
+ * length in place of its text, so a 64 KB guide never meets the text's cap.
+ */
+function sessionResult(
+  session: Record<string, unknown> | null,
+  text: number | null,
+): ToolResult {
+  const brief =
+    session === null || text === null
+      ? { session }
+      : {
+          session: {
+            ...session,
+            guide: {
+              ...(isRecord(session.guide) ? session.guide : {}),
+              text:
+                "(" + String(text) + " characters, in the structured content)",
+            },
+          },
+        };
+  return {
+    content: [{ type: "text", text: JSON.stringify(brief) }],
+    structuredContent: { session },
+  };
+}
+
+const session: Tool = {
+  name: "session",
+  title: "Your session",
+  description:
+    "For githost's plugin: your live session, if a runner started you: who started it, its goal (with an issue goal's title and page), the goal's first words, and its role with the guide read for it (the guide's text in the structured content). `{session: null}` when none is live.",
+  inputSchema: object({}, []),
+  annotations: { title: "Your session", ...READ },
+  purpose: SESSION_PURPOSE,
+  otherPurposes: [COLLAB_PURPOSE],
+  // The Account's session, the names, and a goal issue's repository and issue.
+  bound: 4,
+  write: false,
+  async handler(_a, ctx) {
+    let s: Session.View;
+    try {
+      s = await ctx.call("auth", (token) =>
+        SessionClient.getSession(
+          { AccountDomain: ctx.bindings.AccountDomain, token },
+          { accountId: ctx.principal.id },
+        ),
+      );
+    } catch (error) {
+      // No session at all: none is live.
+      if (error instanceof HttpError && error.status === 404)
+        return sessionResult(null, null);
+      throw error;
+    }
+    if (s.endedAt !== null) return sessionResult(null, null);
+    const named = await namedByIds(ctx.directory, [
+      s.startedBy,
+      s.goalSetBy,
+      ...(s.guide === null ? [] : [s.guide.setBy]),
+    ]);
+    const view: Record<string, unknown> = {
+      ...sessionView(s, named),
+      goal_version: s.goalVersion,
+      message: s.message,
+      guide:
+        s.guide === null
+          ? null
+          : {
+              role: s.guide.role,
+              program: s.guide.program,
+              commit: s.guide.commit,
+              cut: s.guide.cut,
+              text: s.guide.text,
+              set_at: iso(s.guide.setAt),
+              set_by: loginOf(named, s.guide.setBy),
+            },
+    };
+    const goal = s.goal;
+    if (goal !== null && "number" in goal) {
+      const read = await goalIssue(ctx, goal, COLLAB_PURPOSE);
+      if (read !== undefined) view.goal = { ...goal, ...read };
+    }
+    return sessionResult(view, s.guide === null ? null : s.guide.text.length);
   },
 };
 
@@ -315,4 +411,4 @@ const reportUsage: Tool = {
   },
 };
 
-export { budgetView, reportUsage, whoami };
+export { budgetView, reportUsage, session, whoami };

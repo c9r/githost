@@ -6,9 +6,8 @@
 // (jobs-routes.ts), under repo's own service claim.
 
 import { JOB_DEADLINE_MS } from "@githost/engine/contract";
-
-/** The service claim repo's consumer sends a report under: repo's own, for this purpose only. */
-const PACK_JOBS = { iss: ["repo"], purpose: "pack-jobs" } as const;
+// The claim is the route table's data, so config reads it without reaching the engine.
+import { PACK_JOBS } from "./jobs-table.ts";
 
 /**
  * packs/repack: a merge is due (repackPlan). May be dropped: the next pack insert sets the mark

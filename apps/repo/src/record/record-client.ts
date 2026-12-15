@@ -118,6 +118,17 @@ async function readBoard(
   ).json<Record_.Board>();
 }
 
+/** `GET /record/schema`: the schema a project's issues follow, and its text. */
+async function readSchema(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+): Promise<Record_.Schema> {
+  return (
+    await callRepo(access, repoId, "GET", "/record/schema" + query({ project }))
+  ).json<Record_.Schema>();
+}
+
 /** `GET /record/board?layout=list`: a roadmap's list, a page at a time (`after` a page's `next`). */
 async function readBoardList(
   access: CollabAccess,
@@ -318,5 +329,6 @@ export {
   deleteCommentFile,
   readBoard,
   readBoardList,
+  readSchema,
   similarIssues,
 };

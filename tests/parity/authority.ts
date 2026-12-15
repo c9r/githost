@@ -4754,7 +4754,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1243",
       check:
         "PATCH and DELETE /issues/comments/:id on an issue-file comment (id > FILE_COMMENT_BASE): only the comment file's author or a caller with issues:triage, then a conversation commit as the caller.",
-      system: "apps/repo/src/record/record-routes.ts:148",
+      system: "apps/repo/src/record/record-routes.ts:161",
       anchor: 'method: "PATCH",',
       status: "different",
       how: "Issue-file comments are not reachable by REST comment id in the system; they are edited/removed via PATCH/DELETE /record/file, which requires contents:write (write role, ref checks) for everyone, stricter than author-or-triage.",
@@ -5023,7 +5023,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1186",
       check:
         "PATCH /issues/:n on an issue file refuses title/body changes (422): its text changes only by a commit.",
-      system: "apps/repo/src/record/record-routes.ts:148",
+      system: "apps/repo/src/record/record-routes.ts:161",
       anchor: 'method: "PATCH",',
       status: "different",
       how: "System edits issue files only through PATCH /record/file, which is itself a commit (contents:write, base blob, 409 on change), so text never changes outside a commit. As strong.",
@@ -8117,7 +8117,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:189",
       check:
         "The tools a caller may list and call depend on its credential: an agent/person token gets AGENT_TOOLS + SUPERVISOR_TOOLS; a connector only CONNECTOR_TOOLS, plus VIEW_TOOLS when its client draws views; tools/call of any other name is 'unknown tool' (mcp.ts:479-489).",
-      system: "apps/mcp/src/tools/tools.ts:124",
+      system: "apps/mcp/src/tools/tools.ts:133",
       anchor:
         "function toolsFor(connector: boolean, views: boolean): readonly Tool[] {",
       status: "same",
@@ -8431,7 +8431,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2716",
       check:
         "MCP `whoami / report_usage` acts as the caller through GET /api/me and POST /api/v3/user/sessions/:id/usage (tools.ts:2630), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/session-tools.ts:129",
+      system: "apps/mcp/src/tools/session-tools.ts:136",
       anchor: 'name: "whoami",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
@@ -8515,9 +8515,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1255",
       check:
         "MCP `overlaps` acts as the caller through GET /api/v3/repos/:o/:r/overlaps, so that route's authorization applies to the tool.",
-      system: null,
-      status: "missing",
-      how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `overlaps`. No hole (nothing to call), but the check and the tool are absent.",
+      system: "apps/mcp/src/tools/overlap-tool.ts:60",
+      anchor: "OverlapClient.overlapsOfRef(collab(ctx, token)",
+      status: "same",
+      how: "overlaps calls the Repo's GET /overlaps as the caller (S(mcp, collab) on the caller's seal; the route now accepts the fronts' collab read beside the caller's own credential), so the route's check is the tool's: contents:read, others not found. At most 50, `truncated` when more; the agents and owners named in one directory batch.",
       owner: "plat-record",
     },
     {
@@ -8538,9 +8539,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1546",
       check:
         "MCP `board / schema` acts as the caller through GET /api/repos/:repo/board and …/issues/schema (tools.ts:1586), so that route's authorization applies to the tool.",
-      system: null,
-      status: "missing",
-      how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `board / schema`. No hole (nothing to call), but the check and the tool are absent.",
+      system: "apps/mcp/src/tools/board-tools.ts:66",
+      anchor: "RecordClient.readBoard(collab(ctx, token)",
+      status: "same",
+      how: "board reads the Repo's GET /record/board, and schema its new GET /record/schema (the effective schema the board uses, its text and write_to), both as the caller (S(mcp, collab)), so each route's contents:read is the tool's. 404 for no such project.",
       owner: "plat-record",
     },
     {
@@ -8560,9 +8562,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:3189",
       check:
         "MCP `promote` acts as the caller through POST …/conversations/:subject/promote, so that route's authorization applies to the tool.",
-      system: null,
-      status: "missing",
-      how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `promote`. No hole (nothing to call), but the check and the tool are absent.",
+      system: "apps/mcp/src/tools/board-tools.ts:170",
+      anchor: "RecordClient.promoteItem(collab(ctx, token)",
+      status: "different",
+      how: "promote reads the issue file (its blob) and calls the Repo's POST /record/promote against it, both as the caller (S(mcp, collab); the record's writes now accept the fronts' collab call beside the caller's own credential), so the route's contents:write, path grants and base check are the tool's; a file changed in between is refused (409). Different: issue files only (`file:<path>`); a database issue's checklist (`issue:<n>`) is refused before anything is sent, as the system's record has no such route.",
       owner: "plat-record",
     },
     {
@@ -8571,9 +8574,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2568",
       check:
         "MCP `session` acts as the caller through GET /api/v3/user then …/sessions?per_page=1, so that route's authorization applies to the tool.",
-      system: null,
-      status: "missing",
-      how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `session`. No hole (nothing to call), but the check and the tool are absent.",
+      system: "apps/mcp/src/tools/session-tools.ts:229",
+      anchor: "SessionClient.getSession(",
+      status: "different",
+      how: "session reads the caller's own Account's GET /session (S(mcp, session) on the caller's seal, for the principal's own id), so only the caller's session is read; an ended session or none answers {session: null}. A goal issue's title comes from the Repo as the caller (S(mcp, collab)). Different: an issue-file goal is named without its title.",
       owner: "plat-record",
     },
     {
@@ -8582,9 +8586,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:3288",
       check:
         "MCP `program_status (connector)` acts as the caller through GET /api/repos/:repo/record, so that route's authorization applies to the tool.",
-      system: null,
-      status: "missing",
-      how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `program_status (connector)`: CONNECTOR_TOOLS holds only `repos` (apps/mcp/src/tools/tools.ts:94). No hole (nothing to call), but the check and the tool are absent.",
+      system: "apps/mcp/src/tools/record-tool.ts:138",
+      anchor: 'name: "program_status"',
+      status: "same",
+      how: "program_status is record under the connector's name: the Repo's GET /record as the caller (S(mcp, collab)), so the route's contents:read is the tool's. The connector also sees project and board, as main's did.",
       owner: "plat-record",
     },
     {
