@@ -183,23 +183,47 @@ function roles(
   return { roles: out };
 }
 
+/** The viewer a front's reach read is bounded by: its id, and for an agent its chain. */
+interface ReachViewer {
+  readonly id: number;
+  readonly chain: readonly number[];
+}
+
 /**
  * `POST /reach/roles` for a front acting on a viewer's seal (api `reach`): only what the viewer may
  * see, as GitHub's collaborator permission says it. Their own role on a repository they read, and
- * anyone's on one they write; every other pair is left out, as a pair with no role is.
+ * anyone's on one they write; every other pair is left out, as a pair with no role is. An agent
+ * viewer's own role is the lowest over it and its chain, as GET /reach/role and can() judge it
+ * (its grant narrows refs and paths, not the role). No subrequests.
  */
-function rolesSeen(answer: RolesAnswer, viewer: number): RolesAnswer {
-  const write = ROLES.indexOf("write");
-  const own = new Map(
-    answer.roles
-      .filter((r) => r.accountId === viewer)
-      .map((r) => [r.repoId, ROLES.indexOf(r.role)]),
-  );
-  return {
-    roles: answer.roles.filter(
-      (r) => r.accountId === viewer || (own.get(r.repoId) ?? -1) >= write,
-    ),
-  };
+function rolesSeen(
+  context: Tenant.Context,
+  answer: RolesAnswer,
+  viewer: ReachViewer,
+): RolesAnswer {
+  const write = ROLES.indexOf("write") + 1;
+  const own = new Map<number, number>();
+  for (const repoId of new Set(answer.roles.map((r) => r.repoId))) {
+    let lowest = 5;
+    for (const id of [viewer.id, ...viewer.chain.slice(0, MAX_CHAIN)])
+      lowest = Math.min(
+        lowest,
+        ReachSql.rankOn(context.sql, repoId, id, {
+          public: true,
+          direct: true,
+        }),
+      );
+    own.set(repoId, lowest);
+  }
+  const roles: RolesAnswer["roles"][number][] = [];
+  for (const r of answer.roles) {
+    const rank = own.get(r.repoId) ?? 0;
+    if (r.accountId === viewer.id) {
+      const role = ReachSql.roleAt(rank);
+      if (role !== null) roles.push({ ...r, role });
+    } else if (rank >= write) roles.push(r);
+  }
+  return { roles };
 }
 
 /**
