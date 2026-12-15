@@ -3,6 +3,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/reviews/0001-reviews.sql";
 import migration0002 from "../../../migrations/reviews/0002-details.sql";
 import migration0003 from "../../../migrations/reviews/0003-search.sql";
+import migration0004 from "../../../migrations/reviews/0004-text.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Reviews from "./reviews.ts";
@@ -11,10 +12,14 @@ const reviewsMigrations: readonly Migration[] = [
   { aspect: "reviews", version: 1, name: "reviews", sql: migration0001 },
   { aspect: "reviews", version: 2, name: "details", sql: migration0002 },
   { aspect: "reviews", version: 3, name: "search", sql: migration0003 },
+  { aspect: "reviews", version: 4, name: "text", sql: migration0004 },
 ];
 
-/** Write an entry unless a newer one is already here (deliveries may arrive late). */
-function upsertReview(sql: SqlStorage, e: Reviews.Entry): void {
+/**
+ * Write an entry unless a newer one is already here (deliveries may arrive late), and index its
+ * title and `text` (its body and comments) for search.
+ */
+function upsertReview(sql: SqlStorage, e: Reviews.Entry, text: string): void {
   const row = sql
     .exec<{ readonly rowid: number }>(
       "INSERT INTO reviews (repo_id, number, kind, state, title, author_id, involved, updated_at, comments, pull) " +
@@ -35,13 +40,14 @@ function upsertReview(sql: SqlStorage, e: Reviews.Entry): void {
       e.pull === null ? null : JSON.stringify(e.pull),
     )
     .toArray()[0]?.rowid;
-  // The title's index entry follows the row it indexes (an older delivery wrote nothing).
+  // The index entry follows the row it indexes (an older delivery wrote nothing).
   if (row === undefined) return;
   sql.exec("DELETE FROM reviews_fts WHERE rowid = ?", row);
   sql.exec(
-    "INSERT INTO reviews_fts (rowid, title) VALUES (?, ?)",
+    "INSERT INTO reviews_fts (rowid, title, text) VALUES (?, ?, ?)",
     row,
     e.title,
+    text,
   );
 }
 
