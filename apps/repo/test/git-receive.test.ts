@@ -7,6 +7,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { listPack } from "./fixtures/packs.ts";
 import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
+import type * as Inbox from "../src/inbox/inbox.ts";
 import type {
   DurableObjectState,
   DurableObjectStub,
@@ -2595,7 +2596,7 @@ describe("pushed reactions", () => {
         },
       }),
     );
-    const delivered: { dest: string; delivery: { subject: { type: string; path: string }; reason: string } }[] = [];
+    const delivered: { dest: string; delivery: Inbox.Delivery }[] = [];
     await runInDurableObject(domain(r.repoId), (instance: RepoDomain) => {
       const ports = instance.portsOf();
       instance.ports = {
@@ -2621,7 +2622,8 @@ describe("pushed reactions", () => {
         inbox: {
           deliver: async (a, b) => {
             for (const e of b.events)
-              delivered.push({ dest: String(a), delivery: (e as unknown as { delivery: never }).delivery });
+              if ("delivery" in e)
+                delivered.push({ dest: String(a), delivery: e.delivery });
             return { acked: b.events.at(-1)?.seq ?? 0, refused: [] };
           },
         },
