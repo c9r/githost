@@ -727,9 +727,9 @@ export async function getCombinedStatus(
 }
 
 /**
- * `GET /repos/:owner/:repo/commits/:ref/statuses`: the commit's statuses, GitHub's bare array, a
- * page by context with Link's next. Calls: the repository (1), a branch's tip (≤1), the Repo's page
- * (1; checks:read), the creators' names (1).
+ * `GET /repos/:owner/:repo/commits/:ref/statuses`: every status posted at the commit, newest
+ * first, GitHub's bare array, Link's next by id. Calls: the repository (1), a branch's tip (≤1), the
+ * Repo's page (1; checks:read), the creators' names (1).
  */
 export async function listCommitStatuses(
   deps: Deps,

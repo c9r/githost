@@ -2382,7 +2382,7 @@ function fakeCi(s: Sent): Answer | undefined {
     if (s.path.startsWith("/ci/workflows/3"))
       return { status: 200, body: workflow };
     if (/^\/ci\/workflows(\?|$)/.test(s.path))
-      return { status: 200, body: { items: [workflow], next: null } };
+      return { status: 200, body: { items: [workflow], next: null, total: 1 } };
   }
   if (s.method === "GET" && /^\/ci\/runs(\?|$)/.test(s.path))
     return { status: 200, body: { items: [run], next: null, total: 1 } };

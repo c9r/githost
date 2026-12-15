@@ -317,6 +317,30 @@ describe("ci checks and statuses", () => {
     await bad.text();
   });
 
+  it("lists every status posted at a commit, newest first, by cursor", async () => {
+    const stub = await fresh("ci-status-history");
+    const report = async (oid: string, context: string, state: string) =>
+      post(stub, "/ci/statuses/" + oid, { context, state });
+    await report(HEAD, "b", "pending");
+    await report(HEAD, "a", "success");
+    await report(OTHER_HEAD, "a", "failure");
+    await report(HEAD, "b", "success");
+    const read = async (q: string) =>
+      (
+        await stub.fetch("https://repo/ci/commits/" + HEAD + "/statuses" + q)
+      ).json<Repo.Page<Ci.StatusVal>>();
+    const seen = (p: Repo.Page<Ci.StatusVal>) =>
+      p.items.map((s) => [s.context, s.state]);
+    const first = await read("?limit=2");
+    expect(seen(first)).toEqual([
+      ["b", "success"],
+      ["a", "success"],
+    ]);
+    const rest = await read("?limit=2&cursor=" + String(first.next));
+    expect(seen(rest)).toEqual([["b", "pending"]]);
+    expect(rest.next).toBeNull();
+  });
+
   it("rolls up each commit's state over its check runs and statuses", async () => {
     const stub = await fresh("ci-commit-states");
     const THIRD = "c".repeat(40);
@@ -489,8 +513,9 @@ describe("ci checks and statuses", () => {
     const listed = await (
       await stub.fetch("https://repo/ci/commits/" + HEAD + "/statuses?limit=2")
     ).json<Repo.Page<Ci.StatusVal>>();
-    expect(listed.items.map((s) => s.context)).toEqual(["a", "b"]);
-    expect(listed.next).toBe("b");
+    // The list is every status posted, newest first; only the combined status keeps one a context.
+    expect(listed.items.map((s) => s.context)).toEqual(["b", "c"]);
+    expect(listed.next).toBe(String(listed.items[1]?.statusId));
     // Anonymous readers of a public repository read; they never write.
     expect(
       (
