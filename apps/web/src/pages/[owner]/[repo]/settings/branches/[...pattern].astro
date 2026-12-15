@@ -81,7 +81,7 @@ const note = flash(Astro.url);
 const strict = found?.rule.checks?.strict === true;
 const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
 ---
-<SettingsLayout title={`Branch rule ${pattern}`} repo={{ name, detail: repo }} current="branches">
+<SettingsLayout title={`Branch rule ${pattern}`} repo={{ name, detail: repo, openPulls: page.openPulls }} current="branches">
   <PageHeader title={pattern} description={own ? "What a change must meet to land on the branches this rule protects." : found ? `No rule of its own yet: ${found.pattern.replace(/^refs\/heads\//, "")}'s applies. Saving gives ${pattern} its own.` : "Not protected yet. Saving protects it: a pull request with one approval of its head, and the checks below."}>
     <Button slot="actions" href={repoSettingsPath(name, "branches")}>All rules</Button>
   </PageHeader>

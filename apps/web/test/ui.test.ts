@@ -1950,9 +1950,9 @@ void describe("server rendering", () => {
     assert.match(page, /Your role: <\/span>admin/);
     assert.match(page, /Pushed <time/);
     assert.match(page, /Recent activity/);
-    // Sources the reads left out are said, not dropped, and aren't "No repositories yet".
+    // Sources the reads left out are said beside the rows, not dropped.
     const cut = await (
-      await fetch(`${base}/repos?after=c1.more`, {
+      await fetch(`${base}/repos?after=c1.some`, {
         headers: { cookie: `githost_session=${SESSION}` },
       })
     ).text();
@@ -1960,7 +1960,18 @@ void describe("server rendering", () => {
       cut,
       /Repositories under 2 more accounts aren.{1,6}t included here\./,
     );
-    assert.doesNotMatch(cut, /No repositories yet/);
+    // A later page read by cursor: back to the newer page, never Previous and Next.
+    assert.match(cut, /rel="prev"[^>]*>[\s\S]{0,2000}?Newer/);
+    assert.doesNotMatch(cut, />Previous</);
+    // A later page with nothing left says so, not "No repositories yet", and no hint alone.
+    const end = await (
+      await fetch(`${base}/repos?after=c1.more`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(end, /No more repositories\./);
+    assert.doesNotMatch(end, /No repositories yet/);
+    assert.doesNotMatch(end, /more accounts aren/);
   });
 
   void test("notification settings read and change the viewer's Inbox: devices, mutes, watches", async () => {
@@ -2260,10 +2271,19 @@ void describe("server rendering", () => {
     // the core team; the org's other team offered.
     assert.match(page, /acceptance\/scout/);
     assert.match(page, /limited to <span[^>]*>branches under feature\/</);
+    // An agent's grant capped by its owner's own role here (none) says so, naming the owner.
+    assert.match(
+      page,
+      /Limited to what <a href="\/hopper"[^>]*>hopper<\/a> can do: no access here\./,
+    );
     assert.doesNotMatch(page, /grace<\/a>/);
     assert.match(page, /2 waiting to accept/);
     assert.match(page, /hopper/);
+    // The stand-in's invitations are dated past their expiry: said as attention, not "expires".
+    assert.match(page, /label-attention[^>]*>expired <time/);
+    assert.doesNotMatch(page, /, expires <time/);
     assert.match(page, /set-name"[^>]*>Core<\/span> <span[^>]*>team/);
+    assert.match(page, /Write<\/span> · pushes to any branch/);
     assert.match(page, /<option value="reviewers"[^>]*>Reviewers/);
     assert.doesNotMatch(page, /<option value="core"/);
     // An agent is granted at once; a person is invited, and their limits wait on Change.

@@ -132,7 +132,11 @@ export async function accessView(
   s.budget.spend("directory names by id");
   const n = await namedByIds(await s.directory(), [
     ...new Set([
-      ...direct.map((p) => p.accountId),
+      ...direct.flatMap((p) =>
+        p.limitedBy === null
+          ? [p.accountId]
+          : [p.accountId, p.limitedBy.accountId],
+      ),
       ...invites.flatMap((i) => [i.inviteeId, i.invitedBy]),
     ]),
   ]);
@@ -162,8 +166,19 @@ export async function accessView(
                   p.sources.find((x) => x.kind === "direct")?.role ?? p.role
                 ],
               refPatterns: p.refs === null ? null : [...p.refs],
-              // What an agent's owner's own role caps it to waits on the Tenant saying so.
-              limitedBy: gap("repo-access-limits", null),
+              // An agent's owner ranking below its grant caps it (null: the owner has no role).
+              limitedBy:
+                p.limitedBy === null
+                  ? null
+                  : {
+                      login:
+                        named(p.limitedBy.accountId)?.login ??
+                        `account ${String(p.limitedBy.accountId)}`,
+                      permission:
+                        p.limitedBy.role === null
+                          ? null
+                          : PERMISSION[p.limitedBy.role],
+                    },
             },
           ];
     }),

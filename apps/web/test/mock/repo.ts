@@ -544,11 +544,16 @@ export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     // The merged reads: atlas is the one repository the viewer reads; search matches its name.
-    // Its page after `c1.more` is empty, with two sources (accounts) left out past the reads' 16.
-    if (request.method === "GET" && url.pathname === "/reads/repos")
-      return url.searchParams.get("cursor") === "c1.more"
-        ? json({ repos: [], cursor: null, omitted: 2 })
-        : json({ repos: [atlasEntry], cursor: null });
+    // Past `c1.more` two sources (accounts) are left out past the reads' 16: with atlas after
+    // `c1.some`, and on an empty page after `c1.more`.
+    if (request.method === "GET" && url.pathname === "/reads/repos") {
+      const cursor = url.searchParams.get("cursor");
+      if (cursor === "c1.more")
+        return json({ repos: [], cursor: null, omitted: 2 });
+      if (cursor === "c1.some")
+        return json({ repos: [atlasEntry], cursor: null, omitted: 2 });
+      return json({ repos: [atlasEntry], cursor: null });
+    }
     if (request.method === "GET" && url.pathname === "/reads/search") {
       const q = (url.searchParams.get("q") ?? "").toLowerCase();
       return json({
@@ -2104,12 +2109,16 @@ const TENANTS: Record<
                 sources: [{ kind: "direct", role: "write" }],
                 refs: ["refs/heads/feature/*"],
                 paths: null,
+                // A stand-in's cap, to show the line: an owner with no role here (hopper).
+                limitedBy: { accountId: 103, role: null },
               },
-            ].filter(
-              (p) =>
-                url.searchParams.get("affiliation") !== "direct" ||
-                p.sources.some((x) => x.kind === "direct"),
-            ),
+            ]
+              .map((p) => ({ limitedBy: null, ...p }))
+              .filter(
+                (p) =>
+                  url.searchParams.get("affiliation") !== "direct" ||
+                  p.sources.some((x) => x.kind === "direct"),
+              ),
             next: null,
             trimmed: false,
           });
