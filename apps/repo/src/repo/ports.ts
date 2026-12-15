@@ -149,18 +149,18 @@ function inboxPort(env: Env): Inbox.Port {
 function directoryPort(env: Env): Directory.Port {
   return {
     // packages/directory's markDeleted and restoreRepo, statement for statement.
-    async markDeleted(repoId) {
+    async markDeleted(repoId, deletedBy) {
       await env.directory
         .prepare(
-          "UPDATE repos SET state = 'deleted', at = ? WHERE id = ? AND state = 'ready'",
+          "UPDATE repos SET state = 'deleted', at = ?, deleted_by = ? WHERE id = ? AND state = 'ready'",
         )
-        .bind(Date.now(), repoId)
+        .bind(Date.now(), deletedBy, repoId)
         .run();
     },
     async restore(repoId) {
       await env.directory
         .prepare(
-          "UPDATE repos SET state = 'ready', at = ? WHERE id = ? AND state = 'deleted'",
+          "UPDATE repos SET state = 'ready', at = ?, deleted_by = NULL WHERE id = ? AND state = 'deleted'",
         )
         .bind(Date.now(), repoId)
         .run();

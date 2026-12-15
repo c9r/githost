@@ -315,6 +315,8 @@ export interface DeletedRepo {
   readonly createdAt: number;
   /** When it was deleted: restorable until this plus the window (RESTORE_WINDOW_MS). */
   readonly deletedAt: number;
+  /** Who deleted it: an account id, or null (no one, as a retirement, or before this was kept). */
+  readonly deletedBy: number | null;
 }
 
 interface DeletedRepoRow {
@@ -323,6 +325,7 @@ interface DeletedRepoRow {
   name: string;
   created_at: number;
   at: number;
+  deleted_by: number | null;
 }
 
 /** Where a deleted list's page starts: before this deletion (its time, then its id). */
@@ -345,7 +348,7 @@ export function deletedReposQuery(
   const id = before?.id ?? Number.MAX_SAFE_INTEGER;
   return {
     sql:
-      "SELECT id, owner_id, name, created_at, at FROM repos " +
+      "SELECT id, owner_id, name, created_at, at, deleted_by FROM repos " +
       "WHERE owner_id = ? AND state = 'deleted' AND (at < ? OR (at = ? AND id < ?)) " +
       "ORDER BY at DESC, id DESC LIMIT ?",
     params: [ownerId, at, at, id, Math.min(limit, MAX_LOOKUP) + 1],
@@ -373,6 +376,7 @@ export async function deletedRepos(
     name: x.name,
     createdAt: x.created_at,
     deletedAt: x.at,
+    deletedBy: x.deleted_by,
   }));
   const last = items.at(-1);
   return {
