@@ -231,6 +231,20 @@ function isGrantStale(error: unknown): boolean {
   return refusal?.status === 401 && refusal.type === "grant-stale";
 }
 
+/** A Domain's 503 that says the agent's newer grant hasn't reached its home yet: wait, don't re-verify. */
+function grantPendingOf(error: unknown): HttpError | undefined {
+  const refusal = refusalOf(error);
+  return refusal?.status === 503 && refusal.type === "grant-pending"
+    ? refusal
+    : undefined;
+}
+
+/**
+ * The longest mcp waits on one `grant-pending` before its one retry, in seconds. The Domain asks for
+ * GRANT_PENDING_RETRY_S (2 s); a larger Retry-After is capped so a tool call never hangs on it.
+ */
+const MAX_PENDING_WAIT_S = 5;
+
 /** Thrown when a credential that verified in this request is refused on its re-verify. */
 class Reverified extends Error {
   readonly outcome: "refused" | "limited";
@@ -244,12 +258,31 @@ class Reverified extends Error {
 /**
  * The tool's context: its one way to call a Domain, signing S(mcp, purpose) on the seal. A
  * `grant-stale` refusal forgets the seal, re-verifies once and retries the call once; a second
- * one, from any call of this tool, is thrown.
+ * one, from any call of this tool, is thrown. A `grant-pending` refusal waits out its Retry-After
+ * (capped at MAX_PENDING_WAIT_S) and retries once with the same seal, never re-verifying: the
+ * seal is current, its home is behind (platform-lead, 2026-12-14). A second one is thrown.
  */
 function toolContext(call: McpCall, tool: Tool): ToolContext {
   let seal = call.caller.seal;
   let current = call.caller;
   let reverified = false;
+  let waited = false;
+  const retryPending = async <T>(
+    error: unknown,
+    again: () => Promise<T>,
+  ): Promise<T> => {
+    const pending = grantPendingOf(error);
+    if (pending === undefined || waited) throw error;
+    waited = true;
+    const seconds = Math.min(
+      pending.retryAfter ?? MAX_PENDING_WAIT_S,
+      MAX_PENDING_WAIT_S,
+    );
+    // The only await on a timer in mcp: nothing else of this request runs meanwhile, and the
+    // isolate serves other requests while it waits (a timer holds no CPU).
+    await new Promise<void>((resolve) => setTimeout(resolve, seconds * 1000));
+    return await again();
+  };
   const attempt = async <T>(
     callee: Parameters<ToolContext["call"]>[0],
     fn: (token: string) => Promise<T>,
@@ -274,6 +307,8 @@ function toolContext(call: McpCall, tool: Tool): ToolContext {
       try {
         return await attempt(callee, fn);
       } catch (error) {
+        if (grantPendingOf(error) !== undefined)
+          return await retryPending(error, () => attempt(callee, fn));
         if (!isGrantStale(error) || reverified) throw error;
         reverified = true;
         const again = await reverify(call.env, call.credential, current, {
@@ -283,7 +318,11 @@ function toolContext(call: McpCall, tool: Tool): ToolContext {
         if (again.kind !== "caller") throw new Reverified(again.kind);
         current = again.caller;
         seal = again.caller.seal;
-        return await attempt(callee, fn);
+        try {
+          return await attempt(callee, fn);
+        } catch (retried) {
+          return await retryPending(retried, () => attempt(callee, fn));
+        }
       }
     },
   };
@@ -316,6 +355,15 @@ async function callTool(call: McpCall): Promise<Response> {
       return error.outcome === "refused"
         ? unauthorized(call.env, call.url, call.rpc.id, "bad credentials")
         : limited(call.rpc.id, ANON_PERIOD_S);
+    const pending = grantPendingOf(error);
+    if (pending !== undefined)
+      return rpcError(
+        200,
+        call.rpc.id,
+        -32003,
+        "a change to your access is still reaching its home: call the tool again in a few seconds",
+        { type: "grant-pending", retryAfter: pending.retryAfter ?? null },
+      );
     if (isGrantStale(error))
       return rpcError(
         200,

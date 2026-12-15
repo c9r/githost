@@ -21,10 +21,10 @@ const SESSION_ACCEPT = { iss: ["mcp"], purpose: "session" } as const;
 
 /**
  * `POST /mcp`'s fixed calls besides the tool's own: the limiter (one, the anonymous or the
- * credential's), auth's verify on a cache miss, the session read, and on a Domain's `grant-stale`
- * one re-verify and the one retried call.
+ * credential's), auth's verify on a cache miss, the session read, on a Domain's `grant-stale` one
+ * re-verify and the one retried call, and on a `grant-pending` the one call retried after its wait.
  */
-const MCP_FIXED_CALLS = 1 + 1 + 1 + 2;
+const MCP_FIXED_CALLS = 1 + 1 + 1 + 2 + 1;
 
 const MCP_ROUTES: readonly Route[] = [
   {
@@ -34,7 +34,7 @@ const MCP_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: MCP_FIXED_CALLS + MAX_TOOL_BOUND,
     summary:
-      "JSON-RPC (initialize, server/discover, ping, tools/list, tools/call, resources/list, resources/read): the limiter, auth's verify (≤, the seal cache), the session (≤), the tool's bound, and one re-verify and retry on grant-stale.",
+      "JSON-RPC (initialize, server/discover, ping, tools/list, tools/call, resources/list, resources/read): the limiter, auth's verify (≤, the seal cache), the session (≤), the tool's bound, one re-verify and retry on grant-stale, and one retry after waiting on grant-pending.",
   },
   {
     aspect: "transport",
