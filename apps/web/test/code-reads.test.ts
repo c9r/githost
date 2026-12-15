@@ -11,11 +11,14 @@ import type {
   CodeActions,
   CodeBranches,
   CodeCommit,
-  CodeResult,
 } from "@githost/engine/contract";
 import type {
+  CodeAnswered,
   CodeClient,
+  CodeFailed,
   CodeReadRequest,
+  CodeStreamRequest,
+  CodeStreamed,
   Refused,
   SurfaceAccess,
 } from "@githost/repo/packs";
@@ -34,8 +37,8 @@ const fixtures = join(
   "../../repo/test/fixtures/packs",
 );
 interface Fixture {
-  request: CodeReadRequest;
-  response: CodeResult | Refused;
+  request: CodeReadRequest | CodeStreamRequest;
+  response: Answer;
 }
 const fixture = (name: string): Fixture =>
   JSON.parse(readFileSync(join(fixtures, `${name}.json`), "utf8")) as Fixture;
@@ -46,17 +49,23 @@ const ACCESS = {
   claim: "web-claim",
 };
 
-type Answer = CodeResult | Refused;
+type Sent = CodeReadRequest | CodeStreamRequest;
+type Answer = CodeAnswered<unknown> | CodeStreamed | CodeFailed | Refused;
 
-/** A CodeClient that answers each read with `answer(req)`, and records what it was sent. */
-function fakeClient(answer: (req: CodeReadRequest) => Answer) {
-  const sent: CodeReadRequest[] = [];
+/**
+ * A CodeClient that answers each read with `answer(req)`, and records what it was sent. The test
+ * picks each answer for the action it asks, so it stands for the action's type here.
+ */
+function fakeClient(answer: (req: Sent) => Answer) {
+  const sent: Sent[] = [];
+  const reply = <T>(access: SurfaceAccess, req: Sent): Promise<T> => {
+    assert.equal(access.claim, "web-claim");
+    sent.push(req);
+    return Promise.resolve(answer(req) as T);
+  };
   const client: CodeClient = {
-    read: (access, req) => {
-      assert.equal(access.claim, "web-claim");
-      sent.push(req);
-      return Promise.resolve(answer(req));
-    },
+    read: (access, req) => reply(access, req),
+    stream: (access, req) => reply(access, req),
   };
   return { client, sent };
 }
@@ -93,7 +102,7 @@ function fakeJoins(
 
 const json = <A extends keyof CodeActions>(
   value: CodeActions[A]["answer"],
-): CodeResult => ({ kind: "json", status: 200, value });
+): Answer => ({ ok: true, value });
 
 function bytesStream(...chunks: Uint8Array[]) {
   return new ReadableStream<Uint8Array>({
@@ -111,16 +120,16 @@ const streamed = (
     ref: string | null;
     type: string;
   }> = {},
-): CodeResult =>
-  ({
-    kind: "stream",
-    status: 200,
-    type: over.type ?? "application/octet-stream",
-    body,
-    oid: over.oid ?? "b".repeat(40),
-    size: over.size ?? null,
-    ref: over.ref ?? null,
-  }) as CodeResult;
+): Answer => ({
+  ok: true,
+  status: 200,
+  type: over.type ?? "application/octet-stream",
+  // Node's stream is the Workers one at runtime; the two type libraries describe it twice.
+  body: body as unknown as CodeStreamed["body"],
+  oid: over.oid ?? "b".repeat(40),
+  size: over.size ?? null,
+  ref: over.ref ?? null,
+});
 
 const sig = (email: string) => ({ name: "N", email, at: 1 });
 const commit = (oid: string, email = "a@example.com"): CodeCommit => ({
@@ -133,7 +142,11 @@ const commit = (oid: string, email = "a@example.com"): CodeCommit => ({
   provenance: { pushed_by: null, chain: [], sessions: [] },
 });
 
-function reads(answer: (req: CodeReadRequest) => Answer, joins = fakeJoins()) {
+function reads(
+  answer: (req: Sent) => Answer,
+  joins = fakeJoins(),
+  session = false,
+) {
   const c = fakeClient(answer);
   return {
     ...c,
@@ -143,6 +156,7 @@ function reads(answer: (req: CodeReadRequest) => Answer, joins = fakeJoins()) {
       access: ACCESS,
       joins: joins.joins,
       origin: ORIGIN,
+      session,
     }),
   };
 }
@@ -158,18 +172,7 @@ void describe("requests", () => {
 
   void test("tree names the ref and path as given, and the answer is the page's Tree", async () => {
     const f = fixture("code-tree");
-    const r = reads(() => ({
-      kind: "json",
-      status: 200,
-      value: {
-        ref: "refs/heads/main",
-        commit: "2".repeat(40),
-        path: "",
-        truncated: false,
-        total: 1,
-        ...(f.response as { value: object }).value,
-      },
-    }));
+    const r = reads(() => f.response);
     const t = await r.code.tree("acme/widgets", { ref: "main", path: "" });
     assert.deepEqual(r.sent, [
       {
@@ -271,7 +274,7 @@ void describe("refusals", () => {
 
   void test("the engine's {error} and the Repo DO's {message} both become the error's message", async () => {
     const engine = reads(() => ({
-      kind: "json",
+      ok: false,
       status: 404,
       value: { error: "directory not found" },
     }));
@@ -283,7 +286,7 @@ void describe("refusals", () => {
         e.message === "directory not found",
     );
     const repo = reads(() => ({
-      kind: "json",
+      ok: false,
       status: 404,
       value: { message: "unknown ref x" },
     }));
@@ -295,7 +298,7 @@ void describe("refusals", () => {
 
   void test("a timeout's 422 keeps its cap and counts in the error's body", async () => {
     const r = reads(() => ({
-      kind: "json",
+      ok: false,
       status: 422,
       value: {
         error: "Timeout: too long",
@@ -312,7 +315,7 @@ void describe("refusals", () => {
 
   void test("an empty repository has no commits; an unknown named ref is still a 404", async () => {
     const empty = {
-      kind: "json",
+      ok: false,
       status: 404,
       value: { message: "repository is empty" },
     } as const;
@@ -325,13 +328,13 @@ void describe("refusals", () => {
 
   void test("a directory without a README is null; a missing directory is still an error", async () => {
     const none = reads(() => ({
-      kind: "json",
+      ok: false,
       status: 404,
       value: { error: "README not found" },
     }));
     assert.equal(await none.code.readme("a/b", {}), null);
     const gone = reads(() => ({
-      kind: "json",
+      ok: false,
       status: 404,
       value: { error: "directory not found" },
     }));
@@ -408,6 +411,115 @@ void describe("blobs and raw bytes", () => {
     ).code.raw("a/b", { path: "a.dat" });
     assert.equal(bin.headers.get("content-type"), "application/octet-stream");
     assert.deepEqual([...new Uint8Array(await bin.arrayBuffer())], [0, 1]);
+  });
+});
+
+void describe("raw bytes can't run on the page host", () => {
+  const enc = new TextEncoder();
+  const OID = "f".repeat(40);
+  const CSP =
+    "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'";
+  const raw = async (path: string, bytes: Uint8Array, session = false) => {
+    const res = await reads(
+      () => streamed(bytesStream(bytes), { oid: OID }),
+      fakeJoins(),
+      session,
+    ).code.raw("a/b", { path });
+    return Object.fromEntries(res.headers);
+  };
+  const common = {
+    "x-content-type-options": "nosniff",
+    "cross-origin-resource-policy": "same-origin",
+    "content-security-policy": CSP,
+    vary: "Cookie",
+    etag: `"${OID}"`,
+  };
+
+  void test("an HTML file is text, in a sandbox that loads nothing", async () => {
+    assert.deepEqual(
+      await raw(
+        "index.html",
+        enc.encode("<html><script>alert(document.cookie)</script></html>"),
+      ),
+      { ...common, "content-type": "text/plain; charset=utf-8" },
+    );
+  });
+
+  void test("an SVG with a script and an onload handler is an image only in that sandbox", async () => {
+    assert.deepEqual(
+      await raw(
+        "logo.svg",
+        enc.encode(
+          '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script></svg>',
+        ),
+      ),
+      { ...common, "content-type": "image/svg+xml" },
+    );
+  });
+
+  void test("a .js file is text", async () => {
+    assert.deepEqual(await raw("app.js", enc.encode("alert(1)")), {
+      ...common,
+      "content-type": "text/plain; charset=utf-8",
+    });
+  });
+
+  void test("other binary bytes download as an attachment", async () => {
+    assert.deepEqual(await raw("tool.exe", new Uint8Array([77, 90, 0, 0])), {
+      ...common,
+      "content-type": "application/octet-stream",
+      "content-disposition": "attachment",
+    });
+  });
+
+  void test("a signed-in read is private to the browser: no shared cache keeps it", async () => {
+    assert.deepEqual(await raw("a.txt", enc.encode("x"), true), {
+      ...common,
+      "content-type": "text/plain; charset=utf-8",
+      "cache-control": "private",
+    });
+  });
+
+  void test("only a fixed list of extensions is an image, whatever the bytes say", async () => {
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    for (const [path, type] of [
+      ["a.png", "image/png"],
+      ["a.jpg", "image/jpeg"],
+      ["a.jpeg", "image/jpeg"],
+      ["a.gif", "image/gif"],
+      ["a.webp", "image/webp"],
+      ["a.avif", "image/avif"],
+      ["a.ico", "image/x-icon"],
+      ["a.svg", "image/svg+xml"],
+      ["a.xhtml", "text/plain; charset=utf-8"],
+      ["a.svgz", "text/plain; charset=utf-8"],
+      ["a.png.html", "text/plain; charset=utf-8"],
+      ["png", "text/plain; charset=utf-8"],
+    ] as const)
+      assert.equal(
+        (await raw(path, enc.encode("x")))["content-type"],
+        type,
+        path,
+      );
+    // PNG bytes under a text name are still not an image.
+    assert.equal(
+      (await raw("a.txt", png))["content-type"],
+      "text/plain; charset=utf-8",
+    );
+  });
+
+  void test("a private file read signed out is a plain 404, as a missing one is", async () => {
+    for (const refused of ["auth", "not-found"] as const)
+      await assert.rejects(
+        reads(() => ({ refused, message: "repository not found" })).code.raw(
+          "acme/secret",
+          { path: "a.txt" },
+        ),
+        (e) =>
+          e instanceof ApiError &&
+          e.status === 404 &&
+          e.message === "repository not found",
+      );
   });
 });
 

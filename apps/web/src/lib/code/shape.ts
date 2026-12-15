@@ -133,6 +133,11 @@ export function blobOut(
   };
 }
 
+/**
+ * The only extensions served as images, by extension alone: never from the bytes, and never from
+ * anything the repository declares. avif and ico are bitmaps, which carry no script; SVG can, and
+ * is an image only under RAW_CSP, which runs none.
+ */
 const IMAGE_TYPES: Record<string, string> = {
   png: "image/png",
   jpg: "image/jpeg",
@@ -144,29 +149,49 @@ const IMAGE_TYPES: Record<string, string> = {
   ico: "image/x-icon",
 };
 
-const extension = (path: string): string =>
-  path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+/** The file name's extension, lowercased; "" without one (a file named `png` has none). */
+function extension(path: string): string {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const dot = name.lastIndexOf(".");
+  return dot <= 0 ? "" : name.slice(dot + 1).toLowerCase();
+}
 
 /**
- * Raw bytes as GitHub serves them: images as what they are (so a README's images render), text as
+ * Raw bytes serve on the page host, which holds session cookies, and a blob is anyone's bytes: so
+ * nothing raw may run there. Raw bytes as GitHub serves them: images as what they are (so a README's images render), text as
  * `text/plain; charset=utf-8` whatever its extension (an .html or a .sh shows, never runs), other
  * binaries as an octet stream. Nothing raw may run: no sniffing, and a sandboxing CSP (which also
  * keeps an SVG opened directly from running script).
  */
+/**
+ * A sandboxed document with nothing to load: no script runs, and an HTML or SVG file can't pull
+ * anything in or beacon anything out (plat-d1). Images may still show their own bytes and data.
+ */
+export const RAW_CSP =
+  "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'";
+
 export function rawHeaders(
   path: string,
   oid: string,
   binary: boolean,
+  session: boolean,
 ): Record<string, string> {
+  const image = IMAGE_TYPES[extension(path)];
   return {
     "content-type":
-      IMAGE_TYPES[extension(path)] ??
+      image ??
       (binary ? "application/octet-stream" : "text/plain; charset=utf-8"),
+    // Bytes that are neither an image nor text download, never render.
+    ...(image === undefined && binary
+      ? { "content-disposition": "attachment" }
+      : {}),
     "x-content-type-options": "nosniff",
     // Other sites can't embed a private file through a signed-in viewer's cookie.
     "cross-origin-resource-policy": "same-origin",
-    "content-security-policy":
-      "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+    "content-security-policy": RAW_CSP,
+    // What a signed-in viewer reads may be private: no shared cache keeps it.
+    ...(session ? { "cache-control": "private" } : {}),
+    vary: "Cookie",
     etag: `"${oid}"`,
   };
 }
@@ -180,10 +205,11 @@ export async function rawResponse(
   body: WorkerStream<Uint8Array>,
   path: string,
   oid: string,
+  session: boolean,
 ): Promise<Response> {
   if (IMAGE_TYPES[extension(path)] !== undefined)
     return new Response(asBody(body), {
-      headers: rawHeaders(path, oid, false),
+      headers: rawHeaders(path, oid, false, session),
     });
   const reader = body.getReader();
   const head: Uint8Array[] = [];
@@ -212,7 +238,9 @@ export async function rawResponse(
     },
     cancel: (why) => reader.cancel(why),
   });
-  return new Response(rest, { headers: rawHeaders(path, oid, binary) });
+  return new Response(rest, {
+    headers: rawHeaders(path, oid, binary, session),
+  });
 }
 
 /** An archive's short name for a ref: the branch or tag name, or the oid's first 7; filename-safe. */
