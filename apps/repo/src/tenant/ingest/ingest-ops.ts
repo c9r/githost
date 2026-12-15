@@ -14,6 +14,7 @@ import * as RetentionOps from "../retention/retention-ops.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import type * as Tenant from "../tenant.ts";
 import * as UsageOps from "../usage/usage-ops.ts";
+import { isAgentId } from "@githost/directory/read";
 import * as ViewsOps from "../views/views-ops.ts";
 import type * as Directory from "../directory/directory.ts";
 import type * as Reviews from "../reviews/reviews.ts";
@@ -228,6 +229,7 @@ function parseEvent(v: unknown): StreamEvent | null {
     case "feed/event":
       return isInt(v.repoId) &&
         isIntOrNull(v.actorId) &&
+        isIntOrNull(v.actorHome) &&
         isStr(v.kind) &&
         isObject(v.payload) &&
         isIds(v.involved)
@@ -236,6 +238,7 @@ function parseEvent(v: unknown): StreamEvent | null {
             type: v.type,
             repoId: v.repoId,
             actorId: v.actorId,
+            actorHome: v.actorHome,
             kind: v.kind,
             payload: v.payload,
             involved: v.involved,
@@ -416,10 +419,30 @@ function applyEvent(
       ReviewsSql.removeRepoReviews(sql, e.repoId);
       TenantSql.bumpEpoch(sql);
       return true;
-    case "feed/event":
-      FeedSql.insertEvent(sql, e);
-      RetentionOps.written(context, Date.now());
+    case "feed/event": {
+      const seq = FeedSql.insertEvent(sql, e);
+      const now = Date.now();
+      RetentionOps.written(context, now);
+      // An agent's act: its home keeps a copy for its activity, wherever it acted.
+      if (e.actorId !== null && e.actorHome !== null && isAgentId(e.actorId))
+        ViewsOps.acted(
+          context,
+          e.actorHome,
+          e.actorId,
+          {
+            seq,
+            at: e.at,
+            repoId: e.repoId,
+            actorId: e.actorId,
+            kind: e.kind,
+            payload: e.payload,
+            subject: e.subject,
+            title: e.title,
+          },
+          now,
+        );
       return true;
+    }
     case "review/upsert":
       ReviewsSql.upsertReview(sql, e.entry, e.text ?? "", e.at);
       RetentionOps.written(context, Date.now());
