@@ -2,7 +2,7 @@
   "name": "@githost/lib",
   "private": true,
   "type": "module",
-  "description": "What every githost Worker shares: errors, routing and route tables, Domain calls, DO SQL migrations, the actor queue, and the claims credential with its caches. No Env and no wrangler config: every function takes narrow parameters.",
+  "description": "What every githost Worker shares: errors, routing and route tables, Domain calls, DO SQL migrations, the actor queue, the claims credential with its caches, and the contracts several Workers speak (rate limits, the inbound queues). No Env and no wrangler config: every function takes narrow parameters.",
   "exports": {
     "./bytes": "./src/bytes.ts",
     "./http-error": "./src/http-error.ts",
@@ -15,7 +15,9 @@
     "./queue-ops": "./src/queue-ops.ts",
     "./claims": "./src/claims.ts",
     "./claims-sign": "./src/claims-sign.ts",
-    "./claims-cache": "./src/claims-cache.ts"
+    "./claims-cache": "./src/claims-cache.ts",
+    "./ratelimit": "./src/ratelimit.ts",
+    "./inbound": "./src/inbound.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit && tsc --noEmit -p test",
