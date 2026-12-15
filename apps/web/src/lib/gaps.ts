@@ -72,6 +72,47 @@ export const GAPS = {
     closes:
       "plat-git (Tenant's collaborators of a repository; then the directory's assignable)",
   },
+  "issue-search": {
+    missing:
+      "issue and pull request search across the viewer's repositories, and in one repository",
+    meanwhile:
+      "Involving you, and a repository's Issues and Pull requests search, say it isn't available yet and show no results",
+    closes: "notify-lead (per-repository issue and pull search in RepoDomain)",
+  },
+  "code-search": {
+    missing: "code and commit search in one repository",
+    meanwhile:
+      "a repository's Code and Commits search show no results and say it isn't available yet",
+    closes: "plat-pack (a RepoDomain search route over the engine's index)",
+  },
+  "search-ranking": {
+    missing:
+      "repository search's relevance order, total count, and the in:name, pushed: and org: qualifiers",
+    meanwhile:
+      "results in the merged reads' order with Newest and Older, no count, and a hint and start text that name only names, without qualifiers",
+    closes: "plat-fetch (@githost/rest searchRepositories over /reads/search)",
+  },
+  "recent-repos": {
+    missing: "the viewer's repositories, most recently updated first",
+    meanwhile:
+      "Search's links to your recent repositories pick from the first 100 you read, by id",
+    closes: "plat-git (a sort on /reads/repos)",
+  },
+  "cross-repo-titles": {
+    missing:
+      "an issue or pull request in another repository that mentions this one: its name and title, and whether the viewer may read it",
+    meanwhile:
+      "mentions from other repositories are left out, so none names a repository the viewer can't read",
+    closes:
+      "collab-port (Issues.Source with the source's name and title, given only when the viewer may read it)",
+  },
+  "milestone-search": {
+    missing:
+      "a search of a repository's closed milestones (repo's /milestones?q= reads open ones only)",
+    meanwhile:
+      "the Issues list's milestone menu, searched, finds every open milestone but only the first 100 closed ones",
+    closes: "collab-port (a state filter on repo's /milestones?q=)",
+  },
   "agent-activity": {
     missing:
       "each agent's repositories count, last push and last activity, in its owner's list",

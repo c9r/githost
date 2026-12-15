@@ -6,6 +6,16 @@
 // imports nothing but the runtime.
 
 const H = 3600_000;
+const NO_REACTIONS = {
+  "+1": 0,
+  "-1": 0,
+  laugh: 0,
+  confused: 0,
+  heart: 0,
+  hooray: 0,
+  rocket: 0,
+  eyes: 0,
+};
 const now = Date.UTC(2026, 11, 9, 12, 0, 0);
 const oid = (n: number): string => n.toString(16).padStart(2, "0").repeat(20);
 const sig = (name: string, at: number) => ({
@@ -184,6 +194,15 @@ function code(action: string, p: Record<string, unknown>): Response {
   const ref = typeof p.ref === "string" ? p.ref : "refs/heads/main";
   const path = typeof p.path === "string" ? p.path : "";
   switch (action) {
+    // Markdown bodies: each doc as one escaped paragraph, so a page shows rendered HTML.
+    case "markdown":
+      return answered({
+        html: (Array.isArray(p.docs) ? p.docs : []).map((d) =>
+          String(d) === ""
+            ? ""
+            : `<p>${String(d).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>`,
+        ),
+      });
     case "log":
       return answered(commits);
     case "history":
@@ -311,9 +330,35 @@ function archive(p: Record<string, unknown>): Response {
   });
 }
 
+/** atlas as the merged reads list it (Directory.RepoEntry). */
+const atlasEntry = {
+  repoId: 7,
+  name: "atlas",
+  ownerId: 1,
+  ownerLogin: "acceptance",
+  visibility: "private",
+  createdAt: now - 72 * H,
+  description: "A CSV toolkit written by agents.",
+  defaultBranch: "main",
+  parentId: null,
+  updatedAt: now - 2 * H,
+  pushedAt: now - 2 * H,
+  role: "admin",
+};
+
 export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    // The merged reads: atlas is the one repository the viewer reads; search matches its name.
+    if (request.method === "GET" && url.pathname === "/reads/repos")
+      return json({ repos: [atlasEntry], cursor: null });
+    if (request.method === "GET" && url.pathname === "/reads/search") {
+      const q = (url.searchParams.get("q") ?? "").toLowerCase();
+      return json({
+        repos: q !== "" && "atlas".includes(q) ? [atlasEntry] : [],
+        cursor: null,
+      });
+    }
     const action = /^\/code\/([a-z]+)$/.exec(url.pathname)?.[1];
     if (request.method !== "POST" || action === undefined)
       return json({ message: "Not Found" }, 404);
@@ -373,7 +418,7 @@ const issue = (
   assignees: o.assignees ?? [],
   milestone: null,
   comments: o.comments ?? 0,
-  reactions: { total: 0, counts: {} },
+  reactions: { total: 0, counts: NO_REACTIONS },
   createdAt: (o.at ?? now) - 24 * H,
   updatedAt: o.at ?? now,
   closedAt: o.closedAt ?? null,
@@ -459,7 +504,7 @@ const issues = [
   issue(5, "Empty input crashes parse()", ADA, {
     labels: [BUG],
     assignees: [BUILDER],
-    comments: 2,
+    comments: 1,
     at: now - 2 * H,
   }),
   issue(4, "Header row detection", BUILDER, {
@@ -476,6 +521,20 @@ const milestones = [
     description: null,
     dueOn: null,
     state: "open",
+    creator: { accountId: ADA, ownerId: null },
+    openIssues: 1,
+    closedIssues: 0,
+    createdAt: now - 72 * H,
+    updatedAt: now - 72 * H,
+    closedAt: null,
+  },
+  {
+    repoId: 7,
+    number: 2,
+    title: "v0.9",
+    description: null,
+    dueOn: null,
+    state: "closed",
     creator: { accountId: ADA, ownerId: null },
     openIssues: 1,
     closedIssues: 0,
@@ -617,9 +676,108 @@ export class RepoDomain {
           : [],
       });
     }
+    // An issue's page read: issue 5 with one comment and a label event; a pull's number says isPull.
+    const paged = /^\/issues\/(\d+)\/page$/.exec(url.pathname)?.[1];
+    if (paged !== undefined) {
+      const it =
+        issues.find((i) => i.number === Number(paged)) ??
+        pulls.find((p) => p.number === Number(paged))?.issue;
+      if (it === undefined)
+        return json({ type: "not-found", message: "Not Found" }, 404);
+      const yes = { allowed: true, reason: null, hint: null };
+      const items = [
+        {
+          kind: "event",
+          event: {
+            eventId: 1,
+            issue: it.number,
+            actor: { accountId: ADA, ownerId: null },
+            at: now - 3 * H,
+            data: { event: "labeled", label: { name: "bug", color: "d73a4a" } },
+            source: null,
+          },
+        },
+        {
+          kind: "event",
+          event: {
+            eventId: 2,
+            issue: it.number,
+            actor: { accountId: ADA, ownerId: null },
+            at: now - 2.5 * H,
+            data: { event: "assigned", assignee: BUILDER },
+            source: null,
+          },
+        },
+        {
+          kind: "comment",
+          comment: {
+            repoId: 7,
+            commentId: 51,
+            issue: it.number,
+            author: { accountId: BUILDER, ownerId: ADA },
+            body: "On it: an empty file is zero rows, not an error.",
+            version: "1",
+            authorRelation: "MEMBER",
+            reactions: { total: 0, counts: NO_REACTIONS },
+            createdAt: now - 2 * H,
+            updatedAt: null,
+          },
+        },
+      ];
+      return json({
+        issue: it,
+        viewer: {
+          account: ADA,
+          role: "admin",
+          can: {
+            comment: yes,
+            edit: yes,
+            close: yes,
+            triage: yes,
+            lock: yes,
+            react: yes,
+          },
+          reactions: [],
+        },
+        timeline: {
+          total: items.length,
+          head: items,
+          middle: null,
+          tailFrom: items.length,
+          tail: [],
+        },
+        labels: { items: [BUG, DOCS], total: 2 },
+        milestones: { items: milestones, total: 1 },
+      });
+    }
+    // A comment posted: 201 with the comment's id.
+    if (
+      request.method === "POST" &&
+      /^\/issues\/\d+\/comments$/.test(url.pathname)
+    )
+      return json(
+        {
+          repoId: 7,
+          commentId: 52,
+          body: "",
+          reactions: { total: 0, counts: NO_REACTIONS },
+        },
+        201,
+      );
     if (url.pathname === "/issues") {
       // Filtered by label and assignee as repo filters them; the rest of the query is ignored here.
       const lbl = url.searchParams.get("labels");
+      // A crowd: 60 issues naming 121 people, past the directory's 100 a lookup.
+      if (lbl === "crowd")
+        return listed(
+          Array.from({ length: 60 }, (_, i) =>
+            issue(100 + i, `Crowd ${i}`, 1000 + i, {
+              assignees: [2000 + i, ADA],
+            }),
+          ),
+          (i) => i.state,
+          url.searchParams.get("state"),
+        );
       const who = url.searchParams.get("assignee");
       const shown = issues.filter(
         (i) =>
@@ -631,8 +789,21 @@ export class RepoDomain {
     }
     if (url.pathname === "/labels")
       return json({ items: [BUG, DOCS], next: null });
-    if (url.pathname === "/milestones")
-      return json({ items: milestones, next: null });
+    if (url.pathname === "/milestones") {
+      // Searched, repo reads open ones only (a Picker); listed, those of the state asked for.
+      const q = url.searchParams.get("q");
+      if (q !== null) {
+        const items = milestones.filter(
+          (m) => m.state === "open" && m.title.includes(q),
+        );
+        return json({ items, total: items.length });
+      }
+      const state = url.searchParams.get("state") ?? "open";
+      return json({
+        items: milestones.filter((m) => state === "all" || m.state === state),
+        next: null,
+      });
+    }
     if (url.pathname === "/pulls")
       return listed(pulls, (p) => p.issue.state, url.searchParams.get("state"));
     if (url.pathname === "/refs") {

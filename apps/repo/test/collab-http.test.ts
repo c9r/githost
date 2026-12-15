@@ -26,6 +26,7 @@ import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
+import { NO_RUNNER } from "./fixtures/runner-fake.ts";
 
 const OWNER = 11;
 const OTHER = 22;
@@ -51,6 +52,7 @@ function fakes(
     calls,
     told,
     ports: {
+      runner: NO_RUNNER,
       tenant: {
         role: async (_t, q) => {
           calls.push(`role ${String(q.accountId)}`);
@@ -66,6 +68,7 @@ function fakes(
           };
         },
         reserve: async () => ({ ok: true, reservationId: "res-1" }),
+        admitCi: () => Promise.resolve({ ok: true as const }),
         settle: async (_t, s) => {
           calls.push(`settle ${s.id}`);
         },
@@ -110,7 +113,8 @@ function fakes(
         },
         codeOwners: async () => ({ owner: null, ids: new Map() }),
         logins: async () => new Map(),
-        move: async () => {},
+        move: async () => "moved" as const,
+        takenNames: async () => new Set<string>(),
         rename: () => Promise.resolve("renamed" as const),
       },
     },
@@ -470,6 +474,22 @@ describe("triage and branch reads over HTTP", () => {
       items: [{ title: "Spring release" }],
       total: 1,
     });
+    // A state widens or narrows the search, open first.
+    await call(stub, OWNER, "POST", "/milestones", {
+      title: "Spring cleaning",
+    });
+    const shut = await call(stub, OWNER, "PATCH", "/milestones/3", {
+      state: "closed",
+    });
+    expect(shut.status).toBe(200);
+    const titles = async (state: string) =>
+      (
+        (await call(stub, null, "GET", "/milestones?q=spr&state=" + state))
+          .body as { items: { title: string }[] }
+      ).items.map((m) => m.title);
+    expect(await titles("all")).toEqual(["Spring release", "Spring cleaning"]);
+    expect(await titles("closed")).toEqual(["Spring cleaning"]);
+    expect(await titles("open")).toEqual(["Spring release"]);
     for (const ref of ["wrap", "trim"])
       await call(stub, OWNER, "POST", "/pulls", {
         title: "Change " + ref,

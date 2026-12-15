@@ -21,6 +21,13 @@ const CEILING: readonly string[] = [
   "recent-pushes",
   "issue-files",
   "assignable",
+  // Added with platform-lead's approval (2026-12-14), for web-home's pages.
+  "issue-search",
+  "code-search",
+  "search-ranking",
+  "recent-repos",
+  "cross-repo-titles",
+  "milestone-search",
   // web-account's, approved by platform-lead (2026-12-15).
   "agent-activity",
   "members-by-login",

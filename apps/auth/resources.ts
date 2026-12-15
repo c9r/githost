@@ -28,12 +28,20 @@ const SIGN_IN: SecretChoice = {
   })),
 };
 
-/** A consumer's batch, as auth's route table bounds it (its subrequests are per message). */
-const batch = (queue: string): number => {
+/** A consumer as auth's route table bounds it: its batch, and each message's subrequests. */
+const table = (
+  queue: string,
+): {
+  readonly maxBatchSize: number;
+  readonly subrequestsPerMessage: number;
+} => {
   const c = CONSUMERS.find((q) => q.queue === queue);
   if (c === undefined) throw new Error("auth consumes no queue " + queue);
-  return c.maxBatchSize;
+  return c;
 };
+const batch = (queue: string): number => table(queue).maxBatchSize;
+const perMessage = (queue: string): number =>
+  table(queue).subrequestsPerMessage;
 
 export const resources: ResourcesOf = (mode) => ({
   ...NONE,
@@ -67,6 +75,7 @@ export const resources: ResourcesOf = (mode) => ({
         batch("githost-wake"),
         3,
         DEAD,
+        perMessage("githost-wake"),
       ),
       consumer(
         mode,
@@ -75,6 +84,7 @@ export const resources: ResourcesOf = (mode) => ({
         batch("githost-session-moved"),
         10,
         DEAD,
+        perMessage("githost-session-moved"),
       ),
     ],
   },

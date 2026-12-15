@@ -93,6 +93,21 @@ async function getSession(
   return response.json<Session.View>();
 }
 
+/** `GET /session/reach`: the agent as a comment box sees it (a front, `reach`, on the viewer's seal). */
+async function getReach(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Session.Reach> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/session/reach",
+    null,
+  );
+  return response.json<Session.Reach>();
+}
+
 /** `GET /session/list`: a page of the agent's sessions, newest first. */
 async function listSessions(
   access: Client.AccountAccess,
@@ -264,6 +279,7 @@ export {
   wakeSession,
   undoSessionStart,
   getSession,
+  getReach,
   listSessions,
   getSessionToken,
   sessionMoved,
