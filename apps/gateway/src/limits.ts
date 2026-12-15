@@ -1,5 +1,7 @@
 // Body caps (charter; PLAN.md "Bounded bodies"). Production enforces them at Cloudflare's edge
 // and runtime; local development doesn't, so strict mode (STRICT=1) enforces them here first.
+// Production runs with STRICT=1 too (cloudflare.config.ts): the edge cuts a chunked push past
+// 100 MiB with nothing git can show, so the gateway counts it and answers 413 first.
 // Follow-up (plat-pack, 2026-12-14): once the battery's single large push is under 100 MB, or
 // tests the refusal instead, the request cap applies always, so local serve refuses what
 // production refuses. Until then it is STRICT-only, because that push is over the cap.
