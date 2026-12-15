@@ -8,7 +8,7 @@ import { GIT_OBJECT_ROUTES, GIT_SERVICE_ROUTES } from "./git/git-table.ts";
 import { ISSUES_ROUTES } from "./issues/issues-routes.ts";
 import { PULLS_ROUTES } from "./pulls/pulls-routes.ts";
 import { READS_ROUTES } from "./reads/reads-routes.ts";
-import { REPO_ROUTES } from "./repo/repo-routes.ts";
+import { REPO_ROUTES, REPO_SERVICE_ROUTES } from "./repo/repo-routes.ts";
 import { INBOX_ROUTES } from "./inbox/inbox-routes.ts";
 import { RUNNER_QUEUE_ROUTES } from "./runner-queue/runner-queue-routes.ts";
 import { TENANT_ROUTES } from "./tenant/tenant-routes.ts";
@@ -29,6 +29,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
 /** The Worker's service-scope routes (no Domain entered). */
 const SERVICE_ROUTES: readonly Route[] = [
   ...READS_ROUTES,
+  ...REPO_SERVICE_ROUTES,
   ...GIT_SERVICE_ROUTES,
 ];
 

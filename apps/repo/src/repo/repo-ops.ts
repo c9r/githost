@@ -8,6 +8,7 @@
 //   meanwhile. After: the transaction re-reads the row and refuses a deleting repository.
 // - await tenant.reserve (transfer): the same; the transaction re-checks owner and generation.
 import * as RecordEvent from "../events/record.ts";
+import * as PacksActor from "../packs/packs-actor.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -46,10 +47,18 @@ interface ConstructContext {
   readonly sql: Repo.Context["sql"];
 }
 
-/** POST /: construct. The caller (RepoService's create) has reserved the slot and claimed the name. */
+/** Whether `name` may name a repository: what construction and an edit check, and create before its claim. */
+const validName = (name: string): boolean => NAME.test(name);
+
+/**
+ * POST /: construct. The caller (RepoService's create) has reserved the slot and claimed the name;
+ * the slot's settle (`reservationId`) is queued in the same transaction, so it's counted once the
+ * repository exists, however late the Tenant answers.
+ */
 function constructRepo(
   context: ConstructContext,
   def: RepoSql.Insert,
+  reservationId: string | null,
   now: number,
 ): Repo.Val {
   if (!NAME.test(def.name)) return invalid("name", "Invalid repository name");
@@ -76,6 +85,14 @@ function constructRepo(
       now,
       { act: Acts.NOBODY },
     );
+    if (reservationId !== null)
+      PacksActor.enqueueSettleOf(
+        context.sql,
+        "create:" + String(def.repoId),
+        reservationId,
+        0,
+        1,
+      );
     return made;
   });
 }
@@ -255,4 +272,12 @@ async function transferRepo(
 }
 
 export type { ConstructContext };
-export { constructRepo, viewRepo, editRepo, removeRepo, transferRepo, liveRow };
+export {
+  constructRepo,
+  validName,
+  viewRepo,
+  editRepo,
+  removeRepo,
+  transferRepo,
+  liveRow,
+};
