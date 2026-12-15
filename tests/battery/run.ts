@@ -108,7 +108,11 @@ const SERVE_SCRIPT =
 const CLAIM_CODE = randomBytes(32).toString("base64url");
 const EARLY_PATH = REAL ? "/healthz" : "/acceptance/agents";
 const FIRST_ADMIN = `admin-${RUN}`;
-const REAL_STATE: { admin?: string; owner?: { login: string; token: string } } =
+const REAL_STATE: {
+  admin?: string;
+  owner?: { login: string; token: string };
+  crew?: { login: string; token: string };
+} =
   REAL && env("BATTERY_ADMIN_TOKEN") !== ""
     ? { admin: env("BATTERY_ADMIN_TOKEN") }
     : {};
@@ -404,45 +408,61 @@ const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const field = (v: unknown, k: string): unknown =>
   typeof v === "object" && v !== null ? Reflect.get(v, k) : undefined;
 
-/** Real flows: the first administrator's token (claimed once), and the owner, made by them. */
-async function realOwner(): Promise<{ login: string; token: string }> {
-  if (REAL_STATE.owner !== undefined) return REAL_STATE.owner;
+/** Real flows: the first administrator's token, claimed once. */
+async function realAdmin(): Promise<string> {
   if (REAL_STATE.admin === undefined) {
     const { claimFirstAdmin } = await import("../signin/claim.ts");
     REAL_STATE.admin = await claimFirstAdmin(BASE, CLAIM_CODE, FIRST_ADMIN);
   }
-  const login = `owner-${RUN}`;
-  await apiOk(
-    "POST",
-    "/api/v3/admin/users",
-    { login, name: "Battery Owner" },
-    REAL_STATE.admin,
-    "owner",
-  );
+  return REAL_STATE.admin;
+}
+
+/** A person the administrator makes, with a full API token for them. */
+async function realPerson(
+  login: string,
+  name: string,
+): Promise<{ login: string; token: string }> {
+  const admin = await realAdmin();
+  await apiOk("POST", "/api/v3/admin/users", { login, name }, admin, login);
   const t = field(
     await apiOk(
       "POST",
       `/api/v3/admin/users/${login}/authorizations`,
       { note: "battery" },
-      REAL_STATE.admin,
-      "owner's token",
+      admin,
+      `${login}'s token`,
     ),
     "token",
   );
-  expect(typeof t === "string" && t.length >= 16, "owner: no usable token");
-  REAL_STATE.owner = { login, token: t };
+  expect(typeof t === "string" && t.length >= 16, `${login}: no usable token`);
+  return { login, token: t };
+}
+
+/** Real flows: the person who owns the repositories and reads their activity. */
+async function realOwner(): Promise<{ login: string; token: string }> {
+  REAL_STATE.owner ??= await realPerson(`owner-${RUN}`, "Battery Owner");
   return REAL_STATE.owner;
 }
 
-/** A new agent: by the acceptance interface, or made by the owner (its login is owner/name). */
+/**
+ * Real flows: the person whose agents the battery's agents are. Not the owner: an owner's agent
+ * acts with the owner's access, so the reader and outsider would reach everything. The crew has
+ * no access of its own, so each agent has exactly the grants the repository gives it.
+ */
+async function realCrew(): Promise<{ login: string; token: string }> {
+  REAL_STATE.crew ??= await realPerson(`crew-${RUN}`, "Battery Crew");
+  return REAL_STATE.crew;
+}
+
+/** A new agent: by the acceptance interface, or made by the crew (its login is crew/name). */
 async function createAgent(name: string): Promise<Agent> {
   if (REAL) {
-    const owner = await realOwner();
+    const crew = await realCrew();
     const a = await apiOk(
       "POST",
       "/api/v3/user/agents",
       { name },
-      owner.token,
+      crew.token,
       `agent ${name}`,
     );
     const token = field(a, "token");
@@ -450,7 +470,7 @@ async function createAgent(name: string): Promise<Agent> {
       typeof token === "string" && token.length >= 16,
       `agent ${name}: no usable token`,
     );
-    return { name: `${owner.login}/${name}`, token };
+    return { name: `${crew.login}/${name}`, token };
   }
   const a = (await adminOk("POST", "/acceptance/agents", { name })) as
     | { name?: string; token?: string }
