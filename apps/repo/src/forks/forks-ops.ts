@@ -12,6 +12,7 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as RecordEvent from "../events/record.ts";
 import { storageKey } from "../git/git-fetch.ts";
+import * as JobsOps from "../packs/jobs-ops.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
@@ -330,22 +331,28 @@ async function headKeys(
   return keys;
 }
 
-/** Packs not listed yet: the fork's borrowed rows (no cut; a repack plans only its own). */
+/**
+ * The lender's live packs (`packs`: all of them, as it lists them), those not listed yet: the
+ * borrower's rows for them (no cut; a repack plans only its own). Each was counted against the
+ * lender's, so a pack the borrower lists that the lender doesn't (its own push, or one the lender
+ * has since merged into a pack listed here now) leaves the count open (insertPack).
+ */
 function addPacks(
   sql: SqlStorage,
   packs: readonly Forks.Pack[],
   now: number,
 ): void {
   const listed = new Set(PacksSql.select(sql).map((p) => p.key));
-  for (const p of packs) {
-    if (listed.has(p.key)) continue;
+  const fresh = packs.filter((p) => !listed.has(p.key));
+  const against = packs.map((p) => p.key);
+  for (const { key, objects, bytes, duplicates } of fresh)
     PacksSql.insert(
       sql,
-      { ...p, agent: "fork", cut: null, merged: null },
-      null,
+      { key, objects, bytes, agent: "fork", cut: null, merged: null },
+      { kind: "counted", duplicates, against },
       now,
     );
-  }
+  if (fresh.length > 0) JobsOps.noteInsert(sql, now);
 }
 
 /** Write the copied refs: each a create, so a ref the fork has already (pushed since) is left as it is. */

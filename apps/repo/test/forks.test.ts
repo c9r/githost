@@ -38,6 +38,8 @@ import type * as Tenant from "../src/repo/tenant-port.ts";
 import { handleRepoService } from "../src/service.ts";
 import { addAccount, applyDirectory } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
+import { withCollab } from "./fixtures/collab-world.ts";
+import { listPack } from "./fixtures/packs.ts";
 import { testSeal } from "./seal.ts";
 
 const OWNER = 4301;
@@ -152,7 +154,7 @@ async function seed(repoId: number, count: number, key: string): Promise<void> {
 }
 
 function addPack(sql: DurableObjectState["storage"]["sql"], key: string): void {
-  PacksSql.insert(
+  listPack(
     sql,
     {
       key,
@@ -163,7 +165,6 @@ function addPack(sql: DurableObjectState["storage"]["sql"], key: string): void {
       cut: null,
       merged: null,
     },
-    null,
     Date.now(),
   );
 }
@@ -926,6 +927,45 @@ describe("forks", () => {
         RefsSql.select(state.storage.sql, "refs/heads/main")?.oid,
     );
     expect(main).toBe(ahead);
+  });
+
+  it("takes the lender's counts only while it lists nothing the lender doesn't", async () => {
+    const { whole, repacked, pushed } = await withCollab(({ context }) => {
+      const { sql } = context;
+      const pack = (key: string, duplicates = 0) => ({
+        key,
+        objects: 10,
+        bytes: 1000,
+        duplicates,
+      });
+      const marks = (): Record<string, number> =>
+        Object.fromEntries(
+          PacksSql.select(sql).map((p) => [p.key, p.duplicates]),
+        );
+      const clear = (): void => {
+        for (const p of PacksSql.select(sql)) PacksSql.deletePack(sql, p.key);
+      };
+      clear();
+      // A new fork: every pack of the parent's, its counts as the parent has them.
+      ForksOps.addPacks(sql, [pack("r1/a"), pack("r1/b", 2), pack("r1/c")], 1);
+      const whole = marks();
+      // The parent merged a, b and c into d, then was pushed e: d holds all the fork lists already.
+      ForksOps.addPacks(sql, [pack("r1/d"), pack("r1/e")], 2);
+      const repacked = marks();
+      // The fork's own push, which the parent's count of b never saw.
+      clear();
+      ForksOps.addPacks(sql, [pack("r1/a")], 1);
+      listPack(
+        sql,
+        { ...pack("r2/own"), agent: "x", cut: null, merged: null },
+        2,
+      );
+      ForksOps.addPacks(sql, [pack("r1/a"), pack("r1/b")], 3);
+      return Promise.resolve({ whole, repacked, pushed: marks() });
+    });
+    expect(whole).toEqual({ "r1/a": 0, "r1/b": 2, "r1/c": 0 });
+    expect(repacked).toEqual({ ...whole, "r1/d": 1, "r1/e": 1 });
+    expect(pushed).toEqual({ "r1/a": 0, "r2/own": 0, "r1/b": 1 });
   });
 
   it("makes a fork with its parent's visibility, which it keeps, and lends nothing to a wider audience", async () => {

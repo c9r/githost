@@ -4,6 +4,7 @@
 // apps/engine/test/fixtures do), and has RepoDomain commit what it answered. The Tenant is a fake
 // port, so the reservation and the settle can be watched.
 import { runInDurableObject } from "cloudflare:test";
+import { listPack } from "./fixtures/packs.ts";
 import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
 import type {
@@ -1612,7 +1613,7 @@ describe("RepoService POST /git/receive", () => {
     const old = `r${String(r.repoId)}/1-old.pack`;
     const repacked = `r${String(r.repoId)}/2-repacked.pack`;
     await sql(r.repoId, (s) => {
-      PacksSql.insert(
+      listPack(
         s,
         {
           key: old,
@@ -1623,7 +1624,6 @@ describe("RepoService POST /git/receive", () => {
           cut: null,
           merged: null,
         },
-        null,
         1,
       );
     });
@@ -1631,7 +1631,7 @@ describe("RepoService POST /git/receive", () => {
     const { engine } = fakeEngine(async (h) => {
       await sql(r.repoId, (s) => {
         PacksSql.deletePack(s, old);
-        PacksSql.insert(
+        listPack(
           s,
           {
             key: repacked,
@@ -1642,7 +1642,6 @@ describe("RepoService POST /git/receive", () => {
             cut: null,
             merged: [old],
           },
-          null,
           2,
         );
       });
@@ -1679,8 +1678,8 @@ describe("RepoService POST /git/receive", () => {
       merged,
     });
     await sql(r.repoId, (s) => {
-      PacksSql.insert(s, pack(key("1-old"), null), null, 1);
-      PacksSql.insert(s, pack(key("1-empty"), null), null, 1);
+      listPack(s, pack(key("1-old"), null), 1);
+      listPack(s, pack(key("1-empty"), null), 1);
     });
     // What swapRepack does, twice for one pack, and once with an output that held nothing.
     const repack = (
@@ -1692,7 +1691,7 @@ describe("RepoService POST /git/receive", () => {
         PacksSql.deletePack(s, k);
         PacksSql.insertGarbage(s, k, "repacked", Date.now());
       }
-      if (out !== undefined) PacksSql.insert(s, pack(out, inputs), null, 2);
+      if (out !== undefined) listPack(s, pack(out, inputs), 2);
     };
     const { engine } = fakeEngine(async (h) => {
       await sql(r.repoId, (s) => {
@@ -1721,7 +1720,7 @@ describe("RepoService POST /git/receive", () => {
     const r = await repository("private");
     const old = `r${String(r.repoId)}/1-old.pack`;
     await sql(r.repoId, (s) => {
-      PacksSql.insert(
+      listPack(
         s,
         {
           key: old,
@@ -1732,7 +1731,6 @@ describe("RepoService POST /git/receive", () => {
           cut: null,
           merged: null,
         },
-        null,
         1,
       );
     });
@@ -1782,7 +1780,7 @@ describe("RepoService POST /git/receive", () => {
     );
     await sql(r.repoId, (s) => {
       for (const key of [p0, p1])
-        PacksSql.insert(
+        listPack(
           s,
           {
             key: key ?? "",
@@ -1793,7 +1791,6 @@ describe("RepoService POST /git/receive", () => {
             cut: null,
             merged: null,
           },
-          null,
           1,
         );
     });
@@ -1831,7 +1828,7 @@ describe("RepoService POST /git/receive", () => {
     // A pack listed while the push was out may share its objects.
     const raced = await pushed("refs/heads/other", () =>
       sql(r.repoId, (s) => {
-        PacksSql.insert(
+        listPack(
           s,
           {
             key: late,
@@ -1842,7 +1839,6 @@ describe("RepoService POST /git/receive", () => {
             cut: null,
             merged: null,
           },
-          null,
           1,
         );
       }),

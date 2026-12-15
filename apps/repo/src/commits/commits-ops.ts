@@ -38,6 +38,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import { codeGrant } from "../code/code-ops.ts";
 import * as RecordEvent from "../events/record.ts";
 import { storageKey } from "../git/git-fetch.ts";
+import * as JobsOps from "../packs/jobs-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
@@ -376,14 +377,16 @@ async function commitFiles(
               key,
               objects: out.objects,
               bytes: out.pack_bytes,
-              duplicates: 0,
               agent: login,
               cut: null,
               merged: null,
             },
-            null,
+            // commit.wasm makes it from the files and the trees above them alone: nobody has
+            // looked for its blobs and trees in the listed packs (a file put back as it was).
+            PacksSql.UNCOUNTED,
             at,
           );
+          JobsOps.noteInsert(sql, at);
           PacksActor.enqueueSettle(context, taken, out.pack_bytes);
           onto.land(out.commit, at);
           return {
@@ -437,14 +440,15 @@ async function commitFiles(
             key,
             objects: out.objects,
             bytes: out.pack_bytes,
-            duplicates: 0,
             agent: login,
             cut: null,
             merged: null,
           },
-          null,
+          // As above: nobody has counted it.
+          PacksSql.UNCOUNTED,
           at,
         );
+        JobsOps.noteInsert(sql, at);
         PacksActor.enqueueSettle(context, taken, out.pack_bytes);
         if (judged !== null)
           PushHooksWrite.commitWrite(access, judged.verdict, true, at);
