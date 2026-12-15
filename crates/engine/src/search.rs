@@ -784,6 +784,26 @@ fn remember(key: &str, s: Arc<Segment>) {
     m.map.insert(key.to_owned(), s);
 }
 
+/// Forget every segment of `repo` that `live` doesn't name: its disk cache file and its mapping
+/// (an open `Arc` keeps its pages valid until dropped). An index run calls this with the
+/// segments it answers, so what it merged away or rebuilt over, and what a lost swap left
+/// behind, no longer fills the disk and the map until `MAX_MAPPED`. A swap the repository
+/// loses leaves its live segments out of this set; a search downloads them again (one GET each).
+fn keep_only(cfg: &Cfg, repo: &str, live: &[SegRef]) {
+    let names: std::collections::HashSet<&str> = live.iter().filter_map(|s| key_name(&s.key, repo)).collect();
+    mem().lock().unwrap_or_else(|e| e.into_inner()).map.retain(|k, _| key_name(k, repo).is_none_or(|n| names.contains(n)));
+    let dir = cfg.data.join(repo).join("search");
+    let Ok(entries) = std::fs::read_dir(&dir) else { return };
+    for e in entries.flatten() {
+        let path = e.path();
+        // Downloads in flight are `<name>.tmp-<id>`, not `.seg`: left alone.
+        let name = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".seg"));
+        if name.is_some_and(|n| !names.contains(n)) {
+            std::fs::remove_file(&path).ok();
+        }
+    }
+}
+
 /// The segment stored under `key`: mapped already, on disk, or downloaded (one internal GET,
 /// streamed to disk).
 pub fn load(cfg: &Cfg, repo: &str, key: &str) -> Res<Arc<Segment>> {
@@ -1022,6 +1042,7 @@ pub fn index_in_background(cfg: &Cfg, repo: &str, r: IndexReq) -> Res<IndexRes> 
         let cpu0 = thread_cpu();
         let t1 = Instant::now();
         let mut res = index(&cfg, &repo, r)?;
+        keep_only(&cfg, &repo, &res.segments);
         let overlap = active > 0 || GIT_STARTED.load(Relaxed) > started || GIT_ACTIVE.load(Relaxed) > 0;
         let cpu = thread_cpu() - cpu0;
         res.stats["wait_ms"] = json!(wait.as_millis() as u64);
@@ -1388,6 +1409,37 @@ pub(crate) mod tests {
         assert_eq!(key_name("search/r/../x.seg", "r"), None);
         assert_eq!(key_name("search/rr/a.seg", "r"), None);
         assert_eq!(key_name("packs/r/a.seg", "r"), None);
+    }
+
+    /// After an index run, only the segments it answers stay cached for the repository: the
+    /// ones it dropped leave the disk and the map; downloads in flight and other repositories'
+    /// segments stay.
+    #[test]
+    fn an_index_run_forgets_the_segments_it_dropped() {
+        let dir = std::env::temp_dir().join(format!("githost-search-keep-{}", crate::unique_id()));
+        let cfg = Cfg { data: dir.clone(), ..crate::upload_tests::cfg("") };
+        let (repo, other) = ("r-keep", "r-keep-other");
+        let seg = |key: &str| SegRef { key: key.into(), docs: 0, bytes: 0 };
+        let empty = || Arc::new(Segment::parse(write_segment(&[], &[])).unwrap());
+        for (r, name) in [(repo, "old.seg"), (repo, "live.seg"), (repo, "live.tmp-1"), (other, "x.seg")] {
+            let p = cfg.data.join(r).join("search");
+            std::fs::create_dir_all(&p).unwrap();
+            std::fs::write(p.join(name), b"").unwrap();
+        }
+        for key in ["search/r-keep/old.seg", "search/r-keep/live.seg", "search/r-keep-other/x.seg"] {
+            remember(key, empty());
+        }
+        let held = mem().lock().unwrap().map.get("search/r-keep/old.seg").cloned().unwrap();
+        keep_only(&cfg, repo, &[seg("search/r-keep/live.seg")]);
+        let on_disk = |r: &str, n: &str| cfg.data.join(r).join("search").join(n).exists();
+        assert!(!on_disk(repo, "old.seg"), "the dropped segment's file is gone");
+        assert!(on_disk(repo, "live.seg") && on_disk(repo, "live.tmp-1") && on_disk(other, "x.seg"));
+        let m = mem().lock().unwrap();
+        assert!(!m.map.contains_key("search/r-keep/old.seg"), "and its mapping");
+        assert!(m.map.contains_key("search/r-keep/live.seg") && m.map.contains_key("search/r-keep-other/x.seg"));
+        drop(m);
+        assert_eq!(held.docs.len(), 0, "a search holding the dropped segment still reads it");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
 
