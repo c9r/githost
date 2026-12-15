@@ -81,7 +81,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
               </div>
               {r.on.map((o) => <Said agent={who(o.agentId)} text={o.said.text} at={o.said.at} />)}
               {r.assigned.length > 0 && (
-                <p class="meta-line">Assigned to {r.assigned.map((a, i) => { const account = named(a); return <>{i > 0 && ", "}<Who name={account?.login ?? a} kind={account?.kind ?? "unknown"} link={account !== undefined} size={16} /></>; })}</p>
+                <p class="meta-line">Assigned to {r.assigned.map((a, i) => { const account = named(a); return <>{i > 0 && ", "}<Who name={account?.login ?? a} kind={account?.kind ?? "unknown"} link={account !== undefined} saidFor={account?.kind === "agent" ? account.login.split("/")[0] : undefined} size={16} /></>; })}</p>
               )}
             </li>
           ))}
@@ -142,13 +142,14 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
           {decisions.map((d) => (
             <li class="st-card">
               <a class="item-title" href={decisionPath(name, d.path)}>{d.title}</a>
-              <p class="meta-line">{d.asked_by !== null && <>Asked by {d.asked_by.login ?? d.asked_by.name} · <Time at={Date.parse(d.asked_by.at)} /></>}{d.recommend !== null && <> · recommends {d.recommend}</>}</p>
+              <p class="meta-line">{d.asked_by !== null && <>Asked by <Who name={d.asked_by.login ?? d.asked_by.name} kind={d.asked_by.login === null ? "unknown" : d.asked_by.login.includes("/") ? "agent" : "user"} link={d.asked_by.login !== null} saidFor={d.asked_by.login?.split("/")[0]} size={16} /> · <Time at={Date.parse(d.asked_by.at)} /></>}{d.recommend !== null && <> · recommends {d.recommend}</>}</p>
             </li>
           ))}
           {pulls.map((p) => (
             <li class="st-card">
               <a class="item-title" href={pullPath(name, p.number)}>{p.title}</a>
               <p class="meta-line"><Who name={p.author.login} kind={p.author.type} size={16} forWhom={p.author.agent_owner?.login} /> · <Time at={p.updatedAt} /> · ready to review</p>
+              {p.assuming.length > 0 && <p class="st-rests">Its author is assuming: {p.assuming.map((t, i) => <>{i > 0 && " "}<span class="st-assumed">{t}</span></>)}</p>}
             </li>
           ))}
         </ul>
@@ -168,6 +169,8 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
   .st-card > .meta-line { margin: 0; }
   .st-card-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-4); }
   .st-state { flex: none; font-size: var(--text-sm); color: var(--fg-muted); }
+  .st-rests { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); overflow-wrap: anywhere; }
+  .st-assumed { text-decoration: underline dotted 2px var(--fg-attention); text-underline-offset: 0.28em; }
   .st-more, .st-quiet { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
   .st-rest summary { cursor: pointer; font-size: var(--text-sm); font-weight: var(--fw-medium); }
   .st-rest .sheet { margin-top: var(--space-3); }

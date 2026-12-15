@@ -16,6 +16,7 @@ import { firstsOf, inRankOrder, type Account } from "../board-order";
 import type { Decision } from "../record";
 import { decisionOf } from "../repo/decision";
 import { onRepo, peopleAndNames } from "../repo/collab";
+import { recordPeople } from "../repo/record-summary";
 import type { FoundRepo } from "../repo/page";
 import { readReviews, reviewIds, type Listed } from "../reviews/read";
 import type { Services } from "../services/request";
@@ -31,6 +32,8 @@ export interface ReadyPull {
   readonly title: string;
   readonly author: User;
   readonly updatedAt: number;
+  /** What its author's newest status says it's assuming: merging this may settle it. */
+  readonly assuming: readonly string[];
 }
 
 export interface StandingPage extends Standing<Record_.Card> {
@@ -147,11 +150,8 @@ export async function readStanding(
       ...said.agents.map((a) => a.agentId),
       ...(put?.accountId == null ? [] : [put.accountId]),
       ...reviewIds(pulls),
-      ...asked.flatMap((d) =>
-        d.added === null || d.added.author.accountId === null
-          ? []
-          : [d.added.author.accountId],
-      ),
+      // Who has worked here: a file names an agent bare ("scout"), and whose it is comes from them.
+      ...(summary === null ? [] : recordPeople(summary)),
     ],
     open.flatMap((c) => [...c.assignees]),
     owner,
@@ -189,6 +189,9 @@ export async function readStanding(
       title: e.title,
       author: who(e.authorId),
       updatedAt: e.updatedAt,
+      assuming:
+        said.agents.find((a) => a.agentId === e.authorId)?.status?.assuming ??
+        [],
     })),
     who,
     named,
