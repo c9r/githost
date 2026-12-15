@@ -20,7 +20,9 @@ import type {
 import { HttpError } from "@githost/lib/http-error";
 import { grantFor } from "../git/git-fetch.ts";
 import { cachedRead } from "./code-cache.ts";
+import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import type { CodeFailed, RepoName } from "../packs/packs.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
@@ -592,7 +594,90 @@ async function commit(call: CodeCall, p: Params): Answer<"commit"> {
     : { ...joined, tree: c.tree };
 }
 
+/** GitHub's: a pull request lists at most 250 commits and 3000 files; past them, empty pages. */
+const PULL_COMMITS = 250;
+const PULL_FILES = 3000;
+/** A pull's page when the caller gives none: GitHub's 30. */
+const PULL_PER_PAGE = 30;
+
+/**
+ * The pull request `call` names, as its files, commits and text compare it: its head, and its base
+ * branch's tip while it's open (the recorded base once it's merged or closed, as GitHub shows a
+ * closed pull's diff). 404 when there's no such pull request.
+ */
+function pullSides(call: CodeCall): {
+  readonly base: { readonly ref: string; readonly oid: string };
+  readonly head: { readonly ref: string; readonly oid: string };
+} {
+  const { sql } = call.context;
+  const n = call.pull ?? fail(400, "pull is required");
+  const row = PullsSql.selectRow(sql, n);
+  if (row === undefined) return fail(404, "pull request not found");
+  const open =
+    row.mergedAt === null && IssuesSql.selectRow(sql, n)?.state === "open";
+  const baseRef = "refs/heads/" + row.baseRef;
+  const tip = open ? RefsSql.select(sql, baseRef)?.oid : undefined;
+  return {
+    base: { ref: baseRef, oid: tip ?? row.baseOid },
+    // A pull pushed for review (refs/for) has no head branch: its ref is the pull's own.
+    head: {
+      ref:
+        row.headRef === ""
+          ? "refs/pull/" + String(n) + "/head"
+          : "refs/heads/" + row.headRef,
+      oid: row.headOid,
+    },
+  };
+}
+
+/** Whether `p` asks for a pull's own sides: `pull` given, and neither base nor head. */
+const ofPull = (call: CodeCall, p: Params): boolean =>
+  call.pull !== null &&
+  (p.base === undefined || p.base === null) &&
+  (p.head === undefined || p.head === null);
+
+/**
+ * A page of at most `per` within the first `cap` items: the page's start, and how many of it may
+ * be shown (0 past the cap).
+ */
+function withinCap(
+  page: number,
+  per: number,
+  cap: number,
+): { readonly keep: number } {
+  return { keep: Math.max(0, Math.min(per, cap - (page - 1) * per)) };
+}
+
 async function compare(call: CodeCall, p: Params): Answer<"compare"> {
+  if (ofPull(call, p)) {
+    // A pull's commits (GET /pulls/:n/commits): its own sides, at most PULL_COMMITS in all.
+    const sides = pullSides(call);
+    const page = intParam(p, "page", 1, 1_000_000);
+    const perPage = intParam(p, "perPage", PULL_PER_PAGE, 100);
+    const cmp = await engine<
+      Omit<
+        CodeActions["compare"]["answer"],
+        "commits" | "baseRef" | "headRef"
+      > & {
+        commits: CodeEngineCommit[];
+      }
+    >(call, "compare", {
+      base: sides.base.oid,
+      head: sides.head.oid,
+      page,
+      perPage,
+      files: false,
+      hl: false,
+    });
+    const { keep } = withinCap(page, perPage, PULL_COMMITS);
+    return {
+      ...cmp,
+      baseRef: sides.base.ref,
+      headRef: sides.head.ref,
+      commits: joinCommits(call, cmp.commits.slice(0, keep)),
+      truncated: cmp.totalCommits > PULL_COMMITS,
+    };
+  }
   const base = resolve(call.context, needString(p, "base"));
   const head = resolve(call.context, needString(p, "head"));
   const files = p.files;
@@ -627,6 +712,27 @@ async function compare(call: CodeCall, p: Params): Answer<"compare"> {
  * and commit pages): from merge-base(base, head) with `base`, else from head's first parent.
  */
 async function diff(call: CodeCall, p: Params): Answer<"diff"> {
+  if (ofPull(call, p)) {
+    // A pull's files (GET /pulls/:n/files): from the merge base, at most PULL_FILES in all; a page
+    // past them asks the engine for the sums only.
+    const sides = pullSides(call);
+    const page = intParam(p, "page", 1, 1_000_000);
+    const perPage = intParam(p, "perPage", PULL_PER_PAGE, 100);
+    const { keep } = withinCap(page, perPage, PULL_FILES);
+    const out = await engine<CodeActions["diff"]["answer"]>(call, "diff", {
+      head: sides.head.oid,
+      base: sides.base.oid,
+      page: keep === 0 ? 1 : page,
+      perPage: keep === 0 ? 0 : perPage,
+      stats: optBool(p, "stats"),
+      hl: optBool(p, "hl"),
+    });
+    return {
+      ...out,
+      files: out.files.slice(0, keep),
+      truncated: out.totalFiles > PULL_FILES,
+    };
+  }
   const head = resolve(call.context, needString(p, "head"));
   const baseName = optString(p, "base");
   const base =
@@ -826,6 +932,41 @@ async function planArchive(call: CodeCall, p: Params): Promise<StreamPlanned> {
   };
 }
 
+/** GitHub's caps on a pull request as text: past either, 406 and the files API instead. */
+const TEXT_MAX_FILES = 300;
+const TEXT_MAX_BYTES = 3 << 20;
+
+/**
+ * A pull request as text (GET /pulls/:n with GitHub's diff or patch media type): the engine writes
+ * merge-base..head as one `git diff`, or base..head as `git format-patch`, capped here at
+ * TEXT_MAX_FILES files and TEXT_MAX_BYTES bytes, so no caller can widen them; past either the
+ * engine answers 406 with the counts it saw, which RepoService passes on. Never cached: the base
+ * tip it reads moves.
+ */
+async function planRawdiff(call: CodeCall, p: Params): Promise<StreamPlanned> {
+  const format = p.format;
+  if (format !== "diff" && format !== "patch")
+    return fail(400, "format must be diff or patch");
+  const sides = pullSides(call);
+  const granted = await codeGrant(call.context, call.forId, "code", call.pull);
+  return {
+    ok: true,
+    plan: {
+      ...granted,
+      action: "rawdiff",
+      params: {
+        base: sides.base.oid,
+        head: sides.head.oid,
+        format,
+        maxFiles: TEXT_MAX_FILES,
+        maxBytes: TEXT_MAX_BYTES,
+      },
+    },
+    ref: sides.head.ref,
+    cache: null,
+  };
+}
+
 /**
  * A streamed action's plan: the engine's call for RepoService to make, under a code grant. An
  * archive is built and stored by the engine, which streams it (EngineDomain's archive). A blob
@@ -838,6 +979,7 @@ async function planStream(
 ): Promise<StreamPlanned> {
   try {
     if (action === "archive") return await planArchive(call, p);
+    if (action === "rawdiff") return await planRawdiff(call, p);
     if (p.oid !== undefined && p.oid !== null)
       return fail(400, "a blob is read by ref and path");
     const { ref, oid } = resolve(call.context, optString(p, "ref"));

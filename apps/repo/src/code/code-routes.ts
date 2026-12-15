@@ -4,7 +4,7 @@
 // failure (CodeFailed).
 //
 // - A JSON action (code.ts's READ_ACTIONS): its answer. ≤ 2 subrequests: can()'s reach, the engine.
-// - A streamed action (blob, archive): the engine's call for RepoService to make (StreamPlanned).
+// - A streamed action (blob, archive, a pull's rawdiff): the engine's call for RepoService to make (StreamPlanned).
 //   ≤ 1 subrequest: can()'s reach.
 import { requireService } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
