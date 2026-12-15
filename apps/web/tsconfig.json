@@ -5,7 +5,8 @@
   "compilerOptions": {
     "jsx": "react-jsx",
     "jsxImportSource": "react",
-    "types": [],
+    // `cloudflare:workers` as lib declares it for every Worker; the globals stay the DOM's.
+    "types": ["@githost/lib/runtime-modules"],
     // auth's and repo's contracts import with .ts extensions, as the backend skill writes them.
     "allowImportingTsExtensions": true
   }
