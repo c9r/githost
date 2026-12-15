@@ -224,13 +224,19 @@ async function getTranscript(
   access: Client.AccountAccess,
   ref: Account.Ref,
   session: string,
-  q: { readonly from: number },
+  q: { readonly from: number; readonly limit?: number | undefined },
 ): Promise<Session.TranscriptPage> {
   const response = await Client.callAccount(
     access,
     ref,
     "GET",
-    "/transcripts/" + segment(session) + query(q),
+    "/transcripts/" +
+      segment(session) +
+      query(
+        q.limit === undefined
+          ? { from: q.from }
+          : { from: q.from, limit: q.limit },
+      ),
     null,
   );
   return response.json<Session.TranscriptPage>();
