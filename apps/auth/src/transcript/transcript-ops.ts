@@ -407,8 +407,8 @@ async function readParts(
  * runFrom) of MERGE_AT parts or more: its first small parts, MERGE_PARTS at most and up to a large
  * part, are merged when there are two or more, and the run then begins past that large part. Fewer
  * than two before a large part: the run begins past it now, and the next is looked at (MERGE_AT
- * at most, each a read of MERGE_AT rows). A run under MERGE_AT is due no longer. Call it in a
- * transaction.
+ * at most, each a read of MERGE_AT rows; past that it stays due, for the next message). A run under
+ * MERGE_AT is due no longer. Call it in a transaction.
  */
 function planMerge(context: Account.Context): Transcript.MergePlan | undefined {
   const { sql } = context;
@@ -422,7 +422,10 @@ function planMerge(context: Account.Context): Transcript.MergePlan | undefined {
       t === undefined
         ? []
         : TranscriptSql.selectRun(sql, ref, t.runFrom, Transcript.MERGE_AT);
-    if (run.length < Transcript.MERGE_AT) break;
+    if (run.length < Transcript.MERGE_AT) {
+      TranscriptSql.setMergeDue(sql, ref, false);
+      return undefined;
+    }
     const cut = run.findIndex((p) => p.length >= Transcript.SMALL);
     const parts = run.slice(
       0,
@@ -437,7 +440,10 @@ function planMerge(context: Account.Context): Transcript.MergePlan | undefined {
     const last = parts.at(-1);
     if (parts.length < 2 || first === undefined || last === undefined) {
       // Nothing to merge before a large part: what's before it is settled.
-      if (settle === null) break;
+      if (settle === null) {
+        TranscriptSql.setMergeDue(sql, ref, false);
+        return undefined;
+      }
       TranscriptSql.settleRun(sql, ref, settle);
       continue;
     }
@@ -452,7 +458,7 @@ function planMerge(context: Account.Context): Transcript.MergePlan | undefined {
       settle,
     };
   }
-  TranscriptSql.setMergeDue(sql, ref, false);
+  // Still due (MERGE_AT large parts settled this time): the next message goes on from here.
   return undefined;
 }
 
