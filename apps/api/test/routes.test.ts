@@ -2,10 +2,13 @@
 // fakes, makes no more calls than the table says (resources.ts declares the table's most).
 import { describe, expect, it } from "vitest";
 import * as Orgs from "@githost/rest/orgs";
+import * as Archived from "@githost/rest/archived";
 import * as Ci from "@githost/rest/ci";
+import * as Collaborators from "@githost/rest/collaborators";
 import * as Issues from "@githost/rest/issues";
 import * as Protection from "@githost/rest/protection";
 import * as Pulls from "@githost/rest/pulls";
+import * as RecordRest from "@githost/rest/record";
 import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
 import * as Reach from "../src/rest/reach-ops.ts";
@@ -40,11 +43,59 @@ const R_ = "/api/v3/repos/:owner/:repo";
 const pullsRoute = (path: string): boolean =>
   /\/repos\/:owner\/:repo\/(pulls|merge-queue)/.test(path);
 
+/** A write of the accounts and repositories area: its key is `METHOD path`. */
+const accountRoute = (key: string): boolean =>
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|PUT \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?)$/.test(
+    key,
+  );
+
 /** A route of the CI and protection area. */
 const ciRoute = (path: string): boolean =>
   /\/repos\/:owner\/:repo\/(check-runs|statuses|branches)/.test(path);
 
 const SHA_ = "e".repeat(40);
+
+/** Repository writes, the caller's profile, site administrators and collaborators. */
+const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
+  ["POST", "/api/v3/user/repos", "/api/v3/user/repos", { name: "field-guide" }],
+  [
+    "POST",
+    "/api/v3/orgs/:org/repos",
+    "/api/v3/orgs/acceptance/repos",
+    { name: "field-guide" },
+  ],
+  ["PATCH", "/api/v3/user", "/api/v3/user", { name: "Mona" }],
+  [
+    "PUT",
+    "/api/v3/users/:username/site_admin",
+    "/api/v3/users/mona/site_admin",
+    undefined,
+  ],
+  [
+    "DELETE",
+    "/api/v3/users/:username/site_admin",
+    "/api/v3/users/mona/site_admin",
+    undefined,
+  ],
+  [
+    "PUT",
+    R_ + "/collaborators/:username",
+    PIN_ + "/collaborators/mona",
+    { permission: "pull" },
+  ],
+  [
+    "GET",
+    R_ + "/archived-refs",
+    PIN_ + "/archived-refs?ref=refs/heads/topic",
+    undefined,
+  ],
+  [
+    "POST",
+    R_ + "/archived-refs/restore",
+    PIN_ + "/archived-refs/restore",
+    { archive: "refs/archive/heads/topic/19700101T000000Z-41" },
+  ],
+];
 
 /** The CI and protection area's routes, each called by a person. */
 const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
@@ -227,6 +278,19 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
 
 const CASES: readonly Case[] = [
   {
+    method: "GET",
+    route: "/api/repos/:owner/:repo/record",
+    name: "a signed-in caller's record page, its authors named",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/repos/acceptance/pin/record", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  },
+  {
     method: "POST",
     route: "/acceptance/agents",
     name: "a new agent",
@@ -339,7 +403,7 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
-  ...[...ISSUE_CALLS, ...PULL_CALLS, ...CI_CALLS].map(
+  ...[...ISSUE_CALLS, ...PULL_CALLS, ...CI_CALLS, ...ACCOUNT_CALLS].map(
     ([method, route, path, body]): Case => ({
       method,
       route,
@@ -405,7 +469,10 @@ describe("each route's subrequest bound", () => {
       Object.fromEntries(
         REST_ROUTES.filter(
           (r) =>
-            !issuesRoute(r.path) && !pullsRoute(r.path) && !ciRoute(r.path),
+            !issuesRoute(r.path) &&
+            !pullsRoute(r.path) &&
+            !ciRoute(r.path) &&
+            !accountRoute(r.method + " " + r.path),
         ).map((r) => [r.path, r.subrequests]),
       ),
     ).toEqual({
@@ -420,6 +487,7 @@ describe("each route's subrequest bound", () => {
       "/api/v3/orgs/:org/teams": 3 + Orgs.BOUNDS.orgTeams,
       "/api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.getRepo,
       "/api/v3/repositories/:id": 3 + Repos.BOUNDS.getRepoById,
+      "/api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
     });
     const P = "/api/v3/repos/:owner/:repo";
     expect(
@@ -460,6 +528,26 @@ describe("each route's subrequest bound", () => {
     });
     expect(
       Object.fromEntries(
+        REST_ROUTES.filter((r) => accountRoute(r.method + " " + r.path)).map(
+          (r) => [r.method + " " + r.path, r.subrequests],
+        ),
+      ),
+    ).toEqual({
+      "POST /api/v3/user/repos": 3 + Repos.BOUNDS.createUserRepo,
+      "POST /api/v3/orgs/:org/repos": 3 + Repos.BOUNDS.createOrgRepo,
+      "PATCH /api/v3/user": 3 + Users.BOUNDS.updateViewer,
+      "PUT /api/v3/users/:username/site_admin": 3 + Users.BOUNDS.putSiteAdmin,
+      "DELETE /api/v3/users/:username/site_admin":
+        3 + Users.BOUNDS.putSiteAdmin,
+      "PUT /api/v3/repos/:owner/:repo/collaborators/:username":
+        3 + Collaborators.BOUNDS.putCollaborator,
+      "GET /api/v3/repos/:owner/:repo/archived-refs":
+        3 + Archived.BOUNDS.archivedRefs,
+      "POST /api/v3/repos/:owner/:repo/archived-refs/restore":
+        3 + Archived.BOUNDS.restoreArchived,
+    });
+    expect(
+      Object.fromEntries(
         REST_ROUTES.filter((r) => issuesRoute(r.path)).map((r) => [
           r.method + " " + r.path,
           r.subrequests,
@@ -497,6 +585,7 @@ describe("each route's subrequest bound", () => {
       "GET /acceptance/repos/:name/log": 2,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
+      "GET /api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
     });
     expect(apiMaxSubrequests()).toBe(3 + Users.BOUNDS.getUser);
   });

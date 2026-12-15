@@ -75,6 +75,13 @@ export const GAPS = {
     closes:
       "plat-git (Tenant's collaborators of a repository; then the directory's assignable)",
   },
+  "kept-tips": {
+    missing:
+      "the deleted branches whose tips repo still keeps, and restoring one (main's restore)",
+    meanwhile:
+      'Branches says "No branches deleted in the last 90 days." and restores none',
+    closes: "plat-actors (Repo: read kept tips, restore one, with a client)",
+  },
   "issue-search": {
     missing:
       "issue and pull request search across the viewer's repositories, and in one repository",
@@ -142,6 +149,26 @@ export const GAPS = {
       "a pending comment's edit and delete are refused with a 422; the whole review can still be discarded",
     closes:
       "collab-port (ids on PendingReviewVal's comments, and their edit and delete)",
+  },
+  "agent-activity": {
+    missing:
+      "each agent's repositories count, last push and last activity, in its owner's list",
+    meanwhile: "an agent's row says when it was created",
+    closes: "plat-git (the owner's Tenant, for a page of agent ids)",
+  },
+  "members-by-login": {
+    missing:
+      "an org's members paged in login order (the Tenant pages them by account id)",
+    meanwhile: "each page of 50 is sorted by login on its own",
+    closes:
+      "plat-git (the directory's members of an org, by login, with a login cursor)",
+  },
+  "comment-reach": {
+    missing:
+      "a comment's reach: how each agent it mentions hears it (main's reach line, interrupt or wake)",
+    meanwhile:
+      "the reach line's choice isn't sent with a comment on a ported page, so runner's default applies",
+    closes: "collab-port (reach on repo's comment write) with runner-server",
   },
 } as const satisfies Record<
   string,

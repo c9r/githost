@@ -1702,8 +1702,23 @@ async function main() {
   const home = path.join(tmp, "home");
   mkdirSync(home);
   writeFileSync(path.join(home, "gitconfig"), "");
-  // A clean environment: no user config, no system config, no prompts, no proxies.
+  // A clean environment: no user config, no system config, no prompts. The one exception is how
+  // this machine reaches the network: a caller behind a proxy (a sandbox) keeps its proxy, and
+  // the git config it passes on the command line (GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT and
+  // its pairs: the proxy's login), or a deployed host can't be reached at all. Loopback stays
+  // direct.
+  const PASSED =
+    /^(https?_proxy|all_proxy|GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT|GIT_CONFIG_(KEY|VALUE)_\d+)$/i;
+  const network = Object.fromEntries(
+    Object.entries(process.env).filter(
+      (e): e is [string, string] => PASSED.test(e[0]) && e[1] !== undefined,
+    ),
+  );
+  const noProxy = ["127.0.0.1", "localhost", env("NO_PROXY")]
+    .filter((v) => v !== "")
+    .join(",");
   GIT_ENV = {
+    ...network,
     PATH: process.env.PATH ?? "/usr/bin:/bin",
     HOME: home,
     XDG_CONFIG_HOME: home,
@@ -1715,8 +1730,8 @@ async function main() {
     GIT_COMMITTER_NAME: "battery",
     GIT_COMMITTER_EMAIL: "battery@localhost.invalid",
     LC_ALL: "C",
-    NO_PROXY: "127.0.0.1,localhost",
-    no_proxy: "127.0.0.1,localhost",
+    NO_PROXY: noProxy,
+    no_proxy: noProxy,
     ...(env("TMPDIR") !== "" ? { TMPDIR: env("TMPDIR") } : {}),
   };
 

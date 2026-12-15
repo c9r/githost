@@ -24,6 +24,18 @@ type ViewItem =
       /** The account holds no reach in the sending Tenant any more. */
       readonly kind: "unsource";
       readonly accountId: number;
+    }
+  | {
+      /** The sending Tenant invited the account (replacing any for the same target there). */
+      readonly kind: "invited";
+      readonly accountId: number;
+      readonly invitation: Reach.Invitation;
+    }
+  | {
+      /** The invitation is gone: accepted, declined, revoked, or its repository with it. */
+      readonly kind: "uninvited";
+      readonly accountId: number;
+      readonly inviteId: number;
     };
 
 /** Most items one receive carries. */
@@ -67,6 +79,19 @@ interface SourcesAnswer {
   readonly sources: readonly Source[];
 }
 
+/** An invitation the home's account holds at another Tenant, where it's accepted or declined. */
+interface ReceivedInvitation extends Reach.Invitation {
+  /** The inviting Tenant: POST /reach/invitations/:inviteId/accept goes there. */
+  readonly tenantId: number;
+}
+
+/** `GET /views/invitations`: the principal's received invitations, oldest first, unexpired. */
+interface ReceivedAnswer {
+  readonly invitations: readonly ReceivedInvitation[];
+  /** The next page's `cursor`; null at the end. */
+  readonly cursor: string | null;
+}
+
 export { MAX_RECEIVE_ITEMS };
 export type {
   ViewItem as Item,
@@ -76,4 +101,6 @@ export type {
   SourcePut,
   Source,
   SourcesAnswer,
+  ReceivedInvitation,
+  ReceivedAnswer,
 };

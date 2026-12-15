@@ -373,15 +373,19 @@ function view(access: Billing.Access): Billing.View {
   const { sql, env, account: a, stripe: cfg } = access;
   const b = BillingSql.select(sql, a.id);
   const s = BillingSql.selectShown(sql, a.id);
+  const plan = currentPlan(env, sql, a.login).name;
   return {
-    plan: currentPlan(env, sql, a.login).name,
-    plans: Object.entries(cfg.plans.plans).map(([name, p]) => ({
-      name,
-      label: p.label !== "" ? p.label : name,
-      price: p.price ?? null,
-      description: p.description ?? null,
-      purchasable: p.stripePrice !== undefined && p.stripePrice !== "",
-    })),
+    plan,
+    // An unlisted plan shows only to the account that has it.
+    plans: Object.entries(cfg.plans.plans)
+      .filter(([name, p]) => p.listed !== false || name === plan)
+      .map(([name, p]) => ({
+        name,
+        label: p.label !== "" ? p.label : name,
+        price: p.price ?? null,
+        description: p.description ?? null,
+        purchasable: p.stripePrice !== undefined && p.stripePrice !== "",
+      })),
     hasCustomer: b !== undefined,
     subscription:
       s !== undefined

@@ -10,6 +10,7 @@ import * as TenantSql from "../tenant-sql.ts";
 import type * as Tenant from "../tenant.ts";
 import * as ViewsOps from "../views/views-ops.ts";
 import { storedGrant } from "./reach-grant.ts";
+import * as ReachLoginsOps from "./reach-logins-ops.ts";
 import * as ReachSql from "./reach-sql.ts";
 import {
   MAX_BULK_GRANTS,
@@ -183,23 +184,47 @@ function roles(
   return { roles: out };
 }
 
+/** The viewer a front's reach read is bounded by: its id, and for an agent its chain. */
+interface ReachViewer {
+  readonly id: number;
+  readonly chain: readonly number[];
+}
+
 /**
  * `POST /reach/roles` for a front acting on a viewer's seal (api `reach`): only what the viewer may
  * see, as GitHub's collaborator permission says it. Their own role on a repository they read, and
- * anyone's on one they write; every other pair is left out, as a pair with no role is.
+ * anyone's on one they write; every other pair is left out, as a pair with no role is. An agent
+ * viewer's own role is the lowest over it and its chain, as GET /reach/role and can() judge it
+ * (its grant narrows refs and paths, not the role). No subrequests.
  */
-function rolesSeen(answer: RolesAnswer, viewer: number): RolesAnswer {
-  const write = ROLES.indexOf("write");
-  const own = new Map(
-    answer.roles
-      .filter((r) => r.accountId === viewer)
-      .map((r) => [r.repoId, ROLES.indexOf(r.role)]),
-  );
-  return {
-    roles: answer.roles.filter(
-      (r) => r.accountId === viewer || (own.get(r.repoId) ?? -1) >= write,
-    ),
-  };
+function rolesSeen(
+  context: Tenant.Context,
+  answer: RolesAnswer,
+  viewer: ReachViewer,
+): RolesAnswer {
+  const write = ROLES.indexOf("write") + 1;
+  const own = new Map<number, number>();
+  for (const repoId of new Set(answer.roles.map((r) => r.repoId))) {
+    let lowest = 5;
+    for (const id of [viewer.id, ...viewer.chain.slice(0, MAX_CHAIN)])
+      lowest = Math.min(
+        lowest,
+        ReachSql.rankOn(context.sql, repoId, id, {
+          public: true,
+          direct: true,
+        }),
+      );
+    own.set(repoId, lowest);
+  }
+  const roles: RolesAnswer["roles"][number][] = [];
+  for (const r of answer.roles) {
+    const rank = own.get(r.repoId) ?? 0;
+    if (r.accountId === viewer.id) {
+      const role = ReachSql.roleAt(rank);
+      if (role !== null) roles.push({ ...r, role });
+    } else if (rank >= write) roles.push(r);
+  }
+  return { roles };
 }
 
 /**
@@ -334,13 +359,14 @@ function putMember(
   return context.storage.transactionSync(() => {
     const current = ReachSql.selectMember(context.sql, accountId);
     if (current === undefined) {
-      ReachSql.putInvitation(
+      const made = ReachSql.putInvitation(
         context.sql,
         { kind: "org", repoId: null, inviteeId: accountId, role: memberRole },
         p.id,
         now,
         now + INVITATION_MS,
       );
+      ViewsOps.invited(context, toInvitation(made), now);
       const member: Member = { accountId, role: memberRole, state: "pending" };
       return { member, home: null };
     }
@@ -678,6 +704,20 @@ function assignable(
   }
 }
 
+/**
+ * Whether `accountId` may create a repository owned by this Tenant's account: the account itself;
+ * in an org, an owner or a member (GitHub's default for members), or the org's own agent. A
+ * person's agent creates under its own account, never another's.
+ */
+function mayCreate(context: Tenant.Context, accountId: number): boolean {
+  const tenantId = context.entity.tenantId;
+  if (accountId === tenantId) return true;
+  if (context.entity.kind !== "Organization") return false;
+  if (ReachSql.selectMember(context.sql, accountId) !== undefined) return true;
+  const a = DirectorySql.selectAccount(context.sql, accountId);
+  return a?.kind === "Bot" && a.ownerId === tenantId;
+}
+
 // ---- invitations ----
 
 function toInvitation(r: ReachSql.InvitationRow): Invitation {
@@ -705,11 +745,13 @@ function invite(
       ? (requireOrg(context), TenantAuth.requireOwner(access))
       : (requireRepo(context, i.repoId ?? 0),
         TenantAuth.requireRepoAdmin(access, i.repoId ?? 0));
-  return context.storage.transactionSync(() =>
-    toInvitation(
+  return context.storage.transactionSync(() => {
+    const made = toInvitation(
       ReachSql.putInvitation(context.sql, i, p.id, now, now + INVITATION_MS),
-    ),
-  );
+    );
+    ViewsOps.invited(context, made, now);
+    return made;
+  });
 }
 
 /** `GET /reach/invitations`: an owner sees all; a repository admin, theirs. */
@@ -756,6 +798,7 @@ function removeInvitation(
   }
   context.storage.transactionSync(() => {
     ReachSql.removeInvitation(context.sql, inviteId);
+    ViewsOps.uninvited(context, row.inviteeId, inviteId, Date.now());
   });
 }
 
@@ -787,6 +830,7 @@ function accept(
       return refuse(410, "invitation-expired", "This invitation has expired");
     }
     ReachSql.removeInvitation(context.sql, inviteId);
+    ViewsOps.uninvited(context, row.inviteeId, inviteId, now);
     context.entity = {
       ...context.entity,
       epoch: TenantSql.bumpEpoch(context.sql),
@@ -795,6 +839,7 @@ function accept(
       const memberRole: MemberRole = row.role === "owner" ? "owner" : "member";
       const m = ReachSql.putMember(context.sql, p.id, memberRole);
       ViewsOps.standingChanged(context, p.id, now);
+      ReachLoginsOps.joined(context, now);
       return { accountId: m.accountId, role: m.role, state: "active" };
     }
     if (row.repoId !== null && row.role !== "owner" && row.role !== "member") {
@@ -831,6 +876,7 @@ export {
   putTeamGrant,
   putTeamMember,
   removeAccess,
+  mayCreate,
   removeInvitation,
   removeMember,
   removeTeam,

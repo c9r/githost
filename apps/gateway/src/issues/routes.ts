@@ -3,6 +3,7 @@
 // Repo DO calls (plus, when assigning, one collaborator lookup): bounded by construction.
 import { withBodiesHtml } from "../bodies";
 import type { CollabOp } from "../repo";
+import { judgeReach, parseReach, reachField } from "./reach";
 import { param } from "../api/param";
 import { viewing } from "../push/presence";
 import {
@@ -674,18 +675,28 @@ export const issueRoutes: Route[] = [
     action: "issues:write",
     async handler(c) {
       const n = int(c.params.number, "issue");
-      const text = str((await body(c.req)).body, "body");
+      const b = await body(c.req);
+      const text = str(b.body, "body");
       if (text.trim() === "") fail(422, "body cannot be blank");
+      // Ours: `reach`, how each mentioned agent hears it (issues/reach.ts), judged here: a `now`
+      // stands only from someone who may write to the repository.
+      const asked = parseReach(b.reach);
+      if (typeof asked === "string") return fail(422, asked);
+      const reach = judgeReach(text, asked, c.can("contents:write"));
       // The database first: only a number it doesn't hold is tried as an issue file.
-      const r = await write(c, { op: "comment", n, body: text });
+      const r = await write(c, { op: "comment", n, body: text, reach });
       if ("error" in r && r.status === 404 && r.error === "issue not found") {
-        // An issue file: a comment file beside it, through its conversation (one more read).
+        // An issue file: a comment file beside it, through its conversation (one more read), which
+        // judges the same `reach` again.
         const f = await fileOr404(c, n);
         const o = await viaConversations(
           c,
           "POST",
           `/conversations/${encodeURIComponent(f.subject.id)}/entries`,
-          { markdown: text },
+          {
+            markdown: text,
+            ...(Object.keys(asked).length > 0 ? { reach: asked } : {}),
+          },
         );
         const entry = typeof o.entry === "string" ? o.entry : "";
         const id = await c.stub.commentFileId(entry);
@@ -702,6 +713,7 @@ export const issueRoutes: Route[] = [
             markdown: text,
             truncated: false,
             edited: null,
+            ...reachField(reach),
           }),
           201,
           { location: `${c.apiBase}/issues/comments/${id}` },

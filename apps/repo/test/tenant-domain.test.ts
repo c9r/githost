@@ -12,6 +12,7 @@ import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
 import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { IssuerName, Principal } from "@githost/lib/claims";
+import { addAccount } from "./directory.ts";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
 import * as Feed from "../src/tenant/feed/feed.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
@@ -1357,6 +1358,72 @@ describe("lists", () => {
     await bad.text();
   });
 
+  it("pages members by login across the whole list, with a login cursor, from logins the directory gives", async () => {
+    const o = tenantName("org");
+    await addAccount(env.directory, { id: A.person, login: "mona" });
+    await addAccount(env.directory, { id: A.member, login: "Lisa" });
+    // reach/logins fills each member's login in a queued step: run what's queued.
+    await runInDurableObject(
+      env.TenantDomain.getByName(o),
+      async (instance: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+        await instance.alarm();
+      },
+    );
+    const page = async (
+      q: string,
+    ): Promise<{ ids: number[]; cursor: unknown }> => {
+      const v: unknown = await ok(
+        o,
+        "GET",
+        "/reach/members?sort=login&" + q,
+        as("member"),
+      );
+      const members: unknown = Reflect.get(Object(v), "members");
+      if (!Array.isArray(members)) throw new Error("not a members answer");
+      return {
+        ids: members.map((m): number =>
+          Number(Reflect.get(Object(m), "accountId")),
+        ),
+        cursor: Reflect.get(Object(v), "cursor"),
+      };
+    };
+    // Lisa before mona, whatever their ids or case.
+    expect((await page("limit=10")).ids).toEqual([A.member, A.person]);
+    const first = await page("limit=1");
+    expect(first.ids).toEqual([A.member]);
+    expect(typeof first.cursor).toBe("string");
+    const second = await page(
+      "limit=1&cursor=" + encodeURIComponent(String(first.cursor)),
+    );
+    expect(second.ids).toEqual([A.person]);
+    const end = await page(
+      "limit=1&cursor=" + encodeURIComponent(String(second.cursor)),
+    );
+    expect(end).toEqual({ ids: [], cursor: null });
+    expect((await page("role=owner")).ids).toEqual([A.person]);
+    // The step left the next sweep a day on, not a busy loop.
+    const due = await runInDurableObject(
+      env.TenantDomain.getByName(o),
+      (_i: unknown, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ n: number }>(
+            "SELECT count(*) AS n FROM actor_queue WHERE type = 'reach/logins' AND scheduled > ?",
+            Date.now() + 3600_000,
+          )
+          .one().n,
+    );
+    expect(due).toBe(1);
+    const bad = await call(
+      o,
+      "GET",
+      "/reach/members?sort=login&cursor=nope",
+      as("member"),
+    );
+    expect(bad.status).toBe(400);
+    await bad.text();
+  });
+
   it("answers the org's totals from counts its writes keep, through a role change and a team's removal", async () => {
     const o = tenantName("org");
     const totals = async (): Promise<number[]> =>
@@ -1453,6 +1520,60 @@ describe("roles for an Inbox's settle", () => {
     });
     expect(many.status).toBe(422);
     expect(await many.json()).toMatchObject({ type: "too-many-pairs" });
+  });
+});
+
+describe("roles for api's reach read", () => {
+  beforeEach(buildWorld);
+
+  /** S(api, reach) on `viewer`'s own seal, as api's reach read signs it. */
+  async function seen(viewer: Principal): Promise<unknown> {
+    const key = KEYS["api"];
+    if (key === undefined) throw new Error("no test key for api");
+    const seal = await testSeal({
+      iss: "api",
+      key,
+      sub: {
+        kind: "service",
+        purpose: "reach",
+        on: await testSeal({
+          iss: "auth",
+          key: TEST_KEYS.authPrivate,
+          sub: viewer,
+        }),
+      },
+    });
+    const res = await env.TenantDomain.getByName(tenantName("org")).fetch(
+      "https://tenant.local/reach/roles",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + seal,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          repos: [REPOS.orgRepo],
+          accounts: [A.orgAgent, A.person, A.member],
+        }),
+      },
+    );
+    expect(res.status).toBe(200);
+    return res.json();
+  }
+
+  it("bounds an agent viewer by its chain: a reader in it sees only its own role, as read", async () => {
+    expect(await seen(principal("orgAgent"))).toEqual({
+      roles: [
+        { repoId: REPOS.orgRepo, accountId: A.orgAgent, role: "admin" },
+        { repoId: REPOS.orgRepo, accountId: A.person, role: "admin" },
+        { repoId: REPOS.orgRepo, accountId: A.member, role: "read" },
+      ],
+    });
+    expect(await seen({ ...principal("orgAgent"), chain: [A.member] })).toEqual(
+      {
+        roles: [{ repoId: REPOS.orgRepo, accountId: A.orgAgent, role: "read" }],
+      },
+    );
   });
 });
 
@@ -2085,6 +2206,58 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(await ok(t, "GET", "/reach/invitations", as("member"))).toEqual({
       invitations: [],
     });
+  });
+
+  it("tells the invitee's home what it received, and that it's gone once declined", async () => {
+    const org = tenantName("org");
+    const home = tenantName("stranger");
+    await ok(home, "POST", "/", auth("construct"), {
+      tenantId: A.stranger,
+      kind: "User",
+      firstOwner: null,
+    });
+    const drain = async (): Promise<void> => {
+      await runInDurableObject(
+        env.TenantDomain.getByName(org),
+        async (instance: TenantDomain, state: DurableObjectState) => {
+          state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+          await instance.alarm();
+        },
+      );
+    };
+    await drain();
+    const received = async (): Promise<unknown> =>
+      Reflect.get(
+        Object(await ok(home, "GET", "/views/invitations", as("stranger"))),
+        "invitations",
+      );
+    expect(await received()).toEqual([
+      expect.objectContaining({
+        tenantId: A.org,
+        inviteId: 1,
+        kind: "org",
+        repoId: null,
+        role: "member",
+        inviteeId: A.stranger,
+        invitedBy: A.person,
+      }),
+    ]);
+    // Only the invitee's own: another account at the same home reads none.
+    expect(await ok(home, "GET", "/views/invitations", as("person"))).toEqual({
+      invitations: [],
+      cursor: null,
+    });
+    await ok(org, "DELETE", "/reach/invitations/1", as("stranger"));
+    await drain();
+    expect(await received()).toEqual([]);
+    const bad = await call(
+      home,
+      "GET",
+      "/views/invitations?cursor=x",
+      as("stranger"),
+    );
+    expect(bad.status).toBe(400);
+    await bad.text();
   });
 
   it("counts the owner's agents' events, pushes and grants, for the owner only", async () => {

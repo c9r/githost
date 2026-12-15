@@ -16,11 +16,14 @@ import Flash from "../Flash.astro";
 import Icon from "../Icon.astro";
 import Due from "./Due.astro";
 import Label from "../Label.astro";
+import Outline from "../Outline.astro";
+import OutlineButton from "../OutlineButton.astro";
 import PageHeader from "../PageHeader.astro";
 import StateLabel from "../StateLabel.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
 import Comment from "../collab/Comment.astro";
+import Reach from "../collab/Reach.astro";
 import EventNote from "../collab/EventNote.astro";
 import EventRow from "../collab/EventRow.astro";
 import type { Readme } from "../../lib/api";
@@ -28,6 +31,7 @@ import type { IssueEvent, User } from "../../lib/collab";
 import { fileEntries } from "../../lib/entries";
 import { titleOf } from "../../lib/board-order";
 import { blobPath, commitsPath, plural, repoIssuesPath } from "../../lib/format";
+import { outline } from "../../lib/doc";
 import { nested } from "../../lib/nest";
 import { boardPath, issueFilePath, recordPath, shortRef, type ConversationWho, type FileConversation, type FileEvent } from "../../lib/record";
 
@@ -80,6 +84,11 @@ const shownBody =
   viewer.write && opening !== undefined && !opening.truncated
     ? withConvert(docBody, uncheckedItems(opening.markdown), (_item, v) => `<form method="post" action="${hereAttr}" class="convert"><input type="hidden" name="action" value="promote"><input type="hidden" name="item" value="${v}"><button type="submit" class="btn btn-sm btn-invisible convert-b">Convert to issue</button></form>`)
     : docBody;
+// A long body's shape: its sections, linked, once it has three or more (a short one reads whole).
+// The shared Outline: first in the sidebar on a wide screen; on a narrower one, a popover from
+// "On this page" in the head.
+const sections = outline(docBody).filter((h) => h.level === 2);
+const contents = sections.length >= 3 ? sections : [];
 const editKey = Astro.url.searchParams.get("edit-comment");
 const deleteKey = Astro.url.searchParams.get("delete-comment");
 const keyOf = (id: string) => id.split("/").pop() ?? id;
@@ -117,7 +126,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
         </p>
       )}
       <PageHeader title={subject.title}>
-        <Fragment slot="status"><StateLabel kind="issue" state={subject.state} label={subject.column !== null ? titleOf(subject.column) : undefined} /></Fragment>
+        <Fragment slot="status"><StateLabel kind="issue" state={subject.state} label={subject.column !== null ? titleOf(subject.column) : undefined} />{contents.length > 0 && <OutlineButton for="issue-outline" words class="issue-outline-btn" />}</Fragment>
         <Fragment slot="description">
           {/* Who it's for is the sidebar's Assignees: the head says who opened it, when, and where it lives. */}
           {subject.author !== null && <>Opened by <Who name={userOf(subject.author).login} kind={subject.author.kind ?? undefined} size={16} link={false} /></>}
@@ -128,6 +137,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
             : <span class="issue-diverged">{" · "}Deleted on its branch, changed on {base}</span>)}
         </Fragment>
       </PageHeader>
+      {contents.length > 0 && <Outline id="issue-outline" heads={contents} />}
     </div>
 
     {note !== null && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
@@ -178,7 +188,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
               <EventNote icon="history">Changes before these are in <a href={historyHref}>the file's history</a>.</EventNote>
             )}
             {timeline.map((x) => x.k === "event" ? <EventRow repo={name} e={x.e} /> : x.k === "comment" ? ((c) => (
-              <li class="tl-c"><Comment id={anchorOf(c.id)} user={userOf(c.author)} at={c.at} edited={c.edited} body={c.markdown} html={c.body_html} note={c === closing ? "The assignee's account" : undefined}
+              <li class="tl-c"><Comment id={anchorOf(c.id)} reach={c.reach} user={userOf(c.author)} at={c.at} edited={c.edited} body={c.markdown} html={c.body_html} note={c === closing ? "The assignee's account" : undefined}
                 actions={viewer.write && !c.truncated ? { edit: `${here}?edit-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}`, remove: `${here}?delete-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}-delete` } : undefined}
                 editing={viewer.write && editKey === keyOf(c.id) ? { action: here, entry: c.id, cancel: `${here}#${anchorOf(c.id)}` } : undefined}
                 deleting={viewer.write && deleteKey === keyOf(c.id) ? { action: here, entry: c.id, cancel: `${here}#${anchorOf(c.id)}`, consequence: "It's removed in a commit by you. The file's history keeps it." } : undefined}>
@@ -195,11 +205,12 @@ const historyHref = commitsPath(name, { ref: branch, path });
           <form method="post" class="issue-reply stack-sm">
             <label for="reply" class="small">Comment</label>
             <textarea id="reply" name="markdown" rows="4"></textarea>
+            <Reach repo={name} here={{ kind: "file", repo: name, path }} />
             <div class="btn-row">
               {viewer.write && (subject.state === "closed"
                 ? <Button type="submit" name="action" value="reopen">Reopen with comment</Button>
                 : <Button type="submit" name="action" value="close">Close with comment</Button>)}
-              <Button type="submit" variant="primary">Comment</Button>
+              <Button type="submit" variant="primary" data-reach-button="">Comment</Button>
             </div>
             <p class="small muted">Saved as a commit by you, beside the issue.</p>
           </form>
@@ -207,6 +218,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
       </div>
 
       <aside class="issue-side small" aria-label="About this issue">
+        {contents.length > 0 && <div class="issue-outline-side"><Outline id="issue-outline-side" heads={contents} place="aside" /></div>}
         <div><h2 class="side-h">Assignees</h2>{subject.assignees.length > 0 ? <ul class="side-list">{subject.assignees.map((a) => <li><Who name={login(a)} size={20} /></li>)}</ul> : <p class="muted">No one</p>}</div>
         {subject.labels.length > 0 && <div><h2 class="side-h">Labels</h2><p class="side-labels">{subject.labels.map((l) => <Label size="sm">{l}</Label>)}</p></div>}
         <div><h2 class="side-h">Board</h2><p><a href={boardPath(name, project)}>{projectName}</a>{subject.column !== null && <> · {titleOf(subject.column)}</>}</p></div>
@@ -255,6 +267,19 @@ const historyHref = commitsPath(name, { ref: branch, path });
   .btn-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
   .issue-reply p { margin: 0; text-align: end; }
   .issue-side { display: grid; gap: var(--space-3); align-content: start; }
+  /* On this page: in the sidebar where there is one, from the head's button where there isn't. */
+  @media (min-width: 64rem) {
+    :global(.page-header-title .issue-outline-btn) { display: none; }
+    /* With the outline in it, the sidebar stays in view as the body scrolls, so the section being
+       read stays marked where the reader can see it; taller than the screen, it scrolls on its own. */
+    .issue-side:has(> .issue-outline-side) {
+      position: sticky; top: var(--space-3); align-self: start;
+      max-height: calc(100dvh - 2 * var(--space-3)); overflow-y: auto;
+    }
+  }
+  @media (max-width: 63.99rem) { .issue-side > .issue-outline-side { display: none; } }
+  /* On the state's line, at its trailing end, as the docs' sits beside their title. */
+  :global(.page-header-title .issue-outline-btn) { margin-left: auto; align-self: center; }
   .issue-side > div { display: grid; gap: var(--space-1); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-muted); }
   .issue-side p { margin: 0; }
   .side-h { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-muted); }
