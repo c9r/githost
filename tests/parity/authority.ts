@@ -866,9 +866,10 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1393",
       check:
         "PUT /api/admin/accounts/:name/grant: site admin on a full credential, only while the agent holds the restore's empty grant, and the grant must lie within its creator's (exceeds).",
-      system: null,
-      status: "declined",
-      how: "Declined: githost has no restore from main's backups. Moving main's data at the switch is its own decision, made once, not a route an administrator calls; and an administrator makes no agent in another owner's name, since an agent's creator answers for it (its chain), which an administrator outside the chain can't.",
+      system: "apps/auth/src/agents/agents-ops.ts:402",
+      anchor: "if (!Agents.isEmptyGrant(current.grant))",
+      status: "same",
+      how: "putAccountGrant (apps/api/src/admin/admin-accounts.ts) runs siteAdmin first: a person on their own full credential, whom auth says is a site administrator. Then setRestoredGrant, which only S(api, admin) reaches: 409 unless the grant is the restore's empty one, and within the creator's when that's an agent (requireWithinCreator, 422).",
       owner: "plat-retire",
     },
     {
@@ -1409,9 +1410,10 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1600",
       check:
         "POST /api/admin/accounts/:login/identities (restore a sign-in identity): site admin; email must be valid, times non-negative integers; refused if the identity is another account's or the person has MAX_IDENTITIES.",
-      system: null,
-      status: "declined",
-      how: "Declined: githost has no restore from main's backups. Moving main's data at the switch is its own decision, made once, not a route an administrator calls; and an administrator makes no agent in another owner's name, since an agent's creator answers for it (its chain), which an administrator outside the chain can't.",
+      system: "apps/auth/src/signin/signin-service.ts:255",
+      anchor: "await requireSiteAdmin(access);",
+      status: "same",
+      how: "api's postAccountIdentity refuses an agent, a connector or a fine-grained token on sight; auth asks the caller's Account whether they're a site administrator before it reads the body. parseIdentityRestoreBody holds the email to normalizeEmail and the times to whole numbers from 0 (422); linkAs refuses another account's identity and one past MAX_IDENTITIES (409).",
       owner: "plat-retire",
     },
     {
@@ -1420,9 +1422,10 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1655",
       check:
         "PUT /api/admin/orgs/:org/members/:login and PUT /api/admin/repos/:r/grants/:login (restore membership/collaborator without invitation): site admin only; role validated.",
-      system: null,
-      status: "declined",
-      how: "No route adds an org member without an invitation, so there's nothing here to guard. A site administrator restores a collaborator's grant through PUT /reach/restore (service(api, admin) only). If backups ever need org members restored, that route lands behind the same site-administrator check.",
+      system: "apps/api/src/rest/org-people-ops.ts:458",
+      anchor: "const { caller, req } = await siteAdmin(call);",
+      status: "same",
+      how: "putRestoredMember and putRestoredGrant (apps/api/src/admin/admin-grants.ts) each run siteAdmin first; the Tenant's restore routes take only S(api, admin). The role is checked (400). Stricter in one thing: only a person is an organization's member, never an agent (404), and the last owner isn't demoted (409).",
       owner: "plat-git",
     },
     {
@@ -2284,9 +2287,10 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1275",
       check:
         "POST /api/principals and /api/users (make an agent under any owner, or a person) are for site administrators only, never on a fine-grained token (api.ts:1169).",
-      system: null,
-      status: "declined",
-      how: "Declined: githost has no restore from main's backups. Moving main's data at the switch is its own decision, made once, not a route an administrator calls; and an administrator makes no agent in another owner's name, since an agent's creator answers for it (its chain), which an administrator outside the chain can't.",
+      system: "apps/api/src/rest/legacy-accounts-ops.ts:306",
+      anchor: "const { caller, req } = await siteAdmin(call);",
+      status: "same",
+      how: "postPrincipal runs siteAdmin before it reads the body: a person on their own full credential (403 for an agent, a connector or a fine-grained token), whom auth says is a site administrator. A person gets no token at all, only a sign-in link, where main answered a full one. There's no POST /api/users: /api/principals with kind user is the one path.",
       owner: "plat-retire",
     },
     {
@@ -2295,9 +2299,10 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/restore-tree.ts:104",
       check:
         "POST /api/principals with `restore`: a restored agent's creator must resolve to its owner, an agent of the same owner or (org) a person, its chain capped at MAX_CHAIN, and it fails closed with an empty grant until an administrator sets it; the owner must be a user or org (422, api.ts:1307).",
-      system: null,
-      status: "declined",
-      how: "Declined: githost has no restore from main's backups. Moving main's data at the switch is its own decision, made once, not a route an administrator calls; and an administrator makes no agent in another owner's name, since an agent's creator answers for it (its chain), which an administrator outside the chain can't.",
+      system: "apps/auth/src/agents/agents-ops.ts:1378",
+      anchor: 'const creator: Agents.Rebuilt["report"]["creator"] =',
+      status: "same",
+      how: "restoredLineage takes as creator only the owner itself, another of this owner's live agents, or for an organization a person here who isn't revoked or retired, and no chain past MAX_CLAIMS_CHAIN. Anything else is unresolved, which makeOwned gives EMPTY_GRANT until an administrator sets it (A-188), as it does a grant still to come. postPrincipal refuses an owner that isn't a live user or organization (422).",
       owner: "plat-retire",
     },
     {
@@ -2306,9 +2311,10 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1393",
       check:
         "PUT /api/admin/accounts/:name/grant: site administrators only, never a fine-grained token (api.ts:1394); only while the agent still has a restore's empty grant (409 otherwise, api.ts:1410); every repository must resolve and the grant must lie within its creator's (422, api.ts:1429).",
-      system: null,
-      status: "declined",
-      how: "Declined: githost has no restore from main's backups. Moving main's data at the switch is its own decision, made once, not a route an administrator calls; and an administrator makes no agent in another owner's name, since an agent's creator answers for it (its chain), which an administrator outside the chain can't. The owner sets it with PUT /grant, on a full credential or their token with agents: write that it fits inside (agents-ops.ts setGrant).",
+      system: "apps/api/src/admin/admin-accounts.ts:276",
+      anchor: "const { caller, req } = await siteAdmin(call);",
+      status: "same",
+      how: "siteAdmin refuses anyone but a site administrator on their own full credential (403). A repository that isn't here is 422 before auth is asked; setRestoredGrant (apps/auth/src/agents/agents-ops.ts) answers 409 unless the grant is the restore's empty one, and 422 past the creator's. After that the owner changes it with PUT /grant (setGrant).",
       owner: "plat-retire",
     },
     {
@@ -4672,9 +4678,10 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1655",
       check:
         "PUT /api/admin/orgs/:org/members/:login (backup restore: adds a member without an invitation) is for site administrators only, and the org and target are checked (404).",
-      system: null,
-      status: "declined",
-      how: "No route adds an org member without an invitation, so there's nothing here to guard. If backups ever need org members restored, that route lands behind a site-administrator check, as PUT /reach/restore does for grants.",
+      system: "apps/api/src/rest/org-people-ops.ts:458",
+      anchor: "const { caller, req } = await siteAdmin(call);",
+      status: "same",
+      how: "siteAdmin first (401, 403), then the role (400), then the organization and a person who isn't retired (404). The Tenant's PUT /reach/members/:accountId/restore takes only S(api, admin).",
       owner: "plat-git",
     },
     {
