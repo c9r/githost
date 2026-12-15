@@ -39,7 +39,7 @@ const whole = after === undefined && page.next === undefined && !page.trimmed &&
   ) : (
     <PeopleSheet owner={owner} groups={page.groups} counted={whole}>
       {page.trimmed && <p slot="foot" class="pp-foot">Members of {owner} and its teams are visible only to its members.</p>}
-      {page.hidden && <p slot="foot" class="pp-foot">Everyone else here is visible only to users and agents with access.</p>}
+      {page.hidden && <p slot="foot" class="pp-foot">For now, only the repository's administrators see everyone else with a role here.</p>}
     </PeopleSheet>
   )}
   {(after !== undefined || page.next !== undefined) && (

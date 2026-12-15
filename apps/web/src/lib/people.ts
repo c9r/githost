@@ -2,7 +2,7 @@
 // every source, as GET /api/v3/repos/:o/:r/collaborators?affiliation=all answers (docs/API.md), in
 // three groups by the access the role gives: Admin, Write (maintain, write), Read (triage, read).
 // One row a principal, people and agents mixed; the row says where its highest role comes from.
-import { ApiError, type Api } from "./api";
+// The types and grouping lib/repo/people.ts reads the Tenant into; personOf reads main's API shape.
 
 export type ExactRole = "admin" | "maintain" | "write" | "triage" | "read";
 export type SourceKind = "owner" | "org" | "team" | "direct";
@@ -123,46 +123,4 @@ export function groupPeople(people: readonly Person[]): PeopleGroup[] {
       .filter((p) => g.roles.includes(p.role))
       .sort((a, b) => a.login.localeCompare(b.login)),
   })).filter((g) => g.people.length > 0);
-}
-
-/** A page of the repository's people (one API call). Someone reading only because the repository
- *  is public is refused the list (403, as GitHub does without push access): they see its owner. */
-export async function loadPeople(
-  api: Api,
-  repo: string,
-  owner: string,
-  after: string | undefined,
-): Promise<PeoplePage> {
-  let r: Awaited<ReturnType<Api["people"]>>;
-  try {
-    r = await api.people(repo, after !== undefined ? { after } : {});
-  } catch (e) {
-    if (!(e instanceof ApiError) || e.status !== 403) throw e;
-    const own: Person = {
-      login: owner,
-      type: "User",
-      owner: undefined,
-      role: "admin",
-      sources: [{ kind: "owner" }],
-      refs: undefined,
-    };
-    return {
-      groups: groupPeople(after !== undefined ? [] : [own]),
-      shown: after !== undefined ? 0 : 1,
-      next: undefined,
-      trimmed: false,
-      hidden: true,
-    };
-  }
-  const people = (r.items as Json[])
-    .map(personOf)
-    .filter((p): p is Person => p !== undefined);
-  return {
-    groups: groupPeople(people),
-    shown: people.length,
-    // The API client speaks null for the last page; absence is undefined from here on.
-    next: r.next ?? undefined,
-    trimmed: r.trimmed,
-    hidden: false,
-  };
 }

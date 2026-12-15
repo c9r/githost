@@ -513,8 +513,11 @@ export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     // The merged reads: atlas is the one repository the viewer reads; search matches its name.
+    // Its page after `c1.more` is empty, with two sources (accounts) left out past the reads' 16.
     if (request.method === "GET" && url.pathname === "/reads/repos")
-      return json({ repos: [atlasEntry], cursor: null });
+      return url.searchParams.get("cursor") === "c1.more"
+        ? json({ repos: [], cursor: null, omitted: 2 })
+        : json({ repos: [atlasEntry], cursor: null });
     if (request.method === "GET" && url.pathname === "/reads/search") {
       const q = (url.searchParams.get("q") ?? "").toLowerCase();
       return json({
@@ -1445,7 +1448,13 @@ const TENANTS: Record<
     // builder-1 through her, and scout added directly on feature branches.
     if (method === "GET" && url.pathname === "/reach/people")
       return url.searchParams.get("repoId") !== "7"
-        ? json({ type: "not-found", message: "Not Found" }, 404)
+        ? json(
+            {
+              type: "forbidden",
+              message: "Only a repository admin may do this",
+            },
+            403,
+          )
         : json({
             people: [
               {

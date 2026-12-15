@@ -47,15 +47,17 @@ if (Astro.request.method === "POST") {
   return Astro.redirect(`${notificationsPath()}?${new URLSearchParams({ done: `Declined ${forAgent ? `${who}'s` : "your"} invitation to ${handle}.` })}`, 303);
 }
 
-let mine: RepoInvitation[] = [];
+// Only a 404 (no such repository) is an empty page; anything else is the error it is.
+let mine: Awaited<ReturnType<typeof invitationsToRepo>>["invitations"] = [];
+let more = false;
 try {
-  mine = await invitationsToRepo(services, owner, repo);
+  ({ invitations: mine, more } = await invitationsToRepo(services, owner, repo));
 } catch (e) {
-  if (!(e instanceof HttpError) || e.status >= 500) throw e;
+  if (!(e instanceof HttpError) || e.status !== 404) throw e;
 }
 const note = flash(Astro.url);
 const VERB: Record<RepoInvitation["role"], string> = { read: "read", triage: "triage issues in", write: "write to", maintain: "maintain", admin: "administer" };
-if (mine.length === 0 && note === null) Astro.response.status = 404;
+if (mine.length === 0 && note === null && !more) Astro.response.status = 404;
 ---
 <AuthSheet title={mine.length ? `Invitation to ${handle}` : "No invitation here"} pageTitle={`Invitation · ${handle}`}>
   {/* Every stop this page flashes is an expected outcome (the Tenant's 403, 404 and 410; anything
@@ -63,7 +65,7 @@ if (mine.length === 0 && note === null) Astro.response.status = 404;
   {note && <Flash variant={note.kind === "ok" ? "success" : "attention"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
   {mine.length === 0 ? (
     <>
-      <p>There's no pending invitation to <strong>{handle}</strong> for you or your agents. It may have expired (invitations last 7 days), been withdrawn, or been answered already.</p>
+      <p>{more ? <>No invitation to <strong>{handle}</strong> for you or your agents among the first 100 pending; yours may be past them.</> : <>There's no pending invitation to <strong>{handle}</strong> for you or your agents. It may have expired (invitations last 7 days), been withdrawn, or been answered already.</>}</p>
       <Button href={notificationsPath()} size="lg" block>Back to notifications</Button>
     </>
   ) : mine.map((i) => (
@@ -71,4 +73,5 @@ if (mine.length === 0 && note === null) Astro.response.status = 404;
       Sent <Time at={i.createdAt} />; it expires <Time at={i.expiresAt} format="long" />. Until it's accepted, {i.self ? "you have" : `${named(i.invitee)} has`} no access.
     </InvitationForm>
   ))}
+  {more && mine.length > 0 && <p class="auth-note">Only the first 100 pending invitations were read; others for you or your agents may be past them.</p>}
 </AuthSheet>

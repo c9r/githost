@@ -1679,6 +1679,18 @@ void describe("server rendering", () => {
     assert.match(page, /acceptance\/scout|scout/);
     assert.match(page, /limited to/);
     assert.match(page, /via team/);
+    // ada is an owner of acceptance: admin through the org, said as an owner.
+    assert.match(page, /as an owner of acceptance/);
+    // Not empty-repo's admin by the Tenant's say (403): its owner, and the cut said.
+    const cut = await (
+      await fetch(`${base}/acceptance/empty-repo/people`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(
+      cut,
+      /For now, only the repository.{1,6}s administrators see everyone else with a role here\./,
+    );
   });
 
   void test("Repositories lists the viewer's from repo's merged reads, with recent activity", async () => {
@@ -1695,6 +1707,17 @@ void describe("server rendering", () => {
     assert.match(page, /Your role: <\/span>admin/);
     assert.match(page, /Pushed <time/);
     assert.match(page, /Recent activity/);
+    // Sources the reads left out are said, not dropped, and aren't "No repositories yet".
+    const cut = await (
+      await fetch(`${base}/repos?after=c1.more`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(
+      cut,
+      /Repositories under 2 more accounts aren.{1,6}t included here\./,
+    );
+    assert.doesNotMatch(cut, /No repositories yet/);
   });
 
   void test("notification settings read and change the viewer's Inbox: devices, mutes, watches", async () => {
