@@ -38,6 +38,16 @@ function insertNotice(sql: SqlStorage, row: NoticeRow): boolean {
   return made.length > 0;
 }
 
+/** One notice, by its key. */
+function selectNotice(sql: SqlStorage, key: string): NoticeRow | undefined {
+  return sql
+    .exec<NoticeRow>(
+      "SELECT " + NOTICE_COLUMNS + " FROM Notice WHERE noticeKey = ?",
+      key,
+    )
+    .toArray()[0];
+}
+
 /** Drop what's past the newest MAX_NOTICES. */
 function pruneNotices(sql: SqlStorage): void {
   sql
@@ -72,5 +82,6 @@ export {
   insertNotice,
   noticeMigrations as migrations,
   pruneNotices,
+  selectNotice,
   selectNotices,
 };
