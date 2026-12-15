@@ -209,6 +209,8 @@ interface ReviewVal extends ReviewRef, Repo.Versioned {
   readonly body: string;
   /** The head the review was given against. */
   readonly commitOid: Repo.Oid;
+  /** That head's revision ("revision N"); null while pending, or for a head no revision recorded. */
+  readonly revision: number | null;
   /** null while pending. */
   readonly submittedAt: Repo.Millis | null;
   /** The accounts that handed the review on, in order, when it was given through a decision. */

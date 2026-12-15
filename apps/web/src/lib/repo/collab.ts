@@ -771,8 +771,7 @@ export function reviewOf(r: Pulls.ReviewVal, who: People): PullReview | null {
     state: r.state,
     commit_id: r.commitOid,
     submitted_at: iso(r.submittedAt),
-    // The revision a review was of isn't on ReviewVal.
-    revision: gap("pull-revision", 1),
+    revision: r.revision,
   };
 }
 
