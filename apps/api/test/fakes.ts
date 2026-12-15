@@ -783,6 +783,42 @@ async function fakeTenant(
 ): Promise<Answer> {
   // A grant and an invitation on the caller's seal, as the owner's Tenant makes them: a person
   // who holds no grant yet is invited instead (422 invite-them), as the Tenant answers.
+  // A repository's teams, two to the page: core (write), then docs (read).
+  const teams = /^\/reach\/repos\/\d+\/teams(\?.*)?$/.exec(s.path);
+  if (s.method === "GET" && teams !== null) {
+    const after = new URLSearchParams(teams[1] ?? "").get("after");
+    return after === "3"
+      ? {
+          status: 200,
+          body: {
+            teams: [
+              {
+                teamId: 4,
+                slug: "docs",
+                name: "Docs",
+                members: 1,
+                role: "read",
+              },
+            ],
+            next: null,
+          },
+        }
+      : {
+          status: 200,
+          body: {
+            teams: [
+              {
+                teamId: 3,
+                slug: "core",
+                name: "Core",
+                members: 2,
+                role: "write",
+              },
+            ],
+            next: 3,
+          },
+        };
+  }
   const grant = /^\/reach\/access\/\d+\/(\d+)$/.exec(s.path);
   if (s.method === "PUT" && grant !== null) {
     const id = Number(grant[1]);

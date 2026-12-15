@@ -562,3 +562,53 @@ describe("the lists gh reads", () => {
     expect(filtered.status).toBe(422);
   });
 });
+
+describe("a repository's teams", () => {
+  it("pages the org Tenant's grants as GitHub's teams, each with its permission", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const first = await call(w, "GET", "/api/v3/repos/acceptance/pin/teams", {
+      auth,
+    });
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body).toEqual([
+      expect.objectContaining({
+        slug: "core",
+        permission: "push",
+        permissions: expect.objectContaining({ push: true, maintain: false }),
+        members_count: 2,
+      }),
+    ]);
+    const link = first.headers.get("link") ?? "";
+    const next = /<([^>]+)>; rel="next"/.exec(link)?.[1];
+    expect(next).toBeDefined();
+    const second = await call(
+      w,
+      "GET",
+      new URL(next ?? "").pathname + new URL(next ?? "").search,
+      { auth },
+    );
+    expect(second.body).toEqual([
+      expect.objectContaining({ slug: "docs", permission: "pull" }),
+    ]);
+    expect(second.headers.get("link")).toBeNull();
+    const asked = w.sent.filter((s) => s.to === "tenant");
+    expect(asked.map((s) => s.path)).toEqual([
+      "/reach/repos/501/teams?after=0&limit=30",
+      "/reach/repos/501/teams?after=3&limit=30",
+    ]);
+  });
+
+  it("refuses a stranger and an unreadable cursor", async () => {
+    const w = fakeWorld();
+    const at = "/api/v3/repos/acceptance/pin/teams";
+    expect((await call(w, "GET", at)).status).toBe(401);
+    expect(
+      (
+        await call(w, "GET", at + "?cursor=bogus", {
+          auth: "Bearer " + w.accounts.person.token,
+        })
+      ).status,
+    ).toBe(422);
+  });
+});
