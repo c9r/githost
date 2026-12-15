@@ -77,8 +77,9 @@ function standingChanged(
 
 /**
  * A direct grant here was written (`role`) or withdrawn (null): tell the grantee's home which
- * repository and what role, in the caller's transaction, after `standingChanged`'s item for a grant
- * and before it for a withdrawal, so the home's sources and grants agree in outbox order.
+ * repository, what role and whether it's public here, in the caller's transaction, after
+ * `standingChanged`'s item for a grant and before it for a withdrawal, so the home's sources and
+ * grants agree in outbox order.
  */
 function grantChanged(
   context: Tenant.Context,
@@ -96,9 +97,31 @@ function grantChanged(
     home,
     role === null
       ? { kind: "ungranted", accountId, repoId }
-      : { kind: "granted", accountId, repoId, role },
+      : {
+          kind: "granted",
+          accountId,
+          repoId,
+          role,
+          public:
+            DirectorySql.selectRepo(context.sql, repoId)?.visibility ===
+            "public",
+        },
   );
   scheduleDelivery(context, home, now, 0);
+}
+
+/**
+ * A repository here became public or stopped being: each direct grant's home is told again, so it
+ * lists the grant to anyone signed in only while the repository is public. In the caller's
+ * (ingest's) transaction, after the visibility is written; one outbox item per grant, no calls.
+ */
+function visibilityChanged(
+  context: Tenant.Context,
+  repoId: number,
+  now: number,
+): void {
+  for (const g of ReachSql.repoGrants(context.sql, repoId))
+    grantChanged(context, repoId, g.accountId, g.role, now);
 }
 
 /**
@@ -267,8 +290,11 @@ function parseItem(v: unknown): Views.Item | null {
     case "granted": {
       const repoId: unknown = Reflect.get(v, "repoId");
       const role: unknown = Reflect.get(v, "role");
-      return isInt(repoId) && Reach.isRole(role)
-        ? { kind, accountId, repoId, role }
+      const isPublic: unknown = Reflect.get(v, "public");
+      return isInt(repoId) &&
+        Reach.isRole(role) &&
+        typeof isPublic === "boolean"
+        ? { kind, accountId, repoId, role, public: isPublic }
         : null;
     }
     case "ungranted": {
@@ -505,6 +531,7 @@ function receive(
             body.from,
             item.repoId,
             item.role,
+            item.public,
           );
           break;
         case "ungranted":
@@ -718,8 +745,9 @@ const AGENT_REPOS_WINDOW = 1_000;
  * Who reads an account's repositories here, and how much: an agent's (requireAgentReader: its
  * chain caps the roles, every one shows), or the person whose Tenant this is. A person's are for
  * anyone signed in: the person and their agents see every one, here and elsewhere; anyone else
- * sees only the ones here they can see themselves (`seen`, with their chain), and none elsewhere,
- * whose visibility and the viewer's rank there the home doesn't know. 404 for anyone else's.
+ * sees only the ones here they can see themselves (`seen`, with their chain), and of those
+ * elsewhere only the public ones (the home doesn't know who else reads a private one; a front
+ * re-checks each against what its viewer reads). 404 for anyone else's.
  */
 function reposReader(
   access: Tenant.ContextAccess,
@@ -727,25 +755,25 @@ function reposReader(
 ): {
   readonly chain: readonly number[];
   readonly seen: ReachSql.RankSql | null;
-  readonly elsewhere: boolean;
+  readonly elsewhere: "all" | "public";
 } {
   const tenant = access.context.entity;
   if (tenant.kind !== "User" || accountId !== tenant.tenantId)
     return {
       chain: requireAgentReader(access, accountId),
       seen: null,
-      elsewhere: true,
+      elsewhere: "all",
     };
   const viewer = TenantAuth.principalOf(access);
   if (TenantAuth.isInside(access, viewer))
-    return { chain: [], seen: null, elsewhere: true };
+    return { chain: [], seen: null, elsewhere: "all" };
   return {
     chain: [],
     seen: ReachSql.lowestRank([viewer.id, ...viewer.chain], {
       public: true,
       direct: true,
     }),
-    elsewhere: false,
+    elsewhere: "public",
   };
 }
 
@@ -784,11 +812,14 @@ function agentRepos(
       ? []
       : [{ repoId: r.repoId, tenantId, role, effective: true }];
   });
-  const elsewhere: Views.AgentRepo[] = reader.elsewhere
-    ? ViewsSql.selectGrants(sql, q.accountId, after, through, q.limit + 1).map(
-        (g) => ({ ...g, effective: false }),
-      )
-    : [];
+  const elsewhere: Views.AgentRepo[] = ViewsSql.selectGrants(
+    sql,
+    q.accountId,
+    after,
+    through,
+    q.limit + 1,
+    reader.elsewhere === "public",
+  ).map((g) => ({ ...g, effective: false }));
   const merged = [...home, ...elsewhere].sort((a, b) => a.repoId - b.repoId);
   const page = merged.slice(0, q.limit);
   const last = page.at(-1);
@@ -819,4 +850,5 @@ export {
   sources,
   standingChanged,
   uninvited,
+  visibilityChanged,
 };
