@@ -2627,51 +2627,54 @@ export class CiStore {
       }
     > = {};
     if (shas.length === 0) return { states: out };
+    // Rolled up in SQL, one row a commit and kind: a commit holds up to MAX_CHECKS_PER_SHA check
+    // runs and MAX_STATUSES_PER_SHA statuses, so the rows themselves never leave the database.
     const marks = shas.map(() => "?").join(",");
+    const BAD = "('failure', 'timed_out', 'action_required', 'cancelled')";
+    type Tally = {
+      sha: string;
+      total: number;
+      ok: number;
+      failing: number;
+      pending: number;
+    };
     const checks = this.sql
-      .exec<{ sha: string; status: string; conclusion: string | null }>(
-        `SELECT c.head_sha AS sha, c.status, c.conclusion FROM ci_checks c WHERE c.head_sha IN (${marks})
+      .exec<Tally>(
+        `SELECT c.head_sha AS sha, count(*) AS total,
+           sum(c.status = 'completed' AND c.conclusion = 'success') AS ok,
+           sum(c.status = 'completed' AND c.conclusion IN ${BAD}) AS failing,
+           sum(c.status != 'completed') AS pending
+         FROM ci_checks c WHERE c.head_sha IN (${marks})
          AND c.id = (SELECT MAX(id) FROM ci_checks d WHERE d.head_sha = c.head_sha AND d.name = c.name
-           AND (d.kind = 'check' OR d.attempt = (SELECT attempt FROM ci_runs WHERE id = d.run_id)))`,
+           AND (d.kind = 'check' OR d.attempt = (SELECT attempt FROM ci_runs WHERE id = d.run_id)))
+         GROUP BY c.head_sha`,
         ...shas,
       )
       .toArray();
     const statuses = this.sql
-      .exec<{ sha: string; state: string }>(
-        `SELECT s.sha, s.state FROM ci_statuses s WHERE s.sha IN (${marks})
-         AND s.id = (SELECT MAX(id) FROM ci_statuses t WHERE t.sha = s.sha AND t.context = s.context)`,
+      .exec<Tally>(
+        `SELECT s.sha, count(*) AS total,
+           sum(s.state = 'success') AS ok,
+           sum(s.state NOT IN ('success', 'pending')) AS failing,
+           sum(s.state = 'pending') AS pending
+         FROM ci_statuses s WHERE s.sha IN (${marks})
+         AND s.id = (SELECT MAX(id) FROM ci_statuses t WHERE t.sha = s.sha AND t.context = s.context)
+         GROUP BY s.sha`,
         ...shas,
       )
       .toArray();
-    const add = (sha: string, kind: "ok" | "bad" | "wait" | "other") => {
-      const o = (out[sha] ??= {
+    for (const t of [...checks, ...statuses]) {
+      const o = (out[t.sha] ??= {
         state: "neutral",
         total: 0,
         failing: 0,
         pending: 0,
       });
-      o.total++;
-      if (kind === "bad") o.failing++;
-      if (kind === "wait") o.pending++;
-      if (kind === "ok" && o.state === "neutral") o.state = "success";
-    };
-    const BAD = ["failure", "timed_out", "action_required", "cancelled"];
-    for (const c of checks)
-      add(
-        c.sha,
-        c.status !== "completed"
-          ? "wait"
-          : BAD.includes(c.conclusion ?? "")
-            ? "bad"
-            : c.conclusion === "success"
-              ? "ok"
-              : "other",
-      );
-    for (const s of statuses)
-      add(
-        s.sha,
-        s.state === "pending" ? "wait" : s.state === "success" ? "ok" : "bad",
-      );
+      o.total += t.total;
+      o.failing += t.failing;
+      o.pending += t.pending;
+      if (t.ok > 0) o.state = "success";
+    }
     for (const o of Object.values(out))
       if (o.failing > 0) o.state = "failure";
       else if (o.pending > 0) o.state = "pending";
