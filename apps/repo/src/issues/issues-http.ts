@@ -335,17 +335,7 @@ async function routeIssues(
       IssuesOps.mustIssue(access, number());
       const from = Parse.queryAfter(url);
       const limit = Parse.queryLimit(url, DEFAULT_LIMIT);
-      const items = IssuesSql.selectTimeline(
-        sql,
-        repoId,
-        number(),
-        from,
-        limit + 1,
-      );
-      return json({
-        items: items.slice(0, limit),
-        next: items.length > limit ? String(from + limit) : null,
-      });
+      return json(IssuesSql.selectTimeline(sql, repoId, number(), from, limit));
     }
     case "GET /issues/comments/:commentId(\\d+)": {
       await can(access, "issues:read");

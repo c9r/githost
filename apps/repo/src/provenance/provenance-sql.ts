@@ -194,4 +194,64 @@ function attachSessions(
 }
 
 export type { CommitPush, Via };
-export { attachSessions, recordCommits, recordRewrites, selectCommitPushes };
+/** Most sessions a pull request keeps (the gateway's MAX_PULL_SESSIONS); past it, none are added. */
+const MAX_PULL_SESSIONS = 20;
+
+/**
+ * Provenance for open pull requests: each of `pulls` keeps `urls` (a push's session option and its
+ * pack's trailers, or a session attached by API) as `agentId`'s, each URL once, at most
+ * MAX_PULL_SESSIONS per pull. Local rows only: a push's pulls are its branches' (each a few).
+ */
+function addPullSessions(
+  sql: SqlStorage,
+  pulls: readonly number[],
+  urls: readonly string[],
+  agentId: Repo.AccountId,
+  at: number,
+): void {
+  if (urls.length === 0) return;
+  for (const number of pulls)
+    for (const url of new Set(urls))
+      sql.exec(
+        "INSERT OR IGNORE INTO pull_sessions (number, session_id, agent_id, attached_at) " +
+          "SELECT ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM pull_sessions WHERE number = ?) < ?",
+        number,
+        url,
+        agentId,
+        at,
+        number,
+        MAX_PULL_SESSIONS,
+      );
+}
+
+/** Open pulls one attach adds its session to, at most: a head per commit, each a few bases. */
+const MAX_ATTACH_PULLS = 100;
+
+/** The open pull requests whose head (in this repository) is one of `oids`: an attach's. */
+function selectOpenPullsAt(
+  sql: SqlStorage,
+  repoId: number,
+  oids: readonly string[],
+): number[] {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT p.number FROM pulls p JOIN issues i ON i.number = p.number " +
+        "WHERE p.head_repo_id = ? AND p.head_oid IN (SELECT value FROM json_each(?)) AND i.state = 'open' " +
+        "ORDER BY p.number LIMIT ?",
+      repoId,
+      JSON.stringify(oids),
+      MAX_ATTACH_PULLS,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
+export {
+  MAX_PULL_SESSIONS,
+  addPullSessions,
+  selectOpenPullsAt,
+  attachSessions,
+  recordCommits,
+  recordRewrites,
+  selectCommitPushes,
+};
