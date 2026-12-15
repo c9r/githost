@@ -120,12 +120,6 @@ export const GAPS = {
       "the reach line's choice isn't sent with a comment on a ported page, so runner's default applies",
     closes: "collab-port (reach on repo's comment write) with runner-server",
   },
-  "org-description": {
-    missing: "an organization's description",
-    meanwhile: "an organization's page has no description under its name",
-    closes:
-      "plat-retire (a description on auth's Account profile, set by org owners)",
-  },
   "person-repos": {
     missing:
       "a person's direct grants at other Tenants, for a viewer other than the person: the home doesn't know whether that viewer reads those repositories",
