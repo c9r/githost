@@ -19,6 +19,16 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.webReadsAMembersRepositories,
     call: (a) => ReadsClient.repos(a, { cursor: null, limit: 30 }),
   },
+  webAsksWhoCanBeAssigned: {
+    f: F.webAsksWhoCanBeAssigned,
+    call: (a) =>
+      ReadsClient.assignable(a, {
+        owner: "kiosk-co",
+        name: "ledger",
+        q: "",
+        limit: 30,
+      }),
+  },
   aCursorOutsideTheWindow: {
     f: F.aCursorOutsideTheWindow,
     call: (a) =>

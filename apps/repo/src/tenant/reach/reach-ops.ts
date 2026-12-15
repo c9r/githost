@@ -27,6 +27,7 @@ import {
   type Member,
   type MemberRole,
   type PeopleAnswer,
+  type AssignableAnswer,
   type Person,
   type Role,
   type RoleAnswer,
@@ -593,6 +594,51 @@ function people(
   return { people: out, next: cursor };
 }
 
+/** Most assignable ids one read answers: what the directory's assignable() names in one query. */
+const MAX_ASSIGNABLE_IDS = 500;
+
+/**
+ * `GET /reach/assignable`: who an issue or pull request here may be assigned to, as GitHub has it:
+ * anyone the rule ranks write or above, and the org's members who can read it. Ids only, by id:
+ * the directory names them (one query), so no login is copied here. `more` when the scan stopped
+ * at MAX_ASSIGNABLE_IDS. The reader must see the repository.
+ */
+function assignable(
+  access: Tenant.ContextAccess,
+  repoId: number,
+): AssignableAnswer {
+  const context = access.context;
+  requireRepo(context, repoId);
+  const reader = TenantAuth.principalOf(access);
+  if (
+    ReachSql.rankOn(context.sql, repoId, reader.id, {
+      public: true,
+      direct: true,
+    }) === 0
+  )
+    refuse(404, "not-found", "No such repository here");
+  const ids: number[] = [];
+  const write = ReachSql.rankOf("write");
+  let cursor = 0;
+  for (;;) {
+    const page = ReachSql.candidates(context.sql, repoId, cursor, 100);
+    for (const id of page) {
+      cursor = id;
+      const rank = ReachSql.rankOn(context.sql, repoId, id, {
+        public: false,
+        direct: true,
+      });
+      // An organization is never assigned work, even its own repository's.
+      if (DirectorySql.selectAccount(context.sql, id)?.kind === "Organization")
+        continue;
+      const member = ReachSql.selectMember(context.sql, id) !== undefined;
+      if (rank >= write || (member && rank > 0)) ids.push(id);
+      if (ids.length === MAX_ASSIGNABLE_IDS) return { ids, more: true };
+    }
+    if (page.length < 100) return { ids, more: false };
+  }
+}
+
 // ---- invitations ----
 
 function toInvitation(r: ReachSql.InvitationRow): Invitation {
@@ -718,6 +764,7 @@ function accept(
 }
 
 export {
+  assignable,
   bulkAccess,
   roles,
   teamsWhich,

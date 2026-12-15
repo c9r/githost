@@ -42,6 +42,24 @@ const READS_FIXTURES = {
     },
     match: ["repos", "cursor"],
   } satisfies Fixture<null, Reads.ReposAnswer>,
+  webAsksWhoCanBeAssigned: {
+    name: "web asks who the org's repository can be assigned to, by login",
+    method: "GET",
+    route: "/reads/assignable",
+    path: "/reads/assignable?owner=kiosk-co&name=ledger&q=&limit=30",
+    object: null,
+    caller: front,
+    body: null,
+    status: 200,
+    answer: {
+      assignees: [
+        { id: ACCOUNTS.member, login: "lisa", type: "User" },
+        { id: ACCOUNTS.person, login: "mona", type: "User" },
+      ],
+      more: false,
+    },
+    match: ["assignees", "more"],
+  } satisfies Fixture<null, Reads.AssignableAnswer>,
   aCursorOutsideTheWindow: {
     name: "an events cursor outside the window is gone",
     method: "GET",
