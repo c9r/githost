@@ -42,6 +42,17 @@ interface RoleAnswer {
   readonly refs: readonly GrantScope[];
   /** Folders and files narrowing writes; empty when no grant narrows them. */
   readonly paths: readonly GrantScope[];
+  /**
+   * The principal's latest grant version when it's an agent homed in this Tenant (0 if never
+   * narrowed); null when it isn't, and the caller reads the agent's home with `GET /reach/grants/:accountId`.
+   */
+  readonly grantVersion: number | null;
+}
+
+/** `GET /reach/grants/:accountId`: an agent homed here, its latest grant version. 404 for any other account. */
+interface GrantVersionAnswer {
+  readonly accountId: number;
+  readonly version: number;
 }
 
 /** `POST /reach/members/which`: which of these accounts are the org's members, and which its owners. */
@@ -165,6 +176,7 @@ export type {
   RoleQuery,
   RoleAnswer,
   GrantScope,
+  GrantVersionAnswer,
   WhichBody,
   WhichAnswer,
   MemberPut,

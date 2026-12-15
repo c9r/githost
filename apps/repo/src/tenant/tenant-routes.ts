@@ -5,6 +5,10 @@
 // Issuers: `auth` is Account (construct, its stream, delete, list, which, usage) and the principal
 // seals fronts carry; `repo` is the repo Worker's own code (Repo, another Tenant, the merge).
 
+//
+// A route a principal calls may be acting for an agent, so its bound counts one read of the agent's
+// grant version at its home Tenant (`GET /reach/grants/:accountId`, system-design.md's claims; 401
+// grant-stale on an older seal). A Tenant that is the agent's home reads its own row instead.
 import { principal, service, type Route } from "../route-types.ts";
 
 const TENANT_ROUTES: readonly Route[] = [
@@ -23,7 +27,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/",
     accepts: [principal, service(["auth", "repo"], "tenant")],
-    subrequests: 0,
+    subrequests: 1,
     summary: "The entity.",
   },
   {
@@ -51,7 +55,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/directory/repos",
     accepts: [principal, service(["auth"], "list")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "Repositories by repoId ascending (?after=&limit=, ≤100): ranked for a principal, all of them for Account.",
   },
@@ -60,7 +64,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/directory/repos/by-name",
     accepts: [principal, service(["repo"], "resolve")],
-    subrequests: 0,
+    subrequests: 1,
     summary: "≤100 names to repositories, ranked for the principal.",
   },
   {
@@ -68,7 +72,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/directory/search",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Search the Tenant's repositories (?q=&cursor=&limit=), ranked.",
   },
   {
@@ -85,7 +89,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/directory/accounts/which",
     accepts: [principal, service(["repo"], "accounts")],
-    subrequests: 0,
+    subrequests: 1,
     summary: "≤100 account ids to their logins, kinds and names, for display.",
   },
   // reach
@@ -97,6 +101,15 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "{role, epoch} for ?repoId=&accountId=&chain= (≤8 ids): the lowest role over the principal and each link. 400 chain-too-long.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/grants/:accountId",
+    accepts: [service(["repo"], "authorize")],
+    subrequests: 0,
+    summary:
+      "An agent homed here: its latest grant version, so a Domain acting for it refuses an older seal (401 grant-stale). 404 for any other account.",
   },
   {
     aspect: "reach",
@@ -112,7 +125,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/reach/members",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "The org's members, paged (?after=&limit=).",
   },
   {
@@ -120,7 +133,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/members/:accountId",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
       "Add a member or change their role (an org owner). A demotion clears the member's source at their home in the request (1). Refuses last-owner and not-a-user.",
   },
@@ -129,7 +142,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/reach/members/:accountId",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
       "Remove a member (an org owner, or the member leaving), and their team memberships, in one transaction; their home's source is cleared in the request (1). Refuses last-owner.",
   },
@@ -138,7 +151,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/base",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "The org's base role (an org owner). Bumps the epoch.",
   },
   {
@@ -146,7 +159,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/reach/teams",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "The org's teams, paged.",
   },
   {
@@ -154,7 +167,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/teams/:teamId",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Create or rename a team (an org owner).",
   },
   {
@@ -162,7 +175,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/reach/teams/:teamId",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "Delete a team with its members and grants, in one transaction (an org owner).",
   },
@@ -171,7 +184,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/teams/:teamId/members/:accountId",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Add a team member, who must be an org member (not-a-member).",
   },
   {
@@ -179,7 +192,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/reach/teams/:teamId/members/:accountId",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
       "Remove a team member; their home's source is cleared in the request (1).",
   },
@@ -188,7 +201,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/teams/:teamId/grants/:repoId",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Grant a team a role on a repository (a repository admin).",
   },
   {
@@ -196,7 +209,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/reach/teams/:teamId/grants/:repoId",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Withdraw a team's grant. Bumps the epoch.",
   },
   {
@@ -204,7 +217,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/access/:repoId/:accountId",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "A direct grant (a repository admin). A non-member's grant is an outbox item to their home.",
   },
@@ -213,7 +226,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/reach/access/:repoId/:accountId",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
       "Withdraw a direct grant; a non-member's home is told in the request (1), so it's gone at once.",
   },
@@ -222,7 +235,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/reach/people",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Who reaches a repository, and how (?repoId=&after=&limit=).",
   },
   {
@@ -230,7 +243,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/reach/invitations",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "The Tenant's open invitations (an org owner or a repository admin sees theirs).",
   },
@@ -239,7 +252,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/reach/invitations",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "Invite (an org owner, or a repository admin for a repository). An outbox item tells the invitee's home.",
   },
@@ -248,7 +261,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/reach/invitations/:inviteId",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Revoke an invitation, or decline it as the invitee.",
   },
   {
@@ -256,7 +269,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/reach/invitations/:inviteId/accept",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "Accept as the invitee: the invitation goes and the membership or grant is written, in one transaction.",
   },
@@ -320,7 +333,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/feed/pull",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "One page ranked for the reader (?kind=&cursor=&limit=), scanning ≤2,000 rows, with the reader's (sig, epoch).",
   },
@@ -329,7 +342,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/feed/head",
     accepts: [principal, service(["repo"], "head")],
-    subrequests: 0,
+    subrequests: 1,
     summary: "(seq, at, epoch): what the merge's head cache holds.",
   },
   {
@@ -337,7 +350,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/feed/events",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "The home's own and pushed events, paged; 410 cursor-gone outside the window.",
   },
@@ -346,7 +359,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/feed/agents",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Per-agent activity counts, for the owner's agents page.",
   },
   // reviews
@@ -355,7 +368,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/reviews",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "Pull requests and issues (?filter=&state=&cursor=&limit=), ranked for the reader.",
   },
@@ -374,7 +387,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/views/hide",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Hide an item, at the reader's own home only.",
   },
   {
@@ -382,7 +395,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/views/sources",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "The orgs the home reads, with their (sig, epoch).",
   },
   {
@@ -390,7 +403,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/views/sources/:sourceId",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Record the (sig, epoch) a source answered, after a miss.",
   },
 ];

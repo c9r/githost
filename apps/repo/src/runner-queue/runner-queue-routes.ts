@@ -4,6 +4,10 @@
 // runner verify mints, meeting the notebook's five conditions. The fetch path makes no outside
 // call: moves go to the outbox, and only the alarm's drain sends them.
 
+//
+// A route a principal calls may be acting for an agent, so its bound counts one read of the agent's
+// grant version at its home Tenant (`GET /reach/grants/:accountId`, system-design.md's claims; 401
+// grant-stale on an older seal). A Tenant that is the agent's home reads its own row instead.
 import { principal, runner, service, type Route } from "../route-types.ts";
 
 const RUNNER_QUEUE_ROUTES: readonly Route[] = [
@@ -12,7 +16,7 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "Construct, when the owner registers the runner. 201, or 409 once constructed.",
   },
@@ -21,7 +25,7 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/",
     accepts: [principal, runner],
-    subrequests: 0,
+    subrequests: 1,
     summary: "The runner's view: the row, live sessions, folders, newest jobs.",
   },
   {
@@ -29,7 +33,7 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/revoke",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Revoke: the runner takes nothing more. Idempotent.",
   },
   {
@@ -37,7 +41,7 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/capacity",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary: "Set capacity (1 to MAX_CAPACITY).",
   },
   {
@@ -50,7 +54,7 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
       service(["auth"], "session"),
       service(["auth"], "wake"),
     ],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "Enqueue a job (dispatch, session start, wake, fresh, stop, retire); the agent's owner is checked against the row. Sends 'ready' on the channel.",
   },
