@@ -29,7 +29,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { codeGrant } from "../code/code-ops.ts";
-import * as EventsSql from "../events/events-sql.ts";
+import * as RecordEvent from "../events/record.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
@@ -39,6 +39,7 @@ import * as RefsSql from "../refs/refs-sql.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import { REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as RepoSql from "../repo/repo-sql.ts";
 import { Committer, type Row } from "./commit-wasm.ts";
 import * as Commits from "./commits.ts";
 
@@ -347,8 +348,11 @@ async function commitFiles(
           at,
         );
         PacksActor.enqueueSettle(context, taken, out.pack_bytes);
-        EventsSql.append(
-          sql,
+        // As a push records it (git-receive): pushed_at first, then the one recorder, which feeds
+        // the payer's Tenant (the push feed) and notify, not only the repository's own log.
+        RepoSql.setPushedAt(sql, at);
+        RecordEvent.event(
+          context,
           {
             type: "refs.pushed",
             actor,

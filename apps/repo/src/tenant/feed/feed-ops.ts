@@ -46,6 +46,11 @@ function itemOf(r: FeedSql.EventRow): Feed.Item {
       typeof payload === "object" && payload !== null && !Array.isArray(payload)
         ? Object.fromEntries(Object.entries(payload))
         : {},
+    subject:
+      r.subjectKind !== null && r.subjectId !== null
+        ? { kind: r.subjectKind, id: r.subjectId }
+        : null,
+    title: r.title,
   };
 }
 
@@ -76,6 +81,7 @@ function events(
     const rows = FeedSql.eventsPage(context.sql, {
       before,
       actorId: q.actorId,
+      repoId: q.repoId,
       rank,
       limit: STEP,
     });
@@ -91,22 +97,78 @@ function events(
   return { events: out, cursor: before === null ? null : String(before) };
 }
 
+/**
+ * The tail for the merge: the events after `after` the reader sees, oldest first, at most `limit`,
+ * scanning at most MAX_SCAN rows. `head` is the last row scanned (where the next tail resumes);
+ * `cursor` is non-null only when it stopped with more to read. A position below the window is 410
+ * `cursor-gone`: what was pruned in between is lost to this reader.
+ */
+function tail(
+  context: Tenant.Context,
+  reader: Directory.Reader,
+  q: {
+    readonly after: number;
+    readonly limit: number;
+    readonly actorId: number | null;
+    readonly repoId: number | null;
+  },
+  now: number,
+): { events: Feed.Item[]; cursor: string | null; head: number } {
+  if (q.after < FeedSql.selectLowSeq(context.sql) - 1)
+    throw new HttpError({
+      status: 410,
+      type: "cursor-gone",
+      message:
+        "Events after that position were pruned from the feed; start again from the newest.",
+    });
+  const rank = DirectoryOps.readerRank(reader);
+  const granted = DirectoryOps.readerGrants(reader, now);
+  const out: Feed.Item[] = [];
+  let head = q.after;
+  let scanned = 0;
+  while (scanned < MAX_SCAN) {
+    const rows = FeedSql.eventsAfter(context.sql, {
+      after: head,
+      actorId: q.actorId,
+      repoId: q.repoId,
+      rank,
+      limit: STEP,
+    });
+    for (const r of rows) {
+      scanned++;
+      head = r.seq;
+      if (DirectoryOps.readerSees(r, granted)) out.push(itemOf(r));
+      if (out.length === q.limit)
+        return { events: out, cursor: String(head), head };
+    }
+    if (rows.length < STEP) return { events: out, cursor: null, head };
+  }
+  return { events: out, cursor: String(head), head };
+}
+
 /** `GET /feed/head`: the newest event, and the Tenant's epoch: what the merge's head cache holds. */
 function head(context: Tenant.Context): Feed.Head {
   return { ...FeedSql.selectHead(context.sql), epoch: context.entity.epoch };
 }
 
 /**
- * `GET /feed/agents`: the owner's agents this Tenant holds (≤ MAX_AGENTS), each with its events
- * counted to AGENT_EVENTS_CAP and its latest event's time.
+ * `GET /feed/agents`: the owner's agents this Tenant holds (≤ MAX_AGENTS), or those among `ids`
+ * (≤ MAX_AGENTS; any other account is left out), each with its events counted to AGENT_EVENTS_CAP,
+ * its latest event's and latest push's times, and the repositories here it holds a grant on.
  */
-function agents(context: Tenant.Context): Feed.AgentsAnswer {
+function agents(
+  context: Tenant.Context,
+  ids: readonly number[] | null,
+): Feed.AgentsAnswer {
+  const owner = context.entity.tenantId;
+  const rows =
+    ids === null
+      ? DirectorySql.selectAgentsOf(context.sql, owner, MAX_AGENTS)
+      : DirectorySql.selectAccounts(context.sql, ids).filter(
+          (a) => a.kind === "Bot" && a.ownerId === owner,
+        );
   return {
-    agents: DirectorySql.selectAgentsOf(
-      context.sql,
-      context.entity.tenantId,
-      MAX_AGENTS,
-    ).map((a) => ({
+    agents: rows.map((a) => ({
       agentId: a.accountId,
       ...FeedSql.agentActivity(context.sql, a.accountId, AGENT_EVENTS_CAP),
     })),
@@ -203,6 +265,33 @@ async function pull(
       );
       return { repos: page.repos, cursor: page.next, ...ranked };
     }
+    case "recent": {
+      const page = DirectoryOps.listRepos(
+        context,
+        reader,
+        {
+          ownerId: null,
+          sort: "updated",
+          direction: "desc",
+          cursor: q.cursor,
+          limit: q.limit,
+        },
+        now,
+      );
+      return { repos: page.repos, cursor: page.next, ...ranked };
+    }
+    case "search": {
+      // By repo id: ids are global, so the merge orders every source's matches the same way.
+      const page = DirectoryOps.search(
+        context,
+        reader,
+        q.q ?? "",
+        q.cursor,
+        q.limit,
+        now,
+      );
+      return { repos: page.repos, cursor: page.cursor, ...ranked };
+    }
     case "reviews": {
       const filter = q.filter ?? "all";
       const page = ReviewsOps.list(
@@ -211,7 +300,9 @@ async function pull(
         {
           filter,
           state: q.state ?? "open",
-          repoId: null,
+          repoId: q.repoId,
+          kind: q.reviewKind,
+          q: q.q,
           cursor: q.cursor,
           limit: q.limit,
         },
@@ -226,15 +317,39 @@ async function pull(
       };
     }
     case "events": {
+      if (q.after !== null) {
+        const t = tail(
+          context,
+          reader,
+          {
+            after: q.after,
+            limit: q.limit,
+            actorId: q.actorId,
+            repoId: q.repoId,
+          },
+          now,
+        );
+        return { ...t, ...ranked };
+      }
       const page = events(
         context,
         reader,
-        { cursor: q.cursor, limit: q.limit, actorId: null },
+        {
+          cursor: q.cursor,
+          limit: q.limit,
+          actorId: q.actorId,
+          repoId: q.repoId,
+        },
         now,
       );
-      return { events: page.events, cursor: page.cursor, ...ranked };
+      return {
+        events: page.events,
+        cursor: page.cursor,
+        head: FeedSql.selectHead(context.sql).seq,
+        ...ranked,
+      };
     }
   }
 }
 
-export { agents, events, head, pull, signature };
+export { MAX_AGENTS, agents, events, head, pull, signature, tail };

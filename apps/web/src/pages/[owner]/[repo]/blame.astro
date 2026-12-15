@@ -77,7 +77,7 @@ const people = [...byWho.values()].sort((a, b) => b.lines - a.lines);
 // A commit's provenance shows where its lines first appear; later, its mark and subject alone.
 const seen = new Set<string>();
 ---
-<Layout title={`Blame ${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo }}>
+<Layout title={`Blame ${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo, openPulls: found.openPulls }}>
   <div class="stack">
     <RefBar repo={name} current={refs.find((r) => r.name === shownRef || refName(r.name) === shownRef)?.name ?? shownRef} ref={shownRef} branches={refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name))} tags={refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name))} defaultBranch={repo.defaultBranch} href={(r) => blamePath(name, r, path)} all={branchesPath(name)} allTags={tagsPath(name)} capped={capped} path={path} title />
     <section class="file" aria-label={`Blame of ${path}`}>

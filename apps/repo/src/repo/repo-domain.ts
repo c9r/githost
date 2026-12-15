@@ -15,12 +15,16 @@
 // - await the alarm's drain: one message at a time; requests interleave at each of its awaits.
 import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
+import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import { routeCi } from "../ci/ci-http.ts";
 import { routeProtection } from "../protection/protection-http.ts";
 import { routeDecisions } from "../decisions/decisions-http.ts";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
+import { routeRecord } from "../record/record-http.ts";
+import * as RecordSql from "../record/record-sql.ts";
 import { routeCode } from "../code/code-routes.ts";
+import { routePacks } from "../packs/jobs-routes.ts";
 import { ownsCommitsPath, routeCommits } from "../commits/commits-http.ts";
 import * as CiSql from "../ci/ci-sql.ts";
 import * as EventsSql from "../events/events-sql.ts";
@@ -76,6 +80,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...MergeSql.migrations,
   ...MergeQueueSql.migrations,
   ...DecisionsSql.migrations,
+  ...RecordSql.migrations,
   ...CiSql.migrations,
   ...StoredSql.migrations,
   ...ReplicationSql.migrations,
@@ -107,6 +112,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
         : routePulls(access, routing),
   "merge-queue": routeMergeQueue,
   decisions: routeDecisions,
+  record: routeRecord,
   // POST /commits is the commits aspect's; GET /commits/:oid/pulls is the pulls aspect's.
   commits: (access, routing) =>
     ownsCommitsPath(routing.request.method, routing.url.pathname)
@@ -115,6 +121,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   git: GitRoutes.routeGit,
   code: routeCode,
   ci: routeCi,
+  packs: routePacks,
   protection: routeProtection,
 };
 
@@ -199,9 +206,12 @@ class RepoDomain extends DurableObject<Env> {
     try {
       await QueueOps.drain<Repo.Context, Messages.Message>(context, {
         entity: "repo:r" + String(context.entity.repoId),
-        receive: Messages.receive,
+        ...QueueOps.drainBudget<Repo.Context, Messages.Message>(
+          ALARM_BUDGETS.RepoDomain,
+          Messages.policies,
+          Messages.receive,
+        ),
         policies: Messages.policies,
-        budgetLeft: () => Number.POSITIVE_INFINITY,
         retryAfter: (attempts, retry) =>
           Math.min(retry.baseMs * 2 ** Math.max(0, attempts - 1), retry.capMs),
       });

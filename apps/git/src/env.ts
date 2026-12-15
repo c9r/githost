@@ -10,6 +10,8 @@ export interface GitEnv {
   readonly RepoService: Fetcher;
   /** What hasn't verified, by IP: signed-out callers, and credentials auth hasn't vouched for yet. */
   readonly AnonLimiter: RateLimit;
+  /** A verified credential's own bucket, keyed by its seal-cache key (@githost/lib/shed). */
+  readonly CredentialLimiter: RateLimit;
   /** git's own Ed25519 ring, `[{kid, privateJwk}]`: it signs git's service claims. */
   readonly SERVICE_KEYS: string;
   readonly PRINCIPAL_PUBLIC_KEYS: string;

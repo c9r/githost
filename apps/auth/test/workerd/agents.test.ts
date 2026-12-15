@@ -234,8 +234,8 @@ describe("the acceptance interface's agents", () => {
       throw new Error("no agent");
     expect(id).toBeGreaterThanOrEqual(AGENT_IDS);
 
-    // The holder is a person in the directory, owning nothing; the org's Tenant was made with no
-    // owner, for the battery's repositories.
+    // The holder is a person in the directory; the org's Tenant, for the battery's repositories, was
+    // made with the holder as its first owner, so the holder never caps its agents' roles.
     const holder = await env.directory
       .prepare("SELECT id, type FROM accounts WHERE login_lc = ?")
       .bind("acceptance-agents")
@@ -245,8 +245,8 @@ describe("the acceptance interface's agents", () => {
     const tenant = (await sentTo(env.TenantDomain, "t1")).find(
       (s) => s.path === "/",
     );
-    expect(field(tenant?.body, "firstOwner")).toBeNull();
-    expect(field(tenant?.body, "ownerless")).toBe(true);
+    expect(field(tenant?.body, "firstOwner")).toBe(holder.id);
+    expect(field(tenant?.body, "ownerless")).toBeUndefined();
 
     // Its token verifies, as `acceptance-agents/<name>`.
     const verified = await env.AccountDomain.getByName(

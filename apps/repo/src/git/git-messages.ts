@@ -261,6 +261,9 @@ function parseReceiveCommit(body: unknown): ReceiveCommit {
     bypass: strings(body.bypass, "bypass"),
     scopes: scopes(body.scopes),
     outcome: outcome(body.outcome),
+    // Absent from an older RepoService: no session named.
+    session:
+      body.session === undefined ? null : nullableStr(body.session, "session"),
   };
 }
 

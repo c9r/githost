@@ -8,6 +8,10 @@ import { join } from "node:path";
 import { mint } from "@githost/auth/credential";
 import type * as Credential from "@githost/auth/credential";
 import { CREDENTIAL_FIXTURES } from "@githost/auth/fixtures/credential";
+import { ACCOUNT_FIXTURES } from "@githost/auth/fixtures/account";
+import { RUNNER_FIXTURES } from "@githost/auth/fixtures/runner";
+import type * as Runner from "@githost/auth/runner";
+import type * as Account from "@githost/auth/account";
 import type * as Service from "@githost/auth/service";
 import type { startWorkers } from "../../../../scripts/workers.ts";
 
@@ -40,6 +44,29 @@ function verified(): Credential.Verified {
   };
 }
 
+/** ada's Account as she reads it herself (GET /), from auth's fixture of the account itself. */
+function account(): Account.Val {
+  return {
+    ...ACCOUNT_FIXTURES.theAccountItselfSeesEverything.answer,
+    accountId: 101,
+    login: "ada",
+    name: "Ada Lovelace",
+    bio: "Writes the first programs.",
+    siteAdmin: true,
+    createdAt: Date.UTC(2026, 10, 1),
+  };
+}
+
+/** ada's one runner, r1 ("laptop"), from auth's fixture of a person reading one of theirs. */
+function runner(): Runner.View {
+  return {
+    ...RUNNER_FIXTURES.get.answer,
+    createdBy: 101,
+    createdAt: Date.UTC(2026, 10, 2),
+    lastUsedAt: Date.UTC(2026, 11, 9, 11, 0),
+  };
+}
+
 /** The stand-in auth Worker, answering `signIn` for the sign-in info. */
 export function mockAuth(signIn: Service.SignInInfo): WorkerOptions {
   return {
@@ -50,6 +77,8 @@ export function mockAuth(signIn: Service.SignInInfo): WorkerOptions {
         VERIFIED: { type: "text", value: JSON.stringify(verified()) },
         SIGN_IN: { type: "text", value: JSON.stringify(signIn) },
         TOKEN: { type: "text", value: TOKEN },
+        ACCOUNT: { type: "text", value: JSON.stringify(account()) },
+        RUNNER: { type: "text", value: JSON.stringify(runner()) },
         OPENED: {
           type: "text",
           value: JSON.stringify({

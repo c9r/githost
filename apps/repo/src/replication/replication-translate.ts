@@ -2,6 +2,7 @@
 // translated in the transaction that records it, into the Tenant's shapes (tenant/ingest/ingest.ts).
 // It reads only this repository's rows (the repository, an issue or pull request), never a call.
 import * as IssuesSql from "../issues/issues-sql.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Events from "../events/events.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Reviews from "../tenant/reviews/reviews.ts";
@@ -33,6 +34,26 @@ function facts(repo: Repo.Val): Outgoing {
   };
 }
 
+/** A pull request's own state as a review list shows it, as it stands now. */
+function pullOf(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+): Reviews.Pull | null {
+  const p = PullsSql.select(sql, repoId, number);
+  if (p === undefined) return null;
+  return {
+    baseRef: p.base.ref,
+    draft: p.draft,
+    reviewState: p.reviewState,
+    mergeable: p.mergeable,
+    waitingOn: { kind: p.waitingOn.kind, accounts: p.waitingOn.accounts },
+    additions: p.additions,
+    deletions: p.deletions,
+    changedFiles: p.changedFiles,
+  };
+}
+
 /** An issue or pull request as the Tenant's review index keeps it; removed once it's gone. */
 function review(sql: SqlStorage, repoId: number, number: number): Outgoing {
   const row = IssuesSql.selectRow(sql, number);
@@ -51,6 +72,8 @@ function review(sql: SqlStorage, repoId: number, number: number): Outgoing {
     authorId: row.authorId,
     involved: IssuesSql.selectAssignees(sql, number),
     updatedAt: row.updatedAt,
+    comments: row.comments,
+    pull: row.isPull !== 0 ? pullOf(sql, repoId, number) : null,
   };
   return { type: "review/upsert", entry };
 }
@@ -109,6 +132,11 @@ function translate(
     default:
       break;
   }
+  const number = Number(event.subject.id);
+  const about =
+    (event.subject.kind === "issue" || event.subject.kind === "pull") &&
+    Number.isSafeInteger(number) &&
+    number > 0;
   const feed: Outgoing = {
     type: "feed/event",
     repoId,
@@ -116,12 +144,10 @@ function translate(
     kind: event.type,
     payload: feedPayload(event.payload),
     involved: event.mentions ?? [],
+    subject: { kind: event.subject.kind, id: event.subject.id },
+    // The title as it stands at the event, so every row names what it's about.
+    title: about ? (IssuesSql.selectRow(sql, number)?.title ?? null) : null,
   };
-  const number = Number(event.subject.id);
-  const about =
-    (event.subject.kind === "issue" || event.subject.kind === "pull") &&
-    Number.isSafeInteger(number) &&
-    number > 0;
   if (about) return [feed, review(sql, repoId, number)];
   // A push moves pushedAt, which the Tenant's `pushed` order reads.
   return event.type === "refs.pushed" ? [feed, facts(repo)] : [feed];

@@ -14,10 +14,11 @@ import type { ListPage, Purpose } from "./engine.ts";
 import { readFramed } from "./engine-domain.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
 import { packKey, readEntries, readWhole } from "./packstore.ts";
+import { MAX_CONCAT } from "./routes.ts";
 import { PackConcat } from "./wire.ts";
 
-/** Most packs a streamed clone concatenates: RepoDomain plans a stream only up to this many. */
-export const MAX_CONCAT = 8;
+/** Most packs a streamed clone concatenates (the route table's, src/routes.ts). */
+export { MAX_CONCAT };
 /** Most keys one delete takes (R2's own limit for a batched delete). */
 export const MAX_DELETE = 1000;
 /** Most bytes one put stores: a server-side commit's pack (git's own push cap). */

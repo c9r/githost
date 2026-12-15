@@ -3,7 +3,12 @@
 // take a raw bearer (an account's credential, which auth's verify turns into a seal, or the
 // acceptance interface's ACCEPTANCE_TOKEN, which api checks itself) and turn it into service
 // claims. config's `limits.subrequests` for api is the most of these (resources.ts).
-import { maxSubrequests, raw, type Route } from "@githost/lib/route-table";
+import {
+  anonymous,
+  maxSubrequests,
+  raw,
+  type Route,
+} from "@githost/lib/route-table";
 
 /**
  * An authenticated caller's fixed calls before its route's own: the limiter (two when a cached seal
@@ -62,11 +67,415 @@ const ADMIN_ROUTES: readonly Route[] = [
   },
 ];
 
-const API_ROUTES: readonly Route[] = [...ACCEPTANCE_ROUTES, ...ADMIN_ROUTES];
+/**
+ * REST v3's reads. Each bound is the caller's (CALLER_CALLS) plus the @githost/rest function's own
+ * (its BOUNDS, repeated here as numbers: config reads this table, and must not reach rest's runtime
+ * code; test/routes.test.ts checks each against rest's BOUNDS). An anonymous caller makes one
+ * limiter call instead of the caller's three; signing S(api, reads) is local.
+ */
+const REST_ROUTES: readonly Route[] = [
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/users/:username",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "A person, an organization (as anyone sees it) or an owned agent (`owner/name`, its tree included): rest getUser (≤5).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/users/:agent/reach",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "?repo=owner/name: what a comment box shows about an agent, for the viewer on that repository (rest/reach-ops.ts). The repository and the agent by name (one directory batch), the agent's Account GET /session/reach with S(api, reach) (1), its owner's and creator's names with the repository's Tenant (one batch), the Tenant's POST /reach/roles for the viewer, the agent and its chain (1), and an issue goal's title (1). 401 anonymous; 404 an agent or repository the viewer can't read; 422 no repo.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/users/:username/repos",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The account's repositories the caller reaches, by name, Link-paged: rest userRepos (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/user/repos",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The repositories the caller reads, from repo's merged reads, Link-paged; [] for anonymous: rest accountRepos (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/user/orgs",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary: "The caller's organizations, Link-paged: rest userOrgs (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "An organization, with the caller's standing in it: rest getOrg (≤4).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/repos",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The organization's repositories the caller reaches, Link-paged: rest orgRepos (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/members",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "The organization's members (`?role=all|admin|member`), Link-paged: rest orgMembers (≤4).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/teams",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary: "The organization's teams, Link-paged: rest orgTeams (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The repository with the caller's permissions, ETag from its version (304 for If-None-Match); 301 to /repositories/:id for an old name: rest getRepo (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repositories/:id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The repository by id (where a moved repository's 301 points), ETag as by name: rest getRepoById (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{title, head, base, body?, draft?, maintainer_can_modify?}: a pull request from a branch of the repository, opened by the Repo object on the caller's seal: rest createPull (≤3). 201 with Location; 401 for anonymous; 422 invalid or a fork's head.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/check-runs",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{name, head_sha, status?, conclusion?, details_url?, external_id?, started_at?, completed_at?, output?}: a check run at a commit, its creator the caller: rest createCheckRun (≤3). 201 with Location; 422 for annotations (not stored yet).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/statuses/:sha",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{state, context?, description?, target_url?}: a commit status: rest createCommitStatus (≤3). 201.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/branches/:branch/protection",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "GitHub's classic rule on a branch or pattern, written whole, bypass logins as ids: rest putProtection (≤3). 422 for restrictions or an unknown login.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/branches/:branch/protection",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A branch's rule as Repo shows the caller: rest getProtection (≤3). 404 when it isn't protected.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/branches/:branch/protection",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Unprotect a branch: rest deleteProtection (≤2). 204; 404 when it isn't protected.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?state=&head=&base=&sort=&direction=&cursor=&per_page=: a page of pull requests as the caller sees them: rest listPulls (≤3). Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A pull request with its auto-merge and place in the queue: rest getPull (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{title?, body?, state?, maintainer_can_modify?}: a pull request edited on the caller's seal: rest editPull (≤3). 422 for a new base (not yet).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/merge",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{merge_method?, sha?, commit_title?, commit_message?}: a merge on the caller's seal: rest mergePull (≤2). {sha, merged, message}; 405 not mergeable, 409 the head moved.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{event?, body?, commit_id?, comments?}: a review, submitted or pending: rest createReview (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/comments",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A page of line comments, oldest first: rest listReviewComments (≤3). Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/comments",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{body, path, line, side?, start_line?, start_side?} or {body, in_reply_to}: a line comment or a reply: rest createReviewComment (≤3). 201 with Location.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/comments/:comment_id/replies",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{body}: a reply in the comment's thread, on its line: rest createReply (≤3). 201 with Location.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/queue",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{expected_head_oid?, jump?}: the pull into its base's merge queue (ours; GitHub's is GraphQL's): rest enqueuePull (≤3). 201 with the entry.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/merge-queue",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?branch=: a base's merge queue, its configuration and entries (ours): rest mergeQueue (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/issues",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{title, body?, assignees?, labels?, milestone?}: an issue, opened by the Repo object on the caller's seal, its assignees' logins (people and owner/name agents) read as ids: rest createIssue (≤3). 201 with Location; 401 for anonymous; 422 invalid or an unknown login.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/issues/:number",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "An issue as the caller sees it: rest getIssue (≤3). ETag and 304.",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo/issues/:number",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{title?, body?, state?, state_reason?, assignees?, labels?, milestone?}: an issue edited on the caller's seal: rest editIssue (≤3). 401 for anonymous; 422 invalid.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/comments",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{body}: a comment on an issue or pull request: rest createComment (≤3). 201 with Location; 401 for anonymous.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/reactions",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{content}: the caller's reaction to an issue: rest createReaction (≤3). 201; 422 for content GitHub doesn't name.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/issues/comments/:comment_id/reactions",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{content}: the caller's reaction to an issue comment: rest createReaction (≤3). 201; 422 for content GitHub doesn't name.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/labels",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, color?, description?}: a label, saved by the Repo object on the caller's seal: rest createLabel (≤2). 201 with Location.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/milestones",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{title, state?, description?, due_on?}: a milestone: rest createMilestone (≤3). 201 with Location.",
+  },
+];
+
+/**
+ * Making people, organizations and agents (rest/principals-ops.ts): GitHub Enterprise's admin
+ * routes for people and organizations, and ours for agents. auth decides who may.
+ */
+const PRINCIPAL_ROUTES: readonly Route[] = [
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/admin/users",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{login, name?}: a person, for a site administrator: auth's POST /service/accounts with S(api, create) on the caller's seal (1). 201.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/admin/users/:username/authorizations",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{scopes?, note?}: an impersonation token, a person's full token made at their Account object on the caller's seal (auth admits the person, an owner or a site administrator): the directory (1), Account POST /tokens (1). 201 with the token, once; 404 for no such login, 422 for an organization or an agent.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/admin/organizations",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{login, profile_name?, admin?}: an organization whose first owner is the caller: auth's POST /service/accounts (1). 201; 422 for an admin who isn't the caller.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/user/agents",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{name, display_name?}: an agent of the caller's, its token answered once: the caller's Account POST /agents (1). 201.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/orgs/:org/agents",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, display_name?}: an agent of the organization's: the org by login (1), its Account POST /agents on the caller's seal (1). 201.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/agents/:owner/:name/revoke",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Revoke an agent (and the agents it made): the owner by login (1), the agent on its owner (1), its POST /revoke (1).",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/agents/:owner/:name/restore",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Restore a revoked agent with a new token, answered once: the owner (1), the agent (1), its POST /restore (1).",
+  },
+];
+
+const API_ROUTES: readonly Route[] = [
+  ...ACCEPTANCE_ROUTES,
+  ...ADMIN_ROUTES,
+  ...REST_ROUTES,
+  ...PRINCIPAL_ROUTES,
+];
 
 /** api's `limits.subrequests`: its worst route. */
 function apiMaxSubrequests(): number {
   return maxSubrequests(API_ROUTES, []);
 }
 
-export { ACCEPTANCE_ROUTES, ADMIN_ROUTES, API_ROUTES, apiMaxSubrequests };
+export {
+  ACCEPTANCE_ROUTES,
+  ADMIN_ROUTES,
+  API_ROUTES,
+  PRINCIPAL_ROUTES,
+  REST_ROUTES,
+  apiMaxSubrequests,
+};

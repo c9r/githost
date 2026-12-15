@@ -1,30 +1,31 @@
 ---
-// One of an organization's runners, for its owners. Calls: the org, the runner.
+// One of an organization's runners, for its owners. Calls: the org (3), the runner and its
+// RunnerQueue (lib/account/runners.ts).
 import Flash from "../../../../../components/Flash.astro";
 import RunnerView from "../../../../../components/runners/RunnerView.astro";
 import ProfileLayout from "../../../../../layouts/ProfileLayout.astro";
-import { ApiError } from "../../../../../lib/api";
+import { HttpError } from "@githost/lib/http-error";
 import { runnersPath } from "../../../../../lib/format";
 import { orgTabs } from "../../../../../lib/nav";
-import { loadOrg } from "../../../../../lib/orgs";
+import { readOrg } from "../../../../../lib/account/orgs";
 import { flash } from "../../../../../lib/page";
-import { loadRunner, runnersPost } from "../../../../../lib/sessions";
+import { loadRunner, runnersPost } from "../../../../../lib/account/runners";
 
 const org = Astro.params.org!;
 const id = Astro.params.id!;
-const { api } = Astro.locals;
-const o = await loadOrg(api, org);
-if (!o || o.viewerRole !== "owner") return Astro.rewrite("/404");
+const { services } = Astro.locals;
+const o = await readOrg(services, org);
+if (o === null || o.viewerRole !== "owner") return Astro.rewrite("/404");
 const here = runnersPath(o.login, id);
 if (Astro.request.method === "POST") {
-  const r = await runnersPost(api, o.login, await Astro.request.formData());
+  const r = await runnersPost(services, o, runnersPath(o.login), await Astro.request.formData());
   if ("redirect" in r) return Astro.redirect(r.redirect, 303);
 }
 let runner;
 try {
-  runner = await loadRunner(api, o.login, id);
+  runner = await loadRunner(services, o, id);
 } catch (e) {
-  if (e instanceof ApiError && (e.status === 404 || e.status === 403)) return Astro.rewrite("/404");
+  if (e instanceof HttpError && (e.status === 404 || e.status === 403)) return Astro.rewrite("/404");
   throw e;
 }
 const note = flash(Astro.url);

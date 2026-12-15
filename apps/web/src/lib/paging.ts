@@ -294,3 +294,55 @@ export function fromList<T>(
             : atLeast(before + l.items.length),
   };
 }
+
+/**
+ * Where a page of a list read forward by key starts (a Tenant's members or teams, by id): `after`,
+ * the key this page starts after (0 for the first), and `trail`, the `after` of each page before
+ * it but the first, so Previous can step back over keys the list can't read backward. Both are in
+ * the URL (`?after=`, `?trail=1,2`).
+ */
+export interface KeyAt {
+  after: number;
+  trail: number[];
+}
+
+/** The most pages back a trail keeps: past it, Previous goes back no further than its start. */
+const TRAIL_MAX = 200;
+
+export function keyAt(url: URL): KeyAt {
+  const after = intParam(url, "after") ?? 0;
+  const trail = (url.searchParams.get("trail") ?? "")
+    .split(",")
+    .filter((x) => /^\d{1,15}$/.test(x))
+    .map(Number)
+    .filter((n) => n > 0)
+    .slice(-TRAIL_MAX);
+  return { after, trail: after === 0 ? [] : trail };
+}
+
+/** The Previous and Next links of a page read by key (`next`: the key the next page starts after). */
+export function keyLinks(
+  url: URL,
+  at: KeyAt,
+  next: number | null,
+): { previous: string | undefined; next: string | undefined } {
+  const to = (after: number, trail: number[]): string => {
+    const u = new URL(url);
+    u.searchParams.delete("page");
+    if (after === 0) u.searchParams.delete("after");
+    else u.searchParams.set("after", String(after));
+    if (trail.length === 0) u.searchParams.delete("trail");
+    else u.searchParams.set("trail", trail.join(","));
+    return `${u.pathname}${u.search}`;
+  };
+  return {
+    previous:
+      at.after === 0
+        ? undefined
+        : to(at.trail.at(-1) ?? 0, at.trail.slice(0, -1)),
+    next:
+      next === null
+        ? undefined
+        : to(next, at.after === 0 ? [] : [...at.trail, at.after]),
+  };
+}

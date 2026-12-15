@@ -14,6 +14,7 @@ import * as Agents from "../agents/agents.ts";
 import * as AccountClient from "./account-client.ts";
 import * as AccountSql from "./account-sql.ts";
 import * as ConnectorSql from "../connector/connector-sql.ts";
+import * as CredentialSql from "../credential/credential-sql.ts";
 import { MAX_BIO, MAX_NAME } from "./account.ts";
 import {
   ACCEPTANCE_AGENTS,
@@ -100,6 +101,37 @@ function isPersonOwner(access: Account.ContextAccess): boolean {
     entity.type === "Bot" &&
     principal.id === entity.ownerId
   );
+}
+
+/**
+ * Is the caller a person who owns the organization that owns this agent? Its Tenant says (1 call);
+ * false at once for anything but an agent and a signed-in person other than its owner, so a check
+ * that settles nearer never pays for it.
+ */
+async function isOrgOwner(access: Account.ContextAccess): Promise<boolean> {
+  const { context } = access;
+  const { entity } = context;
+  const principal = principalOf(access);
+  if (
+    entity.type !== "Bot" ||
+    principal === undefined ||
+    principal.kind !== "user" ||
+    principal.id === entity.ownerId
+  )
+    return false;
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "members",
+    aud: ["repo"],
+    acting: { for: principal.id },
+    rid: access.rid,
+  });
+  const which = await TenantClient.membersWhich(
+    { TenantDomain: context.env.TenantDomain, token },
+    { tenantId: entity.ownerId },
+    { ids: [principal.id] },
+  );
+  return which.owners.includes(principal.id);
 }
 
 /**
@@ -362,22 +394,31 @@ function setProfile(
 }
 
 /**
- * End this account: revoked or retired, with every connection it gave an OAuth client and the tokens
- * those issued, in one transaction. verify and the token endpoint already refuse an ended account
- * at read time; this makes the end durable, so nothing that later reopens the account (a restore)
- * brings a client's connection back with it. The tree's POST /revoke and /retire come through here.
+ * End this account: revoked or retired, with its personal tokens and web sessions, every connection
+ * it gave an OAuth client and the tokens those issued, in one transaction. verify and the token
+ * endpoint already refuse an ended account at read time; this makes the end durable, so nothing that
+ * later reopens the account (a restore) brings a credential back with it. The tree's POST /revoke
+ * and /retire come through here.
  */
 function endAccount(
   context: Account.Context,
   end: { readonly revokedAt: number } | { readonly retiredAt: number },
   now: number,
 ): Account.Val {
-  context.entity = context.storage.transactionSync(() => {
-    ConnectorSql.revokeAll(context.sql, now);
-    return AccountSql.update(context.sql, {
-      accountId: context.entity.accountId,
-      ...end,
-    });
+  return context.storage.transactionSync(() => endAccountIn(context, end, now));
+}
+
+/** endAccount's writes, in the caller's transaction (one that also queues what the end owes). */
+function endAccountIn(
+  context: Account.Context,
+  end: { readonly revokedAt: number } | { readonly retiredAt: number },
+  now: number,
+): Account.Val {
+  CredentialSql.revokeAll(context.sql, context.entity.accountId, now);
+  ConnectorSql.revokeAll(context.sql, now);
+  context.entity = AccountSql.update(context.sql, {
+    accountId: context.entity.accountId,
+    ...end,
   });
   return context.entity;
 }
@@ -444,6 +485,8 @@ export {
   requireNotSession,
   constructExternal,
   endAccount,
+  endAccountIn,
+  isOrgOwner,
   isPersonOwner,
   isRecord,
   isSelf,
