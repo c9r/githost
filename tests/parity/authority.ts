@@ -366,7 +366,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1638",
       check:
         "Disabling auto-merge follows the base's merge rule, not only the enabler.",
-      system: "apps/repo/src/merge/merge-http.ts:138",
+      system: "apps/repo/src/merge/merge-http.ts:155",
       anchor:
         "const mayMerge = !MergeOps.autoMergeIsTheirs(access, acting, number);",
       status: "same",
@@ -463,7 +463,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/pulls/routes.ts:1171",
       check: "Merge routes check access before saying whether a pull exists.",
-      system: "apps/repo/src/merge/merge-http.ts:88",
+      system: "apps/repo/src/merge/merge-http.ts:105",
       anchor: 'if (pull === undefined) await allows(access, "pulls:read");',
       status: "same",
       how: "",
@@ -4831,9 +4831,10 @@ export const area: Area = {
       main: "apps/gateway/src/issues/http.ts:267",
       check:
         "Shared str/optStr/nullStr caps on every collab string field: issue, comment, pull, review and conversation bodies, dismissal message and commit_message at 65,536 chars; titles and commit_title 1,024 (issue-file title 256); line-comment path 4,096; commit_id 40; head/base 1,000.",
-      system: null,
-      status: "missing",
-      how: "Issue and issue-comment bodies are capped the same (apps/repo/src/issues/issues-ops.ts:72). Pulls: Weaker check at apps/repo/src/pulls/pulls-ops.ts:988: System caps title and pull/review/comment bodies (checkTitle/checkBody, MAX_BODY 65,536) and suggestion commit_message (10,000), but leaves uncapped: the dismissal message (parseDismissal pulls-parse.ts:172, dismissReview :1507), line-comment path and caller-supplied diffHunk (pulls-parse.ts:108,117; stored at pulls-ops.ts:989,995), and pending-comment bodies (addPendingComment :1278 / changePendingComment :1329 store them without checkBody). Main computed the diff hunk server-side. Consequence: unbounded strings stored in the Repo DO's SQL and events. Record files: Weaker. editIssue and promote refuse a resulting file over 64 KiB (record-writes.ts:433, :505), but POST /record/issues body (record-http.ts:381), POST /record/comments body (:400) and the promote child's body (:473) are uncapped. Those are bounded only by the 1 MiB commit cap (commits-ops.ts:112), 16x main's limit, and the text goes into the index.",
+      system: "apps/repo/src/issues/issues-parse.ts:44",
+      anchor: "function within<T extends string | null | undefined>(",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -4865,9 +4866,10 @@ export const area: Area = {
       main: "apps/gateway/src/issues/http.ts:284",
       check:
         "strList: assignees and labels lists in collab bodies (issues, PATCH /conversations/:subject, new issue files) are at most 100 entries of at most 100 characters each, checked before any lookup.",
-      system: null,
-      status: "missing",
-      how: "Database issues are as strong (apps/repo/src/issues/issues-ops.ts:288 caps the set at 10). Record files: Parse.optStrs puts no limit on count or length (issues-parse.ts:87), as used by POST /record/issues (record-http.ts:384) and PATCH /record/file (record-http.ts:206). Front-matter lists are bounded only by the 1 MiB commit cap.",
+      system: "apps/repo/src/record/record-http.ts:197",
+      anchor: "return v === null ? null : Parse.names(Parse.optStrs(v, field), field);",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -4876,9 +4878,10 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:981",
       check:
         "POST /labels and PATCH /labels/:name: name/new_name at most 100 characters, color at most 7, description at most 100.",
-      system: null,
-      status: "missing",
-      how: "System PUT /labels/:name (and REST POST /labels) checks only blank name and 6-hex color (issues-ops.ts:1138, :79); name and description length are unbounded (up to the request body), stored and returned on every issue that carries the label.",
+      system: "apps/repo/src/issues/issues-parse.ts:353",
+      anchor: "name: within(name, \"name\", MAX_NAME),",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -4899,9 +4902,10 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1078",
       check:
         "POST/PATCH /milestones: title at most 255 characters, description at most 65,536, due_on at most 40 characters and ISO 8601.",
-      system: null,
-      status: "missing",
-      how: "System parseMilestoneSave/saveMilestone check only a non-blank title and a unique title (issues-ops.ts:1263, :1266); title and description length are unbounded. dueOn is a millisecond integer (bounded).",
+      system: "apps/repo/src/issues/issues-parse.ts:373",
+      anchor: "title: within(optStr(b[\"title\"], \"title\"), \"title\", 255),",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -4921,7 +4925,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/issues/routes.ts:609",
       check: "PUT /issues/:n/lock: lock_reason at most 40 characters.",
-      system: "apps/repo/src/issues/issues-parse.ts:277",
+      system: "apps/repo/src/issues/issues-parse.ts:310",
       anchor: 'reason: optOneOf(LOCK_REASONS, b["reason"], "reason"),',
       status: "different",
       how: "System accepts only the four GitHub reasons (enum), stricter than a 40-character free string.",
@@ -4945,7 +4949,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:451",
       check:
         "Team @mentions in one text: at most 10 teams (rest ignored), each expanded to at most 50 readable members.",
-      system: "apps/repo/src/issues/issues-parse.ts:97",
+      system: "apps/repo/src/issues/issues-parse.ts:130",
       anchor:
         'return (optStrs(b["teams"], "teams") ?? []).slice(0, MAX_MENTION_TEAMS);',
       status: "same",
@@ -4981,7 +4985,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/http.ts:323",
       check:
         "List routes page at most 100 per page (per_page capped) and page at most 100,000.",
-      system: "apps/repo/src/issues/issues-parse.ts:142",
+      system: "apps/repo/src/issues/issues-parse.ts:175",
       anchor: "if (limit < 1 || limit > MAX_PAGE)",
       status: "different",
       how: "System uses cursors with limit 1..100 (over 100 refused): each read is at most 100 rows from an index seek, as strong.",
@@ -5191,7 +5195,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/http.ts:328",
       check:
         "List routes page at most 100 items per page (per_page capped; page ≤ 100000).",
-      system: "apps/repo/src/issues/issues-parse.ts:142",
+      system: "apps/repo/src/issues/issues-parse.ts:175",
       anchor: "if (limit < 1 || limit > MAX_PAGE)",
       status: "same",
       how: "",
@@ -5427,7 +5431,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:765",
       check:
         "PUT /pulls/:n/merge requires can(pulls:merge, target): write role, contents:write and pull_requests:write on a token, the base in the caller's merge ref scope.",
-      system: "apps/repo/src/merge/merge-http.ts:109",
+      system: "apps/repo/src/merge/merge-http.ts:126",
       anchor: 'const answer = await can(access, "pulls:merge", { ref });',
       status: "same",
       how: "",
@@ -5450,7 +5454,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/pulls/routes.ts:1598",
       check: "PUT /pulls/:n/auto-merge requires can(pulls:merge, target).",
-      system: "apps/repo/src/merge/merge-http.ts:129",
+      system: "apps/repo/src/merge/merge-http.ts:146",
       anchor: 'await can(access, "pulls:merge", { ref }),',
       status: "same",
       how: "",
@@ -5462,7 +5466,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1638",
       check:
         "DELETE /pulls/:n/auto-merge: only who enabled it, the pull's author, or can(pulls:merge, target) (write role, contents:write + pull_requests:write, base in merge ref scope).",
-      system: "apps/repo/src/merge/merge-http.ts:138",
+      system: "apps/repo/src/merge/merge-http.ts:155",
       anchor:
         "const mayMerge = !MergeOps.autoMergeIsTheirs(access, acting, number);",
       status: "same",
@@ -5567,7 +5571,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:766",
       check:
         "PUT /pulls/:n/merge requires can(pulls:merge, base ref): write role, token contents:write+pull_requests:write, base inside the caller's ref scopes.",
-      system: "apps/repo/src/merge/merge-http.ts:109",
+      system: "apps/repo/src/merge/merge-http.ts:126",
       anchor: 'const answer = await can(access, "pulls:merge", { ref });',
       status: "same",
       how: "",
@@ -5627,9 +5631,10 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:798",
       check:
         "PUT /pulls/:n/merge and PUT /pulls/:n/auto-merge cap commit_title at 1024 and commit_message at 65,536 characters (issues/http.ts str default); auto-merge stores them.",
-      system: null,
-      status: "missing",
-      how: "packages/rest/src/pulls.ts:355 (text()) and apps/repo/src/merge/merge-http.ts:32/52 (Parse.optStr) take any length, and apps/repo readBody (issues-http.ts:47) has no body cap: a merge commit message up to the request limit (~100 MB) goes into the commit, and PUT /auto-merge stores it in the Repo DO's SQL and its kept versions.",
+      system: "apps/repo/src/merge/merge-http.ts:33",
+      anchor: "commitTitle: Parse.within(",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -5867,7 +5872,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/pulls/routes.ts:1599",
       check: "PUT /pulls/:n/auto-merge requires can(pulls:merge) on the base.",
-      system: "apps/repo/src/merge/merge-http.ts:129",
+      system: "apps/repo/src/merge/merge-http.ts:146",
       anchor: 'await can(access, "pulls:merge", { ref }),',
       status: "same",
       how: "",
@@ -5891,7 +5896,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1641",
       check:
         "DELETE /pulls/:n/auto-merge: only its enabler, the pull's author, or someone with can(pulls:merge) on the base turns it off.",
-      system: "apps/repo/src/merge/merge-http.ts:138",
+      system: "apps/repo/src/merge/merge-http.ts:155",
       anchor:
         "const mayMerge = !MergeOps.autoMergeIsTheirs(access, acting, number);",
       status: "same",
@@ -6071,7 +6076,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/pulls/routes.ts:1570",
       check: "GET /pulls/:n/merge requires pulls:read.",
-      system: "apps/repo/src/merge/merge-http.ts:98",
+      system: "apps/repo/src/merge/merge-http.ts:115",
       anchor: 'const answer = await can(access, "pulls:read", { ref });',
       status: "same",
       how: "",
@@ -6418,9 +6423,10 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:221",
       check:
         "A new issue's title (POST /conversations) is at most 256 characters.",
-      system: null,
-      status: "missing",
-      how: "POST /record/issues takes the title as Parse.str with no length limit (record-http.ts:380). The only bound is commitFiles' 1 MiB of content (commits-ops.ts:112), so a title close to 1 MiB is written into the issue file, the index row and the commit message. That is a looser limit than main's 256.",
+      system: "apps/repo/src/record/record-http.ts:381",
+      anchor: "title: Parse.within(Parse.str(b[\"title\"], \"title\"), \"title\", 256),",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -6464,7 +6470,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:1029",
       check:
         "POST /conversations/:subject/promote: item is 1 to 1,024 characters and title at most 256 (routes.ts:1031).",
-      system: "apps/repo/src/record/record-http.ts:451",
+      system: "apps/repo/src/record/record-http.ts:460",
       anchor: 'if (item === "" || item.length > 1024)',
       status: "same",
       how: "",
