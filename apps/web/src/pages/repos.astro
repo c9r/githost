@@ -1,65 +1,65 @@
 ---
-// Every repository the viewer can read, most recently pushed first, and what happened lately
-// beside them. A row says what a person wants from a list of repositories: its name and their
-// access, who pushed last and where, and what's open for review.
+// Every repository the viewer can read, most recently updated first, a page at a time, and what
+// happened lately beside them. A row says what a person wants from a list of repositories: its name
+// and their access, and when it was last pushed (who pushed, where, and what's open for review wait
+// on repo's facts: gap repo-row-facts). On repo's merged reads (lib/account/repos.ts) and the
+// events feed (lib/events/read.ts), with the viewer's seal.
 import Blankslate from "../components/Blankslate.astro";
 import Button from "../components/Button.astro";
+import Count from "../components/Count.astro";
 import Icon from "../components/Icon.astro";
 import Label from "../components/Label.astro";
 import PageHeader from "../components/PageHeader.astro";
+import Pagination from "../components/Pagination.astro";
 import Time from "../components/Time.astro";
-import Who from "../components/Who.astro";
 import ActivityFeed from "../islands/ActivityFeed.tsx";
 import Layout from "../layouts/Layout.astro";
-import type { EventPage, Kind, RepoSummary } from "../lib/api";
-import { activityPath, plural, refName, repoPath, repoPullsPath } from "../lib/format";
+import { myRepos, readsKey } from "../lib/account/repos";
+import { eventsPage, type EventsPage } from "../lib/events/read";
+import { activityPath, repoPath } from "../lib/format";
+import { atLeast, exactly, keyAt, keyLinks } from "../lib/paging";
 
-const { api } = Astro.locals;
-const [repos, recent] = await Promise.all([
-  api.repos(),
-  api.events({ last: 8 }).catch((): EventPage => ({ events: [], cursor: "" })),
+const { services } = Astro.locals;
+const at = keyAt(Astro.url, readsKey);
+const none: EventsPage = { events: [], older: null, tail: null, omitted: 0 };
+const [page, recent] = await Promise.all([
+  myRepos(services, at.after),
+  eventsPage(services, { cursor: null, after: null, wait: 0, limit: 8 }).catch((): EventsPage => none),
 ]);
-const sorted = [...repos].sort((a: RepoSummary, b: RepoSummary) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt));
-const latest = recent.events.slice(-8);
-// The last pusher's kind isn't on the summary; the recent events often know it (a person keeps a round mark).
-const kinds = new Map<string, Kind>(recent.events.map((e) => [e.agent, e.kind]));
-const ROLE: Record<string, string> = { reader: "read", writer: "write", admin: "admin" };
+const repos = page.items;
+const links = keyLinks(Astro.url, at, page.next);
+// Exact on a lone first page; past it, what's been seen so far and one more.
+const count = at.after === null && page.next === null ? exactly(repos.length) : atLeast(repos.length + (page.next === null ? 0 : 1));
+const ROLE: Record<string, string> = { read: "read", triage: "triage", write: "write", maintain: "maintain", admin: "admin" };
 ---
 <Layout title="Repositories" section="repos">
-  <PageHeader title="Repositories">{repos.length > 0 && <Fragment slot="description">{plural(repos.length, "repository", "repositories")} you can see, most recently pushed first.</Fragment>}</PageHeader>
+  <PageHeader title="Repositories">{repos.length > 0 && <Fragment slot="description"><Count n={count} one="repository" many="repositories" why="Counted to this page: the rest are on the pages after it" /> you can see, most recently updated first.</Fragment>}</PageHeader>
   <div class="rp">
     <section aria-labelledby="repos-h" class="rp-main">
       <h2 id="repos-h" class="sr-only">All repositories</h2>
-      {sorted.length === 0 ? (
+      {repos.length === 0 ? (
         <Blankslate icon="repo" title="No repositories yet">A repository holds a project's files and their history. Create one here, or have an agent create one through the API with <code>POST /user/repos</code>.<Button slot="action" variant="primary" href="/new">New repository</Button></Blankslate>
       ) : (
         <ul class="rp-sheet">
-          {sorted.map((r) => (
+          {repos.map((r) => (
             <li class="rp-row">
               <span class="rp-icon"><Icon name="repo" /></span>
               <div class="rp-body">
-                <p class="rp-title"><a href={repoPath(r.name)}>{r.name}</a> <Label size="sm" title="Your role in this repository"><span class="sr-only">Your role: </span>{ROLE[r.role] ?? r.role}</Label></p>
+                <p class="rp-title"><a href={repoPath(r.name)}>{r.name}</a> {r.role !== null && <Label size="sm" title="Your role in this repository"><span class="sr-only">Your role: </span>{ROLE[r.role] ?? r.role}</Label>}</p>
                 <p class="rp-meta">
-                  {r.lastPush ? (
-                    <span class="rp-lead"><Who name={r.lastPush.agent} kind={kinds.get(r.lastPush.agent) ?? "agent"} size={16} /> <span>pushed to <span class="ref" title={r.lastPush.ref}><span class="ref-t">{refName(r.lastPush.ref)}</span></span></span> <Time at={r.lastPush.at} /></span>
-                  ) : <span>Nothing pushed yet</span>}
-                  {r.defaultBranch && r.lastPush && refName(r.defaultBranch) !== refName(r.lastPush.ref) && <span class="rp-dot">default <span class="ref" title={r.defaultBranch}><span class="ref-t">{refName(r.defaultBranch)}</span></span></span>}
-                  {r.refs > 1 && <span class="rp-dot">{plural(r.refs, "ref")}</span>}
+                  {r.pushedAt !== null ? <span>Pushed <Time at={r.pushedAt} /></span> : <span>Nothing pushed yet</span>}
+                  {r.defaultBranch !== null && r.pushedAt !== null && <span class="rp-dot">default <span class="ref" title={r.defaultBranch}><span class="ref-t">{r.defaultBranch.replace(/^refs\/heads\//, "")}</span></span></span>}
                 </p>
               </div>
-              <p class="rp-side">
-                {r.openReviews > 0
-                  ? <a class="rp-open" href={repoPullsPath(r.name)}><Icon name="git-pull-request" />{plural(r.openReviews, "open pull request")}</a>
-                  : <span class="rp-none">No open pull requests</span>}
-              </p>
             </li>
           ))}
         </ul>
       )}
+      <Pagination previous={links.previous} following={links.next} label="Repositories pages" />
     </section>
     <section aria-labelledby="recent-h" class="rp-recent">
       <div class="rp-recent-head"><h2 id="recent-h">Recent activity</h2><a href={activityPath()} class="rp-more">All activity</a></div>
-      <ActivityFeed initial={latest} cursor={recent.cursor} label="Latest events, newest first" empty="No activity yet." />
+      <ActivityFeed initial={recent.events} cursor={recent.tail ?? ""} label="Latest events, newest first" empty="No activity yet." />
     </section>
   </div>
 </Layout>

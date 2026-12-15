@@ -231,6 +231,14 @@ export const GAPS = {
       "a token lists at most 8 repositories by name, each read as the viewer may see it",
     closes: "plat-git (a batched visibility read on repo's reads)",
   },
+  "repo-row-facts": {
+    missing:
+      "a repository's last push (who and to which ref), its ref count and its open pull requests, on the directory's entry",
+    meanwhile:
+      "/repos rows say when a repository was last pushed, not who pushed or where, and no ref or pull request counts",
+    closes:
+      "plat-git (repo/facts into Directory.RepoEntry: lastPush, refs, openPulls)",
+  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }
