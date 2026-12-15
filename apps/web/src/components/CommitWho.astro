@@ -43,7 +43,7 @@ const linked = Astro.locals.me !== null;
   </span>
   {/* The commit's date right after whom it names, before the push, so it never reads as the push's
      (design-head, 2026-12-15: blame's order, "Rhea Moon · 21 d ago · pushed by builder-1"). */}
-  {when && <span class="cw-when" title={`Committed ${moment(at)}`}><Time at={at} /></span>}
+  {when && <span class="cw-when"><Time at={at} title={`Committed ${moment(at)}`} /></span>}
   {by && (
     <span class="cw-by" title={pushedTitle}>
       pushed by {linked ? <a href={profilePath(by)}>{by}</a> : by}{owner !== undefined && <> for {linked ? <a href={profilePath(owner)}>{owner}</a> : owner}</>}
