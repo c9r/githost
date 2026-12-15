@@ -28,7 +28,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import type { Miniflare } from "miniflare";
-import { makeKeys } from "../config/keys.ts";
+import { keysIn } from "../config/keys.ts";
 // By path, as config/keys.ts imports lib: the root package doesn't depend on @githost/lib.
 import { readPrivateRing } from "../packages/lib/src/claims-sign.ts";
 import {
@@ -53,7 +53,6 @@ import {
   systemRoles,
 } from "./system.ts";
 import { missingFrom } from "./prebuild.ts";
-import { vapidKeysIn } from "./vapid-keys.ts";
 import { ghLocalWorker, startWorkers } from "./workers.ts";
 
 const port = Number(env("PORT") ?? 8787);
@@ -230,7 +229,8 @@ log(`built (${since()})`);
 
 // ---- the Workers, web first, and the engine Worker's egress socket ----
 
-const keys = makeKeys();
+// Kept with the state: sessions, sealed secrets and push subscriptions outlast a restart on it.
+const keys = keysIn(join(state, "keys.json"));
 // Every var config fills with the local origin (PUBLIC_ORIGIN, mcp's MCP_ORIGIN) names the origin
 // this serve answers on, so the URLs the host hands out (a repository's clone url) reach it.
 const origin = `http://127.0.0.1:${String(port)}`;
@@ -278,16 +278,15 @@ for (const name of [
   if (v !== undefined) billing[name] = v;
 }
 vars.auth = { ...vars.auth, ...signIn, ...billing };
-// Web Push's VAPID pair (docs/selfhost/push.md): GITHOST_VAPID_KEYS if given, else one kept in the
-// state directory, so a device subscribed before a restart stays subscribed. repo signs with the
-// pair; api and web hand browsers its public half, so push reads as on.
-const vapidKeys =
-  env("GITHOST_VAPID_KEYS") ?? (await vapidKeysIn(join(state, "vapid.json")));
-const vapidPublicKey = (JSON.parse(vapidKeys) as { publicKey: string })
-  .publicKey;
-vars.repo = { ...vars.repo, VAPID_KEYS: vapidKeys };
-vars.api = { ...vars.api, VAPID_PUBLIC_KEY: vapidPublicKey };
-vars.web = { ...vars.web, VAPID_PUBLIC_KEY: vapidPublicKey };
+// Web Push's VAPID pair (docs/selfhost/push.md): GITHOST_VAPID_KEYS if given, else the one among
+// this run's keys. repo signs with the pair; api and web hand browsers its public half.
+const vapidKeys = env("GITHOST_VAPID_KEYS");
+if (vapidKeys !== undefined) {
+  const { publicKey } = JSON.parse(vapidKeys) as { publicKey: string };
+  vars.repo = { ...vars.repo, VAPID_KEYS: vapidKeys };
+  vars.api = { ...vars.api, VAPID_PUBLIC_KEY: publicKey };
+  vars.web = { ...vars.web, VAPID_PUBLIC_KEY: publicKey };
+}
 const projects = systemProjects({
   acceptanceToken: token,
   keys,

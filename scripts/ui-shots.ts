@@ -45,7 +45,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Browser, Page } from "playwright-core";
-import { freePort, serveDemo } from "./demo-served.ts";
+import { freePort, serveDemo, signIn } from "./demo-served.ts";
 import { findCommits, shots } from "./ui-pages.ts";
 import type { Seed, Shot } from "./ui-pages.ts";
 import { env } from "./env.ts";
@@ -697,7 +697,7 @@ try {
   const viewer =
     as === undefined
       ? seed.session
-      : await signIn(as[0] ?? "", as.slice(1).join(":"));
+      : await signIn(BASE, as[0] ?? "", as.slice(1).join(":"));
   const viewerCookie = `githost_session=${viewer}`;
   // --only narrows --readme and --changelog too: retake one page's pictures, keep the rest.
   const only = (s: Shot) => ONLY === undefined || ONLY.includes(s.id);
@@ -1453,22 +1453,6 @@ function writeReadme(dir: string, list: Shot[], sha: string, dirty: boolean) {
     join(dir, "index.md"),
     `# UI screenshots at githost ${sha.slice(0, 12)}${dirty ? " (with uncommitted apps/web changes)" : ""}\n\nTaken ${new Date().toISOString().slice(0, 16)}Z by \`scripts/ui-shots.ts\`: seeded with \`scripts/seed-system.ts\`, signed in as the seeded human administrator, each page whole, ${views.map(({ t, w }) => `${t === "dark" ? "night" : "day"} at ${w}`).join(", ")}. Each image says in its caption band what it is.\n\n| Page | URL | Shots |\n|---|---|---|\n${rows.join("\n")}\n`,
   );
-}
-
-/** `name`'s web session, signed in with a token. */
-async function signIn(name: string, token: string): Promise<string> {
-  const r = await fetch(`${BASE}/signin`, {
-    method: "POST",
-    headers: { origin: BASE },
-    body: new URLSearchParams({ name, token }),
-    redirect: "manual",
-  });
-  const session = /githost_session=([^;]+)/.exec(
-    r.headers.get("set-cookie") ?? "",
-  )?.[1];
-  if (session === undefined)
-    throw new Error(`${name} couldn't sign in: ${String(r.status)}`);
-  return session;
 }
 
 /** The search queue indexes atlas's main a little after the seed pushes; shoot search once it has. */
