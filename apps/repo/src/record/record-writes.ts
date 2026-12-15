@@ -121,7 +121,8 @@ function note(
       }
       // The blob the commit wrote: a write that follows, before the pass, names it as its base. The
       // commit has landed, so a file it names no blob for isn't noted (the pass indexes it), never
-      // a 500 for a write that happened.
+      // a 500 for a write that happened. Its row keeps the old blob until then, so a write based on
+      // it meanwhile is a 409, never a wrong merge.
       const oid = committed.blobs[f.path];
       if (oid === undefined) {
         console.warn(
