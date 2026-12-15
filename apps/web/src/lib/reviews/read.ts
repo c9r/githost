@@ -46,6 +46,8 @@ export interface ReviewsAsk {
   readonly repoId: number | null;
   /** Words every title holds (repo searches titles); null lists without searching. */
   readonly q: string | null;
+  /** Most recently updated first (the default), or open pull requests longest waiting first. */
+  readonly sort?: "updated" | "waiting" | undefined;
   readonly cursor: string | null;
   readonly limit: number;
 }
@@ -72,7 +74,12 @@ export function readReviews(
   return s.withSeal(async (on) => {
     const { reads } = await s.rest(on);
     s.budget.spend("repo reads reviews");
-    return ReadsClient.reviews(reads, ask);
+    // Repo's query leaves `sort` out for its default, rather than undefined.
+    const { sort, ...query } = ask;
+    return ReadsClient.reviews(
+      reads,
+      sort === undefined ? query : { ...query, sort },
+    );
   });
 }
 

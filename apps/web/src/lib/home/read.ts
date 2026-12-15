@@ -1,4 +1,4 @@
-// Home's reads: the open pull requests across every repository the viewer reads, the feed since
+// Home's reads: the open pull requests (longest waiting first) across every repository the viewer reads, the feed since
 // they last looked, and their feed marker, on repo's merged reads and the Inbox; the people and
 // repositories both name, from the directory in one batch each; and the conflicting paths of the
 // first few pull requests that conflict, from each one's merge box.
@@ -157,6 +157,7 @@ export async function readHome(s: Services): Promise<Home> {
       q: null,
       cursor: null,
       limit: HOME_PULLS,
+      sort: "waiting",
     }),
     readEvents(s, ask),
     feedSeen(s),
