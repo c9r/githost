@@ -57,6 +57,8 @@ interface Props {
   empty: string;
 }
 const { agents, total, previous, following, numbered, mints = false, at = {}, shown = null, here, tokensFor, manage = false, heading, showForm = false, formError = null, confirm = null, confirmLogin = null, empty } = Astro.props;
+// Revoked last, as main lists them; the rest in auth's order, by name (a stable sort).
+const rows = [...agents].sort((a, b) => Number(a.revoked) - Number(b.revoked));
 const target = manage ? agents.find((a) => a.login === confirmLogin) : undefined;
 // Where you are in the list stays through Revoke… and Restore… and their posts.
 const back = Object.keys(at).length > 0 ? `${here}?${new URLSearchParams(at)}` : here;
@@ -116,7 +118,7 @@ const QUIET_MS = 90 * 86_400_000;
       <p class="set-empty"><Icon name="cpu" /> No agents yet. {empty}</p>
     ) : (
       <ul class="set-rows" aria-labelledby="agents-h">
-        {agents.map((a) => (
+        {rows.map((a) => (
           <li class:list={["ap-item", { revoked: a.revoked }]}>
             <div class="set-row">
               <div class="set-who">
@@ -124,8 +126,11 @@ const QUIET_MS = 90 * 86_400_000;
                 <div class="set-row-main">
                   <p class="set-row-h"><a href={agentPath(a.login)} class="set-name">{a.login}</a>{a.name && <span class="ap-name"> {a.name}</span>} {a.revoked && <Label size="sm" variant="danger">revoked</Label>}</p>
                   <p class="set-row-d">
+                    {/* A revoked agent keeps its grants, so no count or activity reads as nothing: when it was created, as on main. */}
+                    {a.revoked ? (a.createdAt ? <>created <Time at={a.createdAt} format="date" /></> : null) : <>
                     {a.reposCount !== null && <><a href={`${agentPath(a.login)}?tab=repositories`}>{plural(a.reposCount, "repository", "repositories")}</a> · </>}
                     {a.activeAt !== null ? <>active <Time at={a.activeAt} /></> : a.pushedAt !== null ? <>last push <Time at={a.pushedAt} /></> : a.reposCount !== null ? (a.createdAt !== null && Date.now() - a.createdAt > QUIET_MS ? "not active in the last 90 days" : "no activity yet") : a.createdAt ? <>created <Time at={a.createdAt} /></> : null}
+                    </>}
                   </p>
                   {a.revoked && <p class="set-row-d">No token works, and none can be made, until it's restored.</p>}
                 </div>
