@@ -43,6 +43,38 @@ void describe("serve:system", () => {
     const health = await fetch(`http://127.0.0.1:${String(port)}/healthz`);
     strictEqual(health.status, 200);
     await health.text();
+    // The acceptance interface answers through the whole system: api, auth, and the directory's
+    // D1 as migrated at start.
+    const agent = await fetch(
+      `http://127.0.0.1:${String(port)}/acceptance/agents`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer t",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ name: "probe" }),
+      },
+    );
+    strictEqual(agent.status, 201, await agent.clone().text());
+    await agent.text();
+    const repo = await fetch(
+      `http://127.0.0.1:${String(port)}/acceptance/repos`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer t",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          name: "probe-repo",
+          writers: ["probe"],
+          readers: [],
+        }),
+      },
+    );
+    strictEqual(repo.status, 201, await repo.clone().text());
+    await repo.text();
     serve.kill("SIGTERM");
     strictEqual(await exited, 143);
     ok(state !== undefined && !existsSync(state), "its state is removed");
