@@ -6,7 +6,10 @@
     "./ids": "./src/ids.ts",
     "./etag": "./src/etag.ts",
     "./paging": "./src/paging.ts",
-    "./permissions": "./src/permissions.ts"
+    "./permissions": "./src/permissions.ts",
+    "./time": "./src/time.ts",
+    "./users": "./src/users.ts",
+    "./repos": "./src/repos.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
