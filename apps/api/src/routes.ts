@@ -3706,6 +3706,15 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
+    path: "/api/runner/ci/dispatches/:id/failed",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "Why the runner can't go on, {workflow?, reason}, told the Repo (1): that workflow's run, or everything the dispatch left unfinished, ends failed saying so: {failed}.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
     path: "/api/runner/ci/dispatches/:id/jobs/:jobId",
     accepts: [dispatch],
     subrequests: 1,
