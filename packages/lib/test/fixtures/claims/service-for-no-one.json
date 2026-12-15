@@ -1,0 +1,17 @@
+{
+  "self": "r7",
+  "now": 1800000000000,
+  "description": "repo's code calling a Domain for no one",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJyZXBvIiwia2lkIjoicmVwby10ZXN0LTEiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiZm9yIjpudWxsLCJraW5kIjoic2VydmljZSIsInB1cnBvc2UiOiJub3RpZnkifSwidiI6Mn0.naghveYXKlcbvaUmPP-6s0V98QejBXsFckkDSgeFTnNTo1iU2oZAYiPbigdeEzzerUYanSagzRR5yC6tHEgnCQ"
+  },
+  "expect": {
+    "outcome": "opened",
+    "iss": "repo",
+    "claims": {
+      "kind": "service",
+      "purpose": "notify",
+      "for": null
+    }
+  }
+}

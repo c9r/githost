@@ -1,0 +1,24 @@
+{
+  "self": "r7",
+  "now": 1800000000000,
+  "description": "A job's claims, repo's to state, living for the job (an hour here)",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAzNjAwMDAwLCJpc3MiOiJyZXBvIiwia2lkIjoicmVwby10ZXN0LTEiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiYXR0IjoxLCJqb2IiOjQsImtpbmQiOiJqb2IiLCJwZXJtcyI6eyJjb250ZW50cyI6InJlYWQiLCJpc3N1ZXMiOiJ3cml0ZSJ9LCJyIjoicjciLCJyZXBvIjoiYW5hL3NpdGUiLCJydW4iOjN9LCJ2IjoyfQ.j6Bz0eOfxgG5Zb_TDUqhicKaabVbF9iB0jokdt-zodv-BqsT9T3kMuctjw4Iq2bH4aLJASPr6R6gdxMGpyTvBg"
+  },
+  "expect": {
+    "outcome": "opened",
+    "iss": "repo",
+    "claims": {
+      "kind": "job",
+      "r": "r7",
+      "repo": "ana/site",
+      "run": 3,
+      "job": 4,
+      "att": 1,
+      "perms": {
+        "contents": "read",
+        "issues": "write"
+      }
+    }
+  }
+}

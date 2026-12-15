@@ -1,0 +1,13 @@
+{
+  "self": "r7",
+  "now": 1800000000000,
+  "description": "A principal's seal past its exp and the skew",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicjciXSwiZXhwIjoxNzk5OTk5OTQwMDAwLCJpc3MiOiJhdXRoIiwia2lkIjoiYXV0aC10ZXN0LTEiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiY2hhaW4iOltdLCJpZCI6MSwia2luZCI6InVzZXIiLCJsb2dpbiI6InJvb3QiLCJvd25lciI6bnVsbCwic2l0ZUFkbWluIjp0cnVlLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.w6O3ydkfmLE8YZKi4Iq4YnVmQwfKTgx6euTvrzRAMV15UMsDkgm9qEp5vL41yFv8e2Muuq7F1tn_jTLz2hHMDQ"
+  },
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "claims-expired"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "self": "r7",
+  "now": 1800000000000,
+  "description": "A user signed in with a session: a full credential, so token null, and a site admin",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJhdXRoIiwia2lkIjoiYXV0aC10ZXN0LTEiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiY2hhaW4iOltdLCJpZCI6MSwia2luZCI6InVzZXIiLCJsb2dpbiI6InJvb3QiLCJvd25lciI6bnVsbCwic2l0ZUFkbWluIjp0cnVlLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.q4Lsds5yJ1F9o461zHbYcCx3kgAcGQr1maCnFKGdnJ7s4fJM4gheUlk2q1MRFqUwyrT-xWHKts6EOnc4Ig20BQ"
+  },
+  "expect": {
+    "outcome": "opened",
+    "iss": "auth",
+    "claims": {
+      "kind": "user",
+      "id": 1,
+      "login": "root",
+      "owner": null,
+      "chain": [],
+      "token": null,
+      "siteAdmin": true
+    }
+  }
+}

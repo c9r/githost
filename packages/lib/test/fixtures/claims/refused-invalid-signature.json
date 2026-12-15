@@ -1,0 +1,13 @@
+{
+  "self": "r7",
+  "now": 1800000000000,
+  "description": "A principal's seal with its signature's last bytes changed",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJhdXRoIiwia2lkIjoiYXV0aC10ZXN0LTEiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiY2hhaW4iOltdLCJpZCI6MSwia2luZCI6InVzZXIiLCJsb2dpbiI6InJvb3QiLCJvd25lciI6bnVsbCwic2l0ZUFkbWluIjp0cnVlLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.q4Lsds5yJ1F9o461zHbYcCx3kgAcGQr1maCnFKGdnJ7s4fJM4gheUlk2q1MRFqUwyrT-xWHKts6EOnc4Ig20AA"
+  },
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "claims-invalid"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "self": "r7",
+  "now": 1800000000000,
+  "description": "A principal signed with auth's previous key, still listed during a rotation",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJhdXRoIiwia2lkIjoiYXV0aC10ZXN0LTAiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiY2hhaW4iOltdLCJpZCI6MSwia2luZCI6InVzZXIiLCJsb2dpbiI6InJvb3QiLCJvd25lciI6bnVsbCwic2l0ZUFkbWluIjp0cnVlLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.emhBK4j9HDkdpaN4wS3mHmu11mzanjFFkYmEqHEiNBPesv2v1fKe1-_9xHk0tdtA1yJt8yfctorB8sVH1QYdDw"
+  },
+  "expect": {
+    "outcome": "opened",
+    "iss": "auth",
+    "claims": {
+      "kind": "user",
+      "id": 1,
+      "login": "root",
+      "owner": null,
+      "chain": [],
+      "token": null,
+      "siteAdmin": true
+    }
+  }
+}

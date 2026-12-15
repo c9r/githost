@@ -1,0 +1,13 @@
+{
+  "self": "r7",
+  "now": 1800000000000,
+  "description": "Signed as auth with a key CLAIMS_ISSUERS doesn't list",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJhdXRoIiwia2lkIjoiYXV0aC11bmxpc3RlZCIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImlkIjoxLCJraW5kIjoidXNlciIsImxvZ2luIjoicm9vdCIsIm93bmVyIjpudWxsLCJzaXRlQWRtaW4iOnRydWUsInRva2VuIjpudWxsfSwidiI6Mn0.YhoMlCYx0DWftqOMJqmZIgJYh4k86vKWSmVIrfr5SLJy-FzA6aehLRprW7BoN2j1vBLpkERkZeD3tyJEtl98BA"
+  },
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "claims-issuer"
+  }
+}

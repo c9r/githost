@@ -1,0 +1,24 @@
+{
+  "self": "r7",
+  "now": 1800000000000,
+  "description": "An agent with a full-access token, in a session: token null",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJhdXRoIiwia2lkIjoiYXV0aC10ZXN0LTEiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiY2hhaW4iOls1XSwiaWQiOjEyLCJraW5kIjoiYWdlbnQiLCJsb2dpbiI6ImFuYS9oZWxwZXIiLCJvd25lciI6NSwic2Vzc2lvbiI6InNlc3MtMSIsInNpdGVBZG1pbiI6ZmFsc2UsInRva2VuIjpudWxsfSwidiI6Mn0.nXlkjvl3mVI7osBUf9fwxflLlHubDUHgiiLswEuVGMj2pZ-35m9a-0-yJDxnDMvwm8VKVelyGX3miMYExu0uBA"
+  },
+  "expect": {
+    "outcome": "opened",
+    "iss": "auth",
+    "claims": {
+      "kind": "agent",
+      "id": 12,
+      "login": "ana/helper",
+      "owner": 5,
+      "chain": [
+        5
+      ],
+      "token": null,
+      "siteAdmin": false,
+      "session": "sess-1"
+    }
+  }
+}
