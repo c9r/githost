@@ -26,7 +26,9 @@ The feed keeps 90 days ([Data retention](../selfhost/retention.md)), and its row
 cut to 280 characters (ending `…`), a nested object keeps what identifies it (`id`, `number`,
 `login`, `name`, `full_name`, `tag_name`, `title`, `state`, `merged`, `status`, `conclusion`,
 `url`, `reason`, `type`, `sha`, `ref`, `head_branch`, `head_sha`, `at`, and its own objects' so reduced), lists
-keep 5 items (the first four and the last), and `notify` keeps 20 participants and its subject. The whole payload is
+keep 5 items (the first four and the last), and `notify` keeps 20 participants and its subject. A comment's or review's
+text follows it: after an edit, the event that posted it has the new words, and after a delete, none. An
+edit's own event says that the text changed, never what it was. The whole payload is
 the repository's: `GET /api/v3/repos/:owner/:repo/events` has its newest 300 events of the last
 90 days, as GitHub's event list. An `after` older than the window gets `410`
 `{message, cursor, documentation_url}`: some events after it have expired. Read the current
