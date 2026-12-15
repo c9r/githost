@@ -540,6 +540,180 @@
           "pullRequestId": "PR_MjphY2NlcHRhbmNlL3ByLWdobXhvdHg0Y2I6NQ"
         }
       }
+    },
+    {
+      "operation": "RepositoryMilestoneList",
+      "sha256": "fe3e31b78b15918d",
+      "commands": [
+        "gh issue create",
+        "gh issue edit"
+      ],
+      "query": "query RepositoryMilestoneList($endCursor:String$name:String!$owner:String!$states:[MilestoneState!]!){repository(owner: $owner, name: $name){milestones(states: $states, first: 100, after: $endCursor){nodes{id,title},pageInfo{hasNextPage,endCursor}}}}",
+      "variables": {
+        "endCursor": null,
+        "name": "issue-ghmxovhqkz",
+        "owner": "acceptance",
+        "states": [
+          "OPEN"
+        ]
+      }
+    },
+    {
+      "operation": "RepositoryLabelList",
+      "sha256": "8e83cd4fc3916a8e",
+      "commands": [
+        "gh issue create",
+        "gh issue edit"
+      ],
+      "query": "query RepositoryLabelList($endCursor:String$name:String!$owner:String!){repository(owner: $owner, name: $name){labels(first: 100, orderBy: {field: NAME, direction: ASC}, after: $endCursor){nodes{id,name},pageInfo{hasNextPage,endCursor}}}}",
+      "variables": {
+        "endCursor": null,
+        "name": "issue-ghmxovhqkz",
+        "owner": "acceptance"
+      }
+    },
+    {
+      "operation": "ReplaceActorsForAssignable",
+      "sha256": "15597b61916c159b",
+      "commands": [
+        "gh issue create",
+        "gh issue edit"
+      ],
+      "query": "mutation ReplaceActorsForAssignable($input:ReplaceActorsForAssignableInput!){replaceActorsForAssignable(input: $input){__typename}}",
+      "variables": {
+        "input": {
+          "assignableId": "I_MTphY2NlcHRhbmNlL2lzc3VlLWdobXhvdmhxa3o6Mw",
+          "actorLogins": [
+            "acceptance-agents/igina-ghmxovhqkz"
+          ]
+        }
+      }
+    },
+    {
+      "operation": "IssueByNumber",
+      "sha256": "6c1f08773418037d",
+      "commands": [
+        "gh issue edit"
+      ],
+      "query": "query IssueByNumber($owner: String!, $repo: String!, $number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      hasIssuesEnabled\n      issue: issueOrPullRequest(number: $number) {\n        __typename\n        ...on Issue{id,number,title,body,url}\n        ...on PullRequest{id,number,title,body,url}\n      }\n    }\n  }",
+      "variables": {
+        "number": 1,
+        "owner": "acceptance",
+        "repo": "issue-ghmxovhqkz"
+      }
+    },
+    {
+      "operation": "IssueUpdate",
+      "sha256": "44c77177ce25d76c",
+      "commands": [
+        "gh issue edit"
+      ],
+      "query": "mutation IssueUpdate($input:UpdateIssueInput!){updateIssue(input: $input){__typename}}",
+      "variables": {
+        "input": {
+          "id": "I_MTphY2NlcHRhbmNlL2lzc3VlLWdobXhvdmhxa3o6MQ",
+          "title": "Edited",
+          "body": "Edited body"
+        }
+      }
+    },
+    {
+      "operation": "IssueByNumber",
+      "sha256": "aca03e8f6e41d2db",
+      "commands": [
+        "gh issue edit"
+      ],
+      "query": "query IssueByNumber($owner: String!, $repo: String!, $number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      hasIssuesEnabled\n      issue: issueOrPullRequest(number: $number) {\n        __typename\n        ...on Issue{id,number,title,body,url,assignedActors(first: 10) {nodes {...on User {id,login,name,__typename}...on Bot {id,login,__typename}},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},milestone{number,title,description,dueOn}}\n        ...on PullRequest{id,number,title,body,url,assignedActors(first: 10) {nodes {...on User {id,login,name,__typename}...on Bot {id,login,__typename}},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},milestone{number,title,description,dueOn}}\n      }\n    }\n  }",
+      "variables": {
+        "number": 1,
+        "owner": "acceptance",
+        "repo": "issue-ghmxovhqkz"
+      }
+    },
+    {
+      "operation": "LabelAdd",
+      "sha256": "d0294bc0f11b8ae4",
+      "commands": [
+        "gh issue edit"
+      ],
+      "query": "mutation LabelAdd($input:AddLabelsToLabelableInput!){addLabelsToLabelable(input: $input){__typename}}",
+      "variables": {
+        "input": {
+          "labelableId": "I_MTphY2NlcHRhbmNlL2lzc3VlLWdobXhvdmhxa3o6MQ",
+          "labelIds": [
+            "LA_MTphY2NlcHRhbmNlL2lzc3VlLWdobXhvdmhxa3o6YnVn"
+          ]
+        }
+      }
+    },
+    {
+      "operation": "LabelRemove",
+      "sha256": "18727b74c041ff23",
+      "commands": [
+        "gh issue edit"
+      ],
+      "query": "mutation LabelRemove($input:RemoveLabelsFromLabelableInput!){removeLabelsFromLabelable(input: $input){__typename}}",
+      "variables": {
+        "input": {
+          "labelableId": "I_MTphY2NlcHRhbmNlL2lzc3VlLWdobXhvdmhxa3o6MQ",
+          "labelIds": [
+            "LA_MTphY2NlcHRhbmNlL2lzc3VlLWdobXhvdmhxa3o6YnVn"
+          ]
+        }
+      }
+    },
+    {
+      "operation": "IssueByNumber",
+      "sha256": "34ff94dcef8318d8",
+      "commands": [
+        "gh issue comment"
+      ],
+      "query": "query IssueByNumber($owner: String!, $repo: String!, $number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      hasIssuesEnabled\n      issue: issueOrPullRequest(number: $number) {\n        __typename\n        ...on Issue{id,url,comments(first: 100) {nodes {id,author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}},url,viewerDidAuthor},pageInfo{hasNextPage,endCursor},totalCount}}\n        ...on PullRequest{id,url,comments(first: 100) {nodes {id,author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}},url,viewerDidAuthor},pageInfo{hasNextPage,endCursor},totalCount}}\n      }\n    }\n  }",
+      "variables": {
+        "number": 1,
+        "owner": "acceptance",
+        "repo": "issue-ghmxovhqkz"
+      }
+    },
+    {
+      "operation": "CommentUpdate",
+      "sha256": "07dd73b1200a3b5e",
+      "commands": [
+        "gh issue comment"
+      ],
+      "query": "mutation CommentUpdate($input:UpdateIssueCommentInput!){updateIssueComment(input: $input){issueComment{url}}}",
+      "variables": {
+        "input": {
+          "id": "IC_MTphY2NlcHRhbmNlL2lzc3VlLWdobXhvdmhxa3o6MQ",
+          "body": "Edited comment"
+        }
+      }
+    },
+    {
+      "operation": "IssueByNumber",
+      "sha256": "b723ca2320ec2de1",
+      "commands": [
+        "gh issue view"
+      ],
+      "query": "query IssueByNumber($owner: String!, $repo: String!, $number: Int!) {\n    repository(owner: $owner, name: $repo) {\n      hasIssuesEnabled\n      issue: issueOrPullRequest(number: $number) {\n        __typename\n        ...on Issue{comments(first: 100) {nodes {id,author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}},url,viewerDidAuthor},pageInfo{hasNextPage,endCursor},totalCount},id}\n        ...on PullRequest{comments(first: 100) {nodes {id,author{login,...on User{id,name}},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}},url,viewerDidAuthor},pageInfo{hasNextPage,endCursor},totalCount},id}\n      }\n    }\n  }",
+      "variables": {
+        "number": 1,
+        "owner": "acceptance",
+        "repo": "issue-ghmxovhqkz"
+      }
+    },
+    {
+      "operation": "CommentDelete",
+      "sha256": "9e30832b9bf03390",
+      "commands": [
+        "gh issue comment"
+      ],
+      "query": "mutation CommentDelete($input:DeleteIssueCommentInput!){deleteIssueComment(input: $input){clientMutationId}}",
+      "variables": {
+        "input": {
+          "id": "IC_MTphY2NlcHRhbmNlL2lzc3VlLWdobXhvdmhxa3o6MQ"
+        }
+      }
     }
   ],
   "rest": [
@@ -662,7 +836,9 @@
       "commands": [
         "gh api",
         "gh pr checks",
-        "gh pr merge"
+        "gh pr merge",
+        "gh issue create",
+        "gh issue edit"
       ]
     },
     {
@@ -753,6 +929,20 @@
     {
       "method": "GET",
       "path": "/repos/acceptance/pr-{R}/issues/{n}/comments",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/repos/acceptance/issue-{R}/labels",
+      "commands": [
+        "gh api"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/repos/acceptance/issue-{R}/milestones",
       "commands": [
         "gh api"
       ]

@@ -111,6 +111,28 @@ const ROLLUP: Ci.Rollup = {
   statuses: [],
   next: null,
 };
+const LABEL: Issues.LabelVal = {
+  repoId: PIN.id,
+  labelId: 4,
+  name: "bug",
+  color: "ff0000",
+  description: null,
+  isDefault: false,
+};
+const MILESTONE: Issues.MilestoneVal = {
+  repoId: PIN.id,
+  number: 1,
+  title: "m1",
+  description: null,
+  dueOn: null,
+  state: "open",
+  creator: MONA,
+  openIssues: 0,
+  closedIssues: 0,
+  createdAt: 0,
+  updatedAt: 0,
+  closedAt: null,
+};
 const VIEW: Pulls.View = {
   pull: PULL_VAL,
   reviews: { items: [REVIEW], next: null },
@@ -119,6 +141,12 @@ const VIEW: Pulls.View = {
   rollup: ROLLUP,
   required: ["build"],
 };
+
+/** A sent body's field, or undefined where it has none. */
+function fieldOf(body: unknown, k: string): unknown {
+  if (typeof body !== "object" || body === null) return undefined;
+  return Object.entries(body).find(([key]) => key === k)?.[1];
+}
 
 /** The Repo's answers GraphQL reads, beside the shared fakes'. */
 function graphqlRepo(s: Sent): Answer | undefined {
@@ -131,6 +159,51 @@ function graphqlRepo(s: Sent): Answer | undefined {
     };
   if (s.method === "GET" && path === "/issues/1")
     return { status: 200, body: ISSUE };
+  // A page, or with `q` the picker and its total.
+  const picker = new URLSearchParams(s.path.split("?")[1] ?? "").has("q");
+  if (s.method === "GET" && path === "/labels")
+    return {
+      status: 200,
+      body: picker
+        ? { items: [LABEL], total: 1 }
+        : { items: [LABEL], next: null },
+    };
+  if (s.method === "GET" && path === "/milestones")
+    return {
+      status: 200,
+      body: picker
+        ? { items: [MILESTONE], total: 1 }
+        : { items: [MILESTONE], next: null },
+    };
+  if (s.method === "PATCH" && /^\/issues\/\d+$/.test(path)) {
+    const title = fieldOf(s.body, "title");
+    const assignees = fieldOf(s.body, "assignees");
+    const milestone = fieldOf(s.body, "milestone");
+    const issue: Issues.Val = {
+      ...ISSUE,
+      title: typeof title === "string" ? title : ISSUE.title,
+      labels: fieldOf(s.body, "labels") === undefined ? ISSUE.labels : [LABEL],
+      assignees: Array.isArray(assignees)
+        ? assignees.filter((a) => typeof a === "number")
+        : ISSUE.assignees,
+      milestone:
+        milestone === undefined
+          ? ISSUE.milestone
+          : milestone === null
+            ? null
+            : MILESTONE,
+    };
+    return { status: 200, body: issue };
+  }
+  if (s.method === "POST" && /^\/issues\/\d+\/labels$/.test(path))
+    return { status: 200, body: { ...ISSUE, labels: [LABEL] } };
+  if (s.method === "PATCH" && path === "/issues/comments/" + COMMENT.commentId)
+    return {
+      status: 200,
+      body: { ...COMMENT, body: String(fieldOf(s.body, "body")) },
+    };
+  if (s.method === "DELETE" && path === "/issues/comments/" + COMMENT.commentId)
+    return { status: 204, body: null };
   if (s.method === "GET" && /^\/issues\/\d+\/comments$/.test(path))
     return { status: 200, body: { items: [COMMENT], next: null } };
   if (s.method === "GET" && path === pull + "/view")
@@ -223,12 +296,21 @@ function pinned(x: unknown): unknown {
     if (/^PR_/.test(x)) return PR_ID;
     if (/^I_/.test(x)) return ISSUE_ID;
     if (/^R_/.test(x)) return nodeId("Repository", PIN);
+    if (/^IC_/.test(x)) return nodeId("IssueComment", PIN, COMMENT.commentId);
+    if (/^LA_/.test(x)) return nodeId("Label", PIN, LABEL.name);
+    if (/^MI_/.test(x)) return nodeId("Milestone", PIN, MILESTONE.number);
     return x;
   }
   if (Array.isArray(x)) return x.map(pinned);
   if (typeof x === "object" && x !== null)
     return Object.fromEntries(
-      Object.entries(x).map(([k, v]) => [k, pinned(v)]),
+      Object.entries(x).map(([k, v]) => [
+        k,
+        // Logins gh resolved on the host it ran against: mona here.
+        (k === "actorLogins" || k === "userLogins") && Array.isArray(v)
+          ? v.map(() => "mona")
+          : pinned(v),
+      ]),
     );
   return x;
 }
@@ -593,6 +675,278 @@ describe("a fork head's repository", () => {
     );
     expect(JSON.stringify(r.body)).toContain("RESOURCE_LIMITS_EXCEEDED");
     expect(r.measured).toBe(0);
+  });
+});
+
+describe("labels, milestones and assignees (gh issue create and edit)", () => {
+  const LABEL_ID = nodeId("Label", PIN, LABEL.name);
+  const MILESTONE_ID = nodeId("Milestone", PIN, MILESTONE.number);
+  const MONA_ID = btoa("U_101").replace(/=+$/, "");
+  const repoCalls = (w: FakeWorld) =>
+    w.sent
+      .filter((s) => s.to === "repo" && s.path !== "/")
+      .map((s) => s.method + " " + s.path);
+
+  it("lists a repository's labels and milestones, one read each when the page is the whole list", async () => {
+    const w = world();
+    const r = await gql(
+      w,
+      '{ repository(owner:"acceptance",name:"pin"){ labels(first:100,orderBy:{field:NAME,direction:ASC}){ totalCount nodes{ id name } pageInfo{ hasNextPage } } milestones(states:[OPEN],first:100){ totalCount nodes{ id title } } } }',
+    );
+    expect(answerOf(r)).toEqual({
+      data: {
+        repository: {
+          labels: {
+            totalCount: 1,
+            nodes: [{ id: LABEL_ID, name: "bug" }],
+            pageInfo: { hasNextPage: false },
+          },
+          milestones: {
+            totalCount: 1,
+            nodes: [{ id: MILESTONE_ID, title: "m1" }],
+          },
+        },
+      },
+      errors: [],
+    });
+    expect(repoCalls(w)).toEqual([
+      "GET /labels?limit=100",
+      "GET /milestones?state=open&limit=100",
+    ]);
+    bounded(r);
+  });
+
+  it("reads the total from the picker past the first page, and only when asked", async () => {
+    const w = world();
+    const after = await gql(
+      w,
+      'query($a:String){ repository(owner:"acceptance",name:"pin"){ labels(first:10,after:$a){ totalCount } } }',
+      { a: btoa("L0:bug").replace(/=+$/, "") },
+    );
+    expect(answerOf(after).data).toEqual({
+      repository: { labels: { totalCount: 1 } },
+    });
+    expect(repoCalls(w)).toEqual([
+      "GET /labels?cursor=bug&limit=10",
+      "GET /labels?q=&limit=1",
+    ]);
+    bounded(after);
+  });
+
+  it("refuses an order other than by name", async () => {
+    const w = world();
+    const r = await gql(
+      w,
+      '{ repository(owner:"acceptance",name:"pin"){ labels(first:1,orderBy:{field:CREATED_AT,direction:ASC}){ nodes{ name } } } }',
+    );
+    expect(JSON.stringify(answerOf(r).errors)).toContain("ordered by name");
+    expect(repoCalls(w)).toEqual([]);
+  });
+
+  it("updates an issue in one PATCH: labels by name, assignees by account, the milestone by number", async () => {
+    const w = world();
+    const r = await gql(
+      w,
+      "mutation($i:UpdateIssueInput!){ updateIssue(input:$i){ issue{ title labels(first:10){ nodes{ name } } assignedActors(first:10){ nodes{ __typename ...on User{ login } } } milestone{ title } } } }",
+      {
+        i: {
+          id: ISSUE_ID,
+          title: "T2",
+          labelIds: [LABEL_ID],
+          assigneeIds: [MONA_ID],
+          milestoneId: MILESTONE_ID,
+        },
+      },
+    );
+    expect(answerOf(r)).toEqual({
+      data: {
+        updateIssue: {
+          issue: {
+            title: "T2",
+            labels: { nodes: [{ name: "bug" }] },
+            assignedActors: { nodes: [{ __typename: "User", login: "mona" }] },
+            milestone: { title: "m1" },
+          },
+        },
+      },
+      errors: [],
+    });
+    const patches = w.sent.filter(
+      (s) => s.to === "repo" && s.method === "PATCH",
+    );
+    expect(patches.map((s) => s.body)).toEqual([
+      { title: "T2", labels: ["bug"], assignees: [101], milestone: 1 },
+    ]);
+    bounded(r);
+  });
+
+  it("clears the milestone for a null milestoneId, and leaves out what isn't given", async () => {
+    const w = world();
+    const r = await gql(
+      w,
+      "mutation($id:ID!){ updateIssue(input:{id:$id,milestoneId:null}){ issue{ milestone{ title } } } }",
+      { id: ISSUE_ID },
+    );
+    expect(answerOf(r).errors).toEqual([]);
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo" && s.method === "PATCH")
+        .map((s) => s.body),
+    ).toEqual([{ milestone: null }]);
+    bounded(r);
+  });
+
+  it("refuses another repository's label, and an id that names no account, before any write", async () => {
+    const w = world();
+    const other = nodeId("Label", { ...PIN, id: 777, name: "other" }, "bug");
+    for (const i of [
+      { id: ISSUE_ID, labelIds: [other] },
+      { id: ISSUE_ID, assigneeIds: ["nope"] },
+    ]) {
+      const r = await gql(
+        w,
+        "mutation($i:UpdateIssueInput!){ updateIssue(input:$i){ clientMutationId } }",
+        { i },
+      );
+      expect(JSON.stringify(answerOf(r).errors)).toContain("NOT_FOUND");
+    }
+    expect(
+      w.sent.filter((s) => s.to === "repo" && s.method === "PATCH"),
+    ).toEqual([]);
+  });
+
+  it("edits and deletes a comment by its node id, one write each", async () => {
+    const w = world();
+    const id = nodeId("IssueComment", PIN, COMMENT.commentId);
+    const edit = await gql(
+      w,
+      'mutation($id:ID!){ updateIssueComment(input:{id:$id,body:"edited"}){ issueComment{ body url } } }',
+      { id },
+    );
+    expect(answerOf(edit).data).toEqual({
+      updateIssueComment: {
+        issueComment: {
+          body: "edited",
+          url:
+            "http://localhost:7800/acceptance/pin/issues/" +
+            String(COMMENT.issue) +
+            "#issuecomment-" +
+            String(COMMENT.commentId),
+        },
+      },
+    });
+    bounded(edit);
+    const del = await gql(
+      w,
+      'mutation($id:ID!){ deleteIssueComment(input:{id:$id,clientMutationId:"x"}){ clientMutationId } }',
+      { id },
+    );
+    expect(answerOf(del)).toEqual({
+      data: { deleteIssueComment: { clientMutationId: "x" } },
+      errors: [],
+    });
+    bounded(del);
+    expect(repoCalls(w)).toEqual([
+      "PATCH /issues/comments/" + String(COMMENT.commentId),
+      "DELETE /issues/comments/" + String(COMMENT.commentId),
+    ]);
+  });
+
+  it("adds labels in one write, and removes them by reading and replacing, one write however many", async () => {
+    const w = world();
+    const add = await gql(
+      w,
+      "mutation($id:ID!,$l:[ID!]!){ addLabelsToLabelable(input:{labelableId:$id,labelIds:$l}){ labelable{ __typename ...on Issue{ labels(first:10){ nodes{ name } } } } } }",
+      { id: ISSUE_ID, l: [LABEL_ID] },
+    );
+    expect(answerOf(add)).toEqual({
+      data: {
+        addLabelsToLabelable: {
+          labelable: {
+            __typename: "Issue",
+            labels: { nodes: [{ name: "bug" }] },
+          },
+        },
+      },
+      errors: [],
+    });
+    bounded(add);
+    const remove = await gql(
+      w,
+      "mutation($id:ID!,$l:[ID!]!){ removeLabelsFromLabelable(input:{labelableId:$id,labelIds:$l}){ __typename } }",
+      { id: ISSUE_ID, l: [LABEL_ID] },
+    );
+    expect(answerOf(remove).errors).toEqual([]);
+    bounded(remove);
+    expect(repoCalls(w)).toEqual([
+      "POST /issues/1/labels",
+      "GET /issues/1",
+      "PATCH /issues/1",
+    ]);
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo" && s.method === "PATCH")
+        .map((s) => s.body),
+    ).toEqual([
+      { labels: ISSUE.labels.map((l) => l.name).filter((n) => n !== "bug") },
+    ]);
+  });
+
+  it("replaces the assignees by login, a person's or an agent's owner/name, one directory batch and one write; refuses a login nobody has", async () => {
+    const w = world();
+    const r = await gql(
+      w,
+      'mutation($id:ID!){ replaceActorsForAssignable(input:{assignableId:$id,actorLogins:["mona","Acceptance-Agents/w"]}){ __typename } }',
+      { id: ISSUE_ID },
+    );
+    expect(answerOf(r).errors).toEqual([]);
+    bounded(r);
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo" && s.method === "PATCH")
+        .map((s) => s.body),
+    ).toEqual([{ assignees: [101, 2 ** 40 + 1] }]);
+    const none = await gql(
+      w,
+      'mutation($id:ID!){ replaceActorsForAssignable(input:{assignableId:$id,actorLogins:["nobody-here"]}){ __typename } }',
+      { id: ISSUE_ID },
+    );
+    expect(JSON.stringify(answerOf(none).errors)).toContain("nobody-here");
+    expect(
+      w.sent.filter((s) => s.to === "repo" && s.method === "PATCH"),
+    ).toHaveLength(1);
+  });
+
+  it("creates an issue with its assignees, labels and milestone in the one POST", async () => {
+    const w = world();
+    const r = await gql(
+      w,
+      "mutation($i:CreateIssueInput!){ createIssue(input:$i){ issue{ number } } }",
+      {
+        i: {
+          repositoryId: nodeId("Repository", PIN),
+          title: "meta",
+          labelIds: [LABEL_ID],
+          assigneeIds: [MONA_ID],
+          milestoneId: MILESTONE_ID,
+        },
+      },
+    );
+    expect(answerOf(r).errors).toEqual([]);
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo" && s.method === "POST")
+        .map((s) => s.body),
+    ).toEqual([
+      {
+        title: "meta",
+        body: "",
+        labels: ["bug"],
+        assignees: [101],
+        milestone: 1,
+      },
+    ]);
+    bounded(r);
   });
 });
 
