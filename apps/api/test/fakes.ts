@@ -612,9 +612,25 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
 async function fakeTenant(
   s: Sent,
   failures: { left: number },
+  granted: readonly number[] = [],
 ): Promise<Answer> {
-  // A grant and an invitation on the caller's seal, as the owner's Tenant makes them.
-  if (s.method === "PUT" && s.path.startsWith("/reach/access/"))
+  // A grant and an invitation on the caller's seal, as the owner's Tenant makes them: a person
+  // who holds no grant yet is invited instead (422 invite-them), as the Tenant answers.
+  const grant = /^\/reach\/access\/\d+\/(\d+)$/.exec(s.path);
+  if (s.method === "PUT" && grant !== null) {
+    const id = Number(grant[1]);
+    return id < 2 ** 40 && !granted.includes(id)
+      ? {
+          status: 422,
+          body: {
+            type: "invite-them",
+            message:
+              "A person gains access to a repository by accepting an invitation: invite them",
+          },
+        }
+      : { status: 204, body: null };
+  }
+  if (s.method === "DELETE" && grant !== null)
     return { status: 204, body: null };
   if (s.method === "POST" && s.path === "/reach/invitations")
     return {
@@ -794,9 +810,10 @@ const RECORD_PROJECTS = {
 async function fakeRepo(
   s: Sent,
   log: readonly Refs.AcceptanceLogEntry[],
+  hidden = false,
 ): Promise<Answer> {
   if (s.method === "GET" && s.path === "/")
-    return { status: 200, body: REPO_VIEW };
+    return hidden ? NOT_FOUND : { status: 200, body: REPO_VIEW };
   if (s.method === "GET" && s.path === "/issues/7")
     return { status: 200, body: { number: 7, title: "Write the plan" } };
   if (
@@ -1369,6 +1386,10 @@ interface FakeOptions {
   /** ACCEPTANCE_TOKEN; the pool's by default. */
   readonly acceptanceToken?: string | undefined;
   readonly anonAllow?: number | undefined;
+  /** People who already hold a direct grant on the repository (the Tenant changes theirs at once). */
+  readonly granted?: readonly number[] | undefined;
+  /** Whether the Repo hides the repository from the caller (its GET / answers 404). */
+  readonly hidden?: boolean | undefined;
   /** How many grant calls the Tenant fails (503) before it answers. */
   readonly grantFailures?: number | undefined;
   /** What an Account's POST /rate/charge says: refused, by which limit, or not (null, the default). */
@@ -1471,12 +1492,14 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
           fakeStub("tenant", name, sent, (s) =>
             s.path === "/reach/roles"
               ? fakeTenantRoles(s, options.reach ?? REACH_DEFAULT)
-              : fakeTenant(s, grantFailures),
+              : fakeTenant(s, grantFailures, options.granted),
           ),
       },
       RepoDomain: {
         getByName: (name: string) =>
-          fakeStub("repo", name, sent, (s) => fakeRepo(s, log)),
+          fakeStub("repo", name, sent, (s) =>
+            fakeRepo(s, log, options.hidden ?? false),
+          ),
       },
       directory: fakeDirectory(sent),
       AnonLimiter: anon,

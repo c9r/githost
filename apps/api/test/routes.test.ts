@@ -57,7 +57,7 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|PUT \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/activity|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/activity|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
     key,
   );
 
@@ -102,6 +102,12 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     R_ + "/collaborators/:username",
     PIN_ + "/collaborators/mona",
     { permission: "pull" },
+  ],
+  [
+    "DELETE",
+    R_ + "/collaborators/:username",
+    PIN_ + "/collaborators/mona",
+    undefined,
   ],
   ["GET", R_ + "/collaborators", PIN_ + "/collaborators", undefined],
   ["GET", R_ + "/activity", PIN_ + "/activity?direction=asc", undefined],
@@ -776,6 +782,8 @@ describe("each route's subrequest bound", () => {
         3 + Users.BOUNDS.putSiteAdmin,
       "PUT /api/v3/repos/:owner/:repo/collaborators/:username":
         3 + Collaborators.BOUNDS.putCollaborator,
+      "DELETE /api/v3/repos/:owner/:repo/collaborators/:username":
+        3 + Collaborators.BOUNDS.deleteCollaborator,
       "GET /api/v3/repos/:owner/:repo/collaborators":
         3 + Collaborators.BOUNDS.listCollaborators,
       "GET /api/v3/repos/:owner/:repo/activity":

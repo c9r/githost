@@ -48,6 +48,30 @@ describe("REST v3 repository and account writes", () => {
       name: "field-guide",
       visibility: "private",
     });
+    // As main: what says nothing is private, and the acceptance org's are always private.
+    const plain = await call(w, "POST", "/api/v3/user/repos", {
+      auth,
+      body: { name: "secrets" },
+    });
+    expect(plain.status).toBe(201);
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo-service" && s.path === "/repos")
+        .at(-1)?.body,
+    ).toMatchObject({ name: "secrets", visibility: "private" });
+    for (const body of [
+      { name: "open", visibility: "public" },
+      { name: "open", private: false },
+    ]) {
+      const open = await call(w, "POST", "/api/v3/orgs/acceptance/repos", {
+        auth,
+        body,
+      });
+      expect([open.status, open.body]).toMatchObject([
+        422,
+        { message: "acceptance repositories are always private" },
+      ]);
+    }
     const person = await call(w, "POST", "/api/v3/orgs/mona/repos", {
       auth,
       body: { name: "x" },
@@ -56,7 +80,7 @@ describe("REST v3 repository and account writes", () => {
     expect(
       w.sent.filter((s) => s.to === "repo-service" && s.path === "/repos")
         .length,
-    ).toBe(1);
+    ).toBe(2);
   });
 
   it("invites a person as a collaborator (201) and grants an agent at once (204)", async () => {
@@ -95,10 +119,36 @@ describe("REST v3 repository and account writes", () => {
         .filter((s) => s.to === "tenant")
         .map((s) => s.method + " " + s.path),
     ).toEqual([
+      "PUT /reach/access/501/101",
       "POST /reach/invitations",
       "PUT /reach/access/501/" + String(2 ** 40 + 1025),
       "PUT /reach/access/501/" + String(2 ** 40 + 1025),
     ]);
+  });
+
+  it("changes a person's grant at once, a demotion included, and withdraws it with DELETE", async () => {
+    const w = fakeWorld({ granted: [101] });
+    const auth = "Bearer " + w.accounts.person.token;
+    const demoted = await call(
+      w,
+      "PUT",
+      "/api/v3/repos/acceptance/pin/collaborators/mona",
+      { auth, body: { permission: "pull" } },
+    );
+    expect([demoted.status, demoted.body]).toEqual([204, null]);
+    const removed = await call(
+      w,
+      "DELETE",
+      "/api/v3/repos/acceptance/pin/collaborators/mona",
+      { auth },
+    );
+    expect([removed.status, removed.body]).toEqual([204, null]);
+    const tenant = w.sent.filter((s) => s.to === "tenant");
+    expect(tenant.map((s) => s.method + " " + s.path)).toEqual([
+      "PUT /reach/access/501/101",
+      "DELETE /reach/access/501/101",
+    ]);
+    expect(tenant[0]?.body).toMatchObject({ role: "read" });
   });
 
   it("changes the caller's profile and promotes a site administrator; refuses strangers 401", async () => {
@@ -167,6 +217,72 @@ describe("REST v3 repository and account writes", () => {
       "GET /refs/kept?ref=refs%2Fheads%2Ftopic&limit=30",
       "POST /refs/kept/41/restore",
     ]);
+  });
+});
+
+describe("an unknown login names no private repository", () => {
+  it("answers 422 to a caller who reads the repository, and a stranger the 404 a missing one gets", async () => {
+    for (const [hidden, status] of [
+      [false, 422],
+      [true, 404],
+    ] as const) {
+      const w = fakeWorld({ hidden });
+      const auth = "Bearer " + w.accounts.person.token;
+      const collaborator = await call(
+        w,
+        "PUT",
+        "/api/v3/repos/acceptance/pin/collaborators/nobody-here",
+        { auth, body: {} },
+      );
+      const protection = await call(
+        w,
+        "PUT",
+        "/api/v3/repos/acceptance/pin/branches/main/protection",
+        {
+          auth,
+          body: {
+            required_status_checks: null,
+            enforce_admins: false,
+            required_pull_request_reviews: {
+              bypass_pull_request_allowances: { users: ["nobody-here"] },
+            },
+            restrictions: null,
+          },
+        },
+      );
+      expect([collaborator.status, protection.status], String(hidden)).toEqual([
+        status,
+        status,
+      ]);
+      expect(w.sent.some((s) => s.to === "tenant")).toBe(false);
+    }
+  });
+});
+
+describe("branch protection's dismissal restrictions", () => {
+  it("refuses naming who may dismiss reviews 422, rather than dropping it; empty lists are GitHub's none", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const put = (dismissal: unknown) =>
+      call(w, "PUT", "/api/v3/repos/acceptance/pin/branches/main/protection", {
+        auth,
+        body: {
+          required_status_checks: null,
+          enforce_admins: false,
+          required_pull_request_reviews: {
+            dismissal_restrictions: dismissal,
+          },
+          restrictions: null,
+        },
+      });
+    for (const named of [{ users: ["mona"] }, { teams: ["core"] }]) {
+      const r = await put(named);
+      expect([r.status, r.body]).toMatchObject([
+        422,
+        { message: "dismissal_restrictions aren't supported" },
+      ]);
+    }
+    expect((await put({ users: [], teams: [] })).status).not.toBe(422);
   });
 });
 
