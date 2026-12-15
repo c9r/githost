@@ -91,7 +91,7 @@ const invites = view.invites;
 const teams = view.teams;
 // The add-a-team menu: the org's first 100 teams as suggestions; past them, any team's name typed.
 // Teams are an org's: a person's repository has none to add.
-const ownsOrg = manage && view.orgTeams !== null;
+const ownsOrg = manage && view.orgOwner;
 const orgTeams = view.orgTeams ?? [];
 const orgTeamsMore = view.orgTeamsMore;
 const links = keyLinks(Astro.url, at, view.next);
@@ -221,13 +221,12 @@ const writes = (p: Permission) => order[p] <= order.push;
       </section>
     )}
 
-    {view.hidden && view.orgTeams !== null && (
+    {view.hidden ? view.orgTeams !== null && (
       <section aria-labelledby="teams-h" class="set-sec">
         <div class="set-head"><h2 id="teams-h">Teams</h2></div>
         <div class="set-sheet"><p class="set-empty">For now, only the repository's administrators see which of {owner}'s teams have been granted it.</p></div>
       </section>
-    )}
-    {(teams.length > 0 || ownsOrg) && (
+    ) : (teams.length > 0 || ownsOrg) && (
       <section aria-labelledby="teams-h" class="set-sec">
         <div class="set-head">
           <h2 id="teams-h">Teams</h2>

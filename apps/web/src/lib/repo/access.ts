@@ -65,6 +65,8 @@ export interface AccessView {
   /** The org's teams not granted it yet, for the add menu; null when the owner isn't an org. */
   readonly orgTeams: { slug: string; name: string }[] | null;
   readonly orgTeamsMore: boolean;
+  /** The viewer owns the org: only its owners grant its teams, as on main. */
+  readonly orgOwner: boolean;
   readonly hidden: boolean;
 }
 
@@ -103,6 +105,8 @@ export async function accessView(
     s.budget.spend("tenant invitations");
     s.budget.spend("tenant repository teams");
     s.budget.spend("tenant teams");
+    s.budget.spend("tenant members which");
+    const viewer = s.viewerId;
     return Promise.all([
       // Direct grants and the owner, a page by login; the owner's row is the owner's, not a grant.
       Tenant.people(t, ref, {
@@ -115,9 +119,12 @@ export async function accessView(
       orNull(Tenant.repoTeams(t, ref, repoId)),
       // An org's teams, for the add menu; a person's Tenant has none and refuses.
       orNull(Tenant.teams(t, ref, { after: 0, limit: ORG_TEAMS })),
+      viewer === null
+        ? Promise.resolve(null)
+        : orNull(Tenant.membersWhich(t, ref, { ids: [viewer] })),
     ]);
   });
-  const [people, invitations, repoTeams, orgTeams] = read;
+  const [people, invitations, repoTeams, orgTeams, which] = read;
   const invites = invitations?.invitations ?? [];
   const direct = people.people.filter((p) =>
     p.sources.some((x) => x.kind === "direct"),
@@ -192,6 +199,11 @@ export async function accessView(
             .filter((t) => !granted.has(t.slug))
             .map((t) => ({ slug: t.slug, name: t.name })),
     orgTeamsMore: orgTeams !== null && orgTeams.next !== null,
+    orgOwner:
+      orgTeams !== null &&
+      which !== null &&
+      s.viewerId !== null &&
+      which.owners.includes(s.viewerId),
     hidden: repoTeams === null,
   };
 }

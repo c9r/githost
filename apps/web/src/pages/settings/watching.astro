@@ -118,10 +118,10 @@ const words = (glob: string): string => {
                         </p>
                       </div>
                     </div>
-                    {/* A deleted repository's watch can't be ended there (its Repo answers 404); it goes
-                         when the repository's record is purged. */}
+                    {/* A deleted repository's watch can't be ended there (its Repo answers 404), and nothing
+                         ends it when the repository is purged yet (gap watch-purge). */}
                     {repo === null ? (
-                      <div class="set-row-side"><p class="set-row-d">Goes when the repository is purged</p></div>
+                      <div class="set-row-side"><p class="set-row-d">Its repository was deleted</p></div>
                     ) : (
                     <div class="set-row-side">
                       <form method="post" action={here}>
