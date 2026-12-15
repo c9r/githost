@@ -30,8 +30,9 @@ properties:
     items:
       type: string
   parent:
-    # The issue this one is part of: a path resolved like a Markdown link from this file
-    # (a leading / is the repository's root). Its children's states roll up to it.
+    # The issue this one is part of: a path resolved like a Markdown link from this file, or
+    # when nothing is there, from the repository's top (a leading / is always the top). Its
+    # children's states roll up to it.
     type: string
   due:
     # The date someone needs the work by (2026-12-20), not a plan for when it happens. An open

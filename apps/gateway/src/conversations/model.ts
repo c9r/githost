@@ -103,7 +103,7 @@ export type Event = {
 
 /** The issue a file subject names as its parent. */
 export type ParentRef = {
-  /** The parent key's value, resolved like a Markdown link from the file. */
+  /** The parent key's value, resolved like a Markdown link from the file, else from the top; as written when it's in neither place. */
   path: string;
   /** Whether the index holds an issue there; when it doesn't, the link dangles. */
   found: boolean;

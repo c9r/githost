@@ -42,8 +42,9 @@ What the front matter holds, and so the board's columns, is the issue folder's s
 `<issues folder>/schema.yaml`, plain [JSON Schema](https://json-schema.org/draft/2020-12) written
 as YAML. Without one, githost's default applies: `state` is one of `todo`, `doing`, `done` (the
 last is closed), `rank` is a number, `assignees` and `labels` are lists, and `parent` names the
-issue this one is part of (a path, resolved like a Markdown link from the file; a leading `/` is
-the repository's root, which is how an issue in one project names a parent in another). A parent's
+issue this one is part of (a path: resolved like a Markdown link from the file, and when nothing is
+there, as the same path from the repository's top, so `sweep.md` beside it and
+`projects/design/issues/sweep.md` from anywhere both work; a leading `/` is always the top). A parent's
 children roll up on its card. To change the columns,
 write the schema out and edit it:
 

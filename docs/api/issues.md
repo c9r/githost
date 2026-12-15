@@ -49,8 +49,9 @@ properties:
     items:
       type: string
   parent:
-    # The issue this one is part of: a path resolved like a Markdown link from this file
-    # (a leading / is the repository's root). Its children's states roll up to it.
+    # The issue this one is part of: a path resolved like a Markdown link from this file, or
+    # when nothing is there, from the repository's top (a leading / is always the top). Its
+    # children's states roll up to it.
     type: string
   due:
     # The date someone needs the work by (2026-12-20), not a plan for when it happens. An open
@@ -451,7 +452,11 @@ type Event = { kind: "closed" | "reopened" | "moved" | "reordered" | "labeled" |
 **Parents and children.** An issue names the issue it's part of with `parent:` (the schema's
 parent key; `x-githost: {parent: …}` renames it), resolved like a Markdown link from its file: from
 its folder, a leading `/` from the repository's root, `.` and `..` followed, a `#fragment`
-dropped. One parent, any depth; a child may live in any project's issue folder. Progress is
+dropped. When no issue is there, the same path is tried from the repository's top, so a path from
+the top works without the `/`; the link from the file wins when both exist. A parent in neither
+place is answered as written (`found: false`), never joined onto the file's folder. Children and
+progress follow the link from the file only, for now: a parent found only from the top shows on
+its child but doesn't count it among its children. One parent, any depth; a child may live in any project's issue folder. Progress is
 computed from the children, never written. A file subject's conversation also answers:
 
 ```ts

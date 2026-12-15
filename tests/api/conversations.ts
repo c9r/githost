@@ -1080,13 +1080,14 @@ export async function run(t: Helpers) {
       eq(
         a.parent,
         {
-          path: "issues/goal.md",
+          // Not found: the value as written (`parent: goal.md`), never joined onto the folder.
+          path: "goal.md",
           found: false,
           title: null,
           state: null,
           moved_to: "issues/the-goal.md",
         },
-        "parent not found, and where it went",
+        "parent not found, as written, and where it went",
       );
       const moved = (await family("issues/the-goal.md")).json;
       eq(
