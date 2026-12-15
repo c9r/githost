@@ -609,8 +609,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/transcripts/:session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 2,
-    summary: "A page of a session's transcript (R2).",
+    subrequests: 3,
+    summary:
+      "A page of a session's transcript (R2): the agent itself, its person owner, its chain (still a member, 1), or a site administrator (its own Account says so, 1).",
   },
   {
     aspect: "transcript",
