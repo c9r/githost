@@ -63,6 +63,7 @@ const note = refusal === null ? flash(Astro.url) : null;
 const asked = refusal?.offer?.archive ?? (refusal === null && q.get("confirm") === "restore" ? q.get("archive") : null);
 const confirming = canWrite && asked ? deletedRows.find((a) => a.name === asked) : undefined;
 const { branches, total, perPage } = list;
+const byName = list.order === "name";
 const pages = Math.max(1, Math.ceil(total / perPage));
 const at = (p: number) => (p === 1 ? branchesPath(name) : `${branchesPath(name)}?page=${p}`);
 const url = cloneUrl(repo.url, Astro.url.origin);
@@ -70,7 +71,7 @@ const base = list.default ? refName(list.default) : null;
 const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
 ---
 <Layout title={`Branches · ${name}`} repo={{ name, tab: "code", code: "branches", detail: repo }}>
-  <PageHeader title="Branches" named><Fragment slot="description">{plural(total, "branch", "branches")}{base && <> · default <span class="ref"><span class="ref-t">{base}</span></span></>}{pages > 1 && ` · page ${pageNo} of ${pages}`}</Fragment></PageHeader>
+  <PageHeader title="Branches" named><Fragment slot="description">{plural(total, "branch", "branches")}{base && <> · default <span class="ref"><span class="ref-t">{base}</span></span></>}{pages > 1 && ` · page ${pageNo} of ${pages}`}{byName && " · by name: too many to sort by latest commit"}</Fragment></PageHeader>
   <div class="stack">
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} {...(note.kind === "ok" ? {} : { title: "Not restored." })} focus>{note.text}</Flash>}
   {refusal && !refusal.field && <Flash variant="danger" title="Not restored." focus={refusal.offer === undefined}>{refusal.text}</Flash>}
@@ -91,7 +92,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
     <div class="empty stack"><p>No branches yet. A writer creates the first one by pushing:</p><pre class="cmd"><code>git push {url} HEAD:main</code></pre></div>
   ) : (
     <>
-      <DataTable caption="Branches, the default first, then the most recently committed" captionHidden>
+      <DataTable caption={byName ? "Branches, by name" : "Branches, the default first, then the most recently committed"} captionHidden>
         <thead>
           <tr>
             <th scope="col">Branch</th>

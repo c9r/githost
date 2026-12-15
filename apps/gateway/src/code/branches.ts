@@ -1,8 +1,8 @@
 // GitHub's branch list, one branch, and ref deletion over REST (`gh pr merge --delete-branch`
 // sends `DELETE …/git/refs/heads%2F<branch>`). Built by plat-gh for code (code-lead reviews).
 //
-// Subrequests, besides authorize(): the lists read the Repo DO's state once (refs, protection
-// from the policy authorize() already read); a deletion reads the state once and makes one ref
+// Subrequests, besides authorize(): a list reads one page of refs from the Repo DO (protection
+// from the policy authorize() already read); a deletion reads its ref and makes one ref
 // update, through the Repo DO's update(): the same compare-and-swap, acceptance log, events
 // and CI triggers as a git push that deletes the ref. Permission is the git push's: pushCheck()
 // (contents:write on that ref, with deletion's protection rules).
@@ -26,6 +26,7 @@ import type { KeptRow } from "../repo";
 import { ZERO_ID } from "../wire";
 
 const R = "/repos/:owner/:repo";
+const HEADS = "refs/heads/";
 
 const apiBase = (c: V3Ctx) =>
   `${c.origin}/api/v3/repos/${encodeURIComponent(routeRepo(c).owner)}/${encodeURIComponent(routeRepo(c).name)}`;
@@ -37,34 +38,41 @@ const branchOut = (c: V3Ctx, name: string, oid: string) => ({
   protected: isProtected(c, `refs/heads/${name}`),
 });
 
-/** `GET /repos/{o}/{r}/branches`: by name, paged (`per_page` ≤ 100); `protected=true|false` filters. */
+/**
+ * `GET /repos/{o}/{r}/branches`: by name, paged (`per_page` ≤ 100), one indexed read of a page
+ * and its total. `protected=true|false` filters: the policy's patterns go with the read, which
+ * scans at most REF_SCAN branches (x-githost-truncated: true when there were more).
+ */
 async function listBranches(c: V3Ctx): Promise<Response> {
   const p = paging(c.url);
-  const s = await c.repo.state();
   const want = c.url.searchParams.get("protected");
-  const all = s.refs
-    .filter((r) => r.name.startsWith("refs/heads/"))
-    .map((r) => branchOut(c, r.name.slice("refs/heads/".length), r.oid))
-    .filter((b) =>
-      want === "true" ? b.protected : want === "false" ? !b.protected : true,
-    )
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const from = (p.page - 1) * p.perPage;
-  return pageResponse(
+  const l = await c.repo.refsUnder({
+    prefix: HEADS,
+    limit: p.perPage,
+    offset: from,
+    desc: false,
+    only:
+      want === "true" || want === "false"
+        ? { patterns: c.policy?.protected ?? [], protected: want === "true" }
+        : null,
+  });
+  const res = pageResponse(
     c,
     p,
-    all.slice(from, from + p.perPage),
-    from + p.perPage < all.length,
-    all.length,
+    l.refs.map((r) => branchOut(c, r.name.slice(HEADS.length), r.oid)),
+    from + p.perPage < l.total,
+    l.total,
   );
+  if (l.truncated) res.headers.set("x-githost-truncated", "true");
+  return res;
 }
 
 /** `GET /repos/{o}/{r}/branches/{branch}` (the branch may hold slashes). */
 async function getBranch(c: V3Ctx): Promise<Response> {
   const name = param(c, "branch");
-  const s = await c.repo.state();
-  const ref = s.refs.find((r) => r.name === `refs/heads/${name}`);
-  if (ref === undefined) return ghError(404, "Branch not found");
+  const ref = await c.repo.ref(`${HEADS}${name}`);
+  if (ref === null) return ghError(404, "Branch not found");
   const self = `${apiBase(c)}/branches/${encodeURIComponent(name)}`;
   return ghJson({
     ...branchOut(c, name, ref.oid),
@@ -86,9 +94,8 @@ async function deleteRef(c: V3Ctx): Promise<Response> {
   if (!/^(heads|tags)\/./.test(rest))
     return ghError(422, "Reference does not exist");
   const ref = `refs/${rest}`;
-  const s = await c.repo.state();
-  const cur = s.refs.find((r) => r.name === ref);
-  if (cur === undefined) return ghError(422, "Reference does not exist");
+  const cur = await c.repo.ref(ref);
+  if (cur === null) return ghError(422, "Reference does not exist");
   const d = pushCheck({ ref, new: ZERO_ID }, c.auth as Authorized, undefined);
   // GitHub's message for a protected branch; our reason (which rule, what to do) as the hint.
   // A ref outside the caller's reach (a writer scoped to other refs) is a permission refusal: 403.
@@ -235,8 +242,7 @@ async function restoreArchived(c: V3Ctx): Promise<Response> {
   const [kept] = await c.repo.archivedPage(archive, null, 1);
   if (kept === undefined || kept.name !== archive)
     return ghError(404, "No such kept tip");
-  const s = await c.repo.state();
-  const old = s.refs.find((r) => r.name === target)?.oid ?? ZERO_ID;
+  const old = (await c.repo.ref(target))?.oid ?? ZERO_ID;
   if (old === kept.oid) return ghJson({ ref: target, sha: kept.oid });
   // Restoring elsewhere makes a new ref: over another existing one it would be a surprise.
   if (target !== k.ref && old !== ZERO_ID)
