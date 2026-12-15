@@ -1,7 +1,10 @@
-// The issues aspect: issues (and the issue part of every pull request), comments, labels,
-// milestones, reactions and the timeline. Its tables: issues, comments, labels, milestones,
-// issue_labels, issue_assignees, issue_events, reactions.
+// The issues aspect: issues (and the issue part of every pull request), their comments, labels,
+// milestones, assignees, reactions and timeline, and the repository's one number sequence (shared
+// by issues, pull requests and issue files). Its tables: issue_numbers, issues, labels,
+// issue_labels, milestones, issue_assignees, issue_mentions, issue_comments, reactions,
+// issue_events, issues_versions (migrations/issues).
 import type * as Repo from "../repo/repo.ts";
+import type { Role } from "../repo/actions.ts";
 
 const REACTIONS = [
   "+1",
@@ -15,14 +18,68 @@ const REACTIONS = [
 ] as const;
 type IssueReaction = (typeof REACTIONS)[number];
 
+/** GitHub's own caps: labels and assignees on one issue. They keep every write bounded. */
+const MAX_LABELS = 100;
+const MAX_ASSIGNEES = 10;
+/** Longest title (the gateway's 1024) and body (GitHub's 65536), in characters. */
+const MAX_TITLE = 1024;
+const MAX_BODY = 65_536;
+
 /** Counts per reaction, and the total. */
 interface IssueReactionCounts {
   readonly total: number;
   readonly counts: Readonly<Record<IssueReaction, number>>;
 }
 
+/** What a reaction is on: an issue, an issue comment, or a pull request's review comment. */
+type IssueReactionSubject = "issue" | "issue-comment" | "review-comment";
+
+/** One person's reaction, for GET …/reactions. */
+interface IssueReactionVal {
+  readonly subject: IssueReactionSubject;
+  readonly subjectId: number;
+  readonly account: Repo.AccountId;
+  readonly content: IssueReaction;
+  readonly at: Repo.Millis;
+}
+
 type IssueState = "open" | "closed";
 type IssueStateReason = "completed" | "not_planned" | "reopened" | "duplicate";
+type IssueLockReason = "off-topic" | "too heated" | "resolved" | "spam";
+
+/**
+ * The author's relation to the repository when they wrote it (GitHub's author_association), kept at
+ * write. Display and payloads only, never a trust decision.
+ */
+type IssueAuthorRelation =
+  | "owner"
+  | "member"
+  | "collaborator"
+  | "contributor"
+  | "first-time"
+  | "none";
+
+/** What a number was given to: the one sequence is shared. */
+type IssueNumberKind = "issue" | "pull" | "file";
+
+/**
+ * Who is acting and what they may do, as the route's can() answered it. Ops decide the per-field
+ * rules (an author edits their own comment; labels need triage) from it, inside one transaction.
+ * Only repo/acting.ts makes one, so code that acts for someone without asking can(), which refuses a
+ * stopped agent, doesn't compile.
+ */
+type IssueActing = IssueActingFacts & Judged;
+
+/** What an Acting says. */
+interface IssueActingFacts {
+  readonly actor: Repo.Actor;
+  /** Who they are here and what their credential lets them do (acts.ts): what they make points at it. */
+  readonly act: Acts.Def;
+  /** The caller's role here; null for a caller with only a token's reach (read). */
+  readonly role: Role | null;
+  /** The caller's relation, kept on what they write. */
+  readonly relation: IssueAuthorRelation;
+}
 
 interface IssueRef extends Repo.Ref {
   readonly number: number;
@@ -37,9 +94,11 @@ interface IssueDef extends IssueRef {
 interface IssueVal extends IssueDef, Repo.Versioned {
   /** True for a pull request's issue part. Its pull fields come from the pulls aspect. */
   readonly isPull: boolean;
+  readonly authorRelation: IssueAuthorRelation;
   readonly state: IssueState;
   readonly stateReason: IssueStateReason | null;
   readonly locked: boolean;
+  readonly lockReason: IssueLockReason | null;
   readonly labels: readonly LabelVal[];
   readonly assignees: readonly Repo.AccountId[];
   readonly milestone: MilestoneVal | null;
@@ -49,9 +108,11 @@ interface IssueVal extends IssueDef, Repo.Versioned {
   readonly updatedAt: Repo.Millis;
   readonly closedAt: Repo.Millis | null;
   readonly closedBy: Repo.Actor | null;
+  /** A pull request's merge time; null for an issue and an unmerged pull request. */
+  readonly mergedAt: Repo.Millis | null;
 }
 
-/** POST /issues. */
+/** POST /issues. Unknown label names are created, as GitHub does. */
 interface IssueCreate {
   readonly title: string;
   readonly body?: string | undefined;
@@ -60,7 +121,7 @@ interface IssueCreate {
   readonly milestone?: number | null | undefined;
 }
 
-/** PATCH /issues/:n. Each field needs its own permission (triage for labels, write for others). */
+/** PATCH /issues/:n. Title and body: the author or triage. The rest: triage. */
 interface IssuePatch {
   readonly title?: string | undefined;
   readonly body?: string | undefined;
@@ -69,6 +130,12 @@ interface IssuePatch {
   readonly labels?: readonly string[] | undefined;
   readonly assignees?: readonly Repo.AccountId[] | undefined;
   readonly milestone?: number | null | undefined;
+}
+
+/** PUT/DELETE /issues/:n/lock. */
+interface IssueLock {
+  readonly locked: boolean;
+  readonly reason?: IssueLockReason | undefined;
 }
 
 /** GET /issues filters. */
@@ -90,44 +157,53 @@ interface CommentRef extends Repo.Ref {
   readonly commentId: number;
 }
 
-interface CommentDef extends CommentRef {
+interface CommentDef {
   readonly issue: number;
   readonly author: Repo.Actor;
   readonly body: string;
 }
 
-interface CommentVal extends CommentDef, Repo.Versioned {
+interface CommentVal extends CommentRef, CommentDef, Repo.Versioned {
+  readonly authorRelation: IssueAuthorRelation;
   readonly reactions: IssueReactionCounts;
   readonly createdAt: Repo.Millis;
   readonly updatedAt: Repo.Millis | null;
 }
 
 interface LabelRef extends Repo.Ref {
-  readonly name: string;
+  readonly labelId: number;
 }
 
-interface LabelDef extends LabelRef {
-  /** Six hex digits, no `#`. */
+interface LabelDef {
+  readonly name: string;
+  /** Six lowercase hex digits, no `#`. */
   readonly color: string;
   readonly description: string | null;
 }
 
-interface LabelVal extends LabelDef {
-  readonly labelId: number;
+interface LabelVal extends LabelRef, LabelDef {
   readonly isDefault: boolean;
+}
+
+/** PUT /labels/:name (create or edit). A rename gives `newName`. */
+interface LabelSave {
+  readonly name: string;
+  readonly newName?: string | undefined;
+  readonly color?: string | undefined;
+  readonly description?: string | null | undefined;
 }
 
 interface MilestoneRef extends Repo.Ref {
   readonly number: number;
 }
 
-interface MilestoneDef extends MilestoneRef {
+interface MilestoneDef {
   readonly title: string;
   readonly description: string | null;
   readonly dueOn: Repo.Millis | null;
 }
 
-interface MilestoneVal extends MilestoneDef {
+interface MilestoneVal extends MilestoneRef, MilestoneDef {
   readonly state: IssueState;
   readonly creator: Repo.Actor;
   readonly openIssues: number;
@@ -137,49 +213,110 @@ interface MilestoneVal extends MilestoneDef {
   readonly closedAt: Repo.Millis | null;
 }
 
-/** What a timeline event is: GitHub's event names, kept open (an unknown name stays readable). */
-type IssueEventName =
-  | "closed"
-  | "reopened"
-  | "labeled"
-  | "unlabeled"
-  | "assigned"
-  | "unassigned"
-  | "milestoned"
-  | "demilestoned"
-  | "renamed"
-  | "locked"
-  | "unlocked"
-  | "referenced"
-  | "cross-referenced"
-  | "merged"
-  | "head_ref_deleted"
-  | "head_ref_restored"
-  | "head_ref_force_pushed"
-  | "review_requested"
-  | "review_request_removed"
-  | "ready_for_review"
-  | "convert_to_draft"
-  | "auto_merge_enabled"
-  | "auto_merge_disabled"
-  | "added_to_merge_queue"
-  | "removed_from_merge_queue"
-  | (string & {});
+/** POST /milestones (no number) or PATCH /milestones/:n. */
+interface MilestoneSave {
+  readonly number?: number | undefined;
+  readonly title?: string | undefined;
+  readonly description?: string | null | undefined;
+  readonly dueOn?: Repo.Millis | null | undefined;
+  readonly state?: IssueState | undefined;
+}
+
+/**
+ * A timeline event and its facts, one shape per event, so readers (github-shapes, the pages) switch
+ * on `event` and know each key. Accounts are ids.
+ */
+type IssueEventData =
+  | {
+      readonly event: "closed";
+      readonly stateReason: IssueStateReason | null;
+      /** The commit or pull request that closed it, if one did. */
+      readonly commitOid: Repo.Oid | null;
+      readonly pull: number | null;
+    }
+  | { readonly event: "reopened" }
+  | {
+      readonly event: "labeled" | "unlabeled";
+      readonly label: { readonly name: string; readonly color: string };
+    }
+  | {
+      readonly event: "assigned" | "unassigned";
+      readonly assignee: Repo.AccountId;
+    }
+  | {
+      readonly event: "milestoned" | "demilestoned";
+      readonly milestone: { readonly number: number; readonly title: string };
+    }
+  | {
+      readonly event: "renamed";
+      readonly from: string;
+      readonly to: string;
+    }
+  | { readonly event: "locked"; readonly lockReason: IssueLockReason | null }
+  | { readonly event: "unlocked" }
+  | {
+      readonly event: "referenced";
+      readonly commitOid: Repo.Oid;
+    }
+  | {
+      readonly event: "cross-referenced";
+      /** The issue or pull request that mentioned this one, here or in another repository. */
+      readonly sourceRepoId: number;
+      readonly sourceNumber: number;
+    }
+  | {
+      readonly event: "merged";
+      readonly commitOid: Repo.Oid;
+    }
+  | {
+      readonly event: "head_ref_force_pushed";
+      readonly before: Repo.Oid;
+      readonly after: Repo.Oid;
+    }
+  | { readonly event: "head_ref_deleted" | "head_ref_restored" }
+  | {
+      readonly event: "review_requested" | "review_request_removed";
+      /** A person or agent, or a team: exactly one is set. */
+      readonly reviewer: Repo.AccountId | null;
+      readonly team: number | null;
+    }
+  | {
+      readonly event: "review_dismissed";
+      readonly reviewId: number;
+      readonly message: string;
+    }
+  | {
+      readonly event: "base_ref_changed";
+      readonly from: string;
+      readonly to: string;
+    }
+  | { readonly event: "ready_for_review" | "convert_to_draft" }
+  | {
+      readonly event: "auto_merge_enabled" | "auto_merge_disabled";
+      readonly reason: string | null;
+    }
+  | {
+      readonly event: "added_to_merge_queue" | "removed_from_merge_queue";
+      readonly reason: string | null;
+    }
+  | {
+      /** A prior version was restored from the history (undo). */
+      readonly event: "restored";
+      readonly thing: string;
+      readonly version: number;
+    };
+
+type IssueEventName = IssueEventData["event"];
 
 interface IssueEventVal {
   readonly eventId: number;
   readonly issue: number;
-  readonly event: IssueEventName;
-  readonly actor: Repo.Actor;
+  readonly actor: Repo.Actor | null;
   readonly at: Repo.Millis;
-  /**
-   * The event's own facts: a label's name, a rename's from and to, the commit a reference names,
-   * a reviewer requested. Its keys depend on `event`. A reader ignores keys it doesn't know.
-   */
-  readonly data: Readonly<Record<string, string | number | boolean | null>>;
+  readonly data: IssueEventData;
 }
 
-/** One entry of GET /issues/:n/timeline, in time order. */
+/** One entry of GET /issues/:n/timeline, in time order. Reviews are the pulls aspect's. */
 type IssueTimelineItem =
   | { readonly kind: "comment"; readonly comment: CommentVal }
   | { readonly kind: "event"; readonly event: IssueEventVal }
@@ -189,16 +326,30 @@ type IssueTimelineItem =
       readonly at: Repo.Millis;
     };
 
+/** POST …/versions/:v/restore: which prior version to bring back. */
+interface IssueRestore {
+  readonly thingId: string;
+  readonly version: number;
+}
+
 export type {
   IssueReaction as Reaction,
   IssueReactionCounts as ReactionCounts,
+  IssueReactionSubject as ReactionSubject,
+  IssueReactionVal as ReactionVal,
   IssueState as State,
   IssueStateReason as StateReason,
+  IssueLockReason as LockReason,
+  IssueAuthorRelation as AuthorRelation,
+  IssueNumberKind as NumberKind,
+  IssueActing as Acting,
+  IssueActingFacts as ActingFacts,
   IssueRef as Ref,
   IssueDef as Def,
   IssueVal as Val,
   IssueCreate as Create,
   IssuePatch as Patch,
+  IssueLock as Lock,
   IssueQuery as Query,
   CommentRef,
   CommentDef,
@@ -206,11 +357,15 @@ export type {
   LabelRef,
   LabelDef,
   LabelVal,
+  LabelSave,
   MilestoneRef,
   MilestoneDef,
   MilestoneVal,
+  MilestoneSave,
+  IssueEventData as EventData,
   IssueEventName as EventName,
   IssueEventVal as EventVal,
   IssueTimelineItem as TimelineItem,
+  IssueRestore as Restore,
 };
-export { REACTIONS };
+export { MAX_ASSIGNEES, MAX_BODY, MAX_LABELS, MAX_TITLE, REACTIONS };

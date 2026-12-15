@@ -1,0 +1,1425 @@
+// The issues aspect's tables (migrations/issues). Only this module writes them. Every cursor is
+// read (`.one()` / `.toArray()`), so no RETURNING is left unread to break the next transaction.
+// Tables hold no repo_id: the Domain is the repository, so reads fill `repoId` from the caller.
+import type { SqlStorage } from "@cloudflare/workers-types";
+import type { Migration } from "@githost/lib/migrate";
+import migration0001 from "../../migrations/issues/0001-issues.sql";
+import type * as Repo from "../repo/repo.ts";
+import * as Issues from "./issues.ts";
+
+const issuesMigrations: readonly Migration[] = [
+  { aspect: "issues", version: 1, name: "issues", sql: migration0001 },
+];
+
+/** The aspect's versions table (@githost/lib/versions). */
+const VERSIONS_TABLE = "issues_versions";
+
+// ---- rows ----
+
+type IssueRow = {
+  readonly number: number;
+  readonly isPull: number;
+  readonly title: string;
+  readonly body: string;
+  readonly authorId: number;
+  readonly authorOwnerId: number | null;
+  readonly authorRelation: string;
+  readonly state: string;
+  readonly stateReason: string | null;
+  readonly locked: number;
+  readonly lockReason: string | null;
+  readonly milestone: number | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly closedAt: number | null;
+  readonly closedById: number | null;
+  readonly closedByOwnerId: number | null;
+  readonly mergedAt: number | null;
+  readonly version: number;
+  readonly comments: number;
+};
+
+const ISSUE_COLUMNS =
+  "i.number, i.is_pull AS isPull, i.title, i.body, i.author_id AS authorId, " +
+  "i.author_owner_id AS authorOwnerId, i.author_relation AS authorRelation, i.state, " +
+  "i.state_reason AS stateReason, i.locked, i.lock_reason AS lockReason, i.milestone, " +
+  "i.created_at AS createdAt, i.updated_at AS updatedAt, i.closed_at AS closedAt, " +
+  "i.closed_by_id AS closedById, i.closed_by_owner_id AS closedByOwnerId, " +
+  "i.merged_at AS mergedAt, i.version, " +
+  "(SELECT COUNT(*) FROM issue_comments c WHERE c.number = i.number AND c.deleted_at IS NULL) AS comments";
+
+type LabelRow = {
+  readonly labelId: number;
+  readonly name: string;
+  readonly color: string;
+  readonly description: string | null;
+  readonly isDefault: number;
+  readonly deletedAt: number | null;
+};
+
+const LABEL_COLUMNS =
+  "l.label_id AS labelId, l.name, l.color, l.description, l.is_default AS isDefault, l.deleted_at AS deletedAt";
+
+type MilestoneRow = {
+  readonly number: number;
+  readonly title: string;
+  readonly description: string | null;
+  readonly state: string;
+  readonly dueOn: number | null;
+  readonly creatorId: number;
+  readonly creatorOwnerId: number | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly closedAt: number | null;
+  readonly deletedAt: number | null;
+  readonly openIssues: number;
+  readonly closedIssues: number;
+};
+
+const MILESTONE_COLUMNS =
+  "m.number, m.title, m.description, m.state, m.due_on AS dueOn, m.creator_id AS creatorId, " +
+  "m.creator_owner_id AS creatorOwnerId, m.created_at AS createdAt, m.updated_at AS updatedAt, " +
+  "m.closed_at AS closedAt, m.deleted_at AS deletedAt, " +
+  "(SELECT COUNT(*) FROM issues i WHERE i.milestone = m.number AND i.state = 'open') AS openIssues, " +
+  "(SELECT COUNT(*) FROM issues i WHERE i.milestone = m.number AND i.state = 'closed') AS closedIssues";
+
+type CommentRow = {
+  readonly commentId: number;
+  readonly number: number;
+  readonly authorId: number;
+  readonly authorOwnerId: number | null;
+  readonly authorRelation: string;
+  readonly body: string;
+  readonly createdAt: number;
+  readonly updatedAt: number | null;
+  readonly deletedAt: number | null;
+  readonly version: number;
+};
+
+const COMMENT_COLUMNS =
+  "comment_id AS commentId, number, author_id AS authorId, author_owner_id AS authorOwnerId, " +
+  "author_relation AS authorRelation, body, created_at AS createdAt, updated_at AS updatedAt, " +
+  "deleted_at AS deletedAt, version";
+
+type EventRow = {
+  readonly eventId: number;
+  readonly number: number;
+  readonly actorId: number | null;
+  readonly actorOwnerId: number | null;
+  readonly at: number;
+  readonly data: string;
+};
+
+// ---- conversions ----
+
+const STATES: readonly Issues.State[] = ["open", "closed"];
+const STATE_REASONS: readonly Issues.StateReason[] = [
+  "completed",
+  "not_planned",
+  "reopened",
+  "duplicate",
+];
+const LOCK_REASONS: readonly Issues.LockReason[] = [
+  "off-topic",
+  "too heated",
+  "resolved",
+  "spam",
+];
+const RELATIONS: readonly Issues.AuthorRelation[] = [
+  "owner",
+  "member",
+  "collaborator",
+  "contributor",
+  "first-time",
+  "none",
+];
+
+/** `v` if it's one of `values`, else `fallback`: a stored string read back into its union. */
+function oneOf<T extends string>(
+  values: readonly T[],
+  v: string | null,
+  fallback: T,
+): T {
+  return values.find((x) => x === v) ?? fallback;
+}
+
+function orNull<T extends string>(
+  values: readonly T[],
+  v: string | null,
+): T | null {
+  return values.find((x) => x === v) ?? null;
+}
+
+function actorOf(id: number, ownerId: number | null): Repo.Actor {
+  return { accountId: id, ownerId };
+}
+
+function noReactions(): Issues.ReactionCounts {
+  return {
+    total: 0,
+    counts: {
+      "+1": 0,
+      "-1": 0,
+      laugh: 0,
+      confused: 0,
+      heart: 0,
+      hooray: 0,
+      rocket: 0,
+      eyes: 0,
+    },
+  };
+}
+
+function fromLabelRow(repoId: number, row: LabelRow): Issues.LabelVal {
+  return {
+    repoId,
+    labelId: row.labelId,
+    name: row.name,
+    color: row.color,
+    description: row.description,
+    isDefault: row.isDefault !== 0,
+  };
+}
+
+function fromMilestoneRow(
+  repoId: number,
+  row: MilestoneRow,
+): Issues.MilestoneVal {
+  return {
+    repoId,
+    number: row.number,
+    title: row.title,
+    description: row.description,
+    dueOn: row.dueOn,
+    state: oneOf(STATES, row.state, "open"),
+    creator: actorOf(row.creatorId, row.creatorOwnerId),
+    openIssues: row.openIssues,
+    closedIssues: row.closedIssues,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    closedAt: row.closedAt,
+  };
+}
+
+function fromCommentRow(
+  repoId: number,
+  row: CommentRow,
+  reactions: Issues.ReactionCounts,
+): Issues.CommentVal {
+  return {
+    repoId,
+    commentId: row.commentId,
+    issue: row.number,
+    author: actorOf(row.authorId, row.authorOwnerId),
+    authorRelation: oneOf(RELATIONS, row.authorRelation, "none"),
+    body: row.body,
+    reactions,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    version: String(row.version),
+  };
+}
+
+/** A stored event's data: written by insertEvent from a typed EventData, so its shape is known. */
+function eventData(data: string): Issues.EventData {
+  const parsed: unknown = JSON.parse(data);
+  if (
+    typeof parsed === "object" &&
+    parsed !== null &&
+    "event" in parsed &&
+    typeof parsed.event === "string"
+  )
+    return parsed as Issues.EventData;
+  throw new Error("issue_events row without an event: " + data);
+}
+
+// ---- numbers ----
+
+/** The next number in the repository's one sequence, given to `kind`. */
+function allocateNumber(
+  sql: SqlStorage,
+  kind: Issues.NumberKind,
+  path: string | null,
+  now: number,
+): number {
+  return sql
+    .exec<{ number: number }>(
+      "INSERT INTO issue_numbers (kind, path, at) VALUES (?, ?, ?) RETURNING number",
+      kind,
+      path,
+      now,
+    )
+    .one().number;
+}
+
+/** The number an issue file holds, if any. */
+function selectFileNumber(sql: SqlStorage, path: string): number | undefined {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT number FROM issue_numbers WHERE kind = 'file' AND path = ?",
+      path,
+    )
+    .toArray()[0]?.number;
+}
+
+/** An issue file renamed (it keeps its number), or deleted (`to` null frees the path). */
+function moveFileNumber(
+  sql: SqlStorage,
+  from: string,
+  to: string | null,
+): void {
+  sql
+    .exec(
+      "UPDATE issue_numbers SET path = ? WHERE kind = 'file' AND path = ? RETURNING number",
+      to,
+      from,
+    )
+    .toArray();
+}
+
+// ---- issues ----
+
+/** What a new issue row holds. Its number comes from allocateNumber. */
+type IssueInsert = Issues.Def & {
+  readonly isPull: boolean;
+  readonly authorRelation: Issues.AuthorRelation;
+  readonly milestone: number | null;
+  readonly createdAt: Repo.Millis;
+};
+
+function insertIssue(sql: SqlStorage, issue: IssueInsert): void {
+  sql
+    .exec(
+      "INSERT INTO issues (number, is_pull, title, body, author_id, author_owner_id, author_relation, " +
+        "milestone, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING number",
+      issue.number,
+      issue.isPull ? 1 : 0,
+      issue.title,
+      issue.body,
+      issue.author.accountId,
+      issue.author.ownerId,
+      issue.authorRelation,
+      issue.milestone,
+      issue.createdAt,
+      issue.createdAt,
+    )
+    .toArray();
+}
+
+/** The issue row's key within this Domain's tables (the Domain is the repository). */
+type IssueRowKey = { readonly number: number };
+
+/** The fields of the issue row a write may change; each undefined one is left alone. */
+type IssueUpdate = IssueRowKey & {
+  readonly title?: string | undefined;
+  readonly body?: string | undefined;
+  readonly state?: Issues.State | undefined;
+  readonly stateReason?: Issues.StateReason | null | undefined;
+  readonly locked?: boolean | undefined;
+  readonly lockReason?: Issues.LockReason | null | undefined;
+  readonly milestone?: number | null | undefined;
+  readonly closedAt?: Repo.Millis | null | undefined;
+  readonly closedBy?: Repo.Actor | null | undefined;
+  readonly mergedAt?: Repo.Millis | null | undefined;
+  readonly updatedAt: Repo.Millis;
+};
+
+/** Change the issue row; bumps its version and updated_at (never backwards). */
+function updateIssue(sql: SqlStorage, update: IssueUpdate): void {
+  const columns: string[] = [];
+  const values: (string | number | null)[] = [];
+  if (update.title !== undefined) {
+    columns.push("title = ?");
+    values.push(update.title);
+  }
+  if (update.body !== undefined) {
+    columns.push("body = ?");
+    values.push(update.body);
+  }
+  if (update.state !== undefined) {
+    columns.push("state = ?");
+    values.push(update.state);
+  }
+  if (update.stateReason !== undefined) {
+    columns.push("state_reason = ?");
+    values.push(update.stateReason);
+  }
+  if (update.locked !== undefined) {
+    columns.push("locked = ?");
+    values.push(update.locked ? 1 : 0);
+  }
+  if (update.lockReason !== undefined) {
+    columns.push("lock_reason = ?");
+    values.push(update.lockReason);
+  }
+  if (update.milestone !== undefined) {
+    columns.push("milestone = ?");
+    values.push(update.milestone);
+  }
+  if (update.closedAt !== undefined) {
+    columns.push("closed_at = ?");
+    values.push(update.closedAt);
+  }
+  if (update.closedBy !== undefined) {
+    columns.push("closed_by_id = ?", "closed_by_owner_id = ?");
+    values.push(
+      update.closedBy?.accountId ?? null,
+      update.closedBy?.ownerId ?? null,
+    );
+  }
+  if (update.mergedAt !== undefined) {
+    columns.push("merged_at = ?");
+    values.push(update.mergedAt);
+  }
+  columns.push("updated_at = MAX(updated_at, ?)", "version = version + 1");
+  values.push(update.updatedAt);
+  sql
+    .exec(
+      "UPDATE issues SET " +
+        columns.join(", ") +
+        " WHERE number = ? RETURNING number",
+      ...values,
+      update.number,
+    )
+    .toArray();
+}
+
+/** The issue row alone (no labels, assignees or reactions): what ops decide from. */
+function selectIssueRow(sql: SqlStorage, number: number): IssueRow | undefined {
+  return sql
+    .exec<IssueRow>(
+      "SELECT " + ISSUE_COLUMNS + " FROM issues i WHERE i.number = ?",
+      number,
+    )
+    .toArray()[0];
+}
+
+/** The whole issue: its row, labels, assignees, milestone and reactions. */
+function selectIssue(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+): Issues.Val | undefined {
+  const row = selectIssueRow(sql, number);
+  return row === undefined ? undefined : fromIssueRow(sql, repoId, row);
+}
+
+function fromIssueRow(
+  sql: SqlStorage,
+  repoId: number,
+  row: IssueRow,
+): Issues.Val {
+  const milestone =
+    row.milestone === null
+      ? undefined
+      : selectMilestone(sql, repoId, row.milestone);
+  return {
+    repoId,
+    number: row.number,
+    title: row.title,
+    body: row.body,
+    author: actorOf(row.authorId, row.authorOwnerId),
+    isPull: row.isPull !== 0,
+    authorRelation: oneOf(RELATIONS, row.authorRelation, "none"),
+    state: oneOf(STATES, row.state, "open"),
+    stateReason: orNull(STATE_REASONS, row.stateReason),
+    locked: row.locked !== 0,
+    lockReason: orNull(LOCK_REASONS, row.lockReason),
+    labels: selectIssueLabels(sql, repoId, row.number),
+    assignees: selectAssignees(sql, row.number),
+    milestone: milestone ?? null,
+    comments: row.comments,
+    reactions: selectReactionCounts(sql, "issue", row.number),
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    closedAt: row.closedAt,
+    closedBy:
+      row.closedById === null
+        ? null
+        : actorOf(row.closedById, row.closedByOwnerId),
+    mergedAt: row.mergedAt,
+    version: String(row.version),
+  };
+}
+
+/** A cursor: the sort key and number of the last item of the page before. */
+type ListCursor = { readonly key: number; readonly number: number };
+
+function encodeCursor(cursor: ListCursor): string {
+  return String(cursor.key) + "." + String(cursor.number);
+}
+
+/** The cursor, or undefined for a malformed one (the route refuses it as validation). */
+function decodeCursor(cursor: string): ListCursor | undefined {
+  const m = /^(-?\d{1,16})\.(\d{1,16})$/.exec(cursor);
+  if (m?.[1] === undefined || m[2] === undefined) return undefined;
+  return { key: Number(m[1]), number: Number(m[2]) };
+}
+
+/**
+ * One page of issues matching `query`, at most `limit`. Keyset paging on (sort key, number), so a
+ * page costs the same whatever page it is. A malformed cursor reads as the first page: the route
+ * validates cursors before calling.
+ */
+function selectIssues(
+  sql: SqlStorage,
+  repoId: number,
+  query: Issues.Query,
+  limit: number,
+): Repo.Page<Issues.Val> {
+  const where: string[] = [];
+  const values: (string | number)[] = [];
+  const state = query.state ?? "open";
+  if (state !== "all") {
+    where.push("i.state = ?");
+    values.push(state);
+  }
+  if (query.pulls !== true) where.push("i.is_pull = 0");
+  if (query.author !== undefined) {
+    where.push("i.author_id = ?");
+    values.push(query.author);
+  }
+  if (query.assignee === "none")
+    where.push(
+      "NOT EXISTS (SELECT 1 FROM issue_assignees a WHERE a.number = i.number)",
+    );
+  else if (query.assignee === "any")
+    where.push(
+      "EXISTS (SELECT 1 FROM issue_assignees a WHERE a.number = i.number)",
+    );
+  else if (query.assignee !== undefined) {
+    where.push(
+      "EXISTS (SELECT 1 FROM issue_assignees a WHERE a.number = i.number AND a.account_id = ?)",
+    );
+    values.push(query.assignee);
+  }
+  if (query.mentioned !== undefined) {
+    where.push(
+      "EXISTS (SELECT 1 FROM issue_mentions m WHERE m.number = i.number AND m.account_id = ?)",
+    );
+    values.push(query.mentioned);
+  }
+  if (query.milestone === "none")
+    where.push(
+      "(i.milestone IS NULL OR i.milestone IN (SELECT number FROM milestones WHERE deleted_at IS NOT NULL))",
+    );
+  else if (query.milestone === "any")
+    where.push(
+      "i.milestone IN (SELECT number FROM milestones WHERE deleted_at IS NULL)",
+    );
+  else if (query.milestone !== undefined) {
+    where.push("i.milestone = ?");
+    values.push(query.milestone);
+  }
+  for (const name of query.labels ?? []) {
+    where.push(
+      "EXISTS (SELECT 1 FROM issue_labels il JOIN labels l ON l.label_id = il.label_id " +
+        "WHERE il.number = i.number AND l.name = ? AND l.deleted_at IS NULL)",
+    );
+    values.push(name);
+  }
+  if (query.since !== undefined) {
+    where.push("i.updated_at >= ?");
+    values.push(query.since);
+  }
+  const sort = query.sort ?? "created";
+  const key =
+    sort === "created"
+      ? "i.number"
+      : sort === "updated"
+        ? "i.updated_at"
+        : "(SELECT COUNT(*) FROM issue_comments c WHERE c.number = i.number AND c.deleted_at IS NULL)";
+  const desc = (query.direction ?? "desc") === "desc";
+  const cursor =
+    query.cursor === undefined ? undefined : decodeCursor(query.cursor);
+  if (cursor !== undefined) {
+    where.push(
+      "(" +
+        key +
+        (desc ? " < ?" : " > ?") +
+        " OR (" +
+        key +
+        " = ? AND i.number" +
+        (desc ? " < ?" : " > ?") +
+        "))",
+    );
+    values.push(cursor.key, cursor.key, cursor.number);
+  }
+  const order = desc ? " DESC" : " ASC";
+  const rows = sql
+    .exec<IssueRow & { readonly sortKey: number }>(
+      "SELECT " +
+        ISSUE_COLUMNS +
+        ", " +
+        key +
+        " AS sortKey FROM issues i" +
+        (where.length > 0 ? " WHERE " + where.join(" AND ") : "") +
+        " ORDER BY sortKey" +
+        order +
+        ", i.number" +
+        order +
+        " LIMIT ?",
+      ...values,
+      limit + 1,
+    )
+    .toArray();
+  const page = rows.slice(0, limit);
+  const last = page[page.length - 1];
+  return {
+    items: page.map((row) => fromIssueRow(sql, repoId, row)),
+    next:
+      rows.length > limit && last !== undefined
+        ? encodeCursor({ key: last.sortKey, number: last.number })
+        : null,
+  };
+}
+
+// ---- labels ----
+
+/** A live label by name (case-insensitive). */
+function selectLabelByName(
+  sql: SqlStorage,
+  repoId: number,
+  name: string,
+): Issues.LabelVal | undefined {
+  const row = sql
+    .exec<LabelRow>(
+      "SELECT " +
+        LABEL_COLUMNS +
+        " FROM labels l WHERE l.name = ? AND l.deleted_at IS NULL",
+      name,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromLabelRow(repoId, row);
+}
+
+/** A label by id, live or tombstoned (a restore reads it); `deletedAt` says which. */
+function selectLabelRow(
+  sql: SqlStorage,
+  labelId: number,
+): LabelRow | undefined {
+  return sql
+    .exec<LabelRow>(
+      "SELECT " + LABEL_COLUMNS + " FROM labels l WHERE l.label_id = ?",
+      labelId,
+    )
+    .toArray()[0];
+}
+
+/** One page of the repository's live labels, by name. */
+function selectLabels(
+  sql: SqlStorage,
+  repoId: number,
+  after: string | undefined,
+  limit: number,
+): Repo.Page<Issues.LabelVal> {
+  const rows = sql
+    .exec<LabelRow>(
+      "SELECT " +
+        LABEL_COLUMNS +
+        " FROM labels l WHERE l.deleted_at IS NULL AND l.name > ? ORDER BY l.name LIMIT ?",
+      after ?? "",
+      limit + 1,
+    )
+    .toArray();
+  const page = rows.slice(0, limit);
+  return {
+    items: page.map((row) => fromLabelRow(repoId, row)),
+    next: rows.length > limit ? (page[page.length - 1]?.name ?? null) : null,
+  };
+}
+
+function insertLabel(
+  sql: SqlStorage,
+  repoId: number,
+  label: Issues.LabelDef,
+  now: number,
+): Issues.LabelVal {
+  const row = sql
+    .exec<LabelRow>(
+      "INSERT INTO labels (name, color, description, created_at) VALUES (?, ?, ?, ?) " +
+        "RETURNING label_id AS labelId, name, color, description, is_default AS isDefault, deleted_at AS deletedAt",
+      label.name,
+      label.color,
+      label.description,
+      now,
+    )
+    .one();
+  return fromLabelRow(repoId, row);
+}
+
+function updateLabel(
+  sql: SqlStorage,
+  repoId: number,
+  label: Issues.LabelRef & Issues.LabelDef,
+): Issues.LabelVal {
+  const row = sql
+    .exec<LabelRow>(
+      "UPDATE labels SET name = ?, color = ?, description = ? WHERE label_id = ? " +
+        "RETURNING label_id AS labelId, name, color, description, is_default AS isDefault, deleted_at AS deletedAt",
+      label.name,
+      label.color,
+      label.description,
+      label.labelId,
+    )
+    .one();
+  return fromLabelRow(repoId, row);
+}
+
+/** Tombstone a label (`at`), or bring it back (null). Its issue_labels rows stay either way. */
+function markLabelDeleted(
+  sql: SqlStorage,
+  labelId: number,
+  at: Repo.Millis | null,
+): void {
+  sql
+    .exec(
+      "UPDATE labels SET deleted_at = ? WHERE label_id = ? RETURNING label_id",
+      at,
+      labelId,
+    )
+    .toArray();
+}
+
+/** Bump the version of every issue a label or milestone is on: one statement, its ETags change. */
+function touchIssuesWith(
+  sql: SqlStorage,
+  on: { readonly labelId: number } | { readonly milestone: number },
+  now: Repo.Millis,
+): void {
+  if ("labelId" in on)
+    sql
+      .exec(
+        "UPDATE issues SET version = version + 1, updated_at = MAX(updated_at, ?) " +
+          "WHERE number IN (SELECT number FROM issue_labels WHERE label_id = ?) RETURNING number",
+        now,
+        on.labelId,
+      )
+      .toArray();
+  else
+    sql
+      .exec(
+        "UPDATE issues SET version = version + 1, updated_at = MAX(updated_at, ?) WHERE milestone = ? RETURNING number",
+        now,
+        on.milestone,
+      )
+      .toArray();
+}
+
+/** The live labels on an issue, by name. */
+function selectIssueLabels(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+): Issues.LabelVal[] {
+  return sql
+    .exec<LabelRow>(
+      "SELECT " +
+        LABEL_COLUMNS +
+        " FROM issue_labels il JOIN labels l ON l.label_id = il.label_id " +
+        "WHERE il.number = ? AND l.deleted_at IS NULL ORDER BY l.name",
+      number,
+    )
+    .toArray()
+    .map((row) => fromLabelRow(repoId, row));
+}
+
+function insertIssueLabel(
+  sql: SqlStorage,
+  number: number,
+  labelId: number,
+): void {
+  sql
+    .exec(
+      "INSERT OR IGNORE INTO issue_labels (number, label_id) VALUES (?, ?) RETURNING number",
+      number,
+      labelId,
+    )
+    .toArray();
+}
+
+function deleteIssueLabel(
+  sql: SqlStorage,
+  number: number,
+  labelId: number,
+): void {
+  sql
+    .exec(
+      "DELETE FROM issue_labels WHERE number = ? AND label_id = ? RETURNING number",
+      number,
+      labelId,
+    )
+    .toArray();
+}
+
+/**
+ * Purge labels tombstoned before `before`, at most `page` of them with their issue_labels rows:
+ * one bounded step of the aspect's alarm. Whether more are due.
+ */
+function purgeLabels(
+  sql: SqlStorage,
+  before: Repo.Millis,
+  page: number,
+): boolean {
+  const ids = sql
+    .exec<{ labelId: number }>(
+      "SELECT label_id AS labelId FROM labels WHERE deleted_at IS NOT NULL AND deleted_at < ? LIMIT ?",
+      before,
+      page + 1,
+    )
+    .toArray()
+    .map((r) => r.labelId);
+  const now = ids.slice(0, page);
+  if (now.length > 0) {
+    const list = JSON.stringify(now);
+    sql
+      .exec(
+        "DELETE FROM issue_labels WHERE label_id IN (SELECT value FROM json_each(?)) RETURNING number",
+        list,
+      )
+      .toArray();
+    sql
+      .exec(
+        "DELETE FROM labels WHERE label_id IN (SELECT value FROM json_each(?)) RETURNING label_id",
+        list,
+      )
+      .toArray();
+  }
+  return ids.length > page;
+}
+
+// ---- milestones ----
+
+/** A live milestone. */
+function selectMilestone(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+): Issues.MilestoneVal | undefined {
+  const row = selectMilestoneRow(sql, number);
+  return row === undefined || row.deletedAt !== null
+    ? undefined
+    : fromMilestoneRow(repoId, row);
+}
+
+/** A milestone, live or tombstoned. */
+function selectMilestoneRow(
+  sql: SqlStorage,
+  number: number,
+): MilestoneRow | undefined {
+  return sql
+    .exec<MilestoneRow>(
+      "SELECT " + MILESTONE_COLUMNS + " FROM milestones m WHERE m.number = ?",
+      number,
+    )
+    .toArray()[0];
+}
+
+/** A live milestone by title. */
+function selectMilestoneByTitle(
+  sql: SqlStorage,
+  repoId: number,
+  title: string,
+): Issues.MilestoneVal | undefined {
+  const row = sql
+    .exec<MilestoneRow>(
+      "SELECT " +
+        MILESTONE_COLUMNS +
+        " FROM milestones m WHERE m.title = ? AND m.deleted_at IS NULL",
+      title,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromMilestoneRow(repoId, row);
+}
+
+/** One page of live milestones in `state`, by number. */
+function selectMilestones(
+  sql: SqlStorage,
+  repoId: number,
+  state: Issues.State | "all",
+  after: number,
+  limit: number,
+): Repo.Page<Issues.MilestoneVal> {
+  const rows = sql
+    .exec<MilestoneRow>(
+      "SELECT " +
+        MILESTONE_COLUMNS +
+        " FROM milestones m WHERE m.deleted_at IS NULL AND (? = 'all' OR m.state = ?) AND m.number > ? " +
+        "ORDER BY m.number LIMIT ?",
+      state,
+      state,
+      after,
+      limit + 1,
+    )
+    .toArray();
+  const page = rows.slice(0, limit);
+  return {
+    items: page.map((row) => fromMilestoneRow(repoId, row)),
+    next:
+      rows.length > limit ? String(page[page.length - 1]?.number ?? 0) : null,
+  };
+}
+
+function insertMilestone(
+  sql: SqlStorage,
+  milestone: Issues.MilestoneDef & {
+    readonly state: Issues.State;
+    readonly creator: Repo.Actor;
+  },
+  now: number,
+): number {
+  return sql
+    .exec<{ number: number }>(
+      "INSERT INTO milestones (title, description, state, due_on, creator_id, creator_owner_id, created_at, updated_at, closed_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING number",
+      milestone.title,
+      milestone.description,
+      milestone.state,
+      milestone.dueOn,
+      milestone.creator.accountId,
+      milestone.creator.ownerId,
+      now,
+      now,
+      milestone.state === "closed" ? now : null,
+    )
+    .one().number;
+}
+
+/** Set a milestone's defining fields and state, as a whole (the op merges the patch first). */
+function updateMilestone(
+  sql: SqlStorage,
+  milestone: Issues.MilestoneRef &
+    Issues.MilestoneDef & {
+      readonly state: Issues.State;
+      readonly closedAt: Repo.Millis | null;
+    },
+  now: number,
+): void {
+  sql
+    .exec(
+      "UPDATE milestones SET title = ?, description = ?, due_on = ?, state = ?, closed_at = ?, updated_at = ? " +
+        "WHERE number = ? RETURNING number",
+      milestone.title,
+      milestone.description,
+      milestone.dueOn,
+      milestone.state,
+      milestone.closedAt,
+      now,
+      milestone.number,
+    )
+    .toArray();
+}
+
+/** Tombstone a milestone (`at`), or bring it back (null). Issues keep its number either way. */
+function markMilestoneDeleted(
+  sql: SqlStorage,
+  number: number,
+  at: Repo.Millis | null,
+): void {
+  sql
+    .exec(
+      "UPDATE milestones SET deleted_at = ? WHERE number = ? RETURNING number",
+      at,
+      number,
+    )
+    .toArray();
+}
+
+/** Purge milestones tombstoned before `before`, at most `page`; issues' numbers are cleared. */
+function purgeMilestones(
+  sql: SqlStorage,
+  before: Repo.Millis,
+  page: number,
+): boolean {
+  const numbers = sql
+    .exec<{ number: number }>(
+      "SELECT number FROM milestones WHERE deleted_at IS NOT NULL AND deleted_at < ? LIMIT ?",
+      before,
+      page + 1,
+    )
+    .toArray()
+    .map((r) => r.number);
+  const now = numbers.slice(0, page);
+  if (now.length > 0) {
+    const list = JSON.stringify(now);
+    sql
+      .exec(
+        "UPDATE issues SET milestone = NULL WHERE milestone IN (SELECT value FROM json_each(?)) RETURNING number",
+        list,
+      )
+      .toArray();
+    sql
+      .exec(
+        "DELETE FROM milestones WHERE number IN (SELECT value FROM json_each(?)) RETURNING number",
+        list,
+      )
+      .toArray();
+  }
+  return numbers.length > page;
+}
+
+// ---- assignees and mentions ----
+
+function selectAssignees(sql: SqlStorage, number: number): Repo.AccountId[] {
+  return sql
+    .exec<{ accountId: number }>(
+      "SELECT account_id AS accountId FROM issue_assignees WHERE number = ? ORDER BY account_id",
+      number,
+    )
+    .toArray()
+    .map((r) => r.accountId);
+}
+
+function insertAssignee(
+  sql: SqlStorage,
+  number: number,
+  accountId: Repo.AccountId,
+): void {
+  sql
+    .exec(
+      "INSERT OR IGNORE INTO issue_assignees (number, account_id) VALUES (?, ?) RETURNING number",
+      number,
+      accountId,
+    )
+    .toArray();
+}
+
+function deleteAssignee(
+  sql: SqlStorage,
+  number: number,
+  accountId: Repo.AccountId,
+): void {
+  sql
+    .exec(
+      "DELETE FROM issue_assignees WHERE number = ? AND account_id = ? RETURNING number",
+      number,
+      accountId,
+    )
+    .toArray();
+}
+
+/** Remember that an issue mentioned these accounts (the `mentioned` filter). */
+function insertMentions(
+  sql: SqlStorage,
+  number: number,
+  accounts: readonly Repo.AccountId[],
+): void {
+  if (accounts.length === 0) return;
+  sql
+    .exec(
+      "INSERT OR IGNORE INTO issue_mentions (number, account_id) SELECT ?, value FROM json_each(?) RETURNING number",
+      number,
+      JSON.stringify(accounts),
+    )
+    .toArray();
+}
+
+// ---- comments ----
+
+type CommentInsert = Issues.CommentDef & {
+  readonly authorRelation: Issues.AuthorRelation;
+  readonly createdAt: Repo.Millis;
+};
+
+function insertComment(
+  sql: SqlStorage,
+  repoId: number,
+  comment: CommentInsert,
+): Issues.CommentVal {
+  const row = sql
+    .exec<CommentRow>(
+      "INSERT INTO issue_comments (number, author_id, author_owner_id, author_relation, body, created_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?) RETURNING " +
+        COMMENT_COLUMNS,
+      comment.issue,
+      comment.author.accountId,
+      comment.author.ownerId,
+      comment.authorRelation,
+      comment.body,
+      comment.createdAt,
+    )
+    .one();
+  return fromCommentRow(repoId, row, noReactions());
+}
+
+/** A comment's row, live or tombstoned. */
+function selectCommentRow(
+  sql: SqlStorage,
+  commentId: number,
+): CommentRow | undefined {
+  return sql
+    .exec<CommentRow>(
+      "SELECT " + COMMENT_COLUMNS + " FROM issue_comments WHERE comment_id = ?",
+      commentId,
+    )
+    .toArray()[0];
+}
+
+/** A live comment. */
+function selectComment(
+  sql: SqlStorage,
+  repoId: number,
+  commentId: number,
+): Issues.CommentVal | undefined {
+  const row = selectCommentRow(sql, commentId);
+  return row === undefined || row.deletedAt !== null
+    ? undefined
+    : fromCommentRow(
+        repoId,
+        row,
+        selectReactionCounts(sql, "issue-comment", row.commentId),
+      );
+}
+
+/** One page of an issue's live comments, oldest first, after comment `after`. */
+function selectComments(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+  after: number,
+  limit: number,
+): Repo.Page<Issues.CommentVal> {
+  const rows = sql
+    .exec<CommentRow>(
+      "SELECT " +
+        COMMENT_COLUMNS +
+        " FROM issue_comments WHERE number = ? AND deleted_at IS NULL AND comment_id > ? " +
+        "ORDER BY comment_id LIMIT ?",
+      number,
+      after,
+      limit + 1,
+    )
+    .toArray();
+  const page = rows.slice(0, limit);
+  return {
+    items: page.map((row) =>
+      fromCommentRow(
+        repoId,
+        row,
+        selectReactionCounts(sql, "issue-comment", row.commentId),
+      ),
+    ),
+    next:
+      rows.length > limit
+        ? String(page[page.length - 1]?.commentId ?? 0)
+        : null,
+  };
+}
+
+function updateCommentBody(
+  sql: SqlStorage,
+  commentId: number,
+  body: string,
+  now: Repo.Millis,
+): void {
+  sql
+    .exec(
+      "UPDATE issue_comments SET body = ?, updated_at = ?, version = version + 1 WHERE comment_id = ? RETURNING comment_id",
+      body,
+      now,
+      commentId,
+    )
+    .toArray();
+}
+
+/** Tombstone a comment (by whom, when), or bring it back (`at` null). */
+function markCommentDeleted(
+  sql: SqlStorage,
+  commentId: number,
+  at: Repo.Millis | null,
+  by: Repo.AccountId | null,
+): void {
+  sql
+    .exec(
+      "UPDATE issue_comments SET deleted_at = ?, deleted_by = ?, version = version + 1 WHERE comment_id = ? RETURNING comment_id",
+      at,
+      by,
+      commentId,
+    )
+    .toArray();
+}
+
+/** Purge comments tombstoned before `before`, at most `page`, with their reactions. */
+function purgeComments(
+  sql: SqlStorage,
+  before: Repo.Millis,
+  page: number,
+): boolean {
+  const ids = sql
+    .exec<{ commentId: number }>(
+      "SELECT comment_id AS commentId FROM issue_comments WHERE deleted_at IS NOT NULL AND deleted_at < ? LIMIT ?",
+      before,
+      page + 1,
+    )
+    .toArray()
+    .map((r) => r.commentId);
+  const now = ids.slice(0, page);
+  if (now.length > 0) {
+    const list = JSON.stringify(now);
+    sql
+      .exec(
+        "DELETE FROM reactions WHERE subject_kind = 'issue-comment' AND subject_id IN (SELECT value FROM json_each(?)) RETURNING subject_id",
+        list,
+      )
+      .toArray();
+    sql
+      .exec(
+        "DELETE FROM issue_comments WHERE comment_id IN (SELECT value FROM json_each(?)) RETURNING comment_id",
+        list,
+      )
+      .toArray();
+  }
+  return ids.length > page;
+}
+
+/**
+ * The latest live comment on an issue by `author` (or, with `others`, by anyone else), at or
+ * before `before`; 0 if none. A pull request's turn-taking reads it.
+ */
+function selectLastCommentAt(
+  sql: SqlStorage,
+  number: number,
+  author: Repo.AccountId,
+  others: boolean,
+  before: number,
+): number {
+  return (
+    sql
+      .exec<{ at: number | null }>(
+        "SELECT MAX(created_at) AS at FROM issue_comments WHERE number = ? AND deleted_at IS NULL AND author_id " +
+          (others ? "<>" : "=") +
+          " ? AND created_at <= ?",
+        number,
+        author,
+        before,
+      )
+      .one().at ?? 0
+  );
+}
+
+/** Who other than `author` commented on an issue in (since, until]. */
+function selectCommenters(
+  sql: SqlStorage,
+  number: number,
+  author: Repo.AccountId,
+  since: number,
+  until: number,
+): number[] {
+  return sql
+    .exec<{ accountId: number }>(
+      "SELECT DISTINCT author_id AS accountId FROM issue_comments WHERE number = ? AND deleted_at IS NULL " +
+        "AND author_id <> ? AND created_at > ? AND created_at <= ?",
+      number,
+      author,
+      since,
+      until,
+    )
+    .toArray()
+    .map((r) => r.accountId);
+}
+
+// ---- reactions ----
+
+function selectReactionCounts(
+  sql: SqlStorage,
+  subject: Issues.ReactionSubject,
+  subjectId: number,
+): Issues.ReactionCounts {
+  const out = noReactions();
+  const counts: Record<Issues.Reaction, number> = { ...out.counts };
+  let total = 0;
+  for (const row of sql
+    .exec<{ content: string; n: number }>(
+      "SELECT content, COUNT(*) AS n FROM reactions WHERE subject_kind = ? AND subject_id = ? GROUP BY content",
+      subject,
+      subjectId,
+    )
+    .toArray()) {
+    const content = Issues.REACTIONS.find((r) => r === row.content);
+    if (content === undefined) continue;
+    counts[content] = row.n;
+    total += row.n;
+  }
+  return { total, counts };
+}
+
+/** One page of a subject's reactions, oldest first; `after` is the last `at` and account seen. */
+function selectReactions(
+  sql: SqlStorage,
+  subject: Issues.ReactionSubject,
+  subjectId: number,
+  limit: number,
+): Issues.ReactionVal[] {
+  return sql
+    .exec<{ account: number; content: string; at: number }>(
+      "SELECT account_id AS account, content, at FROM reactions WHERE subject_kind = ? AND subject_id = ? " +
+        "ORDER BY at, account_id LIMIT ?",
+      subject,
+      subjectId,
+      limit,
+    )
+    .toArray()
+    .flatMap((row) => {
+      const content = Issues.REACTIONS.find((r) => r === row.content);
+      return content === undefined
+        ? []
+        : [{ subject, subjectId, account: row.account, content, at: row.at }];
+    });
+}
+
+/** Add a reaction; whether it's new (a repeat is no change). */
+function insertReaction(
+  sql: SqlStorage,
+  reaction: Issues.ReactionVal,
+): boolean {
+  return (
+    sql
+      .exec(
+        "INSERT OR IGNORE INTO reactions (subject_kind, subject_id, account_id, content, at) VALUES (?, ?, ?, ?, ?) RETURNING at",
+        reaction.subject,
+        reaction.subjectId,
+        reaction.account,
+        reaction.content,
+        reaction.at,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** Remove a reaction; whether there was one. */
+function deleteReaction(
+  sql: SqlStorage,
+  subject: Issues.ReactionSubject,
+  subjectId: number,
+  account: Repo.AccountId,
+  content: Issues.Reaction,
+): boolean {
+  return (
+    sql
+      .exec(
+        "DELETE FROM reactions WHERE subject_kind = ? AND subject_id = ? AND account_id = ? AND content = ? RETURNING at",
+        subject,
+        subjectId,
+        account,
+        content,
+      )
+      .toArray().length > 0
+  );
+}
+
+// ---- the timeline ----
+
+function insertEvent(
+  sql: SqlStorage,
+  number: number,
+  actor: Repo.Actor | null,
+  data: Issues.EventData,
+  at: Repo.Millis,
+): number {
+  return sql
+    .exec<{ eventId: number }>(
+      "INSERT INTO issue_events (number, event, actor_id, actor_owner_id, at, data) VALUES (?, ?, ?, ?, ?, ?) " +
+        "RETURNING event_id AS eventId",
+      number,
+      data.event,
+      actor?.accountId ?? null,
+      actor?.ownerId ?? null,
+      at,
+      JSON.stringify(data),
+    )
+    .one().eventId;
+}
+
+/** One page of an issue's timeline events, oldest first, after event `after`. */
+function selectEvents(
+  sql: SqlStorage,
+  number: number,
+  after: number,
+  limit: number,
+): Repo.Page<Issues.EventVal> {
+  const rows = sql
+    .exec<EventRow>(
+      "SELECT event_id AS eventId, number, actor_id AS actorId, actor_owner_id AS actorOwnerId, at, data " +
+        "FROM issue_events WHERE number = ? AND event_id > ? ORDER BY event_id LIMIT ?",
+      number,
+      after,
+      limit + 1,
+    )
+    .toArray();
+  const page = rows.slice(0, limit);
+  return {
+    items: page.map((row) => ({
+      eventId: row.eventId,
+      issue: row.number,
+      actor:
+        row.actorId === null ? null : actorOf(row.actorId, row.actorOwnerId),
+      at: row.at,
+      data: eventData(row.data),
+    })),
+    next:
+      rows.length > limit ? String(page[page.length - 1]?.eventId ?? 0) : null,
+  };
+}
+
+export type {
+  IssueRow,
+  IssueInsert as Insert,
+  IssueUpdate as Update,
+  LabelRow,
+  MilestoneRow,
+  CommentRow,
+  CommentInsert,
+};
+export {
+  issuesMigrations as migrations,
+  VERSIONS_TABLE,
+  decodeCursor,
+  allocateNumber,
+  selectFileNumber,
+  moveFileNumber,
+  insertIssue as insert,
+  updateIssue as update,
+  selectIssueRow as selectRow,
+  selectIssue as select,
+  selectIssues as list,
+  selectLabelByName,
+  selectLabelRow,
+  selectLabels,
+  insertLabel,
+  updateLabel,
+  markLabelDeleted,
+  touchIssuesWith,
+  selectIssueLabels,
+  insertIssueLabel,
+  deleteIssueLabel,
+  purgeLabels,
+  selectMilestone,
+  selectMilestoneRow,
+  selectMilestoneByTitle,
+  selectMilestones,
+  insertMilestone,
+  updateMilestone,
+  markMilestoneDeleted,
+  purgeMilestones,
+  selectAssignees,
+  insertAssignee,
+  deleteAssignee,
+  insertMentions,
+  insertComment,
+  selectCommentRow,
+  selectComment,
+  selectComments,
+  updateCommentBody,
+  markCommentDeleted,
+  purgeComments,
+  selectLastCommentAt,
+  selectCommenters,
+  selectReactionCounts,
+  selectReactions,
+  insertReaction,
+  deleteReaction,
+  insertEvent,
+  selectEvents,
+  fromLabelRow,
+  fromMilestoneRow,
+};
