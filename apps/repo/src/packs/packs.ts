@@ -228,11 +228,25 @@ export interface CodeAnswered<T> {
   value: T;
 }
 
+/**
+ * Bytes as a surface reads them: structural, so a surface typechecks in Workers and in a DOM build
+ * (web's) alike, and a test can stand one in. Any runtime's ReadableStream<Uint8Array> is one.
+ */
+export interface CodeBytes {
+  getReader(): {
+    read(): Promise<{ done: boolean; value?: Uint8Array | undefined }>;
+    cancel(reason?: unknown): Promise<void>;
+  };
+}
+
 /** A streamed action's answer: the bytes, and the blob's or commit's oid, size and resolved ref. */
 export type CodeStreamed = { ok: true } & Omit<
   Extract<CodeResult, { kind: "stream" }>,
-  "kind"
->;
+  "kind" | "body"
+> & {
+    /** Null only for an archive asked with `head: true`. */
+    body: CodeBytes | null;
+  };
 
 /**
  * A read the repository could answer but the action couldn't: the engine's `{error}` (404

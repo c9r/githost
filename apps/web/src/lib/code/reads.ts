@@ -2,14 +2,15 @@
 // README, archive) read, over repo's RepoService POST /code/:action. The Repo DO resolves refs by
 // name, fills a branch or tag page's tips, and joins who pushed each commit, so each read is one
 // /code call; web adds only what isn't Repo state, each a fixed join beside it:
-//   - commit emails → accounts (blame, branches): the directory read, one batch;
+//   - commit emails → accounts (blame, branches): the directory read (directory/people.ts), at
+//     most 2 D1 reads in parallel;
 //   - a page of branches → their open pull requests: collab's pulls, one call;
 //   - a page of tags → their releases: the releases aspect, one call.
 // The answers are the shapes the pages read today (lib/api.ts Tree, Blob, Blame, ...), as the
 // gateway's code/routes.ts gave them under /api/repos/:repo/, so a page doesn't change.
 //
-// Bounds, in subrequests: every read 1, but blame 2 (code, directory), branches 3 (code, pulls,
-// directory) and tags 2 (code, releases).
+// Bounds, in subrequests: every read 1, but blame 3 (code, directory 2), branches 4 (code, pulls,
+// directory 2) and tags 2 (code, releases).
 
 import type {
   CodeActions,
@@ -26,10 +27,10 @@ import type {
 } from "@githost/repo/packs";
 import { ApiError } from "../api-error.ts";
 import { repoPath } from "../format.ts";
-import { emailLogin, type EmailLogin } from "./people.ts";
+import type { Person } from "../directory/people.ts";
 import {
   INLINE,
-  asBody,
+  streamFrom,
   TREE_MAX,
   blobOut,
   readCapped,
@@ -44,18 +45,10 @@ import {
  */
 export class GrantStale extends Error {}
 
-/** An account a commit email names, as the pages show it beside the author. */
-export interface Person {
-  login: string;
-  type: "User" | "Bot";
-}
-
 /** What the code reads call besides /code: each one call, injected so tests fake them without casts. */
 export interface CodeJoins {
-  /** Accounts by login (the directory read): at most 100 logins a call. */
-  accountsByLogins(
-    logins: string[],
-  ): Promise<{ id: number; login: string; type: string }[]>;
+  /** For each commit email, the account it names on this host (directory/people.ts commitPeople). */
+  people(emails: string[]): Promise<(email: string) => Person | null>;
   /** The open pull requests from these branches (by short name), newest update first. */
   pullsForHeads(heads: string[]): Promise<
     {
@@ -78,8 +71,6 @@ export interface CodeReadDeps {
   client: CodeClient;
   access: SurfaceAccess;
   joins: CodeJoins;
-  /** This host's public origin: which noreply addresses are its own. */
-  origin: string;
   /** The request carried a session: what it reads may be private, so no shared cache keeps it. */
   session: boolean;
 }
@@ -161,43 +152,6 @@ function given<T extends object>(o: T): Given<T> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(o)) if (v !== undefined) out[k] = v;
   return out as Given<T>;
-}
-
-/** For each email, the account it names on this host (display only: anyone can write any email). */
-async function people(
-  d: CodeReadDeps,
-  emails: string[],
-): Promise<(email: string) => Person | null> {
-  const named = new Map<string, EmailLogin>();
-  for (const e of emails) {
-    const k = e.trim().toLowerCase();
-    if (named.has(k)) continue;
-    const l = emailLogin(k, d.origin);
-    if (l !== undefined) named.set(k, l);
-  }
-  const logins = [...new Set([...named.values()].map((l) => l.login))].slice(
-    0,
-    100,
-  );
-  const accounts = new Map<
-    string,
-    { id: number; login: string; type: string }
-  >();
-  if (logins.length > 0)
-    for (const a of await d.joins.accountsByLogins(logins))
-      accounts.set(a.login.toLowerCase(), a);
-  return (email) => {
-    const l = named.get(email.trim().toLowerCase());
-    if (l === undefined) return null;
-    const a = accounts.get(l.login);
-    if (
-      a === undefined ||
-      (a.type !== "User" && a.type !== "Bot") ||
-      (l.id !== undefined && l.id !== a.id)
-    )
-      return null;
-    return { login: a.login, type: a.type };
-  };
 }
 
 /**
@@ -396,8 +350,7 @@ export function codeReads(d: CodeReadDeps) {
         "blame",
         given({ ref: q.ref, path: q.path, ranges: q.ranges }),
       );
-      const person = await people(
-        d,
+      const person = await d.joins.people(
         Object.values(out.commits).map((x) => x.author.email),
       );
       const commits = Object.fromEntries(
@@ -423,10 +376,7 @@ export function codeReads(d: CodeReadDeps) {
         out.total > 1 && out.branches.length > 0
           ? d.joins.pullsForHeads(out.branches.map((b) => b.name))
           : Promise.resolve([]),
-        people(
-          d,
-          out.branches.map((b) => b.author.email),
-        ),
+        d.joins.people(out.branches.map((b) => b.author.email)),
       ]);
       const byHead = new Map<
         string,
@@ -516,7 +466,9 @@ export function codeReads(d: CodeReadDeps) {
       };
       if (s.size !== null) headers["content-length"] = String(s.size);
       return new Response(
-        method === "HEAD" || s.body === null ? null : asBody(s.body),
+        method === "HEAD" || s.body === null
+          ? null
+          : streamFrom(s.body.getReader()),
         { headers },
       );
     },
