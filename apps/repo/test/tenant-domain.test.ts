@@ -14,6 +14,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { IssuerName, Principal } from "@githost/lib/claims";
 import { blockOf } from "@githost/directory/read";
 import { addAccount, applyDirectory } from "./directory.ts";
+import * as DirectoryCursor from "../src/tenant/directory/directory-cursor.ts";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
 import * as Feed from "../src/tenant/feed/feed.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
@@ -1354,6 +1355,79 @@ describe("lists", () => {
     );
     expect(res.status).toBe(400);
     await res.text();
+  });
+
+  it("seals a cursor that stops on a row the reader can't see: it resumes, for this list and reader only", async () => {
+    // 2,100 private repositories a stranger can't see, after kiosk by name: the scan stops among them.
+    await runInDurableObject(
+      env.TenantDomain.getByName(tenantName("person")),
+      (_instance: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2100) " +
+            "INSERT INTO repos (repo_id, name, owner_id, visibility, created_at, updated_at) " +
+            "SELECT 10000 + i, 'secret-' || printf('%0' || (i % 40 + 1) || 'd', i), ?, 'private', 0, 0 FROM n",
+          A.person,
+        );
+      },
+    );
+    const first = await list(as("stranger"), "limit=100");
+    expect(names(first)).toEqual(["alpha", "kiosk"]);
+    const sealed = first.next ?? "";
+    expect(sealed).toMatch(/^s1\./);
+    expect(sealed).not.toMatch(/secret|1[01]\d{3}/);
+    const rest = await list(
+      as("stranger"),
+      "limit=100&cursor=" + encodeURIComponent(sealed),
+    );
+    expect(rest).toEqual({ repos: [], next: null, count: null });
+    // Not another reader's, nor another list's, nor changed.
+    const replays: readonly (readonly [Caller, string])[] = [
+      [as("person"), "limit=100"],
+      [as("stranger"), "limit=100&direction=desc"],
+      [as("stranger"), "limit=100&sort=created"],
+    ];
+    for (const [caller, query] of replays) {
+      const res = await call(
+        tenantName("person"),
+        "GET",
+        "/directory/repos?" + query + "&cursor=" + encodeURIComponent(sealed),
+        caller,
+      );
+      expect(res.status).toBe(400);
+      await res.text();
+    }
+    const changed =
+      sealed.slice(0, -2) +
+      (sealed.endsWith("A") ? "B" : "A") +
+      sealed.slice(-1);
+    const res = await call(
+      tenantName("person"),
+      "GET",
+      "/directory/repos?limit=100&cursor=" + encodeURIComponent(changed),
+      as("stranger"),
+    );
+    expect(res.status).toBe(400);
+    await res.text();
+    // One length whatever the hidden name's: a stop on a short name and on a long one.
+    const binding: DirectoryCursor.CursorBinding = {
+      tenantId: A.person,
+      ownerId: null,
+      sort: "name",
+      direction: "asc",
+      reader: "public",
+    };
+    const short = await DirectoryCursor.sealCursor(
+      env.DATA_KEYS,
+      binding,
+      "name.asc.1.a",
+    );
+    const long = await DirectoryCursor.sealCursor(
+      env.DATA_KEYS,
+      binding,
+      "name.asc.1." + "a".repeat(100),
+    );
+    expect(short.length).toBe(long.length);
+    expect(sealed.length).toBe(short.length);
   });
 
   it("gives each entry the reader's role, and a signed-out reader the public ones", async () => {
