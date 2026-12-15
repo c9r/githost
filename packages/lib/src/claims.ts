@@ -609,6 +609,33 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
+/** A pack grant's lists, as they travel in the call's body beside the grant. */
+interface ClaimsPacksScope {
+  /** Keys the engine may read. */
+  readonly read: readonly string[];
+  /** Keys it must keep (not delete) while it works. */
+  readonly keys: readonly string[];
+  /** Keys it must forget (drop from its cache) before it serves. */
+  readonly forget: readonly string[];
+}
+
+/**
+ * The digest a pack grant carries for its body's lists: b64url SHA-256 of the canonical JSON of
+ * exactly `{read, keys, forget}`. repo signs it into the grant and the engine computes it from the
+ * body, so neither can take lists the other didn't mean. Key order doesn't matter; the order within
+ * each list does (a list is the caller's order, and isn't sorted), as do duplicates.
+ */
+async function packsDigest(scope: ClaimsPacksScope): Promise<string> {
+  const text = canonicalJson({
+    read: scope.read,
+    keys: scope.keys,
+    forget: scope.forget,
+  });
+  return b64url(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(text))),
+  );
+}
+
 /** What a seal of `payload` signs: format only, no key. */
 function sealSigningInput(payload: ClaimsSealPayload): ClaimsSigningInput {
   const encoded = SEAL_PREFIX + b64url(encoder.encode(canonicalJson(payload)));
@@ -1425,6 +1452,7 @@ export type {
   ClaimsOpened as OpenedClaims,
   ClaimsOpenParams as OpenParams,
   ClaimsPacks as Packs,
+  ClaimsPacksScope as PacksScope,
   ClaimsPrincipal as Principal,
   ClaimsPrincipalKind as PrincipalKind,
   ClaimsRing as Ring,
@@ -1498,6 +1526,7 @@ export {
   lifetimeOf,
   mayState,
   openClaims,
+  packsDigest,
   requireJobFor,
   requireService,
   sealExpiry,

@@ -12,6 +12,8 @@ import {
   importIssuerKeys,
   type IssuerName,
   isIssuerName,
+  packsDigest,
+  type PacksScope,
 } from "../src/claims.ts";
 import { HttpError } from "../src/http-error.ts";
 import {
@@ -31,7 +33,25 @@ interface ClaimsFixture {
   readonly grantCurrent: number | undefined;
   /** The repository the callee resolved, when the fixture checks a job's. */
   readonly jobRepo: number | undefined;
+  /** A pack grant's body lists, when the fixture ties its digest to them. */
+  readonly packsScope: PacksScope | undefined;
   readonly expect: Readonly<Record<string, unknown>>;
+}
+
+function isStrings(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((s) => typeof s === "string");
+}
+
+function packsScopeOf(value: unknown): PacksScope | undefined {
+  if (value === undefined) return undefined;
+  if (
+    !isRecord(value) ||
+    !isStrings(value.read) ||
+    !isStrings(value.keys) ||
+    !isStrings(value.forget)
+  )
+    throw new Error("packsScope isn't {read, keys, forget}");
+  return { read: value.read, keys: value.keys, forget: value.forget };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -64,6 +84,7 @@ function fixture(name: string): ClaimsFixture {
     headers,
     grantCurrent: value.grantCurrent,
     jobRepo: value.jobRepo,
+    packsScope: packsScopeOf(value.packsScope),
     expect: value.expect,
   };
 }
@@ -144,5 +165,10 @@ void describe("the claims contract fixtures", () => {
     void it(name, async () => {
       const f = fixture(name);
       assert.deepEqual(await outcomeOf(f), f.expect);
+      if (f.packsScope !== undefined) {
+        const claims = f.expect.claims;
+        assert.ok(isRecord(claims));
+        assert.equal(await packsDigest(f.packsScope), claims.digest);
+      }
     });
 });
