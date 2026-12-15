@@ -14,6 +14,8 @@ export const CONFIG_SAFE: readonly string[] = [
   "apps/auth/src/signin/providers.ts",
   // web's page Budget, which its route table bounds every page by.
   "apps/web/src/lib/budget.ts",
+  // The service claim repo's pack-job routes accept, which their table names.
+  "apps/repo/src/packs/jobs.ts",
 ];
 
 /**

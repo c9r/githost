@@ -118,15 +118,15 @@ const DOMAIN_ROUTES: readonly Route[] = [
 ];
 
 /** EngineEgress: the Container's calls out, each its own invocation and one R2 call. */
+/**
+ * Its paths, `/internal/<space>/<key>[/uploads…]`: a key has slashes of its own (`r1/<id>.pack`), and
+ * every request makes one R2 call whatever its path, so one route per method holds them all.
+ */
 const EGRESS_PATHS: readonly (readonly [Method, string])[] = [
-  ["GET", "/internal/imports/:repo/:id"],
-  ["GET", "/internal/:space/:key"],
-  ["PUT", "/internal/:space/:key"],
-  ["DELETE", "/internal/:space/:key"],
-  ["POST", "/internal/:space/:key/uploads"],
-  ["PUT", "/internal/:space/:key/uploads/:id/:n"],
-  ["POST", "/internal/:space/:key/uploads/:id/complete"],
-  ["DELETE", "/internal/:space/:key/uploads/:id"],
+  ["GET", "/internal/*"],
+  ["PUT", "/internal/*"],
+  ["POST", "/internal/*"],
+  ["DELETE", "/internal/*"],
 ];
 const EGRESS_ROUTES: readonly Route[] = EGRESS_PATHS.map(
   ([method, path]): Route => ({

@@ -219,11 +219,7 @@ export const QUEUES: Readonly<
     unconsumed: PORT,
   },
   "githost-search": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
-  "githost-pack-jobs": {
-    consumer: "repo",
-    producers: ["engine"],
-    unconsumed: PORT,
-  },
+  "githost-pack-jobs": { consumer: "repo", producers: ["engine"] },
   // A dead-letter queue: Cloudflare sends to it, no Worker does.
   "githost-dead": { consumer: "repo", producers: [], unconsumed: PORT },
   // What repo tells Account (system-design.md: repo never calls auth).

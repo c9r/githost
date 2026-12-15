@@ -1,16 +1,24 @@
 // The repo Worker's resources (config/resources.ts; program design/secrets.md, "Each Worker's
 // list"). It declares the shared D1 databases (it writes repositories to `directory` and is the
-// only writer of `facts`; auth writes accounts to `directory`). It will consume the queues whose
-// Domains it defines (system-design.md: consumers run where what they write is defined); none has
-// its handler yet (config/workers.ts QUEUES).
+// only writer of `facts`; auth writes accounts to `directory`). It consumes the queues whose
+// Domains it defines (system-design.md: consumers run where what they write is defined), each as
+// its route table bounds it (src/routes.ts CONSUMERS); the rest wait for their ports
+// (config/workers.ts QUEUES `unconsumed`).
 import {
+  DEAD,
   NONE,
+  consumer,
   VERIFY_VARS,
   type QueueProducer,
   type ResourcesOf,
   LOCAL_ORIGIN,
 } from "../../config/resources.ts";
-import { maxSubrequests } from "./src/routes.ts";
+import { CONSUMERS, maxSubrequests } from "./src/routes.ts";
+
+/** Attempts before a message goes to githost-dead, by queue: what each consumer's port chose. */
+const RETRIES: Readonly<Record<string, number>> = {
+  "githost-pack-jobs": 10,
+};
 
 /** What repo sends: its own queues, and what it tells Account (consumed in auth). */
 const PRODUCED: readonly QueueProducer[] = [
@@ -56,9 +64,18 @@ export const resources: ResourcesOf = (mode) => {
     uses: [{ owner: "engine", kind: "r2", binding: "packs" }],
     queues: {
       producers: PRODUCED,
-      // None yet: each queue's consumer comes with its port, its handler and its bound in
-      // src/routes.ts CONSUMERS (config/workers.ts QUEUES `unconsumed`).
-      consumers: [],
+      // Each as its route table bounds it: the batch, and each message's subrequests.
+      consumers: CONSUMERS.map((c) =>
+        consumer(
+          mode,
+          c.queue,
+          c.maxBatchSize,
+          c.maxBatchSize,
+          RETRIES[c.queue] ?? 10,
+          DEAD,
+          c.subrequestsPerMessage,
+        ),
+      ),
     },
     secrets: ["SERVICE_KEYS", "DATA_KEYS", "VAPID_KEYS"],
     // Its worst route, consumer batch or alarm (src/routes.ts).
