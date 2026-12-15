@@ -15,6 +15,7 @@
 //   DELETE /api/admin/signin/links/<login>      revoke it
 
 import type { Authenticated } from "../auth/authorize";
+import { clientKey, withinAnonLimit } from "../auth/client";
 import { type Env, json, publicOrigin } from "../env";
 import { signinIdentities, signinSettings } from "../registry-client";
 import {
@@ -53,14 +54,7 @@ export async function signInInfo(env: Env, req?: Request): Promise<Response> {
   // It reads D1, so callers from outside are limited per address like any anonymous API
   // call (authorize.ts; the web UI's own calls come through its binding, without CF-Connecting-IP).
   const ip = req?.headers.get("cf-connecting-ip") ?? "";
-  if (
-    ip !== "" &&
-    env.AnonLimiter !== undefined &&
-    !(await env.AnonLimiter.limit({ key: `ip:${ip}` }).then(
-      (r) => r.success,
-      () => true,
-    ))
-  )
+  if (ip !== "" && !(await withinAnonLimit(env, `ip:${clientKey(ip)}`)))
     return json(
       { message: "API rate limit exceeded. Wait a minute, then try again." },
       429,
