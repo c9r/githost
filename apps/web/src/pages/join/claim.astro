@@ -54,7 +54,7 @@ const here = "/join/claim" + (code !== "" ? `?code=${encodeURIComponent(code)}` 
       </form>
       <form method="post" action="/signin/out" class="claim-out">
         <input type="hidden" name="next" value={here} />
-        Not you? <Button variant="link" type="submit">Sign out</Button>
+        <span>Not you?</span> <Button variant="link" type="submit">Sign out</Button>
       </form>
     </>
   ) : (
@@ -85,5 +85,5 @@ const here = "/join/claim" + (code !== "" ? `?code=${encodeURIComponent(code)}` 
 </AuthSheet>
 <style>
   .claim-form { display: grid; gap: var(--space-3); }
-  .claim-out { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); text-align: center; }
+  .claim-out { display: flex; flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--space-1); margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
 </style>

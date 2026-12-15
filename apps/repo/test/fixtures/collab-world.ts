@@ -1,5 +1,5 @@
 // A harness for collab's aspects (issues, pulls) over real DO SQL: each case borrows a fresh
-// RepoDomain's storage (never constructed), applies only the queue, events, issues, pulls, stored, repo, replication, ci, merge, protection and packs migrations,
+// RepoDomain's storage (never constructed), applies only the queue, events, issues, pulls, stored, repo, replication, ci and packs migrations,
 // and builds a Context around the repository fixture. Ops take the route's can() answer as
 // Issues.Acting, so no claims or ports are exercised here.
 import { runInDurableObject } from "cloudflare:test";
@@ -80,6 +80,7 @@ const ports: Repo.Ports = {
     restore: () => Promise.reject(new Error("unused")),
     release: () => Promise.reject(new Error("unused")),
     codeOwners: () => Promise.resolve({ owner: null, ids: new Map() }),
+    logins: async () => new Map(),
     move: () => Promise.reject(new Error("unused")),
   },
 };

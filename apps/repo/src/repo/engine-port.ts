@@ -3,7 +3,7 @@
 // collection's list and delete, one EngineService subrequest each.
 // The caller mints the pack grant from the Domain's own packs (the code aspect's codeGrant), and the
 // real port calls EngineDomainClient.code with it (ports.ts). merge/compute asks `mergeability`;
-// the /code path every read action; MergePath will ask `merge` under a push grant.
+// the /code path every read action; MergePath `mergeability` and `merge`, under a push grant.
 import type { CodeAction, Granted, ListPage } from "@githost/engine/contract";
 
 /**

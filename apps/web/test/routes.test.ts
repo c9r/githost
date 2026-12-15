@@ -84,7 +84,7 @@ function pagePatterns(dir = pages): string[] {
 }
 
 /** Pages auth sends a browser to that web doesn't have yet. May only shrink. */
-const NOT_YET = new Set(["/connect"]);
+const NOT_YET = new Set<string>([]);
 
 void test("every page auth redirects a browser to is web's, and is served (but pending areas)", () => {
   const have = new Set(pagePatterns());

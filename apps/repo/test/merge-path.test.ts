@@ -1,0 +1,473 @@
+// MergePath (merge-path.ts): the gate before the engine and again in the transaction that moves the
+// base, the engine's merge with its pack held as a receive, and every refusal ending that receive
+// (its pack garbage, its reservation released). The world is collab-world's: repository 1001,
+// owned by OWNER, whose pull 1 merges head B into main at A.
+import type {
+  CodeAction,
+  CodeActions,
+  Granted,
+} from "@githost/engine/contract";
+import { describe, expect, it } from "vitest";
+import * as MergeActor from "../src/merge/merge-actor.ts";
+import * as MergeOps from "../src/merge/merge-ops.ts";
+import * as MergePath from "../src/merge/merge-path.ts";
+import type * as Merge from "../src/merge/merge.ts";
+import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Protection from "../src/protection/protection.ts";
+import * as PullsOps from "../src/pulls/pulls-ops.ts";
+import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import * as RefsSql from "../src/refs/refs-sql.ts";
+import type * as Engine from "../src/repo/engine-port.ts";
+import { pathGate, type PathScope } from "../src/repo/path-gate.ts";
+import type * as Repo from "../src/repo/repo.ts";
+import { noEngine } from "./fixtures/engine-fake.ts";
+import {
+  AGENT,
+  OWNER,
+  acting,
+  queued,
+  withCollab,
+} from "./fixtures/collab-world.ts";
+
+const A = "a".repeat(40);
+const B = "b".repeat(40);
+const C = "c".repeat(40);
+const T0 = 1_765_000_000_000;
+
+type Mergeability = CodeActions["mergeability"]["answer"];
+type EngineMerge = CodeActions["merge"]["answer"];
+
+const CLEAN: Mergeability = {
+  merge: { state: "clean", conflicts: [] },
+  squash: { state: "clean", conflicts: [] },
+  rebase: { state: "clean", conflicts: [] },
+};
+
+interface World {
+  readonly access: Repo.ContextAccess;
+  readonly calls: {
+    action: string;
+    params: Record<string, unknown>;
+    /** The grant's purpose: code for a dry run, push for a merge (it writes the merge's pack). */
+    purpose: unknown;
+  }[];
+  readonly tenant: string[];
+}
+
+/** A pack grant's purpose, read from its payload (`v2.<payload>.<signature>`), unverified. */
+function purposeOf(g: Granted): unknown {
+  const payload = g.grant.split(".")[1] ?? "";
+  const json: unknown = JSON.parse(
+    atob(payload.replace(/-/g, "+").replace(/_/g, "/")),
+  );
+  const sub =
+    typeof json === "object" && json !== null && "sub" in json
+      ? json.sub
+      : undefined;
+  return typeof sub === "object" && sub !== null && "purpose" in sub
+    ? sub.purpose
+    : undefined;
+}
+
+/**
+ * `access` with an engine that answers mergeability with `dry` and a merge with `merge` (run
+ * first, to move things meanwhile), a Tenant that reserves `res-1`, and the directory's logins.
+ */
+function world(
+  base: Repo.ContextAccess,
+  merge: (params: Record<string, unknown>) => Engine.Answer<EngineMerge>,
+  dry: Mergeability = CLEAN,
+): World {
+  const calls: World["calls"] = [];
+  const tenant: string[] = [];
+  const engine: Engine.Port = {
+    ...noEngine,
+    code<T>(granted: Granted, action: CodeAction, params: Engine.Params) {
+      const p = { ...params };
+      calls.push({ action, params: p, purpose: purposeOf(granted) });
+      const answer =
+        action === "merge"
+          ? merge(p)
+          : action === "mergeability"
+            ? { ok: true as const, value: dry }
+            : undefined;
+      if (answer === undefined)
+        return Promise.reject(new Error("unexpected engine call: " + action));
+      // The fake's answers are the engine's JSON for each action, which the caller types.
+      return Promise.resolve(answer as Engine.Answer<T>);
+    },
+  };
+  const { context } = base;
+  return {
+    calls,
+    tenant,
+    access: {
+      ...base,
+      context: {
+        ...context,
+        ports: {
+          ...context.ports,
+          engine,
+          tenant: {
+            ...context.ports.tenant,
+            reserve: async (_t, r) => {
+              tenant.push("reserve " + r.use + " " + String(r.bytes));
+              return { ok: true, reservationId: "res-1", warnings: [] };
+            },
+          },
+          directory: {
+            ...context.ports.directory,
+            logins: async (ids) =>
+              new Map(
+                ids.map((id) => [
+                  id,
+                  id === OWNER ? "octo" : id === AGENT ? "octo/helper" : "x",
+                ]),
+              ),
+          },
+        },
+        entity: {
+          ...context.entity,
+          settings: { ...context.entity.settings, allowAutoMerge: true },
+        },
+      },
+    },
+  };
+}
+
+/** main at A, and pull 1 (the agent's) from head B into it. */
+function openPull(
+  access: Repo.ContextAccess,
+  tip: Repo.Oid | null = A,
+): number {
+  if (tip !== null)
+    access.context.sql.exec(
+      "INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?)",
+      tip,
+    );
+  return PullsOps.openPull(
+    access,
+    acting(AGENT, "write", OWNER),
+    {
+      create: {
+        title: "Wrap the header",
+        head: { ref: "feature", oid: B, repoId: 1001 },
+        base: { ref: "main", oid: A, repoId: 1001 },
+      },
+      mentions: [],
+    },
+    T0,
+  ).number;
+}
+
+const asOwner: MergePath.As = {
+  acting: acting(OWNER, "admin"),
+  bypass: false,
+  paths: pathGate([], "admin", (ref) => ref === "refs/heads/main"),
+};
+
+const merged = (pack = true): Engine.Answer<EngineMerge> => ({
+  ok: true,
+  value: {
+    method: "merge",
+    oid: C,
+    conflicts: [],
+    ...(pack ? { pack: { key: "k", objects: 3, bytes: 120 } } : {}),
+  },
+});
+
+const tipOf = (access: Repo.ContextAccess): string | undefined =>
+  RefsSql.select(access.context.sql, "refs/heads/main")?.oid;
+
+const packKeys = (access: Repo.ContextAccess): string[] =>
+  access.context.sql
+    .exec<{ key: string }>("SELECT key FROM packs")
+    .toArray()
+    .map((r) => r.key);
+
+const garbage = (access: Repo.ContextAccess): string[] =>
+  access.context.sql
+    .exec<{ reason: string }>("SELECT reason FROM pack_garbage")
+    .toArray()
+    .map((r) => r.reason);
+
+const settles = (access: Repo.ContextAccess): unknown[] =>
+  access.context.sql
+    .exec<{ payload: string }>(
+      "SELECT payload FROM actor_queue WHERE type = 'packs/settle'",
+    )
+    .toArray()
+    .map((r) => JSON.parse(r.payload) as { bytes: number })
+    .map((m) => m.bytes);
+
+describe("MergePath", () => {
+  it("computes a stale gate, merges through the engine, and moves the base with its pack in one transaction", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access);
+      const done = await MergePath.merge(w.access, asOwner, n, {
+        method: "merge",
+      });
+      return {
+        done,
+        calls: w.calls,
+        tenant: w.tenant,
+        tip: tipOf(w.access),
+        pull: PullsSql.selectRow(w.access.context.sql, n),
+        packs: packKeys(w.access),
+        settles: settles(w.access),
+        reason: w.access.context.sql
+          .exec<{ reason: string }>(
+            "SELECT reason FROM ref_log ORDER BY seq DESC LIMIT 1",
+          )
+          .one().reason,
+      };
+    });
+    expect(out.done).toEqual({
+      ok: true,
+      oid: C,
+      method: "merge",
+      merged: true,
+    });
+    // The gate had no mergeability for (B, A): computed first, then the merge.
+    expect(out.calls.map((c) => [c.action, c.purpose])).toEqual([
+      ["mergeability", "code"],
+      ["merge", "push"],
+    ]);
+    const params = out.calls[1]?.params;
+    expect(params).toMatchObject({
+      ours: A,
+      theirs: B,
+      method: "merge",
+      fastForward: false,
+      dryRun: false,
+      message:
+        "Merge pull request #1: Wrap the header\n\nInto main, merged by octo.\n",
+      name: "octo",
+      author: { name: "octo/helper" },
+    });
+    expect(String(params?.["email"])).toMatch(/^11\+octo@noreply\./);
+    expect(JSON.stringify(params?.["author"])).toMatch(
+      /"44\+octo\.helper@noreply\./,
+    );
+    expect(String(params?.["key"])).toMatch(/\.pack$/);
+    expect(out.tenant).toEqual(["reserve push 0"]);
+    expect(out.tip).toBe(C);
+    expect(out.pull?.mergedAt).not.toBeNull();
+    expect(out.packs).toEqual([params?.["key"]]);
+    expect(out.settles).toEqual([120]);
+    expect(out.reason).toBe("merge");
+  });
+
+  it("writes a squash's message as GitHub does", async () => {
+    const calls = await withCollab(async (base) => {
+      const w = world(base, (p) => ({
+        ok: true,
+        value: {
+          method: "squash",
+          oid: C,
+          conflicts: [],
+          pack: { key: String(p["key"]), objects: 1, bytes: 10 },
+        },
+      }));
+      const n = openPull(w.access);
+      await MergePath.merge(w.access, asOwner, n, {
+        method: "squash",
+        commitMessage: "Fixes the overlap.",
+      });
+      return w.calls;
+    });
+    expect(calls[1]?.params["message"]).toBe(
+      "Wrap the header (#1)\n\nFixes the overlap.\n",
+    );
+  });
+
+  it("refuses a stale sha, a method the repository doesn't allow, and a merged pull, before the engine", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access);
+      const stale = await MergePath.merge(w.access, asOwner, n, {
+        method: "merge",
+        sha: A,
+      });
+      const noRebase: Repo.ContextAccess = {
+        ...w.access,
+        context: {
+          ...w.access.context,
+          entity: {
+            ...w.access.context.entity,
+            settings: {
+              ...w.access.context.entity.settings,
+              allowRebaseMerge: false,
+            },
+          },
+        },
+      };
+      const method = await MergePath.merge(noRebase, asOwner, n, {
+        method: "rebase",
+      });
+      await MergePath.merge(w.access, asOwner, n, { method: "merge" });
+      const again = await MergePath.merge(w.access, asOwner, n, {
+        method: "merge",
+      });
+      return { stale, method, again, calls: w.calls.length };
+    });
+    expect(out.stale).toMatchObject({ ok: false, status: 409 });
+    expect(out.method).toMatchObject({ ok: false, status: 405 });
+    expect(out.again).toMatchObject({ ok: false, status: 405 });
+    expect(out.calls).toBe(2);
+  });
+
+  it("refuses on a required check, with the blockers, and never reserves or calls the merge", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access);
+      ProtectionSql.put(
+        w.access.context.sql,
+        "main",
+        {
+          ...Protection.MIGRATED,
+          reviews: null,
+          checks: { strict: false, contexts: ["ci/test"], runner: [] },
+        },
+        OWNER,
+        T0,
+      );
+      const r = await MergePath.merge(w.access, asOwner, n, {
+        method: "merge",
+      });
+      return { r, calls: w.calls.map((c) => c.action), tenant: w.tenant };
+    });
+    expect(out.r).toMatchObject({ ok: false, status: 405 });
+    if (out.r.ok) return;
+    expect(out.r.blockers?.map((b) => b.rule)).toContain(
+      "required_status_checks",
+    );
+    expect(out.calls).toEqual(["mergeability"]);
+    expect(out.tenant).toEqual([]);
+  });
+
+  it("a base moved during the engine's merge is a 409: nothing moves, the pack is garbage, the reservation released", async () => {
+    const out = await withCollab(async (base) => {
+      let w: World | undefined;
+      w = world(base, () => {
+        // Someone pushes main while the engine works.
+        w?.access.context.sql.exec(
+          "UPDATE refs SET oid = ? WHERE name = 'refs/heads/main'",
+          "e".repeat(40),
+        );
+        return merged();
+      });
+      const n = openPull(w.access);
+      const r = await MergePath.merge(w.access, asOwner, n, {
+        method: "merge",
+      });
+      return {
+        r,
+        tip: tipOf(w.access),
+        merged: PullsSql.selectRow(w.access.context.sql, n)?.mergedAt,
+        packs: packKeys(w.access),
+        garbage: garbage(w.access),
+        settles: settles(w.access),
+      };
+    });
+    expect(out.r).toMatchObject({ ok: false, status: 409 });
+    expect(out.tip).toBe("e".repeat(40));
+    expect(out.merged).toBeNull();
+    expect(out.packs).toEqual([]);
+    expect(out.garbage).toEqual(["base moved"]);
+    expect(out.settles).toEqual([0]);
+  });
+
+  it("a conflict is a 405 with its paths, and ends the receive", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => ({
+        ok: true,
+        value: { method: "merge", oid: "", conflicts: ["README.md"] },
+      }));
+      const n = openPull(w.access);
+      const r = await MergePath.merge(w.access, asOwner, n, {
+        method: "merge",
+      });
+      return { r, garbage: garbage(w.access), tip: tipOf(w.access) };
+    });
+    expect(out.r).toMatchObject({
+      ok: false,
+      status: 405,
+      conflicts: ["README.md"],
+    });
+    expect(out.garbage).toEqual(["merge refused"]);
+    expect(out.tip).toBe(A);
+  });
+
+  it("a path-limited merger is refused a change outside its grant, from the dry run's paths", async () => {
+    const scopes: PathScope[] = [
+      { source: "helper's grant", paths: ["docs/"] },
+    ];
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged(), {
+        ...CLEAN,
+        paths: { paths: ["docs/a.md", "src/x.ts"], truncated: false },
+      });
+      const n = openPull(w.access);
+      return MergePath.merge(
+        w.access,
+        {
+          acting: acting(AGENT, "write", OWNER),
+          bypass: false,
+          paths: pathGate(scopes, "write", (ref) => ref === "refs/heads/main"),
+        },
+        n,
+        { method: "merge" },
+      );
+    });
+    expect(out).toMatchObject({ ok: false, status: 403, type: "paths" });
+    if (!out.ok) expect(out.message).toMatch(/src\/x\.ts/);
+  });
+
+  it("refuses a base with no branch, before the engine (the gate's blocker)", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access, null);
+      const r = await MergePath.merge(w.access, asOwner, n, {
+        method: "merge",
+      });
+      return { r, calls: w.calls.length, tenant: w.tenant };
+    });
+    expect(out.r).toMatchObject({ ok: false, status: 405 });
+    expect(out.calls).toBe(0);
+    expect(out.tenant).toEqual([]);
+  });
+
+  it("merge/auto merges as the enabler once the gate passes", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access);
+      MergeOps.enableAutoMerge(
+        w.access,
+        acting(OWNER, "admin"),
+        n,
+        { method: "merge" },
+        T0,
+      );
+      // The compute merge/auto waits for, then the attempt it queues.
+      await MergeActor.receive(
+        { context: w.access.context },
+        { type: "merge/compute", number: n },
+      );
+      expect(queued(w.access).map((m) => m.type)).toContain("merge/auto");
+      await MergeActor.receive(
+        { context: w.access.context },
+        { type: "merge/auto", number: n },
+      );
+      return {
+        tip: tipOf(w.access),
+        by: PullsSql.selectRow(w.access.context.sql, n)?.mergedAt,
+      };
+    });
+    expect(out.tip).toBe(C);
+    expect(out.by).not.toBeNull();
+  });
+});
+
+export type { Merge };

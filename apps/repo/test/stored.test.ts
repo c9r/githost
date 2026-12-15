@@ -61,6 +61,7 @@ async function repo(failures = 0): Promise<{
       restore: async () => {},
       release: async () => {},
       codeOwners: async () => ({ owner: null, ids: new Map() }),
+      logins: async () => new Map(),
       move: async () => {},
     },
   };
