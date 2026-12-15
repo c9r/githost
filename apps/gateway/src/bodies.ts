@@ -152,6 +152,18 @@ export async function bodiesHtml(
   });
 }
 
+/** The repository a collab request is about, as bodiesHtml renders under it. */
+export function placeOf(
+  c: Pick<CollabCtx, "env" | "key" | "stub" | "htmlBase">,
+): Place {
+  return {
+    env: c.env,
+    key: c.key,
+    full: new URL(c.htmlBase).pathname.replace(/^\/+/, ""),
+    stub: c.stub,
+  };
+}
+
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -177,14 +189,8 @@ export async function withBodiesHtml(
     .filter(isRecord)
     .filter((o) => typeof o.body === "string" || o.body === null);
   if (objs.length === 0) return;
-  const place = {
-    env: c.env,
-    key: c.key,
-    full: new URL(c.htmlBase).pathname.replace(/^\/+/, ""),
-    stub: c.stub,
-  };
   const html = await bodiesHtml(
-    place,
+    placeOf(c),
     objs.map((o) => (typeof o.body === "string" ? o.body : null)),
   ).catch(() => []);
   objs.forEach((o, i) => {

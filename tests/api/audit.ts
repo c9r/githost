@@ -240,7 +240,9 @@ export const CEILINGS: Record<string, number> = {
   "GET /api/pulls": 2,
   // Conversations (conversations/routes.ts): authorize ≤3 + one Repo DO read, both kinds of subject.
   "GET {repo}/conversations": 4,
-  "GET {repo}/conversations/{subject}": 5, // + the viewer's Inbox on the first page (push/presence.ts viewing)
+  // + the viewer's Inbox on the first page (push/presence.ts viewing), and the entries' Markdown
+  // as HTML (bodies.ts: linkFacts, the accounts directory, the engine: at most 3, whatever the page holds).
+  "GET {repo}/conversations/{subject}": 8,
   // Writes: authorize ≤3 + the target (1) + a file's commits (≤ 3, a taken name the next), or its
   // blob and commit twice (a moved file re-read once); a database subject's is its issue route's.
   "POST {repo}/conversations": 7,

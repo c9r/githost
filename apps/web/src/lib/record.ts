@@ -261,6 +261,8 @@ export type ConversationEntry = {
   truncated: boolean;
   /** When it last changed, if after it was written; null otherwise. */
   edited: string | null;
+  /** The Markdown as HTML, sanitized with references linked; absent when it wasn't rendered (show the text). */
+  body_html?: string | undefined;
 };
 /** GET /api/repos/:repo/conversations/file:<path>: an issue file, its entries, its parent and children. */
 export type FileConversation = {

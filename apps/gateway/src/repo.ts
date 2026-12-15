@@ -46,7 +46,6 @@ import {
   validPackKey,
 } from "./packstore";
 import { engineFetch } from "./budget";
-import { isNamed } from "./crossed";
 import { BYTES, OBJECTS } from "./engine-size";
 import { pruneCiEvents } from "./ci/events";
 import {
@@ -200,9 +199,9 @@ import * as rs from "./search/repo";
 import type { EngineCommit } from "./search/meta";
 import { handleOf } from "./search/names";
 import type { SearchEnv } from "./search/seam";
-import { retain, retainBy } from "./retention";
 import { matchesAny, normalizePattern } from "./patterns";
 import { commentPath, commentText } from "./conversations/shape";
+import { alarmBy, alone, retain, retainBy, RETRY_FIRST_MS } from "./retention";
 import { warnIfLarge } from "./storagewatch";
 import * as ov from "./overlap/store";
 import { PUSHED_PULLS, type PushedPull } from "./pushhooks/types";
@@ -252,7 +251,7 @@ export interface Update {
   /** For annotated tags: the object the tag points to, finally. */
   peeled?: string | null | undefined;
   /** Logged as a bypass of branch protection (internal: not in the acceptance log). */
-  reason?: "bypass" | undefined;
+  reason?: "bypass" | "restore" | undefined;
   /** From the engine at receive: whether the new tip has workflow files. Absent: not known. */
   workflows?: boolean | undefined;
   /**
@@ -412,6 +411,8 @@ export interface Actor {
 }
 
 export type Reason =
+  /** An archived tip past the restore window, deleted by githost (archiveExpiryPage). */
+  | "expired"
   | "push"
   | "merge"
   | "review"
@@ -419,7 +420,9 @@ export type Reason =
   | "fork"
   | "suggestion"
   | "bypass"
-  | "queue";
+  | "queue"
+  /** A kept tip put back (code/branches.ts restoreArchived). */
+  | "restore";
 export type ReviewState =
   | "open"
   | "approved"
@@ -552,12 +555,87 @@ export const reviewRef = pulls.reviewRef;
  */
 /** How long a merged pack stays in R2 after a repack, for fetches that listed it. */
 const PACK_GRACE_MS = 15 * 60_000;
+/**
+ * Kept tips (docs/api/archived-refs.md): every tip a deletion or a non-fast-forward update replaces
+ * stays a ref under refs/archive/<ref without refs/>/<yyyymmddThhmmssZ>[-n], never advertised or
+ * listed, for RESTORE_WINDOW_DAYS (@githost/lib's, 90: one window for everything githost keeps).
+ * The rewrite's roots are every refs row, so the objects stay; the expiry pass deletes the ref after
+ * the window. Writes from outside are refused (auth/can.ts).
+ */
+export const ARCHIVE_PREFIX = "refs/archive/";
+export const RESTORE_WINDOW_DAYS = 90;
+/**
+ * Every ref but the kept tips, as a table: two ranges of the refs primary key ('0' follows '/').
+ * Two unioned ranges, not an OR, which SQLite answers by scanning every row, kept tips included.
+ */
+const LIVE_REFS =
+  "(SELECT name, oid, peeled FROM refs WHERE name < 'refs/archive/' UNION ALL SELECT name, oid, peeled FROM refs WHERE name >= 'refs/archive0')";
+/** Above every kept tip's name and below every later ref's ('/' + the highest code point < '0'). */
+const ARCHIVE_END = "refs/archive/\u{10FFFF}";
+
+/** A kept tip's name: refs/archive/<ref without refs/>/<yyyymmddThhmmssZ>[-n]. */
+const KEPT = /^refs\/archive\/(.+)\/(\d{8}T\d{6}Z)(?:-\d+)?$/;
+
+/** The ref a kept tip was, and when it was replaced (ms), or null for a name that isn't one. */
+export function keptOf(name: string): { ref: string; at: number } | null {
+  const m = KEPT.exec(name);
+  const ref = m?.[1];
+  const t = m?.[2];
+  if (ref === undefined || t === undefined) return null;
+  const at = Date.UTC(
+    Number(t.slice(0, 4)),
+    Number(t.slice(4, 6)) - 1,
+    Number(t.slice(6, 8)),
+    Number(t.slice(9, 11)),
+    Number(t.slice(11, 13)),
+    Number(t.slice(13, 15)),
+  );
+  return { ref: `refs/${ref}`, at };
+}
+
+/** Who made the update that kept a tip (its ref_log row). */
+export type KeptBy = {
+  agent: string;
+  kind: string;
+  agentId: number | null;
+  owner: string | null;
+  /** What replaced the tip: a force push (any non-fast-forward update), a deletion, a restore. */
+  reason: "force_push" | "deletion" | "restore";
+};
+
+/** The most deletions one page of deleted refs reads from the log. */
+const DELETED_SCAN = 500;
+
+/** A kept tip, with who replaced it. */
+export type KeptRow = RefRow & { by: KeptBy | null };
+
+/** `yyyymmddThhmmssZ` in UTC, as the archive names stamp it (githostd's util.rs `stamp`). */
+export function archiveStamp(now: number): string {
+  return new Date(now)
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\.\d{3}Z$/, "Z");
+}
+
+/** A ref the server keeps when it's replaced: not a kept tip itself, nor the queue's own refs. */
+function keepsTips(ref: string): boolean {
+  return (
+    !ref.startsWith(ARCHIVE_PREFIX) &&
+    !ref.startsWith("refs/heads/gh-readonly-queue/")
+  );
+}
 /** The reclaim scan runs at most this often, and only after a deletion or a forced update. */
 const RECLAIM_EVERY_MS = 24 * 3600_000;
 /** The pause before the swap's forget is tried a second time (reclaim). */
 const FORGET_RETRY_PAUSE_MS = 500;
 /** A rewrite refused because a root moved, or failed, is tried again after this. */
 const RECLAIM_RETRY_MS = 10 * 60_000;
+/** The restore window, in ms: the expiry pass deletes a kept tip this long after it was archived. */
+const RESTORE_WINDOW_MS = RESTORE_WINDOW_DAYS * 86_400_000;
+/** Archive refs the expiry pass reads in one alarm turn (archiveExpiryPage): local SQL only. */
+const ARCHIVE_EXPIRY_PAGE = 500;
+/** `refs/archive/<ref>/<yyyymmddThhmmssZ>[-n]`: the time the tip was archived. */
+const ARCHIVED_AT = /\/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z(?:-\d+)?$/;
 /**
  * The orphan sweep (orphanPage): a pack in R2 that no row names is deleted once it's older than
  * this (`ORPHAN_AGE_MS` shortens it in tests), well past any push or merge still on its way to
@@ -708,9 +786,6 @@ export interface MergeSource {
   head: string;
   toDefault: boolean;
 }
-
-/** When the alarm comes back after one of its passes failed (an engine down, a flaky binding). */
-export const ALARM_RETRY_MS = 60_000;
 
 export class Repo extends CountedDurableObject<Env> {
   // Every invocation (fetch, alarm, each RPC method) has its own subrequest budget (src/counted.ts).
@@ -1630,7 +1705,7 @@ export class Repo extends CountedDurableObject<Env> {
         r.at,
       );
     const next = this.nextSweep();
-    if (next !== null) await this.ctx.storage.setAlarm(next);
+    if (next !== null) await this.alarmBy(next);
     return "ok";
   }
 
@@ -1721,6 +1796,11 @@ export class Repo extends CountedDurableObject<Env> {
   private async flush(): Promise<void> {
     await this.outbox.flush();
     await this.reportStorage();
+    if (this.keptDue !== undefined) {
+      const due = this.keptDue;
+      this.keptDue = undefined;
+      await retainBy(this.ctx.storage, "archive_expiry", due);
+    }
     // Refs moved since the record summary was computed: compute it shortly (coalesced).
     if (record.recordStale(this.sql))
       await retainBy(
@@ -2133,52 +2213,64 @@ export class Repo extends CountedDurableObject<Env> {
     );
     if (r.warnings !== null) this.setPlanWarnings(r.warnings);
     if (!r.more) return;
-    const at = await this.ctx.storage.getAlarm();
-    if (at === null || at > Date.now() + 60_000)
-      await this.ctx.storage.setAlarm(Date.now() + 60_000);
+    await this.alarmBy(Date.now() + 60_000);
   }
 
+  /**
+   * A solo turn (the record's compute, a page of the CI archive) ran last: the next alarm runs the
+   * main turn whatever is due, so neither solo turn can keep the others waiting while refs keep
+   * moving or a backlog lasts (program issues/do-alarm-isolation.md). In memory: an object that is
+   * evicted between turns at worst runs one more solo turn first.
+   */
+  private mainOwed = false;
+
   override async alarm(): Promise<void> {
-    // The record summary's compute gets a turn of its own (repo/record.ts): this invocation is then
-    // engine 1 + D1 ≤ 1 and nothing else, and everything below runs on the next turn, at once. So
-    // the record adds nothing to the other turns' subrequests, whatever else is due.
-    const recordAt = this.passDue("record");
-    if (recordAt !== undefined && recordAt <= Date.now()) {
-      await retain(this.ctx.storage, "record", Date.now(), (t) =>
-        this.recordPass(t),
-      );
-      await this.ctx.storage.setAlarm(Date.now());
-      return;
-    }
-    // So does a page of check runs' archive (ci/retention.ts: ≤ ARCHIVE_PAGE R2 puts), scheduled
-    // by retention() below. Its next page waits a second, so the other turn runs between pages.
-    const archiveAt = this.passDue("ci_archive");
-    if (archiveAt !== undefined && archiveAt <= Date.now()) {
-      await retain(this.ctx.storage, "ci_archive", Date.now(), async (t) => {
-        const next = await archiveChecks(
-          this.ctx.storage,
-          this.env.packs,
-          this.meta("key") ?? "",
-          t,
+    if (!this.mainOwed) {
+      // The record summary's compute gets a turn of its own (repo/record.ts): this invocation is
+      // then engine 1 + D1 ≤ 1 and nothing else, and everything below runs on the next turn, at
+      // once. So the record adds nothing to the other turns' subrequests, whatever else is due.
+      const recordAt = this.passDue("record");
+      if (recordAt !== undefined && recordAt <= Date.now()) {
+        await retain(this.ctx.storage, "record", Date.now(), (t) =>
+          this.recordPass(t),
         );
-        return next === undefined ? undefined : Math.max(next, t + 1000);
-      });
-      await this.ctx.storage.setAlarm(Date.now());
-      return;
+        this.mainOwed = true;
+        await this.alarmBy(Date.now());
+        return;
+      }
+      // So does a page of check runs' archive (ci/retention.ts: ≤ ARCHIVE_PAGE R2 puts), scheduled
+      // by retention() below.
+      const archiveAt = this.passDue("ci_archive");
+      if (archiveAt !== undefined && archiveAt <= Date.now()) {
+        await retain(this.ctx.storage, "ci_archive", Date.now(), async (t) => {
+          const next = await archiveChecks(
+            this.ctx.storage,
+            this.env.packs,
+            this.meta("key") ?? "",
+            t,
+          );
+          return next === undefined ? undefined : Math.max(next, t + 1000);
+        });
+        this.mainOwed = true;
+        await this.alarmBy(Date.now());
+        return;
+      }
     }
+    this.mainOwed = false;
+    // Each pass below stands alone (src/retention.ts alone and retain): one that throws (an engine
+    // that's down fails the repack) is logged, the rest still run, and it is tried again backing
+    // off from a minute to an hour while it keeps failing. A budget overrun is a design error, not
+    // a fault: it propagates.
+    const st = this.ctx.storage;
     // CI's step names the repository; a DO not yet created has no name and no CI.
     const named = repoIdentity(this.sql)?.full_name;
     if (named !== undefined)
-      await ciAlarm(this.ctx.storage, this.env, named).catch((e) =>
-        console.error(`ci watchdog: ${(e as Error).message}`),
-      );
-    await this.queueAlarm().catch((e) =>
-      console.error(`merge queue: ${(e as Error).message}`),
-    );
+      await alone(st, "ci", Date.now(), () => ciAlarm(st, this.env, named));
+    await alone(st, "merge queue", Date.now(), () => this.queueAlarm());
     // Overlap's index step (overlap/store.ts): local SQL, its events leave with this flush.
     // Watches' step (watches/store.ts) rides the same pass: local SQL, events out with this flush.
-    await retain(this.ctx.storage, "overlap", Date.now(), (t) =>
-      this.ctx.storage.transactionSync(() => {
+    await retain(st, "overlap", Date.now(), (t) =>
+      st.transactionSync(() => {
         const repo =
           repoIdentity(this.sql)?.full_name ?? this.meta("name") ?? "";
         const a = ov.step(this.sql, this.overlapEmit, repo, t);
@@ -2192,45 +2284,31 @@ export class Repo extends CountedDurableObject<Env> {
         return a === undefined ? b : b === undefined ? a : Math.min(a, b);
       }),
     );
-    // Each pass below is on its own: one that throws (an engine that's down fails the repack) is
-    // logged and the rest still run, and the alarm comes back for it (ALARM_RETRY_MS). A budget
-    // overrun is a design error, not a fault: it propagates.
-    const failed: string[] = [];
-    const pass = async (name: string, run: () => unknown): Promise<void> => {
-      try {
-        await run();
-      } catch (e) {
-        // By name: an overrun thrown in a DO this pass called crosses RPC without its class.
-        if (isNamed(e, "SubrequestBudgetExceeded")) throw e;
-        failed.push(name);
-        console.error(
-          `alarm ${name}: ${e instanceof Error ? e.message : String(e)}`,
-        );
-      }
-    };
-    await pass("flush", () => this.flush());
-    // The record feed (repo/record-feed.ts): one page of what the record found for particular logins (decisions asked of them), to the
-    // Inboxes of the logins they name: one sendBatch.
-    await retain(this.ctx.storage, "record_feed", Date.now(), (t) =>
-      this.recordFeedPass(t),
-    );
+    await alone(st, "flush", Date.now(), () => this.flush());
+    // The record feed (repo/record-feed.ts): one page of what the record found for particular
+    // logins (decisions asked of them), to the Inboxes of the logins they name: one sendBatch.
+    await retain(st, "record_feed", Date.now(), (t) => this.recordFeedPass(t));
     // The tree mirror (treemirror.ts): one engine page when the default branch moved.
-    await retain(this.ctx.storage, "tree_mirror", Date.now(), (t) =>
-      this.mirrorPass(t),
+    await retain(st, "tree_mirror", Date.now(), (t) => this.mirrorPass(t));
+    // Kept tips past the restore window (archiveExpiryPage, local SQL only). Before the packs step,
+    // so a scan in this turn already walks without them, rather than a day later.
+    await retain(st, "archive_expiry", Date.now(), (t) =>
+      this.archiveExpiryPage(t),
     );
     // One call for packs a turn: a repack, else a reclaim step, else a page of the orphan sweep
     // (CEILINGS.Repo). One pass, so a failed repack doesn't spend a second call this turn.
-    await pass("packs", async () => {
+    await alone(st, "packs", Date.now(), async () => {
       if (!(await this.repack()) && !(await this.reclaim()))
         await this.orphanPage();
     });
-    await pass("collect", () => this.collectPacks());
-    await pass("sweep", () => this.sweep());
-    await pass("storage", () => this.reportStorage());
-    await pass("ci charges", () => this.flushCiCharges());
-    await pass("exports", () => exp.expireExportState(this.sql, Date.now()));
-    await pass("retention", () => this.retention(Date.now()));
-    if (failed.length > 0) await this.alarmBy(Date.now() + ALARM_RETRY_MS);
+    await alone(st, "collect", Date.now(), () => this.collectPacks());
+    await alone(st, "sweep", Date.now(), () => this.sweep());
+    await alone(st, "storage", Date.now(), () => this.reportStorage());
+    await alone(st, "ci charges", Date.now(), () => this.flushCiCharges());
+    await alone(st, "exports", Date.now(), () =>
+      exp.expireExportState(this.sql, Date.now()),
+    );
+    await alone(st, "retention", Date.now(), () => this.retention(Date.now()));
     // A record compute due later (or due now, armed meanwhile) keeps the alarm set for its turn.
     const recordNext = this.passDue("record");
     if (recordNext !== undefined) await this.alarmBy(recordNext);
@@ -2810,8 +2888,7 @@ export class Repo extends CountedDurableObject<Env> {
   }
   /** Arm the DO's one alarm for `t`, unless it's already armed sooner. */
   private async alarmBy(t: number): Promise<void> {
-    const at = await this.ctx.storage.getAlarm();
-    if (at === null || at > t) await this.ctx.storage.setAlarm(t);
+    await alarmBy(this.ctx.storage, t);
   }
   exportManifest(id: string): exp.ExportManifest | undefined {
     return exp.exportManifest(this.sql, id);
@@ -2968,9 +3045,7 @@ export class Repo extends CountedDurableObject<Env> {
     }
     const next = this.nextSweep();
     if (next === null) return;
-    const set = await this.ctx.storage.getAlarm();
-    const want = Math.max(next, now);
-    if (set === null || set > want) await this.ctx.storage.setAlarm(want);
+    await this.alarmBy(Math.max(next, now));
   }
 
   // ---- packs: geometric repack (charter: bounded subrequests; PLAN.md "Bounded subrequests") ----
@@ -2978,9 +3053,7 @@ export class Repo extends CountedDurableObject<Env> {
   private async scheduleRepack(): Promise<void> {
     if (repackPlan(this.packList(), undefined, repackMax(this.env)) === null)
       return;
-    const at = await this.ctx.storage.getAlarm();
-    if (at === null || at > Date.now())
-      await this.ctx.storage.setAlarm(Date.now());
+    await this.alarmBy(Date.now());
   }
 
   /**
@@ -3032,7 +3105,9 @@ export class Repo extends CountedDurableObject<Env> {
           now,
         );
       }
-      // Objects kept packs hold were left out, so it overlaps none of them.
+      // Objects kept packs hold were left out, so it overlaps none of them. `merge` names what it
+      // holds, so a push the engine checked against the packs it replaced isn't counted as
+      // overlapping it (insertPack's `known`).
       if (out.objects > 0)
         this.insertPack(
           key,
@@ -3042,6 +3117,7 @@ export class Repo extends CountedDurableObject<Env> {
           "githost",
           undefined,
           cut,
+          merge,
         );
       return true;
     });
@@ -3053,10 +3129,69 @@ export class Repo extends CountedDurableObject<Env> {
       );
     await this.scheduleRepack();
     // Sooner than whatever else is armed (the DO's one alarm is shared: CI's watchdog, sweeps).
-    const at = await this.ctx.storage.getAlarm();
-    if (at === null || at > now + PACK_GRACE_MS)
-      await this.ctx.storage.setAlarm(now + PACK_GRACE_MS);
+    await this.alarmBy(now + PACK_GRACE_MS);
     return true;
+  }
+
+  /**
+   * One page of the kept tips' expiry (ARCHITECTURE.md "Kept tips"): archive refs whose time is
+   * past the restore window are deleted, each logged as githost's update, and the reclaim scan is
+   * then due, so the rewrite takes what only they kept. The namespace is read in name order from a
+   * cursor (meta archive_expiry_cursor), ARCHIVE_EXPIRY_PAGE rows a turn; a full page continues at
+   * once, and a finished scan comes back in a day, so a tip goes at most a day past its window.
+   * Nothing archived: no pass until an archive write arms it.
+   */
+  private archiveExpiryPage(now: number): number | undefined {
+    const cursor = this.meta("archive_expiry_cursor");
+    const from =
+      cursor === undefined || cursor === "" ? ARCHIVE_PREFIX : cursor;
+    const rows = this.sql
+      .exec<{ name: string; oid: string }>(
+        "SELECT name, oid FROM refs WHERE name > ? AND name < ? ORDER BY name LIMIT ?",
+        from,
+        ARCHIVE_END,
+        ARCHIVE_EXPIRY_PAGE,
+      )
+      .toArray();
+    const expired = rows.filter((r) => {
+      const m = ARCHIVED_AT.exec(r.name);
+      if (m === null) return false;
+      const [, y, mo, d, h, mi, se] = m;
+      const at = Date.parse(`${y}-${mo}-${d}T${h}:${mi}:${se}Z`);
+      return at + RESTORE_WINDOW_MS <= now;
+    });
+    this.ctx.storage.transactionSync(() => {
+      for (const r of expired) {
+        this.sql.exec("DELETE FROM refs WHERE name = ?", r.name);
+        this.sql.exec(
+          "INSERT INTO ref_log (agent, ref, old, new, at, kind, reason) VALUES ('githost', ?, ?, ?, ?, 'admin', 'expired')",
+          r.name,
+          r.oid,
+          ZERO_ID,
+          now,
+        );
+      }
+      if (expired.length > 0) this.setMeta("reclaim_due", "1");
+      const last = rows.at(-1)?.name;
+      this.setMeta(
+        "archive_expiry_cursor",
+        rows.length === ARCHIVE_EXPIRY_PAGE && last !== undefined ? last : "",
+      );
+    });
+    if (expired.length > 0)
+      console.log(
+        `archive expiry: ${expired.length} kept tips past the restore window`,
+      );
+    if (rows.length === ARCHIVE_EXPIRY_PAGE) return now;
+    const any =
+      this.sql
+        .exec(
+          "SELECT 1 FROM refs WHERE name > ? AND name < ? LIMIT 1",
+          ARCHIVE_PREFIX,
+          ARCHIVE_END,
+        )
+        .toArray().length > 0;
+    return any ? now + 86_400_000 : undefined;
   }
 
   // ---- packs: the frozen-pack rewrite (ARCHITECTURE.md "Frozen-pack rewrite"; engine reclaim.rs) ----
@@ -3341,7 +3476,7 @@ export class Repo extends CountedDurableObject<Env> {
           });
           if (failed !== undefined) {
             console.error(`reclaim ${repo}: ${failed}`);
-            await this.alarmBy(Date.now() + ALARM_RETRY_MS);
+            await this.alarmBy(Date.now() + RETRY_FIRST_MS);
           }
         }
         console.log(
@@ -3499,8 +3634,7 @@ export class Repo extends CountedDurableObject<Env> {
           ? pinned + 1
           : null;
     if (wake !== null) {
-      const at = await this.ctx.storage.getAlarm();
-      if (at === null || at > wake) await this.ctx.storage.setAlarm(wake);
+      await this.alarmBy(wake);
     }
   }
 
@@ -3685,7 +3819,7 @@ export class Repo extends CountedDurableObject<Env> {
     // refs/pull/<n>/head is every pull request's head, as on GitHub; derived, never stored.
     const refs = this.sql
       .exec<RefRow>(
-        `SELECT name, oid, peeled FROM refs UNION ALL SELECT 'refs/pull/' || id || '/head', head, NULL FROM reviews ORDER BY name`,
+        `SELECT name, oid, peeled FROM ${LIVE_REFS} UNION ALL SELECT 'refs/pull/' || id || '/head', head, NULL FROM reviews ORDER BY name`,
       )
       .toArray();
     const packs = this.sql
@@ -3751,7 +3885,7 @@ export class Repo extends CountedDurableObject<Env> {
         for (const r of this.sql
           .exec<RefRow>(
             `SELECT name, oid, peeled FROM (
-               SELECT name, oid, peeled FROM refs WHERE ${hit}
+               SELECT name, oid, peeled FROM ${LIVE_REFS} WHERE ${hit}
                UNION ALL SELECT 'refs/pull/' || id || '/head', head, NULL FROM reviews WHERE substr(head, 1, ${ref.length}) = ?
              ) GROUP BY coalesce(peeled, oid) LIMIT 2`,
             ref,
@@ -3823,7 +3957,7 @@ export class Repo extends CountedDurableObject<Env> {
         .map((p) => p.key),
       tags: this.sql
         .exec<{ oid: string; peeled: string }>(
-          "SELECT oid, peeled FROM refs WHERE peeled IS NOT NULL ORDER BY name",
+          `SELECT oid, peeled FROM ${LIVE_REFS} WHERE peeled IS NOT NULL ORDER BY name`,
         )
         .toArray(),
     };
@@ -3859,12 +3993,17 @@ export class Repo extends CountedDurableObject<Env> {
     return this.sql
       .exec<RefRow>(
         `SELECT name, oid, peeled FROM (
-           SELECT * FROM (SELECT name, oid, peeled FROM refs WHERE name > ?1 AND name NOT LIKE 'refs/reviews/%' ORDER BY name LIMIT ?2)
+           SELECT * FROM (SELECT name, oid, peeled FROM refs WHERE name > ?1 AND name < 'refs/archive/' ORDER BY name LIMIT ?2)
+           UNION ALL
+           SELECT * FROM (SELECT name, oid, peeled FROM refs WHERE name > ?3 AND name NOT LIKE 'refs/reviews/%' ORDER BY name LIMIT ?2)
            UNION ALL
            SELECT * FROM (SELECT 'refs/pull/' || id || '/head' AS name, head AS oid, NULL AS peeled FROM reviews WHERE name > ?1 ORDER BY name LIMIT ?2)
          ) ORDER BY name LIMIT ?2`,
         after,
         limit,
+        // The page past the kept tips starts after the later of `after` and the archive's end, as
+        // one bound: SQLite ranges the index on one lower bound, so two would scan every kept tip.
+        after > ARCHIVE_END ? after : ARCHIVE_END,
       )
       .toArray();
   }
@@ -4387,6 +4526,42 @@ export class Repo extends CountedDurableObject<Env> {
     );
   }
 
+  /**
+   * Keep `oid`, the tip `ref` had, as refs/archive/<ref>/<stamp>[-n]. Inside the update's
+   * transaction; the update's own ref_log row records it (its `old`). A tag's peeled id goes with it.
+   */
+  private archiveTip(ref: string, oid: string, now: number): void {
+    const base =
+      ARCHIVE_PREFIX + ref.slice("refs/".length) + "/" + archiveStamp(now);
+    const peeled =
+      this.sql
+        .exec<{ peeled: string | null }>(
+          "SELECT peeled FROM refs WHERE name = ? AND oid = ?",
+          ref,
+          oid,
+        )
+        .toArray()[0]?.peeled ?? null;
+    // Several replacements of one ref in one second take -2, -3, …: one existence check each.
+    let name = base;
+    for (
+      let n = 2;
+      this.sql.exec("SELECT 1 FROM refs WHERE name = ?", name).toArray()
+        .length > 0;
+      n++
+    )
+      name = `${base}-${String(n)}`;
+    this.sql.exec("INSERT INTO refs VALUES (?, ?, ?)", name, oid, peeled);
+    const due = now + RESTORE_WINDOW_DAYS * 86_400_000;
+    this.keptDue = Math.min(this.keptDue ?? due, due);
+  }
+
+  /**
+   * When the earliest tip kept since the last flush expires: archiveTip runs inside a synchronous
+   * transaction, so flush() arms the expiry pass ("archive_expiry") once the transaction is done.
+   * A rolled-back transaction leaves it set, and the pass then finds nothing to expire.
+   */
+  private keptDue: number | undefined;
+
   /** Apply one checked update and record it in the log and the event log. Inside a transaction. */
   private apply(
     a: Actor,
@@ -4396,8 +4571,11 @@ export class Repo extends CountedDurableObject<Env> {
     quiet = false,
   ): void {
     // What this update may have left unreachable: the reclaim scan is due (frozen-pack rewrite).
-    if (u.new === ZERO_ID || (u.old !== ZERO_ID && u.forced !== false))
-      this.setMeta("reclaim_due", "1");
+    const replaces =
+      u.old !== ZERO_ID && (u.new === ZERO_ID || u.forced !== false);
+    if (u.new === ZERO_ID || replaces) this.setMeta("reclaim_due", "1");
+    // Whatever protection says, a replaced tip is kept (a rule can be relaxed, then force-pushed).
+    if (replaces && keepsTips(u.ref)) this.archiveTip(u.ref, u.old, now);
     if (u.new === ZERO_ID) {
       this.sql.exec("DELETE FROM refs WHERE name = ?", u.ref);
       // A deleted branch is no longer anyone's work (overlap/store.ts).
@@ -4643,27 +4821,22 @@ export class Repo extends CountedDurableObject<Env> {
     overlaps: ov.PushOverlap[];
     unsaid?: PushUnsaid | undefined;
   }> {
-    this.pushing = pushed ?? null;
-    try {
-      return await this.updateNow(
-        actor,
-        updates,
-        atomic,
-        pack,
-        pushed,
-        within,
-        pushHooks,
-      );
-    } finally {
-      this.pushing = null;
-    }
+    return await this.updateNow(
+      actor,
+      updates,
+      atomic,
+      pack,
+      pushed,
+      within,
+      pushHooks,
+    );
   }
 
   /**
-   * The push being applied (its option and trailer sessions), for its push events. Safe as an
-   * instance field: it is set just before updateNow(), whose transactionSync runs apply() and so
-   * emitRefUpdate() synchronously, before its first await; no other call can interleave there.
-   * Cleared in `finally`.
+   * The push being applied (its option and trailer sessions), for its push events. Set and cleared
+   * around the apply loop in updateNow(), inside its transactionSync, so nothing else can read it:
+   * set across the push's later awaits (its outbox flush), it gave its sessions to a merge or a
+   * release tag that landed meanwhile (program issues/do-repo-provenance-field.md).
    */
   private pushing: prov.PushProvenance | null = null;
   /** The refs of the push being applied whose events start no workflow runs (runlessRefs). */
@@ -4756,11 +4929,13 @@ export class Repo extends CountedDurableObject<Env> {
       const quiet = quietRefs(applied, this.headRef());
       const runless = runlessRefs(applied, this.headRef(), quiet);
       this.runless = runless;
+      this.pushing = pushed ?? null;
       try {
         for (const u of applied)
           this.apply(a, u, u.reason ?? "push", now, quiet.has(u.ref));
       } finally {
         this.runless = new Set();
+        this.pushing = null;
       }
       const quietTags = [...quiet].filter((r) => r.startsWith("refs/tags/"));
       const unsaid: PushUnsaid = {
@@ -4932,7 +5107,8 @@ export class Repo extends CountedDurableObject<Env> {
         tip === ZERO_ID &&
         (expect !== ZERO_ID ||
           (head !== undefined && this.cur(head) !== ZERO_ID) ||
-          this.sql.exec("SELECT 1 FROM refs LIMIT 1").toArray().length > 0)
+          this.sql.exec(`SELECT 1 FROM ${LIVE_REFS} LIMIT 1`).toArray().length >
+            0)
       )
         return {
           error: `no branch ${req.ref.slice("refs/heads/".length)}: start it with from (a branch or commit to start at)`,
@@ -5071,6 +5247,8 @@ export class Repo extends CountedDurableObject<Env> {
               ref: req.ref,
               old: tip,
               new: out.commit,
+              // The commit's parent is the tip it replaces: a fast-forward, nothing to keep.
+              forced: false,
               author: { name: a.name, email: who.email, username: a.name },
               edited: req.edits.map((e) => e.path),
               editedOids: editedOids(req.edits, dirs, raw, out.blobs),
@@ -5088,7 +5266,14 @@ export class Repo extends CountedDurableObject<Env> {
           },
           undefined,
           () => {
-            if (onMirror)
+            // Still the mirror's branch and tip: across this commit's awaits the default branch may
+            // have moved and the alarm begun a rebuild, whose rows these mustn't enter (program
+            // issues/do-tree-mirror-advance.md). Otherwise the mirror stays stale for the alarm.
+            if (
+              onMirror &&
+              this.headRef() === req.ref &&
+              tm.current(this.sql, req.ref, parent)
+            )
               tm.advance(this.sql, out.commit, out.upserts, out.removes, trees);
           },
           pushHooks,
@@ -5183,7 +5368,7 @@ export class Repo extends CountedDurableObject<Env> {
   }
 
   /** The log for the API, newest first. */
-  history(limit: number, before: number | null) {
+  history(limit: number, before: number | null, ref: string | null = null) {
     type Row = {
       seq: number;
       agent: string;
@@ -5202,16 +5387,21 @@ export class Repo extends CountedDurableObject<Env> {
     return (
       this.sql
         .exec<Row>(
-          "SELECT seq, agent, kind, ref, old, new, at, reason, agent_id, owner, owner_id, session, chain FROM ref_log WHERE seq < ? ORDER BY seq DESC LIMIT ?",
+          // One ref's history reads ref_log_ref (ref, seq); the whole log, its key.
+          `SELECT seq, agent, kind, ref, old, new, at, reason, agent_id, owner, owner_id, session, chain FROM ref_log WHERE ${ref !== null ? "ref = ?3 AND " : ""}seq < ?1 ORDER BY seq DESC LIMIT ?2`,
           before ?? Number.MAX_SAFE_INTEGER,
           limit,
+          ...(ref !== null ? [ref] : []),
         )
         .toArray()
-        // Ours (provenance): who by id, for whom, and the push's session option.
+        // Ours (provenance): who by id, for whom, and the push's session option; and the tip the
+        // update kept, if it kept one and it's still kept (docs/api/archived-refs.md).
         .map(({ owner, owner_id, chain, ...r }) => ({
           ...r,
           on_behalf_of: owner !== null ? { login: owner, id: owner_id } : null,
           chain: prov.chainJson(prov.parseChain(chain)),
+          archived:
+            r.old === ZERO_ID ? null : this.keptName(r.ref, r.old, r.at),
         }))
     );
   }
@@ -5224,7 +5414,7 @@ export class Repo extends CountedDurableObject<Env> {
       .toArray()[0];
     const refs = this.sql
       .exec<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM refs WHERE name NOT LIKE 'refs/reviews/%'",
+        `SELECT COUNT(*) AS n FROM ${LIVE_REFS} WHERE name NOT LIKE 'refs/reviews/%'`,
       )
       .one().n;
     const openReviews = this.sql
@@ -6246,9 +6436,7 @@ export class Repo extends CountedDurableObject<Env> {
   private async armQueueAlarm(): Promise<void> {
     const next = queue.nextDeadline(this.sql);
     if (next === null) return;
-    const set = await this.ctx.storage.getAlarm();
-    const want = Math.max(next, Date.now());
-    if (set === null || set > want) await this.ctx.storage.setAlarm(want);
+    await this.alarmBy(Math.max(next, Date.now()));
   }
 
   /** The alarm: each queue's timeouts and waits (local writes only), then the next deadline. */
@@ -7124,7 +7312,7 @@ export class Repo extends CountedDurableObject<Env> {
         .one().state === "open";
     const have = this.sql
       .exec<{ oid: string }>(
-        "SELECT DISTINCT oid FROM refs WHERE name NOT LIKE 'refs/reviews/%' LIMIT 1000",
+        `SELECT DISTINCT oid FROM ${LIVE_REFS} WHERE name NOT LIKE 'refs/reviews/%' LIMIT 1000`,
       )
       .toArray()
       .map((x) => x.oid);
@@ -7161,6 +7349,114 @@ export class Repo extends CountedDurableObject<Env> {
   }
 
   // ---- releases (code-releases; tables and queries in releases/store.ts) ----
+
+  /**
+   * Kept tips under `prefix` (refs/archive/…, ARCHIVE_PREFIX), newest name first, before `before`
+   * (a name, for the next page), at most `limit`: one range of the refs primary key, however many
+   * tips are kept.
+   */
+  archivedPage(
+    prefix: string,
+    before: string | null,
+    limit: number,
+  ): KeptRow[] {
+    if (!prefix.startsWith(ARCHIVE_PREFIX)) return [];
+    const end = prefix + "\u{10FFFF}";
+    return this.sql
+      .exec<RefRow>(
+        "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name < ? ORDER BY name DESC LIMIT ?",
+        prefix,
+        before !== null && before < end ? before : end,
+        limit,
+      )
+      .toArray()
+      .map((r) => ({ ...r, by: this.archivedBy(r) }));
+  }
+
+  /**
+   * Who replaced a kept tip: the ref_log row of the update that archived it, the same transaction's,
+   * so the same ref, `old` the kept id and `at` within the name's second. One read of ref_log_old.
+   */
+  private archivedBy(r: RefRow): KeptBy | null {
+    const k = keptOf(r.name);
+    if (k === null) return null;
+    return (
+      this.sql
+        .exec<KeptBy>(
+          "SELECT agent, kind, agent_id AS agentId, owner, CASE WHEN new = ?5 THEN 'deletion' WHEN reason = 'restore' THEN 'restore' ELSE 'force_push' END AS reason FROM ref_log WHERE old = ?1 AND ref = ?2 AND at >= ?3 AND at < ?4 ORDER BY seq LIMIT 1",
+          r.oid,
+          k.ref,
+          k.at,
+          k.at + 1000,
+          ZERO_ID,
+        )
+        .toArray()[0] ?? null
+    );
+  }
+
+  /**
+   * The kept tip an update of `ref` from `oid` at `at` left, if it's still kept: its name is
+   * refs/archive/<ref>/<stamp of at>[-n], so one range of the refs key ('-' and '/' sort before '0').
+   */
+  private keptName(ref: string, oid: string, at: number): string | null {
+    if (!keepsTips(ref)) return null;
+    const base =
+      ARCHIVE_PREFIX + ref.slice("refs/".length) + "/" + archiveStamp(at);
+    return (
+      this.sql
+        .exec<{ name: string }>(
+          "SELECT name FROM refs WHERE name >= ? AND name < ? AND oid = ? ORDER BY name LIMIT 1",
+          base,
+          base + "0",
+          oid,
+        )
+        .toArray()[0]?.name ?? null
+    );
+  }
+
+  /**
+   * Deleted refs that still have a kept tip, newest deletion first: one per ref that doesn't
+   * exist now, with the tip its deletion kept. Walks the log's deletions by ref_log_new, newest
+   * first from `before` (a seq), reading at most DELETED_SCAN of them a page and stopping at the
+   * window's start. `next` is where the following page starts, null when there's no more.
+   */
+  deletedPage(
+    before: number | null,
+    limit: number,
+    now: number,
+  ): { items: (KeptRow & { deletedSeq: number })[]; next: number | null } {
+    const cutoff = now - RESTORE_WINDOW_DAYS * 86_400_000;
+    const rows = this.sql
+      .exec<{ seq: number; ref: string; old: string; at: number }>(
+        "SELECT seq, ref, old, at FROM ref_log WHERE new = ? AND seq < ? ORDER BY seq DESC LIMIT ?",
+        ZERO_ID,
+        before ?? Number.MAX_SAFE_INTEGER,
+        DELETED_SCAN,
+      )
+      .toArray();
+    const items: (KeptRow & { deletedSeq: number })[] = [];
+    for (const r of rows) {
+      if (r.at < cutoff) return { items, next: null };
+      if (items.length === limit) return { items, next: r.seq + 1 };
+      // Only a ref's latest update, and only while the ref is still gone: one listing per ref,
+      // on whichever page holds its last deletion (one read of ref_log_ref, one of the refs key).
+      const latest = this.sql
+        .exec<{ seq: number }>(
+          "SELECT seq FROM ref_log WHERE ref = ? ORDER BY seq DESC LIMIT 1",
+          r.ref,
+        )
+        .one().seq;
+      if (latest !== r.seq || this.cur(r.ref) !== ZERO_ID) continue;
+      const name = this.keptName(r.ref, r.old, r.at);
+      if (name === null) continue;
+      const row = { name, oid: r.old, peeled: null };
+      items.push({ ...row, by: this.archivedBy(row), deletedSeq: r.seq });
+    }
+    return {
+      items,
+      next: rows.length === DELETED_SCAN ? (rows.at(-1)?.seq ?? null) : null,
+    };
+  }
 
   /** Refs under `prefix`, by name (descending by default), one page (tags lists). */
   refsPage(
