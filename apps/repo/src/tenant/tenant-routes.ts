@@ -268,6 +268,15 @@ const TENANT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "reach",
+    method: "POST",
+    path: "/reach/access/:repoId",
+    accepts: [service(["api"], "acceptance")],
+    subrequests: 0,
+    summary:
+      "Direct grants in bulk (≤100) for accounts whose home is here, at once, in one transaction: acceptance's writers and readers. No invitations. Idempotent.",
+  },
+  {
+    aspect: "reach",
     method: "PUT",
     path: "/reach/access/:repoId/:accountId",
     accepts: [principal],

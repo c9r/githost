@@ -71,6 +71,16 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.anInboxAsksWhoCanDoWhat,
     call: (a) => TenantClient.roles(a, org, F.anInboxAsksWhoCanDoWhat.body),
   },
+  acceptanceGrantsWritersAndReaders: {
+    f: F.acceptanceGrantsWritersAndReaders,
+    call: (a) =>
+      TenantClient.bulkAccess(
+        a,
+        org,
+        REPOS.orgRepo,
+        F.acceptanceGrantsWritersAndReaders.body,
+      ),
+  },
   repoResolvesTeamSlugs: {
     f: F.repoResolvesTeamSlugs,
     call: (a) => TenantClient.teamsWhich(a, org, F.repoResolvesTeamSlugs.body),

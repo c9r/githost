@@ -14,6 +14,7 @@ import type * as Repo from "../src/repo/repo.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
+import { noEngine } from "./fixtures/engine-fake.ts";
 
 const OWNER = 11;
 const OTHER = 22;
@@ -52,6 +53,7 @@ function fakes(
         settle: async (_t, s) => {
           calls.push(`settle ${s.id}`);
         },
+        teamIds: async () => [],
         deliver: async (_t, b) => {
           if (!tenant.up) throw new Error("tenant unreachable");
           return { acked: b.events.at(-1)?.seq ?? 0, refused: [] };
@@ -60,6 +62,7 @@ function fakes(
           calls.push(`unlist ${String(repoId)}`);
         },
       },
+      engine: noEngine,
       inbox: {
         deliver: async (_a, b) => ({
           acked: b.events.at(-1)?.seq ?? 0,
@@ -73,6 +76,7 @@ function fakes(
         release: async (repoId) => {
           calls.push(`release ${String(repoId)}`);
         },
+        codeOwners: async () => ({ owner: null, ids: new Map() }),
         move: async () => {},
       },
     },

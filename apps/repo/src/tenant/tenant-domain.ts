@@ -44,6 +44,7 @@ import {
   MAX_CHAIN,
   isRole,
   type AgentGrant,
+  type BulkAccessBody,
   type InvitationCreate,
   type MemberRole,
   type MembersAnswer,
@@ -60,6 +61,7 @@ import {
   isIds,
   isInt,
   isIntOrNull,
+  isObject,
   isStr,
   isStrs,
   limitParam,
@@ -95,6 +97,18 @@ const json = (body: unknown, status = 200): Response =>
   });
 
 const noContent = (): Response => new Response(null, { status: 204 });
+
+/** `POST /reach/access/:repoId`'s grants, read without casts; undefined when any doesn't fit. */
+function bulkGrantsOf(v: unknown): BulkAccessBody["grants"] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: { id: number; role: "write" | "read" }[] = [];
+  for (const g of v) {
+    if (!isObject(g) || !isInt(g.id) || g.id < 1) return undefined;
+    if (g.role !== "write" && g.role !== "read") return undefined;
+    out.push({ id: g.id, role: g.role });
+  }
+  return out;
+}
 
 const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -650,6 +664,15 @@ class TenantDomain extends DurableObject<Env> {
           return notFound();
         TenantAuth.requireRepoAdmin(access, repoId);
         return json({ teams: ReachSql.repoTeams(context.sql, repoId) });
+      }
+      case "POST /reach/access/:repoId": {
+        const repoId = param(params, "repoId");
+        const body = await readObject(request);
+        const grants = bulkGrantsOf(body.grants);
+        if (grants === undefined)
+          return contract("grants must be a list of {id, role: write or read}");
+        ReachOps.bulkAccess(context, repoId, grants);
+        return noContent();
       }
       case "PUT /reach/access/:repoId/:accountId": {
         const body = await readObject(request);
