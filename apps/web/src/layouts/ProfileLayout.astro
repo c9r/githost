@@ -149,9 +149,11 @@ const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organiz
       padding: var(--space-4);
       gap: var(--space-3);
     }
+    /* The mark beside the names, its top with the name's: a long description below them doesn't
+       pull it down to its middle (design-head). */
     .profile-id {
       flex-direction: row;
-      align-items: center;
+      align-items: flex-start;
     }
     .profile-card :global(.profile-mark) {
       --size: 48px !important;
