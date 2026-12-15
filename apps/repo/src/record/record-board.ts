@@ -8,13 +8,39 @@ import * as RecordSql from "./record-sql.ts";
 import * as Record_ from "./record.ts";
 
 /** SQL: whether the text `x` is a plain decimal (a rank compared as a number). */
-const NUMERIC = (x: string): string => `(
-  (CASE WHEN substr(${x}, 1, 1) = '-' THEN substr(${x}, 2) ELSE ${x} END) GLOB '[0-9]*'
-  AND (CASE WHEN substr(${x}, 1, 1) = '-' THEN substr(${x}, 2) ELSE ${x} END) NOT GLOB '*[^0-9.]*'
-  AND ${x} NOT GLOB '*.*.*' AND ${x} NOT GLOB '*.')`;
+const NUMERIC = (x: string): string => {
+  const unsigned =
+    "(CASE WHEN substr(" +
+    x +
+    ", 1, 1) = '-' THEN substr(" +
+    x +
+    ", 2) ELSE " +
+    x +
+    " END)";
+  return (
+    "(" +
+    unsigned +
+    " GLOB '[0-9]*' AND " +
+    unsigned +
+    " NOT GLOB '*[^0-9.]*' AND " +
+    x +
+    " NOT GLOB '*.*.*' AND " +
+    x +
+    " NOT GLOB '*.')"
+  );
+};
 
-/** A key a schema names is quoted into a JSON path; one that doesn't fit is read as no key. */
+/** A key a schema names is quoted into a JSON path; one that doesn't fit reads as its default. */
 const KEY = /^[A-Za-z0-9_-]{1,64}$/;
+
+const keyOr = (key: string, fallback: string): string =>
+  KEY.test(key) ? key : fallback;
+
+/** A key's JSON path (a key that has passed KEY). */
+const pathOf = (key: string): string => '$."' + key + '"';
+
+/** Above every path: the root's range end (U+10FFFF, the highest code point, sorts last in UTF-8). */
+const PATH_END = "\u{10FFFF}";
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 function strings(v: unknown): string[] {
@@ -69,47 +95,69 @@ function readBoard(
       columns: [],
       outside: [],
       outsideMore: false,
+      truncated: false,
     };
   const schema = RecordSchema.effectiveSchema(sql, project, issuesFolder);
-  const column = schema.state.key;
-  const order = schema.rank;
-  const dueKey = KEY.test(schema.due) ? schema.due : "due";
+  const column = keyOr(schema.state.key, "state");
+  const order = keyOr(schema.rank, "rank");
+  const dueKey = keyOr(schema.due, "due");
   const listed = schema.state.values;
-  const path = (k: string): string => (KEY.test(k) ? `$."${k}"` : "$.\u0000");
   const under = project === "" ? "" : project + "/";
-  const cards = `WITH b AS (
-       SELECT f.path, f.project, n.number, f.title, f.front, f.changed_at, f.branch, f.diverged,
-         CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS raw,
-         CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS rnk,
-         CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS due
-       FROM record_files f LEFT JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path
-       WHERE f.kind = 'issue' AND (f.project = ? OR substr(f.project, 1, ?) = ?)
-     ), c AS (
-       SELECT *, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw END AS col,
-         CASE WHEN rnk IS NOT NULL AND ${NUMERIC("rnk")} THEN CAST(rnk AS REAL) END AS num
-       FROM b
-       WHERE ? IS NULL OR (due GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND due <= ?)
-     )`;
+  // The project's issues are the paths under it: a range of record_files' key, read at most
+  // BOARD_SCAN rows (by path), so the board's work doesn't grow with the repository's issues.
+  const cards =
+    "WITH b AS (" +
+    "SELECT f.path, f.project, n.number, f.title, f.front, f.changed_at, f.branch, f.diverged, " +
+    "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS raw, " +
+    "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS rnk, " +
+    "CAST(COALESCE(json_extract(f.front, ? || '[0]'), json_extract(f.front, ?)) AS TEXT) AS due " +
+    "FROM (SELECT * FROM record_files WHERE path >= ? AND path < ? AND kind = 'issue' " +
+    "AND (project = ? OR substr(project, 1, ?) = ?) ORDER BY path LIMIT ?) f " +
+    "LEFT JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path" +
+    "), c AS (" +
+    "SELECT *, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw END AS col, " +
+    "CASE WHEN rnk IS NOT NULL AND " +
+    NUMERIC("rnk") +
+    " THEN CAST(rnk AS REAL) END AS num FROM b " +
+    "WHERE ? IS NULL OR (due GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND due <= ?)" +
+    ")";
   const args = [
-    path(column),
-    path(column),
-    path(order),
-    path(order),
-    path(dueKey),
-    path(dueKey),
+    pathOf(column),
+    pathOf(column),
+    pathOf(order),
+    pathOf(order),
+    pathOf(dueKey),
+    pathOf(dueKey),
+    under,
+    project === "" ? PATH_END : project + "0",
     project,
     under.length,
     under,
+    Record_.BOARD_SCAN,
     JSON.stringify(listed),
     due,
     due,
   ];
+  // Whether the project has more issues than the board reads.
+  const truncated =
+    sql
+      .exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM (SELECT 1 FROM record_files WHERE path >= ? AND path < ? AND kind = 'issue' " +
+          "AND (project = ? OR substr(project, 1, ?) = ?) LIMIT ?)",
+        under,
+        project === "" ? PATH_END : project + "0",
+        project,
+        under.length,
+        under,
+        Record_.BOARD_SCAN + 1,
+      )
+      .one().n > Record_.BOARD_SCAN;
   // States in use that the schema doesn't list, most used first: columns of their own.
   const outsideRows = sql
     .exec<{ value: string; count: number }>(
-      `${cards}
-       SELECT raw AS value, COUNT(*) AS count FROM c WHERE col IS NULL AND raw IS NOT NULL AND raw <> ''
-       GROUP BY raw ORDER BY count DESC, raw LIMIT ?`,
+      cards +
+        " SELECT raw AS value, COUNT(*) AS count FROM c WHERE col IS NULL AND raw IS NOT NULL AND raw <> '' " +
+        "GROUP BY raw ORDER BY count DESC, raw LIMIT ?",
       ...args,
       Record_.OUTSIDE_COLUMNS + 1,
     )
@@ -117,14 +165,14 @@ function readBoard(
   const outside = outsideRows.slice(0, Record_.OUTSIDE_COLUMNS);
   const rows = sql
     .exec<CardRow & Record<string, SqlStorageValue>>(
-      `${cards}, p AS (
-         SELECT *, COALESCE(col, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw END) AS place FROM c
-       ), n AS (
-         SELECT *, ROW_NUMBER() OVER (PARTITION BY place ORDER BY num IS NULL, num, path) AS rn,
-           COUNT(*) OVER (PARTITION BY place) AS total FROM p
-       )
-       SELECT path, project, number, title, front, changed_at, branch, diverged, raw, place, rnk, due, total
-       FROM n WHERE rn <= ? ORDER BY rn`,
+      cards +
+        ", p AS (" +
+        "SELECT *, COALESCE(col, CASE WHEN raw IN (SELECT value FROM json_each(?)) THEN raw END) AS place FROM c" +
+        "), n AS (" +
+        "SELECT *, ROW_NUMBER() OVER (PARTITION BY place ORDER BY num IS NULL, num, path) AS rn, " +
+        "COUNT(*) OVER (PARTITION BY place) AS total FROM p" +
+        ") SELECT path, project, number, title, front, changed_at, branch, diverged, raw, place, rnk, due, total " +
+        "FROM n WHERE rn <= ? ORDER BY rn",
       ...args,
       JSON.stringify(outside.map((o) => o.value)),
       Record_.PAGE_CARDS,
@@ -222,6 +270,7 @@ function readBoard(
     columns,
     outside,
     outsideMore: outsideRows.length > Record_.OUTSIDE_COLUMNS,
+    truncated,
   };
 }
 
@@ -239,18 +288,24 @@ function wordsOf(title: string): Set<string> {
 
 /**
  * Open issue files whose titles are like `title`: at least two shared words, or every word of the
- * shorter title. Reads the newest SIMILAR_SCAN open issues (by their last change), at most SIMILAR_MAX.
+ * shorter title. Reads the SIMILAR_SCAN issues changed last (by record_files_changed), at most
+ * SIMILAR_MAX found.
  */
 function similar(
   sql: SqlStorage,
   title: string,
-  closed: string | null,
+  state: { readonly key: string; readonly closed: string | null },
 ): RecordSql.ListedRow[] {
   const want = wordsOf(title);
   if (want.size === 0) return [];
-  const rows = RecordSql.selectOpenIssues(sql, closed, Record_.SIMILAR_SCAN);
+  const rows = RecordSql.selectRecentIssues(sql, Record_.SIMILAR_SCAN);
   const out: RecordSql.ListedRow[] = [];
   for (const r of rows) {
+    // Open by the schema's own state key (`x-githost: {state: status}`), not front matter `state`.
+    const value = strings(
+      (JSON.parse(r.front) as Record<string, unknown>)[state.key],
+    )[0];
+    if (state.closed !== null && value === state.closed) continue;
     const have = wordsOf(r.title);
     let shared = 0;
     for (const w of want) if (have.has(w)) shared += 1;
