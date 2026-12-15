@@ -341,7 +341,7 @@ const COLLAB_FIXTURES = {
     status: 422,
     answer: {
       type: "validation",
-      message: "you can't approve or request changes on your own pull request",
+      message: "you can't approve or request changes on your own pull request, nor as an agent acting for its author",
     },
     match: ["type"],
   } satisfies Fixture<Pulls.ReviewCreate, Pulls.ReviewVal>,
