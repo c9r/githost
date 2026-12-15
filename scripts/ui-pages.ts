@@ -9,6 +9,8 @@ export interface Seed {
   pulls?: Record<string, string | number>;
   commits: Record<string, string>;
   merged: { oid: string; method: string };
+  /** Kept tips (seed-demo): spike/tile-shapes's force-pushed tip, and deleted spike/hex-index's. */
+  kept?: { tip: string; deleted: string };
   ci?: {
     main: string;
     runs: Record<string, string | number | undefined>;
@@ -288,6 +290,25 @@ export function shots(s: Seed): Shot[] {
       path: "/acceptance/atlas/settings/branches/stable",
     },
     { id: "log", title: "Ref log", path: "/acceptance/atlas/log" },
+    {
+      id: "log-branch",
+      title: "Ref log of one branch, a force-pushed tip kept to restore",
+      path: "/acceptance/atlas/log?ref=refs%2Fheads%2Fspike%2Ftile-shapes",
+    },
+    ...(s.kept !== undefined
+      ? [
+          {
+            id: "log-restore",
+            title: "Restoring a kept tip: the confirmation",
+            path: `/acceptance/atlas/log?ref=refs%2Fheads%2Fspike%2Ftile-shapes&confirm=restore&archive=${encodeURIComponent(s.kept.tip)}#restore`,
+          },
+          {
+            id: "branches-restore",
+            title: "Branches: restoring a deleted branch",
+            path: `/acceptance/atlas/branches?confirm=restore&archive=${encodeURIComponent(s.kept.deleted)}#restore`,
+          },
+        ]
+      : []),
     {
       id: "log-many",
       title: "Ref log, many updates (orbit's week)",

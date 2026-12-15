@@ -858,7 +858,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/actions/runs/[id].astro`        | 7       |
 | `[owner]/[repo]/actions/runs/[id]/job/[job].ts` | 2       |
 | `[owner]/[repo]/actions/workflows/[file].ts`    | 2       |
-| `[owner]/[repo]/branches.astro`                 | 6       |
+| `[owner]/[repo]/branches.astro`                 | 8       |
 | `[owner]/[repo]/blame.astro`                    | 7       |
 | `[owner]/[repo]/blob.astro`                     | 7       |
 | `[owner]/[repo]/commit/[oid].astro`             | 10      |
@@ -868,7 +868,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/issues/[n].astro`               | 6       |
 | `[owner]/[repo]/issues/index.astro`             | 10      |
 | `[owner]/[repo]/issues/new.astro`               | 7       |
-| `[owner]/[repo]/log.astro`                      | 5       |
+| `[owner]/[repo]/log.astro`                      | 7       |
 | `[owner]/[repo]/people.astro`                   | 5       |
 | `[owner]/[repo]/pull/[n]/commits.astro`         | 7       |
 | `[owner]/[repo]/pull/[n]/files.astro`           | 8       |
