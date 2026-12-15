@@ -6,10 +6,16 @@
  * commit row to carry it) and Raw. Where the file is, and on which ref, is the RefBar above the box,
  * the same row a folder has, so walking from a folder into a file keeps the frame.
  *
+ * It stays at the top of the screen as the file scrolls, one compact bar: once it sticks it also
+ * says whose file it is (the repository, then the file's name), since the page's header has gone.
+ * It's the same height either way, so nothing below it moves. Anchored headings and lines stop
+ * below it (content.css, --file-bar). With `outline`, it carries the document's OutlineButton.
+ *
  * @example <FileHead repo={name} ref={ref} path={path} view="blame" meta="25 lines · TypeScript" history />
  */
 import Icon from "./Icon.astro";
-import { blamePath, blobPath, commitsPath, rawPath } from "../lib/format";
+import OutlineButton from "./OutlineButton.astro";
+import { blamePath, blobPath, commitsPath, rawPath, repoPath } from "../lib/format";
 interface Props {
   repo: string;
   ref: string;
@@ -20,11 +26,15 @@ interface Props {
   meta?: string | undefined;
   /** Show History here: the box has no latest commit row (LatestCommit) that links it. */
   history?: boolean;
+  /** The document's Outline id: its button goes at the bar's end. */
+  outline?: string | undefined;
 }
-const { repo, ref, path, view, markdown = false, meta, history = false } = Astro.props;
+const { repo, ref, path, view, markdown = false, meta, history = false, outline } = Astro.props;
+const file = path.split("/").at(-1) ?? path;
 const codeHref = markdown ? `${blobPath(repo, ref, path)}&plain=1` : blobPath(repo, ref, path);
 ---
-<div class="fh">
+<div class="fh" data-file-bar>
+  <p class="fh-where"><a href={repoPath(repo)}>{repo}</a><span aria-hidden="true">/</span><span class="fh-file">{file}</span></p>
   <nav class="subnav fh-views" aria-label="View">
     <ul>
       {markdown && <li><a href={blobPath(repo, ref, path)} aria-current={view === "preview" ? "page" : undefined}><Icon name="eye" />Preview</a></li>}
@@ -37,14 +47,41 @@ const codeHref = markdown ? `${blobPath(repo, ref, path)}&plain=1` : blobPath(re
     {history && <a class="btn btn-sm" href={commitsPath(repo, { ref: ref || null, path })}><Icon name="history" />History</a>}
     <a class="btn btn-sm" href={rawPath(repo, ref, path)}>Raw</a>
     <slot />
+    {outline !== undefined && <OutlineButton for={outline} />}
   </div>
 </div>
+<script>
+  // Stuck: the bar sits 1px above the top edge (top: -1px), so once it sticks it's no longer whole
+  // in view.
+  for (const bar of document.querySelectorAll<HTMLElement>("[data-file-bar]")) {
+    new IntersectionObserver(
+      ([e]) => {
+        if (e !== undefined) bar.toggleAttribute("data-stuck", e.intersectionRatio < 1 && e.boundingClientRect.top < 0);
+      },
+      { threshold: [1] },
+    ).observe(bar);
+  }
+</script>
 <style>
-  /* The box's toolbar, on the canvas under the commit band: the views at the start, what the file is beside them, the file's own
-     actions at the end, all on one middle. */
-  .fh { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); padding: var(--space-2) var(--sheet-inset); border-bottom: 1px solid var(--border-muted); }
+  /* The box's toolbar, on the canvas under the commit band: the views at the start, what the file is
+     beside them, the file's own actions at the end, all on one middle and one line, so its height
+     never changes. Sticky: 1px above the top (for the script to see it stick), that 1px padded. */
+  .fh { position: sticky; top: -1px; z-index: var(--z-sticky); display: flex; align-items: center; gap: var(--space-2) var(--space-4); min-height: var(--file-bar); padding: calc(var(--space-2) + 1px) var(--sheet-inset) var(--space-2); background: var(--bg-canvas); border-bottom: 1px solid var(--border-muted); }
   .fh-views :global(ul) { flex-wrap: nowrap; }
-  .fh-views :global(a) { min-height: var(--control-sm); padding-block: max(0px, calc((var(--control-sm) - 1lh) / 2)); font-size: var(--text-sm); }
-  .fh-meta { margin: 0; font-size: var(--text-meta); color: var(--fg-muted); }
-  .fh-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-left: auto; }
+  .fh-views :global(a) { min-height: var(--control-sm); padding-block: max(0px, calc((var(--control-sm) - 1lh) / 2)); font-size: var(--text-sm); white-space: nowrap; }
+  .fh-meta { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-meta); color: var(--fg-muted); }
+  .fh-actions { display: flex; flex: none; align-items: center; gap: var(--space-2); margin-left: auto; }
+  /* Whose file, once the page's header has scrolled away: the repository, then the file. It takes
+     the meta's place, so the bar keeps its height. */
+  .fh-where { display: none; flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); }
+  .fh-where a { color: var(--fg-muted); }
+  .fh-where > span[aria-hidden] { margin: 0 var(--space-1); color: var(--fg-subtle); }
+  .fh-file { font-weight: var(--fw-semibold); }
+  .fh[data-stuck] .fh-where { display: block; }
+  .fh[data-stuck] .fh-meta { display: none; }
+  /* A phone's bar holds the views and the actions: what the file is shows in the page above it. */
+  @media (max-width: 47.99rem) {
+    .fh { gap: var(--space-2); }
+    .fh-meta, .fh[data-stuck] .fh-where { display: none; }
+  }
 </style>

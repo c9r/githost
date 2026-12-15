@@ -1,5 +1,6 @@
 // The ci aspect's handlers: every route of CI_ROUTES, matched within its own table (as the pulls and
 // merge handlers). can() once at the route; CiOps or CiSql does the rest over the aspect's rows.
+import { requireDispatchFor } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
@@ -10,6 +11,7 @@ import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import type * as Ci from "./ci.ts";
+import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import * as CiOps from "./ci-ops.ts";
 import { CI_ROUTES } from "./ci-routes.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
@@ -168,6 +170,25 @@ async function routeCi(
   const { sql, entity } = access.context;
   const repoId = entity.repoId;
   switch (route.method + " " + route.path) {
+    case "GET /ci/dispatches/:id/workflows": {
+      const id = Parse.param(params, "id");
+      requireDispatchFor(openedOf(access), repoId, id);
+      return json(
+        await CiDispatchOps.workflows(access.context, { dispatchId: id }),
+      );
+    }
+    case "POST /ci/dispatches/:id/runs": {
+      const id = Parse.param(params, "id");
+      requireDispatchFor(openedOf(access), repoId, id);
+      const reg = CiDispatchOps.parseRegister(await readBody(request));
+      const { made, registered } = CiDispatchOps.registerRun(
+        access.context,
+        { dispatchId: id },
+        reg,
+        now,
+      );
+      return json(registered, made ? 201 : 200);
+    }
     case "POST /ci/checks": {
       const write = parseCheckWrite(await readBody(request));
       const acting = await writer(access, "checks:write");

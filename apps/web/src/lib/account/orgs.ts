@@ -7,7 +7,7 @@
 // and the Tenant's members/which, together), 4 with the base role (the Tenant's GET /, for a
 // member); orgMembers 2 (the Tenant's members, the directory's names); orgTeams 1 (the Tenant's
 // teams); myOrgs 2 (the viewer's home Tenant's sources, the directory's names); orgRepos 1 (the
-// Tenant's directory); accountType 1 (the directory's login lookup).
+// Tenant's directory); readLogin as readOrg, the login's own lookup included.
 
 import * as AccountClient from "@githost/auth/account-client";
 import {
@@ -20,6 +20,7 @@ import {
 } from "@githost/directory/read";
 import * as Tenant from "@githost/repo/tenant";
 import type { Org, OrgMember, OrgTeam } from "../orgs";
+import { gap } from "../gaps";
 import type { Services } from "../services/request";
 
 /** An org as the directory names it. */
@@ -82,6 +83,38 @@ export async function readOrg(
 ): Promise<OrgRead | null> {
   const org = await orgNamed(s, login);
   if (org === undefined) return null;
+  return readOrgOf(s, org, opts);
+}
+
+/**
+ * What `login` names, in one directory lookup: an org read as readOrg reads it, another account by
+ * its type, or nothing (undefined).
+ */
+export async function readLogin(
+  s: Services,
+  login: string,
+  opts: { readonly base: boolean },
+): Promise<
+  | { readonly org: OrgRead }
+  | {
+      readonly org: null;
+      readonly account: { login: string; type: AccountType };
+    }
+  | undefined
+> {
+  s.budget.spend("directory account by login");
+  const a = await accountByLogin(await s.directory(), login);
+  if (a === undefined) return undefined;
+  if (a.type !== "Organization")
+    return { org: null, account: { login: a.login, type: a.type } };
+  return { org: await readOrgOf(s, { id: a.id, login: a.login }, opts) };
+}
+
+async function readOrgOf(
+  s: Services,
+  org: OrgRef,
+  opts: { readonly base: boolean },
+): Promise<OrgRead> {
   const e = await s.env();
   const viewer = s.viewerId;
   const [profile, which] = await s.withSeal(async (on) => {
@@ -119,7 +152,8 @@ export async function readOrg(
     id: org.id,
     login: org.login,
     name: profile.name !== "" ? profile.name : null,
-    description: null,
+    // auth's Account has no description yet.
+    description: gap("org-description", null),
     createdAt: profile.createdAt,
     publicRepos: null,
     viewerRole,
@@ -127,7 +161,11 @@ export async function readOrg(
   };
 }
 
-/** A page of the org's active members, by account id, each with their role. Members only. */
+/**
+ * A page of the org's active members, each with their role. Members only. The Tenant pages by
+ * account id; each page is listed by login on its own until the whole list can be (gap
+ * members-by-login).
+ */
 export async function orgMembers(
   s: Services,
   org: OrgRef,
@@ -161,7 +199,16 @@ export async function orgMembers(
       role: m.role === "owner" ? "owner" : "member",
     });
   }
-  return { items, next: answer.next, total: answer.total };
+  // The gateway's order: by lowercased login (login_lc), compared as text; a page at a time.
+  const lc = (m: OrgMember) => m.login.toLowerCase();
+  return {
+    items: gap(
+      "members-by-login",
+      items.sort((x, y) => (lc(x) < lc(y) ? -1 : lc(x) > lc(y) ? 1 : 0)),
+    ),
+    next: answer.next,
+    total: answer.total,
+  };
 }
 
 /** A page of the org's teams, by id, each with how many members it has. Members only. */
@@ -259,14 +306,4 @@ export async function orgRepos(
     );
   });
   return { items: answer.repos, next: answer.next, count: answer.count };
-}
-
-/** What kind of account `login` names; undefined for none. */
-export async function accountType(
-  s: Services,
-  login: string,
-): Promise<{ login: string; type: AccountType } | undefined> {
-  s.budget.spend("directory account by login");
-  const a = await accountByLogin(await s.directory(), login);
-  return a === undefined ? undefined : { login: a.login, type: a.type };
 }

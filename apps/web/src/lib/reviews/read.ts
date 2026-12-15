@@ -8,14 +8,14 @@
 import { reposByIds } from "@githost/directory/read";
 import * as ReadsClient from "@githost/repo/reads";
 import type { Kind } from "../api";
-import type { User, WaitingOn } from "../collab";
+import { shownOwner, type User, type WaitingOn } from "../collab";
 import { people, type People } from "../repo/collab";
 import type { Services } from "../services/request";
 
 /** One listed issue or pull request: repo's entry, with the viewer's role. */
 export type Listed = ReadsClient.ReviewsAnswer["reviews"][number];
 
-/** Someone as a row names them: an agent by its own name, "for" its owner. */
+/** Someone as a row names them: their login, and an agent's owner, "for" whom it acts. */
 export interface Named {
   readonly name: string;
   readonly kind: Kind;
@@ -51,17 +51,17 @@ export interface ReviewsAsk {
 }
 
 /**
- * A User as a row names it. design-head: an agent reads "builder-1 for ada" where its owner
- * follows; its full `owner/name` only where the name stands alone.
+ * A User as a row names it: by its full login (an agent's `owner/name`, which Who shortens where
+ * its owner follows, design-head), and an agent's owner as rows show it (lib/collab.ts shownOwner).
  */
 export function namedOf(u: User): Named {
-  const owner = u.type === "Bot" ? (u.agent_owner?.login ?? null) : null;
-  if (owner === null)
+  if (u.type !== "Bot")
     return { name: u.login, kind: "user", forWhom: undefined };
-  const own = u.login.startsWith(`${owner}/`)
-    ? u.login.slice(owner.length + 1)
-    : u.login;
-  return { name: own, kind: "agent", forWhom: owner };
+  return {
+    name: u.login,
+    kind: "agent",
+    forWhom: shownOwner(u.agent_owner?.login),
+  };
 }
 
 /** A page of the viewer's issues and pull requests, most recently updated first. */
