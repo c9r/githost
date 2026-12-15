@@ -11,6 +11,7 @@
 // - The wipe (deleteAll) is last, after every external resource is gone (backend-domain).
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as PacksActor from "../packs/packs-actor.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import type * as Repo from "./repo.ts";
 import * as RepoOps from "./repo-ops.ts";
@@ -103,12 +104,24 @@ async function receiveRepoDelete(context: Repo.Context): Promise<void> {
       await context.ports.tenant.unlist(repo.tenantId, job.repoId);
       RepoSql.markDeletionPart(context.sql, "unlisted");
     }
-    // Part 5: the name, then the packs. The packs are the packs aspect's (plat-pack): it releases
-    // them to the fork network's ledger and its own collect deletes them after the grace. They join
-    // here when that lands.
+    // Part 5: the name, then the packs.
     if (!job.released) {
       await context.ports.directory.release(job.repoId);
       RepoSql.markDeletionPart(context.sql, "released");
+    }
+    // The packs (the packs aspect's): every object under the repository's prefix deleted once no
+    // fetch can still be reading it, a page per step. Only after the purge began: a restorable
+    // repository keeps its packs through its window.
+    if (!PacksActor.purged(context)) {
+      const step = await PacksActor.purgeStep(
+        context,
+        job.purgedAt,
+        Date.now(),
+      );
+      if (step !== "done") {
+        again(step);
+        return;
+      }
     }
   } catch (error) {
     const failures = RepoSql.failDeletion(context.sql, describe(error));
@@ -193,7 +206,8 @@ function deletionDone(context: Repo.Context): boolean {
     job.uncounted &&
     job.purgeDrained &&
     job.unlisted &&
-    job.released
+    job.released &&
+    PacksActor.purged(context)
   );
 }
 

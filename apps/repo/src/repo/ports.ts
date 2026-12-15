@@ -10,7 +10,9 @@ import * as TenantClient from "../tenant/tenant-client.ts";
 import type * as TenantTypes from "../tenant/tenant.ts";
 import type * as Directory from "./directory-port.ts";
 import type * as Inbox from "./inbox-port.ts";
-import { mintRepoSeal } from "./mint.ts";
+import { engineService } from "@githost/engine/client";
+import type { GrantScope } from "@githost/engine/contract";
+import { mintPacksGrant, mintRepoSeal } from "./mint.ts";
 import type * as Repo from "./repo.ts";
 import type * as Tenant from "./tenant-port.ts";
 
@@ -179,8 +181,38 @@ function directoryPort(env: Env): Directory.Port {
  * call answers a 503 refusal, so merge/compute records the pull as unknown and nothing reads as
  * mergeable.
  */
-function enginePort(): Engine.Port {
+/** A job grant for collection under `repo`'s own prefix: it reads and writes that prefix only. */
+async function collectAccess(
+  env: Env,
+  repo: string,
+): Promise<{ grant: string; scope: GrantScope }> {
+  const scope: GrantScope = { read: [repo], keys: [], forget: [] };
+  const grant = await mintPacksGrant(env.SERVICE_KEYS, {
+    purpose: "job",
+    for: null,
+    repo,
+    write: repo,
+    scope,
+    rid: crypto.randomUUID(),
+  });
+  return { grant, scope };
+}
+
+function enginePort(env: Env): Engine.Port {
   return {
+    async listPacks(repo, cursor) {
+      return engineService.list(
+        { EngineService: env.EngineService },
+        { ...(await collectAccess(env, repo)), cursor },
+      );
+    },
+    async deletePacks(repo, keys) {
+      const { deleted } = await engineService.deleteKeys(
+        { EngineService: env.EngineService },
+        { ...(await collectAccess(env, repo)), keys: [...keys] },
+      );
+      return deleted;
+    },
     code() {
       // A refusal, not a throw: a throw would hold the drain's head through its retries for every
       // pull opened. merge/compute records it as unavailable, which the gate reads as unknown.
@@ -197,7 +229,7 @@ function portsFromEnv(env: Env): Repo.Ports {
   return {
     tenant: tenantPort(env),
     directory: directoryPort(env),
-    engine: enginePort(),
+    engine: enginePort(env),
     inbox: inboxPort(env),
   };
 }
