@@ -26,6 +26,8 @@ const CEILING: readonly string[] = [
   "code-search",
   "search-ranking",
   "recent-repos",
+  "cross-repo-titles",
+  "milestone-search",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
