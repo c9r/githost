@@ -89,11 +89,13 @@ interface TenantPort {
   ): Promise<Reach.TeamsWhichAnswer["teams"]>;
   /**
    * `POST /reach/teams/expand`: the members of at most MAX_MENTION_TEAMS of an org's teams, read
-   * as they stand, in one call. An unknown slug is left out. notify expands team mentions with it.
+   * as they stand, in one call, for a writer who is the org's member (none for anyone else). An
+   * unknown slug is left out. notify expands team mentions with it.
    */
   expandTeams(
     orgId: Repo.AccountId,
     slugs: readonly string[],
+    actorId: Repo.AccountId,
   ): Promise<Reach.TeamsExpandAnswer["teams"]>;
 }
 

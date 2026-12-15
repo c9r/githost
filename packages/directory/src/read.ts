@@ -557,6 +557,25 @@ export async function agentsPage(
 }
 
 /** One repository's tenant, by id (none when it has no row): for a front's batch. */
+/** Whether `ownerId` has an agent named `name`, retired or not (agents and teams share `@owner/x`). */
+export function agentNamedQuery(
+  ownerId: number,
+  name: string,
+): Query<{ id: number }[]> {
+  return {
+    sql: "SELECT id FROM agents WHERE owner_id = ? AND name_lc = ? LIMIT 1",
+    params: [ownerId, name.toLowerCase()],
+  };
+}
+
+export async function agentNamed(
+  r: Reads,
+  ownerId: number,
+  name: string,
+): Promise<boolean> {
+  return (await query(r, agentNamedQuery(ownerId, name))).length > 0;
+}
+
 export function repoTenantQuery(repoId: number): Query<{ tenant: number }[]> {
   return {
     sql: "SELECT tenant FROM repo_tenants WHERE id = ?",

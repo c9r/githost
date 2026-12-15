@@ -106,10 +106,10 @@ interface WhichBody {
 
 const MAX_WHICH = 100;
 
-/** The most teams one `/reach/teams/expand` expands (more is 422, never truncated). */
-const MAX_MENTION_TEAMS = 16;
-/** The most members it answers per team; past it, `truncated`. */
-const MAX_TEAM_MENTION_MEMBERS = 100;
+/** The most teams one `/reach/teams/expand` expands (more is 422): main's MAX_TEAMS. A write's parse keeps its first ones. */
+const MAX_MENTION_TEAMS = 10;
+/** The most members it answers per team; past it, `truncated` (main's TEAM_MEMBERS). */
+const MAX_TEAM_MENTION_MEMBERS = 50;
 
 /**
  * `POST /reach/roles`: who can do what on which of this Tenant's repositories, for an Inbox's settle
@@ -170,6 +170,8 @@ interface TeamsWhichAnswer {
  */
 interface TeamsExpandBody {
   readonly slugs: readonly string[];
+  /** Who wrote the mention: the teams expand only for the org's member. */
+  readonly actorId: number;
 }
 
 /** Each team this org has among the slugs, with at most MAX_TEAM_MENTION_MEMBERS of its members. */

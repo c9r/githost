@@ -90,15 +90,11 @@ function optStrs(v: unknown, field: string): string[] | undefined {
 
 /**
  * The teams a text @mentions, as slugs of the repository owner's org (`@org/slug`): the caller
- * finds them, and notify expands them through the org's Tenant. At most MAX_MENTION_TEAMS.
+ * finds them, and notify expands them through the org's Tenant. The first MAX_MENTION_TEAMS.
  */
 function teamSlugs(b: Readonly<Record<string, unknown>>): readonly string[] {
-  const slugs = optStrs(b["teams"], "teams") ?? [];
-  if (slugs.length > MAX_MENTION_TEAMS)
-    return contract(
-      "teams names at most " + String(MAX_MENTION_TEAMS) + " teams",
-    );
-  return slugs;
+  // Past MAX_MENTION_TEAMS the rest are left out, as main's readersOf did.
+  return (optStrs(b["teams"], "teams") ?? []).slice(0, MAX_MENTION_TEAMS);
 }
 
 function oneOf<T extends string>(

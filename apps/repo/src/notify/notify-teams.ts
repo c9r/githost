@@ -6,18 +6,25 @@
 // members; a bigger one tells those, lowest ids first, and its `truncated` is logged, not raised.
 // Only a notification depends on it, so a failed expansion is logged and the write goes ahead
 // without team mentions. The handler calls it after authorizing and before its transaction.
-// Who may read a private repository is the Inbox's settle to decide, as for every reason.
+// Who may read a private repository is the Inbox's settle to decide, as for every reason. The org
+// expands them only for a writer who is its member (main's readersOf): anyone else, an outside
+// collaborator or a commenter on a public repository, notifies no team.
 import type * as Repo from "../repo/repo.ts";
 
 /** The accounts in the owner org's teams `slugs` names, once each, ascending. */
 async function expandTeamMentions(
   context: Repo.Context,
   slugs: readonly string[],
+  actorId: Repo.AccountId,
 ): Promise<readonly Repo.AccountId[]> {
   const { ownerId, tenantId, repoId } = context.entity;
   if (slugs.length === 0 || ownerId !== tenantId) return [];
   try {
-    const teams = await context.ports.tenant.expandTeams(ownerId, slugs);
+    const teams = await context.ports.tenant.expandTeams(
+      ownerId,
+      slugs,
+      actorId,
+    );
     for (const t of teams.filter((t) => t.truncated))
       console.warn("notify: team mention truncated", repoId, t.slug);
     return [...new Set(teams.flatMap((t) => t.members))].sort((a, b) => a - b);

@@ -23,6 +23,7 @@ import * as ReachSql from "../src/tenant/reach/reach-sql.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import type * as Reviews from "../src/tenant/reviews/reviews.ts";
 import type * as Usage from "../src/tenant/usage/usage.ts";
+import * as ViewsSql from "../src/tenant/views/views-sql.ts";
 import {
   ACCOUNTS,
   REPOS,
@@ -254,6 +255,8 @@ async function deliver(
 
 /** The fixtures' world (test/fixtures/tenant.ts), built through the routes. */
 async function buildWorld(): Promise<void> {
+  // The directory's tables: a team's slug is checked against the org's agents' names there.
+  await applyDirectory(env.directory);
   for (const who of ["person", "stranger", "org", "newOrg"] as const)
     await ok(tenantName(who), "DELETE", "/", auth("delete"));
   const t101 = tenantName("person");
@@ -1945,6 +1948,10 @@ describe("lists", () => {
     const refused = await call(o, "GET", "/reach/users", as("stranger"));
     expect(refused.status).toBe(404);
     await refused.text();
+    // Nor is a member's own agent: it isn't the org's (main's principals()).
+    const membersAgent = await call(o, "GET", "/reach/users", as("agent"));
+    expect(membersAgent.status).toBe(404);
+    await membersAgent.text();
   });
 
   it("shows a person's repository's people to who reads it, and not to someone reading it only because it's public", async () => {
@@ -2564,6 +2571,20 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
       as("person"),
     );
     // No drain: the removal delivered it itself.
+    expect(await sources()).toEqual({ sources: [], total: 0 });
+  });
+
+  it("tells the home of a withdrawn grant before the withdrawal answers", async () => {
+    await grantByInvitation(org(), REPOS.orgRepo, "stranger", { role: "read" });
+    await drainOrg();
+    expect(await sources()).toMatchObject({ total: 1 });
+    await ok(
+      org(),
+      "DELETE",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.stranger),
+      as("person"),
+    );
+    // No drain: the withdrawal delivered it itself (main's hideRemoved).
     expect(await sources()).toEqual({ sources: [], total: 0 });
   });
 
@@ -4295,6 +4316,304 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toBeLessThan(300);
   });
 
+  it("keeps the org's writes to its owners' full credentials, its teams' names and ids its own, and its invitations to a day's", async () => {
+    const t = tenantName("org");
+    const send = async (
+      p: Principal,
+      method: string,
+      path: string,
+      body: unknown = null,
+    ): Promise<{ readonly status: number; readonly body: unknown }> => {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: p,
+      });
+      const res = await env.TenantDomain.getByName(t).fetch(
+        "https://tenant.local" + path,
+        {
+          method,
+          headers: {
+            Authorization: "Bearer " + seal,
+            ...(body === null ? {} : { "Content-Type": "application/json" }),
+          },
+          ...(body === null ? {} : { body: JSON.stringify(body) }),
+        },
+      );
+      const text = await res.text();
+      return {
+        status: res.status,
+        body: text === "" ? null : JSON.parse(text),
+      };
+    };
+    const tokened = (
+      who: Account,
+      repos: readonly number[] | "all",
+      scopes: Readonly<Record<string, "read" | "write">>,
+    ): Principal => ({
+      ...principal(who),
+      token: { id: "t1", scopes, repos, refs: null, paths: null },
+    });
+    // Every org-level write refuses a fine-grained token, however wide (main's fineGrainedWrite).
+    const wide = tokened("person", "all", {
+      administration: "write",
+      metadata: "read",
+    });
+    expect(
+      (await send(wide, "PUT", "/reach/base", { base: "read" })).status,
+    ).toBe(403);
+    expect(
+      (await send(wide, "POST", "/reach/teams", { slug: "x", name: "x" }))
+        .status,
+    ).toBe(403);
+    // …and leaving the org takes the member's own full credential.
+    const leaving = tokened("member", "all", { metadata: "read" });
+    expect(
+      (await send(leaving, "DELETE", "/reach/members/" + String(A.member)))
+        .status,
+    ).toBe(403);
+    // A team's grant is the owners' to give, not a repository admin's.
+    const core = String(
+      Reflect.get(
+        Object(
+          await ok(t, "POST", "/reach/teams", as("person"), {
+            slug: "core",
+            name: "Core",
+          }),
+        ),
+        "teamId",
+      ),
+    );
+    await ok(
+      t,
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.member),
+      as("person"),
+      { role: "admin" },
+    );
+    const byAdmin = await call(
+      t,
+      "PUT",
+      "/reach/teams/" + core + "/grants/" + String(REPOS.orgRepo),
+      as("member"),
+      { role: "write" },
+    );
+    expect(byAdmin.status).toBe(403);
+    await byAdmin.text();
+    // A repository admin lists its invitations only on administration:write (main's
+    // can(members:admin)).
+    await ok(t, "POST", "/reach/invitations", as("member"), {
+      kind: "repo",
+      repoId: REPOS.orgRepo,
+      inviteeId: A.stranger,
+      role: "read",
+    });
+    const listed = async (p: Principal): Promise<number> => {
+      const v: unknown = Reflect.get(
+        Object((await send(p, "GET", "/reach/invitations")).body),
+        "invitations",
+      );
+      return Array.isArray(v)
+        ? v.filter((x) => Reflect.get(Object(x), "repoId") === REPOS.orgRepo)
+            .length
+        : -1;
+    };
+    expect(
+      await listed(tokened("member", [REPOS.orgRepo], { metadata: "read" })),
+    ).toBe(0);
+    expect(
+      await listed(
+        tokened("member", [REPOS.orgRepo], {
+          administration: "write",
+          metadata: "read",
+        }),
+      ),
+    ).toBe(1);
+    // A team takes no agent's name: `@org/x` names either.
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'Scout', 'scout')",
+      )
+      .bind(A.orgAgent, A.org)
+      .run();
+    const named = await call(t, "POST", "/reach/teams", as("person"), {
+      slug: "scout",
+      name: "Scout",
+    });
+    expect(named.status).toBe(409);
+    await named.text();
+    // A team's id is never handed out twice, and none is chosen.
+    const temp = Number(
+      Reflect.get(
+        Object(
+          await ok(t, "POST", "/reach/teams", as("person"), {
+            slug: "temp",
+            name: "Temp",
+          }),
+        ),
+        "teamId",
+      ),
+    );
+    await ok(t, "DELETE", "/reach/teams/" + String(temp), as("person"));
+    const again = Number(
+      Reflect.get(
+        Object(
+          await ok(t, "POST", "/reach/teams", as("person"), {
+            slug: "temp",
+            name: "Temp",
+          }),
+        ),
+        "teamId",
+      ),
+    );
+    expect(again).toBeGreaterThan(temp);
+    const chosen = await call(
+      t,
+      "PUT",
+      "/reach/teams/" + String(temp),
+      as("person"),
+      {
+        slug: "temp-two",
+        name: "Temp",
+      },
+    );
+    expect(chosen.status).toBe(404);
+    await chosen.text();
+    const long = await call(t, "POST", "/reach/teams", as("person"), {
+      slug: "long",
+      name: "x".repeat(101),
+    });
+    expect(long.status).toBe(400);
+    await long.text();
+    // Fifty invitations a day from the org, and fifty from each repository.
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_i: TenantDomain, state: DurableObjectState) => {
+        for (let i = 0; i < 50; i++) {
+          state.storage.sql.exec(
+            "INSERT INTO invitations_made (scope, at) VALUES (0, ?)",
+            Date.now(),
+          );
+          state.storage.sql.exec(
+            "INSERT INTO invitations_made (scope, at) VALUES (?, ?)",
+            REPOS.orgRepo,
+            Date.now(),
+          );
+        }
+      },
+    );
+    const toOrg = await call(
+      t,
+      "PUT",
+      "/reach/members/" + String(A.stranger),
+      as("person"),
+      { role: "member" },
+    );
+    expect(toOrg.status).toBe(422);
+    expect(await toOrg.json()).toMatchObject({ type: "invitation-limit" });
+    const toRepo = await call(t, "POST", "/reach/invitations", as("person"), {
+      kind: "repo",
+      repoId: REPOS.orgRepo,
+      inviteeId: A.agent,
+      role: "read",
+    });
+    expect(toRepo.status).toBe(422);
+    expect(await toRepo.json()).toMatchObject({ type: "invitation-limit" });
+  });
+
+  it("holds at most 100 invitations waiting for one account at its home", async () => {
+    await runInDurableObject(
+      env.TenantDomain.getByName(tenantName("person")),
+      (_i: TenantDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        const invitation = (n: number): Reach.Invitation => ({
+          inviteId: n,
+          kind: "repo",
+          repoId: 70_000 + n,
+          inviteeId: A.person,
+          role: "read",
+          invitedBy: A.stranger,
+          createdAt: 1,
+          expiresAt: Date.now() + 60_000,
+          refs: null,
+          paths: null,
+        });
+        for (let n = 1; n <= 101; n++)
+          ViewsSql.putReceived(sql, A.person, 9_000 + n, invitation(n));
+        expect(
+          sql
+            .exec<{ readonly n: number }>(
+              "SELECT COUNT(*) AS n FROM received_invitations WHERE account_id = ?",
+              A.person,
+            )
+            .one().n,
+        ).toBe(100);
+      },
+    );
+  });
+
+  it("untrims a repository's people for a writer only on a token that writes contents, and lists only the repositories its token reaches", async () => {
+    const t = tenantName("org");
+    await grantByInvitation(t, REPOS.orgRepo, "stranger", { role: "write" });
+    const people = async (p: Principal): Promise<unknown> => {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: p,
+      });
+      const res = await env.TenantDomain.getByName(t).fetch(
+        "https://tenant.local/reach/people?repoId=" + String(REPOS.orgRepo),
+        { headers: { Authorization: "Bearer " + seal } },
+      );
+      return Reflect.get(Object(await res.json()), "trimmed");
+    };
+    const token = (
+      scopes: Readonly<Record<string, "read" | "write">>,
+    ): Principal => ({
+      ...principal("stranger"),
+      token: {
+        id: "t1",
+        scopes,
+        repos: [REPOS.orgRepo],
+        refs: null,
+        paths: null,
+      },
+    });
+    expect(await people(token({ metadata: "read" }))).toBe(true);
+    expect(await people(token({ metadata: "read", contents: "write" }))).toBe(
+      false,
+    );
+    // The Users list names a grant only on a repository the viewer's token reaches (main's only()).
+    const users = async (
+      repos: readonly number[] | "all",
+    ): Promise<unknown[]> => {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          ...principal("person"),
+          token: {
+            id: "t2",
+            scopes: { metadata: "read" },
+            repos,
+            refs: null,
+            paths: null,
+          },
+        },
+      });
+      const res = await env.TenantDomain.getByName(t).fetch(
+        "https://tenant.local/reach/users",
+        { headers: { Authorization: "Bearer " + seal } },
+      );
+      const v: unknown = Reflect.get(Object(await res.json()), "users");
+      return Array.isArray(v)
+        ? v.map((u): unknown => Reflect.get(Object(u), "accountId"))
+        : [];
+    };
+    expect(await users("all")).toContain(A.stranger);
+    expect(await users([REPOS.personRepo])).not.toContain(A.stranger);
+  });
+
   it("reads and answers reach only within the caller's token and grant, as main did", async () => {
     const t = tenantName("org");
     const send = async (
@@ -5106,6 +5425,7 @@ describe("team mentions, expanded live", () => {
     expect(
       await ok(t(), "POST", "/reach/teams/expand", notify, {
         slugs: ["core", "empty", "nobody"],
+        actorId: A.person,
       }),
     ).toEqual({
       teams: [
@@ -5126,7 +5446,10 @@ describe("team mentions, expanded live", () => {
       as("person"),
     );
     expect(
-      await ok(t(), "POST", "/reach/teams/expand", notify, { slugs: ["core"] }),
+      await ok(t(), "POST", "/reach/teams/expand", notify, {
+        slugs: ["core"],
+        actorId: A.member,
+      }),
     ).toEqual({
       teams: [
         {
@@ -5137,9 +5460,16 @@ describe("team mentions, expanded live", () => {
         },
       ],
     });
+    // Someone outside the org mentions no team (main's readersOf).
+    expect(
+      await ok(t(), "POST", "/reach/teams/expand", notify, {
+        slugs: ["core"],
+        actorId: A.stranger,
+      }),
+    ).toEqual({ teams: [] });
   });
 
-  it("answers at most 100 members a team, truncated, and refuses more than 16 teams", async () => {
+  it("answers at most 50 members a team, truncated, and refuses more than 10 teams", async () => {
     const big = await team("big");
     // 101 members, written directly: the routes would take 202 calls to make them.
     await runInDurableObject(
@@ -5165,15 +5495,17 @@ describe("team mentions, expanded live", () => {
       notify,
       {
         slugs: ["big"],
+        actorId: A.person,
       },
     );
     const teams: unknown = Reflect.get(Object(answer), "teams");
     if (!Array.isArray(teams)) throw new Error("not an expansion");
     const only: unknown = teams[0];
     expect(only).toMatchObject({ slug: "big", truncated: true });
-    expect(Reflect.get(Object(only), "members")).toHaveLength(100);
+    expect(Reflect.get(Object(only), "members")).toHaveLength(50);
     const tooMany = await call(t(), "POST", "/reach/teams/expand", notify, {
-      slugs: Array.from({ length: 17 }, (_, i) => "t" + String(i)),
+      slugs: Array.from({ length: 11 }, (_, i) => "t" + String(i)),
+      actorId: A.person,
     });
     expect(tooMany.status).toBe(422);
     // A principal can't ask: it's notify's.
@@ -5181,6 +5513,7 @@ describe("team mentions, expanded live", () => {
       (
         await call(t(), "POST", "/reach/teams/expand", as("person"), {
           slugs: ["big"],
+          actorId: A.person,
         })
       ).status,
     ).toBe(401);
