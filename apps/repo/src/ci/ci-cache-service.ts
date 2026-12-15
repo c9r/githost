@@ -10,9 +10,10 @@
 //   POST /ci/:repoId/dispatches/:id/jobs/:jobId/caches/:cacheId/complete R2 1 + Repo 1 (+ R2 1 to delete a refused one)
 //   POST /ci/:repoId/dispatches/:id/jobs/:jobId/caches/:cacheId/abort    Repo 1 + R2 1
 //
-// Bound: 3 subrequests. A multipart upload the runner never ends is aborted by the bucket's own
-// rule for incomplete uploads (scripts/selfhost.ts LIFECYCLE), and its row stops holding room after
-// STALE_UPLOAD_MS.
+// Bound: 3 subrequests (a start whose record fails aborts its upload in that call's place). A
+// multipart upload the runner never ends is aborted by its entry's ci/abandon-cache,
+// STALE_UPLOAD_MS after the reservation, when its row stops holding room; the bucket's abort rule
+// for incomplete uploads (docs/selfhost/deploy.md) is the backstop.
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
@@ -137,13 +138,20 @@ async function routeCacheService(
       await smallJson(request),
     );
     const up = await env.packs.createMultipartUpload(reserved.key);
-    await repo<Ci.CacheObject>(
-      "POST",
-      "/" + String(reserved.cacheId) + "/upload",
-      {
-        uploadId: up.uploadId,
-      },
-    );
+    try {
+      await repo<Ci.CacheObject>(
+        "POST",
+        "/" + String(reserved.cacheId) + "/upload",
+        {
+          uploadId: up.uploadId,
+        },
+      );
+    } catch (error) {
+      // Unrecorded, the upload's id is nobody's: abort it now (its entry's ci/abandon-cache
+      // releases the hold).
+      await up.abort().catch(() => undefined);
+      throw error;
+    }
     return json(
       {
         cacheId: reserved.cacheId,

@@ -46,8 +46,8 @@ export interface EgressClaims {
   w: string;
   /**
    * Whether the call may write the repository's lasting objects (packs/, search/): a push, a job,
-   * a merge. False for a read, which writes only the tmp/ objects it builds (a fetch's pack, an
-   * archive).
+   * a merge. False for a read, which writes only the tmp/ objects it builds (an archive; a
+   * fetch's pack is streamed, never stored).
    */
   p: boolean;
   /** This call's id: what its grants are bound to. */

@@ -42,6 +42,7 @@ import type { PathScope } from "../repo/path-gate.ts";
 import { mostSpecific, normalizePattern } from "../repo/patterns.ts";
 import { can, subjectOf } from "../repo/can.ts";
 import { mintPacksGrant } from "../repo/mint.ts";
+import * as ReleasesActor from "../releases/releases-actor.ts";
 import type * as Repo from "../repo/repo.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -417,12 +418,19 @@ async function commit(
   }));
   if (wanted.length === 0)
     results.push({ ref: "", old: ZERO_OID, new: ZERO_OID, error: NOTHING });
-  // Applied: the import is done, and RepoService deletes its object. Anything less leaves it to
+  // Applied: the import is done, and its object goes. RepoService deletes it at once; the queued
+  // delete (releases/delete-objects, which retries) is its owner if that delete fails, since the
+  // row, and with it imports/expire's hold on the object, is gone. Anything less leaves it to
   // complete again (other updates, a freed quota) until it expires.
   const done = report.unpack === "ok" && results.every((r) => r.error === null);
   access.context.storage.transactionSync(() => {
-    if (done) ImportsSql.take(access.context.sql, id);
-    else ImportsSql.clearReceive(access.context.sql, id, req.receive);
+    if (!done) {
+      ImportsSql.clearReceive(access.context.sql, id, req.receive);
+      return;
+    }
+    const row = ImportsSql.take(access.context.sql, id);
+    if (row !== undefined)
+      ReleasesActor.enqueueDelete(access.context, [row.objectKey], Date.now());
   });
   return { results, unpack: report.unpack, done };
 }

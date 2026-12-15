@@ -115,8 +115,8 @@ updates go through the same rules, compare-and-swap and ref log as a push, credi
   `422 import rejected: …`, and nothing is kept.
 
 Each request makes a fixed number of subrequests, whatever the size; completing makes about 7.
-An upload never completed expires with R2's lifecycle rule for `tmp/`
-([Deploying](../selfhost/deploy.md)).
+An upload never completed is aborted a day after its start, and an applied import's object is
+deleted ([Deploying](../selfhost/deploy.md)).
 
 ### Kept tips (`…/archived-refs`)
 Every tip a force push or a deletion replaces is kept for 90 days, hidden from git and the ref

@@ -31,6 +31,7 @@ import * as Overlaps from "@githost/rest/overlaps";
 import * as Watches from "@githost/rest/watches";
 import * as NotificationsRest from "@githost/rest/notifications";
 import * as Push from "@githost/rest/push";
+import * as Me from "@githost/rest/me";
 import * as Plans from "@githost/rest/plans";
 import * as AgentsRest from "@githost/rest/agents";
 import * as DecisionsRest from "@githost/rest/decisions";
@@ -2054,6 +2055,19 @@ const CASES: readonly Case[] = [
   },
   {
     method: "GET",
+    route: "/api/me",
+    name: "an agent",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/me", {
+        auth: "Bearer " + w.accounts.agent.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "GET",
     route: "/api/instance",
     name: "a stranger",
     exact: true,
@@ -3391,6 +3405,7 @@ describe("each route's subrequest bound", () => {
       "PUT /api/admin/signin": 4,
       "POST /api/admin/signin/invites": 5,
       "GET /api/instance": 2,
+      "GET /api/me": 3 + Me.BOUNDS.viewerMe,
       "GET /api/signin": 2,
       "PUT /api/admin/instance": 4,
       "GET /api/user/decisions": 3 + DecisionsRest.BOUNDS.userDecisions,

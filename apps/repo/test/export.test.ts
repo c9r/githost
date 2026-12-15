@@ -13,6 +13,7 @@ import * as ExportSql from "../src/export/export-sql.ts";
 import { EXPORTED, NOT_EXPORTED } from "../src/export/export-tables.ts";
 import type { Manifest } from "../src/export/export.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
+import * as RestoreOps from "../src/export/restore-ops.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { portsFromEnv } from "../src/repo/ports.ts";
@@ -722,5 +723,167 @@ describe("restore", () => {
     ).toBe(404);
     expect((await restore(dst.name, "DELETE", "/" + id)).status).toBe(204);
     expect((await restore(dst.name, "POST", `/${id}/commit`)).status).toBe(404);
+  });
+});
+
+describe("restore: no upload left open", () => {
+  /**
+   * A fresh restore into an empty repository: its name, repo id and restore id. Staged, it has the
+   * export's rows too, so it commits.
+   */
+  async function begun(
+    staged = false,
+  ): Promise<{ name: string; repoId: number; id: string }> {
+    const src = await repository("private");
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    const dst = await repository("private");
+    const { id } = await body<{ id: string }>(
+      await restore(dst.name, "POST", "", { manifest: m }),
+      201,
+    );
+    if (staged)
+      for (const t of m.tables) {
+        const page = await body<{ columns: string[]; rows: unknown[][] }>(
+          await call(src.name, "GET", `/${m.id}/tables/${t.name}`),
+        );
+        if (page.rows.length > 0)
+          await body(
+            await restore(dst.name, "POST", `/${id}/tables/${t.name}`, page),
+          );
+      }
+    return { ...dst, id };
+  }
+
+  /** An upload begun in restore `id`: its handle, and R2's key and upload id. */
+  async function begin(
+    r: { name: string; repoId: number; id: string },
+    n: number,
+  ): Promise<{ upload: string; key: string; r2Upload: string }> {
+    const path = encodeURIComponent(`ci/{key}/logs/${String(n)}`);
+    const { upload } = await body<{ upload: string }>(
+      await restore(r.name, "POST", `/${r.id}/uploads?path=${path}`),
+      201,
+    );
+    const row = await sql(r.repoId, (s) =>
+      s
+        .exec<{ r2_upload: string; key: string }>(
+          "SELECT r2_upload, key FROM _r_uploads WHERE upload_id = ?",
+          upload,
+        )
+        .one(),
+    );
+    return { upload, key: row.key, r2Upload: row.r2_upload };
+  }
+
+  /** Whether R2 still has the upload open: a part it takes. */
+  async function isOpen(u: {
+    key: string;
+    r2Upload: string;
+  }): Promise<boolean> {
+    try {
+      await env.packs
+        .resumeMultipartUpload(u.key, u.r2Upload)
+        .uploadPart(9, "probe");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  const BYTES = new TextEncoder().encode("a log");
+
+  it("served, failed and abandoned uploads: a dropped restore leaves only what completed", async () => {
+    const r = await begun();
+    const served = await begin(r, 1);
+    const part = await body<{ partNumber: number; etag: string }>(
+      await restore(
+        r.name,
+        "PUT",
+        `/${r.id}/uploads/${served.upload}/parts/1`,
+        BYTES,
+      ),
+    );
+    await body(
+      await restore(
+        r.name,
+        "POST",
+        `/${r.id}/uploads/${served.upload}/complete`,
+        {
+          parts: [part],
+        },
+      ),
+    );
+    const failed = await begin(r, 2);
+    await body(
+      await restore(
+        r.name,
+        "PUT",
+        `/${r.id}/uploads/${failed.upload}/parts/1`,
+        BYTES,
+      ),
+    );
+    expect(
+      (
+        await restore(
+          r.name,
+          "POST",
+          `/${r.id}/uploads/${failed.upload}/complete`,
+          {
+            parts: [{ partNumber: 1, etag: "wrong" }],
+          },
+        )
+      ).status,
+    ).toBe(400);
+    const abandoned = await begin(r, 3);
+    expect(await isOpen(failed)).toBe(true);
+    expect(await isOpen(abandoned)).toBe(true);
+
+    expect((await restore(r.name, "DELETE", "/" + r.id)).status).toBe(204);
+    expect([await isOpen(failed), await isOpen(abandoned)]).toEqual([
+      false,
+      false,
+    ]);
+    expect(await env.packs.head(served.key)).not.toBeNull();
+  });
+
+  it("an expired restore aborts what it held open", async () => {
+    const r = await begun();
+    const abandoned = await begin(r, 1);
+    await sql(r.repoId, (s) => s.exec("UPDATE _r_state SET until = 0"));
+    await runInDurableObject(domain(r.repoId), async (instance: RepoDomain) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      await RestoreOps.expire(context, r.id);
+    });
+    expect(await isOpen(abandoned)).toBe(false);
+  });
+
+  it("a commit, or another restore's start, aborts what the staging held open", async () => {
+    const r = await begun(true);
+    const left = await begin(r, 1);
+    expect(
+      (await restore(r.name, "POST", `/${r.id}/commit`)).status,
+    ).toBeLessThan(300);
+    expect(await isOpen(left)).toBe(false);
+
+    const again = await begun();
+    const replaced = await begin(again, 1);
+    const src = await repository("private");
+    const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    await body(await restore(again.name, "POST", "", { manifest: m }), 201);
+    expect(await isOpen(replaced)).toBe(false);
+  });
+
+  it("holds at most MAX_OPEN_UPLOADS open, so ending one is a fixed number of calls", async () => {
+    const r = await begun();
+    const open = [];
+    for (let i = 0; i < RestoreOps.MAX_OPEN_UPLOADS; i++)
+      open.push(await begin(r, i));
+    const path = encodeURIComponent("ci/{key}/logs/99");
+    expect(
+      (await restore(r.name, "POST", `/${r.id}/uploads?path=${path}`)).status,
+    ).toBe(409);
+    expect((await restore(r.name, "DELETE", "/" + r.id)).status).toBe(204);
+    for (const u of open) expect(await isOpen(u)).toBe(false);
   });
 });

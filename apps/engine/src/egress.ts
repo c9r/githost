@@ -44,6 +44,7 @@ import {
   sliced,
   validPackKey,
 } from "./packstore.ts";
+import { startOwned } from "./uploads.ts";
 
 /** Search segment keys, after `search/`: `<repo>/<name>.seg`. */
 const validSegmentKey = (key: string): boolean =>
@@ -228,9 +229,11 @@ async function objectCall(
     return new Response(null, { status: 204 });
   }
   if (isUpload && uploadId === undefined && req.method === "POST") {
-    const up = await c.packs.createMultipartUpload(key, meta);
-    // Owned until it ends, at most as long as the token that can finish it.
-    await c.uploads.own(scope.w, key, up.uploadId, scope.exp);
+    // Owned until it ends, at most as long as the token that can finish it (aborted if it can't be).
+    const up = await startOwned(
+      () => c.packs.createMultipartUpload(key, meta),
+      (uploadId) => c.uploads.own(scope.w, key, uploadId, scope.exp),
+    );
     return json({ uploadId: up.uploadId }, 201);
   }
   if (uploadId !== undefined) {

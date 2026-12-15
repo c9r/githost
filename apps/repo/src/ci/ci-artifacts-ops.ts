@@ -9,6 +9,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import { storageKey } from "../git/git-fetch.ts";
+import { JOB_GRANT_MS } from "../repo/mint.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as ReleasesActor from "../releases/releases-actor.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -64,6 +65,51 @@ function enqueueExpiry(context: Repo.Context, at: number): void {
     priority: Queue.PRIORITY_BACKGROUND,
     scheduled: at,
   });
+}
+
+/**
+ * An artifact still uploading this long after its start was abandoned: the job's claims, the only
+ * thing that can send its parts or complete it, are dead by then (mint.ts JOB_GRANT_MS).
+ */
+const ABANDON_MS = JOB_GRANT_MS + 5 * 60_000;
+
+/** An artifact's upload, checked once it can no longer be finished (receiveAbandon). */
+interface AbandonArtifactMessage {
+  readonly type: "ci/abandon-artifact";
+  readonly artifactId: number;
+}
+
+/**
+ * ci/abandon-artifact's receiver: an artifact still uploading is failed, as the runner's own abort
+ * fails it, and its R2 upload aborted. One R2 call; never throws (an abort R2 refuses is already
+ * gone, or the bucket's abort rule's, the backstop).
+ */
+async function receiveAbandon(
+  context: Repo.Context,
+  message: AbandonArtifactMessage,
+  now: number,
+): Promise<void> {
+  const open = context.storage.transactionSync(() => {
+    const row = ArtifactsSql.selectArtifact(context.sql, message.artifactId);
+    if (row === undefined || row.state !== "uploading") return undefined;
+    ArtifactsSql.setState(context.sql, row.artifactId, "failed", now);
+    return row.uploadId === null
+      ? undefined
+      : {
+          key: artifactKey(row.repoId, row.artifactId),
+          uploadId: row.uploadId,
+        };
+  });
+  if (open === undefined) return;
+  await context.env.packs
+    .resumeMultipartUpload(open.key, open.uploadId)
+    .abort()
+    .catch((error: unknown) => {
+      console.error(
+        "ci/abandon-artifact: abort failed:",
+        error instanceof Error ? error.message : String(error),
+      );
+    });
 }
 
 /** GitHub's rule for artifact names (actions/toolkit's upload-artifact). */
@@ -185,6 +231,14 @@ async function startArtifact(
       expiresAt,
     });
     enqueueExpiry(context, expiresAt);
+    const abandon: AbandonArtifactMessage = {
+      type: "ci/abandon-artifact",
+      artifactId,
+    };
+    QueueSql.enqueue(context.sql, abandon, {
+      priority: Queue.PRIORITY_BACKGROUND,
+      scheduled: now + ABANDON_MS,
+    });
     return {
       artifactId,
       runId,
@@ -580,8 +634,10 @@ function receiveExpiry(context: Repo.Context, now: number): Promise<void> {
   return Promise.resolve();
 }
 
-export type { ExpireArtifactsMessage };
+export type { AbandonArtifactMessage, ExpireArtifactsMessage };
 export {
+  ABANDON_MS,
+  receiveAbandon,
   runnerArtifacts,
   runnerZip,
   receiveExpiry,
