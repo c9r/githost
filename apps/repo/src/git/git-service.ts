@@ -286,6 +286,7 @@ function outcomeOf(a: ReceiveAnswer): ReceiveOutcome {
     outside: a.paths_outside ?? [],
     forgotten: a.forgotten,
     commits: a.commits,
+    sessions: a.sessions ?? [],
   };
 }
 

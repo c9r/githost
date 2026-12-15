@@ -132,6 +132,31 @@ const REVIEWS: Order<Reviews.Listed> = {
     String(r.updatedAt) + "." + String(r.repoId) + "." + String(r.number),
 };
 
+/**
+ * Open pull requests, the longest waiting first (each source's keyset:
+ * `waiting.<waitingSince>.<repoId>.<number>`).
+ */
+const WAITING: Order<Reviews.Listed> = {
+  desc: false,
+  key: (r) => [r.waitingSince ?? 0, r.repoId, r.number],
+  at(cursor) {
+    const [w, ...rest] = cursor.split(".");
+    const parts = rest.map(Number);
+    return w === "waiting" &&
+      parts.length === 3 &&
+      parts.every(Number.isSafeInteger)
+      ? parts
+      : gone();
+  },
+  after: (r) =>
+    "waiting." +
+    String(r.waitingSince ?? 0) +
+    "." +
+    String(r.repoId) +
+    "." +
+    String(r.number),
+};
+
 /** Search matches by repo id (each source's keyset: `<repoId>`): ids are global, so every source agrees. */
 const SEARCH: Order<Directory.RepoEntry> = {
   desc: false,
@@ -345,6 +370,7 @@ export type { Order, Position, Positions, SourcePage };
 export {
   END,
   RECENT,
+  WAITING,
   REPOS,
   REVIEWS,
   SEARCH,
