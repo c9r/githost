@@ -1452,15 +1452,8 @@ try {
         console.log(
           `INFO an assignment reached the session in ${String(took)} ms`,
         );
-        // Read, then commented on with no mention: the line says so, and how many.
-        const opened = await s.client.callTool({
-          name: "issue",
-          arguments: { repo: repo.full_name, number: warm.number },
-        });
-        expect(
-          opened.isError !== true,
-          `issue: ${JSON.stringify(opened.content)}`,
-        );
+        // Acknowledged but never opened (it may read the file with git), then commented on with no
+        // mention: it still hears, and hears how many.
         const comments = heard("Warm the cache");
         for (const body of ["Start with the index.", "Then the packs."])
           await api("POST", `${issues}/${String(warm.number)}/comments`, {
@@ -1469,6 +1462,13 @@ try {
           });
         const talk = await comments;
         expect(talk.includes("2 comments"), `not what changed: ${talk}`);
+        const after = heard("Warm the cache");
+        await api("POST", `${issues}/${String(warm.number)}/comments`, {
+          auth: `Bearer ${ada.token}`,
+          body: { body: "And log it." },
+        });
+        const more = await after;
+        expect(more.includes("1 comment"), `not only what's new: ${more}`);
         // Taken back before it settled: never heard of.
         const mistake = await api<{ number: number }>("POST", issues, {
           auth: `Bearer ${ada.token}`,

@@ -635,7 +635,16 @@ describe("can: an agent's grant", () => {
 
   it("refuses an agent whose owner isn't known, whose grant can't be read, however it arrives", async () => {
     // Its id says what it is; without the owner nothing says where its grant is.
-    const claims: Claims = { ...agent(), id: 2 ** 40 + 1, owner: null };
+    const claims: Claims = {
+      kind: "agent",
+      id: 2 ** 40 + 1,
+      login: "builder-7",
+      owner: null,
+      chain: [],
+      token: null,
+      grantVersion: 1,
+      session: null,
+    };
     const c: Case = {
       claims,
       action: "contents:write",

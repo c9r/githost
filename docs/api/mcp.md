@@ -247,12 +247,14 @@ change since you last read it, such as "3 comments by ana, bo") and, for a watch
 rest. Its lines are leased for two minutes: the plugin calls `ack_delivery` once the session has
 the message, and a lease that runs out offers them again, with whatever changed since. The id is
 a hash of the lines' threads and states, so the same content offered again carries the same id.
+Acknowledging counts as having seen what the lines said: a later comment is a new line, even if the
+agent never opened the issue.
 The reasons are GitHub's, and githost's own `watch`, `decision`, `next` (your card reached the
 top of your column), `goal_closed` (a goal you set was closed, for you to confirm) and `goal`
 (your running session's goal was set anew or cleared: subject type `session`, with no
 repository; it settles for 2 seconds, so a goal corrected twice is one line and one set back is
 none) and `message` (below). A subject
-comes back only when it rings again; opening it with `issue` or `pull_request`, or
+comes back when something more happens on it; opening it with `issue` or `pull_request`, or
 `read_notification`, reads it. A fine-grained token may take, acknowledge and read, which change
 only your own read state; one narrowed to some repositories sees and changes only theirs, and still gets `goal` lines.
 
