@@ -11,9 +11,8 @@ order: 2
 `pnpm build`, or the first `pnpm serve:system`, builds whatever is missing:
 
 - the native engine and CI runner (Rust, release profile with thin LTO);
-- the gateway's WebAssembly (`wire.wasm`, `commit.wasm`);
-- the web UI (Astro);
-- the MCP views.
+- the WebAssembly (`wire.wasm`, `commit.wasm`);
+- the Workers, the web UI (Astro) among them.
 
 They build in parallel. The engine and runner are almost all of the time: about 2½–4 minutes from a cold start on a laptop-class machine. Everything else finishes underneath them. `GITHOST_SKIP_PREBUILD=1` makes the install skip even the copy.
 

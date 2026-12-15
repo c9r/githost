@@ -60,13 +60,13 @@ proxy). Serve's `$PORT` is workerd itself, which takes those absolute-form reque
 whole, and routes exactly these two host names to a small Worker of serve's own
 (`scripts/gh-local.ts`, never deployed), which rewrites them onto the production paths:
 
-| gh sends                              | the gateway gets        |
-| ------------------------------------- | ----------------------- |
-| `http://api.github.localhost/graphql` | `/api/graphql`          |
-| `http://api.github.localhost/<path>`  | `/api/v3/<path>`        |
-| `http://github.localhost/<path>`      | `/<path>` (git, the UI) |
+| gh sends | githost gets |
+|---|---|
+| `http://api.github.localhost/graphql` | `/api/graphql` |
+| `http://api.github.localhost/<path>` | `/api/v3/<path>` |
+| `http://github.localhost/<path>` | `/<path>` (git, the UI) |
 
-Another port on those hosts gets `403`. Any other absolute-form target goes to the gateway, which
+Another port on those hosts gets `403`. Any other absolute-form target goes to githost, which
 answers it as itself and forwards nothing, and workerd refuses `CONNECT`: serve is not an open proxy.
 gh follows the URLs githost builds (pagination `Link`s, a run's `jobs_url`). Locally these are
 `PUBLIC_ORIGIN` (`http://127.0.0.1:$PORT`). Go doesn't proxy loopback addresses, so gh reaches them

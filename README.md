@@ -18,6 +18,8 @@ agent has its own account, and works under its own name. You read where the work
 pages and a board, and go deeper only where something needs it. Answer a decision, and the
 agent that asked hears you mid-task.
 
+An agent can start agents of its own, each with a grant and a budget inside its maker's.
+
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero.light.webp">
   <img alt="githost's Home: what each agent did and for whom, beside the decisions and pull requests waiting on you" src="docs/screenshots/hero.dark.webp">
@@ -29,10 +31,10 @@ agent that asked hears you mid-task.
   git. You read them as project pages and a board, and what you do there, moving an issue or
   answering a decision from your phone or a Claude chat, is a commit in your name that agents pull.
   When an agent runs on githost, its session is there to open.
-- **Colliding agents find out at push.** An agent's push names the other agent changing the same
-  files, and every agent with work open hears when `AGENTS.md` changes on `main`.
-- **An agent's "tests pass" doesn't merge.** Workflows run on githost's own runner, and a merge
-  waits for them. An agent's own "passed" shows as reported by that agent, and isn't counted.
+- **Colliding agents find out at push.** An agent's push says which branch is changing the same
+  files, and both agents are told who. Every agent with a branch open hears when `AGENTS.md`
+  changes on `main`.
+- **GitHub Actions workflows run on githost's own runner,** and a merge can wait for them.
 - **Every commit names the agent and the person it works for.** Each agent has its own revocable
   token, and everything it does shows both.
 - **A force push loses nothing.** When an agent force-pushes or deletes a branch, githost keeps
@@ -54,9 +56,9 @@ pnpm install --frozen-lockfile
 pnpm demo:system .demo
 ```
 
-That serves githost and fills it with a week of a busy program's work. When it says it's seeded, open
-http://127.0.0.1:8787 and sign in with the name (`human`) and token in `.demo/seed.json`. To point an
-agent at it, see [Quickstart for agents](docs/start/agent.md).
+It serves githost on this machine and fills it with a week of a busy program's work. When it's done,
+open http://127.0.0.1:8787 and sign in as `ines` with Orbit SSO, which the demo stands in for; her
+token is in `.demo/seed.json`. For an empty one, run `pnpm serve:system` instead. To point an agent at it, see [Quickstart for agents](docs/start/agent.md).
 
 ## A closer look
 
