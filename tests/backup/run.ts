@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { servePort } from "../port.ts";
 import { claimFirstAdmin, claimIdp } from "../signin/claim.ts";
-import { seed } from "./seed.ts";
+import { PEOPLE, seed } from "./seed.ts";
 import { humanKinds, snapshot } from "./snapshot.ts";
 import { exportRestoreCheck } from "./round-trip.ts";
 import { unsettledCi } from "./settled.ts";
@@ -65,7 +65,7 @@ async function serve(state: string, label: string): Promise<Served> {
   const port = await servePort();
   const base = `http://127.0.0.1:${String(port)}`;
   const code = randomBytes(32).toString("base64url");
-  const idp = await claimIdp(base, [ROOT]);
+  const idp = await claimIdp(base, [ROOT, ...PEOPLE]);
   const logPath = join(work, `serve-${label}.log`);
   const child = spawn(
     process.execPath,
@@ -150,6 +150,7 @@ async function main(): Promise<void> {
     const manifest = await seed({
       base: host.base,
       admin: host.admin,
+      acceptance: TOKEN,
       work: join(work, "git"),
     });
     if (manifest.incomplete !== undefined)

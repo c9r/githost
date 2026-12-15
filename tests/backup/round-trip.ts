@@ -18,6 +18,7 @@ import type { Client } from "../../scripts/backup.ts";
 import type { Manifest, SeedPrincipal } from "./seed.ts";
 import { compare, snapshot } from "./snapshot.ts";
 import type { Snapshot } from "./snapshot.ts";
+import { signInByLink } from "../signin/claim.ts";
 
 /** An account as GET /api/v3/users/:login answers (the fields read here). */
 interface Tree {
@@ -35,10 +36,10 @@ interface AccountLine {
 
 /** The seed's grants on upa (seed.ts): a restore keeps the target's access, so they're granted again. */
 const GRANTS: Record<string, string> = {
-  "bot-a": "write",
-  "bot-b": "write",
-  hal: "write",
-  rot: "read",
+  "acceptance-agents/bot-a": "push",
+  "hal/bot-b": "push",
+  hal: "push",
+  "acceptance-agents/rot": "pull",
 };
 
 /**
@@ -178,17 +179,20 @@ export async function exportRestoreCheck({
     at: string,
     principals: Record<string, SeedPrincipal>,
   ) => {
-    for (const [who, role] of Object.entries(GRANTS)) {
-      const r = await cl.json<{
-        invitation?: { id: number } | undefined;
-      } | null>("PUT", `/api/repos/${name}/grants/${who}`, { body: { role } });
-      if (r?.invitation === undefined) continue;
-      const invited = principals[who];
+    for (const [who, permission] of Object.entries(GRANTS)) {
+      // GitHub's answer: 201 with the invitation for a person, 204 (no body) for an agent added at once.
+      const r = await cl.json<{ id?: number | undefined } | null>(
+        "PUT",
+        `/api/v3/repos/acceptance/${name}/collaborators/${encodeURIComponent(who)}`,
+        { body: { permission } },
+      );
+      if (r?.id === undefined) continue;
+      const invited = Object.values(principals).find((p) => p.name === who);
       if (invited === undefined)
         throw new Error(`the manifest has no principal ${who}`);
       await client(at, invited.token).json(
         "PATCH",
-        `/api/v3/user/repository_invitations/${r.invitation.id}`,
+        `/api/v3/user/repository_invitations/${String(r.id)}`,
       );
     }
   };
@@ -239,41 +243,46 @@ export async function exportRestoreCheck({
   const hal = manifest.principals.hal;
   if (hal === undefined) throw new Error("the manifest has no principal hal");
   const halC = client(base, hal.token);
-  // An owned agent's login is `owner/name`: the creation responses give the full logins.
-  const trLead = (
-    await halC.json<{ login: string }>("POST", "/api/v3/user/agents", {
-      body: { login: "tr-lead" },
-    })
-  ).login;
-  const leadC = client(
-    base,
-    (
-      await c.json<{ token: string }>(
-        "POST",
-        `/api/principals/${encodeURIComponent(trLead)}/token`,
-      )
-    ).token,
-  );
-  const trKid = (
-    await leadC.json<{ login: string }>("POST", "/api/v3/user/agents", {
+  // An owned agent's login is `owner/name`; its first token comes from making it.
+  interface Made {
+    login?: string | undefined;
+    token: string;
+  }
+  const made = (r: Made, owner: string, name: string): string =>
+    r.login ?? `${owner}/${name}`;
+  const lead = await halC.json<Made>("POST", "/api/v3/user/agents", {
+    body: { name: "tr-lead" },
+  });
+  const trLead = made(lead, "hal", "tr-lead");
+  const leadC = client(base, lead.token);
+  const trKid = made(
+    await leadC.json<Made>("POST", "/api/v3/user/agents", {
       body: {
-        login: "tr-kid",
+        name: "tr-kid",
         grant: {
           permissions: { contents: "read", metadata: "read" },
           repositories: ["acceptance/upa"],
         },
       },
-    })
-  ).login;
-  const trOrg = (
-    await halC.json<{ login: string }>("POST", "/api/v3/orgs/uporg/agents", {
-      body: { login: "tr-org" },
-    })
-  ).login;
+    }),
+    trLead,
+    "tr-kid",
+  );
+  const trOrg = made(
+    await halC.json<Made>("POST", "/api/v3/orgs/uporg/agents", {
+      body: { name: "tr-org" },
+    }),
+    "uporg",
+    "tr-org",
+  );
   for (
     const t0 = Date.now();
-    (await c.json<{ creator?: string }>("GET", "/api/admin/accounts/bot-b"))
-      .creator !== "hal";
+    (
+      await c.json<{ creator?: string }>(
+        "GET",
+        `/api/admin/accounts/${encodeURIComponent("hal/bot-b")}`,
+      )
+    ).creator !== "hal";
   ) {
     if (Date.now() - t0 > 15_000) {
       problems.push(
@@ -360,7 +369,7 @@ export async function exportRestoreCheck({
       problems.push(
         `restored on another instance: tr-org's chain is ${JSON.stringify(org.chain)} (a member-made org agent must stay capped by its member)`,
       );
-    const botb = await tree("bot-b");
+    const botb = await tree("hal/bot-b");
     if (
       JSON.stringify(botb.chain?.map((x) => x.login)) !==
       JSON.stringify(["hal"])
@@ -389,23 +398,40 @@ export async function exportRestoreCheck({
     )
       problems.push("sign-in: upid's identity not restored");
 
+    // New credentials there, as an operator gives them after a restore: a person signs in with the
+    // administrator's one-time link; an agent is revoked and restored, which answers a new token.
+    // Parents first: revoking an agent ends the agents it made.
     const principals: Record<string, SeedPrincipal> = {};
-    for (const [name, p] of Object.entries(manifest.principals)) {
+    const entries = Object.entries(manifest.principals).sort(
+      ([, a], [, b]) => a.name.split("/").length - b.name.split("/").length,
+    );
+    for (const [key, p] of entries) {
       if (p.revoked === true) {
-        principals[name] = { ...p, token: "ghp_none" }; // revoked there too: no token works, as here
+        principals[key] = { ...p, token: "ghp_none" }; // revoked there too: no token works, as here
         continue;
       }
-      const t = await o.json<{ token: string }>(
-        "POST",
-        `/api/principals/${encodeURIComponent(name)}/token`,
-      );
+      let token: string;
+      if (p.kind === "user") {
+        const { url } = await o.json<{ url: string }>(
+          "POST",
+          "/api/admin/signin/links",
+          { body: { login: p.name } },
+        );
+        token = (await signInByLink(other.base, url, p.name, p.name)).token;
+      } else {
+        const at = p.name.lastIndexOf("/");
+        const path = `/api/v3/agents/${encodeURIComponent(p.name.slice(0, at))}/${encodeURIComponent(p.name.slice(at + 1))}`;
+        await o.json("POST", `${path}/revoke`);
+        token = (await o.json<{ token: string }>("POST", `${path}/restore`))
+          .token;
+      }
       // Reads that used a fine-grained token use the account's own token there.
-      principals[name] = {
+      principals[key] = {
         ...p,
-        token: t.token,
+        token,
         oldToken: "ghp_none",
         ...(p.fineGrained !== undefined
-          ? { fineGrained: { ...p.fineGrained, token: t.token } }
+          ? { fineGrained: { ...p.fineGrained, token } }
           : {}),
       };
     }

@@ -139,7 +139,7 @@ export async function snapshot({
     const e: Rec = (s.principals[name] = {});
     if (p.revoked !== true) e.user = await body("/api/v3/user", p.token);
     e.me = p.revoked === true ? undefined : await body("/api/me", p.token);
-    e.public = await body(`/api/v3/users/${name}`);
+    e.public = await body(`/api/v3/users/${encodeURIComponent(p.name)}`);
     if (p.fineGrained !== undefined)
       e.fineGrainedUser = await body("/api/v3/user", p.fineGrained.token);
   }
@@ -158,15 +158,10 @@ export async function snapshot({
     "/api/v3/user",
     principal("rot").oldToken,
   );
-  s.refused.revokedGit = gitStatus(
-    base,
-    "upa",
-    { name: "gone", token: principal("gone").token },
-    work,
-  );
+  s.refused.revokedGit = gitStatus(base, "upa", principal("gone"), work);
   // Tokens: bot-b's, listed by its owner.
-  s.tokens["bot-b"] = await body(
-    "/api/v3/users/bot-b/tokens",
+  s.tokens["hal/bot-b"] = await body(
+    "/api/v3/users/hal%2Fbot-b/tokens",
     principal("hal").token,
   );
   s.tokens.hal = await body("/api/v3/user/tokens", principal("hal").token);
@@ -196,10 +191,13 @@ export async function snapshot({
   }
 
   // ---- Repositories ----
+  // git and reads as bot-b: with its stored fine-grained token where the seed could make one, else
+  // with its own (the system makes no fine-grained token through its API yet).
+  const botb = principal("hal/bot-b");
   const reader = {
-    name: "bot-b",
-    token: principal("bot-b").fineGrained!.token,
-  }; // git and reads with a stored fine-grained token
+    name: "hal/bot-b",
+    token: botb.fineGrained?.token ?? botb.token,
+  };
   for (const [key, repo] of Object.entries(m.repos)) {
     const R = `/api/repos/${repo.api}`,
       V = repo.v3;
