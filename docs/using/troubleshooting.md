@@ -61,8 +61,8 @@ A push updates at most 5,000 refs, and one with more is refused whole.
 [Large pushes](repositories.md#large-pushes)
 
 ### `push refused: this host doesn't accept a push request over 100 MB.`
-One push is one HTTP request, of at most 100 MB, and this one was larger. Behind Cloudflare, git
-shows only `error: RPC failed; HTTP 413`. [Large pushes](repositories.md#large-pushes)
+One push is one HTTP request, of at most 100 MB, and this push was too large: HTTP 413. Behind
+Cloudflare, git shows only `error: RPC failed; HTTP 413`. [Large pushes](repositories.md#large-pushes)
 
 ### `session: session URL has a secret-looking parameter (token, key, signature, password…); every reader of the repository sees session URLs`
 The URL in `git push -o session=…` looks like it carries a secret, and everyone who can read the
