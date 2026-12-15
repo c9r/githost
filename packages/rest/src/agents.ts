@@ -16,6 +16,8 @@ import { accountsByIds, isAgentId } from "@githost/directory/read";
 import { simpleUser } from "@githost/github-shapes/users";
 import { iso, textOrNull } from "@githost/github-shapes/time";
 import { HttpError } from "@githost/lib/http-error";
+import type { Caps } from "@githost/lib/ratelimit";
+import { setRateCaps } from "@githost/auth/ratelimit-client";
 import * as Tenant from "@githost/repo/tenant";
 import type { Deps } from "./deps.ts";
 import { notFound, signedIn, splitAgentLogin } from "./names.ts";
@@ -26,6 +28,7 @@ export const BOUNDS = {
   listOwnAgents: 3,
   revokeOwnAgent: 3,
   restoreOwnAgent: 3,
+  capOwnAgent: 3,
 } as const;
 
 /** An agent's owner as its shape names it. */
@@ -197,4 +200,60 @@ export async function restoreOwnAgent(deps: Deps, login: string) {
     revoked: false,
     token: restored.token.token,
   };
+}
+
+/** One cap: a positive whole number, or null (absent) for the default. */
+function capOf(v: unknown, name: string): number | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v === "number" && Number.isSafeInteger(v) && v > 0) return v;
+  throw new HttpError({
+    status: 422,
+    type: "validation",
+    message: "rate_limit." + name + " must be a positive whole number",
+  });
+}
+
+/**
+ * `PATCH /user/agents/:login {rate_limit: {core?, graphql?} | null}`: an owner caps one of their
+ * agents' rate limits, up to the defaults (docs/api/rate-limits.md); null clears them. The agent's
+ * Account decides (its person owner sets core and graphql; the secondary limits are an
+ * administrator's, at PATCH /admin/users/:login/rate_limit). Calls: ownAgent (2), auth's PUT /rate
+ * (1).
+ */
+export async function capOwnAgent(
+  deps: Deps,
+  login: string,
+  rateLimit: unknown,
+) {
+  if (rateLimit === undefined)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: "rate_limit is required: {core, graphql} or null",
+    });
+  let caps: Caps | null = null;
+  if (rateLimit !== null) {
+    if (typeof rateLimit !== "object" || Array.isArray(rateLimit))
+      throw new HttpError({
+        status: 422,
+        type: "validation",
+        message: "rate_limit must be {core, graphql} or null",
+      });
+    caps = {
+      core: capOf("core" in rateLimit ? rateLimit.core : undefined, "core"),
+      graphql: capOf(
+        "graphql" in rateLimit ? rateLimit.graphql : undefined,
+        "graphql",
+      ),
+      writesPerMinute: null,
+      writesPerHour: null,
+    };
+  }
+  const { key } = await ownAgent(deps, login);
+  const view = await setRateCaps(
+    deps.auth,
+    { accountId: key.accountId },
+    { caps },
+  );
+  return { login: key.login, rate_limit: view.caps };
 }

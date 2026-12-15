@@ -393,7 +393,9 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   if (s.length === 3 && a === "user" && b === "agents" && c !== undefined)
     return routing.request.method === "DELETE"
       ? await UserAgents.deleteAgent(call, c)
-      : notAllowed();
+      : routing.request.method === "PATCH"
+        ? await UserAgents.patchAgent(call, c)
+        : notAllowed();
   if (
     s.length === 4 &&
     a === "user" &&

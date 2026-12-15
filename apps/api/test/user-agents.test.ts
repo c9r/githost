@@ -93,3 +93,67 @@ describe("a person's agent revoked and restored", () => {
     ).toEqual([]);
   });
 });
+
+describe("PATCH /api/v3/user/agents/:login {rate_limit}", () => {
+  it("caps a person's agent's core and graphql at its Account, and clears them with null", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const r = await call(w, "PATCH", "/api/v3/user/agents/scout", {
+      auth,
+      body: { rate_limit: { core: 100 } },
+    });
+    expect(r.status).toBe(200);
+    // The login is the agent's, as auth's resolveAgent names it (the fake's names its owner "acceptance").
+    expect(r.body).toEqual({
+      login: "acceptance/scout",
+      rate_limit: {
+        core: 100,
+        graphql: null,
+        writesPerMinute: null,
+        writesPerHour: null,
+      },
+    });
+    const cleared = await call(w, "PATCH", "/api/v3/user/agents/scout", {
+      auth,
+      body: { rate_limit: null },
+    });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body).toEqual({
+      login: "acceptance/scout",
+      rate_limit: null,
+    });
+    expect(
+      calls(w.sent, "account").filter((c) => c === "PUT /rate"),
+    ).toHaveLength(2);
+  });
+
+  it("refuses a missing or malformed cap (422), another owner's agent (404) and an agent caller (403)", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    for (const body of [
+      {},
+      { rate_limit: 5 },
+      { rate_limit: { core: 0 } },
+      { rate_limit: { graphql: 1.5 } },
+    ]) {
+      const r = await call(w, "PATCH", "/api/v3/user/agents/scout", {
+        auth,
+        body,
+      });
+      expect(r.status).toBe(422);
+    }
+    const other = await call(w, "PATCH", "/api/v3/user/agents/hubot%2Fscout", {
+      auth,
+      body: { rate_limit: null },
+    });
+    expect(other.status).toBe(404);
+    const agent = await call(w, "PATCH", "/api/v3/user/agents/scout", {
+      auth: "Bearer " + w.accounts.agent.token,
+      body: { rate_limit: null },
+    });
+    expect(agent.status).toBe(403);
+    expect(calls(w.sent, "account").filter((c) => c === "PUT /rate")).toEqual(
+      [],
+    );
+  });
+});

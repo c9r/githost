@@ -384,6 +384,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/user/agents/:login",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{rate_limit: {core?, graphql?} | null}: cap one of a person's agents' rate limits, up to the defaults: the directory's name, auth's resolveAgent and the agent's PUT /rate, which decides (≤3). {login, rate_limit}.",
+  },
+  {
+    aspect: "rest",
     method: "POST",
     path: "/api/v3/user/agents/:login/restore",
     accepts: [raw, anonymous],

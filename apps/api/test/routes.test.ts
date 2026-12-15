@@ -317,6 +317,12 @@ const USER_AGENTS_CALLS: readonly (readonly [
     undefined,
   ],
   [
+    "PATCH",
+    "/api/v3/user/agents/:login",
+    "/api/v3/user/agents/scout",
+    { rate_limit: { core: 100 } },
+  ],
+  [
     "POST",
     "/api/v3/user/agents/:login/restore",
     "/api/v3/user/agents/scout/restore",
@@ -326,7 +332,7 @@ const USER_AGENTS_CALLS: readonly (readonly [
 
 /** A route of the caller's own agents, but creating one (principals-ops.ts). */
 const userAgentsRoute = (key: string): boolean =>
-  /^(GET \/api\/v3\/user\/agents|DELETE \/api\/v3\/user\/agents\/:login|POST \/api\/v3\/user\/agents\/:login\/restore)$/.test(
+  /^(GET \/api\/v3\/user\/agents|(DELETE|PATCH) \/api\/v3\/user\/agents\/:login|POST \/api\/v3\/user\/agents\/:login\/restore)$/.test(
     key,
   );
 
@@ -2543,6 +2549,7 @@ describe("each route's subrequest bound", () => {
     ).toEqual({
       "GET /api/v3/user/agents": 3 + AgentsRest.BOUNDS.listOwnAgents,
       "DELETE /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.revokeOwnAgent,
+      "PATCH /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.capOwnAgent,
       "POST /api/v3/user/agents/:login/restore":
         3 + AgentsRest.BOUNDS.restoreOwnAgent,
     });
