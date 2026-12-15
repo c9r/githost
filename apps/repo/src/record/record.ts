@@ -657,6 +657,8 @@ const COLUMN_MOVES = 50;
 
 /** Issue files one "Closes #n" job closes, at most (the gateway's CLOSE_BATCH): one read, one commit. */
 const CLOSE_BATCH = 20;
+/** Issue files one POST /record/issues opens, at most (the gateway's BATCH): one commit. */
+const ISSUES_BATCH = 20;
 
 /** A "Closes #n" job for issue files: the numbers, and what closed them. */
 interface CloseFiles {
@@ -753,6 +755,12 @@ interface Written {
   readonly path: string;
   readonly commit: string;
   readonly number: number | null;
+}
+
+/** POST /record/issues with `issues`: the files opened, in order, by one commit. */
+interface IssuesWritten {
+  readonly commit: string;
+  readonly issues: readonly Written[];
 }
 
 /** Cards a board column lists; unlisted states with columns of their own; similar issues scanned and returned. */
@@ -874,9 +882,11 @@ export type {
   ColumnsWritten,
   CloseFiles,
   Written,
+  IssuesWritten,
 };
 export {
   CLOSE_BATCH,
+  ISSUES_BATCH,
   CHILDREN,
   LATE,
   SUBTREE_ROWS,

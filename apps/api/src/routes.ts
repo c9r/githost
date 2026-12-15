@@ -1432,6 +1432,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "POST",
+    path: "/api/repos/:owner/:repo/conversations",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The gateway's new conversation: {project?, title, markdown, assignees?, labels?, state?, parent?} opens one issue file, {project?, issues: [...]} 1 to 20 in one commit, by the caller on the default branch (Repo POST /record/issues): rest openConversations (≤2). 201 {subject, commit, similar} or {subjects, commit, similar}; 401 anonymous; 403 no push there; 404 no repository or project; 422 a blank title, past 20, or issue files off.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
     path: "/api/repos/:owner/:repo/projects",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,

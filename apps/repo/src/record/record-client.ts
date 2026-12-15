@@ -192,6 +192,22 @@ async function openIssueFile(
   ).json<Record_.Written>();
 }
 
+/** `POST /record/issues` with `issues` (≤ ISSUES_BATCH): the issue files, in `project`, in one commit. */
+async function openIssueFiles(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+  issues: readonly (Pick<Record_.NewIssue, "title"> &
+    Partial<Omit<Record_.NewIssue, "project" | "title">>)[],
+): Promise<Record_.IssuesWritten> {
+  return (
+    await callRepo(access, repoId, "POST", "/record/issues", {
+      project,
+      issues,
+    })
+  ).json<Record_.IssuesWritten>();
+}
+
 /** `POST /record/comments`: `mentions` the accounts its text names, `reach` how they hear it. */
 async function commentOnFile(
   access: CollabAccess,
@@ -326,6 +342,7 @@ export {
   listRecordFiles,
   readRecordFile,
   openIssueFile,
+  openIssueFiles,
   commentOnFile,
   editIssueFile,
   promoteItem,
