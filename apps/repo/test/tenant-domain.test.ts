@@ -2238,6 +2238,74 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
       ).status,
     ).toBe(401);
   });
+
+  it("tells another owner's agent's home of its grants, read from the directory, and lists them as granted", async () => {
+    // person's agent, which org's Tenant holds no row for: its owner from the directory's id blocks.
+    await env.directory
+      .prepare("INSERT OR REPLACE INTO id_blocks (b, owner_id) VALUES (?, ?)")
+      .bind(blockOf(A.agent), A.person)
+      .run();
+    const access =
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.agent);
+    await ok(org(), "PUT", access, as("person"), { role: "write" });
+    await drainOrg();
+    const at = tenantName("person");
+    const repos = (who: Account, q: string): Promise<unknown> =>
+      ok(at, "GET", "/views/repos?accountId=" + String(A.agent) + q, as(who));
+    const mine = {
+      repoId: REPOS.personRepo,
+      tenantId: A.person,
+      role: "admin",
+      effective: true,
+    };
+    const granted = {
+      repoId: REPOS.orgRepo,
+      tenantId: A.org,
+      role: "write",
+      effective: false,
+    };
+    // Its person's repository, with the role it acts with; org's, as granted.
+    expect(await repos("person", "&chain=" + String(A.person))).toEqual({
+      repos: [mine, granted],
+      next: null,
+    });
+    // The agent itself reads it too, a page at a time.
+    const first = await repos("agent", "&limit=1");
+    expect(first).toEqual({ repos: [mine], next: String(REPOS.personRepo) });
+    expect(
+      await repos("agent", "&limit=1&after=" + String(REPOS.personRepo)),
+    ).toEqual({ repos: [granted], next: null });
+    // A link that only reads the (public) repository caps the agent there at read, as GET
+    // /reach/role does.
+    expect(await repos("person", "&chain=" + String(A.stranger))).toEqual({
+      repos: [{ ...mine, role: "read" }, granted],
+      next: null,
+    });
+    // The agent's merged reads now reach org's Tenant: a source at its home.
+    expect(await ok(at, "GET", "/views/sources", as("agent"))).toMatchObject({
+      sources: [{ sourceId: A.org, role: null }],
+      total: 1,
+    });
+    // Someone else: as if there were no such agent.
+    for (const who of ["stranger", "member"] as const) {
+      const refused = await call(
+        at,
+        "GET",
+        "/views/repos?accountId=" + String(A.agent),
+        as(who),
+      );
+      expect(refused.status).toBe(404);
+      await refused.text();
+    }
+    // Withdrawn, the grant and the source go from its home.
+    await ok(org(), "DELETE", access, as("person"));
+    await drainOrg();
+    expect(await repos("person", "")).toEqual({ repos: [mine], next: null });
+    expect(await ok(at, "GET", "/views/sources", as("agent"))).toEqual({
+      sources: [],
+      total: 0,
+    });
+  });
 });
 
 describe("acceptance's grants in bulk", () => {

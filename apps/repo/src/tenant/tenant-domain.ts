@@ -899,7 +899,7 @@ class TenantDomain extends DurableObject<Env> {
       }
       case "PUT /reach/access/:repoId/:accountId": {
         const body = await readObject(request);
-        ReachOps.putAccess(
+        await ReachOps.putAccess(
           access,
           param(params, "repoId"),
           param(params, "accountId"),
@@ -996,6 +996,17 @@ class TenantDomain extends DurableObject<Env> {
             Date.now(),
           ),
         );
+      case "GET /views/repos": {
+        const url = new URL(request.url);
+        return json(
+          ViewsOps.agentRepos(access, {
+            accountId: requiredIntParam(url, "accountId"),
+            chain: chainParam(url),
+            after: url.searchParams.get("after"),
+            limit: limitParam(url, PAGE),
+          }),
+        );
+      }
       case "GET /views/sources":
         return json(
           ViewsOps.sources(context, TenantAuth.principalOf(access).id),
