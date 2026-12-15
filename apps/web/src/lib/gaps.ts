@@ -163,6 +163,14 @@ export const GAPS = {
     closes:
       "plat-git (the directory's members of an org, by login, with a login cursor)",
   },
+  "decision-pusher": {
+    missing:
+      "who pushed the commit that set a decision file's `decided:` (DecisionFacts carries only its author)",
+    meanwhile:
+      'a decision reads "Decided by" the commit\'s author, with no word on who pushed it',
+    closes:
+      "collab-port (the deciding commit's first pusher on DecisionFacts, from plat-record's commit pushes)",
+  },
   "comment-reach": {
     missing:
       "a comment's reach: how each agent it mentions hears it (main's reach line, interrupt or wake)",

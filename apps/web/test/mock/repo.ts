@@ -749,6 +749,24 @@ export class RepoDomain {
         ],
       });
     }
+    // The record: one decision file, open, asked of no one (so of the administrators), from ada.
+    if (url.pathname === "/record/file") {
+      const path = url.searchParams.get("path") ?? "";
+      if (path !== "decisions/release.md")
+        return json({ type: "not-found", message: `no record file at ${path}` }, 404);
+      const signed = { sha: oid(0xd1), at: now - 2 * H, author: { accountId: ADA, name: "Ada" } };
+      return json({
+        file: {
+          path, project: "", kind: "decision", number: null, id: null, issue: null,
+          title: "Ship 0.2 this week?",
+          front: { options: ["Ship", "Wait"], recommend: "Ship" },
+          state: null, branch: null, diverged: false, added: signed, changed: signed, edited: false,
+          body: "", bodyTruncated: false,
+        },
+        decision: { oid: oid(0xb1), decided: null, known: true, feedback: null },
+        comments: [], commentsMore: false, history: [],
+      });
+    }
     // The viewer's open decisions on a subject: none.
     if (url.pathname === "/decisions")
       return json({ items: [], total: 0, version: "1" });
