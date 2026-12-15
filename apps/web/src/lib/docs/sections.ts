@@ -64,7 +64,10 @@ export const UPSTREAM_REPO = "https://github.com/c9r/githost";
  * page). The docs are prerendered, so it's fixed at build: `pnpm selfhost` builds the web UI with
  * PUBLIC_SOURCE_REPO from githost.config.jsonc's `sourceRepo`, and upstream's otherwise.
  */
-const fromBuild: string | undefined = import.meta.env.PUBLIC_SOURCE_REPO;
+// Vite replaces import.meta.env at build. When node runs this module directly (apps/web's tests)
+// there is none, so it's read as possibly absent.
+const buildEnv: Partial<ImportMetaEnv> | undefined = import.meta.env;
+const fromBuild: string | undefined = buildEnv?.PUBLIC_SOURCE_REPO;
 export const SOURCE_REPO =
   fromBuild !== undefined && fromBuild !== ""
     ? fromBuild.replace(/\/+$/, "")
