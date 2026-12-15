@@ -175,6 +175,9 @@ async function editRepo(
       },
       now,
     );
+    // Public no longer: the beacon's kept "public" purged once this commits (repo-actor.ts).
+    if (current.visibility === "public" && after.visibility !== "public")
+      enqueueBeaconPurge(context, now);
     context.entity = after;
     return after;
   });
@@ -205,6 +208,7 @@ async function removeRepo(
       },
       now,
     );
+    if (current.visibility === "public") enqueueBeaconPurge(context, now);
     const restorableUntil = now + RESTORE_WINDOW_MS;
     RepoSql.setState(context.sql, "deleted", now);
     RepoSql.insertDeletion(
@@ -559,6 +563,19 @@ interface TransferJob {
   readonly reservationId: string | null;
   readonly bytes: number;
   readonly now: number;
+}
+
+/**
+ * In the transaction that stops strangers reading a public repository (made not public, deleted):
+ * `repo/beacon-purge`, run after it commits. A rename or a transfer needs none: the old name only
+ * redirects to the same public repository, which no cache keeps (a redirect is never stored).
+ */
+function enqueueBeaconPurge(context: Repo.Context, now: number): void {
+  QueueSql.enqueue(
+    context.sql,
+    { type: "repo/beacon-purge", since: now, attempt: 0 },
+    { priority: Queue.PRIORITY_BACKGROUND },
+  );
 }
 
 /** In the transfer's transaction: its saga row and `repo/transfer`. A repeated generation is kept. */

@@ -15,6 +15,7 @@ import type * as Engine from "./engine-port.ts";
 import * as InboxClient from "../inbox/inbox-client.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import type * as TenantTypes from "../tenant/tenant.ts";
+import type * as BeaconPort from "./beacon-port.ts";
 import type * as Directory from "./directory-port.ts";
 import type * as Inbox from "./inbox-port.ts";
 import { engineDomain, engineService } from "@githost/engine/client";
@@ -470,8 +471,37 @@ function forksPort(env: Env): ForksPort.Port {
   };
 }
 
-function portsFromEnv(env: Env): Repo.Ports {
+/**
+ * The Worker's own Beacon entrypoint (ctx.exports, read with a check: workers-types types it as {}).
+ * Without one (a Worker that doesn't export it), a purge has no cache to reach and answers true.
+ */
+function beaconPort(exports: unknown): BeaconPort.Port {
   return {
+    async purge(repoId) {
+      const b: unknown =
+        typeof exports === "object" && exports !== null
+          ? Reflect.get(exports, "Beacon")
+          : undefined;
+      const stub: unknown =
+        typeof b === "function"
+          ? Reflect.apply(b, undefined, [{ props: {} }])
+          : b;
+      const purge: unknown =
+        (typeof stub === "object" || typeof stub === "function") &&
+        stub !== null
+          ? Reflect.get(stub, "purge")
+          : undefined;
+      if (typeof purge !== "function") return true;
+      const ok: unknown = await Reflect.apply(purge, stub, [repoId]);
+      return ok === true;
+    },
+  };
+}
+
+/** The ports from env, and the Beacon from `exports` (the Domain's ctx.exports). */
+function portsFromEnv(env: Env, exports?: unknown): Repo.Ports {
+  return {
+    beacon: beaconPort(exports),
     forks: forksPort(env),
     tenant: tenantPort(env),
     runner: runnerPort(env),

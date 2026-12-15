@@ -9,6 +9,7 @@
 // @githost/github-shapes, in the fronts and in the webhook delivery consumer, never here.
 
 import type * as ForksPort from "../forks/forks-port.ts";
+import type * as BeaconPort from "./beacon-port.ts";
 import type {
   DurableObjectNamespace,
   DurableObjectState,
@@ -243,6 +244,8 @@ interface RepoPorts {
   readonly engine: Engine.Port;
   readonly runner: Runner.Port;
   readonly forks: ForksPort.Port;
+  /** The visibility beacon's purge (beacon.ts), for `repo/beacon-purge`. */
+  readonly beacon: BeaconPort.Port;
 }
 
 /** For ops inside the Domain: the context, and who is asking (undefined: anonymous, or queued work). */

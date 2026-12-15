@@ -183,19 +183,28 @@ export function workerConfig(
       entrypoint,
       compatibilityDate: COMPATIBILITY_DATE,
       compatibilityFlags: ["nodejs_compat"],
-      exports: Object.fromEntries(
-        spec.defines.map((c) => {
-          const container = withContainer.get(c);
-          return [
-            c,
-            exports.durableObject(
-              container !== undefined
-                ? { storage: "sqlite", container }
-                : { storage: "sqlite" },
-            ),
-          ];
-        }),
-      ),
+      exports: {
+        // Its cache-enabled entrypoints (edge-cache.md); the default stays uncached.
+        ...Object.fromEntries(
+          (spec.cached ?? []).map((e) => [
+            e,
+            exports.worker({ cache: { enabled: true } }),
+          ]),
+        ),
+        ...Object.fromEntries(
+          spec.defines.map((c) => {
+            const container = withContainer.get(c);
+            return [
+              c,
+              exports.durableObject(
+                container !== undefined
+                  ? { storage: "sqlite", container }
+                  : { storage: "sqlite" },
+              ),
+            ];
+          }),
+        ),
+      },
       env,
       triggers: [
         // Its apex paths, on the instance's own host, ahead of the router's custom domain.
