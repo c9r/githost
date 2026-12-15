@@ -170,6 +170,12 @@ const keep = (skip: string) => arrangementParams(a).filter(([k]) => k !== skip);
           )}
           {p.moved !== undefined && <Flash variant="success" title={`${p.moved.said}:`}>{p.all.find((k) => k.path === p.moved!.path)?.title}, as a commit by you.</Flash>}
           {p.added !== null && <Flash variant="success" title="Column added:" focus>{titleOf(p.added)}, as a commit by you.</Flash>}
+          {p.edited !== null && (
+            p.edited.limit === undefined ? <Flash variant="success" title="Column updated:" focus>{titleOf(p.edited.value)}, as a commit by you.</Flash>
+            : p.edited.limit === null ? <Flash variant="success" title="Limit removed:" focus>{titleOf(p.edited.value)} has none now, as a commit by you.</Flash>
+            : <Flash variant="success" title="Limit set:" focus>{titleOf(p.edited.value)} holds at most {p.edited.limit}, as a commit by you.</Flash>
+          )}
+          {p.deleted !== null && <Flash variant="success" title="Column deleted:" focus>{titleOf(p.deleted)}, as a commit by you.</Flash>}
           {p.renamed !== null && <Flash variant="success" title="Column renamed:" focus>{titleOf(p.renamed.from)} is now {titleOf(p.renamed.to)}{Number.isInteger(p.renamed.n) && p.renamed.n > 0 ? `, and ${p.renamed.n === 1 ? "1 issue" : `${p.renamed.n} issues`} moved with it` : ""}, in one commit by you.</Flash>}
         </div>
         {board.pending && <p class="flash flash-attention small" role="status">Catching up with the latest push. This is the last complete board.</p>}
@@ -196,7 +202,7 @@ const keep = (skip: string) => arrangementParams(a).filter(([k]) => k !== skip);
         ) : list ? (
           <BoardTable repo={name} board={board} group={a.group} sort={a.sort} fields={shown} href={p.href} steer={steer} file={p.canSteer ? { project } : undefined} />
         ) : (
-          <BoardColumns repo={name} board={board} base={p.base} me={p.me} lanes={a.lanes} steer={steer} file={p.canSteer ? { project } : undefined} more={(s) => p.href({ view: "list" }) + (s !== null ? `#${encodeURIComponent(s)}` : "")} edit={p.canColumns && a.lanes === "none" ? { action: p.action, open: p.columnForm } : undefined} />
+          <BoardColumns repo={name} board={board} base={p.base} me={p.me} lanes={a.lanes} steer={steer} file={p.canSteer ? { project } : undefined} more={(s) => p.href({ view: "list" }) + (s !== null ? `#${encodeURIComponent(s)}` : "")} edit={p.canColumns && a.lanes === "none" ? { action: p.action, open: p.columnForm } : undefined} hide={{ hidden: a.hide, href: (hide) => p.href({ hide }) }} />
         )}
         {p.canSteer && <BoardDrag />}
       </>
