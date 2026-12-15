@@ -423,7 +423,9 @@ export interface Release {
   created_at: string;
   published_at: string | null;
   author: { login: string; type: "User" | "Bot"; kind?: Kind };
+  /** The first 100; assets_total counts them all. */
   assets: ReleaseAsset[];
+  assets_total?: number | undefined;
   tarball_url: string;
   zipball_url: string;
 }
