@@ -5,8 +5,8 @@
 //   POST /service/accounts with S(api, create) on the caller's seal. auth decides: a person only
 //   for a site administrator, an organization for any person, who becomes its first owner.
 // - `POST /api/v3/user/agents` and `POST /api/v3/orgs/:org/agents {name, display_name?, grant?}`: an
-//   owned agent, made by its owner's Account object on the caller's seal, its token answered once.
-//   GitHub has no agents; these are ours.
+//   owned agent, made by its owner's Account object on the caller's seal, its token answered once. An
+//   agent makes its own through the first, for its own owner. GitHub has no agents; these are ours.
 // - `POST /api/v3/admin/users/:username/authorizations {scopes?, note?}`: GitHub Enterprise's
 //   impersonation token, a person's token made at their Account object on the administrator's seal
 //   (auth admits the person, an owner or a site administrator). A full token: classic scopes have
@@ -23,6 +23,7 @@ import {
   revokeAccount,
   setCreator,
 } from "@githost/auth/agents-client";
+import { NONE } from "@githost/auth/budget";
 import { createToken } from "@githost/auth/credential-client";
 import { registerAccount } from "@githost/auth/service-client";
 import { accountByLogin, namedByIds, reads } from "@githost/directory/read";
@@ -31,6 +32,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { parseGrant, requireKnown, withGrant } from "@githost/rest/limits";
 import { serviceClaim } from "../claims/service-claims.ts";
 import { readableBy } from "./limits.ts";
+import { budgetOut } from "./sessions-ops.ts";
 import { json } from "./rest-http.ts";
 import {
   WRITE_METER,
@@ -43,6 +45,9 @@ import {
 
 const invalid = (message: string): HttpError =>
   new HttpError({ status: 422, type: "validation", message });
+
+const forbidden = (message: string): HttpError =>
+  new HttpError({ status: 403, type: "forbidden", message });
 
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -227,7 +232,8 @@ const AGENT_FIELDS: readonly string[] = ["name", "display_name", "grant"];
 /**
  * @route POST /api/v3/user/agents
  * @route POST /api/v3/orgs/:org/agents
- * `org` undefined: the caller's own.
+ * `org` undefined: the caller's own, or, when an agent asks, its owner's: an agent's agents have
+ * its owner, a person or an organization, and auth holds each to what its maker may do.
  */
 async function postAgent(
   call: RestCall,
@@ -239,7 +245,15 @@ async function postAgent(
   const displayName = optionalText(body, "display_name") ?? null;
   const asked = parseGrant(body["grant"], Date.now());
   const caller = await signedIn(call);
-  let ownerId = caller.principal?.id ?? 0;
+  const principal = caller.principal;
+  let ownerId = principal?.id ?? 0;
+  if (principal?.kind === "agent") {
+    if (org !== undefined)
+      throw forbidden("agents make agents through POST /api/v3/user/agents");
+    if (principal.owner === null)
+      throw forbidden("this agent has no owner to make agents for");
+    ownerId = principal.owner;
+  }
   if (org !== undefined) {
     const o = await accountByLogin(reads(call.env.directory), org);
     if (o?.type !== "Organization") throw notFound();
@@ -252,7 +266,37 @@ async function postAgent(
       { name, displayName, ...given },
     ),
   );
-  return json(agentAnswer(call, made.agent, made.token.token), 201);
+  const named = await namedByIds(reads(call.env.directory), made.chain);
+  const chain = made.chain.flatMap((id) => {
+    const agent = named.agents.get(id);
+    const login = agent?.login ?? named.accounts.get(id)?.login;
+    if (login === undefined) return [];
+    return [{ login, id, type: agent === undefined ? "User" : "Bot" }];
+  });
+  const creator = chain[0];
+  return json(
+    {
+      ...agentAnswer(call, made.agent, made.token.token),
+      creator:
+        creator === undefined ? null : { login: creator.login, id: creator.id },
+      chain,
+      grant:
+        asked === null
+          ? null
+          : {
+              permissions: asked.permissions,
+              repositories: asked.repositories,
+              refs: asked.refs,
+              paths: asked.paths,
+              expires_at:
+                asked.expiresAt === null || asked.expiresAt === undefined
+                  ? null
+                  : new Date(asked.expiresAt).toISOString(),
+            },
+      budget: budgetOut({ ...NONE, budget: asked?.budget ?? null }),
+    },
+    201,
+  );
 }
 
 /**

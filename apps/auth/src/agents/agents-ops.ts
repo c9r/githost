@@ -57,6 +57,16 @@ function parseGrantBody(body: unknown, now: number): Agents.GrantBody {
 /** The grant's lists that narrow by entry; null in them is "every". */
 const NARROWED_LISTS: readonly ("refs" | "paths")[] = ["refs", "paths"];
 
+/** Whether `entry` lies in `held`: the same entry, or, for a path, one in a folder held ("src/"). */
+const liesIn = (
+  field: "refs" | "paths",
+  entry: string,
+  held: readonly string[],
+): boolean =>
+  held.includes(entry) ||
+  (field === "paths" &&
+    held.some((folder) => folder.endsWith("/") && entry.startsWith(folder)));
+
 /** What `next` allows beyond `current`, each as `field: value`; empty when it narrows. */
 function excessOf(current: Agents.Grant | null, next: Agents.Grant): string[] {
   if (current === null) return [];
@@ -80,7 +90,7 @@ function excessOf(current: Agents.Grant | null, next: Agents.Grant): string[] {
     if (given === null) excess.push(field + ": every");
     else
       for (const entry of given)
-        if (!held.includes(entry)) excess.push(field + ": " + entry);
+        if (!liesIn(field, entry, held)) excess.push(field + ": " + entry);
   }
   if (
     current.expiresAt !== null &&
@@ -96,13 +106,20 @@ function sameGrant(a: Agents.Grant | null, b: Agents.Grant | null): boolean {
   return excessOf(a, b).length === 0 && excessOf(b, a).length === 0;
 }
 
-/** The entries two lists share, null in either being "every". */
+/** What two lists share, null in either being "every": each entry of one that lies in the other. */
 function shared(
+  field: "refs" | "paths",
   a: readonly string[] | null,
   b: readonly string[] | null,
 ): readonly string[] | null {
   if (a === null) return b;
-  return b === null ? a : a.filter((entry) => b.includes(entry));
+  if (b === null) return a;
+  return [
+    ...new Set([
+      ...a.filter((entry) => liesIn(field, entry, b)),
+      ...b.filter((entry) => liesIn(field, entry, a)),
+    ]),
+  ];
 }
 
 /**
@@ -121,7 +138,7 @@ function withinGrant(
     if (most !== undefined) scopes[name] = most === "read" ? "read" : level;
   }
   const aboveRepos = above.repos;
-  const paths = shared(own.paths, above.paths);
+  const paths = shared("paths", own.paths, above.paths);
   if (paths?.length === 0) return Agents.EMPTY_GRANT;
   return {
     scopes,
@@ -131,7 +148,7 @@ function withinGrant(
         : aboveRepos === "all"
           ? own.repos
           : own.repos.filter((id) => aboveRepos.includes(id)),
-    refs: shared(own.refs, above.refs),
+    refs: shared("refs", own.refs, above.refs),
     paths,
     expiresAt:
       own.expiresAt === null || above.expiresAt === null

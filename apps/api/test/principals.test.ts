@@ -78,6 +78,46 @@ describe("agents", () => {
     expect(made?.authorization).toMatch(/^Bearer \S+$/);
   });
 
+  it("makes an agent's agent at its owner, and answers its creator, chain, grant and budget", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.agent.token;
+    const grant = {
+      permissions: { contents: "read" },
+      repositories: ["acceptance/pin"],
+      budget_usd: 2.5,
+    };
+    const r = await call(w, "POST", "/api/v3/user/agents", {
+      auth,
+      body: { name: "worker", grant },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const made = w.sent.find((s) => s.to === "account" && s.path === "/agents");
+    // scout's owner is mona (101): the new agent is hers too.
+    expect(made?.name).toBe("a101");
+    expect(made?.body).toMatchObject({ budget: 2_500_000 });
+    expect(r.body).toMatchObject({
+      creator: { login: "mona", id: 101 },
+      chain: [{ login: "mona", id: 101, type: "User" }],
+      grant: {
+        permissions: { contents: "read" },
+        repositories: ["acceptance/pin"],
+        refs: null,
+        paths: null,
+        expires_at: null,
+      },
+      budget: { budget_usd: 2.5, spent_usd: 0, headroom_usd: 2.5 },
+    });
+
+    const org = await call(w, "POST", "/api/v3/orgs/acceptance/agents", {
+      auth,
+      body: { name: "worker", grant },
+    });
+    expect(org.status).toBe(403);
+    expect(org.body).toMatchObject({
+      message: "agents make agents through POST /api/v3/user/agents",
+    });
+  });
+
   it("makes an organization's agent at the organization, 404 for a login that isn't one", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.person.token;
@@ -134,7 +174,7 @@ describe("agents", () => {
     const grant = { permissions: { contents: "read" }, repositories: "all" };
     for (const [body, said] of [
       [{ budget_usd: 5 }, "budget_usd"],
-      [{ grant: { ...grant, budget_usd: 5 } }, "grant.budget_usd"],
+      [{ grant: { ...grant, budget_usd: 0 } }, "grant.budget_usd"],
       [{ login: "reader" }, "login"],
       [{ permissions: { contents: "read" } }, "permissions"],
       [{ grant: { ...grant, scopes: {} } }, "grant.scopes"],

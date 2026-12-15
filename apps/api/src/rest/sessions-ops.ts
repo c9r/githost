@@ -640,9 +640,17 @@ function entryOut(
     kind: e.kind,
     amount_usd: usd(e.amount),
     by: login(e.by),
-    // The session a spend was reported in; the agent an allot, release or return concerns.
+    // What an agent spent in a session on a day, with its tokens by what they cost.
     session: e.kind === "spend" ? e.session : null,
-    agent: e.kind === "spend" ? null : login(e.other),
+    ...(e.kind === "spend"
+      ? {
+          uncached_input_tokens: e.uncached,
+          cached_input_tokens: e.cached,
+          output_tokens: e.output,
+        }
+      : {}),
+    // Whoever spent it, when that's an agent under this one; or the agent the money went to or came from.
+    agent: login(e.other),
     budget_usd: e.budget === null ? null : usd(e.budget),
     spent_usd: usd(e.spent),
     allotted_usd: usd(e.allotted),
@@ -664,7 +672,7 @@ async function getBudget(call: RestCall, login: string): Promise<Response> {
   const beforeText = q.get("before");
   const before = beforeText === null ? null : Number(beforeText);
   if (before !== null && (!Number.isSafeInteger(before) || before < 1))
-    throw fail(422, "before is a ledger row's id, from a Link");
+    throw fail(422, "before is where a page ended, from a Link");
   const r = await resolve(call, login, false);
   const view = await BudgetClient.getBudget(access(call, r), ref(r), {
     before,
@@ -694,7 +702,7 @@ async function getBudget(call: RestCall, login: string): Promise<Response> {
 
 /**
  * {amount_usd}: fund the agent: auth's POST /budget/fund (1), which decides who may (its creator,
- * its chain, its owner, an org owner; an agent out of its own headroom; never the agent itself).
+ * its chain, its owner, an org owner; an agent out of the budget it spends from; never the agent itself).
  */
 async function fundBudget(call: RestCall, login: string): Promise<Response> {
   const b = await bodyOf(call.request);
@@ -772,4 +780,4 @@ async function ownUsage(call: RestCall, id: string): Promise<Response> {
   return await usage(call, undefined, sessionIdOf(id));
 }
 
-export { budgetRoute, ownUsage, sessionsRoute };
+export { budgetOut, budgetRoute, ownUsage, sessionsRoute };

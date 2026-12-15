@@ -341,6 +341,26 @@ describe("narrowing an agent that made agents", () => {
     expect((await grantOf(worker.id))?.version).toBe(1);
   });
 
+  it("keeps the narrower of two folders, whichever has it", async () => {
+    await world();
+    const maker = await lead({ ...GRANT, paths: ["src/", "docs/"] });
+    const worker = madeOf(
+      await makes(
+        maker,
+        body("worker", { ...GRANT, paths: ["src/", "docs/api/"] }),
+      ),
+    );
+    expect(
+      (await narrowTo(maker.id, { ...GRANT, paths: ["src/web/", "docs/"] }))
+        .status,
+    ).toBe(200);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect((await grantOf(worker.id))?.grant?.paths?.toSorted()).toEqual([
+      "docs/api/",
+      "src/web/",
+    ]);
+  });
+
   it("leaves no access, never every path, when no path is left", async () => {
     await world();
     const both = { ...GRANT, paths: ["src/", "docs/"] };

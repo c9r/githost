@@ -822,6 +822,7 @@ function fakeAccount(s: Sent): Answer {
       status: 201,
       body: {
         agent: agentKey("owner", 0, String(field(s.body, "name"))),
+        chain: [101],
         token,
       },
     };
