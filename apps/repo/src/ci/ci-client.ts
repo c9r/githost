@@ -259,6 +259,45 @@ async function listJobs(
   >();
 }
 
+/** Which jobs a re-run runs: every job, the failed ones, or one job (by its id). */
+type RerunWhich =
+  | { readonly kind: "all" }
+  | { readonly kind: "failed" }
+  | { readonly kind: "job"; readonly jobId: number };
+
+/** `POST /ci/runs/:id/rerun`, `/rerun-failed-jobs`, or `/ci/jobs/:id/rerun`: run it again. */
+async function rerun(
+  access: CollabAccess,
+  repoId: number,
+  runId: number,
+  which: RerunWhich,
+): Promise<Ci.Rerun> {
+  const path =
+    which.kind === "job"
+      ? "/ci/jobs/" + seg(which.jobId) + "/rerun"
+      : "/ci/runs/" +
+        seg(runId) +
+        (which.kind === "all" ? "/rerun" : "/rerun-failed-jobs");
+  return (await callRepo(access, repoId, "POST", path, {})).json<Ci.Rerun>();
+}
+
+/** `POST /ci/runs/:id/cancel`: its runner stops at its next report. */
+async function cancelRun(
+  access: CollabAccess,
+  repoId: number,
+  runId: number,
+): Promise<Ci.RunVal> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      "/ci/runs/" + seg(runId) + "/cancel",
+      {},
+    )
+  ).json<Ci.RunVal>();
+}
+
 /** `GET /ci/jobs/:id`: one workflow job. */
 async function getJob(
   access: CollabAccess,
@@ -275,8 +314,10 @@ interface JobListParams extends Repo.PageParams {
   readonly attempt?: number | undefined;
 }
 
-export type { CheckListParams, JobListParams };
+export type { CheckListParams, JobListParams, RerunWhich };
 export {
+  cancelRun,
+  rerun,
   combinedStatus,
   dispatchWorkflows,
   registerRun,
