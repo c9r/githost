@@ -79,6 +79,15 @@ const ACCOUNT_ROUTES: readonly AuthRoute[] = [
   },
   {
     aspect: "account",
+    method: "GET",
+    path: "/whoami",
+    accepts: [principal, service(FRONTS, "profile")],
+    subrequests: 6,
+    summary:
+      "The caller's own account, its current session and its budget: the account itself only. For an agent with no budget of its own, what it spent is read from each budget it spent from (GET /budget/used, at most 6).",
+  },
+  {
+    aspect: "account",
     method: "PUT",
     path: "/site-admin",
     accepts: [principal, service(["auth"], "site-admin")],

@@ -38,6 +38,21 @@ async function updateProfile(
   return response.json<Account.Val>();
 }
 
+/** `GET /whoami`: the caller's own account, current session and budget (the account itself). */
+async function whoAmI(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Account.WhoAmI> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/whoami",
+    null,
+  );
+  return response.json<Account.WhoAmI>();
+}
+
 /** `PUT /site-admin`: make or unmake a site administrator. */
 async function setSiteAdmin(
   access: Client.AccountAccess,
@@ -50,4 +65,4 @@ async function setSiteAdmin(
   return response.json<Account.Val>();
 }
 
-export { createAccount, getAccount, updateProfile, setSiteAdmin };
+export { createAccount, getAccount, updateProfile, whoAmI, setSiteAdmin };
