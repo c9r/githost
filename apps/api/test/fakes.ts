@@ -18,6 +18,7 @@ import {
 } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import { HttpError } from "@githost/lib/http-error";
+import type { ReclaimState } from "@githost/repo/packs";
 import type * as Refs from "@githost/repo/refs";
 import { COLLAB_FIXTURES } from "../../repo/test/fixtures/collab.ts";
 import type * as Repo from "@githost/repo/repo";
@@ -943,6 +944,29 @@ const RECORD_SUMMARY = {
 };
 
 /** The Repo's projects list: the root and one project below it, a page with more past it. */
+/** Reclaim's state as repo's GET /packs/reclaim answers it (Packs.ReclaimState). */
+const RECLAIM_STATE: ReclaimState = {
+  packs: [
+    {
+      key: "r7/1700000000000-a.pack",
+      bytes: 1000,
+      duplicates: 0,
+      live: 900,
+      unreachable: 100,
+    },
+  ],
+  packs_total: 1,
+  bytes_total: 1000,
+  live_total: 900,
+  scanned_at: "2026-12-15T00:00:00.000Z",
+  due_at: null,
+  job: null,
+  collect: null,
+  cap: 4 * 2 ** 30,
+  error: null,
+  why: "next rewrites r7/1700000000000-a.pack: it holds unreachable bytes",
+};
+
 const RECORD_PROJECTS = {
   projects: [
     {
@@ -1007,6 +1031,9 @@ async function fakeRepo(
     return { status: 200, body: RECORD_PROJECTS };
   if (s.method === "POST" && s.path === "/pulls")
     return { status: 201, body: COLLAB_FIXTURES.anAgentOpensAPull.answer };
+  // An administrator's read of reclaim's state: what repo's route answers.
+  if (s.method === "GET" && s.path === "/packs/reclaim")
+    return { status: 200, body: RECLAIM_STATE };
   // An administrator's expiry: what repo's route answers, the cutoff echoed.
   if (s.method === "POST" && s.path === "/refs/kept/expire") {
     const before = field(s.body, "before");
@@ -1868,6 +1895,7 @@ export {
   NEW_REPO_ID,
   REPO_VIEW,
   READER_ID,
+  RECLAIM_STATE,
   SCOUT_ID,
   TAKEN_AGENT,
   WRITER_ID,

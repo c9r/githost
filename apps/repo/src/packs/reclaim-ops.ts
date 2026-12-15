@@ -42,6 +42,7 @@ import {
   type SwapMessage,
 } from "./jobs.ts";
 import * as OrphansOps from "./orphans-ops.ts";
+import type * as Packs from "./packs.ts";
 import * as PacksSql from "./packs-sql.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import { REPACK_MAX_BYTES, objectsOf, reclaimPick } from "./plan.ts";
@@ -419,6 +420,53 @@ function swapRewrite(
   return true;
 }
 
+/** Packs reclaim's state lists (the gateway's RECLAIM_STATE_LIST); the totals count them all. */
+const RECLAIM_STATE_LIST = 200;
+
+/**
+ * Reclaim's state (RepoDomain GET /packs/reclaim, an administrator's through api): what the
+ * repository stores against what it holds, and what reclaim does next, or why it does nothing: a
+ * job under way, a rewrite to collect again, the last step's refusal, or reclaimPick's verdict
+ * with its numbers. Local SQL only.
+ */
+function state(sql: SqlStorage, repoId: number): Packs.ReclaimState {
+  const listed = PacksSql.selectReclaimPacks(sql, RECLAIM_STATE_LIST);
+  const iso = (ms: number | undefined): string | null =>
+    ms === undefined || ms <= 0 ? null : new Date(ms).toISOString();
+  const job = PacksSql.selectRunningKind(sql);
+  const collect = PacksSql.selectCollect(sql);
+  const last = PacksSql.selectLastReclaimJob(sql);
+  const error =
+    last?.state === "refused" && last.lastError !== null
+      ? last.lastError
+      : null;
+  const verdict = verdictOf(sql, repoId);
+  const why =
+    job !== undefined
+      ? `a ${job} job is under way`
+      : collect !== undefined
+        ? `the rewrite of ${collect.pick} is collected again on its next start`
+        : error !== null
+          ? `the last step was refused: ${error}`
+          : verdict.key !== undefined
+            ? `next rewrites ${verdict.key}: ${verdict.why}`
+            : verdict.why;
+  return {
+    packs: listed.packs,
+    packs_total: listed.total,
+    bytes_total: listed.bytes,
+    live_total: listed.live,
+    scanned_at: iso(PacksSql.selectScannedAt(sql)),
+    due_at: iso(PacksSql.selectWork(sql, "reclaim")),
+    job: job ?? null,
+    collect:
+      collect === undefined ? null : { pick: collect.pick, key: collect.key },
+    cap: REPACK_MAX_BYTES,
+    error,
+    why,
+  };
+}
+
 /** A reclaim job refused (its engine failed, or its deadline passed): tried again later. */
 function refused(sql: SqlStorage, now: number): void {
   markReclaim(sql, now + RECLAIM_RETRY_MS);
@@ -426,6 +474,8 @@ function refused(sql: SqlStorage, now: number): void {
 
 export {
   MAX_ROOTS,
+  RECLAIM_STATE_LIST,
+  state,
   RECLAIM_EVERY_MS,
   RECLAIM_RETRY_MS,
   afterJob,

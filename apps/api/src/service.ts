@@ -165,6 +165,13 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
       : notAllowed();
   const [area, repo, kept, expire] = s;
   if (
+    s.length === 3 &&
+    area === "repos" &&
+    repo !== undefined &&
+    kept === "reclaim"
+  )
+    return get ? await AdminRepos.getReclaimState(call, repo) : notAllowed();
+  if (
     s.length === 4 &&
     area === "repos" &&
     repo !== undefined &&

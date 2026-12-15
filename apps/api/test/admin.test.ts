@@ -2,7 +2,7 @@
 // `/service/signin/links` routes with S(api, admin) acting for the caller, where auth decides who's
 // a site administrator. api refuses on sight what can't be one's own full credential.
 import { describe, expect, it } from "vitest";
-import { claimAt, fakeWorld, field, newToken } from "./fakes.ts";
+import { claimAt, fakeWorld, field, newToken, RECLAIM_STATE } from "./fakes.ts";
 import { call } from "./http.ts";
 
 const LINKS = "/api/admin/signin/links";
@@ -360,6 +360,49 @@ describe("an administrator's expiry of kept tips (POST /api/admin/repos/:repo/ke
       expect([who, r.status]).toEqual([who, 403]);
     }
     expect((await call(w, "GET", EXPIRE, { auth })).status).toBe(405);
+    expect(w.sent.some((s) => s.to === "repo")).toBe(false);
+  });
+});
+
+describe("an administrator's read of reclaim's state (GET /api/admin/repos/:repo/reclaim)", () => {
+  const RECLAIM = "/api/admin/repos/pin/reclaim";
+
+  it("asks repo with S(api, reclaim-state) for the caller, once auth says they're a site administrator: 200 with repo's state", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", RECLAIM, {
+      auth: "Bearer " + w.accounts.admin.token,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual(RECLAIM_STATE);
+    expect(w.sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["auth", "POST", "/service/credentials/verify"],
+      ["auth", "GET", "/service/site-admin"],
+      ["directory", expect.any(String), expect.any(String)],
+      ["repo", "GET", "/packs/reclaim"],
+    ]);
+    const read = w.sent[3];
+    if (read === undefined) throw new Error("no call");
+    expect(await claimAt(read, "repo")).toEqual({
+      iss: "api",
+      purpose: "reclaim-state",
+      acting: "for",
+    });
+  });
+
+  it("refuses an unknown repository and anyone but a site administrator, before asking repo", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    expect(
+      (await call(w, "GET", "/api/admin/repos/nope/reclaim", { auth })).status,
+    ).toBe(404);
+    expect((await call(w, "GET", RECLAIM)).status).toBe(401);
+    for (const who of ["person", "agent", "connector"] as const) {
+      const r = await call(w, "GET", RECLAIM, {
+        auth: "Bearer " + w.accounts[who].token,
+      });
+      expect([who, r.status]).toEqual([who, 403]);
+    }
+    expect((await call(w, "POST", RECLAIM, { auth })).status).toBe(405);
     expect(w.sent.some((s) => s.to === "repo")).toBe(false);
   });
 });
