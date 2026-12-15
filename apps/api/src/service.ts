@@ -427,7 +427,9 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   )
     return await post(() => UserAgents.postRestore(call, c));
   if (s.length === 3 && a === "orgs" && b !== undefined && c === "agents")
-    return await post(() => PrincipalsOps.postAgent(call, b));
+    return routing.request.method === "POST"
+      ? await PrincipalsOps.postAgent(call, b)
+      : await get(() => OrgV3Ops.getOrgAgents(call, b));
   const act = s[3];
   if (
     s.length === 4 &&

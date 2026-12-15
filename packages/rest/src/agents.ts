@@ -20,12 +20,13 @@ import type { Caps } from "@githost/lib/ratelimit";
 import { setRateCaps } from "@githost/auth/ratelimit-client";
 import * as Tenant from "@githost/repo/tenant";
 import type { Deps } from "./deps.ts";
-import { notFound, signedIn, splitAgentLogin } from "./names.ts";
+import { notFound, orgNamed, signedIn, splitAgentLogin } from "./names.ts";
 import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
   listOwnAgents: 3,
+  listOrgAgents: 3,
   revokeOwnAgent: 3,
   restoreOwnAgent: 3,
   capOwnAgent: 3,
@@ -133,6 +134,50 @@ export async function listOwnAgents(
     viewer.accountId,
     page.agents.map((a) => a.key.accountId),
   );
+  return {
+    items: page.agents.map((a) =>
+      agentShape(deps.origin, owner, a, stats.get(a.key.accountId)),
+    ),
+    next: page.next === null ? null : cursorOf("name", page.next),
+  };
+}
+
+/** The built-in org, whose agents come from POST /acceptance/agents and which lists none. */
+const ACCEPTANCE_ORG = "acceptance";
+
+/**
+ * `GET /orgs/:org/agents`: the org's agents, by name, with what each reaches and when it last
+ * acted, for its members (the org's Account decides: anyone else 404, anonymous 401). Link-paged
+ * by name. Calls: the org from the directory, its Account's list, its Tenant's stats (3).
+ */
+export async function listOrgAgents(
+  deps: Deps,
+  orgLogin: string,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof agentShape>>> {
+  signedIn(deps);
+  const limit = limitOf(q);
+  const after = keyOf(q, "name") ?? null;
+  if (orgLogin.toLowerCase() === ACCEPTANCE_ORG) throw notFound();
+  const org = await orgNamed(deps, orgLogin);
+  let page: Agents.Page;
+  try {
+    page = await listAgents(
+      deps.auth,
+      { accountId: org.id },
+      { after, limit, creator: null },
+    );
+  } catch (e) {
+    // Outside the org reads as no such org, as GitHub hides an org's private lists.
+    if (e instanceof HttpError && e.status === 403) throw notFound();
+    throw e;
+  }
+  const stats = await statsOf(
+    deps,
+    org.id,
+    page.agents.map((a) => a.key.accountId),
+  );
+  const owner: Owner = { login: org.login, type: "Organization" };
   return {
     items: page.agents.map((a) =>
       agentShape(deps.origin, owner, a, stats.get(a.key.accountId)),

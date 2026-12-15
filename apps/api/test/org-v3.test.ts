@@ -387,3 +387,27 @@ describe("an agent's received repository invitations", () => {
     ).toBe(404);
   });
 });
+
+describe("an organization's agents", () => {
+  it("lists them at the org's Account on the caller's seal, with its Tenant's stats", async () => {
+    const r = await asPerson("GET", "/api/v3/orgs/octo-org/agents");
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject([
+      { type: "Bot", agent_owner: { login: "octo-org", type: "Organization" } },
+    ]);
+    expect(
+      r.w.sent
+        .filter((s) => s.to === "account" || s.to === "tenant")
+        .map((s) => [s.name, s.method, s.path.split("?")[0]]),
+    ).toEqual([
+      ["a3", "GET", "/agents"],
+      ["t3", "GET", "/feed/agents"],
+    ]);
+    expect(
+      (await asPerson("GET", "/api/v3/orgs/acceptance/agents")).status,
+    ).toBe(404);
+    expect(
+      (await call(fakeWorld(), "GET", "/api/v3/orgs/octo-org/agents")).status,
+    ).toBe(401);
+  });
+});

@@ -3044,6 +3044,8 @@ const DIRECTORY = {
     { id: 1, login: "acceptance", type: "Organization" },
     { id: 2, login: "acceptance-agents", type: "User" },
     { id: 101, login: "mona", type: "User" },
+    // An org with an agent list (acceptance has none).
+    { id: 3, login: "octo-org", type: "Organization" },
   ],
   agents: [
     { id: 2 ** 40 + 1, owner_id: 2, name: "w" },
