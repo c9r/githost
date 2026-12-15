@@ -180,14 +180,6 @@ export const GAPS = {
     closes:
       "plat-git (a public repository's reviews, read through its own Tenant)",
   },
-  "decisions-feed": {
-    missing:
-      "merge, ask and run decisions on the Inbox's feed, with the pull request, thread or run each is about",
-    meanwhile:
-      "Home lists the decision files asked of the viewer, not the merges, asks and runs waiting on them",
-    closes:
-      "collab-watches-port (the Decisions aspect's cards, with their subject, on the Inbox's feed)",
-  },
   "feed-depth": {
     missing:
       "what happened since the viewer last looked, past the merged reads' 100-event page (a tally since a time, or a deeper page)",
