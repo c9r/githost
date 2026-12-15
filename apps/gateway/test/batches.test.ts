@@ -17,6 +17,7 @@ import { indexConsumer, Q, ROUTES, router } from "../src/events/queue";
 import { notifyConsumer } from "../src/events/notify";
 import { fakeBatch, fakeMessage, type FakeMessage } from "./batch";
 import { envWith, sink } from "./env-with";
+import type { SearchEnv } from "../src/search/seam";
 import { resources, type Mode } from "../resources";
 
 const N = 100;
@@ -127,15 +128,12 @@ describe("batches: each consumer takes its configured batch whole", () => {
     const fakes = Object.fromEntries(
       ROUTES.map((r) => [r.binding, sink((routed[r.binding] = []))]),
     );
-    // env with the router's queues, one of them taken away (env's type doesn't name the queues the
-    // router knows only by their ROUTES entries).
-    const all: typeof env & { SEARCH_INDEX?: unknown } = { ...env, ...fakes };
-    const { SEARCH_INDEX: _gone, ...rest } = all;
+    // Every queue the router produces to is a fake, then search's (optional) one is taken away.
+    const unbound: SearchEnv = Object.assign(envWith({}), fakes);
+    delete unbound.SEARCH_INDEX;
     const r = delivered(Q.events, [ev(0)], BATCHES[Q.events]!);
     for (const b of r.batches)
-      await expect(
-        router(b, rest as unknown as Parameters<typeof router>[1]),
-      ).rejects.toThrow("SEARCH_INDEX");
+      await expect(router(b, unbound)).rejects.toThrow("SEARCH_INDEX");
     expect(Object.values(routed).flat()).toEqual([]);
   });
 });

@@ -1295,8 +1295,8 @@ await check(
       commit: rev("HEAD~1"),
     });
     selfhost("stop-at", acmeArgs, stops);
-    // A new instance passes whatever it deploys. (Its hooks are off: the instance file says so.)
-    writeFileSync(join(dir, "fresh.jsonc"), JSON.stringify({ hooks: false }));
+    // A new instance passes whatever it deploys.
+    writeFileSync(join(dir, "fresh.jsonc"), JSON.stringify({}));
     selfhost(
       "stop-new",
       [
