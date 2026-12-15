@@ -63,9 +63,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/site-admin",
     accepts: [principal, service(["auth"], "claim")],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "Make or unmake a person a site administrator: an administrator on a session or full token (the caller's Account says it is one, 1), or auth's first-administrator claim (`claim`, for this account). The row first, then signin.admins (D1).",
+      "Make or unmake a person a site administrator: an administrator on a session or full token (the caller's Account says it is one, 1), or auth's first-administrator claim (`claim`, for this account). The row first, then signin.admins (D1, 1), then the directory's display copy (D1, 1).",
   },
   {
     aspect: "account",

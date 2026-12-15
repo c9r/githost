@@ -350,6 +350,12 @@ async function isAdmin(accountId: number): Promise<boolean> {
         )
         .toArray(),
   );
+  // The directory's display copy says the same (PUT /site-admin writes it last).
+  const listed = await env.directory
+    .prepare("SELECT site_admin FROM accounts WHERE id = ?")
+    .bind(accountId)
+    .first<{ site_admin: number }>();
+  expect(listed?.site_admin === 1).toBe(row[0]?.siteAdmin === 1);
   return row[0]?.siteAdmin === 1;
 }
 
