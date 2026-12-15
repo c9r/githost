@@ -16,15 +16,19 @@ export interface NewOrg {
   readonly base: BaseRole;
 }
 
-/** The org made (its login), or the form's error, and whether the name is what's wrong. */
+/**
+ * The org made (its login, and whether its base role was left at Read because the Tenant refused
+ * the one asked for), or the form's error, and whether the name is what's wrong.
+ */
 export type NewOrgResult =
-  | { readonly login: string }
+  | { readonly login: string; readonly baseLeftRead: boolean }
   | { readonly formError: string; readonly badName: boolean };
 
 /**
  * Creates the organization `b.login`, owned by the viewer, with base role `b.base`. auth's refusal
  * (a bad or reserved name, a taken one, a session's token) is the form's error; a 5xx throws. When
- * the base role can't be set after the org is made, the org stands and the error says so.
+ * the base role can't be set after the org is made, the org stands at Read: a success with one thing
+ * left to do, which the org's page says.
  */
 export async function createOrganization(
   s: Services,
@@ -57,7 +61,7 @@ export async function createOrganization(
       badName: false,
     };
   }
-  if (b.base === "read") return { login: made.login };
+  if (b.base === "read") return { login: made.login, baseLeftRead: false };
   try {
     await s.withSeal(async (on) => {
       s.budget.spend("tenant base");
@@ -69,10 +73,7 @@ export async function createOrganization(
     });
   } catch (error) {
     if (!(error instanceof HttpError) || error.status >= 500) throw error;
-    return {
-      formError: `${made.login} was created, but its base role is still Read: ${error.message}. Change it in its settings.`,
-      badName: false,
-    };
+    return { login: made.login, baseLeftRead: true };
   }
-  return { login: made.login };
+  return { login: made.login, baseLeftRead: false };
 }

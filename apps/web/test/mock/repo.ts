@@ -3792,12 +3792,16 @@ const TENANTS: Record<
   },
   // grace's Tenant: her public notes, to anyone.
   // lab (120), the organization ada creates on /organizations/new: its base role, set once made.
-  t120: (method, url, body) =>
-    method === "PUT" &&
-    url.pathname === "/reach/base" &&
-    JSON.stringify(body) === JSON.stringify({ base: "write" })
-      ? new Response(null, { status: 204 })
-      : undefined,
+  // An admin base it refuses, so the page's made-but-left-at-Read path has an answer to show.
+  t120: (method, url, body) => {
+    if (method !== "PUT" || url.pathname !== "/reach/base") return undefined;
+    return JSON.stringify(body) === JSON.stringify({ base: "admin" })
+      ? json(
+          { type: "forbidden", message: "Not an owner of this organization" },
+          403,
+        )
+      : new Response(null, { status: 204 });
+  },
   t102: (method, url) => {
     if (method === "GET" && url.pathname === "/directory/repos")
       return json({
