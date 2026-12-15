@@ -24,6 +24,7 @@
     "./provenance": "./src/provenance.ts",
     "./invitations": "./src/invitations.ts",
     "./commits": "./src/commits.ts",
+    "./contents": "./src/contents.ts",
     "./record": "./src/record.ts",
     "./names": "./src/names.ts"
   },
