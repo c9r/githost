@@ -61,6 +61,29 @@ const CONNECTION = {
   endsAt: Date.UTC(2026, 11, 31),
 };
 
+/** ada's one linked identity, and the instance's sign-in settings (no invites yet). */
+const IDENTITIES = {
+  identities: [
+    {
+      provider: "github",
+      issuer: "https://github.com",
+      subject: "1001",
+      email: "ada@example.com",
+      createdAt: Date.UTC(2026, 10, 1),
+      lastUsedAt: null,
+    },
+  ],
+};
+const SETTINGS = {
+  name: "githost",
+  join: "invite",
+  domains: [],
+  verifiedEmail: true,
+  claimed: { accountId: 101, at: Date.UTC(2026, 10, 1) },
+  invites: [],
+  providers: [],
+};
+
 /** auth's service routes: sign-in info (joining closed), and OAuth consent's request and answer. */
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -78,6 +101,12 @@ export default {
             { status: 410, headers: { "content-type": "application/json" } },
           )
         : json(JSON.stringify(OAUTH_REQUEST));
+    if (request.method === "GET" && path === "/service/signin/identities")
+      return json(JSON.stringify(IDENTITIES));
+    if (request.method === "GET" && path === "/service/signin/settings")
+      return json(JSON.stringify(SETTINGS));
+    if (request.method === "PUT" && path === "/service/signin/instance")
+      return json(await request.text());
     if (request.method === "GET" && path === "/service/connections")
       return json(JSON.stringify({ connections: [CONNECTION] }));
     if (request.method === "DELETE" && path === "/service/connections/c1")

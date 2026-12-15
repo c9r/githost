@@ -76,7 +76,7 @@ const back = next === "/" ? undefined : (next.split(/[?#]/)[0] ?? next).slice(0,
   <p>You're signed in to {instance} as <strong>{me.name}</strong>, so there's nothing to sign in to here.</p>
   {me.kind !== "agent" && providers.length > 0 && <p>To sign in to this account with {providers.length === 1 ? providers[0]!.name : "GitHub, Google or another provider"} next time, connect it under Settings → Sign-in methods.</p>}
   <div class="auth-signed-in">
-    <Button variant="primary" href={next} size="lg" block>Continue{back !== undefined ? ` to ${back.replace(/^\//, "")}` : ""}</Button>
+    <Button variant="primary" href={next} size="lg" block>{back !== undefined ? `Continue to ${back.replace(/^\//, "")}` : "Go to Home"}</Button>
     {me.kind !== "agent" && <Button href="/settings/sign-in" size="lg" block>Sign-in methods</Button>}
     <form method="post" action="/signin/out"><input type="hidden" name="next" value="/signin" /><Button variant="invisible" type="submit" block>Sign out to use another account</Button></form>
   </div>
