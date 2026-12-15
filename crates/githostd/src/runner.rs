@@ -5,6 +5,7 @@
 use crate::api::{Agent, Client, Job, Token};
 use crate::config::Config;
 use crate::harness::{Claude, Launch, Native};
+use crate::memory::Memory;
 use crate::util::{now, record, stamp};
 use crate::{disk, ended, sweep};
 use serde::{Deserialize, Serialize};
@@ -143,6 +144,8 @@ pub struct Runner {
     /// Sessions whose transcript githost refused for good (413: a piece over 4 MiB, which the
     /// runner never sends, or its part guard); not sent again.
     transcript_refused: Mutex<std::collections::HashSet<String>>,
+    /// In a container: the agent's memory, kept outside it. One save at a time.
+    memory: Option<Mutex<Memory>>,
 }
 
 fn quote(s: &str) -> String {
@@ -213,8 +216,70 @@ pub fn folder_for(root: &Path, login: &str) -> Res<PathBuf> {
     Ok(parts.iter().fold(root.to_path_buf(), |p, x| p.join(x)))
 }
 
+/// In a container, before anything runs: the agent's memory put back (its home folder, which holds
+/// githostd's own), and Claude Code's first-run state for an agent that's new.
+pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
+    let c = cfg.container.as_ref().ok_or("not in a container")?;
+    let person = PathBuf::from(std::env::var_os("HOME").ok_or("HOME isn't set")?);
+    if !home.starts_with(&person) {
+        return Err(format!(
+            "githostd's home {} has to be in {}, which is what's saved",
+            home.display(),
+            person.display()
+        ));
+    }
+    let skip = vec![
+        // Made again by whoever needs them.
+        person.join(".cache"),
+        person.join(".npm/_cacache"),
+        person.join(".claude/plugins/marketplaces"),
+        home.join("tmp"),
+        home.join("githostd.sock"),
+    ];
+    let store = crate::memory::Http::new(&format!("{}/disk", c.gateway), token);
+    let mut memory = Memory::new(&person, skip, Box::new(store));
+    let from = std::time::Instant::now();
+    let found = memory
+        .restore()
+        .map_err(|e| format!("putting the agent's memory back: {e}"))?;
+    eprintln!(
+        "githostd: {} ({} ms)",
+        if found {
+            "the agent's memory is back"
+        } else {
+            "a new agent: no memory yet"
+        },
+        from.elapsed().as_millis()
+    );
+    let state = crate::trust::state_file();
+    if !state.exists() {
+        if let Some(d) = state.parent() {
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&state, b"{\"hasCompletedOnboarding\":true}").map_err(|e| e.to_string())?;
+    }
+    crate::trust::trust_root(&cfg.root(home))?;
+    // Every process went with the last container, whatever the record says of them.
+    let record = home.join("state.json");
+    if let Ok(b) = std::fs::read(&record) {
+        let mut st: State =
+            serde_json::from_slice(&b).map_err(|e| format!("{}: {e}", record.display()))?;
+        for s in st.sessions.values_mut() {
+            s.state = "asleep".into();
+        }
+        crate::util::write_private(&record, &serde_json::to_vec_pretty(&st).unwrap())
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(memory)
+}
+
 impl Runner {
-    pub fn new(home: PathBuf, cfg: Config, runner_token: &str) -> Arc<Runner> {
+    pub fn new(
+        home: PathBuf,
+        cfg: Config,
+        runner_token: &str,
+        memory: Option<Memory>,
+    ) -> Arc<Runner> {
         let state: State = std::fs::read(home.join("state.json"))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
@@ -227,7 +292,7 @@ impl Runner {
             strict_mcp: cfg.strict_mcp,
             resume_repeats_flags: cfg.resume_repeats_flags,
         };
-        let api = Client::new(cfg.host(), runner_token);
+        let api = Client::new(cfg.runner_host(), runner_token);
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("githostd"));
         let git_http: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(600)))
@@ -254,6 +319,7 @@ impl Runner {
             unresumable: Mutex::default(),
             transcript_at: Mutex::default(),
             transcript_refused: Mutex::default(),
+            memory: memory.map(Mutex::new),
         })
     }
 
@@ -272,6 +338,29 @@ impl Runner {
             *saved = at;
         }
         r
+    }
+
+    /// Save the agent's memory, in a container. Called before githost hears that a session sleeps or
+    /// a job is done, because from then on the container may be stopped.
+    fn save(&self) {
+        let Some(m) = &self.memory else { return };
+        let from = std::time::Instant::now();
+        match m.lock().unwrap().save() {
+            Ok(s) if s.sent == 0 => {}
+            Ok(s) => eprintln!(
+                "githostd: saved {} of {} files, {} bytes sent, {} ms",
+                s.changed,
+                s.files,
+                s.sent,
+                from.elapsed().as_millis()
+            ),
+            // The next save takes everything this one didn't. The person sees it in the report.
+            Err(e) => {
+                let w = format!("saving the agent's memory failed: {e}");
+                eprintln!("githostd: {w}");
+                self.warnings.lock().unwrap().push(w);
+            }
+        }
     }
 
     /// The agent's lock (see `agents`).
@@ -467,12 +556,29 @@ impl Runner {
         {
             sandbox.as_object_mut().unwrap().remove("network");
         }
-        let settings = json!({
+        let mut settings = json!({
             "autoMemoryEnabled": false,
             "worktree": { "bgIsolation": "none" },
             "env": env,
             "sandbox": sandbox
         });
+        if let Some(c) = &self.cfg.container {
+            // The container is the sandbox.
+            settings["sandbox"] = json!({ "enabled": false });
+            // Everything that works on this machine or reads the web, and githost's own tools. Not
+            // Claude Code's bypass mode: that asks a person to accept a disclaimer, which isn't
+            // githost's to accept for them.
+            settings["permissions"] = json!({ "allow": [
+                "Bash", "Read", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch",
+                "mcp__githost"
+            ] });
+            // Claude Code asks the gateway, which puts the person's key in this placeholder's
+            // place. A key in the environment would wait for someone to approve it.
+            settings["apiKeyHelper"] = json!("echo githost-adds-the-key");
+            settings["env"]["ANTHROPIC_BASE_URL"] = json!(format!("{}/claude", c.gateway));
+            settings["env"]["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = json!("1");
+            settings["env"]["DISABLE_AUTOUPDATER"] = json!("1");
+        }
         let mcp = json!({
             "mcpServers": {
                 "githost": {
@@ -1100,6 +1206,7 @@ impl Runner {
                             x.state = "asleep".into();
                         }
                     });
+                    self.save();
                     let _ = self.api.state(&s.session, "asleep", None);
                     record(
                         &self.home,
@@ -1528,6 +1635,20 @@ impl Runner {
                 me.tick();
             }
         });
+        let saver = self.cfg.container.as_ref().map(|c| {
+            let (me, every) = (self.clone(), c.save_secs);
+            std::thread::spawn(move || {
+                while !me.stopping.load(Ordering::Relaxed) {
+                    for _ in 0..every * 10 {
+                        if me.stopping.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    me.save();
+                }
+            })
+        });
         println!(
             "githostd ready: {} (capacity {})",
             self.cfg.host(),
@@ -1549,6 +1670,7 @@ impl Runner {
                     let me = self.clone();
                     jobs.push(std::thread::spawn(move || {
                         let v = me.handle(&job);
+                        me.save();
                         if let Err(e) = me.api.ack(&job.id, &v) {
                             record(
                                 &me.home,
@@ -1557,7 +1679,16 @@ impl Runner {
                         }
                     }));
                 }
-                Ok(None) => backoff = 1,
+                Ok(None) => {
+                    backoff = 1;
+                    // Nothing to do, and nothing came while it waited: the container can go.
+                    if self.cfg.container.is_some()
+                        && self.running() == 0
+                        && jobs.iter().all(|j| j.is_finished())
+                    {
+                        break;
+                    }
+                }
                 Err(e) => {
                     record(&self.home, json!({ "warning": format!("take: {e}") }));
                     for _ in 0..backoff * 10 {
@@ -1570,16 +1701,21 @@ impl Runner {
                 }
             }
         }
+        let idle = !self.stopping.swap(true, Ordering::Relaxed);
         for j in jobs {
             let _ = j.join();
         }
         let _ = ticker.join();
+        if let Some(saver) = saver {
+            let _ = saver.join();
+        }
+        self.save();
         if !crate::helper::is_tcp(&self.helper_addr()) {
             let _ = std::fs::remove_file(self.helper_addr());
         }
         record(
             &self.home,
-            json!({ "stopped": "signal", "sessions_left_running": self.running() }),
+            json!({ "stopped": if idle { "idle" } else { "signal" }, "sessions_left_running": self.running() }),
         );
         Ok(())
     }

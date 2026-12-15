@@ -418,6 +418,13 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/archived-refs?ref=refs/heads/topic",
     undefined,
   ],
+  [
+    "DELETE",
+    R_ + "/archived-refs",
+    PIN_ +
+      "/archived-refs?archive=refs/archive/heads/topic/19700101T000000Z-41",
+    undefined,
+  ],
   ["DELETE", R_ + "/git/refs/:ref", PIN_ + "/git/refs/heads/topic", undefined],
   [
     "POST",
@@ -3326,6 +3333,8 @@ describe("each route's subrequest bound", () => {
         3 + Invitations.BOUNDS.declineReceivedInvitation,
       "GET /api/v3/repos/:owner/:repo/archived-refs":
         3 + Archived.BOUNDS.archivedRefs,
+      "DELETE /api/v3/repos/:owner/:repo/archived-refs":
+        3 + Archived.BOUNDS.removeArchived,
       "POST /api/v3/repos/:owner/:repo/archived-refs/restore":
         3 + Archived.BOUNDS.restoreArchived,
       "DELETE /api/v3/repos/:owner/:repo/git/refs/:ref":

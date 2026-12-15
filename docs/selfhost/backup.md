@@ -114,7 +114,7 @@ Account ids are the new instance's own. Names are what carries over (see "Author
 In order, from the least to the most drastic:
 
 1. **A bad upgrade.** Roll back the Workers: `npx wrangler rollback` for the gateway and the web Worker. This is safe back to the release you upgraded from, because every release's migrations leave data the previous release can still serve ([Upgrading](upgrading.md#if-an-upgrade-goes-wrong)). Older code ignores migrations it doesn't know and serves the state anyway. It isn't safe two releases back, and Cloudflare refuses a rollback across a change to the Durable Object classes themselves. A release's notes say when it has one.
-2. **A branch or tag force-pushed or deleted by mistake.** Nothing is lost for 90 days. githost keeps every tip a force push or a deletion replaces. Anyone who can read the repository can list them, and anyone who may push the ref can put one back, as a new branch or over the old one ([Archived refs](../api/archived-refs.md)):
+2. **A branch or tag force-pushed or deleted by mistake.** Nothing is lost for 90 days. githost keeps every tip a force push or a deletion replaces. Anyone who can write to the repository can list them, and anyone who may push the ref can put one back, as a new branch or over the old one ([Archived refs](../api/archived-refs.md)):
 
    ```sh
    curl -H "Authorization: Bearer $GITHOST_TOKEN" \

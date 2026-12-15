@@ -554,6 +554,11 @@ function askExpireKept(sql: SqlStorage, before: number, now: number): number {
   return sql.exec<{ n: number }>("SELECT count(*) AS n FROM kept_tips").one().n;
 }
 
+/** Forget one kept tip now. The expiry pass, if armed for it, finds it gone. */
+function deleteKept(sql: SqlStorage, seq: number): void {
+  sql.exec("DELETE FROM kept_tips WHERE seq = ? RETURNING seq", seq).toArray();
+}
+
 /** When the expiry pass is next due, or undefined when it's disarmed. */
 function selectKeptExpiryDue(sql: SqlStorage): number | undefined {
   return sql
@@ -613,6 +618,7 @@ export {
   countRefs as count,
   selectFacts,
   applyRefCommands as apply,
+  deleteKept,
   selectRefLog as selectLog,
   selectAcceptanceLog,
   lastLogSeq,

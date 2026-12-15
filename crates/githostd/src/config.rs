@@ -56,6 +56,20 @@ pub struct Config {
     /// this long, is stopped and becomes asleep (its conversation kept; a wake resumes it). 0
     /// leaves it to the harness, which ends a finished background session after an hour.
     pub idle_sleep_secs: u64,
+    /// Running in a container githost started for one agent (`githostd container`). The container
+    /// is the boundary, so sessions have no sandbox of their own and aren't asked for permissions;
+    /// the agent's memory is saved outside; and githostd exits when there's nothing to do.
+    pub container: Option<Container>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Container {
+    /// Where everything goes that needs something the container mustn't hold: the runner protocol
+    /// (`/api/runner`), Claude's API (`/claude`) and the saved memory (`/disk`). githost answers it
+    /// outside the container and adds the credential each needs.
+    pub gateway: String,
+    /// Seconds between saves of the memory while the agent works.
+    pub save_secs: u64,
 }
 
 impl Default for Config {
@@ -80,6 +94,7 @@ impl Default for Config {
             report_secs: 300,
             wake_check_secs: 60,
             idle_sleep_secs: 300,
+            container: None,
         }
     }
 }
@@ -105,6 +120,45 @@ impl Config {
         self.helper
             .clone()
             .unwrap_or_else(|| home.join("githostd.sock").display().to_string())
+    }
+
+    /// In a container, from the environment githost starts it with: `GITHOST_URL` (its public
+    /// address) and `GITHOST_GATEWAY`.
+    pub fn in_container(env: impl Fn(&str) -> Option<String>) -> Result<Config, String> {
+        let need = |k: &str| {
+            env(k).filter(|v| !v.is_empty()).ok_or_else(|| {
+                format!("{k} isn't set: githost sets it when it starts the container")
+            })
+        };
+        let secs = |k: &str, d: u64| match env(k).filter(|v| !v.is_empty()) {
+            Some(v) => v
+                .parse()
+                .map_err(|_| format!("{k} takes a number of seconds")),
+            None => Ok(d),
+        };
+        Ok(Config {
+            host: need("GITHOST_URL")?,
+            capacity: 1,
+            plugin_dir: Some(need("GITHOSTD_PLUGIN_DIR")?.into()),
+            // Nobody is there to ask. What the agent may use is listed in its settings (runner.rs
+            // `files`); anything else is refused, not asked for.
+            permission_mode: Some("dontAsk".into()),
+            // The disk is the container's own, small, and gone when it sleeps.
+            min_free_bytes: 256 << 20,
+            tick_secs: secs("GITHOSTD_TICK_SECS", 5)?,
+            // A waiting container is paid for, and a wake takes seconds.
+            idle_sleep_secs: secs("GITHOSTD_IDLE_SECS", 120)?,
+            container: Some(Container {
+                gateway: need("GITHOST_GATEWAY")?.trim_end_matches('/').into(),
+                save_secs: secs("GITHOSTD_SAVE_SECS", 60)?,
+            }),
+            ..Config::default()
+        })
+    }
+
+    /// Where the runner protocol is spoken.
+    pub fn runner_host(&self) -> &str {
+        self.container.as_ref().map_or(self.host(), |c| &c.gateway)
     }
 
     pub fn host(&self) -> &str {
