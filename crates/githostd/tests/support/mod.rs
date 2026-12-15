@@ -4,7 +4,7 @@
 //! queue of jobs that records every call. Only tests run git; githostd never does in ended work.
 #![allow(dead_code)]
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -68,6 +68,10 @@ pub struct State {
     pub handed: BTreeMap<String, serde_json::Value>,
     /// Sessions as githost has them: session → {session, agent, state, native_id}.
     pub sessions: BTreeMap<String, serde_json::Value>,
+    /// Repositories (`<name>.git`) whose git requests wait until released: a slow clone.
+    pub holds: BTreeSet<String>,
+    /// Git requests waiting on a hold now.
+    pub held: usize,
 }
 
 pub struct Fake {
@@ -153,6 +157,43 @@ impl Fake {
             .unwrap()
             .tokens
             .insert(login.into(), token.into());
+    }
+
+    /// Hold every git request to `<name>.git` until `release`.
+    pub fn hold(&self, name: &str) {
+        self.state
+            .0
+            .lock()
+            .unwrap()
+            .holds
+            .insert(format!("{name}.git"));
+    }
+
+    /// Also from a test's guard while it panics: a failed wait may have poisoned the lock.
+    pub fn release(&self, name: &str) {
+        let (m, cv) = &*self.state;
+        m.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .holds
+            .remove(&format!("{name}.git"));
+        cv.notify_all();
+    }
+
+    /// Git requests waiting on a hold now.
+    pub fn held(&self) -> usize {
+        self.state.0.lock().unwrap().held
+    }
+
+    /// Wait until a git request is waiting on a hold.
+    pub fn wait_held(&self, secs: u64) {
+        let (m, cv) = &*self.state;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+        let mut g = m.lock().unwrap();
+        while g.held == 0 {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            assert!(!left.is_zero(), "no git request reached the hold");
+            g = cv.wait_timeout(g, left).unwrap().0;
+        }
     }
 
     pub fn push_job(&self, job: serde_json::Value) {
@@ -413,6 +454,18 @@ fn handle(
     let bare = repos.join(repo);
     if !bare.is_dir() {
         return respond(rq, 404, "text/plain", vec![]);
+    }
+    {
+        let (m, cv) = &**st;
+        let mut g = m.lock().unwrap();
+        if g.holds.contains(repo) {
+            g.held += 1;
+            cv.notify_all();
+            while g.holds.contains(repo) {
+                g = cv.wait(g).unwrap();
+            }
+            g.held -= 1;
+        }
     }
     let service = if op == "info/refs" {
         query.strip_prefix("service=").unwrap_or("").to_string()
