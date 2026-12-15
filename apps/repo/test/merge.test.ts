@@ -813,10 +813,28 @@ describe("merge: auto-merge", () => {
     ]);
     // A list row: rolled up, and its failing checks named, required first.
     expect(out.failedRow).toEqual([
-      { state: "failure", failing: [{ context: "ci/test", required: true }] },
+      { state: "failure", failing: [
+          {
+            context: "ci/test",
+            required: true,
+            checkId: expect.any(Number),
+            runId: null,
+            url: null,
+          },
+        ],
+      },
     ]);
     expect(out.passedRow).toEqual([
-      { state: "failure", failing: [{ context: "lint", required: false }] },
+      { state: "failure", failing: [
+          {
+            context: "lint",
+            required: false,
+            checkId: expect.any(Number),
+            runId: null,
+            url: null,
+          },
+        ],
+      },
     ]);
   });
 

@@ -2,6 +2,7 @@
 // sections draw it. Nothing here asks for more.
 import type { Kind, Mergeable, Review, ReviewState } from "../api";
 import type { ReviewRow } from "../reviews/read";
+import { webUrl } from "../web-url.ts";
 
 /** An open pull request as Home's sections draw it. */
 export interface HomeRow {
@@ -56,17 +57,6 @@ const MERGEABLE: Record<"clean" | "conflicting" | "unknown", Mergeable> = {
   conflicting: "conflict",
   unknown: "unknown",
 };
-
-/** A check's URL as a link may carry it: http(s) only (a CI names it, so never javascript:). */
-function webUrl(url: string | null): string | null {
-  if (url === null) return null;
-  try {
-    const u = new URL(url);
-    return u.protocol === "https:" || u.protocol === "http:" ? u.href : null;
-  } catch {
-    return null;
-  }
-}
 
 /** An open pull request's entry as Home draws it; null for an issue. */
 export function homeRow(r: ReviewRow): HomeRow | null {

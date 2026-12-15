@@ -88,7 +88,7 @@ const MAX_ROW_FAILING = 10;
  * Each listed pull's checks at its head: the rolled-up state of every check run and status
  * (CiSql.commitStates, two index ranges a commit), and the failing ones, required first, each
  * marked. One protection read for the page, then per pull one probe per required context and two
- * index walks: bounded by the page and the rule, never by how many reported.
+ * index walks, and two probes per failing check named: bounded by the page and the rule, never by how many reported.
  */
 function listedChecks(
   sql: SqlStorage,
@@ -115,7 +115,15 @@ function listedChecks(
     )
       .filter((c) => c.state === "failure")
       .slice(0, MAX_ROW_FAILING)
-      .map((c) => ({ context: c.context, required: required.has(c.context) }));
+      .map((c) => ({
+        context: c.context,
+        required: required.has(c.context),
+        ...(CiSql.failingReports(sql, p.headOid, c.context)[0] ?? {
+          checkId: null,
+          runId: null,
+          url: null,
+        }),
+      }));
     return {
       state:
         rolled === undefined || rolled.state === null

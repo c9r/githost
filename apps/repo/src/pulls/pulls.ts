@@ -185,10 +185,16 @@ interface PullListedChecks {
   readonly failing: readonly PullFailingCheck[];
 }
 
-/** A failing check a list row names: its context, and whether the base's rule requires it. */
+/**
+ * A failing check a list row names: its context, whether the base's rule requires it, and what to
+ * link it to: its check run (and a job's run), or a status's target URL.
+ */
 interface PullFailingCheck {
   readonly context: string;
   readonly required: boolean;
+  readonly checkId: number | null;
+  readonly runId: number | null;
+  readonly url: string | null;
 }
 
 /** The whole pull: its stored part, and its auto-merge and queue entry (the merge aspect's). */
