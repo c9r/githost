@@ -950,6 +950,132 @@ describe("a member who left an organization", () => {
   });
 });
 
+describe("an organization's agents whose creator leaves", () => {
+  async function leave(at: number): Promise<void> {
+    const left = await stubOf("org").fetch("https://auth/agents/member-left", {
+      method: "POST",
+      headers: {
+        Authorization:
+          "Bearer " +
+          (await serviceSeal("auth", "member-left", { for: ACCOUNTS.person })),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ memberId: ACCOUNTS.person, at }),
+    });
+    expect(left.status).toBe(204);
+    await runDurableObjectAlarm(stubOf("org"));
+  }
+
+  it("are stopped, with the agents those made, until one is adopted; its owners are told once", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    for (const account of ["org", "stranger"] as const)
+      expect((await construct(account)).status).toBe(201);
+    await setMembers("org", ["person", "stranger"], []);
+    const make = async (as: "person" | "stranger", name: string) => {
+      const made = await call(stubOf("org"), as, "POST", "/agents", {
+        name,
+        displayName: null,
+        budget: null,
+        grant: null,
+      });
+      const id = field(made.body, "agent", "accountId");
+      if (typeof id !== "number") throw new Error("no agent");
+      return { id, token: String(field(made.body, "token", "token")) };
+    };
+    const lead = await make("person", "lead");
+    await make("stranger", "theirs");
+    // The lead makes one below it.
+    const verified = await agentStub(lead.id).fetch("https://auth/verify", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + lead.token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ aud: ["auth"], rid: "t", meter: null }),
+    });
+    const seal = field(await verified.json<unknown>(), "seal");
+    const below = await stubOf("org").fetch("https://auth/agents", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + String(seal),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        name: "worker",
+        displayName: null,
+        budget: null,
+        grant: {
+          scopes: { contents: "read" },
+          repos: "all",
+          refs: null,
+          paths: null,
+          expiresAt: null,
+        },
+      }),
+    });
+    const workerId = field(await below.json<unknown>(), "agent", "accountId");
+    if (typeof workerId !== "number") throw new Error("no worker");
+
+    const stopped = async (): Promise<unknown> => {
+      const list = await call(stubOf("org"), "stranger", "GET", "/agents");
+      const agents = field(list.body, "agents");
+      return Array.isArray(agents)
+        ? agents
+            .filter((a: unknown) => field(a, "creatorLeft") === true)
+            .map((a: unknown) => field(a, "key", "name"))
+        : undefined;
+    };
+    const tree = async (id: number): Promise<unknown> =>
+      field(
+        (await call(agentStub(id), "stranger", "GET", "/tree")).body,
+        "stopped",
+      );
+    const notices = async (): Promise<unknown> => {
+      const list = await call(stubOf("org"), "stranger", "GET", "/notices");
+      const rows = field(list.body, "notices");
+      return Array.isArray(rows)
+        ? rows.map((n: unknown) => [field(n, "title"), field(n, "url")])
+        : undefined;
+    };
+    expect(await stopped()).toEqual([]);
+    expect(await tree(workerId)).toBeNull();
+
+    await setMembers("org", ["stranger"], []);
+    await leave(1_000);
+    expect(await stopped()).toEqual(["lead", "worker"]);
+    const why = { reason: "creator_left", orgId: ACCOUNTS.org };
+    expect([await tree(lead.id), await tree(workerId)]).toEqual([why, why]);
+    const org = "octo-org";
+    const told = [
+      [
+        "mona" +
+          ` left ${org}, so 2 agents there stopped: ${org}/lead, ${org}/worker. An owner can adopt them to start them again.`,
+        `/orgs/${org}/agents`,
+      ],
+    ];
+    expect(await notices()).toEqual(told);
+    await leave(1_000);
+    expect(await notices()).toEqual(told);
+
+    // An owner adopts the lead: it works again, and the one it made with it.
+    const adopted = await call(
+      agentStub(lead.id),
+      "stranger",
+      "PUT",
+      "/creator",
+      { creatorId: ACCOUNTS.stranger },
+    );
+    expect(adopted.status).toBeLessThan(300);
+    for (const id of [lead.id, lead.id, workerId, ACCOUNTS.org])
+      await runDurableObjectAlarm(agentStub(id));
+    expect([await tree(lead.id), await tree(workerId)]).toEqual([null, null]);
+    expect(await stopped()).toEqual([]);
+    // Nobody's agent stops when someone who headed none leaves.
+    await leave(2_000);
+    expect(await notices()).toEqual(told);
+  });
+});
+
 describe("an organization's agent's rate caps", () => {
   it("are its org's owners' to set, and not a member's who made it", async () => {
     await makeWorld(AGENTS_FIXTURES.create);

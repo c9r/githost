@@ -1,5 +1,6 @@
 // The agents aspect's DO SQL: AgentGrant, one row at an agent's object, by primary key.
 import type { SqlStorage } from "@cloudflare/workers-types";
+import { MAX_CLAIMS_CHAIN } from "@githost/lib/claims";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/agents/0001-initial.sql";
 import migration0002 from "../../migrations/agents/0002-owned.sql";
@@ -432,7 +433,57 @@ function ownedIdsAfter(
     .map((r) => r.accountId);
 }
 
+/**
+ * The account heading each of these agents' chains: its creator, or its creator's, up through this
+ * owner's agents to the first that isn't one. An agent whose creator this owner doesn't hold is left
+ * out. Bounded by the deepest chain (MAX_CLAIMS_CHAIN).
+ */
+function selectHeads(
+  sql: SqlStorage,
+  ids: readonly number[],
+): ReadonlyMap<number, number> {
+  const rows = sql
+    .exec<{ id: number; headId: number }>(
+      "WITH RECURSIVE Up (id, headId, depth) AS (" +
+        "SELECT accountId, creatorId, 1 FROM OwnedAgent WHERE accountId IN (SELECT value FROM json_each(?)) " +
+        "UNION ALL SELECT Up.id, o.creatorId, Up.depth + 1 FROM Up JOIN OwnedAgent o ON o.accountId = Up.headId " +
+        "WHERE Up.depth < ?) " +
+        "SELECT id, headId FROM Up WHERE headId NOT IN (SELECT accountId FROM OwnedAgent)",
+      JSON.stringify(ids),
+      MAX_CLAIMS_CHAIN,
+    )
+    .toArray();
+  return new Map(rows.map((r) => [r.id, r.headId]));
+}
+
+/**
+ * The live agents whose chains `headId` heads, nearest first, then by name: `limit` of their names,
+ * and how many there are.
+ */
+function selectHeadedBy(
+  sql: SqlStorage,
+  headId: number,
+  limit: number,
+): { readonly names: readonly string[]; readonly total: number } {
+  const rows = sql
+    .exec<{ name: string; total: number }>(
+      "WITH RECURSIVE Down (id, depth) AS (" +
+        "SELECT accountId, 1 FROM OwnedAgent WHERE creatorId = ? AND retiredAt IS NULL AND made = 1 " +
+        "UNION ALL SELECT o.accountId, Down.depth + 1 FROM Down JOIN OwnedAgent o ON o.creatorId = Down.id " +
+        "AND o.retiredAt IS NULL AND o.made = 1 WHERE Down.depth < ?) " +
+        "SELECT o.name, count(*) OVER () AS total FROM Down JOIN OwnedAgent o ON o.accountId = Down.id " +
+        "WHERE o.revokedAt IS NULL ORDER BY Down.depth, o.nameLc LIMIT ?",
+      headId,
+      MAX_CLAIMS_CHAIN,
+      limit,
+    )
+    .toArray();
+  return { names: rows.map((r) => r.name), total: rows[0]?.total ?? 0 };
+}
+
 export {
+  selectHeads,
+  selectHeadedBy,
   retiredNameHeld,
   agentsMigrations as migrations,
   putMemberLeft,

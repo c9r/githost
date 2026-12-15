@@ -144,7 +144,7 @@ interface AgentsListed {
   readonly createdAt: number;
   /** Who made it: a person, or another of this owner's agents. */
   readonly creatorId: number | null;
-  /** An org's agent whose creator is no longer a member (whichMembers). */
+  /** An org's agent that's stopped, as TreeStopped: the person its chain starts from is no longer a member. */
   readonly creatorLeft: boolean;
   readonly session: Session.Compact;
   readonly usage: Session.Listed | null;
@@ -188,7 +188,11 @@ type TreeCascade =
       readonly revoked: number;
     };
 
-/** Why an agent is stopped: an organization's agent whose creator left it, until it's adopted. */
+/**
+ * Why an agent is stopped: an organization's agent does at most what each of its chain may there, so
+ * when the person its chain starts from leaves, it can do nothing, until an owner adopts it or they
+ * rejoin. Asked of the organization's Tenant each time, never kept.
+ */
 interface TreeStopped {
   readonly reason: "creator_left";
   readonly orgId: number;
