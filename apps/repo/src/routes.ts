@@ -4,11 +4,13 @@
 // contract test holds it under the production limit.
 
 import type { Consumer, Route } from "./route-types";
+import { INBOX_ROUTES } from "./inbox/inbox-routes";
 import { TENANT_ROUTES } from "./tenant/tenant-routes";
 
 /** Each Domain's object routes, by the class that serves them. */
 const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
   TenantDomain: TENANT_ROUTES,
+  InboxDomain: INBOX_ROUTES,
 };
 
 /** The Worker's service-scope routes (no Domain entered). */
