@@ -27,7 +27,7 @@ README has the commands.
 
 ## The other pages here
 
-These describe the system as it was before the split. Each says at its top what that means for it.
+Some of these still describe githost as it was before the split. Those say so at the top.
 
 - [Sign-in](signin.md): GitHub, Google or your organization's provider.
 - [Upgrading](upgrading.md): how githost's storage changes from one release to the next.
