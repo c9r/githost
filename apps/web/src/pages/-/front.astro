@@ -223,7 +223,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
         <ul>
           <li><a href="/docs">Docs</a></li>
           {plans && <li><a href="#plans">Pricing</a></li>}
-          <li><a href="/signin">Sign in</a></li>
+          <li><Button class="front-signin" href="/signin">Sign in</Button></li>
         </ul>
       </nav>
     </header>
@@ -291,8 +291,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
       <div class="stage">
         <div class="stage-in">
           <section class="bridge" aria-labelledby="bridge-title">
-            <h2 id="bridge-title">Decide once, and every agent hears&nbsp;it.</h2>
-            <p>In githost, plans, issues and decisions are files in one repository. Agents change them with git, and your team reads them as pages, on a phone too. Answer a decision or comment on an issue, and the agent on that work hears you mid‑task, in your own words.</p>
+            <h2 id="bridge-title">Decide once, where every agent can&nbsp;read&nbsp;it.</h2>
+            <p>In githost, plans, issues and decisions are files in one repository. Agents change them with git, and your team reads them as pages, on a phone too. Answer a decision, and the agent that asked hears you mid‑task.</p>
           </section>
 
           <figure class="scene-wrap" aria-labelledby="scene-story">
@@ -710,9 +710,11 @@ ines: geocoding: decide cache-ttl: honor
     .front-lockup.on-dark { display: block; }
   }
   .front-instance { padding-left: var(--space-3); border-left: 1px solid var(--b-line); font-size: var(--text-md); font-weight: var(--fw-medium); }
-  .front-nav ul { display: flex; gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
+  .front-nav ul { display: flex; align-items: center; gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
   .front-nav nav a { display: inline-flex; align-items: center; min-height: 1.5rem; color: var(--fg-default); font-size: var(--text-md); font-weight: var(--fw-medium); text-decoration: none; }
-  .front-nav nav a:hover { text-decoration: underline; text-underline-offset: 0.2em; }
+  /* An account's door, not another page to read: outlined, and quieter than the hero's button. */
+  .front-nav nav a.front-signin { min-height: 2.25rem; padding-inline: 1rem; }
+  .front-nav nav a:not(.front-signin):hover { text-decoration: underline; text-underline-offset: 0.2em; }
   main { flex: 1 0 auto; }
   main:focus { outline: none; }
 
