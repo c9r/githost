@@ -368,6 +368,9 @@ describe("record: writes", () => {
         project: "",
         state: null,
         is: null,
+        label: null,
+        assignee: null,
+        author: null,
         after: "",
         limit: 30,
       });
@@ -869,6 +872,9 @@ describe("record: writes", () => {
           project: "",
           state: null,
           is: null,
+          label: null,
+          assignee: null,
+          author: null,
           after: "",
           limit: 30,
         }).items.find((f) => f.path === path)?.state;
