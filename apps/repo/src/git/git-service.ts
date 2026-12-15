@@ -228,10 +228,18 @@ async function postReceive(
   if ("report" in started)
     return answer([line({ report: inOrder(head.commands, started.report) })]);
   const s = started.started;
-  const engineAnswer = await engine.domain.receivePack(
-    { EngineDomain: env.EngineDomain },
-    s.engine,
+  // Held to progress, not to a total time (main's push-deadline.ts): each chunk the engine takes
+  // re-arms the watch, and once the body has all gone the engine has the same time again to
+  // answer. One that stops taking the body or never answers ends the push, and no ref moves.
+  const engineAnswer = await watched(
     rest,
+    (body) =>
+      engine.domain.receivePack(
+        { EngineDomain: env.EngineDomain },
+        s.engine,
+        body,
+      ),
+    ENGINE_STALL_MS,
   );
   const committed = await (
     await call("commit", {
@@ -241,7 +249,10 @@ async function postReceive(
       refused: s.refused,
       bypass: s.bypass,
       scopes: s.scopes,
-      outcome: outcomeOf(engineAnswer),
+      outcome:
+        engineAnswer === STALLED
+          ? { kind: "stalled", error: PUSH_STALLED }
+          : outcomeOf(engineAnswer),
       session,
     })
   ).json<{ report: Report }>();
@@ -262,6 +273,60 @@ function pushSession(
   if (named === undefined) return null;
   const v = validateSession(named);
   return v.ok ? v.href : { error: "session: " + sessionError(v.reason) };
+}
+
+/** How long a push's engine call may go without taking a body chunk or answering. */
+const ENGINE_STALL_MS = 10 * 60_000;
+
+/** A push whose engine call made no progress: what git prints. */
+const PUSH_STALLED =
+  "githost: the push made no progress in githost's engine for 10 minutes and was stopped; nothing was changed";
+
+const STALLED = Symbol("stalled");
+
+/**
+ * `call` with `body` passed through a watch: abandoned once `stallMs` pass with no chunk of the
+ * body taken and no answer, its body cancelled. → its answer, or STALLED.
+ */
+async function watched<T>(
+  body: ReadableStream<Uint8Array>,
+  call: (body: ReadableStream<Uint8Array>) => Promise<T>,
+  stallMs: number,
+): Promise<T | typeof STALLED> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stalled = (): void => {};
+  const stall = new Promise<typeof STALLED>((resolve) => {
+    stalled = () => resolve(STALLED);
+  });
+  const arm = (): void => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = setTimeout(stalled, stallMs);
+  };
+  let stop = (_reason: Error): void => {};
+  const passed = body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      start(c) {
+        stop = (reason) => c.error(reason);
+      },
+      transform(chunk, c) {
+        arm();
+        c.enqueue(chunk);
+      },
+      // The body has all gone: the engine has the stall time again to answer.
+      flush() {
+        arm();
+      },
+    }),
+  );
+  arm();
+  try {
+    const got = await Promise.race([call(passed), stall]);
+    // Abandoned: the passed body errors, which cancels its source, so the engine's call ends too.
+    if (got === STALLED) stop(new Error("push stalled"));
+    return got;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 /** What commit reads of the engine's answer. */
@@ -406,4 +471,6 @@ async function readJson(request: Request): Promise<unknown> {
   }
 }
 
-export { routeGitService, changedOf, outcomeOf };
+export {
+  watched,
+  STALLED, routeGitService, changedOf, outcomeOf };
