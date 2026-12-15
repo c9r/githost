@@ -28,6 +28,18 @@ export function iso(ms: number): string {
 export function absolute(ms: number): string {
   return new Date(ms).toISOString().replace("T", " ").slice(0, 16) + " UTC";
 }
+/** A moment as people read it, in UTC: "Nov 24, 2026, 11:00 UTC", the year always (it's hover
+ * text, read without the page's context). */
+export function moment(ms: number): string {
+  const d = new Date(ms);
+  const day = d.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  return `${day}, ${d.toISOString().slice(11, 16)} UTC`;
+}
 /** A date written out, in American English: "December 3, 2026" (UTC). The locale is explicit so a
  * runtime's default can't change it. */
 export function longDate(ms: number): string {
