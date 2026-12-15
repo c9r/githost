@@ -516,6 +516,12 @@ void describe("server rendering", () => {
     assert.match(closed, /href="\/acceptance\/atlas\/issues\/4"/);
     const byAgent = await get("?assignee=ada%2Fbuilder-1");
     assert.match(byAgent, /href="\/acceptance\/atlas\/issues\/5"/);
+    // More people than one directory lookup takes: one batch names them all, the unknown by id.
+    const crowd = await fetch(`${base}/acceptance/atlas/issues?label=crowd`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(crowd.status, 200);
+    assert.match(await crowd.text(), /Crowd 59/);
     const byNoOne = await get("?assignee=nobody-here");
     assert.doesNotMatch(byNoOne, /href="\/acceptance\/atlas\/issues\/5"/);
   });

@@ -1,7 +1,9 @@
 // The shared conversation forms' writes (lib/collab-forms.ts IssueWrites) on repo's issues client,
 // with the viewer's seal. A write resolves the people it names (assignees, a body's @mentions) to
-// account ids in one directory batch, then makes one call to repo. Bounded: at most 2 subrequests
-// for each write, and close or reopen with a comment makes two writes.
+// account ids in one directory batch, then makes one call to repo: at most 2 subrequests for each
+// write. Close or reopen with a comment makes two writes, so 4. A body's mentions are capped by
+// rest's candidates (MAX_MENTIONS, MAX_SLASHED), and assignees at repo's 10, so a lookup never
+// passes the directory's MAX_LOOKUP.
 
 import { candidates } from "@githost/rest/bodies";
 import { HttpError } from "@githost/lib/http-error";
@@ -10,6 +12,9 @@ import type * as Issues from "@githost/repo/issues";
 import type { IssueUpdate, IssueWrites, ReactTarget } from "../collab-forms";
 import type { Services } from "../services/request";
 import { accountIds, onRepo } from "./collab";
+
+/** Repo's cap on one issue's assignees (GitHub's). */
+const MAX_ASSIGNEES = 10;
 
 const refused = (message: string): HttpError =>
   new HttpError({ status: 422, type: "contract", message });
@@ -45,14 +50,19 @@ export function repoIssueWrites(
     },
     async update(u: IssueUpdate) {
       const logins = u.assignees ?? [];
+      if (logins.length > MAX_ASSIGNEES)
+        throw refused(`At most ${MAX_ASSIGNEES} people can be assigned`);
+      const named =
+        u.body === undefined ? [] : candidates(u.body, repo.full).logins;
+      const asked = [...new Set([...logins, ...named])];
       const ids =
-        logins.length === 0
+        asked.length === 0
           ? new Map<string, number>()
-          : await accountIds(s, logins);
+          : await accountIds(s, asked);
       const missing = logins.filter((l) => !ids.has(l.toLowerCase()));
       if (missing.length > 0)
         throw refused(`No one goes by ${missing.join(", ")}`);
-      const mentioned = u.body === undefined ? [] : await mentions(u.body);
+      const mentioned = named.flatMap((l) => ids.get(l.toLowerCase()) ?? []);
       const patch: Issues.Patch & IssuesClient.Mentions = {
         ...(u.title === undefined ? {} : { title: u.title }),
         ...(u.body === undefined ? {} : { body: u.body, mentions: mentioned }),

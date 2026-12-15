@@ -72,6 +72,13 @@ export const GAPS = {
     closes:
       "plat-git (Tenant's collaborators of a repository; then the directory's assignable)",
   },
+  "cross-repo-titles": {
+    missing:
+      "the title and state of an issue or pull request in another repository that mentions this one",
+    meanwhile: "the mention reads as owner/name#n, with no title",
+    closes:
+      "collab-port (Issues.Source's title for another repository's source)",
+  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }
