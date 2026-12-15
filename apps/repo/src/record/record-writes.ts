@@ -395,8 +395,17 @@ async function editIssue(
 ): Promise<Record_.Written> {
   const { context } = access;
   const row = RecordSql.selectFileRow(context.sql, "record_files", input.path);
-  if (row === undefined || row.kind !== "issue")
-    fail(404, "not-found", `no issue file at ${input.path}`);
+  if (row === undefined || (row.kind !== "issue" && row.kind !== "comment"))
+    fail(404, "not-found", `no issue or comment file at ${input.path}`);
+  // A comment file is its text alone: only its body changes.
+  const comment = row.kind === "comment";
+  if (
+    comment &&
+    (input.state !== undefined ||
+      input.assignees !== undefined ||
+      input.labels !== undefined)
+  )
+    fail(422, "validation", "a comment file has only a body to change");
   const caller = await callerOf(context, answer);
   const current = await readText(access, answer, input.path);
   if (current.oid !== input.base)
@@ -405,14 +414,29 @@ async function editIssue(
       "conflict",
       `${input.path} changed since it was read (its blob is ${current.oid})`,
     );
+  // The state under the issue's schema's own key, as a new issue writes it.
+  const stateKey = comment
+    ? "state"
+    : RecordSchema.effectiveSchema(
+        context.sql,
+        row.project,
+        issuesFolder(context),
+      ).state.key;
   const set: Record<string, string | string[] | undefined> = {};
   for (const k of ["state", "assignees", "labels"] as const) {
     const v = input[k];
     if (v !== undefined)
-      set[k] = v === null ? undefined : typeof v === "string" ? v : [...v];
+      set[k === "state" ? stateKey : k] =
+        v === null ? undefined : typeof v === "string" ? v : [...v];
   }
-  let text = RecordText.withFront(current.text, set);
-  if (input.body !== undefined) {
+  let text = comment ? current.text : RecordText.withFront(current.text, set);
+  if (comment) {
+    if (input.body !== undefined) {
+      if (input.body.trim() === "")
+        fail(422, "validation", "a comment needs a body: delete it instead");
+      text = RecordText.commentText(input.body);
+    }
+  } else if (input.body !== undefined) {
     const front = RecordText.frontOf(text);
     const head = text.slice(0, front?.end ?? 0);
     const rest = text.slice(front?.end ?? 0);
@@ -422,7 +446,7 @@ async function editIssue(
   }
   if (text.length > TEXT_MAX)
     fail(422, "validation", "the file would be over 64 KiB");
-  const message = `Update ${row.title}`;
+  const message = comment ? "Edit a comment" : `Update ${row.title}`;
   const committed = await commit(access, answer, message, [
     { path: input.path, content: encoder.encode(text), base: input.base },
   ]);
@@ -435,7 +459,8 @@ async function editIssue(
       {
         path: input.path,
         project: row.project,
-        kind: "issue",
+        kind: row.kind,
+        ...(row.issue === null ? {} : { issue: row.issue }),
         text,
         added: false,
       },

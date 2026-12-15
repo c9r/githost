@@ -405,6 +405,117 @@ describe("record: writes", () => {
     );
   });
 
+  it("edits a comment file's body only, and an issue's state under its schema's key", async () => {
+    const schemaBody =
+      "type: object\nx-githost:\n  state: stage\nproperties:\n  stage:\n    enum: [todo, doing, done]\n";
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [
+        first(A, {
+          sig: "sig-1",
+          built_from: A,
+          sources: {},
+          at: SECOND,
+          files: [
+            {
+              path: "issues/schema.yaml",
+              project: "",
+              kind: "issue_schema",
+              title: "",
+              front: {},
+              body: schemaBody,
+              body_truncated: false,
+            },
+          ],
+          mode: "page",
+          next: null,
+          truncated: false,
+        }),
+      ],
+      calls: [],
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const issue = await RecordWrites.openIssue(
+        access,
+        owner(),
+        {
+          project: "",
+          title: "Wrap the header",
+          body: "",
+          state: "doing",
+          parent: null,
+          assignees: [],
+          labels: [],
+        },
+        T0 + 2_000,
+      );
+      const written = RecordText.issueText("Wrap the header", "", {
+        stage: "doing",
+      });
+      await keep(fake, issue.path, written);
+      const closed = await RecordWrites.editIssue(
+        access,
+        owner(),
+        {
+          path: issue.path,
+          base: fake.files.get(issue.path)?.oid ?? "",
+          state: "done",
+        },
+        T0 + 2_100,
+      );
+      const said = await RecordWrites.comment(
+        access,
+        owner(),
+        { issue: issue.path, body: "First.", mentions: [], reach: new Map() },
+        T0 + 2_200,
+      );
+      await keep(fake, said.path, RecordText.commentText("First."));
+      const base = fake.files.get(said.path)?.oid ?? "";
+      const notState = await refused(
+        RecordWrites.editIssue(
+          access,
+          owner(),
+          { path: said.path, base, state: "done" },
+          T0 + 2_300,
+        ),
+      );
+      const empty = await refused(
+        RecordWrites.editIssue(
+          access,
+          owner(),
+          { path: said.path, base, body: "  " },
+          T0 + 2_300,
+        ),
+      );
+      const edited = await RecordWrites.editIssue(
+        access,
+        owner(),
+        { path: said.path, base, body: "First, and second." },
+        T0 + 2_400,
+      );
+      const row = (path: string) =>
+        RecordSql.selectFileRow(access.context.sql, "record_files", path);
+      return {
+        closed,
+        front: JSON.parse(row(issue.path)?.front ?? "{}") as unknown,
+        notState,
+        empty,
+        edited,
+        comment: row(said.path),
+      };
+    });
+    expect(out.front).toMatchObject({ stage: "done" });
+    expect(out.front).not.toHaveProperty("state");
+    expect(out.notState).toBe(422);
+    expect(out.empty).toBe(422);
+    expect(out.edited.path).toMatch(/^issues\/wrap-the-header\//);
+    expect(out.comment?.body).toBe("First, and second.\n");
+  });
+
   it("promotes a checklist item to a child issue in one commit, the item a link to it", async () => {
     const parentText = RecordText.issueText(
       "Wrap the header",

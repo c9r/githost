@@ -137,7 +137,7 @@ const RECORD_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: WRITE_SUBREQUESTS,
     summary:
-      "Edit an issue file (contents:write), {path, base: <blob read>, state?, assignees?, labels? (null removes), body?}: its front matter in place, every other line as it was. 409 when it changed since `base`. Record.Written.",
+      "Edit an issue or comment file (contents:write), {path, base: <blob read>, state?, assignees?, labels? (null removes), body?}: an issue's front matter in place (state under its schema's key), every other line as it was; a comment's body only (422 for anything else, or an empty body). 409 when it changed since `base`. Record.Written.",
   },
   {
     aspect: "record",
