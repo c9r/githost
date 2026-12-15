@@ -792,7 +792,9 @@ describe("merge over HTTP", () => {
       "public",
       fakes(new Map([[MEMBER, "read"]])),
     );
-    await call(stub, OWNER, "PATCH", "/", { settings: { allowAutoMerge: true } });
+    await call(stub, OWNER, "PATCH", "/", {
+      settings: { allowAutoMerge: true },
+    });
     const pullBy = async (who: number, ref: string): Promise<string> => {
       const opened = await call(stub, who, "POST", "/pulls", {
         title: "Wrap " + ref,
@@ -815,7 +817,9 @@ describe("merge over HTTP", () => {
     expect((await off(MEMBER, owners)).status).toBe(403);
     // The pull's author may, reading only (main's rule).
     expect((await off(OTHER, others)).status).toBe(204);
-    expect((await call(stub, null, "GET", "/pulls/" + others)).body).toMatchObject({
+    expect(
+      (await call(stub, null, "GET", "/pulls/" + others)).body,
+    ).toMatchObject({
       autoMerge: null,
     });
   });
@@ -1029,6 +1033,16 @@ describe("decisions over HTTP", () => {
     const n = String((opened.body as Pulls.Stored).issue.number);
     const long = (k: number) => "x".repeat(k);
     const tries: [string, string, string, unknown][] = [
+      [
+        "POST",
+        "/pulls",
+        "head.ref",
+        {
+          title: "Long",
+          head: { ref: long(1001), oid: B, repoId },
+          base: { ref: "main", oid: A, repoId },
+        },
+      ],
       ["PUT", "/labels/" + long(101), "name", { color: "ededed" }],
       ["PUT", "/labels/bug", "description", { description: long(101) }],
       ["POST", "/milestones", "title", { title: long(256) }],
@@ -1097,9 +1111,7 @@ describe("decisions over HTTP", () => {
       );
     }
     expect(out).toEqual(
-      tries.map(
-        ([method, path]) => `${method} ${path.slice(0, 40)} 422 true`,
-      ),
+      tries.map(([method, path]) => `${method} ${path.slice(0, 40)} 422 true`),
     );
   });
 
