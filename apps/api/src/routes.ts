@@ -106,6 +106,15 @@ const ADMIN_ROUTES: readonly Route[] = [
   {
     aspect: "admin",
     method: "POST",
+    path: "/api/principals",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "main's people and agents for a restore (scripts/backup.ts), {name, kind?, admin?, owner?, fullName?, bio?, token?, restore?}: a site administrator (auth's site-admin, 1). A person: auth's POST /service/accounts on the caller's seal (1), their Account's PUT /site-admin when admin (≤1), a full token unless token: false (≤1). An agent `owner/name`: the owner on the directory's primary (1), then the owner's Account POST /agents/restore with S(api, admin) (1), its creator by login and its grant to come empty. 201 {name, kind, admin, id, type, owner, token, restore?}; 400 kind or name, 409 taken, 422 no such owner.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
     path: "/api/orgs",
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,

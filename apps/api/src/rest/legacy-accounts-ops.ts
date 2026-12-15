@@ -1,5 +1,5 @@
 // main's account-making routes at main's paths, as scripts/backup.ts's restore calls them (program
-// tests/parity/backup.ts B-25). GitHub Enterprise's own (POST /api/v3/admin/organizations, principals-ops.ts)
+// tests/parity/backup.ts B-23, B-25). GitHub Enterprise's own (POST /api/v3/admin/organizations, principals-ops.ts)
 // stay; these keep a backup made on main restorable as it was written.
 //
 //   POST /api/orgs {login | name, fullName?, bio?, baseRole?, owners?}
@@ -18,11 +18,36 @@
 // caller's seal (1), which itself checks an ownerless organization is an administrator's and gives
 // the bio from the start; the base role, when it isn't the Tenant's own: the Tenant's PUT /reach/base
 // on the owner's seal, or for an ownerless one PUT /reach/restore/base with S(api, admin) (1).
+//
+//   POST /api/principals {name | login, kind?, admin?, owner?, fullName?, bio?, token?, restore?}
+//     → 201 {name, kind, admin, id, type, owner, token, restore?}
+//
+// A site administrator's only (siteAdmin, as main: 403 for anyone else). kind is agent (the default)
+// or user (400 otherwise); the name within 100 characters (400).
+// - A person: auth's POST /service/accounts on the caller's seal, then, when `admin`, their Account's
+//   PUT /site-admin, and unless `token: false` a full token made at their Account (an impersonation
+//   token's route); a restore asks for none, since people sign in through their provider.
+// - An agent: `owner/name`, under `owner` (a person or an organization here, 422 otherwise), made
+//   at the owner's Account by POST /agents/restore with S(api, admin): main's `restore {creator,
+//   grant}` rebuilds it no wider than it was, its creator by login and its grant to come empty until
+//   PUT /api/admin/accounts/:login/grant (B-22) sets it. Different from main: an agent is always
+//   `owner/name` (main also made the acceptance interface's unscoped ones, which POST
+//   /acceptance/agents makes now), and it's made with no token unless asked.
+//
+// Calls: the caller (CALLER_CALLS) and auth's site-admin (1); then a person's create (1), site-admin
+// flag (≤1) and token (≤1), or an agent's owner on the directory's primary (1) and its Account's
+// restore (1).
+import { setSiteAdmin } from "@githost/auth/account-client";
+import { restoreOwnedAgent } from "@githost/auth/agents-client";
+import type * as Agents from "@githost/auth/agents";
+import { createToken } from "@githost/auth/credential-client";
+import { validAgentName } from "@githost/auth/names";
 import { checkSiteAdmin, registerAccount } from "@githost/auth/service-client";
 import { invalidLogin, validLogin } from "@githost/auth/names";
 import { accountsByLoginsQuery, primary, reads } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as TenantClient from "@githost/repo/tenant";
+import { adminAccess, siteAdmin } from "../admin/admin-ops.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
 import { json } from "./rest-http.ts";
 import { WRITE_METER, callerOf, type RestCall } from "./rest-ops.ts";
@@ -240,4 +265,160 @@ async function postOrg(call: RestCall): Promise<Response> {
   );
 }
 
-export { postOrg };
+/** The organization main made instance agents under when no owner was named. */
+const ACCEPTANCE_ORG = "acceptance";
+
+/** A restore's `{creator, grant}` (main's restoreTree): only null or absent grant says none. */
+function rebuildOf(v: unknown): {
+  readonly creator: string | null;
+  readonly grant: "pending" | "empty" | null;
+} {
+  const r = isRecord(v) ? v : {};
+  const creator = r["creator"];
+  const grant = r["grant"];
+  return {
+    creator: typeof creator === "string" && creator !== "" ? creator : null,
+    grant:
+      grant === "empty"
+        ? "empty"
+        : grant === undefined || grant === null
+          ? null
+          : "pending",
+  };
+}
+
+/** auth's 422 for a login or agent name taken, as main's 409. */
+function takenAs409(error: unknown): never {
+  if (
+    error instanceof HttpError &&
+    error.status === 422 &&
+    error.type === "already_exists"
+  )
+    return fail(409, "name taken");
+  throw error;
+}
+
+/**
+ * @route POST /api/principals
+ */
+async function postPrincipal(call: RestCall): Promise<Response> {
+  const { caller, req } = await siteAdmin(call);
+  const v = await readBody(call.request);
+  const name = text(v["name"] ?? v["login"], "name", MAX_LOGIN);
+  const kind =
+    v["kind"] === "user"
+      ? "user"
+      : v["kind"] === "agent" || v["kind"] === undefined
+        ? "agent"
+        : fail(400, "kind must be agent or user");
+  const fullName =
+    optText(v["fullName"] ?? v["display_name"], "fullName", MAX_FULL_NAME) ??
+    "";
+  const bio = optText(v["bio"], "bio", MAX_BIO);
+  const wantsToken = v["token"] !== false;
+  const seal = caller.seal;
+
+  if (kind === "user") {
+    if (!validLogin(name)) return fail(400, invalidLogin("invalid name", name));
+    const made = await registerAccount(
+      {
+        AuthService: call.env.AuthService,
+        token: await serviceClaim(
+          call.env.SERVICE_KEYS,
+          {
+            callee: "auth",
+            purpose: "create",
+            acting: { kind: "on", seal },
+            rid: req.rid,
+          },
+          req.now,
+        ),
+      },
+      { login: name, type: "User", name: fullName, bio },
+    ).catch(takenAs409);
+    const account = { AccountDomain: call.env.AccountDomain, token: seal };
+    const ref = { accountId: made.accountId };
+    const admin = v["admin"] === true;
+    if (admin) await setSiteAdmin(account, ref, { siteAdmin: true });
+    const token = wantsToken
+      ? (
+          await createToken(account, ref, {
+            name: "initial",
+            full: true,
+            permissions: {},
+            repositories: "all",
+            refs: null,
+            paths: null,
+            expiresAt: null,
+          })
+        ).token
+      : null;
+    return json(
+      {
+        name: made.login,
+        kind,
+        admin,
+        id: made.accountId,
+        type: "User",
+        owner: null,
+        token,
+      },
+      201,
+    );
+  }
+
+  const owner = optText(v["owner"], "owner", MAX_LOGIN) ?? ACCEPTANCE_ORG;
+  if (owner === "") return fail(422, "owner must be a user or organization");
+  const slash = name.indexOf("/");
+  const own = slash > 0 ? name.slice(slash + 1) : "";
+  if (
+    slash <= 0 ||
+    name.slice(0, slash).toLowerCase() !== owner.toLowerCase() ||
+    !validAgentName(own)
+  )
+    return fail(
+      400,
+      invalidLogin("invalid name: an agent is owner/name", name),
+    );
+  const [found] = await primary(reads(call.env.directory), [
+    accountsByLoginsQuery([owner]),
+  ] as const);
+  const o = found[0];
+  if (
+    o === undefined ||
+    (o.type !== "User" && o.type !== "Organization") ||
+    o.retired_at !== null
+  )
+    return fail(422, "owner must be a user or organization");
+  const rebuild = rebuildOf(v["restore"]);
+  const body: Agents.RebuildBody = {
+    name: own,
+    displayName: fullName === "" ? null : fullName,
+    creator: rebuild.creator,
+    grant: rebuild.grant,
+    token: wantsToken,
+  };
+  const made = await restoreOwnedAgent(
+    {
+      AccountDomain: call.env.AccountDomain,
+      token: (await adminAccess(call.env, caller, req)).token,
+    },
+    { accountId: o.id },
+    body,
+  ).catch(takenAs409);
+  return json(
+    {
+      name: made.agent.login,
+      kind,
+      admin: false,
+      id: made.agent.accountId,
+      type: "Bot",
+      owner: o.login,
+      token: made.token?.token ?? null,
+      ...(v["restore"] !== undefined ? { restore: made.report } : {}),
+    },
+    201,
+  );
+}
+
+export { postOrg, postPrincipal };

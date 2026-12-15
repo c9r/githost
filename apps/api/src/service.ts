@@ -956,6 +956,14 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
 async function routePrincipals(routing: ApiRouting): Promise<Response> {
   const s = segmentsOf(routing.path);
   if (s === undefined) return notFound();
+  if (s.length === 0)
+    return routing.request.method === "POST"
+      ? await LegacyAccounts.postPrincipal({
+          env: routing.env,
+          request: routing.request,
+          url: routing.url,
+        })
+      : notAllowed();
   const [name, token] = s;
   if (s.length === 2 && name !== undefined && token === "token")
     return routing.request.method === "DELETE"

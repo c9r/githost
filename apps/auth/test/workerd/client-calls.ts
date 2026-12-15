@@ -244,6 +244,14 @@ const CALLS = {
     const ref = refOf(f);
     return AgentsClient.createAgent(access, ref, f.body);
   },
+  "POST /agents/restore": (
+    f: Fixture<Agents.RebuildBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.restoreOwnedAgent(access, ref, f.body);
+  },
   "POST /acceptance/agents": (
     f: Fixture<{ readonly name: string }, unknown>,
     sent: Sent[],

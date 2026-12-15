@@ -912,6 +912,20 @@ const CASES: readonly Case[] = [
   },
   {
     method: "POST",
+    route: "/api/principals",
+    name: "a site administrator's person, an administrator with a token",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/principals", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { name: "octocat", kind: "user", admin: true },
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
     route: "/api/orgs",
     name: "a site administrator's ownerless organization, not yet verified",
     exact: false,
@@ -1509,6 +1523,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/admin/accounts/:login/identities": 4,
       "DELETE /api/principals/:name/token": 6,
       "POST /api/orgs": 7,
+      "POST /api/principals": 7,
       "POST /api/admin/pitr": 7,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
