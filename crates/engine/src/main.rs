@@ -3021,7 +3021,13 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     }
     let t = std::time::Instant::now();
     let mut filled = Filled::default();
-    let _using = ensure_packs_counted(cfg, repo, &r.packs, &mut filled)?;
+    // What's merged is needed whole; of a kept pack, only its index, to leave out what it holds
+    // (every pack is self-contained, so no merged object is read from one). So a small merge on a
+    // cold engine doesn't download the repository.
+    let _using = ensure_packs_counted(cfg, repo, &r.merge, &mut filled)?;
+    let keep: Vec<String> = r.packs.iter().filter(|k| !r.merge.contains(k)).cloned().collect();
+    adopt_local(cfg, repo, &keep)?;
+    let kept = ranged::open(cfg, repo, &keep)?;
     let work = std::time::Instant::now();
     let pack_dir = objects_dir(cfg, repo).join("pack");
     // The merge cap (LANDING #124): the gateway's plan never merges more than it, so this
@@ -3035,11 +3041,10 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
         let name = std::fs::read_to_string(marker(cfg, repo, k))?;
         Ok(gix_pack::index::File::at(pack_dir.join(format!("pack-{}.idx", name.trim())), gix::hash::Kind::Sha1)?)
     };
-    let kept: Vec<gix_pack::index::File> = r.packs.iter().filter(|k| !r.merge.contains(k)).map(idx).collect::<Res<_>>()?;
     let mut ids = HashSet::new();
     for k in &r.merge {
         for e in idx(k)?.iter() {
-            if !kept.iter().any(|f| f.lookup(&e.oid).is_some()) {
+            if !kept.iter().any(|p| p.idx.lookup(&e.oid).is_some()) {
                 ids.insert(e.oid);
             }
         }

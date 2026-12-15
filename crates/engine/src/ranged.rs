@@ -8,8 +8,8 @@
 //! (tips, the trees along changed paths, a protected ref's ancestry). So a pack the cache lacks is
 //! opened here: its index comes from R2, stored beside the pack by whoever stored the pack
 //! (`<repo>/<id>.idx`, a few percent of the pack, fetched once per Container), and its objects are
-//! read with ranged gets at the index's offsets. Nothing here fills the pack cache; fetches, merges
-//! and maintenance still do when they need whole packs.
+//! read with ranged gets at the index's offsets. Nothing here fills the pack cache; fetches and merges
+//! still do, and a repack fills the packs it merges, taking only the indexes of those it keeps.
 //!
 //! A pack stored before indexes were has none in R2: the first receive that needs it fills it whole
 //! and stores its index (`open`), so no later cold start pays for it again.
@@ -514,7 +514,7 @@ fn each<T: Send>(keys: &[&String], f: impl Fn(&str) -> T + Sync) -> Vec<T> {
     out.into_iter().map(|(_, t)| t).collect()
 }
 
-/// The listed packs opened for a receive that holds `repo`'s packs in use: those in the cache from
+/// The listed packs opened for a request that holds `repo`'s packs in use: those in the cache from
 /// their files, the rest through their indexes. A key a rewrite replaced (reclaim.rs `forget`) is
 /// never read from R2: its dropped objects must not vouch for a push.
 pub(crate) fn open(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<Pack>> {
@@ -533,7 +533,7 @@ pub(crate) fn open(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<Pack>> {
         }
     }
     if !without.is_empty() {
-        eprintln!("receive {repo}: {} packs have no index stored: filled whole, and their indexes stored", without.len());
+        eprintln!("packs {repo}: {} have no index stored: filled whole, and their indexes stored", without.len());
         let _using = super::ensure_packs(cfg, repo, &without)?;
         let own = format!("{repo}/");
         let own: Vec<&String> = without.iter().filter(|k| k.starts_with(&own)).collect();
@@ -553,7 +553,9 @@ pub(crate) fn open(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<Pack>> {
             }
         })
         .collect();
-    eprintln!("receive {repo}: {} of {} packs read from R2 by range, their indexes ready in {:?}", remote.len() - without.len(), keys.len(), t.elapsed());
+    if !remote.is_empty() {
+        eprintln!("packs {repo}: {} of {} not cached, read through their indexes, ready in {:?}", remote.len() - without.len(), keys.len(), t.elapsed());
+    }
     packs
 }
 
@@ -795,6 +797,36 @@ mod tests {
         assert!(gets.iter().all(|l| !(l.contains("old.pack") && l.ends_with("whole"))), "{log:?}");
         assert!(gets.len() <= 4, "{log:?}");
         assert!(lock(&stored).contains_key("r/new.idx"), "{log:?}");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A repack on a cold cache fetches what it merges, and of the pack it keeps only the index,
+    /// leaving out what that pack holds.
+    #[test]
+    fn a_cold_repack_fetches_only_what_it_merges() {
+        let root = scratch("repack");
+        let (src, pack, tip) = repository(&root, 30, &[]);
+        let file = |p: &Path| std::fs::read(p).unwrap();
+        let mut stored = HashMap::from([("r/old.pack".to_owned(), file(&pack)), ("r/old.idx".to_owned(), file(&pack.with_extension("idx")))]);
+        // Two commits, each packed with the tree it shares with the kept pack.
+        let tree = line(&src, &["rev-parse", &format!("{tip}^{{tree}}")], b"");
+        let mut made = Vec::new();
+        for n in ["a", "b"] {
+            let c = line(&src, &["commit-tree", &tree, "-p", &tip, "-m", n], b"");
+            stored.insert(format!("r/{n}.pack"), git(&src, &["pack-objects", "-q", "--stdout"], format!("{c}\n{tree}\n").as_bytes()));
+            made.push(c);
+        }
+        let (url, log, stored) = gateway(stored);
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let body = br#"{"packs": ["r/old.pack", "r/a.pack", "r/b.pack"], "merge": ["r/a.pack", "r/b.pack"], "key": "r/m.pack"}"#;
+        assert_eq!(crate::repack(&cfg, "r", body).unwrap()["objects"], 2);
+        let log = lock(&log).clone();
+        assert!(log.iter().any(|l| l == "GET r/old.idx whole") && !log.iter().any(|l| l.starts_with("GET r/old.pack")), "{log:?}");
+        let at = root.join("m.idx");
+        std::fs::write(&at, &lock(&stored)["r/m.idx"]).unwrap();
+        let m = gix_pack::index::File::at(&at, gix::hash::Kind::Sha1).unwrap();
+        made.sort();
+        assert_eq!(m.iter().map(|e| e.oid.to_string()).collect::<Vec<_>>(), made);
         std::fs::remove_dir_all(&root).ok();
     }
 
