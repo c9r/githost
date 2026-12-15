@@ -88,8 +88,12 @@ export async function putCollaborator(
   const found = await writeNames(deps, owner, name, [username]);
   const d = found.repo;
   // A repository's Tenant is its owner's; an agent's own repositories aren't reached this way yet.
-  if (isAgentId(d.ownerId))
+  if (isAgentId(d.ownerId)) {
+    // Read to the caller first (1 call, on this path alone): a stranger gets the 404 a missing
+    // repository gets, not a 422 that says a private one exists.
+    await deps.repo.get({ repoId: d.id });
     throw invalid("an agent's repositories take no collaborators yet");
+  }
   const tenant = { tenantId: d.ownerId };
   const inviteeId = found.ids.get(username.toLowerCase()) ?? 0;
   // A grant changed at once: an agent's, an org member's, or a person's who holds one already, so
@@ -244,8 +248,12 @@ export async function deleteCollaborator(
   signedIn(deps);
   const found = await writeNames(deps, owner, name, [username]);
   const d = found.repo;
-  if (isAgentId(d.ownerId))
+  if (isAgentId(d.ownerId)) {
+    // Read to the caller first (1 call, on this path alone): a stranger gets the 404 a missing
+    // repository gets, not a 422 that says a private one exists.
+    await deps.repo.get({ repoId: d.id });
     throw invalid("an agent's repositories take no collaborators yet");
+  }
   await deleteAccess(
     deps.tenant,
     { tenantId: d.ownerId },
