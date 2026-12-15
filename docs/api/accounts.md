@@ -15,7 +15,7 @@ agents and repositories; its base role is `none`.
 
 | Endpoint | Who | |
 |---|---|---|
-| `POST /api/orgs` `{"login", "baseRole"?, "owners"?: [login]}` | any user (becomes owner), admins (name at most 2 owners, who are invited to own it; add more with `PUT …/members/:login`) | `201 {"login", "id", "baseRole", "owners", "invited"}` |
+| `POST /api/orgs` `{"login", "baseRole"?, "owners"?: [login]}` | any person, who becomes its owner. An administrator may say `"owners": []` for one nobody owns yet, as a restore does; naming anyone but themselves is 422 (once it's made, invite other owners with `PUT /api/v3/orgs/:org/memberships/:username` `{"role": "admin"}`) | `201 {"login", "id", "baseRole", "owners", "invited"}` |
 | `GET /api/orgs/:org` | anyone; members also see `baseRole`, `role`, `teams` | `teams`: the first 500, by slug, and `"teamsMore": true` when there are more (page them with `GET …/teams?after=`) |
 | `PATCH /api/orgs/:org` `{"baseRole"}` | owners | |
 | `GET /api/orgs/:org/members?after=&limit=` | members | `[{"login", "role"}]` by login: `limit` (100 when not given, at most 500) `after` the login `after`. When there are more, a `Link: <…?after=&limit=>; rel="next"` header names the next page, here and on the team lists below |
