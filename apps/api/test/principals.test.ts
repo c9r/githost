@@ -126,6 +126,8 @@ describe("agents", () => {
     ).toEqual([
       ["GET", "/agents/w"],
       ["POST", "/revoke"],
+      // The second request's seal comes from the cache: charged to the account at its Account.
+      ["POST", "/rate/charge"],
       ["GET", "/agents/w"],
       ["POST", "/restore"],
     ]);

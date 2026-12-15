@@ -167,6 +167,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "ratelimit",
     method: "POST",
+    path: "/rate/charge",
+    accepts: [service(FRONTS, "rate")],
+    subrequests: 0,
+    summary:
+      "Charge a request a front serves on a seal it holds, as verify charges the first: the rate state, refused or not. On the seal of this account.",
+  },
+  {
+    aspect: "ratelimit",
+    method: "POST",
     path: "/rate/late",
     accepts: [service(FRONTS, "rate")],
     subrequests: 0,

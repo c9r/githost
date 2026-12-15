@@ -81,12 +81,18 @@ describe("the 401 and the metadata", () => {
 });
 
 describe("the seal cache", () => {
-  it("verifies a credential once, then serves its seal from the cache", async () => {
+  it("verifies a credential once, then serves its seal from the cache, charging the account each time", async () => {
     const w = fakeWorld();
     const token = w.accounts.person.token;
     for (let i = 0; i < 3; i++)
       expect((await rpc(w, { token, method: "tools/list" })).status).toBe(200);
-    const verifies = w.authCalls();
+    // Verify charged the first; each hit is charged at the Account, on the seal.
+    expect(w.authCalls().map((s) => [s.to, s.path])).toEqual([
+      ["auth", "/service/credentials/verify"],
+      ["account", "/rate/charge"],
+      ["account", "/rate/charge"],
+    ]);
+    const verifies = w.authCalls().filter((s) => s.to === "auth");
     expect(verifies).toHaveLength(1);
     // The seal is asked for the Workers this request may call: mcp itself and repo.
     expect(at(verifies[0]?.body, "aud")).toEqual(["mcp", "auth", "repo"]);
@@ -106,6 +112,23 @@ describe("the seal cache", () => {
       write: true,
       conditional: false,
     });
+  });
+});
+
+describe("the account's rate", () => {
+  it("refuses a cached seal's request 429 with Retry-After once the account's charge is refused", async () => {
+    for (const refused of ["primary", "secondary"] as const) {
+      const w = fakeWorld({ rateRefused: refused });
+      const token = w.accounts.person.token;
+      await rpc(w, { token, method: "tools/list" });
+      const before = w.sent.length;
+      const r = await rpc(w, { token, method: "tools/list" });
+      expect([r.status, r.headers.get("retry-after")], refused).toEqual([
+        429,
+        "30",
+      ]);
+      expect(w.sent.slice(before).map((s) => s.path)).toEqual(["/rate/charge"]);
+    }
   });
 });
 

@@ -21,6 +21,11 @@ import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
+import {
+  RateRefused,
+  refusedResponse,
+  withRateHeaders,
+} from "./rest/rate-http.ts";
 import * as RunnerOps from "./runner/runner-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
 
@@ -248,6 +253,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     if (s.length === 3 && c === "teams")
       return await get(() => RestOps.getOrgTeams(call, b));
   }
+  if (s.length === 1 && a === "rate_limit")
+    return await get(() => RestOps.getRateLimit(call));
   if (s.length === 2 && a === "repositories" && b !== undefined)
     return await get(() => RestOps.getRepoById(call, b));
   if (s.length === 3 && a === "repos" && b !== undefined && c !== undefined)
@@ -617,11 +624,16 @@ async function handleApiRequest(
 ): Promise<Response> {
   const url = new URL(request.url);
   try {
-    return await routeApiService({ env, url, path: url.pathname, request });
+    return withRateHeaders(
+      request,
+      await routeApiService({ env, url, path: url.pathname, request }),
+    );
   } catch (error) {
+    if (error instanceof RateRefused)
+      return withRateHeaders(request, refusedResponse(error));
     if (!(error instanceof HttpError) || error.status === 500)
       console.error(error);
-    return toHttpErrorResponse(error);
+    return withRateHeaders(request, toHttpErrorResponse(error));
   } finally {
     // An unread body holds resources whether the route answered or threw.
     if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());

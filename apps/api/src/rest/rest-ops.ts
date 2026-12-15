@@ -19,7 +19,7 @@ import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
 import { authenticate } from "../caller/caller-ops.ts";
 import { bearerOf } from "../caller/caller.ts";
-import { ANON_PERIOD_S, chargeAddress } from "@githost/lib/shed";
+import { chargeAddress } from "@githost/lib/shed";
 import { serviceClaim } from "../claims/service-claims.ts";
 import type { Bindings } from "../cloudflare.ts";
 import {
@@ -31,6 +31,14 @@ import {
   pageQueryOf,
   pageResponse,
 } from "./rest-http.ts";
+import {
+  anonymousRate,
+  enforceRate,
+  rateLimitBody,
+  rateOf,
+  recordRate,
+  refuseRate,
+} from "./rate-http.ts";
 
 /** What a REST call needs: the bindings, the request and its URL. */
 interface RestCall {
@@ -44,6 +52,14 @@ const WRITE_METER: Meter = {
   resource: "core",
   cost: 1,
   write: true,
+  conditional: false,
+};
+
+/** GET /rate_limit: free, and never refused once nothing remains. */
+const FREE_METER: Meter = {
+  resource: "core",
+  cost: 0,
+  write: false,
   conditional: false,
 };
 
@@ -89,8 +105,8 @@ async function callerOf(call: RestCall, meter: Meter): Promise<RestCaller> {
   const now = Date.now();
   const credential = bearerOf(request.headers.get("authorization"));
   if (credential === undefined) {
-    if (!(await chargeAddress(env.AnonLimiter, ip)))
-      throw limited(ANON_PERIOD_S);
+    const ok = await chargeAddress(env.AnonLimiter, ip);
+    enforceRate(request, { kind: "anonymous" }, anonymousRate(ok, now));
     return { seal: undefined, principal: undefined, rid, now };
   }
   const who = await authenticate(env, credential, { ip, rid, meter, now });
@@ -101,6 +117,14 @@ async function callerOf(call: RestCall, meter: Meter): Promise<RestCaller> {
       message: "Bad credentials",
     });
   if (who.kind === "limited") throw limited(who.retryAfter);
+  if (who.kind === "over")
+    refuseRate(request, { kind: "account", id: who.principal?.id }, who.rate);
+  if (who.caller.rate !== null)
+    recordRate(
+      request,
+      { kind: "account", id: who.caller.principal.id },
+      who.caller.rate,
+    );
   return {
     seal: who.caller.seal,
     principal: who.caller.principal,
@@ -278,6 +302,21 @@ async function postPull(
   return json(pull, 201, { Location: pull.url });
 }
 
+/**
+ * GET /rate_limit: the caller's buckets as its charge (free) left them; an anonymous caller's are
+ * its address's limit.
+ */
+async function getRateLimit(call: RestCall): Promise<Response> {
+  await callerOf(call, FREE_METER);
+  const rate = rateOf(call.request);
+  if (rate === undefined)
+    throw new HttpError({
+      status: 500,
+      message: "the caller was authenticated but not charged",
+    });
+  return json(rateLimitBody(rate));
+}
+
 /** @route GET /api/v3/repositories/:id */
 async function getRepoById(call: RestCall, id: string): Promise<Response> {
   const n = Number(id);
@@ -307,6 +346,7 @@ export {
   getOrgRepos,
   getOrgTeams,
   getRepo,
+  getRateLimit,
   getRepoById,
   getUser,
   getUserRepos,

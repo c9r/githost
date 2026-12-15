@@ -15,6 +15,24 @@ async function chargeLate(
   await Client.callAccount(access, ref, "POST", "/rate/late", { json: body });
 }
 
+/** `POST /rate/charge`: charge a request served on a seal of this account; the state to report. */
+async function chargeRate(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  meter: Rate.Meter,
+): Promise<Rate.State> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/rate/charge",
+    {
+      json: { meter },
+    },
+  );
+  return response.json<Rate.State>();
+}
+
 /** `GET /rate`: the caps and buckets: an administrator. */
 async function getRate(
   access: Client.AccountAccess,
@@ -36,4 +54,4 @@ async function setRateCaps(
   return response.json<Rate.View>();
 }
 
-export { chargeLate, getRate, setRateCaps };
+export { chargeLate, chargeRate, getRate, setRateCaps };

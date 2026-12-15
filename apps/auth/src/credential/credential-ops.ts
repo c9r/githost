@@ -879,6 +879,7 @@ export {
   endCredentials,
   createToken,
   endSession,
+  isMeter,
   openSession,
   parseTokenBody,
   parseFrontVerifyBody,

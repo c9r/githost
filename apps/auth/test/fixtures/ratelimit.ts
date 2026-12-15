@@ -20,7 +20,50 @@ const fresh: Rate.State = {
   retryAfter: 0,
 };
 
+const meter: Rate.Meter = {
+  resource: "core",
+  cost: 1,
+  write: false,
+  conditional: false,
+};
+
 const RATELIMIT_FIXTURES = {
+  aFrontChargesARequestOnASealItHolds: {
+    name: "a front charges a request on a seal it holds, and answers the state",
+    method: "POST",
+    route: "/rate/charge",
+    path: "/rate/charge",
+    account: "person",
+    caller: {
+      kind: "service",
+      iss: "api",
+      purpose: "rate",
+      for: null,
+      on: "person",
+    },
+    body: { meter },
+    status: 200,
+    answer: { ...fresh, core: bucket(5000, 1) },
+    match: ["resource", "refused", "retryAfter"],
+  } satisfies Fixture<{ readonly meter: Rate.Meter }, Rate.State>,
+  aChargeOnAnotherAccountSSealIsRefused: {
+    name: "a charge on another account's seal is refused",
+    method: "POST",
+    route: "/rate/charge",
+    path: "/rate/charge",
+    account: "person",
+    caller: {
+      kind: "service",
+      iss: "api",
+      purpose: "rate",
+      for: null,
+      on: "stranger",
+    },
+    body: { meter },
+    status: 403,
+    answer: { type: "forbidden", message: "Not allowed" },
+    match: ["type"],
+  } satisfies Fixture<{ readonly meter: Rate.Meter }, Rate.State>,
   aFrontChargesAConditionalRequestThatAnswered200: {
     name: "a front charges a conditional request that answered 200",
     method: "POST",
