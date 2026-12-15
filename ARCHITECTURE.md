@@ -12,18 +12,12 @@ Three rules explain most of the design:
 
 ```mermaid
 flowchart TD
-  people["browsers"] --> web
-  gits["git"] --> web
-  tools["gh, scripts, CI runners"] --> api
-  agents["agents, connected chats"] --> mcp
-  people -->|sign-in, OAuth| auth
-
-  web["web<br/>pages"] --> git["git<br/>smart HTTP"]
-  web & api["api<br/>REST, GraphQL"] & mcp["mcp<br/>MCP tools"] & git --> auth["auth<br/>accounts, credentials"]
-  web & api & mcp & git --> repo["repo<br/>repositories and their owners"]
+  web["web<br/>pages"] --> git["git<br/>clone, push"]
+  web & api["api<br/>REST, GraphQL"] & mcp["mcp<br/>agents' tools"] & git --> auth["auth<br/>accounts"]
+  web & api & mcp & git --> repo["repo<br/>repositories"]
   auth --> repo
-  repo --> hooks["hooks<br/>push hook sandbox"]
-  repo --> engine["engine<br/>git engine and CI Containers"]
+  repo --> hooks["hooks<br/>push hooks"]
+  repo --> engine["engine<br/>Containers"]
 ```
 
 | Worker | What it does |
