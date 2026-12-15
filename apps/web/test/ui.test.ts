@@ -864,7 +864,8 @@ void describe("server rendering", () => {
     );
     // A conflicting pull request: its chip, and whose move it is.
     assert.match(page, /Stream large files[\s\S]{0,2000}?conflicts/);
-    assert.match(page, /needs to update the branch with main/);
+    // In a sentence the agent is its bare name (port-review, the settled rule).
+    assert.match(page, />builder-1 needs to update the branch with main</);
     assert.doesNotMatch(page, /Read headers/);
     // identify, the unread count, the merged reviews, their people and their repositories.
     assert.equal(res.headers.get("x-githost-web-subrequests"), "5");
