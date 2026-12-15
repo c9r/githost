@@ -13,7 +13,6 @@ import Time from "../Time.astro";
 import Who from "../Who.astro";
 import type { LogEntry, Ref as GitRef, RepoDetail } from "../../lib/api";
 import type { ListPage, Pull } from "../../lib/collab";
-import { gap } from "../../lib/gaps";
 import type { RefsCapped } from "../../lib/repo/read";
 import { refLimitWords } from "../../lib/access";
 import { queueRef } from "../../lib/queueref";
@@ -38,8 +37,8 @@ interface Props {
 const { name, repo, refs, capped, log, openPulls, description = null, url, pulls = true } = Astro.props;
 const branches = refs.filter((r) => r.name.startsWith("refs/heads/"));
 const tags = refs.filter((r) => r.name.startsWith("refs/tags/"));
-// The totals past a page: repo's refs-client doesn't read GET /refs/counts yet, so a capped list says "+".
-const count = (n: number, more: boolean | undefined) => gap("ref-counts", `${n}${more === true ? "+" : ""}`);
+// The totals past a page (repo's GET /refs/counts, read when a page is capped); without them "100+".
+const count = (n: number, more: boolean | undefined, total: number | undefined) => (more === true ? (total === undefined ? `${n}+` : `${total}`) : `${n}`);
 const sortedGrants = [...(repo.grants ?? [])].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "writer" ? -1 : 1));
 const verb = { created: "created", deleted: "deleted", updated: "pushed to" } as const;
 // Work, not machinery: the merge queue's own refs (gh-readonly-queue/…) are left out, as on Home.
@@ -63,8 +62,8 @@ const signedIn = Astro.locals.me !== null;
   <dl class="facts">
     <dt>Default</dt><dd>{repo.defaultBranch ? <Ref name={repo.defaultBranch} /> : "none yet"}</dd>
     <dt>Protected</dt><dd>{repo.protected.length ? repo.protected.map((p) => <span class="ref" title={p}><span class="ref-t">{refName(p)}</span></span>) : "None"}</dd>
-    <dt>Branches</dt><dd><a href={branchesPath(name)}>{count(branches.length, capped?.branches)}</a></dd>
-    <dt>Tags</dt><dd>{count(tags.length, capped?.tags)}</dd>
+    <dt>Branches</dt><dd><a href={branchesPath(name)}>{count(branches.length, capped?.branches, capped?.totals?.branches)}</a></dd>
+    <dt>Tags</dt><dd>{count(tags.length, capped?.tags, capped?.totals?.tags)}</dd>
   </dl>
 </section>
 <section class="panel panel-pad stack" aria-labelledby="activity-h">

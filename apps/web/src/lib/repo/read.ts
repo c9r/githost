@@ -4,7 +4,8 @@
 //
 // Bounds, in subrequests: readRepo 2 (the directory's name lookup, the Repo object's view, which
 // itself asks the payer's Tenant at most twice);
-// readRefs 2 (a page of branches and a page of tags from the Repo object, in parallel).
+// readRefs 2 (a page of branches and a page of tags from the Repo object, in parallel), and with
+// `totals` 1 more when either is capped (GET /refs/counts).
 
 import { repoByName } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
@@ -211,12 +212,18 @@ function covers(pattern: string, ref: string): boolean {
 export interface RefsCapped {
   branches: boolean;
   tags: boolean;
+  /** The repository's totals, read only when a page is capped and the caller asked for them. */
+  totals?: { branches: number; tags: number } | undefined;
 }
 
-/** The first REFS_LISTED branches and the first REFS_LISTED tags, by name, and which have more. */
+/**
+ * The first REFS_LISTED branches and the first REFS_LISTED tags, by name, and which have more.
+ * With `totals`, a capped page also reads the repository's counts (1 more, only then).
+ */
 export async function readRefs(
   s: Services,
   r: { repoId: number; detail: RepoDetail },
+  opts: { totals?: boolean } = {},
 ): Promise<{ refs: Ref[]; capped: RefsCapped }> {
   const e = await s.env();
   // Both pages under one seal: a stale grant re-makes the pair with the fresh one.
@@ -240,8 +247,18 @@ export async function readRefs(
     peeled: x.peeled,
     protected: r.detail.protected.some((p) => covers(p, x.name)),
   }));
-  return {
-    refs,
-    capped: { branches: heads!.next !== null, tags: tags!.next !== null },
-  };
+  const capped = { branches: heads!.next !== null, tags: tags!.next !== null };
+  if (opts.totals !== true || !(capped.branches || capped.tags))
+    return { refs, capped };
+  // The totals are a side column's words: without them it says "100+".
+  const totals = await s
+    .withSeal((on) => {
+      s.budget.spend("repo ref counts");
+      return RefsClient.counts(
+        { RepoDomain: e.RepoDomain, token: on ?? undefined },
+        r.repoId,
+      );
+    })
+    .catch(() => undefined);
+  return { refs, capped: { ...capped, totals } };
 }
