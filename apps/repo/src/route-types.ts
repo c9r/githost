@@ -45,10 +45,11 @@ const anonymous: RepoAccepts = { kind: "anonymous" };
 const principal: RepoAccepts = { kind: "principal" };
 const runner: RepoAccepts = { kind: "runner" };
 const job: RepoAccepts = { kind: "job" };
-const service = (
-  iss: readonly RepoIssuer[],
-  purpose: string,
-): RepoAccepts => ({ kind: "service", iss, purpose });
+const service = (iss: readonly RepoIssuer[], purpose: string): RepoAccepts => ({
+  kind: "service",
+  iss,
+  purpose,
+});
 
 /** The fronts: the Workers that turn an outside request into calls. */
 const FRONTS: readonly RepoIssuer[] = ["api", "mcp", "web", "git"];

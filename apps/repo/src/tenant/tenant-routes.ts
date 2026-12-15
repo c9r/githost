@@ -231,7 +231,8 @@ const TENANT_ROUTES: readonly Route[] = [
     path: "/reach/invitations",
     accepts: [principal],
     subrequests: 0,
-    summary: "The Tenant's open invitations (an org owner or a repository admin sees theirs).",
+    summary:
+      "The Tenant's open invitations (an org owner or a repository admin sees theirs).",
   },
   {
     aspect: "reach",
