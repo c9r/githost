@@ -3455,7 +3455,8 @@ void describe("server rendering", () => {
       page,
       />scout<\/a>[\s\S]{0,200}?for <a href="\/acceptance"[^>]*>acceptance<\/a>/,
     );
-    // grace, granted ada's notes with more beyond; hopper, a site administrator, every repository.
+    // grace, granted ada's notes with more beyond; hopper, a site administrator, labeled so, but
+    // claiming no role on every repository: administering the instance isn't one (reach-sql.ts).
     const users = page.slice(page.indexOf('id="people-h"'));
     assert.match(
       users,
@@ -3463,14 +3464,15 @@ void describe("server rendering", () => {
     );
     assert.match(
       users,
-      />hopper<[\s\S]*?administrator[\s\S]*?Can read and change every repository/,
+      />hopper<[\s\S]*?administrator/,
     );
     // ada first: a site administrator.
     assert.match(
       users,
-      />ada<[\s\S]*?administrator[\s\S]*?Can read and change every repository/,
+      />ada<[\s\S]*?administrator/,
     );
     assert.ok(users.indexOf(">ada<") < users.indexOf(">grace<"));
+    assert.doesNotMatch(users, /Can read and change every repository/);
     // Her revoked agent reads by its short name for her, as its neighbors do.
     assert.match(page, />old-bot<\/a>[\s\S]{0,200}?for <a href="\/ada"/);
     assert.doesNotMatch(page, /1970/);

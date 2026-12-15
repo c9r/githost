@@ -115,14 +115,16 @@ const everyVerb = (p: Principal): string | null => VERB.find(([role]) => role ==
                     {p.revoked && <Label size="sm" variant="danger">Revoked</Label>}
                     {(() => { const c = sessionOfAgent.get(p.name); return c && c.state !== "none" ? <a class="ag-state" href={c.session ? sessionPath(p.name, c.session) : sessionsPath(p.name)}><StateLabel kind="session" state={c.state} size="sm" /></a> : null; })()}
                   </p>
-                  {(p.admin === true || p.revoked === true || p.repos !== undefined || p.reposCount !== undefined) && <p class="ag-access">
-                    {p.admin ? <span>Can read and change every repository</span>
-                      : p.revoked ? <span>No token works until it's restored</span>
+                  {/* A site administrator reaches the repositories they're given, like anyone: administering
+                       the instance is no role on its repositories (repo reach-sql.ts), so their row lists
+                       their own, with the administrator label above. */}
+                  {(p.revoked === true || p.repos !== undefined || p.reposCount !== undefined) && <p class="ag-access">
+                    {p.revoked ? <span>No token works until it's restored</span>
                       : p.repos === undefined ? <span>{p.reposCount === 0 ? "In no repositories" : `In ${p.reposCount} ${p.reposCount === 1 ? "repository" : "repositories"}`}</span>
                       : access(p).length === 0 && everyVerb(p) === null ? <span>No repository you can see</span>
                       : everyVerb(p) !== null ? <span>{everyVerb(p)} every repository in {owner.login}{access(p).map((a) => <> · {a.verb.toLowerCase()} {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</>)}</span>
                       : access(p).map((a, i) => <span class:list={{ "ag-dot": i > 0 }}>{a.verb} {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</span>)}
-                    {p.repos !== undefined && p.reposMore === true && !p.admin && !p.revoked && <span class="ag-dot"><a href={`${accountPath(p.name, p.kind)}?tab=repositories`}>and more</a></span>}
+                    {p.repos !== undefined && p.reposMore === true && !p.revoked && <span class="ag-dot"><a href={`${accountPath(p.name, p.kind)}?tab=repositories`}>and more</a></span>}
                   </p>}
                 </div>
                 <span class="ag-side">
