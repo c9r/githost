@@ -76,7 +76,7 @@ export function createMenu(me: Me): MenuLink[] {
       label: "New agent",
       href: `${settingsPath("agents")}?new=1`,
       icon: "cpu",
-      enabled: FEATURES.userAgents,
+      enabled: true,
     },
     {
       label: "New organization",
@@ -110,7 +110,7 @@ export function avatarMenu(me: Me): MenuLink[] {
       label: "Your organizations",
       href: yourOrgsPath(),
       icon: "organization",
-      enabled: FEATURES.orgs,
+      enabled: true,
     },
     {
       label: "Notifications",
@@ -289,21 +289,6 @@ export const CODE_VIEWS: readonly {
 ];
 
 /**
- * Features whose pages exist but whose data comes from an API that may not be there yet. A
- * disabled feature's pages answer 404 and nothing links to them. Both are on since plat-api's
- * /api/v3 users and orgs reads (485d767); turning one off is the way back if the API regresses.
- */
-export const FEATURES = {
-  orgs: true,
-  /** Profiles read /api/v3/users/:login (type, a Bot's owner) and its repos (lib/users.ts). */
-  users: true,
-  /** Agents you started (/settings/agents) on /api/v3/user/agents: plat-accounts' agents increment. */
-  userAgents: true,
-  /** An editable profile (PATCH /api/v3/user): the same increment. */
-  profileWrite: true,
-} as const;
-
-/**
  * The UI's top-level path segments (pages/<segment>). `/<login>` and `/<owner>/<repo>` share the
  * root with them and static routes win, so none of these may be a login: each must be in the
  * gateway's RESERVED (apps/gateway/src/accounts/names.ts), and test/routes.test.ts checks both
@@ -448,7 +433,7 @@ export function userSettingsNav(
       label: "Agents",
       icon: "cpu",
       href: settingsPath("agents"),
-      enabled: FEATURES.userAgents,
+      enabled: true,
     },
     {
       key: "runners",
