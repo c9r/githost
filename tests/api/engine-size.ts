@@ -303,14 +303,17 @@ async function main(): Promise<void> {
       // as the poll's control, the cache's packs, which the push before the clones must grow.
       if (server === null) return;
       const engine = join(state, "engine");
-      const packs = (): number => {
-        let n = 0;
+      // The cache's pack files by name: a repack the pushes before set off may retire several as
+      // the push lands, so the control is a name that wasn't there, not a count that grew.
+      const packs = (): Set<string> => {
+        const names = new Set<string>();
         for (const r of existsSync(engine) ? readdirSync(engine) : []) {
           const dir = join(engine, r, "objects", "pack");
           if (existsSync(dir))
-            n += readdirSync(dir).filter((f) => f.endsWith(".pack")).length;
+            for (const f of readdirSync(dir))
+              if (f.endsWith(".pack")) names.add(`${r}/${f}`);
         }
-        return n;
+        return names;
       };
       const temporaries = new Set<string>();
       let polls = 0;
@@ -338,8 +341,8 @@ async function main(): Promise<void> {
         const big = await git(g, "push", "-q", "origin", "main");
         expect(big.code === 0, `the 8 MB push: ${big.out}`);
         expect(
-          packs() > before,
-          `the poll's control: the engine's cache gained no pack after the push (${before} before)`,
+          [...packs()].some((f) => !before.has(f)),
+          `the poll's control: the engine's cache gained no pack after the push (${before.size} before)`,
         );
         const tip = (await git(g, "rev-parse", "HEAD")).out.trim();
         const url = grow.url.replace("://", `://${a.name}:${a.token}@`);
