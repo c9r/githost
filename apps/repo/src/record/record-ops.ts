@@ -440,7 +440,7 @@ function rowOf(
     body_truncated: f.body_truncated ? 1 : 0,
     branch: f.kind === "decision" ? null : (f.branch ?? null),
     diverged: f.kind === "issue" && f.diverged === true ? 1 : 0,
-    oid: decision?.oid ?? null,
+    oid: f.oid ?? null,
     added_sha: added.sha,
     added_at: added.at,
     added_by: added.by,
@@ -1283,6 +1283,7 @@ function fileOf(r: RecordSql.ListedRow): Record_.File {
   const changed = signedOf(r.changed_sha, r.changed_at, r.changed_by);
   return {
     path: r.path,
+    oid: r.oid,
     project: r.project,
     kind: r.kind,
     number: r.number,
@@ -1310,7 +1311,6 @@ function reachOf(stored: string | null): {
   return reach.length > 0 ? { reach } : {};
 }
 
-/** A decision file's facts, as the summary and the file read both give them. */
 /** Who pushed each decision's deciding commit, read once for a page of rows. */
 function decidedPushes(
   sql: SqlStorage,
@@ -1322,6 +1322,7 @@ function decidedPushes(
   );
 }
 
+/** A decision file's facts, as the summary and the file read both give them. */
 function factsOf(
   r: RecordSql.ListedRow,
   pushes: ReadonlyMap<string, ProvenanceSql.CommitPush>,
@@ -1430,8 +1431,29 @@ function assignedOf(
     Record_.CLOSED_STATE,
     Record_.ASSIGNED + 1,
   );
+  // Each issue read by its own project's schema: at most ASSIGNED rows, a schema read a project.
+  const keys = new Map<string, Record_.IssueKeys>();
+  const today = new Date().toISOString().slice(0, 10);
+  const forYou = rows
+    .slice(0, Record_.ASSIGNED)
+    .map((r): Record_.ForYouIssue => {
+      const file = fileOf(r);
+      const k = keys.get(r.project) ?? issueKeysOf(sql, r.project);
+      keys.set(r.project, k);
+      const text = (key: string): string | null => {
+        const v = file.front[key];
+        return typeof v === "string" && v !== "" ? v : null;
+      };
+      const due = text(k.due);
+      return {
+        ...file,
+        column: text(k.state.key),
+        due,
+        pastDue: due !== null && due < today,
+      };
+    });
   return {
-    forYou: rows.slice(0, Record_.ASSIGNED).map(fileOf),
+    forYou,
     forYouMore: rows.length > Record_.ASSIGNED,
   };
 }
@@ -1621,7 +1643,7 @@ function conversation(
     history: r.kind === "issue" ? RecordSql.selectHistory(sql, path) : [],
     ...(r.kind === "issue"
       ? familyOf(sql, r)
-      : { parent: null, children: null }),
+      : { parent: null, children: null, schema: null }),
     viewer: viewerOf(role),
   };
 }
@@ -1632,26 +1654,38 @@ function viewerOf(role: Role): Record_.ConversationViewer {
   return { write, comment: write, triage: write };
 }
 
+/** The keys `project`'s effective schema reads its issues by; the defaults without a pass. */
+function issueKeysOf(sql: SqlStorage, project: string): Record_.IssueKeys {
+  const folder = issuesFolderOf(sql);
+  const schema =
+    folder === null ? null : RecordSchema.effectiveSchema(sql, project, folder);
+  return {
+    state: {
+      key: schema?.state.key ?? "state",
+      closed: schema?.state.closed ?? Record_.CLOSED_STATE,
+    },
+    due: schema?.due ?? "due",
+    parent: schema?.parent ?? "parent",
+    rank: schema?.rank ?? "rank",
+  };
+}
+
 /** An issue file's parent and children (Record_.Children), by its project's schema's keys. */
 function familyOf(
   sql: SqlStorage,
   r: RecordSql.ListedRow,
-): Pick<Record_.Conversation, "parent" | "children"> {
-  const folder = issuesFolderOf(sql);
-  const schema =
-    folder === null
-      ? null
-      : RecordSchema.effectiveSchema(sql, r.project, folder);
-  const stateKey = schema?.state.key ?? "state";
-  const closedState = schema?.state.closed ?? Record_.CLOSED_STATE;
-  const dueKey = schema?.due ?? "due";
+): Pick<Record_.Conversation, "parent" | "children" | "schema"> {
+  const keys = issueKeysOf(sql, r.project);
+  const stateKey = keys.state.key;
+  const closedState = keys.state.closed;
+  const dueKey = keys.due;
   const front = fileOf(r).front;
   const one = (v: string | readonly string[] | undefined): string | null =>
     typeof v === "string" && v !== "" ? v : null;
   const openOf = (state: string | null): "open" | "closed" =>
     state === closedState ? "closed" : "open";
   // The parent the schema's key names (the index's children read `parent:` itself).
-  const parentPath = parentPathOf(r.path, front[schema?.parent ?? "parent"]);
+  const parentPath = parentPathOf(r.path, front[keys.parent]);
   const parentRow =
     parentPath === null ? undefined : RecordSql.selectListed(sql, parentPath);
   const parent: Record_.ParentRef | null =
@@ -1705,6 +1739,7 @@ function familyOf(
   const titles = new Map(direct.map((d) => [d.path, d.title]));
   return {
     parent,
+    schema: keys,
     children: {
       total: walked.length,
       incomplete: subtree.length > Record_.SUBTREE_ROWS,
