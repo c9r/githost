@@ -21,14 +21,18 @@ const json = (body: string): Response =>
  * opens a session for TOKEN and refuses any other. */
 export class AccountDomain {
   readonly env: Env;
-  constructor(_state: unknown, env: Env) {
+  /** The name the object is addressed by: a101 is ada's, a1 the acceptance org's. */
+  readonly name: string;
+  constructor(state: { id: { name?: string } }, env: Env) {
     this.env = env;
+    this.name = state.id.name ?? "";
   }
   async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (request.method === "POST" && path === "/verify")
       return json(this.env.VERIFIED);
-    if (request.method === "GET" && path === "/") return json(this.env.ACCOUNT);
+    if (request.method === "GET" && path === "/")
+      return json(this.name === "a1" ? JSON.stringify(ORG) : this.env.ACCOUNT);
     if (request.method === "PATCH" && path === "/") {
       // auth's bounds on a profile change (account.ts MAX_BIO), refused as auth refuses them.
       const change = (await request.json()) as { name?: string; bio?: string };
@@ -57,6 +61,19 @@ export class AccountDomain {
     return new Response("not in the mock", { status: 404 });
   }
 }
+
+/** The acceptance org's profile, as anyone reads it (auth's public view). */
+const ORG = {
+  accountId: 1,
+  login: "acceptance",
+  type: "Organization",
+  name: "Acceptance",
+  bio: "",
+  createdAt: Date.UTC(2026, 10, 1),
+  retiredAt: null,
+  ownerId: null,
+  revokedAt: null,
+};
 
 /** An OAuth request as auth reads it back for /connect: `?req=expired` is gone (410). */
 const OAUTH_REQUEST = {

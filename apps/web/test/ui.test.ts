@@ -103,6 +103,9 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/settings/connections", "Connections"],
   ["/settings/sign-in", "Sign-in methods"],
   ["/settings/profile", "Profile"],
+  ["/orgs", "Your organizations"],
+  ["/orgs/acceptance/people", "Acceptance"],
+  ["/orgs/acceptance/teams", "Acceptance"],
   ["/settings/instance/sign-in?claimed=1", "Instance sign-in"],
   ["/", "Home"],
   ["/repos", "Repositories"],
@@ -531,6 +534,34 @@ void describe("server rendering", () => {
     );
     assert.equal(zip.headers.get("set-cookie"), null);
     await zip.arrayBuffer();
+  });
+
+  void test("the org pages read the org's Tenant: its members with their roles, its teams, and the viewer's orgs", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const people = await get("/orgs/acceptance/people");
+    assert.match(people, /href="\/ada"[^>]*>ada<\/a>/);
+    assert.match(people, /grace/);
+    // An agent is named owner/name and marked as one; a pending invitation isn't a member yet.
+    assert.match(
+      people,
+      /acceptance\/scout<\/a><span class="op-kind"[^>]*>agent/,
+    );
+    assert.doesNotMatch(people, /hopper/);
+    assert.match(people, />Owner</);
+    const teams = await get("/orgs/acceptance/teams");
+    assert.match(teams, /Core/);
+    assert.match(teams, /2 members/);
+    assert.match(teams, /Reviewers/);
+    const mine = await get("/orgs");
+    assert.match(mine, /href="\/acceptance"[^>]*>acceptance<\/a>/);
+    assert.match(mine, /Owner/);
+    // No such org: not found.
+    const missing = await fetch(`${base}/orgs/no-such-org/people`, {
+      headers: { cookie },
+    });
+    assert.equal(missing.status, 404);
   });
 
   void test("the profile reads and writes the viewer's own Account on auth", async () => {
