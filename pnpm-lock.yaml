@@ -649,9 +649,15 @@ importers:
       '@githost/lib':
         specifier: workspace:*
         version: link:../../packages/lib
+      '@noble/hashes':
+        specifier: 'catalog:'
+        version: 2.5.0
       sucrase:
         specifier: 'catalog:'
         version: 3.35.1
+      tweetnacl:
+        specifier: 'catalog:'
+        version: 1.0.3
       yaml:
         specifier: 'catalog:'
         version: 2.9.1

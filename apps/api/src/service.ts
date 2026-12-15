@@ -17,6 +17,8 @@ import * as AdminSignIn from "./admin/admin-signin.ts";
 import * as AdminRepos from "./admin/admin-repos.ts";
 import * as AdminOps from "./admin/admin-ops.ts";
 import * as PrincipalsOps from "./rest/principals-ops.ts";
+import * as CachesOps from "./rest/ci-caches-ops.ts";
+import * as SecretsOps from "./rest/ci-secrets-ops.ts";
 import * as CiOps from "./rest/ci-ops.ts";
 import * as IssuesOps from "./rest/issues-ops.ts";
 import * as PullsOps from "./rest/pulls-ops.ts";
@@ -194,7 +196,9 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
     return get ? await AdminLists.getInstanceRepos(call) : notAllowed();
   // One account as a backup carries it (an agent's `owner/name` as one segment, `owner%2Fname`).
   if (s.length === 2 && s[0] === "accounts" && s[1] !== undefined)
-    return get ? await AdminAccountBackup.getAdminAccount(call, s[1]) : notAllowed();
+    return get
+      ? await AdminAccountBackup.getAdminAccount(call, s[1])
+      : notAllowed();
   if (s.length === 2 && s[0] === "export" && s[1] === "accounts")
     return get ? await AdminLists.getAccountsExport(call) : notAllowed();
   if (s.length === 1 && s[0] === "pitr")
@@ -687,6 +691,20 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       const attempt = tail.length === 6 ? (tail[4] ?? "") : undefined;
       return await get(() => CiOps.getRunLogs(call, b, c, runId, attempt));
     }
+    // Caches: …/actions/caches[/:cache_id], …/actions/cache/{usage,usage-policy}.
+    if (
+      tail[0] === "actions" &&
+      (tail[1] === "caches" || tail[1] === "cache") &&
+      (tail.length === 2 || tail.length === 3)
+    )
+      return await routeCaches(call, routing.request.method, b, c, tail);
+    // Secrets and variables: …/actions/secrets[/public-key|/:name], …/actions/variables[/:name].
+    if (
+      tail[0] === "actions" &&
+      (tail[1] === "secrets" || tail[1] === "variables") &&
+      (tail.length === 2 || tail.length === 3)
+    )
+      return await routeSecrets(call, routing.request.method, b, c, tail);
     if (
       tail.length === 4 &&
       tail[0] === "actions" &&
@@ -718,6 +736,86 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await routeIssues(call, routing.request.method, b, c, tail);
   }
   return notFound();
+}
+
+/**
+ * @route /api/v3/repos/:owner/:repo/actions/{caches,cache}
+ */
+async function routeCaches(
+  call: RestOps.RestCall,
+  method: string,
+  owner: string,
+  name: string,
+  s: readonly string[],
+): Promise<Response> {
+  const [, area, one] = s;
+  if (area === "caches") {
+    if (one === undefined) {
+      if (method === "GET") return await CachesOps.getCaches(call, owner, name);
+      if (method === "DELETE")
+        return await CachesOps.deleteCachesByKey(call, owner, name);
+      return notAllowed();
+    }
+    return method === "DELETE"
+      ? await CachesOps.deleteCacheById(call, owner, name, one)
+      : notAllowed();
+  }
+  if (one === "usage")
+    return method === "GET"
+      ? await CachesOps.getCacheUsage(call, owner, name)
+      : notAllowed();
+  if (one === "usage-policy") {
+    if (method === "GET")
+      return await CachesOps.getCachePolicy(call, owner, name);
+    if (method === "PATCH")
+      return await CachesOps.patchCachePolicy(call, owner, name);
+    return notAllowed();
+  }
+  return notFound();
+}
+
+/**
+ * @route /api/v3/repos/:owner/:repo/actions/{secrets,variables}
+ */
+async function routeSecrets(
+  call: RestOps.RestCall,
+  method: string,
+  owner: string,
+  name: string,
+  s: readonly string[],
+): Promise<Response> {
+  const [, area, one] = s;
+  if (area === "secrets") {
+    if (one === undefined)
+      return method === "GET"
+        ? await SecretsOps.getSecrets(call, owner, name)
+        : notAllowed();
+    if (one === "public-key")
+      return method === "GET"
+        ? await SecretsOps.getSecretsKey(call, owner, name)
+        : notAllowed();
+    if (method === "GET")
+      return await SecretsOps.getOneSecret(call, owner, name, one);
+    if (method === "PUT")
+      return await SecretsOps.putOneSecret(call, owner, name, one);
+    if (method === "DELETE")
+      return await SecretsOps.deleteOneSecret(call, owner, name, one);
+    return notAllowed();
+  }
+  if (one === undefined) {
+    if (method === "GET")
+      return await SecretsOps.getVariables(call, owner, name);
+    if (method === "POST")
+      return await SecretsOps.postVariable(call, owner, name);
+    return notAllowed();
+  }
+  if (method === "GET")
+    return await SecretsOps.getOneVariable(call, owner, name, one);
+  if (method === "PATCH")
+    return await SecretsOps.patchVariable(call, owner, name, one);
+  if (method === "DELETE")
+    return await SecretsOps.deleteOneVariable(call, owner, name, one);
+  return notAllowed();
 }
 
 /**
@@ -1224,6 +1322,17 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
     return routing.request.method === "POST"
       ? await RunnerOps.postJobLog(routing, id, jobId)
       : notAllowed();
+  if (
+    s.length >= 6 &&
+    s.length <= 9 &&
+    ci === "ci" &&
+    dispatches === "dispatches" &&
+    id !== undefined &&
+    jobs === "jobs" &&
+    jobId !== undefined &&
+    log === "caches"
+  )
+    return await RunnerOps.cacheCall(routing, id, jobId, s.slice(6));
   // The runner protocol: a registered runner's own calls, on its credential (runner-protocol.ts).
   if (ci === "ci") return notFound();
   return await runnerProtocol(

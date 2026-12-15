@@ -6,13 +6,19 @@
 //     → RepoService's log upload (1): the job, its log stored, sized by the engine's answer.
 //   POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq   (a live part, at most 1 MiB)
 //     → RepoService's part upload (1), which counts it at the Repo and stores it through the engine. 204.
+//   …/dispatches/:id/jobs/:jobId/caches[/lookup | /:cacheId[/parts/:n | /complete | /abort]]
+//     → RepoService's cache door (1), as it came, its answer streamed back.
 import {
   importIssuerKeys,
   openClaims,
   requireDispatchFor,
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
-import { uploadJobLog, uploadLogPart } from "@githost/repo/ci-service-client";
+import {
+  forwardCache,
+  uploadJobLog,
+  uploadLogPart,
+} from "@githost/repo/ci-service-client";
 import type { Bindings } from "../cloudflare.ts";
 
 /** A runner call: the request and api's bindings. */
@@ -116,6 +122,41 @@ async function postLogPart(
   return new Response(null, { status: 204 });
 }
 
+/**
+ * The job's dependency-cache calls, `…/jobs/:jobId/caches…`: passed on to RepoService's cache door
+ * with the dispatch's claims, as they came, and its answer streamed back.
+ */
+async function cacheCall(
+  call: RunnerCall,
+  dispatchId: string,
+  jobId: string,
+  rest: readonly string[],
+): Promise<Response> {
+  const { seal, repoId } = await dispatchOf(call, dispatchId);
+  if (!/^[1-9]\d{0,15}$/.test(jobId))
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "No such job",
+    });
+  const answer = await forwardCache(
+    { RepoService: call.env.RepoService, token: seal },
+    repoId,
+    dispatchId,
+    Number(jobId),
+    rest,
+    {
+      method: call.request.method,
+      headers: call.request.headers,
+      body: call.request.body,
+    },
+  );
+  return new Response(answer.body, {
+    status: answer.status,
+    headers: answer.headers,
+  });
+}
+
 /** A request's body as the upload streams it: an empty stream for none. */
 function streamOf(
   body: ReadableStream<Uint8Array> | null,
@@ -131,4 +172,4 @@ function streamOf(
 }
 
 export type { RunnerCall };
-export { postLogPart, postJobLog };
+export { cacheCall, postLogPart, postJobLog };

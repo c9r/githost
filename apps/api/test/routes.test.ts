@@ -468,6 +468,87 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/actions/runs/8/attempts/2/logs",
     undefined,
   ],
+  ["GET", R_ + "/actions/caches", PIN_ + "/actions/caches", undefined],
+  [
+    "DELETE",
+    R_ + "/actions/caches",
+    PIN_ + "/actions/caches?key=npm-",
+    undefined,
+  ],
+  [
+    "DELETE",
+    R_ + "/actions/caches/:cache_id",
+    PIN_ + "/actions/caches/3",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/actions/cache/usage",
+    PIN_ + "/actions/cache/usage",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/actions/cache/usage-policy",
+    PIN_ + "/actions/cache/usage-policy",
+    undefined,
+  ],
+  [
+    "PATCH",
+    R_ + "/actions/cache/usage-policy",
+    PIN_ + "/actions/cache/usage-policy",
+    { repo_cache_size_limit_in_gb: 5 },
+  ],
+  ["GET", R_ + "/actions/secrets", PIN_ + "/actions/secrets", undefined],
+  [
+    "GET",
+    R_ + "/actions/secrets/public-key",
+    PIN_ + "/actions/secrets/public-key",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/actions/secrets/:secret_name",
+    PIN_ + "/actions/secrets/TOKEN",
+    undefined,
+  ],
+  [
+    "PUT",
+    R_ + "/actions/secrets/:secret_name",
+    PIN_ + "/actions/secrets/TOKEN",
+    { value: "v" },
+  ],
+  [
+    "DELETE",
+    R_ + "/actions/secrets/:secret_name",
+    PIN_ + "/actions/secrets/TOKEN",
+    undefined,
+  ],
+  ["GET", R_ + "/actions/variables", PIN_ + "/actions/variables", undefined],
+  [
+    "POST",
+    R_ + "/actions/variables",
+    PIN_ + "/actions/variables",
+    { name: "REGION", value: "eu" },
+  ],
+  [
+    "GET",
+    R_ + "/actions/variables/:name",
+    PIN_ + "/actions/variables/REGION",
+    undefined,
+  ],
+  [
+    "PATCH",
+    R_ + "/actions/variables/:name",
+    PIN_ + "/actions/variables/REGION",
+    { value: "us" },
+  ],
+  [
+    "DELETE",
+    R_ + "/actions/variables/:name",
+    PIN_ + "/actions/variables/REGION",
+    undefined,
+  ],
   [
     "GET",
     R_ + "/actions/permissions/artifact-and-log-retention",
@@ -1577,6 +1658,130 @@ const CASES: readonly Case[] = [
   },
   {
     method: "POST",
+    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/lookup",
+    name: "a runner's cache call, POST /lookup, on its dispatch's claims",
+    exact: true,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(
+        w,
+        "POST",
+        "/api/runner/ci/dispatches/d-1/jobs/7/caches/lookup",
+        {
+          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+          headers: { "content-length": "25" },
+          raw: '{"key":"k","version":"v"}',
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches",
+    name: "a runner's cache call, POST /, on its dispatch's claims",
+    exact: true,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(
+        w,
+        "POST",
+        "/api/runner/ci/dispatches/d-1/jobs/7/caches",
+        {
+          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+          headers: { "content-length": "34" },
+          raw: '{"key":"k","version":"v","size":4}',
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return w;
+    },
+  },
+  {
+    method: "GET",
+    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId",
+    name: "a runner's cache call, GET /:cacheId, on its dispatch's claims",
+    exact: true,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(
+        w,
+        "GET",
+        "/api/runner/ci/dispatches/d-1/jobs/7/caches/3",
+        {
+          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/parts/:n",
+    name: "a runner's cache call, PUT /:cacheId/parts/:n, on its dispatch's claims",
+    exact: true,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(
+        w,
+        "PUT",
+        "/api/runner/ci/dispatches/d-1/jobs/7/caches/3/parts/1",
+        {
+          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+          headers: { "content-length": "4" },
+          raw: "data",
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/complete",
+    name: "a runner's cache call, POST /:cacheId/complete, on its dispatch's claims",
+    exact: true,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(
+        w,
+        "POST",
+        "/api/runner/ci/dispatches/d-1/jobs/7/caches/3/complete",
+        {
+          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+          headers: { "content-length": "54" },
+          raw: '{"uploadId":"u","parts":[{"partNumber":1,"etag":"e"}]}',
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/abort",
+    name: "a runner's cache call, POST /:cacheId/abort, on its dispatch's claims",
+    exact: true,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(
+        w,
+        "POST",
+        "/api/runner/ci/dispatches/d-1/jobs/7/caches/3/abort",
+        {
+          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+          headers: { "content-length": "16" },
+          raw: '{"uploadId":"u"}',
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(204);
+      return w;
+    },
+  },
+  {
+    method: "POST",
     route: "/api/runner/ci/dispatches/:id/jobs/:jobId/log",
     name: "a runner's job log, on its dispatch's claims",
     exact: true,
@@ -1832,6 +2037,22 @@ describe("each route's subrequest bound", () => {
       "GET /actions/runs/:run_id/logs": 3 + 2,
       "GET /actions/runs/:run_id/attempts/:attempt_number/logs": 3 + 2,
       "GET /actions/permissions/artifact-and-log-retention": 3 + 2,
+      "GET /actions/caches": 3 + 2,
+      "DELETE /actions/caches": 3 + 2,
+      "DELETE /actions/caches/:cache_id": 3 + 2,
+      "GET /actions/cache/usage": 3 + 2,
+      "GET /actions/cache/usage-policy": 3 + 2,
+      "PATCH /actions/cache/usage-policy": 3 + 2,
+      "GET /actions/secrets": 3 + 2,
+      "GET /actions/secrets/public-key": 3 + 2,
+      "GET /actions/secrets/:secret_name": 3 + 2,
+      "PUT /actions/secrets/:secret_name": 3 + 2,
+      "DELETE /actions/secrets/:secret_name": 3 + 2,
+      "GET /actions/variables": 3 + 2,
+      "POST /actions/variables": 3 + 2,
+      "GET /actions/variables/:name": 3 + 2,
+      "PATCH /actions/variables/:name": 3 + 2,
+      "DELETE /actions/variables/:name": 3 + 2,
       "PUT /actions/permissions/artifact-and-log-retention": 3 + 2,
       "POST /actions/workflows/:workflow_id/dispatches": 3 + 2,
       "GET /commits/:ref/check-runs": 3 + Ci.BOUNDS.listCheckRuns,
@@ -2118,6 +2339,12 @@ describe("each route's subrequest bound", () => {
         3 + RecordRest.BOUNDS.changeColumns,
       "POST /api/repos/:owner/:repo/conversations":
         3 + RecordRest.BOUNDS.openConversations,
+      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/caches/lookup": 1,
+      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/caches": 1,
+      "GET /api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId": 1,
+      "PUT /api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/parts/:n": 1,
+      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/complete": 1,
+      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/abort": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq": 1,
       "GET /api/runner": 3,

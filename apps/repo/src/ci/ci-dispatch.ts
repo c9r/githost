@@ -137,6 +137,11 @@ interface Registered {
   readonly jobs: readonly { readonly key: string; readonly jobId: number }[];
   /** Start nothing: the run waits for a writer's approval (a fork's author can't write here). */
   readonly cancelled?: boolean | undefined;
+  /**
+   * The repository's secrets, opened, for this run's steps (the runner masks them in its logs):
+   * none for a fork's pull, nor for a run that waits.
+   */
+  readonly secrets?: { readonly [name: string]: string } | undefined;
   /** With `concurrency` asked: the run's place in its group (pending: ask again before starting). */
   readonly concurrency?: "running" | "pending" | "cancelled" | undefined;
 }
