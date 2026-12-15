@@ -29,7 +29,7 @@ import {
   type Migration,
 } from "../migrate";
 import { r2Layout } from "../layout";
-import { isJsonObject, type Json, type JsonObject } from "../json";
+import { isJsonObject, type Json, type JsonObject, parseJson } from "../json";
 
 /** The export format (docs/selfhost/backup.md). Bumped only for a change old readers can't follow. */
 export const EXPORT_FORMAT = 1;
@@ -325,10 +325,16 @@ function collisions(sql: SqlStorage, t: string): string {
     : "0";
 }
 
-/** Before any change to a row that existed at the moment (rowid <= top), save it once. */
+/**
+ * Before any change to a row that existed at the moment (rowid <= top), save it once. "Once" is the
+ * save's own WHERE, never OR IGNORE: SQLite lets the outer statement's conflict policy override a
+ * trigger's, so under an upsert (INSERT … ON CONFLICT DO UPDATE fires the insert trigger, then the
+ * update trigger, on the same row) an OR IGNORE save failed the change on the shadow's unique
+ * _rowid_. A one-row meta table's every upsert failed while an export was open.
+ */
 function installTriggers(sql: SqlStorage, t: string, top: number): void {
   const save = (where: string) =>
-    `INSERT OR IGNORE INTO ${q(shadow(t))} SELECT rowid, * FROM ${q(t)} WHERE rowid <= ${top} AND (${where});`;
+    `INSERT INTO ${q(shadow(t))} SELECT rowid, * FROM ${q(t)} WHERE rowid <= ${top} AND (${where}) AND rowid NOT IN (SELECT _rowid_ FROM ${q(shadow(t))});`;
   const hit = collisions(sql, t);
   sql.exec(
     `CREATE TRIGGER ${q(`_x_u_${t}`)} BEFORE UPDATE ON ${q(t)} BEGIN ${save(`rowid = OLD.rowid OR ${hit}`)} END`,
@@ -340,6 +346,43 @@ function installTriggers(sql: SqlStorage, t: string, top: number): void {
     sql.exec(
       `CREATE TRIGGER ${q(`_x_i_${t}`)} BEFORE INSERT ON ${q(t)} BEGIN ${save(hit)} END`,
     );
+}
+
+/**
+ * Install the open snapshot's triggers again, as this code writes them: a snapshot started by an
+ * older githost keeps its triggers across the upgrade, and theirs failed an upsert (installTriggers).
+ * At the Repo DO's start; nothing to do without a snapshot. One transaction, the caller's.
+ */
+export function refreshSnapshotTriggers(sql: SqlStorage): void {
+  if (
+    sql
+      .exec(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_x_state'",
+      )
+      .toArray().length === 0
+  )
+    return;
+  const raw = sql
+    .exec<{ v: string }>("SELECT v FROM _x_state WHERE k = 'tops'")
+    .toArray()[0]?.v;
+  if (raw === undefined) return;
+  const parsed = parseJson(raw);
+  if (!isJsonObject(parsed)) return;
+  const tables = new Set(
+    sql
+      .exec<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type = 'table'",
+      )
+      .toArray()
+      .map((r) => r.name),
+  );
+  for (const [t, top] of Object.entries(parsed)) {
+    if (typeof top !== "number" || !tables.has(t) || !tables.has(shadow(t)))
+      continue;
+    for (const kind of ["u", "d", "i"])
+      sql.exec(`DROP TRIGGER IF EXISTS ${q(`_x_${kind}_${t}`)}`);
+    installTriggers(sql, t, top);
+  }
 }
 
 /** Snapshot every exported table (one transaction) and describe it. Replaces any earlier snapshot. */

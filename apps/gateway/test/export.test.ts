@@ -9,6 +9,7 @@ import {
   EXPORT_FORMAT,
   type ExportManifest,
   NOT_EXPORTED,
+  refreshSnapshotTriggers,
 } from "../src/repo/export";
 import { searchIssues } from "../src/search/repo";
 import { ISSUE_FIELDS, parseMeta } from "../src/search/metaquery";
@@ -332,5 +333,69 @@ describe("repository export and restore (DO side)", () => {
         expect(err(await r.restoreStart(base))).toMatch(/empty repository/);
       },
     );
+  });
+  it("lets an upsert change a row while an export is open, and keeps the row as it was", async () => {
+    const a = await constructed(repoStub(env, "exp/upsert"));
+    const m = await runInDurableObject(a, async (r: Repo, s) => {
+      const sql = s.storage.sql;
+      sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('record_gen', '1')");
+      const man = await r.exportStart();
+      // record.ts's and the retention job's writes: an upsert fires the insert trigger and then the
+      // update trigger on one row, and the outer statement overrides a trigger's OR IGNORE.
+      for (let i = 0; i < 3; i++)
+        sql.exec(
+          "INSERT INTO meta (k, v) VALUES ('record_gen', '1') ON CONFLICT (k) DO UPDATE SET v = CAST(v AS INTEGER) + 1",
+        );
+      sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('record_gen', '9')");
+      sql.exec(
+        "INSERT INTO meta (k, v) VALUES ('new_key', 'x') ON CONFLICT (k) DO UPDATE SET v = excluded.v",
+      );
+      return man;
+    });
+    const page = await runInDurableObject(a, (r: Repo) =>
+      r.exportRows(m.id, "meta", 0),
+    );
+    if (page === undefined || "gone" in page) throw new Error("no meta page");
+    const k = page.columns.indexOf("k");
+    const v = page.columns.indexOf("v");
+    const gen = page.rows.find((row) => row[k] === "record_gen");
+    expect(gen?.[v]).toBe("1");
+    expect(page.rows.some((row) => row[k] === "new_key")).toBe(false);
+  });
+
+  it("replaces an older githost's snapshot triggers at start, so its upserts stop failing", async () => {
+    const a = await constructed(repoStub(env, "exp/old-triggers"));
+    await runInDurableObject(a, async (r: Repo, s) => {
+      const sql = s.storage.sql;
+      sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('record_gen', '1')");
+      await r.exportStart();
+      // The triggers v0.9.0 installed on meta: the save relied on OR IGNORE.
+      const top = sql
+        .exec<{ top: number }>("SELECT max(rowid) AS top FROM meta")
+        .one().top;
+      const save = (where: string) =>
+        `INSERT OR IGNORE INTO _x_o_meta SELECT rowid, * FROM meta WHERE rowid <= ${String(top)} AND (${where});`;
+      sql.exec("DROP TRIGGER _x_u_meta");
+      sql.exec("DROP TRIGGER _x_i_meta");
+      sql.exec(
+        `CREATE TRIGGER _x_u_meta BEFORE UPDATE ON meta BEGIN ${save("rowid = OLD.rowid OR (k = NEW.k)")} END`,
+      );
+      sql.exec(
+        `CREATE TRIGGER _x_i_meta BEFORE INSERT ON meta BEGIN ${save("k = NEW.k")} END`,
+      );
+      const upsert = () =>
+        sql.exec(
+          "INSERT INTO meta (k, v) VALUES ('record_gen', '1') ON CONFLICT (k) DO UPDATE SET v = CAST(v AS INTEGER) + 1",
+        );
+      expect(upsert).toThrow(/UNIQUE constraint failed: _x_o_meta._rowid_/);
+      s.storage.transactionSync(() => refreshSnapshotTriggers(sql));
+      upsert();
+      upsert();
+      expect(
+        sql
+          .exec<{ v: string }>("SELECT v FROM meta WHERE k = 'record_gen'")
+          .one().v,
+      ).toBe("3");
+    });
   });
 });
