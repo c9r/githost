@@ -11,7 +11,7 @@ import * as ReachSql from "../reach/reach-sql.ts";
 import * as ReviewsOps from "../reviews/reviews-ops.ts";
 import type * as Tenant from "../tenant.ts";
 import * as ViewsSql from "../views/views-sql.ts";
-import * as FeedPermissions from "./feed-permissions.ts";
+import * as EventPermissions from "../../events/event-permissions.ts";
 import * as FeedSql from "./feed-sql.ts";
 import type * as Feed from "./feed.ts";
 import { NO_SIG, SHARED_LISTED } from "./feed.ts";
@@ -63,12 +63,12 @@ function itemOf(r: FeedSql.EventRow): Feed.Item {
 function shown(
   r: FeedSql.EventRow,
   granted: readonly number[] | null,
-  lacks: ReadonlySet<FeedPermissions.FeedPermission>,
+  lacks: ReadonlySet<EventPermissions.ReadPermission>,
 ): Feed.Item | null {
   if (!DirectoryOps.readerSees(r, granted)) return null;
   const item = itemOf(r);
   if (lacks.size === 0 || r.open === 1) return item;
-  return FeedPermissions.needed(item.kind, item.payload).some((p) =>
+  return EventPermissions.needed(item.kind, item.payload).some((p) =>
     lacks.has(p),
   )
     ? null
@@ -82,7 +82,7 @@ function withheldFrom(
   repoId: number | null,
   now: number,
 ): { readonly withheld?: readonly string[] } {
-  const lacks = FeedPermissions.missing(
+  const lacks = EventPermissions.missing(
     DirectoryOps.readerOn(context, reader, repoId, now),
   );
   return lacks.size === 0 ||
@@ -114,7 +114,7 @@ function events(
   const as = DirectoryOps.readerOn(context, reader, q.repoId, now);
   const rank = DirectoryOps.readerRank(as);
   const granted = DirectoryOps.readerGrants(as, now);
-  const lacks = FeedPermissions.missing(as);
+  const lacks = EventPermissions.missing(as);
   const out: Feed.Item[] = [];
   let scanned = 0;
   while (out.length < q.limit && scanned < MAX_SCAN) {
@@ -167,7 +167,7 @@ function tail(
   const as = DirectoryOps.readerOn(context, reader, q.repoId, now);
   const rank = DirectoryOps.readerRank(as);
   const granted = DirectoryOps.readerGrants(as, now);
-  const lacks = FeedPermissions.missing(as);
+  const lacks = EventPermissions.missing(as);
   const out: Feed.Item[] = [];
   let head = q.after;
   let scanned = 0;
@@ -305,7 +305,7 @@ async function signature(
           : sorted(reader.grant.repos),
     token: reader.tokenRepos === null ? null : sorted(reader.tokenRepos),
     // Which events a narrowed reader is shown; the same for two who lack the same.
-    lacks: [...FeedPermissions.missing(reader)],
+    lacks: [...EventPermissions.missing(reader)],
   });
   const digest = await crypto.subtle.digest(
     "SHA-256",
@@ -406,6 +406,7 @@ async function pull(
         reviews: page.reviews,
         cursor: page.cursor,
         ...(page.total === undefined ? {} : { total: page.total }),
+        ...(page.withheld === undefined ? {} : { withheld: page.withheld }),
         ...ranked,
         sig: filter === "all" ? ranked.sig : NO_SIG,
       };

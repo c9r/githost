@@ -664,6 +664,10 @@ export async function searchIssues(
       answer.total?.capped === true ||
       (answer.omitted ?? 0) > 0 ||
       (sorted !== read && total > read.length),
+    // githost's own: a search that finds nothing for want of a permission isn't taken for "none".
+    ...((answer.withheld ?? []).length === 0
+      ? {}
+      : { withheld: answer.withheld }),
     items: listed.flatMap((e) => {
       const r = names.get(e.repoId);
       if (r === undefined) return [];

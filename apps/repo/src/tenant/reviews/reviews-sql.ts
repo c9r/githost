@@ -299,6 +299,11 @@ interface ReviewFilters {
   readonly match: string | null;
   /** A search's qualifiers. */
   readonly narrow: Reviews.Narrow;
+  /**
+   * The kinds the reader's token or grant doesn't open: left out but on a public repository. A
+   * condition like the others, so the count and a search's words tell no more than the page.
+   */
+  readonly closed: readonly Reviews.Entry["kind"][];
 }
 
 /** A list's filters as SQL conditions on `reviews AS v`, and their arguments in order. */
@@ -339,6 +344,13 @@ function reviewsWhere(q: ReviewFilters): {
   if (q.involvedId !== null) {
     where.push(PERSON);
     args.push(q.involvedId, ASSIGNED | REQUESTED);
+  }
+  if (q.closed.length > 0) {
+    where.push(
+      "(v.kind NOT IN (SELECT value FROM json_each(?)) OR EXISTS (SELECT 1 FROM repos o " +
+        "WHERE o.repo_id = v.repo_id AND o.visibility = 'public'))",
+    );
+    args.push(JSON.stringify(q.closed));
   }
   const n = q.narrow;
   if (n.authorId !== undefined) {

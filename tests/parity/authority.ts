@@ -3263,7 +3263,7 @@ export const area: Area = {
       system: "apps/repo/src/tenant/feed/feed-ops.ts:115",
       anchor: "const rank = DirectoryOps.readerRank(as);",
       status: "different",
-      how: "Each feed/review row's repository is ranked live for the reader (readerRank + readerSees) at the owning Tenant (feed-ops.ts events/tail; reviews-ops.ts:236), within grant and token; merged reads pull per source rather than from home copies. GET /api/events reads them (rest events.ts feed), and with repo= asks the Repo first, so a repository since lost is 404. Stronger than main: an event outside a public repository also needs the permission its own page asks for, from the token and the grant (feed-permissions.ts).",
+      how: "Each feed/review row's repository is ranked live for the reader (readerRank + readerSees) at the owning Tenant (feed-ops.ts events/tail; reviews-ops.ts:236), within grant and token; merged reads pull per source rather than from home copies. GET /api/events reads them (rest events.ts feed), and with repo= asks the Repo first, so a repository since lost is 404. Stronger than main: outside a public repository an event, and an issue or pull request listed, searched or counted, also needs the permission its own page asks for, from the token and the grant (event-permissions.ts).",
       owner: "plat-git",
     },
     {

@@ -86,8 +86,8 @@ interface PullAnswer {
    */
   readonly head?: number | undefined;
   /**
-   * Events only: the permissions the reader's token or grant lacks, whose events aren't here
-   * (feed-permissions.ts), by GitHub's names. Absent when it lacks none, or asked of one repository
+   * Events and reviews: the permissions the reader's token or grant lacks, whose items aren't here
+   * (event-permissions.ts), by GitHub's names. Absent when it lacks none, or asked of one repository
    * a visitor reads whole.
    */
   readonly withheld?: readonly string[] | undefined;

@@ -249,6 +249,12 @@ interface ReviewsAnswer {
   readonly cursor: string | null;
   /** The matches the reader sees, when the narrowing asked to count and this was a first page. */
   readonly total?: ReviewTotal | undefined;
+  /**
+   * The permissions the reader's token or grant lacks among those the entries asked for need
+   * (`issues`, `pull_requests`): such entries aren't here, but for a public repository's. Absent
+   * when it lacks none.
+   */
+  readonly withheld?: readonly string[] | undefined;
 }
 
 export type {

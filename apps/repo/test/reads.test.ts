@@ -1158,6 +1158,51 @@ describe("the merged reads", () => {
     expect(whole.withheld).toBeUndefined();
   });
 
+  it("says once, in a search of issues and pull requests, what a narrowed token leaves out", async () => {
+    const claim = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: {
+        kind: "service",
+        purpose: "reads",
+        on: await testSeal({
+          iss: "auth",
+          key: TEST_KEYS.authPrivate,
+          sub: {
+            ...user("member"),
+            token: {
+              id: "t1",
+              scopes: { metadata: "read" },
+              repos: "all",
+              refs: null,
+              paths: null,
+              expiresAt: null,
+              agentsOrg: null,
+            },
+          },
+        }),
+      },
+    });
+    const search = async (q: string, by: string) =>
+      (
+        await service("GET", "/reads/reviews?filter=all&state=all&" + q, by)
+      ).json<Reads.ReviewsAnswer>();
+    const inRepo = "repoId=" + String(REPOS.orgRepo);
+    // Across every source, and the one repository's: the same rule, said the same way.
+    for (const q of ["q=login", "q=login&" + inRepo]) {
+      expect((await search(q, claim)).withheld).toEqual([
+        "issues",
+        "pull_requests",
+      ]);
+      expect((await search(q + "&kind=pull", claim)).withheld).toEqual([
+        "pull_requests",
+      ]);
+      expect(
+        (await search(q, await readsClaim("member"))).withheld,
+      ).toBeUndefined();
+    }
+  });
+
   it("moves a filtered tail on past events its filter leaves out", async () => {
     await addRepo(A.member, 601, "notes", "public");
     const claim = await readsClaim("member");

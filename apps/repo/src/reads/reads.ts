@@ -72,6 +72,11 @@ interface ReviewsAnswer {
    */
   readonly total?: Reviews.Total | undefined;
   /**
+   * The permissions the reader's token or grant lacks, by GitHub's names: issues or pull requests
+   * aren't here without them, but for a public repository's. Absent when it lacks none.
+   */
+  readonly withheld?: readonly string[];
+  /**
    * Sources the read left out: past its 16 (the reader's home first), their items aren't here.
    * Absent when every source was read.
    */

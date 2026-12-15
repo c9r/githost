@@ -235,8 +235,11 @@ comment), `commenter:`, `review-requested:`, `involves:` (any of those), with a 
 above), and `repo:` (required, up to 5; see "Search is per repository" above). Without
 `is:issue` or `is:pr` it answers both (GitHub now asks for one; we don't).
 
-Issues need `issues:read` on their repository and pull requests `pulls:read`, each checked by
-the repository itself. 2 subrequests for one repository (credential check, the repository), 6
+In a private repository, a token or an agent's grant finds issues only with its `issues`
+permission, and pull requests only with `pull_requests`, as their own pages ask. That covers
+`total_count` and the words too. When it lacks one, the answer adds `withheld`, such as
+`["issues"]` (githost's own field), so an empty search isn't taken for "no such issue". A
+public repository's are found by anyone. 2 subrequests for one repository (credential check, the repository), 6
 for five. A change is searchable as soon as it's written: the repository indexes its own issues
 and comments in the same write. After an upgrade, a repository indexes what it already had in
 the background, a page at a time; until it's done, answers from it say `incomplete_results: true`.

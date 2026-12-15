@@ -562,6 +562,7 @@ async function repoReviewsPage(
     reviews: page?.items ?? [],
     cursor: page?.cursor ?? null,
     ...(counting ? { total: page?.total ?? { count: 0, capped: false } } : {}),
+    ...page?.withheld,
   };
 }
 
@@ -1496,6 +1497,7 @@ async function routeReadsService(
         reviews: page.items,
         cursor: page.cursor,
         ...(page.total === undefined ? {} : { total: page.total }),
+        ...page.withheld,
         ...omittedOf(page.omitted),
       };
       return json(answer);

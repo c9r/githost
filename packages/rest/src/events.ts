@@ -401,7 +401,7 @@ function feedShape(s: EventShaping, e: MergedEvent) {
   return t === null ? null : { ...envelope(s, e), ...t };
 }
 
-/** The permissions the events given here ask for (repo's feed-permissions.ts): the rest, no event is given for anyway. */
+/** The permissions the events given here ask for (repo's event-permissions.ts): the rest, no event is given for anyway. */
 const SHAPED: ReadonlySet<string> = new Set([
   "actions",
   "checks",
