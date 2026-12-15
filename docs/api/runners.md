@@ -299,8 +299,16 @@ A reader tailing a live session asks again from where it got to.
 How a program keeps its sessions' transcripts is its own call, in the goal repository's
 `.githost/config`: `transcripts: off` keeps none (the job says `"transcripts": false`, and
 uploads answer 409 `{"final": true}`), and `transcripts_days: <n>` sets how long they're kept.
-A session started without a goal keeps them for the default; a renew keeps its session's
-setting. A runner can also turn uploads off for its own machine, and the stricter wins.
+The goal's repository decides only when it belongs to the agent's owner: whoever answers for an agent
+decides whether it's recorded, so a goal in anyone else's repository keeps the default, as does a
+session started without a goal. `transcripts: false` is `off`, and any other value is a warning in the
+record's `config_warnings`. The setting is read once, as the
+session starts (a push that changes it counts a moment after it lands), and a renew without a new
+goal keeps its session's. Turning it off stops nothing already running and deletes nothing already
+kept: renew a live session to stop recording it. A session that resumes one that kept none keeps none
+either, since its log holds that conversation. A runner can also turn uploads off for its own machine,
+and the stricter wins. If the repository can't say how it keeps them, the start is refused rather than
+recorded: 503 when it doesn't answer, 422 with the line when its config doesn't parse.
 
 A transcript is kept for 90 days (or its `transcripts_days`) after its session ends, then deleted, or sooner if the
 agent's record lets its session go (it keeps the newest 200). In the sessions list, each
