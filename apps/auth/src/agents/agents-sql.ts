@@ -5,6 +5,7 @@ import migration0001 from "../../migrations/agents/0001-initial.sql";
 import migration0002 from "../../migrations/agents/0002-owned.sql";
 import migration0003 from "../../migrations/agents/0003-tree.sql";
 import migration0004 from "../../migrations/agents/0004-revoked.sql";
+import migration0005 from "../../migrations/agents/0005-by-creator.sql";
 import * as Agents from "./agents.ts";
 
 /** The agents aspect's migrations, spread into the Domain's list. Append only. */
@@ -13,6 +14,7 @@ const agentsMigrations: readonly Migration[] = [
   { aspect: "agents", version: 2, name: "owned", sql: migration0002 },
   { aspect: "agents", version: 3, name: "tree", sql: migration0003 },
   { aspect: "agents", version: 4, name: "revoked", sql: migration0004 },
+  { aspect: "agents", version: 5, name: "by-creator", sql: migration0005 },
 ];
 
 const OWNED_COLUMNS =
@@ -121,18 +123,38 @@ function pageOwned(
   sql: SqlStorage,
   after: string | null,
   limit: number,
+  creatorId: number | null = null,
 ): Owned[] {
+  const rows =
+    creatorId === null
+      ? sql.exec<OwnedRow>(
+          "SELECT " +
+            OWNED_COLUMNS +
+            " FROM OwnedAgent WHERE retiredAt IS NULL AND made = 1 AND nameLc > ? " +
+            "ORDER BY nameLc LIMIT ?",
+          (after ?? "").toLowerCase(),
+          limit + 1,
+        )
+      : sql.exec<OwnedRow>(
+          "SELECT " +
+            OWNED_COLUMNS +
+            " FROM OwnedAgent WHERE creatorId = ? AND retiredAt IS NULL AND made = 1 " +
+            "AND nameLc > ? ORDER BY nameLc LIMIT ?",
+          creatorId,
+          (after ?? "").toLowerCase(),
+          limit + 1,
+        );
+  return rows.toArray().map(fromOwnedRow);
+}
+
+/** How many live agents `creatorId` made here (the by-creator index). */
+function selectCreatedCount(sql: SqlStorage, creatorId: number): number {
   return sql
-    .exec<OwnedRow>(
-      "SELECT " +
-        OWNED_COLUMNS +
-        " FROM OwnedAgent WHERE retiredAt IS NULL AND made = 1 AND nameLc > ? " +
-        "ORDER BY nameLc LIMIT ?",
-      (after ?? "").toLowerCase(),
-      limit + 1,
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM OwnedAgent WHERE creatorId = ? AND retiredAt IS NULL AND made = 1",
+      creatorId,
     )
-    .toArray()
-    .map(fromOwnedRow);
+    .one().n;
 }
 
 /** How many live agents the owner has (kept). */
@@ -325,6 +347,7 @@ export {
   pageOwned,
   selectGrant,
   selectLiveByName,
+  selectCreatedCount,
   selectLiveCount,
   selectOwned,
   selectTree,
