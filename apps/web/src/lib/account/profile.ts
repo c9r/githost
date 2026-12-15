@@ -6,7 +6,8 @@
 // from the merged reads, as a person's are read.
 //
 // Bounds, in subrequests: personRead 2 (the directory's login, the Account), personRepos 1 (its
-// Tenant's directory), personActivity 3 (the merged reads, names, repositories); agentProfile 13
+// Tenant's directory), personRepoRows 3, actorActivity 3 (the merged reads, names, repositories);
+// agentProfile 13
 // at most (see there); the POSTs 2 (the directory's login, then the agent's Account).
 
 import * as AccountClient from "@githost/auth/account-client";
@@ -130,9 +131,9 @@ export async function personRead(
 }
 
 /**
- * A page of the person's own repositories the viewer reaches, from their Tenant, most recently
- * pushed first, as AccountRepos lists them. Where they hold a role elsewhere isn't read: gap
- * person-repos. A cursor the Tenant refuses reads as the first page.
+ * A page of the person's own repositories anyone reads, from their Tenant, most recently pushed
+ * first, as AccountRepos lists them: their profile as a stranger sees it. A cursor the Tenant
+ * refuses reads as the first page.
  */
 export async function personRepos(
   s: Services,
@@ -186,6 +187,54 @@ export async function actorActivity(
       ? await ask(null)
       : await unlessBadCursor(ask(cursor), () => ask(null));
   return { events: page.events, older: page.older };
+}
+
+/**
+ * A page of the person's repositories, by id, as their Repositories tab lists them, from their
+ * home (Tenant.agentRepos takes the person too): theirs they rank on, and their direct grants
+ * elsewhere, each re-checked against what the viewer reads. Someone else signed in gets none of
+ * their grants elsewhere (gap person-repos). A key the home refuses reads as the first page.
+ *
+ * Bounds, in subrequests: the home 1, the repositories' names 1, which the viewer reads 1.
+ */
+export async function personRepoRows(
+  s: Services,
+  person: { readonly id: number },
+  after: string | null,
+): Promise<{ rows: AgentRepoRow[]; next: string | null; partial: boolean }> {
+  const ask = (from: string | null) =>
+    s.withSeal(async (on) => {
+      s.budget.spend("tenant person repos");
+      return Tenant.agentRepos(
+        await tenantAccess(s, on),
+        { tenantId: person.id },
+        { accountId: person.id, after: from, limit: AGENT_REPOS_PAGE },
+      );
+    });
+  const page =
+    after === null
+      ? await ask(null)
+      : await unlessBadCursor(ask(after), () => ask(null));
+  const repo = await repoNames(
+    s,
+    page.repos.map((r) => r.repoId),
+  );
+  const rows = page.repos.flatMap((r) => {
+    const name = repo(r.repoId);
+    return name === undefined
+      ? []
+      : [{ name, role: r.role, effective: r.effective }];
+  });
+  const reads = await readableOf(
+    s,
+    rows.map((r) => r.name),
+  );
+  return {
+    rows: rows.filter((r) => reads.has(r.name.toLowerCase())),
+    next: page.next,
+    // Only the person, and their agents, see their grants at other Tenants.
+    partial: gap("person-repos", s.viewerId !== person.id),
+  };
 }
 
 /** The live ones of an account's tokens, as a Credentials card lists them. */

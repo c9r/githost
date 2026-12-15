@@ -170,6 +170,8 @@ function tokens(): {
         ],
         more: false,
       },
+      // old-bot's: revoked, so none live; ada may still read the list.
+      [`a${String(AGENT + 3)}`]: { tokens: [], more: false },
     },
     created: made,
   };

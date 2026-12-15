@@ -16,7 +16,6 @@ import Flash from "../../components/Flash.astro";
 import Icon from "../../components/Icon.astro";
 import Label from "../../components/Label.astro";
 import Time from "../../components/Time.astro";
-import AccountRepos from "../../components/AccountRepos.astro";
 import ActivityFeed from "../../islands/ActivityFeed.tsx";
 import Pagination from "../../components/Pagination.astro";
 import ProfileLayout from "../../layouts/ProfileLayout.astro";
@@ -29,7 +28,7 @@ import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
 import { withParam } from "../../lib/paging";
 import { expiresSoon } from "../../lib/tokens";
-import { actorActivity, agentAct, agentProfile, ownTokens, personRead, personRepos, type AgentProfile, type ProfileTab } from "../../lib/account/profile";
+import { actorActivity, agentAct, agentProfile, ownTokens, personRead, personRepoRows, type AgentProfile, type ProfileTab } from "../../lib/account/profile";
 
 const name = loginParam(Astro.params.name);
 const s = Astro.locals.services;
@@ -120,7 +119,7 @@ const read = await load(Astro, async () => {
   const isMe = s.viewerId === person.id;
   const [feed, repos, tokens] = await Promise.all([
     tab === "overview" || tab === "activity" ? actorActivity(s, person.id, tab === "activity" ? at : null) : null,
-    tab === "repositories" ? personRepos(s, person, at) : null,
+    tab === "repositories" ? personRepoRows(s, person, at) : null,
     tab === "overview" && isMe ? ownTokens(s) : null,
   ]);
   return { agent: null, person: { ...person, feed, repos, tokens } };
@@ -167,6 +166,8 @@ for (const e of events) {
 const everywhere = (a?.siteAdmin ?? person?.siteAdmin) === true;
 // An agent's repositories, where its home lists them to the viewer (gap agent-repos).
 const repoCount = a !== null && a.repos !== null ? `${a.repoCount.n}${a.repoCount.more ? "+" : ""}` : null;
+// The Repositories tab's page: an agent's, where its home lists them to the viewer, or a person's.
+const listed = a !== null ? a.repos : (person?.repos ?? null);
 const tabs = [
   ...PROFILE_TABS.map((t) => ({ label: t.label, href: tabPath(t.key), icon: t.icon, current: t.key === tab, count: t.key === "repositories" && !everywhere ? repoCount : null })),
   ...(sess !== null ? [{ label: "Sessions", href: sessionsPath(name), icon: "history" as const, current: tab === "sessions", count: null }] : []),
@@ -277,22 +278,20 @@ const activityOlder = feed !== null && feed.older !== null && events.length > 0 
     <section aria-labelledby="repos-h" class="stack-sm">
       <h2 id="repos-h" class="sr-only">Repositories</h2>
       {everywhere && <Flash title="All repositories.">{name} is an administrator: they can read and change every repository. The ones listed are where they also hold a grant.</Flash>}
-      {person !== null ? (
-        person.repos !== null && <AccountRepos login={login} page={person.repos.page} cursor={{ newest: at !== null ? withParam(Astro.url, "after", null) : undefined, older: person.repos.next !== null ? withParam(Astro.url, "after", person.repos.next) : undefined }} />
-      ) : a !== null && a.repos === null ? (
+      {listed === null ? (
         <Blankslate icon="repo" title="Not listed for you">{name}'s repositories are listed for it, the people and agents it works for, and its owner's administrators.</Blankslate>
-      ) : a !== null && a.repos !== null && a.repos.rows.length === 0 ? (
-        everywhere || a.repos.next !== null ? null : <Blankslate icon="repo" title="No repositories you can see">{name} has no access to a repository you can read.</Blankslate>
-      ) : a !== null && a.repos !== null && (
+      ) : listed.rows.length === 0 ? (
+        everywhere || listed.next !== null ? null : <Blankslate icon="repo" title="No repositories you can see">{name} has no access to a repository you can read.</Blankslate>
+      ) : (
         <Box flush>
           <ul class="box-rows">
-            {a.repos.rows.map((r) => (
+            {listed.rows.map((r) => (
               <li class="box-row pf-repo"><Icon name="repo" /><span class="box-row-main"><a href={repoPath(r.name)}>{r.name}</a></span><span class="box-row-side pf-role">{r.effective ? (ROLE[r.role] ?? r.role) : <>{ROLE[r.role] ?? r.role} · <a href={`${repoPath(r.name)}/people`}>granted</a></>}</span></li>
             ))}
           </ul>
         </Box>
       )}
-      {a !== null && a.repos !== null && <Pagination label="Repository pages" newest={at !== null ? withParam(Astro.url, "after", null) : undefined} older={a.repos.next !== null ? withParam(Astro.url, "after", a.repos.next) : undefined} />}
+      {listed !== null && <Pagination label="Repository pages" newest={at !== null ? withParam(Astro.url, "after", null) : undefined} older={listed.next !== null ? withParam(Astro.url, "after", listed.next) : undefined} />}
     </section>
   )}
 

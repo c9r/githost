@@ -3191,6 +3191,16 @@ const TENANTS: Record<
       });
     // builder-1's repositories, at ada's (its home): her notes, which it writes, and atlas, where
     // the acceptance org granted it read (its role there as granted).
+    // ada's own: her notes, which she administers.
+    if (
+      method === "GET" &&
+      url.pathname === "/views/repos" &&
+      url.searchParams.get("accountId") === "101"
+    )
+      return json({
+        repos: [{ repoId: 10, tenantId: 101, role: "admin", effective: true }],
+        next: null,
+      });
     if (method === "GET" && url.pathname === "/views/repos")
       return url.searchParams.get("accountId") !== String(BUILDER)
         ? json({ type: "not-found", message: "No such agent here" }, 404)
