@@ -32,7 +32,11 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { servePort } from "../port.ts";
-import { claimFirstAdmin, claimIdp, signInByLink } from "../signin/claim.ts";
+import {
+  claimFirstAdminSession,
+  claimIdp,
+  signInByLink,
+} from "../signin/claim.ts";
 import {
   page,
   pressBilling,
@@ -417,7 +421,10 @@ const bearer = (t: string) => `Bearer ${t}`;
 const R = Date.now().toString(36);
 
 // ada claims the instance, and hands each person in: an account, then a one-time sign-in link.
-const admin = bearer(await claimFirstAdmin(BASE, CLAIM, "ada"));
+// All on her signed-in session: a sign-in link is never made on a token.
+const admin = bearer(
+  (await claimFirstAdminSession(BASE, CLAIM, "ada")).session,
+);
 async function mkUser(login: string): Promise<Person> {
   const made = await http("POST", "/api/v3/admin/users", {
     auth: admin,

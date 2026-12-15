@@ -22,7 +22,7 @@ const RESOURCE = ORIGIN + "/mcp";
 const VERIFIER =
   "a-pkce-verifier-of-at-least-forty-three-characters-0123456789";
 
-/** A call to one of web's service routes, as the person. */
+/** A call to one of web's service routes, on the person's signed-in session. */
 function asPerson(
   method: "GET" | "POST" | "DELETE",
   path: string,
@@ -35,7 +35,13 @@ function asPerson(
     route: path,
     path,
     account: null,
-    caller: { kind: "service", iss: "web", purpose, for: "person" },
+    caller: {
+      kind: "service",
+      iss: "web",
+      purpose,
+      for: null,
+      on: "person",
+    },
     body,
     status: 200,
     answer: null,

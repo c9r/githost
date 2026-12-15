@@ -193,8 +193,21 @@ async function readLinkBody(
 async function postSignInLink(call: AdminCall): Promise<Response> {
   const { caller, req } = await adminCaller(call);
   const body = await readLinkBody(call.request);
+  // On the caller's own seal, not for their id: only the seal says they signed in, which auth asks.
   const link: SignInLink = await createSignInLink(
-    await adminAccess(call.env, caller, req),
+    {
+      AuthService: call.env.AuthService,
+      token: await serviceClaim(
+        call.env.SERVICE_KEYS,
+        {
+          callee: "auth",
+          purpose: "admin",
+          acting: { kind: "on", seal: caller.seal },
+          rid: req.rid,
+        },
+        req.now,
+      ),
+    },
     body,
   );
   return new Response(JSON.stringify(link), {

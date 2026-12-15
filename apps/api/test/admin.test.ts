@@ -37,7 +37,7 @@ describe("POST /api/admin/signin/links", () => {
     expect(await claimAt(link, "auth")).toEqual({
       iss: "api",
       purpose: "admin",
-      acting: "for",
+      acting: "on",
     });
     // The address's verify bucket was charged before auth's verify: the credential hadn't verified yet.
     expect(w.anon.keys).toEqual(["verify:anon:203.0.113.7"]);
