@@ -3342,7 +3342,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2468",
       check:
         "readersOf (notify consumer, inbox, forks): notification recipients are filtered to those who read the repository (public: all; else rank > 0 or site admin).",
-      system: "apps/repo/src/inbox/slots/slots-ops.ts:823",
+      system: "apps/repo/src/inbox/slots/slots-ops.ts:851",
       anchor:
         "const answer = await context.ports.tenant.roles(turn.tenantId, {",
       status: "different",
@@ -3912,7 +3912,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:669",
       check:
         "PUT collaborators/:u (and /api/repos/:repo/grants/:login): the invitee must be an existing user or agent, never an organization (404).",
-      system: "packages/rest/src/names.ts:226",
+      system: "packages/rest/src/names.ts:220",
       anchor: 'throw invalid("no such account: " + first);',
       status: "different",
       how: "writeNames refuses unknown logins (422); an organization login resolves to an id and gets an invitation, but only a principal seal carrying that id accepts and an org never signs, so it can never become a collaborator; putAccess to an org id is refused 422 (no grant, not a member). As strong.",
@@ -7164,7 +7164,7 @@ export const area: Area = {
       main: "apps/gateway/src/bodies.ts:119",
       check:
         "A page of collab bodies looks up at most 100 logins and 100 commit ids in one render (3 calls).",
-      system: "packages/rest/src/bodies.ts:213",
+      system: "packages/rest/src/bodies.ts:217",
       anchor: "].slice(0, MAX_LOOKUP);",
       status: "same",
       how: "",
@@ -8246,7 +8246,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:244",
       check:
         "Every repository-taking tool refuses a repo argument that isn't owner/name (or a bare acceptance name) before any call (repoOf).",
-      system: "apps/mcp/src/tools/collab-kit.ts:79",
+      system: "apps/mcp/src/tools/collab-kit.ts:87",
       anchor: 'const full = str(a, "repo");',
       status: "same",
       how: "",
