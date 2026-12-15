@@ -501,7 +501,10 @@ pusher of the commit that added it), else the parent's first assignee, else no o
 assignee themselves, and each confirmer is told once. Reopening before the notice settles tells no
 one. When several agents pushed between two passes the actor is `githost`, so a pusher may hear of
 their own change. A column is a project's own state value, ordered as its board orders it (rank as a number,
-then path); the closed value has no top. A rebuild of the index tells no one. A pass tells at most
+then path); the closed value has no top. A rebuild of the index tells no one, and so does a
+repository's first pass, which builds it: an issue filed in the second or two after a new
+repository's first push comes with that build, silently. A repository without issue files still
+keeps an index, empty, so the push that adds its first one is told of. A pass tells at most
 50 issues and compares at most 20 columns: the rest change the index silently.
 
 The same pass sends one `githost.record` event per push to the feed, with what it did:
