@@ -18,7 +18,6 @@ import { viewerCan } from "../../../../lib/can";
 import { cloneUrl, reposPath, repoSettingsPath, repoParam } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
 import { repoPage } from "../../../../lib/repo/page";
-import { gap } from "../../../../lib/gaps";
 import { deleteRepository, editAbout, setVisibility, settingsBranches } from "../../../../lib/repo/settings";
 
 const found = await repoPage(Astro, repoParam(Astro.params));
@@ -31,6 +30,8 @@ const here = repoSettingsPath(name);
 const fullName = repo.full_name ?? `acceptance/${repo.name}`;
 const canDelete = viewerCan(repo, "administration:write");
 const deletable = (repo.owner ?? "acceptance") !== "acceptance";
+// Where a deleted repository is restored: its owner's settings, Repositories (an org's, by its owners).
+const restoreWhere = found.view.repo.ownerId === services.viewerId ? "Settings › Repositories" : `${repo.owner ?? "its owner"}'s settings, under Deleted repositories`;
 const visibility = repo.visibility === "public" ? "public" : "private";
 const other = visibility === "public" ? "private" : "public";
 const canEdit = viewerCan(repo, "members:admin");
@@ -63,8 +64,8 @@ if (Astro.request.method === "POST" && canDelete) {
     }
     try {
       await deleteRepository(services, found.repoId);
-      // Restorable by its owner for 90 days; the page that restores it is to come (gap repo-restore).
-      return Astro.redirect(`${reposPath()}?${new URLSearchParams({ done: gap("repo-restore", `${fullName} is deleted. For 90 days it can be restored and its name stays taken.`) })}`, 303);
+      // Restorable by its owner for 90 days, from their settings' Repositories.
+      return Astro.redirect(`${reposPath()}?${new URLSearchParams({ done: `${fullName} is deleted. For 90 days it can be restored from ${restoreWhere}, and its name stays taken.` })}`, 303);
     } catch (e) {
       if (!(e instanceof HttpError) || (e.status >= 500 && e.status !== 503)) throw e;
       const why =
@@ -148,7 +149,7 @@ const url = cloneUrl(repo.url, Astro.url.origin);
                 <div class="set-row-main">
                   <p class="set-row-h">Delete this repository</p>
                   <p class="set-row-d">
-                    {deletable ? `Deleting removes ${fullName} for everyone at once. For 90 days it can be restored and its name stays taken; after that it's gone for good. ${gap("repo-restore", "Restoring it isn't offered here yet.")}` : "Acceptance repositories can't be deleted: the host's acceptance tests use them."}
+                    {deletable ? `Deleting removes ${fullName} for everyone at once. For 90 days it can be restored and its name stays taken; after that it's gone for good. It's restored from ${restoreWhere}.` : "Acceptance repositories can't be deleted: the host's acceptance tests use them."}
                   </p>
                 </div>
                 {deletable && confirm !== "delete" && (
@@ -157,7 +158,7 @@ const url = cloneUrl(repo.url, Astro.url.origin);
               </div>
               {deletable && confirm === "delete" && (
                 <Confirm id="delete" title={`Delete ${fullName}?`} action={here} value="delete" confirm="Delete this repository" cancel={`${here}#danger`}>
-                  This deletes {fullName}, its branches, tags, pull requests, issues and runs. Clones elsewhere keep their copies. For 90 days it can be restored and its name stays taken; after that it's gone for good. {gap("repo-restore", "Restoring it isn't offered here yet.")}
+                  This deletes {fullName}, its branches, tags, pull requests, issues and runs. Clones elsewhere keep their copies. For 90 days it can be restored and its name stays taken; after that it's gone for good. It's restored from {restoreWhere}.
                   <Fragment slot="fields">
                     <div class="field">
                       <label for="verify">To confirm, type <strong class="mono">{fullName}</strong></label>

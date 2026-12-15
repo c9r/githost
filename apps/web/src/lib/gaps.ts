@@ -295,13 +295,6 @@ export const GAPS = {
     closes:
       "plat-git (an agent's owner cap in Tenant.people; refs and paths on InvitationCreate)",
   },
-  "repo-restore": {
-    missing:
-      "a page where a repository's owner sees and restores its deleted repositories",
-    meanwhile:
-      "a deleted repository stays restorable for 90 days, but nothing in web restores it",
-    closes: "web-account (the restore page, on Repo's restore routes)",
-  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }
