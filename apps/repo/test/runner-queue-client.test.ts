@@ -1,12 +1,12 @@
 // The RunnerQueue client against its contract fixtures (as tenant-client.test.ts).
 
 import { describe, it } from "vitest";
-import type { DomainStub } from "../src/lib/domain-fetch";
-import type * as RunnerQueue from "../src/runner-queue/runner-queue";
-import * as RunnerQueueClient from "../src/runner-queue/runner-queue-client";
-import { replay } from "./client-replay";
-import type { Fixture } from "./fixtures/fixture";
-import { RUNNER_QUEUE_FIXTURES as F } from "./fixtures/runner-queue";
+import type { DomainStub } from "../src/lib/domain-fetch.ts";
+import type * as RunnerQueue from "../src/runner-queue/runner-queue.ts";
+import * as RunnerQueueClient from "../src/runner-queue/runner-queue-client.ts";
+import { replay } from "./client-replay.ts";
+import type { Fixture } from "./fixtures/fixture.ts";
+import { RUNNER_QUEUE_FIXTURES as F } from "./fixtures/runner-queue.ts";
 
 type Call = (access: RunnerQueue.DomainAccess) => Promise<unknown>;
 

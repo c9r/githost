@@ -3,8 +3,8 @@
 // pulls; each source ranks the page for that reader with the one rule, and answers the reader's
 // role signature and the Tenant's epoch, which key the merge's page cache.
 
-import type * as Directory from "../directory/directory";
-import type * as Reviews from "../reviews/reviews";
+import type * as Directory from "../directory/directory.ts";
+import type * as Reviews from "../reviews/reviews.ts";
 
 /** An event as a feed shows it. */
 interface FeedItem {

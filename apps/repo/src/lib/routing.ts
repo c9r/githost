@@ -1,7 +1,7 @@
 // A Domain's routing state (the owner's backend-routing): the dispatch tree peels one path segment
 // per level with nextPathSegment, and each level's signature names the parameters it has extracted
 // (`Routing & { sessionId: string }`).
-import { HttpError } from "./http-error";
+import { HttpError } from "./http-error.ts";
 
 interface Routing<E> {
   readonly env: E;

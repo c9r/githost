@@ -3,8 +3,8 @@
 // with the owner's seal). The world: person's and agent's Inboxes constructed; personRepo is public
 // in person's Tenant.
 
-import type * as Inbox from "../../src/inbox/inbox";
-import { ACCOUNTS, REPOS, type Fixture } from "./fixture";
+import type * as Inbox from "../../src/inbox/inbox.ts";
+import { ACCOUNTS, REPOS, type Fixture } from "./fixture.ts";
 
 const inbox = (as: keyof typeof ACCOUNTS) => ({
   class: "InboxDomain",

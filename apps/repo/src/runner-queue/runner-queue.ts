@@ -7,7 +7,7 @@
 // snake_case included, because crates/runner speaks it and changing it is runner-server's call.
 // githost's own side (the row, enqueue, the session view, the moves) is keyed by account ids.
 
-import type { DomainStub } from "../lib/domain-fetch";
+import type { DomainStub } from "../lib/domain-fetch.ts";
 
 /** The address of a RunnerQueue: its runner's id. */
 interface RunnerQueueRef {

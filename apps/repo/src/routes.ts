@@ -3,10 +3,10 @@
 // any one invocation makes is what worker-config.md's `limits.subrequests` is set from, and the
 // contract test holds it under the production limit.
 
-import type { Consumer, Route } from "./route-types";
-import { INBOX_ROUTES } from "./inbox/inbox-routes";
-import { RUNNER_QUEUE_ROUTES } from "./runner-queue/runner-queue-routes";
-import { TENANT_ROUTES } from "./tenant/tenant-routes";
+import type { Consumer, Route } from "./route-types.ts";
+import { INBOX_ROUTES } from "./inbox/inbox-routes.ts";
+import { RUNNER_QUEUE_ROUTES } from "./runner-queue/runner-queue-routes.ts";
+import { TENANT_ROUTES } from "./tenant/tenant-routes.ts";
 
 /** Each Domain's object routes, by the class that serves them. */
 const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {

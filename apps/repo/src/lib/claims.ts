@@ -6,7 +6,7 @@
 //   payload = { v: 2, iss, kid, sub: Claims, aud: string[], exp, rid }
 //
 // Nothing here mints: verifying takes public keys only.
-import { HttpError } from "./http-error";
+import { HttpError } from "./http-error.ts";
 
 type IssuerName = "auth" | "repo" | "api" | "mcp" | "web" | "git" | "engine";
 
@@ -106,7 +106,10 @@ async function keysByKid(ring: unknown): Promise<Map<string, CryptoKey>> {
  * SERVICE_PUBLIC_KEYS is every issuer's service ring, `{ issuer: { kid: jwk } }`. Both of auth's
  * rings verify as `auth`: the claim's kind, checked below, says which it may state.
  */
-function importIssuerKeys(principal: string, service: string): Promise<IssuerKeys> {
+function importIssuerKeys(
+  principal: string,
+  service: string,
+): Promise<IssuerKeys> {
   const cacheKey = principal + "\n" + service;
   const cached = keyCache.get(cacheKey);
   if (cached !== undefined) return cached;
@@ -116,11 +119,14 @@ function importIssuerKeys(principal: string, service: string): Promise<IssuerKey
     const services = parse(service);
     for (const iss of ISSUERS) {
       const ring: unknown =
-        typeof services === "object" && services !== null ? Reflect.get(services, iss) : undefined;
+        typeof services === "object" && services !== null
+          ? Reflect.get(services, iss)
+          : undefined;
       out.set(iss, await keysByKid(ring));
     }
     const auth = out.get("auth") ?? new Map<string, CryptoKey>();
-    for (const [kid, key] of await keysByKid(parse(principal))) auth.set(kid, key);
+    for (const [kid, key] of await keysByKid(parse(principal)))
+      auth.set(kid, key);
     out.set("auth", auth);
     return out;
   })();
