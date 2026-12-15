@@ -214,25 +214,36 @@ function recordCheck(
   access: Repo.ContextAccess,
   number: number,
   check: Merge.Check,
-  facts: Omit<Pulls.Facts, "head" | "mergeable" | "rebaseable">,
+  size: {
+    readonly files: number;
+    readonly additions: number;
+    readonly deletions: number;
+  } | null,
 ): boolean {
   const { context } = access;
-  const recorded = context.storage.transactionSync(() => {
-    const pull = PullsSql.selectRow(context.sql, number);
-    if (pull === undefined || pull.headOid !== check.head) return false;
+  const pull = context.storage.transactionSync(() => {
+    const row = PullsSql.selectRow(context.sql, number);
+    if (row === undefined || row.headOid !== check.head) return undefined;
     MergeSql.putCheck(context.sql, number, check);
-    return true;
+    return row;
   });
-  if (!recorded) return false;
+  if (pull === undefined) return false;
+  const merge = check.methods.merge.state;
+  const rebase = check.methods.rebase.state;
   PullsOps.recordFacts(access, number, {
     head: check.head,
     mergeable:
-      check.methods.merge.state === "conflict" ? "conflicting" : "clean",
-    rebaseable:
-      check.methods.rebase.state === "unavailable"
-        ? null
-        : check.methods.rebase.state !== "conflict",
-    ...facts,
+      merge === "conflict"
+        ? "conflicting"
+        : merge === "unavailable"
+          ? "unknown"
+          : "clean",
+    rebaseable: rebase === "unavailable" ? null : rebase !== "conflict",
+    // mergeability doesn't count commits: the push path's count stays.
+    commits: pull.commits,
+    additions: size?.additions ?? pull.additions,
+    deletions: size?.deletions ?? pull.deletions,
+    changedFiles: size?.files ?? pull.changedFiles,
   });
   if (MergeSql.selectAutoMerge(context.sql, number) !== null)
     requestAttempt(access, number, check.at);

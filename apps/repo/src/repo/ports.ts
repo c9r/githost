@@ -3,6 +3,7 @@
 // directory/repos-d1 moves into this Worker; the Port interface stays as it is).
 import type { Env } from "../cloudflare.ts";
 import { HttpError } from "@githost/lib/http-error";
+import * as DirectoryRead from "@githost/directory/read";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import type * as TenantTypes from "../tenant/tenant.ts";
 import type * as Directory from "./directory-port.ts";
@@ -97,6 +98,32 @@ function directoryPort(env: Env): Directory.Port {
           .bind(repoId),
         env.directory.prepare("DELETE FROM repos WHERE id = ?").bind(repoId),
       ]);
+    },
+    async codeOwners(ownerId, names) {
+      const logins = names.filter((n) => !n.includes("/"));
+      const agents = names.filter((n) => n.includes("/"));
+      const [accountRows, agentRows, ownerRows] = await DirectoryRead.batch(
+        DirectoryRead.reads(env.directory),
+        [
+          DirectoryRead.accountsByLoginsQuery(logins),
+          DirectoryRead.agentsByLoginsQuery(agents),
+          DirectoryRead.accountsByIdsQuery([ownerId]),
+        ],
+      );
+      const ids = new Map<string, number>();
+      for (const r of accountRows) ids.set(r.asked, r.id);
+      for (const r of agentRows) ids.set(r.asked, r.id);
+      const owner = ownerRows[0];
+      return {
+        owner:
+          owner === undefined
+            ? null
+            : {
+                login: owner.login,
+                organization: owner.type === "Organization",
+              },
+        ids,
+      };
     },
     async move(repoId, ownerId, tenantId) {
       await env.directory.batch([

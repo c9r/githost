@@ -20,6 +20,7 @@ import { readerOf } from "../repo/acting.ts";
 import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
+import * as MergeOps from "../merge/merge-ops.ts";
 import * as PullsOps from "./pulls-ops.ts";
 import * as PullsParse from "./pulls-parse.ts";
 import { PULLS_ROUTES } from "./pulls-routes.ts";
@@ -67,7 +68,9 @@ async function routePulls(
     case "POST /pulls": {
       const open = PullsParse.parsePullOpen(await readBody(request));
       const acting = await writer(access, "pulls:write");
-      return json(PullsOps.openPull(access, acting, open, now), 201);
+      const pull = PullsOps.openPull(access, acting, open, now);
+      MergeOps.requestCompute(access, pull.number, now);
+      return json(pull, 201);
     }
     case "GET /pulls/:number(\\d+)": {
       await can(access, "pulls:read");
