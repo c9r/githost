@@ -10,7 +10,18 @@
  * Pure (types only), so node --test runs it (test/views-page.test.ts).
  */
 import type { SavedView } from "../../../gateway/src/repo/views-file";
-import type { Arrangement } from "./board-page";
+/**
+ * The part of the board page's arrangement a view saves, written out here rather than imported
+ * so this module and its tests stay clear of the app's runtime (board-page.ts's `Arrangement`
+ * fits it).
+ */
+export type Arrangement = {
+  view: "board" | "list";
+  lanes: "none" | "assignee" | "project" | "parent";
+  group: "state" | "assignee" | "project" | "parent" | "none";
+  sort: "priority" | "due" | "updated" | "title";
+  filters: { q: string };
+};
 
 /** The keys a view fixes, and the old keys that stand for them. */
 const OVERRIDES = ["layout", "group", "sort", "q", "lanes", "by", "assignee", "label", "project", "due"] as const;

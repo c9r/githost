@@ -2,9 +2,8 @@
 // overrides, the tab's dot, and what Save writes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BUILT_IN, changes, currentView, mergedParams, savedParams, settingsToSave, viewQuery, viewSaid } from "../src/lib/views-page.ts";
+import { type Arrangement, BUILT_IN, changes, currentView, mergedParams, savedParams, settingsToSave, viewQuery, viewSaid } from "../src/lib/views-page.ts";
 import type { SavedView } from "../../gateway/src/repo/views-file.ts";
-import type { Arrangement } from "../src/lib/board-page.ts";
 
 const VIEWS: SavedView[] = [
   { name: "Team backlog", slug: "team-backlog", layout: "board", query: "is:open", group: "assignee" },
