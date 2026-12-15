@@ -518,6 +518,41 @@ async function fakeSignInSettings(s: Sent): Promise<Answer> {
   return { status: 200, body: s.body };
 }
 
+/**
+ * auth's `POST /service/signin/accounts/:login/identities`: an administrator's; `nobody` is no
+ * person (404), subject `taken` another account's (409), subject `again` already theirs (200).
+ */
+async function fakeIdentityRestore(s: Sent): Promise<Answer> {
+  const opened = await claimsOr(s, "auth", { iss: ["api"], purpose: "admin" });
+  if (isAnswer(opened)) return opened;
+  const acting = opened.claims.kind === "service" ? opened.claims.acting : null;
+  if (acting?.kind !== "for" || !SITE_ADMINS.has(acting.id))
+    return { status: 403, body: { message: "Must be a site administrator" } };
+  if (s.path === "/service/signin/accounts/nobody/identities")
+    return {
+      status: 404,
+      body: { type: "not-found", message: "No person signs in here as nobody" },
+    };
+  const subject = field(s.body, "subject");
+  if (subject === "taken")
+    return {
+      status: 409,
+      body: {
+        type: "linked_other",
+        message: "That identity signs in as another account here",
+      },
+    };
+  const again = subject === "again";
+  return {
+    status: again ? 200 : 201,
+    body: {
+      provider: field(s.body, "provider"),
+      subject,
+      status: again ? "already" : "linked",
+    },
+  };
+}
+
 /** auth's `/service/site-admin`: S(api, admin) acting `for` the caller; 204 for a site administrator. */
 async function fakeSiteAdmin(s: Sent): Promise<Answer> {
   const opened = await claimsOr(s, "auth", { iss: ["api"], purpose: "admin" });
@@ -547,6 +582,11 @@ async function fakeAuth(
     return await fakeSignInSettings(s);
   if (s.method === "GET" && s.path === "/service/site-admin")
     return await fakeSiteAdmin(s);
+  if (
+    s.method === "POST" &&
+    /^\/service\/signin\/accounts\/[^/]+\/identities$/.test(s.path)
+  )
+    return await fakeIdentityRestore(s);
   if (s.method === "POST" && s.path === "/service/accounts") {
     const opened = await claimsOr(s, "auth", {
       iss: ["api"],
