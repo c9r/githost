@@ -10,7 +10,11 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, describe, it } from "node:test";
 import { servePort } from "../port.ts";
-import { countSubrequests, describeCount } from "./subrequests.ts";
+import {
+  countSubrequests,
+  describeCount,
+  summarizeCount,
+} from "./subrequests.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 const ADMIN = "t";
@@ -148,8 +152,9 @@ void describe("mcp on serve:system", () => {
     ok(!/delivery to inbox\S* failed/.test(log), log.slice(-4000));
     ok(!/SQLITE_ERROR/.test(log), log.slice(-4000));
   });
-  void it("kept every invocation within its route's subrequest bound", async () => {
+  void it("kept every invocation within its route's subrequest bound", async (t) => {
     const count = await countSubrequests(base);
+    for (const line of summarizeCount(count)) t.diagnostic(line);
     ok(count.invocations.length > 0, "the serve recorded no invocation");
     strictEqual(describeCount(count), "");
   });
