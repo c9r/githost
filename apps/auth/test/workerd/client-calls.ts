@@ -5,7 +5,9 @@
 import type * as Account from "../../src/account/account.ts";
 import * as AccountClient from "../../src/account/account-client.ts";
 import type * as Agents from "../../src/agents/agents.ts";
+import type * as Inbound from "@githost/lib/inbound";
 import * as AgentsClient from "../../src/agents/agents-client.ts";
+import * as NoticeClient from "../../src/notice/notice-client.ts";
 import type * as Budget from "../../src/budget/budget.ts";
 import * as BudgetClient from "../../src/budget/budget-client.ts";
 import type * as Connector from "../../src/connector/connector.ts";
@@ -143,6 +145,14 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return CredentialClient.revokeTokensMadeBy(access, ref, f.body.memberId);
+  },
+  "POST /notices/usage": (
+    f: Fixture<Inbound.UsageNoticeMessage, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return NoticeClient.usageNotice(access, ref, f.body);
   },
   "POST /agents/member-left": (
     f: Fixture<Agents.MemberLeftBody, unknown>,

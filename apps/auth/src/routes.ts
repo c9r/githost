@@ -740,6 +740,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       "The account's notices, newest first, a page at a time (?before=&limit=). The person's own, or an organization's owners' (whichMembers, 1).",
   },
   {
+    aspect: "notice",
+    method: "POST",
+    path: "/notices/usage",
+    accepts: [service(["auth"], "usage-notice")],
+    subrequests: 0,
+    summary:
+      "At the payer: it crossed 80% or 100% of its plan's CI minutes (the githost-usage-notice consumer). Recorded once per metric, level and period; its queue delivers it to the account's people.",
+  },
+  {
     aspect: "agents",
     method: "POST",
     path: "/agents/member-left",
@@ -800,6 +809,13 @@ const CONSUMERS: readonly Consumer[] = [
     subrequestsPerMessage: 1,
     summary:
       "A member left an organization: its Account starts the walk that ends the tokens they made for its agents.",
+  },
+  {
+    queue: "githost-usage-notice",
+    maxBatchSize: 10,
+    subrequestsPerMessage: 1,
+    summary:
+      "A payer crossed 80% or 100% of its plan's CI minutes: its Account records the notice once and queues it to its people.",
   },
 ];
 

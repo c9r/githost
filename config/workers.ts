@@ -236,6 +236,7 @@ export const QUEUES: Readonly<
   "githost-wake": { consumer: "auth", producers: ["repo"] },
   "githost-session-moved": { consumer: "auth", producers: ["repo"] },
   "githost-member-left": { consumer: "auth", producers: ["repo"] },
+  "githost-usage-notice": { consumer: "auth", producers: ["repo"] },
 };
 
 /**
