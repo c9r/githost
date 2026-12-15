@@ -2012,6 +2012,8 @@ a.set-name:hover {
     gap: var(--gap-section);
     align-items: start;
   }
+  /* No outline (a file with no headings, code) or one hidden: the document takes the width. */
+  .outline-grid:not(:has(> .outline)),
   .with-outline[data-outline-closed] .outline-grid {
     grid-template-columns: minmax(0, 1fr);
   }
