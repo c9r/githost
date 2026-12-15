@@ -121,6 +121,7 @@ async function roleOf(
     repoId: repo.repoId,
     accountId: subject.accountId,
     chain: subject.chain,
+    homeId: subject.ownerId,
   });
   return rank(answer.role) > rank(floor) ? answer.role : floor;
 }
