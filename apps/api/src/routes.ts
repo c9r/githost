@@ -601,7 +601,16 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{name, head_sha, status?, conclusion?, details_url?, external_id?, started_at?, completed_at?, output?}: a check run at a commit, its creator the caller: rest createCheckRun (≤3). 201 with Location; 422 for annotations (not stored yet).",
+      "{name, head_sha, status?, conclusion?, details_url?, external_id?, started_at?, completed_at?, output?}: a check run at a commit, its creator the caller: rest createCheckRun (≤3). 201 with Location. output.annotations (at most 50, else 422) go on to the Repo, which stores up to 1000 a check run and counts the rest.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/check-runs/:check_run_id/annotations",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's annotations of a check run in the order they were made, Link-paged on the Repo's id (per_page at most 100): the repository (1), the Repo's GET /ci/checks/:id/annotations (checks:read) (1) (rest listCheckRunAnnotations). 404 for no such check run.",
   },
   {
     aspect: "rest",

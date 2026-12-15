@@ -37,6 +37,46 @@ async function getCheck(
   ).json<Ci.CheckVal>();
 }
 
+/** `GET /ci/checks/:id/annotations`: a page of a check run's stored annotations, as made. */
+async function listCheckAnnotations(
+  access: CollabAccess,
+  repoId: number,
+  checkId: number,
+  q: Repo.PageParams,
+): Promise<Ci.CheckAnnotations> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/ci/checks/" + seg(checkId) + "/annotations" + pageQuery(q),
+    )
+  ).json<Ci.CheckAnnotations>();
+}
+
+/**
+ * `GET /ci/commits/:oid/annotations`: the annotations of a commit's newest check run per name (one
+ * file's with `path`), by path and line, at most 500.
+ */
+async function commitAnnotations(
+  access: CollabAccess,
+  repoId: number,
+  oid: Repo.Oid,
+  q: Ci.CommitAnnotationQuery,
+): Promise<Ci.CommitAnnotations> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/ci/commits/" +
+        seg(oid) +
+        "/annotations" +
+        query({ path: q.path ?? null }),
+    )
+  ).json<Ci.CommitAnnotations>();
+}
+
 /** `PATCH /ci/checks/:id`: its creator moves it on; a conclusion completes it. */
 async function updateCheck(
   access: CollabAccess,
@@ -522,6 +562,8 @@ export {
   cancelRun,
   rerun,
   combinedStatus,
+  commitAnnotations,
+  listCheckAnnotations,
   dispatchWorkflows,
   registerRun,
   reportJob,

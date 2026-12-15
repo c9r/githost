@@ -119,7 +119,7 @@ const CI_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 1,
     summary:
-      "Report a check run at a commit (checks:write): {name, headOid, status?, conclusion?, detailsUrl?, externalId?, startedAt?, completedAt?, output?}. 201 with Ci.CheckVal. A conclusion completes it.",
+      "Report a check run at a commit (checks:write): {name, headOid, status?, conclusion?, detailsUrl?, externalId?, startedAt?, completedAt?, output?}. 201 with Ci.CheckVal. A conclusion completes it. output.annotations: at most 50 (else 422), each checked (422), stored up to 1000 per check run and counted past it.",
   },
   {
     aspect: "ci",
@@ -131,12 +131,30 @@ const CI_ROUTES: readonly Route[] = [
   },
   {
     aspect: "ci",
+    method: "GET",
+    path: "/ci/checks/:id(\\d+)/annotations",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A check run's stored annotations in the order they were made (checks:read): Ci.CheckAnnotations, a page by `cursor` and `limit` (at most 100) with the check run's commit, `total` stored and `dropped` (counted past the 1000 stored). 404 for no such check run.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/commits/:oid/annotations",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A commit's annotations (checks:read), those of its newest check run per name, only one file's with `path`: Ci.CommitAnnotations, at most 500, by path and line, each with its check run's name, kind, run and conclusion; `total` what those check runs store (every path) and `dropped` what they counted past their cap.",
+  },
+  {
+    aspect: "ci",
     method: "PATCH",
     path: "/ci/checks/:id(\\d+)",
     accepts: write,
     subrequests: 1,
     summary:
-      "Update a check run (its creator, checks:write): status, conclusion, links, output. Its name and commit stay.",
+      "Update a check run (its creator, checks:write): status, conclusion, links, output. Its name and commit stay. output.annotations (at most 50) are appended to those it has, in the same transaction.",
   },
   {
     aspect: "ci",

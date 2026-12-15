@@ -234,6 +234,78 @@ interface CheckOutputWrite {
   readonly title?: string | undefined;
   readonly summary?: string | undefined;
   readonly text?: string | undefined;
+  /** At most 50 a write, appended to those the check run has (CiOps.annotationsOf). */
+  readonly annotations?: readonly AnnotationWrite[] | undefined;
+}
+
+type CiAnnotationLevel = "notice" | "warning" | "failure";
+
+/**
+ * One check-run annotation as a write carries it (GitHub's `output.annotations[]`): a range of lines
+ * of a file, and columns only on one line.
+ */
+interface AnnotationWrite {
+  readonly path: string;
+  readonly startLine: number;
+  readonly endLine: number;
+  readonly startColumn?: number | undefined;
+  readonly endColumn?: number | undefined;
+  readonly level: CiAnnotationLevel;
+  readonly title?: string | undefined;
+  readonly message: string;
+  readonly rawDetails?: string | undefined;
+}
+
+interface AnnotationRef extends CheckRef {
+  readonly annotationId: number;
+}
+
+/** A stored annotation of a check run, in the order its writes made them. */
+interface AnnotationVal extends AnnotationRef {
+  readonly path: string;
+  readonly startLine: number;
+  readonly endLine: number;
+  readonly startColumn: number | null;
+  readonly endColumn: number | null;
+  readonly level: CiAnnotationLevel;
+  readonly title: string | null;
+  readonly message: string;
+  readonly rawDetails: string | null;
+}
+
+/**
+ * GET /ci/checks/:id/annotations: a page of a check run's stored annotations, with its commit (a
+ * file's link is at it), how many it stores and how many it counted past the cap.
+ */
+interface CiCheckAnnotations extends Repo.Page<AnnotationVal> {
+  readonly headOid: Repo.Oid;
+  readonly total: number;
+  readonly dropped: number;
+}
+
+/** A commit's annotation, with the check run it's from. */
+interface CiCommitAnnotation extends AnnotationVal {
+  readonly checkName: string;
+  readonly kind: "job" | "check";
+  readonly runId: number | null;
+  readonly conclusion: CiConclusion | null;
+}
+
+/**
+ * GET /ci/commits/:oid/annotations: the annotations of the commit's newest check run per name, by
+ * path and line, at most MAX_FOR_SHA. `total` is what those check runs store (every path), `dropped`
+ * what they counted past the cap.
+ */
+interface CiCommitAnnotations {
+  readonly oid: Repo.Oid;
+  readonly items: readonly CiCommitAnnotation[];
+  readonly total: number;
+  readonly dropped: number;
+}
+
+/** GET /ci/commits/:oid/annotations' filter: one file's only. */
+interface CiCommitAnnotationQuery {
+  readonly path?: string | undefined;
 }
 
 /** POST /ci/statuses/:oid. */
@@ -431,6 +503,14 @@ export type {
   CiDispatchState as DispatchState,
   CiApproval as Approval,
   CheckOutputWrite,
+  CiAnnotationLevel as AnnotationLevel,
+  AnnotationWrite,
+  AnnotationRef,
+  AnnotationVal,
+  CiCheckAnnotations as CheckAnnotations,
+  CiCommitAnnotation as CommitAnnotation,
+  CiCommitAnnotations as CommitAnnotations,
+  CiCommitAnnotationQuery as CommitAnnotationQuery,
   RunRef,
   RunVal,
   CiStep as Step,
