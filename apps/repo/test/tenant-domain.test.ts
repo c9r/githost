@@ -2383,6 +2383,64 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     });
   });
 
+  it("lists a person's repositories at their home: every one to them and their agents, what a viewer can see to anyone else", async () => {
+    const at = tenantName("person");
+    // A private repository of the person's, and a direct grant at org's (told to their home).
+    await deliver(at, { kind: "repo", id: 509 }, [
+      {
+        type: "repo/created",
+        seq: 1,
+        at: 0,
+        repoId: 509,
+        name: "diary",
+        ownerId: A.person,
+        visibility: "private",
+      },
+    ]);
+    await ok(
+      org(),
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.person),
+      as("person"),
+      { role: "write" },
+    );
+    await drainOrg();
+    const repos = (who: Account): Promise<unknown> =>
+      ok(at, "GET", "/views/repos?accountId=" + String(A.person), as(who));
+    const kiosk = {
+      repoId: REPOS.personRepo,
+      tenantId: A.person,
+      role: "admin",
+      effective: true,
+    };
+    const whole = {
+      repos: [
+        kiosk,
+        {
+          repoId: REPOS.orgRepo,
+          tenantId: A.org,
+          role: "write",
+          effective: false,
+        },
+        { repoId: 509, tenantId: A.person, role: "admin", effective: true },
+      ],
+      next: null,
+    };
+    expect(await repos("person")).toEqual(whole);
+    expect(await repos("agent")).toEqual(whole);
+    // Anyone else: the home's they can see (the public one), and nothing elsewhere.
+    expect(await repos("stranger")).toEqual({ repos: [kiosk], next: null });
+    // Signed out, there's no viewer to filter for.
+    const anonymous = await call(
+      at,
+      "GET",
+      "/views/repos?accountId=" + String(A.person),
+      { kind: "anonymous" },
+    );
+    expect(anonymous.status).toBe(401);
+    await anonymous.text();
+  });
+
   it("tells another owner's agent's home of its grants, read from the directory, and lists them as granted", async () => {
     // person's agent, which org's Tenant holds no row for: its owner from the directory's id blocks.
     await env.directory

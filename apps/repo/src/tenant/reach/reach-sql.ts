@@ -761,12 +761,14 @@ function repoWindowEnd(
 /**
  * The repositories in (after, through] an account holds a role on by its own standing (a public one
  * isn't its), by id, at most `limit`, each with the role it acts with: the lowest over it and each
- * link of its chain, as GET /reach/role ranks them.
+ * link of its chain, as GET /reach/role ranks them. `seen` (a viewer's lowestRank; null: no
+ * filter) keeps only the repositories it ranks above 0, in the same read.
  */
 function rankedRepos(
   sql: SqlStorage,
   accountId: number,
   chain: readonly number[],
+  seen: RankSql | null,
   after: number,
   through: number | null,
   limit: number,
@@ -784,11 +786,13 @@ function rankedRepos(
         own.sql +
         " AS own FROM repos r WHERE r.repo_id > ?" +
         (through === null ? "" : " AND r.repo_id <= ?") +
+        (seen === null ? "" : " AND " + seen.sql + " > 0") +
         ") WHERE own > 0 ORDER BY repoId LIMIT ?",
       ...acts.args,
       ...own.args,
       after,
       ...(through === null ? [] : [through]),
+      ...(seen === null ? [] : seen.args),
       limit,
     )
     .toArray();
