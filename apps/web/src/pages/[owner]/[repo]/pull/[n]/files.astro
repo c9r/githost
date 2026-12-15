@@ -1,86 +1,112 @@
 ---
 // A pull request's changed files with review threads on their lines, line comments (and
 // suggestions) for whoever may comment, and the review form.
+//
+// The repository (2); the pull's page read, with its reviews, its first threads and the viewer's
+// pending review (1); then, in parallel, the people they name (1) and the changed files with
+// highlighting (1); a later page of threads (1, only when asked). At most 6.
 import Blankslate from "../../../../../components/Blankslate.astro";
-import Pagination from "../../../../../components/Pagination.astro";
 import FileDiff from "../../../../../components/collab/FileDiff.astro";
 import PullHeader from "../../../../../components/collab/PullHeader.astro";
 import ReviewForm from "../../../../../components/collab/ReviewForm.astro";
 import FileTree from "../../../../../components/FileTree.astro";
 import Layout from "../../../../../layouts/Layout.astro";
+import * as PullsClient from "@githost/repo/pulls-client";
+import type { CheckAnnotation } from "../../../../../lib/api";
 import { abilities } from "../../../../../lib/collab";
-import { after, failure, gatewayIssueWrites, gatewayPullWrites, issueAction, pullAction } from "../../../../../lib/collab-forms";
+import { after, failure, issueAction, pullAction } from "../../../../../lib/collab-forms";
+import { cursorAt, cursorLinks, withCursor } from "../../../../../lib/cursor-trail";
 import { plural, pullFilesPath, pullPath, repoParam } from "../../../../../lib/format";
+import { gap } from "../../../../../lib/gaps";
 import { flash, load } from "../../../../../lib/page";
+import { lineCommentOf, onRepo, pendingOf, people as named, pullFileOf, pullIds, pullOf, pullViewerOf, reviewIds, reviewOf } from "../../../../../lib/repo/collab";
+import { repoIssueWrites } from "../../../../../lib/repo/collab-writes";
+import { repoPage } from "../../../../../lib/repo/page";
+import { repoPullWrites } from "../../../../../lib/repo/pull-writes";
 import { threads } from "../../../../../lib/threads";
-import { pageParam, withParam } from "../../../../../lib/paging";
 
 const name = repoParam(Astro.params);
 const n = Astro.params.n!;
-const { api, me } = Astro.locals;
-const pageNo = Math.max(1, Number(Astro.url.searchParams.get("page")) || 1);
-const here = pullFilesPath(name, n) + (pageNo > 1 ? `?page=${pageNo}` : "");
+const num = /^\d{1,9}$/.test(n) ? Number(n) : 0;
+if (num === 0) return Astro.rewrite("/404");
+const { me } = Astro.locals;
+const s = Astro.locals.services;
+const here = pullFilesPath(name, n);
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
 
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   try {
-    const r = (await pullAction(gatewayPullWrites(api, name, n), form)) ?? (await issueAction(gatewayIssueWrites(api, name, n), form, "pull request"));
+    const r = (await pullAction(repoPullWrites(s, found.repoId, num), form)) ?? (await issueAction(repoIssueWrites(s, { repoId: found.repoId, full: name }, num), form, "pull request"));
     return Astro.redirect(after(here, r ?? { failed: "Unknown action." }), 303);
   } catch (e) {
     return Astro.redirect(after(here, { failed: failure(e) }), 303);
   }
 }
 
-// The repository, the pull with its reviews and review comments (…/pulls/:n/page, one call), and
-// a page of files with highlighting tokens (hl=1): three calls.
-const data = await load(Astro, () => Promise.all([api.repo(name), api.pullPage(name, n), api.pullFiles(name, n, { page: pageNo, hl: 1 })]));
+const code = await s.code();
+// Threads come a page at a time, newest first as repo pages them: the page read's first, or the
+// page `?cursor=` asks for. Past the first, a line in the file tree pages through the rest.
+const at = cursorAt(Astro.url);
+const data = await load(Astro, async () => {
+  const page = await onRepo(s, "repo pull page", (a) => PullsClient.page(a, found.repoId, num));
+  const later = at.cursor;
+  const { oid: base } = page.pull.base;
+  const { oid: head } = page.pull.head;
+  const [ts, who, files] = await Promise.all([
+    later === undefined ? page.threads : onRepo(s, "repo pull threads", (a) => PullsClient.listThreads(a, found.repoId, num, { cursor: later, limit: 100 })),
+    named(s, [...pullIds(page.pull), ...reviewIds(page.reviews, page.threads.items, page.pending)]),
+    base === null || head === null ? { files: [], total: 0, truncated: false } : code.pullFiles(name, { base, head }),
+  ]);
+  return { page, ts, who, files };
+});
 if (data instanceof Response) return data;
-const [repo, { pull, reviews, reviewComments: first, pending }, files] = data;
-// Line comments come 100 at a time, oldest first: the bundle's first page, or the page
-// `?comments_page=` asks for (one more call, only then). Past 100 a line in the file tree says
-// which are on their lines and pages through the rest.
-const commentsAt = pageParam(Astro.url, "comments_page");
-const comments = commentsAt > 1 ? await api.reviewComments(name, n, commentsAt).catch(() => first) : first;
-const commentsPaged = comments.page > 1 || comments.next !== null;
-const commentsHref = (k: number) => withParam(Astro.url, "comments_page", k);
-const can = abilities(me, repo, pull, reviews.items);
+const { page, who } = data;
+const pull = { ...pullOf(page.pull, who), viewer: pullViewerOf(page.viewer) };
+const reviews = page.reviews.flatMap((r) => reviewOf(r, who) ?? []);
+const pending = page.pending === null ? null : pendingOf(page.pending, who, Date.now());
+const comments = data.ts.items.flatMap((t) => t.comments.map((c) => lineCommentOf(c, who)));
+const pagedThreads = cursorLinks(at, data.ts.next, (cursor, trail) => withCursor(here, cursor, trail));
+const threadsPaged = at.cursor !== undefined || data.ts.next !== null;
+const files = data.files.files.map(pullFileOf);
+const can = abilities(me, repo, pull, reviews);
 // Line comments' ⋯ menus (ReviewThread): their author's, or anyone's who may triage.
 const lineChange = { may: (login: string) => me !== null && (me.name === login || can.can_label.ok), here, editing: Astro.url.searchParams.get("edit-line"), deleting: Astro.url.searchParams.get("delete-line") };
-// The head's check-run annotations (one call, the first 100 by path and line; CI's, not collab's):
-// each shows under its line where this page's diff has it. Without them the page still works.
-const notes = await api.ci.checkAnnotations(name, pull.head.sha).catch(() => null);
+// The head's check-run annotations are CI's, not served yet: the page works without them.
+const notes = gap<{ annotations: CheckAnnotation[]; total_count: number; dropped: number } | null>("commit-checks", null);
 const notesOf = (path: string) => notes?.annotations.filter((a) => a.path === path) ?? [];
 const notesMore = notes ? notes.total_count - notes.annotations.length + notes.dropped : 0;
 // Your pending review's comments sit on their lines with everyone's, labeled (only you get them).
-const ts = threads([...comments.items, ...(pending?.comments ?? [])], pull.head.sha);
+const ts = threads([...comments, ...(pending?.comments ?? [])], pull.head.sha);
 const draft = pending === null ? null : { id: pending.review.id, comments: pending.comments.length };
 const open = Astro.url.searchParams.get("line");
 const [openFile, ...openAt] = (open ?? "").split(":");
-const total = pull.changed_files ?? files.items.length;
+const total = data.files.total;
 ---
-<Layout title={`Files changed · ${pull.title} · Pull request #${pull.number} · ${name}`} repo={{ name, tab: "pulls", detail: repo }}>
+<Layout title={`Files changed · ${pull.title} · Pull request #${pull.number} · ${name}`} repo={{ name, tab: "pulls", detail: repo, openPulls: found.openPulls }}>
   <div class="stack-lg">
     <PullHeader me={Astro.locals.me?.name} canWeighIn={can.can_review.ok} repo={name} pull={pull} tab="files" note={flash(Astro.url)} files={total} />
-    {files.items.length === 0 ? (
+    {files.length === 0 ? (
       <Blankslate level={2} icon="file" title="No changed files">{pull.merged ? `Merged: the changes are in ${pull.base.ref}.` : `The head changes nothing against ${pull.base.ref}.`}</Blankslate>
     ) : (
       <div class="files-layout">
-        <FileTree files={files.items.map((f) => ({ path: f.filename, status: f.status, additions: f.additions, deletions: f.deletions, threads: ts.filter((t) => t.path === f.filename).length }))} total={total} note={files.last > 1 ? ` · page ${pageNo} of ${files.last}` : ""}>
+        <FileTree files={files.map((f) => ({ path: f.filename, status: f.status, additions: f.additions, deletions: f.deletions, threads: ts.filter((t) => t.path === f.filename).length }))} total={total} note={data.files.truncated ? ` · the first ${files.length} shown` : ""}>
           {ts.length > 0 && <> · {plural(ts.length, "thread")}</>}{notes && notes.total_count + notes.dropped > 0 && <> · {plural(notes.total_count + notes.dropped, "check annotation")}</>}
-          {commentsPaged && <p slot="more" class="ftree-sum">Line comments {(comments.page - 1) * 100 + 1}–{(comments.page - 1) * 100 + comments.items.length}{comments.total !== undefined ? ` of ${comments.total}` : ""} on their lines{comments.page > 1 && <> · <a href={commentsHref(comments.page - 1)}>Earlier</a></>}{comments.next !== null && <> · <a href={commentsHref(comments.next)}>Later</a></>}</p>}
+          {threadsPaged && <p slot="more" class="ftree-sum">{plural(data.ts.items.length, "thread")} of this page on their lines{pagedThreads.newer !== undefined && <> · <a href={pagedThreads.newer}>Earlier</a></>}{pagedThreads.older !== undefined && <> · <a href={pagedThreads.older}>Later</a></>}</p>}
           {notesMore > 0 && <p slot="more" class="ftree-sum">{plural(notesMore, "more annotation")} not shown here: <a href={`${pullPath(name, n)}#checks`}>see the checks</a></p>}
         </FileTree>
         <section class="files" aria-labelledby="files-h">
           <h2 id="files-h" class="sr-only">Changed files</h2>
-          {files.items.map((f, i) => (
+          {files.map((f, i) => (
             <FileDiff change={lineChange} file={f} index={i} threads={ts.filter((t) => t.path === f.filename)} here={here} can={can} head={pull.head.sha} author={pull.user.login} open={openFile === String(i) ? openAt.join(":") : null} annotations={notesOf(f.filename)} pending={draft?.id ?? null} />
           ))}
-          <Pagination label="Changed file pages" newer={files.prev ? pullFilesPath(name, n) + `?page=${files.prev}` : undefined} older={files.next ? pullFilesPath(name, n) + `?page=${files.next}` : undefined} />
           <ReviewForm pull={pull} can={can} me={me?.name} pending={draft} />
         </section>
       </div>
     )}
-    {files.items.length === 0 && <ReviewForm pull={pull} can={can} me={me?.name} pending={draft} />}
+    {files.length === 0 && <ReviewForm pull={pull} can={can} me={me?.name} pending={draft} />}
   </div>
 </Layout>
 <style>

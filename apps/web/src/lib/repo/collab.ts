@@ -30,12 +30,17 @@ import type {
   IssueEvent,
   Label,
   Milestone,
+  PendingReview,
   Pull,
+  PullFile,
+  PullReview,
   Reactions,
+  ReviewComment,
   User,
   Viewer,
   WaitingOn,
 } from "../collab";
+import type { DiffFile } from "../api";
 import type { Commented, TimelineEntry, TimelineWindow } from "../timeline";
 import type { Subject } from "../conversations-model";
 import { gap } from "../gaps";
@@ -617,5 +622,146 @@ export function pullCommitOf(c: {
         : { login: c.account.login, type: c.account.type },
     parents: c.parents.map((sha) => ({ sha })),
     provenance: c.provenance,
+  };
+}
+
+/** A pull's viewer as abilities() reads it: the issue part's, and whether they may review. */
+export function pullViewerOf(v: Pulls.Viewer): Viewer {
+  const out = viewerOf(v);
+  const reasons = out.reasons ?? {};
+  const review = v.pull.review;
+  out.can_review = review.allowed;
+  if (!review.allowed)
+    reasons.can_review = {
+      reason: review.reason ?? "",
+      ...(review.hint === null ? {} : { hint: review.hint }),
+    };
+  // Applying a suggestion isn't served yet (pull-suggestions): no one is offered it.
+  out.can_apply_suggestion = gap<boolean>("pull-suggestions", false);
+  if (!out.can_apply_suggestion)
+    reasons.can_apply_suggestion = {
+      reason: "Suggestions can't be applied here yet",
+    };
+  out.reasons = reasons;
+  return out;
+}
+
+/** A submitted review as the pull pages draw it (lib/collab.ts PullReview); null for a pending one. */
+export function reviewOf(r: Pulls.ReviewVal, who: People): PullReview | null {
+  if (r.state === "PENDING" || r.submittedAt === null) return null;
+  return {
+    id: r.reviewId,
+    user: who(r.author.accountId),
+    body: r.body === "" ? null : r.body,
+    state: r.state,
+    commit_id: r.commitOid,
+    submitted_at: iso(r.submittedAt),
+    revision: gap("pull-revision", 1),
+  };
+}
+
+/** A line comment as the diff draws it (lib/collab.ts ReviewComment). */
+export function lineCommentOf(
+  c: Pulls.ReviewCommentVal,
+  who: People,
+): ReviewComment {
+  return {
+    id: c.commentId,
+    pull_request_review_id: c.reviewId,
+    diff_hunk: c.diffHunk,
+    path: c.path,
+    commit_id: c.commitOid,
+    original_commit_id: c.originalCommitOid,
+    user: who(c.author.accountId),
+    body: c.body,
+    created_at: iso(c.createdAt),
+    updated_at: iso(c.updatedAt ?? c.createdAt),
+    ...(c.inReplyTo === null ? {} : { in_reply_to_id: c.inReplyTo }),
+    start_line: c.startLine,
+    line: c.line,
+    original_line: c.originalLine,
+    side: c.side,
+    subject_type: "line",
+    reactions: reactionsOf(c.reactions),
+  };
+}
+
+const NO_REACTIONS: Reactions = {
+  total_count: 0,
+  "+1": 0,
+  "-1": 0,
+  laugh: 0,
+  confused: 0,
+  heart: 0,
+  hooray: 0,
+  rocket: 0,
+  eyes: 0,
+};
+
+/**
+ * The viewer's pending review as the diff draws it. Its comments have no ids yet
+ * (pending-comments): each gets a negative one, unique on the page, that no write accepts.
+ */
+export function pendingOf(
+  p: Pulls.PendingReviewVal,
+  who: People,
+  now: number,
+): PendingReview {
+  const r = p.review;
+  // Repo keeps no time on a draft: its comments read as written now.
+  const at = iso(now);
+  return {
+    review: {
+      id: r.reviewId,
+      body: r.body === "" ? null : r.body,
+      commit_id: r.commitOid,
+    },
+    comments: p.comments.map((c, i) => ({
+      id: -(i + 1),
+      pull_request_review_id: r.reviewId,
+      diff_hunk: c.diffHunk ?? "",
+      path: c.path,
+      commit_id: r.commitOid,
+      original_commit_id: r.commitOid,
+      user: who(r.author.accountId),
+      body: c.body,
+      created_at: at,
+      updated_at: at,
+      start_line: c.startLine ?? null,
+      line: c.line,
+      original_line: c.line,
+      side: c.side ?? "RIGHT",
+      subject_type: "line",
+      reactions: NO_REACTIONS,
+    })),
+  };
+}
+
+/** The people a pull page's reviews and line comments name. */
+export function reviewIds(
+  reviews: readonly Pulls.ReviewVal[],
+  threads: readonly Pulls.ReviewThreadVal[],
+  pending: Pulls.PendingReviewVal | null,
+): number[] {
+  return [
+    ...reviews.map((r) => r.author.accountId),
+    ...threads.flatMap((t) => t.comments.map((c) => c.author.accountId)),
+    ...(pending === null ? [] : [pending.review.author.accountId]),
+  ];
+}
+
+/** An engine diff's file as the Files tab draws it (lib/collab.ts PullFile, GitHub's names). */
+export function pullFileOf(f: DiffFile): PullFile {
+  return {
+    filename: f.path,
+    status: f.status === "deleted" ? "removed" : f.status,
+    additions: f.additions,
+    deletions: f.deletions,
+    changes: f.additions + f.deletions,
+    ...(f.patch === null ? {} : { patch: f.patch }),
+    ...(f.oldPath === null || f.oldPath === f.path
+      ? {}
+      : { previous_filename: f.oldPath }),
+    ...(f.hl === undefined ? {} : { hl: f.hl }),
   };
 }

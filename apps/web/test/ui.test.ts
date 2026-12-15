@@ -758,6 +758,50 @@ void describe("server rendering", () => {
     assert.equal(none.status, 404);
   });
 
+  void test("a pull request's files are compare's, with repo's threads on their lines, and a line comment posts", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/pull/3/files`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(page, /src\/parse\.ts/);
+    assert.match(page, /Quotes inside quotes are doubled/);
+    assert.match(page, /Commas inside quotes stay in their field/);
+    const posted = await fetch(`${base}/acceptance/atlas/pull/3/files`, {
+      method: "POST",
+      body: new URLSearchParams({
+        action: "line-comment",
+        body: "And a trailing comma?",
+        path: "src/parse.ts",
+        line: "3",
+        side: "RIGHT",
+      }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.equal(posted.status, 303);
+    assert.match(posted.headers.get("location")!, /#discussion_r72$/);
+    // Applying a suggestion isn't served yet: refused, saying so.
+    const applied = await fetch(`${base}/acceptance/atlas/pull/3/files`, {
+      method: "POST",
+      body: new URLSearchParams({ action: "apply", comment: "71" }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.match(
+      applied.headers.get("location")!,
+      /failed=Applying\+a\+suggestion/,
+    );
+  });
+
   void test("New issue opens one on repo and goes to it", async () => {
     const form = await (
       await fetch(`${base}/acceptance/atlas/issues/new`, {

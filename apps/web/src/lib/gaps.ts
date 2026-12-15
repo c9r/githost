@@ -113,6 +113,20 @@ export const GAPS = {
       "the Issues list's milestone menu, searched, finds every open milestone but only the first 100 closed ones",
     closes: "collab-port (a state filter on repo's /milestones?q=)",
   },
+  "pull-suggestions": {
+    missing:
+      "applying a review comment's suggested change onto a pull request's head",
+    meanwhile:
+      "Apply suggestion is refused with a 422 that says it can't be done here yet",
+    closes: "collab-port (a route that commits a suggestion onto the head)",
+  },
+  "pending-comments": {
+    missing: "one comment of a pending review, by id, to edit or delete",
+    meanwhile:
+      "a pending comment's edit and delete are refused with a 422; the whole review can still be discarded",
+    closes:
+      "collab-port (ids on PendingReviewVal's comments, and their edit and delete)",
+  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }
