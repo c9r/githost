@@ -331,6 +331,7 @@ const TENANT_FIXTURES = {
           sources: [{ kind: "org", role: "admin" }],
           refs: null,
           paths: null,
+          limitedBy: null,
         },
         {
           accountId: ACCOUNTS.member,
@@ -338,6 +339,7 @@ const TENANT_FIXTURES = {
           sources: [{ kind: "org", role: "read" }],
           refs: null,
           paths: null,
+          limitedBy: null,
         },
       ],
       next: null,
@@ -756,6 +758,8 @@ const TENANT_FIXTURES = {
       repoId: null,
       inviteeId: ACCOUNTS.stranger,
       role: "member",
+      refs: null,
+      paths: null,
     },
     status: 201,
     answer: {
@@ -764,6 +768,8 @@ const TENANT_FIXTURES = {
       repoId: null,
       inviteeId: ACCOUNTS.stranger,
       role: "member",
+      refs: null,
+      paths: null,
       invitedBy: ACCOUNTS.person,
       createdAt: 0,
       expiresAt: 0,

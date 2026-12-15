@@ -95,7 +95,11 @@ function invitationOf(v: unknown): Reach.Invitation | null {
   const invitedBy = f("invitedBy");
   const createdAt = f("createdAt");
   const expiresAt = f("expiresAt");
+  const refs = patternsOf(f("refs"));
+  const paths = patternsOf(f("paths"));
   if (
+    refs === undefined ||
+    paths === undefined ||
     !(kind === "org" || kind === "repo") ||
     !(repoId === null || isInt(repoId)) ||
     typeof role !== "string" ||
@@ -109,8 +113,10 @@ function invitationOf(v: unknown): Reach.Invitation | null {
     return null;
   const base = { inviteId, inviteeId, invitedBy, createdAt, expiresAt };
   if (kind === "org")
-    return role === "owner" || role === "member"
-      ? { ...base, kind, repoId: null, role }
+    return (role === "owner" || role === "member") &&
+      refs === null &&
+      paths === null
+      ? { ...base, kind, repoId: null, role, refs, paths }
       : null;
   return repoId !== null &&
     (role === "read" ||
@@ -118,8 +124,20 @@ function invitationOf(v: unknown): Reach.Invitation | null {
       role === "write" ||
       role === "maintain" ||
       role === "admin")
-    ? { ...base, kind, repoId, role }
+    ? { ...base, kind, repoId, role, refs, paths }
     : null;
+}
+
+/** A list of patterns as an item carries it (null: every one); undefined when it isn't one. */
+function patternsOf(v: unknown): readonly string[] | null | undefined {
+  if (v === null) return null;
+  if (!Array.isArray(v)) return undefined;
+  const list: string[] = [];
+  for (const p of v) {
+    if (typeof p !== "string") return undefined;
+    list.push(p);
+  }
+  return list;
 }
 
 /** An outbox item, from the outbox or from a sender's body; null when it doesn't read as one. */
@@ -413,7 +431,11 @@ function received(
   );
   const last = rows.at(-1);
   return {
-    invitations: rows,
+    invitations: rows.map((row) => ({
+      ...row,
+      refs: ViewsSql.patterns(row.refs),
+      paths: ViewsSql.patterns(row.paths),
+    })),
     cursor:
       rows.length === RECEIVED_PAGE && last !== undefined
         ? String(last.createdAt) +

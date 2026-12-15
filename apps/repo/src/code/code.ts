@@ -2,6 +2,7 @@
 // forwarded to the repository's RepoDomain, which authorizes the claim's principal, resolves refs
 // by name, fills in what is Repo state and calls the engine under a code grant. No tables of its
 // own: it reads refs, packs and protection through their aspects.
+import type { CacheScope } from "./code-cache.ts";
 import type {
   CodeActions,
   CodeRequest,
@@ -65,6 +66,11 @@ type StreamPlanned =
       readonly ok: true;
       readonly plan: CodeRequest;
       readonly ref: string | null;
+      /**
+       * Where RepoService may keep the bytes (code-cache.ts): a blob's repository and pack epoch.
+       * Null for an archive, which the engine stores itself.
+       */
+      readonly cache: CacheScope | null;
     }
   | CodeFailed
   | Refused;

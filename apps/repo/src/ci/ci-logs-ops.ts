@@ -145,18 +145,12 @@ function wholeCharacters(bytes: Uint8Array): number {
   return n;
 }
 
-/**
- * GET /ci/jobs/:id/log?from=: one range of a job's stored log, from byte `from` (0 by default), at
- * most LOG_RANGE_BYTES of it, in one engine call. 404 while the job has no log; 410 once it expired;
- * 416 for `from` past its end.
- */
-async function readLog(
-  access: Repo.ContextAccess,
+/** A job's stored log, as its row says: its size, or 404 while there's none and 410 once expired. */
+function storedLog(
+  context: Repo.Context,
   jobId: number,
-  from: number,
   now: number,
-): Promise<Ci.LogPage> {
-  const { context } = access;
+): { readonly size: number } {
   const row = context.sql
     .exec<{ bytes: number | null; at: number | null }>(
       "SELECT log_bytes AS bytes, log_at AS at FROM ci_checks WHERE check_id = ? AND kind = 'job'",
@@ -173,7 +167,36 @@ async function readLog(
       type: "expired",
       message: "job " + String(jobId) + "'s log has expired",
     });
-  const size = row.bytes;
+  return { size: row.bytes };
+}
+
+/**
+ * GET /ci/jobs/:id/log/plan: what RepoService downloads a stored log with, a grant that reads only
+ * its key, and its size. 404 while there's none; 410 once expired. No engine call here.
+ */
+async function downloadPlan(
+  access: Repo.ContextAccess,
+  jobId: number,
+  now: number,
+): Promise<Ci.LogDownload> {
+  const { size } = storedLog(access.context, jobId, now);
+  const { grant, scope, key } = await logGrant(access.context, jobId, false);
+  return { grant, scope, key, size };
+}
+
+/**
+ * GET /ci/jobs/:id/log?from=: one range of a job's stored log, from byte `from` (0 by default), at
+ * most LOG_RANGE_BYTES of it, in one engine call. 404 while the job has no log; 410 once it expired;
+ * 416 for `from` past its end.
+ */
+async function readLog(
+  access: Repo.ContextAccess,
+  jobId: number,
+  from: number,
+  now: number,
+): Promise<Ci.LogPage> {
+  const { context } = access;
+  const { size } = storedLog(context, jobId, now);
   if (from > size)
     throw new HttpError({
       status: 416,
@@ -203,6 +226,7 @@ async function readLog(
 }
 
 export {
+  downloadPlan,
   LOG_MAX_BYTES,
   LOG_RANGE_BYTES,
   logKey,
