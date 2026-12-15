@@ -500,8 +500,13 @@ class TenantDomain extends DurableObject<Env> {
         const sort = url.searchParams.get("sort") ?? "name";
         const direction = url.searchParams.get("direction");
         const owner = url.searchParams.get("ownerId");
-        if (sort !== "name" && sort !== "created")
-          return contract("sort must be name or created");
+        if (
+          sort !== "name" &&
+          sort !== "created" &&
+          sort !== "updated" &&
+          sort !== "pushed"
+        )
+          return contract("sort must be name, created, updated or pushed");
         if (direction !== null && direction !== "asc" && direction !== "desc")
           return contract("direction must be asc or desc");
         return json(
@@ -653,6 +658,12 @@ class TenantDomain extends DurableObject<Env> {
         if (!isStrs(body.slugs))
           return contract("slugs must be a list of slugs");
         return json(ReachOps.teamsWhich(context, body.slugs));
+      }
+      case "POST /reach/teams/expand": {
+        const body = await readObject(request);
+        if (!isStrs(body.slugs))
+          return contract("slugs must be a list of slugs");
+        return json(ReachOps.expandTeams(context, body.slugs));
       }
       case "GET /reach/teams": {
         TenantAuth.requireInside(access);

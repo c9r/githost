@@ -27,7 +27,7 @@ import { requireService } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
-import * as EventsSql from "../events/events-sql.ts";
+import * as RecordEvent from "../events/record.ts";
 import type { Command } from "../packs/packs.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
@@ -36,6 +36,7 @@ import * as ProtectionSql from "../protection/protection-sql.ts";
 import { can, subjectOf } from "../repo/can.ts";
 import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as RepoSql from "../repo/repo-sql.ts";
 import type * as Refs from "../refs/refs.ts";
 import { ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
@@ -318,9 +319,13 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
       req.atomic,
     );
     const applied = going.filter((_, i) => results[i]?.ok === true);
+    // pushed_at first, so the recorders' facts carry it; each update then goes through the one
+    // recorder, which feeds the payer's Tenant (the push feed and `pushed` order) and notify.
+    if (applied.length > 0) RepoSql.setPushedAt(sql, now);
+    const act = ActsSql.put(sql, write.act);
     for (const u of applied)
-      EventsSql.append(
-        sql,
+      RecordEvent.event(
+        context,
         {
           type: "refs.pushed",
           actor,

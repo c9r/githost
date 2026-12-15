@@ -14,6 +14,8 @@ import type * as Merge from "./merge.ts";
 interface Verdict {
   readonly authorId: Repo.AccountId;
   readonly authorOwnerId: Repo.AccountId | null;
+  /** The reviewer's agent chain: an agent whose chain holds the author is the author's side. */
+  readonly authorChain: readonly Repo.AccountId[];
   readonly state: string;
   readonly revision: number;
   readonly teams: readonly number[];
@@ -160,14 +162,16 @@ function evaluate(input: GateInput): Merge.Gate {
     });
 
   // Approvals that count: each reviewer's latest verdict, an approval not dismissed; at the current
-  // revision when stale approvals are dismissed; never the author's, nor an agent the author owns;
-  // never the last pusher's when the rule asks for an approval of the last push.
+  // revision when stale approvals are dismissed; never the author's, nor an agent the author owns or
+  // whose chain holds the author (however the review was delegated to it); never the last pusher's
+  // when the rule asks for an approval of the last push.
   const pusher = reviews?.lastPush === true ? input.pusher : null;
   const counted = input.verdicts.filter(
     (v) =>
       v.state === "APPROVED" &&
       v.authorId !== pull.author &&
       v.authorOwnerId !== pull.author &&
+      !v.authorChain.includes(pull.author) &&
       (reviews?.dismissStale !== true || v.revision === pull.revision) &&
       (pusher === null || v.authorId !== pusher),
   );

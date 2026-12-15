@@ -17,6 +17,8 @@ import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import type { Env } from "../cloudflare.ts";
 import { routeCi } from "../ci/ci-http.ts";
+import { routeDecisions } from "../decisions/decisions-http.ts";
+import * as DecisionsSql from "../decisions/decisions-sql.ts";
 import { routeCode } from "../code/code-routes.ts";
 import { ownsCommitsPath, routeCommits } from "../commits/commits-http.ts";
 import * as CiSql from "../ci/ci-sql.ts";
@@ -25,7 +27,12 @@ import { routeIssues } from "../issues/issues-http.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import { routePulls } from "../pulls/pulls-http.ts";
 import { ownsMergePath, routeMerge } from "../merge/merge-http.ts";
+import {
+  ownsMergeQueuePath,
+  routeMergeQueue,
+} from "../merge-queue/merge-queue-http.ts";
 import * as MergeSql from "../merge/merge-sql.ts";
+import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsDomain from "../refs/refs-domain.ts";
 import * as StoredSql from "../stored/stored-sql.ts";
@@ -66,6 +73,8 @@ const MIGRATIONS: readonly Migration[] = [
   ...IssuesSql.migrations,
   ...PullsSql.migrations,
   ...MergeSql.migrations,
+  ...MergeQueueSql.migrations,
+  ...DecisionsSql.migrations,
   ...CiSql.migrations,
   ...StoredSql.migrations,
   ...ReplicationSql.migrations,
@@ -92,7 +101,11 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   pulls: (access, routing) =>
     ownsMergePath(routing.url.pathname)
       ? routeMerge(access, routing)
-      : routePulls(access, routing),
+      : ownsMergeQueuePath(routing.url.pathname)
+        ? routeMergeQueue(access, routing)
+        : routePulls(access, routing),
+  "merge-queue": routeMergeQueue,
+  decisions: routeDecisions,
   // POST /commits is the commits aspect's; GET /commits/:oid/pulls is the pulls aspect's.
   commits: (access, routing) =>
     ownsCommitsPath(routing.request.method, routing.url.pathname)

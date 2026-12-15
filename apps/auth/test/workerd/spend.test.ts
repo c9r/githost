@@ -17,6 +17,7 @@ import type { Env } from "../../src/cloudflare.ts";
 import type { Caller } from "../../src/route-guard.ts";
 import { ACCOUNT_ROUTES } from "../../src/routes.ts";
 import type * as Session from "../../src/session/session.ts";
+import * as SessionSql from "../../src/session/session-sql.ts";
 import * as UsageOps from "../../src/usage/usage-ops.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import {
@@ -31,11 +32,32 @@ import {
   serviceSeal,
 } from "./replay.ts";
 
-/** The world: the agent, its person owner, a stranger and an administrator. */
+/**
+ * The world: the agent, its person owner, a stranger and an administrator; the agent's session
+ * `s1` live on the person's runner, so its reports count.
+ */
 async function world(): Promise<void> {
   await makeWorld(SESSION_FIXTURES.usageGoalsStranger);
   const made = await construct("person");
   if (made.status !== 201) throw new Error(await made.text());
+  await inAgent(ACCOUNTS.agent, (context) => {
+    SessionSql.insert(
+      context.sql,
+      {
+        accountId: ACCOUNTS.agent,
+        id: "s1",
+        runner: "r1",
+        runnerOwnerId: ACCOUNTS.person,
+        startedBy: ACCOUNTS.person,
+        goal: null,
+        message: null,
+        renews: null,
+        resumes: null,
+        metered: false,
+      },
+      Date.now(),
+    );
+  });
 }
 
 /** A call to one of the world's Accounts as `as`, answered as status and JSON. */

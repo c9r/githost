@@ -82,6 +82,7 @@ export default defineConfig({
           PRINCIPAL_PUBLIC_KEYS: keys.principalPublic,
           SERVICE_PUBLIC_KEYS: keys.servicePublic,
           PUBLIC_ORIGIN: "http://127.0.0.1:8787",
+          MCP_ORIGIN: "http://127.0.0.1:8787",
           // GitHub is the one provider on, as the service fixtures list it.
           GITHUB_CLIENT_ID: "fixture-github-client",
           GITHUB_CLIENT_SECRET: "fixture-github-secret",
