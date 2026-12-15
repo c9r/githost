@@ -75,7 +75,7 @@ const PULLS_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 3,
     summary:
-      "The pull page's one read (Pulls.PageRead): the pull, the viewer's allowances (the issue's and the review controls'), the issue part's timeline window with the reviews it names (`timeline_from` for a middle slice), the first threads, the caller's own pending review, and the label and milestone pickers.",
+      "The pull page's one read (Pulls.PageRead): the pull, the viewer's allowances (the issue's and the review controls'), the issue part's timeline window with the reviews it names (`timeline_from` for a middle slice), each reviewer's standing review (≤100, newest first, with the total), the first threads, the caller's own pending review, and the label and milestone pickers.",
   },
   {
     aspect: "pulls",

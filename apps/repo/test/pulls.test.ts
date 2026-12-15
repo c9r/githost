@@ -566,6 +566,83 @@ describe("pulls: threads and merging", () => {
   });
 });
 
+describe("pulls: each reviewer's standing review", () => {
+  it("keeps each reviewer's latest verdict over later comments, reads a dismissal, and caps with a true count", async () => {
+    const other = acting(OTHER, "write");
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const approval = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "APPROVE" },
+        T0 + 1,
+      );
+      // A later remark doesn't hide the approval.
+      PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "COMMENT", body: "One more thought." },
+        T0 + 2,
+      );
+      const remark = PullsOps.submitReview(
+        access,
+        other,
+        n,
+        { event: "COMMENT", body: "Looking." },
+        T0 + 3,
+      );
+      const first = PullsOps.readPullPage(access, owner, n, {}).verdicts;
+      const changes = PullsOps.submitReview(
+        access,
+        other,
+        n,
+        { event: "REQUEST_CHANGES", body: "Not yet." },
+        T0 + 4,
+      );
+      PullsOps.dismissReview(
+        access,
+        owner,
+        n,
+        approval.reviewId,
+        "Stale.",
+        T0 + 5,
+      );
+      const later = PullsOps.readPullPage(access, owner, n, {}).verdicts;
+      const capped = PullsSql.selectReviewerVerdicts(
+        access.context.sql,
+        1001,
+        n,
+        1,
+      );
+      const states = (v: Pulls.Verdicts) =>
+        v.items.map((r) => [r.reviewId, r.state]);
+      return {
+        approval: approval.reviewId,
+        remark: remark.reviewId,
+        changes: changes.reviewId,
+        first: states(first),
+        firstTotal: first.total,
+        later: states(later),
+        capped: states(capped),
+        cappedTotal: capped.total,
+      };
+    });
+    expect(out.first).toEqual([
+      [out.remark, "COMMENTED"],
+      [out.approval, "APPROVED"],
+    ]);
+    expect(out.firstTotal).toBe(2);
+    expect(out.later).toEqual([
+      [out.changes, "CHANGES_REQUESTED"],
+      [out.approval, "DISMISSED"],
+    ]);
+    expect(out.capped).toEqual([[out.changes, "CHANGES_REQUESTED"]]);
+    expect(out.cappedTotal).toBe(2);
+  });
+});
+
 describe("pulls: every change can be undone", () => {
   it("restores a dismissed review, and a discarded pending review for its author only", async () => {
     const out = await withCollab((access) => {

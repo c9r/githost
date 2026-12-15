@@ -2220,6 +2220,12 @@ function readPullPage(
     },
     timeline: page.timeline,
     reviews: windowReviews(access, number, page.timeline),
+    verdicts: PullsSql.selectReviewerVerdicts(
+      access.context.sql,
+      access.context.entity.repoId,
+      number,
+      Pulls.PAGE_VERDICTS,
+    ),
     threads: PullsSql.selectThreads(
       access.context.sql,
       access.context.entity.repoId,
