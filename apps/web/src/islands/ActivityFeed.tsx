@@ -11,12 +11,12 @@ import { useEffect, useId, useRef, useState } from "react";
 import { critter } from "../lib/critters";
 import type { EventPage, GitEvent } from "../lib/api";
 import {
-  absolute,
   accountPath,
   commitPath,
   describeUpdate,
   issuePath,
   middleRef,
+  moment,
   orgPath,
   pullPath,
   relative,
@@ -54,7 +54,7 @@ interface Props {
 type RefUpdate = Extract<GitEvent, { type: "ref.updated" }>;
 
 const when = (at: number) => (
-  <time dateTime={new Date(at).toISOString()} title={absolute(at)}>
+  <time dateTime={new Date(at).toISOString()} title={moment(at)}>
     {relative(at)}
   </time>
 );
