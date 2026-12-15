@@ -1446,6 +1446,8 @@ const TENANTS: Record<
       );
     // atlas's people, as its admin (ada) reads them: ada as an org owner, grace through a team,
     // builder-1 through her, and scout added directly on feature branches.
+    // atlas's people; `via=direct` keeps those reaching it by a direct grant (scout). empty-repo
+    // isn't ada's to administer.
     if (method === "GET" && url.pathname === "/reach/people")
       return url.searchParams.get("repoId") !== "7"
         ? json(
@@ -1485,9 +1487,37 @@ const TENANTS: Record<
                 refs: ["refs/heads/feature/*"],
                 paths: null,
               },
-            ],
+            ].filter(
+              (p) =>
+                url.searchParams.get("via") === null ||
+                p.via.includes(url.searchParams.get("via") ?? ""),
+            ),
             next: null,
           });
+    // The teams granted atlas: core, to write.
+    if (method === "GET" && url.pathname === "/reach/repos/7/teams")
+      return json({
+        teams: [
+          { teamId: 1, slug: "core", name: "Core", members: 2, role: "write" },
+        ],
+      });
+    // A repository admin's direct grants and invitations; nothing is kept.
+    if (
+      (method === "PUT" || method === "DELETE") &&
+      /^\/reach\/access\/7\/\d+$/.test(url.pathname)
+    )
+      return new Response(null, { status: 204 });
+    if (method === "POST" && url.pathname === "/reach/invitations")
+      return json({
+        inviteId: 20,
+        kind: "repo",
+        repoId: 7,
+        inviteeId: 103,
+        role: "read",
+        invitedBy: 101,
+        createdAt: now,
+        expiresAt: now + 7 * 24 * H,
+      });
     if (method === "POST" && url.pathname === "/reach/teams/which") {
       const slugs: unknown[] =
         typeof body === "object" &&
