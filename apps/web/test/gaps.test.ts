@@ -19,6 +19,8 @@ const CEILING: readonly string[] = [
   "pull-revision",
   "pull-queue",
   "recent-pushes",
+  "issue-files",
+  "assignable",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
