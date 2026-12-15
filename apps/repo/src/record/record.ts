@@ -373,6 +373,8 @@ interface Children {
  * branch's protection or an agent's path and ref grants can still refuse it.
  */
 interface ConversationViewer {
+  /** The repository's administrator: whom a decision file asks when its `for:` names nobody. */
+  readonly admin: boolean;
   readonly write: boolean;
   readonly comment: boolean;
   readonly triage: boolean;
