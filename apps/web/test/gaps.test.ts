@@ -99,7 +99,10 @@ void test("the parity record's rows are well formed and point at this tree", () 
         problems.push(
           at + "system is set exactly when the row is same or different",
         );
-      if (r.system === null) continue;
+      if (r.system === null) {
+        if (r.anchor !== undefined) problems.push(at + "anchor without system");
+        continue;
+      }
       const m = LOCATION.exec(r.system);
       if (m === null) {
         problems.push(at + "system isn't path:line");
@@ -110,9 +113,23 @@ void test("the parity record's rows are well formed and point at this tree", () 
         problems.push(at + "no file " + m[1]!);
         continue;
       }
-      const lines = readFileSync(file, "utf8").split("\n").length;
-      if (Number(m[2]) < 1 || Number(m[2]) > lines)
+      const lines = readFileSync(file, "utf8").split("\n");
+      const n = Number(m[2]);
+      if (n < 1 || n > lines.length) {
         problems.push(at + "line " + m[2]! + " past " + m[1]! + "'s end");
+        continue;
+      }
+      // The anchor keeps a citation honest as code moves: within three lines of the cited one.
+      if (r.anchor === undefined || r.anchor.trim() === "")
+        problems.push(at + "system without anchor");
+      else if (
+        !lines
+          .slice(Math.max(0, n - 4), n + 3)
+          .some((l) => l.includes(r.anchor!.trim()))
+      )
+        problems.push(
+          at + "anchor not within three lines of " + r.system + ": " + r.anchor,
+        );
     }
   assert.deepEqual(problems, []);
 });

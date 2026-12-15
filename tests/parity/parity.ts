@@ -41,6 +41,12 @@ export interface Row {
   readonly check: string;
   /** The system's check, `path:line` on this tree; null when missing or declined. */
   readonly system: string | null;
+  /**
+   * Part of the text at or within three lines of `system`, so a citation that drifts as the code
+   * changes fails the gate instead of passing: set exactly when `system` is. When the code moves,
+   * move the line; when the check itself changes, check the row again and anchor it anew.
+   */
+  readonly anchor?: string;
   readonly status: Status;
   /** How the system differs, the owner's reason it's declined, or what's missing: "" when same. */
   readonly how: string;
