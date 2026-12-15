@@ -271,7 +271,11 @@ try {
         "-qm",
         `${mb} MB`,
       ]);
-      return git(["-C", dir, "push", "-q", big.url, "main"], { auth });
+      // Each to a branch of its own: an unrelated history pushed onto main, which the 90 MB push
+      // already holds, is refused as non-fast-forward before any of it is sent.
+      return git(["-C", dir, "push", "-q", big.url, `main:refs/heads/b${mb}`], {
+        auth,
+      });
     };
     await check("push, about 90 MB (default edge settings)", async () => {
       const r = await push(90, join(work, "b90"));
