@@ -45,6 +45,8 @@ declare module "vitest" {
     };
     /** The directory's migrations (vitest.config.ts). */
     directoryMigrations: D1Migration[];
+    /** auth's signin migrations (vitest.config.ts). */
+    signinMigrations: D1Migration[];
   }
 }
 
@@ -310,6 +312,13 @@ async function construct(account: FixtureAccount): Promise<Response> {
  * the world's ids (auth's sign-in claims them in production). An agent has no directory row.
  */
 async function seedDirectory(): Promise<void> {
+  await applyD1Migrations(env.signin, inject("signinMigrations"));
+  // The pool keeps D1 across tests: each world starts with signin empty.
+  await env.signin.batch(
+    ["identities", "settings", "invites", "admins"].map((table) =>
+      env.signin.prepare("DELETE FROM " + table + " RETURNING 1"),
+    ),
+  );
   await applyD1Migrations(env.directory, inject("directoryMigrations"));
   for (const def of Object.values(WORLD))
     if (def.type !== "Bot")

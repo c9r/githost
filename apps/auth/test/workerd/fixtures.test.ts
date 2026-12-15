@@ -7,9 +7,10 @@ import { ACCOUNT_FIXTURES } from "../fixtures/account.ts";
 import { CREDENTIAL_FIXTURES } from "../fixtures/credential.ts";
 import { RATELIMIT_FIXTURES } from "../fixtures/ratelimit.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
+import { SERVICE_FIXTURES } from "../fixtures/service.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
-import { runInDurableObject } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { makeWorld, matched, send, stubOf, type AnyFixture } from "./replay.ts";
 
 /** The routes with bodies: the Account's, and the service scope's. */
@@ -37,16 +38,60 @@ const PORTED = new Set([
   "GET /tree",
   "GET /grant",
   "PUT /grant",
+  "GET /service/signin/info",
+  "GET /service/signin/settings",
+  "PUT /service/signin/settings",
+  "PUT /service/signin/instance",
+  "POST /service/signin/invites",
+  "DELETE /service/signin/invites/:email",
+  "GET /service/signin/identities",
+  "DELETE /service/signin/identities/:provider/:subject",
 ]);
 
 /** A fixture waiting on another aspect's port, by name, with why. */
 const WAITING: Readonly<Record<string, string>> = {
   "an agent asks who it is: its account, session and budget":
     "an agent's session and budget come with their aspects",
+  "the sign-in page's info, to anyone":
+    "the instance's plans come with the plan aspect",
+};
+
+/** A row in auth's D1 `signin`, as the sign-in flow would have left it. */
+async function seedSignIn(
+  sql: string,
+  ...values: (string | number)[]
+): Promise<void> {
+  await env.signin
+    .prepare(sql + " RETURNING 1")
+    .bind(...values)
+    .all();
+}
+
+/** Mona's GitHub identity, linked to the world's person. */
+const monaOnGitHub = async (): Promise<void> => {
+  await seedSignIn(
+    "INSERT INTO identities (provider, issuer, subject, account_id, email, created_at) " +
+      "VALUES ('github', 'https://github.com', '583231', ?, 'mona@example.com', 0)",
+    ACCOUNTS.person,
+  );
 };
 
 /** What a fixture's world has beyond the usual, by name. */
 const SETUP: Readonly<Record<string, () => Promise<void>>> = {
+  "an administrator reads the sign-in settings": async () => {
+    await seedSignIn(
+      "INSERT INTO settings (key, value) VALUES ('verifiedEmail', 'true'), ('claimed', ?)",
+      JSON.stringify({ accountId: ACCOUNTS.admin, at: 0 }),
+    );
+  },
+  "an administrator withdraws an invitation": async () => {
+    await seedSignIn(
+      "INSERT INTO invites (email, invited_by, created_at) VALUES ('hubot@example.com', ?, 0)",
+      ACCOUNTS.admin,
+    );
+  },
+  "a person lists their identities": monaOnGitHub,
+  "unlinking the last way in is refused": monaOnGitHub,
   "an agent whose grant has expired is refused at verify, never sealed without one":
     async () => {
       await runInDurableObject(stubOf("agent"), (_instance, state) => {
@@ -69,6 +114,7 @@ const FIXTURES: readonly AnyFixture[] = [
   ...Object.values(CREDENTIAL_FIXTURES),
   ...Object.values(RATELIMIT_FIXTURES),
   ...Object.values(AGENTS_FIXTURES),
+  ...Object.values(SERVICE_FIXTURES),
 ];
 
 describe("the Account Domain's fixtures", () => {
