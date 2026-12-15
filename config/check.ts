@@ -60,6 +60,7 @@ interface Built {
     readonly type: string;
     readonly name?: string;
     readonly pattern?: string;
+    readonly schedule?: string;
   }[];
 }
 
@@ -281,6 +282,24 @@ for (const c of CASES) {
           `${spec.role} declares no subrequest bound and isn't listed UNBOUNDED`,
         );
         strictEqual(b.limits.subrequests, declared, "limits.subrequests");
+        const crons = RESOURCES[spec.role](c.mode).crons ?? [];
+        deepStrictEqual(
+          b.triggers
+            .filter((t) => t.type === "scheduled")
+            .map((t) => t.schedule),
+          crons.map((k) => k.schedule),
+          "its cron triggers are the ones its resources declare",
+        );
+        for (const k of crons) {
+          ok(
+            /^\S+( \S+){4}$/.test(k.schedule),
+            `${spec.role}: ${k.schedule} isn't a five-field cron`,
+          );
+          ok(
+            declared === undefined || k.subrequests <= declared,
+            `${spec.role}: its cron makes ${String(k.subrequests)} subrequests, over its limit of ${String(declared)}`,
+          );
+        }
         strictEqual(
           b.env.HookLoader?.type === "worker-loader",
           spec.role === "hooks" && c.hooks,
@@ -464,11 +483,18 @@ void it("each directory table has one writer: only its Worker imports the module
       ),
       from("apps/repo/src/c.ts", "import * as Repos from", pkg("repos")),
       from("apps/api/src/d.ts", "import { repoByName } from", pkg("read")),
+      from("apps/mcp/test/f.ts", "import type { D1Like } from", pkg("d1")),
+      from(
+        "apps/mcp/test/g.ts",
+        "import { type D1Like, write } from",
+        pkg("d1"),
+      ),
       from("packages/lib/src/e.ts", "const f = await import(", pkg("facts")),
     ]),
     [
       `apps/web/src/a.ts imports ${pkg("accounts")}, which only auth may`,
       `apps/git/src/b.ts imports ${pkg("d1")}, which only auth and repo may`,
+      `apps/mcp/test/g.ts imports ${pkg("d1")}, which only auth and repo may`,
       `packages/lib/src/e.ts imports ${pkg("facts")}, which only repo may`,
     ],
   );

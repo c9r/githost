@@ -28,6 +28,12 @@ export interface SourceFile {
 const SPECIFIERS =
   /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["']([^"']+)["']/g;
 
+/**
+ * Type-only imports and re-exports: a type can't write, so a reader may name the core's types (a
+ * test's fake D1, say). Removed before the scan.
+ */
+const TYPE_ONLY = /\b(?:import|export)\s+type\s+[^;]*?\bfrom\s*["'][^"']+["']/g;
+
 /** Which of @githost/directory's modules `specifier`, imported from `path`, names, if any. */
 function directoryModule(path: string, specifier: string): string | undefined {
   const bare = /^@githost\/directory\/([^/]+)$/.exec(specifier);
@@ -51,7 +57,7 @@ export function directoryImportProblems(
   for (const f of files) {
     if (f.path.startsWith(PACKAGE + "/")) continue;
     const role = roleOf(f.path);
-    for (const m of f.text.matchAll(SPECIFIERS)) {
+    for (const m of f.text.replace(TYPE_ONLY, "").matchAll(SPECIFIERS)) {
       const mod = directoryModule(f.path, m[1] ?? "");
       if (mod === undefined) continue;
       const may = DIRECTORY_IMPORTERS[mod];
