@@ -135,6 +135,10 @@ function seedDirectory(d1: SqliteD1): void {
       `(${String(SECRET)}, ${String(HUBBER)}, 'secret', 'secret', 1, 'ready', 1), ` +
       `(${String(DOCS)}, ${String(ORG)}, 'docs', 'docs', 1, 'ready', 1), ` +
       `(${String(KIOSK)}, ${String(MONA)}, 'kiosk', 'kiosk', 1, 'ready', 1);` +
+      // Mona's agent `mona/helper`, and a retired one of hers (display names only).
+      "INSERT INTO agents (id, owner_id, name, name_lc, retired_at) VALUES " +
+      `(${String(AGENT)}, ${String(MONA)}, 'helper', 'helper', NULL), ` +
+      `(${String(AGENT + 1)}, ${String(MONA)}, 'old', 'old', 1);` +
       "INSERT INTO repo_redirects (owner_id, name_lc, repo_id, at) VALUES " +
       `(${String(HUBBER)}, 'website', ${String(WEB)}, 1);`,
   );
