@@ -7,9 +7,9 @@
 // shared rings it holds (design/secrets.md), every verifier's public keys, and serve's own values
 // for vars it declares. An override for something a Worker doesn't declare is refused, naming it,
 // so the Workers' configs stay the one statement of what each holds.
-import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { RESOURCES } from "../config/all-resources.ts";
+import { cfBuild } from "../config/cf-build.ts";
 import { keyFor, makeKeys, type KeySet } from "../config/keys.ts";
 import { PENDING, WORKERS, type Role } from "../config/workers.ts";
 import type { Project } from "./workers.ts";
@@ -30,10 +30,7 @@ export function buildSystem(roles: readonly Role[] = systemRoles()): void {
   for (const r of roles) {
     const w = WORKERS.find((x) => x.role === r);
     if (w === undefined) throw new Error(`no Worker ${r}`);
-    execFileSync("npx", ["cf", "build", "--quiet", "--mode", "local"], {
-      cwd: join(ROOT, w.dir),
-      stdio: "pipe",
-    });
+    cfBuild(r, join(ROOT, w.dir), "local");
   }
 }
 
