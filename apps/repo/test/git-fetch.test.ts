@@ -168,7 +168,6 @@ function fetchHead(name: string, more: Partial<FetchHead> = {}): FetchHead {
 interface EngineCalls {
   concat: ConcatRequest[];
   uploadPack: { head: UploadPackHead; request: string }[];
-  tmp: (Granted & { key: string })[];
 }
 
 function streamOf(text: string): ReadableStream<Uint8Array> {
@@ -180,11 +179,11 @@ function streamOf(text: string): ReadableStream<Uint8Array> {
   });
 }
 
-function fakeEngine(built: "tmp" | "whole" = "tmp"): {
+function fakeEngine(built: "stream" | "whole" = "stream"): {
   engine: EnginePort;
   calls: EngineCalls;
 } {
-  const calls: EngineCalls = { concat: [], uploadPack: [], tmp: [] };
+  const calls: EngineCalls = { concat: [], uploadPack: [] };
   const engine: EnginePort = {
     domain: {
       receivePack: () => Promise.reject(new Error("not a fetch")),
@@ -198,10 +197,9 @@ function fakeEngine(built: "tmp" | "whole" = "tmp"): {
           built === "whole"
             ? { kind: "whole", body: streamOf("the engine's whole answer") }
             : {
-                kind: "tmp",
+                kind: "stream",
                 lines: encoder.encode("000dpackfile\n"),
-                key: "r921/tmp/1700000300000-d4.pack",
-                bytes: 16,
+                pack: streamOf("PACK the engine's"),
                 sideband: 2,
               };
         return { ...answer, forgotten: [] };
@@ -211,10 +209,6 @@ function fakeEngine(built: "tmp" | "whole" = "tmp"): {
       concat: async (_, req) => {
         calls.concat.push(req);
         return streamOf("PACK streamed");
-      },
-      tmp: async (_, req) => {
-        calls.tmp.push(req);
-        return streamOf("PACK the engine's");
       },
     },
   };
@@ -396,7 +390,7 @@ describe("RepoService POST /git/fetch", () => {
     expect(calls.concat).toEqual([]);
   });
 
-  it("has the engine build a shallow fetch, with the client's bytes, tags and its stored pack", async () => {
+  it("has the engine build a shallow fetch, with the client's bytes and tags, its pack streamed", async () => {
     const { engine, calls } = fakeEngine();
     const got = await postFetch(
       await gitClaim(true),
@@ -416,13 +410,10 @@ describe("RepoService POST /git/fetch", () => {
       deepenNot: [BASE],
       protocol: 0,
     });
-    expect(calls.tmp).toEqual([
-      {
-        grant: call?.head.grant,
-        scope: call?.head.scope,
-        key: "r921/tmp/1700000300000-d4.pack",
-      },
-    ]);
+    expect(
+      calls.concat,
+      "the engine's pack streams through, never read back from R2",
+    ).toEqual([]);
   });
 
   it("passes the engine's whole answer through, bytes unframed", async () => {
@@ -439,7 +430,6 @@ describe("RepoService POST /git/fetch", () => {
       "the engine's whole answer",
     ]);
     expect(calls.concat).toEqual([]);
-    expect(calls.tmp).toEqual([]);
   });
 
   it("answers a deepen-not naming no ref with git's own error, and wakes no engine", async () => {
@@ -477,7 +467,7 @@ describe("RepoService POST /git/fetch", () => {
     expect(
       (await postFetch(await gitClaim(true), fetchHead("nope"), engine)).lines,
     ).toEqual([{ refused: "not-found", message: "repository not found" }]);
-    expect(calls).toEqual({ concat: [], uploadPack: [], tmp: [] });
+    expect(calls).toEqual({ concat: [], uploadPack: [] });
   });
 
   it("refuses a body that isn't framed as a contract error", async () => {

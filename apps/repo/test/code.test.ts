@@ -198,7 +198,7 @@ function serviceEngine(calls: CodeRequest[]): EnginePort {
         });
       },
     },
-    service: { concat: unused, tmp: unused },
+    service: { concat: unused },
   };
 }
 

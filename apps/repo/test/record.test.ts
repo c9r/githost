@@ -16,6 +16,7 @@ import { applyAspectMigrations } from "@githost/lib/migrate";
 import { HttpError } from "@githost/lib/http-error";
 import migration0007 from "../migrations/record/0007-parent.sql";
 import { describe, expect, it } from "vitest";
+import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
@@ -2515,6 +2516,78 @@ describe("record: the decision feed's marks", () => {
   });
 });
 
+describe("record: who pushed a decision's deciding commit", () => {
+  it("names the first pusher of the commit that set decided:, on the file read and the page", async () => {
+    const D = "d".repeat(40);
+    const decision = (path: string, sha: string): CodeRecordFile => ({
+      path,
+      project: "",
+      kind: "decision",
+      title: "Ship it?",
+      front: { decided: "yes" },
+      oid: "e".repeat(40),
+      body: "Options.",
+      body_truncated: false,
+      decided_by: commit(sha, SECOND),
+      known: true,
+    });
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(
+              A,
+              index(A, [
+                decision("decisions/ship.md", C),
+                decision("decisions/wait.md", D),
+              ]),
+            ),
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      // The agent 21 (owned by 7) pushed C; nothing pushed D here.
+      ProvenanceSql.recordCommits(
+        access.context.sql,
+        [C],
+        {
+          by: { accountId: 21, ownerId: 7 },
+          kind: "agent",
+          reason: "push",
+          session: null,
+          chain: [7],
+        },
+        1,
+        T0,
+      );
+      const page = RecordOps.summary(access, "", {
+        owner: true,
+        accountId: 7,
+        login: "alice",
+      });
+      return {
+        ship: RecordOps.conversation(access, "decisions/ship.md", "admin")
+          .decision?.decided?.pushedBy,
+        wait: RecordOps.conversation(access, "decisions/wait.md", "admin")
+          .decision?.decided?.pushedBy,
+        page: (page.decisions?.decided ?? []).map((d) => [
+          d.path,
+          d.decision.decided?.pushedBy ?? null,
+        ]),
+      };
+    });
+    expect(out.ship).toEqual({ accountId: 21, ownerId: 7 });
+    expect(out.wait).toBeNull();
+    expect(out.page).toEqual([
+      ["decisions/ship.md", { accountId: 21, ownerId: 7 }],
+      ["decisions/wait.md", null],
+    ]);
+  });
+});
+
 describe("record: an issue file's parent and children", () => {
   it("resolves parent links, lists direct children, counts the subtree through a cycle, and lists the late", async () => {
     const out = await withCollab(async (plain) => {
@@ -2823,5 +2896,57 @@ describe("record: an issue file's parent and children", () => {
     // e is below d; d below e is d itself, left out.
     expect(out?.total).toBe(1);
     expect(out?.items.map((c) => c.path)).toEqual(["issues/e.md"]);
+  });
+});
+
+describe("record: what web's issue page and overview read", () => {
+  it("gives a file's blob, an issue's schema keys, and each assigned issue's column and due", async () => {
+    const out = await withCollab(async (plain) => {
+      const files = [
+        issue("issues/late.md", {
+          title: "Late",
+          front: { state: "todo", assignees: ["bob"], due: "2000-01-02" },
+          oid: "1".repeat(40),
+        }),
+        issue("issues/soon.md", {
+          title: "Soon",
+          front: { state: "review", assignees: ["@Bob"], due: "2999-01-02" },
+        }),
+      ];
+      const access = withEngine(
+        plain,
+        scripted([full(A, index(A, files))], []),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      const talk = RecordOps.conversation(access, "issues/late.md", "admin");
+      const page = RecordOps.summary(access, "", {
+        owner: false,
+        accountId: 3,
+        login: "bob",
+      });
+      return {
+        oid: talk.file.oid,
+        schema: talk.schema,
+        soonOid: RecordOps.conversation(access, "issues/soon.md", "admin").file
+          .oid,
+        forYou: [...(page.issues?.forYou ?? [])]
+          .sort((x, y) => x.path.localeCompare(y.path))
+          .map((f) => [f.path, f.column, f.due, f.pastDue]),
+      };
+    });
+    expect(out.oid).toBe("1".repeat(40));
+    // An engine that sends no blob id leaves it unknown.
+    expect(out.soonOid).toBeNull();
+    expect(out.schema).toEqual({
+      state: { key: "state", closed: "done" },
+      due: "due",
+      parent: "parent",
+      rank: "rank",
+    });
+    expect(out.forYou).toEqual([
+      ["issues/late.md", "todo", "2000-01-02", true],
+      ["issues/soon.md", "review", "2999-01-02", false],
+    ]);
   });
 });

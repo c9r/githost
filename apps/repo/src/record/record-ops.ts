@@ -40,6 +40,7 @@ import { configOf } from "./record-config.ts";
 import * as RecordFeed from "./record-feed.ts";
 import * as RecordList from "./record-list.ts";
 import * as RecordPeople from "./record-people.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as RecordSchema from "./record-schema.ts";
 import type { Role } from "../repo/actions.ts";
 import * as RecordSql from "./record-sql.ts";
@@ -1310,18 +1311,46 @@ function reachOf(stored: string | null): {
   return reach.length > 0 ? { reach } : {};
 }
 
+/** Who pushed each decision's deciding commit, read once for a page of rows. */
+function decidedPushes(
+  sql: SqlStorage,
+  rows: readonly RecordSql.ListedRow[],
+): ReadonlyMap<string, ProvenanceSql.CommitPush> {
+  return ProvenanceSql.selectCommitPushes(
+    sql,
+    rows.flatMap((r) => (r.decided_sha === null ? [] : [r.decided_sha])),
+  );
+}
+
 /** A decision file's facts, as the summary and the file read both give them. */
-function factsOf(r: RecordSql.ListedRow): Record_.DecisionFacts {
+function factsOf(
+  r: RecordSql.ListedRow,
+  pushes: ReadonlyMap<string, ProvenanceSql.CommitPush>,
+): Record_.DecisionFacts {
+  const signed = signedOf(r.decided_sha, r.decided_at, r.decided_by);
+  const push = signed === null ? undefined : pushes.get(signed.sha);
   return {
     oid: r.oid,
-    decided: signedOf(r.decided_sha, r.decided_at, r.decided_by),
+    decided:
+      signed === null
+        ? null
+        : {
+            ...signed,
+            pushedBy:
+              push === undefined || push.agentId === null
+                ? null
+                : { accountId: push.agentId, ownerId: push.ownerId },
+          },
     known: r.known !== 0,
     feedback: signedOf(r.feedback_sha, r.feedback_at, r.feedback_by),
   };
 }
 
-function decisionOf(r: RecordSql.ListedRow): Record_.Decision {
-  return { ...fileOf(r), decision: factsOf(r) };
+function decisionOf(
+  r: RecordSql.ListedRow,
+  pushes: ReadonlyMap<string, ProvenanceSql.CommitPush>,
+): Record_.Decision {
+  return { ...fileOf(r), decision: factsOf(r, pushes) };
 }
 
 /** A front value as a list: a string is one item. */
@@ -1364,18 +1393,21 @@ function decisionsOf(
   project: string,
   viewer: Record_.Viewer,
 ): Record_.Decisions {
-  const open = RecordSql.selectDecisions(
+  const openRows = RecordSql.selectDecisions(
     sql,
     project,
     true,
     Record_.DECISIONS_OPEN,
-  ).map(decisionOf);
-  const decided = RecordSql.selectDecisions(
+  );
+  const decidedRows = RecordSql.selectDecisions(
     sql,
     project,
     false,
     Record_.DECISIONS_DECIDED + 1,
-  ).map(decisionOf);
+  );
+  const pushes = decidedPushes(sql, [...openRows, ...decidedRows]);
+  const open = openRows.map((r) => decisionOf(r, pushes));
+  const decided = decidedRows.map((r) => decisionOf(r, pushes));
   return {
     open,
     openTotal: RecordSql.countOpenDecisions(sql, project),
@@ -1604,7 +1636,8 @@ function conversation(
       : [];
   return {
     file: fullOf(r),
-    decision: r.kind === "decision" ? factsOf(r) : null,
+    decision:
+      r.kind === "decision" ? factsOf(r, decidedPushes(sql, [r])) : null,
     comments: comments.slice(0, Record_.PAGE_COMMENTS).map(fullOf),
     commentsMore: comments.length > Record_.PAGE_COMMENTS,
     history: r.kind === "issue" ? RecordSql.selectHistory(sql, path) : [],

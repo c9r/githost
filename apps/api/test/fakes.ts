@@ -44,6 +44,8 @@ interface Sent {
 interface Answer {
   readonly status: number;
   readonly body: unknown;
+  /** A raw text answer in place of JSON, with its Content-Length (a streamed read's). */
+  readonly text?: string | undefined;
 }
 
 interface FakeInit {
@@ -61,6 +63,14 @@ function headerOf(headers: unknown, name: string): string | null {
 }
 
 function respond(answer: Answer): Response {
+  if (answer.text !== undefined)
+    return new Response(answer.text, {
+      status: answer.status,
+      headers: {
+        "Content-Type": "text/plain",
+        "Content-Length": String(new TextEncoder().encode(answer.text).length),
+      },
+    });
   return new Response(
     answer.body === null ? null : JSON.stringify(answer.body),
     { status: answer.status, headers: { "Content-Type": "application/json" } },
@@ -480,6 +490,10 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
   const log = /^\/ci\/(\d+)\/dispatches\/([^/]+)\/jobs\/(\d+)\/log$/.exec(
     s.path,
   );
+  // A job's whole log, read on the caller's seal (the fake's every job has one).
+  const read = /^\/ci\/(\d+)\/jobs\/(\d+)\/log$/.exec(s.path);
+  if (s.method === "GET" && read !== null)
+    return { status: 200, body: null, text: "job " + String(read[2]) + "\n" };
   if (s.method === "POST" && log !== null) {
     const claims = (await openAt(s.authorization, "repo"))?.claims;
     if (

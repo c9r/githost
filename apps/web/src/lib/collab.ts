@@ -272,7 +272,8 @@ export interface PullOverlap {
   ref: string;
   branch: string | null;
   pull_request: { number: number; html_url: string } | null;
-  agent: { login: string; type: string };
+  /** Who pushed there last; null when no one by account. */
+  agent: { login: string; type: string } | null;
   /** Absent in a stranger's answer (the gateway's auth/strangers.ts): whom an agent acts for is people's business. */
   on_behalf_of?: { login: string } | null | undefined;
   pushed_at: string;

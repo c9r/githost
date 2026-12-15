@@ -16,6 +16,7 @@
  */
 import type { Can } from "../../lib/collab";
 import { kindOf, ms } from "../../lib/collab";
+import { plural } from "../../lib/format";
 import { hasSuggestion } from "../../lib/markdown";
 import { parsePatch, type DiffLine, type Tokens } from "../../lib/diff";
 import Hl from "../Hl.astro";
@@ -165,7 +166,7 @@ const replyId = `reply-${t.id}`;
       </li>
     ))}
   </ol>
-  {t.more === true && <p class="tc-more small muted">{moreHref !== undefined ? <>Later replies aren't shown here. <a href={moreHref}>{moreLabel}</a>.</> : "Later replies past these aren't shown."}</p>}
+  {t.later !== undefined && <p class="tc-more small muted">{plural(t.later, "later reply", "later replies")} {t.later === 1 ? "isn't" : "aren't"} shown here.{moreHref !== undefined && <> <a href={moreHref}>{moreLabel}</a>.</>}</p>}
   {draftThread ? null : canReply.ok ? (
     <details class="thread-reply">
       <summary><Icon name="reply" /> Reply…</summary>

@@ -260,17 +260,18 @@ export interface UploadPackHead extends Granted {
 }
 
 /**
- * POST /upload-pack's answer, as today's engine gives it: the whole git response, or the protocol
- * lines before the pack with the pack stored under a temporary key (EngineService tmp).
+ * POST /upload-pack's answer: the whole git response, or the protocol lines before the pack and
+ * then the pack itself, streamed as the engine writes it (main.rs upload_pack). Nothing is stored:
+ * the first byte leaves before the pack is finished.
  */
 export type UploadPackResult =
   | { kind: "whole"; body: ReadableStream<Uint8Array> }
   | {
-      kind: "tmp";
+      kind: "stream";
       /** The git-encoded protocol lines before the pack. */
       lines: Uint8Array;
-      key: string;
-      bytes: number;
+      /** The raw pack, still being written. */
+      pack: ReadableStream<Uint8Array>;
       /** 0: no side-band; 1: side-band; 2: side-band-64k. */
       sideband: 0 | 1 | 2;
     };
@@ -1013,8 +1014,19 @@ export type Job =
   | { kind: "repack"; merge: string[]; key: string }
   /** Reachability from `roots`: each live pack's live, unreachable and duplicated bytes. */
   | { kind: "scan"; roots: string[] }
-  /** Copy `pack`'s live entries into a new pack under `key`. */
-  | { kind: "rewrite"; pack: string; roots: string[]; key: string };
+  /**
+   * Copy `pack`'s live entries into a new pack under `key`; what roots that moved since the
+   * engine's record of this job reach that only `pack` holds goes into a pack under `extra`
+   * (reclaim.rs collect). The engine keeps the job by `key`: the same job started again is
+   * collected, never rewritten.
+   */
+  | {
+      kind: "rewrite";
+      pack: string;
+      roots: string[];
+      key: string;
+      extra: string;
+    };
 
 /** What each job answers, in its report (today's engine JSON). */
 export interface RepackResult {
@@ -1041,6 +1053,8 @@ export interface ScanResult {
 export interface RewriteResult extends RepackResult {
   /** Reachable entries left to an older pack holding them: the copy has no cut then. */
   deduplicated: number;
+  /** Packs of what roots that moved during the job reach that only the rewritten pack held. */
+  extras: RepackResult[];
 }
 
 /**
@@ -1264,11 +1278,6 @@ export interface EngineServiceClient {
   concat(
     access: ServiceAccess,
     req: ConcatRequest,
-  ): Promise<ReadableStream<Uint8Array>>;
-  /** POST /packs/tmp {grant, scope, key}: the engine-built pack's stream; the object goes once read or cancelled. */
-  tmp(
-    access: ServiceAccess,
-    req: Granted & { key: string },
   ): Promise<ReadableStream<Uint8Array>>;
   deleteKeys(
     access: ServiceAccess,

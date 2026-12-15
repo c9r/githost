@@ -11,6 +11,7 @@ import type {
 } from "@cloudflare/workers-types";
 import { unb64url } from "@githost/lib/bytes";
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
+import { MAX_PACK_HEAD, splitAt } from "./split-stream.ts";
 import type {
   CodeRequest,
   CodeResult,
@@ -246,8 +247,8 @@ export const engineDomain: Pick<
     );
     if (!res.ok) throw await fromHttpErrorResponse(res);
     const forgotten = forgottenOf(res);
-    const key = res.headers.get("x-githost-pack-key");
-    if (key === null)
+    const streamed = res.headers.get("x-githost-pack-stream");
+    if (streamed === null)
       return {
         kind: "whole",
         body: await streamOf(res),
@@ -256,11 +257,17 @@ export const engineDomain: Pick<
     // The engine names the side-band by its payload size (git's 65515 or 995), not as 0/1/2.
     const max = Number(res.headers.get("x-githost-sideband") ?? 0);
     const band = max === 65515 ? 2 : max === 995 ? 1 : 0;
+    const bytes = Number(streamed);
+    if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > MAX_PACK_HEAD)
+      throw new HttpError({
+        status: 502,
+        message: "The engine's pack stream names no head",
+      });
+    const { first, rest } = await splitAt(await streamOf(res), bytes);
     return {
-      kind: "tmp",
-      lines: new Uint8Array(await res.arrayBuffer()),
-      key,
-      bytes: count(Number(res.headers.get("x-githost-pack-bytes"))),
+      kind: "stream",
+      lines: first,
+      pack: rest,
       sideband: band,
       forgotten,
     };
@@ -314,7 +321,6 @@ export const engineDomain: Pick<
 export const engineService: Pick<
   EngineServiceClient,
   | "concat"
-  | "tmp"
   | "deleteKeys"
   | "list"
   | "put"
@@ -325,11 +331,6 @@ export const engineService: Pick<
   async concat(access, req: ConcatRequest) {
     return streamOf(
       await post(access.EngineService, "/packs/concat", JSON.stringify(req)),
-    );
-  },
-  async tmp(access, req: Granted & { key: string }) {
-    return streamOf(
-      await post(access.EngineService, "/packs/tmp", JSON.stringify(req)),
     );
   },
   async deleteKeys(access: ServiceAccess, req: DeleteRequest) {
