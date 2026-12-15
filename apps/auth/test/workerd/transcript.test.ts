@@ -410,6 +410,93 @@ describe("retention", () => {
   });
 });
 
+describe("retention of a large transcript", () => {
+  it("moves its parts' keys a page a pass, the next pass due at once, until it's gone", async () => {
+    await world();
+    await emptyBucket();
+    const PARTS = 2 * Transcript.MOVE_PER_PASS + 500;
+    const ended = Date.now() - Transcript.TRANSCRIPT_DAYS * Transcript.DAY_MS;
+    await inAgent((c) => {
+      c.sql
+        .exec(
+          "INSERT INTO Transcript (accountId, session, bytes, keptFrom, parts, finalAt, keepDays) " +
+            "VALUES (?, 's1', ?, 0, ?, NULL, NULL) RETURNING session",
+          AGENT,
+          PARTS * 10,
+          PARTS,
+        )
+        .toArray();
+      c.sql
+        .exec(
+          "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?) " +
+            "INSERT INTO TranscriptPart (accountId, session, start, length, objectKey) " +
+            "SELECT ?, 's1', i * 10, 10, 'transcripts/" +
+            String(AGENT) +
+            "/s1/' || i FROM n RETURNING start",
+          PARTS - 1,
+          AGENT,
+        )
+        .toArray();
+      c.storage.transactionSync(() => {
+        SessionSql.move(c.sql, { accountId: AGENT, id: "s1" }, "ended", ended, {
+          why: "stopped",
+        });
+        TranscriptOps.scheduleAfterChange(c);
+      });
+    });
+    const counts = (
+      c: Account.Context,
+    ): { parts: number; gone: number; row: Transcript.Val | undefined } => ({
+      parts: c.sql
+        .exec<{ n: number }>("SELECT count(*) AS n FROM TranscriptPart")
+        .one().n,
+      gone: c.sql
+        .exec<{ n: number }>("SELECT count(*) AS n FROM TranscriptGone")
+        .one().n,
+      row: TranscriptSql.select(c.sql, { accountId: AGENT, session: "s1" }),
+    });
+    const now = Date.now();
+    const seen: { parts: number; gone: number }[] = [];
+    for (let pass = 0; pass < 10; pass++) {
+      const done = await inAgent(async (c) => {
+        const mark = TranscriptSql.selectRetention(c.sql, AGENT);
+        if (mark === undefined || mark.dueAt > now) return true;
+        await TranscriptOps.retain(c, mark.generation, now);
+        const after = counts(c);
+        seen.push({ parts: after.parts, gone: after.gone });
+        if (after.row !== undefined) {
+          // What's left is still a transcript, kept from past what went.
+          expect(after.row.parts).toBe(after.parts);
+          expect(after.row.keptFrom).toBe((PARTS - after.parts) * 10);
+        }
+        return false;
+      });
+      if (done) break;
+    }
+    expect(seen).toEqual([
+      { parts: PARTS - 1000, gone: 1000 },
+      { parts: PARTS - 2000, gone: 2000 },
+      { parts: 0, gone: PARTS },
+    ]);
+    // The keys go from R2 a grace later, GONE_PER_PASS a pass.
+    const later = now + Transcript.GONE_GRACE_MS;
+    const gone: number[] = [];
+    for (let pass = 0; pass < 10; pass++) {
+      const done = await inAgent(async (c) => {
+        const mark = TranscriptSql.selectRetention(c.sql, AGENT);
+        if (mark === undefined) return true;
+        expect(mark.dueAt).toBeLessThanOrEqual(later);
+        await TranscriptOps.retain(c, mark.generation, later);
+        gone.push(counts(c).gone);
+        return false;
+      });
+      if (done) break;
+    }
+    expect(gone).toEqual([PARTS - 1000, PARTS - 2000, 0]);
+    expect(await inAgent((c) => counts(c).row)).toBeUndefined();
+  });
+});
+
 /** An ended session in the record. */
 function seedEnded(context: Account.Context, id: string, at: number): void {
   seedSession(context, id, at);

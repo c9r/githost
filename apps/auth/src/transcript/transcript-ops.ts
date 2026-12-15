@@ -276,7 +276,8 @@ function scheduleAfterChange(context: Account.Context, notBefore = 0): void {
 
 /**
  * The transcript/retention message: stale (not the mark's generation) does nothing. Otherwise the
- * mark is cleared first; transcripts due go (their parts' keys to the gone list), and one batch of
+ * mark is cleared first; transcripts due go, MOVE_PER_PASS of their parts' keys to the gone list at
+ * most (a transcript with more is still due, so the next pass is due at once), and one batch of
  * keys past their grace is deleted from R2 (1), then off the list; then the next pass is scheduled.
  */
 async function retain(
@@ -290,17 +291,21 @@ async function retain(
     const mark = TranscriptSql.selectRetention(sql, accountId);
     if (mark?.generation !== generation) return undefined;
     TranscriptSql.deleteRetention(sql, accountId);
+    let movable = Transcript.MOVE_PER_PASS;
     for (const session of TranscriptSql.selectDue(
       sql,
       accountId,
       now,
       Transcript.EXPIRE_PER_PASS,
-    ))
-      TranscriptSql.dropTranscript(
+    )) {
+      if (movable <= 0) break;
+      movable -= TranscriptSql.dropTranscript(
         sql,
         { accountId, session },
         now + Transcript.GONE_GRACE_MS,
+        movable,
       );
+    }
     return TranscriptSql.selectGoneDue(
       sql,
       accountId,

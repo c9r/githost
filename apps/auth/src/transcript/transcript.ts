@@ -22,6 +22,11 @@ const DAY_MS = 24 * 3600_000;
 const EXPIRE_PER_PASS = 10;
 /** Keys one retention pass deletes from R2: one batched delete takes ≤ 1,000. */
 const GONE_PER_PASS = 1000;
+/**
+ * Part keys one retention pass moves to the gone list from transcripts let go, so its transaction
+ * stays small (a transcript may hold MAX_PARTS); what's left is the next pass's, due at once.
+ */
+const MOVE_PER_PASS = 1000;
 /** A gone part's key outlives it this long, for reads that found it. */
 const GONE_GRACE_MS = 5 * 60_000;
 /** Parts dropped from the front at most per append, to keep MAX_BYTES. */
@@ -112,6 +117,7 @@ export {
   GONE_PER_PASS,
   MAX_BYTES,
   MAX_PARTS,
+  MOVE_PER_PASS,
   MAX_PIECE,
   OPEN_AFTER_END_MS,
   TRANSCRIPT_DAYS,
