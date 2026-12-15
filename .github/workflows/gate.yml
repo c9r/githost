@@ -67,10 +67,11 @@ jobs:
           fi
       # The gateway–engine contract across one deploy (scripts/contract.ts, ARCHITECTURE.md "Across
       # a deploy"): this landing's gateway with the engine githost.ai runs, and the reverse. What it
-      # runs is `deployed/githost.ai` (a deploy moves its instance's tag when it can push it), else
-      # the newest release tag on this branch.
+      # runs is its newest deploy tag, deployed/githost.ai/<YYYYMMDD-HHMM>-<sha> (a deploy adds one,
+      # never moves one; the name sorts by time), else the newest release tag on this branch.
       - name: Contract
         if: github.event_name == 'merge_group'
         run: |
-          other=$(git rev-parse -q --verify 'refs/tags/deployed/githost.ai^{commit}' || git describe --tags --abbrev=0 --match 'v*' HEAD)
+          other=$(git for-each-ref --sort=-refname --count=1 --format='%(refname)' 'refs/tags/deployed/githost.ai/')
+          [ -n "$other" ] || other=$(git describe --tags --abbrev=0 --match 'v*' HEAD)
           node scripts/contract.ts --other "$other"
