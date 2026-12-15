@@ -46,7 +46,7 @@
 // account persists in .cloudflare/selfhost-dry-run.json, so a second dry run shows what a rerun
 // would do (nothing new).
 import { spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -157,6 +157,9 @@ type Registry = Awaited<ReturnType<typeof startRegistry>>;
 
 const CF_REGISTRY = "registry.cloudflare.com";
 
+/** The permission group "Workers R2 Storage Bucket Item Write" (Cloudflare's "R2 > Authentication"). */
+const R2_BUCKET_ITEM_WRITE = "2efd5506f9c8494dacb1fa10a3e7d5b6";
+
 /** Secrets the command makes itself. Each is generated only when the Worker doesn't have it yet. */
 const GENERATED: Record<string, () => string> = {
   INTERNAL_SECRET: () => randomBytes(32).toString("hex"),
@@ -175,6 +178,8 @@ const GENERATED: Record<string, () => string> = {
 /** What --rotate can replace: the generated secrets, the claim and the acceptance token. */
 const ROTATABLE = [
   ...Object.keys(GENERATED).filter((k) => k !== "CI_SECRETS_KEYS"),
+  // A new R2 API token; the old one is deleted once the gateway has the new one.
+  "R2_ACCESS_KEY_ID",
   "ADMIN_CLAIM",
   "ACCEPTANCE_TOKEN",
 ];
@@ -1030,6 +1035,77 @@ try {
     if (rotate.has(k)) put[k] = gen();
     // A value kept by a run that stopped before its deploy: the same one, not a new one.
     else if (!gwSecrets.has(k)) put[k] = kept[k] ?? gen();
+  // R2's S3 API credentials, for presigned URLs straight to the packs bucket (imports by parts):
+  // an account API token that can only read, write and list objects in that one bucket. Its id is
+  // the access key id, and the SHA-256 of its value the secret access key (Cloudflare's "R2 >
+  // Authentication"). Made once, when the gateway lacks them; the value never leaves this process.
+  const s3TokenName = `${bucket}-s3`;
+  /** Tokens of that name the gateway no longer uses: deleted once it has the new one. */
+  let staleTokens: string[] = [];
+  if (
+    rotate.has("R2_ACCESS_KEY_ID") ||
+    !gwSecrets.has("R2_ACCESS_KEY_ID") ||
+    !gwSecrets.has("R2_SECRET_ACCESS_KEY")
+  ) {
+    const ours = (
+      await mustJson<{ id: string; name: string }[]>([
+        "accounts",
+        "tokens",
+        "list",
+      ])
+    ).filter((t) => t.name === s3TokenName);
+    const keptId = kept.R2_ACCESS_KEY_ID;
+    const keptSecret = kept.R2_SECRET_ACCESS_KEY;
+    if (
+      !rotate.has("R2_ACCESS_KEY_ID") &&
+      keptId !== undefined &&
+      keptSecret !== undefined &&
+      ours.some((t) => t.id === keptId)
+    ) {
+      // Made by a run that stopped before its deploy: the same token, not another.
+      put.R2_ACCESS_KEY_ID = keptId;
+      put.R2_SECRET_ACCESS_KEY = keptSecret;
+      staleTokens = ours.filter((t) => t.id !== keptId).map((t) => t.id);
+    } else {
+      const args = [
+        "accounts",
+        "tokens",
+        "create",
+        "--name",
+        s3TokenName,
+        "--policies",
+        JSON.stringify([
+          {
+            effect: "allow",
+            // Workers R2 Storage Bucket Item Write: read, write and list objects; nothing else.
+            permission_groups: [{ id: R2_BUCKET_ITEM_WRITE }],
+            resources: {
+              [`com.cloudflare.edge.r2.bucket.${cfg.accountId}_default_${bucket}`]:
+                "*",
+            },
+          },
+        ]),
+      ];
+      const r = await must(args);
+      // Parsed here, not by jsonOf: its error shows what cf printed, and that holds the value.
+      let t: { id?: unknown; value?: unknown } = {};
+      try {
+        t = JSON.parse(r.stdout) as typeof t;
+      } catch {
+        // Reported below, without the output.
+      }
+      if (typeof t.id !== "string" || typeof t.value !== "string")
+        fail(
+          `cf accounts tokens create (${s3TokenName}) printed no token id and value.`,
+        );
+      put.R2_ACCESS_KEY_ID = t.id;
+      put.R2_SECRET_ACCESS_KEY = createHash("sha256")
+        .update(t.value)
+        .digest("hex");
+      staleTokens = ours.map((x) => x.id);
+      created.push(`API token ${s3TokenName}`);
+    }
+  }
   // A fresh one every run, so nothing long-lived can call the setup route; it answers only to it.
   // Good for 30 minutes (the route checks the prefix), enough for the deploy and the wait for a new
   // domain's certificate; a run that takes longer is rerun, which makes a new one.
@@ -1220,6 +1296,11 @@ try {
     await web();
   }
   rmUpload();
+  // The gateway has its new R2 credentials: the tokens it used before can go.
+  for (const id of staleTokens) {
+    await must(["accounts", "tokens", "delete", id, "--force"]);
+    say(`  deleted the API token ${s3TokenName} it no longer uses`);
+  }
 
   // What the release no longer uses: listed every run until pruned (scripts/selfhost/prune.ts).
   const usedNow = usedBy(template, rn);

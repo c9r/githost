@@ -10,7 +10,7 @@
 //                       [--no-battery] [--no-large] [--bucket NAME] [--account ID]
 //
 // The checks (projects/selfhost first-deploy.md's table, the parts no browser is needed for):
-//   healthz; CI secrets kept (CI_SECRETS_KEYS set); the packs bucket's R2 lifecycle rules (scripts/selfhost/lifecycle.ts), read with `cf`
+//   healthz; an import's part straight to R2 (the gateway's R2 S3 credentials); CI secrets kept (CI_SECRETS_KEYS set); the packs bucket's R2 lifecycle rules (scripts/selfhost/lifecycle.ts), read with `cf`
 //   through the operator's sign-in (the bucket and account are githost.config.jsonc's unless
 //   given); /internal/ closed; the battery (tests/battery/run.ts); a small push, then
 //   x-githost-subrequests on a clone's refs, a push's refs and a page; a shallow clone (wakes an
@@ -20,7 +20,7 @@
 // Node built-ins, the git binary, and the workspace's `cf` for the lifecycle rules.
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -266,6 +266,55 @@ try {
     const r = await git(["-C", src, "push", "-q", small.url, "main"], { auth });
     if (r.code !== 0) throw new Error(r.text);
     return "pushed";
+  });
+  // An import by parts straight to R2 (apps/gateway/src/imports.ts): the gateway presigns with
+  // its R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, so a 200 with an ETag from R2 proves them. The
+  // part is a bundle of what was just pushed, so completing it changes no ref.
+  await check("import, a part straight to R2 (R2 S3 credentials)", async () => {
+    const apiRepo =
+      repoPath.split("/").length === 2 ? `/acceptance${repoPath}` : repoPath;
+    const api = `${base}/api/repos${apiRepo}/imports`;
+    const headers = { authorization: `Basic ${auth}` };
+    const bundle = join(work, "small.bundle");
+    const b = await git(["-C", src, "bundle", "create", bundle, "main"]);
+    if (b.code !== 0) throw new Error(b.text);
+    const start = await fetch(api, { method: "POST", headers });
+    const started = (await start.json()) as {
+      id?: string;
+      direct?: boolean;
+    };
+    if (start.status !== 201 || started.id === undefined)
+      throw new Error(`POST imports answered ${start.status}`);
+    if (started.direct !== true)
+      throw new Error(
+        "direct: false: the gateway has no R2 S3 credentials (rerun `pnpm selfhost`)",
+      );
+    const p = await fetch(`${api}/${started.id}/parts/1`, { headers });
+    const { url } = (await p.json()) as { url?: string };
+    if (p.status !== 200 || url === undefined)
+      throw new Error(`GET parts/1 answered ${p.status}`);
+    secrets.add(url);
+    const put = await fetch(url, {
+      method: "PUT",
+      body: readFileSync(bundle),
+    });
+    const putText = await put.text();
+    const etag = put.headers.get("etag");
+    if (put.status !== 200 || etag === null)
+      throw new Error(
+        `R2 answered the presigned PUT ${put.status} ${putText.slice(0, 200)}`,
+      );
+    const done = await fetch(`${api}/${started.id}/complete`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ parts: [{ partNumber: 1, etag }] }),
+    });
+    const doneText = await done.text();
+    if (done.status !== 200)
+      throw new Error(
+        `complete answered ${done.status} ${doneText.slice(0, 200)}`,
+      );
+    return "direct: true; R2 took the presigned part (200, ETag); completed";
   });
   // CI secrets are kept sealed under CI_SECRETS_KEYS (apps/gateway/src/ci/at-rest.ts); an instance
   // without it answers 503 here. One secret stored and read back, through the API `gh` uses.

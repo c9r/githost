@@ -191,6 +191,7 @@ export function resolveInstance(
         : resources.ratelimits,
     secrets: [...new Set(secrets)].sort(),
   };
+  const packs = r.r2.find((b) => b.binding === "packs")?.name;
   return {
     gateway: rn(GATEWAY),
     web: rn(WEB),
@@ -199,6 +200,16 @@ export function resolveInstance(
       // The operator's own settings first: varsRefusal keeps them off every name set below.
       ...cfg.vars,
       PUBLIC_ORIGIN: `https://${host}`,
+      // R2's S3 API, for presigned URLs (the credentials are secrets: R2_ACCESS_KEY_ID and
+      // R2_SECRET_ACCESS_KEY). An account id isn't a secret.
+      ...(cfg.accountId !== undefined &&
+      cfg.accountId !== "" &&
+      packs !== undefined
+        ? {
+            R2_S3_ENDPOINT: `https://${cfg.accountId}.r2.cloudflarestorage.com`,
+            R2_BUCKET: packs,
+          }
+        : {}),
       ...signinVars(cfg.signin, providers),
       // Web Push's contact; absent, the gateway uses the instance's origin (docs/selfhost/push.md).
       ...(cfg.push?.subject !== undefined && cfg.push.subject !== ""
@@ -213,6 +224,8 @@ export function resolveInstance(
 /** Vars `pnpm selfhost` sets itself, or only a local serve may: never the operator's `vars`. */
 const OWN_VARS = new Set([
   "PUBLIC_ORIGIN",
+  "R2_S3_ENDPOINT",
+  "R2_BUCKET",
   "ENGINE_URL",
   "SUBREQUEST_BUDGET",
   "VAPID_SUBJECT",

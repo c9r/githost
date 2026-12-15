@@ -23,7 +23,7 @@
 //
 //   node tests/selfhost/run.ts [--no-build]
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -238,9 +238,12 @@ await check(
         "INTERNAL_SECRET",
         "AUTH_SECRET",
         "JOB_TOKEN_KEYS",
+        "CI_SECRETS_KEYS",
         "SETUP_TOKEN",
         "ADMIN_CLAIM",
         "VAPID_KEYS",
+        "R2_ACCESS_KEY_ID",
+        "R2_SECRET_ACCESS_KEY",
       ],
       "secrets set",
     );
@@ -403,6 +406,9 @@ await check(
         "ACCEPTANCE_TOKEN",
         ...SIGNIN_PUT,
         "VAPID_KEYS",
+        "CI_SECRETS_KEYS",
+        "R2_ACCESS_KEY_ID",
+        "R2_SECRET_ACCESS_KEY",
       ],
       "secrets set",
     );
@@ -774,6 +780,88 @@ await check(
       refused = /exited 1/.test((e as Error).message);
     }
     assert(refused, "--rotate of a provider's secret wasn't refused");
+  },
+);
+
+await check(
+  "R2 S3 credentials: one bucket-scoped token, its id and hash kept and given; reused on a rerun; --rotate makes a new one and deletes the old",
+  () => {
+    const folder = join(secretsFolder(acmeState), "githost-gateway.prod.env");
+    const tokens = () =>
+      (stateOf(acmeState).tokens ?? []).filter(
+        (t) => t.name === "acme-packs-s3",
+      );
+    const [t] = tokens();
+    assert(
+      tokens().length === 1 && t !== undefined,
+      "not one acme-packs-s3 token",
+    );
+    const policy = JSON.stringify(t.policies);
+    assert(
+      policy.includes("2efd5506f9c8494dacb1fa10a3e7d5b6") &&
+        policy.includes(
+          `com.cloudflare.edge.r2.bucket.${stateOf(acmeState).account.id}_default_acme-packs`,
+        ) &&
+        !policy.includes("com.cloudflare.api.account"),
+      `the token isn't Bucket Item Write on acme-packs alone: ${policy}`,
+    );
+    const kept = readEnvFile(folder);
+    assert(
+      kept.R2_ACCESS_KEY_ID === t.id &&
+        kept.R2_SECRET_ACCESS_KEY ===
+          createHash("sha256").update(t.value).digest("hex"),
+      "the folder doesn't hold the token's id and the SHA-256 of its value",
+    );
+    const gw = stateOf(acmeState).workers["acme-gateway"]?.secrets ?? [];
+    assert(
+      gw.includes("R2_ACCESS_KEY_ID") && gw.includes("R2_SECRET_ACCESS_KEY"),
+      "the gateway lacks the R2 secrets",
+    );
+    const vars = instance().vars;
+    assert(
+      vars.R2_S3_ENDPOINT ===
+        `https://${stateOf(acmeState).account.id}.r2.cloudflarestorage.com` &&
+        vars.R2_BUCKET === "acme-packs",
+      `R2 vars: ${vars.R2_S3_ENDPOINT ?? "none"}, ${vars.R2_BUCKET ?? "none"}`,
+    );
+    const again = selfhost("acme-s3-again", acmeArgs);
+    assert(
+      !again.created.some((c) => c.startsWith("API token")) &&
+        tokens().length === 1,
+      "a rerun made another token",
+    );
+    assert(
+      !again.stdout.includes(t.value),
+      "the token's value reached the output",
+    );
+    const r = selfhost("acme-s3-rotate", [
+      ...acmeArgs,
+      "--rotate",
+      "R2_ACCESS_KEY_ID",
+    ]);
+    eqSet(
+      r.put,
+      [
+        "SETUP_TOKEN",
+        "R2_ACCESS_KEY_ID",
+        "R2_SECRET_ACCESS_KEY",
+        ...SIGNIN_PUT,
+      ],
+      "secrets set",
+    );
+    const [t2] = tokens();
+    assert(
+      tokens().length === 1 && t2 !== undefined && t2.id !== t.id,
+      "--rotate didn't replace the token, or left the old one",
+    );
+    assert(
+      readEnvFile(folder).R2_ACCESS_KEY_ID === t2.id,
+      "the folder doesn't hold the new token's id",
+    );
+    assert(
+      !r.stdout.includes(t2.value),
+      "the token's value reached the output",
+    );
   },
 );
 
