@@ -308,7 +308,6 @@ function takeReceive(sql: SqlStorage, id: string): ReceiveVal | undefined {
       };
 }
 
-/** The keys every grant must name in `forget` until the engine echoes them. */
 /** The packs rewrites replaced most recently, at most REWRITTEN_KEPT (pack_work 'rewritten'). */
 const REWRITTEN_KEPT = 32;
 
@@ -341,6 +340,7 @@ function addRewritten(sql: SqlStorage, key: string): void {
   );
 }
 
+/** The keys every grant must name in `forget` until the engine echoes them. */
 function selectForget(sql: SqlStorage): string[] {
   const [row] = sql
     .exec<{ cursor: string | null }>(
