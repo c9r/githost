@@ -52,7 +52,7 @@ const serverInfo = (origin: string) => ({
   title: "githost",
   version: "1",
   description:
-    "Git hosting for people and the agents working with them: a program's repository, its status, projects and decisions.",
+    "Where your agents work together in one git repository, with their plans, issues and decisions, and bring you what's yours to decide.",
   websiteUrl: origin,
   icons: [
     { src: `${origin}/favicon.svg`, mimeType: "image/svg+xml", sizes: ["any"] },
@@ -139,9 +139,12 @@ const LOOPBACK = /^(127\.\d+\.\d+\.\d+|localhost|\[::1\])$/;
 /**
  * Who may call: a request from a browser page must come from githost's own origin (the spec's
  * Origin rule), and the Host must be githost's (a DNS-rebinding page on a local instance can't
- * borrow it). Servers and CLIs send no Origin.
+ * borrow it). Servers and CLIs send no Origin. A githost whose public origin is itself loopback
+ * (http://localhost:7800) also answers its other loopback names on the same port
+ * (127.0.0.1:7800, [::1]:7800): a rebinding page arrives under its own hostname, never a
+ * loopback one, so the guard holds, and a client configured with either name works.
  */
-function refusedOrigin(req: Request, env: Env, url: URL): string | null {
+export function refusedOrigin(req: Request, env: Env, url: URL): string | null {
   const origin = req.headers.get("origin");
   if (origin !== null && origin !== publicOrigin(env, url))
     return "this origin may not call githost's MCP server";
@@ -149,13 +152,15 @@ function refusedOrigin(req: Request, env: Env, url: URL): string | null {
     env.PUBLIC_ORIGIN !== undefined && env.PUBLIC_ORIGIN !== ""
       ? new URL(env.PUBLIC_ORIGIN)
       : null;
-  if (
+  const ours =
     pub !== null
-      ? url.host !== pub.host
-      : !LOOPBACK.test(url.hostname) &&
-        url.hostname !== new URL(publicOrigin(env, url)).hostname
-  )
-    return "wrong host";
+      ? url.host === pub.host ||
+        (LOOPBACK.test(pub.hostname) &&
+          LOOPBACK.test(url.hostname) &&
+          url.port === pub.port)
+      : LOOPBACK.test(url.hostname) ||
+        url.hostname === new URL(publicOrigin(env, url)).hostname;
+  if (!ours) return "wrong host";
   return null;
 }
 
@@ -251,7 +256,7 @@ export function mcp(
     : handle(req, env, url, deps, false);
 }
 
-/** What a client said it is and can do, logged verbatim on every request (mcp.md: log before reasoning about clients). */
+/** What a client said it is and can do, logged verbatim where it's used (mcp.md: log before reasoning about clients). */
 function logAdvertised(
   method: string,
   params: Record<string, unknown>,
@@ -340,7 +345,10 @@ async function handle(
     return rpcError(400, null, -32600, "id must be a string or a number");
   const params = isObj(msg.params) ? msg.params : {};
   const meta = isObj(params._meta) ? params._meta : {};
-  logAdvertised(method, params, meta);
+  // Where what a client advertised decides what it gets (the handshake, and the tool list, which
+  // has the view tools or not): not on every tool call.
+  if (method === "initialize" || method === "tools/list")
+    logAdvertised(method, params, meta);
 
   // The protocol revision: the handshake for 2025 clients; the header and _meta for 2026.
   const hv = req.headers.get("mcp-protocol-version");

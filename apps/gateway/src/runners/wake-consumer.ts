@@ -5,8 +5,8 @@
 // its `unheard` mark clears (one call). The queue keeps no order, so a wake can come after the took
 // that followed it: the Account keeps the latest take's `at` and a wake from before it marks nothing.
 //
-// Per message: the agent's Account DO judges (wakeCheck: its session, V7's author rule, the
-// `unheard` mark for a running session nothing takes for); at most one author's Account DO is
+// Per message: the agent's Account DO judges (wakeCheck: its session, V7's author rule or a
+// teammate in `writers`, the `unheard` mark for a running session nothing takes for); at most one author's Account DO is
 // asked for its chain, when the author may be below the agent, or, for a message (`reasons`), its
 // owner: a message wakes it from anyone under the same root; then the runner's queue gets the
 // wake. ≤ 4 subrequests a message, WAKE_BATCH messages: ≤ 12 an invocation. A person's Inbox
@@ -42,7 +42,10 @@ export function isWakeMessage(b: unknown): b is WakeQueueMessage {
     typeof o.at === "number" &&
     (o.reasons === undefined ||
       (Array.isArray(o.reasons) &&
-        o.reasons.every((r) => typeof r === "string")))
+        o.reasons.every((r) => typeof r === "string"))) &&
+    (o.writers === undefined ||
+      (Array.isArray(o.writers) &&
+        o.writers.every((w) => typeof w === "string")))
   );
 }
 
@@ -62,7 +65,14 @@ export async function wakeOne(
     };
   const authors = m.authors.slice(0, WAKE_AUTHORS);
   const agent = accountStubByLogin(env, m.agent);
-  let d = await agent.wakeCheck(authors, null, m.at);
+  // A teammate (notify judged it: can write where the line is, as the agent can) wakes it as its
+  // tree does: the Account takes it as trusted, so it judges in one call and asks nothing.
+  const self = m.agent.toLowerCase();
+  const writer = (m.writers ?? []).find((w) => w.toLowerCase() !== self);
+  let d =
+    writer !== undefined
+      ? await agent.wakeCheck([...authors, writer], writer, m.at)
+      : await agent.wakeCheck(authors, null, m.at);
   if ("ask" in d) {
     // Below the agent, the author's chain has the agent in it. A message (runner-lead, 2026-12-14)
     // wakes it from anyone who may message it at all: an author under the same root, its owner's.

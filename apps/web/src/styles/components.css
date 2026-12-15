@@ -198,20 +198,14 @@
   font-weight: var(--fw-medium);
   line-height: 1.125rem;
   white-space: nowrap;
-  vertical-align: middle;
-}
-/* A label in running text sits on its baseline: the text aligns by baseline (so the pill's
-   baseline is its text's, not its swatch's), and a swatch or icon is centered on its own. The
-   pill's height is its border and line-height, so the text stays centered in it. */
-/* In a line of text a label and a small state sit on the line's baseline, not its middle:
-   "middle" puts the box's center at the parent's x-height midpoint, so where its text lands
-   depends on the face's metrics (with Red Hat Text, 0.58px off the line). */
-.label,
-.state.state-sm {
-  align-items: baseline;
   vertical-align: baseline;
 }
-:is(.label, .state.state-sm) > :is(.swatch, svg, .dot, .mark) {
+/* Every label and state sits on its line's baseline, the way text does: its items align by
+   baseline, so the pill's baseline is its words', never its icon's or swatch's, in a flex or grid
+   row as much as in running text ("middle" would put its center at the parent's x-height midpoint,
+   leaving where the words land to the face's metrics). The icon or swatch centers on its own, and
+   the padding is equal above and below the words, so the box is centered on them. */
+:is(.label, .state) > :is(.swatch, svg, .dot, .mark) {
   align-self: center;
 }
 .label-sm {
@@ -239,16 +233,14 @@
   --c: var(--fg-attention);
   --b: color-mix(in oklab, var(--fg-attention) 50%, transparent);
 }
-/* States fill in: the strongest thing in a row after its title. */
-/* A state's words carry its baseline, so the row beside it lines up with them; its icon centers. */
-.state > .octicon {
-  align-self: center;
-}
+/* States fill in: the strongest thing in a row after its title. Beside a page's h1 its words share
+   the h1's baseline, and its box spans the h1's line, from cap height to descenders: 24px, its
+   height from equal padding (not min-height, whose free space would collect under the words). A
+   control's 32px hung 11px below the h1's baseline and read as sitting low although the words were
+   on it. */
 .state {
   border-radius: var(--radius-full);
-  /* The control's height from equal padding, not min-height: the words sit on the pill's baseline
-     (above), and a min-height's free space would collect under them instead of around them. */
-  padding-block: calc((var(--control-md) - 1.125rem - 2px) / 2);
+  padding-block: 0.125rem;
   padding-inline: var(--space-3);
   font-size: var(--text-sm);
   font-weight: var(--fw-medium);

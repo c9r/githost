@@ -32,6 +32,8 @@ interface Props {
   bytes: number;
   complete: boolean;
   acts: ActRow[];
+  /** Turns the runner has reported for it: with none of its transcript here, that's said plainly. */
+  turns: number;
 }
 
 const POLL_MS = 3000;
@@ -58,7 +60,8 @@ const STATE_WORDS: Record<string, string> = {
   starting: "Starting: lines appear once the runner has started it.",
   running: "Live: new lines appear as the session works.",
   unheard: "Live, but unreachable: nothing has taken its messages lately.",
-  exhausted: "Out of budget: it goes on here once it's funded.",
+  // Out of budget: said once, in the page's pill, with Fund beside it; nothing here.
+  exhausted: "",
   asleep: "Asleep: the transcript goes on when it wakes.",
   stopping: "Stopping: its last lines arrive as the runner ends it.",
 };
@@ -403,19 +406,23 @@ export default function Transcript(p: Props) {
   let last = -1;
   return (
     <div className="tx" ref={root}>
-      <p className="tx-bar">
-        <span className={`tx-dot tx-dot-${look.v}`} aria-hidden="true">
-          <Svg name={look.icon} size={12} />
-        </span>
+      <p className={status === "" ? "sr-only" : "tx-bar"}>
+        {status !== "" && (
+          <span className={`tx-dot tx-dot-${look.v}`} aria-hidden="true">
+            <Svg name={look.icon} size={12} />
+          </span>
+        )}
         <span role="status" aria-live="polite">
           {status}
         </span>
       </p>
       {rows.length === 0 ? (
         <p className="tx-empty">
-          {live
-            ? "Nothing in the transcript yet: the runner sends it at each turn's end."
-            : "This session left no transcript."}
+          {p.turns > 0
+            ? `${p.turns} ${p.turns === 1 ? "turn" : "turns"} reported, no transcript received.`
+            : live
+              ? "Nothing in the transcript yet: the runner sends it at each turn's end."
+              : "This session left no transcript."}
         </p>
       ) : (
         <ol className="tx-rows" aria-label="Transcript">

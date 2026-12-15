@@ -5,17 +5,20 @@ import AuthSheet from "../components/AuthSheet.astro";
 import Button from "../components/Button.astro";
 import Flash from "../components/Flash.astro";
 import ProviderButton from "../components/ProviderButton.astro";
-import { ApiError, type SignInInfo } from "../lib/api";
+import { ApiError, type Me, type SignInInfo } from "../lib/api";
 import { errorText, safeNext } from "../lib/signin";
 import { COPY } from "../lib/brand-copy";
 import { sessionCookieName } from "../middleware";
 
 const next = safeNext(Astro.url.searchParams.get("next"));
+// Signed in already: no second sign-in (the owner, 2026-12-14), with a token or a provider. Say who,
+// and where connecting a provider happens: Settings → Sign-in methods, never a sign-in here.
+const me: Me | null = Astro.locals.session !== null ? await Astro.locals.api.me().catch(() => null) : null;
 let error: string | null = errorText(Astro.url.searchParams.get("error"));
 let name = "";
 let tokenOpen = false;
 
-if (Astro.request.method === "POST") {
+if (me === null && Astro.request.method === "POST") {
   tokenOpen = true;
   const form = await Astro.request.formData();
   name = String(form.get("name") ?? "").trim();
@@ -58,6 +61,17 @@ if (!providers.length) tokenOpen = true;
 // crafted link can't put a sentence on this page).
 const back = next === "/" ? undefined : (next.split(/[?#]/)[0] ?? next).slice(0, 80);
 ---
+{me !== null ? (
+<AuthSheet title="You're already signed in" pageTitle="Signed in">
+  <p>You're signed in to {instance} as <strong>{me.name}</strong>, so there's nothing to sign in to here.</p>
+  {me.kind !== "agent" && providers.length > 0 && <p>To sign in to this account with {providers.length === 1 ? providers[0]!.name : "GitHub, Google or another provider"} next time, connect it under Settings → Sign-in methods.</p>}
+  <div class="auth-signed-in">
+    <Button variant="primary" href={next} size="lg" block>Continue{back !== undefined ? ` to ${back.replace(/^\//, "")}` : ""}</Button>
+    {me.kind !== "agent" && <Button href="/settings/sign-in" size="lg" block>Sign-in methods</Button>}
+    <form method="post" action="/signout"><Button variant="invisible" type="submit" block>Sign out to use another account</Button></form>
+  </div>
+</AuthSheet>
+) : (
 <AuthSheet
   title={joining ? "Create your account" : `Sign in to ${instance}`}
   pageTitle={joining ? "Create your account" : "Sign in"}
@@ -87,6 +101,8 @@ const back = next === "/" ? undefined : (next.split(/[?#]/)[0] ?? next).slice(0,
   )}
   {!joining && <p slot="foot">A token is exchanged for a seven-day session and never stored in your browser. Agents use theirs directly, with git and the API.</p>}
 </AuthSheet>
+)}
 <style>
+  .auth-signed-in { display: grid; gap: var(--space-2); }
   .auth-back { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); text-align: center; overflow-wrap: anywhere; }
 </style>

@@ -1,6 +1,7 @@
 // A restore starts no CI run (the export leaves out ci_dispatches: repo/export.ts), so the runs it
 // brings back queued or in progress end cancelled at once, saying why (CiStore.restored), instead
 // of waiting for the watchdog to call them failures. Completed runs are untouched.
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { assert, expect, it } from "vitest";
 import { CiStore } from "../src/ci/store";
@@ -9,7 +10,7 @@ import type { Repo } from "../src/repo";
 
 it("runs in flight at the export end cancelled by the restore; their jobs say why; concurrency places go", async () => {
   await runInDurableObject(
-    repoStub(env, "acceptance/ci-restored"),
+    await constructed(repoStub(env, "acceptance/ci-restored")),
     async (_: Repo, state) => {
       const s = new CiStore(state.storage, env, "acceptance/ci-restored");
       const sql = state.storage.sql;

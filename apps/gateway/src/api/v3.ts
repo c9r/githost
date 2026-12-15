@@ -755,7 +755,7 @@ async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
         e.status,
       );
     // A Repo store's refusal a method let escape: by name, since it crossed the stub without its class.
-    if (isNamed(e, "StoreError")) {
+    if (isNamed(e, "StoreError") || isNamed(e, "NotFound")) {
       const status = statusOf(e);
       if (status !== undefined) return ghError(status, e.message);
     }

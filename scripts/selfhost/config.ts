@@ -6,11 +6,15 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { parseJsonc } from "./jsonc.ts";
 
-/** The sign-in providers' settings, as the config file carries them. */
+/**
+ * The sign-in providers' settings that aren't credentials. A provider's client id and secret are
+ * secrets, in the secrets folder (scripts/selfhost/secrets.ts); it's on when both are there.
+ */
 export interface SigninConfig {
-  github?: { clientId?: string; url?: string };
-  google?: { clientId?: string };
-  oidc?: { issuer?: string; clientId?: string; name?: string };
+  /** GitHub Enterprise Server's base URL; github.com when absent. */
+  github?: { url?: string };
+  google?: Record<string, never>;
+  oidc?: { issuer?: string; name?: string };
 }
 
 /** One instance's settings. Keys it doesn't know are kept as they are. */
@@ -23,6 +27,11 @@ export interface Config {
   signin?: SigninConfig;
   /** Web Push (docs/selfhost/push.md): the contact push services may reach the operator at. */
   push?: { subject?: string };
+  /**
+   * The repository the instance's docs link to as their source ("Suggest a change"): a fork's,
+   * say. Upstream's when absent (apps/web/src/lib/docs/sections.ts).
+   */
+  sourceRepo?: string;
   rateLimitNamespace?: string | number;
   /**
    * The event shards an instance had until 2026-12: their queues drain, then this goes
@@ -49,6 +58,22 @@ const HEADER = `// githost.config.jsonc: this instance's settings, written by \`
 // Edit and rerun \`pnpm selfhost\` to apply. Secrets never go here: they live in Cloudflare and the secrets folder.
 `;
 
+/**
+ * `cfg` without the settings that are DEFAULTS' values: the defaults live in this code, so a
+ * changed default reaches every instance that never chose otherwise.
+ */
+export function withoutDefaults(cfg: Config): Partial<Config> {
+  const out: Partial<Config> = { ...cfg };
+  if (out.prefix === DEFAULTS.prefix) delete out.prefix;
+  if (out.acceptance === DEFAULTS.acceptance) delete out.acceptance;
+  const images: Partial<Config["images"]> = { ...cfg.images };
+  if (images.from === DEFAULTS.images.from) delete images.from;
+  if (images.source === DEFAULTS.images.source) delete images.source;
+  if (Object.keys(images).length === 0) delete out.images;
+  else out.images = images as Config["images"];
+  return out;
+}
+
 export function loadConfig(path: string): Partial<Config> {
   if (!existsSync(path)) return {};
   return parseJsonc<Partial<Config>>(readFileSync(path, "utf8"), path);
@@ -56,7 +81,7 @@ export function loadConfig(path: string): Partial<Config> {
 
 /** Write the config if it changed. Comments the operator added are not kept; settings are. */
 export function saveConfig(path: string, cfg: Config): boolean {
-  const text = `${HEADER}${JSON.stringify(cfg, null, 2)}\n`;
+  const text = `${HEADER}${JSON.stringify(withoutDefaults(cfg), null, 2)}\n`;
   if (existsSync(path) && readFileSync(path, "utf8") === text) return false;
   writeFileSync(path, text);
   return true;

@@ -56,5 +56,19 @@ export function sectionOf(id: string): Section | undefined {
 export const docsHref = (id: string): string =>
   id === "index" ? "/docs" : `/docs/${id}`;
 
-/** Where githost's own repository is browsed (the source link on every page). */
-export const SOURCE_REPO = "https://github.com/c9r/githost";
+/** githost's upstream repository: the source link's default. */
+export const UPSTREAM_REPO = "https://github.com/c9r/githost";
+
+/**
+ * Where this instance's source is browsed (the source and "Suggest a change" links on every docs
+ * page). The docs are prerendered, so it's fixed at build: `pnpm selfhost` builds the web UI with
+ * PUBLIC_SOURCE_REPO from githost.config.jsonc's `sourceRepo`, and upstream's otherwise.
+ */
+// Vite replaces import.meta.env at build. When node runs this module directly (apps/web's tests)
+// there is none, so it's read as possibly absent.
+const buildEnv = (): Partial<ImportMetaEnv> | undefined => import.meta.env;
+const fromBuild: string | undefined = buildEnv()?.PUBLIC_SOURCE_REPO;
+export const SOURCE_REPO =
+  fromBuild !== undefined && fromBuild !== ""
+    ? fromBuild.replace(/\/+$/, "")
+    : UPSTREAM_REPO;
