@@ -1140,6 +1140,25 @@ void describe("server rendering", () => {
     ).text();
     assert.match(open, /Quoted newlines split rows/);
     assert.doesNotMatch(open, /Read headers/);
+    // repo: isn't an oracle on private names (W2): one the viewer can't read reads as one that
+    // isn't there, and a stranger is told about neither.
+    const repoQ = async (repo: string, cookie: boolean): Promise<string> =>
+      (
+        await fetch(
+          `${base}/search?type=issues&q=${encodeURIComponent("repo:" + repo)}`,
+          cookie ? { headers: { cookie: `githost_session=${SESSION}` } } : {},
+        )
+      ).text();
+    const said = (page: string): string =>
+      /Nothing matches[\s\S]{0,300}?<\/p>/.exec(page)?.[0].replace(/hopper\/\w+/g, "x") ?? "";
+    const hidden = await repoQ("hopper/diary", true);
+    const missing = await repoQ("hopper/nowhere", true);
+    assert.match(hidden, /Nothing matches[\s\S]{0,200}?repo:hopper\/diary/);
+    assert.equal(said(hidden), said(missing));
+    for (const repo of ["hopper/diary", "hopper/nowhere"])
+      assert.doesNotMatch(await repoQ(repo, false), /Nothing matches/);
+    // One the viewer reads is searched.
+    assert.doesNotMatch(await repoQ("acceptance/atlas", true), /Nothing matches/);
   });
 
   void test("a repository's Issues and Pull requests search its titles, the tab deciding which", async () => {
