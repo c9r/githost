@@ -2838,9 +2838,10 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runners-routes.ts:169",
     check:
       "a capacity change is written to the RunnerQueue too, so takeJob's room follows it.",
-    system: null,
-    status: "missing",
-    how: "[G-ci-70] Weaker: a capacity change updates only auth's row; the RunnerQueue's PUT /capacity has no caller, so the owner lowers capacity from 8 to 1 and the queue still leases starts up to 8.",
+    system: "apps/web/src/lib/account/runners.ts:242",
+    anchor: "return RunnerQueueClient.setCapacity(",
+    status: "same",
+    how: "[G-ci-70] Same: the runner settings pages (account/runners.ts runnersPost, used by the person's and the org's pages) set the capacity on auth's row, then on the runner's RunnerQueue (PUT /capacity), whose take leases no more than it (jobs-ops.ts takeJob's room). lib/sessions.ts's older runnersPost, which wrote auth's row only, is no page's.",
     owner: "plat-md",
   },
   {
@@ -2849,9 +2850,10 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runners-routes.ts:181",
     check:
       'remove revokes the credential and calls RunnerQueue.revoke, so take returns null and enqueue refuses "revoked".',
-    system: null,
-    status: "missing",
-    how: "[G-ci-71] Weaker: removing a runner revokes only auth's row; revokeRunnerQueue has no caller, so the queue never learns of it, take and enqueue keep working, and a runner seal minted before the removal keeps taking and acking jobs for its 60 s.",
+    system: "apps/web/src/lib/account/runners.ts:262",
+    anchor: "return RunnerQueueClient.revoke(",
+    status: "same",
+    how: '[G-ci-71] Same: removing a runner revokes auth\'s row (the credential stops verifying), then the RunnerQueue (POST /revoke), so take returns nothing and enqueue refuses "revoked", even on a runner seal minted before.',
     owner: "plat-md",
   },
   {
@@ -2871,9 +2873,11 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-queue-sql.ts:373",
     check:
       "enqueue refuses a revoked runner, and an agent whose owner isn't the runner's owner.",
-    system: null,
-    status: "missing",
-    how: "[G-ci-73] In part: the ownership check is the system's (jobs-ops.ts, by ownerId), but the revoked-runner refusal never fires, because removal never reaches the queue (the removal row).",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:44",
+    anchor:
+      'if (r.revokedAt !== null) return refuse("revoked", "This runner was removed");',
+    status: "same",
+    how: "[G-ci-73] Same: enqueue refuses a revoked runner (removal reaches the queue: the G-241 row), and the agent's owner is checked against the runner's (jobs-ops.ts, by ownerId). The queue's owner routes admit only a person (G-250).",
     owner: "plat-md",
   },
   {
@@ -2905,9 +2909,10 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-queue-sql.ts:456",
     check:
       "take: a revoked runner gets nothing; start/wake wait for room under capacity.",
-    system: null,
-    status: "missing",
-    how: "[G-ci-76] In part: take checks revocation and capacity, but both are stale on the system (the capacity and removal rows), so a removed runner still takes jobs and a lowered capacity doesn't bind.",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:142",
+    anchor: "const room = context.entity.capacity - JobsSql.busy(sql);",
+    status: "same",
+    how: "[G-ci-76] Same: take gives a revoked runner nothing, and starts and wakes wait for room under the capacity. Both are current now that the settings pages write them to the queue (the G-240 and G-241 rows).",
     owner: "plat-md",
   },
   {
