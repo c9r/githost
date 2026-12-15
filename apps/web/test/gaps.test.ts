@@ -14,8 +14,13 @@ const CEILING: readonly string[] = [
   "plan-warnings",
   "commit-checks",
   "watches",
-  "branch-pulls",
   "tag-releases",
+  // web-collab's, raised with platform-lead (2026-12-14).
+  "pull-revision",
+  "pull-queue",
+  "recent-pushes",
+  "issue-files",
+  "assignable",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");

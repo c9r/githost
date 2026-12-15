@@ -229,6 +229,14 @@ const CALLS = {
     const ref = refOf(f);
     return AgentsClient.setCreator(access, ref, f.body);
   },
+  "PUT /agents/revoked": (
+    f: Fixture<Agents.RevokedMark, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.markAgentRevoked(access, ref, f.body);
+  },
   "POST /tree/children": (
     f: Fixture<Agents.ChildBody, unknown>,
     sent: Sent[],

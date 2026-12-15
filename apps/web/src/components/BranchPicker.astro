@@ -24,6 +24,10 @@ interface Props {
   href: (ref: string) => string;
   /** A link to every branch (the branches page), at the list's foot. */
   all?: string | undefined;
+  /** A link to every tag (the tags page), at the foot when the tags are capped. */
+  allTags?: string | undefined;
+  /** Which lists stop short of the repository's refs (a fixed page of each): the foot says so. */
+  capped?: { branches: boolean; tags: boolean } | undefined;
   /** What the list is for, as its heading and the button's accessible description. */
   label?: string | undefined;
   align?: "start" | "end";
@@ -31,7 +35,7 @@ interface Props {
   open?: boolean;
   class?: string;
 }
-const { current, branches, tags = [], defaultBranch = null, href, all, label = "Switch branches or tags", align = "start", open = false, class: cls } = Astro.props;
+const { current, branches, tags = [], defaultBranch = null, href, all, allTags, capped, label = "Switch branches or tags", align = "start", open = false, class: cls } = Astro.props;
 const short = current.replace(/^refs\/(heads|tags)\//, "");
 const isTag = current.startsWith("refs/tags/") || (!branches.includes(short) && tags.includes(short));
 const isCommit = !isTag && !branches.includes(short) && /^[0-9a-f]{7,40}$/.test(short);
@@ -84,7 +88,8 @@ const id = `bp-${Math.random().toString(36).slice(2, 8)}`;
       </>}
       <p class="bpick-none" role="status" hidden>Nothing matches.</p>
     </div>
-    {all && <p class="bpick-foot"><a href={all}>View all branches</a></p>}
+    {all && <p class="bpick-foot">{capped?.branches && <>The first {branches.length} branches · </>}<a href={all}>View all branches</a></p>}
+    {capped?.tags && allTags && <p class="bpick-foot">The first {tags.length} tags · <a href={allTags}>View all tags</a></p>}
   </div>
 </div>
 <script>

@@ -437,6 +437,10 @@ const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
     f: AgentsF.child,
     call: (sent) => CALLS["POST /tree/children"](AgentsF.child, sent),
   },
+  markRevoked: {
+    f: AgentsF.markRevoked,
+    call: (sent) => CALLS["PUT /agents/revoked"](AgentsF.markRevoked, sent),
+  },
   code: {
     f: AgentsF.code,
     call: (sent) => CALLS["POST /connector/codes"](AgentsF.code, sent),

@@ -108,6 +108,7 @@ async function withRepo<T>(
             markDeleted: () => Promise.reject(new Error("unused")),
             release: () => Promise.reject(new Error("unused")),
             move: () => Promise.reject(new Error("unused")),
+            rename: () => Promise.resolve("renamed" as const),
             codeOwners: () => Promise.reject(new Error("unused")),
             logins: async () => new Map(),
           },

@@ -19,6 +19,7 @@ import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
 import { CI_FIXTURES } from "./fixtures/ci.ts";
 import { CI_RUN_FIXTURES, CI_RUNS_WORLD } from "./fixtures/ci-runs.ts";
+import { PROTECTION_FIXTURES } from "./fixtures/protection.ts";
 import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
 import { COMMITS_FIXTURES } from "./fixtures/commits.ts";
 import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
@@ -110,6 +111,7 @@ function fakes(
         codeOwners: async () => ({ owner: null, ids: new Map() }),
         logins: async () => new Map(),
         move: async () => {},
+        rename: () => Promise.resolve("renamed" as const),
       },
     },
   };
@@ -703,6 +705,7 @@ describe("the collab fixtures, replayed against the Domain", () => {
     ...Object.values(COLLAB_FIXTURES),
     ...Object.values(CI_FIXTURES),
     ...Object.values(CI_RUN_FIXTURES),
+    ...Object.values(PROTECTION_FIXTURES),
     ...Object.values(COMMITS_FIXTURES),
   ]) {
     it(f.name, async () => {

@@ -90,6 +90,10 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         actorId: null,
       }),
   },
+  aMemberAsksWhoCanBeAssigned: {
+    f: F.aMemberAsksWhoCanBeAssigned,
+    call: (a) => TenantClient.assignable(a, org, REPOS.orgRepo),
+  },
   aMemberPullsTheOrgsRepositories: {
     f: F.aMemberPullsTheOrgsRepositories,
     call: (a) =>
@@ -99,6 +103,8 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         limit: 30,
         filter: null,
         state: null,
+        after: null,
+        q: null,
       }),
   },
   theMergeReadsTheHead: {

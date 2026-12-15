@@ -8,6 +8,8 @@
 // call"). Until Inbox's routes accept service(FRONTS, "inbox"), that's recorded in design/mcp.md's
 // open questions rather than papered over here: the test checks mcp's claim, not the fixture's.
 import { describe, expect, it } from "vitest";
+import { ACCOUNTS } from "../../auth/test/fixtures/fixture.ts";
+import { SESSION_FIXTURES } from "../../auth/test/fixtures/session.ts";
 import type { Fixture } from "../../repo/test/fixtures/fixture.ts";
 import { INBOX_FIXTURES } from "../../repo/test/fixtures/inbox.ts";
 import { READS_FIXTURES } from "../../repo/test/fixtures/reads.ts";
@@ -87,5 +89,70 @@ describe("repo's fixtures, replayed through mcp's tools", () => {
       if (c.f.caller.kind === "service")
         expect(claim.purpose).toBe(c.f.caller.purpose);
       expect(at(r.body, "result", "structuredContent")).toEqual(c.result);
+    });
+});
+
+/**
+ * auth's session and budget fixtures, replayed through the supervisor's tools: the call the tool
+ * makes to the report's Account after its directory read. The fixture's caller is the person's seal;
+ * mcp's is S(mcp, purpose) on it, as above.
+ */
+interface AccountReplay {
+  readonly f: (typeof SESSION_FIXTURES)["start" | "fund"];
+  readonly tool: string;
+  readonly args: Readonly<Record<string, unknown>>;
+  readonly purpose: string;
+}
+
+const ACCOUNT_REPLAYS: readonly AccountReplay[] = [
+  {
+    f: SESSION_FIXTURES.start,
+    tool: "start_agent",
+    args: {
+      agent: "scout",
+      goal: { repo: "mona/site", number: 7 },
+      fresh: true,
+    },
+    purpose: "session",
+  },
+  {
+    f: SESSION_FIXTURES.fund,
+    tool: "fund",
+    args: { agent: "scout", amount_usd: 5 },
+    purpose: "budget",
+  },
+];
+
+describe("auth's fixtures, replayed through the supervisor's tools", () => {
+  for (const c of ACCOUNT_REPLAYS)
+    it(c.f.name + " (" + c.tool + ")", async () => {
+      const answer = { status: c.f.status, body: c.f.answer };
+      const w = fakeWorld({ account: () => answer });
+      const r = await callTool(w, w.accounts.person.token, c.tool, c.args);
+      expect(at(r.body, "result", "isError")).toBeUndefined();
+      const sent = w.repoCalls().filter((s) => s.to === "account");
+      expect(
+        sent.map((s) => ({
+          name: s.name,
+          method: s.method,
+          path: s.path,
+          body: s.body,
+        })),
+      ).toEqual([
+        {
+          name: "a" + String(ACCOUNTS[c.f.account]),
+          method: c.f.method,
+          path: c.f.path,
+          body: c.f.body,
+        },
+      ]);
+      const [call] = sent;
+      if (call === undefined) throw new Error("no call");
+      const claim = await claimAt(call, "auth");
+      expect([claim.iss, claim.purpose, claim.on.id]).toEqual([
+        "mcp",
+        c.purpose,
+        ACCOUNTS[c.f.caller.as],
+      ]);
     });
 });

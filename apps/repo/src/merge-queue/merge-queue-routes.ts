@@ -4,14 +4,17 @@
 // that call out (building and landing a group) are the actor's, never a route's.
 import {
   anonymous,
+  FRONTS,
   job,
   principal,
+  service,
   type Route,
 } from "@githost/lib/route-table";
 import { MAX_PAGE_ASKS } from "./queue-land.ts";
 
 const read = [anonymous, principal, job];
-const write = [principal, job];
+/** Entering and leaving the queue: the fronts' too (mcp's merge_pull_request and cancel_merge). */
+const write = [principal, job, service(FRONTS, "collab")];
 
 const MERGE_QUEUE_ROUTES: readonly Route[] = [
   {
