@@ -126,7 +126,66 @@ function movedResponse(url: string): Response {
   );
 }
 
+/**
+ * At most this many bytes a REST request body, as main's CI routes (and repo's ci-http.ts) held
+ * theirs: GitHub's largest JSON fields (a check run's summary and text, 65535 characters each)
+ * fit, and nothing a REST route reads needs more. Asset uploads and job logs stream apart.
+ */
+const MAX_BODY_BYTES = 1024 * 1024;
+
+/**
+ * The request's body as text, read as it streams and refused (undefined) past `max` bytes before
+ * it's held whole: a declared Content-Length past it is refused unread, and a chunked body is cut
+ * off at the first chunk that crosses it.
+ */
+async function boundedText(
+  request: Request,
+  max: number,
+): Promise<string | undefined> {
+  if (Number(request.headers.get("content-length") ?? "0") > max)
+    return undefined;
+  const body = request.body;
+  if (body === null) return "";
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    // A byte stream's chunks are Uint8Array (as repo's ci-http.ts readBody reads them).
+    const read: unknown = await reader.read();
+    const value: unknown =
+      typeof read === "object" && read !== null
+        ? Reflect.get(read, "value")
+        : undefined;
+    if (!(value instanceof Uint8Array)) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    bytes.set(c, at);
+    at += c.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+/** A REST body past MAX_BODY_BYTES: 413, in GitHub's error shape. */
+function bodyTooLarge(): HttpError {
+  return new HttpError({
+    status: 413,
+    type: "too-large",
+    message: "A request body is at most " + String(MAX_BODY_BYTES) + " bytes",
+  });
+}
+
 export {
+  MAX_BODY_BYTES,
+  bodyTooLarge,
+  boundedText,
   etagOf,
   json,
   movedResponse,

@@ -179,21 +179,26 @@ export async function writeNames(
 ): Promise<{
   readonly repo: DirectoryRepo;
   readonly ids: Map<string, number>;
+  /** The logins, lowercased, that name an organization, for a route that takes only people. */
+  readonly orgs: ReadonlySet<string>;
 }> {
   const found = await repoAndLogins(deps.directory, owner, name, logins);
   if (found.repo === undefined) throw notFound();
   const ids = new Map<string, number>();
+  const orgs = new Set<string>();
   const unknown: string[] = [];
   for (const l of logins) {
     const k = l.toLowerCase();
-    const id = found.accounts.get(k)?.id ?? found.agents.get(k)?.id;
+    const account = found.accounts.get(k);
+    const id = account?.id ?? found.agents.get(k)?.id;
     if (id === undefined) unknown.push(l);
     else ids.set(k, id);
+    if (account?.type === "Organization") orgs.add(k);
   }
   const [first] = unknown;
   if (first !== undefined) {
     await deps.repo.get({ repoId: found.repo.id });
     throw invalid("no such account: " + first);
   }
-  return { repo: found.repo, ids };
+  return { repo: found.repo, ids, orgs };
 }

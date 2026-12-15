@@ -47,15 +47,17 @@ void describe("collaborators", () => {
       ORIGIN + "/api/v3/user/repository_invitations/" + String(inv.id),
     );
     assert.equal(inv.expired, false);
-    within(counts, BOUNDS.putCollaborator, 3);
+    // The login and repository (1), the grant the Tenant answers invite-them (1), the invitation
+    // (1) and the names (1).
+    within(counts, BOUNDS.putCollaborator, 4);
     const agent = await putCollaborator(deps, "mona", "kiosk", "mona/helper", {
       permission: "push",
     });
     assert.equal(agent, undefined);
   });
 
-  void it("refuses an unknown permission or login 422, a stranger 401", async () => {
-    const { deps } = world(mona);
+  void it("refuses an unknown permission or login 422, an organization 404, a stranger 401", async () => {
+    const { deps, counts } = world(mona);
     await assert.rejects(
       putCollaborator(deps, "mona", "kiosk", "stranger", { permission: "own" }),
       status(422),
@@ -64,6 +66,13 @@ void describe("collaborators", () => {
       putCollaborator(deps, "mona", "kiosk", "nobody", {}),
       status(422),
     );
+    // An organization is no one to invite: 404, as main answered, and no invitation made.
+    const tenantBefore = counts.tenant;
+    await assert.rejects(
+      putCollaborator(deps, "mona", "kiosk", "octo-org", {}),
+      status(404),
+    );
+    assert.equal(counts.tenant, tenantBefore);
     await assert.rejects(
       putCollaborator(world(undefined).deps, "mona", "kiosk", "stranger", {}),
       status(401),

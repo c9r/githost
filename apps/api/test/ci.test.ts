@@ -276,3 +276,48 @@ describe("a run's logs download", () => {
     expect(w.sent.filter((s) => s.to === "repo-service")).toEqual([]);
   });
 });
+
+describe("a REST body's size", () => {
+  it("refuses a body past 1 MiB 413 before any Domain, declared or streamed, and takes one under it", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const big = JSON.stringify({
+      name: "gate",
+      head_sha: SHA,
+      output: { title: "t", summary: "x".repeat(2 * 1024 * 1024) },
+    });
+    const declared = await call(w, "POST", PIN + "/check-runs", {
+      auth,
+      raw: big,
+    });
+    expect(declared.status).toBe(413);
+    // Chunked, with no Content-Length: cut off as it streams.
+    const bytes = new TextEncoder().encode(big);
+    const streamed = await handleApiRequest(
+      new Request(ORIGIN + PIN + "/check-runs", {
+        method: "POST",
+        headers: { authorization: auth, "content-type": "application/json" },
+        body: new ReadableStream<Uint8Array>({
+          start(c) {
+            for (let i = 0; i < bytes.length; i += 64 * 1024)
+              c.enqueue(bytes.subarray(i, i + 64 * 1024));
+            c.close();
+          },
+        }),
+      }),
+      w.bindings,
+    );
+    expect(streamed.status).toBe(413);
+    await streamed.body?.cancel();
+    expect(w.sent.filter((s) => s.to === "repo")).toEqual([]);
+    const fits = await call(w, "POST", PIN + "/check-runs", {
+      auth,
+      body: {
+        name: "gate",
+        head_sha: SHA,
+        output: { summary: "x".repeat(65535) },
+      },
+    });
+    expect(fits.status).toBe(201);
+  });
+});
