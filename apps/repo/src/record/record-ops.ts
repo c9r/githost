@@ -367,8 +367,44 @@ function samePerson(a: string, b: string): boolean {
  * it, the live row's is kept while the content is the same, else it's unknown (null). "Edited" is
  * then the two commits differing: never a time, which git keeps in whole seconds.
  */
+/**
+ * The values a change touched (FileRow.changed_keys), as JSON: the front-matter keys whose values
+ * differ, "#title" and "#body" for the rest. Null with nothing to compare with.
+ */
+function changedKeysOf(
+  kept: RecordSql.FileRow | undefined,
+  f: PresentFile,
+  same: boolean,
+): string | null {
+  if (kept === undefined) return null;
+  // The same values: a new blob changed nothing read (front matter reformatted); the same blob
+  // (read again, or noted first) is still its last change.
+  if (same)
+    return "oid" in f && kept.oid !== null && f.oid !== kept.oid
+      ? "[]"
+      : kept.changed_keys;
+  const parsed: unknown = JSON.parse(kept.front);
+  const was = new Map<string, unknown>(
+    typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? Object.entries(parsed)
+      : [],
+  );
+  const now = new Map<string, unknown>(Object.entries(f.front));
+  const keys = [...new Set([...was.keys(), ...now.keys()])]
+    .filter((k) => JSON.stringify(was.get(k)) !== JSON.stringify(now.get(k)))
+    .toSorted();
+  if (kept.title !== f.title) keys.push("#title");
+  if (
+    kept.body !== f.body ||
+    (kept.body_truncated !== 0) !== f.body_truncated
+  )
+    keys.push("#body");
+  return JSON.stringify(keys);
+}
+
 function rowOf(
   sql: SqlStorage,
+  table: RecordSql.Table,
   f: PresentFile,
   builtFrom: string,
   who: Who,
@@ -456,6 +492,9 @@ function rowOf(
     feedback_by: feedback.by,
     built_from: builtFrom,
     ...parentColumns(sql, f),
+    // A rebuild's row has no change to describe: never quiet.
+    changed_keys:
+      table === "record_files" ? changedKeysOf(kept, f, same) : null,
   };
 }
 
@@ -570,7 +609,7 @@ function put(
   who: Who,
   now: number,
 ): void {
-  RecordSql.putFile(sql, table, rowOf(sql, f, builtFrom, who));
+  RecordSql.putFile(sql, table, rowOf(sql, table, f, builtFrom, who));
   if (
     f.kind === "issue" &&
     IssuesSql.selectFileNumber(sql, f.path) === undefined
@@ -633,6 +672,35 @@ function decidedOf(front: Record_.Front | undefined): boolean {
 
 function frontOf(json: string | undefined): Record_.Front | undefined {
   return json === undefined ? undefined : (JSON.parse(json) as Record_.Front);
+}
+
+/**
+ * For watches (watches-ops ringPage): which of `paths`, changed on the default branch at `after`,
+ * are issue files whose change touched only their board's order key (a reorder) or no value at all
+ * (front matter reformatted): neither rings a watch. "unread" while some are issue files and the
+ * index hasn't read `after`, nor the branch's newer tip `tip`. A rebuild's row, a new file, a title
+ * or text change: not quiet. One meta read, one row read, and each project's schema once.
+ */
+function quietPaths(
+  sql: SqlStorage,
+  after: string,
+  tip: string | null,
+  paths: readonly string[],
+): Set<string> | "unread" {
+  const rows = RecordSql.selectIssueChanges(sql, paths);
+  if (rows.length === 0) return new Set();
+  const from = RecordSql.metaGet(sql, "issues_from");
+  if (from === undefined || (from !== after && from !== tip)) return "unread";
+  const schemas = schemasOf(sql);
+  const quiet = new Set<string>();
+  for (const r of rows) {
+    if (r.changed_keys === null) continue;
+    const v: unknown = JSON.parse(r.changed_keys);
+    if (!Array.isArray(v)) continue;
+    const rank = schemas(r.project).rank;
+    if (v.every((k) => k === rank)) quiet.add(r.path);
+  }
+  return quiet;
 }
 
 /** Projects one pass compares column tops in, for `next`, at most (each one bounded board query). */
@@ -1986,6 +2054,7 @@ function similar(access: Repo.ContextAccess, title: string): Record_.Similar {
 }
 
 export {
+  quietPaths,
   put,
   issuesFolderOf,
   board,
