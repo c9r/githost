@@ -15,6 +15,7 @@ import type {
   Granted,
 } from "@githost/engine/contract";
 import { grantFor } from "../git/git-fetch.ts";
+import { cachedRead } from "./code-cache.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import type { CodeFailed, RepoName } from "../packs/packs.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
@@ -310,11 +311,23 @@ async function engine<T>(
   action: CodeRequest["action"],
   params: Engine.Params,
 ): Promise<T> {
-  const granted = await codeGrant(call.context, call.forId);
-  const answer = await call.context.ports.engine.code<T>(
-    granted,
+  const { context } = call;
+  // The engine's answer is a function of its params (oids, never refs), so it's kept by them: a
+  // hot read reaches the engine once a day, or after a repack drops packs (code-cache.ts).
+  const answer = await cachedRead<T>(
+    context.env.reads,
+    {
+      repoId: context.entity.repoId,
+      epoch: PacksSql.selectCacheEpoch(context.sql),
+    },
     action,
     params,
+    async () =>
+      context.ports.engine.code<T>(
+        await codeGrant(context, call.forId),
+        action,
+        params,
+      ),
   );
   if (answer.ok) return answer.value;
   throw new EngineFail(answer.status, {
@@ -685,7 +698,12 @@ async function planArchive(call: CodeCall, p: Params): Promise<StreamPlanned> {
     ...(optBool(p, "head") ? { head: true } : {}),
   };
   const granted = await codeGrant(call.context, call.forId);
-  return { ok: true, plan: { ...granted, action: "archive", params }, ref };
+  return {
+    ok: true,
+    plan: { ...granted, action: "archive", params },
+    ref,
+    cache: null,
+  };
 }
 
 /**
@@ -712,7 +730,16 @@ async function planStream(
         : {}),
     };
     const granted = await codeGrant(call.context, call.forId);
-    return { ok: true, plan: { ...granted, action, params }, ref };
+    return {
+      ok: true,
+      plan: { ...granted, action, params },
+      ref,
+      // A blob's bytes are a function of its params, as a JSON read's answer is (code-cache.ts).
+      cache: {
+        repoId: call.context.entity.repoId,
+        epoch: PacksSql.selectCacheEpoch(call.context.sql),
+      },
+    };
   } catch (error) {
     const failed = failureOf(error);
     if (failed === undefined) throw error;

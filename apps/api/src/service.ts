@@ -19,6 +19,7 @@ import * as RecordOps from "./rest/record-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
+import * as RunnerOps from "./runner/runner-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
 
 type ApiRouting = Routing<Bindings>;
@@ -462,9 +463,32 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
   return notFound();
 }
 
+/**
+ * @route /api/runner
+ */
+async function routeRunner(routing: ApiRouting): Promise<Response> {
+  const s = segmentsOf(routing.path);
+  if (s === undefined) return notFound();
+  const [ci, dispatches, id, jobs, jobId, log] = s;
+  if (
+    s.length === 6 &&
+    ci === "ci" &&
+    dispatches === "dispatches" &&
+    id !== undefined &&
+    jobs === "jobs" &&
+    jobId !== undefined &&
+    log === "log"
+  )
+    return routing.request.method === "POST"
+      ? await RunnerOps.postJobLog(routing, id, jobId)
+      : notAllowed();
+  return notFound();
+}
+
 async function routeApi(routing: ApiRouting): Promise<Response> {
   const [v3, rest] = nextPathSegment(routing.path);
   if (v3 === "v3") return await routeV3({ ...routing, path: rest });
+  if (v3 === "runner") return await routeRunner({ ...routing, path: rest });
   if (v3 === "repos") return await routeRepos({ ...routing, path: rest });
   const [admin, p1] = nextPathSegment(routing.path);
   const [signin, p2] = nextPathSegment(p1);

@@ -5,7 +5,7 @@
 // repo: its scope's `keys` is the one log it may touch, bound by the grant's digest, and a put's
 // grant also writes its own repository (`write` is the grant's repo).
 //
-// Calls, each fixed: put 1; range 1.
+// Calls, each fixed: put 1; range 1; get 1.
 
 import type {
   R2Bucket,
@@ -131,6 +131,28 @@ export async function logRangeRoute(
   return new Response(found.body, {
     headers: {
       "content-type": "application/octet-stream",
+      [LOG_SIZE_HEADER]: String(found.size),
+    },
+  });
+}
+
+/**
+ * POST /logs/get {grant, scope, key}: the whole stored log, streamed with its length (at most
+ * MAX_LOG, so a download is a bounded read nothing buffers). 404 for a log not stored.
+ */
+export async function logGetRoute(
+  body: unknown,
+  ctx: { packs: R2Bucket; keys: IssuerKeys },
+): Promise<Response> {
+  const v = await verifyGranted(body, ctx.keys, PURPOSES);
+  const key = grantedLog(v, Reflect.get(Object(body), "key"));
+  const found = await ctx.packs.get(key);
+  if (found === null)
+    throw new HttpError({ status: 404, message: `${key} isn't stored` });
+  return new Response(found.body, {
+    headers: {
+      "content-type": "text/plain; charset=utf-8",
+      "content-length": String(found.size),
       [LOG_SIZE_HEADER]: String(found.size),
     },
   });

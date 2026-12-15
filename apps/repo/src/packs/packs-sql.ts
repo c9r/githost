@@ -254,6 +254,29 @@ function markPurged(sql: SqlStorage): void {
   );
 }
 
+/**
+ * The code cache's epoch (code-cache.ts): moved by every swap that drops a pack, after which what
+ * the dropped packs alone held is gone from storage, so cached reads of it must go too. 0 before
+ * the first.
+ */
+function selectCacheEpoch(sql: SqlStorage): number {
+  const [row] = sql
+    .exec<{ cursor: string | null }>(
+      "SELECT cursor FROM pack_work WHERE name = 'cache_epoch'",
+    )
+    .toArray();
+  const n = Number(row?.cursor ?? 0);
+  return Number.isSafeInteger(n) ? n : 0;
+}
+
+/** A swap dropped packs: the code cache's values before it are read no more. */
+function bumpCacheEpoch(sql: SqlStorage): void {
+  sql.exec(
+    "INSERT INTO pack_work (name, due_at, cursor) VALUES ('cache_epoch', NULL, '1') " +
+      "ON CONFLICT (name) DO UPDATE SET cursor = CAST(CAST(cursor AS INTEGER) + 1 AS TEXT)",
+  );
+}
+
 /** A Container job's state: running until its report, then swapped or refused. */
 type PackJobState = "running" | "reported" | "swapped" | "refused";
 
@@ -399,6 +422,8 @@ export type {
   ReceiveVal as Receive,
 };
 export {
+  bumpCacheEpoch,
+  selectCacheEpoch,
   packsMigrations as migrations,
   selectPacks as select,
   insertPack as insert,

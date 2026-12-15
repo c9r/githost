@@ -5,7 +5,7 @@
 // the production limit.
 
 import type { Consumer, Route } from "@githost/lib/route-table";
-import { CI_ROUTES } from "./ci/ci-routes.ts";
+import { CI_ROUTES, CI_SERVICE_ROUTES } from "./ci/ci-routes.ts";
 import { CODE_OBJECT_ROUTES, CODE_SERVICE_ROUTES } from "./code/code-table.ts";
 import { COMMITS_ROUTES } from "./commits/commits-routes.ts";
 import { GIT_OBJECT_ROUTES, GIT_SERVICE_ROUTES } from "./git/git-table.ts";
@@ -57,6 +57,7 @@ const SERVICE_ROUTES: readonly Route[] = [
   ...REPO_SERVICE_ROUTES,
   ...GIT_SERVICE_ROUTES,
   ...CODE_SERVICE_ROUTES,
+  ...CI_SERVICE_ROUTES,
 ];
 
 /**

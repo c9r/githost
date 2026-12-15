@@ -70,6 +70,13 @@ export function runOf(r: Ci.RunVal, who: People): CiRun {
     cancel_requested: r.cancelRequested,
     approved_by: approver === null ? null : { login: approver.login },
     approved_at: r.approved === null ? null : iso(r.approved.at),
+    // A finished run's re-run, not yet with a runner: queued, or refused (over CI minutes).
+    rerun_waiting:
+      r.dispatch !== null &&
+      r.dispatch.state !== "sent" &&
+      r.status === "completed"
+        ? { state: r.dispatch.state, error: r.dispatch.error }
+        : null,
     // Not yet handed to a runner: githost keeps trying.
     waiting_for_runner:
       r.dispatch !== null &&
@@ -84,7 +91,7 @@ export function runOf(r: Ci.RunVal, who: People): CiRun {
   };
 }
 
-/** repo's job as the pages draw it. Its log isn't served yet (ci-logs, ci-live). */
+/** repo's job as the pages draw it. Its live log isn't tailed yet (ci-live); the stored one is read apart. */
 export function jobOf(c: Ci.CheckVal): CiJob {
   return {
     id: c.checkId,
@@ -109,7 +116,7 @@ export function jobOf(c: Ci.CheckVal): CiJob {
       started_at: isoOrNull(s.startedAt),
       completed_at: isoOrNull(s.completedAt),
     })),
-    log: gap("ci-logs", {
+    log: gap("ci-live", {
       complete: c.log !== "live",
       parts: 0,
       live_url: "",
@@ -261,4 +268,86 @@ export async function jobPage(
   );
   const who = await people(s, runIds(run));
   return { job: jobOf(job), run: runOf(run, who) };
+}
+
+/**
+ * A job's stored log as a page shows it: one range (repo's, at most 1 MiB), cut after its last
+ * whole line so the next range starts on a line of its own.
+ */
+export type JobLogRange =
+  | {
+      readonly state: "stored";
+      readonly text: string;
+      /** The byte this range starts at, and where the next starts (null: it reaches the end). */
+      readonly from: number;
+      readonly next: number | null;
+      /** The whole log's size, in bytes. */
+      readonly size: number;
+    }
+  /** No log (a job that hasn't stored one), one past its retention, or a start past its end. */
+  | { readonly state: "none" | "expired" | "past" };
+
+/**
+ * One range of a job's log from repo's CI client, from byte `from`: one call. A page draws one
+ * range per response (the first, and the one "Show more of the log" asks for), so no page waits
+ * on a whole log.
+ */
+export async function jobLogRange(
+  s: Services,
+  repoId: number,
+  jobId: number,
+  from = 0,
+): Promise<JobLogRange> {
+  let page: Ci.LogPage;
+  try {
+    page = await onRepo(s, "repo ci job log", (a) =>
+      CiClient.jobLog(a, repoId, jobId, from),
+    );
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 404) return { state: "none" };
+    if (e instanceof HttpError && e.status === 410) return { state: "expired" };
+    if (e instanceof HttpError && e.status === 416) return { state: "past" };
+    throw e;
+  }
+  const { text, next, size } = page;
+  // A range ends at a character, often mid-line: it keeps its whole lines, and the next range
+  // starts after them (a range without a line break is kept whole).
+  const cut = text.lastIndexOf("\n") + 1;
+  if (next === null || cut === 0 || cut === text.length)
+    return { state: "stored", text, from: page.from, next, size };
+  const kept = text.slice(0, cut);
+  return {
+    state: "stored",
+    text: kept,
+    from: page.from,
+    next: page.from + new TextEncoder().encode(kept).length,
+    size,
+  };
+}
+
+/** What a writer asks of a run from its page. */
+export type RunControl = "rerun" | "rerun-failed" | "cancel";
+
+/**
+ * Re-run a run (every job, or the failed ones and those that need them) or cancel it: one call.
+ * A refusal comes back as repo's HttpError (409 while it runs or a re-run waits, 422 nothing to
+ * re-run, 403 not a writer).
+ */
+export async function controlRun(
+  s: Services,
+  repoId: number,
+  runId: number,
+  control: RunControl,
+): Promise<void> {
+  if (control === "cancel") {
+    await onRepo(s, "repo ci cancel", (a) =>
+      CiClient.cancelRun(a, repoId, runId),
+    );
+    return;
+  }
+  await onRepo(s, "repo ci rerun", (a) =>
+    CiClient.rerun(a, repoId, runId, {
+      kind: control === "rerun" ? "all" : "failed",
+    }),
+  );
 }
