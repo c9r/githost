@@ -173,7 +173,7 @@ export const area: Area = {
       main: "apps/gateway/src/search/scoped.ts:53",
       check:
         "Search's repo: answers a repository the reader can't read exactly as a missing one.",
-      system: "apps/web/src/lib/search/read.ts:289",
+      system: "apps/web/src/lib/search/read.ts:285",
       anchor: "async function readableRepo(",
       status: "same",
       how: "",
@@ -3522,7 +3522,7 @@ export const area: Area = {
       main: "apps/gateway/src/directory/repos-d1.ts:103",
       check:
         "Directory search facts exist only for public repositories; a privatized repository's facts row is dropped (facts-d1.ts:61), so global search never shows private repositories.",
-      system: "packages/directory/src/facts.ts:156",
+      system: "packages/directory/src/facts.ts:180",
       anchor:
         "/** A public repository the store hasn't seen. A private one gets no row. */",
       status: "same",
