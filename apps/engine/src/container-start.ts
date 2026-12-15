@@ -71,14 +71,12 @@ export async function resumeContainer(
     const runs = (await c.inspect())?.image ?? "";
     return { stale: runs !== "" && runs !== image };
   };
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      reject(new Error(`no answer in ${String(limitMs)} ms`));
-    }, limitMs);
-  });
+  const late = Promise.withResolvers<never>();
+  const timer = setTimeout(() => {
+    late.reject(new Error(`no answer in ${String(limitMs)} ms`));
+  }, limitMs);
   try {
-    return await Promise.race([resumed(), late]);
+    return await Promise.race([resumed(), late.promise]);
   } catch (e) {
     console.error(
       `container: not taken up again: ${e instanceof Error ? e.message : String(e)}`,
