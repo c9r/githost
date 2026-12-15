@@ -19,6 +19,7 @@ import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import type * as Issues from "./issues.ts";
+import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as Path from "../merge-queue/merge-queue-path.ts";
 import * as IssuesOps from "./issues-ops.ts";
@@ -198,6 +199,9 @@ async function routeIssues(
             base,
             now,
           );
+        // Closed: its open decisions are withdrawn (decisions-ops).
+        if (patch.state === "closed")
+          DecisionsOps.withdraw(access, acting, e.number, null, now);
         return e;
       });
       return json(edited);

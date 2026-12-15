@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import type { Principal } from "@githost/lib/claims";
 import type * as Issues from "../src/issues/issues.ts";
 import type * as Merge from "../src/merge/merge.ts";
+import type * as Decisions from "../src/decisions/decisions.ts";
 import type * as Pulls from "../src/pulls/pulls.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -334,6 +335,67 @@ describe("merge over HTTP", () => {
     expect(closed.status).toBe(200);
     const after = await call(stub, null, "GET", "/pulls/" + n);
     expect((after.body as Pulls.Val).autoMerge).toBeNull();
+  });
+});
+
+describe("decisions over HTTP", () => {
+  it("asks a requested reviewer, lists it for them, takes their approval as the review, and reads it anonymously", async () => {
+    const { stub, repoId } = await repo(
+      "public",
+      fakes(new Map([[MEMBER, "write"]])),
+    );
+    const opened = await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    const n = (opened.body as Pulls.Stored).issue.number;
+    const requested = await call(
+      stub,
+      OWNER,
+      "POST",
+      "/pulls/" + String(n) + "/requested_reviewers",
+      { reviewers: [MEMBER] },
+    );
+    expect(requested.status).toBe(200);
+    const mine = await call(stub, MEMBER, "GET", "/decisions?for=me");
+    expect(mine.status).toBe(200);
+    const page = mine.body as Decisions.Page;
+    expect(page.total).toBe(1);
+    const d = page.items[0];
+    expect(d).toMatchObject({ kind: "review", subject: n, holder: MEMBER });
+    expect(d?.viewer?.approve).toEqual({ allowed: true, counts: true });
+    const id = String(d?.id);
+    const bad = await call(stub, MEMBER, "POST", "/decisions/" + id, {
+      action: "decide",
+    });
+    expect(bad.status).toBe(400);
+    const approved = await call(stub, MEMBER, "POST", "/decisions/" + id, {
+      action: "approve",
+      note: "Reads well.",
+    });
+    expect(approved.status).toBe(200);
+    expect(approved.body).toMatchObject({ state: "approved", counts: true });
+    const reviews = await call(
+      stub,
+      null,
+      "GET",
+      "/pulls/" + String(n) + "/reviews",
+    );
+    expect(reviews.body).toMatchObject({
+      items: [{ state: "APPROVED", body: "Reads well.", delegatedBy: [] }],
+    });
+    const anon = await call(stub, null, "GET", "/decisions/" + id);
+    expect(anon.status).toBe(200);
+    expect(anon.body).toMatchObject({ state: "approved", viewer: null });
+    const asked = await call(stub, OWNER, "POST", "/decisions", {
+      kind: "ask",
+      subject: n,
+      askedOf: MEMBER,
+      question: "Ship before the freeze?",
+    });
+    expect(asked.status).toBe(201);
+    expect(asked.body).toMatchObject({ kind: "ask", holder: MEMBER });
   });
 });
 

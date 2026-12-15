@@ -4,6 +4,7 @@
 // body this deploy can't read is a 400 contract error, never a guess.
 import { HttpError } from "@githost/lib/http-error";
 import type * as Queue from "@githost/lib/queue";
+import * as DecisionsActor from "../decisions/decisions-actor.ts";
 import * as IssuesActor from "../issues/issues-actor.ts";
 import * as MergeActor from "../merge/merge-actor.ts";
 import * as MergeQueueActor from "../merge-queue/merge-queue-actor.ts";
@@ -26,7 +27,8 @@ type RepoDomainMessage =
   | ReplicationActor.Message
   | PacksActor.Message
   | MergeActor.Message
-  | MergeQueueActor.Message;
+  | MergeQueueActor.Message
+  | DecisionsActor.Message;
 
 async function receiveRepoDomainMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
@@ -59,6 +61,8 @@ async function receiveRepoDomainMessage(
         access,
         message as MergeQueueActor.Message,
       );
+    case "decisions":
+      return DecisionsActor.receive(access, message as DecisionsActor.Message);
     default:
       throw new Error("Unknown actor-queue prefix: " + message.type);
   }
@@ -73,6 +77,7 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...ReplicationActor.policies,
   ...MergeActor.policies,
   ...MergeQueueActor.policies,
+  ...DecisionsActor.policies,
   ...PacksActor.policies,
 };
 
