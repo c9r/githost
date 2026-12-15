@@ -11,7 +11,7 @@ import {
   MAX_PATH,
   TOKEN_PERMISSIONS,
 } from "@githost/lib/claims";
-import { HttpError } from "../../lib/http-error.ts";
+import { HttpError } from "@githost/lib/http-error";
 import { isInt, isObject, isStr } from "../tenant-parse.ts";
 import type * as Reach from "./reach.ts";
 

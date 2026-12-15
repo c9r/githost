@@ -40,10 +40,29 @@ const API_PUBLIC = {
   kid: "api-test",
 };
 
+/** A private ring as a SERVICE_KEYS or PRINCIPAL_KEYS secret holds it: `[{kid, privateJwk}]`. */
+const ring = (jwk: {
+  readonly kty: string;
+  readonly crv: string;
+  readonly x: string;
+  readonly d: string;
+  readonly kid: string;
+}): string =>
+  JSON.stringify([
+    {
+      kid: jwk.kid,
+      privateJwk: { kty: jwk.kty, crv: jwk.crv, x: jwk.x, d: jwk.d },
+    },
+  ]);
+
+/**
+ * Private rings (auth's key signs its principal seals and its service claims alike, here only) and
+ * the public keys every verifier holds.
+ */
 const TEST_KEYS = {
-  authPrivate: JSON.stringify(AUTH_PRIVATE),
-  repoPrivate: JSON.stringify(REPO_PRIVATE),
-  apiPrivate: JSON.stringify(API_PRIVATE),
+  authPrivate: ring(AUTH_PRIVATE),
+  repoPrivate: ring(REPO_PRIVATE),
+  apiPrivate: ring(API_PRIVATE),
   principalPublic: JSON.stringify({ [AUTH_PUBLIC.kid]: AUTH_PUBLIC }),
   servicePublic: JSON.stringify({
     auth: { [AUTH_PUBLIC.kid]: AUTH_PUBLIC },

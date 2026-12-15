@@ -3,7 +3,7 @@
 // Each write checks its invariant in the same transaction that writes it (last owner, a member must
 // be a person, a team member must be an org member, only the invitee accepts), and bumps the epoch
 // when it changes a rule input, so every older cached signature misses.
-import { HttpError } from "../../lib/http-error.ts";
+import { HttpError } from "@githost/lib/http-error";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as TenantAuth from "../tenant-auth.ts";
 import * as TenantSql from "../tenant-sql.ts";

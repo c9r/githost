@@ -1,6 +1,6 @@
 // Reading request bodies and queries into the contract's types, without casts: each guard narrows
 // `unknown` by checking it, and a body that doesn't fit is a 400 `contract`.
-import { HttpError } from "../lib/http-error.ts";
+import { HttpError } from "@githost/lib/http-error";
 
 type Json = Readonly<Record<string, unknown>>;
 

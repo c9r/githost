@@ -2,7 +2,7 @@
 // service binding.
 
 import { describe, it } from "vitest";
-import type { DomainStub } from "../src/lib/domain-fetch.ts";
+import type { DomainStub } from "@githost/lib/domain-fetch";
 import type * as Reads from "../src/reads/reads.ts";
 import * as ReadsClient from "../src/reads/reads-client.ts";
 import { replay } from "./client-replay.ts";

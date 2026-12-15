@@ -2,8 +2,8 @@
 // serves it, with its `:name` parameters, and the claims are checked against that row's `accepts`.
 // So the table that states who may call a route, and what it costs, is also what enforces the first
 // half of it; ops check the rest (owner, member, admin) against the Domain's own rows.
-import type { OpenedClaims } from "./lib/claims.ts";
-import { HttpError } from "./lib/http-error.ts";
+import type { OpenedClaims, Principal } from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
 import type { Accepts, Route } from "@githost/lib/route-table";
 
 /** The route a request matched, and its path parameters by name (percent-decoded). */
@@ -126,9 +126,20 @@ function requireAccepted(route: Route, opened: OpenedClaims | undefined): void {
 }
 
 /** Whether the claims are a service's (so a route open to both answers the service's way). */
+/**
+ * The agent a call acts for, if any: its own seal bare, or a front's service claim on its seal. The
+ * Domain reads its grant version at its home and refuses an older seal (lib's checkGrantVersion).
+ */
+function actingAgent(opened: OpenedClaims | undefined): Principal | undefined {
+  const c = opened?.claims;
+  const sealed =
+    c?.kind === "service" && c.acting.kind === "on" ? c.acting.claims : c;
+  return sealed?.kind === "agent" ? sealed : undefined;
+}
+
 function isService(opened: OpenedClaims | undefined): boolean {
   return opened !== undefined && opened.claims.kind === "service";
 }
 
 export type { Matched };
-export { isService, matchPath, matchRoute, requireAccepted };
+export { actingAgent, isService, matchPath, matchRoute, requireAccepted };

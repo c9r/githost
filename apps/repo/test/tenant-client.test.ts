@@ -3,7 +3,7 @@
 // Record below is checked at compile time), or says why the client can't send it.
 
 import { describe, it } from "vitest";
-import type { DomainStub } from "../src/lib/domain-fetch.ts";
+import type { DomainStub } from "@githost/lib/domain-fetch";
 import type * as Tenant from "../src/tenant/tenant.ts";
 import * as TenantClient from "../src/tenant/tenant-client.ts";
 import { replay } from "./client-replay.ts";

@@ -2,7 +2,7 @@
 // whole repository, for good or until a time. Muting drops what was already on its way: the slot
 // (slots) and the pushes queued for every device (push), in the same transaction. Settle and the push
 // drain check `isMuted` again, so a mute set by any path holds.
-import { HttpError } from "../../lib/http-error.ts";
+import { HttpError } from "@githost/lib/http-error";
 import { isInt, isStr, type Json } from "../../tenant/tenant-parse.ts";
 import type * as Ctx from "../inbox-context.ts";
 import type * as Inbox from "../inbox.ts";

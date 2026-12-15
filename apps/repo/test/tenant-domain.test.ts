@@ -10,7 +10,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { Claims, IssuerName } from "../src/lib/claims.ts";
+import type { IssuerName, Principal } from "@githost/lib/claims";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import * as ReachSql from "../src/tenant/reach/reach-sql.ts";
@@ -53,7 +53,7 @@ const WORLD_GRANT_VERSIONS: Partial<Readonly<Record<Account, number>>> = {
 };
 
 /** The principal claims auth would seal for a fixture account (`grantVersion`: an agent's, as auth holds it). */
-function principal(as: Account, grantVersion?: number | null): Claims {
+function principal(as: Account, grantVersion?: number | null): Principal {
   const id = A[as];
   const agentOwner =
     as === "agent" ? A.person : as === "orgAgent" ? A.org : null;
@@ -64,8 +64,7 @@ function principal(as: Account, grantVersion?: number | null): Claims {
     owner: agentOwner,
     chain: [],
     token: null,
-    siteAdmin: false,
-    grant: null,
+    session: null,
     grantVersion:
       agentOwner === null
         ? null
@@ -73,7 +72,7 @@ function principal(as: Account, grantVersion?: number | null): Claims {
   };
 }
 
-async function sealFor(caller: Caller, object: string): Promise<string | null> {
+async function sealFor(caller: Caller): Promise<string | null> {
   switch (caller.kind) {
     case "anonymous":
       return null;
@@ -82,7 +81,6 @@ async function sealFor(caller: Caller, object: string): Promise<string | null> {
         iss: "auth",
         key: TEST_KEYS.authPrivate,
         sub: principal(caller.as),
-        aud: [object],
       });
     case "runner":
       return testSeal({
@@ -94,7 +92,6 @@ async function sealFor(caller: Caller, object: string): Promise<string | null> {
           owner: A[caller.owner],
           queues: [],
         },
-        aud: [object],
       });
     case "service": {
       const key = KEYS[caller.iss];
@@ -105,9 +102,10 @@ async function sealFor(caller: Caller, object: string): Promise<string | null> {
         sub: {
           kind: "service",
           purpose: caller.purpose,
-          for: caller.for === null ? null : A[caller.for],
+          ...(caller.for === null
+            ? { anonymous: true as const }
+            : { for: A[caller.for] }),
         },
-        aud: [object],
       });
     }
   }
@@ -122,7 +120,7 @@ async function call(
   caller: Caller,
   body: unknown = null,
 ): Promise<Response> {
-  const seal = await sealFor(caller, object);
+  const seal = await sealFor(caller);
   return env.TenantDomain.getByName(object).fetch(
     "https://tenant.local" + path,
     {
@@ -987,7 +985,6 @@ describe("agents' grants", () => {
         iss: "auth",
         key: TEST_KEYS.authPrivate,
         sub: principal("agent", version),
-        aud: [object],
       });
       return env.TenantDomain.getByName(object).fetch("https://tenant.local/", {
         headers: { Authorization: "Bearer " + seal },
@@ -1025,7 +1022,6 @@ describe("agents' grants", () => {
       iss: "auth",
       key: TEST_KEYS.authPrivate,
       sub: principal("orgAgent", 0),
-      aud: [tenantName("org")],
     });
     const res = await env.TenantDomain.getByName(tenantName("org")).fetch(
       "https://tenant.local/",

@@ -1,7 +1,7 @@
 // Request bodies into the RunnerQueue contract's types, checked without casts: a body that doesn't
 // fit is a 400 `contract`, and a report past its caps a 413. The runner's own wire (specs, results,
 // reports) is checked field by field, since crates/runner and githost's callers both send it.
-import { HttpError } from "../lib/http-error.ts";
+import { HttpError } from "@githost/lib/http-error";
 import {
   contract,
   isInt,

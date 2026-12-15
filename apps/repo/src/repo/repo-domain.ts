@@ -25,9 +25,9 @@ import {
   importIssuerKeys,
   requireService,
   type OpenedClaims,
-} from "../lib/claims.ts";
-import { HttpError } from "../lib/http-error.ts";
-import { toHttpErrorResponse } from "../lib/http-error-response.ts";
+} from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
+import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -197,7 +197,7 @@ class RepoDomain extends DurableObject<Env> {
     );
     const opened = await getAuthClaims(routing.request, {
       keys,
-      self: this.self(),
+      self: "repo",
     });
     const [segment, rest] = nextPathSegment(routing.path);
     if (segment === undefined) return this.routeRoot(routing, opened);

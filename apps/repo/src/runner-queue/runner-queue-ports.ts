@@ -2,11 +2,10 @@
 // reads an owner check may need (an agent's grant version at its home; an org's owners). Each is
 // one subrequest; a route makes at most one (runner-queue-routes.ts).
 import type { Env } from "../cloudflare.ts";
-import { HttpError } from "../lib/http-error.ts";
+import { HttpError } from "@githost/lib/http-error";
 import { mintRepoSeal } from "../repo/mint.ts";
 import { noGrant } from "../tenant/reach/reach-grant.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
-import { objectName } from "../tenant/tenant.ts";
 import type * as Ctx from "./runner-queue-context.ts";
 
 async function tenantAccess(
@@ -19,8 +18,10 @@ async function tenantAccess(
   readonly token: string;
 }> {
   const token = await mintRepoSeal(env.SERVICE_KEYS, {
-    sub: { kind: "service", purpose, for: forId },
-    aud: [objectName({ tenantId })],
+    sub:
+      forId === null
+        ? { kind: "service", purpose, anonymous: true }
+        : { kind: "service", purpose, for: forId },
     rid: crypto.randomUUID(),
   });
   return { TenantDomain: env.TenantDomain, token };

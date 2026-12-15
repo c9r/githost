@@ -2,24 +2,25 @@
 // tenant-client, and the D1 directory through repo's write module (interim until plat-fetch's
 // directory/repos-d1 moves into this Worker; the Port interface stays as it is).
 import type { Env } from "../cloudflare.ts";
-import { HttpError } from "../lib/http-error.ts";
+import { HttpError } from "@githost/lib/http-error";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import type * as TenantTypes from "../tenant/tenant.ts";
-import { objectName } from "../tenant/tenant.ts";
 import type * as Directory from "./directory-port.ts";
 import { mintRepoSeal } from "./mint.ts";
 import type * as Repo from "./repo.ts";
 import type * as Tenant from "./tenant-port.ts";
 
-/** The access for one Tenant route: repo's seal for `purpose`, addressed to that Tenant only. */
+/**
+ * The access for one Tenant route: repo's service claim for `purpose`. It acts for no principal
+ * (`anonymous`): the route's query names who it asks about, and the Tenant answers from its rows.
+ */
 async function tenantAccess(
   env: Env,
   ref: TenantTypes.Ref,
   purpose: string,
 ): Promise<TenantTypes.DomainAccess> {
   const token = await mintRepoSeal(env.SERVICE_KEYS, {
-    sub: { kind: "service", purpose, for: null },
-    aud: [objectName(ref)],
+    sub: { kind: "service", purpose, anonymous: true },
     rid: crypto.randomUUID(),
   });
   return { TenantDomain: env.TenantDomain, token };

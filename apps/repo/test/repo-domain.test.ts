@@ -8,7 +8,7 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
-import type { Claims } from "../src/lib/claims.ts";
+import type { Principal } from "@githost/lib/claims";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
@@ -65,16 +65,15 @@ function fakes(
   };
 }
 
-const user = (id: number): Claims => ({
+const user = (id: number): Principal => ({
   kind: "user",
   id,
   login: "u" + String(id),
   owner: null,
   chain: [],
   token: null,
-  grant: null,
   grantVersion: null,
-  siteAdmin: false,
+  session: null,
 });
 
 let next = 1000;
@@ -96,8 +95,7 @@ async function repo(
   const seal = await testSeal({
     iss: "repo",
     key: TEST_KEYS.repoPrivate,
-    sub: { kind: "service", purpose: "construct", for: null },
-    aud: [name],
+    sub: { kind: "service", purpose: "construct", anonymous: true },
   });
   const made = await stub.fetch("https://repo/", {
     method: "POST",
@@ -117,16 +115,12 @@ async function repo(
   return { stub, name, repoId };
 }
 
-async function as(
-  id: number | null,
-  name: string,
-): Promise<Record<string, string>> {
+async function as(id: number | null): Promise<Record<string, string>> {
   if (id === null) return {};
   const seal = await testSeal({
     iss: "auth",
     key: TEST_KEYS.authPrivate,
     sub: user(id),
-    aud: [name],
   });
   return { Authorization: "Bearer " + seal };
 }
@@ -134,7 +128,7 @@ async function as(
 describe("Repo shell", () => {
   it("constructs once, only from repo's own create", async () => {
     const f = fakes();
-    const { stub, name } = await repo("private", f);
+    const { stub } = await repo("private", f);
     const again = await stub.fetch("https://repo/", {
       method: "POST",
       headers: {
@@ -143,8 +137,7 @@ describe("Repo shell", () => {
           (await testSeal({
             iss: "repo",
             key: TEST_KEYS.repoPrivate,
-            sub: { kind: "service", purpose: "construct", for: null },
-            aud: [name],
+            sub: { kind: "service", purpose: "construct", anonymous: true },
           })),
       },
       body: JSON.stringify({
@@ -164,27 +157,27 @@ describe("Repo shell", () => {
           (await testSeal({
             iss: "api",
             key: TEST_KEYS.apiPrivate,
-            sub: { kind: "service", purpose: "construct", for: null },
-            aud: [name],
+            sub: { kind: "service", purpose: "construct", anonymous: true },
           })),
       },
       body: "{}",
     });
-    expect(fromApi.status).toBe(401);
+    expect(fromApi.status).toBe(403);
+    expect(await fromApi.json()).toMatchObject({ type: "service-refused" });
   });
 
   it("answers the owner with no Tenant call, and a stranger to a private repository not-found", async () => {
     const f = fakes();
-    const { stub, name } = await repo("private", f);
+    const { stub } = await repo("private", f);
     const mine = await stub.fetch("https://repo/", {
-      headers: await as(OWNER, name),
+      headers: await as(OWNER),
     });
     expect(mine.status).toBe(200);
     const view = await mine.json<Repo.View>();
     expect(view.permission).toBe("admin");
     expect(f.calls).toEqual([]);
     const theirs = await stub.fetch("https://repo/", {
-      headers: await as(OTHER, name),
+      headers: await as(OTHER),
     });
     expect(theirs.status).toBe(404);
     expect(f.calls).toEqual([`role ${String(OTHER)}`]);
@@ -194,12 +187,12 @@ describe("Repo shell", () => {
 
   it("answers a reader who may not act forbidden, and a public repository to anyone", async () => {
     const f = fakes(new Map([[MEMBER, "read"]]));
-    const { stub, name } = await repo("public", f);
+    const { stub } = await repo("public", f);
     expect((await stub.fetch("https://repo/")).status).toBe(200);
     const edit = await stub.fetch("https://repo/", {
       method: "PATCH",
       headers: {
-        ...(await as(MEMBER, name)),
+        ...(await as(MEMBER)),
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ description: "mine now" }),
@@ -208,26 +201,32 @@ describe("Repo shell", () => {
     expect((await edit.json<Repo.Error>()).type).toBe("forbidden");
   });
 
-  it("refuses a seal addressed to another repository", async () => {
+  it("refuses a seal addressed to another Worker", async () => {
     const f = fakes();
     const { stub } = await repo("private", f);
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: user(OWNER),
+      aud: ["api"],
+    });
     const wrong = await stub.fetch("https://repo/", {
-      headers: await as(OWNER, "r1"),
+      headers: { Authorization: "Bearer " + seal },
     });
     expect(wrong.status).toBe(401);
+    await wrong.text();
   });
 
   it("deletes: 204 at once, not-found after, and the saga waits for the stream's ack", async () => {
     const f = fakes();
-    const { stub, name, repoId } = await repo("private", f);
+    const { stub, repoId } = await repo("private", f);
     const del = await stub.fetch("https://repo/", {
       method: "DELETE",
-      headers: await as(OWNER, name),
+      headers: await as(OWNER),
     });
     expect(del.status).toBe(204);
     expect(
-      (await stub.fetch("https://repo/", { headers: await as(OWNER, name) }))
-        .status,
+      (await stub.fetch("https://repo/", { headers: await as(OWNER) })).status,
     ).toBe(404);
     // The saga marks the directory first, then waits: the Tenant hasn't acked the deleted event.
     await runInDurableObject(stub, async (instance: RepoDomain) => {
