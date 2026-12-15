@@ -2000,6 +2000,8 @@ function ciAnswer(url: URL): Response | undefined {
       ? json({ runId: r.runId, attempt: r.attempt + 1, dispatchId: "d2" }, 201)
       : json({ type: "conflict", message: "the run is still going" }, 409);
   }
+  // No run here kept an artifact.
+  if (p === "/ci/artifacts") return json({ total: 0, artifacts: [] });
   const run = /^\/ci\/runs\/(\d+)(\/jobs)?$/.exec(p);
   if (run !== null) {
     const r = ciRuns.find((x) => x.runId === Number(run[1]));
