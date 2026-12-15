@@ -2180,6 +2180,38 @@ describe("who's asking", () => {
     expect(page.threads[0]?.relation).toBe("person");
   });
 
+  it("tells an agent which message is its person's, even one sent before it ever called", async () => {
+    const name = await fresh("orgAgent");
+    const message = (n: number, accountId: number): Inbox.Delivery =>
+      delivery(n, {
+        event: "m" + String(n),
+        repo: null,
+        reason: "message",
+        subject: {
+          type: "Message",
+          id: "m" + String(n),
+          title: "hi",
+          url: "/agents/x",
+        },
+        actor: { accountId, kind: "User", ownerId: null },
+      });
+    // Who made it, and another of its organization's owners.
+    await deliver(name, message(1, A.member));
+    await deliver(name, message(2, A.person));
+    await settle(name);
+    await chainOf(
+      name,
+      { owner: A.org, chain: [A.member], version: 1 },
+      "orgAgent",
+    );
+    const res = await call(name, "POST", "/deliveries/take", as("orgAgent"));
+    const { delivery: taken } = await res.json<Inbox.TakeAnswer>();
+    const said = taken?.threads.map((t) => [t.actor?.accountId, t.relation]);
+    expect(said).toHaveLength(2);
+    expect(said).toContainEqual([A.member, "person"]);
+    expect(said).toContainEqual([A.person, null]);
+  });
+
   it("labels an agent's lines by who asked, from one Tenant call for the turn", async () => {
     const name = await fresh("agent");
     await chainOf(name, { owner: A.person, chain: [A.orgAgent], version: 1 });

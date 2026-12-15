@@ -976,6 +976,7 @@ function lease(
   return context.storage.transactionSync(() => {
     const rows = SlotsSql.ready(sql, t, DELIVERY_LINES, scope);
     if (rows.length === 0) return null;
+    const chain = ChainSql.select(sql);
     const more = SlotsSql.countReady(sql, t, scope) - rows.length;
     const deliveryId = deliveryIdOf(rows);
     const leaseUntil = t + LEASE_MS;
@@ -984,7 +985,22 @@ function lease(
       const thread = ThreadsSql.getByKey(sql, r.key);
       if (thread === undefined) continue;
       SlotsSql.lease(sql, r.key, deliveryId + "\t" + r.fired, leaseUntil);
-      threads.push(thread);
+      // A message may have settled before the agent ever called, when nobody had said who its person
+      // is. Its own credential has by now, and a message's sender needs no repository to place.
+      threads.push(
+        thread.reason === "message"
+          ? {
+              ...thread,
+              relation: whoOf(
+                chain,
+                context.entity.accountId,
+                thread.actor?.accountId,
+                undefined,
+                new Map(),
+              ).relation,
+            }
+          : thread,
+      );
     }
     return { deliveryId, threads, more, leaseUntil };
   });

@@ -1535,7 +1535,9 @@ try {
             await its.tick();
           expect(
             porter.transcript.length === 1 &&
-              porter.transcript[0]!.includes("Open the gates."),
+              porter.transcript[0]!.includes(
+                "Message from ada (your person):\n  > Open the gates.",
+              ),
             `the organization's agent heard ${JSON.stringify(porter.transcript)}`,
           );
         } finally {
