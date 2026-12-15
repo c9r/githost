@@ -49,6 +49,38 @@ async function expireKept(
   ).json<Refs.KeptExpired>();
 }
 
+/** `GET /refs/branches?page=&per_page=&protected=`: a page of GitHub's branch list, with the total. */
+async function listBranches(
+  access: CollabAccess,
+  repoId: number,
+  q: Refs.BranchQuery,
+): Promise<Refs.BranchPage> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/refs/branches" +
+        query({
+          page: q.page,
+          per_page: q.perPage,
+          protected: q.protected === null ? null : String(q.protected),
+        }),
+    )
+  ).json<Refs.BranchPage>();
+}
+
+/** `GET /refs/branches?name=`: one branch; 404 "Branch not found" when there's none. */
+async function getBranch(
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+): Promise<Refs.Branch> {
+  return (
+    await callRepo(access, repoId, "GET", "/refs/branches" + query({ name }))
+  ).json<Refs.Branch>();
+}
+
 /** `GET /refs/counts`: how many branches and tags the repository has (contents:read). */
 async function refCounts(
   access: CollabAccess,
@@ -241,6 +273,8 @@ async function branchTip(
 
 export type { DeletedParams, KeptParams, LogBeforeParams, StreamAccess };
 export {
+  getBranch,
+  listBranches,
   acceptanceLog,
   branchTip,
   deleteRef,

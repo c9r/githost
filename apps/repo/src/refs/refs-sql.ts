@@ -112,6 +112,17 @@ function selectRefs(sql: SqlStorage, q: Refs.ListQuery): Refs.Val[] {
     .toArray();
 }
 
+/** Every branch's full name and tip, by name: one range of the primary key, read as it's iterated. */
+function iterateBranches(
+  sql: SqlStorage,
+): Iterable<{ readonly name: string; readonly oid: string }> {
+  return sql.exec<{ name: string; oid: string }>(
+    "SELECT name, oid FROM refs WHERE name >= ? AND name < ? ORDER BY name",
+    "refs/heads/",
+    "refs/heads/" + TOP,
+  );
+}
+
 /**
  * The distinct commits refs point at (peeled) that start with hex `prefix`, at most two: enough to
  * tell one from ambiguous. Two seeks of refs_target, however many refs share a commit.
@@ -577,6 +588,7 @@ const ROOTS: readonly string[] = [
 ];
 
 export {
+  iterateBranches,
   ROOTS,
   refsMigrations as migrations,
   selectRef as select,

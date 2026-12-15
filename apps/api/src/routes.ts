@@ -758,6 +758,51 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/branches",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's branches by name, each with whether a rule covers it, paged by page and per_page (30, at most 100) with a Link next, ?protected=true|false only those: directory repoByName (1), the Repo's GET /refs/branches (contents:read) (1) (rest listBranchesOf).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/branches/*branch",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One branch, its name plain or with slashes encoded: directory repoByName (1), the Repo's GET /refs/branches?name= (contents:read) (1) (rest getBranch). 404 Branch not found.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/rules/branches/*branch",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The rules on a branch as GitHub's rule objects, from its most specific protected pattern; [] when none covers it: directory repoByName (1), the Repo's GET /rules (contents:read) (1) (rest branchRules).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/rulesets",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Each protected pattern as GitHub's repository ruleset, without conditions, rules or bypass_actors: directory repoByName (1), the Repo's GET /rules (contents:read) (1) (rest listRulesets).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/rulesets/:ruleset_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One ruleset whole; bypass_actors only for a caller who may change it (settings:write): directory repoByName (1), the Repo's GET /rules?actors=1 (contents:read) (1) (rest getRuleset). 404 for an id no pattern has.",
+  },
+  {
+    aspect: "rest",
     method: "PUT",
     path: "/api/v3/repos/:owner/:repo/branches/:branch/protection",
     accepts: [raw],

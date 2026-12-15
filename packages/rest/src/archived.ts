@@ -13,6 +13,7 @@ import {
   restoreKept,
 } from "@githost/repo/refs-client";
 import type * as Refs from "@githost/repo/refs";
+import { keptName } from "@githost/repo/refs";
 import { invalid, text, type Body } from "./body.ts";
 import type { Deps } from "./deps.ts";
 import { namesOf, notFound } from "./names.ts";
@@ -36,20 +37,8 @@ export type { Body } from "./body.ts";
 const BRANCH_OR_TAG = /^refs\/(heads|tags)\/./;
 const NAME = /^refs\/archive\/(.+)\/(\d{8}T\d{6})Z-(\d+)$/;
 
-const stamp = (ms: number): string =>
-  new Date(ms)
-    .toISOString()
-    .replace(/[-:]/g, "")
-    .replace(/\.\d{3}Z$/, "");
-
-/** A kept tip's name: its ref, when it was replaced, and its seq. */
-export const keptName = (k: Refs.KeptVal): string =>
-  "refs/archive/" +
-  k.ref.slice("refs/".length) +
-  "/" +
-  stamp(k.at) +
-  "Z-" +
-  String(k.seq);
+/** A kept tip's name: its ref, when it was replaced, and its seq (the Repo's own). */
+export { keptName };
 
 /** The seq a kept tip's name carries, and its ref; undefined for a name that isn't one. */
 export function keptSeq(
@@ -162,6 +151,7 @@ export async function restoreArchived(
   const d = await repoNamed(deps, owner, name);
   const done = await restoreKept(deps.collab, d.id, kept.seq, {
     ref: ref ?? kept.ref,
+    name: archive,
   });
   return { ref: done.ref, sha: done.oid };
 }
