@@ -1113,6 +1113,7 @@ const ownerAnswer: CanAnswer = {
     kind: "user",
     chain: [],
   },
+  pushes: true,
   bypass: null,
   paths: pathGate([], "admin", () => false, false),
 };

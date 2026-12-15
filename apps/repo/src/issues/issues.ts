@@ -81,6 +81,8 @@ interface IssueActingFacts {
   readonly relation: IssueAuthorRelation;
   /** An agent's chain as can() answered it, creator first, ending at a person; absent or [] for a person. */
   readonly chain?: readonly Repo.AccountId[] | undefined;
+  /** can()'s `pushes`: false when a token, job or grant lacks contents:write; absent is unknown. */
+  readonly pushes?: boolean | undefined;
 }
 
 interface IssueRef extends Repo.Ref {

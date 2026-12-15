@@ -78,6 +78,11 @@ interface CanAnswer {
   readonly bypass: string | null;
   /** The caller's path limits, for the write's changed paths. */
   readonly paths: PathGate;
+  /**
+   * The caller could push here: the write role, and contents:write on its token, job token and
+   * agent grant (each it has). What a text's reach "now" asks of its writer (main's contents:write).
+   */
+  readonly pushes: boolean;
 }
 
 type CanPerms = Readonly<Record<string, "read" | "write" | "none">>;
@@ -884,11 +889,18 @@ async function canAs(
       ? checkRef(access, f, role, rule, normalizePattern(params.ref), params)
       : null;
   const defaultRef = `refs/heads/${repo.defaultBranch}`;
+  const push = ACTIONS["contents:write"];
+  const pushes =
+    rank(role) >= rank(push.min) &&
+    [f.token?.scopes ?? null, f.jobPerms, f.grant?.scopes ?? null].every(
+      (have) => have === null || missingPermission(push, have) === null,
+    );
   return {
     role,
     inside: insideOf(f, repo),
     subject,
     bypass,
+    pushes,
     paths: pathGate(
       pathScopes(f),
       role,

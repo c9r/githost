@@ -997,7 +997,7 @@ function writeComments(
     const reach = IssuesReach.judgeReach(
       mentions,
       tell.choices,
-      IssuesOps.atLeast(acting, "write"),
+      IssuesOps.mayReachNow(acting),
     );
     PullsSql.insertReviewComment(sql, {
       commentId,
@@ -1065,7 +1065,7 @@ function settleReview(
   const reach = IssuesReach.judgeReach(
     mentions,
     tell.choices,
-    IssuesOps.atLeast(acting, "write"),
+    IssuesOps.mayReachNow(acting),
   );
   PullsSql.insertReview(sql, {
     reviewId,
