@@ -32,8 +32,8 @@ describe("POST /api/admin/signin/links", () => {
       purpose: "admin",
       acting: "for",
     });
-    // The address was charged before auth's verify: the credential hadn't verified yet.
-    expect(w.anon.keys).toEqual(["anon:203.0.113.7"]);
+    // The address's verify bucket was charged before auth's verify: the credential hadn't verified yet.
+    expect(w.anon.keys).toEqual(["verify:anon:203.0.113.7"]);
   });
 
   it("asks for a day's link when hours isn't given", async () => {
@@ -107,6 +107,21 @@ describe("POST /api/admin/signin/links", () => {
     expect(r.status).toBe(429);
     expect(r.headers.get("retry-after")).toBe("60");
     expect(w.sent).toHaveLength(0);
+  });
+
+  it("verifies a fresh credential from an address anonymous requests have drained", async () => {
+    // git's anonymous probes share the limiter: they've spent the address's anonymous bucket.
+    const w = fakeWorld({ anonAllow: 1 });
+    await w.anon.limit({ key: "anon:203.0.113.7" });
+    expect((await w.anon.limit({ key: "anon:203.0.113.7" })).success).toBe(
+      false,
+    );
+    const r = await call(w, "POST", LINKS, {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: { login: "hubot" },
+    });
+    expect(r.status).toBe(201);
+    expect(w.sent.map((s) => s.path)[0]).toBe("/service/credentials/verify");
   });
 
   it("answers 400 for a bad body or hours, without asking for a link", async () => {
