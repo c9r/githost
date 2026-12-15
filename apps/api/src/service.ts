@@ -250,6 +250,11 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     const tail = s.slice(3);
     if (tail[0] === "pulls" || tail[0] === "merge-queue")
       return await routePulls(call, routing.request.method, b, c, tail);
+    if (tail.length === 1 && tail[0] === "forks") {
+      if (routing.request.method === "POST")
+        return await ReposOps.postFork(call, b, c);
+      return await get(() => ReposOps.getForks(call, b, c));
+    }
     if (tail.length === 1 && tail[0] === "activity")
       return await get(() => ReposOps.getActivity(call, b, c));
     if (tail.length === 2 && tail[0] === "provenance" && tail[1] === "sessions")

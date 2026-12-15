@@ -66,7 +66,7 @@ export async function getRepo(
 }
 
 /** The repository as GitHub shapes it, from its directory row and the Repo's answer. */
-function found(deps: Deps, d: DirectoryRepo, view: RepoView): RepoFound {
+export function found(deps: Deps, d: DirectoryRepo, view: RepoView): RepoFound {
   return {
     redirected: false,
     repository: repoShape(
