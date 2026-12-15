@@ -5429,7 +5429,7 @@ describe("the feed and reviews, as a reader sees them", () => {
     );
     expect(
       await env.directory
-        .prepare("SELECT repos FROM agents WHERE id = ?")
+        .prepare("SELECT repos FROM agent_reach WHERE id = ?")
         .bind(A.agent)
         .first("repos"),
     ).toBe(2);

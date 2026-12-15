@@ -1,10 +1,10 @@
-// The home's agents' repository counts, copied to the directory (agents.repos) for the site
+// The home's agents' repository counts, copied to the directory (agent_reach, repo's table) for the site
 // administrators' list of agents, as main's account_reach was. Triggers mark an agent when a row
 // its count reads changes (views 0008); a request or a drain that leaves marks queues one
 // views/agent-reach, which counts a page of them and writes the home's own agents' counts in one
 // batch (the directory 1). A failed write puts its marks back and tries again a minute on.
 import { reads } from "@githost/directory/d1";
-import { setAgentReach } from "@githost/directory/accounts";
+import { setAgentReach } from "@githost/directory/repos";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
