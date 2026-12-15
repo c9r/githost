@@ -53,12 +53,17 @@ function eventsPage(
   q: {
     readonly before: number | null;
     readonly actorId: number | null;
+    readonly repoId: number | null;
     readonly rank: ReachSql.RankSql;
     readonly limit: number;
   },
 ): EventRow[] {
   const where: string[] = [];
   const args: number[] = [];
+  if (q.repoId !== null) {
+    where.push("f.repo_id = ?");
+    args.push(q.repoId);
+  }
   if (q.before !== null) {
     where.push("f.seq < ?");
     args.push(q.before);
@@ -87,19 +92,33 @@ function eventsAfter(
   sql: SqlStorage,
   q: {
     readonly after: number;
+    readonly actorId: number | null;
+    readonly repoId: number | null;
     readonly rank: ReachSql.RankSql;
     readonly limit: number;
   },
 ): EventRow[] {
+  const where = ["f.seq > ?"];
+  const args = [q.after];
+  if (q.repoId !== null) {
+    where.push("f.repo_id = ?");
+    args.push(q.repoId);
+  }
+  if (q.actorId !== null) {
+    where.push("f.actor_id = ?");
+    args.push(q.actorId);
+  }
   return sql
     .exec<EventRow>(
       "SELECT f.seq, f.at, f.repo_id AS repoId, f.actor_id AS actorId, f.kind, f.payload, " +
         "COALESCE((SELECT " +
         q.rank.sql +
         " FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS rank FROM feed_events AS f" +
-        " WHERE f.seq > ? ORDER BY f.seq ASC LIMIT ?",
+        " WHERE " +
+        where.join(" AND ") +
+        " ORDER BY f.seq ASC LIMIT ?",
       ...q.rank.args,
-      q.after,
+      ...args,
       q.limit,
     )
     .toArray();
