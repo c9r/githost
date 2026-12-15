@@ -257,7 +257,10 @@ async function verify(
     scopes: null,
     expiresAt: token.expiresAt,
     rate,
-    viewer: token.kind === "s" ? { siteAdmin: entity.siteAdmin } : null,
+    viewer:
+      token.kind === "s"
+        ? { siteAdmin: entity.siteAdmin, signedIn: token.openedBy === null }
+        : null,
   };
   if (rate !== null && rate.refused !== null) return { seal: null, ...answer };
   const seal = await signPrincipal(
