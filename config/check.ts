@@ -15,6 +15,7 @@ import { after, describe, it } from "node:test";
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import type { Instance } from "../scripts/selfhost/instance.ts";
 import { RESOURCES } from "./all-resources.ts";
+import { ISSUERS, makeKeys } from "./keys.ts";
 import {
   secretProblems,
   type WorkerInstance,
@@ -383,6 +384,35 @@ void it("apex routes can't take web's own pages, and required secrets are declar
       }
     }
   }
+});
+
+void it("the Workers lib verifies as issuers hold a service ring, and no other does", () => {
+  for (const w of WORKERS) {
+    const r = RESOURCES[w.role]("production");
+    const issuer = ISSUERS.some((i) => i === w.role);
+    strictEqual(
+      r.secrets.includes("SERVICE_KEYS"),
+      issuer,
+      issuer
+        ? `${w.role} signs service claims but declares no SERVICE_KEYS`
+        : `${w.role} declares SERVICE_KEYS but lib won't accept it as an issuer`,
+    );
+    strictEqual(
+      r.secrets.includes("PRINCIPAL_KEYS"),
+      w.role === "auth",
+      `${w.role}: only auth holds PRINCIPAL_KEYS`,
+    );
+  }
+});
+
+void it("fresh rings start at k1, but the data ring at c1, as CI secrets' envelopes count", () => {
+  const keys = makeKeys();
+  const firstKid = (ring: string | undefined): unknown =>
+    (JSON.parse(ring ?? "[]") as readonly { readonly kid?: unknown }[])[0]?.kid;
+  strictEqual(firstKid(keys.shared.DATA_KEYS), "c1");
+  strictEqual(firstKid(keys.shared.AUTH_SEAL_KEYS), "k1");
+  strictEqual(firstKid(keys.principal), "k1");
+  strictEqual(firstKid(keys.service.repo), "k1");
 });
 
 void it("an instance's secrets are refused for a half set or no set at all", () => {
