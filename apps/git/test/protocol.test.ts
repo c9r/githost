@@ -15,6 +15,7 @@ import {
   isFetchLine,
   isReceiveLine,
   lsRefsBody,
+  ListTooLong,
   MAX_RECEIVE_HEAD,
   readReceive,
   readUpload,
@@ -290,7 +291,7 @@ describe("receive", () => {
     expect(await all(call.pack!)).toEqual(PACK);
   });
 
-  it("refuses a ref name git wouldn't accept, before repo sees it", async () => {
+  it("passes a ref name git wouldn't accept to repo, which refuses that ref alone", async () => {
     const bad = answer(
       ["c"],
       () =>
@@ -299,19 +300,31 @@ describe("receive", () => {
           ...enc.encode("0000"),
         ]),
     );
-    await expect(readReceive(repo, new Framed(bad))).rejects.toThrow(WireError);
+    const call = await readReceive(repo, new Framed(bad));
+    expect(call.head.commands.map((c) => c.ref)).toEqual(["refs/heads/a..b"]);
   });
 
-  it("refuses a command list longer than its bound", async () => {
+  it("refuses a command list longer than its bound, with the capabilities it asked for", async () => {
+    const first = pkt(
+      `${cmd.old} ${cmd.new} refs/heads/a\0report-status side-band-64k\n`,
+    );
     const line = pkt(`${cmd.old} ${cmd.new} refs/heads/${"x".repeat(900)}\n`);
     const many = new ReadableStream<Uint8Array>({
       start(c) {
+        c.enqueue(first);
         for (let n = 0; n <= MAX_RECEIVE_HEAD / line.length + 1; n++)
           c.enqueue(line);
         c.close();
       },
     });
-    await expect(readReceive(repo, new Framed(many))).rejects.toThrow(/over/);
+    const refused = await readReceive(repo, new Framed(many)).catch(
+      (e: unknown) => e,
+    );
+    expect(refused).toBeInstanceOf(ListTooLong);
+    expect(refused instanceof ListTooLong ? refused.capabilities : []).toEqual([
+      "report-status",
+      "side-band-64k",
+    ]);
   });
 
   it("renders progress on band 2 and the report as report-status", async () => {

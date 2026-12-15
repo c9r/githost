@@ -535,6 +535,31 @@ describe("RepoService POST /git/receive", () => {
     expect(pushReservation(0)).toBe(UNDECLARED_PUSH_BYTES);
   });
 
+  it("refuses a ref name git wouldn't accept, that ref alone", async () => {
+    const r = await repository("private");
+    const { engine } = fakeEngine((h) => stored(h));
+    const claim = await pushClaim(OWNER);
+    expect(
+      await push(
+        claim,
+        r.name,
+        [
+          { ref: "refs/heads/a..b", old: ZERO_OID, new: A },
+          { ref: "refs/heads/ok", old: ZERO_OID, new: A },
+        ],
+        engine,
+      ),
+    ).toEqual({
+      report: {
+        unpack: "ok",
+        refs: [
+          { ref: "refs/heads/a..b", error: "funny refname" },
+          { ref: "refs/heads/ok", ok: true },
+        ],
+      },
+    });
+  });
+
   it("refuses a push of more than MAX_REF_UPDATES updates whole, before checking or reserving", async () => {
     const r = await repository("private");
     const { engine, calls } = fakeEngine((h) => stored(h));
