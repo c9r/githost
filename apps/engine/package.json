@@ -6,13 +6,15 @@
     "./contract": "./src/engine.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p test",
+    "test": "node --test 'test/*.test.ts'"
   },
   "dependencies": {
     "@githost/lib": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "catalog:",
+    "@types/node": "catalog:",
     "cf": "catalog:",
     "typescript": "catalog:",
     "wrangler": "catalog:"
