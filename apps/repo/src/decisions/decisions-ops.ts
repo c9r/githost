@@ -290,12 +290,8 @@ function askAt(
     d,
     "asked",
     null,
-    [
-      {
-        accountId: d.holder,
-        reason: d.kind === "review" ? "review_requested" : "mention",
-      },
-    ],
+    // A review's holder is told by the request itself (pulls.review_requested), not twice.
+    d.kind === "review" ? [] : [{ accountId: d.holder, reason: "mention" }],
     now,
   );
   return d;
@@ -427,7 +423,10 @@ function act(
           "delegated",
           d.holder,
           [
-            { accountId: to, reason: "delegated" },
+            // A review's delegate is told by the swapped request (pulls.review_requested).
+            ...(d.kind === "review"
+              ? []
+              : [{ accountId: to, reason: "delegated" as const }]),
             { accountId: d.askedBy.accountId, reason: "state_change" },
           ],
           now,
@@ -962,7 +961,16 @@ function sweep(access: Repo.ContextAccess, now: number): number | null {
 const SWEEP_PAGE = 100;
 
 export type { Restorable };
+/** A merge decision's pull's base branch (approving it turns auto-merge on there); else null. */
+function mergeBaseOf(access: Repo.ContextAccess, id: number): string | null {
+  const { sql } = access.context;
+  const d = DecisionsSql.select(sql, id);
+  if (d === undefined || d.kind !== "merge") return null;
+  return PullsSql.selectRow(sql, d.subject)?.baseRef ?? null;
+}
+
 export {
+  mergeBaseOf,
   deciderOf,
   read,
   list,

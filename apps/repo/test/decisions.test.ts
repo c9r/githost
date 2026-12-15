@@ -7,7 +7,9 @@ import type * as Decisions from "../src/decisions/decisions.ts";
 import * as DecisionsOps from "../src/decisions/decisions-ops.ts";
 import * as DecisionsRules from "../src/decisions/decisions-rules.ts";
 import * as DecisionsSql from "../src/decisions/decisions-sql.ts";
+import * as EventsSql from "../src/events/events-sql.ts";
 import type * as Issues from "../src/issues/issues.ts";
+import * as MergeActor from "../src/merge/merge-actor.ts";
 import * as MergeOps from "../src/merge/merge-ops.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
 import * as MergeQueueOps from "../src/merge-queue/merge-queue-ops.ts";
@@ -187,6 +189,10 @@ describe("decisions: the rules", () => {
     expect(DecisionsRules.canDecide(d, who(OTHER), "delegate", FIFTH).ok).toBe(
       true,
     );
+    // Never to the author: they can't decide it, so the hand would strand it.
+    expect(
+      DecisionsRules.canDecide(d, who(OTHER), "delegate", AGENT),
+    ).toMatchObject({ ok: false, status: 422 });
     const full = facts({
       holder: 9,
       chain: [
@@ -262,6 +268,10 @@ describe("decisions: a review", () => {
         reviews,
         gate: MergeOps.gate(access, { acting: null, bypass: false }, n),
         events: eventTypes(access).filter((t) => t.startsWith("decisions.")),
+        // Who each decisions event tells by name: a review's holder hears through the request.
+        tells: EventsSql.selectAfter(access.context.sql, 0, 1000)
+          .filter((e) => e.type.startsWith("decisions."))
+          .map((e) => [e.type, e.payload.tell]),
       };
     });
     expect(out.asked).toMatchObject({
@@ -289,6 +299,10 @@ describe("decisions: a review", () => {
       "decisions.delegated",
       "decisions.decided",
     ]);
+    expect(out.tells.slice(0, 2)).toEqual([
+      ["decisions.asked", []],
+      ["decisions.delegated", [{ accountId: OWNER, reason: "state_change" }]],
+    ]);
   });
 
   it("refuses the author's side even when handed to it, and an agent whose chain holds the author doesn't count at the gate", async () => {
@@ -296,17 +310,27 @@ describe("decisions: a review", () => {
       const n = openPull(access);
       DecisionsOps.askReview(access, writer(OWNER), n, PERSON, T0);
       const d = only(access, n);
+      const toAuthor = thrown(() =>
+        DecisionsOps.act(
+          access,
+          writer(PERSON),
+          d.id,
+          { action: "delegate", to: AGENT },
+          T0 + 1,
+        ),
+      );
+      // An agent the author created can't be told apart when it's named: it's refused deciding.
       DecisionsOps.act(
         access,
         writer(PERSON),
         d.id,
-        { action: "delegate", to: AGENT },
+        { action: "delegate", to: AUTHORS_AGENT },
         T0 + 1,
       );
       const refused = thrown(() =>
         DecisionsOps.act(
           access,
-          acting(AGENT, "write", OWNER),
+          { ...acting(AUTHORS_AGENT, "write", OWNER), chain: [AGENT, OWNER] },
           d.id,
           { action: "approve" },
           T0 + 2,
@@ -321,11 +345,14 @@ describe("decisions: a review", () => {
         T0 + 3,
       );
       return {
+        toAuthor,
         refused,
         approvals: MergeOps.gate(access, { acting: null, bypass: false }, n)
           .approvals,
       };
     });
+    expect(out.toAuthor).toMatchObject({ status: 422 });
+    expect(out.toAuthor.message).toMatch(/author can't decide/);
     expect(out.refused.status).toBe(403);
     expect(out.refused.message).toMatch(/even when delegated/);
     expect(out.approvals).toEqual([]);
@@ -479,7 +506,7 @@ describe("decisions: a review", () => {
 
 describe("decisions: a merge", () => {
   it("approved by a writer turns on auto-merge for the head approved; a new head reopens it and auto-merge waits", async () => {
-    const out = await withCollab((plain) => {
+    const out = await withCollab(async (plain) => {
       const access = withSettings(plain, { allowAutoMerge: true });
       const n = openPull(access);
       const asked = DecisionsOps.ask(
@@ -524,7 +551,19 @@ describe("decisions: a merge", () => {
         },
         T0 + 2,
       );
+      // An attempt that waits on the decision is cleared, so a re-approval can queue the next.
+      MergeSql.markAttempt(access.context.sql, n, T0 + 3);
+      await MergeActor.receive(
+        { context: access.context },
+        { type: "merge/auto", number: n },
+      );
+      const attemptCleared = MergeSql.markAttempt(
+        access.context.sql,
+        n,
+        T0 + 4,
+      );
       return {
+        attemptCleared,
         reader,
         approved,
         auto,
@@ -551,6 +590,7 @@ describe("decisions: a merge", () => {
     });
     expect(out.stillOn).toBe(true);
     expect(out.holdsAfter).toBe(false);
+    expect(out.attemptCleared).toBe(true);
   });
 
   it("is asked only on an open pull request, and an ask needs a question", async () => {
