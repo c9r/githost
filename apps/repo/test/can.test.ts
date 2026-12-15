@@ -183,6 +183,12 @@ async function decideCounted(
           reserve: async () => ({ ok: true, reservationId: "r" }),
           admitCi: () => Promise.resolve({ ok: true as const }),
           settle: async () => {},
+          usage: () =>
+            Promise.resolve({
+              limits: { unlimited: true as const, plan: "none" },
+              usage: { storageBytes: 0, reservedBytes: 0, repoCount: 0, ciSeconds: 0, period: "", engineSeconds: 0 },
+              warnings: [],
+            }),
           teamIds: async () => [],
           expandTeams: async () => [],
           deliver: async (_t, b) => ({
@@ -643,6 +649,12 @@ describe("can: path grants", () => {
             reserve: async () => ({ ok: true, reservationId: "r" }),
             admitCi: () => Promise.resolve({ ok: true as const }),
             settle: async () => {},
+            usage: () =>
+              Promise.resolve({
+                limits: { unlimited: true as const, plan: "none" },
+                usage: { storageBytes: 0, reservedBytes: 0, repoCount: 0, ciSeconds: 0, period: "", engineSeconds: 0 },
+                warnings: [],
+              }),
             teamIds: async () => [],
             expandTeams: async () => [],
             deliver: async (_t, b) => ({

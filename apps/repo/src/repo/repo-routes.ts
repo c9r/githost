@@ -59,9 +59,9 @@ const REPO_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/",
     accepts: [anonymous, principal, job, COLLAB],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "The repository and the caller's permission. Not-found for a caller who can't read it.",
+      "The repository and the caller's permission, whether they're inside, whether it keeps a record, and for an administrator the payer's usage. Not-found for a caller who can't read it.",
   },
   {
     aspect: "repo",

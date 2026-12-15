@@ -441,6 +441,7 @@ describe("actingOf", () => {
       });
       const answer = (accountId: number, role: "read" | "write") => ({
         role,
+        inside: true,
         subject: subject(accountId),
         bypass: null,
         paths: pathGate([], role, () => false),

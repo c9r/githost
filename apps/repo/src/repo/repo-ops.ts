@@ -13,6 +13,8 @@ import * as RecordEvent from "../events/record.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
+import * as RecordSql from "../record/record-sql.ts";
+import type * as Usage from "../tenant/usage/usage.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as WatchesOps from "../watches/watches-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
@@ -111,18 +113,40 @@ function constructRepo(
   });
 }
 
-/** GET /: the repository and the caller's permission. */
+/**
+ * GET /: the repository and the caller's permission. At most 2 subrequests: can() (the payer's
+ * Tenant for a role, none for the owner) and, for an administrator, the payer's usage for the
+ * header's plan warnings. The rest are this object's own rows, each bounded.
+ */
 async function viewRepo(access: Repo.ContextAccess): Promise<Repo.View> {
   const answer = await can(access, "metadata:read");
-  const { sql } = access.context;
+  const { sql, entity } = access.context;
+  const usage =
+    answer.role === "admin" ? await usageOf(access, entity.tenantId) : null;
   return {
-    repo: access.context.entity,
+    repo: entity,
     permission: answer.role,
     empty: !RefsSql.hasRefs(sql),
     // Bounded: at most Protection.MAX_RULES rows.
     protectedRefs: ProtectionSql.list(sql).map((r) => r.pattern),
     openPulls: IssuesSql.countOpenPulls(sql),
+    inside: answer.inside,
+    record: RecordSql.hasRecord(sql),
+    usage,
   };
+}
+
+/** The payer's usage, or null when its Tenant fails: a header line isn't worth failing the page. */
+async function usageOf(
+  access: Repo.ContextAccess,
+  tenantId: Repo.AccountId,
+): Promise<Usage.UsageAnswer | null> {
+  try {
+    return await access.context.ports.tenant.usage(tenantId);
+  } catch (error) {
+    console.warn("repo view: the payer's usage", error);
+    return null;
+  }
 }
 
 /**

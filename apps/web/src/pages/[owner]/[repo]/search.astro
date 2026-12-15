@@ -53,10 +53,8 @@ let unknown: readonly string[] = [];
 let next: string | null = null;
 let error: string | null = null;
 // The merged reviews read the viewer's own sources, with a seal: a stranger, and a reader who
-// reaches this repository only because it's public (or as a read-only reader of a public one: the
-// repo-inside gap can't tell them apart), would get a false empty.
-const p = found.view.permission;
-const reached = gap("issue-search-reach", Astro.locals.me !== null && p !== null && !(found.view.repo.visibility === "public" && p === "read"));
+// reaches this repository only because it's public or internal (not inside), would get a false empty.
+const reached = gap("issue-search-reach", Astro.locals.me !== null && found.view.inside);
 const issuesOut = !isCode && !reached;
 if (!isCode && reached && q !== "") {
   if (q.length > MAX_QUERY) error = `A search can be at most ${MAX_QUERY} characters.`;

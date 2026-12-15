@@ -147,6 +147,17 @@ function selectSummary(sql: SqlStorage): SummaryRow | undefined {
     .toArray()[0];
 }
 
+/** Whether the last pass found `.githost/config` on the default branch (false before any pass). */
+function hasRecord(sql: SqlStorage): boolean {
+  return (
+    sql
+      .exec<{ readonly githost: number }>(
+        "SELECT githost FROM record_summary WHERE id = 1",
+      )
+      .toArray()[0]?.githost === 1
+  );
+}
+
 function putSummary(
   sql: SqlStorage,
   githost: boolean,
@@ -1096,6 +1107,7 @@ export {
   gen,
   bumpGen,
   selectSummary,
+  hasRecord,
   putSummary,
   replaceProjects,
   selectProject,

@@ -9,9 +9,6 @@ import { GAPS } from "../src/lib/gaps.ts";
 
 /** The gaps when the table began (2026-12-14). Remove an id here when its gap closes. */
 const CEILING: readonly string[] = [
-  "repo-inside",
-  "repo-record",
-  "plan-warnings",
   "commit-checks",
   "watches",
   "tag-releases",
@@ -50,7 +47,6 @@ const CEILING: readonly string[] = [
   "admin-principals",
   // plat-web's, for the Overview and /tree (2026-12-15); asked of platform-lead.
   "tree-commits",
-  "ref-counts",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
