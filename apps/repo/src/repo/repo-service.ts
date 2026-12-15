@@ -25,6 +25,7 @@ import {
 } from "@githost/directory/repos";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type { Env } from "../cloudflare.ts";
+import { routeReleasesService } from "../releases/releases-service.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import { mintRepoSeal } from "./mint.ts";
 import { parseCreate } from "./repo-messages.ts";
@@ -58,17 +59,12 @@ const json = (body: unknown, status: number): Response =>
     headers: { "Content-Type": "application/json" },
   });
 
-/** `/repos` in repo's service scope. */
+/** `/repos` in repo's service scope; `/repos/:repoId/releases/…` is the releases aspect's. */
 async function routeReposService(
   routing: Routing<Env>,
   tenant: Tenant.Port,
 ): Promise<Response> {
-  if (!isPathEnd(routing.path))
-    throw new HttpError({
-      status: 404,
-      type: "not-found",
-      message: "Not Found",
-    });
+  if (!isPathEnd(routing.path)) return await routeReleasesService(routing);
   if (routing.request.method !== "POST")
     throw new HttpError({
       status: 405,

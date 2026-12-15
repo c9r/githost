@@ -45,6 +45,8 @@ export default defineConfig({
         },
         // The directory, which RepoService resolves names in (test/directory.ts applies its schema).
         d1Databases: ["directory"],
+        // The engine's bucket, where release assets' bytes go (test/releases.test.ts).
+        r2Buckets: ["packs"],
         outboundService: (req: Request) => {
           throw new Error(`tests reach no network: ${req.method} ${req.url}`);
         },
