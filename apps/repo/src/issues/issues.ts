@@ -289,6 +289,12 @@ type IssueEventData =
       /** The issue or pull request that mentioned this one, here or in another repository. */
       readonly sourceRepoId: number;
       readonly sourceNumber: number;
+      /**
+       * Another repository's source as it was when it mentioned this one (issues-xref.ts): the
+       * front shows it only to a viewer who reads that repository. Absent for one here.
+       */
+      readonly sourceTitle?: string;
+      readonly sourceIsPull?: boolean;
     }
   | {
       readonly event: "merged";
@@ -389,8 +395,10 @@ type QueueRemoval =
 
 /**
  * A cross-reference's source as the page shows it. One here is read in the same object (title,
- * whether it's a pull, state, draft, mergedAt); one in another repository is only its repoId and
- * number, which the front names as owner/repo#n from one directory read.
+ * whether it's a pull, state, draft, mergedAt). One in another repository carries its title and
+ * whether it's a pull as it was when it mentioned this one (state, draft and mergedAt null): the
+ * front names it, and shows it at all, only when its one readable read says the viewer reads that
+ * repository (cross-repo-titles).
  */
 interface IssueSource {
   readonly repoId: number;

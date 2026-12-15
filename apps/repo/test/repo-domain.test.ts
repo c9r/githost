@@ -18,6 +18,7 @@ import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import * as PacksActor from "../src/packs/packs-actor.ts";
 import { enginePacks } from "./fixtures/engine-fake.ts";
+import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
 
 const OWNER = 11;
@@ -62,6 +63,7 @@ function fakes(
           return beacon.ok;
         },
       },
+      crossRefs: NO_CROSS_REFS,
       forks: unusedForks,
       runner: NO_RUNNER,
       tenant: {

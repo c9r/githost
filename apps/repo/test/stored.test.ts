@@ -17,6 +17,7 @@ import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
+import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
 
 const OWNER = 11;
 let next = 7000;
@@ -31,6 +32,7 @@ async function repo(failures = 0): Promise<{
   let left = failures;
   const ports: Repo.Ports = {
     beacon: NO_BEACON,
+    crossRefs: NO_CROSS_REFS,
     forks: unusedForks,
     runner: NO_RUNNER,
     tenant: {

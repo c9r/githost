@@ -37,6 +37,7 @@ import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
+import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
 
 const OWNER = 11;
 const OTHER = 22;
@@ -63,6 +64,7 @@ function fakes(
     told,
     ports: {
       beacon: NO_BEACON,
+      crossRefs: NO_CROSS_REFS,
       forks: unusedForks,
       runner: NO_RUNNER,
       tenant: {
@@ -298,6 +300,51 @@ describe("issues over HTTP", () => {
       "/issues/link-facts?numbers=1,2",
     );
     expect(facts.body).toEqual({ issues: [{ number: 1, pull: false }] });
+  });
+});
+
+describe("cross-references over HTTP", () => {
+  it("takes another Repo's cross-reference on repo's own claim only, and 404s an issue that isn't here", async () => {
+    const f = fakes(new Map());
+    const { stub } = await repo("public", f);
+    const opened = await call(stub, OWNER, "POST", "/issues", { title: "T" });
+    expect(opened.status).toBe(201);
+    const source = {
+      repoId: 900,
+      number: 7,
+      title: "Wire it up",
+      isPull: false,
+    };
+    const from = async (purpose: string): Promise<Record<string, string>> => ({
+      Authorization:
+        "Bearer " +
+        (await testSeal({
+          iss: "repo",
+          key: TEST_KEYS.repoPrivate,
+          sub: { kind: "service", purpose, anonymous: true },
+        })),
+      "Content-Type": "application/json",
+    });
+    const post = async (
+      headers: Record<string, string>,
+      n: number,
+    ): Promise<number> => {
+      const res = await stub.fetch(
+        "https://repo/issues/" + String(n) + "/cross-references",
+        { method: "POST", headers, body: JSON.stringify(source) },
+      );
+      await res.arrayBuffer();
+      return res.status;
+    };
+    expect([
+      await post(await from("cross-reference"), 1),
+      await post(await from("cross-reference"), 99),
+      await post(await from("fork"), 1),
+      await post(
+        { ...(await as(OWNER)), "Content-Type": "application/json" },
+        1,
+      ),
+    ]).toEqual([204, 404, 401, 401]);
   });
 });
 

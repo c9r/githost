@@ -16,6 +16,7 @@ import * as InboxClient from "../inbox/inbox-client.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import type * as TenantTypes from "../tenant/tenant.ts";
 import type * as BeaconPort from "./beacon-port.ts";
+import type * as CrossRefsPort from "./cross-refs-port.ts";
 import type * as Directory from "./directory-port.ts";
 import type * as Inbox from "./inbox-port.ts";
 import { engineDomain, engineService } from "@githost/engine/client";
@@ -595,10 +596,56 @@ function beaconPort(exports: unknown): BeaconPort.Port {
   };
 }
 
+/**
+ * Cross-references out (issues-xref.ts): the directory's ids by name, in one batch, and a target
+ * Repo's POST /issues/:n/cross-references on repo's own claim, S(repo, cross-reference).
+ */
+function crossRefsPort(env: Env): CrossRefsPort.Port {
+  return {
+    async repoIds(names) {
+      const found = await DirectoryRead.reposByNames(
+        DirectoryRead.reads(env.directory),
+        names,
+      );
+      const out = new Map<string, number>();
+      names.forEach((n, i) => {
+        const repo = found[i];
+        if (repo !== undefined)
+          out.set((n.owner + "/" + n.name).toLowerCase(), repo.id);
+      });
+      return out;
+    },
+    async tell(targetRepoId, number, source) {
+      const token = await mintRepoSeal(env.SERVICE_KEYS, {
+        sub: { kind: "service", purpose: "cross-reference", anonymous: true },
+        rid: crypto.randomUUID(),
+      });
+      const res = await env.RepoDomain.getByName(
+        storageKey(targetRepoId),
+      ).fetch("https://repo/issues/" + String(number) + "/cross-references", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(source),
+      });
+      if (res.status === 404) {
+        await res.body?.cancel();
+        return "gone";
+      }
+      if (!res.ok) throw await fromHttpErrorResponse(res);
+      await res.body?.cancel();
+      return "told";
+    },
+  };
+}
+
 /** The ports from env, and the Beacon from `exports` (the Domain's ctx.exports). */
 function portsFromEnv(env: Env, exports?: unknown): Repo.Ports {
   return {
     beacon: beaconPort(exports),
+    crossRefs: crossRefsPort(env),
     forks: forksPort(env),
     tenant: tenantPort(env),
     runner: runnerPort(env),

@@ -38,6 +38,7 @@ import { repo } from "./repo-values.ts";
 import { noEngine } from "./engine-fake.ts";
 import { NO_RUNNER } from "./runner-fake.ts";
 import { NO_BEACON } from "./beacon-fake.ts";
+import { NO_CROSS_REFS } from "./cross-refs-fake.ts";
 
 const T0 = Date.UTC(2026, 11, 14, 12);
 const OWNER = 11;
@@ -74,6 +75,7 @@ const onBranches = (
 
 const ports: Repo.Ports = {
   beacon: NO_BEACON,
+  crossRefs: NO_CROSS_REFS,
   forks: unusedForks,
   runner: NO_RUNNER,
   tenant: {

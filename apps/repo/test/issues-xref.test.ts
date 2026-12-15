@@ -1,0 +1,239 @@
+// Cross-references between repositories (src/issues/issues-xref.ts): what a body names, what a
+// public write enqueues (and a private one doesn't), the resolve step's one directory batch and its
+// per-target sends, and the target's record of each source, once.
+import * as ActsSql from "../src/acts/acts-sql.ts";
+import { describe, expect, it } from "vitest";
+import * as IssuesOps from "../src/issues/issues-ops.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as IssuesXref from "../src/issues/issues-xref.ts";
+import type * as CrossRefsPort from "../src/repo/cross-refs-port.ts";
+import type * as Repo from "../src/repo/repo.ts";
+import {
+  OWNER,
+  T0,
+  acting,
+  queued,
+  withCollab,
+} from "./fixtures/collab-world.ts";
+
+const owner = acting(OWNER, "admin");
+
+/** The queued messages of `type`, as enqueued. */
+function payloads(access: Repo.ContextAccess, type: string): unknown[] {
+  return access.context.sql
+    .exec<{ payload: string }>(
+      "SELECT payload FROM actor_queue WHERE type = ? ORDER BY messageId",
+      type,
+    )
+    .toArray()
+    .map((r): unknown => JSON.parse(r.payload));
+}
+
+/** `access` with its repository's visibility and cross-references port replaced. */
+function withPorts(
+  access: Repo.ContextAccess,
+  crossRefs: CrossRefsPort.Port,
+  visibility: Repo.Val["visibility"] = "public",
+): Repo.ContextAccess {
+  const { context } = access;
+  return {
+    ...access,
+    context: {
+      ...context,
+      entity: { ...context.entity, visibility },
+      ports: { ...context.ports, crossRefs },
+    },
+  };
+}
+
+/** A port whose directory knows `ids`, and the calls it was asked to make. */
+function fakePort(ids: Record<string, number>): {
+  port: CrossRefsPort.Port;
+  asked: string[][];
+  told: [number, number, CrossRefsPort.Source][];
+} {
+  const asked: string[][] = [];
+  const told: [number, number, CrossRefsPort.Source][] = [];
+  return {
+    asked,
+    told,
+    port: {
+      repoIds: async (names) => {
+        asked.push(names.map((n) => n.owner + "/" + n.name));
+        const out = new Map<string, number>();
+        for (const n of names) {
+          const key = (n.owner + "/" + n.name).toLowerCase();
+          const id = ids[key];
+          if (id !== undefined) out.set(key, id);
+        }
+        return out;
+      },
+      tell: async (target, number, source) => {
+        told.push([target, number, source]);
+        return "told";
+      },
+    },
+  };
+}
+
+describe("cross-references: what a body names", () => {
+  it("reads owner/name#n once each, in order, and not in a URL, a path or a word", () => {
+    expect(
+      IssuesXref.crossRefsOf(
+        "See acme/api#12 and Acme/API#12, also octo-org/web.site#3. " +
+          "Not https://example.com/acme/api#4, not a/b/c#5, not xacme/api#6x, not acme/api#0.",
+      ),
+    ).toEqual([
+      { owner: "acme", name: "api", number: 12 },
+      { owner: "octo-org", name: "web.site", number: 3 },
+    ]);
+  });
+
+  it("names at most MAX_CROSS_REFS", () => {
+    const text = Array.from(
+      { length: 15 },
+      (_, i) => `acme/r${String(i)}#1`,
+    ).join(" ");
+    expect(IssuesXref.crossRefsOf(text)).toHaveLength(
+      IssuesXref.MAX_CROSS_REFS,
+    );
+  });
+});
+
+describe("cross-references: out of a public repository", () => {
+  it("enqueues one resolve for a public body, then one send per other repository found", async () => {
+    const fake = fakePort({ "acme/api": 900, "acme/self": 1001 });
+    await withCollab(async (plain) => {
+      const access = withPorts(plain, fake.port);
+      const issue = IssuesOps.openIssue(
+        access,
+        owner,
+        {
+          create: {
+            title: "Wire it up",
+            body: "Needs acme/api#7, acme/missing#2 and acme/self#1.",
+          },
+          mentions: [],
+          teamMentions: [],
+        },
+        T0,
+      );
+      const out: IssuesXref.OutMessage = {
+        type: "issues/xref-out",
+        refs: [
+          { owner: "acme", name: "api", number: 7 },
+          { owner: "acme", name: "missing", number: 2 },
+          { owner: "acme", name: "self", number: 1 },
+        ],
+        source: { number: issue.number, title: "Wire it up", isPull: false },
+      };
+      expect(payloads(access, "issues/xref-out")).toEqual([out]);
+      await IssuesXref.outStep(access.context, out, T0);
+      // One directory batch for every name; this repository's own name sends nothing.
+      expect(fake.asked).toEqual([["acme/api", "acme/missing", "acme/self"]]);
+      const send: IssuesXref.SendMessage = {
+        type: "issues/xref-send",
+        target: 900,
+        number: 7,
+        source: {
+          number: issue.number,
+          title: "Wire it up",
+          isPull: false,
+          repoId: 1001,
+        },
+      };
+      expect(payloads(access, "issues/xref-send")).toEqual([send]);
+      await IssuesXref.sendStep(access.context, send);
+      expect(fake.told).toEqual([[900, 7, send.source]]);
+    });
+  });
+
+  it("tells from comments and body edits too, and nothing from a private repository", async () => {
+    const fake = fakePort({});
+    await withCollab((plain) => {
+      const access = withPorts(plain, fake.port);
+      const issue = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "T" }, mentions: [], teamMentions: [] },
+        T0,
+      );
+      IssuesOps.commentOn(
+        access,
+        owner,
+        { number: issue.number, body: "see acme/api#1", mentions: [] },
+        T0,
+      );
+      IssuesOps.editIssue(
+        access,
+        owner,
+        {
+          number: issue.number,
+          patch: { body: "now acme/api#2" },
+          mentions: [],
+        },
+        T0,
+      );
+      expect(payloads(access, "issues/xref-out")).toMatchObject([
+        { refs: [{ owner: "acme", name: "api", number: 1 }] },
+        { refs: [{ owner: "acme", name: "api", number: 2 }] },
+      ]);
+      const hidden = withPorts(plain, fake.port, "private");
+      IssuesOps.commentOn(
+        hidden,
+        owner,
+        { number: issue.number, body: "private acme/api#3", mentions: [] },
+        T0,
+      );
+      expect(
+        queued(access).filter((m) => m.type === "issues/xref-out"),
+      ).toHaveLength(2);
+    });
+  });
+});
+
+describe("cross-references: into the target", () => {
+  it("records each source once, with its title, and refuses an issue that isn't here", async () => {
+    await withCollab((access) => {
+      const issue = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "Target" }, mentions: [], teamMentions: [] },
+        T0,
+      );
+      const source: CrossRefsPort.Source = {
+        repoId: 900,
+        number: 7,
+        title: "Wire it up",
+        isPull: true,
+      };
+      const { context } = access;
+      expect(IssuesXref.received(context, issue.number, source, T0)).toBe(true);
+      expect(IssuesXref.received(context, issue.number, source, T0 + 1)).toBe(
+        true,
+      );
+      expect(IssuesXref.received(context, 999, source, T0)).toBe(false);
+      const refs = IssuesSql.selectEvents(
+        context.sql,
+        context.entity.repoId,
+        issue.number,
+        0,
+        100,
+      ).items.filter((e) => e.data.event === "cross-referenced");
+      expect(refs.map((e) => [e.actor, e.source])).toEqual([
+        [
+          null,
+          {
+            repoId: 900,
+            number: 7,
+            title: "Wire it up",
+            isPull: true,
+            state: null,
+            draft: null,
+            mergedAt: null,
+          },
+        ],
+      ]);
+    });
+  });
+});

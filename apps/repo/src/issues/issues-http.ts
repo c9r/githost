@@ -27,6 +27,7 @@ import * as IssuesOps from "./issues-ops.ts";
 import * as Parse from "./issues-parse.ts";
 import { ISSUES_ROUTES } from "./issues-routes.ts";
 import * as IssuesSql from "./issues-sql.ts";
+import * as IssuesXref from "./issues-xref.ts";
 
 /** How many items a page answers when the caller doesn't say. */
 const DEFAULT_LIMIT = 30;
@@ -226,6 +227,16 @@ async function routeIssues(
         return e;
       });
       return json(edited);
+    }
+    case "POST /issues/:number(\\d+)/cross-references": {
+      const source = Parse.parseCrossReference(await readBody(request));
+      if (!IssuesXref.received(access.context, number(), source, now))
+        throw new HttpError({
+          status: 404,
+          type: "not-found",
+          message: "issue " + String(number()) + " not found",
+        });
+      return noContent();
     }
     case "PUT /issues/:number(\\d+)/lock": {
       const lock = Parse.parseLock(await readBody(request));

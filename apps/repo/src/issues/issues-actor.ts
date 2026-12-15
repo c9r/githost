@@ -6,6 +6,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Repo from "../repo/repo.ts";
 import * as IssuesClosing from "./issues-closing.ts";
 import * as IssuesOps from "./issues-ops.ts";
+import * as IssuesXref from "./issues-xref.ts";
 
 /** Retry a failed sweep after an hour: nothing is lost meanwhile, versions only wait longer. */
 const SWEEP_RETRY_MS = 3_600_000;
@@ -14,7 +15,10 @@ interface IssuesSweepMessage {
   readonly type: "issues/sweep";
 }
 
-type IssuesMessage = IssuesSweepMessage | IssuesClosing.ClosesMessage;
+type IssuesMessage =
+  | IssuesSweepMessage
+  | IssuesClosing.ClosesMessage
+  | IssuesXref.Message;
 
 /**
  * issues/sweep: one step. It never lets a throw out: a failed step rolls back, and the mark stays set,
@@ -54,10 +58,15 @@ function receiveIssuesMessage(
         message,
         Date.now(),
       );
+    case "issues/xref-out":
+      return IssuesXref.outStep(access.context, message, Date.now());
+    case "issues/xref-send":
+      return IssuesXref.sendStep(access.context, message);
   }
 }
 
 const issuesPolicies: Queue.Policies<IssuesMessage> = {
+  ...IssuesXref.policies,
   "issues/sweep": {
     kind: "must-not-be-lost",
     why: "The sweep's mark stays set while a step is queued, so nothing else re-enqueues it: a lost step would keep every later version and tombstone past the window, counted against the payer.",
