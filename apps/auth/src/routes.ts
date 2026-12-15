@@ -250,7 +250,16 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 2,
     summary:
-      "Retire an agent: its creator, a chain member, its person owner or an administrator; an org owner (whichMembers). The `tree/retire` saga hands its repositories back. Its grant version reaches its home Tenant (1) first.",
+      "Retire an agent (202): its person owner, its chain (its creator first) or an administrator (1). Its credentials end and its grant version reaches its home Tenant (1) first; the `tree/step` saga frees its name, moves its children up to its creator and hands its repositories to its owner.",
+  },
+  {
+    aspect: "tree",
+    method: "POST",
+    path: "/tree/rechain",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 6,
+    summary:
+      "At a child whose creator retired (auth acting for that creator): it moves up to {to, chain}, while its creator is still the caller; a repeat once moved is a no-op (204). Its owner's list hears from its own `tree/step`.",
   },
   {
     aspect: "tree",
@@ -263,11 +272,11 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "agents",
     method: "PUT",
-    path: "/agents/revoked",
+    path: "/agents/listed",
     accepts: [service(["auth"], "tree")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "At the owner: the agent auth acts for marks itself revoked or live in the owner's list, as of its own clock; an older mark changes nothing (the agent's `tree/step` saga).",
+      "At the owner: the agent auth acts for marks its row in the owner's list (revoked or live, retired, its creator) as of its own clock; an older mark changes nothing (the agent's `tree/step` saga). A retirement frees the name, and the directory's (1) first.",
   },
   {
     aspect: "tree",
