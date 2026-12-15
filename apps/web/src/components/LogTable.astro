@@ -53,7 +53,7 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
       return (
         <tr>
           <td class="num muted">{l.seq}</td>
-          <td class="clip"><Who name={l.agent} kind={l.kind} /></td>
+          <td class="clip"><Who name={l.agent} kind={l.kind} saidFor={l.on_behalf_of?.login} /></td>
           {!oneRef && <td class="refcell"><Ref name={l.ref} href={l.pull_request ? pullPath(repo, l.pull_request) : refHref?.(l.ref)} /></td>}
           <td class="nowrap ink-links">
             {what === "created" && <>created at <Oid oid={l.new} href={commitPath(repo, l.new)} /></>}
