@@ -636,7 +636,7 @@ describe("a one-time sign-in link", () => {
     expect((await browse(new Jar(), "GET", first)).location).toBe(
       "/join/link?error=link",
     );
-    const revoked = await send({ ...SERVICE_FIXTURES.signInLinkNone });
+    const revoked = await send(SERVICE_FIXTURES.signInLinkRevoke);
     expect(revoked.status).toBe(204);
     expect((await browse(new Jar(), "GET", second)).location).toBe(
       "/join/link?error=link",

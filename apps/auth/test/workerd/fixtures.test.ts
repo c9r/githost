@@ -61,6 +61,8 @@ const PORTED = new Set([
   "PUT /service/signin/instance",
   "POST /service/signin/invites",
   "DELETE /service/signin/invites/:email",
+  "POST /service/signin/links",
+  "DELETE /service/signin/links/:login",
   "GET /service/signin/identities",
   "DELETE /service/signin/identities/:provider/:subject",
   "POST /session/usage",
@@ -175,6 +177,15 @@ const SETUP: Readonly<Record<string, () => Promise<void>>> = {
     await seedSignIn(
       "INSERT INTO invites (email, invited_by, created_at) VALUES ('hubot@example.com', ?, 0)",
       ACCOUNTS.admin,
+    );
+  },
+  "an administrator revokes a person's sign-in link": async () => {
+    await seedSignIn(
+      "INSERT INTO links (hash, account_id, created_by, created_at, expires_at) " +
+        "VALUES ('fixture-link', ?, ?, 0, ?) ON CONFLICT (account_id) DO NOTHING",
+      ACCOUNTS.person,
+      ACCOUNTS.admin,
+      Date.now() + 3_600_000,
     );
   },
   "an agent reads its own budget": async () => {
