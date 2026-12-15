@@ -36,6 +36,37 @@ async function putTranscript(
   );
 }
 
+/**
+ * A body of at most `max` bytes, read from its stream: a Content-Length past `max` is refused before
+ * anything is read, and the stream is cancelled as soon as it passes `max`, whatever the header
+ * said (or with none), so no more than `max` and one chunk is ever held.
+ */
+async function readCapped(request: Request, max: number): Promise<ArrayBuffer> {
+  const declared = request.headers.get("Content-Length");
+  if (declared !== null && Number(declared) > max) throw tooBig();
+  if (request.body === null) return new ArrayBuffer(0);
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    length += value.byteLength;
+    if (length > max) {
+      await reader.cancel();
+      throw tooBig();
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(length);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return bytes.buffer;
+}
+
 /** POST /transcripts/:session?start=&final=: the part's bytes, at most MAX_PIECE. */
 async function postTranscript(
   access: Account.ContextAccess,
@@ -43,10 +74,7 @@ async function postTranscript(
   url: URL,
   request: Request,
 ): Promise<Response> {
-  const declared = Number(request.headers.get("Content-Length") ?? "0");
-  if (declared > Transcript.MAX_PIECE) throw tooBig();
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength > Transcript.MAX_PIECE) throw tooBig();
+  const bytes = await readCapped(request, Transcript.MAX_PIECE);
   return AccountOps.json(
     await TranscriptOps.appendTranscript(
       access,
@@ -58,4 +86,4 @@ async function postTranscript(
   );
 }
 
-export { getTranscript, postTranscript, putTranscript };
+export { getTranscript, postTranscript, putTranscript, readCapped };
