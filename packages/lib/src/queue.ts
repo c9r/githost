@@ -71,7 +71,7 @@ interface QueueEnqueueParams {
 
 /**
  * How a throwing message is tried: `attempts` in all, the wait after each failure doubling from
- * baseMs up to capMs (the drain's retryAfter: the gateway's retention.ts).
+ * baseMs up to capMs (the drain's retryAfter parameter).
  */
 interface QueueRetry {
   readonly attempts: number;

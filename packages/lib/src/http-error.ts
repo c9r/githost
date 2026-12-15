@@ -4,8 +4,7 @@
 // response back into it (fromHttpErrorResponse), so it round-trips whole. Anything else thrown is a
 // 500 that says nothing more: one error model.
 //
-// This is the Domains' error. The gateway's v3 API has its own HttpError (apps/gateway/src/api/http.ts),
-// which answers outside callers in GitHub's shapes and doesn't cross a Domain's edge.
+// This is the Domains' error. The v3 API has its own HttpError (api's http.ts), which answers outside callers in GitHub's shapes and doesn't cross a Domain's edge.
 
 interface HttpErrorInit {
   readonly status: number;

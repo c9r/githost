@@ -30,12 +30,12 @@ interface QueueDrainParams<C extends Queue.Context, M extends Queue.Message> {
   /** Undefined: Date.now. */
   readonly now?: (() => number) | undefined;
   /**
-   * The subrequests this invocation has left (the gateway's budget.ts budgetLeft): the drain runs a
+   * The subrequests this invocation has left (the Worker's budget counter): the drain runs a
    * message only when its type's cost fits. A parameter, so the library depends on no Worker's
    * counter (architect, 2026-12-14).
    */
   readonly budgetLeft: () => number;
-  /** The wait before a failed message's next attempt (the gateway's retention.ts retryAfter). */
+  /** The wait before a failed message's next attempt, from its attempts and its type's retry policy. */
   readonly retryAfter: (attempts: number, retry: Queue.Retry) => number;
 }
 
