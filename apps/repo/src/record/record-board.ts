@@ -3,6 +3,7 @@
 // board there also carried: projects below with schemas of their own (their cards read by the
 // page's schema here), assignees' activity, children and the last comment.
 import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
+import * as ViewQuery from "@githost/lib/view-query";
 import * as RecordSchema from "./record-schema.ts";
 import * as RecordSql from "./record-sql.ts";
 import * as Record_ from "./record.ts";
@@ -155,6 +156,14 @@ function boardSums(n: number): string {
   );
 }
 
+/** Every issue file the board reads (a view's query filters them here, not in SQL). */
+const BOARD_ALL =
+  "SELECT f.path, f.project, n.number, f.title, f.front, f.changed_at, f.branch, f.diverged " +
+  "FROM (SELECT * " +
+  BOARD_RANGE +
+  " ORDER BY path LIMIT ?) f " +
+  "LEFT JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path";
+
 /** Whether the project has more issue files than the board reads (count to BOARD_SCAN + 1). */
 const BOARD_COUNT =
   "SELECT COUNT(*) AS n FROM (SELECT 1 " + BOARD_RANGE + " LIMIT ?)";
@@ -185,6 +194,8 @@ function readBoard(
   due: string | null,
   issuesFolder: string | null,
   now: number,
+  /** A view's written query (view-query), and whom `@me` is: the viewer's login. */
+  view: { readonly q: string; readonly me: string | undefined } | null = null,
 ): Record_.Board {
   const pending = RecordSql.metaGet(sql, "issues_cursor") !== undefined;
   const builtFrom = RecordSql.metaGet(sql, "issues_from") ?? null;
@@ -199,6 +210,7 @@ function readBoard(
       outside: [],
       outsideMore: false,
       truncated: false,
+      query: null,
     };
   const schema = RecordSchema.effectiveSchema(sql, project, issuesFolder);
   const column = keyOr(schema.state.key, "state");
@@ -238,45 +250,25 @@ function readBoard(
         Record_.BOARD_SCAN + 1,
       )
       .one().n > Record_.BOARD_SCAN;
-  // States in use that the schema doesn't list, most used first: columns of their own.
-  const outsideRows = sql
-    .exec<{ value: string; count: number }>(
-      BOARD_OUTSIDE,
-      ...args,
-      Record_.OUTSIDE_COLUMNS + 1,
-    )
-    .toArray();
+  const gathered =
+    view === null || view.q.trim() === ""
+      ? gatherSql(sql, args, sumKeys)
+      : gatherQueried(sql, args.slice(6, 12), {
+          column,
+          order,
+          dueKey,
+          startKey,
+          parentKey: schema.parent,
+          closed: schema.state.closed,
+          listed,
+          sumKeys,
+          due,
+          q: view.q,
+          me: view.me,
+          today: today(now),
+        });
+  const { outsideRows, rows, sums } = gathered;
   const outside = outsideRows.slice(0, Record_.OUTSIDE_COLUMNS);
-  const rows = sql
-    .exec<CardRow & Record<string, SqlStorageValue>>(
-      BOARD_CARDS,
-      ...args,
-      JSON.stringify(outside.map((o) => o.value)),
-      Record_.PAGE_CARDS,
-    )
-    .toArray();
-  // Each column's sums, over every card the board read in it.
-  const sums = new Map<string | null, Record<string, number>>();
-  if (sumKeys.length > 0)
-    for (const r of sql
-      .exec(
-        boardSums(sumKeys.length),
-        ...args,
-        JSON.stringify(outside.map((o) => o.value)),
-        ...sumKeys.flatMap((k) => [pathOf(k), pathOf(k)]),
-      )
-      .toArray()) {
-      const place = r["place"];
-      sums.set(
-        typeof place === "string" ? place : null,
-        Object.fromEntries(
-          sumKeys.map((k, i) => {
-            const v = r["s" + String(i)];
-            return [k, typeof v === "number" ? v : 0];
-          }),
-        ),
-      );
-    }
   const zero = Object.fromEntries(sumKeys.map((k) => [k, 0]));
   const look = (v: string | null) => {
     const l = v === null ? undefined : schema.looks.get(v);
@@ -395,6 +387,261 @@ function readBoard(
     outside,
     outsideMore: outsideRows.length > Record_.OUTSIDE_COLUMNS,
     truncated,
+    query: gathered.query,
+  };
+}
+
+/** What a board shows, gathered: the unlisted states, the cards each column shows, the sums. */
+interface Gathered {
+  readonly outsideRows: readonly { value: string; count: number }[];
+  readonly rows: readonly CardRow[];
+  readonly sums: ReadonlyMap<string | null, Record<string, number>>;
+  readonly query: Record_.BoardQuery | null;
+}
+
+/** Without a query: in SQL, three bounded queries over the board's range. */
+function gatherSql(
+  sql: SqlStorage,
+  args: readonly SqlStorageValue[],
+  sumKeys: readonly string[],
+): Gathered {
+  // States in use that the schema doesn't list, most used first: columns of their own.
+  const outsideRows = sql
+    .exec<{ value: string; count: number }>(
+      BOARD_OUTSIDE,
+      ...args,
+      Record_.OUTSIDE_COLUMNS + 1,
+    )
+    .toArray();
+  const outside = outsideRows.slice(0, Record_.OUTSIDE_COLUMNS);
+  const rows = sql
+    .exec<CardRow & Record<string, SqlStorageValue>>(
+      BOARD_CARDS,
+      ...args,
+      JSON.stringify(outside.map((o) => o.value)),
+      Record_.PAGE_CARDS,
+    )
+    .toArray();
+  // Each column's sums, over every card the board read in it.
+  const sums = new Map<string | null, Record<string, number>>();
+  if (sumKeys.length > 0)
+    for (const r of sql
+      .exec(
+        boardSums(sumKeys.length),
+        ...args,
+        JSON.stringify(outside.map((o) => o.value)),
+        ...sumKeys.flatMap((k) => [pathOf(k), pathOf(k)]),
+      )
+      .toArray()) {
+      const place = r["place"];
+      sums.set(
+        typeof place === "string" ? place : null,
+        Object.fromEntries(
+          sumKeys.map((k, i) => {
+            const v = r["s" + String(i)];
+            return [k, typeof v === "number" ? v : 0];
+          }),
+        ),
+      );
+    }
+  return { outsideRows, rows, sums, query: null };
+}
+
+/** Front-matter keys view-query reads from an item's own properties, not its fields. */
+const BUILT_IN = new Set([
+  "state",
+  "due",
+  "start",
+  "parent",
+  "assignees",
+  "labels",
+  "title",
+  "project",
+  "updated",
+]);
+
+/** A front-matter value's first string, as the board reads a key. */
+const first = (v: unknown): string | null => strings(v)[0] ?? null;
+
+/**
+ * With a view's query: the board's range read once (at most BOARD_SCAN rows), filtered by the
+ * query's matcher, then grouped, ordered, paged and summed here as the SQL path does it.
+ */
+function gatherQueried(
+  sql: SqlStorage,
+  range: readonly SqlStorageValue[],
+  o: {
+    readonly column: string;
+    readonly order: string;
+    readonly dueKey: string;
+    readonly startKey: string;
+    readonly parentKey: string;
+    readonly closed: string | null;
+    readonly listed: readonly string[];
+    readonly sumKeys: readonly string[];
+    readonly due: string | null;
+    readonly q: string;
+    readonly me: string | undefined;
+    readonly today: string;
+  },
+): Gathered {
+  const all = sql
+    .exec<{
+      path: string;
+      project: string;
+      number: number | null;
+      title: string;
+      front: string;
+      changed_at: number | null;
+      branch: string | null;
+      diverged: number;
+    }>(BOARD_ALL, ...range)
+    .toArray();
+  const { query, test } = ViewQuery.matcher(o.q, {
+    me: o.me,
+    today: o.today,
+  });
+  const keys = new Set<string>();
+  const kept = all.flatMap((r) => {
+    const front = JSON.parse(r.front) as Record<string, unknown>;
+    const fields: Record<string, string | string[]> = {};
+    for (const [k, v] of Object.entries(front)) {
+      keys.add(k);
+      // Every key but those view-query reads by name: a schema's own rank, state, due, start or
+      // parent key (`rank:<2`, `stage:doing`, `deadline:<@today`) is matched as a field too.
+      if (BUILT_IN.has(k)) continue;
+      if (typeof v === "string") fields[k] = v;
+      else if (Array.isArray(v)) fields[k] = strings(v);
+    }
+    const raw = first(front[o.column]);
+    const due = first(front[o.dueKey]);
+    const start = first(front[o.startKey]);
+    const parent = first(front[o.parentKey]);
+    const item: ViewQuery.Item = {
+      title: r.title,
+      path: r.path,
+      project: r.project,
+      state: raw,
+      closed: o.closed !== null && raw === o.closed,
+      assignees: strings(front["assignees"]),
+      labels: strings(front["labels"]),
+      parent: parent === null ? null : { path: parent, title: null },
+      due: due !== null && DATE.test(due) ? due : null,
+      start: start !== null && DATE.test(start) ? start : null,
+      updated:
+        r.changed_at === null
+          ? null
+          : new Date(r.changed_at).toISOString().slice(0, 10),
+      fields,
+    };
+    if (!test(item)) return [];
+    if (o.due !== null && (item.due === null || item.due > o.due)) return [];
+    const rnk = first(front[o.order]);
+    return [
+      {
+        r,
+        front,
+        raw,
+        rnk,
+        num: rnk !== null && DECIMAL.test(rnk) ? Number(rnk) : null,
+        due,
+      },
+    ];
+  });
+  // States in use that the schema doesn't list, most used first, then by name.
+  const unlisted = new Map<string, number>();
+  for (const k of kept)
+    if (k.raw !== null && k.raw !== "" && !o.listed.includes(k.raw))
+      unlisted.set(k.raw, (unlisted.get(k.raw) ?? 0) + 1);
+  const outsideRows = [...unlisted]
+    .map(([value, count]) => ({ value, count }))
+    .sort((a, b) =>
+      b.count !== a.count
+        ? b.count - a.count
+        : a.value < b.value
+          ? -1
+          : a.value > b.value
+            ? 1
+            : 0,
+    )
+    .slice(0, Record_.OUTSIDE_COLUMNS + 1);
+  const shownOutside = new Set(
+    outsideRows.slice(0, Record_.OUTSIDE_COLUMNS).map((x) => x.value),
+  );
+  const places = new Map<string | null, typeof kept>();
+  for (const k of kept) {
+    const place =
+      k.raw !== null && (o.listed.includes(k.raw) || shownOutside.has(k.raw))
+        ? k.raw
+        : null;
+    const list = places.get(place) ?? [];
+    list.push(k);
+    places.set(place, list);
+  }
+  const rows: CardRow[] = [];
+  const sums = new Map<string | null, Record<string, number>>();
+  for (const [place, list] of places) {
+    list.sort((a, b) =>
+      a.num === null
+        ? b.num === null
+          ? a.r.path < b.r.path
+            ? -1
+            : 1
+          : 1
+        : b.num === null
+          ? -1
+          : a.num !== b.num
+            ? a.num - b.num
+            : a.r.path < b.r.path
+              ? -1
+              : 1,
+    );
+    for (const k of list.slice(0, Record_.PAGE_CARDS))
+      rows.push({
+        path: k.r.path,
+        project: k.r.project,
+        number: k.r.number,
+        title: k.r.title,
+        front: k.r.front,
+        changed_at: k.r.changed_at,
+        branch: k.r.branch,
+        diverged: k.r.diverged,
+        raw: k.raw,
+        place,
+        rnk: k.rnk,
+        due: k.due,
+        total: list.length,
+      });
+    if (o.sumKeys.length > 0)
+      sums.set(
+        place,
+        Object.fromEntries(
+          o.sumKeys.map((key) => [
+            key,
+            list.reduce((t, k) => t + (numberOf(k.front[key]) ?? 0), 0),
+          ]),
+        ),
+      );
+  }
+  return {
+    outsideRows,
+    rows,
+    sums,
+    query: {
+      text: query.text,
+      errors: query.errors.map((e) => ({
+        start: e.start,
+        end: e.end,
+        token: e.token,
+        message: e.message,
+      })),
+      strange: ViewQuery.strangeKeys(query, [...keys]).map((x) => ({
+        key: x.key,
+        suggest: x.suggest ?? null,
+      })),
+      matched: kept.length,
+      read: all.length,
+    },
   };
 }
 

@@ -96,6 +96,8 @@ async function readBoard(
   filter: {
     readonly project?: string | undefined;
     readonly due?: string | undefined;
+    /** A view's written query (@githost/lib/view-query). */
+    readonly q?: string | undefined;
   } = {},
 ): Promise<Record_.Board> {
   return (
@@ -104,7 +106,11 @@ async function readBoard(
       repoId,
       "GET",
       "/record/board" +
-        query({ project: filter.project ?? null, due: filter.due ?? null }),
+        query({
+          project: filter.project ?? null,
+          due: filter.due ?? null,
+          q: filter.q ?? null,
+        }),
     )
   ).json<Record_.Board>();
 }
@@ -123,7 +129,7 @@ async function similarIssues(
 /** A comment's reach as the wire carries it: account id to "now" or "send". */
 type WireReach = { readonly [accountId: string]: Issues.ReachChoice };
 
-/** `POST /record/issues`: state, assignees and labels optional. */
+/** `POST /record/issues`: state, parent, assignees and labels optional. */
 async function openIssueFile(
   access: CollabAccess,
   repoId: number,

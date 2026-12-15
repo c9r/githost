@@ -14,6 +14,12 @@ import * as RecordWrites from "./record-writes.ts";
 import * as RecordProjects from "./record-projects.ts";
 import { RECORD_ROUTES } from "./record-routes.ts";
 
+/** An issue file's path as a body gives it, without a leading slash; null for none. */
+function issuePath(v: string | null | undefined): string | null {
+  const p = (v ?? "").replace(/^\/+/, "");
+  return p === "" ? null : p;
+}
+
 /** A project's path as the index keys it: no leading or trailing slash; "" the root. */
 function projectParam(url: URL): string {
   return (url.searchParams.get("project") ?? "").replace(/^\/+|\/+$/g, "");
@@ -128,14 +134,14 @@ async function routeRecord(
   }
   if (route.method !== "GET")
     return routeWrite(access, routing, route.method + " " + route.path);
-  const allowed = await can(access, "contents:read");
+  const reader = await can(access, "contents:read");
   switch (route.method + " " + route.path) {
     case "GET /record":
       return json(
         RecordOps.summary(access, projectParam(url), {
-          owner: allowed.role === "admin",
-          accountId: allowed.subject.accountId,
-          login: allowed.subject.login,
+          owner: reader.role === "admin",
+          accountId: reader.subject.accountId,
+          login: reader.subject.login,
         }),
       );
     case "GET /record/files":
@@ -148,12 +154,22 @@ async function routeRecord(
           type: "validation",
           message: "due: a date, YYYY-MM-DD",
         });
+      const q = (url.searchParams.get("q") ?? "").slice(0, 1024);
+      // `@me` is the viewer's login, as issue files name assignees: one directory read only when
+      // the query asks for it and the seal doesn't carry it.
+      const id = reader.subject.accountId;
+      const me =
+        reader.subject.login ??
+        (/@me\b/i.test(q) && id !== null
+          ? (await access.context.ports.directory.logins([id])).get(id)
+          : undefined);
       return json(
         RecordOps.board(
           access,
           projectParam(url),
           due === null || due === "" ? null : due,
           Date.now(),
+          q.trim() === "" ? null : { q, me: me ?? undefined },
         ),
       );
     }
@@ -218,6 +234,7 @@ async function routeWrite(
             title: Parse.str(b["title"], "title"),
             body: Parse.optStr(b["body"], "body") ?? "",
             state: Parse.nullableStr(b["state"], "state") ?? null,
+            parent: issuePath(Parse.nullableStr(b["parent"], "parent")),
             assignees: Parse.optStrs(b["assignees"], "assignees") ?? [],
             labels: Parse.optStrs(b["labels"], "labels") ?? [],
           },
