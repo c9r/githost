@@ -977,9 +977,9 @@ const SERVICE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/service/accounts",
     accepts: [service(["web", "api", "mcp"], "create")],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "A new organization (or, for an administrator, a person): the directory claim (D1), then the account's POST /.",
+      "A new organization, its creator (the claim's `for`, or the seal it's `on`) its first owner; or, for a site administrator (their Account, 1), a person: the directory claim (D1, 1), then the account's POST / (1).",
   },
   {
     aspect: "oauth",
