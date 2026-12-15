@@ -349,7 +349,7 @@ describe("ci checks and statuses", () => {
       (_instance: RepoDomain, state: DurableObjectState) => {
         const sql = state.storage.sql;
         expect(
-          CiSql.checkStates(sql, HEAD, ["build", "docs", "deploy"]),
+          CiSql.checkStates(sql, HEAD, ["build", "docs", "deploy"], []),
         ).toEqual([
           // The check passed, its status failed: the worse counts.
           { context: "build", state: "failure" },
@@ -358,7 +358,17 @@ describe("ci checks and statuses", () => {
           { context: "deploy", state: "pending" },
           { context: "flaky", state: "failure" },
         ]);
-        expect(CiSql.checkStates(sql, HEAD, [])).toEqual([
+        // Where the rule wants githost's runner, a check posted through the API is only a
+        // report: it doesn't pass. Nothing at all is still pending.
+        expect(
+          CiSql.checkStates(sql, HEAD, ["docs", "deploy"], ["docs", "deploy"]),
+        ).toEqual([
+          { context: "docs", state: "reported" },
+          { context: "deploy", state: "pending" },
+          { context: "build", state: "failure" },
+          { context: "flaky", state: "failure" },
+        ]);
+        expect(CiSql.checkStates(sql, HEAD, [], [])).toEqual([
           { context: "build", state: "failure" },
           { context: "flaky", state: "failure" },
         ]);
