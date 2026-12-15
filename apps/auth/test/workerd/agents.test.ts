@@ -1,5 +1,5 @@
 // Making an owned agent, beyond its fixtures: where its id comes from, that it's whole when made
-// (its row, its grant at version 0, a first token that verifies), that a held construction is
+// (its row, its grant at version 0, its name in the directory, a first token that verifies), that a held construction is
 // finished by a retry, and how the owner's list pages.
 import { AGENT_IDS } from "@githost/directory/read";
 import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
@@ -67,6 +67,15 @@ describe("making an agent", () => {
       AgentsSql.selectGrant(state.storage.sql, id),
     );
     expect(view).toEqual({ version: 0, grant });
+
+    // The directory's display index names it, under its owner.
+    const named = await env.directory
+      .prepare("SELECT owner_id, name, retired_at FROM agents WHERE id = ?")
+      .bind(id)
+      .all();
+    expect(named.results).toEqual([
+      { owner_id: ACCOUNTS.person, name: "builder", retired_at: null },
+    ]);
 
     const token = field(made.body, "token", "token");
     if (typeof token !== "string") throw new Error("no token");
