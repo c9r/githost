@@ -127,6 +127,17 @@ interface NoticeView {
   } | null;
 }
 
+/** GET /notices: the notices, newest first; `next` is the `before` for the next page. */
+interface NoticeList {
+  readonly notices: readonly {
+    readonly key: string;
+    readonly title: string;
+    readonly url: string | null;
+    readonly at: number;
+  }[];
+  readonly next: number | null;
+}
+
 export type {
   PlanChange as Change,
   PlanSet as Set,
@@ -139,4 +150,5 @@ export type {
   BillingEventPointer,
   BillingAcceptance,
   NoticeView,
+  NoticeList,
 };

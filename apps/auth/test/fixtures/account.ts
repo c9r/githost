@@ -24,6 +24,8 @@ const personPublic: Account.PublicView = {
   bio: "",
   createdAt: 0,
   retiredAt: null,
+  ownerId: null,
+  revokedAt: null,
 };
 
 const ACCOUNT_FIXTURES: readonly (

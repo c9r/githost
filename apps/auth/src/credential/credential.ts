@@ -331,6 +331,14 @@ interface CredentialTokenCreated {
   readonly view: TokenView;
 }
 
+/** POST /tokens/:tokenId/rotate's answer: the new token, shown once, and what ended. */
+interface CredentialTokenRotated {
+  readonly token: string;
+  readonly view: TokenView;
+  /** The old token's id, and how many sessions it had opened that ended with it. */
+  readonly ended: { readonly tokenId: string; readonly sessions: number };
+}
+
 /** GET /tokens: the live tokens, newest first; `more` when there are past the page. */
 interface CredentialTokenList {
   readonly tokens: readonly TokenView[];
@@ -346,6 +354,7 @@ export type {
   CredentialSessionOpened as SessionOpened,
   CredentialTokenCreateBody as TokenCreateBody,
   CredentialTokenCreated as TokenCreated,
+  CredentialTokenRotated as TokenRotated,
   CredentialTokenList as TokenList,
 };
 export type {
