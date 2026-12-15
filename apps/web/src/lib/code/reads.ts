@@ -25,6 +25,7 @@ import type {
   RepoName,
   SurfaceAccess,
 } from "@githost/repo/packs";
+import { HttpError } from "@githost/lib/http-error";
 import { ApiError } from "../api-error.ts";
 import { repoPath } from "../format.ts";
 import type { Person } from "../directory/people.ts";
@@ -86,6 +87,15 @@ export function repoName(handle: string): RepoName {
 /** A refusal or a non-2xx answer, as the pages' callers read errors (lib/api.ts ApiError). */
 function refusal(r: Refused): never {
   if (r.refused === "grant-stale") throw new GrantStale(r.message);
+  // The Tenant hasn't received the agent's newer grant yet: lib's 503, which withGrant (grant.ts)
+  // waits out, as it does when a Domain throws it.
+  if (r.refused === "grant-pending")
+    throw new HttpError({
+      status: 503,
+      type: "grant-pending",
+      message: r.message,
+      retryAfter: r.retryAfter,
+    });
   // `auth` is git's cue to send credentials. A page says only "not found" to a signed-out reader,
   // so a private repository's pages and raw bytes don't tell whether they exist.
   if (r.refused === "forbidden") throw new ApiError(403, r.message);
