@@ -490,6 +490,14 @@ function forOf(front: Record_.Front | undefined): string[] {
   ].slice(0, MAX_NAMED);
 }
 
+/** Whether a decision file says it's decided (`decided: <value>`). */
+function decidedOf(front: Record_.Front | undefined): boolean {
+  const v = front?.["decided"];
+  return typeof v === "string"
+    ? v.trim() !== ""
+    : v !== undefined && v.length > 0;
+}
+
 function frontOf(json: string | undefined): Record_.Front | undefined {
   return json === undefined ? undefined : (JSON.parse(json) as Record_.Front);
 }
@@ -562,10 +570,9 @@ function tellsOf(
           : people.who(f.asked_by.author)
         )?.accountId ?? null;
       if (asker !== null && !tell.has(asker)) {
-        if (
-          f.decided_by !== null &&
-          (was === undefined || was.decided_sha === null)
-        )
+        // Decided by the file itself (`decided:`), not by whether the walk found the commit: one
+        // it didn't (known: false) and finds later isn't a new decision.
+        if (decidedOf(f.front) && !decidedOf(frontOf(was?.front)))
           tell.set(asker, "state_change");
         else if (f.feedback_added === true) tell.set(asker, "comment");
       }
@@ -960,7 +967,8 @@ function conversation(
 function issuesFolderOf(sql: SqlStorage): string | null {
   const row = RecordSql.selectSummary(sql);
   if (row === undefined || row.githost === 0) return null;
-  return (JSON.parse(row.body) as Record_.Stored).issuesFolder;
+  // A summary from before the folders were kept has none: no folder until the next pass.
+  return (JSON.parse(row.body) as Partial<Record_.Stored>).issuesFolder ?? null;
 }
 
 /** GET /record/board: 404 for a project the record doesn't have. */
@@ -984,11 +992,11 @@ function board(
 function similar(access: Repo.ContextAccess, title: string): Record_.Similar {
   const { sql } = access.context;
   const folder = issuesFolderOf(sql);
-  const closed =
+  const state =
     folder === null
-      ? null
-      : RecordSchema.effectiveSchema(sql, "", folder).state.closed;
-  return { items: RecordBoard.similar(sql, title, closed).map(fileOf) };
+      ? { key: "state", closed: null }
+      : RecordSchema.effectiveSchema(sql, "", folder).state;
+  return { items: RecordBoard.similar(sql, title, state).map(fileOf) };
 }
 
 export {

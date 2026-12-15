@@ -4,10 +4,12 @@ import type * as Acts from "../acts/acts.ts";
 import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/record/0001-record.sql";
+import migration0002 from "../../migrations/record/0002-board.sql";
 import * as Record_ from "./record.ts";
 
 const migrations: readonly Migration[] = [
   { aspect: "record", version: 1, name: "record", sql: migration0001 },
+  { aspect: "record", version: 2, name: "board", sql: migration0002 },
 ];
 
 /** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
@@ -334,17 +336,12 @@ function selectFiles(sql: SqlStorage, q: Record_.FilesQuery): ListedRow[] {
 }
 
 /** Issue files not in `closed` (the schema's closed state), most recently changed first, at most `limit`. */
-function selectOpenIssues(
-  sql: SqlStorage,
-  closed: string | null,
-  limit: number,
-): ListedRow[] {
+/** The `limit` issue files changed last (record_files_changed), newest first. */
+function selectRecentIssues(sql: SqlStorage, limit: number): ListedRow[] {
   return sql
     .exec<ListedRow & Record<string, SqlStorageValue>>(
       LISTED +
-        " WHERE f.kind = 'issue' AND (? IS NULL OR f.state IS NULL OR f.state <> ?) ORDER BY f.changed_at DESC NULLS LAST, f.path LIMIT ?",
-      closed,
-      closed,
+        " WHERE f.kind = 'issue' ORDER BY f.changed_at DESC, f.path LIMIT ?",
       limit,
     )
     .toArray();
@@ -465,7 +462,7 @@ export {
   selectListed,
   selectFiles,
   selectComments,
-  selectOpenIssues,
+  selectRecentIssues,
   commentId,
   insertHistory,
   selectHistory,
