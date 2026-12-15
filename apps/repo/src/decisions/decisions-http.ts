@@ -3,7 +3,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
-import { json, openedOf, readBody } from "../issues/issues-http.ts";
+import { json, mustReach, openedOf, readBody } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import { actingOf, readerOf } from "../repo/acting.ts";
 import { can } from "../repo/can.ts";
@@ -109,13 +109,11 @@ async function routeDecisions(
     }
     case "POST /decisions": {
       const answer = await can(access, "issues:write");
+      const ask = parseAsk(await readBody(request));
+      // Whom it asks reads this repository and is no organization (main's principal check).
+      await mustReach(access, "askedOf", [ask.askedOf], "people");
       return json(
-        DecisionsOps.ask(
-          access,
-          actingOf(access, answer),
-          parseAsk(await readBody(request)),
-          now,
-        ),
+        DecisionsOps.ask(access, actingOf(access, answer), ask, now),
         201,
       );
     }
@@ -135,6 +133,9 @@ async function routeDecisions(
         base === null
           ? await can(access, "issues:write")
           : await can(access, "pulls:merge", { ref: "refs/heads/" + base });
+      // Handed on to an account: as an ask, someone who reads this repository, no organization.
+      if (typeof input.to === "number")
+        await mustReach(access, "to", [input.to], "people");
       return json(
         DecisionsOps.act(access, actingOf(access, answer), id(), input, now),
       );

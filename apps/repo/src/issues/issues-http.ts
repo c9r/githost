@@ -75,14 +75,16 @@ async function writer(
 }
 
 /**
- * Main's check of whom a write assigns or asks to review: each must be assignable here (never an
- * organization; one who writes, or a member who reads), as the Tenant judges it (POST /reach/roles
- * with `assignable`, 1; none when nobody is named). 422 naming those who aren't.
+ * Main's check of whom a write names: each must be someone the Tenant says it may name here (POST
+ * /reach/roles, 1; none when nobody is named). `assignable`, for assignees and reviewers: never an
+ * organization; one who writes, or a member who reads. `people`, for whom a decision asks: a
+ * person or an agent who reads this repository. 422 naming those who aren't.
  */
-async function mustAssign(
+async function mustReach(
   access: Repo.ContextAccess,
   field: string,
   ids: readonly Repo.AccountId[] | undefined,
+  only: "assignable" | "people",
 ): Promise<void> {
   if (ids === undefined || ids.length === 0) return;
   const { entity, ports } = access.context;
@@ -90,7 +92,7 @@ async function mustAssign(
   const answer = await ports.tenant.roles(entity.tenantId, {
     repos: [entity.repoId],
     accounts: asked,
-    assignable: true,
+    [only]: true,
   });
   const ok = new Set(answer.roles.map((r) => r.accountId));
   const refused = asked.filter((id) => !ok.has(id));
@@ -102,9 +104,18 @@ async function mustAssign(
         field +
         ": " +
         refused.map((id) => "account " + String(id)).join(", ") +
-        " cannot be assigned in this repository",
+        (only === "assignable"
+          ? " cannot be assigned in this repository"
+          : " isn't a person or agent who reads this repository"),
     });
 }
+
+/** Assignees and requested reviewers: mustReach's `assignable`. */
+const mustAssign = (
+  access: Repo.ContextAccess,
+  field: string,
+  ids: readonly Repo.AccountId[] | undefined,
+): Promise<void> => mustReach(access, field, ids, "assignable");
 
 /** The issues action, or the pulls one when `number` is a pull request's issue part. */
 function actionFor(
@@ -575,6 +586,7 @@ export {
   openedOf,
   writer,
   mustAssign,
+  mustReach,
   versionsOf,
   routeIssues,
 };

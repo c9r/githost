@@ -191,8 +191,12 @@ function roles(
   context: Tenant.Context,
   repos: readonly number[],
   accounts: readonly number[],
-  assignable = false,
+  only: { readonly assignable: boolean; readonly people: boolean } = {
+    assignable: false,
+    people: false,
+  },
 ): RolesAnswer {
+  const { assignable } = only;
   if (repos.length > MAX_ROLES_REPOS || accounts.length > MAX_ROLES_ACCOUNTS)
     refuse(
       422,
@@ -211,17 +215,21 @@ function roles(
         public: !assignable,
         direct: true,
       });
-      // Assignable as GET /reach/assignable lists them: no organization; a writer, or a member
-      // with any role here.
+      // An organization is never asked or assigned anything.
+      if (
+        (only.people || assignable) &&
+        DirectorySql.selectAccount(context.sql, accountId)?.kind ===
+          "Organization"
+      )
+        continue;
+      // Assignable as GET /reach/assignable lists them: a writer, or a member with any role here.
       if (
         assignable &&
-        (DirectorySql.selectAccount(context.sql, accountId)?.kind ===
-          "Organization" ||
-          !(
-            rank >= write ||
-            (rank > 0 &&
-              ReachSql.selectMember(context.sql, accountId) !== undefined)
-          ))
+        !(
+          rank >= write ||
+          (rank > 0 &&
+            ReachSql.selectMember(context.sql, accountId) !== undefined)
+        )
       )
         continue;
       const role = ReachSql.roleAt(rank);
