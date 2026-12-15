@@ -5,6 +5,7 @@
 // fork). Refs past the snapshot's first page come by `forks/copy-refs`, one page a step; a step
 // that meets a pack the fork doesn't list yet borrows it first, so every ref it writes has its
 // objects. No R2 object is copied.
+import type { Principal } from "@githost/lib/claims";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
@@ -224,7 +225,9 @@ async function lend(
       `this ${own} repository's objects can't be lent to a ${loan.visibility} one`,
     );
   // Only to someone who reads it here (the Tenant's role, 1; an agent's home grant, 1): a removed
-  // collaborator's fork, or a pull they opened, borrows nothing more from it.
+  // collaborator's fork, or a pull they opened, borrows nothing more from it. The caller, with the
+  // claims it presented (its token, grant version and chain); a pull's author read later, as its
+  // account stands, within what it opened the pull with.
   try {
     if (loan.caller !== null)
       await canAsCaller(access, loan.caller, "contents:read");
@@ -272,10 +275,13 @@ async function borrowedFor(
     return [];
   // The author offered the head to this repository's readers, and lends it only while they read it.
   return (
-    await headKeys(context, pull.headRepoId, null, {
-      accountId: issue.authorId,
-      ownerId: issue.authorOwnerId,
-    })
+    await headKeys(
+      context,
+      pull.headRepoId,
+      null,
+      { accountId: issue.authorId, ownerId: issue.authorOwnerId },
+      null,
+    )
   ).keys;
 }
 
@@ -283,13 +289,15 @@ async function borrowedFor(
  * Head repository `headRepoId`'s live keys, lent to this one for `reader` (a pull's author); 422
  * outside this network or once the reader can't read the head. `track`: the branch a pull is
  * opening from, which the head records for its pushes to tell this repository, and whose tip the
- * loan carries (`tip`, null when the head has no such branch).
+ * loan carries (`tip`, null when the head has no such branch). `caller`: the reader's own claims
+ * when the reader is this request's caller (opening a pull), so the head decides as them.
  */
 async function headKeys(
   context: Repo.Context,
   headRepoId: number,
   track: string | null,
   reader: Repo.Actor,
+  caller: Principal | null,
 ): Promise<Forks.Lent> {
   const networkId = ForksSql.selectNetwork(context.sql);
   const keys =
@@ -304,6 +312,7 @@ async function headKeys(
           networkId,
           track,
           reader,
+          caller,
         );
   if (keys === "unreadable")
     return invalid("head", "the pull's author can't read the head repository");
