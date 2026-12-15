@@ -45,12 +45,16 @@ function streamOf(v: unknown): Stream.Ref {
   return contract("stream must be {kind: 'repo', id, epoch?}");
 }
 
+/** A watch's id as the Repo names it (watches.ts WATCH_ID): a bad sender can't write odd keys. */
+const WATCH_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const isWatchId = (v: unknown): v is string => isStr(v) && WATCH_ID.test(v);
+
 /** The most globs a watch's copy carries (the Repo's cap is 10; this is the contract's). */
 const MAX_WATCH_PATHS = 20;
 
 /** A watch's copy, named by the stream's repository; null when it doesn't read as one. */
 function watchCopyOf(v: unknown, repoId: number): Inbox.WatchCopy | null {
-  if (!isObject(v) || v.repoId !== repoId || !isStr(v.watchId)) return null;
+  if (!isObject(v) || v.repoId !== repoId || !isWatchId(v.watchId)) return null;
   if (v.ref !== null && !isStr(v.ref)) return null;
   if (!isStrs(v.paths) || v.paths.length > MAX_WATCH_PATHS) return null;
   return { repoId, watchId: v.watchId, ref: v.ref, paths: v.paths };
@@ -72,7 +76,7 @@ function appliedOf(
     }
     case "inbox/watch-delete": {
       const w = e.watch;
-      return isObject(w) && w.repoId === repoId && isStr(w.watchId)
+      return isObject(w) && w.repoId === repoId && isWatchId(w.watchId)
         ? { kind: "watch-delete", watch: { repoId, watchId: w.watchId } }
         : null;
     }
@@ -104,12 +108,6 @@ function parseBatch(body: unknown): ParsedBatch {
   return { stream, events };
 }
 
-/**
- * `POST /replication/deliver`: apply the batch in one transaction. Events at or before the last
- * ack are acked again; a batch that starts past the next seq is answered `resendFrom`, and nothing
- * is applied. An event that isn't a delivery is refused and acked past, as the Tenant does. A newer
- * epoch starts over at seq 1; an older one is 410 `stream-superseded`.
- */
 /** One event's effect, in the batch's transaction. */
 function apply(context: Ctx.Context, applied: Applied, now: number): void {
   switch (applied.kind) {
@@ -125,6 +123,13 @@ function apply(context: Ctx.Context, applied: Applied, now: number): void {
   }
 }
 
+/**
+ * `POST /replication/deliver`: apply the batch in one transaction. Events at or before the last
+ * ack are acked again; a batch that starts past the next seq is answered `resendFrom`, and nothing
+ * is applied. An event that reads as none of a delivery, a watch's put or a watch's delete is refused and acked
+ * past, as the Tenant does. A newer
+ * epoch starts over at seq 1; an older one is 410 `stream-superseded`.
+ */
 function deliver(context: Ctx.Context, body: unknown): Stream.Answer {
   const batch = parseBatch(body);
   const now = context.ports.now();

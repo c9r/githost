@@ -750,11 +750,13 @@ class InboxDomain extends DurableObject<Env> {
     switch (key) {
       case "GET /watches": {
         const limit = limitParam(url, PAGE);
-        const watches = WatchesSql.list(
-          sql,
-          url.searchParams.get("cursor") ?? "",
-          limit,
-        );
+        const raw = url.searchParams.get("cursor");
+        const after =
+          raw === null || raw === ""
+            ? null
+            : (WatchesSql.cursorOf(raw) ??
+              contract("cursor is not one this list gave"));
+        const watches = WatchesSql.list(sql, after, limit);
         const last = watches.at(-1);
         const answer: Inbox.WatchesAnswer = {
           watches,

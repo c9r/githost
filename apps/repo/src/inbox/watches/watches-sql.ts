@@ -90,26 +90,34 @@ function deleteWatch(sql: SqlStorage, ref: Inbox.WatchCopyRef): void {
     .toArray();
 }
 
-/** A page by (repository, id), after the cursor `<repoId>:<watchId>` ("" from the start). */
+/** A page by (repository, id), after `after` (null: from the start; cursorOf reads the wire's). */
 function listWatches(
   sql: SqlStorage,
-  after: string,
+  after: Inbox.WatchCopyRef | null,
   limit: number,
 ): Inbox.Watch[] {
-  const colon = after.indexOf(":");
-  const repoId = colon < 0 ? -1 : Number(after.slice(0, colon));
-  const watchId = colon < 0 ? "" : after.slice(colon + 1);
   return sql
     .exec<WatchRow>(
       "SELECT " +
         COLUMNS +
         " FROM watches WHERE (repo_id, watch_id) > (?, ?) ORDER BY repo_id, watch_id LIMIT ?",
-      Number.isSafeInteger(repoId) ? repoId : -1,
-      watchId,
+      after?.repoId ?? -1,
+      after?.watchId ?? "",
       limit,
     )
     .toArray()
     .map(watchOf);
+}
+
+/** A `<repoId>:<watchId>` cursor as cursorAfter wrote it; undefined when it isn't one. */
+function cursorOf(cursor: string): Inbox.WatchCopyRef | undefined {
+  const m = /^(\d{1,15}):(.+)$/.exec(cursor);
+  if (m === null) return undefined;
+  const repoId = Number(m[1]);
+  const watchId = m[2] ?? "";
+  return Number.isSafeInteger(repoId) && watchId !== ""
+    ? { repoId, watchId }
+    : undefined;
 }
 
 /** The cursor that follows `w` in listWatches. */
@@ -130,6 +138,7 @@ function rangWatch(sql: SqlStorage, ref: Inbox.WatchCopyRef, at: number): void {
 
 export {
   cursorAfter,
+  cursorOf,
   deleteWatch as delete,
   listWatches as list,
   putWatch as put,
