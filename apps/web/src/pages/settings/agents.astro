@@ -3,7 +3,7 @@
 // (`?new=1`, then straight on to giving it a token), revoke (`?confirm=revoke&login=`), restore
 // (`?confirm=restore&login=`). An agent reaches nothing by itself: grant it a repository or add it
 // to a team. On /api/v3/user/agents (lib/agents.ts); the list and forms are AgentsPanel, shared
-// with an org's agents (/orgs/:org/agents). 404 while FEATURES.userAgents is off.
+// with an org's agents (/orgs/:org/agents).
 import AgentsPanel from "../../components/AgentsPanel.astro";
 import Button from "../../components/Button.astro";
 import Flash from "../../components/Flash.astro";
@@ -12,10 +12,8 @@ import SettingsLayout from "../../layouts/SettingsLayout.astro";
 import { agentsAction, listMyAgents } from "../../lib/agents";
 import { pageParam } from "../../lib/paging";
 import { settingsPath } from "../../lib/format";
-import { FEATURES } from "../../lib/nav";
 import { flash } from "../../lib/page";
 
-if (!FEATURES.userAgents) return Astro.rewrite("/404");
 const { api } = Astro.locals;
 const here = settingsPath("agents");
 const tokensFor = (login: string, q: Record<string, string> = {}) => `${settingsPath("tokens")}?${new URLSearchParams({ for: login, ...q })}`;

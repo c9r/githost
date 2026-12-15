@@ -1,9 +1,7 @@
 // Organizations, read through platform's GitHub-shaped API (GET /api/v3/orgs/:org, its members
-// and teams; projects/platform/MODEL.md §4). The UI's org pages are off (FEATURES.orgs in
-// lib/nav.ts) until those endpoints land; then this adapter is the only place that knows their
+// and teams; projects/platform/MODEL.md §4). This adapter is the only place that knows their
 // shapes. Each loader is one subrequest.
 import { ApiError, type Api } from "./api";
-import { FEATURES } from "./nav";
 import { paged, type Paged, type Tally } from "./paging";
 
 export interface Org {
@@ -34,13 +32,10 @@ type Json = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === "string" ? v : null);
 const num = (v: unknown) => (typeof v === "number" ? v : null);
 
-/** null when org pages are off, the org doesn't exist, the viewer may not read it (401/404, as
+/** null when the org doesn't exist, the viewer may not read it (401/404, as
  *  teams answer outsiders), or the API isn't there yet (501). */
-/** The flag as a flag: `FEATURES` is `as const`, but turning it off must still work here. */
-const orgsOn: boolean = FEATURES.orgs;
 
 async function get<T>(api: Api, path: string): Promise<T | null> {
-  if (!orgsOn) return null;
   try {
     return (await api.v3<T>(path)) ?? null;
   } catch (e) {
@@ -60,7 +55,6 @@ async function getPage<T>(
   page: number,
   perPage: number,
 ): Promise<Paged<T> | null> {
-  if (!orgsOn) return null;
   const sep = path.includes("?") ? "&" : "?";
   try {
     const { data, headers } = await api.v3read<T[] | null>(
@@ -134,7 +128,6 @@ export async function loadOrgMembers(
 export async function loadMyOrgs(
   api: Api,
 ): Promise<{ org: string; role: "owner" | "member" }[]> {
-  if (!orgsOn) return [];
   const list = (await api.myOrgs()) as Json[];
   return list.map((o) => ({
     org: str(o.org) ?? "?",
