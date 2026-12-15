@@ -3019,6 +3019,23 @@ async function main() {
     await ok("POST", "/api/repos", {
       body: { name: S, writers: [alice.name], readers: [rita.name, sara.name] },
     });
+    await check(
+      "search: nothing indexed asks no engine (2 subrequests: verify, the Repo DO), so no one Container takes every tenant's unindexed searches",
+      async () => {
+        const r = await call<Search>(
+          "GET",
+          `/api/v3/search/code?q=${encodeURIComponent(`zebra_unicorn repo:${S}`)}`,
+          { auth: bearer(alice) },
+        );
+        expect(r.status === 200, `status ${r.status} ${r.text}`);
+        eq(r.json.total_count, 0, "total_count");
+        eq(
+          Number(r.headers.get("x-githost-subrequests")),
+          2,
+          "subrequests (verify, Repo DO; no engine)",
+        );
+      },
+    );
     const sw = join(tmp, "search");
     await git(tmp, "init", "-q", "-b", "main", sw);
     writeFileSync(

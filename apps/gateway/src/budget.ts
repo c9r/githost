@@ -24,6 +24,7 @@ import {
   readsNamed,
 } from "./engine-auth";
 import { localSized } from "./engine-size";
+import { NOT_STARTED } from "./container-start";
 import { EngineNotUp } from "./engine-up";
 import { BodyTooLarge, isStrict, MAX_OUTGOING_BODY } from "./limits";
 
@@ -120,9 +121,17 @@ export async function engineFetch(
   init = { ...init, headers, ...(body !== undefined ? { body } : {}) };
   let res: Response;
   if (ns !== undefined) {
-    res = await ns
-      .get(ns.idFromName(named ?? "default"))
-      .fetch(new Request(url, init));
+    // Each repository has its own engine; a call that names none would share one Container
+    // across every tenant (notebooks/choke-points.md), so it's a bug, not a fallback.
+    if (named === undefined || named === "")
+      throw new Error(
+        `engineFetch: no repository named for ${new URL(url).pathname}`,
+      );
+    res = await ns.get(ns.idFromName(named)).fetch(new Request(url, init));
+    // Its Container couldn't start (container-start.ts readyOrRefused): EngineNotUp, which every
+    // front answers as a 503 with Retry-After.
+    if (res.status === 503 && res.headers.get(NOT_STARTED) !== null)
+      throw new EngineNotUp(`${named}'s container`, (await res.text()).trim());
   } else {
     const b = budgets.get(env) ?? als.getStore();
     b?.spend(`engine ${new URL(url).pathname}`);
