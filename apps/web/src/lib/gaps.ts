@@ -161,13 +161,6 @@ export const GAPS = {
     meanwhile: "an agent's row says when it was created",
     closes: "plat-git (the owner's Tenant, for a page of agent ids)",
   },
-  "members-by-login": {
-    missing:
-      "an org's members paged in login order (the Tenant pages them by account id)",
-    meanwhile: "each page of 50 is sorted by login on its own",
-    closes:
-      "plat-git (the directory's members of an org, by login, with a login cursor)",
-  },
   "decision-pusher": {
     missing:
       "who pushed the commit that set a decision file's `decided:` (DecisionFacts carries only its author)",
@@ -210,13 +203,6 @@ export const GAPS = {
     meanwhile:
       "a maintainer's Access page says the teams are there, not which; People, with its sources, teams and login paging, is the Tenant's own",
     closes: "plat-git (Tenant.repoTeams for a repository's maintainers)",
-  },
-  "token-repo-check": {
-    missing:
-      "which of a list of repositories the viewer can read, in one bounded read (to check a token's typed names)",
-    meanwhile:
-      "a token lists at most 8 repositories by name, each read as the viewer may see it",
-    closes: "plat-git (a batched visibility read on repo's reads)",
   },
   "repo-row-facts": {
     missing:
