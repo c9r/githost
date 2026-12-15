@@ -2,5 +2,11 @@
   "extends": ["astro/tsconfigs/strict", "../../tsconfig.base.json"],
   "include": [".astro/types.d.ts", "**/*"],
   "exclude": ["dist", "test", "src/sw", ".cloudflare"],
-  "compilerOptions": { "jsx": "react-jsx", "jsxImportSource": "react", "types": [] }
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "react",
+    "types": [],
+    // auth's and repo's contracts import with .ts extensions, as the backend skill writes them.
+    "allowImportingTsExtensions": true
+  }
 }
