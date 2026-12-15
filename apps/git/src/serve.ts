@@ -337,10 +337,14 @@ async function identify(
 ): Promise<Caller | Response> {
   const credential = basicCredential(req);
   const ip = req.headers.get("cf-connecting-ip") ?? "unknown";
+  // Shed with a challenge, not a 429: git asks anonymously first on every command and sends its
+  // credentials only when challenged, so a 429 here would refuse authenticated git (a CI box, many
+  // agents behind one address) for its probes. A client with credentials answers the challenge,
+  // charged to its own bucket; one without sees the repository as private, which is all it learns.
   if (credential === null)
     return (await deps.admitAnonymous(ip))
       ? { kind: "anonymous" }
-      : tooMany(60);
+      : challenge();
   const cached = await deps.cachedSeal(credential);
   if (cached !== undefined)
     return { kind: "credential", credential, seal: cached };
