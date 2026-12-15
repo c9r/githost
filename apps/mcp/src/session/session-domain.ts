@@ -21,7 +21,8 @@ import {
   requireService,
   type Principal,
 } from "@githost/lib/claims";
-import { HttpError, toHttpErrorResponse } from "@githost/lib/http-error";
+import { HttpError } from "@githost/lib/http-error";
+import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { applyAspectMigrations } from "@githost/lib/migrate";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
@@ -93,7 +94,11 @@ async function callerOf(
     SESSION_ACCEPT,
   );
   const { acting } = service;
-  if (acting.kind !== "on" || acting.claims.kind === "runner")
+  if (
+    acting.kind !== "on" ||
+    acting.claims.kind === "runner" ||
+    acting.claims.kind === "job"
+  )
     throw new HttpError({
       status: 403,
       type: "service-refused",

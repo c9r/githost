@@ -15,7 +15,7 @@ import {
   type Principal,
 } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
-import type { DomainStub } from "@githost/lib/domain-fetch";
+import type { DomainStreamStub } from "@githost/lib/domain-fetch-stream";
 import { HttpError } from "@githost/lib/http-error";
 import {
   TEST_PRINCIPAL_KEYS,
@@ -88,13 +88,16 @@ function respond(answer: Answer): Response {
   );
 }
 
-/** A stub answering through `responder`, recording into `sent`. */
+/**
+ * A stub answering through `responder`, recording into `sent`. Typed as Workers types a binding, so
+ * it stands for auth's (a DomainStreamStub) as for repo's (a DomainStub).
+ */
 function fakeStub(
   to: string,
   name: string,
   sent: Sent[],
   responder: (s: Sent) => Answer | Promise<Answer>,
-): DomainStub {
+): DomainStreamStub {
   return {
     async fetch(input: string, init?: RequestInit): Promise<Response> {
       const s = sentOf(to, name, input, init);
@@ -133,6 +136,7 @@ const PERSON: Principal = {
   chain: [],
   token: null,
   session: null,
+  grantVersion: null,
 };
 const AGENT: Principal = {
   kind: "agent",
@@ -142,6 +146,7 @@ const AGENT: Principal = {
   chain: [101],
   token: null,
   session: null,
+  grantVersion: 0,
 };
 
 /** A token in auth's format (credential.ts): kind letter, 43 random characters, version, account id. */
@@ -343,7 +348,11 @@ async function claimAt(
   if (opened === undefined || opened.claims.kind !== "service")
     throw new Error("not a service claim");
   const { acting } = opened.claims;
-  if (acting.kind !== "on" || acting.claims.kind === "runner")
+  if (
+    acting.kind !== "on" ||
+    acting.claims.kind === "runner" ||
+    acting.claims.kind === "job"
+  )
     throw new Error("not on a principal's seal");
   return { iss: opened.iss, purpose: opened.claims.purpose, on: acting.claims };
 }

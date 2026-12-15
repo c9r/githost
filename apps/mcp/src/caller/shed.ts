@@ -4,36 +4,13 @@
 // AnonLimiter, before auth is asked, so random credentials never escape shedding and never cost auth
 // a verify once the address is over. A refused credential has been charged to the address already.
 // Only a credential with a cached seal is charged to its own key on the CredentialLimiter.
+// The address key is lib's (client-ip), the one every front uses.
+import { addressKey } from "@githost/lib/client-ip";
 import type { Limiter } from "../cloudflare.ts";
 
 /** The limiters' periods, seconds (config/resources.ts): a refusal's Retry-After. */
 const ANON_PERIOD_S = 60;
 const CREDENTIAL_PERIOD_S = 10;
-
-/**
- * An address as the anonymous limit counts it: IPv4 whole, IPv6 by its /64. The same key web's
- * shed uses (apps/web/src/lib/services/identity.ts), so the one AnonLimiter namespace counts one
- * address once across the fronts.
- */
-function addressKey(ip: string | null): string {
-  if (ip === null || ip === "") return "anon:unknown";
-  if (!ip.includes(":")) return "anon:" + ip;
-  // Expand `::` so the first four groups are the /64.
-  const [head = "", tail = ""] = ip.toLowerCase().split("::");
-  const h = head === "" ? [] : head.split(":");
-  const t = tail === "" ? [] : tail.split(":");
-  const groups = ip.includes("::")
-    ? [...h, ...Array<string>(8 - h.length - t.length).fill("0"), ...t]
-    : h;
-  return (
-    "anon:" +
-    groups
-      .slice(0, 4)
-      .map((g) => g.replace(/^0+(?=.)/, ""))
-      .join(":") +
-    "::/64"
-  );
-}
 
 /**
  * Charge `key` once on `limiter`: whether it's still under. A limiter that fails lets the request
@@ -64,10 +41,4 @@ async function chargeCredential(
   return await charge(limiter, "cred:" + sealKey);
 }
 
-export {
-  ANON_PERIOD_S,
-  CREDENTIAL_PERIOD_S,
-  addressKey,
-  chargeAddress,
-  chargeCredential,
-};
+export { ANON_PERIOD_S, CREDENTIAL_PERIOD_S, chargeAddress, chargeCredential };

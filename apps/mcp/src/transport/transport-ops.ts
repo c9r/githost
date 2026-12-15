@@ -9,7 +9,8 @@
 //
 // Subrequests: the limiter, auth (≤), the session (≤), the tool's bound, and on grant-stale one
 // verify and one retried call (routes.ts MCP_FIXED_CALLS).
-import { isNamed, statusOf } from "@githost/lib/domain-fetch";
+import { statusOf } from "@githost/lib/domain-fetch";
+import { HttpError } from "@githost/lib/http-error";
 import type { Meter } from "@githost/lib/ratelimit";
 import {
   authenticate,
@@ -214,27 +215,14 @@ async function initialize(call: McpCall): Promise<Response> {
   return answer;
 }
 
-/** A Domain's refusal, as its client threw it. */
-interface DomainRefusal {
-  readonly status: number;
-  readonly type: string | undefined;
-  readonly message: string;
-}
-
 /**
- * The refusal an error carries, matched by its name and fields rather than its class: repo's
- * clients throw their own copy of HttpError until repo moves onto lib's (lib's domain-fetch says
- * why errors are matched this way).
+ * The refusal a Domain's client threw: lib's HttpError, which repo's and auth's clients both build
+ * from the answer (fromHttpErrorResponse), with a status in 400–599. Anything else is a bug.
  */
-function refusalOf(error: unknown): DomainRefusal | undefined {
-  const status = statusOf(error);
-  if (status === undefined || !isNamed(error, "HttpError")) return undefined;
-  const type: unknown = "type" in error ? error.type : undefined;
-  return {
-    status,
-    type: typeof type === "string" ? type : undefined,
-    message: error.message,
-  };
+function refusalOf(error: unknown): HttpError | undefined {
+  return error instanceof HttpError && statusOf(error) !== undefined
+    ? error
+    : undefined;
 }
 
 /** A Domain's 401 that says the seal's grant version is older than the agent's grant. */

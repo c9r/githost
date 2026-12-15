@@ -9,6 +9,7 @@
     "types": [
       "@cloudflare/vitest-plugin/types",
       "@githost/lib/runtime",
+      "@githost/lib/runtime-modules",
       "@githost/lib/vitest-globals"
     ],
     "noEmit": true
@@ -16,7 +17,6 @@
   "include": [
     ".",
     "../src",
-    "../../gateway/src/runtime-modules.d.ts",
     "../../../packages/lib/src/sql.d.ts"
   ],
   "exclude": ["../src/views"]
