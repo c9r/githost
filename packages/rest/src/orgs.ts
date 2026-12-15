@@ -5,12 +5,15 @@
 import { getAccount } from "@githost/auth/account-client";
 import {
   accountsByIds,
+  accountsByLogins,
   isAgentId,
   type DirectoryAccount,
 } from "@githost/directory/read";
 import {
   orgListShape,
+  orgMembershipShape,
   orgShape,
+  teamMembershipShape,
   teamShape,
   type OrgStanding,
 } from "@githost/github-shapes/orgs";
@@ -20,11 +23,13 @@ import {
   get as getTenant,
   members as tenantMembers,
   membersWhich,
+  teamMembers as tenantTeamMembers,
+  teamNamed,
   teams as tenantTeams,
   viewSources,
 } from "@githost/repo/tenant";
 import type { Deps } from "./deps.ts";
-import { namesOf, notFound, orgNamed } from "./names.ts";
+import { namesOf, notFound, orgNamed, signedIn } from "./names.ts";
 import {
   cursorOf,
   emptyPage,
@@ -43,6 +48,11 @@ export const BOUNDS = {
   orgMembers: 4,
   orgTeams: 3,
   userOrgs: 2,
+  orgMember: 2,
+  orgMembership: 2,
+  orgTeam: 3,
+  orgTeamMembers: 5,
+  orgTeamMembership: 3,
 } as const;
 
 /**
@@ -230,4 +240,196 @@ export async function userOrgs(
     next:
       ids.length > limit && last !== undefined ? cursorOf("id", last) : null,
   };
+}
+
+// ---- one member, one team (members only, as the gateway's v3-orgs.ts needMember) ----
+
+/** A team slug as the Tenant keeps them (its teamOf); anything else names no team. */
+const TEAM_SLUG = /^[a-z0-9][a-z0-9-]{0,99}$/;
+
+/**
+ * The org and the person asked about, in one directory query, and of the signed-in caller and that
+ * person which are the org's members (one Tenant membersWhich): 404 unless the caller is one, as
+ * the gateway's needMember answered, and for no such org; `person` undefined when the login names
+ * no user or agent. Anonymous callers are refused 401 before any call. 2 calls.
+ */
+async function memberAsking(
+  deps: Deps,
+  orgLogin: string,
+  login: string,
+): Promise<{
+  readonly org: DirectoryAccount;
+  readonly person: DirectoryAccount | undefined;
+  readonly role: "owner" | "member" | null;
+}> {
+  const viewer = signedIn(deps);
+  const found = await accountsByLogins(deps.directory, [orgLogin, login]);
+  const org = found.get(orgLogin.toLowerCase());
+  if (org?.type !== "Organization") throw notFound();
+  const asked = found.get(login.toLowerCase());
+  const person = asked?.type === "Organization" ? undefined : asked;
+  const ids = [viewer.accountId];
+  if (person !== undefined && person.id !== viewer.accountId)
+    ids.push(person.id);
+  const which = await membersWhich(deps.tenant, { tenantId: org.id }, { ids });
+  const roleOf = (id: number) =>
+    which.owners.includes(id)
+      ? "owner"
+      : which.members.includes(id)
+        ? "member"
+        : null;
+  if (roleOf(viewer.accountId) === null) throw notFound();
+  return {
+    org,
+    person,
+    role: person === undefined ? null : roleOf(person.id),
+  };
+}
+
+/**
+ * `GET /orgs/:org/members/:username`: true when they're a member (api answers 204), 404 when
+ * not; members ask, anyone else 404, anonymous 401. Calls: memberAsking (2).
+ */
+export async function orgMember(
+  deps: Deps,
+  orgLogin: string,
+  login: string,
+): Promise<true> {
+  const { role } = await memberAsking(deps, orgLogin, login);
+  if (role === null) throw notFound();
+  return true;
+}
+
+/**
+ * `GET /orgs/:org/memberships/:username`: their membership, `admin` for an owner; 404 for one who
+ * isn't a member. Members ask, anyone else 404, anonymous 401. Calls: memberAsking (2).
+ */
+export async function orgMembership(
+  deps: Deps,
+  orgLogin: string,
+  login: string,
+) {
+  const { org, person, role } = await memberAsking(deps, orgLogin, login);
+  if (person === undefined || role === null) throw notFound();
+  return orgMembershipShape(deps.origin, org, shapeOf(person), role);
+}
+
+/** A directory account as the shapes name it. */
+const shapeOf = (a: DirectoryAccount) => ({
+  id: a.id,
+  login: a.login,
+  type: a.type,
+});
+
+/**
+ * The org, once the signed-in caller is its member (404 otherwise, and for no such org; 401
+ * anonymous), and the team `slug` names there with, given `accountId`, whether that account is on
+ * it (404 for no such team). The Tenant's by-slug read refuses a non-member too. Calls: directory
+ * accountByLogin, Tenant membersWhich, Tenant teamNamed (3).
+ */
+async function teamAsking(
+  deps: Deps,
+  orgLogin: string,
+  slug: string,
+  accountId?: number,
+) {
+  signedIn(deps);
+  if (!TEAM_SLUG.test(slug)) throw notFound();
+  const org = await orgNamed(deps, orgLogin);
+  if (!(await standing(deps, org)).member) throw notFound();
+  const named = await teamNamed(
+    deps.tenant,
+    { tenantId: org.id },
+    slug,
+    accountId,
+  );
+  return { org, ...named };
+}
+
+/** A Tenant team as teamShape takes it. */
+const teamOf = (t: {
+  readonly teamId: number;
+  readonly slug: string;
+  readonly name: string;
+  readonly members: number;
+}) => ({ id: t.teamId, slug: t.slug, name: t.name, members: t.members });
+
+/**
+ * `GET /orgs/:org/teams/:team_slug`: the team, members only (others 404, anonymous 401). Calls:
+ * teamAsking (3).
+ */
+export async function orgTeam(deps: Deps, orgLogin: string, slug: string) {
+  const { org, team } = await teamAsking(deps, orgLogin, slug);
+  return teamShape(deps.origin, org, teamOf(team));
+}
+
+/**
+ * `GET /orgs/:org/teams/:team_slug/members`: the team's members by id, members only (others
+ * 404, anonymous 401). Calls: teamAsking (3), Tenant teamMembers, then the directory batch of
+ * the page's names (5).
+ */
+export async function orgTeamMembers(
+  deps: Deps,
+  orgLogin: string,
+  slug: string,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof simpleUser>>> {
+  const limit = limitOf(q);
+  const after = idKeyOf(q);
+  const { org, team } = await teamAsking(deps, orgLogin, slug);
+  const answer = await tenantTeamMembers(
+    deps.tenant,
+    { tenantId: org.id },
+    team.teamId,
+    { after, limit },
+  );
+  const { accounts } = await namesOf(deps, [], answer.accountIds);
+  const items: ReturnType<typeof simpleUser>[] = [];
+  for (const id of answer.accountIds) {
+    const a = accounts.get(id);
+    if (a !== undefined) items.push(simpleUser(deps.origin, a));
+  }
+  return {
+    items,
+    next: answer.next === null ? null : cursorOf("id", answer.next),
+  };
+}
+
+/**
+ * `GET /orgs/:org/teams/:team_slug/memberships/:username`: their team membership (always
+ * `member`, `active`, as the gateway's), 404 when they aren't on the team or there's no such user.
+ * Members only (others 404, anonymous 401). Calls: directory accountsByLogins, Tenant
+ * membersWhich, Tenant teamNamed with the account (3).
+ */
+export async function orgTeamMembership(
+  deps: Deps,
+  orgLogin: string,
+  slug: string,
+  login: string,
+) {
+  const viewer = signedIn(deps);
+  if (!TEAM_SLUG.test(slug)) throw notFound();
+  const found = await accountsByLogins(deps.directory, [orgLogin, login]);
+  const org = found.get(orgLogin.toLowerCase());
+  if (org?.type !== "Organization") throw notFound();
+  const which = await membersWhich(
+    deps.tenant,
+    { tenantId: org.id },
+    { ids: [viewer.accountId] },
+  );
+  if (
+    !which.owners.includes(viewer.accountId) &&
+    !which.members.includes(viewer.accountId)
+  )
+    throw notFound();
+  const person = found.get(login.toLowerCase());
+  if (person === undefined || person.type === "Organization") throw notFound();
+  const { onTeam } = await teamNamed(
+    deps.tenant,
+    { tenantId: org.id },
+    slug,
+    person.id,
+  );
+  if (onTeam !== true) throw notFound();
+  return teamMembershipShape(deps.origin, org.login, slug, person.login);
 }
