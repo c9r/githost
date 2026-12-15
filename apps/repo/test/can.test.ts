@@ -5,6 +5,7 @@
 import { actOf } from "./fixtures/acts.ts";
 import * as Acts from "../src/acts/acts.ts";
 import { runInDurableObject } from "cloudflare:test";
+import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
@@ -17,7 +18,7 @@ import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import { MIGRATED } from "../src/protection/protection.ts";
 import type * as Protection from "../src/protection/protection.ts";
 import type { Action } from "../src/repo/actions.ts";
-import { can, type Params } from "../src/repo/can.ts";
+import { allows, can, type Params } from "../src/repo/can.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
@@ -25,6 +26,7 @@ import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
+import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 
 const OWNER = 11;
 const PERSON = 22;
@@ -94,6 +96,27 @@ let n = 0;
 
 /** A fresh repository, then can() inside it with the case's Tenant answer and protection rows. */
 async function decide(c: Case): Promise<Outcome> {
+  return (await decideCounted(c, "can")).outcome;
+}
+
+/** The Tenant calls a decision made: `/reach/role` at the owner's, `/reach/grants` at a home. */
+interface Counted {
+  readonly outcome: Outcome;
+  readonly role: number;
+  readonly grants: number[];
+}
+
+/**
+ * decide(), by can() or allows() (whose outcome's role is "allowed"), counting the Tenant calls.
+ * The agent's home answers its grant at version `c.reach.grantVersion` (0 without one), or none.
+ */
+async function decideCounted(
+  c: Case,
+  by: "can" | "allows",
+  visibility: "public" | "private" = "public",
+  more: readonly Action[] = [],
+): Promise<Counted> {
+  const calls = { role: 0, grants: [] as number[] };
   const name = "can-" + String(n++);
   const stub = env.RepoDomain.getByName(name) as DurableObjectStub<RepoDomain>;
   const seal = await testSeal({
@@ -112,7 +135,7 @@ async function decide(c: Case): Promise<Outcome> {
       ownerId: OWNER,
       tenantId: OWNER,
       name,
-      visibility: "public",
+      visibility,
     }),
   });
   expect(made.status).toBe(201);
@@ -135,9 +158,28 @@ async function decide(c: Case): Promise<Outcome> {
             : { ...home, version: c.reach?.grantVersion ?? 0 },
       };
       const ports: Repo.Ports = {
+        beacon: NO_BEACON,
+        forks: unusedForks,
         runner: NO_RUNNER,
         tenant: {
-          role: async () => answer,
+          role: async () => {
+            calls.role++;
+            return answer;
+          },
+          grant: async (homeId, accountId) => {
+            calls.grants.push(homeId);
+            if (home === undefined)
+              throw new HttpError({
+                status: 404,
+                type: "not-found",
+                message: "no grant",
+              });
+            return {
+              accountId,
+              version: c.reach?.grantVersion ?? 0,
+              grant: home,
+            };
+          },
           reserve: async () => ({ ok: true, reservationId: "r" }),
           admitCi: () => Promise.resolve({ ok: true as const }),
           settle: async () => {},
@@ -179,17 +221,35 @@ async function decide(c: Case): Promise<Outcome> {
       const built = instance.initContext();
       if (built === undefined) throw new Error("not constructed");
       const context = { ...built, ports };
-      try {
-        const a = await can(
-          { context, claims: c.claims, iss: "auth" },
-          c.action,
-          c.params,
-        );
-        return { ok: true, role: a.role, bypass: a.bypass };
-      } catch (error) {
-        if (!(error instanceof HttpError)) throw error;
-        return { ok: false, status: error.status, type: error.type ?? "" };
+      const outcome = async (): Promise<Outcome> => {
+        try {
+          const ctx = { context, claims: c.claims, iss: "auth" as const };
+          if (by === "allows") {
+            await allows(ctx, c.action, c.params);
+            return { ok: true, role: "allowed", bypass: null };
+          }
+          const a = await can(ctx, c.action, c.params);
+          return { ok: true, role: a.role, bypass: a.bypass };
+        } catch (error) {
+          if (!(error instanceof HttpError)) throw error;
+          return { ok: false, status: error.status, type: error.type ?? "" };
+        }
+      };
+      let last = await outcome();
+      // Later requests to the same object, by the same caller (can()): the Tenant calls add up.
+      for (const action of more) {
+        try {
+          const a = await can(
+            { context, claims: c.claims, iss: "auth" },
+            action,
+          );
+          last = { ok: true, role: a.role, bypass: a.bypass };
+        } catch (error) {
+          if (!(error instanceof HttpError)) throw error;
+          last = { ok: false, status: error.status, type: error.type ?? "" };
+        }
       }
+      return { outcome: last, ...calls };
     },
   );
 }
@@ -574,9 +634,12 @@ describe("can: path grants", () => {
           teams: [],
         });
         const ports = (answer: Reach.RoleAnswer): Repo.Ports => ({
+          beacon: NO_BEACON,
+          forks: unusedForks,
           runner: NO_RUNNER,
           tenant: {
             role: async () => answer,
+            grant: () => Promise.reject(new Error("no grant reads here")),
             reserve: async () => ({ ok: true, reservationId: "r" }),
             admitCi: () => Promise.resolve({ ok: true as const }),
             settle: async () => {},
@@ -649,5 +712,135 @@ describe("can: path grants", () => {
     expect(verdicts.hooksNeeded).toBe(true);
     expect(verdicts.hooks).toBe(false);
     expect(verdicts.elsewhere).toBe(true);
+  });
+});
+
+describe("allows(): a public repository's reads don't pass through its owner's Tenant", () => {
+  const ok = { ok: true, role: "allowed", bypass: null };
+  it("a signed-in stranger's read asks no Tenant; can() still asks the owner's for the role", async () => {
+    const gate = await decideCounted(
+      { claims: person(PERSON), action: "contents:read" },
+      "allows",
+    );
+    expect(gate).toEqual({ outcome: ok, role: 0, grants: [] });
+    const exact = await decideCounted(
+      { claims: person(PERSON), action: "contents:read", reach: writer },
+      "can",
+    );
+    expect(exact).toEqual({
+      outcome: { ok: true, role: "write", bypass: null },
+      role: 1,
+      grants: [],
+    });
+  });
+
+  it("an agent's read asks only its own home for its grant: one call, never the owner's Tenant", async () => {
+    const r = await decideCounted(
+      {
+        claims: agent(grant({ scopes: { contents: "read" } })),
+        action: "contents:read",
+        reach: { grantVersion: 1 },
+      },
+      "allows",
+    );
+    expect(r).toEqual({ outcome: ok, role: 0, grants: [AGENT_OWNER] });
+  });
+
+  it("the agent's grant still bounds it there: stale, missing, outside its repos or scopes", async () => {
+    const stale = await decideCounted(
+      {
+        claims: agent(grant()),
+        action: "contents:read",
+        reach: { grantVersion: 2 },
+      },
+      "allows",
+    );
+    expect(stale.outcome).toEqual(refused(401, "grant-stale"));
+    const none = await decideCounted(
+      { claims: agent(), action: "contents:read" },
+      "allows",
+    );
+    expect(none.outcome).toEqual(refused(403, "no-grant"));
+    const elsewhere = await decideCounted(
+      {
+        claims: agent(grant({ repos: [999] })),
+        action: "contents:read",
+        reach: { grantVersion: 1 },
+      },
+      "allows",
+    );
+    expect(elsewhere.outcome).toEqual(refused(404, "not-found"));
+    const unscoped = await decideCounted(
+      {
+        claims: agent(grant({ scopes: { issues: "read" } })),
+        action: "contents:read",
+        reach: { grantVersion: 1 },
+      },
+      "allows",
+    );
+    expect(unscoped.outcome).toEqual(refused(403, "forbidden"));
+  });
+
+  it("what the floor doesn't give still asks the owner's Tenant: a write, and any private read", async () => {
+    const write = await decideCounted(
+      { claims: person(PERSON), action: "contents:write", reach: writer },
+      "allows",
+    );
+    expect([write.outcome.ok, write.role]).toEqual([true, 1]);
+    const hidden = await decideCounted(
+      { claims: person(PERSON), action: "contents:read" },
+      "allows",
+      "private",
+    );
+    expect([hidden.outcome, hidden.role]).toEqual([
+      refused(404, "not-found"),
+      1,
+    ]);
+  });
+});
+
+describe("can(): the owner's Tenant's answer is held for a minute for reads, never for writes", () => {
+  it("a member's reads ask once; each write asks; a read after a write uses the write's answer", async () => {
+    const r = await decideCounted(
+      { claims: person(PERSON), action: "contents:read", reach: writer },
+      "can",
+      "private",
+      [
+        "contents:read",
+        "pulls:read",
+        "contents:write",
+        "contents:write",
+        "issues:read",
+      ],
+    );
+    expect(r.outcome).toEqual({ ok: true, role: "write", bypass: null });
+    // read (asks), read, read (held), write (asks), write (asks), read (held: the last write's).
+    expect(r.role).toBe(3);
+  });
+
+  it("an agent's reads are held too, while its seal names no newer grant than the answer", async () => {
+    const r = await decideCounted(
+      {
+        claims: agent(grant({ scopes: { contents: "read" } })),
+        action: "contents:read",
+        reach: { ...writer, grantVersion: 1 },
+      },
+      "can",
+      "private",
+      ["contents:read"],
+    );
+    expect([r.outcome.ok, r.role]).toEqual([true, 1]);
+    const newer = await decideCounted(
+      {
+        claims: agent(grant({ scopes: { contents: "read" } }), AGENT_OWNER, 2),
+        action: "contents:read",
+        reach: { ...writer, grantVersion: 1 },
+      },
+      "can",
+      "private",
+      ["contents:read"],
+    );
+    // The seal names version 2, the answer 1: each read asks again.
+    expect(newer.role).toBe(2);
   });
 });

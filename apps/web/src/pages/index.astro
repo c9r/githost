@@ -10,7 +10,6 @@ import CloneUrl from "../components/CloneUrl.astro";
 import Steps from "../components/Steps.astro";
 import Step from "../components/Step.astro";
 import { AGENT_WORDS, CLONE_AS_AGENT } from "../lib/start";
-import { viewerCan } from "../lib/can";
 import Icon from "../components/Icon.astro";
 import Badge from "../components/Badge.astro";
 import StateLabel from "../components/StateLabel.astro";
@@ -19,79 +18,64 @@ import Who from "../components/Who.astro";
 import Session from "../components/Session.astro";
 import IdentityMark from "../components/IdentityMark.astro";
 import Layout from "../layouts/Layout.astro";
-import type { AskedDecisions, EventPage, GitEvent, IndexedReview, Kind } from "../lib/api";
+import type { AskedDecisions, GitEvent, Kind } from "../lib/api";
+import { HOME_PULLS, firstRunOf, readHome, type HomeRow } from "../lib/home/read";
 import { accountPath, commitPath, plural, pullPath, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
 import { queueRef, tally } from "../lib/feed";
-import { FEED_MARK, flash } from "../lib/page";
-import { decisionPath } from "../lib/record";
-import { listMyAgents } from "../lib/agents";
+import { flash } from "../lib/page";
+import { leftOut } from "../lib/reviews/read";
 
-const { api, me } = Astro.locals;
+const { me, services } = Astro.locals;
 const note = flash(Astro.url);
 
-// One call: the cross-repository review index, longest waiting first, capped.
-const CAP = 30;
-const page = await api.reviewIndex({ state: "open,approved", order: "waiting", limit: CAP });
-const pending = page.pulls;
-// Mergeability and size are kept current on write: checked when a pull request's head moves and
-// again when its base does (pulls/mergeable.ts), so the index row has them and this page checks
-// nothing. "unknown" is a check still pending: shown as "Checking", never placed as if clean;
-// "error" is one that failed on its last try, which says so (opening it checks again).
-type Row = IndexedReview;
-const rows: Row[] = pending;
-const roleOf = new Map(pending.map((r) => [r.repo, r.role]));
+// On the merged reads (lib/home/read.ts): the open pull requests across every repository the
+// viewer reads, longest waiting first and capped; the feed's newest page; and the viewer's
+// feed marker. The people and repositories they name come in one directory batch each; the first
+// few conflicting pull requests' paths from their merge boxes.
+const home = await readHome(services);
+const rows: HomeRow[] = [...home.rows];
+type Row = HomeRow;
 
-const canDecide = (r: Row) => !!me && r.author !== me.name && (me.admin || me.kind === "admin" || viewerCan({ role: roleOf.get(r.repo) ?? null }, "pulls:review"));
-const myVerdict = (r: Row) => [...r.verdicts].reverse().find((v) => v.by === me?.name && v.revision === r.revision)?.verdict;
-const size = (r: Row) => r.size && { files: r.size.files, adds: r.size.additions, dels: r.size.deletions };
+const canDecide = (r: Row) => !!me && r.author !== me.name && (me.admin || me.kind === "admin" || r.canReview);
+const myVerdict = (r: Row) => r.myVerdict;
+const size = (r: Row) => r.size;
 
 // A draft is its author's until marked ready, conflicts and all: it sits in its own group below, never
 // among conflicts to rebase, ready to merge or asking for review (its waitingOn says author).
-const drafts = rows.filter((r) => r.draft === true);
-const blocked = rows.filter((r) => r.draft !== true && r.mergeable === "conflict");
+const drafts = rows.filter((r) => r.draft);
+const conflicting = rows.filter((r) => !r.draft && r.mergeable === "conflict");
+// Every one is listed; the first CONFLICTS_LISTED name their paths (one merge box each), the rest
+// say their files aren't listed, as a row without them always has.
+const blocked = conflicting;
 // A failing required check blocks the merge whatever the verdicts.
 const failingRequired = (r: Row) => r.checks?.failing.filter((c) => c.required) ?? [];
 const merges = (r: Row) => r.mergeable === "clean" || r.mergeable === "fast-forward";
-const ready = rows.filter((r) => r.draft !== true && merges(r) && failingRequired(r).length === 0 && r.state === "approved" && myVerdict(r) === "approve" && canDecide(r));
-// Whose move is it? The repository stores it with each review (`waitingOn`, docs/API.md):
-// "author" when changes were requested or a reviewer spoke since the last push. Those wait
-// on their author, not on a verdict. No extra call: the index row carries it.
+const ready = rows.filter((r) => !r.draft && merges(r) && failingRequired(r).length === 0 && r.state === "approved" && myVerdict(r) === "approve" && canDecide(r));
+// Whose move is it? The repository keeps it with each pull request (`waitingOn`): "author" when
+// changes were requested or a reviewer spoke since the last push. Those wait on their author, not
+// on a verdict. No extra call: the row carries it.
 const onAuthorsMove = (r: Row) => r.waitingOn?.kind === "author" || failingRequired(r).length > 0;
-const undecided = rows.filter((r) => r.draft !== true && r.mergeable !== "conflict" && !ready.includes(r) && myVerdict(r) !== "reject");
+const undecided = rows.filter((r) => !r.draft && r.mergeable !== "conflict" && !ready.includes(r) && myVerdict(r) !== "reject");
 const awaiting = undecided.filter((r) => !onAuthorsMove(r));
 const onAuthor = undecided.filter(onAuthorsMove);
-const truncated = page.cursor !== null;
-const motion = blocked.length + onAuthor.length + drafts.length;
+const truncated = home.truncated;
+const motion = conflicting.length + onAuthor.length + drafts.length;
 
-// Since you last looked: the person's own read marker (FEED_MARK), kept server-side so a phone and a
-// laptop share one place. PUT with at 0 reads it without moving it (markers only move forward); a
-// marker at 0 is one never set. The feed is the newest 500, those after the marker shown; with no
-// marker, the newest 200.
-const empty: EventPage = { events: [], cursor: "" };
-const FEED_LAST = 500;
-// Decisions asked of the viewer, in every repository they read, oldest asked first (docs/api/record.md
-// "Decisions asked of you"): one call, beside the feed's.
-const ASKED = 10;
-const noAsks: AskedDecisions = { items: [], total: 0 };
-const [recent, seen, asked] = await Promise.all([
-  api.events({ last: FEED_LAST }).catch(() => empty),
-  me !== null
-    ? api
-        .mark(FEED_MARK, 0)
-        .then((p) => (p === null ? undefined : Date.parse(p)))
-        .then((at) => (at !== undefined && at > 0 ? at : undefined))
-        .catch((e): undefined => (console.warn("feed mark:", e instanceof Error ? e.message : e), undefined))
-    : Promise.resolve(undefined),
-  me !== null
-    ? api.decisionsAsked({ per_page: ASKED }).catch((e): AskedDecisions => (console.warn("decisions asked:", e instanceof Error ? e.message : e), noAsks))
-    : Promise.resolve(noAsks),
-]);
-const feed: EventPage = { ...recent, events: seen !== undefined ? recent.events.filter((e) => e.at > seen) : recent.events.slice(-200) };
+// Since you last looked: the person's own read marker (FEED_MARK), kept in their Inbox so a phone
+// and a laptop share one place; a marker never set is undefined. The feed is the newest page, those
+// after the marker shown; with no marker, all of it.
+// Decisions asked of the viewer, in every repository they read, oldest asked first.
+const asked: AskedDecisions = home.asked;
+const seen = home.seen;
+const recent = { events: [...home.events] };
+const feed = { events: seen !== undefined ? recent.events.filter((e) => e.at > seen) : recent.events };
 const newest = Math.max(0, ...recent.events.map((e) => e.at));
-// The feed reads the newest 500: when the marker is older than all of them, more happened since
+// The feed reads its newest page: when the marker is older than all of it, more happened since
 // than was read, so each tally is a lower bound ("12+ pushes"), never a wrong exact number.
-const oldest = Math.min(...recent.events.map((e) => e.at));
-const cut = seen !== undefined && recent.events.length >= FEED_LAST && oldest > seen;
+// Measured on the page as read, before rows Home doesn't count were left out. The feed reads its
+// newest HOME_EVENTS (gap feed-depth: main read 500 since the marker, 200 without one).
+const cut = seen !== undefined && home.feedMore && home.oldest !== null && home.oldest > seen;
+
 const byAgent = new Map<string, { kind: string; events: GitEvent[] }>();
 for (const e of feed.events) {
   // The merge queue's temporary branches move on the enqueuer's behalf, not as their pushes;
@@ -108,13 +92,13 @@ function latestLink(e: GitEvent) {
   if (!/^0+$/.test(e.new)) return { href: commitPath(e.repo, e.new), text: refName(e.ref), pushed: true };
   return null;
 }
-// Provenance on the feed's rows (docs/api/record.md "Provenance"): whom each agent acts for, and the
-// sessions its pushes named. 0 calls: the rows already carry them.
+// Whom each agent acts for: its owner, from the directory (the built-in acceptance org says
+// nothing), for the agents the feed and the pull requests name. 0 calls: the rows carry it.
 type Prov = { on_behalf_of?: { login: string } | null; session?: string | null; sessions?: (string | { url: string })[] | null };
 const prov = (e: GitEvent) => e as GitEvent & Prov;
 const ownerOf = new Map<string, string>();
-// The built-in acceptance org owns every agent the battery makes: saying so tells no one anything.
 for (const e of feed.events) { const o = prov(e).on_behalf_of?.login; if (o && o !== "acceptance") ownerOf.set(e.agent, o); }
+for (const r of rows) if (r.authorOwner !== undefined && r.authorOwner !== "") ownerOf.set(r.author, r.authorOwner);
 const sessionOf = (events: GitEvent[]) => {
   for (const e of [...events].sort((a, b) => b.at - a.at)) { const p = prov(e); const last = p.sessions?.at(-1); const u = p.session ?? (typeof last === "string" ? last : last?.url); if (u) return u; }
   return null;
@@ -137,7 +121,8 @@ const summary = [...byAgent].map(([agent, g]) => {
   };
 }).sort((a, b) => b.last - a.last);
 const back = "/";
-const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conflicts?.length ? ` in ${r.conflicts.join(", ")}` : ""}. Please rebase onto ${refName(r.target)} and push a new revision.`;
+const conflictWords = (r: Row) => r.conflicts !== null && r.conflicts.length > 0 ? `${r.conflicts.join(", ")}${r.conflictCount > r.conflicts.length ? ` and ${r.conflictCount - r.conflicts.length} more` : ""}` : null;
+const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${conflictWords(r) !== null ? ` in ${conflictWords(r)}` : ""}. Please rebase onto ${refName(r.target)} and push a new revision.`;
 const pushes = feed.events.filter((e) => e.type === "ref.updated" && e.agent !== me?.name && !queueRef(e.ref)).length;
 // The lede says the page in the headings' own words: "7 agents active, 39 pushes. 5 open questions, 2 ready to merge."
 const activity =
@@ -162,14 +147,14 @@ const fresh = summary.length === 0 && seen === undefined;
 // Waiting on you: a decision asked of you, or a pull request you can review (one in a public
 // repository you only read isn't).
 const quiet = me !== null && asked.total === 0 && !rows.some(canDecide);
-const [repoList, agentList] = quiet ? await Promise.all([api.repos().catch(() => null), listMyAgents(api).catch(() => null)]) : [null, null];
-const firstRun = quiet && repoList !== null && !repoList.some((r) => r.role !== "reader") && agentList?.items.length === 0;
+const firstRun = quiet && me !== null && (await firstRunOf(services, me)) === true;
 const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.name ?? "<you>"}/<repository>.git`;
 ---
 <Layout title="Home" section="home">
   <header class="ov-head">
     <h1>Home</h1>
     {!firstRun && !(fresh && asks.length === 0) && <p class="ov-lede">{lede}</p>}
+    {!firstRun && leftOut(home.omitted) !== null && <p class="hint">{leftOut(home.omitted)}</p>}
   </header>
   {note && <div class:list={["notice", note.kind, "flash"]} role={note.kind === "bad" ? "alert" : "status"} tabindex="-1" data-focus-on-load><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
   {firstRun ? (
@@ -235,7 +220,7 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
         <section aria-labelledby="motion-h" class="ov-sec">
           <div class="sec-head"><h2 id="motion-h">In progress</h2></div>
           <div class="sheet">
-            {blocked.length > 0 && (
+            {conflicting.length > 0 && (
               <section aria-labelledby="blocked-h" class="sheet-group">
                 <h3 id="blocked-h" class="sheet-group-h">Has conflicts</h3>
                 <ul class="sheet-rows">
@@ -245,7 +230,7 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
                       <div class="item-main">
                         <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
                         <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a></span></p>
-                        <p class="ov-why ink-links">Conflicts in <span class="mono">{r.conflicts?.length ? r.conflicts.join(", ") : "files not listed"}</span></p>
+                        <p class="ov-why ink-links">Conflicts in <span class="mono">{conflictWords(r) ?? "files not listed"}</span></p>
                       </div>
                       <form method="post" action={reviewPath(r.repo, r.id)} class="item-act">
                         <input type="hidden" name="action" value="comment" /><input type="hidden" name="return" value={back} /><input type="hidden" name="title" value={r.title} />
@@ -308,16 +293,16 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
           <ul class="sheet-stack" aria-label="Decisions asked of you">
             {asked.items.map((d) => (
               <li class="sheet padded ov-card">
-                <a class="item-title" href={decisionPath(d.repo, d.path)}>{d.title}</a>
-                <p class="meta-line">{d.asked_by !== null ? <>Asked by <Who name={d.asked_by.login ?? d.asked_by.name} link={d.asked_by.login !== null} size={16} /> · <Time at={Date.parse(d.asked_by.at)} /></> : <>Updated <Time at={Date.parse(d.updated)} /></>}</p>
+                <a class="item-title" href={d.page}>{d.title}</a>
+                <p class="meta-line">{d.asked_by !== null ? <>Asked by <Who name={d.asked_by.login ?? d.asked_by.name} kind={d.asked_by.kind} forWhom={d.asked_by.owner} link={d.asked_by.login !== null} size={16} /> · <Time at={Date.parse(d.asked_by.at)} /></> : <>Updated <Time at={Date.parse(d.updated)} /></>}</p>
                 <p class="meta-line">in <a href={repoPath(d.repo)}>{d.repo}</a>{d.project !== "" && <> · <span class="mono">{d.project}</span></>}</p>
                 {d.options.length > 0 && <p class="ov-why">{d.options.join(" or ")}{d.recommend !== null && <span class="muted"> · recommends {d.recommend}</span>}</p>}
-                <a class="btn btn-sm ov-card-act" href={decisionPath(d.repo, d.path)}>Decide<span class="sr-only"> {d.title}</span></a>
+                <a class="btn btn-sm ov-card-act" href={d.page}>Decide<span class="sr-only"> {d.title}</span></a>
               </li>
             ))}
           </ul>
         )}
-        {asked.total > asked.items.length && <p class="hint">Showing the {asked.items.length} decisions asked longest ago, of {asked.total}.</p>}
+        {asked.total > asked.items.length && <p class="hint">Showing the {plural(asked.items.length, "decision")} asked longest ago, of {asked.total}.</p>}
         {awaiting.length === 0 ? (
           asked.items.length === 0 && (rows.length === 0
             ? <Blankslate icon="inbox" title="Nothing waiting on you">Questions agents ask you, and their pull requests waiting for your review, show here.</Blankslate>
@@ -340,7 +325,7 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
             ); })}
           </ul>
         )}
-        {truncated && <p class="hint">Showing the {CAP} least recently updated. <a href={pullsPath()}>See all pull requests</a>.</p>}
+        {truncated && <p class="hint">Showing the {HOME_PULLS} least recently updated. <a href={pullsPath()}>See all pull requests</a>.</p>}
       </section>
 
       {ready.length > 0 && (

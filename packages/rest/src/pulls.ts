@@ -13,6 +13,7 @@ import {
 } from "@githost/github-shapes/pulls";
 import type { Account } from "@githost/github-shapes/users";
 import { mergePull as merge } from "@githost/repo/merge-client";
+import { branchTip } from "@githost/repo/refs-client";
 import { enqueue, readQueue } from "@githost/repo/merge-queue-client";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import {
@@ -23,6 +24,8 @@ import {
   listLineComments,
   open as openPull,
   submitReview,
+  type WireLineComment,
+  type WireReview,
 } from "@githost/repo/pulls-client";
 import type * as Pulls from "@githost/repo/pulls";
 import type { Deps } from "./deps.ts";
@@ -32,8 +35,8 @@ import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
-  createPull: 3,
-  listPulls: 3,
+  createPull: 5,
+  listPulls: 4,
   getPull: 3,
   editPull: 3,
   mergePull: 2,
@@ -55,18 +58,39 @@ export interface PullCreateBody {
   readonly body?: unknown;
   readonly draft?: unknown;
   readonly maintainer_can_modify?: unknown;
+  /** GitHub's `head_repo`: the fork holding the head, `owner/name`, when its name isn't the base's. */
+  readonly head_repo?: unknown;
 }
 
 /**
- * A head as GitHub names it: `branch`, or `owner:branch` for the repository's own owner. A fork's
- * head needs its tip read from the fork's object, which this doesn't do yet: refused, not guessed.
+ * Where a head is, as GitHub names it: `branch` or `owner:branch` in the repository itself, or
+ * `owner:branch` in that owner's fork (named as the base unless `head_repo` says otherwise). Undefined
+ * `owner` and `repo`: the base's own repository.
  */
-function headRef(head: string, owner: string): string {
+function headOf(
+  head: string,
+  headRepo: unknown,
+  base: DirectoryRepo,
+): { readonly ref: string; readonly owner?: string; readonly repo?: string } {
+  if (headRepo !== undefined && typeof headRepo !== "string")
+    throw invalid("head_repo must be owner/name");
   const colon = head.indexOf(":");
-  if (colon < 0) return head;
-  if (head.slice(0, colon).toLowerCase() !== owner.toLowerCase())
-    throw invalid("a head in another repository isn't supported yet");
-  return head.slice(colon + 1);
+  const ref = colon < 0 ? head : head.slice(colon + 1);
+  if (ref === "") throw invalid("head is required");
+  if (headRepo !== undefined) {
+    const slash = headRepo.indexOf("/");
+    if (slash <= 0 || slash === headRepo.length - 1)
+      throw invalid("head_repo must be owner/name");
+    return {
+      ref,
+      owner: headRepo.slice(0, slash),
+      repo: headRepo.slice(slash + 1),
+    };
+  }
+  if (colon < 0) return { ref };
+  const owner = head.slice(0, colon);
+  if (owner.toLowerCase() === base.owner.toLowerCase()) return { ref };
+  return { ref, owner, repo: base.name };
 }
 
 /** The ids a pull's shape names: its author, assignees, reviewers, and who merged or closed it. */
@@ -83,9 +107,10 @@ function accountIdsOf(p: Pulls.Stored): number[] {
 }
 
 /**
- * `POST /repos/:owner/:repo/pulls`: a pull request from a branch of this repository. Calls:
- * directory repoByName (1), the Repo's POST /pulls on the caller's seal (1), then the names in
- * one directory batch (1).
+ * `POST /repos/:owner/:repo/pulls`: a pull request from a branch of this repository, or of a fork
+ * in its network (`owner:branch`, `head_repo`). Calls: directory repoByName (1); for a fork's head,
+ * its row (1) and its tip from its refs (1); the Repo's POST /pulls on the caller's seal (1), which
+ * refuses a fork outside the network (422); then the names in one directory batch (1).
  */
 export async function createPull(
   deps: Deps,
@@ -114,15 +139,32 @@ export async function createPull(
     throw invalid("maintainer_can_modify must be a boolean");
   const d = await repoByName(deps.directory, owner, name);
   if (d === undefined) throw notFound();
+  const at = headOf(body.head, body.head_repo, d);
+  let head: Pulls.Create["head"] = { ref: at.ref, repoId: d.id };
+  if (at.owner !== undefined && at.repo !== undefined) {
+    // A fork's head: its repository, then its tip from its own refs (the base's object can't read
+    // another's). The base's Repo refuses a repository outside its network (422).
+    const fork = await repoByName(deps.directory, at.owner, at.repo);
+    if (fork === undefined)
+      throw invalid("head: no repository " + at.owner + "/" + at.repo);
+    if (fork.id !== d.id) {
+      const oid = await branchTip(deps.collab, fork.id, at.ref);
+      if (oid === undefined)
+        throw invalid(
+          "head: no branch " + at.ref + " in " + at.owner + "/" + at.repo,
+        );
+      head = { ref: at.ref, repoId: fork.id, oid };
+    }
+  }
   const stored = await openPull(deps.collab, d.id, {
     title: body.title,
     body: typeof body.body === "string" ? body.body : undefined,
-    head: { ref: headRef(body.head, d.owner), repoId: d.id },
+    head,
     base: { ref: body.base, repoId: d.id },
     draft: body.draft,
     maintainerCanModify: body.maintainer_can_modify,
   });
-  const names = await namesOf(deps, [], accountIdsOf(stored));
+  const names = await namesOf(deps, forkIdsOf(d, stored), accountIdsOf(stored));
   // A pull just opened has no auto-merge and no place in a queue; the shape reads neither else.
   return pullOf(deps, d, names, stored);
 }
@@ -199,8 +241,9 @@ const pick = <T extends string>(
 ): T | undefined => oneOf<T>(v === undefined ? {} : { [key]: v }, key, values);
 
 /**
- * `GET /repos/:owner/:repo/pulls`: a page of pull requests, newest first unless asked. Calls:
- * directory repoByName (1), the Repo's GET /pulls (1), the page's names in one batch (1).
+ * `GET /repos/:owner/:repo/pulls`: a page of pull requests, newest first unless asked; `head` as
+ * `branch` or a fork's `owner:branch`. Calls: directory repoByName (1), a fork head's repository
+ * (≤1), the Repo's GET /pulls (1), the page's names in one batch (1).
  */
 export async function listPulls(
   deps: Deps,
@@ -215,12 +258,21 @@ export async function listPulls(
   const limit = limitOf(q);
   const cursor = keyOf(q, "pulls");
   const d = await repoNamed(deps, owner, name);
+  let head: { readonly repoId: number; readonly ref: string } | undefined;
+  if (f.head !== undefined) {
+    const at = headOf(f.head, undefined, d);
+    if (at.owner === undefined || at.repo === undefined)
+      head = { repoId: d.id, ref: at.ref };
+    else {
+      // A fork's head: its repository by the owner named (1). None there: no pull has it.
+      const fork = await repoByName(deps.directory, at.owner, at.repo);
+      if (fork === undefined) return { items: [], next: null };
+      head = { repoId: fork.id, ref: at.ref };
+    }
+  }
   const list = await listStored(deps.collab, d.id, {
     state,
-    head:
-      f.head === undefined
-        ? undefined
-        : { repoId: d.id, ref: headRef(f.head, d.owner) },
+    head,
     base: f.base,
     sort,
     direction,
@@ -305,7 +357,7 @@ export async function mergePull(
 }
 
 /** A line comment as GitHub's review and comment bodies give it. `field` names it in a refusal. */
-function lineCommentOf(c: unknown, field: string): Pulls.ReviewCommentCreate {
+function lineCommentOf(c: unknown, field: string): WireLineComment {
   if (typeof c !== "object" || c === null || Array.isArray(c))
     throw invalid(field + " must be an object");
   const b: Body = { ...c };
@@ -347,7 +399,7 @@ export async function createReview(
   const comments = (Array.isArray(raw) ? raw : []).map((c: unknown, i) =>
     lineCommentOf(c, "comments[" + String(i) + "]"),
   );
-  const review: Pulls.ReviewCreate = {
+  const review: WireReview = {
     event: oneOf(b, "event", [
       "APPROVE",
       "REQUEST_CHANGES",
@@ -408,7 +460,7 @@ export async function createReviewComment(
 }
 
 /** A reply: its body, and the comment it answers; Repo puts it on that comment's line. */
-function replyOf(b: Body, inReplyTo: number): Pulls.ReviewCommentCreate {
+function replyOf(b: Body, inReplyTo: number): WireLineComment {
   const body = text(b, "body");
   if (body === undefined) throw invalid("body is required");
   return { path: "", line: 1, body, inReplyTo };
@@ -434,7 +486,7 @@ async function commentAs(
   owner: string,
   name: string,
   number: number,
-  comment: Pulls.ReviewCommentCreate,
+  comment: WireLineComment,
 ) {
   const d = await repoNamed(deps, owner, name);
   const m = await commentOnLine(deps.collab, d.id, number, comment);

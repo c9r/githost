@@ -1,8 +1,10 @@
 ---
 // Repository settings, access: direct collaborators (people and agents), each with a role and,
-// for writers, the refs their pushes are limited to (`ref_patterns`: the agent scoping), and the
-// teams granted it. Repository admins (viewerCan "members:admin") add, change and remove;
-// maintainers see it read-only. Removal goes through Confirm. lib/access.ts knows the API.
+// for writers, the refs their pushes are limited to (the agent scoping), the invitations waiting
+// on people, and the teams granted it. Repository admins (viewerCan "members:admin") add, change
+// and remove; removal goes through Confirm. On the owner's Tenant with the viewer's seal
+// (lib/repo/access.ts). The repository's teams are its admins' to read for now (gap repo-people):
+// a maintainer sees the rest.
 import { accountPath, profilePath, repoParam, repoSettingsPath } from "../../../../lib/format";
 import Button from "../../../../components/Button.astro";
 import InvitedRow from "../../../../components/InvitedRow.astro";
@@ -12,28 +14,31 @@ import Icon from "../../../../components/Icon.astro";
 import IdentityMark from "../../../../components/IdentityMark.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
-import { ApiError } from "../../../../lib/api";
+import { HttpError } from "@githost/lib/http-error";
 import { viewerCan } from "../../../../lib/can";
-import { load, flash } from "../../../../lib/page";
-import { PERMISSIONS, fullName, listCollaborators, listRepoTeams, parsePatterns, permissionLabel, refLimitWords, removeCollaborator, removeRepoTeam, setCollaborator, setRepoTeam, toPermission, type Permission } from "../../../../lib/access";
-import { loadMyOrgs, loadOrgTeams } from "../../../../lib/orgs";
+import { flash } from "../../../../lib/page";
+import { PERMISSIONS, parsePatterns, permissionLabel, refLimitWords, toPermission, type Permission } from "../../../../lib/access";
+import { accessView, cancelInvitation, grantAccess, grantTeam, removeAccess, removeTeam } from "../../../../lib/repo/access";
+import { repoPage } from "../../../../lib/repo/page";
+import { peopleKey } from "../../../../lib/repo/people";
 import Count from "../../../../components/Count.astro";
 import Pagination from "../../../../components/Pagination.astro";
-import { pageParam, withParam } from "../../../../lib/paging";
+import { atLeast, exactly, keyAt, keyLinks, keyQuery } from "../../../../lib/paging";
 
-const name = repoParam(Astro.params);
-const { api } = Astro.locals;
-const repo = await load(Astro, () => api.repo(name));
-if (repo instanceof Response) return repo;
+const found = await repoPage(Astro, repoParam(Astro.params));
+if (found instanceof Response) return found;
+const { services } = Astro.locals;
+const repo = found.detail;
+const name = repo.name;
 if (!viewerCan(repo, "settings:write")) return Astro.rewrite("/404");
 const manage = viewerCan(repo, "members:admin");
 const here = repoSettingsPath(name, "access");
-// Each list pages on its own; where you are in each is kept through Change…, Remove… and posts.
-const keep: Record<string, string> = Object.fromEntries(["page", "teams_page"].filter((k) => pageParam(Astro.url, k) > 1).map((k) => [k, String(pageParam(Astro.url, k))]));
+// The direct grants page by login (the Tenant's cursor); where you are is kept through Change…, Remove… and posts.
+const at = keyAt(Astro.url, peopleKey);
+const keep: Record<string, string> = keyQuery(at);
 const withQ = (q: Record<string, string>) => `${here}?${new URLSearchParams({ ...keep, ...q })}`;
 const back = Object.keys(keep).length > 0 ? `${here}?${new URLSearchParams(keep)}` : here;
-const owner = fullName(name).split("/")[0]!;
-const ownsOrg = manage && (await loadMyOrgs(api)).some((o) => o.org === owner && o.role === "owner");
+const owner = repo.owner ?? name.slice(0, name.indexOf("/"));
 
 let formError: string | null = null;
 let failed = "";
@@ -50,49 +55,47 @@ if (Astro.request.method === "POST" && manage) {
     if (action === "add" || action === "change") {
       if (!login) formError = "Name the user or agent.";
       else {
-        const how = await setCollaborator(api, name, login, permission, parsePatterns(patterns));
-        if (how === "invited") return Astro.redirect(withQ({ done: `${login} is invited as ${permissionLabel(permission)}. They can reach the repository once they accept.` }), 303);
+        const limits = parsePatterns(patterns);
+        const how = await grantAccess(services, found, login, permission, limits, action === "change");
+        // An invitation carries no ref limits: they're set with Change once the person accepts.
+        if (how === "invited") return Astro.redirect(withQ({ done: `${login} is invited as ${permissionLabel(permission)}. They can reach the repository once they accept.${limits !== null ? " Limit their pushes with Change… once they have." : ""}` }), 303);
         return Astro.redirect(withQ({ done: action === "add" ? `${login} can now reach the repository as ${permissionLabel(permission)}.` : `${login} is now ${permissionLabel(permission)}.` }), 303);
       }
     } else if (action === "cancel-invite") {
-      await api.v3send("DELETE", `/repos/${fullName(name).split("/").map(encodeURIComponent).join("/")}/invitations/${Number(form.get("id"))}`);
+      await cancelInvitation(services, found, Number(form.get("id")));
       return Astro.redirect(withQ({ done: `${login}'s invitation is canceled.` }), 303);
     } else if (action === "remove") {
-      await removeCollaborator(api, name, login);
+      await removeAccess(services, found, login);
       return Astro.redirect(withQ({ done: `${login} no longer has direct access.` }), 303);
     } else if (action === "add-team") {
       const team = String(form.get("team") ?? "");
-      await setRepoTeam(api, name, team, permission);
+      await grantTeam(services, found, team, permission);
       return Astro.redirect(withQ({ done: `The ${team} team now has ${permissionLabel(permission)}.` }), 303);
     } else if (action === "remove-team") {
       const team = String(form.get("team") ?? "");
-      await removeRepoTeam(api, name, team);
+      await removeTeam(services, found, team);
       return Astro.redirect(withQ({ done: `The ${team} team no longer has access.` }), 303);
     }
   } catch (e) {
-    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
     if (action === "add" || action === "change") formError = `That didn't work: ${e.message}.`;
     else return Astro.redirect(withQ({ failed: `That didn't work: ${e.message}.` }), 303);
   }
 }
 
 const order: Record<Permission, number> = { admin: 0, maintain: 1, push: 2, triage: 3, pull: 4 };
-/** A pending invitation (H6): GitHub's shape, plus our expires_at. */
-interface Invite { id: number; invitee: { login: string; type: string }; inviter: { login: string }; permissions: string; created_at: string; expires_at?: string }
-const TO_PERMISSION: Record<string, Permission> = { read: "pull", triage: "triage", write: "push", maintain: "maintain", admin: "admin" };
-// Pending invitations only to those who manage access (one call, the first 100; past that the count says so).
-const [collabPage, teamPage, invites] = await Promise.all([
-  listCollaborators(api, name, pageParam(Astro.url)),
-  listRepoTeams(api, name, pageParam(Astro.url, "teams_page")),
-  manage ? api.v3<Invite[]>(`/repos/${fullName(name).split("/").map(encodeURIComponent).join("/")}/invitations?per_page=100`).catch((): Invite[] => []) : Promise.resolve([] as Invite[]),
-]);
-// By login, as the API pages them: a page sorted by role would reorder across pages.
-const collaborators = collabPage.items;
-const teams = teamPage.items;
+const view = await accessView(services, found, at.after);
+// By login, as the Tenant pages them: a page sorted by role would reorder across pages.
+const collaborators = view.collaborators;
+const invites = view.invites;
+const teams = view.teams;
 // The add-a-team menu: the org's first 100 teams as suggestions; past them, any team's name typed.
-const orgTeamPage = ownsOrg ? await loadOrgTeams(api, owner, 1, 100) : null;
-const orgTeams = (orgTeamPage?.items ?? []).filter((t) => !teams.some((g) => g.slug === t.slug));
-const orgTeamsMore = orgTeamPage !== null && orgTeamPage.next !== null;
+// Teams are an org's: a person's repository has none to add.
+const ownsOrg = manage && view.orgOwner;
+const orgTeams = view.orgTeams ?? [];
+const orgTeamsMore = view.orgTeamsMore;
+const links = keyLinks(Astro.url, at, view.next);
+const directCount = at.after === null && view.next === null ? exactly(collaborators.length) : atLeast(collaborators.length + (view.next === null ? 0 : 1));
 
 const q = Astro.url.searchParams;
 const editing = manage ? collaborators.find((c) => c.login === (formError && failed === "change" ? typed.login : q.get("edit"))) : undefined;
@@ -105,7 +108,7 @@ const values = editing && !formError ? { login: editing.login, permission: editi
 const note = flash(Astro.url);
 const writes = (p: Permission) => order[p] <= order.push;
 ---
-<SettingsLayout title="Access" repo={{ name, detail: repo }} current="access">
+<SettingsLayout title="Access" repo={{ name, detail: repo, openPulls: found.openPulls }} current="access">
   <PageHeader title="Access" description="Who can access this repository and what each can do. A writer can be limited to some branches, which keeps an agent on its own.">
     {manage && formFor === undefined && <Button slot="actions" variant="primary" href={`${withQ({ add: "1" })}#grant`}>Add users or agents</Button>}
   </PageHeader>
@@ -153,7 +156,7 @@ const writes = (p: Permission) => order[p] <= order.push;
     <section aria-labelledby="direct-h" class="set-sec">
       <div class="set-head">
         <h2 id="direct-h">Users and agents</h2>
-        <p class="set-count"><Count n={collabPage.total} /> with direct access</p>
+        <p class="set-count"><Count n={directCount} why="Counted to this page: the rest are on the pages after it" /> with direct access</p>
       </div>
       <div class="set-sheet">
         {collaborators.length === 0 ? (
@@ -199,30 +202,35 @@ const writes = (p: Permission) => order[p] <= order.push;
           </ul>
         )}
       </div>
-        <Pagination label="Pages of users and agents" page={collabPage.page} last={collabPage.last} next={collabPage.next} href={(n) => withParam(Astro.url, "page", n, "direct-h")} />
+        <Pagination label="Pages of users and agents" previous={links.previous} following={links.next} />
     </section>
 
     {invites.length > 0 && (
       <section aria-labelledby="invited-h" class="set-sec">
         <div class="set-head">
           <h2 id="invited-h">Invited</h2>
-          <p class="set-count">{invites.length >= 100 ? "100 shown of more waiting to accept: cancel some to see the rest" : invites.length === 1 ? "1 waiting to accept" : `${invites.length} waiting to accept`}</p>
+          <p class="set-count">{view.invitesMore ? `${invites.length} shown of more waiting to accept: cancel some to see the rest` : invites.length === 1 ? "1 waiting to accept" : `${invites.length} waiting to accept`}</p>
         </div>
         <div class="set-sheet">
           <ul class="set-rows" aria-labelledby="invited-h">
             {invites.map((i) => (
-              <InvitedRow login={i.invitee.login} kind={i.invitee.type} role={permissionLabel(TO_PERMISSION[i.permissions] ?? "push")} inviter={i.inviter.login} created={Date.parse(i.created_at)} expires={i.expires_at ? Date.parse(i.expires_at) : null} cancelHref={`${withQ({ confirm: "cancel-invite", id: String(i.id) })}#cancel-invite`} confirming={canceling === i} action={here} id={i.id} />
+              <InvitedRow login={i.login} kind={i.type} role={permissionLabel(i.permission)} inviter={i.inviter} created={i.createdAt} expires={i.expiresAt} cancelHref={`${withQ({ confirm: "cancel-invite", id: String(i.id) })}#cancel-invite`} confirming={canceling === i} action={here} id={i.id} />
             ))}
           </ul>
         </div>
       </section>
     )}
 
-    {(teams.length > 0 || ownsOrg) && (
+    {view.hidden ? view.orgTeams !== null && (
+      <section aria-labelledby="teams-h" class="set-sec">
+        <div class="set-head"><h2 id="teams-h">Teams</h2></div>
+        <div class="set-sheet"><p class="set-empty">For now, only the repository's administrators see which of {owner}'s teams have been granted it.</p></div>
+      </section>
+    ) : (teams.length > 0 || ownsOrg) && (
       <section aria-labelledby="teams-h" class="set-sec">
         <div class="set-head">
           <h2 id="teams-h">Teams</h2>
-          {teams.length > 0 && <p class="set-count"><Count n={teamPage.total} one="team" /></p>}
+          {teams.length > 0 && <p class="set-count"><Count n={exactly(teams.length)} one="team" /></p>}
         </div>
         <div class="set-sheet">
           {teams.length === 0 ? (
@@ -236,7 +244,7 @@ const writes = (p: Permission) => order[p] <= order.push;
                       <span class="set-icon" aria-hidden="true"><Icon name="people" /></span>
                       <div class="set-row-main">
                         <p class="set-row-h"><span class="set-name">{t.name}</span> <span class="set-kind">team</span></p>
-                        <p class="set-row-d"><span class="ac-perm">{permissionLabel(t.permission)}</span> · {PERMISSIONS.find((p) => p.key === t.permission)?.hint}</p>
+                        <p class="set-row-d"><span class="ac-perm">{permissionLabel(t.permission)}</span> · {writes(t.permission) ? "pushes to any branch" : PERMISSIONS.find((p) => p.key === t.permission)?.hint}</p>
                       </div>
                     </div>
                     {ownsOrg && removingTeam !== t && <div class="set-row-side"><Button size="sm" href={`${withQ({ confirm: "remove-team", team: t.slug })}#remove-team`} aria-label={`Remove the ${t.name} team`}>Remove…</Button></div>}
@@ -273,7 +281,6 @@ const writes = (p: Permission) => order[p] <= order.push;
             </form>
           )}
         </div>
-        <Pagination label="Pages of teams" page={teamPage.page} last={teamPage.last} next={teamPage.next} href={(n) => withParam(Astro.url, "teams_page", n, "teams-h")} />
       </section>
     )}
   </div>

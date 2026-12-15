@@ -25,16 +25,39 @@ const CEILING: readonly string[] = [
   "kept-tips",
   // main's reach line, which came with the sync from main (2026-12-15).
   "comment-reach",
+  // web-collab's, approved by platform-lead (2026-12-15).
+  "decision-pusher",
   // Added with platform-lead's approval (2026-12-14), for web-home's pages.
-  "issue-search",
+  "issue-search-body",
+  "issue-search-reach",
+  "org-description",
+  "feed-payloads",
+  "feed-depth",
   "code-search",
   "search-ranking",
-  "recent-repos",
+  "pull-checks",
   "cross-repo-titles",
   "milestone-search",
+  "pull-suggestions",
+  "pending-comments",
+  "queue-pulls",
+  "ci-log-download",
+  "ci-run-actor",
+  "ci-run-count",
+  "ci-live",
   // web-account's, approved by platform-lead (2026-12-15).
   "agent-activity",
   "members-by-login",
+  "invitation-agent-owner",
+  "repo-people",
+  "token-repo-check",
+  "repo-row-facts",
+  // plat-web's, for design-head's dates on the commit page; asked of platform-lead (2026-12-15).
+  "commit-push-ref",
+  "watch-purge",
+  "deleted-by",
+  // web-collab's, with platform-lead's OK (2026-12-15): until collab-port's commentsTotal.
+  "issue-comment-total",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
@@ -51,7 +74,9 @@ function used(): Set<string> {
   const ids = new Set<string>();
   for (const f of sources(SRC)) {
     if (f.endsWith(join("lib", "gaps.ts"))) continue;
-    for (const m of readFileSync(f, "utf8").matchAll(/\bgap\(\s*"([^"]+)"/g))
+    for (const m of readFileSync(f, "utf8").matchAll(
+      /\bgap(?:<[^"]*?>)?\(\s*"([^"]+)"/g,
+    ))
       ids.add(m[1]!);
   }
   return ids;

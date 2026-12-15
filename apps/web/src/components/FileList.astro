@@ -64,7 +64,7 @@ const where = path === "" ? refName(ref) : `${path} at ${refName(ref)}`;
           ) : ((c) => c === null ? <><span class="last-msg"></span><span class="last-at"></span></> : (
             <>
               <span class="last-msg"><a href={commitPath(repo, c.oid)} title={headline(c)}>{headline(c)}</a></span>
-              <span class="last-at"><Time at={c.pushedBy?.at ?? c.author.at} /></span>
+              <span class="last-at"><Time at={c.committer.at} /></span>
             </>
           ))(lastOf(e.name))}
         </li>

@@ -1,9 +1,12 @@
 // The pulls aspect's ops and storage over real DO SQL: opening (shared numbers), reviews and the
 // decision, stale approvals on a push, pending reviews, threads, waiting-on, merging, and undo.
 import { describe, expect, it } from "vitest";
+import migration0006 from "../migrations/pulls/0006-verdicts.sql";
+import migration0007 from "../migrations/pulls/0007-thread-count.sql";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
+import * as PullsParse from "../src/pulls/pulls-parse.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import type * as Pulls from "../src/pulls/pulls.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -26,6 +29,15 @@ const reader = acting(OTHER, "read");
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 const C = "c".repeat(40);
+
+/** A pending comment's new text, naming no one. */
+function drafted(body: string): {
+  readonly body: string;
+  readonly mentions: readonly Repo.AccountId[];
+  readonly reach: ReadonlyMap<Repo.AccountId, "now" | "send">;
+} {
+  return { body, mentions: [], reach: new Map() };
+}
 
 function open(
   access: Repo.ContextAccess,
@@ -89,6 +101,46 @@ describe("pulls: opening", () => {
     expect(out.again).toBe(422);
     expect(out.same).toBe(422);
     expect(out.types).toEqual(["issues.opened", "pulls.opened"]);
+  });
+
+  it("counts open pulls as they open, close, reopen and merge, and never an issue", async () => {
+    const counts = await withCollab((access) => {
+      const { sql } = access.context;
+      const seen: number[] = [IssuesSql.countOpenPulls(sql)];
+      IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "An issue" }, mentions: [] },
+        T0,
+      );
+      const a = open(access, "one").number;
+      const b = open(access, "two").number;
+      seen.push(IssuesSql.countOpenPulls(sql));
+      const state = (number: number, to: "open" | "closed"): void => {
+        IssuesOps.editIssue(
+          access,
+          owner,
+          { number, patch: { state: to }, mentions: [] },
+          T0 + 1,
+        );
+        seen.push(IssuesSql.countOpenPulls(sql));
+      };
+      state(a, "closed");
+      state(a, "closed");
+      state(1, "closed");
+      state(a, "open");
+      PullsOps.recordMerged(access, owner, b, {
+        at: T0 + 2,
+        by: owner.actor,
+        oid: B,
+        method: "merge",
+      });
+      seen.push(IssuesSql.countOpenPulls(sql));
+      return seen;
+    });
+    // None; two pulls (the issue isn't one); a closes; closing it again moves nothing; the issue
+    // closing moves nothing; a reopens; b merges.
+    expect(counts).toEqual([0, 2, 1, 1, 1, 2, 1]);
   });
 
   it("makes a draft wait on its author, and ready for review hands it to reviewers", async () => {
@@ -180,6 +232,11 @@ describe("pulls: reviews", () => {
         T0 + 2,
       );
       const approved = PullsSql.select(access.context.sql, 1001, n);
+      const verdictsBefore = PullsSql.selectLatestVerdicts(
+        access.context.sql,
+        n,
+        31,
+      );
       PullsOps.moveHead(
         access,
         agent,
@@ -201,8 +258,30 @@ describe("pulls: reviews", () => {
         n,
         review.reviewId,
       )?.state;
-      return { ownApproval, approved, moved, dismissed };
+      const verdictsAfter = PullsSql.selectLatestVerdicts(
+        access.context.sql,
+        n,
+        31,
+      );
+      return {
+        ownApproval,
+        approved,
+        moved,
+        dismissed,
+        verdictsBefore,
+        verdictsAfter,
+        revisionAfter: PullsSql.selectRevision(access.context.sql, n),
+      };
     });
+    // What the Tenant's review list carries: each reviewer's latest, at the revision it was given;
+    // the head's move makes the pull's revision 2, so the dismissal is plainly not current.
+    expect(out.verdictsBefore).toEqual([
+      { authorId: OWNER, state: "APPROVED", revision: 1 },
+    ]);
+    expect(out.verdictsAfter).toEqual([
+      { authorId: OWNER, state: "DISMISSED", revision: 1 },
+    ]);
+    expect(out.revisionAfter).toBe(2);
     expect(out.ownApproval).toBe(422);
     expect(out.approved?.reviewState).toBe("approved");
     expect(out.approved?.waitingOn).toEqual({
@@ -343,6 +422,88 @@ describe("pulls: reviews", () => {
   });
 });
 
+describe("pulls: a pending review's draft comments", () => {
+  it("edits and removes a draft by its id, the author's alone, and submits what's left", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        {
+          comments: [
+            { path: "a.ts", line: 3, body: "Hmm." },
+            { path: "b.ts", line: 7, body: "Typo." },
+          ],
+        },
+        T0 + 1,
+      );
+      const ids = (
+        PullsOps.pendingReview(access, owner, n)?.comments ?? []
+      ).map((c) => c.commentId);
+      const [first = 0, second = 0] = ids;
+      const stranger = thrown(() =>
+        PullsOps.changePendingComment(
+          access,
+          reader,
+          n,
+          first,
+          drafted("Mine?"),
+          T0 + 2,
+        ),
+      ).status;
+      const missing = thrown(() =>
+        PullsOps.changePendingComment(
+          access,
+          owner,
+          n,
+          999_999,
+          drafted("x"),
+          T0 + 2,
+        ),
+      ).status;
+      PullsOps.changePendingComment(
+        access,
+        owner,
+        n,
+        first,
+        drafted("Hmm, why?"),
+        T0 + 2,
+      );
+      const mentioning = thrown(() =>
+        PullsOps.changePendingComment(
+          access,
+          owner,
+          n,
+          first,
+          { body: "@x look", mentions: [AGENT], reach: new Map() },
+          T0 + 2,
+        ),
+      ).status;
+      PullsOps.changePendingComment(access, owner, n, second, null, T0 + 3);
+      const left = PullsOps.pendingReview(access, owner, n)?.comments;
+      PullsOps.submitPending(access, owner, n, "COMMENT", "", T0 + 4);
+      const lines = PullsSql.selectReviewComments(
+        access.context.sql,
+        1001,
+        n,
+        0,
+        10,
+      ).items.map((c) => [c.commentId, c.path, c.body]);
+      return { ids, stranger, missing, mentioning, left, lines };
+    });
+    expect(out.ids).toHaveLength(2);
+    expect(out.stranger).toBe(404);
+    expect(out.missing).toBe(404);
+    // A draft's edit names no one, as adding a draft doesn't: mentions come at submit.
+    expect(out.mentioning).toBe(422);
+    expect(out.left?.map((c) => [c.commentId, c.path, c.body])).toEqual([
+      [out.ids[0], "a.ts", "Hmm, why?"],
+    ]);
+    expect(out.lines).toEqual([[out.ids[0], "a.ts", "Hmm, why?"]]);
+  });
+});
+
 describe("pulls: threads and merging", () => {
   it("puts a reply where the comment it answers is, whatever it says (a missing pull is 404)", async () => {
     const out = await withCollab((access) => {
@@ -378,6 +539,70 @@ describe("pulls: threads and merging", () => {
       "LEFT",
     ]);
     expect(out.elsewhere).toBe(404);
+  });
+
+  it("reads a thread by its root, chained replies too, with `more` past the cap, and ends a page past its bytes", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = open(access).number;
+      const big = "x".repeat(1000);
+      // Three threads; the first has a reply to a reply, and 4 comments in all.
+      const roots = [1, 2, 3].map((i) =>
+        PullsOps.commentOnLine(
+          access,
+          owner,
+          n,
+          { path: "a.ts", line: i, body: big },
+          T0 + i,
+        ),
+      );
+      const first = roots[0];
+      if (first === undefined) throw new Error("three roots");
+      let parent = first.commentId;
+      for (let i = 0; i < 3; i++)
+        parent = PullsOps.commentOnLine(
+          access,
+          agent,
+          n,
+          { path: "a.ts", line: 1, body: big, inReplyTo: parent },
+          T0 + 10 + i,
+        ).commentId;
+      const all = PullsSql.selectThreads(sql, 1001, n, 0, 10, 3, 1 << 20);
+      // 3500 bytes: the first thread (3 comments shown) fits, the second would pass it.
+      const tight = PullsSql.selectThreads(sql, 1001, n, 0, 10, 3, 3500);
+      const rest = PullsSql.selectThreads(
+        sql,
+        1001,
+        n,
+        Number(tight.next),
+        10,
+        3,
+        3500,
+      );
+      // One thread over the budget alone still comes: a page is never empty while threads remain.
+      const alone = PullsSql.selectThreads(sql, 1001, n, 0, 10, 3, 10);
+      return {
+        all,
+        tight,
+        rest,
+        alone,
+        root: PullsSql.selectThreadRoot(sql, parent),
+        first: first.commentId,
+      };
+    });
+    expect(out.all.items.map((t) => [t.comments.length, t.more])).toEqual([
+      [3, true],
+      [1, false],
+      [1, false],
+    ]);
+    expect(out.all.next).toBeNull();
+    expect(out.tight.items).toHaveLength(1);
+    expect(out.tight.next).toBe(String(out.first));
+    // The other two fit the budget together: the last page.
+    expect(out.rest.items).toHaveLength(2);
+    expect(out.rest.next).toBeNull();
+    expect(out.alone.items).toHaveLength(1);
+    expect(out.root).toBe(out.first);
   });
 
   it("resolves a thread, outdates its line on a push, and closes the issue part on merge", async () => {
@@ -430,8 +655,29 @@ describe("pulls: threads and merging", () => {
         thread,
         merged,
         commit: PullsSql.selectCommitPulls(sql, C, 10),
+        feed: sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM repo_events WHERE type = 'pulls.merged'",
+          )
+          .toArray()
+          .map((r): unknown => JSON.parse(r.payload)),
+        timeline: sql
+          .exec<{ n: number }>(
+            "SELECT count(*) AS n FROM issue_events WHERE event = 'merged'",
+          )
+          .one().n,
       };
     });
+    // The feed says how and into what, with the base as a full ref; the timeline keeps the merge.
+    expect(out.feed).toEqual([
+      {
+        event: "merged",
+        commitOid: C,
+        method: "squash",
+        baseRef: "refs/heads/main",
+      },
+    ]);
+    expect(out.timeline).toBe(1);
     expect(out.refused).toBe(403);
     expect(out.thread?.comments.length).toBe(2);
     expect(out.thread?.resolved?.by.accountId).toBe(AGENT);
@@ -471,6 +717,268 @@ describe("pulls: threads and merging", () => {
     expect(out.fresh).toBe(true);
     expect(out.pull?.mergeable).toBe("conflicting");
     expect(out.pull?.waitingOn.kind).toBe("author");
+  });
+});
+
+describe("pulls: each reviewer's standing review", () => {
+  it("keeps each reviewer's latest verdict over later comments, reads a dismissal, and caps with a true count", async () => {
+    const other = acting(OTHER, "write");
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const approval = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "APPROVE" },
+        T0 + 1,
+      );
+      // A later remark doesn't hide the approval.
+      PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "COMMENT", body: "One more thought." },
+        T0 + 2,
+      );
+      const remark = PullsOps.submitReview(
+        access,
+        other,
+        n,
+        { event: "COMMENT", body: "Looking." },
+        T0 + 3,
+      );
+      const first = PullsOps.readPullPage(access, owner, n, {}).verdicts;
+      const changes = PullsOps.submitReview(
+        access,
+        other,
+        n,
+        { event: "REQUEST_CHANGES", body: "Not yet." },
+        T0 + 4,
+      );
+      PullsOps.dismissReview(
+        access,
+        owner,
+        n,
+        approval.reviewId,
+        "Stale.",
+        T0 + 5,
+      );
+      const later = PullsOps.readPullPage(access, owner, n, {}).verdicts;
+      const capped = PullsSql.selectReviewerVerdicts(
+        access.context.sql,
+        1001,
+        n,
+        1,
+      );
+      const states = (v: Pulls.Verdicts) =>
+        v.items.map((r) => [r.reviewId, r.state]);
+      return {
+        approval: approval.reviewId,
+        remark: remark.reviewId,
+        changes: changes.reviewId,
+        first: states(first),
+        firstTotal: first.total,
+        later: states(later),
+        capped: states(capped),
+        cappedTotal: capped.total,
+      };
+    });
+    expect(out.first).toEqual([
+      [out.remark, "COMMENTED"],
+      [out.approval, "APPROVED"],
+    ]);
+    expect(out.firstTotal).toBe(2);
+    expect(out.later).toEqual([
+      [out.changes, "CHANGES_REQUESTED"],
+      [out.approval, "DISMISSED"],
+    ]);
+    expect(out.capped).toEqual([[out.changes, "CHANGES_REQUESTED"]]);
+    expect(out.cappedTotal).toBe(2);
+  });
+});
+
+describe("pulls: a thread's reply count", () => {
+  it("counts live replies through adds, deletes and restores, and backfills at migration 7", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const say = (body: string, inReplyTo?: number) =>
+        PullsOps.commentOnLine(
+          access,
+          owner,
+          n,
+          inReplyTo === undefined
+            ? { path: "a.ts", line: 2, body }
+            : { path: "", line: 1, body, inReplyTo },
+          T0 + 1,
+        ).commentId;
+      const root = say("Why?");
+      const first = say("Because.", root);
+      say("Fair.", first);
+      const replies = () =>
+        PullsSql.selectThreads(access.context.sql, 1001, n, 0, 10, 10, 1 << 20)
+          .items[0]?.replies;
+      const three = replies();
+      PullsOps.deleteLineComment(access, owner, first, T0 + 2);
+      const afterDelete = replies();
+      // Deleting it again changes nothing.
+      PullsSql.markReviewCommentDeleted(
+        access.context.sql,
+        first,
+        T0 + 3,
+        OWNER,
+      );
+      const again = replies();
+      PullsOps.restoreVersion(
+        access,
+        owner,
+        { thingId: "review-comment/" + String(first), version: 1 },
+        T0 + 4,
+      );
+      const restored = replies();
+      const { sql } = access.context;
+      sql.exec("UPDATE review_threads SET live_count = 0");
+      sql.exec(
+        migration0007.slice(migration0007.indexOf("UPDATE review_threads")),
+      );
+      return { three, afterDelete, again, restored, backfilled: replies() };
+    });
+    expect(out.three).toBe(2);
+    expect(out.afterDelete).toBe(1);
+    expect(out.again).toBe(1);
+    expect(out.restored).toBe(2);
+    expect(out.backfilled).toBe(2);
+  });
+});
+
+describe("pulls: verdicts given before migration 6", () => {
+  it("backfills each reviewer's standing review from the reviews already there", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const other = acting(OTHER, "write");
+      const approval = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "APPROVE" },
+        T0 + 1,
+      );
+      PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "COMMENT", body: "Also." },
+        T0 + 2,
+      );
+      const remark = PullsOps.submitReview(
+        access,
+        other,
+        n,
+        { event: "COMMENT", body: "Hm." },
+        T0 + 3,
+      );
+      const { sql } = access.context;
+      // As a pull stood before the migration: reviews, and no verdict rows.
+      sql.exec("DELETE FROM review_verdicts");
+      const backfill = migration0006.slice(
+        migration0006.indexOf("INSERT INTO review_verdicts"),
+      );
+      sql.exec(backfill);
+      const v = PullsSql.selectReviewerVerdicts(sql, 1001, n, 10);
+      return {
+        approval: approval.reviewId,
+        remark: remark.reviewId,
+        got: v.items.map((r) => [r.reviewId, r.state]),
+        total: v.total,
+      };
+    });
+    expect(out.got).toEqual([
+      [out.remark, "COMMENTED"],
+      [out.approval, "APPROVED"],
+    ]);
+    expect(out.total).toBe(2);
+  });
+});
+
+describe("pulls: a line comment on the head it was read at", () => {
+  it("refuses a comment read at another head, and a review's comment on another commit", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const onHead = PullsOps.commentOnLine(
+        access,
+        owner,
+        n,
+        { path: "a.ts", line: 2, body: "Here.", commitOid: B },
+        T0 + 1,
+      );
+      const stale = thrown(() =>
+        PullsOps.commentOnLine(
+          access,
+          owner,
+          n,
+          { path: "a.ts", line: 2, body: "There.", commitOid: C },
+          T0 + 2,
+        ),
+      ).status;
+      // A reply sits where its parent does, whatever head it names.
+      const reply = PullsOps.commentOnLine(
+        access,
+        owner,
+        n,
+        {
+          path: "",
+          line: 1,
+          body: "Agreed.",
+          commitOid: C,
+          inReplyTo: onHead.commentId,
+        },
+        T0 + 3,
+      );
+      const mixed = thrown(() =>
+        PullsOps.submitReview(
+          access,
+          owner,
+          n,
+          {
+            event: "COMMENT",
+            comments: [{ path: "a.ts", line: 3, body: "Hm.", commitOid: C }],
+          },
+          T0 + 4,
+        ),
+      ).status;
+      return {
+        onHead: onHead.commitOid,
+        stale,
+        reply: reply.commitOid,
+        mixed,
+      };
+    });
+    expect(out.onHead).toBe(B);
+    expect(out.stale).toBe(409);
+    expect(out.reply).toBe(B);
+    expect(out.mixed).toBe(422);
+  });
+});
+
+describe("pulls: a pull's sessions", () => {
+  it("reads only the newest sessions, oldest of them first, however many rows there are", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const { sql } = access.context;
+      for (let i = 0; i < 25; i++)
+        sql
+          .exec(
+            "INSERT INTO pull_sessions (number, session_id, agent_id, attached_at) VALUES (?, ?, ?, ?) RETURNING number",
+            n,
+            "s" + String(i).padStart(2, "0"),
+            AGENT,
+            T0 + i,
+          )
+          .toArray();
+      return PullsSql.selectSessions(sql, n).map((x) => x.sessionId);
+    });
+    expect(out).toHaveLength(20);
+    expect(out[0]).toBe("s05");
+    expect(out[19]).toBe("s24");
   });
 });
 
@@ -637,5 +1145,272 @@ describe("pulls: linked pull requests on an issue page", () => {
         mergedAt: null,
       },
     ]);
+  });
+});
+
+describe("pulls: reach on reviews and line comments", () => {
+  it("judges a line comment's and a review's reach like a comment's, and a pending review's at submit", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = open(access).number;
+      const asked = new Map<number, "now" | "send">([
+        [21, "now"],
+        [22, "send"],
+        [99, "now"],
+      ]);
+      const line = { path: "a.ts", body: "@a look", line: 3 };
+      const byWriter = PullsOps.commentOnLine(
+        access,
+        owner,
+        n,
+        { ...line, mentions: [21, 22], reach: asked },
+        T0 + 1,
+      );
+      // `now` stands only from someone who can write here.
+      const byReader = PullsOps.commentOnLine(
+        access,
+        reader,
+        n,
+        { ...line, mentions: [21, 22], reach: asked },
+        T0 + 2,
+      );
+      const review = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        {
+          event: "COMMENT",
+          body: "@a see",
+          mentions: [21],
+          reach: new Map([[21, "now"]]),
+        },
+        T0 + 3,
+      );
+      PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { body: "draft", comments: [line] },
+        T0 + 4,
+      );
+      const pending = PullsOps.submitPending(
+        access,
+        owner,
+        n,
+        "COMMENT",
+        undefined,
+        T0 + 5,
+        { mentions: [22], reach: new Map([[22, "now"]]) },
+      );
+      const payloads = (type: string) =>
+        sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM repo_events WHERE type = ? ORDER BY seq",
+            type,
+          )
+          .toArray()
+          .map((r) => (JSON.parse(r.payload) as { reach?: unknown }).reach);
+      const excerpts = (type: string) =>
+        sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM repo_events WHERE type = ? ORDER BY seq",
+            type,
+          )
+          .toArray()
+          .map(
+            (r) =>
+              (JSON.parse(r.payload) as { excerpt?: { truncated: boolean } })
+                .excerpt?.truncated,
+          );
+      return {
+        commentExcerpts: excerpts("pulls.review_comment_created"),
+        reviewExcerpts: excerpts("pulls.review_submitted"),
+        writer: byWriter.reach,
+        reader: "reach" in byReader,
+        review: review.reach,
+        pending: pending.reach,
+        reread: PullsSql.selectReviewComment(sql, 1001, byWriter.commentId)
+          ?.reach,
+        comments: payloads("pulls.review_comment_created"),
+        reviews: payloads("pulls.review_submitted"),
+      };
+    });
+    expect(out.writer).toEqual([{ accountId: 21, act: "now" }]);
+    expect(out.reader).toBe(false);
+    expect(out.review).toEqual([{ accountId: 21, act: "now" }]);
+    expect(out.pending).toEqual([{ accountId: 22, act: "now" }]);
+    expect(out.reread).toEqual([{ accountId: 21, act: "now" }]);
+    expect(out.comments).toEqual([
+      { "21": "now", "22": "send" },
+      { "21": "send", "22": "send" },
+      // The pending review's draft comment: its reach was asked for the review, at submit.
+      undefined,
+    ]);
+    expect(out.reviews).toEqual([{ "21": "now" }, { "22": "now" }]);
+    // Every review comment and review carries an excerpt for the feed, none of them cut here.
+    expect(out.commentExcerpts).toEqual([false, false, false]);
+    expect(out.reviewExcerpts).toEqual([false, false]);
+  });
+
+  it("reads mentions and reach off the wire, the first fifty mentions once each", () => {
+    const many = [21, 21, ...Array.from({ length: 60 }, (_, i) => 100 + i)];
+    const line = PullsParse.parseLineComment({
+      path: "a.ts",
+      body: "@a look",
+      line: 3,
+      mentions: many,
+      reach: { "21": "now", "100": "send" },
+    });
+    const submit = PullsParse.parseSubmit({
+      event: "COMMENT",
+      mentions: [21],
+      reach: { "21": "now" },
+    });
+    const review = PullsParse.parseReview({
+      event: "COMMENT",
+      body: "see",
+      mentions: [22],
+      reach: { "22": "send" },
+      comments: [
+        {
+          path: "a.ts",
+          body: "x",
+          line: 1,
+          mentions: [23],
+          reach: { "23": "now" },
+        },
+      ],
+    });
+    expect(line.mentions).toEqual([21, ...many.slice(2, 51)]);
+    expect([...(line.reach ?? new Map())]).toEqual([
+      [21, "now"],
+      [100, "send"],
+    ]);
+    expect(submit.mentions).toEqual([21]);
+    expect([...submit.reach]).toEqual([[21, "now"]]);
+    expect(review.mentions).toEqual([22]);
+    expect([...(review.reach ?? new Map())]).toEqual([[22, "send"]]);
+    expect(review.comments?.[0]?.mentions).toEqual([23]);
+    expect([...(review.comments?.[0]?.reach ?? new Map())]).toEqual([
+      [23, "now"],
+    ]);
+  });
+
+  it("tells each account a review mentions once, records them as mentioned, and refuses them on a draft", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = open(access).number;
+      const line = { path: "a.ts", body: "@a", line: 3, mentions: [21, 22] };
+      PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        {
+          event: "COMMENT",
+          body: "@a @c",
+          mentions: [21, 23],
+          comments: [line, { ...line, mentions: [21, 24] }],
+        },
+        T0 + 1,
+      );
+      const draft = thrown(() =>
+        PullsOps.submitReview(
+          access,
+          owner,
+          n,
+          { body: "draft", comments: [{ ...line, reach: new Map() }] },
+          T0 + 2,
+        ),
+      ).status;
+      const events = sql
+        .exec<{ type: string; mentions: string | null }>(
+          "SELECT type, mentions FROM repo_events WHERE type IN ('pulls.review_comment_created', 'pulls.review_submitted') ORDER BY seq",
+        )
+        .toArray()
+        .map((r) => [
+          r.type,
+          r.mentions === null ? [] : (JSON.parse(r.mentions) as number[]),
+        ]);
+      const mentioned = sql
+        .exec<{ account_id: number }>(
+          "SELECT account_id FROM issue_mentions WHERE number = ? ORDER BY account_id",
+          n,
+        )
+        .toArray()
+        .map((r) => r.account_id);
+      return { draft, events, mentioned };
+    });
+    expect(out.events).toEqual([
+      ["pulls.review_comment_created", [21, 22]],
+      ["pulls.review_comment_created", [24]],
+      ["pulls.review_submitted", [23]],
+    ]);
+    expect(out.mentioned).toEqual([21, 22, 23, 24]);
+    expect(out.draft).toBe(422);
+  });
+
+  it("tells at most fifty accounts a review, each at the strongest reach any of its texts asked", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = open(access).number;
+      const ids = (from: number) =>
+        Array.from({ length: 30 }, (_, i) => 100 + from + i);
+      PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        {
+          event: "COMMENT",
+          body: "@a",
+          mentions: [21],
+          reach: new Map([[21, "now" as const]]),
+          comments: [
+            { path: "a.ts", body: "@a", line: 1, mentions: [21, ...ids(0)] },
+            { path: "a.ts", body: "x", line: 2, mentions: ids(30) },
+          ],
+        },
+        T0 + 1,
+      );
+      const rows = sql
+        .exec<{ type: string; mentions: string | null; payload: string }>(
+          "SELECT type, mentions, payload FROM repo_events WHERE type IN ('pulls.review_comment_created', 'pulls.review_submitted') ORDER BY seq",
+        )
+        .toArray();
+      const told = rows.flatMap((r) =>
+        r.mentions === null ? [] : (JSON.parse(r.mentions) as number[]),
+      );
+      const firstReach = (
+        JSON.parse(rows[0]?.payload ?? "{}") as {
+          reach?: Record<string, string>;
+        }
+      ).reach;
+      // A pending review refuses mentions on its summary, and on a draft added to it.
+      const summary = thrown(() =>
+        PullsOps.submitReview(
+          access,
+          owner,
+          n,
+          { body: "@a", mentions: [21] },
+          T0 + 2,
+        ),
+      ).status;
+      PullsOps.submitReview(access, owner, n, { body: "draft" }, T0 + 3);
+      const added = thrown(() =>
+        PullsOps.addPendingComment(
+          access,
+          owner,
+          n,
+          { path: "a.ts", body: "@a", line: 4, mentions: [21] },
+          T0 + 4,
+        ),
+      ).status;
+      return { told, firstReach, summary, added };
+    });
+    expect(new Set(out.told).size).toBe(50);
+    expect(out.told).toHaveLength(50);
+    // The comment named 21 without a reach; the summary asked "now", and the strongest stands.
+    expect(out.firstReach).toEqual({ "21": "now" });
+    expect(out.summary).toBe(422);
+    expect(out.added).toBe(422);
   });
 });

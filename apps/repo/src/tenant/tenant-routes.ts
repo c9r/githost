@@ -138,7 +138,7 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/members",
-    accepts: [principal],
+    accepts: [principal, service(["auth"], "members")],
     subrequests: 1,
     summary:
       "The org's members by account id, paged (?after=&limit=), only owners or only members with ?role= (an index, in the read), and the total of the role asked (a trigger-kept count).",
@@ -301,7 +301,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "A direct grant (a repository admin). A non-member's grant is an outbox item to their home.",
+      "A direct grant (a repository admin): an agent, an org member, or a change to a person's grant; a person new to it is invited instead (422). The grant is an outbox item to the grantee's home; another owner's agent's home is read from the directory once (1).",
   },
   {
     aspect: "reach",
@@ -328,7 +328,16 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "Who reaches a repository, and how (?repoId=&via=&after=&limit=); via=direct lists outside collaborators and direct grants.",
+      "Who holds a role on a repository, by login, with each source (?repoId=&affiliation=all|direct|outside&after=&limit=): any reader but a public-only one (403), trimmed to direct grants and the owner outside the org.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/grantees",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "The people in this Tenant's repositories (?after=&limit=): everyone with a direct grant on one, by login, with how many; for its person or an org's owners.",
   },
   {
     aspect: "reach",
@@ -337,7 +346,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "The Tenant's open invitations: an org owner sees all, a repository admin the repository's, an invitee their own and a person their agents'.",
+      "The Tenant's open invitations (?kind=org|repo&repoId=): an org owner sees all, a repository admin the repository's, an invitee their own and a person their agents'.",
   },
   {
     aspect: "reach",
@@ -353,17 +362,18 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/reach/invitations/:inviteId",
     accepts: [principal],
-    subrequests: 1,
-    summary: "Revoke an invitation, or decline it as the invitee.",
+    subrequests: 2,
+    summary:
+      "Revoke an invitation, or decline it as the invitee or the person who owns the invited agent (a directory read when the Tenant doesn't hold the agent).",
   },
   {
     aspect: "reach",
     method: "POST",
     path: "/reach/invitations/:inviteId/accept",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Accept as the invitee: the invitation goes and the membership or grant is written, in one transaction.",
+      "Accept as the invitee, or for an agent as the person who owns it (a directory read when the Tenant doesn't hold the agent): the invitation goes and the membership or grant is the invitee's, written in one transaction.",
   },
   // usage
   {
@@ -490,6 +500,24 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "At the principal's home: the invitations it has received from other Tenants, unexpired, oldest first, ≤100 a page with `cursor`. Each names its tenantId, where it's accepted or declined.",
+  },
+  {
+    aspect: "views",
+    method: "GET",
+    path: "/views/repos",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "An agent's repositories, at its home (?accountId=&chain=&after=&limit=): the home's with the role it acts with, and its grants elsewhere with the role as granted; for the agent, its person or an org's owners.",
+  },
+  {
+    aspect: "views",
+    method: "GET",
+    path: "/views/activity",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "An agent's activity, at its home (?accountId=&cursor=&limit=): every event it acted in at any Tenant, newest first, from the last 90 days (retainedSince); for the agent, its person or an org's owners.",
   },
   {
     aspect: "views",

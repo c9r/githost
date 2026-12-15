@@ -7,7 +7,7 @@ import * as Parse from "../issues/issues-parse.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import { actingOf } from "../repo/acting.ts";
-import { can } from "../repo/can.ts";
+import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchPath, matchRoute, requireAccepted } from "../route-guard.ts";
 import * as MergeArranged from "./merge-arranged.ts";
@@ -51,7 +51,7 @@ async function routeMergeQueue(
   const { sql } = access.context;
   const now = Date.now();
   if (route.path === "/merge-queue") {
-    await can(access, "pulls:read");
+    await allows(access, "pulls:read");
     const branch = url.searchParams.get("branch");
     if (branch === null || branch === "")
       return Parse.contract("branch is required");

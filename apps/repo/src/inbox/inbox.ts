@@ -286,14 +286,22 @@ interface AsleepBody {
   readonly at: number;
 }
 
-interface WatchPut {
+/** Which watch: a repository's watches are named by their watcher, so the id is the repository's. */
+interface WatchCopyRef {
   readonly repoId: number;
+  readonly watchId: string;
+}
+
+/**
+ * The principal's copy of a watch, as the repository's stream puts it (`inbox/watch-put`, the
+ * Repo's watches-ops.ts): ref null is the default branch; paths are the globs.
+ */
+interface WatchCopy extends WatchCopyRef {
   readonly ref: string | null;
   readonly paths: readonly string[];
 }
 
-interface Watch extends WatchPut {
-  readonly watchId: string;
+interface Watch extends WatchCopy {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly lastRangAt: number | null;
@@ -330,7 +338,14 @@ interface InvolvedQuery {
 }
 
 interface InvolvedAnswer {
-  readonly items: readonly (Involved & { readonly repoId: number })[];
+  /**
+   * `body` is an excerpt, its first 1,024 characters, and `truncated` says whether there was more;
+   * search finds words in the whole.
+   */
+  readonly items: readonly (Involved & {
+    readonly repoId: number;
+    readonly truncated: boolean;
+  })[];
   readonly next: string | null;
 }
 
@@ -341,6 +356,11 @@ interface Mute {
   readonly label: string;
   /** The repository's id, the thread's id, or the subject's key. */
   readonly key: string;
+  /**
+   * What it holds back: the repository's id, or for a thread or subject the subject's key
+   * (`<repoId>|<Type>|<id>`, as `Issue|12`), so a list can name it without another read.
+   */
+  readonly target: string;
   /** The repository it's in (a repository mute's own id); null for an account notice's subject. */
   readonly repoId: number | null;
   readonly until: number | null;
@@ -555,7 +575,8 @@ export type {
   RepoScope,
   TakeAnswer,
   AsleepBody,
-  WatchPut,
+  WatchCopy,
+  WatchCopyRef,
   Watch,
   DecisionEntry,
   FeedBody,

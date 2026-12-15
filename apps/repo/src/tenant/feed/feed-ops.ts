@@ -265,13 +265,14 @@ async function pull(
       );
       return { repos: page.repos, cursor: page.next, ...ranked };
     }
-    case "recent": {
+    case "recent":
+    case "pushed": {
       const page = DirectoryOps.listRepos(
         context,
         reader,
         {
           ownerId: null,
-          sort: "updated",
+          sort: q.kind === "pushed" ? "pushed" : "updated",
           direction: "desc",
           cursor: q.cursor,
           limit: q.limit,
@@ -292,7 +293,8 @@ async function pull(
       );
       return { repos: page.repos, cursor: page.cursor, ...ranked };
     }
-    case "reviews": {
+    case "reviews":
+    case "waiting": {
       const filter = q.filter ?? "all";
       const page = ReviewsOps.list(
         context,
@@ -303,6 +305,7 @@ async function pull(
           repoId: q.repoId,
           kind: q.reviewKind,
           q: q.q,
+          sort: q.kind === "waiting" ? "waiting" : "updated",
           cursor: q.cursor,
           limit: q.limit,
         },

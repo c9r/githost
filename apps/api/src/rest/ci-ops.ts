@@ -4,7 +4,9 @@
 //
 // Subrequests: the caller (CALLER_CALLS), then the rest function's own bound (its BOUNDS), each
 // route's sum in routes.ts.
+import { repoByName } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
+import { downloadJobLog } from "@githost/repo/ci-service-client";
 import * as Ci from "@githost/rest/ci";
 import type { Deps } from "@githost/rest/deps";
 import * as Protection from "@githost/rest/protection";
@@ -51,6 +53,51 @@ async function postStatus(
 ): Promise<Response> {
   const { deps, body } = await writing(call);
   return json(await Ci.createCommitStatus(deps, owner, name, sha, body), 201);
+}
+
+/**
+ * @route GET /api/v3/repos/:owner/:repo/actions/jobs/:job_id/logs
+ *
+ * A job's whole log as plain text, piped from RepoService with its Content-Length and never
+ * buffered. GitHub answers a redirect to a download URL; here the bytes come at once, which every
+ * client that follows the redirect reads the same. The directory's row (1), then RepoService (1),
+ * whose Repo decides who reads it (actions:read): 404 no such repository, job or log, 410 expired.
+ */
+async function getJobLogs(
+  call: RestCall,
+  owner: string,
+  name: string,
+  jobId: string,
+): Promise<Response> {
+  const deps = await depsOf(call);
+  if (!/^[1-9]\d{0,15}$/.test(jobId))
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  const log = await downloadJobLog(
+    { RepoService: call.env.RepoService, token: deps.collab.token },
+    repo.id,
+    Number(jobId),
+  );
+  return new Response(log.body, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Content-Length": String(log.size),
+      // A log is the job's own output: never sniffed into anything that renders.
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, no-store",
+    },
+  });
 }
 
 /** @route PUT /api/v3/repos/:owner/:repo/branches/:branch/protection */
@@ -100,6 +147,7 @@ async function deleteProtection(
 }
 
 export {
+  getJobLogs,
   deleteProtection,
   getProtection,
   postCheckRun,

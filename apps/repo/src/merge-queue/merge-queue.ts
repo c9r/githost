@@ -35,6 +35,9 @@ interface Entry {
 /** An entry as the API shows it: its place and its group. */
 interface EntryVal {
   readonly number: number;
+  /** The pull's title and who opened it, as the queue page lists them; null when its row is gone. */
+  readonly title: string | null;
+  readonly author: Repo.Actor | null;
   readonly base: string;
   readonly position: number;
   /** GitHub's MergeQueueEntryState. */
@@ -88,7 +91,16 @@ interface StepRef {
   readonly gen: number;
 }
 
+/** A ref write that moved a branch (RefsOps.apply): the pulls it heads follow it (pushedHead). */
+interface HeadPush {
+  readonly branch: string;
+  readonly before: Repo.Oid;
+  readonly after: Repo.Oid;
+  readonly forced: boolean;
+}
+
 export type {
+  HeadPush,
   EntryState,
   Entry,
   EntryVal,

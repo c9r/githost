@@ -562,8 +562,11 @@ mod tests {
         r.git(&["checkout", "-q", "main"]);
         let main = r.commit("a.txt", "1\nMAIN\n3\n", "main edit");
         let ask = |ours: ObjectId, theirs: ObjectId| match mergeability(
+            &crate::upload_tests::cfg("http://127.0.0.1:9"),
+            "r",
             r.open(),
             &json!({"ours": ours.to_string(), "theirs": theirs.to_string()}),
+            None,
         )
         .unwrap()
         {
@@ -571,11 +574,11 @@ mod tests {
             o => panic!("{o:?}"),
         };
         let v = ask(main, topic);
-        assert_eq!(v["merge"], json!({"state": "clean", "conflicts": []}));
-        assert_eq!(v["squash"], json!({"state": "clean", "conflicts": []}));
+        assert_eq!(v["merge"], json!({"state": "clean", "conflicts": [], "conflictsTotal": 0}));
+        assert_eq!(v["squash"], json!({"state": "clean", "conflicts": [], "conflictsTotal": 0}));
         assert_eq!(
             v["rebase"],
-            json!({"state": "conflict", "conflicts": ["a.txt"], "conflictCommit": first.to_string()})
+            json!({"state": "conflict", "conflicts": ["a.txt"], "conflictsTotal": 1, "conflictCommit": first.to_string()})
         );
         let base = ObjectId::from_hex(r.git(&["rev-parse", "main~1"]).as_bytes()).unwrap();
         let v = ask(base, topic);
@@ -590,8 +593,11 @@ mod tests {
         assert_eq!(ask(topic, base)["rebase"]["state"], "up-to-date");
         // `size: true`: merge-base(main, topic)..topic, one file with one line added, whatever main did.
         let sized = match mergeability(
+            &crate::upload_tests::cfg("http://127.0.0.1:9"),
+            "r",
             r.open(),
             &json!({"ours": main.to_string(), "theirs": topic.to_string(), "methods": ["merge"], "size": true}),
+            None,
         )
         .unwrap()
         {

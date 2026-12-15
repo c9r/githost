@@ -1,8 +1,12 @@
 // The Repo Domain's ports as the Worker wires them: the payer's Tenant through plat-git's
 // tenant-client, and the D1 directory through repo's write module (interim until plat-fetch's
 // directory/repos-d1 moves into this Worker; the Port interface stays as it is).
+import { storageKey } from "../git/git-fetch.ts";
+import type * as Forks from "../forks/forks.ts";
+import type * as ForksPort from "../forks/forks-port.ts";
+import * as NetworkClient from "../network/network-client.ts";
 import type { Env } from "../cloudflare.ts";
-import { HttpError } from "@githost/lib/http-error";
+import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { Conflict, reads, Refused } from "@githost/directory/d1";
 import * as DirectoryRead from "@githost/directory/read";
 import { moveRepo, renameRepo } from "@githost/directory/repos";
@@ -11,6 +15,7 @@ import type * as Engine from "./engine-port.ts";
 import * as InboxClient from "../inbox/inbox-client.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import type * as TenantTypes from "../tenant/tenant.ts";
+import type * as BeaconPort from "./beacon-port.ts";
 import type * as Directory from "./directory-port.ts";
 import type * as Inbox from "./inbox-port.ts";
 import { engineDomain, engineService } from "@githost/engine/client";
@@ -47,6 +52,14 @@ function tenantPort(env: Env): Tenant.Port {
         await tenantAccess(env, ref, "authorize"),
         ref,
         q,
+      );
+    },
+    async grant(homeId, accountId) {
+      const ref = { tenantId: homeId };
+      return TenantClient.grant(
+        await tenantAccess(env, ref, "authorize"),
+        ref,
+        accountId,
       );
     },
     async reserve(tenantId, r) {
@@ -141,18 +154,18 @@ function inboxPort(env: Env): Inbox.Port {
 function directoryPort(env: Env): Directory.Port {
   return {
     // packages/directory's markDeleted and restoreRepo, statement for statement.
-    async markDeleted(repoId) {
+    async markDeleted(repoId, deletedBy) {
       await env.directory
         .prepare(
-          "UPDATE repos SET state = 'deleted', at = ? WHERE id = ? AND state = 'ready'",
+          "UPDATE repos SET state = 'deleted', at = ?, deleted_by = ? WHERE id = ? AND state = 'ready'",
         )
-        .bind(Date.now(), repoId)
+        .bind(Date.now(), deletedBy, repoId)
         .run();
     },
     async restore(repoId) {
       await env.directory
         .prepare(
-          "UPDATE repos SET state = 'ready', at = ? WHERE id = ? AND state = 'deleted'",
+          "UPDATE repos SET state = 'ready', at = ?, deleted_by = NULL WHERE id = ? AND state = 'deleted'",
         )
         .bind(Date.now(), repoId)
         .run();
@@ -315,6 +328,12 @@ function enginePort(env: Env): Engine.Port {
     async startJob(req) {
       return engineDomain.startJob({ EngineDomain: env.EngineDomain }, req);
     },
+    async logRange(granted, key, from, length) {
+      return engineService.logRange(
+        { EngineService: env.EngineService },
+        { ...granted, key, from, length },
+      );
+    },
     async code<T>(
       granted: Granted,
       action: CodeAction,
@@ -413,8 +432,144 @@ function runnerPort(env: Env): Runner.Port {
   };
 }
 
-function portsFromEnv(env: Env): Repo.Ports {
+/** The forks aspect's calls (forks-port.ts): a parent's refs page and the network's ledger. */
+function forksPort(env: Env): ForksPort.Port {
+  const seal = (purpose: "fork" | "network"): Promise<string> =>
+    mintRepoSeal(env.SERVICE_KEYS, {
+      sub: { kind: "service", purpose, anonymous: true },
+      rid: crypto.randomUUID(),
+    });
   return {
+    async refsPage(parentId, forkId, after) {
+      const query = new URLSearchParams({ fork: String(forkId), after });
+      const res = await env.RepoDomain.getByName(storageKey(parentId)).fetch(
+        "https://repo/forks/refs?" + query.toString(),
+        { headers: { Authorization: "Bearer " + (await seal("fork")) } },
+      );
+      if (res.status === 404) {
+        await res.body?.cancel();
+        return "gone";
+      }
+      if (!res.ok) throw await fromHttpErrorResponse(res);
+      return await res.json<Forks.RefsPage>();
+    },
+    async lend(headRepoId, base, networkId, track) {
+      const res = await env.RepoDomain.getByName(storageKey(headRepoId)).fetch(
+        "https://repo/forks/lend",
+        {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + (await seal("fork")),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            base: base.repoId,
+            networkId,
+            visibility: base.visibility,
+            ...(track === null ? {} : { track }),
+          }),
+        },
+      );
+      if (res.status === 403 || res.status === 404) {
+        await res.body?.cancel();
+        return "refused";
+      }
+      if (!res.ok) throw await fromHttpErrorResponse(res);
+      return (await res.json<Forks.Lent>()).keys;
+    },
+    async upstream(parentId, fork, networkId, branch) {
+      const res = await env.RepoDomain.getByName(storageKey(parentId)).fetch(
+        "https://repo/forks/lend",
+        {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + (await seal("fork")),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            base: fork.repoId,
+            networkId,
+            visibility: fork.visibility,
+            ref: branch,
+          }),
+        },
+      );
+      if (res.status === 403 || res.status === 404) {
+        await res.body?.cancel();
+        return "refused";
+      }
+      if (!res.ok) throw await fromHttpErrorResponse(res);
+      return await res.json<Forks.Lent>();
+    },
+    async synchronized(baseRepoId, body) {
+      const res = await env.RepoDomain.getByName(storageKey(baseRepoId)).fetch(
+        "https://repo/forks/synchronized",
+        {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + (await seal("fork")),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(body),
+        },
+      );
+      if (res.status === 404) {
+        await res.body?.cancel();
+        return "gone";
+      }
+      if (!res.ok) throw await fromHttpErrorResponse(res);
+      return await res.json<Forks.SynchronizedAnswer>();
+    },
+    async borrow(networkId, holder, keys) {
+      await NetworkClient.borrow(
+        { NetworkDomain: env.NetworkDomain, token: await seal("network") },
+        networkId,
+        { holder, keys },
+      );
+    },
+    async release(networkId, holder, keys) {
+      const { deletable } = await NetworkClient.release(
+        { NetworkDomain: env.NetworkDomain, token: await seal("network") },
+        networkId,
+        { holder, keys },
+      );
+      return deletable;
+    },
+  };
+}
+
+/**
+ * The Worker's own Beacon entrypoint (ctx.exports, read with a check: workers-types types it as {}).
+ * Without one (a Worker that doesn't export it), a purge has no cache to reach and answers true.
+ */
+function beaconPort(exports: unknown): BeaconPort.Port {
+  return {
+    async purge(repoId) {
+      const b: unknown =
+        typeof exports === "object" && exports !== null
+          ? Reflect.get(exports, "Beacon")
+          : undefined;
+      const stub: unknown =
+        typeof b === "function"
+          ? Reflect.apply(b, undefined, [{ props: {} }])
+          : b;
+      const purge: unknown =
+        (typeof stub === "object" || typeof stub === "function") &&
+        stub !== null
+          ? Reflect.get(stub, "purge")
+          : undefined;
+      if (typeof purge !== "function") return true;
+      const ok: unknown = await Reflect.apply(purge, stub, [repoId]);
+      return ok === true;
+    },
+  };
+}
+
+/** The ports from env, and the Beacon from `exports` (the Domain's ctx.exports). */
+function portsFromEnv(env: Env, exports?: unknown): Repo.Ports {
+  return {
+    beacon: beaconPort(exports),
+    forks: forksPort(env),
     tenant: tenantPort(env),
     runner: runnerPort(env),
     directory: directoryPort(env),

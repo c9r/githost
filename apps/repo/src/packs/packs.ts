@@ -8,6 +8,7 @@
 // request and answer are in test/fixtures/packs/, which callers' tests replay.
 
 import type { Fetcher, ReadableStream } from "@cloudflare/workers-types";
+import type { DomainStreamStub } from "@githost/lib/domain-fetch-stream";
 import type {
   CodeActions,
   CodeResult,
@@ -197,9 +198,12 @@ export interface PacksClient {
 
 // --- RepoService POST /code/:action: the surfaces' code reads ---
 
-/** What web, api and mcp hold to read code: RepoService, and their service claim (as GitAccess). */
+/**
+ * What web, api and mcp hold to read code: RepoService, and their service claim (as GitAccess).
+ * RepoService is only fetched (code-client.ts, fetchDomainStream), so any stub that fetches will do.
+ */
 export interface SurfaceAccess {
-  RepoService: Fetcher;
+  RepoService: DomainStreamStub;
   /** The surface's service claim (lib's claims v2, iss web, api or mcp) for whom it serves. */
   claim: string;
 }
@@ -218,6 +222,11 @@ export interface CodeReadRequest<
   repo: RepoName;
   action: A;
   params: CodeActions[A]["params"];
+  /**
+   * The pull request the read is for, on its page: when its head is a fork's, the read's grant
+   * borrows the head's packs (forks.md, fork reads). Absent for any other read.
+   */
+  pull?: number | undefined;
 }
 
 /** A streamed read (blob, archive): its params are the engine contract's CodeStreams. */
@@ -227,6 +236,11 @@ export interface CodeStreamRequest<
   repo: RepoName;
   action: A;
   params: CodeStreams[A];
+  /**
+   * The pull request the read is for, on its page: when its head is a fork's, the read's grant
+   * borrows the head's packs (forks.md, fork reads). Absent for any other read.
+   */
+  pull?: number | undefined;
 }
 
 /** A JSON action's answer. */

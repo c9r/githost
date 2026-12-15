@@ -167,18 +167,20 @@ export async function markDeleting(
 
 /**
  * A repository enters its restore window: ready becomes deleted, its name held, every read but
- * deletedRepos blind to it. `at` is when it was deleted (restorable until at + the window). One
- * subrequest. Whether it changed (a repeated call doesn't, and keeps the first time).
+ * deletedRepos blind to it. `at` is when it was deleted (restorable until at + the window), `by`
+ * who deleted it (null: no one, as an account's retirement). One subrequest. Whether it changed (a
+ * repeated call doesn't, and keeps the first time and deleter).
  */
 export async function markDeleted(
   w: Writer,
   id: number,
   at = Date.now(),
+  by: number | null = null,
 ): Promise<boolean> {
   const [rows] = await write(w, [
     statement<{ id: number }[]>({
-      sql: "UPDATE repos SET state = 'deleted', at = ? WHERE id = ? AND state = 'ready' RETURNING id",
-      params: [at, id],
+      sql: "UPDATE repos SET state = 'deleted', at = ?, deleted_by = ? WHERE id = ? AND state = 'ready' RETURNING id",
+      params: [at, by, id],
     }),
   ]);
   return rows.length > 0;
@@ -195,7 +197,7 @@ export async function restoreRepo(
 ): Promise<boolean> {
   const [rows] = await write(w, [
     statement<{ id: number }[]>({
-      sql: "UPDATE repos SET state = 'ready', at = ? WHERE id = ? AND state = 'deleted' RETURNING id",
+      sql: "UPDATE repos SET state = 'ready', at = ?, deleted_by = NULL WHERE id = ? AND state = 'deleted' RETURNING id",
       params: [at, id],
     }),
   ]);

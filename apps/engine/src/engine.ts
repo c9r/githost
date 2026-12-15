@@ -260,17 +260,18 @@ export interface UploadPackHead extends Granted {
 }
 
 /**
- * POST /upload-pack's answer, as today's engine gives it: the whole git response, or the protocol
- * lines before the pack with the pack stored under a temporary key (EngineService tmp).
+ * POST /upload-pack's answer: the whole git response, or the protocol lines before the pack and
+ * then the pack itself, streamed as the engine writes it (main.rs upload_pack). Nothing is stored:
+ * the first byte leaves before the pack is finished.
  */
 export type UploadPackResult =
   | { kind: "whole"; body: ReadableStream<Uint8Array> }
   | {
-      kind: "tmp";
+      kind: "stream";
       /** The git-encoded protocol lines before the pack. */
       lines: Uint8Array;
-      key: string;
-      bytes: number;
+      /** The raw pack, still being written. */
+      pack: ReadableStream<Uint8Array>;
       /** 0: no side-band; 1: side-band; 2: side-band-64k. */
       sideband: 0 | 1 | 2;
     };
@@ -364,10 +365,19 @@ export interface CodeProvenance {
   } | null;
   /** Absent in a stranger's answer. */
   on_behalf_of?: { login: string; id: number | null } | null;
-  /** The pushing agent's creators, nearest first, ending at a person; [] for a person or a root agent. */
-  chain: { login: string; id: number; type: string }[];
+  /**
+   * The pushing agent's creators, nearest first, ending at a person; [] for a person, a root agent
+   * or a push with no chain recorded. Null where the Repo knows them by id only (`chain_ids`):
+   * a front names them, or answers null, never a shorter list.
+   */
+  chain: { login: string; id: number; type: string }[] | null;
+  /** The chain's account ids, as the push's seal named them ([] where there's none). */
+  chain_ids: number[];
   /** `trailer`: claimed by the commit; `squash`: carried into a squash; `push`: the pusher's own. */
-  sessions: { url: string; via: "trailer" | "squash" | "push" }[];
+  sessions: {
+    url: string;
+    via: "trailer" | "squash" | "push" | "api" | "rebase";
+  }[];
   origin?: string;
 }
 
@@ -415,6 +425,17 @@ export interface CodeTimeout {
   cap: "time" | "commits";
   commitsTraversed: number;
   ms: number;
+}
+
+/**
+ * 422 from a carrying merge past the class's object limit (x-githost-max-objects): the engine's
+ * advice, and how many objects the pull carries against the limit. Nothing was stored.
+ */
+export interface CodeCarryRefusal {
+  error: string;
+  cap: "objects";
+  objects: number;
+  limit: number;
 }
 
 export interface CodeTreeEntry {
@@ -520,14 +541,26 @@ export type CodeRecordFile =
   | {
       path: string;
       project: string;
-      kind:
-        | "issue"
-        | "comment"
-        | "issue_readme"
-        | "decision_readme"
-        | "issue_schema";
+      kind: "issue" | "comment";
       /** A comment's issue file. */
       issue?: string;
+      title: string;
+      front: CodeRecordFront;
+      changed_keys?: string[];
+      branch?: string;
+      /** Its blob id (record/issues.rs `file`): what a write's `base` names. */
+      oid: string;
+      body: string;
+      body_truncated: boolean;
+      added_by?: CodeRecordCommit | null;
+      changed_by?: CodeRecordCommit | null;
+      diverged?: boolean;
+    }
+  | {
+      /** A folder's README or schema file: the engine sends no blob id for these. */
+      path: string;
+      project: string;
+      kind: "issue_readme" | "decision_readme" | "issue_schema";
       title: string;
       front: CodeRecordFront;
       changed_keys?: string[];
@@ -656,6 +689,16 @@ export type CodeRecordIssuesAsk =
 /** Each JSON action's parameters (as a surface sends them: refs by name) and its answer. */
 export interface CodeActions {
   /**
+   * Files' text at a commit (code.rs blobs): each path's blob id (null: no file there) and its text
+   * (null past the engine's per-file or total cap). At most MAX_BLOBS paths.
+   */
+  blobs: {
+    params: { commit: string; paths: string[] };
+    answer: {
+      files: { path: string; oid: string | null; text?: string | null }[];
+    };
+  };
+  /**
    * The record pass (record.rs): projects, status, activity and the issue index's part, for these
    * tips (at most 10,000 branches) with `head` the default branch. `summary: false` asks for the
    * index alone (a rebuild's later pages).
@@ -708,6 +751,8 @@ export interface CodeActions {
   commit: {
     params: { oid: string; hl?: boolean };
     answer: CodeCommit & {
+      /** Kept on a single commit (REST's commit.tree), though lists of commits drop it. */
+      tree: string;
       stats: { additions: number; deletions: number; total: number };
       files: CodeDiffFile[];
       filesTruncated: boolean;
@@ -874,13 +919,16 @@ export interface CodeActions {
   /**
    * A dry run of each merge method of `theirs` into `ours` (oids), writing nothing; with `owners`
    * the code owners of the change (CODEOWNERS at `ours`), with `paths: N` the change's paths, with
-   * `size` its sums. 422 when the merge base is too far (compare's answer). The merge aspect's
-   * merge/compute calls it (api.rs mergeability).
+   * `size` its sums. 422 when the merge base is too far (compare's answer). With `carry` (a
+   * fork's pull, as the merge would carry it), 422 CodeCarryRefusal past the class's object
+   * limit, as the merge would answer. The merge aspect's merge/compute calls it (api.rs
+   * mergeability).
    */
   mergeability: {
     params: {
       ours: string;
       theirs: string;
+      carry?: boolean | undefined;
       methods?: ("merge" | "squash" | "rebase")[];
       owners?: boolean;
       paths?: number;
@@ -909,7 +957,11 @@ export interface CodeActions {
   };
   /**
    * Merge `theirs` into `ours` by `method`, writing the result's pack to R2 under `key` (a push
-   * grant's write prefix). MergePath calls it, then moves the ref in one transaction.
+   * grant's write prefix). MergePath calls it, then moves the ref in one transaction. With
+   * `carry`, the pack also holds every object reachable from `theirs` and not from `ours` (a fork's
+   * pull, whose objects the base doesn't hold), a fast-forward's included; past the class's object
+   * limit that's a 422 CodeCarryRefusal before anything is written, which a dry run (writing
+   * nothing) answers too, so a page that asks first never offers a merge that refuses.
    */
   merge: {
     params: {
@@ -919,6 +971,7 @@ export interface CodeActions {
       method?: "merge" | "squash" | "rebase";
       fastForward?: boolean;
       dryRun: boolean;
+      carry?: boolean | undefined;
       message: string;
       name: string;
       email: string;
@@ -928,7 +981,9 @@ export interface CodeActions {
     answer: {
       method: "up-to-date" | "fast-forward" | "merge" | "squash" | "rebase";
       oid: string;
+      /** The first 100 conflicting paths, sorted; `conflictsTotal` counts them all. */
       conflicts: string[];
+      conflictsTotal: number;
       conflictCommit?: string;
       commits?: number;
       pack?: { key: string; objects: number; bytes: number };
@@ -945,7 +1000,10 @@ export interface CodeActions {
 export interface CodeMergeMethodState {
   /** "unavailable": rebase only, past the engine's rebase limit. */
   state: "up-to-date" | "fast-forward" | "clean" | "conflict" | "unavailable";
+  /** The first 100 conflicting paths, sorted (merge.rs MAX_CONFLICT_PATHS). */
   conflicts: string[];
+  /** How many paths conflict: past 100, more than `conflicts` names. */
+  conflictsTotal: number;
   conflictCommit?: string;
   reason?: string;
 }
@@ -985,8 +1043,19 @@ export type Job =
   | { kind: "repack"; merge: string[]; key: string }
   /** Reachability from `roots`: each live pack's live, unreachable and duplicated bytes. */
   | { kind: "scan"; roots: string[] }
-  /** Copy `pack`'s live entries into a new pack under `key`. */
-  | { kind: "rewrite"; pack: string; roots: string[]; key: string };
+  /**
+   * Copy `pack`'s live entries into a new pack under `key`; what roots that moved since the
+   * engine's record of this job reach that only `pack` holds goes into a pack under `extra`
+   * (reclaim.rs collect). The engine keeps the job by `key`: the same job started again is
+   * collected, never rewritten.
+   */
+  | {
+      kind: "rewrite";
+      pack: string;
+      roots: string[];
+      key: string;
+      extra: string;
+    };
 
 /** What each job answers, in its report (today's engine JSON). */
 export interface RepackResult {
@@ -1013,6 +1082,8 @@ export interface ScanResult {
 export interface RewriteResult extends RepackResult {
   /** Reachable entries left to an older pack holding them: the copy has no cut then. */
   deduplicated: number;
+  /** Packs of what roots that moved during the job reach that only the rewritten pack held. */
+  extras: RepackResult[];
 }
 
 /**
@@ -1092,6 +1163,39 @@ export interface DeleteRequest extends Granted {
 export interface PutRequest extends Granted {
   key: string;
   bytes: number;
+}
+
+/**
+ * POST /logs/put (framed): a CI job's log, `bytes` long (at most logs.ts MAX_LOG), stored at `key`,
+ * the one log the grant's scope names (`ci/<repo>/logs/<job id>`), under a `log` grant that writes.
+ */
+export interface LogPutRequest extends Granted {
+  key: string;
+  bytes: number;
+}
+
+/** POST /logs/range: `length` bytes at most (logs.ts MAX_LOG_RANGE) of the log at `key`, from `from`. */
+export interface LogRangeRequest extends Granted {
+  key: string;
+  from: number;
+  length: number;
+}
+
+/** POST /logs/get: the whole log at `key`, under a `log` grant naming it. */
+export interface LogGetRequest extends Granted {
+  key: string;
+}
+
+/** A whole log: its bytes as a stream, and its size (the stream's length). */
+export interface LogBody {
+  body: ReadableStream<Uint8Array>;
+  size: number;
+}
+
+/** A log range's answer: the bytes as stored (perhaps ending inside a character), and the log's size. */
+export interface LogRange {
+  bytes: Uint8Array;
+  size: number;
 }
 
 /** POST /packs/list: one page of the orphan sweep under the grant's write prefix. */
@@ -1204,11 +1308,6 @@ export interface EngineServiceClient {
     access: ServiceAccess,
     req: ConcatRequest,
   ): Promise<ReadableStream<Uint8Array>>;
-  /** POST /packs/tmp {grant, scope, key}: the engine-built pack's stream; the object goes once read or cancelled. */
-  tmp(
-    access: ServiceAccess,
-    req: Granted & { key: string },
-  ): Promise<ReadableStream<Uint8Array>>;
   deleteKeys(
     access: ServiceAccess,
     req: DeleteRequest,
@@ -1220,6 +1319,16 @@ export interface EngineServiceClient {
     req: Omit<PutRequest, "bytes">,
     pack: Uint8Array,
   ): Promise<{ key: string; bytes: number }>;
+  /** POST /logs/put: `log`, `req.bytes` long, stored at `req.key`. */
+  logPut(
+    access: ServiceAccess,
+    req: LogPutRequest,
+    log: ReadableStream<Uint8Array>,
+  ): Promise<{ key: string; bytes: number }>;
+  /** POST /logs/range: a bounded range of a stored log, and its size. */
+  logRange(access: ServiceAccess, req: LogRangeRequest): Promise<LogRange>;
+  /** POST /logs/get: the whole stored log, streamed, and its size. */
+  logGet(access: ServiceAccess, req: LogGetRequest): Promise<LogBody>;
   importStart(access: ServiceAccess, req: ImportStart): Promise<ImportUpload>;
   importPart(
     access: ServiceAccess,

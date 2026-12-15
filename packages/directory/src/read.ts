@@ -89,12 +89,17 @@ function capped<T>(xs: readonly T[]): readonly T[] {
 export function accountsByIdsQuery(
   ids: readonly number[],
 ): Query<AccountRow[]> {
+  return accountsIn(capped(ids));
+}
+
+/** accountsByIdsQuery for a list its caller bounds (namedByIds: MAX_NAMED). */
+function accountsIn(ids: readonly number[]): Query<AccountRow[]> {
   return {
     sql:
       "SELECT " +
       ACCOUNT_COLUMNS +
       " FROM accounts a WHERE a.id IN (SELECT value FROM json_each(?))",
-    params: [JSON.stringify(capped(ids))],
+    params: [JSON.stringify(ids)],
   };
 }
 
@@ -220,6 +225,25 @@ export async function repoByName(
   return row === undefined ? undefined : repo(row);
 }
 
+/**
+ * Up to MAX_LOOKUP `owner/name`s, each as repoByName finds it (an old name too), in order: one
+ * batch, one subrequest. Undefined where none is found.
+ */
+export async function reposByNames(
+  r: Reads,
+  names: readonly { readonly owner: string; readonly name: string }[],
+): Promise<(DirectoryRepo | undefined)[]> {
+  if (names.length > MAX_LOOKUP) throw new TooMany(names.length);
+  const rows = await batch(
+    r,
+    names.map((n) => repoByNameQuery(n.owner, n.name)),
+  );
+  return rows.map((found) => {
+    const [row] = found;
+    return row === undefined ? undefined : repo(row);
+  });
+}
+
 /** Ready repositories by id, with their owners' names: one query. */
 export function reposByIdsQuery(ids: readonly number[]): Query<RepoRow[]> {
   return {
@@ -291,6 +315,8 @@ export interface DeletedRepo {
   readonly createdAt: number;
   /** When it was deleted: restorable until this plus the window (RESTORE_WINDOW_MS). */
   readonly deletedAt: number;
+  /** Who deleted it: an account id, or null (no one, as a retirement, or before this was kept). */
+  readonly deletedBy: number | null;
 }
 
 interface DeletedRepoRow {
@@ -299,6 +325,7 @@ interface DeletedRepoRow {
   name: string;
   created_at: number;
   at: number;
+  deleted_by: number | null;
 }
 
 /** Where a deleted list's page starts: before this deletion (its time, then its id). */
@@ -321,7 +348,7 @@ export function deletedReposQuery(
   const id = before?.id ?? Number.MAX_SAFE_INTEGER;
   return {
     sql:
-      "SELECT id, owner_id, name, created_at, at FROM repos " +
+      "SELECT id, owner_id, name, created_at, at, deleted_by FROM repos " +
       "WHERE owner_id = ? AND state = 'deleted' AND (at < ? OR (at = ? AND id < ?)) " +
       "ORDER BY at DESC, id DESC LIMIT ?",
     params: [ownerId, at, at, id, Math.min(limit, MAX_LOOKUP) + 1],
@@ -349,6 +376,7 @@ export async function deletedRepos(
     name: x.name,
     createdAt: x.created_at,
     deletedAt: x.at,
+    deletedBy: x.deleted_by,
   }));
   const last = items.at(-1);
   return {
@@ -491,12 +519,17 @@ const agent = (x: AgentRow): DirectoryAgent => ({
 
 /** Owned agents by id, with their owners' logins: one query. Ids not indexed are left out. */
 export function agentsByIdsQuery(ids: readonly number[]): Query<AgentRow[]> {
+  return agentsIn(capped(ids));
+}
+
+/** agentsByIdsQuery for a list its caller bounds (namedByIds: MAX_NAMED). */
+function agentsIn(ids: readonly number[]): Query<AgentRow[]> {
   return {
     sql:
       "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at " +
       "FROM agents g JOIN accounts a ON a.id = g.owner_id " +
       "WHERE g.id IN (SELECT value FROM json_each(?))",
-    params: [JSON.stringify(capped(ids))],
+    params: [JSON.stringify(ids)],
   };
 }
 
@@ -506,22 +539,24 @@ export interface Named {
   readonly agents: Map<number, DirectoryAgent>;
 }
 
+/** The most distinct ids namedByIds names in one batch (past it, TooMany: refused, never cut). */
+export const MAX_NAMED = 2000;
+
 /**
  * Accounts and owned agents by id, split by isAgentId: one batch (one subrequest; none for none),
- * at most MAX_LOOKUP of each. What a front calls to name the people on a page.
+ * at most MAX_NAMED ids in all. What a front calls to name the people on a page: a page of 100
+ * issues names its authors, assignees and closers, past MAX_LOOKUP.
  */
 export async function namedByIds(
   r: Reads,
   ids: readonly number[],
 ): Promise<Named> {
   const unique = [...new Set(ids)];
+  if (unique.length > MAX_NAMED) throw new TooMany(unique.length);
   const people = unique.filter((id) => !isAgentId(id));
   const owned = unique.filter(isAgentId);
   if (unique.length === 0) return { accounts: new Map(), agents: new Map() };
-  const [a, g] = await batch(r, [
-    accountsByIdsQuery(people),
-    agentsByIdsQuery(owned),
-  ] as const);
+  const [a, g] = await batch(r, [accountsIn(people), agentsIn(owned)] as const);
   return {
     accounts: new Map(a.map((x) => [x.id, account(x)])),
     agents: new Map(g.map((x) => [x.id, agent(x)])),

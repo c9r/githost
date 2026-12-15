@@ -42,11 +42,15 @@ export default defineConfig({
             useSQLite: true,
           },
           InboxDomain: { className: "InboxDomain", useSQLite: true },
+          NetworkDomain: { className: "NetworkDomain", useSQLite: true },
         },
         // The directory, which RepoService resolves names in (test/directory.ts applies its schema).
         d1Databases: ["directory"],
         // The engine's bucket, where release assets' bytes go (test/releases.test.ts).
         r2Buckets: ["packs"],
+        // The read caches the Repo DO keeps (code-cache.ts): KV here is strongly consistent, so the
+        // tests check what's written and what's asked, never staleness.
+        kvNamespaces: ["reads"],
         outboundService: (req: Request) => {
           throw new Error(`tests reach no network: ${req.method} ${req.url}`);
         },

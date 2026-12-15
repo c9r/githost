@@ -1,0 +1,39 @@
+---
+// Settings › Repositories: the repositories you've deleted in the last 90 days, each restorable
+// until its window closes (lib/account/deleted.ts: the directory's list, then the Repo object's
+// restore with your seal). Only you see these names; they're hidden everywhere else.
+import DeletedRepos from "../../components/DeletedRepos.astro";
+import Flash from "../../components/Flash.astro";
+import PageHeader from "../../components/PageHeader.astro";
+import Pagination from "../../components/Pagination.astro";
+import SettingsLayout from "../../layouts/SettingsLayout.astro";
+import { deletedKey, deletedOf, restorePost } from "../../lib/account/deleted";
+import { repoPath, settingsPath } from "../../lib/format";
+import { flash } from "../../lib/page";
+import { keyAt, keyLinks } from "../../lib/paging";
+
+const { services, me } = Astro.locals;
+const viewer = services.viewerId;
+if (me === null || viewer === null) return Astro.redirect(`/signin?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
+const here = settingsPath("repositories");
+if (Astro.request.method === "POST") return Astro.redirect(await restorePost(services, me.name, here, await Astro.request.formData()), 303);
+
+const at = keyAt(Astro.url, deletedKey);
+const page = await deletedOf(services, viewer, at.after);
+const links = keyLinks(Astro.url, at, page.next);
+const asked = Number(Astro.url.searchParams.get("id") ?? "");
+const confirming = Astro.url.searchParams.get("confirm") === "restore" && Number.isSafeInteger(asked) ? asked : null;
+const restored = Astro.url.searchParams.get("restored");
+const note = flash(Astro.url);
+const settling = Astro.url.searchParams.get("settling") === "1";
+---
+<SettingsLayout title="Repositories" current="repositories">
+  <PageHeader title="Repositories" description="Repositories you've deleted stay restorable for 90 days, their names held for you; after that they're gone for good." />
+  <div class="stack-lg">
+    {restored !== null && <Flash variant="success" title="Restored." focus><a href={repoPath(restored)}>{restored}</a> is back as it was.</Flash>}
+    {settling && <Flash variant="attention" title="Not yet." focus>It's still being deleted. Try again in a minute.</Flash>}
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+    <DeletedRepos owner={me.name} rows={page.items} here={here} confirming={confirming} />
+    <Pagination label="Pages of deleted repositories" previous={links.previous} following={links.next} />
+  </div>
+</SettingsLayout>

@@ -43,7 +43,7 @@ async function readRepos(
       "GET",
       "/reads/repos" +
         query({
-          sort: q.sort === "updated" ? q.sort : null,
+          sort: q.sort === "updated" || q.sort === "pushed" ? q.sort : null,
           cursor: q.cursor,
           limit: q.limit,
         }),
@@ -67,6 +67,7 @@ async function readReviews(
           kind: q.kind,
           q: q.q ?? null,
           repoId: q.repoId,
+          sort: q.sort ?? null,
           cursor: q.cursor,
           limit: q.limit,
         }),
@@ -125,6 +126,29 @@ async function readAssignable(
   ).json<Reads.AssignableAnswer>();
 }
 
+/**
+ * `POST /reads/readable` (a front's `reads`): which of ≤ 100 `owner/name`s the reader reads, a
+ * hidden repository answered exactly as a missing one.
+ */
+async function readReadable(
+  access: Reads.Access,
+  body: Reads.ReadableBody,
+): Promise<Reads.ReadableAnswer> {
+  return (
+    await callReads(access, "POST", "/reads/readable", body)
+  ).json<Reads.ReadableAnswer>();
+}
+
+/** `POST /reads/readable/part` (repo `readable`): the readable read's child. */
+async function readReadablePart(
+  access: Reads.Access,
+  body: Reads.ReadablePartBody,
+): Promise<Reads.ReadablePartAnswer> {
+  return (
+    await callReads(access, "POST", "/reads/readable/part", body)
+  ).json<Reads.ReadablePartAnswer>();
+}
+
 /** `POST /reads/sources` (repo `sources`): the merge's child. */
 async function readSources(
   access: Reads.Access,
@@ -138,6 +162,8 @@ async function readSources(
 export {
   readAssignable as assignable,
   readEvents as events,
+  readReadable as readable,
+  readReadablePart as readablePart,
   readRepos as repos,
   readReviews as reviews,
   readSearch as search,

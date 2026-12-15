@@ -18,12 +18,15 @@ import type * as Merge from "../src/merge/merge.ts";
 import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
+import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import { pathGate, type PathScope } from "../src/repo/path-gate.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
+import { unusedForks } from "./fixtures/forks-port.ts";
+import * as ForksSql from "../src/forks/forks-sql.ts";
 import {
   AGENT,
   OWNER,
@@ -41,9 +44,9 @@ type Mergeability = CodeActions["mergeability"]["answer"];
 type EngineMerge = CodeActions["merge"]["answer"];
 
 const CLEAN: Mergeability = {
-  merge: { state: "clean", conflicts: [] },
-  squash: { state: "clean", conflicts: [] },
-  rebase: { state: "clean", conflicts: [] },
+  merge: { state: "clean", conflicts: [], conflictsTotal: 0 },
+  squash: { state: "clean", conflicts: [], conflictsTotal: 0 },
+  rebase: { state: "clean", conflicts: [], conflictsTotal: 0 },
 };
 
 interface World {
@@ -53,6 +56,8 @@ interface World {
     params: Record<string, unknown>;
     /** The grant's purpose: code for a dry run, push for a merge (it writes the merge's pack). */
     purpose: unknown;
+    /** The grant's live keys: a fork head's borrowed ones after the base's own. */
+    keys: readonly string[];
   }[];
   readonly tenant: string[];
 }
@@ -79,7 +84,7 @@ function purposeOf(g: Granted): unknown {
 function world(
   base: Repo.ContextAccess,
   merge: (params: Record<string, unknown>) => Engine.Answer<EngineMerge>,
-  dry: Mergeability = CLEAN,
+  dry: Mergeability | Engine.Answer<Mergeability> = CLEAN,
 ): World {
   const calls: World["calls"] = [];
   const tenant: string[] = [];
@@ -87,12 +92,19 @@ function world(
     ...noEngine,
     code<T>(granted: Granted, action: CodeAction, params: Engine.Params) {
       const p = { ...params };
-      calls.push({ action, params: p, purpose: purposeOf(granted) });
+      calls.push({
+        action,
+        params: p,
+        purpose: purposeOf(granted),
+        keys: granted.scope.keys,
+      });
       const answer =
         action === "merge"
           ? merge(p)
           : action === "mergeability"
-            ? { ok: true as const, value: dry }
+            ? "ok" in dry
+              ? dry
+              : { ok: true as const, value: dry }
             : undefined;
       if (answer === undefined)
         return Promise.reject(new Error("unexpected engine call: " + action));
@@ -138,10 +150,11 @@ function world(
   };
 }
 
-/** main at A, and pull 1 (the agent's) from head B into it. */
+/** main at A, and pull 1 (the agent's) from head B into it: in repository `head` (a fork's, or here). */
 function openPull(
   access: Repo.ContextAccess,
   tip: Repo.Oid | null = A,
+  head = 1001,
 ): number {
   if (tip !== null)
     access.context.sql.exec(
@@ -154,7 +167,7 @@ function openPull(
     {
       create: {
         title: "Wrap the header",
-        head: { ref: "feature", oid: B, repoId: 1001 },
+        head: { ref: "feature", oid: B, repoId: head },
         base: { ref: "main", oid: A, repoId: 1001 },
       },
       mentions: [],
@@ -175,6 +188,7 @@ const merged = (pack = true): Engine.Answer<EngineMerge> => ({
     method: "merge",
     oid: C,
     conflicts: [],
+    conflictsTotal: 0,
     rewritten: [],
     ...(pack ? { pack: { key: "k", objects: 3, bytes: 120 } } : {}),
   },
@@ -263,6 +277,96 @@ describe("MergePath", () => {
     expect(out.reason).toBe("merge");
   });
 
+  it("merges a fork's pull: the head lends its packs once, and the merge carries its objects", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const loans: string[] = [];
+      const access: Repo.ContextAccess = {
+        ...w.access,
+        context: {
+          ...w.access.context,
+          ports: {
+            ...w.access.context.ports,
+            forks: {
+              ...unusedForks,
+              lend: async (head, base, network) => {
+                loans.push(
+                  `${String(head)} to ${String(base.repoId)} (${base.visibility}) in ${String(network)}`,
+                );
+                return ["r2002/h.pack"];
+              },
+            },
+          },
+        },
+      };
+      ForksSql.setNetwork(access.context.sql, 1001);
+      access.context.sql.exec(
+        "INSERT INTO packs (key, objects, bytes, duplicates, agent, at) VALUES ('r1001/b.pack', 1, 1, 0, 'x', 0)",
+      );
+      const n = openPull(access, A, 2002);
+      const done = await MergePath.merge(access, asOwner, n, {
+        method: "merge",
+      });
+      return { done, loans, calls: w.calls };
+    });
+    expect(out.done).toMatchObject({ ok: true, oid: C, merged: true });
+    expect(out.loans).toEqual(["2002 to 1001 (public) in 1001"]);
+    expect(out.calls.map((c) => [c.action, c.purpose, c.keys])).toEqual([
+      ["mergeability", "code", ["r1001/b.pack", "r2002/h.pack"]],
+      ["merge", "push", ["r1001/b.pack", "r2002/h.pack"]],
+    ]);
+    // Both carry: the dry run counts what the merge would bring over, so a refusal shows first.
+    expect(out.calls[0]?.params).toMatchObject({ carry: true });
+    expect(out.calls[1]?.params).toMatchObject({ carry: true });
+  });
+
+  it("refuses a fork's pull past the object limit before any merge: mergeability's carry answers 422", async () => {
+    const message = "the pull request's head brings too many objects to carry";
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged(), {
+        ok: false,
+        status: 422,
+        message,
+        detail: { error: message, cap: "objects", objects: 9, limit: 8 },
+      });
+      const access: Repo.ContextAccess = {
+        ...w.access,
+        context: {
+          ...w.access.context,
+          ports: {
+            ...w.access.context.ports,
+            forks: { ...unusedForks, lend: async () => ["r2002/h.pack"] },
+          },
+        },
+      };
+      ForksSql.setNetwork(access.context.sql, 1001);
+      const n = openPull(access, A, 2002);
+      const done = await MergePath.merge(access, asOwner, n, {
+        method: "merge",
+      });
+      const check = MergeSql.selectCheck(access.context.sql, n);
+      return { done, calls: w.calls, check };
+    });
+    expect(out.calls.map((c) => c.action)).toEqual(["mergeability"]);
+    expect(out.calls[0]?.params).toMatchObject({ carry: true });
+    expect(out.done).toMatchObject({ ok: false });
+    expect(out.check?.methods.merge).toMatchObject({
+      state: "unavailable",
+      reason: message,
+    });
+  });
+
+  it("asks a pull from this repository without carry", async () => {
+    const calls = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access, A);
+      await computeNow(w.access, n);
+      return w.calls;
+    });
+    expect(calls.map((c) => c.action)).toEqual(["mergeability"]);
+    expect(calls[0]?.params).not.toHaveProperty("carry");
+  });
+
   it("writes a squash's message as GitHub does", async () => {
     const calls = await withCollab(async (base) => {
       const w = world(base, (p) => ({
@@ -271,6 +375,7 @@ describe("MergePath", () => {
           method: "squash",
           oid: C,
           conflicts: [],
+          conflictsTotal: 0,
           rewritten: [],
           pack: { key: String(p["key"]), objects: 1, bytes: 10 },
         },
@@ -285,6 +390,122 @@ describe("MergePath", () => {
     expect(calls[1]?.params["message"]).toBe(
       "Wrap the header (#1)\n\nFixes the overlap.\n",
     );
+  });
+
+  it("keeps a pull's newest sessions, each URL once, and counts every one it was given", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access);
+      const { sql } = w.access.context;
+      const at = ProvenanceSql.selectOpenPullsAt(
+        sql,
+        w.access.context.entity.repoId,
+        [A, B],
+        0,
+      );
+      const url = (i: number) =>
+        "https://claude.ai/code/session_" + String(i).padStart(2, "0");
+      // The first, twice in one push: once. Then 22 more and the first again, newer.
+      ProvenanceSql.addPullSessions(sql, at, [url(0), url(0)], AGENT, T0);
+      ProvenanceSql.addPullSessions(
+        sql,
+        at,
+        Array.from({ length: 23 }, (_, i) => url(i)),
+        OWNER,
+        T0 + 1,
+      );
+      return {
+        n,
+        at,
+        after: ProvenanceSql.selectOpenPullsAt(
+          sql,
+          w.access.context.entity.repoId,
+          [B],
+          n,
+        ),
+        pull: PullsSql.selectRow(sql, n),
+        listed: sql
+          .exec<{ session_id: string }>(
+            "SELECT session_id FROM pull_sessions WHERE number = ? ORDER BY session_id",
+            n,
+          )
+          .toArray()
+          .map((r) => r.session_id),
+        total: ProvenanceSql.pullSessionsTotal(sql, n),
+      };
+    });
+    expect(out.at).toEqual([out.n]);
+    expect(out.after).toEqual([]);
+    // 23 given in all; the newest 20 listed, the oldest (the agent's first, then the lowest) dropped.
+    expect(out.total).toBe(23);
+    expect(out.listed).toEqual(
+      Array.from(
+        { length: 20 },
+        (_, i) =>
+          "https://claude.ai/code/session_" + String(i + 3).padStart(2, "0"),
+      ),
+    );
+  });
+
+  it("records a rebase's commits as the merger's, each with its original's session and origin", async () => {
+    const S = "https://claude.ai/code/session_01Rebased";
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => ({
+        ok: true,
+        value: {
+          method: "rebase",
+          oid: C,
+          conflicts: [],
+          conflictsTotal: 0,
+          rewritten: [[B, C]],
+          pack: { key: "k", objects: 3, bytes: 120 },
+        },
+      }));
+      const sql = w.access.context.sql;
+      sql.exec(
+        "INSERT INTO commit_pushes (oid, agent_id, seq, act, at, session, session_via) VALUES (?, ?, 1, 0, ?, ?, 'push')",
+        B,
+        AGENT,
+        T0,
+        S,
+      );
+      const n = openPull(w.access);
+      const done = await MergePath.merge(w.access, asOwner, n, {
+        method: "rebase",
+      });
+      return {
+        done,
+        rows: sql
+          .exec<{
+            oid: string;
+            agent_id: number | null;
+            session: string | null;
+            session_via: string | null;
+            origin: string | null;
+          }>(
+            "SELECT oid, agent_id, session, session_via, origin FROM commit_pushes ORDER BY oid",
+          )
+          .toArray()
+          .map((r) => ({ ...r })),
+      };
+    });
+    expect(out.done).toMatchObject({ ok: true, oid: C, method: "rebase" });
+    expect(out.rows).toEqual([
+      {
+        oid: B,
+        agent_id: AGENT,
+        session: S,
+        session_via: "push",
+        origin: null,
+      },
+      {
+        oid: C,
+        agent_id: OWNER,
+        session: S,
+        session_via: "rebase",
+        origin: B,
+      },
+    ]);
   });
 
   it("refuses a stale sha, a method the repository doesn't allow, and a merged pull, before the engine", async () => {
@@ -394,9 +615,17 @@ describe("MergePath", () => {
         base,
         () => ({ ok: false, status: 503, message: "no merge here" }),
         {
-          merge: { state: "conflict", conflicts: many },
-          squash: { state: "conflict", conflicts: many.slice(0, 3) },
-          rebase: { state: "clean", conflicts: [] },
+          merge: {
+            state: "conflict",
+            conflicts: many,
+            conflictsTotal: many.length,
+          },
+          squash: {
+            state: "conflict",
+            conflicts: many.slice(0, 3),
+            conflictsTotal: 3,
+          },
+          rebase: { state: "clean", conflicts: [], conflictsTotal: 0 },
         },
       );
       const n = openPull(w.access);
@@ -437,6 +666,7 @@ describe("MergePath", () => {
           method: "merge",
           oid: "",
           conflicts: ["README.md"],
+          conflictsTotal: 1,
           rewritten: [],
         },
       }));

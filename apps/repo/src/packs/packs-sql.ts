@@ -247,10 +247,50 @@ function selectPurged(sql: SqlStorage): boolean {
   );
 }
 
+/** Where a networked purge's listing resumes (its kept keys stay listed), or null from the start. */
+function selectPurgeCursor(sql: SqlStorage): string | null {
+  const [row] = sql
+    .exec<{ cursor: string | null }>(
+      "SELECT cursor FROM pack_work WHERE name = 'purge-cursor'",
+    )
+    .toArray();
+  return row?.cursor ?? null;
+}
+
+function setPurgeCursor(sql: SqlStorage, cursor: string): void {
+  sql.exec(
+    "INSERT OR REPLACE INTO pack_work (name, due_at, cursor) VALUES ('purge-cursor', NULL, ?)",
+    cursor,
+  );
+}
+
 /** A purge's objects are all deleted. */
 function markPurged(sql: SqlStorage): void {
   sql.exec(
     "INSERT OR REPLACE INTO pack_work (name, due_at, cursor) VALUES ('purge', NULL, 'done')",
+  );
+}
+
+/**
+ * The code cache's epoch (code-cache.ts): moved by every swap that drops a pack, after which what
+ * the dropped packs alone held is gone from storage, so cached reads of it must go too. 0 before
+ * the first.
+ */
+function selectCacheEpoch(sql: SqlStorage): number {
+  const [row] = sql
+    .exec<{ cursor: string | null }>(
+      "SELECT cursor FROM pack_work WHERE name = 'cache_epoch'",
+    )
+    .toArray();
+  const n = Number(row?.cursor ?? 0);
+  return Number.isSafeInteger(n) ? n : 0;
+}
+
+/** A swap dropped packs: the code cache's values before it are read no more. */
+function bumpCacheEpoch(sql: SqlStorage): void {
+  sql.exec(
+    "INSERT INTO pack_work (name, due_at, cursor) VALUES ('cache_epoch', NULL, '1') " +
+      "ON CONFLICT (name) DO UPDATE SET cursor = CAST(CAST(cursor AS INTEGER) + 1 AS TEXT)",
   );
 }
 
@@ -399,6 +439,8 @@ export type {
   ReceiveVal as Receive,
 };
 export {
+  bumpCacheEpoch,
+  selectCacheEpoch,
   packsMigrations as migrations,
   selectPacks as select,
   insertPack as insert,
@@ -410,6 +452,8 @@ export {
   dropForgotten,
   selectPurged,
   markPurged,
+  selectPurgeCursor,
+  setPurgeCursor,
   deletePack,
   insertJob,
   selectJob,

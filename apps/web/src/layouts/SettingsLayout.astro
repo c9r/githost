@@ -17,19 +17,23 @@
 import Icon from "../components/Icon.astro";
 import type { RepoDetail } from "../lib/api";
 import { repoSettingsNav, userSettingsNav, type SettingsLink } from "../lib/nav";
+import { switches } from "../lib/account/billing";
 import Layout from "./Layout.astro";
 
 interface Props {
   /** The page's title (also its h1, written by the page). */
   title: string;
-  /** Repository settings: the repository's name and, if loaded, its detail. Omit for the viewer's own settings. */
-  repo?: { name: string; detail?: RepoDetail | undefined } | undefined;
+  /** Repository settings: the repository's name and, if loaded, its detail and open pull requests
+   *  (the tab's count). Omit for the viewer's own settings. */
+  repo?: { name: string; detail?: RepoDetail | undefined; openPulls?: number | undefined } | undefined;
   /** The current entry's key ("general", "access", "branches"; "profile", "tokens", "agents"). */
   current: string;
 }
 const { title, repo, current } = Astro.props;
 const me = Astro.locals.me;
-const links: SettingsLink[] = repo ? repoSettingsNav(repo.name) : userSettingsNav({ admin: me?.admin, human: me?.kind === "user", plans: !!me?.plans });
+// Billing is listed on a host with plans: the sign-in info says, one call a request, shared.
+const plans = repo ? false : (await switches(Astro.locals.services)).plans;
+const links: SettingsLink[] = repo ? repoSettingsNav(repo.name) : userSettingsNav({ admin: me?.admin, human: me?.kind === "user", plans });
 const label = repo ? "Repository settings" : "Your settings";
 // Ungrouped entries first, then each group under its heading, in the order the registry gives.
 const groups: { title: string | null; links: SettingsLink[] }[] = [];
@@ -41,7 +45,7 @@ for (const l of links) {
 groups.sort((a, b) => Number(a.title !== null) - Number(b.title !== null));
 const here = links.find((l) => l.key === current);
 ---
-<Layout title={repo ? `${title} · Settings · ${repo.name}` : `${title} · Settings`} repo={repo ? { name: repo.name, tab: "settings", detail: repo.detail } : undefined} section={repo ? undefined : null}>
+<Layout title={repo ? `${title} · Settings · ${repo.name}` : `${title} · Settings`} repo={repo ? { name: repo.name, tab: "settings", detail: repo.detail, ...(repo.openPulls !== undefined ? { openPulls: repo.openPulls } : {}) } : undefined} section={repo ? undefined : null}>
   <div class="settings">
     {here && (
       <details class="settings-pick">

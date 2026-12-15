@@ -3,26 +3,40 @@
 // routes.ts's SERVICE_ROUTES lists them with what each accepts and its bound.
 import type { MessageBatch } from "@cloudflare/workers-types";
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { DomainStub } from "@githost/lib/domain-fetch";
+import { engineService } from "@githost/engine/client";
+import type { DomainResponse, DomainStub } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "./cloudflare.ts";
+import { routeCiService, type LogGet, type LogPut } from "./ci/ci-service.ts";
 import { routeCodeService } from "./code/code-service.ts";
 import { routeGitService } from "./git/git-service.ts";
 import { engineFromEnv, type EnginePort } from "./packs/engine-port.ts";
 import * as PackJobs from "./packs/jobs-queue.ts";
 import { routeReadsService } from "./reads/reads-service.ts";
 import { portsFromEnv } from "./repo/ports.ts";
+import { routeForksService } from "./forks/forks-service.ts";
+import type * as ForksPort from "./forks/forks-port.ts";
 import { routeReposService } from "./repo/repo-service.ts";
+import { answerBeacon, BEACON_PATH } from "./repo/beacon.ts";
+import { reads } from "@githost/directory/d1";
 import type * as Tenant from "./repo/tenant-port.ts";
 
 /** What service routes call beyond env's bindings: the Worker's own, unless a test gives fakes. */
 interface ServicePorts {
   readonly engine: EnginePort;
   readonly tenant: Tenant.Port;
+  /** The engine's log put, for a job's log (ci-service.ts). */
+  readonly logPut: LogPut;
+  /** The engine's whole-log get, for a job's log download (ci-service.ts). */
+  readonly logGet: LogGet;
   /** This Worker's own entrypoint, for the merged reads' child (ctx.exports.RepoService). */
   readonly self: DomainStub;
+  /** The network's ledger, for a fork's borrow (forks-service.ts). */
+  readonly forks: ForksPort.Port;
+  /** The visibility beacon (repo/beacon.ts): ctx.exports.Beacon, cached; a test's answers it here. */
+  readonly beacon: DomainStub;
 }
 
 async function routeService(
@@ -31,6 +45,8 @@ async function routeService(
 ): Promise<Response> {
   const [segment, path] = nextPathSegment(routing.path);
   switch (segment) {
+    case "ci":
+      return await routeCiService({ ...routing, path }, ports);
     case "code":
       return await routeCodeService({ ...routing, path }, ports.engine);
     case "git":
@@ -39,6 +55,22 @@ async function routeService(
       return await routeReadsService({ ...routing, path }, ports);
     case "repos":
       return await routeReposService({ ...routing, path }, ports.tenant);
+    case "forks":
+      return await routeForksService({ ...routing, path }, ports);
+    case "-":
+      // `/-/vis/:owner/:name`, the beacon: answered by its cached entrypoint, as it came.
+      if (
+        routing.request.method !== "GET" ||
+        !BEACON_PATH.test(routing.url.pathname)
+      )
+        throw new HttpError({
+          status: 404,
+          type: "not-found",
+          message: "Not Found",
+        });
+      return await relayBeacon(
+        await ports.beacon.fetch(routing.url.toString()),
+      );
     default:
       throw new HttpError({
         status: 404,
@@ -48,9 +80,19 @@ async function routeService(
   }
 }
 
+/** The beacon's answer as it came: its body, and the headers a cache reads. */
+async function relayBeacon(r: DomainResponse): Promise<Response> {
+  const headers = new Headers();
+  for (const h of ["content-type", "cache-control", "cache-tag"]) {
+    const v = r.headers.get(h);
+    if (v !== null) headers.set(h, v);
+  }
+  return new Response(await r.text(), { status: r.status, headers });
+}
+
 /**
  * One request in repo's service scope: errors become responses, and an unread body is drained.
- * `ports`: the engine's clients and the Tenant's, the Worker's own unless a test gives fakes; and
+ * `ports`: the engine's clients (its log put too) and the Tenant's, the Worker's own unless a test gives fakes; and
  * `self`, without which the reads' child runs in this same call (as a test has it).
  */
 async function handleRepoService(
@@ -62,6 +104,20 @@ async function handleRepoService(
   const resolved: ServicePorts = {
     engine: ports.engine ?? engineFromEnv(),
     tenant: ports.tenant ?? portsFromEnv(env).tenant,
+    forks: ports.forks ?? portsFromEnv(env).forks,
+    logPut:
+      ports.logPut ??
+      (async (access, req, log) => engineService.logPut(access, req, log)),
+    logGet:
+      ports.logGet ??
+      (async (access, req) => engineService.logGet(access, req)),
+    beacon: ports.beacon ?? {
+      fetch: async (input, init) =>
+        answerBeacon(new Request(input, init), {
+          directory: reads(env.directory),
+          repo: { RepoDomain: env.RepoDomain, token: undefined },
+        }),
+    },
     self: ports.self ?? {
       fetch: async (input, init) =>
         handleRepoService(new Request(input, init), env, resolved),
@@ -86,6 +142,14 @@ class RepoService extends WorkerEntrypoint<Env> {
     // Resolved only when the reads call their child: nothing else needs it.
     const ctx: unknown = this.ctx;
     return await handleRepoService(request, this.env, {
+      beacon: {
+        fetch: async (input, init) => {
+          const beacon = exportOf(ctx, "Beacon");
+          if (beacon === null)
+            throw new Error("RepoService: no Beacon in ctx.exports");
+          return beacon.fetch(input, init);
+        },
+      },
       self: {
         fetch: async (input, init) => {
           const self = selfOf(ctx);
@@ -124,12 +188,17 @@ function isFetcher(v: unknown): v is DomainStub {
  * export RepoService by name): only the reads fail then, never the rest of the service.
  */
 function selfOf(ctx: unknown): DomainStub | null {
+  return exportOf(ctx, "RepoService");
+}
+
+/** ctx.exports' entrypoint `name`, read with a check (selfOf). */
+function exportOf(ctx: unknown, name: string): DomainStub | null {
   const exports: unknown =
     typeof ctx === "object" && ctx !== null
       ? Reflect.get(ctx, "exports")
       : undefined;
   if (typeof exports !== "object" || exports === null) return null;
-  const v: unknown = Reflect.get(exports, "RepoService");
+  const v: unknown = Reflect.get(exports, name);
   const f: unknown =
     typeof v === "function" ? Reflect.apply(v, undefined, [{ props: {} }]) : v;
   return isFetcher(f) ? f : null;

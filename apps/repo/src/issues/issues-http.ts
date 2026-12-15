@@ -15,7 +15,7 @@ import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import { actingOf, readerOf } from "../repo/acting.ts";
 import type { Action } from "../repo/actions.ts";
-import { can } from "../repo/can.ts";
+import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import type * as Issues from "./issues.ts";
@@ -141,7 +141,7 @@ async function routeIssues(
 
   switch (route.method + " " + route.path) {
     case "GET /issues": {
-      await can(access, "issues:read");
+      await allows(access, "issues:read");
       return json(
         IssuesSql.list(
           sql,
@@ -171,6 +171,11 @@ async function routeIssues(
       );
       return json(
         PullsOps.readIssuePage(access, readerOf(access, answer), number(), {
+          // Checked here (400), read again by the window.
+          timelineAfter:
+            Parse.timelineCursor(url, "timeline_after") === undefined
+              ? undefined
+              : (url.searchParams.get("timeline_after") ?? undefined),
           timelineFrom: Parse.queryInt(url, "timeline_from"),
         }),
       );
@@ -307,7 +312,7 @@ async function routeIssues(
       );
     }
     case "POST /issues/:number(\\d+)/comments": {
-      const { body, mentions, teams } = Parse.parseText(
+      const { body, mentions, reach, teams } = Parse.parseText(
         await readBody(request),
       );
       const acting = await writer(
@@ -323,7 +328,7 @@ async function routeIssues(
       const posted = IssuesOps.commentOn(
         access,
         acting,
-        { number: n, body, mentions, teamMentions },
+        { number: n, body, mentions, reach, teamMentions },
         at,
       );
       // A reply can hand the turn back: the pull's stored waiting-on follows it.
@@ -333,22 +338,14 @@ async function routeIssues(
     case "GET /issues/:number(\\d+)/timeline": {
       await can(access, issueAction("issues:read", "pulls:read"));
       IssuesOps.mustIssue(access, number());
-      const from = Parse.queryAfter(url);
+      const after = Parse.timelineCursor(url, "cursor") ?? null;
       const limit = Parse.queryLimit(url, DEFAULT_LIMIT);
-      const items = IssuesSql.selectTimeline(
-        sql,
-        repoId,
-        number(),
-        from,
-        limit + 1,
+      return json(
+        IssuesSql.selectTimeline(sql, repoId, number(), after, limit),
       );
-      return json({
-        items: items.slice(0, limit),
-        next: items.length > limit ? String(from + limit) : null,
-      });
     }
     case "GET /issues/comments/:commentId(\\d+)": {
-      await can(access, "issues:read");
+      await allows(access, "issues:read");
       return json(
         IssuesSql.selectComment(sql, repoId, commentId()) ??
           IssuesOps.notFound("comment not found"),
@@ -373,7 +370,7 @@ async function routeIssues(
     }
     case "GET /issues/:number(\\d+)/reactions":
     case "GET /issues/comments/:commentId(\\d+)/reactions": {
-      await can(access, "issues:read");
+      await allows(access, "issues:read");
       const onIssue = route.path.startsWith("/issues/:number");
       const subjectId = onIssue ? number() : commentId();
       if (onIssue) IssuesOps.mustIssue(access, subjectId);
@@ -426,7 +423,7 @@ async function routeIssues(
       return noContent();
     }
     case "GET /labels": {
-      await can(access, "issues:read");
+      await allows(access, "issues:read");
       const q = url.searchParams.get("q");
       const limit = Parse.queryLimit(url, DEFAULT_LIMIT);
       if (q !== null)
@@ -454,7 +451,7 @@ async function routeIssues(
       return noContent();
     }
     case "GET /milestones": {
-      await can(access, "issues:read");
+      await allows(access, "issues:read");
       const q = url.searchParams.get("q");
       const state =
         Parse.queryOneOf(url, "state", ["open", "closed", "all"]) ?? "open";
@@ -496,7 +493,7 @@ async function routeIssues(
       return noContent();
     }
     case "GET /issues/link-facts": {
-      await can(access, "issues:read");
+      await allows(access, "issues:read");
       return json(IssuesSql.selectLinkFacts(sql, Parse.parseLinkNumbers(url)));
     }
     case "GET /issues/versions": {

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { HttpError } from "@githost/lib/http-error";
-import { BOUNDS, putCollaborator } from "../src/collaborators.ts";
+import {
+  BOUNDS,
+  listCollaborators,
+  putCollaborator,
+} from "../src/collaborators.ts";
 import {
   createOrgRepo,
   createUserRepo,
@@ -63,6 +67,101 @@ void describe("collaborators", () => {
     await assert.rejects(
       putCollaborator(world(undefined).deps, "mona", "kiosk", "stranger", {}),
       status(401),
+    );
+    // main's limits: a non-empty list of ref patterns, and folders or files with no wildcards.
+    for (const b of [
+      { ref_patterns: [] },
+      { ref_patterns: ["has space"] },
+      { paths: ["docs/*"] },
+      { paths: "docs/" },
+    ])
+      await assert.rejects(
+        putCollaborator(deps, "mona", "kiosk", "stranger", b),
+        status(422),
+      );
+    const limited = await putCollaborator(deps, "mona", "kiosk", "stranger", {
+      ref_patterns: ["docs/*"],
+      paths: ["docs/"],
+    });
+    assert.equal(limited?.permissions, "write");
+  });
+});
+
+void describe("the collaborators list", () => {
+  void it("lists by the Tenant's login order with each role's sources, a page at a time, skipping an account the directory doesn't name", async () => {
+    const { deps, counts } = world(mona);
+    const first = await listCollaborators(deps, "mona", "kiosk", { limit: 2 });
+    assert.deepEqual(
+      first.items.map((c) => [c.login, c.role_name, c.sources]),
+      [["mona", "admin", [{ kind: "owner", role_name: "admin" }]]],
+    );
+    assert.equal(first.items[0]?.permissions.admin, true);
+    assert.equal(first.trimmed, false);
+    assert.ok(first.next !== null);
+    within(counts, BOUNDS.listCollaborators, 3);
+    const second = await listCollaborators(deps, "mona", "kiosk", {
+      limit: 2,
+      cursor: first.next,
+    });
+    assert.deepEqual(
+      second.items.map((c) => [
+        c.login,
+        c.role_name,
+        c.permissions.push,
+        c.permissions.maintain,
+        c.ref_patterns,
+        c.paths,
+        c.sources,
+      ]),
+      [
+        [
+          "stranger",
+          "write",
+          true,
+          false,
+          ["refs/heads/docs/*"],
+          ["docs/**"],
+          [{ kind: "direct", role_name: "write" }],
+        ],
+        [
+          "mona/helper",
+          "maintain",
+          true,
+          true,
+          null,
+          null,
+          [{ kind: "direct", role_name: "maintain" }],
+        ],
+      ],
+    );
+    // An agent says what its owner takes away (named in the page's one batch); a person doesn't.
+    assert.deepEqual(
+      second.items.map((c) => c.limited_by),
+      [undefined, { login: "mona", role_name: "write" }],
+    );
+    assert.equal(second.next, null);
+    // The Tenant says when the list is trimmed; rest passes it on.
+    const trimmed = await listCollaborators(deps, "mona", "kiosk", {
+      affiliation: "direct",
+    });
+    assert.equal(trimmed.trimmed, true);
+  });
+
+  void it("refuses a signed-out caller 401, a missing repository 404, and another list's cursor 422", async () => {
+    await assert.rejects(
+      listCollaborators(world(undefined).deps, "mona", "kiosk", {}),
+      status(401),
+    );
+    const { deps } = world(mona);
+    await assert.rejects(
+      listCollaborators(deps, "mona", "nothing-here", {}),
+      status(404),
+    );
+    const other = await listCollaborators(deps, "mona", "kiosk", { limit: 1 });
+    assert.ok(other.next !== null);
+    await assert.rejects(
+      listCollaborators(deps, "mona", "kiosk", { cursor: "bm90LW1pbmU" }),
+      status(422),
     );
   });
 });

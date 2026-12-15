@@ -1,6 +1,7 @@
 // The pulls aspect's endpoint handlers, on PULLS_ROUTES, in issues-http.ts's shape: the router
 // matches the table, can() runs once with the token action, and one op runs. A pull's title, body,
 // labels and conversation are its issue part's, served by the issues routes.
+import * as ForksOps from "../forks/forks-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import { listVersions } from "@githost/lib/versions";
@@ -17,7 +18,7 @@ import * as Parse from "../issues/issues-parse.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Issues from "../issues/issues.ts";
 import { readerOf } from "../repo/acting.ts";
-import { can } from "../repo/can.ts";
+import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
@@ -31,6 +32,7 @@ import * as PullsOps from "./pulls-ops.ts";
 import * as PullsParse from "./pulls-parse.ts";
 import { PULLS_ROUTES } from "./pulls-routes.ts";
 import * as PullsSql from "./pulls-sql.ts";
+import * as PullsSuggest from "./pulls-suggest.ts";
 import * as Pulls from "./pulls.ts";
 
 /** Branches one heads read names, and the pulls it answers, at most. */
@@ -81,18 +83,28 @@ async function routePulls(
 
   switch (route.method + " " + route.path) {
     case "GET /pulls": {
-      await can(access, "pulls:read");
-      return json(
-        PullsSql.list(
-          sql,
-          repoId,
-          PullsParse.parsePullQuery(url, repoId),
-          Parse.queryLimit(url, DEFAULT_LIMIT),
-        ),
+      await allows(access, "pulls:read");
+      const page = PullsSql.list(
+        sql,
+        repoId,
+        PullsParse.parsePullQuery(url, repoId),
+        Parse.queryLimit(url, DEFAULT_LIMIT),
       );
+      const queued = MergeQueueOps.listedEntries(
+        access,
+        page.items.map((p) => p.issue.number),
+      );
+      const listed: Issues.List<Pulls.Listed> = {
+        ...page,
+        items: page.items.map((p) => ({
+          ...p,
+          queue: queued.get(p.issue.number) ?? null,
+        })),
+      };
+      return json(listed);
     }
     case "GET /pulls/heads": {
-      await can(access, "pulls:read");
+      await allows(access, "pulls:read");
       const raw = url.searchParams.get("refs") ?? "";
       const refs = [...new Set(raw.split(",").filter((r) => r !== ""))];
       if (refs.length > HEADS_PAGE)
@@ -106,6 +118,13 @@ async function routePulls(
     case "POST /pulls": {
       const parsed = PullsParse.parsePullOpen(await readBody(request));
       const acting = await writer(access, "pulls:write");
+      // A head in another repository must be in this one's fork network: the head says so (1).
+      if (parsed.create.head.repoId !== repoId)
+        await ForksOps.headKeys(
+          access.context,
+          parsed.create.head.repoId,
+          parsed.create.head.ref,
+        );
       const open = {
         ...parsed,
         teamMentions: await NotifyTeams.expand(access.context, parsed.teams),
@@ -119,7 +138,7 @@ async function routePulls(
       return json(pull, 201);
     }
     case "GET /pulls/:number(\\d+)": {
-      await can(access, "pulls:read");
+      await allows(access, "pulls:read");
       await MergeArranged.settlePull(
         access,
         MergeQueuePath.domainPath,
@@ -138,6 +157,11 @@ async function routePulls(
       );
       return json(
         PullsOps.readPullPage(access, readerOf(access, answer), number(), {
+          // Checked here (400), read again by the window.
+          timelineAfter:
+            Parse.timelineCursor(url, "timeline_after") === undefined
+              ? undefined
+              : (url.searchParams.get("timeline_after") ?? undefined),
           timelineFrom: Parse.queryInt(url, "timeline_from"),
         }),
       );
@@ -199,7 +223,7 @@ async function routePulls(
       );
     }
     case "GET /pulls/:number(\\d+)/reviews": {
-      await can(access, "pulls:read");
+      await allows(access, "pulls:read");
       PullsOps.mustPull(access, number());
       return json(
         PullsSql.selectReviews(
@@ -247,8 +271,57 @@ async function routePulls(
         201,
       );
     }
+    case "PATCH /pulls/:number(\\d+)/reviews/pending/comments/:commentId(\\d+)":
+    case "DELETE /pulls/:number(\\d+)/reviews/pending/comments/:commentId(\\d+)": {
+      const text =
+        request.method === "PATCH"
+          ? Parse.parseText(await readBody(request))
+          : null;
+      const acting = await writer(access, "pulls:review");
+      PullsOps.changePendingComment(
+        access,
+        acting,
+        number(),
+        commentId(),
+        text,
+        now,
+      );
+      return json(
+        PullsOps.pendingReview(access, acting, number()) ??
+          notFound("no pending review"),
+      );
+    }
+    case "POST /pulls/:number(\\d+)/suggestions": {
+      const b = Parse.record(await readBody(request));
+      const asked = b["comments"];
+      if (
+        !Array.isArray(asked) ||
+        !asked.every((x): x is number => Number.isSafeInteger(x) && x > 0)
+      )
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: "comments: a list of review comment ids",
+        });
+      const pull =
+        PullsSql.selectRow(sql, number()) ??
+        notFound("pull request " + String(number()) + " not found");
+      // Whoever may push to the head branch may apply suggestions to it.
+      const answer = await can(access, "contents:write", {
+        ref: "refs/heads/" + pull.headRef,
+      });
+      return json(
+        await PullsSuggest.applySuggestions(access, answer, number(), {
+          ids: asked,
+          message: Parse.optStr(b["commit_message"], "commit_message"),
+        }),
+        201,
+      );
+    }
     case "POST /pulls/:number(\\d+)/reviews/pending/events": {
-      const { event, body } = PullsParse.parseSubmit(await readBody(request));
+      const { event, body, mentions, reach } = PullsParse.parseSubmit(
+        await readBody(request),
+      );
       const acting = await writer(access, "pulls:review");
       return json(
         tx(() => {
@@ -259,6 +332,7 @@ async function routePulls(
             event,
             body,
             now,
+            { mentions, reach },
           );
           settled(access, acting, r, now);
           MergeOps.reconsider(access, number(), now);
@@ -297,7 +371,7 @@ async function routePulls(
       );
     }
     case "GET /pulls/:number(\\d+)/comments": {
-      await can(access, "pulls:read");
+      await allows(access, "pulls:read");
       PullsOps.mustPull(access, number());
       return json(
         PullsSql.selectReviewComments(
@@ -318,7 +392,7 @@ async function routePulls(
       );
     }
     case "GET /pulls/:number(\\d+)/threads": {
-      await can(access, "pulls:read");
+      await allows(access, "pulls:read");
       return json(
         PullsOps.threads(
           access,
@@ -341,7 +415,7 @@ async function routePulls(
       return noContent();
     }
     case "GET /pulls/comments/:commentId(\\d+)/reactions": {
-      await can(access, "pulls:read");
+      await allows(access, "pulls:read");
       PullsOps.mustReviewComment(access, commentId());
       return json(
         IssuesSql.selectReactions(
@@ -394,7 +468,7 @@ async function routePulls(
       return noContent();
     }
     case "GET /commits/:oid/pulls": {
-      await can(access, "pulls:read");
+      await allows(access, "pulls:read");
       const oid = PullsParse.oid(Parse.param(params, "oid"), "oid");
       return json({
         items: PullsSql.selectCommitPulls(sql, oid, COMMIT_PULLS).flatMap(

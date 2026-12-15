@@ -7,6 +7,7 @@
 //   Enqueued in the transaction that decided it, so a settle is never lost and never sent for an
 //   undecided write. A failed call schedules its own retry, doubling from 2 s up to an hour.
 // - packs/repack and packs/swap: a Container job's start and end (jobs-ops.ts).
+import * as ForksSql from "../forks/forks-sql.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -163,8 +164,10 @@ const PURGE_GRACE_MS = 15 * 60_000;
  * (`purged`), or the delay before the next step: the rest of the grace from `purgedAt`, or 0 for
  * the next page. A failed call throws, and the saga backs off.
  *
- * Fork networks aren't in the target yet: when they land, a purged repository's packs that a fork
- * still borrows go to the network's ledger instead, and only the rest are deleted here.
+ * A repository in a fork network (forks.md) releases each page to the network's ledger first, and
+ * deletes only what the ledger answers no one holds: a pack a fork still borrows stays, an orphan
+ * the ledger deletes with its last borrow. Kept keys stay listed, so its listing pages on by cursor
+ * (`purge-cursor`) and ends at the last page. 3 subrequests a step.
  */
 async function purgeStep(
   context: Repo.Context,
@@ -175,15 +178,32 @@ async function purgeStep(
   const after = purgedAt + PURGE_GRACE_MS;
   if (now < after) return after - now;
   const repo = storageKey(context.entity.repoId);
-  const page = await context.ports.engine.listPacks(repo, null);
+  const networkId = ForksSql.selectNetwork(context.sql);
+  const page = await context.ports.engine.listPacks(
+    repo,
+    networkId === undefined ? null : PacksSql.selectPurgeCursor(context.sql),
+  );
   if (page.objects.length === 0) {
     PacksSql.markPurged(context.sql);
     return "done";
   }
-  await context.ports.engine.deletePacks(
-    repo,
-    page.objects.map((o) => o.key),
-  );
+  const keys = page.objects.map((o) => o.key);
+  const deletable =
+    networkId === undefined
+      ? keys
+      : await context.ports.forks.release(
+          networkId,
+          context.entity.repoId,
+          keys,
+        );
+  if (deletable.length > 0)
+    await context.ports.engine.deletePacks(repo, deletable);
+  if (networkId === undefined) return 0;
+  if (page.cursor === null) {
+    PacksSql.markPurged(context.sql);
+    return "done";
+  }
+  PacksSql.setPurgeCursor(context.sql, page.cursor);
   return 0;
 }
 

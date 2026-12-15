@@ -11,6 +11,7 @@ import type {
 } from "@cloudflare/workers-types";
 import { unb64url } from "@githost/lib/bytes";
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
+import { MAX_PACK_HEAD, splitAt } from "./split-stream.ts";
 import type {
   CodeRequest,
   CodeResult,
@@ -22,6 +23,11 @@ import type {
   Granted,
   ListPage,
   ListRequest,
+  LogBody,
+  LogGetRequest,
+  LogPutRequest,
+  LogRange,
+  LogRangeRequest,
   PutRequest,
   ReceiveAnswer,
   ReceiveHead,
@@ -39,59 +45,10 @@ import type {
   HookChanges,
 } from "./engine.ts";
 import { NEEDS_OBJECTS } from "./engine-size.ts";
+import { jsonWithin } from "./json-within.ts";
 
 /** A code action's JSON answer, at most: past it, the caller's Worker would hold it whole (twice, parsed). */
 export const MAX_CODE_JSON_BYTES = 16 * 1024 * 1024;
-
-/** A stream read's bytes, or null at its end (a byte stream's chunks are Uint8Array). */
-function chunkOf(read: unknown): Uint8Array | null {
-  if (typeof read !== "object" || read === null) return null;
-  const value: unknown = Reflect.get(read, "value");
-  return Reflect.get(read, "done") !== true && value instanceof Uint8Array
-    ? value
-    : null;
-}
-
-/**
- * A JSON body read up to `max` bytes, else a 502: refused on a declared length past it, or as soon
- * as the stream crosses it, before parsing.
- */
-export async function jsonWithin(res: Response, max: number): Promise<unknown> {
-  const tooLarge = (): never => {
-    throw new HttpError({
-      status: 502,
-      type: "engine",
-      message:
-        "engine: the answer is over " + String(max / 1024 / 1024) + " MiB",
-    });
-  };
-  const declared = Number(res.headers.get("content-length") ?? NaN);
-  if (Number.isFinite(declared) && declared > max) {
-    await res.body?.cancel();
-    return tooLarge();
-  }
-  if (res.body === null) return null;
-  const reader = res.body.getReader();
-  const parts: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const value = chunkOf(await reader.read());
-    if (value === null) break;
-    total += value.byteLength;
-    if (total > max) {
-      await reader.cancel();
-      return tooLarge();
-    }
-    parts.push(value);
-  }
-  const bytes = new Uint8Array(total);
-  let at = 0;
-  for (const p of parts) {
-    bytes.set(p, at);
-    at += p.byteLength;
-  }
-  return JSON.parse(new TextDecoder().decode(bytes));
-}
 
 type Json = Record<string, unknown>;
 const isRecord = (v: unknown): v is Json =>
@@ -290,8 +247,8 @@ export const engineDomain: Pick<
     );
     if (!res.ok) throw await fromHttpErrorResponse(res);
     const forgotten = forgottenOf(res);
-    const key = res.headers.get("x-githost-pack-key");
-    if (key === null)
+    const streamed = res.headers.get("x-githost-pack-stream");
+    if (streamed === null)
       return {
         kind: "whole",
         body: await streamOf(res),
@@ -300,11 +257,17 @@ export const engineDomain: Pick<
     // The engine names the side-band by its payload size (git's 65515 or 995), not as 0/1/2.
     const max = Number(res.headers.get("x-githost-sideband") ?? 0);
     const band = max === 65515 ? 2 : max === 995 ? 1 : 0;
+    const bytes = Number(streamed);
+    if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > MAX_PACK_HEAD)
+      throw new HttpError({
+        status: 502,
+        message: "The engine's pack stream names no head",
+      });
+    const { first, rest } = await splitAt(await streamOf(res), bytes);
     return {
-      kind: "tmp",
-      lines: new Uint8Array(await res.arrayBuffer()),
-      key,
-      bytes: count(Number(res.headers.get("x-githost-pack-bytes"))),
+      kind: "stream",
+      lines: first,
+      pack: rest,
       sideband: band,
       forgotten,
     };
@@ -357,16 +320,17 @@ export const engineDomain: Pick<
 /** EngineService's client: its pack routes (service.ts). */
 export const engineService: Pick<
   EngineServiceClient,
-  "concat" | "tmp" | "deleteKeys" | "list" | "put"
+  | "concat"
+  | "deleteKeys"
+  | "list"
+  | "put"
+  | "logPut"
+  | "logRange"
+  | "logGet"
 > = {
   async concat(access, req: ConcatRequest) {
     return streamOf(
       await post(access.EngineService, "/packs/concat", JSON.stringify(req)),
-    );
-  },
-  async tmp(access, req: Granted & { key: string }) {
-    return streamOf(
-      await post(access.EngineService, "/packs/tmp", JSON.stringify(req)),
     );
   },
   async deleteKeys(access: ServiceAccess, req: DeleteRequest) {
@@ -398,6 +362,52 @@ export const engineService: Pick<
       key: isRecord(v) && typeof v.key === "string" ? v.key : req.key,
       bytes: isRecord(v) ? count(v.bytes) : 0,
     };
+  },
+  async logPut(access: ServiceAccess, req: LogPutRequest, log) {
+    const res = await post(access.EngineService, "/logs/put", framed(req, log));
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    const v: unknown = await res.json();
+    return {
+      key: isRecord(v) && typeof v.key === "string" ? v.key : req.key,
+      bytes: isRecord(v) ? count(v.bytes) : 0,
+    };
+  },
+  async logRange(
+    access: ServiceAccess,
+    req: LogRangeRequest,
+  ): Promise<LogRange> {
+    const res = await post(
+      access.EngineService,
+      "/logs/range",
+      JSON.stringify(req),
+    );
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    const size = Number(res.headers.get("x-githost-log-size"));
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    // The engine answers at most what was asked; more is a broken answer, never held.
+    if (!Number.isSafeInteger(size) || bytes.byteLength > req.length)
+      throw new HttpError({
+        status: 502,
+        message: "The engine's log range isn't one",
+      });
+    return { bytes, size };
+  },
+  async logGet(access: ServiceAccess, req: LogGetRequest): Promise<LogBody> {
+    const res = await post(
+      access.EngineService,
+      "/logs/get",
+      JSON.stringify(req),
+    );
+    const size = Number(res.headers.get("x-githost-log-size"));
+    const body = await streamOf(res);
+    if (!Number.isSafeInteger(size) || size < 0) {
+      await body.cancel();
+      throw new HttpError({
+        status: 502,
+        message: "The engine's log answered no size",
+      });
+    }
+    return { body, size };
   },
 };
 

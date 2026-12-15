@@ -4,27 +4,40 @@ import type * as Repo from "../src/repo/repo.ts";
 import * as ActsSql from "../src/acts/acts-sql.ts";
 import { actBy, actOf, byOf } from "./fixtures/acts.ts";
 import { runInDurableObject } from "cloudflare:test";
+import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { importIssuerKeys, openClaims } from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
 import type * as Dispatch from "../src/ci/ci-dispatch.ts";
+import type { LogGet, LogPut } from "../src/ci/ci-service.ts";
+import * as CiControlOps from "../src/ci/ci-control-ops.ts";
 import * as CiDispatchOps from "../src/ci/ci-dispatch-ops.ts";
 import * as CiDispatchSql from "../src/ci/ci-dispatch-sql.ts";
 import * as CiJobsOps from "../src/ci/ci-jobs-ops.ts";
+import type * as Issues from "../src/issues/issues.ts";
+import * as CiLogsOps from "../src/ci/ci-logs-ops.ts";
+import * as CiSql from "../src/ci/ci-sql.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import type { Answer as CanAnswer } from "../src/repo/can.ts";
+import { pathGate } from "../src/repo/path-gate.ts";
+import { handleRepoService } from "../src/service.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Tenant from "../src/repo/tenant-port.ts";
+import type * as Reach from "../src/tenant/reach/reach.ts";
+import * as DecisionsSql from "../src/decisions/decisions-sql.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
+import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -37,6 +50,10 @@ interface World {
   readonly sent: Dispatch.Wire[];
   readonly admits: number[];
   readonly engineCalls: [string, unknown][];
+  /** The engine's stored CI logs, by key, which its logRange reads as EngineService would. */
+  readonly logs: Map<string, Uint8Array>;
+  /** The roles the payer's Tenant answers, by account; anyone else's read is a mistake here. */
+  readonly roles: Map<number, Reach.RoleAnswer["role"]>;
   readonly repoId: number;
   /** What the Runner answers next: taken unless set. */
   runner: Dispatch.Sent;
@@ -70,14 +87,30 @@ async function world(): Promise<World> {
     sent: [],
     admits: [],
     engineCalls: [],
+    logs: new Map(),
+    roles: new Map(),
     repoId,
     runner: { kind: "taken" },
     admit: { ok: true },
   };
   await runInDurableObject(stub, (instance: RepoDomain) => {
     instance.ports = {
+      beacon: NO_BEACON,
+      forks: unusedForks,
       tenant: {
-        role: () => Promise.reject(new Error("no role reads here")),
+        role: (_t, q) =>
+          w.roles.has(q.accountId)
+            ? Promise.resolve({
+                role: w.roles.get(q.accountId) ?? null,
+                epoch: 1,
+                refs: [],
+                paths: [],
+                grantVersion: null,
+                grant: null,
+                teams: [],
+              })
+            : Promise.reject(new Error("no role reads here")),
+        grant: () => Promise.reject(new Error("no grant reads here")),
         reserve: () => Promise.reject(new Error("no reserves here")),
         admitCi: (_t, body) => {
           w.admits.push(body.repoId);
@@ -105,6 +138,16 @@ async function world(): Promise<World> {
       inbox: {} as Repo.Ports["inbox"],
       engine: {
         ...noEngine,
+        logRange: (granted, key, from, length) => {
+          w.engineCalls.push(["logRange", { granted, key, from, length }]);
+          const log = w.logs.get(key);
+          if (log === undefined)
+            return Promise.reject(new HttpError({ status: 404, message: key }));
+          return Promise.resolve({
+            bytes: log.slice(from, from + length),
+            size: log.byteLength,
+          });
+        },
         code: <T>(_g: unknown, action: string, params: unknown) => {
           w.engineCalls.push([action, params]);
           return Promise.resolve({
@@ -363,7 +406,7 @@ describe("ci/dispatch", () => {
     expect(await queued(w)).toEqual([]);
   });
 
-  it("makes a pull_request dispatch of a pull opened, reopened or pushed to, never a fork's", async () => {
+  it("makes a pull_request dispatch of a pull opened, reopened or pushed to, a fork's marked", async () => {
     const w = await world();
     const sent = await runInDurableObject(
       w.stub,
@@ -425,7 +468,7 @@ describe("ci/dispatch", () => {
         event("pulls.synchronized", mine);
         event("pulls.reopened", mine);
         event("pulls.edited", mine); // not a trigger
-        event("pulls.opened", fork); // a fork's head: not yet
+        event("pulls.opened", fork); // a fork's head: marked, for no secrets and an approval
         return state.storage.sql
           .exec<{ body: string }>(
             "SELECT body FROM ci_dispatches ORDER BY created_at, rowid",
@@ -447,7 +490,17 @@ describe("ci/dispatch", () => {
         title: "Fix the parser",
       },
     });
-    expect(sent).toEqual([pr("opened"), pr("synchronize"), pr("reopened")]);
+    expect(sent).toEqual([
+      pr("opened"),
+      pr("synchronize"),
+      pr("reopened"),
+      {
+        event: "pull_request",
+        sha: B,
+        ref: "refs/pull/2/head",
+        pr: { ...pr("opened").pr, number: 2, fork: true },
+      },
+    ]);
   });
 
   it("serves a sent dispatch's workflow files at its own commit, to that dispatch's claims only", async () => {
@@ -937,5 +990,868 @@ describe("a job's reports", () => {
         CiRunsSql.selectJob(state.storage.sql, w.repoId, r.test),
     );
     expect(test?.status).toBe("queued");
+  });
+});
+
+/** can()'s answer for the owner writing: what run control is asked with. */
+const ownerAnswer: CanAnswer = {
+  role: "admin",
+  subject: {
+    accountId: OWNER,
+    ownerId: null,
+    login: null,
+    kind: "user",
+    chain: [],
+  },
+  bypass: null,
+  paths: pathGate([], "admin", () => false),
+};
+
+/** Run `fn` over the constructed object's ContextAccess. */
+const withAccess = <T>(w: World, fn: (access: Repo.ContextAccess) => T) =>
+  runInDurableObject(w.stub, (instance: RepoDomain) => {
+    const context = instance.context;
+    if (context === undefined) throw new Error("not constructed");
+    return fn({ context, claims: undefined, iss: undefined });
+  });
+
+/** The status an op's HttpError carries, or "ok". */
+const statusOf = (fn: () => unknown): number | "ok" => {
+  try {
+    fn();
+    return "ok";
+  } catch (e) {
+    if (e instanceof HttpError) return e.status;
+    throw e;
+  }
+};
+
+/** Register `jobs` for dispatch `id` as its runner would, with that dispatch's claims. */
+async function registerAs(
+  w: World,
+  id: string,
+  jobs: readonly { key: string; name: string; needs?: string[] }[],
+): Promise<Dispatch.Registered> {
+  const seal = await testSeal({
+    iss: "repo",
+    key: TEST_KEYS.repoPrivate,
+    sub: { kind: "dispatch", repoId: w.repoId, dispatch: id },
+  });
+  const made = await w.stub.fetch(
+    "https://repo/ci/dispatches/" + id + "/runs",
+    {
+      method: "POST",
+      headers: { authorization: "Bearer " + seal },
+      body: JSON.stringify({
+        workflowPath: ".github/workflows/ci.yml",
+        workflowName: "CI",
+        jobs,
+      }),
+    },
+  );
+  expect(made.status, await made.clone().text()).toBe(201);
+  return made.json<Dispatch.Registered>();
+}
+
+const JOBS = [
+  { key: "build", name: "build" },
+  { key: "test", name: "test", needs: ["build"] },
+  { key: "lint", name: "lint" },
+];
+
+/** A job's state in the run's latest attempt, by key. */
+const jobsOf = (w: World, runId: number) =>
+  withAccess(w, (access) => {
+    const run = CiRunsSql.selectRun(access.context.sql, w.repoId, runId);
+    const out: Record<string, readonly [string, string | null]> = {};
+    for (const j of CiRunsSql.selectJobs(
+      access.context.sql,
+      w.repoId,
+      runId,
+      run?.attempt ?? 1,
+      0,
+      100,
+    ))
+      out[j.key ?? ""] = [j.status, j.conclusion];
+    return out;
+  });
+
+describe("run control", () => {
+  it("re-runs a finished run's failed jobs as its next attempt, through a dispatch, the rest carried over", async () => {
+    const w = await world();
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await step(w);
+    const first = (await rows(w))[0];
+    const id0 = await withAccess(
+      w,
+      (a) =>
+        a.context.sql
+          .exec<{ id: string }>("SELECT dispatch_id AS id FROM ci_dispatches")
+          .one().id,
+    );
+    expect(first?.state).toBe("sent");
+    const reg = await registerAs(w, id0, JOBS);
+    expect(reg.attempt).toBe(1);
+    const seal0 = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "dispatch", repoId: w.repoId, dispatch: id0 },
+    });
+    const jobId = (key: string, r: Dispatch.Registered) =>
+      r.jobs.find((j) => j.key === key)?.jobId ?? -1;
+    // Still going: no re-run.
+    expect(
+      await withAccess(w, (a) =>
+        statusOf(() =>
+          CiControlOps.rerun(
+            a,
+            ownerAnswer,
+            reg.runId,
+            { kind: "all" },
+            Date.now(),
+          ),
+        ),
+      ),
+    ).toBe(409);
+    for (const [key, conclusion] of [
+      ["build", "failure"],
+      ["test", "skipped"],
+      ["lint", "success"],
+    ] as const)
+      expect(
+        (
+          await report(
+            w,
+            id0,
+            jobId(key, reg),
+            { status: "completed", conclusion },
+            seal0,
+          )
+        ).status,
+      ).toBe(200);
+    expect((await runState(w, reg.runId))?.conclusion).toBe("failure");
+    // Re-run the failed: build, and test, which needs it. Lint keeps its success.
+    const asked = await withAccess(w, (a) =>
+      CiControlOps.rerun(
+        a,
+        ownerAnswer,
+        reg.runId,
+        { kind: "failed" },
+        Date.now(),
+      ),
+    );
+    expect(asked.attempt).toBe(2);
+    expect((await runState(w, reg.runId))?.dispatch?.state).toBe("pending");
+    // One waits at a time.
+    expect(
+      await withAccess(w, (a) =>
+        statusOf(() =>
+          CiControlOps.rerun(
+            a,
+            ownerAnswer,
+            reg.runId,
+            { kind: "all" },
+            Date.now(),
+          ),
+        ),
+      ),
+    ).toBe(409);
+    await step(w);
+    const sent = w.sent.at(-1);
+    expect(sent?.dispatchId).toBe(asked.dispatchId);
+    expect(sent?.rerun).toEqual({ runId: reg.runId, jobs: ["build"] });
+    expect(sent?.workflow).toBe(".github/workflows/ci.yml");
+    expect(sent?.sha).toBe(A);
+    expect(sent?.actor).toBe("acme");
+    const reg2 = await registerAs(w, asked.dispatchId, JOBS);
+    expect(reg2).toMatchObject({ runId: reg.runId, attempt: 2 });
+    const run2 = await runState(w, reg.runId);
+    expect(run2).toMatchObject({
+      attempt: 2,
+      status: "queued",
+      conclusion: null,
+      dispatch: null,
+    });
+    expect(await jobsOf(w, reg.runId)).toEqual({
+      build: ["queued", null],
+      test: ["queued", null],
+      lint: ["completed", "success"],
+    });
+    // The first attempt's runner is told to stop; the new one's reports land.
+    expect(
+      await (
+        await report(
+          w,
+          id0,
+          jobId("build", reg),
+          { status: "in_progress" },
+          seal0,
+        )
+      ).json(),
+    ).toEqual({ cancel: true });
+  });
+
+  it("re-runs one job and what needs it; cancels a running run and a re-run still waiting", async () => {
+    const w = await world();
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await step(w);
+    const id0 = await withAccess(
+      w,
+      (a) =>
+        a.context.sql
+          .exec<{ id: string }>("SELECT dispatch_id AS id FROM ci_dispatches")
+          .one().id,
+    );
+    const reg = await registerAs(w, id0, JOBS);
+    const seal0 = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "dispatch", repoId: w.repoId, dispatch: id0 },
+    });
+    const jobId = (key: string) =>
+      reg.jobs.find((j) => j.key === key)?.jobId ?? -1;
+    // Cancel while it runs: marked, and the runner hears it.
+    const cancelled = await withAccess(w, (a) =>
+      CiControlOps.cancel(a, reg.runId, Date.now()),
+    );
+    expect(cancelled.cancelRequested).toBe(true);
+    expect(
+      await (
+        await report(w, id0, jobId("build"), { status: "in_progress" }, seal0)
+      ).json(),
+    ).toEqual({ cancel: true });
+    // Its runner stops each job; then the run is done, and a cancel is a 409.
+    await withAccess(w, (a) =>
+      a.context.sql.exec(
+        "UPDATE ci_runs SET status = 'completed', conclusion = 'cancelled' WHERE run_id = ?",
+        reg.runId,
+      ),
+    );
+    await withAccess(w, (a) =>
+      a.context.sql.exec(
+        "UPDATE ci_checks SET status = 'completed', conclusion = 'success' WHERE run_id = ?",
+        reg.runId,
+      ),
+    );
+    expect(
+      await withAccess(w, (a) =>
+        statusOf(() => CiControlOps.cancel(a, reg.runId, Date.now())),
+      ),
+    ).toBe(409);
+    // One job: build, and test, which needs it.
+    const asked = await withAccess(w, (a) =>
+      CiControlOps.rerun(
+        a,
+        ownerAnswer,
+        reg.runId,
+        { kind: "job", jobId: jobId("build") },
+        Date.now(),
+      ),
+    );
+    // Cancelled before a runner took it: the dispatch is dropped, the run as it was.
+    const dropped = await withAccess(w, (a) =>
+      CiControlOps.cancel(a, reg.runId, Date.now()),
+    );
+    expect(dropped).toMatchObject({ attempt: 1, dispatch: null });
+    expect((await rows(w)).map((r) => r.state)).toEqual(["sent", "cancelled"]);
+    expect(asked.attempt).toBe(2);
+    // A job of no run here, and a run with nothing failed.
+    expect(
+      await withAccess(w, (a) =>
+        statusOf(() =>
+          CiControlOps.rerun(
+            a,
+            ownerAnswer,
+            reg.runId,
+            { kind: "job", jobId: 999_999 },
+            Date.now(),
+          ),
+        ),
+      ),
+    ).toBe(404);
+    expect(
+      await withAccess(w, (a) =>
+        statusOf(() =>
+          CiControlOps.rerun(
+            a,
+            ownerAnswer,
+            reg.runId,
+            { kind: "failed" },
+            Date.now(),
+          ),
+        ),
+      ),
+    ).toBe(422);
+    // Asked again and registered: only test's dependents and itself run.
+    const again = await withAccess(w, (a) =>
+      CiControlOps.rerun(
+        a,
+        ownerAnswer,
+        reg.runId,
+        { kind: "job", jobId: jobId("test") },
+        Date.now(),
+      ),
+    );
+    await step(w);
+    expect(w.sent.at(-1)?.rerun).toEqual({ runId: reg.runId, jobs: ["test"] });
+    await registerAs(w, again.dispatchId, JOBS);
+    expect(await jobsOf(w, reg.runId)).toEqual({
+      build: ["completed", "success"],
+      test: ["queued", null],
+      lint: ["completed", "success"],
+    });
+  });
+});
+
+describe("job logs", () => {
+  /** A Repo answer's status, or its HttpError's, for ops called inside the Domain. */
+  const failed = async (p: Promise<unknown>): Promise<number | "ok"> => {
+    try {
+      await p;
+      return "ok";
+    } catch (e) {
+      if (e instanceof HttpError) return e.status;
+      throw e;
+    }
+  };
+
+  it("RepoService takes a job's log whole: grant, the engine's put, and the engine's size recorded", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const puts: { key: string; bytes: number; body: string }[] = [];
+    const logPut: LogPut = async (_access, req, log) => {
+      const body = await new Response(log).text();
+      puts.push({ key: req.key, bytes: req.bytes, body });
+      return { key: req.key, bytes: new TextEncoder().encode(body).byteLength };
+    };
+    const url =
+      "https://repo/ci/" +
+      String(w.repoId) +
+      "/dispatches/" +
+      r.id +
+      "/jobs/" +
+      String(r.build) +
+      "/log";
+    const upload = (init: RequestInit) =>
+      handleRepoService(new Request(url, { method: "POST", ...init }), env, {
+        logPut,
+      });
+    const text = "build ✓\n";
+    const sent = new TextEncoder().encode(text);
+    // A request built here carries no Content-Length of its own; one through a binding does.
+    const res = await upload({
+      headers: {
+        authorization: "Bearer " + r.seal,
+        "content-length": String(sent.byteLength),
+      },
+      body: sent,
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+    const job = await res.json<{ log: string; logExpiresAt: number | null }>();
+    expect(job.log).toBe("stored");
+    const key = "ci/r" + String(w.repoId) + "/logs/" + String(r.build);
+    expect(puts).toEqual([{ key, bytes: sent.byteLength, body: text }]);
+
+    // Refused before any call: no Content-Length (411), past the cap (413), no claims (401).
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new Uint8Array([1]));
+        c.close();
+      },
+    });
+    expect(
+      (
+        await upload({
+          headers: { authorization: "Bearer " + r.seal },
+          body: stream,
+        })
+      ).status,
+    ).toBe(411);
+    expect(
+      (
+        await upload({
+          headers: {
+            authorization: "Bearer " + r.seal,
+            "content-length": String(CiLogsOps.LOG_MAX_BYTES + 1),
+          },
+        })
+      ).status,
+    ).toBe(413);
+    expect((await upload({ body: "x" })).status).toBe(401);
+    // A malformed escape in the dispatch's id names no route: 404, not a thrown URIError.
+    expect(
+      (
+        await handleRepoService(
+          new Request(
+            url.replace("/dispatches/" + r.id, "/dispatches/%E0%A4%A"),
+            {
+              method: "POST",
+              headers: {
+                authorization: "Bearer " + r.seal,
+                "content-length": "1",
+              },
+              body: "x",
+            },
+          ),
+          env,
+          { logPut },
+        )
+      ).status,
+    ).toBe(404);
+    expect(puts).toHaveLength(1);
+    // Another dispatch's claims: the Repo refuses the grant, and nothing reaches the engine.
+    const other = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "dispatch", repoId: w.repoId, dispatch: "d-other" },
+    });
+    expect(
+      (
+        await upload({
+          headers: { authorization: "Bearer " + other, "content-length": "1" },
+          body: "x",
+        })
+      ).status,
+    ).toBe(403);
+    expect(puts).toHaveLength(1);
+  });
+
+  it("RepoService downloads a stored log whole, streamed with its length, to readers only", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const stored = new Map<string, Uint8Array>();
+    const logPut: LogPut = async (_access, req, log) => {
+      const bytes = new Uint8Array(await new Response(log).arrayBuffer());
+      stored.set(req.key, bytes);
+      return { key: req.key, bytes: bytes.byteLength };
+    };
+    const gets: string[] = [];
+    const logGet: LogGet = async (_access, req) => {
+      gets.push(req.key);
+      const bytes = stored.get(req.key);
+      if (bytes === undefined)
+        throw new HttpError({ status: 404, message: req.key });
+      return {
+        body: new Response(bytes).body as ReadableStream<Uint8Array>,
+        size: bytes.byteLength,
+      };
+    };
+    const ports = { logPut, logGet };
+    const download = (authorization: string | null) =>
+      handleRepoService(
+        new Request(
+          "https://repo/ci/" +
+            String(w.repoId) +
+            "/jobs/" +
+            String(r.build) +
+            "/log",
+          {
+            headers: authorization === null ? {} : { authorization },
+          },
+        ),
+        env,
+        ports,
+      );
+    const ownerSeal =
+      "Bearer " +
+      (await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          kind: "user",
+          id: OWNER,
+          login: "acme",
+          owner: null,
+          chain: [],
+          token: null,
+          grantVersion: null,
+          session: null,
+        },
+      }));
+    // No log yet: 404, and the engine isn't asked.
+    expect((await download(ownerSeal)).status).toBe(404);
+    expect(gets).toEqual([]);
+    const text = "step 1\nstep 2 \u2713\n";
+    const sent = new TextEncoder().encode(text);
+    const up = await handleRepoService(
+      new Request(
+        "https://repo/ci/" +
+          String(w.repoId) +
+          "/dispatches/" +
+          r.id +
+          "/jobs/" +
+          String(r.build) +
+          "/log",
+        {
+          method: "POST",
+          headers: {
+            authorization: "Bearer " + r.seal,
+            "content-length": String(sent.byteLength),
+          },
+          body: sent,
+        },
+      ),
+      env,
+      ports,
+    );
+    expect(up.status, await up.clone().text()).toBe(200);
+    // The owner gets it whole, with its length; the engine is asked once, for the job's own key.
+    const res = await download(ownerSeal);
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(res.headers.get("content-length")).toBe(String(sent.byteLength));
+    expect(res.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(await res.text()).toBe(text);
+    expect(gets).toEqual([
+      "ci/r" + String(w.repoId) + "/logs/" + String(r.build),
+    ]);
+    // A private repository's log isn't anyone's: an anonymous caller is refused before the engine.
+    expect((await download(null)).status).not.toBe(200);
+    expect(gets).toHaveLength(1);
+  });
+
+  it("grants the runner its job's one log key, records it stored, and reads it a bounded range at a time", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const post = (path: string, body: unknown, seal: string) =>
+      w.stub.fetch("https://repo/ci/dispatches/" + r.id + "/jobs/" + path, {
+        method: "POST",
+        headers: { authorization: "Bearer " + seal },
+        body: JSON.stringify(body),
+      });
+
+    // The upload grant: a `log` grant that writes this repository, its scope the job's one key.
+    const res = await post(String(r.build) + "/log", {}, r.seal);
+    expect(res.status, await res.clone().text()).toBe(200);
+    const upload = await res.json<{
+      grant: string;
+      scope: { read: string[]; keys: string[]; forget: string[] };
+      key: string;
+      maxBytes: number;
+    }>();
+    const key = "ci/r" + String(w.repoId) + "/logs/" + String(r.build);
+    expect(upload.key).toBe(key);
+    expect(upload.scope).toEqual({
+      read: ["r" + String(w.repoId)],
+      keys: [key],
+      forget: [],
+    });
+    expect(upload.maxBytes).toBe(CiLogsOps.LOG_MAX_BYTES);
+    const keys = await importIssuerKeys(
+      TEST_KEYS.principalPublic,
+      TEST_KEYS.servicePublic,
+    );
+    const opened = await openClaims(upload.grant, {
+      keys,
+      self: "engine",
+      now: Date.now(),
+    });
+    expect(opened.claims).toMatchObject({
+      kind: "packs",
+      purpose: "log",
+      repo: "r" + String(w.repoId),
+      write: "r" + String(w.repoId),
+    });
+    // Another dispatch's claims, and a job that isn't, are refused.
+    const other = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "dispatch", repoId: w.repoId, dispatch: "d-other" },
+    });
+    expect((await post(String(r.build) + "/log", {}, other)).status).toBe(403);
+    expect((await post("999999/log", {}, r.seal)).status).toBe(404);
+
+    // No log yet: the job says none, and a read is 404 without asking the engine.
+    expect(
+      await failed(
+        withAccess(w, (a) => CiLogsOps.readLog(a, r.build, 0, Date.now())),
+      ),
+    ).toBe(404);
+
+    // A log just over one range, a three-byte character across the range's edge.
+    const range = CiLogsOps.LOG_RANGE_BYTES;
+    const text = "a".repeat(range - 1) + "\u2713end\n";
+    const bytes = new TextEncoder().encode(text);
+    w.logs.set(key, bytes);
+    expect(
+      (await post(String(r.build) + "/log/stored", { bytes: -1 }, r.seal))
+        .status,
+    ).toBe(422);
+    const storedRes = await post(
+      String(r.build) + "/log/stored",
+      { bytes: bytes.byteLength },
+      r.seal,
+    );
+    expect(storedRes.status, await storedRes.clone().text()).toBe(200);
+    const job = await storedRes.json<{
+      log: string;
+      logExpiresAt: number | null;
+      updatedAt: number;
+    }>();
+    expect(job.log).toBe("stored");
+    expect(job.logExpiresAt).toBe(job.updatedAt + CiSql.LOG_RETENTION_MS);
+
+    const calls = w.engineCalls.length;
+    const first = await withAccess(w, (a) =>
+      CiLogsOps.readLog(a, r.build, 0, Date.now()),
+    );
+    // Cut before the character the range ends inside; the next range starts at it.
+    expect(first).toEqual({
+      text: "a".repeat(range - 1),
+      from: 0,
+      next: range - 1,
+      size: bytes.byteLength,
+    });
+    const second = await withAccess(w, (a) =>
+      CiLogsOps.readLog(a, r.build, first.next ?? -1, Date.now()),
+    );
+    expect(second).toMatchObject({ text: "\u2713end\n", next: null });
+    expect(first.text + second.text).toBe(text);
+    // One engine call a range, each at most LOG_RANGE_BYTES, under a grant that writes nothing.
+    const asked = w.engineCalls.slice(calls);
+    expect(asked.map(([what]) => what)).toEqual(["logRange", "logRange"]);
+    for (const [, call] of asked) {
+      const c = call as { granted: { grant: string }; length: number };
+      expect(c.length).toBeLessThanOrEqual(range);
+      const g = await openClaims(c.granted.grant, {
+        keys,
+        self: "engine",
+        now: Date.now(),
+      });
+      expect(g.claims).toMatchObject({ purpose: "log", write: null });
+    }
+    // At the end: nothing more, and no engine call; past it, 416.
+    expect(
+      await withAccess(w, (a) =>
+        CiLogsOps.readLog(a, r.build, bytes.byteLength, Date.now()),
+      ),
+    ).toEqual({
+      text: "",
+      from: bytes.byteLength,
+      next: null,
+      size: bytes.byteLength,
+    });
+    expect(
+      await failed(
+        withAccess(w, (a) =>
+          CiLogsOps.readLog(a, r.build, bytes.byteLength + 1, Date.now()),
+        ),
+      ),
+    ).toBe(416);
+    expect(w.engineCalls.length).toBe(calls + 2);
+    // Expired: 410, and the job says so.
+    const later = (job.logExpiresAt ?? 0) + 1;
+    expect(
+      await failed(
+        withAccess(w, (a) => CiLogsOps.readLog(a, r.build, 0, later)),
+      ),
+    ).toBe(410);
+    expect(CiSql.logOf(job.updatedAt, later).log).toBe("expired");
+  });
+
+  it("cuts a range only before a character it ends inside", () => {
+    const enc = (s: string) => new TextEncoder().encode(s);
+    const cut = (b: Uint8Array) => CiLogsOps.wholeCharacters(b);
+    expect(cut(enc("abc"))).toBe(3);
+    expect(cut(enc("ab\u2713"))).toBe(5);
+    expect(cut(enc("ab\u2713").slice(0, 4))).toBe(2);
+    expect(cut(enc("a\u{1F600}").slice(0, 4))).toBe(1);
+    expect(cut(enc("a\u{1F600}"))).toBe(5);
+    expect(cut(enc("\u00e9").slice(0, 1))).toBe(1);
+  });
+});
+
+describe("a fork's runs", () => {
+  const STRANGER: Repo.Actor = { accountId: 77, ownerId: null };
+  const WRITER: Repo.Actor = { accountId: 78, ownerId: null };
+
+  /** A pull from another repository's `fix`, by `author`, opened: its dispatch sent. Its dispatch id. */
+  async function forkPull(w: World, author: Repo.Actor): Promise<string> {
+    await runInDurableObject(
+      w.stub,
+      (instance: RepoDomain, state: DurableObjectState) => {
+        const context = instance.context;
+        if (context === undefined) throw new Error("not constructed");
+        const sql = state.storage.sql;
+        state.storage.transactionSync(() => {
+          const number = IssuesSql.allocateNumber(sql, "pull", null, 1);
+          IssuesSql.insert(sql, {
+            repoId: w.repoId,
+            number,
+            title: "Fix from a fork",
+            body: "",
+            author,
+            isPull: true,
+            authorRelation: "none",
+            milestone: null,
+            createdAt: 1,
+          });
+          PullsSql.insert(sql, {
+            number,
+            head: { ref: "refs/heads/fix", oid: B, repoId: w.repoId + 1000 },
+            base: { ref: "refs/heads/main", oid: A, repoId: w.repoId },
+            draft: false,
+            maintainerCanModify: false,
+            waitingOn: { kind: "reviewers", accounts: [] },
+          });
+          RecordEvent.event(
+            context,
+            {
+              type: "pulls.opened",
+              actor: author,
+              subject: { kind: "pull", id: String(number) },
+              payload: {},
+            },
+            Date.now(),
+          );
+        });
+      },
+    );
+    await step(w);
+    return withAccess(
+      w,
+      (a) =>
+        a.context.sql
+          .exec<{ id: string }>(
+            "SELECT dispatch_id AS id FROM ci_dispatches ORDER BY created_at DESC, rowid DESC LIMIT 1",
+          )
+          .one().id,
+    );
+  }
+
+  const register = async (w: World, id: string, jobs: unknown) => {
+    const seal = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "dispatch", repoId: w.repoId, dispatch: id },
+    });
+    return w.stub.fetch("https://repo/ci/dispatches/" + id + "/runs", {
+      method: "POST",
+      headers: { authorization: "Bearer " + seal },
+      body: JSON.stringify({
+        workflowPath: ".github/workflows/ci.yml",
+        workflowName: "CI",
+        jobs,
+      }),
+    });
+  };
+
+  const acting = (actor: Repo.Actor): Issues.Acting => ({
+    actor,
+    role: "write",
+    relation: "collaborator",
+  });
+
+  it("holds a non-writer's run for approval, which the author can't give and a writer's starts read-only", async () => {
+    const w = await world();
+    w.roles.set(STRANGER.accountId, null);
+    const id = await forkPull(w, STRANGER);
+    const jobs = [
+      { key: "build", name: "build", permissions: { contents: "write" } },
+    ];
+    // Registered, and held: nothing to start, and the runner hears so.
+    const held = await register(w, id, jobs);
+    expect(held.status, await held.clone().text()).toBe(201);
+    const reg = await held.json<Dispatch.Registered>();
+    expect(reg).toMatchObject({ attempt: 1, jobs: [], cancelled: true });
+    expect(await runState(w, reg.runId)).toMatchObject({
+      status: "completed",
+      conclusion: "action_required",
+    });
+    const stand = await withAccess(w, (a) =>
+      CiRunsSql.selectJobs(a.context.sql, w.repoId, reg.runId, 1, 0, 10),
+    );
+    expect(stand.map((j) => [j.key, j.name, j.conclusion])).toEqual([
+      [CiDispatchOps.APPROVAL_JOB, "Approval required", "action_required"],
+    ]);
+    // The owner is asked.
+    const asked = await withAccess(w, (a) =>
+      DecisionsSql.selectOpen(a.context.sql, reg.runId, {
+        kinds: ["run_approval"],
+      }),
+    );
+    expect(asked.map((d) => d.holder)).toEqual([OWNER]);
+    // The same registration again: still held.
+    const again = await register(w, id, jobs);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toMatchObject({ jobs: [], cancelled: true });
+    // A re-run isn't the way in, and the author can't approve their own run.
+    await expect(
+      withAccess(w, (a) =>
+        CiControlOps.rerun(
+          a,
+          ownerAnswer,
+          reg.runId,
+          { kind: "all" },
+          Date.now(),
+        ),
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      withAccess(w, (a) =>
+        CiControlOps.approve(a, acting(STRANGER), reg.runId, Date.now()),
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+
+    // The owner approves: recorded, the decision settled, and the next attempt dispatched.
+    const approved = await withAccess(w, (a) =>
+      CiControlOps.approve(a, acting(person), reg.runId, Date.now()),
+    );
+    expect(approved).toMatchObject({ runId: reg.runId, attempt: 2 });
+    expect(await runState(w, reg.runId)).toMatchObject({
+      approved: { by: person },
+    });
+    expect(
+      await withAccess(w, (a) =>
+        DecisionsSql.selectOpen(a.context.sql, reg.runId, {
+          kinds: ["run_approval"],
+        }),
+      ),
+    ).toEqual([]);
+    await expect(
+      withAccess(w, (a) =>
+        CiControlOps.approve(a, acting(person), reg.runId, Date.now()),
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+
+    // Sent and registered: attempt 2 runs its jobs, with read-only tokens.
+    await step(w);
+    const started = await register(w, approved.dispatchId, jobs);
+    expect(started.status, await started.clone().text()).toBe(201);
+    const run2 = await started.json<Dispatch.Registered>();
+    expect(run2.attempt).toBe(2);
+    expect(run2.cancelled).toBeUndefined();
+    const job = run2.jobs[0];
+    if (job === undefined) throw new Error("one job");
+    expect(
+      await withAccess(w, (a) =>
+        CiRunsSql.selectJobPerms(a.context.sql, job.jobId),
+      ),
+    ).toEqual({ contents: "read" });
+  });
+
+  it("runs a writer's fork at once, still read-only, and asks no one", async () => {
+    const w = await world();
+    w.roles.set(WRITER.accountId, "write");
+    const id = await forkPull(w, WRITER);
+    const res = await register(w, id, [
+      { key: "build", name: "build", permissions: { contents: "write" } },
+    ]);
+    expect(res.status, await res.clone().text()).toBe(201);
+    const reg = await res.json<Dispatch.Registered>();
+    expect(reg.cancelled).toBeUndefined();
+    const job = reg.jobs[0];
+    if (job === undefined) throw new Error("one job");
+    expect(
+      await withAccess(w, (a) =>
+        CiRunsSql.selectJobPerms(a.context.sql, job.jobId),
+      ),
+    ).toEqual({ contents: "read" });
+    expect(
+      await withAccess(w, (a) =>
+        DecisionsSql.selectOpen(a.context.sql, reg.runId, {
+          kinds: ["run_approval"],
+        }),
+      ),
+    ).toEqual([]);
   });
 });

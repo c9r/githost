@@ -12,7 +12,7 @@ import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { anonymous, opened, refusalOf } from "../git/git.ts";
 import type { Refused } from "../packs/packs.ts";
-import { can, subjectOf } from "../repo/can.ts";
+import { allows, subjectOf } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import {
   CODE_READ,
@@ -53,6 +53,7 @@ async function routeCode(
     context: access.context,
     forId: subjectOf(access).accountId,
     repo: body.repo,
+    pull: body.pull ?? null,
   };
   return json(
     isStreamAction(action)
@@ -67,7 +68,7 @@ async function authorize(
 ): Promise<Refused | undefined> {
   try {
     requireService(opened(access), CODE_READ);
-    await can(access, "contents:read");
+    await allows(access, "contents:read");
     return undefined;
   } catch (error) {
     const refusal = refusalOf(error, anonymous(access));

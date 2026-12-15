@@ -12,11 +12,18 @@ import * as MergeActor from "../merge/merge-actor.ts";
 import * as MergeQueueActor from "../merge-queue/merge-queue-actor.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as ProtectionActor from "../protection/protection-actor.ts";
+import * as ProvenanceActor from "../provenance/provenance-actor.ts";
 import * as PullsActor from "../pulls/pulls-actor.ts";
 import * as ReleasesActor from "../releases/releases-actor.ts";
 import * as RefsActor from "../refs/refs-actor.ts";
 import * as ReplicationActor from "../replication/replication-actor.ts";
 import * as StoredActor from "../stored/stored-actor.ts";
+import * as WatchesActor from "../watches/watches-actor.ts";
+import * as OverlapActor from "../overlap/overlap-actor.ts";
+import * as ForksActor from "../forks/forks-actor.ts";
+import type * as Forks from "../forks/forks.ts";
+import { MAX_LENT_PACKS, MAX_REFS_PAGE } from "../forks/forks.ts";
+import { ownerOf } from "../network/network.ts";
 import * as RepoActor from "./repo-actor.ts";
 import type * as Repo from "./repo.ts";
 import type * as RepoSql from "./repo-sql.ts";
@@ -36,7 +43,11 @@ type RepoDomainMessage =
   | RecordActor.Message
   | ProtectionActor.Message
   | ReleasesActor.Message
-  | CiActor.Message;
+  | WatchesActor.Message
+  | OverlapActor.Message
+  | ProvenanceActor.Message
+  | CiActor.Message
+  | ForksActor.Message;
 
 async function receiveRepoDomainMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
@@ -78,10 +89,21 @@ async function receiveRepoDomainMessage(
         access,
         message as ProtectionActor.Message,
       );
+    case "watches":
+      return WatchesActor.receive(access, message as WatchesActor.Message);
+    case "overlap":
+      return OverlapActor.receive(access, message as OverlapActor.Message);
     case "ci":
       return CiActor.receive(access, message as CiActor.Message);
     case "releases":
       return ReleasesActor.receive(access, message as ReleasesActor.Message);
+    case "forks":
+      return ForksActor.receive(access, message as ForksActor.Message);
+    case "provenance":
+      return ProvenanceActor.receive(
+        access,
+        message as ProvenanceActor.Message,
+      );
     default:
       throw new Error("Unknown actor-queue prefix: " + message.type);
   }
@@ -101,7 +123,11 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...PacksActor.policies,
   ...ProtectionActor.policies,
   ...ReleasesActor.policies,
+  ...WatchesActor.policies,
+  ...OverlapActor.policies,
+  ...ProvenanceActor.policies,
   ...CiActor.policies,
+  ...ForksActor.policies,
 };
 
 const contract = (message: string): never => {
@@ -134,11 +160,102 @@ const optStr = (v: unknown, field: string): string | undefined =>
 const nullableStr = (v: unknown, field: string): string | null | undefined =>
   v === undefined ? undefined : v === null ? null : str(v, field);
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** `s`'s characters as a reader counts them (an emoji is one), counting no further than `upTo`. */
+function characters(s: string, upTo: number): number {
+  const each = graphemes.segment(s)[Symbol.iterator]();
+  let n = 0;
+  while (n < upTo && each.next().done !== true) n++;
+  return n;
+}
+
+/** A description's characters at most, as GitHub's. */
+const MAX_DESCRIPTION = 350;
+
+/** A repository's description: a 422 past MAX_DESCRIPTION characters, as GitHub answers it. */
+function description(v: unknown): string | null | undefined {
+  const d = nullableStr(v, "description");
+  if (
+    typeof d === "string" &&
+    characters(d, MAX_DESCRIPTION + 1) > MAX_DESCRIPTION
+  )
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message:
+        "description: at most " + String(MAX_DESCRIPTION) + " characters",
+    });
+  return d;
+}
+
 /** POST /'s body: the repository's defining fields, and the slot's reservation when a create made one. */
 interface RepoConstruct {
   readonly def: RepoSql.Insert;
   /** The payer's reservation of the slot: construction settles it. */
   readonly reservationId: string | null;
+  /** A fork's part (RepoService's fork): its network, borrowed packs and first refs; else null. */
+  readonly fork: Forks.Init | null;
+  /** Who made it, for a fork's ref_log rows; Acts.nobody otherwise. */
+  readonly act: Acts.Def;
+}
+
+const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+
+/** A fork's part of construction, or 400. */
+function parseForkInit(v: unknown): Forks.Init {
+  if (!isRecord(v)) return contract("fork must be an object");
+  const refs = v["refs"];
+  const packs = v["packs"];
+  const after = v["after"];
+  if (
+    !Array.isArray(refs) ||
+    // A page, and the default branch wherever it sorts.
+    refs.length > MAX_REFS_PAGE + 1 ||
+    !refs.every(
+      (r) =>
+        isRecord(r) &&
+        typeof r["name"] === "string" &&
+        typeof r["oid"] === "string" &&
+        OID.test(r["oid"]) &&
+        (r["peeled"] === null ||
+          (typeof r["peeled"] === "string" && OID.test(r["peeled"]))),
+    )
+  )
+    return contract("fork.refs must be at most 1001 {name, oid, peeled}");
+  if (
+    !Array.isArray(packs) ||
+    packs.length > MAX_LENT_PACKS ||
+    !packs.every(
+      (p) =>
+        isRecord(p) &&
+        typeof p["key"] === "string" &&
+        ownerOf(p["key"]) !== undefined &&
+        Number.isSafeInteger(p["objects"]) &&
+        Number.isSafeInteger(p["bytes"]) &&
+        Number.isSafeInteger(p["duplicates"]),
+    )
+  )
+    return contract(
+      "fork.packs must be at most 1000 {key, objects, bytes, duplicates}",
+    );
+  if (after !== null && typeof after !== "string")
+    return contract("fork.after must be a ref name or null");
+  return {
+    networkId: int(v["networkId"], "fork.networkId"),
+    refs: refs as Forks.Ref[],
+    after,
+    packs: packs as Forks.Pack[],
+  };
+}
+
+function parseActor(v: unknown): Repo.Actor {
+  if (!isRecord(v)) return contract("by must be {accountId, ownerId}");
+  return {
+    accountId: int(v["accountId"], "by.accountId"),
+    ownerId:
+      v["ownerId"] === null ? null : int(v["ownerId"], "by.ownerId"),
+  };
 }
 
 function parseConstruct(body: unknown): RepoConstruct {
@@ -150,7 +267,12 @@ function parseConstruct(body: unknown): RepoConstruct {
     typeof reservationId !== "string"
   )
     return contract("reservationId must be a string");
-  return { def: parseDef(body), reservationId: reservationId ?? null };
+  return {
+    def: parseDef(body),
+    reservationId: reservationId ?? null,
+    fork: body["fork"] === undefined ? null : parseForkInit(body["fork"]),
+    act: parseAct(body["act"]),
+  };
 }
 
 function parseDef(body: Record<string, unknown>): RepoSql.Insert {
@@ -164,7 +286,7 @@ function parseDef(body: Record<string, unknown>): RepoSql.Insert {
     name: str(body["name"], "name"),
     visibility,
     defaultBranch: optStr(body["defaultBranch"], "defaultBranch"),
-    description: nullableStr(body["description"], "description"),
+    description: description(body["description"]),
     parentId:
       body["parentId"] === undefined || body["parentId"] === null
         ? null
@@ -191,7 +313,7 @@ function parseCreate(body: unknown): RepoCreate {
     ownerId: int(owner["id"], "owner.id"),
     name: str(body["name"], "name"),
     visibility,
-    description: nullableStr(body["description"], "description") ?? null,
+    description: description(body["description"]) ?? null,
   };
 }
 
@@ -228,7 +350,7 @@ function parseEdit(body: unknown): Repo.Edit {
   }
   return {
     name: optStr(body["name"], "name"),
-    description: nullableStr(body["description"], "description"),
+    description: description(body["description"]),
     homepage: nullableStr(body["homepage"], "homepage"),
     defaultBranch: optStr(body["defaultBranch"], "defaultBranch"),
     visibility,

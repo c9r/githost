@@ -13,6 +13,9 @@ import migration0002 from "../../../migrations/reach/0002-agent-grants.sql";
 import migration0003 from "../../../migrations/reach/0003-lists.sql";
 import migration0004 from "../../../migrations/reach/0004-counts.sql";
 import migration0005 from "../../../migrations/reach/0005-member-logins.sql";
+import migration0006 from "../../../migrations/reach/0006-people-logins.sql";
+import migration0007 from "../../../migrations/reach/0007-invitation-limits.sql";
+import migration0008 from "../../../migrations/reach/0008-agent-homes.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
 
@@ -22,6 +25,14 @@ const reachMigrations: readonly Migration[] = [
   { aspect: "reach", version: 3, name: "lists", sql: migration0003 },
   { aspect: "reach", version: 4, name: "counts", sql: migration0004 },
   { aspect: "reach", version: 5, name: "member-logins", sql: migration0005 },
+  { aspect: "reach", version: 6, name: "people-logins", sql: migration0006 },
+  {
+    aspect: "reach",
+    version: 7,
+    name: "invitation-limits",
+    sql: migration0007,
+  },
+  { aspect: "reach", version: 8, name: "agent-homes", sql: migration0008 },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -275,7 +286,7 @@ function listMembers(
 
 /**
  * Members by login, case-insensitive, after `after` (the lowered login and account id of the last
- * one read, null from the start): member_logins' own index, joined to members for the role.
+ * one read, null from the start): logins' own index, joined to members for the role.
  */
 function listMembersByLogin(
   sql: SqlStorage,
@@ -296,7 +307,7 @@ function listMembersByLogin(
   return sql
     .exec<MemberRow & { readonly loginLc: string }>(
       "SELECT m.account_id AS accountId, m.role, ifnull(l.login_lc, '') AS loginLc " +
-        "FROM member_logins AS l JOIN members AS m ON m.account_id = l.account_id" +
+        "FROM logins AS l JOIN members AS m ON m.account_id = l.account_id" +
         (where.length === 0 ? "" : " WHERE " + where.join(" AND ")) +
         " ORDER BY ifnull(l.login_lc, ''), l.account_id LIMIT ?",
       ...args,
@@ -305,7 +316,7 @@ function listMembersByLogin(
     .toArray();
 }
 
-/** The members whose login is oldest (unfilled first), at most `limit`, refreshed before `before`. */
+/** The people (members and direct grantees) whose login is oldest (unfilled first), at most `limit`, refreshed before `before`. */
 function staleMemberLogins(
   sql: SqlStorage,
   before: number,
@@ -313,7 +324,7 @@ function staleMemberLogins(
 ): number[] {
   return sql
     .exec<{ readonly accountId: number }>(
-      "SELECT account_id AS accountId FROM member_logins WHERE refreshed_at < ? " +
+      "SELECT account_id AS accountId FROM logins WHERE refreshed_at < ? " +
         "ORDER BY refreshed_at, account_id LIMIT ?",
       before,
       limit,
@@ -322,7 +333,7 @@ function staleMemberLogins(
     .map((r) => r.accountId);
 }
 
-/** A member's login as the directory has it now (null: the directory doesn't know it). */
+/** A person's login as the directory has it now (null: the directory doesn't know it). */
 function setMemberLogin(
   sql: SqlStorage,
   accountId: number,
@@ -331,7 +342,7 @@ function setMemberLogin(
 ): void {
   sql
     .exec(
-      "UPDATE member_logins SET login_lc = ?, refreshed_at = ? WHERE account_id = ? RETURNING account_id",
+      "UPDATE logins SET login_lc = ?, refreshed_at = ? WHERE account_id = ? RETURNING account_id",
       login === null ? null : login.toLowerCase(),
       now,
       accountId,
@@ -339,12 +350,12 @@ function setMemberLogin(
     .toArray();
 }
 
-/** The oldest refresh among members (null: no members). */
+/** The oldest refresh among the logins kept (null: none). */
 function oldestMemberLogin(sql: SqlStorage): number | null {
   return (
     sql
       .exec<{ readonly at: number }>(
-        "SELECT refreshed_at AS at FROM member_logins ORDER BY refreshed_at LIMIT 1",
+        "SELECT refreshed_at AS at FROM logins ORDER BY refreshed_at LIMIT 1",
       )
       .toArray()[0]?.at ?? null
   );
@@ -717,6 +728,99 @@ function removeAccess(
     .toArray()[0];
 }
 
+/** Where a window of `size` repositories by id after `after` ends: its last id, or null when fewer remain. */
+function repoWindowEnd(
+  sql: SqlStorage,
+  after: number,
+  size: number,
+): number | null {
+  return (
+    sql
+      .exec<{ readonly repoId: number }>(
+        "SELECT repo_id AS repoId FROM repos WHERE repo_id > ? ORDER BY repo_id LIMIT 1 OFFSET ?",
+        after,
+        size - 1,
+      )
+      .toArray()[0]?.repoId ?? null
+  );
+}
+
+/**
+ * The repositories in (after, through] an account holds a role on by its own standing (a public one
+ * isn't its), by id, at most `limit`, each with the role it acts with: the lowest over it and each
+ * link of its chain, as GET /reach/role ranks them.
+ */
+function rankedRepos(
+  sql: SqlStorage,
+  accountId: number,
+  chain: readonly number[],
+  after: number,
+  through: number | null,
+  limit: number,
+): { readonly repoId: number; readonly rank: number }[] {
+  const own = lowestRank([accountId], { public: false, direct: true });
+  const acts = lowestRank([accountId, ...chain], {
+    public: true,
+    direct: true,
+  });
+  return sql
+    .exec<{ readonly repoId: number; readonly rank: number }>(
+      "SELECT repoId, rank FROM (SELECT r.repo_id AS repoId, " +
+        acts.sql +
+        " AS rank, " +
+        own.sql +
+        " AS own FROM repos r WHERE r.repo_id > ?" +
+        (through === null ? "" : " AND r.repo_id <= ?") +
+        ") WHERE own > 0 ORDER BY repoId LIMIT ?",
+      ...acts.args,
+      ...own.args,
+      after,
+      ...(through === null ? [] : [through]),
+      limit,
+    )
+    .toArray();
+}
+
+/** The home of an agent this Tenant holds no account row for, as recorded when it was granted. */
+function selectAgentHome(sql: SqlStorage, accountId: number): number | null {
+  return (
+    sql
+      .exec<{ readonly homeId: number }>(
+        "SELECT home_id AS homeId FROM agent_homes WHERE account_id = ?",
+        accountId,
+      )
+      .toArray()[0]?.homeId ?? null
+  );
+}
+
+function putAgentHome(
+  sql: SqlStorage,
+  accountId: number,
+  homeId: number,
+): void {
+  sql
+    .exec(
+      "INSERT INTO agent_homes (account_id, home_id) VALUES (?, ?) " +
+        "ON CONFLICT (account_id) DO UPDATE SET home_id = excluded.home_id RETURNING account_id",
+      accountId,
+      homeId,
+    )
+    .toArray();
+}
+
+/** A repository's direct grantees and their roles, for telling their homes it's gone. */
+function repoGrants(
+  sql: SqlStorage,
+  repoId: number,
+): { readonly accountId: number; readonly role: Reach.Role }[] {
+  return sql
+    .exec<{ readonly accountId: number; readonly role: Reach.Role }>(
+      "SELECT account_id AS accountId, role FROM access WHERE repo_id = ?",
+      repoId,
+    )
+    .toArray();
+}
+
 /** Whether the account holds any direct grant here. */
 function hasAccess(sql: SqlStorage, accountId: number): boolean {
   return (
@@ -785,47 +889,180 @@ function candidates(
     .map((r) => r.accountId);
 }
 
-/** How one account reaches a repository: each fact that gives it a role. */
-function vias(sql: SqlStorage, repoId: number, accountId: number): Reach.Via[] {
-  const row = sql
+/** A place in the people order: a login lowered ('' before it's filled), then the account id. */
+type LoginKey = { readonly login: string; readonly accountId: number };
+
+const LOGIN_KEY = "(ifnull(l.login_lc, ''), l.account_id)";
+/** The same order, for ORDER BY (which takes the terms, not a row value). */
+const LOGIN_ORDER = "ifnull(l.login_lc, ''), l.account_id";
+
+/**
+ * Where a window of `size` logins after `after` ends: the key of its last row, or null when fewer
+ * than `size` remain. A people page reads within one window, so it looks at `size` rows at most.
+ */
+function loginsWindowEnd(
+  sql: SqlStorage,
+  after: LoginKey | null,
+  size: number,
+): LoginKey | null {
+  return (
+    sql
+      .exec<LoginKey>(
+        "SELECT ifnull(l.login_lc, '') AS login, l.account_id AS accountId FROM logins l" +
+          (after === null ? "" : " WHERE " + LOGIN_KEY + " > (?, ?)") +
+          " ORDER BY " +
+          LOGIN_ORDER +
+          " LIMIT 1 OFFSET ?",
+        ...(after === null ? [] : [after.login, after.accountId]),
+        size - 1,
+      )
+      .toArray()[0] ?? null
+  );
+}
+
+/**
+ * Who of the logins in (after, through] holds a role on the repository that `scope` lists, by
+ * login, at most `limit`: a direct grant (`outside`: to a non-member), and for `all` also a member
+ * the org's rule reaches it with (`members`: every member under a base role, only owners without
+ * one, none for a repository no org owns) and a member of a team granted it.
+ */
+function peopleByLogin(
+  sql: SqlStorage,
+  repoId: number,
+  scope: "all" | "direct" | "outside",
+  members: "all" | "owners" | "none",
+  after: LoginKey | null,
+  through: LoginKey | null,
+  limit: number,
+): LoginKey[] {
+  const direct =
+    "EXISTS (SELECT 1 FROM access a WHERE a.repo_id = ? AND a.account_id = l.account_id)";
+  const terms: string[] = [direct];
+  const args: (string | number)[] = [repoId];
+  if (scope === "outside")
+    terms[0] =
+      direct +
+      " AND NOT EXISTS (SELECT 1 FROM members m WHERE m.account_id = l.account_id)";
+  if (scope === "all") {
+    if (members !== "none")
+      terms.push(
+        "EXISTS (SELECT 1 FROM members m WHERE m.account_id = l.account_id" +
+          (members === "owners" ? " AND m.role = 'owner'" : "") +
+          ")",
+      );
+    terms.push(
+      "EXISTS (SELECT 1 FROM team_members tm JOIN team_grants g ON g.team_id = tm.team_id " +
+        "AND g.repo_id = ? WHERE tm.account_id = l.account_id)",
+    );
+    args.push(repoId);
+  }
+  const where = ["(" + terms.join(" OR ") + ")"];
+  if (after !== null) {
+    where.push(LOGIN_KEY + " > (?, ?)");
+    args.push(after.login, after.accountId);
+  }
+  if (through !== null) {
+    where.push(LOGIN_KEY + " <= (?, ?)");
+    args.push(through.login, through.accountId);
+  }
+  return sql
+    .exec<LoginKey>(
+      "SELECT ifnull(l.login_lc, '') AS login, l.account_id AS accountId FROM logins l WHERE " +
+        where.join(" AND ") +
+        " ORDER BY " +
+        LOGIN_ORDER +
+        " LIMIT ?",
+      ...args,
+      limit,
+    )
+    .toArray();
+}
+
+/**
+ * Who of the logins in (after, through] holds a direct grant on any repository here, by login, at
+ * most `limit`, each with how many: `holds` counts a membership and each grant (0006's triggers),
+ * so the count is read, never scanned.
+ */
+function granteesByLogin(
+  sql: SqlStorage,
+  after: LoginKey | null,
+  through: LoginKey | null,
+  limit: number,
+): (LoginKey & { readonly repos: number })[] {
+  const where = [
+    "EXISTS (SELECT 1 FROM access a WHERE a.account_id = l.account_id)",
+  ];
+  const args: (string | number)[] = [];
+  if (after !== null) {
+    where.push(LOGIN_KEY + " > (?, ?)");
+    args.push(after.login, after.accountId);
+  }
+  if (through !== null) {
+    where.push(LOGIN_KEY + " <= (?, ?)");
+    args.push(through.login, through.accountId);
+  }
+  return sql
+    .exec<LoginKey & { readonly repos: number }>(
+      "SELECT ifnull(l.login_lc, '') AS login, l.account_id AS accountId, " +
+        "l.holds - EXISTS (SELECT 1 FROM members m WHERE m.account_id = l.account_id) AS repos " +
+        "FROM logins l WHERE " +
+        where.join(" AND ") +
+        " ORDER BY " +
+        LOGIN_ORDER +
+        " LIMIT ?",
+      ...args,
+      limit,
+    )
+    .toArray();
+}
+
+/** The teams granting the account a role on the repository, by slug, at most `limit`. */
+function teamSources(
+  sql: SqlStorage,
+  repoId: number,
+  accountId: number,
+  limit: number,
+): { readonly slug: string; readonly role: Reach.Role }[] {
+  return sql
+    .exec<{ readonly slug: string; readonly role: Reach.Role }>(
+      "SELECT t.slug AS slug, g.role AS role FROM team_members tm " +
+        "JOIN team_grants g ON g.team_id = tm.team_id AND g.repo_id = ? " +
+        "JOIN teams t ON t.team_id = tm.team_id WHERE tm.account_id = ? ORDER BY t.slug LIMIT ?",
+      repoId,
+      accountId,
+      limit,
+    )
+    .toArray();
+}
+
+/** The owning account of a repository here, and the person of an agent that owns it. */
+function repoOwner(
+  sql: SqlStorage,
+  repoId: number,
+):
+  | {
+      readonly ownerId: number;
+      readonly kind: "User" | "Organization" | "Bot" | null;
+      readonly login: string | null;
+      readonly personId: number | null;
+      readonly personLogin: string | null;
+    }
+  | undefined {
+  return sql
     .exec<{
-      readonly owner: number;
-      readonly agentOwner: number;
-      readonly orgOwner: number;
-      readonly base: number;
-      readonly team: number;
-      readonly direct: number;
+      readonly ownerId: number;
+      readonly kind: "User" | "Organization" | "Bot" | null;
+      readonly login: string | null;
+      readonly personId: number | null;
+      readonly personLogin: string | null;
     }>(
-      "SELECT (r.owner_id = ?) AS owner, " +
-        "EXISTS (SELECT 1 FROM accounts bo WHERE bo.account_id = r.owner_id AND bo.kind = 'Bot' " +
-        "AND bo.owner_id = ?) AS agentOwner, " +
-        "EXISTS (SELECT 1 FROM members m JOIN accounts o ON o.account_id = r.owner_id " +
-        "AND o.kind = 'Organization' WHERE m.account_id = ? AND m.role = 'owner') AS orgOwner, " +
-        "EXISTS (SELECT 1 FROM members m JOIN accounts o ON o.account_id = r.owner_id " +
-        "AND o.kind = 'Organization' JOIN base b ON b.id = 1 AND b.role IS NOT NULL " +
-        "WHERE m.account_id = ?) AS base, " +
-        "EXISTS (SELECT 1 FROM team_grants g JOIN team_members tm ON tm.team_id = g.team_id " +
-        "WHERE g.repo_id = r.repo_id AND tm.account_id = ?) AS team, " +
-        "EXISTS (SELECT 1 FROM access a WHERE a.repo_id = r.repo_id AND a.account_id = ?) AS direct " +
-        "FROM repos r WHERE r.repo_id = ?",
-      accountId,
-      accountId,
-      accountId,
-      accountId,
-      accountId,
-      accountId,
+      "SELECT r.owner_id AS ownerId, o.kind AS kind, o.login AS login, " +
+        "CASE WHEN o.kind = 'Bot' THEN o.owner_id END AS personId, p.login AS personLogin " +
+        "FROM repos r LEFT JOIN accounts o ON o.account_id = r.owner_id " +
+        "LEFT JOIN accounts p ON o.kind = 'Bot' AND p.account_id = o.owner_id WHERE r.repo_id = ?",
       repoId,
     )
     .toArray()[0];
-  if (row === undefined) return [];
-  const out: Reach.Via[] = [];
-  if (row.owner === 1) out.push("owner");
-  if (row.agentOwner === 1) out.push("agent-owner");
-  if (row.orgOwner === 1) out.push("org-owner");
-  if (row.base === 1) out.push("base");
-  if (row.team === 1) out.push("team");
-  if (row.direct === 1) out.push("direct");
-  return out;
 }
 
 // ---- invitations ----
@@ -839,20 +1076,38 @@ type InvitationRow = {
   readonly invitedBy: number;
   readonly createdAt: number;
   readonly expiresAt: number;
+  /** JSON lists of patterns; null for every one. */
+  readonly refs: string | null;
+  readonly paths: string | null;
 };
 
 const INVITATION_COLUMNS =
   "invite_id AS inviteId, kind, repo_id AS repoId, invitee_id AS inviteeId, role, " +
-  "invited_by AS invitedBy, created_at AS createdAt, expires_at AS expiresAt";
+  "invited_by AS invitedBy, created_at AS createdAt, expires_at AS expiresAt, refs, paths";
 
-/** An invitation, replacing an earlier one for the same invitee and target. */
+/**
+ * An invitation, replacing an earlier one for the same invitee and target; undefined, and nothing
+ * written, when the Tenant already holds `max` live invitations besides the one it replaces.
+ */
 function putInvitation(
   sql: SqlStorage,
   i: Reach.InvitationCreate,
   invitedBy: number,
   now: number,
   expiresAt: number,
-): InvitationRow {
+  max: number,
+): InvitationRow | undefined {
+  const live = sql
+    .exec<{ readonly n: number }>(
+      "SELECT COUNT(*) AS n FROM invitations WHERE expires_at > ? AND " +
+        "NOT (invitee_id = ? AND kind = ? AND COALESCE(repo_id, 0) = ?)",
+      now,
+      i.inviteeId,
+      i.kind,
+      i.repoId ?? 0,
+    )
+    .one().n;
+  if (live >= max) return undefined;
   sql
     .exec(
       "DELETE FROM invitations WHERE invitee_id = ? AND kind = ? AND COALESCE(repo_id, 0) = ? " +
@@ -864,8 +1119,8 @@ function putInvitation(
     .toArray();
   return sql
     .exec<InvitationRow>(
-      "INSERT INTO invitations (invite_id, kind, repo_id, invitee_id, role, invited_by, created_at, expires_at) " +
-        "VALUES ((SELECT COALESCE(MAX(invite_id), 0) + 1 FROM invitations), ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+      "INSERT INTO invitations (invite_id, kind, repo_id, invitee_id, role, invited_by, created_at, expires_at, refs, paths) " +
+        "VALUES ((SELECT COALESCE(MAX(invite_id), 0) + 1 FROM invitations), ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
         INVITATION_COLUMNS,
       i.kind,
       i.repoId,
@@ -874,8 +1129,10 @@ function putInvitation(
       invitedBy,
       now,
       expiresAt,
+      i.refs === null ? null : JSON.stringify(i.refs),
+      i.paths === null ? null : JSON.stringify(i.paths),
     )
-    .one();
+    .toArray()[0];
 }
 
 function selectInvitation(
@@ -917,20 +1174,28 @@ function removeInvitation(
 }
 
 /** Open invitations, oldest first (≤ 100), optionally one repository's. */
+/** Live invitations after `after` by id, at most `limit` (on `repoId` alone, when given). */
 function listInvitations(
   sql: SqlStorage,
   repoId: number | null,
+  kind: "org" | "repo" | null,
   now: number,
+  after: number,
+  limit: number,
 ): InvitationRow[] {
   return sql
     .exec<InvitationRow>(
       "SELECT " +
         INVITATION_COLUMNS +
         " FROM invitations WHERE expires_at > ? AND (? IS NULL OR repo_id = ?) " +
-        "ORDER BY invite_id LIMIT 100",
+        "AND (? IS NULL OR kind = ?) AND invite_id > ? ORDER BY invite_id LIMIT ?",
       now,
       repoId,
       repoId,
+      kind,
+      kind,
+      after,
+      limit,
     )
     .toArray();
 }
@@ -982,6 +1247,7 @@ function selectGrant(sql: SqlStorage, accountId: number): GrantRow | undefined {
 }
 
 export type {
+  LoginKey,
   RankSql,
   CountsRow,
   AccessRow,
@@ -994,6 +1260,11 @@ export type {
 };
 export {
   reachMigrations as migrations,
+  selectAgentHome,
+  repoWindowEnd,
+  rankedRepos,
+  putAgentHome,
+  repoGrants,
   rankOf,
   roleAt,
   reachRank as rank,
@@ -1036,7 +1307,11 @@ export {
   selectAccess,
   patterns,
   candidates,
-  vias,
+  loginsWindowEnd,
+  peopleByLogin,
+  granteesByLogin,
+  teamSources,
+  repoOwner,
   putInvitation,
   selectInvitation,
   removeInvitation,

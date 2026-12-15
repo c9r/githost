@@ -1,6 +1,6 @@
 // The ci aspect's routes within the repository's object `r<repoId>`: checks, statuses, and the reads
-// of workflows, runs and jobs (design/repo.md's ci table; run control, the runner's side, logs,
-// artifacts and caches join with their tables).
+// of workflows, runs and jobs, run control (re-run, cancel), and the runner's side (design/repo.md's
+// ci table; logs, artifacts and caches join with their tables).
 // Each: can() once (1), then the aspect's own rows in one transaction.
 import {
   anonymous,
@@ -21,6 +21,28 @@ const write = [principal, COLLAB];
 /** The runner before its jobs exist: its dispatch claims, or api passing them on (S(api, "ci.runner") on them). */
 const runner = [dispatch, service(["api"], "ci.runner")];
 
+/** RepoService's ci route: a job's log, under its dispatch's claims (passed on by api). */
+const CI_SERVICE_ROUTES: readonly Route[] = [
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/:repoId(\\d+)/jobs/:jobId(\\d+)/log",
+    accepts: read,
+    subrequests: 2,
+    summary:
+      "A job's whole stored log, streamed raw with its Content-Length (at most LOG_MAX_BYTES, never buffered): the Repo's plan (actions:read; 404 none, 410 expired), then the engine's get.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/log",
+    accepts: [dispatch],
+    subrequests: 3,
+    summary:
+      "A job's log, uploaded whole (raw bytes; Content-Length required, else 411; past LOG_MAX_BYTES 413, before any call): the Repo's log grant for the job, the engine's put, then the Repo records the size the engine answered. The job, its log `stored`.",
+  },
+];
+
 const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
@@ -36,9 +58,9 @@ const CI_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/ci/dispatches/:id/runs",
     accepts: runner,
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "The runner registers the run it made of one of the dispatch's workflows (that dispatch's claims only): {workflowPath, workflowName, jobs: [{key, name, needs?}] (1 to 256), title?}. 201 {runId, runNumber, jobs: [{key, jobId}]}, queued; the same workflow again answers the same run (200).",
+      "The runner registers the run it made of one of the dispatch's workflows (that dispatch's claims only): {workflowPath, workflowName, jobs: [{key, name, needs?}] (1 to 256), title?}. 201 {runId, runNumber, jobs: [{key, jobId}]}, queued; the same workflow again answers the same run (200). A fork's pull whose author can't write here (one Tenant call, for a fork's dispatch only) holds the run for approval: {jobs: [], cancelled: true}, and the run reads action_required.",
   },
   {
     aspect: "ci",
@@ -48,6 +70,24 @@ const CI_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "The runner reports one of its dispatch's jobs (that dispatch's claims only): {status, conclusion?, startedAt?, completedAt?, steps?}. Settles the job's run. {cancel, token?}: stop when cancel; while the job runs, token is its own claims (its GITHUB_TOKEN).",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/log",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "The grant the runner uploads a job's log under (that dispatch's claims only): {grant, scope, key, maxBytes}, a `log` grant that writes only `ci/<repo>/logs/<job id>`, for ten minutes. RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log (ci-service.ts) takes it, with the bytes, to EngineService /logs/put.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/log/stored",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "That a job's log is stored (that dispatch's claims only): {bytes}, as the engine answered the put; RepoService's log upload calls it after the put, so the size is the engine's. The job, its log now `stored` with logExpiresAt.",
   },
   {
     aspect: "ci",
@@ -191,6 +231,69 @@ const CI_ROUTES: readonly Route[] = [
     summary:
       "One workflow job (actions:read): a Ci.CheckVal of kind job; an app's check run is 404 here.",
   },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/runs/:id(\\d+)/rerun",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Re-run a finished run, every job (actions:write): a dispatch repeating the run's first, which the runner registers as the run's next attempt. 201 Ci.Rerun {runId, attempt, dispatchId}; 409 while the run is going or a re-run of it waits; 422 a disabled workflow. While it waits, GET /ci/runs/:id shows it in `dispatch` (refused: the payer's CI minutes).",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/runs/:id(\\d+)/rerun-failed-jobs",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Re-run the latest attempt's failed, cancelled and timed-out jobs and the jobs that need them (actions:write); the rest keep their results. As /rerun; 422 when none failed.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/jobs/:id(\\d+)/log/plan",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A stored log's download plan, for RepoService's download (actions:read through allows()): {grant, scope, key, size}, a `log` grant that reads only the job's log. 404 while there's none, 410 once expired.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/jobs/:id(\\d+)/log",
+    accepts: read,
+    subrequests: 2,
+    summary:
+      "One range of a job's stored log (actions:read through allows(): no Tenant call where the floor reads it): ?from=<byte> (0), at most 1 MiB, one EngineService /logs/range. {text, from, next, size}: text cut at a character, next the byte the following range starts at, or null at the end. 404 while the job has no log, 410 once it expired, 416 for from past its end.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/jobs/:id(\\d+)/rerun",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Re-run one job of its run's latest attempt and the jobs that need it (actions:write). As /rerun; 404 for a job of an earlier attempt.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/runs/:id(\\d+)/approve",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Approve a fork's run that waits for approval (actions:write; never the pull's author or its own agents): its approval recorded, its run_approval decisions settled, and its next attempt dispatched as a re-run. 201 {runId, attempt, dispatchId}; 403 when it has no pending approval or the approver is the author's side.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/runs/:id(\\d+)/cancel",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Cancel a run (actions:write): its runner stops at its next job report ({cancel: true}), and a re-run still waiting to start is dropped. 202 Ci.RunVal with cancelRequested; 409 for a finished run.",
+  },
 ];
 
-export { CI_ROUTES };
+export { CI_ROUTES, CI_SERVICE_ROUTES };

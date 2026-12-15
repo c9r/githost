@@ -2,7 +2,7 @@
 // and teams; projects/platform/MODEL.md §4). This adapter is the only place that knows their
 // shapes. Each loader is one subrequest.
 import { ApiError, type Api } from "./api";
-import { paged, type Paged, type Tally } from "./paging";
+import { paged, type Paged } from "./paging";
 
 export interface Org {
   login: string;
@@ -96,34 +96,6 @@ export async function loadOrg(api: Api, org: string): Promise<Org | null> {
   };
 }
 
-/** A page of members by login, owners marked (GitHub's members list has no role: owners are
- *  `role=admin`, a second subrequest, read whole: an org has a handful, and past 100 the rest
- *  read as role null, not as members). Outsiders get an empty page (no membership is public). */
-export async function loadOrgMembers(
-  api: Api,
-  org: string,
-  page = 1,
-  perPage = 50,
-): Promise<(Paged<OrgMember> & { owners: Tally | null }) | null> {
-  const path = `/orgs/${encodeURIComponent(org)}/members`;
-  const [list, owners] = await Promise.all([
-    getPage<Json>(api, path, page, perPage),
-    getPage<Json>(api, `${path}?role=admin`, 1, 100),
-  ]);
-  if (list === null) return null;
-  const own = new Set((owners?.items ?? []).map((m) => str(m.login)));
-  const allOwners = owners !== null && owners.next === null;
-  return {
-    ...list,
-    owners: owners?.total ?? null,
-    items: list.items.map((m) => ({
-      login: str(m.login) ?? "?",
-      type: m.type === "Bot" ? "Bot" : "User",
-      role: own.has(str(m.login)) ? "owner" : allOwners ? "member" : null,
-    })),
-  };
-}
-
 /** The organizations the signed-in account belongs to (GET /api/me/orgs). */
 export async function loadMyOrgs(
   api: Api,
@@ -162,10 +134,7 @@ export async function loadOrgTeams(
       };
 }
 
-// ---- Owners' changes (docs/api/v3.md, "Organizations: members and teams (writes)"). The API
-// decides who may: a refusal comes back as an ApiError for the page to show.
-const o = (org: string) => `/orgs/${encodeURIComponent(org)}`;
-const s = encodeURIComponent;
+/** The role every member gets on every org repository, as the org pages offer it. */
 export type BaseRole = "none" | "read" | "write" | "admin";
 
 /** The base roles as a new organization's form offers them, read first (the API's default). */
@@ -224,114 +193,4 @@ export async function createOrg(
             : `That wasn't allowed: ${e.message}.`,
     };
   }
-}
-
-export async function setBaseRole(
-  api: Api,
-  org: string,
-  role: BaseRole,
-): Promise<void> {
-  await api.v3send("PATCH", o(org), { default_repository_permission: role });
-}
-/**
- * Add a member, or change one's role. "invited": they have an invitation to accept first (GitHub's
- * `state: "pending"`); "added": a member now (agents the org or you own, and role changes).
- */
-export async function setMembership(
-  api: Api,
-  org: string,
-  login: string,
-  role: "member" | "owner",
-): Promise<"added" | "invited"> {
-  const r = await api.v3send<{ state?: string } | null>(
-    "PUT",
-    `${o(org)}/memberships/${s(login)}`,
-    { role: role === "owner" ? "admin" : "member" },
-  );
-  return r?.state === "pending" ? "invited" : "added";
-}
-export async function removeMember(
-  api: Api,
-  org: string,
-  login: string,
-): Promise<void> {
-  await api.v3send("DELETE", `${o(org)}/memberships/${s(login)}`);
-}
-/** Returns the new team's slug. */
-export async function createTeam(
-  api: Api,
-  org: string,
-  name: string,
-): Promise<string> {
-  // An empty answer parses as null.
-  const t = await api.v3send<Json | null>("POST", `${o(org)}/teams`, { name });
-  return str(t?.slug) ?? name;
-}
-export async function deleteTeam(
-  api: Api,
-  org: string,
-  slug: string,
-): Promise<void> {
-  await api.v3send("DELETE", `${o(org)}/teams/${s(slug)}`);
-}
-/** A page of a team's members, by login. */
-export async function loadTeamMembers(
-  api: Api,
-  org: string,
-  slug: string,
-  page = 1,
-  perPage = 100,
-): Promise<Paged<{ login: string; type: "User" | "Bot" }> | null> {
-  const list = await getPage<Json>(
-    api,
-    `${o(org)}/teams/${s(slug)}/members`,
-    page,
-    perPage,
-  );
-  return list === null
-    ? null
-    : {
-        ...list,
-        items: list.items.map((m) => ({
-          login: str(m.login) ?? "?",
-          type: m.type === "Bot" ? ("Bot" as const) : ("User" as const),
-        })),
-      };
-}
-export async function setTeamMember(
-  api: Api,
-  org: string,
-  slug: string,
-  login: string,
-): Promise<void> {
-  await api.v3send(
-    "PUT",
-    `${o(org)}/teams/${s(slug)}/memberships/${s(login)}`,
-    {},
-  );
-}
-export async function removeTeamMember(
-  api: Api,
-  org: string,
-  slug: string,
-  login: string,
-): Promise<void> {
-  await api.v3send(
-    "DELETE",
-    `${o(org)}/teams/${s(slug)}/memberships/${s(login)}`,
-  );
-}
-/** Grant a team one of the org's repositories (`name`, without the owner). */
-export async function grantTeamRepo(
-  api: Api,
-  org: string,
-  slug: string,
-  repo: string,
-  permission: string,
-): Promise<void> {
-  await api.v3send(
-    "PUT",
-    `${o(org)}/teams/${s(slug)}/repos/${s(org)}/${s(repo)}`,
-    { permission },
-  );
 }

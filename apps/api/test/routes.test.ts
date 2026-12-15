@@ -6,16 +6,25 @@ import * as Archived from "@githost/rest/archived";
 import * as Ci from "@githost/rest/ci";
 import * as Activity from "@githost/rest/activity";
 import * as Collaborators from "@githost/rest/collaborators";
+import * as Forks from "@githost/rest/forks";
 import * as Invitations from "@githost/rest/invitations";
 import * as Issues from "@githost/rest/issues";
 import * as Protection from "@githost/rest/protection";
 import * as Pulls from "@githost/rest/pulls";
+import * as CommitsRest from "@githost/rest/commits";
+import * as ProvenanceRest from "@githost/rest/provenance";
 import * as RecordRest from "@githost/rest/record";
 import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
 import * as Reach from "../src/rest/reach-ops.ts";
 import { API_ROUTES, REST_ROUTES, apiMaxSubrequests } from "../src/routes.ts";
-import { SCOUT_ID, fakeWorld, update, type FakeWorld } from "./fakes.ts";
+import {
+  SCOUT_ID,
+  dispatchSeal,
+  fakeWorld,
+  update,
+  type FakeWorld,
+} from "./fakes.ts";
 import { ADMIN_AUTH, call } from "./http.ts";
 
 function boundOf(method: string, path: string): number {
@@ -47,13 +56,13 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|PUT \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/activity|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?)$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|PUT \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/activity|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
     key,
   );
 
 /** A route of the CI and protection area. */
 const ciRoute = (path: string): boolean =>
-  /\/repos\/:owner\/:repo\/(check-runs|statuses|branches)/.test(path);
+  /\/repos\/:owner\/:repo\/(check-runs|statuses|branches|actions)/.test(path);
 
 const SHA_ = "e".repeat(40);
 
@@ -85,7 +94,16 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/collaborators/mona",
     { permission: "pull" },
   ],
+  ["GET", R_ + "/collaborators", PIN_ + "/collaborators", undefined],
   ["GET", R_ + "/activity", PIN_ + "/activity?direction=asc", undefined],
+  ["POST", R_ + "/forks", PIN_ + "/forks", { name: "pin-fork" }],
+  ["GET", R_ + "/forks", PIN_ + "/forks?per_page=10", undefined],
+  [
+    "POST",
+    R_ + "/merge-upstream",
+    PIN_ + "/merge-upstream",
+    { branch: "main" },
+  ],
   [
     "GET",
     "/api/v3/user/repository_invitations",
@@ -116,10 +134,24 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/archived-refs/restore",
     { archive: "refs/archive/heads/topic/19700101T000000Z-41" },
   ],
+  [
+    "POST",
+    R_ + "/provenance/sessions",
+    PIN_ + "/provenance/sessions",
+    { commits: [SHA_], session: "https://claude.ai/code/session_01" },
+  ],
+  ["GET", R_ + "/commits/:ref", PIN_ + "/commits/main?per_page=10", undefined],
+  ["GET", R_ + "/provenance/:ref", PIN_ + "/provenance/feature/x", undefined],
 ];
 
 /** The CI and protection area's routes, each called by a person. */
 const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
+  [
+    "GET",
+    R_ + "/actions/jobs/:job_id/logs",
+    PIN_ + "/actions/jobs/7/logs",
+    undefined,
+  ],
   [
     "POST",
     R_ + "/check-runs",
@@ -299,6 +331,36 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
 
 const CASES: readonly Case[] = [
   {
+    method: "POST",
+    route: "/api/repos/:owner/:repo/projects",
+    name: "a signed-in caller makes a project",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/repos/acceptance/pin/projects", {
+        auth: "Bearer " + w.accounts.person.token,
+        body: { name: "Web header" },
+      });
+      return w;
+    },
+  },
+  ...[
+    "/api/repos/acceptance/pin/projects",
+    "/api/repos/acceptance/pin/projects?path=",
+  ].map((path): Case => ({
+    method: "GET",
+    route: "/api/repos/:owner/:repo/projects",
+    name: "a signed-in caller's projects: " + path,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", path, {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  })),
+  {
     method: "GET",
     route: "/api/repos/:owner/:repo/record",
     name: "a signed-in caller's record page, its authors named",
@@ -424,6 +486,27 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "POST",
+    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/log",
+    name: "a runner's job log, on its dispatch's claims",
+    exact: true,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(
+        w,
+        "POST",
+        "/api/runner/ci/dispatches/d-1/jobs/7/log",
+        {
+          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+          headers: { "content-length": "4" },
+          raw: "log\n",
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  },
   ...[...ISSUE_CALLS, ...PULL_CALLS, ...CI_CALLS, ...ACCOUNT_CALLS].map(
     ([method, route, path, body]): Case => ({
       method,
@@ -509,6 +592,7 @@ describe("each route's subrequest bound", () => {
       "/api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.getRepo,
       "/api/v3/repositories/:id": 3 + Repos.BOUNDS.getRepoById,
       "/api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
+      "/api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
     });
     const P = "/api/v3/repos/:owner/:repo";
     expect(
@@ -540,6 +624,7 @@ describe("each route's subrequest bound", () => {
         ]),
       ),
     ).toEqual({
+      "GET /actions/jobs/:job_id/logs": 3 + 2,
       "POST /check-runs": 3 + Ci.BOUNDS.createCheckRun,
       "POST /statuses/:sha": 3 + Ci.BOUNDS.createStatus,
       "PUT /branches/:branch/protection": 3 + Protection.BOUNDS.putProtection,
@@ -562,8 +647,14 @@ describe("each route's subrequest bound", () => {
         3 + Users.BOUNDS.putSiteAdmin,
       "PUT /api/v3/repos/:owner/:repo/collaborators/:username":
         3 + Collaborators.BOUNDS.putCollaborator,
+      "GET /api/v3/repos/:owner/:repo/collaborators":
+        3 + Collaborators.BOUNDS.listCollaborators,
       "GET /api/v3/repos/:owner/:repo/activity":
         3 + Activity.BOUNDS.listActivity,
+      "POST /api/v3/repos/:owner/:repo/forks": 3 + Forks.BOUNDS.createFork,
+      "GET /api/v3/repos/:owner/:repo/forks": 3 + Forks.BOUNDS.listForks,
+      "POST /api/v3/repos/:owner/:repo/merge-upstream":
+        3 + Forks.BOUNDS.mergeUpstream,
       "GET /api/v3/user/repository_invitations":
         3 + Invitations.BOUNDS.listReceivedInvitations,
       "PATCH /api/v3/user/repository_invitations/:invitation_id":
@@ -574,6 +665,14 @@ describe("each route's subrequest bound", () => {
         3 + Archived.BOUNDS.archivedRefs,
       "POST /api/v3/repos/:owner/:repo/archived-refs/restore":
         3 + Archived.BOUNDS.restoreArchived,
+      "POST /api/v3/repos/:owner/:repo/provenance/sessions":
+        3 + ProvenanceRest.BOUNDS.attachSessions,
+      "GET /api/v3/repos/:owner/:repo/commits/:ref":
+        3 + CommitsRest.BOUNDS.getCommit,
+      "GET /api/v3/repos/:owner/:repo/provenance/:ref":
+        3 + CommitsRest.BOUNDS.getProvenance,
+      "POST /api/repos/:owner/:repo/projects":
+        3 + RecordRest.BOUNDS.createProject,
     });
     expect(
       Object.fromEntries(
@@ -615,6 +714,10 @@ describe("each route's subrequest bound", () => {
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
       "GET /api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
+      "GET /api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
+      "POST /api/repos/:owner/:repo/projects":
+        3 + RecordRest.BOUNDS.createProject,
+      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log": 1,
     });
     expect(apiMaxSubrequests()).toBe(3 + Users.BOUNDS.getUser);
   });

@@ -41,10 +41,15 @@ interface Props {
   conv: FileConversation;
   /** The issue file rendered, or null to show its text as written. */
   doc: Readme | null;
+  /** Each file's blob as the page read it (the issue's and its comments'), sent as a write's `base`; null where the record has none yet. */
+  oids?: ReadonlyMap<string, string | null> | undefined;
   /** What the last post did, from the redirect. */
   note: { kind: "ok" | "bad"; text: string } | null;
+  /** What was typed into a write the page refused, kept in the reply box. */
+  draft?: string | undefined;
 }
-const { name, repo, conv, doc, note } = Astro.props;
+const { name, repo, conv, doc, oids = new Map<string, string | null>(), note, draft = "" } = Astro.props;
+const baseOf = (file: string) => oids.get(file) ?? undefined;
 const path = conv.subject.path ?? "";
 const { subject, parent, children, viewer } = conv;
 const base = shortRef(repo.defaultBranch ?? "main");
@@ -80,9 +85,12 @@ const here = issueFilePath(name, path);
 // Convert to issue, for a writer: each unticked checklist line in the text gets a form that makes it
 // a child issue (lib/checklist.ts pairs the lines as written with the rendered boxes).
 const hereAttr = here.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+// The issue file's blob as the page read it: a promote of a file changed since is refused (an oid is hex).
+const fileBase = baseOf(path);
+const promoteBase = fileBase === undefined ? "" : `<input type="hidden" name="base" value="${fileBase}">`;
 const shownBody =
   viewer.write && opening !== undefined && !opening.truncated
-    ? withConvert(docBody, uncheckedItems(opening.markdown), (_item, v) => `<form method="post" action="${hereAttr}" class="convert"><input type="hidden" name="action" value="promote"><input type="hidden" name="item" value="${v}"><button type="submit" class="btn btn-sm btn-invisible convert-b">Convert to issue</button></form>`)
+    ? withConvert(docBody, uncheckedItems(opening.markdown), (_item, v) => `<form method="post" action="${hereAttr}" class="convert"><input type="hidden" name="action" value="promote"><input type="hidden" name="item" value="${v}">${promoteBase}<button type="submit" class="btn btn-sm btn-invisible convert-b">Convert to issue</button></form>`)
     : docBody;
 // A long body's shape: its sections, linked, once it has three or more (a short one reads whole).
 // The shared Outline: first in the sidebar on a wide screen; on a narrower one, a popover from
@@ -190,21 +198,22 @@ const historyHref = commitsPath(name, { ref: branch, path });
             {timeline.map((x) => x.k === "event" ? <EventRow repo={name} e={x.e} /> : x.k === "comment" ? ((c) => (
               <li class="tl-c"><Comment id={anchorOf(c.id)} reach={c.reach} user={userOf(c.author)} at={c.at} edited={c.edited} body={c.markdown} html={c.body_html} note={c === closing ? "The assignee's account" : undefined}
                 actions={viewer.write && !c.truncated ? { edit: `${here}?edit-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}`, remove: `${here}?delete-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}-delete` } : undefined}
-                editing={viewer.write && editKey === keyOf(c.id) ? { action: here, entry: c.id, cancel: `${here}#${anchorOf(c.id)}` } : undefined}
-                deleting={viewer.write && deleteKey === keyOf(c.id) ? { action: here, entry: c.id, cancel: `${here}#${anchorOf(c.id)}`, consequence: "It's removed in a commit by you. The file's history keeps it." } : undefined}>
+                editing={viewer.write && editKey === keyOf(c.id) ? { action: here, entry: c.id, base: baseOf(c.id), cancel: `${here}#${anchorOf(c.id)}` } : undefined}
+                deleting={viewer.write && deleteKey === keyOf(c.id) ? { action: here, entry: c.id, base: baseOf(c.id), cancel: `${here}#${anchorOf(c.id)}`, consequence: "It's removed in a commit by you. The file's history keeps it." } : undefined}>
                 {c === closing && doneWhen && <p class="closing-foot small muted"><Icon name="info" /> githost ran no check named in “Done when”.</p>}
                 {c.truncated && <p class="small"><a href={blobPath(name, branch, c.id)}>Read the whole comment</a></p>}
               </Comment></li>
             ))(x.c) : null)}
             </ol>
-            {conv.next !== null && <p class="small muted">{conv.count - comments.length} more in <a href={blobPath(name, branch, path.replace(/\.md$/, ""))}>its folder</a>.</p>}
+            {conv.next !== null && <p class="small muted">{conv.count > comments.length ? `${conv.count - comments.length} more` : "More"} in <a href={blobPath(name, branch, path.replace(/\.md$/, ""))}>its folder</a>.</p>}
           </section>
         )}
 
         {viewer.comment && (
           <form method="post" class="issue-reply stack-sm">
             <label for="reply" class="small">Comment</label>
-            <textarea id="reply" name="markdown" rows="4"></textarea>
+            <textarea id="reply" name="markdown" rows="4">{draft}</textarea>
+            {baseOf(path) !== undefined && <input type="hidden" name="base" value={baseOf(path)} />}
             <Reach repo={name} here={{ kind: "file", repo: name, path }} />
             <div class="btn-row">
               {viewer.write && (subject.state === "closed"

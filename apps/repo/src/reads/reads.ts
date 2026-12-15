@@ -26,8 +26,11 @@ const MAX_WAIT_S = 25;
 const PROBE_EVERY_S = 8;
 
 interface ReposQuery {
-  /** By name (absent: the default), or by last update, newest first: a reader's recent repositories. */
-  readonly sort?: "name" | "updated";
+  /**
+   * By name (absent: the default); by last update, newest first (a reader's recent repositories);
+   * or by last push, newest first, one never pushed last.
+   */
+  readonly sort?: "name" | "updated" | "pushed";
   readonly cursor: string | null;
   /** 1–100. */
   readonly limit: number;
@@ -36,6 +39,11 @@ interface ReposQuery {
 interface ReposAnswer {
   readonly repos: readonly Directory.RepoEntry[];
   readonly cursor: string | null;
+  /**
+   * Sources the read left out: past its 16 (the reader's home first), their items aren't here.
+   * Absent when every source was read.
+   */
+  readonly omitted?: number;
 }
 
 interface ReviewsQuery {
@@ -47,6 +55,8 @@ interface ReviewsQuery {
   readonly q?: string | null;
   /** One repository's; null: every source's. */
   readonly repoId: number | null;
+  /** Newest update first (absent: the default), or open pull requests the longest waiting first. */
+  readonly sort?: "updated" | "waiting";
   readonly cursor: string | null;
   readonly limit: number;
 }
@@ -54,6 +64,11 @@ interface ReviewsQuery {
 interface ReviewsAnswer {
   readonly reviews: readonly Reviews.Listed[];
   readonly cursor: string | null;
+  /**
+   * Sources the read left out: past its 16 (the reader's home first), their items aren't here.
+   * Absent when every source was read.
+   */
+  readonly omitted?: number;
 }
 
 /**
@@ -86,6 +101,11 @@ interface EventsAnswer {
    * past what it answered. Null when a source didn't answer, so the reader asks again.
    */
   readonly tail: string | null;
+  /**
+   * Sources the read left out: past its 16 (the reader's home first), their items aren't here.
+   * Absent when every source was read.
+   */
+  readonly omitted?: number;
 }
 
 interface SearchQuery {
@@ -97,6 +117,45 @@ interface SearchQuery {
 interface SearchAnswer {
   readonly repos: readonly Directory.RepoEntry[];
   readonly cursor: string | null;
+  /**
+   * Sources the read left out: past its 16 (the reader's home first), their items aren't here.
+   * Absent when every source was read.
+   */
+  readonly omitted?: number;
+}
+
+/** At most this many names in one readable read (the directory's lookup). */
+const MAX_READABLE = 100;
+
+/** `POST /reads/readable`: which of these `owner/name`s the reader reads. */
+interface ReadableBody {
+  /** At most MAX_READABLE. */
+  readonly names: readonly { readonly owner: string; readonly name: string }[];
+}
+
+/**
+ * The names the reader reads, each with the repository as its Tenant lists it (its id, its current
+ * owner and name). A missing name and one the reader can't see are both absent: alike.
+ */
+interface ReadableAnswer {
+  readonly found: readonly {
+    /** The name as asked, `owner/name`. */
+    readonly asked: string;
+    readonly repo: Directory.RepoEntry;
+  }[];
+}
+
+/** `POST /reads/readable/part` (the readable read's child): names by Tenant, ≤ MAX_READABLE in all. */
+interface ReadablePartBody {
+  readonly groups: readonly {
+    readonly tenantId: number;
+    /** Current names, as the Tenant lists them. */
+    readonly names: readonly string[];
+  }[];
+}
+
+interface ReadablePartAnswer {
+  readonly repos: readonly Directory.RepoEntry[];
 }
 
 /** `GET /reads/assignable`: a repository's assignee picker, by login prefix. */
@@ -170,8 +229,12 @@ export type {
   SearchAnswer,
   AssignableQuery,
   AssignableAnswer,
+  ReadableBody,
+  ReadableAnswer,
+  ReadablePartBody,
+  ReadablePartAnswer,
   SourceRef,
   SourcesBody,
   SourcesAnswer,
 };
-export { MAX_CHILD_SOURCES, MAX_WAIT_S, PROBE_EVERY_S };
+export { MAX_CHILD_SOURCES, MAX_READABLE, MAX_WAIT_S, PROBE_EVERY_S };

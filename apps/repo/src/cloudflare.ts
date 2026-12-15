@@ -17,6 +17,8 @@ interface RepoEnv {
   readonly TenantDomain: DurableObjectNamespace;
   readonly InboxDomain: DurableObjectNamespace;
   readonly RunnerQueueDomain: DurableObjectNamespace;
+  /** A fork network's ledger (forks.md): repo's alone, bound by no other Worker. */
+  readonly NetworkDomain: DurableObjectNamespace;
   /** The engine Worker's Domains (repo → engine). */
   readonly EngineDomain: DurableObjectNamespace;
   readonly RunnerDomain: DurableObjectNamespace;
@@ -30,6 +32,11 @@ interface RepoEnv {
   readonly packs: R2Bucket;
   /** KV: rendered Markdown, keyed by source hash, renderer version and context. */
   readonly rendered: KVNamespace;
+  /**
+   * KV: the read caches the Repo DO keeps (system-design.md, "Read caches kept by the owning DO"):
+   * content-addressed code reads (code-cache.ts) under `code/`.
+   */
+  readonly reads: KVNamespace;
   /** Webhook deliveries, consumed by this Worker. */
   readonly HookDeliveriesQueue: Queue;
   /** RunnerQueue's session moves, consumed in auth (Account applies each past its last seq). */

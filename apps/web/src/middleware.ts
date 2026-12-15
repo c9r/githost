@@ -10,6 +10,14 @@ import { movedTo } from "./lib/docs/sections";
 import { TOP_LEVEL } from "./lib/nav";
 import { imageProxy } from "./lib/image-proxy/serve";
 import {
+  RENDER_HEADER,
+  STRANGER_TTL_S,
+  beaconSays,
+  keptControl,
+  pagesEntrypoint,
+  viaPages,
+} from "./lib/stranger-pages";
+import {
   PROXY_PREFIX,
   imageMarkerSigner,
   importImageProxyRing,
@@ -76,13 +84,8 @@ export function profileRead(method: string, path: string): boolean {
   return agent !== null && agent[2] !== "sessions";
 }
 
-/**
- * How long the edge cache serves a stranger's copy of a public repository's page (seconds): also
- * how long a repository just made private can still be read by strangers from it (docs/api/
- * rate-limits.md "Pages of the web UI"). Seconds, never more.
- */
-export const STRANGER_TTL_S = 5;
-/** The edge cache strangers' pages go in (a named cache: opening it is local, no subrequest). */
+export { STRANGER_TTL_S };
+/** The edge cache strangers' profiles go in (a named cache: opening it is local, no subrequest). */
 const STRANGER_CACHE = "strangers";
 
 /** The Worker's bindings, loaded on use: prerendering in Node (/docs) loads this module too. */
@@ -153,6 +156,9 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   ctx.locals.me = null;
   ctx.locals.unread = null;
   const path = ctx.url.pathname;
+  // Rendered by the cache-enabled `Pages` entrypoint (src/entry/worker.ts), which only the default
+  // entry reaches, after charging: the default entry strips this header from whatever arrives.
+  const rendering = ctx.request.headers.get(RENDER_HEADER) === "1";
   const rid = ctx.request.headers.get("cf-ray") ?? crypto.randomUUID();
   const ip = ctx.request.headers.get("cf-connecting-ip");
   const https = ctx.url.protocol === "https:";
@@ -282,7 +288,9 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     !ctx.request.headers.has("authorization") &&
     !ctx.request.headers.has("cookie");
   const cacheKey = new Request(ctx.url.origin + path + ctx.url.search);
-  if (read) {
+  // A repository's page goes to Workers Caching (lib/stranger-pages.ts); a profile to the named cache.
+  const repoPage = repositoryRead(ctx.request.method, path);
+  if (read && !rendering) {
     const ok = await chargeAddress(addressKey(ip), {
       AnonLimiter: (await boundEnv()).AnonLimiter,
       spend: (what) => budget.spend(what),
@@ -294,9 +302,41 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       ctx.locals.retryPath = path + ctx.url.search;
       return status("/429");
     }
-    // Charged; a stranger's copy rendered in the last STRANGER_TTL_S seconds answers without
-    // reaching auth or repo (one cache call). A failing cache is a miss.
-    if (cacheable) {
+    // Charged; a public repository's page, from the cache-enabled entrypoint once repo's beacon says
+    // public (two calls, no Durable Object on a hit). Not public, missing or failing: rendered here.
+    if (cacheable && repoPage) {
+      const env = await boundEnv();
+      const pages = pagesEntrypoint(
+        (await import("cloudflare:workers")).exports,
+      );
+      const forwarded =
+        pages === null
+          ? null
+          : await viaPages(path, ctx.url.origin + path + ctx.url.search, {
+              beacon: async (owner, name) =>
+                beaconSays(
+                  await env.RepoService.fetch(
+                    `https://repo.local/-/vis/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
+                  ),
+                ),
+              pages: (url) => pages.fetch(new Request(url)),
+              spend: (what) => budget.spend(what),
+            });
+      if (forwarded !== null) {
+        // Signed here, never in the kept copy (signImages); the browser keeps nothing.
+        const out = await signImages(new Response(forwarded.body, forwarded));
+        out.headers.set("cache-control", "private, no-store");
+        out.headers.set("x-githost-cache", "pages");
+        const rendered = forwarded.headers.get("x-githost-web-subrequests");
+        if (rendered !== null)
+          out.headers.set("x-githost-pages-subrequests", rendered);
+        out.headers.set("x-githost-web-subrequests", String(budget.used));
+        return out;
+      }
+    }
+    // Charged; a stranger's copy of a profile rendered in the last STRANGER_TTL_S seconds answers
+    // without reaching auth or repo (one cache call). A failing cache is a miss.
+    if (cacheable && !repoPage) {
       budget.spend("cache.match");
       const hit = await caches
         .open(STRANGER_CACHE)
@@ -332,6 +372,19 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     !readerHeader &&
     !scopedSearch
   ) {
+    // Our JSON reads (pages/-/read/) answer a script, which can't follow a sign-in page: a 401 it
+    // handles (the Activity island goes to sign in itself).
+    if (path.startsWith("/-/read/")) {
+      const res = new Response(
+        JSON.stringify({ message: "Requires authentication" }),
+        {
+          status: 401,
+          headers: { "content-type": "application/json; charset=utf-8" },
+        },
+      );
+      res.headers.set("x-githost-web-subrequests", String(budget.used));
+      return res;
+    }
     const back = path + ctx.url.search;
     const res = ctx.redirect(
       `/signin${back === "/" ? "" : `?next=${encodeURIComponent(back)}`}`,
@@ -361,19 +414,25 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   const rendered = await (front ? next("/-/front") : next());
   // Prerendered pages (the docs, the changelog) are built in Node, hold no rendered Markdown of
   // anyone's, and have no bindings to sign with.
-  const res = ctx.isPrerendered ? rendered : await signImages(rendered);
+  // Nor a cached render: the default entry signs it as it passes it on.
+  const res =
+    ctx.isPrerendered || rendering ? rendered : await signImages(rendered);
   const set = download ? null : bookmarks.cookie(ctx.url.protocol === "https:");
   if (set !== null) res.headers.append("set-cookie", set);
   res.headers.set("x-githost-web-subrequests", String(budget.used));
   res.headers.set("x-content-type-options", "nosniff");
   res.headers.set("referrer-policy", "same-origin");
   res.headers.set("x-frame-options", "DENY");
+  // A cached render's page is kept for STRANGER_TTL_S when it's a 200 page with no cookie.
+  if (rendering) res.headers.set("cache-control", keptControl(res));
   if (!res.headers.has("cache-control"))
     res.headers.set("cache-control", "private, no-store");
-  // A stranger's 200 page of a repository or a profile (public: a private one is a 404 to them) that sets no
-  // cookie goes into the edge cache for STRANGER_TTL_S; a 404, a redirect or a cookie never does.
+  // A stranger's 200 page of a profile that sets no cookie goes into the named cache for
+  // STRANGER_TTL_S; a 404, a redirect or a cookie never does.
   if (
     cacheable &&
+    !repoPage &&
+    !rendering &&
     res.status === 200 &&
     !res.headers.has("set-cookie") &&
     (res.headers.get("content-type") ?? "").startsWith("text/html")

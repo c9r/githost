@@ -7,8 +7,7 @@
 // A report is named by its login, `owner/name`, or by its name alone for the caller's own owner's
 // agent; one directory read finds its id.
 //
-// Not yet here: start_agent's `grant` (making the agent first, onto POST /agents), and
-// retire_agent, whose Account route takes a bare principal only.
+// Not yet here: start_agent's `grant` (making the agent first, onto POST /agents).
 import type * as Budget from "@githost/auth/budget";
 import * as AgentsClient from "@githost/auth/agents-client";
 import * as BudgetClient from "@githost/auth/budget-client";
@@ -458,6 +457,39 @@ const stopAgent: Tool = {
   },
 };
 
+const retireAgent: Tool = {
+  name: "retire_agent",
+  title: "Retire an agent",
+  description:
+    "End a report for good: its tokens and session end at once (its runner keeps its unpushed work on an ended branch), what it held moves up to you, and the agents it made become yours. It can't be restored.",
+  inputSchema: object({ agent: AGENT }, ["agent"]),
+  annotations: { title: "Retire an agent", ...DESTRUCTIVE },
+  purpose: "agents",
+  // The directory read, the Account's POST /retire (its own fan-out runs in auth's saga).
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const report = await reportOf(ctx, a);
+    if (!isReport(report)) return report;
+    // The Account decides who may (its owner, its chain, an organization's owner, an
+    // administrator); a repeat is a no-op there, so this answers the same twice.
+    await ctx.call("auth", (token) =>
+      AgentsClient.retireAgent(
+        at(ctx, token),
+        { accountId: report.id },
+        { reason: null },
+      ),
+    );
+    return toolResult(
+      false,
+      { agent: report.login, retired: true },
+      "Retired " +
+        report.login +
+        ": what it held moves to you, a page at a time.",
+    );
+  },
+};
+
 const renewAgent: Tool = {
   name: "renew_agent",
   title: "Renew an agent",
@@ -515,6 +547,9 @@ const renewAgent: Tool = {
 };
 
 // ---- transcript ----
+
+/** Bytes one transcript read asks for: JSON-escaped, a page stays within a tool result. */
+const TRANSCRIPT_BYTES = 40_000;
 
 const transcript: Tool = {
   name: "transcript",
@@ -576,7 +611,8 @@ const transcript: Tool = {
         at(ctx, token),
         { accountId: report.id },
         id,
-        { from: offset },
+        // A page a result holds (MAX_TEXT 90,000 characters, escaping counted): as main's 40,000.
+        { from: offset, limit: TRANSCRIPT_BYTES },
       ),
     );
     return toolResult(false, {
@@ -716,6 +752,7 @@ export {
   budget,
   fund,
   renewAgent,
+  retireAgent,
   setGoal,
   startAgent,
   stopAgent,

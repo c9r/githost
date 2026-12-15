@@ -55,9 +55,9 @@ const PULLS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/pulls",
     accepts: write,
-    subrequests: 1,
+    subrequests: 3,
     summary:
-      "Open a pull request (pulls:write): its issue part takes the next number. Refused for the same head and base twice, and past 100 open pulls per head branch. 201 with Pulls.Val.",
+      "Open a pull request (pulls:write, 1): its issue part takes the next number. Refused for the same head and base twice, and past 100 open pulls per head branch. A head in another repository must be in this one's fork network: its head says so (forks/lend, 1), else 422. Teams it mentions are expanded (1). 201 with Pulls.Val.",
   },
   {
     aspect: "pulls",
@@ -75,7 +75,7 @@ const PULLS_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 3,
     summary:
-      "The pull page's one read (Pulls.PageRead): the pull, the viewer's allowances (the issue's and the review controls'), the issue part's timeline window with the reviews it names (`timeline_from` for a middle slice), the first threads, the caller's own pending review, and the label and milestone pickers.",
+      "The pull page's one read (Pulls.PageRead): the pull, the viewer's allowances (the issue's and the review controls'), the issue part's timeline window with the reviews it names (`timeline_from` for a middle slice), each reviewer's standing review (≤100, newest first, with the total), the first threads, the caller's own pending review, and the label and milestone pickers. An agent's auto-merge or place in a merge queue, once it's stopped, is put down first (its home asked, ≤2).",
   },
   {
     aspect: "pulls",
@@ -138,6 +138,33 @@ const PULLS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "pulls",
+    method: "PATCH",
+    path: "/pulls/:number(\\d+)/reviews/pending/comments/:commentId(\\d+)",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "Change a draft comment's body ({body}) in the caller's pending review; 404 for one that isn't in it. Pulls.PendingReviewVal.",
+  },
+  {
+    aspect: "pulls",
+    method: "DELETE",
+    path: "/pulls/:number(\\d+)/reviews/pending/comments/:commentId(\\d+)",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "Remove a draft comment from the caller's pending review; 404 for one that isn't in it. Pulls.PendingReviewVal.",
+  },
+  {
+    aspect: "pulls",
+    method: "POST",
+    path: "/pulls/:number(\\d+)/suggestions",
+    accepts: [principal, COLLAB],
+    subrequests: 14,
+    summary:
+      "Apply review comments' suggestion blocks ({comments: [ids, ≤50], commit_message?}) as one commit on the head branch by the caller (contents:write on it), the suggesters co-authors. 201 {sha, applied, revision}; 409 the head moved or a file changed since an older comment; 422 an outdated, old-side (or starting there) or suggestion-less comment, overlapping lines, a head in another repository, a commit_message over 10,000 characters. An empty block deletes the lines; a CRLF file keeps CRLF. The pull follows its head as on a push. can() 1, the engine's blobs ≤4, the directory 1, then commitFiles' reserve 1, login ≤1 and per try (≤3) dirs and putPack.",
+  },
+  {
+    aspect: "pulls",
     method: "POST",
     path: "/pulls/:number(\\d+)/reviews/pending/events",
     accepts: [principal, COLLAB],
@@ -186,7 +213,7 @@ const PULLS_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 1,
     summary:
-      "A line comment at the head, or a reply (`inReplyTo`) in a thread, outside a review. 201.",
+      "A line comment at the head, or a reply (`inReplyTo`) in a thread, outside a review. 201; 409 when `commitOid` (the head the diff was read at) isn't the head now.",
   },
   {
     aspect: "pulls",

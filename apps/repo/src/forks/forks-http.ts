@@ -1,0 +1,161 @@
+// The forks aspect's HTTP surface in the Repo DO (forks-routes.ts): the parent's snapshot and refs
+// page, and the list. The route table's row decides who may call; each handler checks the rest.
+import { HttpError } from "@githost/lib/http-error";
+import type { Routing } from "@githost/lib/routing";
+import type { Env } from "../cloudflare.ts";
+import { json, openedOf } from "../issues/issues-http.ts";
+import * as Parse from "../issues/issues-parse.ts";
+import type * as Repo from "../repo/repo.ts";
+import { matchRoute, requireAccepted } from "../route-guard.ts";
+import { readObject } from "../tenant/tenant-parse.ts";
+import type * as Forks from "./forks.ts";
+import * as ForksOps from "./forks-ops.ts";
+import * as ForksUpstream from "./forks-upstream.ts";
+import { FORKS_ROUTES } from "./forks-routes.ts";
+
+const isVisibility = (v: unknown): v is Repo.Visibility =>
+  v === "public" || v === "private" || v === "internal";
+
+const isId = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+
+/** POST /forks/snapshot's body, or 400. */
+function parseSnapshot(body: Record<string, unknown>): Forks.SnapshotRequest {
+  const fork = body["fork"];
+  if (typeof fork !== "object" || fork === null)
+    return Parse.contract("fork must be {repoId, ownerId, name}");
+  const f = fork as Record<string, unknown>;
+  if (
+    !isId(f["repoId"]) ||
+    !isId(f["ownerId"]) ||
+    typeof f["name"] !== "string"
+  )
+    return Parse.contract("fork must be {repoId, ownerId, name}");
+  const only = body["defaultBranchOnly"] ?? false;
+  if (typeof only !== "boolean")
+    return Parse.contract("defaultBranchOnly must be a boolean");
+  return {
+    fork: {
+      repoId: f["repoId"],
+      ownerId: f["ownerId"],
+      name: f["name"],
+    },
+    defaultBranchOnly: only,
+  };
+}
+
+const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+
+/** POST /forks/synchronized's body, or 400. */
+function parseSynchronized(body: Record<string, unknown>): Forks.Synchronized {
+  const { head, ref, before, after, forced, by } = body;
+  if (
+    !isId(head) ||
+    typeof ref !== "string" ||
+    typeof before !== "string" ||
+    !OID.test(before) ||
+    typeof after !== "string" ||
+    !OID.test(after) ||
+    typeof forced !== "boolean"
+  )
+    return Parse.contract(
+      "synchronized takes {head, ref, before, after, forced, act}",
+    );
+  let actor: Repo.Actor | null = null;
+  if (by !== null && by !== undefined) {
+    if (typeof by !== "object") return Parse.contract("by must be an actor");
+    const { accountId, ownerId } = by as Record<string, unknown>;
+    if (!isId(accountId) || (ownerId !== null && !isId(ownerId)))
+      return Parse.contract("by must be {accountId, ownerId}");
+    actor = { accountId, ownerId };
+  }
+  return { head, ref, before, after, forced, by: actor };
+}
+
+async function routeForks(
+  access: Repo.ContextAccess,
+  routing: Routing<Env>,
+): Promise<Response> {
+  const { request, url } = routing;
+  const { route } = matchRoute(FORKS_ROUTES, request.method, url.pathname);
+  requireAccepted(route, openedOf(access));
+  const now = Date.now();
+  switch (route.path) {
+    case "/forks/snapshot": {
+      const req = parseSnapshot(await readObject(request));
+      return json(await ForksOps.snapshot(access, req, now));
+    }
+    case "/forks/lend": {
+      const body = await readObject(request);
+      const base = body["base"];
+      const networkId = body["networkId"];
+      const track = body["track"] ?? null;
+      const ref = body["ref"] ?? null;
+      const visibility = body["visibility"];
+      if (
+        !isId(base) ||
+        !isId(networkId) ||
+        !isVisibility(visibility) ||
+        (track !== null && typeof track !== "string") ||
+        (ref !== null && typeof ref !== "string")
+      )
+        return Parse.contract(
+          "lend takes {base, networkId, visibility, track?, ref?}",
+        );
+      return json(
+        ForksOps.lend(access.context, {
+          base,
+          networkId,
+          visibility,
+          track,
+          ref,
+        }),
+      );
+    }
+    case "/forks/merge-upstream": {
+      const body = await readObject(request);
+      const branch = body["branch"];
+      if (typeof branch !== "string" || branch === "")
+        return Parse.contract("merge-upstream takes {branch}");
+      return json(await ForksUpstream.mergeUpstream(access, branch, now));
+    }
+    case "/forks/synchronized": {
+      return json(
+        ForksOps.synchronized(
+          access,
+          parseSynchronized(await readObject(request)),
+          now,
+        ),
+      );
+    }
+    case "/forks/refs": {
+      const fork = Parse.queryInt(url, "fork");
+      if (fork === undefined) return Parse.contract("fork is required");
+      return json(
+        ForksOps.refsPage(
+          access.context,
+          fork,
+          url.searchParams.get("after") ?? "",
+        ),
+      );
+    }
+    case "/forks": {
+      const perPage = Parse.queryInt(url, "per_page") ?? 30;
+      return json(
+        await ForksOps.listForks(
+          access,
+          url.searchParams.get("cursor"),
+          perPage,
+        ),
+      );
+    }
+    default:
+      throw new HttpError({
+        status: 404,
+        type: "not-found",
+        message: "Not Found",
+      });
+  }
+}
+
+export { routeForks };

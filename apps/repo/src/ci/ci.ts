@@ -1,6 +1,7 @@
 // The ci aspect's types: workflows, runs, jobs, check runs and suites, commit statuses, artifacts
 // and caches. Its tables are listed in design/repo.md. Repo's own shapes: GitHub's `*_url`,
 // `node_id` and REST fields are built from these by @githost/github-shapes.
+import type { GrantScope } from "@githost/engine/contract";
 import type * as Repo from "../repo/repo.ts";
 
 type CiStatus =
@@ -266,7 +267,55 @@ interface CiJobAnswer {
   readonly token?: string | undefined;
 }
 
+/**
+ * What the runner gets to upload a job's log (POST /ci/dispatches/:id/jobs/:jobId/log): a `log` grant
+ * that writes only `key` (`ci/<repo>/logs/<job id>`), for about ten minutes, and the most bytes the
+ * engine stores. RepoService's log upload (ci-service.ts) hands it to EngineService's /logs/put with the bytes.
+ */
+interface CiLogUpload {
+  readonly grant: string;
+  readonly scope: GrantScope;
+  readonly key: string;
+  readonly maxBytes: number;
+}
+
+/**
+ * A stored log's download plan (GET /ci/jobs/:id/log/plan, for RepoService only): a `log` grant
+ * that reads only `key`, and the log's size. RepoService takes the bytes from the engine with it.
+ */
+interface CiLogDownload {
+  readonly grant: string;
+  readonly scope: GrantScope;
+  readonly key: string;
+  readonly size: number;
+}
+
+/** The runner's word that a job's log is stored, with the size the engine answered. */
+interface CiLogStored {
+  readonly bytes: number;
+}
+
+/**
+ * A range of a job's log (GET /ci/jobs/:id/log?from=): its text from byte `from`, cut at a
+ * character, and where the next range starts (null: this one reached the end). `size` is the
+ * whole log's, in bytes.
+ */
+interface CiLogPage {
+  readonly text: string;
+  readonly from: number;
+  readonly next: number | null;
+  readonly size: number;
+}
+
+/** A re-run asked for (POST …/rerun): the run, the attempt it will be, and the dispatch that carries it. */
+interface CiRerun {
+  readonly runId: number;
+  readonly attempt: number;
+  readonly dispatchId: string;
+}
+
 export type {
+  CiRerun as Rerun,
   CiStatus as Status,
   CiConclusion as Conclusion,
   WorkflowRef,
@@ -292,4 +341,8 @@ export type {
   RunQuery,
   CiJobReport as JobReport,
   CiJobAnswer as JobAnswer,
+  CiLogUpload as LogUpload,
+  CiLogStored as LogStored,
+  CiLogPage as LogPage,
+  CiLogDownload as LogDownload,
 };

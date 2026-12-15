@@ -13,6 +13,7 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
+import { BEACON_MAX_AGE_S } from "./beacon-port.ts";
 import type * as Repo from "./repo.ts";
 import * as RepoOps from "./repo-ops.ts";
 import * as RepoSql from "./repo-sql.ts";
@@ -34,7 +35,19 @@ interface RepoTransferMessage {
   readonly generation: number;
 }
 
+/**
+ * repo/beacon-purge: a change that stops a stranger reading the repository at a name the beacon
+ * may have kept (made not public, renamed, transferred, deleted), enqueued in that change's
+ * transaction. `since`: when it was made; past the beacon's max-age every kept answer has expired.
+ */
+interface RepoBeaconPurgeMessage {
+  readonly type: "repo/beacon-purge";
+  readonly since: number;
+  readonly attempt: number;
+}
+
 type RepoMessage =
+  | RepoBeaconPurgeMessage
   | RepoDeleteMessage
   | RepoPurgeMessage
   | RepoRestoreMessage
@@ -72,7 +85,7 @@ async function receiveRepoDelete(context: Repo.Context): Promise<void> {
   const repo = context.entity;
   try {
     if (!job.marked) {
-      await context.ports.directory.markDeleted(job.repoId);
+      await context.ports.directory.markDeleted(job.repoId, job.byId);
       RepoSql.markDeletionPart(context.sql, "marked");
     }
     if (!job.drained) {
@@ -307,11 +320,49 @@ async function receiveRepoTransfer(
   }
 }
 
+/** A refused purge's retry: doubling from 2 s, as the sagas'. */
+const purgeBackoff = (attempt: number): number =>
+  SAGA_FIRST_MS * 2 ** Math.max(0, attempt);
+
+/**
+ * repo/beacon-purge: the beacon's tag purged in every tier. Refused (the account's purge rate) or
+ * failed, it reschedules itself with backoff while a kept answer could still be live, then stops:
+ * past BEACON_MAX_AGE_S since the change, the max-age has already done the purge's work.
+ */
+async function receiveBeaconPurge(
+  context: Repo.Context,
+  message: RepoBeaconPurgeMessage,
+): Promise<void> {
+  const repoId = context.entity.repoId;
+  let ok: boolean;
+  try {
+    ok = await context.ports.beacon.purge(repoId);
+  } catch (error) {
+    console.warn(`repo/beacon-purge r${String(repoId)}: ${describe(error)}`);
+    ok = false;
+  }
+  if (ok) return;
+  const at = Date.now() + purgeBackoff(message.attempt);
+  if (at >= message.since + BEACON_MAX_AGE_S * 1000) {
+    console.error(
+      `repo/beacon-purge r${String(repoId)}: refused until the beacon's max-age ran out`,
+    );
+    return;
+  }
+  QueueSql.enqueue(
+    context.sql,
+    { ...message, attempt: message.attempt + 1 },
+    { priority: Queue.PRIORITY_BACKGROUND, scheduled: at },
+  );
+}
+
 async function receiveRepoMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
   message: RepoMessage,
 ): Promise<void> {
   switch (message.type) {
+    case "repo/beacon-purge":
+      return receiveBeaconPurge(access.context, message);
     case "repo/delete":
       return receiveRepoDelete(access.context);
     case "repo/purge":
@@ -324,10 +375,15 @@ async function receiveRepoMessage(
 }
 
 const repoPolicies: Queue.Policies<RepoMessage> = {
+  "repo/beacon-purge": {
+    kind: "must-not-be-lost",
+    why: "Lost, a repository made private stays \"public\" in the beacon's tiers until its max-age runs out. Queued so a refused purge (the account's purge rate) retries after the change commits, without holding the request.",
+    cost: 1,
+  },
   "repo/delete": {
     kind: "must-not-be-lost",
-    why: "A tombstoned repository whose wipe is lost leaves rows and R2 objects nobody can reach. Scheduled: it waits on the stream's ack between parts.",
-    cost: 3,
+    why: "A tombstoned repository whose wipe is lost leaves rows and R2 objects nobody can reach. Scheduled: it waits on the stream's ack between parts. Its costliest step is the purge's last parts in one go: unlist and release (1 each), then a pack page's list, the network ledger's release and the delete (3).",
+    cost: 5,
   },
   "repo/purge": {
     kind: "must-not-be-lost",
@@ -347,6 +403,7 @@ const repoPolicies: Queue.Policies<RepoMessage> = {
 };
 
 export type {
+  RepoBeaconPurgeMessage as BeaconPurgeMessage,
   RepoMessage as Message,
   RepoDeleteMessage as DeleteMessage,
   RepoPurgeMessage as PurgeMessage,

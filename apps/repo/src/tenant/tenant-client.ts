@@ -461,7 +461,7 @@ async function deleteTenantAccess(
   );
 }
 
-/** `GET /reach/people` (a principal): who reaches a repository, and how. */
+/** `GET /reach/people` (a principal): who holds a role on a repository, by login, and through what. */
 async function tenantPeople(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
@@ -473,18 +473,91 @@ async function tenantPeople(
       ref,
       "GET",
       "/reach/people" +
-        query({ repoId: q.repoId, via: q.via, after: q.after, limit: q.limit }),
+        query({
+          repoId: q.repoId,
+          affiliation: q.affiliation,
+          after: q.after,
+          limit: q.limit,
+        }),
     )
   ).json<Reach.PeopleAnswer>();
+}
+
+/** `GET /reach/grantees` (the Tenant's person, or an org's owner): the people in its repositories. */
+async function tenantGrantees(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Reach.GranteesQuery,
+): Promise<Reach.GranteesAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/grantees" + query({ after: q.after, limit: q.limit }),
+    )
+  ).json<Reach.GranteesAnswer>();
+}
+
+/**
+ * `GET /views/repos` (the agent, its person, or an org's owner), at the agent's home: its
+ * repositories, the home's with the role it acts with and the rest as granted (`effective` false).
+ */
+async function tenantAgentRepos(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Views.AgentReposQuery,
+): Promise<Views.AgentReposAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/views/repos" +
+        query({
+          accountId: q.accountId,
+          chain: q.chain.join(","),
+          after: q.after,
+          limit: q.limit,
+        }),
+    )
+  ).json<Views.AgentReposAnswer>();
+}
+
+/**
+ * `GET /views/activity` (the agent, its person, or an org's owner), at the agent's home: what it
+ * acted in at any Tenant, newest first, from `retainedSince`.
+ */
+async function tenantAgentActivity(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Views.ActivityQuery,
+): Promise<Views.ActivityAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/views/activity" +
+        query({ accountId: q.accountId, cursor: q.cursor, limit: q.limit }),
+    )
+  ).json<Views.ActivityAnswer>();
 }
 
 /** `GET /reach/invitations` (a principal). */
 async function listTenantInvitations(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
+  q: Reach.InvitationsQuery = {},
 ): Promise<Reach.InvitationsAnswer> {
   return (
-    await callTenant(access, ref, "GET", "/reach/invitations")
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/invitations" +
+        query({ kind: q.kind ?? null, repoId: q.repoId ?? null }),
+    )
   ).json<Reach.InvitationsAnswer>();
 }
 
@@ -685,6 +758,7 @@ async function tenantReviews(
           repoId: q.repoId,
           kind: q.kind,
           q: q.q,
+          sort: q.sort ?? null,
           cursor: q.cursor,
           limit: q.limit,
         }),
@@ -844,6 +918,9 @@ export {
   tenantAssignable as assignable,
   expandTenantTeams as expandTeams,
   tenantPeople as people,
+  tenantGrantees as grantees,
+  tenantAgentRepos as agentRepos,
+  tenantAgentActivity as agentActivity,
   tenantReposByName as reposByName,
   tenantReviews as reviews,
   tenantRole as role,

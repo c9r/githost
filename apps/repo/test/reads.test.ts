@@ -275,6 +275,9 @@ describe("the merged reads", () => {
           parentId: null,
           updatedAt,
           pushedAt: null,
+          lastPush: null,
+          refs: 0,
+          openPulls: 0,
         },
       ]);
     };
@@ -303,8 +306,90 @@ describe("the merged reads", () => {
     expect(bad.status).toBe(400);
   });
 
+  it("pages across sources by last push, newest first, a repository never pushed last", async () => {
+    const pushed = async (
+      tenantId: number,
+      repoId: number,
+      pushedAt: number,
+    ): Promise<void> => {
+      await deliver(tenantId, { kind: "repo", id: repoId }, [
+        {
+          type: "repo/facts",
+          seq: 2,
+          at: pushedAt,
+          repoId,
+          description: null,
+          defaultBranch: "main",
+          parentId: null,
+          updatedAt: 1,
+          pushedAt,
+          lastPush: { accountId: A.member, ref: "refs/heads/main" },
+          refs: 1,
+          openPulls: 0,
+        },
+      ]);
+    };
+    await addRepo(A.member, 601, "notes", "public");
+    await addRepo(A.org, 602, "zeta", "private");
+    await pushed(A.member, 601, 700);
+    await pushed(A.org, 602, 400);
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 10; i++) {
+      const page = await readRepos(
+        "member",
+        "?sort=pushed&limit=1" + (cursor === null ? "" : "&cursor=" + cursor),
+      );
+      seen.push(...page.names);
+      cursor = page.cursor;
+      if (cursor === null) break;
+    }
+    // ledger was never pushed: last.
+    expect(seen).toEqual(["notes", "zeta", "ledger"]);
+    const all = await service(
+      "GET",
+      "/reads/repos?sort=pushed",
+      await readsClaim("member"),
+    );
+    const a = await all.json<Reads.ReposAnswer>();
+    expect(a.repos[0]).toMatchObject({
+      name: "notes",
+      pushedAt: 700,
+      lastPush: { accountId: A.member, ref: "refs/heads/main" },
+      refs: 1,
+    });
+  });
+
   it("reads only the home when the reader has no sources", async () => {
     expect((await readRepos("person", "")).names).toEqual(["kiosk"]);
+  });
+
+  it("says how many sources it left out past 16, and nothing when it read them all", async () => {
+    const answer = async (): Promise<Reads.ReposAnswer> => {
+      const res = await service(
+        "GET",
+        "/reads/repos?limit=30",
+        await readsClaim("member"),
+      );
+      expect(res.status).toBe(200);
+      return res.json<Reads.ReposAnswer>();
+    };
+    expect(await answer()).not.toHaveProperty("omitted");
+    // 16 more Tenants member reads, after the org by id: home, org and 14 of them are read.
+    await runInDurableObject(
+      env.TenantDomain.getByName("t" + String(A.member)),
+      (_: TenantDomain, state: DurableObjectState) => {
+        for (let i = 0; i < 16; i++)
+          state.storage.sql.exec(
+            "INSERT INTO sources (account_id, source_id, role) VALUES (?, ?, 'member')",
+            A.member,
+            950_000 + i,
+          );
+      },
+    );
+    const cut = await answer();
+    expect(cut.omitted).toBe(2);
+    expect(cut.repos.map((r) => r.name)).toEqual(["ledger"]);
   });
 
   it("answers reviews merged, and refuses a filter it doesn't know", async () => {
@@ -392,6 +477,69 @@ describe("the merged reads", () => {
     expect(long.status).toBe(400);
   });
 
+  it("merges open pull requests across sources the longest waiting first, a page at a time", async () => {
+    const pullAt = (
+      repoId: number,
+      number: number,
+      at: number,
+    ): Ingest.StreamEvent => ({
+      type: "review/upsert",
+      seq: number + 1,
+      at,
+      entry: {
+        repoId,
+        number,
+        kind: "pull",
+        state: "open",
+        title: "Pull " + String(number),
+        authorId: A.person,
+        involved: [],
+        updatedAt: at,
+        comments: 0,
+        pull: {
+          baseRef: "main",
+          draft: false,
+          reviewState: "none",
+          mergeable: "clean",
+          waitingOn: { kind: "reviewers", accounts: [A.member] },
+          additions: 1,
+          deletions: 0,
+          changedFiles: 1,
+          revision: 1,
+          verdicts: [],
+        },
+      },
+    });
+    await deliver(A.org, { kind: "repo", id: REPOS.orgRepo }, [
+      pullAt(REPOS.orgRepo, 1, 300),
+      pullAt(REPOS.orgRepo, 2, 100),
+    ]);
+    await addRepo(A.member, 601, "notes", "public");
+    await deliver(A.member, { kind: "repo", id: 601 }, [pullAt(601, 1, 200)]);
+    const seen: [number, number][] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 5; i++) {
+      const res = await service(
+        "GET",
+        "/reads/reviews?filter=all&sort=waiting&limit=1" +
+          (cursor === null ? "" : "&cursor=" + cursor),
+        await readsClaim("member"),
+      );
+      expect(res.status).toBe(200);
+      const a = await res.json<Reads.ReviewsAnswer>();
+      seen.push(
+        ...a.reviews.map((r): [number, number] => [r.repoId, r.number]),
+      );
+      cursor = a.cursor;
+      if (cursor === null) break;
+    }
+    expect(seen).toEqual([
+      [REPOS.orgRepo, 2],
+      [601, 1],
+      [REPOS.orgRepo, 1],
+    ]);
+  });
+
   it("pages events across sources newest first, then tails what arrives after", async () => {
     // seq follows delivery; `at` is the stream's own time, so a late arrival sits lower.
     const feed = (
@@ -404,6 +552,7 @@ describe("the merged reads", () => {
       at,
       repoId,
       actorId: A.person,
+      actorHome: null,
       kind: "issues.opened",
       payload: { n: seq },
       involved: [],
@@ -498,6 +647,7 @@ describe("the merged reads", () => {
       at,
       repoId,
       actorId,
+      actorHome: null,
       kind: "issues.opened",
       payload: { n: seq },
       involved: [],
@@ -608,6 +758,95 @@ describe("the merged reads", () => {
     expect(stranger.status).toBe(404);
   });
 
+  it("tells which names the reader reads, a hidden repository absent exactly as a missing one", async () => {
+    for (const r of [
+      {
+        ownerId: A.org,
+        owner: "kiosk-co",
+        repoId: REPOS.orgRepo,
+        name: "ledger",
+      },
+      {
+        ownerId: A.person,
+        owner: "mona",
+        repoId: REPOS.personRepo,
+        name: "kiosk",
+      },
+    ])
+      try {
+        await addDirectoryRepo(env.directory, r);
+      } catch {
+        // Already there from an earlier test: the directory outlives buildWorld.
+      }
+    const names = [
+      { owner: "KIOSK-CO", name: "Ledger" },
+      { owner: "mona", name: "kiosk" },
+      { owner: "mona", name: "nothing-here" },
+    ];
+    const asked = async (token: string): Promise<Reads.ReadableAnswer> => {
+      const res = await service("POST", "/reads/readable", token, { names });
+      expect(res.status).toBe(200);
+      return res.json<Reads.ReadableAnswer>();
+    };
+    const member = await asked(await readsClaim("member"));
+    expect(
+      member.found.map((f) => [f.asked, f.repo.repoId, f.repo.name]),
+    ).toEqual([
+      ["KIOSK-CO/Ledger", REPOS.orgRepo, "ledger"],
+      ["mona/kiosk", REPOS.personRepo, "kiosk"],
+    ]);
+    // Not a member: the private ledger is as absent as a name that isn't there.
+    const stranger = await asked(
+      await testSeal({
+        iss: "api",
+        key: TEST_KEYS.apiPrivate,
+        sub: {
+          kind: "service",
+          purpose: "reads",
+          on: await testSeal({
+            iss: "auth",
+            key: TEST_KEYS.authPrivate,
+            sub: { ...user("member"), id: A.stranger, login: "hubot" },
+          }),
+        },
+      }),
+    );
+    expect(stranger.found.map((f) => f.asked)).toEqual(["mona/kiosk"]);
+    const tooMany = await service(
+      "POST",
+      "/reads/readable",
+      await readsClaim("member"),
+      { names: Array.from({ length: 101 }, () => names[0]) },
+    );
+    expect(tooMany.status).toBe(400);
+    await tooMany.text();
+  });
+
+  it("splits a readable part of more than four Tenants, and lists nothing from one that fails", async () => {
+    const claim = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: {
+        kind: "service",
+        purpose: "readable",
+        on: await principalSeal("member"),
+      },
+    });
+    const res = await service("POST", "/reads/readable/part", claim, {
+      groups: [
+        { tenantId: A.org, names: ["ledger"] },
+        { tenantId: A.person, names: ["kiosk"] },
+        { tenantId: 9001, names: ["x"] },
+        { tenantId: 9002, names: ["x"] },
+        { tenantId: 9003, names: ["x"] },
+        { tenantId: 9004, names: ["x"] },
+      ],
+    } satisfies Reads.ReadablePartBody);
+    expect(res.status).toBe(200);
+    const a = await res.json<Reads.ReadablePartAnswer>();
+    expect(a.repos.map((r) => r.name)).toEqual(["ledger", "kiosk"]);
+  });
+
   it("searches across sources by repo id, a page at a time", async () => {
     const f = F.webSearchesAMembersRepositories;
     await expectFixtureAnswer(
@@ -715,6 +954,9 @@ describe("the merge", () => {
     parentId: null,
     updatedAt: 0,
     pushedAt: null,
+    lastPush: null,
+    refs: 0,
+    openPulls: 0,
     role: "read" as const,
   });
 

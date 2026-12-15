@@ -50,14 +50,17 @@ import {
   type AgentGrant,
   type BulkAccessBody,
   type InvitationCreate,
+  type InvitationsAnswer,
   type MemberRole,
   type MembersAnswer,
   type TeamsAnswer,
   type Role,
-  type Via,
+  type PeopleAnswer,
 } from "./reach/reach.ts";
 import * as RetentionSql from "./retention/retention-sql.ts";
 import * as ReachLoginsOps from "./reach/reach-logins-ops.ts";
+import { parsePaths } from "../repo/paths.ts";
+import { normalizePattern, validPattern } from "../repo/patterns.ts";
 import * as ReviewsOps from "./reviews/reviews-ops.ts";
 import * as ReviewsSql from "./reviews/reviews-sql.ts";
 import * as TenantAuth from "./tenant-auth.ts";
@@ -224,21 +227,22 @@ const notYet = (): never => {
 const MEMBER_ROLES: readonly MemberRole[] = ["owner", "member"];
 const isMemberRole = (v: unknown): v is MemberRole =>
   typeof v === "string" && (MEMBER_ROLES as readonly string[]).includes(v);
-const VIAS: readonly Via[] = [
-  "owner",
-  "org-owner",
-  "base",
-  "team",
-  "direct",
-  "agent-owner",
-];
-const isVia = (v: string): v is Via => (VIAS as readonly string[]).includes(v);
 const isUse = (v: unknown): v is Usage.Use =>
   typeof v === "string" && (UsageOps.USES as readonly string[]).includes(v);
 
-function patternsOf(v: unknown, name: string): readonly string[] | null {
+/** A grant's or invitation's ref patterns (main's `ref_patterns`): normalized, or null for every ref. */
+function refsOf(v: unknown): readonly string[] | null {
   if (v === undefined || v === null) return null;
-  return isStrs(v) ? v : contract(name + " must be a list of patterns or null");
+  return Array.isArray(v) && v.length > 0 && v.every(validPattern)
+    ? v.map(normalizePattern)
+    : contract("refs must be a non-empty list of ref patterns, or null");
+}
+
+/** A grant's or invitation's folders and files: normalized, or null for every path. */
+function pathsOf(v: unknown): readonly string[] | null {
+  if (v === undefined || v === null) return null;
+  const paths = parsePaths(v, "paths");
+  return typeof paths === "string" ? contract(paths) : paths;
 }
 
 function idsOf(body: Json): readonly number[] {
@@ -280,6 +284,8 @@ function invitationOf(body: Json): InvitationCreate {
       repoId: null,
       inviteeId: body.inviteeId,
       role: body.role,
+      refs: null,
+      paths: null,
     };
   }
   if (body.kind === "repo") {
@@ -289,6 +295,8 @@ function invitationOf(body: Json): InvitationCreate {
       repoId: body.repoId,
       inviteeId: body.inviteeId,
       role: roleOf(body.role),
+      refs: refsOf(body.refs),
+      paths: pathsOf(body.paths),
     };
   }
   return contract("kind must be org or repo");
@@ -484,6 +492,7 @@ class TenantDomain extends DurableObject<Env> {
               repoId: optionalId(url, "repoId"),
               kind: optionalKind(url, "kind"),
               q: optionalQuery(url),
+              sort: oneOf(url, "sort", ["updated", "waiting"]),
               cursor: cursorParam(url),
               limit: limitParam(url, PAGE_LIMIT),
             },
@@ -690,7 +699,8 @@ class TenantDomain extends DurableObject<Env> {
         return json(ReachOps.which(context, idsOf(await readObject(request))));
       }
       case "GET /reach/members": {
-        TenantAuth.requireInside(access);
+        // auth's `members` pages an org's owners to deliver its account notices.
+        if (!isService(access.opened)) TenantAuth.requireInside(access);
         const limit = limitParam(url, PAGE);
         const role = url.searchParams.get("role");
         if (role !== null && role !== "" && !isMemberRole(role))
@@ -889,14 +899,14 @@ class TenantDomain extends DurableObject<Env> {
       }
       case "PUT /reach/access/:repoId/:accountId": {
         const body = await readObject(request);
-        ReachOps.putAccess(
+        await ReachOps.putAccess(
           access,
           param(params, "repoId"),
           param(params, "accountId"),
           {
             role: roleOf(body.role),
-            refs: patternsOf(body.refs, "refs"),
-            paths: patternsOf(body.paths, "paths"),
+            refs: refsOf(body.refs),
+            paths: pathsOf(body.paths),
           },
         );
         return noContent();
@@ -913,31 +923,50 @@ class TenantDomain extends DurableObject<Env> {
           ReachOps.assignable(access, requiredIntParam(url, "repoId")),
         );
       case "GET /reach/people": {
-        const via = url.searchParams.get("via");
-        if (via !== null && via !== "" && !isVia(via))
-          return contract("via must be one of " + VIAS.join(", "));
-        return json(
-          ReachOps.people(
-            access,
-            requiredIntParam(url, "repoId"),
-            via === null || via === "" ? null : via,
-            intParam(url, "after", 0),
-            limitParam(url, PAGE),
-          ),
-        );
+        const answer: PeopleAnswer = await ReachOps.people(access, {
+          repoId: requiredIntParam(url, "repoId"),
+          affiliation: oneOf(url, "affiliation", ["all", "direct", "outside"]),
+          after: url.searchParams.get("after"),
+          limit: limitParam(url, PAGE),
+        });
+        return json(answer);
       }
+      case "GET /reach/grantees":
+        return json(
+          ReachOps.grantees(access, {
+            after: url.searchParams.get("after"),
+            limit: limitParam(url, PAGE),
+          }),
+        );
       case "GET /reach/invitations":
-        return json({ invitations: ReachOps.invitations(access, now) });
+        // Absent: every kind.
+        const kind = url.searchParams.has("kind")
+          ? oneOf(url, "kind", ["org", "repo"])
+          : null;
+        const repoId = intParam(url, "repoId", 0);
+        const answer: InvitationsAnswer = ReachOps.invitations(
+          access,
+          {
+            ...(kind === null ? {} : { kind }),
+            ...(repoId === 0 ? {} : { repoId }),
+          },
+          now,
+        );
+        return json(answer);
       case "POST /reach/invitations":
         return json(
           ReachOps.invite(access, invitationOf(await readObject(request)), now),
           201,
         );
       case "DELETE /reach/invitations/:inviteId":
-        ReachOps.removeInvitation(access, param(params, "inviteId"));
+        await ReachOps.removeInvitation(access, param(params, "inviteId"));
         return noContent();
       case "POST /reach/invitations/:inviteId/accept": {
-        const member = ReachOps.accept(access, param(params, "inviteId"), now);
+        const member = await ReachOps.accept(
+          access,
+          param(params, "inviteId"),
+          now,
+        );
         return member === null ? noContent() : json(member);
       }
       default:
@@ -967,6 +996,31 @@ class TenantDomain extends DurableObject<Env> {
             Date.now(),
           ),
         );
+      case "GET /views/repos": {
+        const url = new URL(request.url);
+        return json(
+          ViewsOps.agentRepos(access, {
+            accountId: requiredIntParam(url, "accountId"),
+            chain: chainParam(url),
+            after: url.searchParams.get("after"),
+            limit: limitParam(url, PAGE),
+          }),
+        );
+      }
+      case "GET /views/activity": {
+        const url = new URL(request.url);
+        return json(
+          ViewsOps.activity(
+            access,
+            {
+              accountId: requiredIntParam(url, "accountId"),
+              cursor: url.searchParams.get("cursor"),
+              limit: limitParam(url, PAGE),
+            },
+            Date.now(),
+          ),
+        );
+      }
       case "GET /views/sources":
         return json(
           ViewsOps.sources(context, TenantAuth.principalOf(access).id),
@@ -1001,10 +1055,12 @@ class TenantDomain extends DurableObject<Env> {
           "events",
           "repos",
           "recent",
+          "pushed",
           "reviews",
+          "waiting",
           "search",
         ]);
-        const reviews = kind === "reviews";
+        const reviews = kind === "reviews" || kind === "waiting";
         const filter = oneOf(url, "filter", ["all", "involved", "authored"]);
         const state = oneOf(url, "state", ["open", "closed", "all"]);
         return json(

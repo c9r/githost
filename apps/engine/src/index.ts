@@ -8,7 +8,8 @@ import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import type { EngineEnv } from "./cloudflare.ts";
 import { egress } from "./egress.ts";
 import { engineSecrets } from "./engine-domain.ts";
-import { packsRoute, putRoute } from "./service.ts";
+import { logGetRoute, logRangeRoute } from "./logs.ts";
+import { logPutRoute, packsRoute, putRoute } from "./service.ts";
 
 export { EngineDomain } from "./engine-domain.ts";
 
@@ -33,17 +34,23 @@ export class EngineEgress extends WorkerEntrypoint<EngineEnv, EgressProps> {
       packs: this.env.packs,
       secrets: engineSecrets(this.env.SERVICE_KEYS),
       repo: this.ctx.props.repo,
+      uploads: {
+        own: (repo, key, uploadId, until) =>
+          this.env.EngineDomain.getByName(repo).ownUpload(key, uploadId, until),
+        ended: (repo, uploadId) =>
+          this.env.EngineDomain.getByName(repo).uploadEnded(uploadId),
+      },
       now: Date.now(),
     });
   }
 }
 
-/** EngineService: streams and storage for repo (service.ts: concat, tmp, delete, list, put; imports to come). */
+/** EngineService: streams and storage for repo (service.ts: concat, tmp, delete, list, put; logs.ts: a CI log's put and range; imports to come). */
 export default class EngineService extends WorkerEntrypoint<EngineEnv> {
   override async fetch(req: Request): Promise<Response> {
     try {
       const [, first, route] = new URL(req.url).pathname.split("/");
-      if (first !== "packs" || route === undefined)
+      if ((first !== "packs" && first !== "logs") || route === undefined)
         throw new HttpError({ status: 404, message: "Not found" });
       if (req.method !== "POST")
         throw new HttpError({ status: 405, message: "POST only" });
@@ -51,6 +58,24 @@ export default class EngineService extends WorkerEntrypoint<EngineEnv> {
         this.env.PRINCIPAL_PUBLIC_KEYS,
         this.env.SERVICE_PUBLIC_KEYS,
       );
+      if (first === "logs") {
+        if (route === "put") {
+          if (req.body === null)
+            throw new HttpError({ status: 400, message: "No log" });
+          return await logPutRoute(req.body, { packs: this.env.packs, keys });
+        }
+        if (route === "get")
+          return await logGetRoute(await req.json(), {
+            packs: this.env.packs,
+            keys,
+          });
+        if (route === "range")
+          return await logRangeRoute(await req.json(), {
+            packs: this.env.packs,
+            keys,
+          });
+        throw new HttpError({ status: 404, message: "Not found" });
+      }
       if (route === "put") {
         if (req.body === null)
           throw new HttpError({ status: 400, message: "No pack" });

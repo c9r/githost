@@ -13,6 +13,9 @@ import { CI_RUN_FIXTURES } from "./fixtures/ci-runs.ts";
 import { PROTECTION_FIXTURES } from "./fixtures/protection.ts";
 import { RELEASES_FIXTURES } from "./fixtures/releases.ts";
 import { COMMITS_FIXTURES } from "./fixtures/commits.ts";
+import { WATCHES_FIXTURES } from "./fixtures/watches.ts";
+import { FORKS_FIXTURES, FORKS_SERVICE_FIXTURES } from "./fixtures/forks.ts";
+import { OVERLAP_FIXTURES } from "./fixtures/overlap.ts";
 import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
 import { INBOX_FIXTURES } from "./fixtures/inbox.ts";
 import { READS_FIXTURES } from "./fixtures/reads.ts";
@@ -32,6 +35,9 @@ const OBJECT_FIXTURES: Readonly<
     ...Object.values(PROTECTION_FIXTURES),
     ...Object.values(COMMITS_FIXTURES),
     ...Object.values(RELEASES_FIXTURES),
+    ...Object.values(WATCHES_FIXTURES),
+    ...Object.values(OVERLAP_FIXTURES),
+    ...Object.values(FORKS_FIXTURES),
   ],
   TenantDomain: Object.values(TENANT_FIXTURES),
   InboxDomain: Object.values(INBOX_FIXTURES),
@@ -41,6 +47,7 @@ const OBJECT_FIXTURES: Readonly<
 /** The service scope's fixtures (no object). */
 const SERVICE_FIXTURES: readonly Fixture<unknown, unknown>[] = [
   ...Object.values(READS_FIXTURES),
+  ...Object.values(FORKS_SERVICE_FIXTURES),
 ];
 
 function pattern(route: string): RegExp {

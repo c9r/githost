@@ -8,6 +8,8 @@
 // These are Repo's own shapes. GitHub's REST and webhook shapes are built from them by
 // @githost/github-shapes, in the fronts and in the webhook delivery consumer, never here.
 
+import type * as ForksPort from "../forks/forks-port.ts";
+import type * as BeaconPort from "./beacon-port.ts";
 import type {
   DurableObjectNamespace,
   DurableObjectState,
@@ -241,6 +243,9 @@ interface RepoPorts {
   readonly inbox: Inbox.Port;
   readonly engine: Engine.Port;
   readonly runner: Runner.Port;
+  readonly forks: ForksPort.Port;
+  /** The visibility beacon's purge (beacon.ts), for `repo/beacon-purge`. */
+  readonly beacon: BeaconPort.Port;
 }
 
 /** For ops inside the Domain: the context, and who is asking (undefined: anonymous, or queued work). */
@@ -251,6 +256,21 @@ interface RepoContextAccess {
   readonly iss: IssuerName | undefined;
   /** A push's start only: the SHA-256 (hex) of the claim token, which its commit may present late. */
   readonly sealHash?: string;
+}
+
+/** `POST /repos`'s body, RepoService's create (parseCreate reads it). */
+interface RepoCreateBody {
+  readonly owner: { readonly id: number };
+  readonly name: string;
+  readonly visibility?: RepoVisibility | undefined;
+  readonly description?: string | null | undefined;
+}
+
+/** What RepoService's create answers: 201. */
+interface RepoCreated {
+  readonly repoId: number;
+  readonly name: string;
+  readonly owner: { readonly id: number };
 }
 
 /** For callers outside: the namespace and the seal the call carries. */
@@ -286,5 +306,7 @@ export type {
   RepoErrorType as ErrorType,
   RepoError as Error,
   RepoFieldError as FieldError,
+  RepoCreateBody as CreateBody,
+  RepoCreated as Created,
 };
 export { MAX_PAGE };

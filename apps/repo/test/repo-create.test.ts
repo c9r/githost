@@ -10,7 +10,7 @@ import type {
 import { describe, expect, it } from "vitest";
 import type { Principal } from "@githost/lib/claims";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
-import type { Created } from "../src/repo/repo-service.ts";
+import type { Created } from "../src/repo/repo.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
 import type * as Tenant from "../src/repo/tenant-port.ts";
 import type * as Usage from "../src/tenant/usage/usage.ts";
@@ -56,6 +56,7 @@ function fakeTenant(): FakeTenant {
     openTo: new Set(),
     port: {
       role: () => Promise.reject(new Error("create asks no role")),
+      grant: () => Promise.reject(new Error("no grant reads here")),
       reserve: async (tenantId, body) => {
         reserves.push({ tenantId, body });
         // As the Tenant's reserve does: a creator other than the owner, only where it may.
@@ -304,13 +305,23 @@ describe("POST /repos", () => {
     expect(await row(4204, "one-more")).toBeNull();
   });
 
-  it("refuses a bad name, a missing owner, and another Worker's claim", async () => {
+  it("refuses a bad name, a long description, a missing owner, and another Worker's claim", async () => {
     await applyDirectory(env.directory);
     const tenant = fakeTenant();
     const claim = await acceptanceClaim();
     expect(
       (await create(claim, { owner: { id: 1 }, name: "no/slash" }, tenant))
         .status,
+    ).toBe(422);
+    // GitHub's bound on a description: 350 characters, not bytes, then 422.
+    expect(
+      (
+        await create(
+          claim,
+          { owner: { id: 1 }, name: "x", description: "é".repeat(351) },
+          tenant,
+        )
+      ).status,
     ).toBe(422);
     expect(
       (await create(claim, { owner: { id: 999_999 }, name: "x" }, tenant))

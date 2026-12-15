@@ -11,12 +11,14 @@
 // request's issue part), and passes its answer as `Issues.Acting`. The op decides the per-field
 // rules (an author edits their own; labels need triage) from it, inside the transaction. Mentions
 // arrive resolved to account ids, for the same reason: logins resolve through the directory.
+import { excerptOf } from "../events/excerpt.ts";
 import {
   readVersion,
   recordVersion,
   RESTORE_WINDOW_MS,
   sweepVersions,
 } from "@githost/lib/versions";
+import * as OverlapOps from "../overlap/overlap-ops.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as StoredSql from "../stored/stored-sql.ts";
@@ -27,6 +29,7 @@ import { rank, type Role } from "../repo/actions.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesSql from "./issues-sql.ts";
+import * as IssuesReach from "./issues-reach.ts";
 
 /** Rows a sweep step purges per table: a bounded page. */
 const SWEEP_PAGE = 100;
@@ -431,6 +434,9 @@ function setState(
     closedBy: closing ? (acting?.actor ?? null) : null,
     updatedAt: now,
   });
+  // A pull request closed or merged is no longer active work: its rows leave the overlap index.
+  if (closing && row.isPull !== 0)
+    OverlapOps.pullClosed(access, row.number, now);
   happened(
     access,
     acting,
@@ -809,6 +815,8 @@ interface CommentPost {
   readonly number: number;
   readonly body: string;
   readonly mentions: readonly Repo.AccountId[];
+  /** How mentioned agents hear it, as asked: judged here (issues-reach.ts). */
+  readonly reach?: Issues.ReachChoices;
   /** The members of the teams the comment mentions (NotifyTeams.expand). */
   readonly teamMentions?: readonly Repo.AccountId[] | undefined;
 }
@@ -827,6 +835,11 @@ function commentOn(
     const row = mustIssueRow(access, post.number);
     if (row.locked !== 0 && !atLeast(acting, "write"))
       forbidden("this conversation is locked");
+    const reach = IssuesReach.judgeReach(
+      post.mentions,
+      post.reach ?? new Map(),
+      atLeast(acting, "write"),
+    );
     const comment = IssuesSql.insertComment(
       context.sql,
       context.entity.repoId,
@@ -836,16 +849,24 @@ function commentOn(
         authorRelation: acting.relation,
         body,
         createdAt: now,
+        reach,
       },
     );
     IssuesSql.insertMentions(context.sql, post.number, post.mentions);
     IssuesSql.update(context.sql, { number: post.number, updatedAt: now });
+    const told = IssuesReach.payloadReach(reach);
     emit(
       access,
       acting,
       "issues.comment_created",
       { kind: "issue-comment", id: String(comment.commentId) },
-      { issue: post.number, isPull: row.isPull !== 0 },
+      {
+        issue: post.number,
+        isPull: row.isPull !== 0,
+        excerpt: excerptOf(body),
+        // How each mentioned agent hears it, for notify: {"<account id>": "now" | "send"}.
+        ...(told === undefined ? {} : { reach: told }),
+      },
       now,
       post.mentions,
       post.teamMentions,
@@ -1747,6 +1768,18 @@ function viewerOf(
   };
 }
 
+/** The window's slice a page asks for: after a cursor, at an offset (the older form), or none. */
+function sliceOf(params: Issues.PageParams): IssuesSql.SliceFrom | undefined {
+  const after =
+    params.timelineAfter === undefined
+      ? undefined
+      : Issues.parseTimelineCursor(params.timelineAfter);
+  if (after !== undefined) return { after };
+  return params.timelineFrom === undefined
+    ? undefined
+    : { offset: params.timelineFrom };
+}
+
 /**
  * GET /issues/:n/page: the issue, what the caller may do, the timeline window and the pickers, in
  * one read. A pull's issue part reads the same; the pull page adds its own.
@@ -1769,7 +1802,7 @@ function readIssuePage(
       sql,
       repoId,
       number,
-      params.timelineFrom,
+      sliceOf(params),
     ),
     labels: IssuesSql.selectLabelPicker(sql, repoId, "", PICKER_LIMIT),
     milestones: IssuesSql.selectMilestonePicker(

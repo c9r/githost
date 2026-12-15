@@ -551,6 +551,42 @@ describe("a Repo's stream of notifications", () => {
     });
   });
 
+  it("applies a decision the record feeds by its version, and refuses one that doesn't read", async () => {
+    const name = await fresh("person");
+    const decision = (seq: number, v: number, open: boolean) => ({
+      seq,
+      at: 1_700_000_000_000,
+      type: "inbox/decision",
+      decision: {
+        repoId: REPOS.personRepo,
+        path: "record/decisions/width.md",
+        v,
+        open,
+        askedAt: 1_700_000_000_000,
+        card: { kind: "file", title: "Width" },
+      },
+    });
+    expect(
+      await send(name, [
+        decision(1, 5, true),
+        // An older version, late: changes nothing.
+        decision(2, 4, false),
+        { seq: 3, at: 1, type: "inbox/decision", decision: { path: 1 } },
+      ]),
+    ).toEqual({ acked: 3, refused: [3] });
+    const open = (await ok(name, "GET", "/decisions", as("person"))) as {
+      decisions: { path: string; card: { title: string } }[];
+      total: number;
+    };
+    expect(open.total).toBe(1);
+    expect(open.decisions[0]?.card.title).toBe("Width");
+    await send(name, [decision(4, 6, false)]);
+    expect(
+      ((await ok(name, "GET", "/decisions", as("person"))) as { total: number })
+        .total,
+    ).toBe(0);
+  });
+
   it("restarts at a transfer's newer epoch, and answers an older epoch 410", async () => {
     const name = await fresh("person");
     await send(name, [item(1), item(2)]);
@@ -581,6 +617,64 @@ describe("a Repo's stream of notifications", () => {
       acked: 2,
       refused: [],
     });
+  });
+
+  it("keeps the person's watch copies by (repository, id), refusing odd ids and other repositories'", async () => {
+    const name = await fresh("person");
+    const at = 1_700_000_000_000;
+    const put = (seq: number, watch: unknown) => ({
+      seq,
+      at,
+      type: "inbox/watch-put",
+      watch,
+    });
+    const w = (watchId: string, repoId: number = REPOS.personRepo) => ({
+      repoId,
+      watchId,
+      ref: null,
+      paths: ["AGENTS.md"],
+    });
+    expect(
+      await send(name, [
+        put(1, w("agents")),
+        put(2, w("../odd")),
+        put(3, w("agents", REPOS.personRepo + 1)),
+        put(4, w("plans")),
+        {
+          seq: 5,
+          at,
+          type: "inbox/watch-delete",
+          watch: { repoId: REPOS.personRepo, watchId: "plans" },
+        },
+      ]),
+    ).toEqual({ acked: 5, refused: [2, 3] });
+    const list = (await ok(
+      name,
+      "GET",
+      "/watches?limit=1",
+      as("person"),
+    )) as Inbox.WatchesAnswer;
+    expect(list.watches.map((x) => [x.repoId, x.watchId])).toEqual([
+      [REPOS.personRepo, "agents"],
+    ]);
+    expect(list.next).toBe(String(REPOS.personRepo) + ":agents");
+    const next = (await ok(
+      name,
+      "GET",
+      "/watches?limit=1&cursor=" + String(list.next),
+      as("person"),
+    )) as Inbox.WatchesAnswer;
+    expect(next.watches).toEqual([]);
+    for (const bad of ["abc", "x:y", "12:"]) {
+      const res = await call(
+        name,
+        "GET",
+        "/watches?cursor=" + bad,
+        as("person"),
+      );
+      expect(res.status, bad).toBe(400);
+      await res.text();
+    }
   });
 
   it("refuses the stream route to anyone but repo's replication seal", async () => {
@@ -690,6 +784,33 @@ describe("threads: settling, counts and reads", () => {
     expect(
       (await threadsOf(name, "stranger")).threads.map((t) => t.updatedAt),
     ).toEqual([3000]);
+  });
+
+  it("pages past a thread it can't show: a short page still says where the next begins", async () => {
+    const name = await fresh("stranger");
+    await deliver(name, delivery(1, { event: "a", at: 1000 }));
+    await deliver(name, delivery(2, { event: "b", at: 2000 }));
+    await deliver(name, delivery(3, { event: "c", at: 3000 }));
+    await settle(name);
+    // The middle thread's subject is one this version no longer understands: it's left out.
+    await runInDurableObject(stubOf(name), (_: InboxDomain, state) => {
+      state.storage.sql.exec(
+        "UPDATE threads SET subject = '{}' WHERE updated_at = 2000",
+      );
+    });
+    const first = await threadsOf(name, "stranger", "?limit=2");
+    expect(first.threads.map((t) => t.updatedAt)).toEqual([3000]);
+    if (first.next === null) throw new Error("the list ended early");
+    const rest = await threadsOf(
+      name,
+      "stranger",
+      "?limit=2&cursor=" + encodeURIComponent(first.next),
+    );
+    expect(rest.threads.map((t) => t.updatedAt)).toEqual([1000]);
+    expect(rest.next).toBeNull();
+    const many = await call(name, "GET", "/threads?limit=101", as("stranger"));
+    expect(many.status).toBe(400);
+    await many.text();
   });
 
   it("reading a subject moves what was seen: the next change says only what's new", async () => {
@@ -946,11 +1067,68 @@ describe("involved: what a delivery's item makes searchable", () => {
     );
     expect(await search("stale")).toEqual([]);
   });
+
+  it("lists an excerpt of a long body, finds a word past it, and forgets an item after 152 days", async () => {
+    const name = inboxName("person");
+    const now = Date.now();
+    const long: Inbox.Involved = {
+      ...involved("Long report", now),
+      key: "8",
+      body: "word ".repeat(400) + "zeppelin",
+    };
+    await deliver(name, delivery(8, { event: "inv-long", involved: long }));
+    const found = await ok(name, "GET", "/involved?q=zeppelin", as("person"));
+    expect(found).toMatchObject({
+      items: [{ title: "Long report", truncated: true }],
+      next: null,
+    });
+    const items: unknown = Reflect.get(Object(found), "items");
+    const item: unknown = Array.isArray(items) ? items[0] : undefined;
+    expect(String(Reflect.get(Object(item), "body"))).toHaveLength(1_024);
+    // Past retention, a newer delivery's prune takes the old item, index and all.
+    fake.skew += RetentionOps.KEEP_MS + 3_600_000;
+    await deliver(
+      name,
+      delivery(7, {
+        event: "inv-new",
+        at: now + fake.skew,
+        involved: involved("Fresh", now + fake.skew),
+      }),
+    );
+    await settle(name);
+    expect(await search("zeppelin")).toEqual([]);
+    expect(await search("pennies")).toEqual(["Fresh"]);
+    const far = await call(name, "GET", "/involved?cursor=1000", as("person"));
+    expect(far.status).toBe(400);
+    await far.text();
+  });
 });
 
 describe("mutes", () => {
   beforeEach(() => {
     fake = freshFake();
+  });
+
+  it("holds at most 1,000 mutes in force (watches are written in the Repo Domain)", async () => {
+    const name = await fresh("stranger");
+    await runInDurableObject(stubOf(name), (_: InboxDomain, state) => {
+      for (let i = 0; i < 1_000; i++) {
+        state.storage.sql.exec(
+          "INSERT INTO mutes (kind, key, target, repo_id, label, until, created_at) VALUES ('thread', ?, ?, NULL, 'm', NULL, 0)",
+          String(i + 1),
+          String(i + 1),
+        );
+      }
+    });
+    const mute = await call(
+      name,
+      "PUT",
+      "/mutes/repo/" + String(REPOS.personRepo),
+      as("stranger"),
+      { label: "mona/kiosk", until: null },
+    );
+    expect(mute.status).toBe(422);
+    expect(await mute.json()).toMatchObject({ type: "too-many-mutes" });
   });
 
   it("a repository mute drops what waits and what comes, until it's lifted", async () => {
@@ -997,7 +1175,7 @@ describe("mutes", () => {
       "/threads/" + String(t.threadId) + "/read",
       as("stranger"),
     );
-    await ok(
+    const muted = await ok(
       name,
       "PUT",
       "/mutes/thread/" + String(t.threadId),
@@ -1007,6 +1185,11 @@ describe("mutes", () => {
         until: Date.now() + fake.skew + 60 * 60_000,
       },
     );
+    // The thread's subject, so a list names it ("Issue #1") without reading the thread.
+    expect(muted).toMatchObject({
+      key: String(t.threadId),
+      target: String(REPOS.personRepo) + "|Issue|1",
+    });
     await deliver(name, delivery(1, { event: "t2", at: 2000 }));
     await deliver(name, delivery(2, { event: "t3" }));
     await settle(name);

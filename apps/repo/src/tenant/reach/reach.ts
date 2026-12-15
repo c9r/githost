@@ -222,6 +222,12 @@ interface InvitationCreate {
   readonly inviteeId: number;
   /** A repository role, or for an org invitation, "member" or "owner" as the role's rank. */
   readonly role: Role | MemberRole;
+  /**
+   * A repository invitation's narrowing, which the grant takes on accepting (main's `ref_patterns`
+   * and `paths`): null for every ref and every path, and always for an org invitation.
+   */
+  readonly refs: readonly string[] | null;
+  readonly paths: readonly string[] | null;
 }
 
 interface Invitation extends InvitationCreate {
@@ -231,29 +237,66 @@ interface Invitation extends InvitationCreate {
   readonly expiresAt: number;
 }
 
-/** How someone reaches a repository, for people pages. */
-type Via = "owner" | "org-owner" | "base" | "team" | "direct" | "agent-owner";
+/**
+ * One way someone holds a role on a repository, as its people page names it (main's, and the
+ * collaborators list's `sources`): `owner` (the repository's owner, or the person of an agent that
+ * owns it), `org` (a member of the owning org: its owners admin, the rest the base role), `team`
+ * (one of the org's teams granted it, by slug), `direct` (a grant to the account).
+ */
+interface Source {
+  readonly kind: "owner" | "org" | "team" | "direct";
+  /** The team's slug, for `team` only. */
+  readonly team?: string;
+  readonly role: Role;
+}
 
+/** Someone holding a role on a repository: the highest its sources give, and each source, highest first. */
 interface Person {
   readonly accountId: number;
   readonly role: Role;
-  readonly via: readonly Via[];
+  readonly sources: readonly Source[];
   /** A direct grant's narrowing, if it has one (null: every ref, every path). */
   readonly refs: readonly string[] | null;
   readonly paths: readonly string[] | null;
+  /**
+   * For an agent: what its owner takes away (main's `limited_by`). An agent acts with at most its
+   * owner's role here (GET /reach/role's chain), so when the owner ranks below the agent's role,
+   * the owner and the owner's role (null: no role at all). Null when nothing is taken away, for a
+   * person, and on a trimmed page, which hides the org's roles and so the owner's.
+   */
+  readonly limitedBy: LimitedBy | null;
 }
+
+/** Who caps an agent's role on a repository, and to what (null: no role). */
+interface LimitedBy {
+  readonly accountId: number;
+  readonly role: Role | null;
+}
+
+/**
+ * Whose roles a people page lists (GitHub's collaborators `affiliation`): `all`, `direct` (direct
+ * grants and the owner), or `outside` (direct grants to people outside the owning org).
+ */
+type Affiliation = "all" | "direct" | "outside";
 
 /** `GET /reach/assignable`: who an issue or pull request may be assigned to, by id. */
 interface AssignableAnswer {
   /** By id; at most 500. */
   readonly ids: readonly number[];
-  /** The scan stopped at its bound with candidates left. */
+  /** The scan stopped at a bound (500 kept, or 2,000 ranked) with candidates left. */
   readonly more: boolean;
 }
 
+/** `GET /reach/people`: a page by login, case-insensitive. */
 interface PeopleAnswer {
   readonly people: readonly Person[];
-  readonly next: number | null;
+  /** The cursor after this page; null at the end. A page may be short, or empty, with more to come. */
+  readonly next: string | null;
+  /**
+   * The reader is outside the owning org and can't write: roles through the org and its teams
+   * aren't shown (only direct grants and the owner), as main's people page and GitHub's list do.
+   */
+  readonly trimmed: boolean;
 }
 
 /** The refusals reach's writes make, as HttpError `type`s. */
@@ -268,7 +311,7 @@ type Refusal =
   | "too-many-slugs"
   | "too-many-pairs";
 
-/** `GET /reach/members` and `GET /reach/people`: a page after an account id. */
+/** `GET /reach/members`: a page after an account id. */
 interface PageQuery {
   readonly after: number;
   /** 1–100. */
@@ -303,14 +346,52 @@ interface TeamsAnswer {
   readonly total: number;
 }
 
-interface PeopleQuery extends PageQuery {
+interface PeopleQuery {
   readonly repoId: number;
-  /** Only those reaching it this way (`direct`: outside collaborators and direct grants); null: all. */
-  readonly via: Via | null;
+  readonly affiliation: Affiliation;
+  /** The last page's `next`; null from the start. */
+  readonly after: string | null;
+  /** 1–100. */
+  readonly limit: number;
+}
+
+/**
+ * `GET /reach/grantees`: everyone holding a direct grant on any of this Tenant's repositories (its
+ * agents' included), by login: the people in the owner's repositories, a page at a time.
+ */
+interface GranteesQuery {
+  /** The last page's `next`; null from the start. */
+  readonly after: string | null;
+  /** 1–100. */
+  readonly limit: number;
+}
+
+/** Someone holding a direct grant here, and on how many of the Tenant's repositories. */
+interface Grantee {
+  readonly accountId: number;
+  readonly repos: number;
+}
+
+interface GranteesAnswer {
+  readonly people: readonly Grantee[];
+  /** The next page's `after`; null at the end. A page may be short, even empty, with more to follow. */
+  readonly next: string | null;
+}
+
+/**
+ * `GET /reach/invitations`'s filters: only an org's (`kind: "org"`) or repositories' (`"repo"`),
+ * and only one repository's; absent, every invitation the viewer may see.
+ */
+interface InvitationsQuery {
+  readonly kind?: "org" | "repo";
+  readonly repoId?: number;
 }
 
 interface InvitationsAnswer {
+  /** The first 100 by id the viewer may see. */
   readonly invitations: readonly Invitation[];
+  /** Whether more the viewer may see follow (the list isn't paged: answer or withdraw some). */
+  readonly more: boolean;
 }
 
 /** `POST /reach/teams`: a new team; the Tenant picks its id. */
@@ -339,6 +420,10 @@ export type {
   MembersAnswer,
   TeamsAnswer,
   PeopleQuery,
+  GranteesQuery,
+  Grantee,
+  GranteesAnswer,
+  InvitationsQuery,
   InvitationsAnswer,
   Role,
   MemberRole,
@@ -366,7 +451,9 @@ export type {
   InvitationKind,
   InvitationCreate,
   Invitation,
-  Via,
+  Source,
+  Affiliation,
+  LimitedBy,
   Person,
   PeopleAnswer,
   AssignableAnswer,

@@ -3,8 +3,11 @@
 // It reads only this repository's rows (the repository, an issue or pull request), never a call.
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Events from "../events/events.ts";
 import type * as Repo from "../repo/repo.ts";
+import { SEARCH_TEXT } from "../tenant/ingest/ingest.ts";
+import { MAX_VERDICTS } from "../tenant/reviews/reviews.ts";
 import type * as Reviews from "../tenant/reviews/reviews.ts";
 import { MAX_FEED_PAYLOAD, type Outgoing } from "./replication.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -21,8 +24,12 @@ function created(repo: Repo.Val): Outgoing {
   };
 }
 
-/** The repository's facts beyond its name: what a listing shows, and its `updated` and `pushed` orders. */
-function facts(repo: Repo.Val): Outgoing {
+/**
+ * The repository's facts beyond its name: what a listing shows, and its `updated` and `pushed`
+ * orders. Its refs and open pulls come from rows their aspects' triggers keep: two reads, never a count.
+ */
+function facts(sql: SqlStorage, repo: Repo.Val): Outgoing {
+  const refs = RefsSql.selectFacts(sql);
   return {
     type: "repo/facts",
     repoId: repo.repoId,
@@ -31,8 +38,25 @@ function facts(repo: Repo.Val): Outgoing {
     parentId: repo.parentId,
     updatedAt: repo.updatedAt,
     pushedAt: repo.pushedAt,
+    lastPush:
+      refs.lastPushRef === null
+        ? null
+        : { accountId: refs.lastPushAgent, ref: refs.lastPushRef },
+    refs: refs.refs,
+    openPulls: IssuesSql.countOpenPulls(sql),
   };
 }
+
+/**
+ * The pull events that change how many pulls a repository's row counts open. A ref write sends the
+ * facts itself (ReplicationOps.recordFacts, from RefsOps.apply), whoever writes.
+ */
+const OPEN_PULL_EVENTS: ReadonlySet<Events.Def["type"]> = new Set([
+  "pulls.opened",
+  "pulls.closed",
+  "pulls.reopened",
+  "pulls.merged",
+]);
 
 /** A pull request's own state as a review list shows it, as it stands now. */
 function pullOf(
@@ -51,7 +75,51 @@ function pullOf(
     additions: p.additions,
     deletions: p.deletions,
     changedFiles: p.changedFiles,
+    ...verdictsOf(sql, number),
   };
+}
+
+/**
+ * A pull's revision and the verdicts that changed most recently, as the Tenant's entry carries
+ * them: the Tenant keeps each by reviewer, so one that changed earlier is already there.
+ */
+function verdictsOf(
+  sql: SqlStorage,
+  number: number,
+): Pick<Reviews.Pull, "revision" | "verdicts"> {
+  const rows = PullsSql.selectLatestVerdicts(sql, number, MAX_VERDICTS);
+  return {
+    revision: PullsSql.selectRevision(sql, number),
+    verdicts: rows.map((r) => ({
+      accountId: r.authorId,
+      state:
+        r.state === "APPROVED"
+          ? "approved"
+          : r.state === "CHANGES_REQUESTED"
+            ? "changes_requested"
+            : "dismissed",
+      revision: r.revision,
+    })),
+  };
+}
+
+/** Comments one item's search text reads at most; the text stops sooner at SEARCH_TEXT characters. */
+const SEARCH_COMMENTS = 100;
+
+/**
+ * What the Tenant's search finds words in: the body, then the comments oldest first, to
+ * SEARCH_TEXT characters (never half a surrogate pair).
+ */
+function searchText(sql: SqlStorage, number: number, body: string): string {
+  let text = body;
+  for (const c of IssuesSql.selectCommentBodies(sql, number, SEARCH_COMMENTS)) {
+    if (text.length >= SEARCH_TEXT) break;
+    text += "\n" + c;
+  }
+  if (text.length <= SEARCH_TEXT) return text;
+  const cut = text.slice(0, SEARCH_TEXT);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
 }
 
 /** An issue or pull request as the Tenant's review index keeps it; removed once it's gone. */
@@ -75,7 +143,11 @@ function review(sql: SqlStorage, repoId: number, number: number): Outgoing {
     comments: row.comments,
     pull: row.isPull !== 0 ? pullOf(sql, repoId, number) : null,
   };
-  return { type: "review/upsert", entry };
+  return {
+    type: "review/upsert",
+    entry,
+    text: searchText(sql, number, row.body),
+  };
 }
 
 /** A feed payload, without its fields when they'd outgrow a feed row. */
@@ -99,7 +171,7 @@ function translate(
   const repoId = repo.repoId;
   switch (event.type) {
     case "repo.created":
-      return [created(repo), facts(repo)];
+      return [created(repo), facts(sql, repo)];
     case "repo.edited": {
       const out: Outgoing[] = [];
       if (
@@ -116,7 +188,7 @@ function translate(
           repoId,
           visibility: repo.visibility,
         });
-      out.push(facts(repo));
+      out.push(facts(sql, repo));
       return out;
     }
     // Deleted: out of the listing for the window; restored: listed again as itself (its createdAt,
@@ -124,7 +196,7 @@ function translate(
     case "repo.deleted":
       return [{ type: "repo/deleted", repoId }];
     case "repo.restored":
-      return [created(repo), facts(repo)];
+      return [created(repo), facts(sql, repo)];
     case "repo.purged":
       return [{ type: "repo/removed", repoId }];
     case "repo.transferred":
@@ -132,15 +204,27 @@ function translate(
     default:
       break;
   }
-  const number = Number(event.subject.id);
+  // An issue or pull request, or a comment on one (its payload names which): the entry it changes
+  // goes with the row, so the Tenant's count, order and search text follow every comment.
+  const onIssue = Reflect.get(event.payload, "issue");
+  const number =
+    event.subject.kind === "issue-comment"
+      ? typeof onIssue === "number"
+        ? onIssue
+        : 0
+      : Number(event.subject.id);
   const about =
-    (event.subject.kind === "issue" || event.subject.kind === "pull") &&
+    (event.subject.kind === "issue" ||
+      event.subject.kind === "pull" ||
+      event.subject.kind === "issue-comment") &&
     Number.isSafeInteger(number) &&
     number > 0;
   const feed: Outgoing = {
     type: "feed/event",
     repoId,
     actorId: event.actor?.accountId ?? null,
+    // An agent's home is its owner's Tenant: its activity is copied there.
+    actorHome: event.actor?.ownerId ?? null,
     kind: event.type,
     payload: feedPayload(event.payload),
     involved: event.mentions ?? [],
@@ -148,9 +232,9 @@ function translate(
     // The title as it stands at the event, so every row names what it's about.
     title: about ? (IssuesSql.selectRow(sql, number)?.title ?? null) : null,
   };
-  if (about) return [feed, review(sql, repoId, number)];
-  // A push moves pushedAt, which the Tenant's `pushed` order reads.
-  return event.type === "refs.pushed" ? [feed, facts(repo)] : [feed];
+  const out: Outgoing[] = about ? [feed, review(sql, repoId, number)] : [feed];
+  if (OPEN_PULL_EVENTS.has(event.type)) out.push(facts(sql, repo));
+  return out;
 }
 
 export { created, facts, translate };

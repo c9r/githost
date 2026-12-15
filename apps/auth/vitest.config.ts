@@ -9,6 +9,7 @@ import { makeKeys } from "../../config/keys.ts";
 import { COMPATIBILITY_DATE } from "../../config/worker-config.ts";
 import { fakeClient } from "./test/fake-client.ts";
 import { fakeGitHub } from "./test/fake-github.ts";
+import { fakeStripe } from "./test/fake-stripe.ts";
 
 const keys = makeKeys();
 
@@ -60,7 +61,10 @@ export default defineConfig({
         // Sign-in's GitHub and OAuth's client document are fakes (test/fake-github.ts,
         // test/fake-client.ts); nothing else is reachable.
         outboundService: async (req: Request) => {
-          const answer = fakeClient(req) ?? (await fakeGitHub(req));
+          const answer =
+            fakeClient(req) ??
+            (await fakeStripe(req)) ??
+            (await fakeGitHub(req));
           if (answer === undefined)
             throw new Error(`tests reach no network: ${req.method} ${req.url}`);
           return answer;
@@ -94,6 +98,11 @@ export default defineConfig({
           AUTH_OIDC_NAME: "",
           // One listed plan, as the sign-in fixture shows it, and the operator's own for an
           // administrator to set (plan/plan-config.ts).
+          // Stripe, answered by test/fake-stripe.ts.
+          STRIPE_SECRET_KEY: "sk_test_fixture",
+          STRIPE_WEBHOOK_SECRET: "whsec_fixture",
+          STRIPE_API_BASE: "https://stripe.test",
+          STRIPE_PORTAL_CONFIGURATION: "",
           PLANS: JSON.stringify({
             default: "free",
             plans: {
@@ -101,7 +110,7 @@ export default defineConfig({
                 label: "Free",
                 limits: { ciMinutes: 2000, storage: 1e9, agents: 10 },
               },
-              team: { label: "Team", listed: false },
+              team: { label: "Team", listed: false, stripePrice: "price_team" },
             },
           }),
         },
