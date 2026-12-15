@@ -1,0 +1,550 @@
+// git's smart HTTP (program projects/platform/notebooks/git-port.md): who's asking, what they asked,
+// and repo's answer in git's words. Everything it calls comes in as GitDeps, so the tests drive it
+// with repo's fixtures and a fake auth; index.ts builds the real ones from the Worker's env.
+import type {
+  FetchHead,
+  PacksClient,
+  RefsResult,
+  Refused,
+  RepoName,
+} from "@githost/repo/packs";
+import {
+  Framed,
+  infoRefsBody,
+  isFetchLine,
+  isReceiveLine,
+  lsRefsBody,
+  readReceive,
+  readUpload,
+  refsForInfo,
+  refsForLsRefs,
+  renderFetch,
+  renderReceive,
+  type Service,
+} from "./protocol.ts";
+import { WireError } from "./wire/wire.ts";
+import type { Fetcher } from "@cloudflare/workers-types";
+
+/** The acceptance interface's repositories (`/<name>.git`) belong to this org (charter, "Acceptance"). */
+const ACCEPTANCE_OWNER = "acceptance";
+
+/** RepoService calls per request at most: the first, then grant-pending's waits and grant-stale's one retry. */
+export const MAX_REPO_CALLS = 3;
+
+/** The longest git waits on one grant-pending, in seconds, whatever Retry-After says. */
+const MAX_PENDING_WAIT_S = 2;
+
+/** The largest upload-pack request git reads whole: wants and haves, never a pack. */
+export const MAX_UPLOAD_REQUEST = 16 * 1024 * 1024;
+
+/** `/<name>.git/…` (the acceptance org's) or `/<owner>/<name>.git/…`; `.git` optional. */
+const GIT_PATH =
+  /^\/([^/]+?)(?:\/([^/]+?))?(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/;
+
+/** What auth's verify answered for a credential: a seal, or a refusal (bad credential or rate). */
+export type Verified =
+  | { readonly seal: string; readonly exp: number }
+  | { readonly refused: "credential" }
+  | { readonly refused: "rate"; readonly retryAfter: number };
+
+/** Everything git calls, given. */
+export interface GitDeps {
+  readonly repo: Fetcher;
+  readonly packs: PacksClient;
+  /** auth's verify of a raw credential, for `aud: ["repo"]`. */
+  verify(credential: string, rid: string): Promise<Verified>;
+  /** git's service claim to repo for `purpose`, on `seal` or for a signed-out caller. */
+  claim(
+    purpose: "fetch" | "push",
+    seal: string | null,
+    rid: string,
+  ): Promise<string>;
+  /** The per-IP limiter for what hasn't verified: false when it sheds. */
+  admitAnonymous(ip: string): Promise<boolean>;
+  /** The seal cached for a credential, if still good. */
+  cachedSeal(credential: string): Promise<string | undefined>;
+  cacheSeal(credential: string, seal: string, exp: number): Promise<void>;
+  dropSeal(credential: string): Promise<void>;
+  /** Wait `ms` (grant-pending's Retry-After). */
+  wait(ms: number): Promise<void>;
+}
+
+/** Who the request is from, once git knows. */
+type Caller =
+  | { readonly kind: "anonymous" }
+  | { readonly kind: "credential"; readonly credential: string; seal: string };
+
+const NO_CACHE = { "cache-control": "no-cache" } as const;
+
+export function challenge(): Response {
+  return new Response("authentication required\n", {
+    status: 401,
+    headers: { "www-authenticate": 'Basic realm="githost", charset="UTF-8"' },
+  });
+}
+
+function text(status: number, body: string): Response {
+  return new Response(`${body}\n`, { status, headers: NO_CACHE });
+}
+
+/** The credential in `Authorization: Basic`: the password, or the username when it's empty (a token alone). */
+export function basicCredential(req: Request): string | null {
+  const h = req.headers.get("authorization");
+  const m = h === null ? null : /^Basic\s+([A-Za-z0-9+/=]+)\s*$/i.exec(h);
+  if (m?.[1] === undefined) return null;
+  let decoded: string;
+  try {
+    decoded = new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: false,
+    }).decode(Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0)));
+  } catch {
+    return null;
+  }
+  const colon = decoded.indexOf(":");
+  const user = colon < 0 ? decoded : decoded.slice(0, colon);
+  const pass = colon < 0 ? "" : decoded.slice(colon + 1);
+  const credential = pass !== "" ? pass : user;
+  return credential === "" ? null : credential;
+}
+
+/** Which repository, and which of git's three requests; null for anything else. */
+export function gitRoute(url: URL): {
+  repo: RepoName;
+  rest: "info/refs" | "git-upload-pack" | "git-receive-pack";
+} | null {
+  const m = GIT_PATH.exec(url.pathname);
+  if (m === null) return null;
+  const [, a, b, rest] = m;
+  if (
+    a === undefined ||
+    (rest !== "info/refs" &&
+      rest !== "git-upload-pack" &&
+      rest !== "git-receive-pack")
+  )
+    return null;
+  let first: string;
+  let second: string | undefined;
+  try {
+    first = decodeURIComponent(a);
+    second = b === undefined ? undefined : decodeURIComponent(b);
+  } catch {
+    return null;
+  }
+  return {
+    repo:
+      second === undefined
+        ? { owner: ACCEPTANCE_OWNER, name: first }
+        : { owner: first, name: second },
+    rest,
+  };
+}
+
+/** A refusal as git shows it: auth's asks for credentials, the rest are text git prints. */
+function refusedResponse(r: Refused, caller: Caller): Response {
+  switch (r.refused) {
+    case "auth":
+      return challenge();
+    case "not-found":
+      // A signed-out caller is asked for credentials: a private repository reads as missing until then.
+      return caller.kind === "anonymous"
+        ? challenge()
+        : text(404, "repository not found");
+    case "forbidden":
+      return text(403, r.message);
+    case "grant-stale":
+      // Only after the one retry: the agent's grant changed again, or it was stopped.
+      return challenge();
+    case "grant-pending":
+      // The owner's change is still reaching the repository: the client may try again shortly.
+      return new Response(`${r.message}\n`, {
+        status: 503,
+        headers: {
+          "retry-after": String(r.retryAfter ?? MAX_PENDING_WAIT_S),
+          ...NO_CACHE,
+        },
+      });
+  }
+}
+
+/** Handle one git request. `rid` names it in logs and claims. */
+export async function serveGit(
+  req: Request,
+  deps: GitDeps,
+  rid: string,
+): Promise<Response> {
+  const url = new URL(req.url);
+  const route = gitRoute(url);
+  if (route === null) return text(404, "not found");
+  let service: Service;
+  if (route.rest === "info/refs") {
+    if (req.method !== "GET") return text(405, "method not allowed");
+    const s = url.searchParams.get("service");
+    if (s !== "git-upload-pack" && s !== "git-receive-pack")
+      return text(403, "only the smart HTTP protocol is supported");
+    service = s === "git-upload-pack" ? "upload-pack" : "receive-pack";
+  } else {
+    if (req.method !== "POST") return text(405, "method not allowed");
+    service = route.rest === "git-upload-pack" ? "upload-pack" : "receive-pack";
+  }
+
+  const caller = await identify(req, deps, rid);
+  if (caller instanceof Response) {
+    await req.body?.cancel();
+    return caller;
+  }
+  // A push is always someone's: git asks for credentials before anything else.
+  if (service === "receive-pack" && caller.kind === "anonymous") {
+    await req.body?.cancel();
+    return challenge();
+  }
+
+  const v2 = (req.headers.get("git-protocol") ?? "")
+    .split(":")
+    .includes("version=2");
+  const purpose = service === "receive-pack" ? "push" : "fetch";
+  /**
+   * Make the call, at most MAX_REPO_CALLS times: on grant-pending, the same call again after
+   * Retry-After (capped), with the seal it had; on grant-stale, once, with a fresh seal from auth.
+   */
+  const withRetry = async <T>(
+    call: (claim: string) => Promise<T | Refused>,
+    isRefused: (v: T | Refused) => v is Refused,
+    retryable: () => boolean,
+  ): Promise<T | Refused> => {
+    let answer = await call(await deps.claim(purpose, seal(caller), rid));
+    let reverified = false;
+    for (let calls = 1; calls < MAX_REPO_CALLS; calls++) {
+      if (!isRefused(answer) || caller.kind !== "credential" || !retryable())
+        return answer;
+      if (answer.refused === "grant-pending") {
+        await deps.wait(
+          Math.min(
+            answer.retryAfter ?? MAX_PENDING_WAIT_S,
+            MAX_PENDING_WAIT_S,
+          ) * 1000,
+        );
+      } else if (answer.refused === "grant-stale" && !reverified) {
+        reverified = true;
+        await deps.dropSeal(caller.credential);
+        const again = await deps.verify(caller.credential, rid);
+        if (!("seal" in again))
+          return { refused: "auth", message: "credential refused" };
+        await deps.cacheSeal(caller.credential, again.seal, again.exp);
+        caller.seal = again.seal;
+      } else return answer;
+      answer = await call(await deps.claim(purpose, seal(caller), rid));
+    }
+    return answer;
+  };
+
+  if (route.rest === "info/refs") {
+    const r = await withRetry(
+      (claim) =>
+        deps.packs.refs(
+          { RepoService: deps.repo, claim },
+          refsForInfo(route.repo, service, v2),
+        ),
+      isRefusedResult,
+      () => true,
+    );
+    if (isRefusedResult(r)) return refusedResponse(r, caller);
+    return new Response(infoRefsBody(service, v2, r), {
+      headers: {
+        "content-type": `application/x-git-${service}-advertisement`,
+        ...NO_CACHE,
+      },
+    });
+  }
+
+  if (service === "upload-pack") {
+    let body: Uint8Array;
+    try {
+      body = await readBounded(requestBody(req), MAX_UPLOAD_REQUEST);
+      const call = readUpload(route.repo, body, v2);
+      if (call.kind === "ls-refs") {
+        const r = await withRetry(
+          (claim) =>
+            deps.packs.refs(
+              { RepoService: deps.repo, claim },
+              refsForLsRefs(route.repo, call.args),
+            ),
+          isRefusedResult,
+          () => true,
+        );
+        if (isRefusedResult(r)) return refusedResponse(r, caller);
+        return result(service, lsRefsBody(call.args, r));
+      }
+      return await fetchPack(
+        deps,
+        call.head,
+        body,
+        call,
+        v2,
+        withRetry,
+        caller,
+      );
+    } catch (e) {
+      if (e instanceof WireError) return text(400, `bad request: ${e.message}`);
+      throw e;
+    }
+  }
+
+  // receive-pack
+  let push;
+  try {
+    push = await readReceive(route.repo, new Framed(requestBody(req)));
+  } catch (e) {
+    if (e instanceof WireError) return text(400, `bad request: ${e.message}`);
+    throw e;
+  }
+  const replay = new Replay(push.pack, MAX_REPLAY);
+  const answer = await withRetry(
+    async (claim) =>
+      first(
+        await deps.packs.receive(
+          { RepoService: deps.repo, claim },
+          push.head,
+          replay.stream(),
+        ),
+        isReceiveLine,
+      ),
+    isRefusedLine,
+    () => replay.replayable(),
+  );
+  if (isRefusedLine(answer)) return refusedResponse(answer, caller);
+  return result(
+    service,
+    renderReceive(answer.rest, { max: push.max, quiet: push.quiet }),
+  );
+}
+
+/** The seal a caller's claims act on, or null for a signed-out one. */
+function seal(caller: Caller): string | null {
+  return caller.kind === "credential" ? caller.seal : null;
+}
+
+/**
+ * Who's asking. No credential: a signed-out caller, charged to its IP. A credential with a seal
+ * cached: that seal. Otherwise the credential hasn't verified, so it's charged to the IP before
+ * auth is asked (a random password per request earns no bucket of its own), and a refused one is
+ * challenged.
+ */
+async function identify(
+  req: Request,
+  deps: GitDeps,
+  rid: string,
+): Promise<Caller | Response> {
+  const credential = basicCredential(req);
+  const ip = req.headers.get("cf-connecting-ip") ?? "unknown";
+  if (credential === null)
+    return (await deps.admitAnonymous(ip))
+      ? { kind: "anonymous" }
+      : tooMany(60);
+  const cached = await deps.cachedSeal(credential);
+  if (cached !== undefined)
+    return { kind: "credential", credential, seal: cached };
+  if (!(await deps.admitAnonymous(ip))) return tooMany(60);
+  const v = await deps.verify(credential, rid);
+  if ("seal" in v) {
+    await deps.cacheSeal(credential, v.seal, v.exp);
+    return { kind: "credential", credential, seal: v.seal };
+  }
+  return v.refused === "rate" ? tooMany(v.retryAfter) : challenge();
+}
+
+function tooMany(retryAfter: number): Response {
+  return new Response("rate limit exceeded\n", {
+    status: 429,
+    headers: { "retry-after": String(retryAfter), ...NO_CACHE },
+  });
+}
+
+function result(service: Service, body: BodyInit): Response {
+  return new Response(body, {
+    headers: {
+      "content-type": `application/x-git-${service}-result`,
+      ...NO_CACHE,
+    },
+  });
+}
+
+/** A fetch: /git/fetch with the head and the client's own bytes; its first line decides the status. */
+async function fetchPack(
+  deps: GitDeps,
+  head: FetchHead,
+  body: Uint8Array,
+  call: { max: number; done: boolean; caps: string[] },
+  v2: boolean,
+  withRetry: <T>(
+    c: (claim: string) => Promise<T | Refused>,
+    r: (v: T | Refused) => v is Refused,
+    retryable: () => boolean,
+  ) => Promise<T | Refused>,
+  caller: Caller,
+): Promise<Response> {
+  const answer = await withRetry(
+    async (claim) =>
+      first(
+        await deps.packs.fetch(
+          { RepoService: deps.repo, claim },
+          head,
+          streamOf(body),
+        ),
+        isFetchLine,
+      ),
+    isRefusedLine,
+    () => true,
+  );
+  if (isRefusedLine(answer)) return refusedResponse(answer, caller);
+  return result(
+    "upload-pack",
+    renderFetch(answer.rest, {
+      v2,
+      caps: call.caps,
+      done: call.done,
+      max: call.max,
+    }),
+  );
+}
+
+/** An answer's first line, read: a refusal, or the stream with that line put back. */
+async function first<L>(
+  stream: ReadableStream<Uint8Array>,
+  is: (v: unknown) => v is L,
+): Promise<Refused | { rest: Framed }> {
+  const framed = new Framed(stream);
+  const line = await framed.peekLine(is);
+  if (
+    line !== null &&
+    isRecord(line) &&
+    "refused" in line &&
+    isRefusedValue(line)
+  ) {
+    await framed.cancel("refused");
+    return line;
+  }
+  return { rest: framed };
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function isRefusedValue(
+  v: Record<string, unknown>,
+): v is Record<string, unknown> & Refused {
+  return (
+    (v.refused === "auth" ||
+      v.refused === "not-found" ||
+      v.refused === "forbidden" ||
+      v.refused === "grant-stale" ||
+      v.refused === "grant-pending") &&
+    typeof v.message === "string" &&
+    (v.retryAfter === undefined || typeof v.retryAfter === "number")
+  );
+}
+
+function isRefusedResult(v: RefsResult | Refused): v is Refused {
+  return "refused" in v;
+}
+
+function isRefusedLine(v: Refused | { rest: Framed }): v is Refused {
+  return "refused" in v;
+}
+
+/** The request's body, gunzipped when git compressed it. */
+function requestBody(req: Request): ReadableStream<Uint8Array> {
+  const body =
+    req.body ?? new ReadableStream<Uint8Array>({ start: (c) => c.close() });
+  const enc = req.headers.get("content-encoding");
+  return enc === "gzip" || enc === "x-gzip"
+    ? body.pipeThrough(new DecompressionStream("gzip"))
+    : body;
+}
+
+async function readBounded(
+  s: ReadableStream<Uint8Array>,
+  max: number,
+): Promise<Uint8Array> {
+  const reader = s.getReader();
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) {
+      await reader.cancel("too large");
+      throw new WireError(`request over ${max} bytes`);
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+
+function streamOf(b: Uint8Array): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(c) {
+      c.enqueue(b);
+      c.close();
+    },
+  });
+}
+
+/** How much of a pack git keeps to send again after a grant-stale (git-port.md). */
+export const MAX_REPLAY = 1024 * 1024;
+
+/**
+ * A pack streamed to repo, with what was sent kept up to `max` bytes, so a refusal before repo read
+ * past that can be answered by sending it again. Past `max` it's no longer replayable.
+ */
+class Replay {
+  private sent: Uint8Array[] = [];
+  private size = 0;
+  private over = false;
+  private reader: ReadableStreamDefaultReader<Uint8Array> | null;
+
+  constructor(
+    pack: ReadableStream<Uint8Array> | null,
+    private readonly max: number,
+  ) {
+    this.reader = pack?.getReader() ?? null;
+  }
+
+  replayable(): boolean {
+    return !this.over;
+  }
+
+  /** The pack from its start: what was kept, then the rest as it comes; null for no pack. */
+  stream(): ReadableStream<Uint8Array> | null {
+    const reader = this.reader;
+    if (reader === null) return null;
+    const kept = [...this.sent];
+    return new ReadableStream<Uint8Array>(
+      {
+        pull: async (c) => {
+          const next = kept.shift();
+          if (next !== undefined) return c.enqueue(next);
+          const { done, value } = await reader.read();
+          if (done) return c.close();
+          if (!this.over) {
+            this.size += value.length;
+            if (this.size > this.max) {
+              this.over = true;
+              this.sent = [];
+            } else this.sent.push(value);
+          }
+          c.enqueue(value);
+        },
+      },
+      { highWaterMark: 1 },
+    );
+  }
+}

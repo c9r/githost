@@ -282,7 +282,7 @@ export function staleBinary(name: string, bin: string): string | null {
     : `${name} built from other sources (${bin} is ${got}, this checkout is ${want}): rebuild (pnpm build)`;
 }
 
-/** apps/gateway/build/wire.wasm and commit.wasm. */
+/** apps/gateway/build/wire.wasm and commit.wasm, and apps/git/build/wire.wasm. */
 export async function buildWasm(): Promise<void> {
   const t0 = performance.now();
   // githost-commit beside wire: the Repo DO's server-side commits (apps/gateway/src/commitwasm.ts).
@@ -296,16 +296,19 @@ export async function buildWasm(): Promise<void> {
     "-p",
     "githost-commit",
   ]);
-  const wasm: readonly (readonly [crate: string, file: string])[] = [
-    ["githost_wire", "wire.wasm"],
-    ["githost_commit", "commit.wasm"],
-  ];
-  for (const [crate, file] of wasm) {
+  // wire.wasm goes to the git Worker too: its protocol (apps/git/src/wire/wire.ts).
+  const wasm: readonly (readonly [crate: string, file: string, app: string])[] =
+    [
+      ["githost_wire", "wire.wasm", "gateway"],
+      ["githost_wire", "wire.wasm", "git"],
+      ["githost_commit", "commit.wasm", "gateway"],
+    ];
+  for (const [crate, file, app] of wasm) {
     const built = join(
       targetDir,
       `wasm/wasm32-unknown-unknown/release/${crate}.wasm`,
     );
-    const staged = join(root, "apps/gateway/build", file);
+    const staged = join(root, `apps/${app}/build`, file);
     mkdirSync(dirname(staged), { recursive: true });
     // Copy only on change, so the staged file's mtime means something to whatever watches it.
     if (

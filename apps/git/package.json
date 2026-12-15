@@ -3,15 +3,19 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@githost/auth": "workspace:*",
+    "@githost/lib": "workspace:*",
+    "@githost/repo": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "catalog:",
     "cf": "catalog:",
     "typescript": "catalog:",
+    "vitest": "catalog:",
     "wrangler": "catalog:"
-  },
-  "dependencies": {
-    "@githost/lib": "workspace:*"
   }
 }
