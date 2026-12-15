@@ -9,7 +9,14 @@ import {
 import { describe, expect, it } from "vitest";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
-import { makeWorld, rawToken, send, sentTo, stubOf } from "./replay.ts";
+import {
+  makeWorld,
+  principalSeal,
+  rawToken,
+  send,
+  sentTo,
+  stubOf,
+} from "./replay.ts";
 
 /** The events the owner's Tenant was delivered on `accountId`'s stream, in order. */
 async function delivered(accountId: number): Promise<unknown[]> {
@@ -168,5 +175,38 @@ describe("the Account stream", () => {
     const { status } = await send(f);
     expect(status).toBe(503);
     expect(await heldEvents()).toBe(1);
+  });
+
+  it("bumps an agent's grant version when its token is revoked or rotated, and delivers it", async () => {
+    await makeWorld(AGENTS_FIXTURES.narrowGrant);
+    await rawToken("agent", "personal", "agent");
+    const asOwner = async (method: string, path: string) =>
+      await stubOf("agent").fetch("https://auth" + path, {
+        method,
+        headers: {
+          Authorization: "Bearer " + (await principalSeal("person", "session")),
+        },
+      });
+    expect((await asOwner("POST", "/tokens/t-personal/rotate")).status).toBe(
+      201,
+    );
+    expect((await delivered(ACCOUNTS.agent)).at(-1)).toMatchObject({
+      type: "account/grant",
+      version: 1,
+    });
+    const fresh = await runInDurableObject(
+      stubOf("agent"),
+      (_instance, state) =>
+        state.storage.sql
+          .exec<{ tokenId: string }>(
+            "SELECT tokenId FROM Token WHERE revokedAt IS NULL AND kind = 'p'",
+          )
+          .one().tokenId,
+    );
+    expect((await asOwner("DELETE", "/tokens/" + fresh)).status).toBe(204);
+    expect((await delivered(ACCOUNTS.agent)).at(-1)).toMatchObject({
+      type: "account/grant",
+      version: 2,
+    });
   });
 });

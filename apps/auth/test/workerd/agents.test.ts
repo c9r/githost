@@ -1,0 +1,171 @@
+// Making an owned agent, beyond its fixtures: where its id comes from, that it's whole when made
+// (its row, its grant at version 0, a first token that verifies), that a held construction is
+// finished by a retry, and how the owner's list pages.
+import { AGENT_IDS } from "@githost/directory/read";
+import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
+import { env, runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import * as Account from "../../src/account/account.ts";
+import * as AgentsSql from "../../src/agents/agents-sql.ts";
+import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
+import { ACCOUNTS } from "../fixtures/fixture.ts";
+import { makeWorld, principalSeal, rawToken, stubOf } from "./replay.ts";
+
+async function asPerson(
+  method: string,
+  path: string,
+  body: unknown,
+): Promise<{ status: number; body: unknown }> {
+  const response = await stubOf("person").fetch("https://auth" + path, {
+    method,
+    headers: {
+      Authorization: "Bearer " + (await principalSeal("person", "session")),
+      ...(body === null ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === null ? {} : { body: JSON.stringify(body) }),
+  });
+  return { status: response.status, body: await response.json<unknown>() };
+}
+
+function field(value: unknown, ...path: string[]): unknown {
+  let at: unknown = value;
+  for (const key of path)
+    at =
+      typeof at === "object" && at !== null ? Reflect.get(at, key) : undefined;
+  return at;
+}
+
+const create = (name: string, grant: unknown = null) =>
+  asPerson("POST", "/agents", {
+    name,
+    displayName: null,
+    budget: null,
+    grant,
+  });
+
+describe("making an agent", () => {
+  it("numbers it from the owner's block and makes it whole: row, grant, a first token that verifies", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const grant = {
+      scopes: { contents: "read" },
+      repos: [7],
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    };
+    const made = await create("builder", grant);
+    expect(made.status).toBe(201);
+    const id = field(made.body, "agent", "accountId");
+    if (typeof id !== "number") throw new Error("no id");
+    expect(id).toBeGreaterThanOrEqual(AGENT_IDS);
+    expect(field(made.body, "agent", "login")).toBe("mona/builder");
+
+    const agent = env.AccountDomain.getByName(
+      Account.objectName({ accountId: id }),
+    );
+    const view = await runInDurableObject(agent, (_instance, state) =>
+      AgentsSql.selectGrant(state.storage.sql, id),
+    );
+    expect(view).toEqual({ version: 0, grant });
+
+    const token = field(made.body, "token", "token");
+    if (typeof token !== "string") throw new Error("no token");
+    const verified = await agent.fetch("https://auth/verify", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ aud: ["repo"], rid: "test", meter: null }),
+    });
+    expect(verified.status).toBe(200);
+  });
+
+  it("holds a name in any case, and the next agent takes the next id", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const first = await create("builder");
+    const second = await create("tester");
+    expect(field(second.body, "agent", "accountId")).toBe(
+      Number(field(first.body, "agent", "accountId")) + 1,
+    );
+    const again = await create("BUILDER");
+    expect(again.status).toBe(422);
+    expect(field(again.body, "type")).toBe("already_exists");
+  });
+
+  it("finishes a construction a retry finds held", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    // A crash after the name was held and before the agent was made leaves the row at made 0.
+    await runInDurableObject(stubOf("person"), (_instance, state) => {
+      AgentsSql.setBlock(
+        state.storage.sql,
+        AGENT_IDS + 5_000_000,
+        AGENT_IDS + 5_000_010,
+      );
+      AgentsSql.insertOwned(state.storage.sql, {
+        accountId: AGENT_IDS + 5_000_000,
+        name: "builder",
+        displayName: "builder",
+        creatorId: ACCOUNTS.person,
+        createdAt: 0,
+      });
+    });
+    const made = await create("builder");
+    expect(made.status).toBe(201);
+    expect(field(made.body, "agent", "accountId")).toBe(AGENT_IDS + 5_000_000);
+  });
+
+  it("lists the owner's agents a page at a time, by name", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    for (const name of ["b", "a", "c"]) await create(name);
+    const first = await asPerson("GET", "/agents?limit=2", null);
+    const names = (page: unknown): unknown =>
+      Array.isArray(field(page, "agents")) ? field(page, "agents") : [];
+    expect(names(first.body)).toMatchObject([
+      { key: { name: "a" } },
+      { key: { name: "b" } },
+    ]);
+    expect(field(first.body, "total")).toBe(4);
+    const next = field(first.body, "next");
+    expect(next).toBe("b");
+    const second = await asPerson("GET", "/agents?limit=2&after=b", null);
+    expect(names(second.body)).toMatchObject([
+      { key: { name: "c" } },
+      { key: { name: "scout" } },
+    ]);
+    expect(field(second.body, "next")).toBe(null);
+  });
+
+  it("seals the agent with its chain, and shows its tree's grant to a site administrator", async () => {
+    await makeWorld(AGENTS_FIXTURES.treeNear);
+    const token = await rawToken("agent", "personal", "agent");
+    const verified = await stubOf("agent").fetch("https://auth/verify", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ aud: ["repo"], rid: "test", meter: null }),
+    });
+    const seal = field(await verified.json<unknown>(), "seal");
+    if (typeof seal !== "string") throw new Error("no seal");
+    const keys = await importIssuerKeys(
+      env.PRINCIPAL_PUBLIC_KEYS,
+      env.SERVICE_PUBLIC_KEYS,
+    );
+    const opened = await getAuthClaims(
+      new Request("https://x/", {
+        headers: { Authorization: "Bearer " + seal },
+      }),
+      { keys, self: "repo" },
+    );
+    expect(opened?.claims).toMatchObject({ chain: [ACCOUNTS.person] });
+
+    const tree = await stubOf("agent").fetch("https://auth/tree", {
+      headers: {
+        Authorization: "Bearer " + (await principalSeal("admin", "session")),
+      },
+    });
+    expect(field(await tree.json<unknown>(), "grant", "version")).toBe(0);
+  });
+});

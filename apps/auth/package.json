@@ -32,6 +32,7 @@
     "test": "node --test --test-reporter=spec 'test/*.test.ts' && vitest run"
   },
   "dependencies": {
+    "@githost/directory": "workspace:*",
     "@githost/lib": "workspace:*",
     "@githost/repo": "workspace:*"
   },

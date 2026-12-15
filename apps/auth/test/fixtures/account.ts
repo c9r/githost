@@ -26,14 +26,15 @@ const personPublic: Account.PublicView = {
   retiredAt: null,
   ownerId: null,
   revokedAt: null,
+  siteAdmin: false,
 };
 
 const agentVal: Account.Val = {
   ...personVal,
   accountId: ACCOUNTS.agent,
-  login: "mona/helper",
+  login: "mona/scout",
   type: "Bot",
-  name: "helper",
+  name: "scout",
   ownerId: ACCOUNTS.person,
 };
 
@@ -132,19 +133,21 @@ const ACCOUNT_FIXTURES = {
     },
     body: {
       accountId: ACCOUNTS.agent,
-      login: "mona/helper",
+      login: "mona/scout",
       type: "Bot",
-      name: "helper",
+      name: "scout",
       ownerId: ACCOUNTS.person,
       grant: null,
+      creatorId: ACCOUNTS.person,
+      chain: [ACCOUNTS.person],
     },
     status: 201,
     answer: {
       ...personVal,
       accountId: ACCOUNTS.agent,
-      login: "mona/helper",
+      login: "mona/scout",
       type: "Bot",
-      name: "helper",
+      name: "scout",
       ownerId: ACCOUNTS.person,
     },
     match: ["accountId", "type", "ownerId"],

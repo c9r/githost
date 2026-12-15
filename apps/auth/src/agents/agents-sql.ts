@@ -2,12 +2,152 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/agents/0001-initial.sql";
+import migration0002 from "../../migrations/agents/0002-owned.sql";
+import migration0003 from "../../migrations/agents/0003-tree.sql";
 import * as Agents from "./agents.ts";
 
 /** The agents aspect's migrations, spread into the Domain's list. Append only. */
 const agentsMigrations: readonly Migration[] = [
   { aspect: "agents", version: 1, name: "initial", sql: migration0001 },
+  { aspect: "agents", version: 2, name: "owned", sql: migration0002 },
+  { aspect: "agents", version: 3, name: "tree", sql: migration0003 },
 ];
+
+const OWNED_COLUMNS =
+  "accountId, name, nameLc, displayName, creatorId, createdAt, made, revokedAt";
+
+/** An owned agent as stored: made as 0 or 1. */
+type OwnedRow = {
+  accountId: number;
+  name: string;
+  nameLc: string;
+  displayName: string;
+  creatorId: number;
+  createdAt: number;
+  made: number;
+  revokedAt: number | null;
+};
+
+/** One of the owner's agents, at the owner's object. */
+interface Owned {
+  readonly accountId: number;
+  readonly name: string;
+  readonly displayName: string;
+  readonly creatorId: number;
+  readonly createdAt: number;
+  readonly made: boolean;
+  readonly revokedAt: number | null;
+}
+
+function fromOwnedRow(row: OwnedRow): Owned {
+  return {
+    accountId: row.accountId,
+    name: row.name,
+    displayName: row.displayName,
+    creatorId: row.creatorId,
+    createdAt: row.createdAt,
+    made: row.made === 1,
+    revokedAt: row.revokedAt,
+  };
+}
+
+/** The owner's live agent by name (any case), made or under way; undefined when none. */
+function selectLiveByName(sql: SqlStorage, name: string): Owned | undefined {
+  const row = sql
+    .exec<OwnedRow>(
+      "SELECT " +
+        OWNED_COLUMNS +
+        " FROM OwnedAgent WHERE nameLc = ? AND revokedAt IS NULL",
+      name.toLowerCase(),
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromOwnedRow(row);
+}
+
+/** Hold a name and an id for an agent whose construction is starting. */
+function insertOwned(
+  sql: SqlStorage,
+  owned: Omit<Owned, "made" | "revokedAt">,
+): Owned {
+  return fromOwnedRow(
+    sql
+      .exec<OwnedRow>(
+        "INSERT INTO OwnedAgent (" +
+          OWNED_COLUMNS +
+          ") VALUES (?, ?, ?, ?, ?, ?, 0, NULL) RETURNING " +
+          OWNED_COLUMNS,
+        owned.accountId,
+        owned.name,
+        owned.name.toLowerCase(),
+        owned.displayName,
+        owned.creatorId,
+        owned.createdAt,
+      )
+      .one(),
+  );
+}
+
+/** The agent is constructed: it counts among the owner's live agents. */
+function markMade(sql: SqlStorage, accountId: number): Owned | undefined {
+  const row = sql
+    .exec<OwnedRow>(
+      "UPDATE OwnedAgent SET made = 1 WHERE accountId = ? AND made = 0 RETURNING " +
+        OWNED_COLUMNS,
+      accountId,
+    )
+    .toArray()[0];
+  if (row === undefined) return undefined;
+  sql
+    .exec("UPDATE AgentIds SET live = live + 1 WHERE id = 1 RETURNING live")
+    .one();
+  return fromOwnedRow(row);
+}
+
+/** A page of the owner's made, live agents by name, after `after` (lower-cased), at most `limit` + 1. */
+function pageOwned(
+  sql: SqlStorage,
+  after: string | null,
+  limit: number,
+): Owned[] {
+  return sql
+    .exec<OwnedRow>(
+      "SELECT " +
+        OWNED_COLUMNS +
+        " FROM OwnedAgent WHERE revokedAt IS NULL AND made = 1 AND nameLc > ? " +
+        "ORDER BY nameLc LIMIT ?",
+      (after ?? "").toLowerCase(),
+      limit + 1,
+    )
+    .toArray()
+    .map(fromOwnedRow);
+}
+
+/** How many live agents the owner has (kept). */
+function selectLiveCount(sql: SqlStorage): number {
+  return sql
+    .exec<{ live: number }>("SELECT live FROM AgentIds WHERE id = 1")
+    .one().live;
+}
+
+/** The next id from the owner's current block, or undefined when the block is spent. */
+function takeId(sql: SqlStorage): number | undefined {
+  return sql
+    .exec<{ taken: number }>(
+      "UPDATE AgentIds SET next = next + 1 WHERE id = 1 AND next <= last RETURNING next - 1 AS taken",
+    )
+    .toArray()[0]?.taken;
+}
+
+/** A new block from the directory: its ids first..last, from now on. */
+function setBlock(sql: SqlStorage, first: number, last: number): void {
+  sql
+    .exec(
+      "UPDATE AgentIds SET next = ?, last = ? WHERE id = 1 RETURNING id",
+      first,
+      last,
+    )
+    .one();
+}
 
 type GrantRow = {
   version: number;
@@ -54,4 +194,63 @@ function upsertGrant(
   };
 }
 
-export { agentsMigrations as migrations, selectGrant, upsertGrant };
+/** An agent's place in its tree, at its own object. */
+interface Tree {
+  readonly creatorId: number;
+  /** Creator first, up to the root. */
+  readonly chain: readonly number[];
+}
+
+type TreeRow = { creatorId: number; chain: string };
+
+function decodeChain(text: string): number[] {
+  const value: unknown = JSON.parse(text);
+  const list: readonly unknown[] = Array.isArray(value) ? value : [];
+  const ids = list.filter((v): v is number => typeof v === "number");
+  if (!Array.isArray(value) || ids.length !== list.length)
+    throw new Error("tree row: malformed chain");
+  return ids;
+}
+
+/** The agent's tree row; undefined for an account that isn't an agent. */
+function selectTree(sql: SqlStorage, accountId: number): Tree | undefined {
+  const row = sql
+    .exec<TreeRow>(
+      "SELECT creatorId, chain FROM AgentTree WHERE accountId = ?",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined
+    ? undefined
+    : { creatorId: row.creatorId, chain: decodeChain(row.chain) };
+}
+
+/** Make the agent's tree row, at its construction. */
+function insertTree(sql: SqlStorage, accountId: number, tree: Tree): Tree {
+  const row = sql
+    .exec<TreeRow>(
+      "INSERT INTO AgentTree (accountId, creatorId, chain) VALUES (?, ?, ?) " +
+        "RETURNING creatorId, chain",
+      accountId,
+      tree.creatorId,
+      JSON.stringify(tree.chain),
+    )
+    .one();
+  return { creatorId: row.creatorId, chain: decodeChain(row.chain) };
+}
+
+export type { Owned, Tree };
+export {
+  agentsMigrations as migrations,
+  insertOwned,
+  insertTree,
+  markMade,
+  pageOwned,
+  selectGrant,
+  selectLiveByName,
+  selectLiveCount,
+  selectTree,
+  setBlock,
+  takeId,
+  upsertGrant,
+};

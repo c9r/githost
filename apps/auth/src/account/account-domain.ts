@@ -189,6 +189,14 @@ class AccountDomain extends DurableObject<Env> {
         return await RateLimitDomain.getRate(access);
       case "PUT /rate":
         return await RateLimitDomain.putRate(access, request);
+      case "POST /agents":
+        return await AgentsDomain.postAgents(access, request);
+      case "GET /agents":
+        return AgentsDomain.getAgents(access, url);
+      case "GET /agents/:name":
+        return AgentsDomain.getAgent(access, params["name"] ?? "");
+      case "GET /tree":
+        return await AgentsDomain.getTree(access);
       case "GET /grant":
         return AgentsDomain.getGrant(access);
       case "PUT /grant":
@@ -246,7 +254,13 @@ class AccountDomain extends DurableObject<Env> {
       },
       now,
     );
-    if (body.type === "Bot") AgentsOps.constructGrant(context, body.grant, now);
+    if (body.type === "Bot") {
+      AgentsOps.constructGrant(context, body.grant, now);
+      AgentsSql.insertTree(context.sql, entity.accountId, {
+        creatorId: body.creatorId,
+        chain: body.chain,
+      });
+    }
     // Delivered now; if the home Tenant doesn't take it, it's queued. Until it arrives, repo
     // refuses the agent (no-grant), so a late delivery fails closed.
     await StreamOps.deliverNow(context, rid);

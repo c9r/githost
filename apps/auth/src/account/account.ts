@@ -75,6 +75,8 @@ interface AccountPublicView {
   readonly ownerId: number | null;
   /** When the account was revoked (an agent stopped by its owner); null while it isn't. */
   readonly revokedAt: number | null;
+  /** A site administrator: shown to anyone, as GitHub's `site_admin` is. A display copy, never authority. */
+  readonly siteAdmin: boolean;
 }
 
 /**
@@ -104,6 +106,10 @@ type AccountCreateBody =
       readonly ownerId: number;
       /** The agent's grant (null: unrestricted), delivered to its home at version 0. */
       readonly grant: Agents.Grant | null;
+      /** Who made it: its person owner, or another of the owner's agents. */
+      readonly creatorId: number;
+      /** Its chain, creator first, up to the root (at most lib's MAX_CLAIMS_CHAIN). */
+      readonly chain: readonly number[];
     };
 
 /** PATCH /: the fields a profile change may name; an absent one is unchanged. */
