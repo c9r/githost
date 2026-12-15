@@ -670,6 +670,33 @@ interface ReclaimJob {
   key: string;
   /** Extra packs its answers named (engine reclaim.rs `collect`): garbage if the job is dropped. */
   extras: string[];
+  /**
+   * The packs listed before `pick` when the job began: the rewrite leaves to them what they hold.
+   * Its output is good only while every one is still listed (reclaimStale); absent on a job begun
+   * before this was kept, which is dropped.
+   */
+  older?: string[];
+}
+
+/**
+ * Why a rewrite's output can't replace its pack, or undefined when it can. The engine left out of
+ * the output every reachable object a pack older than the pick held. A repack that merged one of
+ * those packs left out of its own output what the pick, still listed, held (main.rs repack's
+ * kept packs). Swapping both in would drop the object from every pack, so the output is good only
+ * while the pick and every pack older than it at the job's start are listed.
+ */
+function reclaimStale(
+  job: ReclaimJob,
+  keys: readonly string[],
+): string | undefined {
+  if (!keys.includes(job.pick))
+    return `${job.pick} left the list during its rewrite`;
+  if (job.older === undefined)
+    return `${job.pick}'s rewrite began before older packs were kept`;
+  const gone = job.older.find((k) => !keys.includes(k));
+  return gone === undefined
+    ? undefined
+    : `${gone}, older than ${job.pick}, left the list during its rewrite`;
 }
 
 /** The engine's answer to a finished rewrite (reclaim.rs). */
@@ -3179,6 +3206,10 @@ export class Repo extends CountedDurableObject<Env> {
    * A failure throws, and the alarm retries.
    */
   private async repack(): Promise<boolean> {
+    // Not while a rewrite is under way: a merge of a pack older than its pick would leave out what
+    // the pick still holds, which the rewrite leaves to that older pack (reclaimStale). The
+    // rewrite's swap or drop ends it within minutes, and the alarm repacks then.
+    if (this.reclaimJob() !== undefined) return false;
     const packs = this.packList();
     const plan = repackPlan(packs, undefined, repackMax(this.env));
     const repo = this.meta("key");
@@ -3537,7 +3568,8 @@ export class Repo extends CountedDurableObject<Env> {
     repo: string,
     now: number,
   ): Promise<void> {
-    if (!keys.includes(job.pick)) return this.dropJob(job, now, repo);
+    const stale = reclaimStale(job, keys);
+    if (stale !== undefined) return this.dropJob(job, now, repo, stale);
     this.setMeta("reclaim_job", JSON.stringify(job));
     const res = await call("rewrite", {
       packs: keys,
@@ -3555,16 +3587,21 @@ export class Repo extends CountedDurableObject<Env> {
     const out = await res.json<RewriteOut>();
     const pick = job.pick;
     const extras = out.extras.map((x) => x.key);
-    this.setMeta(
-      "reclaim_job",
-      JSON.stringify({
-        ...job,
-        extras: [...new Set([...job.extras, ...extras])],
-      }),
-    );
+    // The extras this answer stored are the job's from now on: a drop below makes them garbage too.
+    const collected: ReclaimJob = {
+      ...job,
+      extras: [...new Set([...job.extras, ...extras])],
+    };
+    this.setMeta("reclaim_job", JSON.stringify(collected));
     const sent = new Set(roots);
     const swapped = this.ctx.storage.transactionSync(() => {
-      if (!this.packList().some((p) => p.key === pick)) return "gone";
+      if (
+        reclaimStale(
+          job,
+          this.packList().map((p) => p.key),
+        ) !== undefined
+      )
+        return "gone";
       if (!this.reclaimRoots().every((r) => sent.has(r))) return "moved";
       if (out.objects > 0)
         // In place: the rewritten pack keeps its position, and holds nothing an older one does.
@@ -3624,7 +3661,16 @@ export class Repo extends CountedDurableObject<Env> {
     console.log(
       `reclaim ${repo}: ${pick} → ${out.objects > 0 ? job.key : "nothing"} (${out.bytes} bytes)${extras.length > 0 ? `, and ${extras.length} extra packs of what moved roots reach` : ""}${swapped === "moved" ? ", a root moved meanwhile: collecting again" : ""}`,
     );
-    if (swapped === "gone") return this.dropJob(job, now, repo);
+    if (swapped === "gone")
+      return this.dropJob(
+        collected,
+        now,
+        repo,
+        reclaimStale(
+          job,
+          this.packList().map((p) => p.key),
+        ) ?? `${pick} left the list`,
+      );
     if (swapped === "moved") {
       // Collected again at once: the engine walks only the roots that moved since this call.
       this.setMeta("reclaim_retry", String(now));
@@ -3659,8 +3705,16 @@ export class Repo extends CountedDurableObject<Env> {
     await this.alarmBy(now + PACK_GRACE_MS);
   }
 
-  /** A job whose pack left the list (a repack merged it): what it stored in R2 goes. */
-  private dropJob(job: ReclaimJob, now: number, repo: string): void {
+  /**
+   * A job whose pack, or a pack older than it, left the list (a repack merged it): what it stored
+   * in R2 goes (reclaimStale).
+   */
+  private dropJob(
+    job: ReclaimJob,
+    now: number,
+    repo: string,
+    why: string,
+  ): void {
     this.ctx.storage.transactionSync(() => {
       for (const k of [job.key, ...job.extras])
         this.sql.exec(
@@ -3670,9 +3724,7 @@ export class Repo extends CountedDurableObject<Env> {
         );
       this.deleteMeta("reclaim_job");
     });
-    console.log(
-      `reclaim ${repo}: ${job.pick} left the list during its rewrite; ${job.key} dropped`,
-    );
+    console.log(`reclaim ${repo}: ${why}; ${job.key} dropped`);
   }
 
   /**
@@ -3710,7 +3762,14 @@ export class Repo extends CountedDurableObject<Env> {
     // A rewrite under way is collected before another starts (its output is never thrown away).
     const target =
       this.reclaimJob() ??
-      (pick !== undefined ? { pick, key, extras: [] } : undefined);
+      (pick !== undefined
+        ? {
+            pick,
+            key,
+            extras: [],
+            older: keys.slice(0, Math.max(keys.indexOf(pick), 0)),
+          }
+        : undefined);
     try {
       const roots = this.reclaimRoots();
       if (forget !== undefined) {
@@ -3766,7 +3825,10 @@ export class Repo extends CountedDurableObject<Env> {
         ),
       );
       console.error(`reclaim ${repo}: ${(e as Error).message}`);
-      this.setMeta("reclaim_error", (e instanceof Error ? e.message : String(e)).slice(0, 500));
+      this.setMeta(
+        "reclaim_error",
+        (e instanceof Error ? e.message : String(e)).slice(0, 500),
+      );
     }
     await this.scheduleReclaim();
     return true;
