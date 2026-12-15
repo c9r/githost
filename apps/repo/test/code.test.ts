@@ -355,7 +355,8 @@ describe("RepoService /code", () => {
               kind: "agent",
             },
             on_behalf_of: { login: "acme", id: 11 },
-            chain: [],
+            chain: null,
+            chain_ids: [11],
             sessions: [
               { url: "https://example.com/s/0", via: "push" },
               { url: "https://example.com/s/1", via: "trailer" },
