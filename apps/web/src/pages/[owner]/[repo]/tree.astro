@@ -5,10 +5,11 @@
  * and History (FileList). At the top it's Code's front page (CodeHome), README and all: the
  * repository's root is its Overview.
  *
- * Subrequests, at most: the repository (2), then at the top Code's front page's 8 (lib/code-home.ts:
- * refs 2, ref log 1, open pulls 1, tree 1, latest commit 1, README 1, people 1), 10 in all; in a
- * folder, side by side, the refs (2), the tree (1), the folder's latest commit (1, history) and,
- * signed in on a branch, the viewer's watches here (1), 7 in all.
+ * Subrequests, at most: the repository (2), then at the top Code's front page's 10 (lib/code-home.ts:
+ * refs 2 and their totals 1 when capped, ref log 1, open pulls 1, tree 1, latest commit 1, README 1,
+ * each entry's last commit 1, people 1), 12 in all; in a folder, side by side, the refs (2), the tree (1), each entry's last
+ * commit (1, which gives the folder's latest too) and, signed in on a branch, the viewer's watches
+ * here (1), 7 in all.
  */
 import CodeHome from "../../../components/CodeHome.astro";
 import { codeHomeData } from "../../../lib/code-home";
@@ -19,11 +20,10 @@ import RefBar from "../../../components/RefBar.astro";
 import WatchButton from "../../../components/WatchButton.astro";
 import Layout from "../../../layouts/Layout.astro";
 import * as WatchesClient from "@githost/repo/watches-client";
-import type { Commit, Tree } from "../../../lib/api";
+import type { Commit, Tree, TreeCommits } from "../../../lib/api";
 import { ApiError } from "../../../lib/api-error";
 import { findWatch, folderGlob, watchable, watchRef } from "../../../lib/watch";
 import { archivePath, blobPath, branchesPath, cloneUrl, refName, tagsPath, treeApiPath, treePath, repoParam } from "../../../lib/format";
-import { gap } from "../../../lib/gaps";
 import { load } from "../../../lib/page";
 import { onRepo } from "../../../lib/repo/collab";
 import { repoPage } from "../../../lib/repo/page";
@@ -52,13 +52,15 @@ const data = home !== undefined ? null : await load(Astro, () =>
       if (e instanceof ApiError && e.status === 404) return "missing" as const;
       throw e;
     }),
-    // The folder's latest commit, which heads the list (one history call); without it the list still shows.
-    ref === "" ? Promise.resolve(null) : code!.history(name, { ref, path, limit: 1 }).then((h): Commit | null => h.commits[0] ?? null, (): Commit | null => null),
+    // Each entry's last commit (one bounded engine walk), and from it the folder's latest, which heads
+    // the list: the newest commit that changed any entry is the newest that changed the folder. A
+    // failed read leaves both out (the list shows sizes; History still finds the commits).
+    ref === "" ? Promise.resolve(null) : code!.treeCommits(name, { ref, path: path || undefined }).catch((): TreeCommits | null => null),
     canWatch ? onRepo(s, "repo watches", (a) => WatchesClient.listWatches(a, found.repoId)).then((w) => w.watches, () => []) : Promise.resolve([]),
   ]),
 );
 if (data instanceof Response) return data;
-const [refsRead, read, head, watches] = data ?? [null, null, null, []];
+const [refsRead, read, entryCommits, watches] = data ?? [null, null, null, []];
 if (read === "missing") {
   if (path) return Astro.redirect(blobPath(name, ref, path), 303);
   return Astro.rewrite("/404");
@@ -74,8 +76,7 @@ const glob = folderGlob(path);
 const on = watchRef(ref, repo.defaultBranch);
 const base = repo.defaultBranch ?? "main";
 const watching = findWatch(watches, glob, on, base) !== undefined;
-// Each entry's last commit: repo's /code doesn't serve the engine's tree-commits yet, so the rows show sizes.
-const entryCommits = gap("tree-commits", null);
+const head = entryCommits === null ? null : Object.values(entryCommits.commits).reduce<Commit | null>((a, c) => (a === null || c.committer.at > a.committer.at ? c : a), null);
 ---
 {home !== undefined ? <CodeHome name={name} asked={asked} {...home} /> : (
 <Layout title={`${path || "Files"} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo, openPulls: found.openPulls, primary: true }}>

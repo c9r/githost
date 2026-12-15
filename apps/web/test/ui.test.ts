@@ -1385,16 +1385,16 @@ void describe("server rendering", () => {
     // ada's new branch, an hour old with no pull request, is offered; builder-1's, the head of #3, isn't.
     assert.match(page, /Compare &amp; pull request: topic\/000/);
     assert.doesNotMatch(page, /Compare &amp; pull request: agents/);
-    // More branches than one page: About says so.
+    // More branches than one page: About counts them all (refs-client counts, read because the page is capped).
     assert.match(
       page,
-      /Branches<\/dt><dd[^>]*><a href="\/acceptance\/atlas\/branches"[^>]*>100\+<\/a>/,
+      /Branches<\/dt><dd[^>]*><a href="\/acceptance\/atlas\/branches"[^>]*>102<\/a>/,
     );
     // The open pull requests, as repo lists them.
     assert.match(page, /href="\/acceptance\/atlas\/pull\/3"/);
-    // identify, the unread count, the repository (2), refs (2), log, pulls, README, record, people,
-    // the read marker and the watches (the root has no status file).
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "13");
+    // identify, the unread count, the repository (2), refs (2) and their counts, log, pulls, README,
+    // record, people, the read marker and the watches (the root has no status file).
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "14");
   });
 
   void test("the Overview of an empty repository is the way to a first push", async () => {
@@ -1417,23 +1417,39 @@ void describe("server rendering", () => {
     const root = await get("");
     assert.equal(root.status, 200);
     const home = await root.text();
-    // The tree's entries, sizes where repo gives no entry's last commit, the README below.
+    // The tree's entries, each with its last commit, the README below.
     for (const e of ["src", "README.md", "build.sh"])
       assert.match(home, new RegExp(`>${e.replace(".", "\\.")}<`), e);
-    assert.match(home, /1\.8 KB|1,834|1834/);
+    assert.match(
+      home,
+      /class="last-msg"[^>]*><a href="\/acceptance\/atlas\/commit\/[0-9a-f]{40}"/,
+    );
+    // build.sh, which the walk didn't reach before its bound: no commit, a quiet "older" linking to
+    // its history, its hover saying how far the walk went (design-head).
+    const older = /<a[^>]*class="older"[^>]*>older<\/a>/.exec(home)?.[0] ?? "";
+    assert.match(
+      older,
+      /href="\/acceptance\/atlas\/commits\?[^"]*path=build\.sh/,
+    );
+    assert.match(
+      older,
+      /title="Last changed before the newest 5,000 commits on this branch"/,
+    );
     assert.match(home, /<h1 aria-level="2">atlas<\/h1>/);
     assert.match(home, /id="activity-h"/);
     // identify, the unread count, the repository (2), refs (2), log, pulls, tree, latest commit,
-    // README, people.
-    assert.equal(root.headers.get("x-githost-web-subrequests"), "12");
+    // README, each entry's last commit, the refs' counts, people.
+    assert.equal(root.headers.get("x-githost-web-subrequests"), "14");
     const folder = await get("?ref=refs/heads/main&path=src");
     assert.equal(folder.status, 200);
     const src = await folder.text();
     assert.match(src, />parse\.ts</);
-    // The folder's latest commit heads the list (history), and ada already watches src/ on main.
+    // The folder's latest commit heads the list (from each entry's last), every row has its commit,
+    // nothing reads "older", and ada already watches src/ on main.
     assert.match(src, /href="\/acceptance\/atlas\/commit\/[0-9a-f]{40}"/);
+    assert.doesNotMatch(src, /class="older"/);
     assert.match(src, /Unwatch/);
-    // identify, the unread count, the repository (2), refs (2), tree, history, watches.
+    // identify, the unread count, the repository (2), refs (2), tree, each entry's last commit, watches.
     assert.equal(folder.headers.get("x-githost-web-subrequests"), "9");
     // A path that is a file goes to its page.
     const file = await fetch(

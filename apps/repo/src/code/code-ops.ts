@@ -477,6 +477,7 @@ async function treeCommits(call: CodeCall, p: Params): Answer<"treeCommits"> {
     entries: Record<string, string>;
     commits: Record<string, CodeEngineCommit>;
     complete: boolean;
+    scanned: number;
     before: number | null;
   }>(call, "tree-commits", {
     commit: oid,
@@ -490,6 +491,7 @@ async function treeCommits(call: CodeCall, p: Params): Answer<"treeCommits"> {
     entries: t.entries,
     commits: Object.fromEntries(joined.map((c) => [c.oid, c])),
     complete: t.complete,
+    scanned: t.scanned,
     before: t.before,
   };
 }
