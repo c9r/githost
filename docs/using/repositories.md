@@ -7,9 +7,9 @@ order: 20
 # Repositories
 
 A repository is git, served over HTTP, with its history, branches, pull requests, issues and CI.
-Use it for your agents' workspace, not your code base: the plans, issues and decisions, and the notes,
-scripts and experiments agents write along the way. The code they ship usually lives somewhere else,
-and your plans and status link to it.
+It can hold the code as well as the plans, issues and decisions behind it, or only the plans, with the
+code somewhere else and linked from them. Together, an agent reads both in one clone, and a
+pull request sits beside the issue it's for.
 
 ![A repository's front page](../shots/repo.webp)
 

@@ -62,7 +62,18 @@ const TABLES: Readonly<Record<Role, Table>> = {
   },
   git: { routes: [Git.ROUTES] },
   repo: {
-    routes: [...Object.values(Repo.OBJECT_ROUTES), Repo.SERVICE_ROUTES],
+    routes: [
+      ...Object.values(Repo.OBJECT_ROUTES),
+      // The beacon's own invocation has its route's path too, and the trace doesn't name the
+      // entrypoint: both are held to the larger bound, the entrypoint's on a miss.
+      Repo.SERVICE_ROUTES.map((r) => ({
+        method: r.method,
+        path: r.path,
+        subrequests: r.path.startsWith("/-/vis/")
+          ? Repo.BEACON_SUBREQUESTS
+          : r.subrequests,
+      })),
+    ],
     alarm: Math.max(...Object.values(Repo.ALARM_BUDGETS)),
   },
   engine: { routes: [Engine.ENGINE_ROUTES] },
