@@ -1,7 +1,11 @@
 import type { ContainerStartupOptions } from "@cloudflare/workers-types";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { HttpError } from "@githost/lib/http-error";
+import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import {
+  NOT_STARTED_RETRY_S,
+  readyOrRefused,
   StartOnce,
   type StartPlan,
   type Startable,
@@ -66,6 +70,27 @@ function plan(c: FakeContainer, healthy = true): StartPlan<string> {
 }
 
 void describe("a Container's start (container-start.ts)", () => {
+  void it("answers a start that never becomes healthy with 503 and Retry-After, not a bare 500", async () => {
+    const c = new FakeContainer();
+    let thrown: unknown;
+    try {
+      await readyOrRefused(new StartOnce(), c, plan(c, false));
+    } catch (e) {
+      thrown = e;
+    }
+    assert.ok(thrown instanceof HttpError);
+    const res = toHttpErrorResponse(thrown);
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get("retry-after"), String(NOT_STARTED_RETRY_S));
+    assert.match(await res.text(), /couldn't start/);
+    // A healthy one answers nothing: the call goes on.
+    const up = new FakeContainer();
+    assert.equal(
+      await readyOrRefused(new StartOnce(), up, plan(up)),
+      undefined,
+    );
+  });
+
   void it("starts once when a receive races the prewarm that is starting it", async () => {
     const c = new FakeContainer();
     const starts = new StartOnce();

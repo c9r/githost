@@ -67,7 +67,11 @@ import {
 } from "./packstore.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
 import { zipOf } from "./logs.ts";
-import { StartOnce, type StartPlan } from "./container-start.ts";
+import {
+  readyOrRefused,
+  StartOnce,
+  type StartPlan,
+} from "./container-start.ts";
 import { HEALTH_WAITS_MS } from "./routes.ts";
 
 /** Where the engine listens inside the container (Dockerfile: --listen 0.0.0.0:8080). */
@@ -1332,8 +1336,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     if (c.running && outgrown(this.running(), size)) this.stop(c);
     // A stop in progress (a restart): wait for it, and start the next container after it.
     while (this.stopping !== null) await this.stopping;
-    // One start, however many calls arrive while the engine comes up (container-start.ts).
-    await this.starts.ready(c, this.plan(c));
+    // One start, however many calls arrive while the engine comes up (container-start.ts); a start
+    // the platform refuses is a 503 with Retry-After.
+    await readyOrRefused(this.starts, c, this.plan(c));
     this.quiesce.begin();
     let res: Response;
     try {
