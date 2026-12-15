@@ -715,7 +715,7 @@ export async function receivePack(
   }
   if (reviews.length > MAX_REVIEW_REFS) {
     await settle();
-    const error = `too many refs/for refs: ${reviews.length}, at most ${MAX_REVIEW_REFS} per push; push them in batches`;
+    const error = `this host accepts at most ${MAX_REVIEW_REFS} refs/for refs in one push`;
     return respond(
       null,
       cmds.commands.map((c) => ({

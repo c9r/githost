@@ -1203,9 +1203,9 @@ struct TooManyCommands {
 impl std::fmt::Display for TooManyCommands {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.commands {
-            write!(f, "too many ref updates: over {MAX_REF_UPDATES} in one push (githost's limit, docs/using/repositories.md); push fewer refs at a time")
+            write!(f, "this host accepts at most {MAX_REF_UPDATES} ref updates in one push")
         } else {
-            write!(f, "command list too long: over {} KiB of ref updates; push fewer refs at a time", MAX_COMMANDS >> 10)
+            write!(f, "this host accepts at most {} KiB of ref update commands in one push", MAX_COMMANDS >> 10)
         }
     }
 }
@@ -2784,7 +2784,7 @@ mod read_commands_tests {
         let e = read_commands(&mut &b[..]).unwrap_err();
         let t = e.downcast_ref::<TooManyCommands>().expect("TooManyCommands");
         assert_eq!(t.capabilities, ["report-status", "side-band-64k"]);
-        assert_eq!(e.to_string(), "too many ref updates: over 5000 in one push (githost's limit, docs/using/repositories.md); push fewer refs at a time");
+        assert_eq!(e.to_string(), "this host accepts at most 5000 ref updates in one push");
     }
 
     #[test]
@@ -2792,7 +2792,7 @@ mod read_commands_tests {
         // 4,000 commands with 200-byte names: under the count, over the bytes.
         let b = body(4_000, 200, &[]);
         let e = read_commands(&mut &b[..]).unwrap_err();
-        assert!(e.to_string().starts_with("command list too long: over 1024 KiB"), "{e}");
+        assert_eq!(e.to_string(), "this host accepts at most 1024 KiB of ref update commands in one push");
         assert!(!e.downcast_ref::<TooManyCommands>().unwrap().capabilities.is_empty());
     }
 }
