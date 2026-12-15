@@ -349,18 +349,33 @@ async function mergeUpstream(c: V3Ctx): Promise<Response> {
  * Ours, administrators only: `GET /repos/{o}/{r}/forks/network` → this repository's place in its
  * network: parent, network id, live packs, packs awaiting collection, and the ledger's holders
  * of its live packs. For operators and tests. 4 subrequests.
+ *
+ * Bounded: at most NETWORK_LIST packs and NETWORK_LIST garbage, each with its total
+ * (`packs_total`, `garbage_total`), and at most NETWORK_HOLDERS holders a pack, with each pack's
+ * count (`holder_counts`). `truncated` says whether anything was left out.
  */
 async function network(c: V3Ctx): Promise<Response> {
   if (!c.principal.admin) return ghError(404, "Not Found");
   const n = await c.stub.networkInfo();
-  const holders =
+  const h =
     n.network !== null
       ? await repoStub(c.env, ledgerName(n.network)).packHolders([
           ...n.packs,
           ...n.garbage,
         ])
-      : {};
-  return json({ ...n, holders });
+      : { holders: {}, counts: {} };
+  const truncated =
+    n.packs_total > n.packs.length ||
+    n.garbage_total > n.garbage.length ||
+    Object.entries(h.counts).some(
+      ([k, count]) => count > (h.holders[k]?.length ?? 0),
+    );
+  return json({
+    ...n,
+    holders: h.holders,
+    holder_counts: h.counts,
+    truncated,
+  });
 }
 
 export const routes: Route[] = [

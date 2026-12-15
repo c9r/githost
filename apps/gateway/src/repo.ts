@@ -560,6 +560,11 @@ export const reviewRef = pulls.reviewRef;
  * repository's summary and changed reviews for the index (`reviews.dirty`); an alarm retries.
  */
 /** How long a merged pack stays in R2 after a repack, for fetches that listed it. */
+/** GET …/forks/network (operators): live packs and garbage listed, each, with their totals. */
+export const NETWORK_LIST = 1000;
+/** GET …/forks/network: repositories listed per pack in the ledger, with each pack's count. */
+export const NETWORK_HOLDERS = 100;
+
 const PACK_GRACE_MS = 15 * 60_000;
 /**
  * Kept tips (docs/api/archived-refs.md): every tip a deletion or a non-fast-forward update replaces
@@ -8027,39 +8032,69 @@ export class Repo extends CountedDurableObject<Env> {
     };
   }
 
-  /** For operators and tests: parent, network, live packs and packs awaiting collection. */
+  /**
+   * For operators and tests: parent, network, the first NETWORK_LIST live packs (oldest first) and
+   * packs awaiting collection, and how many of each there are.
+   */
   networkInfo(): {
     key: string | null;
     parent: string | null;
     network: string | null;
     packs: string[];
+    packs_total: number;
     garbage: string[];
+    garbage_total: number;
   } {
+    const keys = (q: string) =>
+      this.sql
+        .exec<{ key: string }>(q, NETWORK_LIST)
+        .toArray()
+        .map((r) => r.key);
+    const count = (table: "packs" | "pack_garbage") =>
+      this.sql.exec<{ n: number }>(`SELECT count(*) AS n FROM ${table}`).one()
+        .n;
     return {
       key: this.meta("key") ?? null,
       ...this.forkInfo(),
-      packs: this.packList().map((p) => p.key),
-      garbage: this.sql
-        .exec<{ key: string }>(
-          "SELECT key FROM pack_garbage ORDER BY at LIMIT 1000",
-        )
-        .toArray()
-        .map((r) => r.key),
+      packs: keys("SELECT key FROM packs ORDER BY seq LIMIT ?"),
+      packs_total: count("packs"),
+      garbage: keys("SELECT key FROM pack_garbage ORDER BY at LIMIT ?"),
+      garbage_total: count("pack_garbage"),
     };
   }
 
-  /** Ledger: who holds each of `keys` (at most 1000). */
-  packHolders(keys: string[]): Record<string, string[]> {
-    const out: Record<string, string[]> = {};
-    for (const k of keys.slice(0, 1000))
-      out[k] = this.sql
-        .exec<{ repo: string }>(
-          "SELECT repo FROM pack_holders WHERE key = ? ORDER BY repo",
-          k,
-        )
-        .toArray()
-        .map((r) => r.repo);
-    return out;
+  /**
+   * Ledger: who holds each of `keys` (the first 2 × NETWORK_LIST asked for): at most
+   * NETWORK_HOLDERS repositories a key, by name, and each key's count. One query.
+   */
+  packHolders(keys: string[]): {
+    holders: Record<string, string[]>;
+    counts: Record<string, number>;
+  } {
+    const asked = JSON.stringify(keys.slice(0, 2 * NETWORK_LIST));
+    const holders: Record<string, string[]> = {};
+    const counts: Record<string, number> = {};
+    for (const k of keys.slice(0, 2 * NETWORK_LIST)) {
+      holders[k] = [];
+      counts[k] = 0;
+    }
+    const rows = this.sql
+      .exec<{ key: string; repo: string; n: number }>(
+        `SELECT key, repo, n FROM (
+           SELECT key, repo,
+             row_number() OVER (PARTITION BY key ORDER BY repo) AS i,
+             count(*) OVER (PARTITION BY key) AS n
+           FROM pack_holders WHERE key IN (SELECT value FROM json_each(?))
+         ) WHERE i <= ? ORDER BY key, repo`,
+        asked,
+        NETWORK_HOLDERS,
+      )
+      .toArray();
+    for (const r of rows) {
+      (holders[r.key] ??= []).push(r.repo);
+      counts[r.key] = r.n;
+    }
+    return { holders, counts };
   }
 
   // The network ledger: only on the DO named ledgerName(network). `pack_holders` says which
