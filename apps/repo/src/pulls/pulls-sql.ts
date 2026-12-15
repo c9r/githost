@@ -13,6 +13,7 @@ import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/pulls/0001-pulls.sql";
 import migration0002 from "../../migrations/pulls/0002-sweep.sql";
 import migration0003 from "../../migrations/pulls/0003-review-delegated.sql";
+import migration0004 from "../../migrations/pulls/0004-thread-roots.sql";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -22,6 +23,7 @@ const pullsMigrations: readonly Migration[] = [
   { aspect: "pulls", version: 1, name: "pulls", sql: migration0001 },
   { aspect: "pulls", version: 2, name: "sweep", sql: migration0002 },
   { aspect: "pulls", version: 3, name: "review-delegated", sql: migration0003 },
+  { aspect: "pulls", version: 4, name: "thread-roots", sql: migration0004 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -1102,7 +1104,10 @@ function insertReviewComment(sql: SqlStorage, c: ReviewCommentInsert): void {
     .exec(
       "INSERT INTO review_comments (comment_id, number, review_id, author_id, author_owner_id, author_relation, body, " +
         "path, line, side, start_line, start_side, commit_oid, original_commit_oid, original_line, original_start_line, " +
-        "diff_hunk, in_reply_to, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING comment_id",
+        "diff_hunk, in_reply_to, root_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " +
+        // A reply joins its parent's thread (the parent's root, or the parent itself); a root is its own.
+        "COALESCE((SELECT COALESCE(root_id, comment_id) FROM review_comments WHERE comment_id = ?), ?), ?) " +
+        "RETURNING comment_id",
       c.commentId,
       c.number,
       c.reviewId,
@@ -1121,6 +1126,8 @@ function insertReviewComment(sql: SqlStorage, c: ReviewCommentInsert): void {
       c.startLine,
       c.diffHunk,
       c.inReplyTo,
+      c.inReplyTo,
+      c.commentId,
       c.at,
     )
     .toArray();
@@ -1242,19 +1249,18 @@ function outdateComments(
     .toArray();
 }
 
-/** The root of the thread `commentId` is in. */
+/** The root of the thread `commentId` is in: one key read. */
 function selectThreadRoot(
   sql: SqlStorage,
   commentId: number,
 ): number | undefined {
-  return sql
-    .exec<{ root: number }>(
-      "WITH RECURSIVE up(id, parent) AS (SELECT comment_id, in_reply_to FROM review_comments WHERE comment_id = ? " +
-        "UNION ALL SELECT c.comment_id, c.in_reply_to FROM review_comments c JOIN up ON c.comment_id = up.parent) " +
-        "SELECT id AS root FROM up WHERE parent IS NULL",
+  const row = sql
+    .exec<{ root: number | null }>(
+      "SELECT root_id AS root FROM review_comments WHERE comment_id = ?",
       commentId,
     )
-    .toArray()[0]?.root;
+    .toArray()[0];
+  return row?.root ?? undefined;
 }
 
 type ThreadRow = {
@@ -1295,8 +1301,10 @@ function updateThread(
 }
 
 /**
- * One page of a pull's threads, by root, each with its live comments (at most `perThread`). A
- * thread whose comments are all deleted is left out.
+ * One page of a pull's threads, by root, each with its live comments: at most `perThread`, with
+ * `more` when the thread has others. The page also ends early, at a thread boundary, once its
+ * bodies pass `maxBytes` (one thread always fits), so a page is bounded whatever the comments
+ * hold. A thread whose comments are all deleted is left out.
  */
 function selectThreads(
   sql: SqlStorage,
@@ -1305,6 +1313,7 @@ function selectThreads(
   after: number,
   limit: number,
   perThread: number,
+  maxBytes: number,
 ): Repo.Page<Pulls.ReviewThreadVal> {
   const threads = sql
     .exec<ThreadRow>(
@@ -1315,45 +1324,50 @@ function selectThreads(
       limit + 1,
     )
     .toArray();
-  const page = threads.slice(0, limit);
-  const items = page.flatMap((t) => {
-    const comments = sql
+  const items: Pulls.ReviewThreadVal[] = [];
+  let bytes = 0;
+  let last: number | null = null;
+  let cut = threads.length > limit;
+  for (const t of threads.slice(0, limit)) {
+    const rows = sql
       .exec<ReviewCommentRow>(
-        "WITH RECURSIVE down(id) AS (SELECT ? UNION ALL SELECT c.comment_id FROM review_comments c JOIN down ON c.in_reply_to = down.id) " +
-          "SELECT " +
+        "SELECT " +
           COMMENT_COLUMNS +
-          " FROM review_comments WHERE comment_id IN (SELECT id FROM down) AND deleted_at IS NULL " +
-          "ORDER BY comment_id LIMIT ?",
+          " FROM review_comments WHERE root_id = ? AND deleted_at IS NULL ORDER BY comment_id LIMIT ?",
         t.rootId,
-        perThread,
+        perThread + 1,
       )
       .toArray();
+    const comments = rows.slice(0, perThread);
+    const size = comments.reduce(
+      (n, c) => n + c.body.length + c.diffHunk.length,
+      0,
+    );
+    if (items.length > 0 && bytes + size > maxBytes) {
+      cut = true;
+      break;
+    }
+    bytes += size;
+    last = t.rootId;
     const root = selectReviewCommentRow(sql, t.rootId);
-    if (comments.length === 0 || root === undefined) return [];
-    return [
-      {
-        threadId: t.rootId,
-        pull: t.number,
-        path: root.path,
-        resolved:
-          t.resolvedAt === null || t.resolvedById === null
-            ? null
-            : {
-                at: t.resolvedAt,
-                by: actorOf(t.resolvedById, t.resolvedByOwnerId),
-              },
-        outdated: root.line === null,
-        comments: comments.map((row) => fromCommentRow(sql, repoId, row)),
-      },
-    ];
-  });
-  return {
-    items,
-    next:
-      threads.length > limit
-        ? String(page[page.length - 1]?.rootId ?? 0)
-        : null,
-  };
+    if (comments.length === 0 || root === undefined) continue;
+    items.push({
+      threadId: t.rootId,
+      pull: t.number,
+      path: root.path,
+      resolved:
+        t.resolvedAt === null || t.resolvedById === null
+          ? null
+          : {
+              at: t.resolvedAt,
+              by: actorOf(t.resolvedById, t.resolvedByOwnerId),
+            },
+      outdated: root.line === null,
+      comments: comments.map((row) => fromCommentRow(sql, repoId, row)),
+      more: rows.length > perThread,
+    });
+  }
+  return { items, next: cut && last !== null ? String(last) : null };
 }
 
 /** Purge review comments tombstoned before `before`, at most `page`, with their reactions. */

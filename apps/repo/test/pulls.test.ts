@@ -380,6 +380,70 @@ describe("pulls: threads and merging", () => {
     expect(out.elsewhere).toBe(404);
   });
 
+  it("reads a thread by its root, chained replies too, with `more` past the cap, and ends a page past its bytes", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = open(access).number;
+      const big = "x".repeat(1000);
+      // Three threads; the first has a reply to a reply, and 4 comments in all.
+      const roots = [1, 2, 3].map((i) =>
+        PullsOps.commentOnLine(
+          access,
+          owner,
+          n,
+          { path: "a.ts", line: i, body: big },
+          T0 + i,
+        ),
+      );
+      const first = roots[0];
+      if (first === undefined) throw new Error("three roots");
+      let parent = first.commentId;
+      for (let i = 0; i < 3; i++)
+        parent = PullsOps.commentOnLine(
+          access,
+          agent,
+          n,
+          { path: "a.ts", line: 1, body: big, inReplyTo: parent },
+          T0 + 10 + i,
+        ).commentId;
+      const all = PullsSql.selectThreads(sql, 1001, n, 0, 10, 3, 1 << 20);
+      // 3500 bytes: the first thread (3 comments shown) fits, the second would pass it.
+      const tight = PullsSql.selectThreads(sql, 1001, n, 0, 10, 3, 3500);
+      const rest = PullsSql.selectThreads(
+        sql,
+        1001,
+        n,
+        Number(tight.next),
+        10,
+        3,
+        3500,
+      );
+      // One thread over the budget alone still comes: a page is never empty while threads remain.
+      const alone = PullsSql.selectThreads(sql, 1001, n, 0, 10, 3, 10);
+      return {
+        all,
+        tight,
+        rest,
+        alone,
+        root: PullsSql.selectThreadRoot(sql, parent),
+        first: first.commentId,
+      };
+    });
+    expect(out.all.items.map((t) => [t.comments.length, t.more])).toEqual([
+      [3, true],
+      [1, false],
+      [1, false],
+    ]);
+    expect(out.all.next).toBeNull();
+    expect(out.tight.items).toHaveLength(1);
+    expect(out.tight.next).toBe(String(out.first));
+    // The other two fit the budget together: the last page.
+    expect(out.rest.items).toHaveLength(2);
+    expect(out.rest.next).toBeNull();
+    expect(out.alone.items).toHaveLength(1);
+    expect(out.root).toBe(out.first);
+  });
+
   it("resolves a thread, outdates its line on a push, and closes the issue part on merge", async () => {
     const out = await withCollab((access) => {
       const { sql } = access.context;
