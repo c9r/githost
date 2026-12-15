@@ -985,6 +985,8 @@ async function fakeRepo(
   if (pulls !== undefined) return pulls;
   const ci = fakeCi(s);
   if (ci !== undefined) return ci;
+  const hooks = fakeWebhooks(s);
+  if (hooks !== undefined) return hooks;
   const path = s.path.split("?")[0] ?? "";
   // A fork's sync: the pin is level with its parent (itself, for the fake).
   if (s.method === "POST" && path === "/forks/merge-upstream")
@@ -1068,6 +1070,76 @@ async function fakeRepo(
   const issues = fakeIssues(s);
   if (issues !== undefined) return issues;
   return await fakeLog(s, log);
+}
+
+/** A Repo's webhook 1 and its delivery 1, as the Repo answers its admin; any other hook is Not Found. */
+function fakeWebhooks(s: Sent): Answer | undefined {
+  const path = s.path.split("?")[0] ?? "";
+  if (!path.startsWith("/webhooks")) return undefined;
+  const asked: unknown = s.body;
+  const url = field(asked, "url");
+  const hook = {
+    repoId: 501,
+    webhookId: 1,
+    name: "web",
+    active: field(asked, "active") !== false,
+    events: ["push"],
+    config: {
+      url: typeof url === "string" ? url : "https://hooks.example.com/",
+      contentType: field(asked, "contentType") === "form" ? "form" : "json",
+      insecureSsl: false,
+      hasSecret: typeof field(asked, "secret") === "string",
+    },
+    lastResponse: { code: null, status: "unused", message: null },
+    createdAt: 0,
+    updatedAt: 0,
+    version: "1",
+  };
+  const summary = {
+    repoId: 501,
+    deliveryId: 1,
+    guid: "0b1c2d3e-0000-4000-8000-000000000001",
+    webhookId: 1,
+    event: "push",
+    action: null,
+    eventSeq: 6,
+    redelivery: false,
+    statusCode: 200,
+    status: "OK",
+    durationMs: 87,
+    deliveredAt: 0,
+    attempt: 1,
+  };
+  if (path === "/webhooks")
+    return s.method === "POST"
+      ? { status: 201, body: hook }
+      : { status: 200, body: [hook] };
+  if (!path.startsWith("/webhooks/1") || /^\/webhooks\/1\d/.test(path))
+    return NOT_FOUND;
+  if (path === "/webhooks/1")
+    return s.method === "DELETE"
+      ? { status: 204, body: null }
+      : { status: 200, body: hook };
+  if (path === "/webhooks/1/pings") return { status: 204, body: null };
+  if (path === "/webhooks/1/deliveries")
+    return { status: 200, body: { items: [summary], next: "1" } };
+  if (path === "/webhooks/1/deliveries/1")
+    return {
+      status: 200,
+      body: {
+        ...summary,
+        request: {
+          headers: { "x-github-event": "push" },
+          payload: '{"ref":"refs/heads/main"}',
+          cut: null,
+        },
+        response: { headers: {}, payload: "ok", cut: null },
+        redeliverable: true,
+      },
+    };
+  if (path === "/webhooks/1/deliveries/1/attempts")
+    return { status: 202, body: {} };
+  return NOT_FOUND;
 }
 
 /** A Repo's check runs, statuses, protection rules and CI log retention, its writer the person. */

@@ -606,6 +606,103 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/hooks",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The repository's webhooks (hooks:admin; Not Found to anyone else, signed out too): the repository (1), the Repo's GET /webhooks (1) (rest listHooks).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/hooks",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name?: web, config: {url, content_type?, secret?, insecure_ssl?}, events?, active?}: a webhook, pinged when active: rest createHook (≤2). 201 with Location; 422 for a URL that isn't public http(s), a secret past 1,000 characters, events past 100, or past 20 hooks.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/hooks/:hook_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One webhook, its secret masked: rest getHook (≤2). 404 for an id that isn't a positive integer.",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo/hooks/:hook_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{config?, events?, add_events?, remove_events?, active?}: absent fields kept, checked as on create: rest updateHook (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/hooks/:hook_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary: "Delete a webhook and its deliveries: rest deleteHook (≤2). 204.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/hooks/:hook_id/config",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary: "A webhook's config, its secret masked: rest getHookConfig (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo/hooks/:hook_id/config",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{url?, content_type?, secret?, insecure_ssl?}: rest updateHookConfig (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/hooks/:hook_id/pings",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Ping a webhook: rest pingHook (≤2), one queue send in the Repo. 204.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/hooks/:hook_id/deliveries",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A webhook's deliveries newest first, Link's next on the id (per_page ≤ 100): rest listDeliveries (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/hooks/:hook_id/deliveries/:delivery_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One delivery with its request and response: rest getDelivery (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/hooks/:hook_id/deliveries/:delivery_id/attempts",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Redeliver under its guid: rest redeliver (≤2). 202; 422 when its body was cut and its event has gone.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 5,
