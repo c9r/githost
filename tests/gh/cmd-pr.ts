@@ -54,12 +54,11 @@ export default async function pr(t: GhCtx) {
     `/api/v3/repos/${full}/collaborators/${owner.login}`,
     { permission: "pull" },
   );
-  await fern.gh([
-    "api",
-    "-X",
+  await repoAdmin(
+    owner,
     "PATCH",
-    `user/repository_invitations/${String(invited.id)}`,
-  ]);
+    `/api/v3/user/repository_invitations/${String(invited.id)}`,
+  );
   const rest = async <T = unknown>(path: string): Promise<T> =>
     JSON.parse((await gina.gh(["api", path])).stdout) as T;
   const dir = join(tmp, `pr-${name}`);

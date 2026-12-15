@@ -2,7 +2,17 @@
 import type { GhCtx, GhResult } from "./types.ts";
 
 export default async function api(t: GhCtx) {
-  const { R, admin, mkAgent, mkOwnedAgent, owner, ghUser, check, eq } = t;
+  const {
+    R,
+    admin,
+    repoAdmin,
+    mkAgent,
+    mkOwnedAgent,
+    owner,
+    ghUser,
+    check,
+    eq,
+  } = t;
   const expect: GhCtx["expect"] = t.expect; // an assertion function must be called through an annotated name
   const gina = ghUser(await mkAgent("gina"));
   const olga = ghUser(await mkAgent("olga"));
@@ -29,20 +39,20 @@ export default async function api(t: GhCtx) {
     eq(r.stdout.trim().split("\t"), [full, "true", "true"], "repo");
   });
   await check("gh api: --paginate follows Link across pages", async () => {
-    // Two more repositories the agent can see, listed one per page.
-    for (const n of ["p1", "p2"])
-      await admin("POST", "/acceptance/repos", {
-        name: `${name}-${n}`,
-        writers: [gina.agent.name],
-        readers: [],
+    // Three repositories of the owner's, listed one per page.
+    const lister = ghUser(owner);
+    const want = ["p1", "p2", "p3"].map((n) => `${owner.login}/${name}-${n}`);
+    for (const full of want)
+      await repoAdmin(owner, "POST", "/api/v3/user/repos", {
+        name: full.slice(owner.login.length + 1),
+        private: true,
       });
     // The list is the index's, which queues fill after a repository is made.
-    const want = [full, `${full}-p1`, `${full}-p2`];
     const deadline = Date.now() + 30_000;
     let r: GhResult;
     let names: string[];
     do {
-      r = await gina.gh([
+      r = await lister.gh([
         "api",
         "--paginate",
         "user/repos?per_page=1",

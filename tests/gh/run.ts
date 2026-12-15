@@ -314,7 +314,8 @@ async function callAs<T>(
   });
   const text = await r.text();
   if (!r.ok) throw new Error(`${method} ${path} → ${r.status} ${text}`);
-  return JSON.parse(text) as T;
+  // A 204 has no body.
+  return (text === "" ? null : JSON.parse(text)) as T;
 }
 
 // gh's environment is built from an allowlist: nothing of ours reaches it (proxies, git config,
