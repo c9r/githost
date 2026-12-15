@@ -514,6 +514,27 @@ void describe("server rendering", () => {
     const graceCreds = grace.slice(grace.indexOf('id="cred-h"'));
     assert.match(graceCreds, /workstation<\/span> · expires/);
     assert.doesNotMatch(graceCreds, /Manage tokens/);
+    // …and signs grace out everywhere, behind a confirmation that says her agents keep working.
+    assert.match(graceCreds, /href="\/grace\?confirm=cut-off#credentials"/);
+    assert.match(
+      await (await get("/grace?confirm=cut-off")).text(),
+      /This signs grace out everywhere\. grace's agents keep working; revoke them separately\./,
+    );
+    const cut = await fetch(`${base}/grace`, {
+      method: "POST",
+      body: new URLSearchParams({ action: "cut-off" }),
+      headers: {
+        ...as(SESSION),
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      redirect: "manual",
+    });
+    assert.equal(cut.status, 303);
+    assert.match(
+      new URL(cut.headers.get("location")!, base).searchParams.get("done")!,
+      /grace is signed out everywhere: 2 credentials ended/,
+    );
     assert.match(grace, /Repositories<\/dt><dd[^>]*>\d/);
     // The live tail: one account's acts since a tail; none, and the feed says where to start; a
     // tail that isn't one, 400; no such account, 404, after which the feed stops.

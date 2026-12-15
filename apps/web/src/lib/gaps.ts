@@ -254,14 +254,6 @@ export const GAPS = {
     closes:
       "plat-actors (markDeleted takes the deleter; deletedRepos returns it)",
   },
-  "admin-cut-off": {
-    missing:
-      "an administrator's sign-out-everywhere on another person's profile: their tokens and sessions end, their agents keep working",
-    meanwhile:
-      "the administrator sees the person's live tokens there, with nothing to end them",
-    closes:
-      "plat-retire (DELETE /credentials at the person's Account, CredentialClient.endCredentials)",
-  },
   "person-repos": {
     missing:
       "a person's direct grants at other Tenants, for a viewer other than the person: the home doesn't know whether that viewer reads those repositories",

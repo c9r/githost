@@ -48,6 +48,9 @@ export class AccountDomain {
       );
     const runners = await runnerRoutes(this, request.method, path, request);
     if (runners !== undefined) return runners;
+    // An administrator signs a person out everywhere (auth's DELETE /credentials).
+    if (request.method === "DELETE" && path === "/credentials")
+      return json(JSON.stringify({ ended: 2 }));
     const tokens = await tokenRoutes(this, request.method, path, request);
     if (tokens !== undefined) return tokens;
     const agents = await agentRoutes(this, request.method, path, request);
