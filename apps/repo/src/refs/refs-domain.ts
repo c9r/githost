@@ -235,7 +235,19 @@ async function routeKept(
     if (routing.request.method !== "POST") return notAllowed();
     requireService(opened, KEPT_EXPIRE);
     const now = Date.now();
-    const body: unknown = await routing.request.json().catch(() => ({}));
+    // Unreadable is refused, not read as `{}`: here a default expires everything now.
+    const text = await routing.request.text();
+    let body: unknown = {};
+    if (text.trim() !== "")
+      try {
+        body = JSON.parse(text);
+      } catch {
+        throw new HttpError({
+          status: 400,
+          type: "contract",
+          message: "Body must be JSON",
+        });
+      }
     const before = parseKeptExpire(body, now);
     const { context } = access;
     const kept = context.storage.transactionSync(() =>
