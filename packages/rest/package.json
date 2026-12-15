@@ -21,6 +21,7 @@
     "./archived": "./src/archived.ts",
     "./provenance": "./src/provenance.ts",
     "./invitations": "./src/invitations.ts",
+    "./commits": "./src/commits.ts",
     "./record": "./src/record.ts"
   },
   "scripts": {

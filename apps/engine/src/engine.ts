@@ -727,6 +727,8 @@ export interface CodeActions {
   commit: {
     params: { oid: string; hl?: boolean };
     answer: CodeCommit & {
+      /** Kept on a single commit (REST's commit.tree), though lists of commits drop it. */
+      tree: string;
       stats: { additions: number; deletions: number; total: number };
       files: CodeDiffFile[];
       filesTruncated: boolean;
