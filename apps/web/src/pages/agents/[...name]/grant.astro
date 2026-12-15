@@ -178,6 +178,7 @@ const note = flash(Astro.url);
   .gr-perms { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-muted); border-radius: var(--radius); }
   .gr-perms li { display: grid; grid-template-columns: minmax(0, 1fr) 11rem; gap: var(--space-3); align-items: center; padding: var(--space-2) var(--space-3); font-size: var(--text-sm); }
   .gr-perms li + li { border-top: 1px solid var(--border-muted); }
+  .gr-choice > input, .gr-note > :global(svg) { flex: none; }
   .gr-note { display: flex; gap: var(--space-2); margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
   /* What a choice rules out isn't asked for (no script: the radios decide). */
   form:has(input[name="limit"][value="none"]:checked) .gr-some,
