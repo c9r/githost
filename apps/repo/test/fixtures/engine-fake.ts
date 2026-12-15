@@ -1,13 +1,17 @@
 // Engine fakes for the Repo Domain's ports: `noEngine` for tests that never reach the engine (a
 // call fails the test), and `engineAnswering` for those that do, recording each call.
-import type { CodeActions } from "@githost/engine/contract";
+import type {
+  CodeAction,
+  CodeActions,
+  Granted,
+} from "@githost/engine/contract";
 import type * as Engine from "../../src/repo/engine-port.ts";
 
 const unexpected = (what: string): Promise<never> =>
   Promise.reject(new Error("unexpected engine call: " + what));
 
 const noEngine: Engine.Port = {
-  code(action) {
+  code(_granted, action) {
     return unexpected(action);
   },
   listPacks() {
@@ -15,6 +19,9 @@ const noEngine: Engine.Port = {
   },
   deletePacks() {
     return unexpected("deletePacks");
+  },
+  putPack() {
+    return unexpected("putPack");
   },
 };
 
@@ -54,9 +61,8 @@ function enginePacks(
 }
 
 interface EngineCall {
-  readonly action: keyof CodeActions;
+  readonly action: CodeAction;
   readonly params: unknown;
-  readonly purpose: "code" | "push";
 }
 
 /** A fake answering `mergeability` with `answer`, recording calls in `calls`. */
@@ -66,14 +72,16 @@ function engineAnswering(
 ): Engine.Port {
   return {
     ...noEngine,
-    code(action, params, purpose) {
-      calls.push({ action, params, purpose });
+    code<T>(
+      _granted: Granted,
+      action: CodeAction,
+      params: Engine.Params,
+    ): Promise<Engine.Answer<T>> {
+      calls.push({ action, params });
       if (action !== "mergeability")
         return Promise.reject(new Error("unexpected engine call: " + action));
-      // The one action this fake answers: its answer is mergeability's.
-      return Promise.resolve(
-        answer as Engine.Answer<CodeActions[typeof action]["answer"]>,
-      );
+      // The one action this fake answers: the caller's T is mergeability's answer.
+      return Promise.resolve(answer as Engine.Answer<T>);
     },
   };
 }

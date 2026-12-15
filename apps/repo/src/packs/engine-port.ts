@@ -7,9 +7,12 @@ import type {
 } from "@githost/engine/contract";
 import { engineDomain, engineService } from "@githost/engine/client";
 
-/** What RepoService calls the engine for: the git paths' calls. */
+/** What RepoService calls the engine for: the git paths' calls, and /code's streamed reads. */
 interface EnginePort {
-  readonly domain: Pick<EngineDomainClient, "receivePack" | "uploadPack">;
+  readonly domain: Pick<
+    EngineDomainClient,
+    "receivePack" | "uploadPack" | "code"
+  >;
   readonly service: Pick<EngineServiceClient, "concat" | "tmp">;
 }
 

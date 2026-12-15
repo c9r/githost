@@ -2,7 +2,11 @@
 // base, the engine's merge with its pack held as a receive, and every refusal ending that receive
 // (its pack garbage, its reservation released). The world is collab-world's: repository 1001,
 // owned by OWNER, whose pull 1 merges head B into main at A.
-import type { CodeActions } from "@githost/engine/contract";
+import type {
+  CodeAction,
+  CodeActions,
+  Granted,
+} from "@githost/engine/contract";
 import { describe, expect, it } from "vitest";
 import * as MergeActor from "../src/merge/merge-actor.ts";
 import * as MergeOps from "../src/merge/merge-ops.ts";
@@ -41,8 +45,28 @@ const CLEAN: Mergeability = {
 
 interface World {
   readonly access: Repo.ContextAccess;
-  readonly calls: { action: string; params: Record<string, unknown> }[];
+  readonly calls: {
+    action: string;
+    params: Record<string, unknown>;
+    /** The grant's purpose: code for a dry run, push for a merge (it writes the merge's pack). */
+    purpose: unknown;
+  }[];
   readonly tenant: string[];
+}
+
+/** A pack grant's purpose, read from its payload (`v2.<payload>.<signature>`), unverified. */
+function purposeOf(g: Granted): unknown {
+  const payload = g.grant.split(".")[1] ?? "";
+  const json: unknown = JSON.parse(
+    atob(payload.replace(/-/g, "+").replace(/_/g, "/")),
+  );
+  const sub =
+    typeof json === "object" && json !== null && "sub" in json
+      ? json.sub
+      : undefined;
+  return typeof sub === "object" && sub !== null && "purpose" in sub
+    ? sub.purpose
+    : undefined;
 }
 
 /**
@@ -58,9 +82,9 @@ function world(
   const tenant: string[] = [];
   const engine: Engine.Port = {
     ...noEngine,
-    code(action, params) {
-      const p = params as Record<string, unknown>;
-      calls.push({ action, params: p });
+    code<T>(granted: Granted, action: CodeAction, params: Engine.Params) {
+      const p = { ...params };
+      calls.push({ action, params: p, purpose: purposeOf(granted) });
       const answer =
         action === "merge"
           ? merge(p)
@@ -69,9 +93,8 @@ function world(
             : undefined;
       if (answer === undefined)
         return Promise.reject(new Error("unexpected engine call: " + action));
-      return Promise.resolve(
-        answer as Engine.Answer<CodeActions[typeof action]["answer"]>,
-      );
+      // The fake's answers are the engine's JSON for each action, which the caller types.
+      return Promise.resolve(answer as Engine.Answer<T>);
     },
   };
   const { context } = base;
@@ -207,7 +230,10 @@ describe("MergePath", () => {
       merged: true,
     });
     // The gate had no mergeability for (B, A): computed first, then the merge.
-    expect(out.calls.map((c) => c.action)).toEqual(["mergeability", "merge"]);
+    expect(out.calls.map((c) => [c.action, c.purpose])).toEqual([
+      ["mergeability", "code"],
+      ["merge", "push"],
+    ]);
     const params = out.calls[1]?.params;
     expect(params).toMatchObject({
       ours: A,

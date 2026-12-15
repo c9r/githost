@@ -20,6 +20,19 @@ function created(repo: Repo.Val): Outgoing {
   };
 }
 
+/** The repository's facts beyond its name: what a listing shows, and its `updated` and `pushed` orders. */
+function facts(repo: Repo.Val): Outgoing {
+  return {
+    type: "repo/facts",
+    repoId: repo.repoId,
+    description: repo.description,
+    defaultBranch: repo.defaultBranch,
+    parentId: repo.parentId,
+    updatedAt: repo.updatedAt,
+    pushedAt: repo.pushedAt,
+  };
+}
+
 /** An issue or pull request as the Tenant's review index keeps it; removed once it's gone. */
 function review(sql: SqlStorage, repoId: number, number: number): Outgoing {
   const row = IssuesSql.selectRow(sql, number);
@@ -63,7 +76,7 @@ function translate(
   const repoId = repo.repoId;
   switch (event.type) {
     case "repo.created":
-      return [created(repo)];
+      return [created(repo), facts(repo)];
     case "repo.edited": {
       const out: Outgoing[] = [];
       if (
@@ -80,6 +93,7 @@ function translate(
           repoId,
           visibility: repo.visibility,
         });
+      out.push(facts(repo));
       return out;
     }
     // Deleted: out of the listing for the window; restored: listed again as itself (its createdAt,
@@ -87,7 +101,7 @@ function translate(
     case "repo.deleted":
       return [{ type: "repo/deleted", repoId }];
     case "repo.restored":
-      return [created(repo)];
+      return [created(repo), facts(repo)];
     case "repo.purged":
       return [{ type: "repo/removed", repoId }];
     case "repo.transferred":
@@ -108,7 +122,9 @@ function translate(
     (event.subject.kind === "issue" || event.subject.kind === "pull") &&
     Number.isSafeInteger(number) &&
     number > 0;
-  return about ? [feed, review(sql, repoId, number)] : [feed];
+  if (about) return [feed, review(sql, repoId, number)];
+  // A push moves pushedAt, which the Tenant's `pushed` order reads.
+  return event.type === "refs.pushed" ? [feed, facts(repo)] : [feed];
 }
 
-export { created, translate };
+export { created, facts, translate };

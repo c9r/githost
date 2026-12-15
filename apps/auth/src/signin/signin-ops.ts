@@ -9,6 +9,7 @@ import {
   type Reads,
 } from "@githost/directory/d1";
 import { HttpError } from "@githost/lib/http-error";
+import { isUpgrading } from "../error-response.ts";
 import type * as Service from "../service/service.ts";
 import * as SignInD1 from "./signin-d1.ts";
 
@@ -359,6 +360,7 @@ async function link(
     if (inserted.length > 0) return null;
     return owner?.account_id === accountId ? "linked" : "linked_other";
   } catch (error) {
+    if (isUpgrading(error)) throw error;
     if (error instanceof Refused) return "linked_full";
     throw error;
   }
@@ -487,6 +489,7 @@ async function useLink(
       return { refused: "linked_other" };
     return { accountId: link.account_id, linked: inserted.length > 0 };
   } catch (error) {
+    if (isUpgrading(error)) throw error;
     if (error instanceof Refused)
       return { refused: error.reason === "stale" ? "link" : "linked_full" };
     throw error;
@@ -506,6 +509,7 @@ async function claim(
     );
     return true;
   } catch (error) {
+    if (isUpgrading(error)) throw error;
     if (error instanceof Refused) return false;
     throw error;
   }

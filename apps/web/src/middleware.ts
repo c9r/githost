@@ -204,10 +204,14 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       );
     }
   }
-  ctx.locals.services = services(boundEnv, seal, rid, budget, {
-    key: addressKey(ip),
-    over,
-  });
+  ctx.locals.services = services(
+    boundEnv,
+    seal,
+    rid,
+    budget,
+    { key: addressKey(ip), over },
+    bookmarks.header(),
+  );
   // A page still written against the gateway's API isn't served yet (lib/pending-pages.ts).
   if (pendingPage(ctx.routePattern)) {
     const res = await status("/404");
