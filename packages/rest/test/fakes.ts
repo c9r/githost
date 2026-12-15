@@ -401,6 +401,7 @@ function tenantHandler(
       members: p.items,
       next: p.next,
       total: asked.length,
+      cursor: null,
     } satisfies Reach.MembersAnswer;
   }
   if (path === "GET /reach/teams" && id === ORG) {
