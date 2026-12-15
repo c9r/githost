@@ -467,8 +467,8 @@ completes, and never past 24 hours). The runner's own door (`POST /dispatch`, `/
 `GITHOST_RUNNER_SECRET`, which opens nothing in githost. So a job that escaped its sandbox would
 find only its own dispatch's reach.
 
-**In production, the container can be the boundary.** Whether Cloudflare Containers allow
-bubblewrap's user namespaces isn't known yet. The runner's image sets
+**In production, the container can be the boundary.** bubblewrap starts in Cloudflare's Containers
+(seen on githost.ai, 2026-12-15), so each job has that sandbox too. The runner's image sets
 `GITHOST_RUNNER_ISOLATION=container`, so where bubblewrap can't start, the runner still runs jobs,
 with the container as their boundary, and each job's log says so. This is never the native
 runner's fallback: it needs the runner to start as root, and refuses jobs otherwise.
@@ -484,15 +484,16 @@ runner's fallback: it needs the runner to start as root, and refuses jobs otherw
   which passes on two kinds of call: this dispatch's own (`/api/runner/ci/dispatches/<id>/*`), and a
   checkout's fetch (`POST /<owner>/<name>/git-upload-pack`). Anything else there gets a 403 that says
   so, another dispatch's path and a push included.
-- **Each job is a user of its own.** The runner runs as root and starts each job's processes as a
-  user of its own (20000 and up), with the job's directory handed to that user and closed to
-  others. So a job can't read the runner's environment, memory or files: not its door secret and
-  not the dispatch's token. Nor can it read another job's processes, environment or workspace,
-  which also covers their `GITHUB_TOKEN`s and secrets. The data directory lets jobs through to
-  their own directory and lists nothing. **Don't count on this in production yet:** Cloudflare says
-  that in a deployed container every process has root's capabilities, whatever its user. Until it's
-  shown that a job there can't read the dispatch's token, assume that any job of a run could reach
-  all the repository's secrets, not only those its workflow names.
+- **Treat any job as able to read all its repository's secrets,** not only those its workflow names.
+  The runner is root and writes into directories the job owns, following links, so a job that sets
+  out to could have it read or write elsewhere, reach the dispatch's token, and through that the
+  secrets. Where bubblewrap doesn't start there's less still: Cloudflare says that in a deployed
+  container every process has root's capabilities, whatever its user. A pull request from a fork
+  gets no secrets.
+- **Each job is a user of its own,** against accidents. The runner runs as root and starts each job's
+  processes as a user of its own (20000 and up), with the job's directory handed to that user and
+  closed to others. That's meant to keep the runner's environment, memory and files from it, and
+  other jobs' processes and workspaces.
 - **The runner's secret is this dispatch's own.** It is derived from `RUNNER_SECRET`, which no
   container holds, and the dispatch id, so even if read it would open no other dispatch's
   container. githost doesn't take it at all.
@@ -501,8 +502,8 @@ runner's fallback: it needs the runner to start as root, and refuses jobs otherw
   GitHub runner machine.
 - **What a job can do is what its own `GITHUB_TOKEN` allows,** as on GitHub. Logs, artifacts,
   caches and check runs are written by the runner, through the gateway, with the dispatch's
-  token, which jobs can't read. So a job can't write another run's records, or its own run's
-  except through its steps' output.
+  token, which isn't given to jobs. It's good for this dispatch alone, so even a job that took it
+  couldn't write another dispatch's records.
 
 ### Differences from GitHub, in short
 
