@@ -1693,6 +1693,9 @@ await orbit(
       "# Geocoding: the plan\n\nReverse lookups under 120 ms at p95, from every region.\n\n## Radius search\n\nThe nearest named place within a radius. In atlas.\n\n## The antimeridian\n\nA search window that wraps at 180°.\n\n## Cold tiles\n\nWarm the busiest tiles before peak, so the first lookup in a tile is rarely cold.\n",
     [`${geo}/STATUS.md`]:
       "# Geocoding\n\nForward lookups are live at 38 ms p95. Radius search is in review; scout is measuring reverse lookups on staging.\n",
+    // What the project is: its issues folder's README, which the board shows under the project's name.
+    [`${geo}/issues/README.md`]:
+      "# Geocoding\n\nFrom a point to the place a person would name: the nearest street, city and region, fast enough to answer on every request.\n",
     [`${geo}/issues/measure-p95.md`]: ISSUES.measure,
     [`${geo}/issues/radius-search.md`]: ISSUES.radius,
     [`${geo}/issues/antimeridian.md`]: ISSUES.antimeridian,
