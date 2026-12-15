@@ -153,6 +153,7 @@ const PAGES: readonly (readonly [
   ["/orgs/acceptance/invitation", "Invitation to acceptance"],
   ["/settings/tokens", "Tokens"],
   ["/settings/tokens?new=1", "Tokens"],
+  ["/settings/tokens?agents=t3", "Tokens"],
   ["/settings/tokens?for=ada/builder-1", "Tokens for ada/builder-1"],
   ["/orgs/acceptance/agents?new=1", "Acceptance"],
   ["/orgs/acceptance/settings/runners/r2", "Acceptance"],
@@ -659,6 +660,27 @@ void describe("server rendering", () => {
     const res = await fetch(`${base}/repos`, { redirect: "manual" });
     assert.equal(res.status, 303);
     assert.equal(res.headers.get("location"), "/signin?next=%2Frepos");
+  });
+
+  void test("a repository's front pages list who is added directly, with their limits", async (t) => {
+    if (await skipPending(t, "/acceptance/atlas")) return;
+    for (const path of ["/acceptance/atlas", "/acceptance/atlas/tree"]) {
+      const res = await fetch(`${base}${path}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+      assert.equal(res.status, 200, path);
+      const panel =
+        (await res.text()).split('id="access-h"')[1]?.split("</section>")[0] ??
+        "";
+      const text = panel.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+      assert.match(
+        text,
+        /scout.*writer.*limited to branches under feature\/.*changing only docs\//,
+        path,
+      );
+      // ada and grace reach it through the org: they're on People, not here.
+      assert.doesNotMatch(text, /\b(grace|ada)\b/, path);
+    }
   });
 
   void test("signed out, a profile shows what's public, and one with nothing public is not found", async (t) => {
@@ -1419,13 +1441,27 @@ void describe("server rendering", () => {
     assert.equal((await get("/acceptance/atlas/actions/runs/99")).status, 404);
   });
 
-  void test("a repository's search says what isn't searchable yet", async () => {
-    const page = await (
-      await fetch(`${base}/acceptance/atlas/search?q=parse&type=commits`, {
-        headers: { cookie: `githost_session=${SESSION}` },
-      })
-    ).text();
-    assert.match(page, /Searching commits isn(?:'|&#39;)t available yet/);
+  void test("a repository's Commits search shows the commits that match, and says why a query can't be read", async () => {
+    const search = async (q: string) => {
+      const res = await fetch(
+        `${base}/acceptance/atlas/search?${new URLSearchParams({ q, type: "commits" })}`,
+        { headers: { cookie: `githost_session=${SESSION}` } },
+      );
+      assert.equal(res.status, 200, q);
+      return res.text();
+    };
+    const page = await search("parse");
+    // The commit's subject, linked to it, and who committed it.
+    assert.match(
+      page,
+      /href="\/acceptance\/atlas\/commit\/[0-9a-f]{40}"[^>]*>Add parse\(\)<\/a>/,
+    );
+    assert.match(page, /Ada Lovelace committed/);
+    assert.doesNotMatch(await search("zzqqxx"), /Add parse\(\)/);
+    assert.match(
+      await search("merge:maybe"),
+      /can(?:'|&#39;)t read merge:maybe as a commit search qualifier/,
+    );
   });
 
   void test("a repository's Code search shows its index's matches, and says why a query can't be read", async () => {
@@ -3184,6 +3220,99 @@ void describe("server rendering", () => {
     assert.match(
       await missing.text(),
       /No repository named acceptance\/nowhere/,
+    );
+    // A token that manages an organization's agents, with no end, is read back whole before it's made.
+    assert.match(form, /value="never"[^>]*>No expiration</);
+    assert.match(
+      form,
+      /<option value="acceptance"[^>]*>Write, for acceptance</,
+    );
+    const enroll = {
+      action: "create",
+      name: "enroll-hosts",
+      access: "fine-grained",
+      "perm-contents": "write",
+      "perm-metadata": "read",
+      repositories: "selected",
+      repos: "acceptance/atlas",
+      org: "acceptance",
+      expires: "never",
+    };
+    const check = await (await post("/settings/tokens", enroll)).text();
+    assert.doesNotMatch(check, /ghp_/);
+    const shown = (
+      check.split('id="check-h"')[1]?.split("</section>")[0] ?? ""
+    ).replace(/<[^>]+>/g, " ");
+    assert.match(
+      shown,
+      /acceptance[\s\S]*acceptance\/atlas[\s\S]*Contents: write[\s\S]*Metadata: read[\s\S]*Never\./,
+    );
+    // Change goes back to the form with everything as it was.
+    const back = await (
+      await post("/settings/tokens", { ...enroll, action: "edit" })
+    ).text();
+    assert.match(back, /value="enroll-hosts"/);
+    assert.match(back, /value="never" selected/);
+    assert.match(back, /<option value="acceptance" selected/);
+    assert.match(back, /acceptance\/atlas<\/textarea>/);
+    const enrolled = await post("/settings/tokens", {
+      ...enroll,
+      checked: "1",
+    });
+    assert.match(await enrolled.text(), /ghp_tokenonce/);
+    // An organization she doesn't own, and a full-access token with no end, are the form's errors.
+    assert.match(
+      await (
+        await post("/settings/tokens", { ...enroll, org: "elsewhere" })
+      ).text(),
+      /own an organization named elsewhere/,
+    );
+    assert.match(
+      await (
+        await post("/settings/tokens", {
+          ...enroll,
+          access: "full",
+        })
+      ).text(),
+      /A full-access token always ends/,
+    );
+    // The list says which organization's agents it manages. Revoking it counts the agents it made
+    // that still work, leaves them by default, and says what else to look at if it leaked.
+    assert.match(mine, /Agents: write for acceptance/);
+    assert.match(mine, /Never expires/);
+    const asks = await (
+      await get("/settings/tokens?confirm=revoke&id=t3")
+    ).text();
+    assert.match(asks, /It made 1 agent that(?:'|&#39;)s still working/);
+    assert.match(asks, /name="agents" value="keep" checked/);
+    assert.match(
+      asks,
+      /your agents, your runners and the people given access[\s\S]*href="\/docs\/using\/access#if-a-token-leaks"/,
+    );
+    const choose = await post("/settings/tokens", {
+      action: "revoke",
+      id: "t3",
+      agents: "choose",
+    });
+    assert.match(choose.headers.get("location") ?? "", /agents=t3/);
+    const theirs = await (await get("/settings/tokens?agents=t3")).text();
+    const rows = theirs.split('id="agents-h"')[1]?.split("</section>")[0] ?? "";
+    assert.match(rows, /acceptance\/scout/);
+    assert.match(rows, /type="checkbox"[^>]* disabled/);
+    assert.doesNotMatch(rows, / checked/);
+    const none = await post("/settings/tokens", {
+      action: "revoke-agents",
+      id: "t3",
+    });
+    assert.match(none.headers.get("location") ?? "", /failed=Choose/);
+    const gone = await post("/settings/tokens", {
+      action: "revoke-agents",
+      id: "t3",
+      agent: String(2 ** 40 + 2),
+    });
+    assert.match(
+      gone.headers.get("location") ?? "",
+      /done=1\+agent\+is\+revoked/,
     );
     const revoked = await post("/settings/tokens", {
       action: "revoke",

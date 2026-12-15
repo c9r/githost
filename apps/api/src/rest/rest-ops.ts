@@ -155,7 +155,10 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
  * v3 router did (auth/can.ts fineGrainedWrite): its repositories and permissions describe
  * repositories, so a write that isn't a repository's is refused 403 unless it opts in. Creating a
  * repository does with every repository and administration: write (GitHub's rule; the Domain's
- * creator.ts checks it again); the caller's own inbox does. A new route is refused by default.
+ * creator.ts checks it again); the caller's own inbox does. Managing an organization's agents does
+ * for a token with its "agents: write", which auth checks against the agent. GraphQL is decided by its
+ * operation, not its path: each names a repository, whose Domain decides, but createRepository, which
+ * takes refuseNarrowCreate as REST's does (graphql-ops.ts). A new route is refused by default.
  */
 function refuseFineGrainedWrite(
   request: Request,
@@ -168,24 +171,44 @@ function refuseFineGrainedWrite(
   const path = url.pathname;
   if (/^\/api\/v3\/(repos|repositories)\//.test(path)) return;
   if (/^\/api\/v3\/notifications(\/|$)/.test(path)) return;
+  if (path === "/api/graphql") return;
+  if (
+    token.agentsOrg !== null &&
+    (request.method === "POST"
+      ? /^\/api\/v3\/orgs\/[^/]+\/agents\/?$/.test(path) ||
+        /^\/api\/v3\/agents\/[^/]+\/[^/]+\/(revoke|token)\/?$/.test(path)
+      : request.method === "PUT" &&
+        /^\/api\/v3\/agents\/[^/]+\/[^/]+\/grant\/?$/.test(path))
+  )
+    return;
   if (
     request.method === "POST" &&
     /^\/api\/v3\/(user|orgs\/[^/]+)\/repos\/?$/.test(path)
   ) {
-    if (token.repos === "all" && token.scopes.administration === "write")
-      return;
-    throw new HttpError({
-      status: 403,
-      type: "forbidden",
-      message:
-        'fine-grained tokens can\'t create repositories without repositories "all" and administration: write; use a session or a full-access token',
-    });
+    refuseNarrowCreate(principal);
+    return;
   }
   throw new HttpError({
     status: 403,
     type: "forbidden",
     message:
       "fine-grained tokens can't change accounts or organizations; use a session or a full-access token",
+  });
+}
+
+/** 403 for a fine-grained token that can't create a repository: it needs every one, and administration: write. */
+function refuseNarrowCreate(principal: Principal): void {
+  const token = principal.token;
+  if (
+    token === null ||
+    (token.repos === "all" && token.scopes.administration === "write")
+  )
+    return;
+  throw new HttpError({
+    status: 403,
+    type: "forbidden",
+    message:
+      'fine-grained tokens can\'t create repositories without repositories "all" and administration: write; use a session or a full-access token',
   });
 }
 
@@ -481,6 +504,7 @@ export {
   depsFor,
   depsOf,
   originOf,
+  refuseNarrowCreate,
   getOrg,
   getOrgMember,
   getOrgMembers,

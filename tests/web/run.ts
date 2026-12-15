@@ -1438,12 +1438,70 @@ try {
           { auth: `Bearer ${ada.token}`, body: { permission: "push" } },
         );
         const assigned = heard("Warm the cache");
-        await api("POST", `/api/v3/repos/${repo.full_name}/issues`, {
+        const issues = `/api/v3/repos/${repo.full_name}/issues`;
+        const asked = Date.now();
+        const warm = await api<{ number: number }>("POST", issues, {
           auth: `Bearer ${ada.token}`,
           body: { title: "Warm the cache", assignees: [agent.login] },
         });
         const line = await assigned;
+        const took = Date.now() - asked;
         expect(line.includes("assigned to you"), `no reason: ${line}`);
+        // An agent with nothing else to do is waiting for this.
+        expect(took < 10_000, `the assignment took ${String(took)} ms`);
+        console.log(
+          `INFO an assignment reached the session in ${String(took)} ms`,
+        );
+        // Acknowledged but never opened (it may read the file with git), then commented on with no
+        // mention: it still hears, and hears how many.
+        const comments = heard("Warm the cache");
+        for (const body of ["Start with the index.", "Then the packs."])
+          await api("POST", `${issues}/${String(warm.number)}/comments`, {
+            auth: `Bearer ${ada.token}`,
+            body: { body },
+          });
+        const talk = await comments;
+        expect(talk.includes("2 comments"), `not what changed: ${talk}`);
+        const after = heard("Warm the cache");
+        await api("POST", `${issues}/${String(warm.number)}/comments`, {
+          auth: `Bearer ${ada.token}`,
+          body: { body: "And log it." },
+        });
+        const more = await after;
+        expect(more.includes("1 comment"), `not only what's new: ${more}`);
+        // Asked to look now, over REST, by its name.
+        const asksNow = heard("Warm the cache");
+        const now = await api<{ reach?: unknown }>(
+          "POST",
+          `${issues}/${String(warm.number)}/comments`,
+          {
+            auth: `Bearer ${ada.token}`,
+            body: {
+              body: `@${agent.login}, stop: the index moved.`,
+              reach: { [agent.login]: "now" },
+            },
+          },
+        );
+        expect(
+          JSON.stringify(now.reach) ===
+            JSON.stringify([{ agent: agent.login, act: "now" }]),
+          `the comment doesn't say whom it asked: ${JSON.stringify(now.reach)}`,
+        );
+        const look = await asksNow;
+        expect(
+          look.includes("asked you to look now"),
+          `not asked to look now: ${look}`,
+        );
+        // Taken back before it settled: never heard of.
+        const mistake = await api<{ number: number }>("POST", issues, {
+          auth: `Bearer ${ada.token}`,
+          body: { title: "Wrong one", assignees: [agent.login] },
+        });
+        await api("PATCH", `${issues}/${String(mistake.number)}`, {
+          auth: `Bearer ${ada.token}`,
+          body: { assignees: [] },
+        });
+        await new Promise((done) => setTimeout(done, 5_000));
         // Acknowledged: nothing is left to offer.
         const left = await s.client.callTool({
           name: "take_delivery",
@@ -2555,6 +2613,8 @@ try {
       const r = await b.get("/acceptance/atlas/settings/branches/main");
       expect(r.status === 200, `rule page: status ${r.status}`);
       for (const t of [
+        "How a change lands",
+        "A pull request with 1 approval",
         "Required checks",
         "githost runs it",
         "Add a required check",
@@ -5888,10 +5948,7 @@ try {
       expect(
         /Part of\s*<a href="\/acceptance\/brd\/issues\/launch\/issues\/goal\.md"[^>]*>Ship the docs<\/a>/.test(
           kid.html,
-        ) &&
-          />gone\.md<\/code>\s*<span[^>]*>\(not found\)/.test(
-            stray.html,
-          ),
+        ) && />gone\.md<\/code>\s*<span[^>]*>\(not found\)/.test(stray.html),
         "a child names the issue it's part of; a parent that isn't there reads as written, not found",
       );
       const gv = await audit(issue, g.html);
@@ -6156,9 +6213,10 @@ try {
         "someone signed out gets no Convert to issue",
       );
       // As the form posts it: with the blob the page showed, which the page refuses to do without.
-      const base = /<form[^>]*class="convert"[^>]*>[\s\S]*?name="base" value="([0-9a-f]+)"/.exec(
-        r.html,
-      )?.[1];
+      const base =
+        /<form[^>]*class="convert"[^>]*>[\s\S]*?name="base" value="([0-9a-f]+)"/.exec(
+          r.html,
+        )?.[1];
       expect(base !== undefined, "the form carries the blob the page showed");
       const made = await b.post(page, {
         action: "promote",
@@ -6755,7 +6813,7 @@ try {
       );
       const confirm = await b.get(`${at}?confirm=revoke`);
       expect(
-        confirm.html.includes("Yes, revoke access"),
+        confirm.html.includes("Revoke ada-keys</"),
         "no confirmation step",
       );
       const v = await audit(`${at}?confirm=revoke`, confirm.html);
@@ -7078,7 +7136,7 @@ try {
         wasPlan.status === 301 && wasPlan.location === "/settings/billing?x=1",
         `/settings/plan, where Billing was: ${wasPlan.status} ${wasPlan.location}`,
       );
-      const made = await b.post("/settings/tokens", {
+      const asked = {
         action: "create",
         name: "e2e-reader",
         expires: "30",
@@ -7086,7 +7144,17 @@ try {
         repos: "acceptance/atlas",
         "perm-contents": "read",
         "perm-metadata": "read",
-      });
+      };
+      // `b` signed in with a token, which makes no other; ada signed in through the provider does.
+      const byToken = await b.post("/settings/tokens", asked);
+      expect(
+        !/id="new-token"/.test(byToken.html),
+        "a session a token opened made a token",
+      );
+      const made = await browser(adaClaimed.session).post(
+        "/settings/tokens",
+        asked,
+      );
       expect(
         made.status === 200,
         `create: ${made.status} ${made.location ?? ""}`,
@@ -7207,7 +7275,8 @@ try {
         expires: "7",
       });
       expect(
-        shown(again.html) === "" && again.html.includes("identity provider"),
+        shown(again.html) === "" &&
+          again.html.includes("You signed in with a token"),
         "a session a token opened made a full-access token, or doesn't say why not",
       );
       const crossed = await fetch(BASE + page, {
@@ -7249,6 +7318,235 @@ try {
         (await as(full, "/api/v3/user")).status === 401,
         "the revoked full-access token still works",
       );
+    },
+  );
+
+  await check(
+    "agents: write: a fine-grained token from a signed-in session makes an org's agent inside itself, gives it a role, replaces its token and revokes it; nothing wider, no person, no restore; revoking the token leaves its agent working and listed",
+    async () => {
+      const as = async (
+        token: string,
+        method: string,
+        path: string,
+        body?: unknown,
+      ): Promise<{ status: number; body: Record<string, unknown> }> => {
+        const r = await fetch(BASE + path, {
+          method,
+          headers: {
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+        const text = await r.text();
+        const json: unknown =
+          text.startsWith("{") || text.startsWith("[") ? JSON.parse(text) : {};
+        return { status: r.status, body: { ...Object(json) } };
+      };
+      const is = (
+        what: string,
+        got: { status: number; body: unknown },
+        status: number,
+      ): void =>
+        expect(
+          got.status === status,
+          `${what}: ${got.status}, not ${status}: ${JSON.stringify(got.body)}`,
+        );
+      const org = "e2e-enroll";
+      const { token: full, session } = adaClaimed;
+      is(
+        "the org",
+        await as(full, "POST", "/api/orgs", { login: org, owners: ["ada"] }),
+        201,
+      );
+      for (const name of ["plans", "other"])
+        is(
+          name,
+          await as(full, "POST", `/api/v3/orgs/${org}/repos`, {
+            name,
+            private: true,
+          }),
+          201,
+        );
+      is(
+        "a person",
+        await as(full, "POST", "/api/v3/admin/users", { login: "e2e-person" }),
+        201,
+      );
+      const limits = {
+        permissions: {
+          contents: "write",
+          issues: "write",
+          pull_requests: "write",
+          metadata: "read",
+          checks: "read",
+          actions: "read",
+        },
+        repositories: [`${org}/plans`],
+      };
+      const asked = {
+        name: "enroll",
+        ...limits,
+        organization: { login: org, permissions: { agents: "write" } },
+        expires_at: null,
+      };
+      const tokens = "/api/v3/user/tokens";
+      is("made by a token", await as(full, "POST", tokens, asked), 403);
+      const made = await as(session, "POST", tokens, asked);
+      is("made signed in", made, 201);
+      const enroll = String(made.body["token"]);
+      expect(made.body["expires_at"] === null, "it ends");
+
+      const agents = `/api/v3/orgs/${org}/agents`;
+      is("no grant", await as(enroll, "POST", agents, { name: "worker" }), 422);
+      is(
+        "a wider grant",
+        await as(enroll, "POST", agents, {
+          name: "worker",
+          grant: { ...limits, repositories: [`${org}/plans`, `${org}/other`] },
+        }),
+        422,
+      );
+      const worker = await as(enroll, "POST", agents, {
+        name: "worker",
+        grant: limits,
+      });
+      is("the agent", worker, 201);
+      const first = String(worker.body["token"]);
+
+      const plans = `/api/v3/repos/${org}/plans`;
+      const seat = `${plans}/collaborators/${org}%2Fworker`;
+      is("before a role", await as(first, "GET", plans), 404);
+      is("admin", await as(enroll, "PUT", seat, { permission: "admin" }), 403);
+      is(
+        "a role for a person",
+        await as(enroll, "PUT", `${plans}/collaborators/e2e-person`, {
+          permission: "pull",
+        }),
+        403,
+      );
+      const role = await as(enroll, "PUT", seat, { permission: "maintain" });
+      expect(role.status < 300, `the role: ${role.status}`);
+      is("with it", await as(first, "GET", plans), 200);
+      is(
+        "outside its grant",
+        await as(first, "GET", `/api/v3/repos/${org}/other`),
+        404,
+      );
+
+      const at = `/api/v3/agents/${org}/worker`;
+      const replaced = await as(enroll, "POST", `${at}/token`);
+      is("replaced", replaced, 201);
+      const second = String(replaced.body["token"]);
+      is("the old token", await as(first, "GET", plans), 401);
+      is("the new token", await as(second, "GET", plans), 200);
+
+      // An agent with no grant is out of its reach, whoever made it.
+      is(
+        "made by the owner",
+        await as(full, "POST", agents, { name: "unlimited" }),
+        201,
+      );
+      const unlimited = `/api/v3/agents/${org}/unlimited`;
+      is("not its token", await as(enroll, "POST", `${unlimited}/token`), 403);
+      is("nor its end", await as(enroll, "POST", `${unlimited}/revoke`), 403);
+
+      is("revoked", await as(enroll, "POST", `${at}/revoke`), 200);
+      is("it's out", await as(second, "GET", plans), 401);
+      is("no new token", await as(enroll, "POST", `${at}/token`), 409);
+      is("no restore", await as(enroll, "POST", `${at}/restore`), 403);
+      const kept = await as(enroll, "POST", agents, {
+        name: "kept",
+        grant: limits,
+      });
+      is("another", kept, 201);
+
+      const id = String(made.body["id"]);
+      is("its end", await as(full, "DELETE", `${tokens}/${id}`), 204);
+      is("ended", await as(enroll, "POST", agents, { name: "late" }), 401);
+      is(
+        "its agent goes on",
+        await as(String(kept.body["token"]), "GET", "/api/v3/user"),
+        200,
+      );
+      const listed = await as(full, "GET", `${tokens}/${id}/agents`);
+      is("its agents", listed, 200);
+      const logins = JSON.stringify(listed.body);
+      expect(
+        logins.includes(`"${org}/worker"`) &&
+          logins.includes(`"${org}/kept"`) &&
+          !logins.includes(`"${org}/unlimited"`),
+        `its agents: ${logins}`,
+      );
+
+      // The same on Settings → Tokens, as its owner does it: read back before it's made, never
+      // ending, and once it's revoked, the agents it made listed to revoke.
+      const me = browser(session);
+      const page = "/settings/tokens";
+      const form = {
+        action: "create",
+        access: "fine-grained",
+        name: "enroll-page",
+        expires: "never",
+        repositories: "selected",
+        repos: `${org}/plans`,
+        org,
+        ...Object.fromEntries(
+          Object.entries(limits.permissions).map(([k, v]) => [`perm-${k}`, v]),
+        ),
+      };
+      const check = await me.post(page, form);
+      expect(
+        check.html.includes('id="check-h"') && !check.html.includes("ghp_"),
+        `not read back first: ${check.status}`,
+      );
+      let v = await audit(`${page} (check)`, check.html);
+      expect(v.length === 0, v.join("\n    "));
+      const shown = await me.post(page, { ...form, checked: "1" });
+      const byPage =
+        /id="new-token"[^>]*value="([^"]+)"/.exec(shown.html)?.[1] ?? "";
+      expect(byPage.startsWith("ghp_"), `no token: ${shown.status}`);
+      const paged = await as(byPage, "POST", agents, {
+        name: "paged",
+        grant: limits,
+      });
+      is("made with the page's token", paged, 201);
+      const row = (await me.get(page)).html.split(">enroll-page<")[1] ?? "";
+      const pageId = /confirm=revoke&amp;id=([^"&]+)/.exec(row)?.[1] ?? "";
+      const asks = `${page}?confirm=revoke&id=${pageId}`;
+      const confirm = await me.get(asks);
+      expect(
+        /It made 1 agent/.test(confirm.html) &&
+          confirm.html.includes("/docs/using/access#if-a-token-leaks"),
+        "revoking it doesn't say what it made, or what to look at",
+      );
+      v = await audit(asks, confirm.html);
+      expect(v.length === 0, v.join("\n    "));
+      const ended = await me.post(page, {
+        action: "revoke",
+        id: pageId,
+        agents: "choose",
+      });
+      const list = await me.get(ended.location ?? "");
+      const agentId = /name="agent" value="(\d+)"/.exec(list.html)?.[1] ?? "";
+      expect(
+        list.html.includes(`${org}/paged`) && agentId !== "",
+        `its agents aren't listed: ${ended.status} ${ended.location ?? ""}`,
+      );
+      v = await audit(ended.location ?? "", list.html);
+      expect(v.length === 0, v.join("\n    "));
+      const pagedToken = String(paged.body["token"]);
+      is("left working", await as(pagedToken, "GET", "/api/v3/user"), 200);
+      const cut = await me.post(page, {
+        action: "revoke-agents",
+        id: pageId,
+        agent: agentId,
+      });
+      expect(
+        (cut.location ?? "").includes("done=1+agent"),
+        `revoking it: ${cut.status} ${cut.location ?? ""}`,
+      );
+      is("then revoked", await as(pagedToken, "GET", "/api/v3/user"), 401);
     },
   );
 
@@ -7449,6 +7747,19 @@ try {
         rowOf((await b.get(page)).html).includes("Read"),
         "the role didn't change to Read",
       );
+      // The Access panel beside the files lists who is added directly.
+      for (const at of ["/ada/e2e-new", "/ada/e2e-new/tree"]) {
+        const side = await b.get(at);
+        const panel =
+          side.html.split('id="access-h"')[1]?.split("</section>")[0] ?? "";
+        expect(
+          />(ada\/)?ada-bot</.test(panel) && panel.includes("reader"),
+          `${at}: the Access panel doesn't list ada-bot as a reader: ${panel
+            .replace(/<[^>]+>/g, " ")
+            .replace(/\s+/g, " ")
+            .slice(0, 300)}`,
+        );
+      }
       const c = await b.get(`${page}?confirm=remove&login=ada%2Fada-bot`);
       expect(c.html.includes("Yes, remove access"), "no confirmation");
       const rm = await b.post(page, { action: "remove", login: "ada/ada-bot" });
@@ -8225,7 +8536,6 @@ try {
         "/notifications",
         "/repos",
         "/new",
-        "/ada",
       ]) {
         const r = await out.get(path);
         expect(

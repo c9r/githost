@@ -23,6 +23,8 @@ export interface Person {
   sources: PersonSource[];
   /** A direct grant's ref patterns; undefined for every ref. */
   refs: string[] | undefined;
+  /** A direct grant's folders and files; undefined for every path. */
+  paths?: string[] | undefined;
 }
 export type GroupKey = "admin" | "write" | "read";
 export interface PeopleGroup {

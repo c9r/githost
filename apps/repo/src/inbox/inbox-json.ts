@@ -173,7 +173,8 @@ function slotStateOf(v: unknown): Inbox.SlotState | undefined {
 }
 
 const EDITED_FIELDS = ["title", "body", "labels", "milestone"] as const;
-const STATES = ["open", "closed", "decided"] as const;
+const STATES = ["open", "closed", "decided", "merged"] as const;
+const VERDICTS = ["approved", "changes_requested", "commented"] as const;
 
 function changeOf(v: unknown): Inbox.Change | undefined {
   if (!isObject(v)) return undefined;
@@ -182,6 +183,7 @@ function changeOf(v: unknown): Inbox.Change | undefined {
     case "assigned":
     case "review_requested":
     case "asked":
+    case "draft":
     case "next":
       return on === undefined ? undefined : { kind: v.kind, on };
     case "comments":
@@ -201,6 +203,10 @@ function changeOf(v: unknown): Inbox.Change | undefined {
     case "state": {
       const to = oneOf(STATES, v.to);
       return to === undefined ? undefined : { kind: "state", to };
+    }
+    case "reviewed": {
+      const verdict = oneOf(VERDICTS, v.verdict);
+      return verdict === undefined ? undefined : { kind: "reviewed", verdict };
     }
     case "head": {
       const commits = optional(v.commits, isInt);
@@ -289,6 +295,10 @@ function nullable<T>(
   return value === undefined ? { ok: false } : { ok: true, value };
 }
 
+const REACH: readonly Inbox.ReachChoice[] = ["now", "send"];
+const reachOf = (v: unknown): Inbox.ReachChoice | undefined =>
+  REACH.find((r) => r === v);
+
 /** `POST /deliver`'s body, or a message naming what doesn't fit. */
 function deliveryOf(body: Json): Inbox.Delivery | string {
   if (!isStr(body.event) || body.event === "" || body.event.length > 512)
@@ -310,6 +320,8 @@ function deliveryOf(body: Json): Inbox.Delivery | string {
   if (!watch.ok) return "watch must be a WatchMatch or null";
   const state = nullable(body.state, slotStateOf);
   if (!state.ok) return "state must be a SlotState or null";
+  const reach = nullable(body.reach, reachOf);
+  if (!reach.ok) return 'reach must be "now", "send" or null';
   if (typeof body.look !== "boolean" || typeof body.admin !== "boolean")
     return "look and admin must be booleans";
   return {
@@ -324,6 +336,7 @@ function deliveryOf(body: Json): Inbox.Delivery | string {
     state: state.value,
     look: body.look,
     admin: body.admin,
+    reach: reach.value,
     at: body.at,
   };
 }
@@ -380,6 +393,7 @@ export {
   isSubjectType,
   netChangeOf,
   parseText,
+  reachOf,
   repoRefOf,
   slotStateOf,
   stored,

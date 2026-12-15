@@ -53,9 +53,18 @@ interface AgentsGrantView {
   readonly version: number;
 }
 
-/** PUT /grant: replace the agent's grant. Only narrowing is taken; a wider grant is 422, naming the excess. */
+/** PUT /grant: replace the agent's grant, wider or narrower. */
 interface AgentsGrantBody {
+  /** Null: no grant, the agent's whole reach. */
+  readonly grant: AgentsGrant | null;
+  /** The version this was decided on: 409 when it has changed. Null: a restored agent's first grant. */
+  readonly version: number | null;
+}
+
+/** POST /tree/narrow: the creator's grant, and its version. */
+interface TreeNarrowBody {
   readonly grant: AgentsGrant;
+  readonly version: number;
 }
 
 /** POST /agents: a new agent of the owner this object is, made by the caller. */
@@ -64,7 +73,10 @@ interface AgentsCreateBody {
   readonly name: string;
   /** Its display name; null: the name. */
   readonly displayName: string | null;
-  /** Micro-dollars allotted from the creator's budget when the creator is an agent; null: none. */
+  /**
+   * What it may spend, in micro-dollars; null: no limit of its own. Out of its creator's headroom when
+   * an agent makes it (required when that agent has a budget).
+   */
   readonly budget: number | null;
   /** Its grant: required when an agent creates it (no wider than its own), optional for a person. */
   readonly grant: AgentsGrant | null;
@@ -73,6 +85,8 @@ interface AgentsCreateBody {
 /** POST /agents' answer: the agent, and its first token, shown once. */
 interface AgentsCreated {
   readonly agent: AgentsKey;
+  /** Who made it, up to the root: its creator first. */
+  readonly chain: readonly number[];
   readonly token: Credential.TokenCreated;
 }
 
@@ -231,6 +245,34 @@ interface TreeAdopted {
 /** POST /tree/children, at the creator's object. */
 interface TreeChildBody {
   readonly childId: number;
+  /** The creator's personal token that made it, recorded with it; null: none did (or it moved). */
+  readonly tokenId: string | null;
+  /** One moving up from the agent that made it, which retired: that agent, and what it allotted it. */
+  readonly moved?:
+    | { readonly from: number; readonly allotted: number }
+    | undefined;
+  /** The creator's grant version the child's grant was checked against (TreeMaking); absent: none was. */
+  readonly grantVersion?: number | undefined;
+  /** It moved here and now answers to this account, which tells it its grant; nothing else is recorded. */
+  readonly arrived?: true | undefined;
+}
+
+/**
+ * POST /tree/making, at the agent making another, before the child's Account exists: `childId`, the
+ * grant it's to have and the budget it's to have out of the maker's (micro-dollars; null: none).
+ */
+interface TreeMakingBody {
+  readonly childId: number;
+  readonly grant: AgentsGrant;
+  readonly budget: number | null;
+}
+
+/** POST /tree/making's answer: what the child is constructed with. */
+interface TreeMaking {
+  /** The child's chain: the maker first, up to the root. */
+  readonly chain: readonly number[];
+  /** The maker's grant version the child's grant was checked against. */
+  readonly grantVersion: number;
 }
 
 /**
@@ -252,6 +294,12 @@ interface TreeListedMarked {
 
 /** POST /restore's answer: the agent, and its new token, shown once. */
 interface TreeRestored {
+  readonly agent: AgentsKey;
+  readonly token: Credential.TokenCreated;
+}
+
+/** POST /tokens/replace's answer: the agent, and the one token it now has, shown once. */
+interface AgentsReplaced {
   readonly agent: AgentsKey;
   readonly token: Credential.TokenCreated;
 }
@@ -441,8 +489,12 @@ export type {
   TreeCreatorBody as CreatorBody,
   TreeAdopted as Adopted,
   TreeChildBody as ChildBody,
+  TreeMakingBody as MakingBody,
+  TreeMaking as Making,
+  TreeNarrowBody as NarrowBody,
   TreeRevoked as Revoked,
   TreeRestored as Restored,
+  AgentsReplaced as Replaced,
   TreeListedMark as ListedMark,
   TreeRechainBody as RechainBody,
   TreeListedMarked as ListedMarked,

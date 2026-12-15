@@ -28,7 +28,7 @@ import {
   type SourceFile,
 } from "./directory-writers.ts";
 import { configReach, configReachProblems } from "./config-reach.ts";
-import { ISSUERS, makeKeys } from "./keys.ts";
+import { ISSUERS, keyFor, makeKeys } from "./keys.ts";
 import {
   LOCAL_ORIGIN,
   secretProblems,
@@ -519,9 +519,21 @@ void it("fresh rings start at k1, but the data ring at c1, as CI secrets' envelo
   strictEqual(firstKid(keys.service.repo), "k1");
 });
 
+void it("every secret a Worker requires is one a deploy makes", () => {
+  // engine's RUNNER_SECRET wasn't, and CI couldn't start on githost.ai (2026-12-15).
+  const keys = makeKeys();
+  for (const w of WORKERS)
+    for (const s of RESOURCES[w.role]("production").required)
+      ok(
+        (keyFor(keys, w.role, s) ?? "") !== "",
+        `${w.role}: nothing makes ${s}`,
+      );
+});
+
 void it("an instance's secrets are refused for a half set or no set at all", () => {
   const auth = RESOURCES.auth("production");
-  const has = (...s: string[]): string[] => secretProblems(auth, new Set(s));
+  const has = (...s: string[]): string[] =>
+    secretProblems(auth, new Set([...auth.required, ...s]));
   // githost.ai: GitHub and Google, no OIDC. A self-hoster: OIDC alone.
   deepStrictEqual(
     has(

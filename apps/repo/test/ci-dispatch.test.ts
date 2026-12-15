@@ -138,6 +138,9 @@ async function world(): Promise<World> {
                 role: q.chain.some((id) => w.roles.get(id) === null)
                   ? null
                   : (w.roles.get(q.accountId) ?? null),
+                inside:
+                  w.roles.get(q.accountId) != null &&
+                  q.chain.every((id) => w.roles.get(id) !== null),
                 epoch: 1,
                 refs: [],
                 paths: [],
@@ -358,7 +361,7 @@ describe("dispatchFor", () => {
     subject: { kind: "ref" as const, id: String(payload.ref) },
     payload,
   });
-  it("makes a push of a branch or tag, and nothing for a deletion, other refs or the merge queue", () => {
+  it("makes a push of a branch or tag, and nothing for a deletion, other refs or the merge queue's own (groupBuilt starts those)", () => {
     expect(
       CiDispatchOps.dispatchFor(
         event({ ref: "refs/heads/main", old: A, new: B }),
@@ -965,7 +968,7 @@ const eventTypes = (w: World) =>
   runInDurableObject(w.stub, (_i: RepoDomain, state: DurableObjectState) =>
     state.storage.sql
       .exec<{ type: string }>(
-        "SELECT type FROM repo_events WHERE type LIKE 'runs.%' OR type LIKE 'jobs.%' OR type LIKE 'suites.%' OR type = 'checks.completed' ORDER BY seq",
+        "SELECT type FROM repo_events WHERE type LIKE 'runs.%' OR type LIKE 'jobs.%' OR type LIKE 'suites.%' OR type LIKE 'checks.%' ORDER BY seq",
       )
       .toArray()
       .map((r) => r.type),
@@ -1148,6 +1151,11 @@ describe("a job's reports", () => {
       conclusion: "failure",
     });
     expect(await eventTypes(w)).toEqual([
+      "runs.requested",
+      "jobs.queued",
+      "checks.created",
+      "jobs.queued",
+      "checks.created",
       "jobs.in_progress",
       "runs.in_progress",
       "jobs.in_progress",
@@ -1376,6 +1384,154 @@ const JOBS = [
   { key: "test", name: "test", needs: ["build"] },
   { key: "lint", name: "lint" },
 ];
+
+describe("a merge queue group's CI", () => {
+  const ref = "refs/heads/gh-readonly-queue/main/pr-1-" + A;
+  /** The queue's transaction, over the group's ref at B (or gone). */
+  const queue = (w: World, at: string | null) =>
+    runInDurableObject(w.stub, (_i: RepoDomain, state: DurableObjectState) => {
+      const { sql } = state.storage;
+      state.storage.transactionSync(() => {
+        if (at === null) {
+          sql.exec("DELETE FROM refs WHERE name = ?", ref);
+          CiDispatchOps.groupGone(sql, ref, Date.now());
+          return;
+        }
+        sql.exec("INSERT INTO refs (name, oid) VALUES (?, ?)", ref, at);
+        CiDispatchOps.groupBuilt(
+          sql,
+          { ref, head: at, baseRef: "refs/heads/main", baseSha: A },
+          person,
+          Date.now(),
+        );
+      });
+    });
+  const register = async (w: World, id: string, workflowPath: string) => {
+    const seal = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "dispatch", repoId: w.repoId, dispatch: id },
+    });
+    const made = await w.stub.fetch(
+      "https://repo/ci/dispatches/" + id + "/runs",
+      {
+        method: "POST",
+        headers: { authorization: "Bearer " + seal },
+        body: JSON.stringify({
+          workflowPath,
+          workflowName: "CI",
+          jobs: [{ key: "build", name: "build" }],
+        }),
+      },
+    );
+    return { status: made.status, seal, made };
+  };
+
+  it("starts push and merge_group workflows, and once the group is gone nothing of it starts or goes on", async () => {
+    const w = await world();
+    w.files = [
+      { path: ".github/workflows/ci.yml", content: "on: push" },
+      { path: ".github/workflows/other.yml", content: "on: push" },
+      { path: ".github/workflows/group.yml", content: "on: merge_group" },
+      {
+        path: ".github/workflows/main.yml",
+        content: "on: {push: {branches: [main]}}",
+      },
+    ];
+    await queue(w, B);
+    expect(await queued(w)).toHaveLength(1);
+    await step(w);
+    expect(w.sent.map((d) => [d.event, d.ref, d.sha, d.mergeGroup])).toEqual([
+      ["push", ref, B, undefined],
+      ["merge_group", ref, B, { baseRef: "refs/heads/main", baseSha: A }],
+    ]);
+    const runs = () =>
+      runInDurableObject(w.stub, (_i: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{
+            path: string;
+            status: string;
+            conclusion: string | null;
+            cancel: number;
+          }>(
+            "SELECT f.path, r.status, r.conclusion, r.cancel_requested AS cancel FROM ci_runs r " +
+              "JOIN ci_workflows f ON f.workflow_id = r.workflow_id ORDER BY f.path",
+          )
+          .toArray(),
+      );
+    expect((await runs()).map((r) => [r.path, r.status])).toEqual([
+      [".github/workflows/ci.yml", "queued"],
+      [".github/workflows/group.yml", "queued"],
+      [".github/workflows/other.yml", "queued"],
+    ]);
+    const [push, group] = w.sent;
+    if (push === undefined || group === undefined) throw new Error("not sent");
+    // One of the push's two workflows is registered, and starts, when the group goes.
+    const ci = await register(w, push.dispatchId, ".github/workflows/ci.yml");
+    expect(ci.status).toBe(201);
+    const run = await ci.made.json<Dispatch.Registered>();
+    const job = run.jobs[0]?.jobId ?? 0;
+    const going = { status: "in_progress" };
+    expect(
+      await (await report(w, push.dispatchId, job, going, ci.seal)).json(),
+    ).toMatchObject({ cancel: false });
+
+    await queue(w, null);
+    expect((await rows(w)).map((r) => r.state)).toEqual(["sent", "cancelled"]);
+    expect(await runs()).toEqual([
+      {
+        path: ".github/workflows/ci.yml",
+        status: "in_progress",
+        conclusion: null,
+        cancel: 1,
+      },
+      ...["group", "other"].map((name) => ({
+        path: ".github/workflows/" + name + ".yml",
+        status: "completed",
+        conclusion: "cancelled",
+        cancel: 0,
+      })),
+    ]);
+    expect(
+      await (await report(w, push.dispatchId, job, going, ci.seal)).json(),
+    ).toEqual({ cancel: true });
+    for (const [id, path] of [
+      [push.dispatchId, ".github/workflows/other.yml"],
+      [group.dispatchId, ".github/workflows/group.yml"],
+    ] as const)
+      expect((await register(w, id, path)).status, path).toBe(404);
+    // The runner reports what it couldn't register: the cancelled workflow gets no failed run.
+    const failed = await w.stub.fetch(
+      "https://repo/ci/dispatches/" + push.dispatchId + "/failed",
+      {
+        method: "POST",
+        headers: { authorization: "Bearer " + ci.seal },
+        body: JSON.stringify({
+          workflow: ".github/workflows/other.yml",
+          reason: "its group is gone",
+        }),
+      },
+    );
+    expect(await failed.json()).toEqual({ failed: 0 });
+    expect((await runs()).map((r) => r.conclusion)).toEqual([
+      null,
+      "cancelled",
+      "cancelled",
+    ]);
+  });
+
+  it("sends no runner for a group that went before it was sent", async () => {
+    const w = await world();
+    await queue(w, B);
+    await queue(w, null);
+    await step(w);
+    expect(w.sent).toEqual([]);
+    expect((await rows(w)).map((r) => r.state)).toEqual([
+      "cancelled",
+      "cancelled",
+    ]);
+  });
+});
 
 /** A job's state in the run's latest attempt, by key. */
 const jobsOf = (w: World, runId: number) =>
@@ -1713,8 +1869,17 @@ describe("run control", () => {
     expect(sent?.workflow).toBe(".github/workflows/ci.yml");
     expect(sent?.sha).toBe(A);
     expect(sent?.actor).toBe("acme");
+    const before = (await eventTypes(w)).length;
     const reg2 = await registerAs(w, asked.dispatchId, JOBS);
     expect(reg2).toMatchObject({ runId: reg.runId, attempt: 2 });
+    // The attempt is asked for, and its two jobs queued: lint, carried over, isn't.
+    expect((await eventTypes(w)).slice(before)).toEqual([
+      "runs.requested",
+      "jobs.queued",
+      "checks.created",
+      "jobs.queued",
+      "checks.created",
+    ]);
     const run2 = await runState(w, reg.runId);
     expect(run2).toMatchObject({
       attempt: 2,
@@ -2067,6 +2232,7 @@ describe("job logs", () => {
           chain: [],
           token: null,
           grantVersion: null,
+          credential: { kind: "signed-in" },
           session: null,
         },
       }));
@@ -2563,6 +2729,7 @@ describe("a fork's runs", () => {
       CiControlOps.approve(a, acting(person), reg.runId, Date.now()),
     );
     expect(approved).toMatchObject({ runId: reg.runId, attempt: 2 });
+    expect(await eventTypes(w)).toEqual(["runs.requested", "runs.approved"]);
     expect(await runState(w, reg.runId)).toMatchObject({
       approved: { by: person },
     });
@@ -2722,6 +2889,7 @@ describe("the dependency cache", () => {
         chain: [],
         token: null,
         grantVersion: null,
+        credential: { kind: "signed-in" },
         session: null,
       },
     }));
@@ -2920,6 +3088,7 @@ describe("artifacts", () => {
         chain: [],
         token: null,
         grantVersion: null,
+        credential: { kind: "signed-in" },
         session: null,
       },
     });
@@ -3281,6 +3450,8 @@ describe("a dispatch's runs, queued before any runner takes it", () => {
       ".github/workflows/docs.yml",
       ".github/workflows/lint.yml",
     ]);
+    // Not announced yet: the runner may not start one of them (docs), which then goes unseen.
+    expect(await eventTypes(w)).toEqual([]);
     const runs = await allRuns(w);
     expect(runs).toHaveLength(3);
     for (const r of runs)
@@ -3401,6 +3572,16 @@ describe("a dispatch's runs, queued before any runner takes it", () => {
       expect(await placeholders(w)).toEqual([]);
       expect(await allRuns(w), how).toMatchObject([
         { status: "completed", conclusion: "failure" },
+      ]);
+      // No runner registered it, yet its webhooks tell the whole story.
+      expect(await eventTypes(w), how).toEqual([
+        "runs.requested",
+        "jobs.queued",
+        "checks.created",
+        "jobs.completed",
+        "checks.completed",
+        "runs.completed",
+        "suites.completed",
       ]);
     }
   });

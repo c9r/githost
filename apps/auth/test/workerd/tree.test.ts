@@ -791,6 +791,7 @@ describe("an organization's agent's tokens", () => {
       repositories: "all",
       refs: null,
       paths: null,
+      agentsOrg: null,
       expires: { kind: "default" },
     });
     expect(full.status).toBe(403);
@@ -801,6 +802,7 @@ describe("an organization's agent's tokens", () => {
       repositories: "all",
       refs: null,
       paths: null,
+      agentsOrg: null,
       expires: { kind: "default" },
     });
     expect(token.status).toBe(201);
@@ -812,6 +814,7 @@ describe("an organization's agent's tokens", () => {
       repositories: "all",
       refs: null,
       paths: null,
+      agentsOrg: null,
       expires: { kind: "never" },
     });
     expect(lasting.status).toBe(201);
@@ -903,6 +906,7 @@ describe("a member who left an organization", () => {
       repositories: "all",
       refs: null,
       paths: null,
+      agentsOrg: null,
       expires: { kind: "default" },
     };
     const mintAs = async (as: "person" | "stranger"): Promise<string> => {

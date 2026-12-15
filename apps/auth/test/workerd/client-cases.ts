@@ -260,6 +260,22 @@ const CREDENTIAL_CASES: Readonly<Record<keyof typeof CredentialF, Case>> = {
     call: (sent) =>
       CALLS["POST /tokens/full"](CredentialF.aFullTokenMakesNoFullToken, sent),
   },
+  theAgentsATokenMade: {
+    f: CredentialF.theAgentsATokenMade,
+    call: (sent) =>
+      CALLS["GET /tokens/:tokenId/agents"](
+        CredentialF.theAgentsATokenMade,
+        sent,
+      ),
+  },
+  authRecordsAnAgentUnderAToken: {
+    f: CredentialF.authRecordsAnAgentUnderAToken,
+    call: (sent) =>
+      CALLS["POST /tokens/:tokenId/agents"](
+        CredentialF.authRecordsAnAgentUnderAToken,
+        sent,
+      ),
+  },
   anAgentSPersonOwnerRevokesTheAgentSToken: {
     f: CredentialF.anAgentSPersonOwnerRevokesTheAgentSToken,
     call: (sent) =>
@@ -523,9 +539,9 @@ const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
     f: AgentsF.narrowGrant,
     call: (sent) => CALLS["PUT /grant"](AgentsF.narrowGrant, sent),
   },
-  widenGrant: {
-    f: AgentsF.widenGrant,
-    call: (sent) => CALLS["PUT /grant"](AgentsF.widenGrant, sent),
+  staleGrant: {
+    f: AgentsF.staleGrant,
+    call: (sent) => CALLS["PUT /grant"](AgentsF.staleGrant, sent),
   },
   create: {
     f: AgentsF.create,
@@ -551,9 +567,21 @@ const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
     f: AgentsF.retire,
     call: (sent) => CALLS["POST /retire"](AgentsF.retire, sent),
   },
+  replaceTokens: {
+    f: AgentsF.replaceTokens,
+    call: (sent) => CALLS["POST /tokens/replace"](AgentsF.replaceTokens, sent),
+  },
   child: {
     f: AgentsF.child,
     call: (sent) => CALLS["POST /tree/children"](AgentsF.child, sent),
+  },
+  narrow: {
+    f: AgentsF.narrow,
+    call: (sent) => CALLS["POST /tree/narrow"](AgentsF.narrow, sent),
+  },
+  making: {
+    f: AgentsF.making,
+    call: (sent) => CALLS["POST /tree/making"](AgentsF.making, sent),
   },
   rechain: {
     f: AgentsF.rechain,

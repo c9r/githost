@@ -33,6 +33,7 @@ pub fn link_from_owner(cfg: &Cfg, repo: &str, key: &str) -> Res<bool> {
     let from = objects_dir(cfg, owner).join("pack");
     let to = objects_dir(cfg, repo).join("pack");
     std::fs::create_dir_all(&to)?;
+    let _files = crate::pack_files();
     // .pack before .idx, so a reader never sees an index without its pack.
     for ext in ["pack", "idx"] {
         let f = format!("pack-{name}.{ext}");
@@ -44,7 +45,7 @@ pub fn link_from_owner(cfg: &Cfg, repo: &str, key: &str) -> Res<bool> {
     }
     let m = marker(cfg, repo, key);
     std::fs::create_dir_all(m.parent().ok_or("bad marker")?)?;
-    std::fs::write(m, name)?;
+    crate::write_marker(cfg, repo, &m, name)?;
     Ok(true)
 }
 
@@ -108,6 +109,9 @@ pub fn adopt(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Value> {
     }
     upload(cfg, &r.key, &path)?;
     let o = index_into(cfg, repo, &mut BufReader::with_capacity(1 << 20, std::fs::File::open(&path)?))?;
+    if let Some(i) = &o.index_path {
+        crate::ranged::store_index(cfg, &r.key, i);
+    }
     record(cfg, repo, &r.key, &o)?;
     let idx = gix_pack::index::File::at(o.index_path.as_ref().ok_or("no index path")?, gix::hash::Kind::Sha1)?;
     let target = odb(cfg, repo)?;

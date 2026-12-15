@@ -38,6 +38,7 @@ function user(who: Who): Principal {
     owner: null,
     chain: [],
     token: null,
+    credential: { kind: "signed-in" },
     session: null,
     grantVersion: null,
   };
@@ -700,6 +701,7 @@ describe("the merged reads", () => {
           waitingOn: { kind: "reviewers", accounts: [A.member] },
           failingRequired: [],
           failingUrls: [],
+          checks: null,
           additions: 1,
           deletions: 0,
           changedFiles: 1,
@@ -895,6 +897,42 @@ describe("the merged reads", () => {
     expect(after.events.map((e) => [e.tenantId, e.at])).toEqual([
       [A.member, 500],
     ]);
+    // A public repository whose Tenant is none of the reader's sources, and for a stranger: theirs
+    // from where it lives, and its tail. A private one shows neither of them anything.
+    const inNotesBy = async (
+      claim: string,
+      q: string,
+    ): Promise<[number, number][]> => {
+      const res = await service("GET", "/reads/events?" + q, claim);
+      expect(res.status).toBe(200);
+      const a = await res.json<Reads.EventsAnswer>();
+      return a.events.map((e) => [e.tenantId, e.at]);
+    };
+    const outside = await readsClaim("person");
+    const nobody = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: { kind: "service", purpose: "reads", anonymous: true },
+    });
+    const all = [
+      [A.member, 500],
+      [A.member, 400],
+      [A.member, 200],
+    ];
+    expect(await inNotesBy(outside, "repoId=601")).toEqual(all);
+    expect(await inNotesBy(nobody, "repoId=601")).toEqual(all);
+    expect(
+      await inNotesBy(
+        outside,
+        "repoId=601&after=" + encodeURIComponent(inNotes.tail ?? ""),
+      ),
+    ).toEqual([
+      [A.member, 400],
+      [A.member, 500],
+    ]);
+    expect(await inNotesBy(nobody, "repoId=" + String(REPOS.orgRepo))).toEqual(
+      [],
+    );
     expect(
       (
         await service(

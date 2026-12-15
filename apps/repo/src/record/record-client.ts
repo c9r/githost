@@ -22,6 +22,16 @@ async function readRecord(
   ).json<Record_.Summary>();
 }
 
+/** `GET /record/transcripts`: how sessions with a goal here keep their transcripts (auth's). */
+async function readTranscripts(
+  access: CollabAccess,
+  repoId: number,
+): Promise<Record_.Transcripts> {
+  return (
+    await callRepo(access, repoId, "GET", "/record/transcripts")
+  ).json<Record_.Transcripts>();
+}
+
 /** `GET /record/projects`: the projects at and below `under`, a page after `after`. */
 async function listProjects(
   access: CollabAccess,
@@ -386,6 +396,7 @@ async function deleteCommentFile(
 export type { WireReach };
 export {
   readRecord,
+  readTranscripts,
   listProjects,
   createProject,
   listRecordFiles,

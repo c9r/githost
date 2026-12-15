@@ -101,6 +101,7 @@ function fakes(
           calls.push(`role ${String(q.accountId)}`);
           return {
             role: roles.get(q.accountId) ?? null,
+            inside: (roles.get(q.accountId) ?? null) !== null,
             epoch: 1,
             refs: [...scoped]
               .filter(([id]) => id === q.accountId)
@@ -200,6 +201,7 @@ const user = (id: number): Principal => ({
   chain: [],
   token: null,
   grantVersion: null,
+  credential: { kind: "signed-in" },
   session: null,
 });
 
@@ -800,7 +802,8 @@ describe("an API client's reads over HTTP", () => {
     expect(
       (await call(stub, null, "GET", "/pulls/1/view?checks_cursor=x")).status,
     ).toBe(400);
-    // A token that reads pull requests but not checks: the view, without the rollup.
+    // A token that reads pull requests but not checks: the rollup while anyone may see it, not once
+    // the repository is private.
     const seal = await testSeal({
       iss: "auth",
       key: TEST_KEYS.authPrivate,
@@ -812,15 +815,24 @@ describe("an API client's reads over HTTP", () => {
           repos: "all",
           refs: null,
           paths: null,
+          expiresAt: null,
+          agentsOrg: null,
         },
       },
     });
-    const scoped = await stub.fetch("https://repo/pulls/1/view", {
-      headers: { Authorization: "Bearer " + seal },
-    });
-    expect(scoped.status).toBe(200);
-    expect((await scoped.json<Pulls.View>()).rollup).toBeNull();
+    const scoped = async (): Promise<Pulls.View> => {
+      const res = await stub.fetch("https://repo/pulls/1/view", {
+        headers: { Authorization: "Bearer " + seal },
+      });
+      expect(res.status).toBe(200);
+      return await res.json<Pulls.View>();
+    };
+    expect((await scoped()).rollup).not.toBeNull();
     expect((await call(stub, null, "GET", "/pulls/9/view")).status).toBe(404);
+    expect(
+      (await call(stub, OWNER, "PATCH", "/", { visibility: "private" })).status,
+    ).toBe(200);
+    expect((await scoped()).rollup).toBeNull();
   });
 });
 
@@ -844,7 +856,15 @@ describe("reach over HTTP", () => {
         key: TEST_KEYS.authPrivate,
         sub: {
           ...user(OWNER),
-          token: { id: "t1", scopes, repos: "all", refs: null, paths: null },
+          token: {
+            id: "t1",
+            scopes,
+            repos: "all",
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            agentsOrg: null,
+          },
         },
       });
       const res = await stub.fetch("https://repo" + path, {
@@ -1359,6 +1379,7 @@ describe("the collab fixtures, replayed against the Domain", () => {
       chain: [],
       token: null,
       grantVersion: owner === null ? null : 0,
+      credential: { kind: "signed-in" },
       session: null,
     };
     return {

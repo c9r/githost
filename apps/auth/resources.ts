@@ -121,6 +121,7 @@ export const resources: ResourcesOf = (mode) => ({
     "STRIPE_SECRET_KEY",
     "STRIPE_WEBHOOK_SECRET",
   ],
+  required: ["PRINCIPAL_KEYS", "SERVICE_KEYS", "AUTH_SEAL_KEYS"],
   choices: [SIGN_IN],
   // Its route and consumer table's largest bound (src/routes.ts).
   subrequests: maxSubrequests(),

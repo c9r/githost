@@ -220,6 +220,20 @@ class AccountDomain extends DurableObject<Env> {
           access,
           params["tokenId"] ?? "",
         );
+      case "GET /tokens/:tokenId/agents":
+        return CredentialDomain.getTokenAgents(
+          access,
+          params["tokenId"] ?? "",
+          url.searchParams,
+        );
+      case "POST /tokens/:tokenId/agents":
+        return await CredentialDomain.postTokenAgent(
+          access,
+          params["tokenId"] ?? "",
+          request,
+        );
+      case "POST /tokens/replace":
+        return await AgentsDomain.postTokensReplace(access);
       case "POST /tokens/made-by":
         return await CredentialDomain.postTokensMadeBy(access, request);
       case "POST /agents/member-left":
@@ -263,10 +277,16 @@ class AccountDomain extends DurableObject<Env> {
         return await TreeDomain.postChild(access, request);
       case "DELETE /tree/children/:id":
         return TreeDomain.deleteChild(access, params["id"] ?? "");
+      case "POST /tree/narrow":
+        return await TreeDomain.postNarrow(access, request);
+      case "POST /tree/making":
+        return await TreeDomain.postMaking(access, request);
+      case "DELETE /tree/making/:id":
+        return TreeDomain.deleteMaking(access, params["id"] ?? "");
       case "PUT /agents/listed":
         return await AgentsDomain.putListed(access, request);
       case "GET /grant":
-        return AgentsDomain.getGrant(access);
+        return await AgentsDomain.getGrant(access);
       case "PUT /grant":
         return await AgentsDomain.putGrant(access, request);
       case "POST /runners":
@@ -472,6 +492,7 @@ class AccountDomain extends DurableObject<Env> {
         creatorId: body.creatorId,
         chain: body.chain,
       });
+      if (body.budget !== undefined && body.budget !== null)
       // Its home keeps its chain: who may read its pages there is auth's tree, not a caller's word.
       StreamOps.record(
         context,

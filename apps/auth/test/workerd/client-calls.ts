@@ -136,6 +136,27 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.createFullToken(access, ref, f.body);
   },
+  "GET /tokens/:tokenId/agents": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.listTokenAgents(access, ref, arg(f, 0), {
+      after: null,
+      limit: 30,
+    });
+  },
+  "POST /tokens/:tokenId/agents": (
+    f: Fixture<Credential.TokenAgentBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.addTokenAgent(access, ref, arg(f, 0), f.body);
+  },
+  "POST /tokens/replace": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.replaceAgentTokens(access, ref);
+  },
   "DELETE /credentials": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -313,6 +334,27 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return AgentsClient.addChild(access, ref, f.body);
+  },
+  "POST /tree/making": (
+    f: Fixture<Agents.MakingBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.startMaking(access, ref, f.body);
+  },
+  "POST /tree/narrow": (
+    f: Fixture<Agents.NarrowBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.narrowAgent(access, ref, f.body);
+  },
+  "DELETE /tree/making/:id": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.cancelMaking(access, ref, arg(f, 0));
   },
   "POST /tree/rechain": (
     f: Fixture<Agents.RechainBody, unknown>,

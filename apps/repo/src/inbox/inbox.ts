@@ -117,7 +117,15 @@ type Change =
       readonly kind: "edited";
       readonly field: "title" | "body" | "labels" | "milestone";
     }
-  | { readonly kind: "state"; readonly to: "open" | "closed" | "decided" }
+  | {
+      readonly kind: "state";
+      readonly to: "open" | "closed" | "decided" | "merged";
+    }
+  | { readonly kind: "draft"; readonly on: boolean }
+  | {
+      readonly kind: "reviewed";
+      readonly verdict: "approved" | "changes_requested" | "commented";
+    }
   | { readonly kind: "asked"; readonly on: boolean }
   | { readonly kind: "feedback" }
   | {
@@ -176,8 +184,16 @@ interface Delivery {
   readonly look: boolean;
   /** The recipient reads the repository as a site administrator. */
   readonly admin: boolean;
+  /** How the comment that mentions the recipient asked to be heard; absent or null: no choice. */
+  readonly reach?: ReachChoice | null | undefined;
   readonly at: number;
 }
+
+/**
+ * How a mentioned agent hears a comment, as the Repo judged it (issues-reach.ts): `now` interrupts
+ * or wakes it; `send` waits for its next pause and never wakes it.
+ */
+type ReachChoice = "now" | "send";
 
 /**
  * Who's asking (design/inbox.md): the line's actor as the agent whose Inbox this is sees them. The
@@ -216,6 +232,8 @@ interface Thread {
   readonly role: Role | null;
   readonly retiredMentionId: number | null;
   readonly watch: WatchMatch | null;
+  /** How its unread change asked to be heard: `now` if any part did, `send` if every part did. */
+  readonly reach: ReachChoice | null;
   /** Null once read. */
   readonly change: NetChange | null;
   /** A message's whole text. */
@@ -492,7 +510,7 @@ type WakeMessage =
       readonly agentId: number;
       /** ≤ 100 ids. */
       readonly authors: readonly number[];
-      /** The authors who can write where they asked (≤ 20 ids): who's asking, for the consumer. */
+      /** Who asked it to look now, and can write there as it can (≤ 20 ids): each may wake it. */
       readonly writers: readonly number[];
       readonly reasons: readonly string[];
       readonly at: number;
@@ -581,6 +599,7 @@ export type {
   Relation,
   SubjectType,
   Subject,
+  ReachChoice,
   Reason,
   WatchMatch,
   SlotState,

@@ -41,7 +41,7 @@ async function getGrant(
   return response.json<Agents.GrantView>();
 }
 
-/** `PUT /grant`: narrow the agent's grant; answers once its home Tenant has the new version. */
+/** `PUT /grant`: set the agent's grant, wider or narrower, on the version read (409 `grant-changed`); answers once its home Tenant has the new version. */
 async function setGrant(
   access: Client.AccountAccess,
   ref: Account.Ref,
@@ -147,6 +147,21 @@ async function restoreAgent(
   return response.json<Agents.Restored>();
 }
 
+/** `POST /tokens/replace`: one new token in place of every one the agent had, shown once. */
+async function replaceAgentTokens(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Agents.Replaced> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/tokens/replace",
+    null,
+  );
+  return response.json<Agents.Replaced>();
+}
+
 /** `POST /retire`: retire an agent; the hand-back runs after. */
 async function retireAgent(
   access: Client.AccountAccess,
@@ -191,6 +206,48 @@ async function addChild(
   body: Agents.ChildBody,
 ): Promise<void> {
   await Client.callAccount(access, ref, "POST", "/tree/children", {
+    json: body,
+  });
+}
+
+/** `POST /tree/making`: the agent making a child checks and records it (auth `tree`). */
+async function startMaking(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Agents.MakingBody,
+): Promise<Agents.Making> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/tree/making",
+    { json: body },
+  );
+  return response.json<Agents.Making>();
+}
+
+/** `DELETE /tree/making/:id`: a child that wasn't made after all (auth `tree`). */
+async function cancelMaking(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  childId: string,
+): Promise<void> {
+  await Client.callAccount(
+    access,
+    ref,
+    "DELETE",
+    "/tree/making/" + segment(childId),
+    null,
+  );
+}
+
+/** `POST /tree/narrow`: a creator's narrower grant reaches the child (auth `tree`, for the creator). */
+async function narrowAgent(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Agents.NarrowBody,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/tree/narrow", {
     json: body,
   });
 }
@@ -244,10 +301,14 @@ export {
   listAgents,
   revokeAccount,
   markAgentListed,
+  narrowAgent,
   rechainAgent,
+  replaceAgentTokens,
   restoreAgent,
   retireAgent,
   setCreator,
   addChild,
+  startMaking,
+  cancelMaking,
   dropChild,
 };

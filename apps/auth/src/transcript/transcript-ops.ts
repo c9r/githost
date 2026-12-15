@@ -21,8 +21,10 @@
 // transcript is still due. So a transcript holds about bytes / SMALL parts however long its
 // session runs (2,064 at the very most: see MAX_PARTS), and an append past MAX_PARTS is refused.
 //
-// Not ported: a goal repository's `transcripts:` config (its keepDays): every transcript is kept
-// TRANSCRIPT_DAYS.
+// How long is the goal repository's to say (`transcripts:`, `transcripts_days:` in its
+// .githost/config), read once as the session starts (session-ops.ts keptDays) and kept with it
+// (begin): a later change is for later sessions, and deletes nothing already kept. Off (0 days),
+// every append is refused as closed, whatever the runner sends.
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -45,6 +47,20 @@ const invalid = (message: string): HttpError =>
   new HttpError({ status: 422, type: "invalid", message });
 
 /** A byte offset from the query: a whole number, `fallback` when absent. */
+/** A new session's transcript is kept `days`: 0 none, null the default. In the start's transaction. */
+function begin(
+  context: Account.Context,
+  session: string,
+  days: number | null,
+): void {
+  if (days !== null)
+    TranscriptSql.insertKept(
+      context.sql,
+      { accountId: context.entity.accountId, session },
+      days,
+    );
+}
+
 /** Where bytes cut from a longer text end whole: before a last character left unfinished. */
 function charEnd(bytes: Uint8Array): number {
   let i = bytes.length;
@@ -569,10 +585,12 @@ async function mergeParts(context: Account.Context): Promise<void> {
 
 export {
   appendTranscript,
+  begin,
   checkTranscript,
   mergeParts,
   parseCheckBody,
   readTranscript,
   retain,
   scheduleAfterChange,
+  transcriptOf,
 };

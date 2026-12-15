@@ -11,6 +11,7 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Notify from "./notify.ts";
 import * as NotifyRecipients from "./notify-recipients.ts";
+import * as NotifyState from "./notify-state.ts";
 
 /** The item an event is about: an issue's or pull request's number, from its subject or payload. */
 function itemNumber(event: Events.Val): number | null {
@@ -26,11 +27,21 @@ function itemNumber(event: Events.Val): number | null {
   return typeof n === "number" ? n : null;
 }
 
-/** The account an event names (assigned, or asked to review), if it's one. */
+/** The account an event names (assigned or asked to review, or no longer), if it's one. */
 function namedOf(event: Events.Val): number | null {
   const p = event.payload;
-  const n = event.type.endsWith(".assigned") ? p.assignee : p.reviewer;
+  const n = event.type.endsWith("assigned") ? p.assignee : p.reviewer;
   return typeof n === "number" ? n : null;
+}
+
+/** Whom an event's text mentions; for an edit, only whom it newly names (its payload's `named`). */
+function mentionsOf(event: Events.Val): readonly number[] {
+  if (event.type !== "issues.edited" && event.type !== "pulls.edited")
+    return event.mentions ?? [];
+  const named = event.payload.named;
+  if (!Array.isArray(named)) return [];
+  const items: readonly unknown[] = named;
+  return items.filter((id) => typeof id === "number");
 }
 
 const TOLD_REASONS: readonly Inbox.Reason[] = [
@@ -42,27 +53,51 @@ const TOLD_REASONS: readonly Inbox.Reason[] = [
   "comment",
   "decision",
   "state_change",
+  "goal_closed",
+  "next",
 ];
 
 /** Whom an event tells by name: its payload's `tell`, `[{accountId, reason}]`, as far as it reads. */
 /** The most accounts one event's `tell` reaches; the rest are dropped. */
 const TELL_MAX = 20;
 
-function toldOf(
+/** Whom an event tells by name, and how a comment that mentions them asked to be heard. */
+interface Told {
+  readonly accountId: number;
+  readonly reason: Inbox.Reason;
+  readonly reach: Inbox.ReachChoice | null;
+}
+
+const reachOf = (v: unknown): Inbox.ReachChoice | null =>
+  v === "now" || v === "send" ? v : null;
+
+/**
+ * How `accountId` was asked to hear an event's text: its payload's judged choices (issues-reach.ts),
+ * which name only those it mentions.
+ */
+function choiceFor(
   event: Events.Val,
-): { readonly accountId: number; readonly reason: Inbox.Reason }[] {
+  accountId: number,
+): Inbox.ReachChoice | null {
+  const reach = event.payload.reach;
+  return typeof reach === "object" && reach !== null
+    ? reachOf(Reflect.get(reach, String(accountId)))
+    : null;
+}
+
+function toldOf(event: Events.Val): Told[] {
   const tell = event.payload.tell;
   if (!Array.isArray(tell)) return [];
   // Bounded so a payload can't fan out without limit: a decision names a handful of accounts.
   const items: readonly unknown[] = tell.slice(0, TELL_MAX);
-  const out: { accountId: number; reason: Inbox.Reason }[] = [];
+  const out: Told[] = [];
   for (const t of items) {
     if (typeof t !== "object" || t === null) continue;
     const accountId: unknown = Reflect.get(t, "accountId");
     const given: unknown = Reflect.get(t, "reason");
     const reason = TOLD_REASONS.find((r) => r === given);
     if (typeof accountId === "number" && reason !== undefined)
-      out.push({ accountId, reason });
+      out.push({ accountId, reason, reach: reachOf(Reflect.get(t, "reach")) });
   }
   return out;
 }
@@ -82,6 +117,7 @@ function recordFile(
     typeof event.payload.title === "string" ? event.payload.title : path;
   const number =
     typeof event.payload.number === "number" ? event.payload.number : undefined;
+  const told = toldOf(event);
   const recipients = NotifyRecipients.recipients({
     type: event.type,
     actorId: event.actor?.accountId ?? null,
@@ -91,7 +127,7 @@ function recordFile(
     // A file's team mentions are folded into its tells by the record pass (plat-md's shape).
     teamMentions: [],
     named: null,
-    told: toldOf(event),
+    told,
   });
   const base: Inbox.Delivery = {
     event: "r" + String(entity.repoId) + "." + String(event.seq),
@@ -131,11 +167,34 @@ function recordFile(
     admin: false,
     at: event.at,
   };
+  const stateOf = (
+    accountId: number,
+    reason: Inbox.Reason | null,
+  ): Inbox.SlotState => {
+    const { subject, own } = NotifyState.fileChange(event, accountId);
+    return NotifyState.stateFor(event, base.event, subject, own, reason);
+  };
   for (const [accountId, reason] of recipients)
     outbox.put(Notify.inboxDest(accountId), {
       type: "inbox/delivery",
       at: event.at,
-      delivery: { ...base, reason },
+      delivery: {
+        ...base,
+        reason,
+        state: stateOf(accountId, reason),
+        reach: told.find((x) => x.accountId === accountId)?.reach ?? null,
+      },
+    });
+  // The actor's own change, where it's one of the file's people: a look, as on an issue.
+  if (event.actor !== null && event.payload.look === true)
+    outbox.put(Notify.inboxDest(event.actor.accountId), {
+      type: "inbox/delivery",
+      at: event.at,
+      delivery: {
+        ...base,
+        look: true,
+        state: stateOf(event.actor.accountId, null),
+      },
     });
 }
 
@@ -155,14 +214,15 @@ function record(
   const { sql, entity } = context;
   const row = IssuesSql.selectRow(sql, number);
   if (row === undefined) return;
+  const named = namedOf(event);
   const recipients = NotifyRecipients.recipients({
     type: event.type,
     actorId: event.actor?.accountId ?? null,
     authorId: row.authorId,
     assignees: IssuesSql.selectAssignees(sql, number),
-    mentions: event.mentions ?? [],
+    mentions: mentionsOf(event),
     teamMentions: event.teamMentions ?? [],
-    named: namedOf(event),
+    named,
     told: toldOf(event),
   });
   const isPull = row.isPull !== 0;
@@ -203,18 +263,41 @@ function record(
     admin: false,
     at: event.at,
   };
+  const change = NotifyState.subjectChange(sql, event, row);
+  const stateOf = (
+    accountId: number,
+    reason: Inbox.Reason | null,
+  ): Inbox.SlotState =>
+    NotifyState.stateFor(
+      event,
+      base.event,
+      change,
+      accountId === named
+        ? NotifyState.namedChange(event.type)
+        : NotifyState.UNCHANGED,
+      reason,
+    );
   for (const [accountId, reason] of recipients)
     outbox.put(Notify.inboxDest(accountId), {
       type: "inbox/delivery",
       at: event.at,
-      delivery: { ...base, reason },
+      delivery: {
+        ...base,
+        reason,
+        state: stateOf(accountId, reason),
+        reach: choiceFor(event, accountId),
+      },
     });
   // The actor's own change is a look: their thread on the item is read up to it.
   if (event.actor !== null)
     outbox.put(Notify.inboxDest(event.actor.accountId), {
       type: "inbox/delivery",
       at: event.at,
-      delivery: { ...base, look: true },
+      delivery: {
+        ...base,
+        look: true,
+        state: stateOf(event.actor.accountId, null),
+      },
     });
 }
 

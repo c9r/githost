@@ -868,7 +868,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/commit/[oid].astro`             | 10      |
 | `[owner]/[repo]/commits.astro`                  | 8       |
 | `[owner]/[repo]/compare.astro`                  | 7       |
-| `[owner]/[repo]/index.astro`                    | 10      |
+| `[owner]/[repo]/index.astro`                    | 11      |
 | `[owner]/[repo]/issues/[n].astro`               | 6       |
 | `[owner]/[repo]/issues/index.astro`             | 10      |
 | `[owner]/[repo]/issues/new.astro`               | 7       |
@@ -887,7 +887,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/settings/access.astro`          | 9       |
 | `[owner]/[repo]/settings/branches.astro`        | 4       |
 | `[owner]/[repo]/settings/index.astro`           | 6       |
-| `[owner]/[repo]/tree.astro`                     | 6       |
+| `[owner]/[repo]/tree.astro`                     | 7       |
 | `activity.astro`                                | 3       |
 | `agents/[...name].astro`                        | 8       |
 | `agents/[...name]/sessions/[id].astro`          | 7       |
@@ -912,7 +912,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `settings/profile.astro`                        | 3       |
 | `settings/runners/[id].astro`                   | 3       |
 | `settings/runners/index.astro`                  | 4       |
-| `settings/tokens.astro`                         | 4       |
+| `settings/tokens.astro`                         | 12      |
 | `signin.astro`                                  | 1       |
 | `signout.astro`                                 | 3       |
 

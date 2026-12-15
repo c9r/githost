@@ -82,12 +82,12 @@ function pullOf(
   };
 }
 
-/** The head's failing required checks, and where each says to look. */
+/** The head's failing required checks and where each says to look, and all its checks rolled up. */
 function failingOf(
   sql: SqlStorage,
   baseRef: string,
   headOid: string,
-): Pick<Reviews.Pull, "failingRequired" | "failingUrls"> {
+): Pick<Reviews.Pull, "failingRequired" | "failingUrls" | "checks"> {
   const failingRequired = PullsChecks.failingRequired(sql, {
     baseRef,
     headOid,
@@ -95,6 +95,7 @@ function failingOf(
   return {
     failingRequired,
     failingUrls: PullsChecks.failingRequiredUrls(sql, headOid, failingRequired),
+    checks: PullsChecks.rolledUp(sql, headOid),
   };
 }
 

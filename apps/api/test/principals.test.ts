@@ -78,6 +78,46 @@ describe("agents", () => {
     expect(made?.authorization).toMatch(/^Bearer \S+$/);
   });
 
+  it("makes an agent's agent at its owner, and answers its creator, chain, grant and budget", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.agent.token;
+    const grant = {
+      permissions: { contents: "read" },
+      repositories: ["acceptance/pin"],
+      budget_usd: 2.5,
+    };
+    const r = await call(w, "POST", "/api/v3/user/agents", {
+      auth,
+      body: { name: "worker", grant },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const made = w.sent.find((s) => s.to === "account" && s.path === "/agents");
+    // scout's owner is mona (101): the new agent is hers too.
+    expect(made?.name).toBe("a101");
+    expect(made?.body).toMatchObject({ budget: 2_500_000 });
+    expect(r.body).toMatchObject({
+      creator: { login: "mona", id: 101 },
+      chain: [{ login: "mona", id: 101, type: "User" }],
+      grant: {
+        permissions: { contents: "read" },
+        repositories: ["acceptance/pin"],
+        refs: null,
+        paths: null,
+        expires_at: null,
+      },
+      budget: { budget_usd: 2.5, spent_usd: 0, headroom_usd: 2.5 },
+    });
+
+    const org = await call(w, "POST", "/api/v3/orgs/acceptance/agents", {
+      auth,
+      body: { name: "worker", grant },
+    });
+    expect(org.status).toBe(403);
+    expect(org.body).toMatchObject({
+      message: "agents make agents through POST /api/v3/user/agents",
+    });
+  });
+
   it("makes an organization's agent at the organization, 404 for a login that isn't one", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.person.token;
@@ -134,7 +174,7 @@ describe("agents", () => {
     const grant = { permissions: { contents: "read" }, repositories: "all" };
     for (const [body, said] of [
       [{ budget_usd: 5 }, "budget_usd"],
-      [{ grant: { ...grant, budget_usd: 5 } }, "grant.budget_usd"],
+      [{ grant: { ...grant, budget_usd: 0 } }, "grant.budget_usd"],
       [{ login: "reader" }, "login"],
       [{ permissions: { contents: "read" } }, "permissions"],
       [{ grant: { ...grant, scopes: {} } }, "grant.scopes"],
@@ -196,6 +236,168 @@ describe("agents", () => {
       ["GET", "/agents/w"],
       ["POST", "/restore"],
     ]);
+  });
+});
+
+describe("managing an organization's agents", () => {
+  const grant = {
+    permissions: { issues: "write" },
+    repositories: ["acceptance/pin"],
+  };
+
+  it("makes one with a grant in a token's shape, its repositories as the caller reads them", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const make = (asked: unknown) =>
+      call(w, "POST", "/api/v3/orgs/acceptance/agents", {
+        auth,
+        body: { name: "builder", grant: asked },
+      });
+    expect((await make({ ...grant, refs: ["main"] })).status).toBe(201);
+    expect(
+      w.sent.find((s) => s.to === "account" && s.path === "/agents")?.body,
+    ).toEqual({
+      name: "builder",
+      displayName: null,
+      budget: null,
+      grant: {
+        scopes: { issues: "write" },
+        repos: [501],
+        refs: ["main"],
+        paths: null,
+        expiresAt: null,
+      },
+    });
+    // Every repository is said, never left out; one the caller can't read isn't there.
+    for (const wrong of [
+      "all",
+      { permissions: {} },
+      { ...grant, repositories: ["nobody/secret"] },
+      { ...grant, permissions: { issues: "admin" } },
+    ])
+      expect((await make(wrong)).status, JSON.stringify(wrong)).toBe(422);
+    expect(
+      w.sent.filter((s) => s.to === "account" && s.path === "/agents").length,
+    ).toBe(1);
+  });
+
+  it("replaces an agent's token at its own object, the new one answered once", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/v3/agents/acceptance/w/token", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect([r.status, r.body]).toMatchObject([
+      201,
+      { revoked: false, token: "ghp_agentnew" },
+    ]);
+    expect(
+      w.sent.filter((s) => s.to === "account").map((s) => [s.method, s.path]),
+    ).toEqual([
+      ["GET", "/agents/w"],
+      ["POST", "/tokens/replace"],
+    ]);
+  });
+
+  it("reads an agent's grant, naming only the repositories the caller reads", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", "/api/v3/agents/acceptance/w/grant", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect([r.status, r.body]).toMatchObject([
+      200,
+      {
+        version: 3,
+        grant: {
+          permissions: { contents: "write" },
+          repositories: ["acceptance/pin"],
+          refs: null,
+          paths: null,
+          expires_at: null,
+        },
+        unlisted_repositories: 1,
+      },
+    ]);
+  });
+
+  it("sets an agent's grant on the version it read, or takes it away", async () => {
+    const w = fakeWorld();
+    const put = (body: unknown) =>
+      call(w, "PUT", "/api/v3/agents/acceptance/w/grant", {
+        auth: "Bearer " + w.accounts.person.token,
+        body,
+      });
+    const set = await put({ version: 3, grant });
+    expect([set.status, set.body]).toMatchObject([
+      200,
+      {
+        grant: {
+          permissions: { issues: "write" },
+          repositories: ["acceptance/pin"],
+        },
+        unlisted_repositories: 0,
+      },
+    ]);
+    expect((await put({ version: 4, grant: null })).status).toBe(200);
+    const sent = () =>
+      w.sent.filter((s) => s.method === "PUT" && s.path === "/grant");
+    expect(sent().map((s) => s.body)).toEqual([
+      {
+        version: 3,
+        grant: {
+          scopes: { issues: "write" },
+          repos: [501],
+          refs: null,
+          paths: null,
+          expiresAt: null,
+        },
+      },
+      { version: 4, grant: null },
+    ]);
+    // Neither is guessed when it's left out, and a budget isn't taken and dropped.
+    for (const wrong of [
+      { grant },
+      { version: 3 },
+      { version: 3, grant: { ...grant, budget_usd: 5 } },
+    ])
+      expect((await put(wrong)).status, JSON.stringify(wrong)).toBe(422);
+    expect(sent().length).toBe(2);
+  });
+
+  it("goes to auth on a fine-grained token with agents: write, which restores and retires nothing; any other is refused here", async () => {
+    const w = fakeWorld();
+    const status = async (as: "manager" | "wide", path: string) =>
+      (
+        await call(w, "POST", "/api/v3" + path, {
+          auth: "Bearer " + w.accounts[as].token,
+          body: { name: "builder", grant },
+        })
+      ).status;
+    for (const [as, answer] of [
+      ["manager", 200],
+      ["wide", 403],
+    ] as const)
+      expect(
+        (
+          await call(w, "PUT", "/api/v3/agents/acceptance/w/grant", {
+            auth: "Bearer " + w.accounts[as].token,
+            body: { version: 3, grant },
+          })
+        ).status,
+        as,
+      ).toBe(answer);
+    const made = "/orgs/acceptance/agents";
+    const agent = "/agents/acceptance/w";
+    expect(await status("manager", made)).toBe(201);
+    expect(await status("manager", agent + "/token")).toBe(201);
+    expect(await status("manager", agent + "/revoke")).toBe(200);
+    for (const path of [
+      "/user/agents",
+      agent + "/restore",
+      "/users/acceptance/w/retire",
+    ])
+      expect(await status("manager", path), path).toBe(403);
+    for (const path of [made, agent + "/token", agent + "/revoke"])
+      expect(await status("wide", path), path).toBe(403);
   });
 });
 

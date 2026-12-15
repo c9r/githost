@@ -31,6 +31,8 @@ export interface Token {
   /** Repositories past what one read names, counted only. */
   unread: number;
   refs: string[] | null;
+  /** The organization whose agents it manages ("agents: write"), by login; null: none. */
+  agentsOrg: string | null;
   expiresAt: number | null;
   lastUsedAt: number | null;
   revokedAt: number | null;
