@@ -4,7 +4,9 @@
 // body this deploy can't read is a 400 contract error, never a guess.
 import { HttpError } from "@githost/lib/http-error";
 import type * as Queue from "@githost/lib/queue";
+import * as CiActor from "../ci/ci-actor.ts";
 import * as DecisionsActor from "../decisions/decisions-actor.ts";
+import * as RecordActor from "../record/record-actor.ts";
 import * as IssuesActor from "../issues/issues-actor.ts";
 import * as MergeActor from "../merge/merge-actor.ts";
 import * as MergeQueueActor from "../merge-queue/merge-queue-actor.ts";
@@ -30,7 +32,9 @@ type RepoDomainMessage =
   | MergeActor.Message
   | MergeQueueActor.Message
   | DecisionsActor.Message
-  | ProtectionActor.Message;
+  | RecordActor.Message
+  | ProtectionActor.Message
+  | CiActor.Message;
 
 async function receiveRepoDomainMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
@@ -65,11 +69,15 @@ async function receiveRepoDomainMessage(
       );
     case "decisions":
       return DecisionsActor.receive(access, message as DecisionsActor.Message);
+    case "record":
+      return RecordActor.receive(access, message as RecordActor.Message);
     case "protection":
       return ProtectionActor.receive(
         access,
         message as ProtectionActor.Message,
       );
+    case "ci":
+      return CiActor.receive(access, message as CiActor.Message);
     default:
       throw new Error("Unknown actor-queue prefix: " + message.type);
   }
@@ -85,8 +93,10 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...MergeActor.policies,
   ...MergeQueueActor.policies,
   ...DecisionsActor.policies,
+  ...RecordActor.policies,
   ...PacksActor.policies,
   ...ProtectionActor.policies,
+  ...CiActor.policies,
 };
 
 const contract = (message: string): never => {
@@ -119,6 +129,35 @@ const optStr = (v: unknown, field: string): string | undefined =>
 const nullableStr = (v: unknown, field: string): string | null | undefined =>
   v === undefined ? undefined : v === null ? null : str(v, field);
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** `s`'s characters as a reader counts them (an emoji is one), counting no further than `upTo`. */
+function characters(s: string, upTo: number): number {
+  const each = graphemes.segment(s)[Symbol.iterator]();
+  let n = 0;
+  while (n < upTo && each.next().done !== true) n++;
+  return n;
+}
+
+/** A description's characters at most, as GitHub's. */
+const MAX_DESCRIPTION = 350;
+
+/** A repository's description: a 422 past MAX_DESCRIPTION characters, as GitHub answers it. */
+function description(v: unknown): string | null | undefined {
+  const d = nullableStr(v, "description");
+  if (
+    typeof d === "string" &&
+    characters(d, MAX_DESCRIPTION + 1) > MAX_DESCRIPTION
+  )
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message:
+        "description: at most " + String(MAX_DESCRIPTION) + " characters",
+    });
+  return d;
+}
+
 /** POST /'s body: the repository's defining fields, and the slot's reservation when a create made one. */
 interface RepoConstruct {
   readonly def: RepoSql.Insert;
@@ -149,7 +188,7 @@ function parseDef(body: Record<string, unknown>): RepoSql.Insert {
     name: str(body["name"], "name"),
     visibility,
     defaultBranch: optStr(body["defaultBranch"], "defaultBranch"),
-    description: nullableStr(body["description"], "description"),
+    description: description(body["description"]),
     parentId:
       body["parentId"] === undefined || body["parentId"] === null
         ? null
@@ -176,7 +215,7 @@ function parseCreate(body: unknown): RepoCreate {
     ownerId: int(owner["id"], "owner.id"),
     name: str(body["name"], "name"),
     visibility,
-    description: nullableStr(body["description"], "description") ?? null,
+    description: description(body["description"]) ?? null,
   };
 }
 
@@ -213,7 +252,7 @@ function parseEdit(body: unknown): Repo.Edit {
   }
   return {
     name: optStr(body["name"], "name"),
-    description: nullableStr(body["description"], "description"),
+    description: description(body["description"]),
     homepage: nullableStr(body["homepage"], "homepage"),
     defaultBranch: optStr(body["defaultBranch"], "defaultBranch"),
     visibility,

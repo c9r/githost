@@ -1,6 +1,6 @@
 // api's service scope (backend-service): every route is here, since api defines no Domain. The
-// acceptance interface's three (acceptance/) and an administrator's sign-in links (admin/). The
-// REST v3 and GraphQL surfaces come later, through @githost/rest's compositions. routes.ts
+// acceptance interface's three (acceptance/), an administrator's sign-in links (admin/) and REST v3
+// (rest/), through @githost/rest's compositions; GraphQL comes later. routes.ts
 // API_ROUTES lists them, with what each accepts and its bound.
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { HttpError } from "@githost/lib/http-error";
@@ -9,6 +9,15 @@ import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import * as Acceptance from "./acceptance/acceptance.ts";
 import * as AcceptanceOps from "./acceptance/acceptance-ops.ts";
 import * as AdminOps from "./admin/admin-ops.ts";
+import * as PrincipalsOps from "./rest/principals-ops.ts";
+import * as CiOps from "./rest/ci-ops.ts";
+import * as IssuesOps from "./rest/issues-ops.ts";
+import * as PullsOps from "./rest/pulls-ops.ts";
+import * as ProvenanceOps from "./rest/provenance-ops.ts";
+import * as RecordOps from "./rest/record-ops.ts";
+import * as ReachOps from "./rest/reach-ops.ts";
+import * as ReposOps from "./rest/repos-ops.ts";
+import * as RestOps from "./rest/rest-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
 
 type ApiRouting = Routing<Bindings>;
@@ -110,10 +119,331 @@ async function routeSignInLinks(routing: ApiRouting): Promise<Response> {
     : notAllowed();
 }
 
+/** A path's segments, decoded; undefined when one doesn't decode or is empty. */
+function segmentsOf(path: string): string[] | undefined {
+  const out: string[] = [];
+  let rest = path;
+  while (!isPathEnd(rest)) {
+    const [s, tail] = nextPathSegment(rest);
+    if (s === undefined || s === "") return undefined;
+    try {
+      out.push(decodeURIComponent(s));
+    } catch {
+      return undefined;
+    }
+    rest = tail;
+  }
+  return out;
+}
+
+/**
+ * @route /api/v3
+ */
+async function routeV3(routing: ApiRouting): Promise<Response> {
+  const s = segmentsOf(routing.path);
+  if (s === undefined) return notFound();
+  const call: RestOps.RestCall = {
+    env: routing.env,
+    request: routing.request,
+    url: routing.url,
+  };
+  const get = (answer: () => Promise<Response>): Promise<Response> =>
+    routing.request.method === "GET" ? answer() : Promise.resolve(notAllowed());
+  const [a, b, c] = s;
+  const post = (answer: () => Promise<Response>): Promise<Response> =>
+    routing.request.method === "POST"
+      ? answer()
+      : Promise.resolve(notAllowed());
+  if (s.length === 2 && a === "admin" && b === "users")
+    return await post(() => PrincipalsOps.postAdminUser(call));
+  if (
+    s.length === 4 &&
+    a === "admin" &&
+    b === "users" &&
+    c !== undefined &&
+    s[3] === "authorizations"
+  )
+    return await post(() => PrincipalsOps.postImpersonationToken(call, c));
+  if (s.length === 2 && a === "admin" && b === "organizations")
+    return await post(() => PrincipalsOps.postAdminOrganization(call));
+  if (s.length === 2 && a === "user" && b === "agents")
+    return await post(() => PrincipalsOps.postAgent(call, undefined));
+  if (s.length === 3 && a === "orgs" && b !== undefined && c === "agents")
+    return await post(() => PrincipalsOps.postAgent(call, b));
+  const act = s[3];
+  if (
+    s.length === 4 &&
+    a === "agents" &&
+    b !== undefined &&
+    c !== undefined &&
+    (act === "revoke" || act === "restore")
+  )
+    return await post(() => PrincipalsOps.postAgentState(call, b, c, act));
+  if (s.length === 2 && a === "users" && b !== undefined)
+    return await get(() => RestOps.getUser(call, b));
+  // An agent's reach, its `owner/name` one segment (%2F) or two.
+  if (s.length === 3 && a === "users" && b !== undefined && c === "reach")
+    return await get(() => ReachOps.getReach(call, b));
+  if (
+    s.length === 4 &&
+    a === "users" &&
+    b !== undefined &&
+    c !== undefined &&
+    s[3] === "reach"
+  )
+    return await get(() => ReachOps.getReach(call, b + "/" + c));
+  if (s.length === 3 && a === "users" && b !== undefined && c === "repos")
+    return await get(() => RestOps.getUserRepos(call, b));
+  if (s.length === 2 && a === "user" && b === "repos") {
+    if (routing.request.method === "POST")
+      return await ReposOps.postUserRepo(call);
+    return await get(() => RestOps.getViewerRepos(call));
+  }
+  if (s.length === 1 && a === "user")
+    return routing.request.method === "PATCH"
+      ? await ReposOps.patchUser(call)
+      : notAllowed();
+  if (
+    s.length === 3 &&
+    a === "users" &&
+    b !== undefined &&
+    c === "site_admin"
+  ) {
+    const m = routing.request.method;
+    if (m === "PUT" || m === "DELETE")
+      return await ReposOps.putSiteAdmin(call, b, m === "PUT");
+    return notAllowed();
+  }
+  if (s.length === 2 && a === "user" && b === "repository_invitations")
+    return await get(() => ReposOps.getReceivedInvitations(call));
+  if (
+    s.length === 3 &&
+    a === "user" &&
+    b === "repository_invitations" &&
+    c !== undefined
+  ) {
+    const m = routing.request.method;
+    if (m === "PATCH" || m === "DELETE")
+      return await ReposOps.answerInvitation(call, c, m === "PATCH");
+    return notAllowed();
+  }
+  if (s.length === 2 && a === "user" && b === "orgs")
+    return await get(() => RestOps.getViewerOrgs(call));
+  if (a === "orgs" && b !== undefined) {
+    if (s.length === 2) return await get(() => RestOps.getOrg(call, b));
+    if (s.length === 3 && c === "repos")
+      return routing.request.method === "POST"
+        ? await ReposOps.postOrgRepo(call, b)
+        : await get(() => RestOps.getOrgRepos(call, b));
+    if (s.length === 3 && c === "members")
+      return await get(() => RestOps.getOrgMembers(call, b));
+    if (s.length === 3 && c === "teams")
+      return await get(() => RestOps.getOrgTeams(call, b));
+  }
+  if (s.length === 2 && a === "repositories" && b !== undefined)
+    return await get(() => RestOps.getRepoById(call, b));
+  if (s.length === 3 && a === "repos" && b !== undefined && c !== undefined)
+    return await get(() => RestOps.getRepo(call, b, c));
+  if (a === "repos" && b !== undefined && c !== undefined) {
+    const tail = s.slice(3);
+    if (tail[0] === "pulls" || tail[0] === "merge-queue")
+      return await routePulls(call, routing.request.method, b, c, tail);
+    if (tail.length === 1 && tail[0] === "activity")
+      return await get(() => ReposOps.getActivity(call, b, c));
+    if (tail.length === 2 && tail[0] === "provenance" && tail[1] === "sessions")
+      return await post(() => ProvenanceOps.postSessions(call, b, c));
+    if (tail.length === 1 && tail[0] === "archived-refs")
+      return await get(() => ReposOps.getArchivedRefs(call, b, c));
+    if (
+      tail.length === 2 &&
+      tail[0] === "archived-refs" &&
+      tail[1] === "restore"
+    )
+      return await post(() => ReposOps.postRestoreArchived(call, b, c));
+    // An agent's `owner/name` is one segment (%2F) or two, as GitHub's clients send it either way.
+    if (
+      (tail.length === 2 || tail.length === 3) &&
+      tail[0] === "collaborators" &&
+      tail[1] !== undefined
+    ) {
+      const who = tail.slice(1).join("/");
+      return routing.request.method === "PUT"
+        ? await ReposOps.putCollaborator(call, b, c, who)
+        : notAllowed();
+    }
+    if (
+      tail[0] === "check-runs" ||
+      tail[0] === "statuses" ||
+      tail[0] === "branches"
+    )
+      return await routeCi(call, routing.request.method, b, c, tail);
+    return await routeIssues(call, routing.request.method, b, c, tail);
+  }
+  return notFound();
+}
+
+/**
+ * @route /api/v3/repos/:owner/:repo/{check-runs,statuses,branches}
+ */
+async function routeCi(
+  call: RestOps.RestCall,
+  method: string,
+  owner: string,
+  name: string,
+  s: readonly string[],
+): Promise<Response> {
+  const [a, b, c] = s;
+  const only = async (
+    m: string,
+    answer: () => Promise<Response>,
+  ): Promise<Response> => (method === m ? await answer() : notAllowed());
+  if (s.length === 1 && a === "check-runs")
+    return await only("POST", () => CiOps.postCheckRun(call, owner, name));
+  if (s.length === 2 && a === "statuses" && b !== undefined)
+    return await only("POST", () => CiOps.postStatus(call, owner, name, b));
+  if (
+    s.length === 3 &&
+    a === "branches" &&
+    b !== undefined &&
+    c === "protection"
+  ) {
+    if (method === "PUT")
+      return await CiOps.putProtection(call, owner, name, b);
+    if (method === "GET")
+      return await CiOps.getProtection(call, owner, name, b);
+    if (method === "DELETE")
+      return await CiOps.deleteProtection(call, owner, name, b);
+    return notAllowed();
+  }
+  return notFound();
+}
+
+/**
+ * @route /api/v3/repos/:owner/:repo/{pulls,merge-queue}
+ */
+async function routePulls(
+  call: RestOps.RestCall,
+  method: string,
+  owner: string,
+  name: string,
+  s: readonly string[],
+): Promise<Response> {
+  const [a, n, c, id, e] = s;
+  const only = async (
+    m: string,
+    answer: () => Promise<Response>,
+  ): Promise<Response> => (method === m ? await answer() : notAllowed());
+  if (s.length === 1 && a === "merge-queue")
+    return await only("GET", () => PullsOps.getMergeQueue(call, owner, name));
+  if (a !== "pulls") return notFound();
+  if (s.length === 1) {
+    if (method === "GET") return await PullsOps.listPulls(call, owner, name);
+    if (method === "POST") return await RestOps.postPull(call, owner, name);
+    return notAllowed();
+  }
+  if (n === undefined) return notFound();
+  if (s.length === 2) {
+    if (method === "GET") return await PullsOps.getPull(call, owner, name, n);
+    if (method === "PATCH")
+      return await PullsOps.patchPull(call, owner, name, n);
+    return notAllowed();
+  }
+  if (s.length === 3 && c === "merge")
+    return await only("PUT", () => PullsOps.putMerge(call, owner, name, n));
+  if (s.length === 3 && c === "queue")
+    return await only("PUT", () => PullsOps.putQueue(call, owner, name, n));
+  if (s.length === 3 && c === "reviews")
+    return await only("POST", () => PullsOps.postReview(call, owner, name, n));
+  if (s.length === 3 && c === "comments") {
+    if (method === "GET")
+      return await PullsOps.listComments(call, owner, name, n);
+    if (method === "POST")
+      return await PullsOps.postComment(call, owner, name, n);
+    return notAllowed();
+  }
+  if (s.length === 5 && c === "comments" && id !== undefined && e === "replies")
+    return await only("POST", () =>
+      PullsOps.postReply(call, owner, name, n, id),
+    );
+  return notFound();
+}
+
+/**
+ * @route /api/v3/repos/:owner/:repo/{issues,labels,milestones}
+ */
+async function routeIssues(
+  call: RestOps.RestCall,
+  method: string,
+  owner: string,
+  name: string,
+  s: readonly string[],
+): Promise<Response> {
+  const [a, b, c, d] = s;
+  const only = async (
+    m: string,
+    answer: () => Promise<Response>,
+  ): Promise<Response> => (method === m ? await answer() : notAllowed());
+  if (s.length === 1 && a === "issues")
+    return await only("POST", () => IssuesOps.postIssue(call, owner, name));
+  if (s.length === 1 && a === "labels")
+    return await only("POST", () => IssuesOps.postLabel(call, owner, name));
+  if (s.length === 1 && a === "milestones")
+    return await only("POST", () => IssuesOps.postMilestone(call, owner, name));
+  if (a !== "issues" || b === undefined) return notFound();
+  if (
+    s.length === 4 &&
+    b === "comments" &&
+    c !== undefined &&
+    d === "reactions"
+  )
+    return await only("POST", () =>
+      IssuesOps.postReaction(call, owner, name, "issue-comment", c),
+    );
+  if (s.length === 2) {
+    if (method === "GET") return await IssuesOps.getIssue(call, owner, name, b);
+    if (method === "PATCH")
+      return await IssuesOps.patchIssue(call, owner, name, b);
+    return notAllowed();
+  }
+  if (s.length === 3 && c === "comments")
+    return await only("POST", () =>
+      IssuesOps.postComment(call, owner, name, b),
+    );
+  if (s.length === 3 && c === "reactions")
+    return await only("POST", () =>
+      IssuesOps.postReaction(call, owner, name, "issue", b),
+    );
+  return notFound();
+}
+
 /**
  * @route /api
  */
+/** `/api/repos/:owner/:repo/…`: githost's own reads beside REST v3 (the record). */
+async function routeRepos(routing: ApiRouting): Promise<Response> {
+  const s = segmentsOf(routing.path);
+  if (s === undefined) return notFound();
+  const [owner, name, area] = s;
+  if (
+    s.length === 3 &&
+    owner !== undefined &&
+    name !== undefined &&
+    area === "record"
+  )
+    return routing.request.method === "GET"
+      ? await RecordOps.getRecord(
+          { env: routing.env, request: routing.request, url: routing.url },
+          owner,
+          name,
+        )
+      : notAllowed();
+  return notFound();
+}
+
 async function routeApi(routing: ApiRouting): Promise<Response> {
+  const [v3, rest] = nextPathSegment(routing.path);
+  if (v3 === "v3") return await routeV3({ ...routing, path: rest });
+  if (v3 === "repos") return await routeRepos({ ...routing, path: rest });
   const [admin, p1] = nextPathSegment(routing.path);
   const [signin, p2] = nextPathSegment(p1);
   const [links, path] = nextPathSegment(p2);

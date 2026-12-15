@@ -190,6 +190,20 @@ describe("POST /commits", () => {
           .toArray().length,
         settles: settles(w.access),
         events: eventTypes(w.access).filter((t) => t === "refs.pushed"),
+        // As a push: the payer's Tenant gets each commit on its feed, and pushed_at moves.
+        feed: w.access.context.sql
+          .exec<{ event: string }>(
+            "SELECT event FROM replication_out WHERE dest LIKE 'tenant:%' ORDER BY seq",
+          )
+          .toArray()
+          .map((r) => JSON.parse(r.event) as { type: string; kind?: string })
+          .filter((e) => e.type === "feed/event" && e.kind === "refs.pushed")
+          .length,
+        pushedAt: w.access.context.sql
+          .exec<{ pushedAt: number | null }>(
+            "SELECT pushed_at AS pushedAt FROM repo",
+          )
+          .one().pushedAt,
         reasons: w.access.context.sql
           .exec<{ reason: string }>("SELECT reason FROM ref_log ORDER BY seq")
           .toArray()
@@ -200,6 +214,8 @@ describe("POST /commits", () => {
     expect(out.one.commit).toMatch(/^[0-9a-f]{40}$/);
     expect(out.two.old).toBe(out.one.commit);
     expect(out.tip).toBe(out.two.commit);
+    expect(out.feed).toBe(2);
+    expect(out.pushedAt).toBeGreaterThan(0);
     // The first has no parent to read; the second reads its root at the first.
     expect(out.calls.map((c) => c.split(" ")[0])).toEqual([
       "put",
@@ -253,6 +269,32 @@ describe("POST /commits", () => {
     });
     expect(r.status).toBe(409);
     expect(r.message).toMatch(/has moved/);
+  });
+
+  it("refuses a commit whose rewritten directories hold more than MAX_DIR_ROWS entries, storing nothing", async () => {
+    const r = await withCollab(async (base) => {
+      const w = world(base);
+      const c = await first(w);
+      // The engine answers a root as wide as the cap allows, plus one.
+      const wide: Rows = Array.from(
+        { length: CommitsOps.MAX_DIR_ROWS + 1 },
+        (_, i) => ["f" + String(i), 0o100644, "e".repeat(40)],
+      );
+      w.roots.set(c.commit, wide);
+      const out = await refused(
+        CommitsOps.commitFiles(w.access, owner(), {
+          branch: "main",
+          expect: c.commit,
+          message: "x\n",
+          edits: [edit("NOTES.md", "n\n")],
+        }),
+      );
+      return { out, puts: w.calls.filter((x) => x.startsWith("put")).length };
+    });
+    expect(r.out.status).toBe(422);
+    expect(r.out.message).toMatch(/20001 entries/);
+    // Only the first commit's pack was stored.
+    expect(r.puts).toBe(1);
   });
 
   it("starts a new branch only with from, and from only while it doesn't exist", async () => {

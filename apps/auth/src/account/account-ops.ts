@@ -8,12 +8,14 @@ import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
 import * as TenantClient from "@githost/repo/tenant";
 import { signService } from "../sign.ts";
+import * as StreamOps from "../stream/stream-ops.ts";
 import * as SignInD1 from "../signin/signin-d1.ts";
 import type * as Account from "./account.ts";
 import * as Agents from "../agents/agents.ts";
 import * as AccountClient from "./account-client.ts";
 import * as AccountSql from "./account-sql.ts";
 import * as ConnectorSql from "../connector/connector-sql.ts";
+import * as CredentialSql from "../credential/credential-sql.ts";
 import { MAX_BIO, MAX_NAME } from "./account.ts";
 import {
   ACCEPTANCE_AGENTS,
@@ -103,6 +105,37 @@ function isPersonOwner(access: Account.ContextAccess): boolean {
 }
 
 /**
+ * Is the caller a person who owns the organization that owns this agent? Its Tenant says (1 call);
+ * false at once for anything but an agent and a signed-in person other than its owner, so a check
+ * that settles nearer never pays for it.
+ */
+async function isOrgOwner(access: Account.ContextAccess): Promise<boolean> {
+  const { context } = access;
+  const { entity } = context;
+  const principal = principalOf(access);
+  if (
+    entity.type !== "Bot" ||
+    principal === undefined ||
+    principal.kind !== "user" ||
+    principal.id === entity.ownerId
+  )
+    return false;
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "members",
+    aud: ["repo"],
+    acting: { for: principal.id },
+    rid: access.rid,
+  });
+  const which = await TenantClient.membersWhich(
+    { TenantDomain: context.env.TenantDomain, token },
+    { tenantId: entity.ownerId },
+    { ids: [principal.id] },
+  );
+  return which.owners.includes(principal.id);
+}
+
+/**
  * Is the caller a site administrator? A person only, read from their own Account's row (the seal
  * never says): itself when it's this one, else one call to theirs.
  */
@@ -149,11 +182,15 @@ function requireNotSession(access: Account.ContextAccess): void {
     });
 }
 
-/** Self, its person owner, or a site administrator: 403 otherwise. */
+/**
+ * Self, its person owner, an owner of the organization that owns it (1), or a site administrator
+ * (1): 403 otherwise.
+ */
 async function requireSelfOwnerOrAdmin(
   access: Account.ContextAccess,
 ): Promise<void> {
   if (isSelf(access) || isPersonOwner(access)) return;
+  if (await isOrgOwner(access)) return;
   if (await isSiteAdmin(access)) return;
   throw FORBIDDEN();
 }
@@ -353,31 +390,86 @@ function setProfile(
   context: Account.Context,
   change: Account.ProfileChange,
 ): Account.Val {
+  const before = context.entity;
   context.entity = AccountSql.update(context.sql, {
-    accountId: context.entity.accountId,
+    accountId: before.accountId,
     ...(change.name === undefined ? {} : { name: change.name }),
     ...(change.bio === undefined ? {} : { bio: change.bio }),
   });
+  // The name is what the Tenant shows; it hears a change in the same stretch.
+  if (context.entity.name !== before.name)
+    StreamOps.record(
+      context,
+      {
+        type: "account/profile",
+        accountId: before.accountId,
+        name: context.entity.name,
+      },
+      Date.now(),
+    );
   return context.entity;
 }
 
 /**
- * End this account: revoked or retired, with every connection it gave an OAuth client and the tokens
- * those issued, in one transaction. verify and the token endpoint already refuse an ended account
- * at read time; this makes the end durable, so nothing that later reopens the account (a restore)
- * brings a client's connection back with it. The tree's POST /revoke and /retire come through here.
+ * May the caller change this profile? The account itself, never a session's token; or, for an
+ * organization, one of its owners (its Tenant says, 1), whose description (bio) and name it is.
+ */
+async function requireProfileEditor(
+  access: Account.ContextAccess,
+): Promise<void> {
+  requireNotSession(access);
+  if (isSelf(access)) return;
+  const { context } = access;
+  const { entity } = context;
+  const principal = principalOf(access);
+  if (
+    entity.type === "Organization" &&
+    principal !== undefined &&
+    principal.kind === "user"
+  ) {
+    const token = await signService({
+      keys: context.env.SERVICE_KEYS,
+      purpose: "members",
+      aud: ["repo"],
+      acting: { for: principal.id },
+      rid: access.rid,
+    });
+    const which = await TenantClient.membersWhich(
+      { TenantDomain: context.env.TenantDomain, token },
+      { tenantId: entity.accountId },
+      { ids: [principal.id] },
+    );
+    if (which.owners.includes(principal.id)) return;
+  }
+  throw FORBIDDEN_SELF();
+}
+
+/**
+ * End this account: revoked or retired, with its personal tokens and web sessions, every connection
+ * it gave an OAuth client and the tokens those issued, in one transaction. verify and the token
+ * endpoint already refuse an ended account at read time; this makes the end durable, so nothing that
+ * later reopens the account (a restore) brings a credential back with it. The tree's POST /revoke
+ * and /retire come through here.
  */
 function endAccount(
   context: Account.Context,
   end: { readonly revokedAt: number } | { readonly retiredAt: number },
   now: number,
 ): Account.Val {
-  context.entity = context.storage.transactionSync(() => {
-    ConnectorSql.revokeAll(context.sql, now);
-    return AccountSql.update(context.sql, {
-      accountId: context.entity.accountId,
-      ...end,
-    });
+  return context.storage.transactionSync(() => endAccountIn(context, end, now));
+}
+
+/** endAccount's writes, in the caller's transaction (one that also queues what the end owes). */
+function endAccountIn(
+  context: Account.Context,
+  end: { readonly revokedAt: number } | { readonly retiredAt: number },
+  now: number,
+): Account.Val {
+  CredentialSql.revokeAll(context.sql, context.entity.accountId, now);
+  ConnectorSql.revokeAll(context.sql, now);
+  context.entity = AccountSql.update(context.sql, {
+    accountId: context.entity.accountId,
+    ...end,
   });
   return context.entity;
 }
@@ -444,6 +536,8 @@ export {
   requireNotSession,
   constructExternal,
   endAccount,
+  endAccountIn,
+  isOrgOwner,
   isPersonOwner,
   isRecord,
   isSelf,
@@ -455,6 +549,7 @@ export {
   principalOf,
   publicView,
   readJson,
+  requireProfileEditor,
   requireSelf,
   requireSelfOwnerOrAdmin,
   setProfile,

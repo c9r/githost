@@ -72,6 +72,8 @@ interface RunVal extends RunRef, Repo.Versioned {
   readonly suiteId: number;
   readonly cancelRequested: boolean;
   readonly approved: CiApproval | null;
+  /** Why its latest attempt's jobs get no secrets and a read-only token; null when they have both. */
+  readonly noSecrets: string | null;
   readonly dispatch: CiDispatchState | null;
   /** The pulls whose head this run is for (numbers). */
   readonly pulls: readonly number[];
@@ -170,7 +172,20 @@ interface StatusVal extends Repo.Ref {
 interface CombinedStatus extends Repo.Versioned {
   readonly oid: Repo.Oid;
   readonly state: StatusState;
+  /** The newest per context, failing first, at most MAX_COMBINED of them. */
   readonly statuses: readonly StatusVal[];
+  /** Every context reported at the commit: more than `statuses` holds past MAX_COMBINED. */
+  readonly totalCount: number;
+}
+
+/**
+ * A commit's rolled-up state over its newest check run per name and newest status per context:
+ * failure when any fails, pending when any is pending, success when all pass, null when nothing
+ * reported (GET /ci/states, a commit list's marks).
+ */
+interface CommitState {
+  readonly oid: Repo.Oid;
+  readonly state: StatusState | null;
 }
 
 interface ArtifactVal extends Repo.Ref {
@@ -224,15 +239,31 @@ interface StatusCreate {
   readonly targetUrl?: string | undefined;
 }
 
-/** GET /ci/runs filters. */
+/** GET /ci/runs' filters and page. `status` is a status or a conclusion, as GitHub's. */
 interface RunQuery extends Repo.PageParams {
   readonly workflowId?: number | undefined;
   readonly branch?: string | undefined;
   readonly event?: string | undefined;
-  readonly actor?: Repo.AccountId | undefined;
   readonly status?: CiStatus | CiConclusion | undefined;
   readonly headOid?: Repo.Oid | undefined;
-  readonly createdAfter?: Repo.Millis | undefined;
+}
+
+/** What the runner reports of one job. Times are milliseconds since the epoch. */
+interface CiJobReport {
+  readonly status: CiStatus;
+  /** Completed only; a completed job with none failed. */
+  readonly conclusion?: CiConclusion | undefined;
+  readonly startedAt?: Repo.Millis | undefined;
+  readonly completedAt?: Repo.Millis | undefined;
+  /** The job's steps so far, whole: each report replaces the last. */
+  readonly steps?: readonly CiStep[] | undefined;
+}
+
+/** What the runner hears back: stop, or carry on with the job's own claims while it runs. */
+interface CiJobAnswer {
+  readonly cancel: boolean;
+  /** The job's claims, while it's in progress and not cancelled. */
+  readonly token?: string | undefined;
 }
 
 export type {
@@ -253,9 +284,12 @@ export type {
   StatusState,
   StatusVal,
   CombinedStatus,
+  CommitState,
   ArtifactVal,
   CacheVal,
   CheckWrite,
   StatusCreate,
   RunQuery,
+  CiJobReport as JobReport,
+  CiJobAnswer as JobAnswer,
 };

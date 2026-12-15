@@ -36,9 +36,14 @@ import tenant0015 from "../migrations/tenant/0015-team-resync.sql";
 import tenant0016 from "../migrations/tenant/0016-seq-marks.sql";
 import tenant0017 from "../migrations/tenant/0017-feed-agent-nocase.sql";
 import tenant0018 from "../migrations/tenant/0018-org-first-seen.sql";
-import { registry, repoStub, tenantStub, accountStubByLogin } from "./env";
+import { repoStub, tenantStub, accountStubByLogin } from "./env";
 import kinds0001 from "../migrations/kinds/0001-tenant.sql";
-import { REACH_PAGE, REACH_RESEND_MS } from "./registry";
+import {
+  forgetFacts,
+  REACH_PAGE,
+  REACH_RESEND_MS,
+  setReach,
+} from "./directory/facts-d1";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
 import {
   actorId,
@@ -72,7 +77,7 @@ import {
  * It holds the tenant's index (feed, repository list, review index, members, teams, team grants),
  * and every read of those is one call here. Nothing global lives in it, and no request for one
  * tenant can reach another's: a request names the object by the tenant's id, which the directory
- * (Registry, DB_ACCOUNTS) gives.
+ * (the accounts D1) gives.
  *
  * Writer: the `index` consumer (ingest, one call per tenant per batch: src/events/queue.ts). Every
  * write is idempotent and order-free: events by (repository id, seq), state by the repository's
@@ -101,7 +106,7 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
   // v0.3.0: the directory forgets private repositories\' search facts.
   { aspect: "tenant", version: 7, name: "forget-private", sql: tenant0007 },
   { aspect: "tenant", version: 8, name: "agent-last-active", sql: tenant0008 },
-  // Logins whose repository count may have changed, for the Registry's account_reach.
+  // Logins whose repository count may have changed, for the directory's account_reach.
   { aspect: "tenant", version: 9, name: "reach", sql: tenant0009 },
   { aspect: "tenant", version: 10, name: "reach-sent", sql: tenant0010 },
   // The seq each repository's visibility and name were last set by, so a late event can't undo them.
@@ -177,7 +182,7 @@ export class CursorGone extends Error {
   }
 }
 
-/** The tenant id of the built-in acceptance org (the Registry's first account): site admins and the admin token administer it. */
+/** The tenant id of the built-in acceptance org (the directory's first account): site admins and the admin token administer it. */
 export const ACCEPTANCE_TENANT = 1;
 /** Pairs one recheck page looks at, pages per alarm, and homes one delivery round calls. */
 export const RECHECK_PAGE = 100;
@@ -533,8 +538,8 @@ export class Tenant extends CountedDurableObject<Env> {
 
   /**
    * A page of the logins whose count may have changed (reach_due), counted and sent to the
-   * Registry's account_reach: those homed here and those of no known home (the Registry keeps only
-   * a home's count). One Registry call, none when nothing is due or no count changed (reach_sent:
+   * directory's account_reach: those homed here and those of no known home (the directory keeps only
+   * a home's count). One D1 call, none when nothing is due or no count changed (reach_sent:
    * the same count, sent within REACH_RESEND_MS). The marks it counted go; a login marked again
    * meanwhile stays for the next page. False when the call failed (the alarm retries).
    */
@@ -573,8 +578,8 @@ export class Tenant extends CountedDurableObject<Env> {
       );
     });
     if (changed.length > 0) {
-      // A Registry that can't answer: the alarm's pass backs off and sends again (alone).
-      await registry(this.env).setReach(self, changed);
+      // A directory that can't answer: the alarm's pass backs off and sends again (alone).
+      await setReach(this.env, self, changed);
       this.sql.exec(
         "INSERT INTO reach_sent (login, repos, at) SELECT value->>0, value->>1, ? FROM json_each(?) WHERE true ON CONFLICT (login) DO UPDATE SET repos = excluded.repos, at = excluded.at",
         now,
@@ -609,7 +614,7 @@ export class Tenant extends CountedDurableObject<Env> {
 
   /**
    * Tenant v7's backfill (the facts contract): the directory forgets the search facts of this
-   * tenant's private repositories, FACTS_PAGE ids a run, one Registry call. Only after v5's fill,
+   * tenant's private repositories, FACTS_PAGE ids a run, one D1 call. Only after v5's fill,
    * which reads them. Done when `private_after` is gone.
    */
   private async forgetPrivate(): Promise<void> {
@@ -628,7 +633,7 @@ export class Tenant extends CountedDurableObject<Env> {
       )
       .toArray()
       .map((r) => r.id);
-    if (ids.length > 0) await registry(this.env).forgetFacts(ids);
+    if (ids.length > 0) await forgetFacts(this.env, ids);
     if (ids.length < FACTS_PAGE)
       this.sql.exec("DELETE FROM tenant_meta WHERE k = 'private_after'");
     else
@@ -639,7 +644,7 @@ export class Tenant extends CountedDurableObject<Env> {
   }
 
   /**
-   * Tenant v5's fill: existing repositories' descriptions from the directory (DB_ACCOUNTS
+   * Tenant v5's fill: existing repositories' descriptions from the directory (the accounts D1
    * repo_facts), FACTS_PAGE ids a run, one D1 query, each change fanned to the homes that read it.
    * Done when `facts_after` is gone. New facts arrive with state messages (applyState).
    */
@@ -2402,6 +2407,19 @@ export class Tenant extends CountedDurableObject<Env> {
     const teamCuts: Record<string, Record<string, string>> = {};
     const isAdmin = new Set(admins.map((a) => a.toLowerCase()));
     let marked = false;
+    // A team mention's members, and whether its actor can see the team, come from the org's own
+    // events, which the repository's applied seq doesn't cover: the org's newest is asked for.
+    const orgWait = items
+      .slice(0, 100)
+      .some(
+        (it) =>
+          it.seq !== undefined &&
+          it.actor !== undefined &&
+          (it.teams?.length ?? 0) > 0,
+      )
+      ? await this.orgBehind()
+      : false;
+    if (orgWait) marked = true;
     for (const it of items.slice(0, 100)) {
       const r = this.sql
         .exec<{ id: number; v: string; applied: number; early: number | null }>(
@@ -2427,6 +2445,15 @@ export class Tenant extends CountedDurableObject<Env> {
         it.seq !== undefined &&
         (r?.applied ?? 0) < it.seq - 1 &&
         !(r !== undefined && r.early !== null && r.early < Date.now() - GAP_MS)
+      ) {
+        (out.behind ??= []).push(it.repo);
+        continue;
+      }
+      if (
+        orgWait &&
+        it.seq !== undefined &&
+        it.actor !== undefined &&
+        (it.teams?.length ?? 0) > 0
       ) {
         (out.behind ??= []).push(it.repo);
         continue;
@@ -3135,6 +3162,40 @@ export class Tenant extends CountedDurableObject<Env> {
       this.sql.exec(
         "INSERT INTO jobs (kind, arg) VALUES ('members', '') ON CONFLICT (kind, arg) DO UPDATE SET after = ''",
       );
+  }
+
+  /**
+   * Whether this org tenant hasn't applied an event its org has made (one Account call): its newest
+   * seq is marked seen (seq_early, as readersOf marks a repository's), so a lost one ages into a
+   * resync (ageGaps), and a gap older than GAP_MS is no longer waited for. False where the org's
+   * events aren't tracked, and when the call fails (said: the mention goes on as applied).
+   */
+  private async orgBehind(): Promise<boolean> {
+    const org =
+      this.meta("org_applied") !== undefined ? this.orgLogin() : undefined;
+    if (org === undefined) return false;
+    let seq: number;
+    try {
+      seq = (await accountStubByLogin(this.env, org).memberPage("", 1)).seq;
+    } catch (e) {
+      console.error(
+        `tenant ${this.self()}: org ${org}'s last event: ${String(e)}`,
+      );
+      return false;
+    }
+    if (seq <= Number(this.meta("org_applied") ?? 0)) return false;
+    const now = Date.now();
+    this.sql.exec(
+      "INSERT OR IGNORE INTO seq_early (rid, seq, at, mark) VALUES (0, ?, ?, 1)",
+      seq,
+      now,
+    );
+    const early = this.sql
+      .exec<{ at: number | null }>(
+        "SELECT MIN(at) AS at FROM seq_early WHERE rid = 0",
+      )
+      .one().at;
+    return !(early !== null && early < now - GAP_MS);
   }
 
   /**

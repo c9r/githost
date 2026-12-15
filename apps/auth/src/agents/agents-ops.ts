@@ -3,10 +3,17 @@
 // on the Account stream before it answers (system-design.md, claims). Every narrowing bumps the
 // version, so a seal minted before it is refused at repo (401 grant-stale).
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import { reads } from "@githost/directory/d1";
-import { putAgent, takeIdBlock } from "@githost/directory/accounts";
+import {
+  putAgent,
+  retireAgent,
+  takeIdBlock,
+} from "@githost/directory/accounts";
+import * as TenantClient from "@githost/repo/tenant";
 import * as AccountClient from "../account/account-client.ts";
+import * as PlanOps from "../plan/plan-ops.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as Account from "../account/account.ts";
 import {
@@ -20,6 +27,8 @@ import { signService } from "../sign.ts";
 import * as Session from "../session/session.ts";
 import * as SessionSql from "../session/session-sql.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
+import * as TreeSql from "../tree/tree-sql.ts";
+import * as AgentsClient from "./agents-client.ts";
 import * as AgentsSql from "./agents-sql.ts";
 import * as Agents from "./agents.ts";
 
@@ -247,9 +256,10 @@ async function getTree(access: Account.ContextAccess): Promise<Agents.Tree> {
     accountId: entity.accountId,
     creatorId: tree.creatorId,
     chain: tree.chain,
+    ownerId: entity.ownerId,
     retiredAt: entity.retiredAt,
-    // Cascades (retire, revoke) and stops come with their sagas.
-    cascade: null,
+    // A revocation running through its children; retirement's and stops come with their sagas.
+    cascade: cascadeOf(context.sql, entity.retiredAt),
     stopped: null,
   };
   const caller = AccountOps.principalOf(access);
@@ -318,14 +328,44 @@ function parseAgentCreateBody(body: unknown, now: number): Agents.CreateBody {
 }
 
 /**
- * Who makes an agent of this owner. A person makes their own. An organization's owners, and an
- * owner's agents making children, come with the tree aspect (the Tenant's role; the creator's own
- * grant); until then they're refused.
+ * Who makes an agent of this owner, as its creator. A person makes their own; an organization's are
+ * made by its owners (its Tenant says, 1), each the creator of what they make. An owner's agents
+ * making children come later (the creator's own grant bounds the child's); until then refused.
  */
-function requireCreator(access: Account.ContextAccess): number {
-  const { entity } = access.context;
-  if (entity.type !== "User" || !AccountOps.isSelf(access)) throw forbidden();
-  return entity.accountId;
+async function requireCreator(access: Account.ContextAccess): Promise<number> {
+  const { context } = access;
+  const { entity } = context;
+  if (entity.type === "User") {
+    if (!AccountOps.isSelf(access)) throw forbidden();
+    return entity.accountId;
+  }
+  const principal = AccountOps.principalOf(access);
+  if (
+    entity.type !== "Organization" ||
+    principal === undefined ||
+    principal.kind !== "user"
+  )
+    throw forbidden();
+  AccountOps.requireNotSession(access);
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "members",
+    aud: ["repo"],
+    acting: { for: principal.id },
+    rid: access.rid,
+  });
+  const which = await TenantClient.membersWhich(
+    { TenantDomain: context.env.TenantDomain, token },
+    { tenantId: entity.accountId },
+    { ids: [principal.id] },
+  );
+  if (!which.owners.includes(principal.id))
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "Only an organization's owners make its agents",
+    });
+  return principal.id;
 }
 
 function keyOf(owner: Account.Val, agent: AgentsSql.Owned): Agents.Key {
@@ -368,7 +408,7 @@ async function createAgent(
   body: Agents.CreateBody,
   now: number,
 ): Promise<Agents.Created> {
-  const creatorId = requireCreator(access);
+  const creatorId = await requireCreator(access);
   return await makeOwned(access, body, creatorId, now);
 }
 
@@ -433,6 +473,7 @@ async function makeOwned(
   if (held === undefined) {
     if (AgentsSql.selectLiveCount(context.sql) >= Agents.MAX_AGENTS)
       throw invalid("An owner has at most " + Agents.MAX_AGENTS + " agents");
+    PlanOps.requireAgentRoom(context);
     const accountId = await nextId(context);
     // After the await: the name may have been taken meanwhile.
     if (AgentsSql.selectLiveByName(context.sql, body.name) !== undefined)
@@ -497,48 +538,117 @@ async function makeOwned(
     agentRef,
     FIRST_TOKEN,
   );
-  const made = AgentsSql.markMade(context.sql, held.accountId) ?? held;
-  return { agent: keyOf(context.entity, made), token };
+  // Its creator records the child a revoke reaches it through: here when the creator is the owner,
+  // else at the creator's own Account (1), before it counts as made.
+  if (creatorId !== owner.accountId)
+    await AgentsClient.addChild(
+      {
+        AccountDomain: context.env.AccountDomain,
+        token: await signService({
+          keys: context.env.SERVICE_KEYS,
+          purpose: "tree",
+          aud: ["auth"],
+          acting: { for: creatorId },
+          rid,
+        }),
+      },
+      { accountId: creatorId },
+      { childId: held.accountId },
+    );
+  // Made: it counts among the owner's agents.
+  const made = context.storage.transactionSync(() => {
+    const marked = AgentsSql.markMade(context.sql, held.accountId);
+    if (creatorId === owner.accountId)
+      TreeSql.insertChild(context.sql, held.accountId, now);
+    return marked;
+  });
+  return { agent: keyOf(context.entity, made ?? held), token };
 }
 
-/** The owner itself, or a front acting on it, may list and resolve its agents. */
-function requireOwnerReader(access: Account.ContextAccess): void {
-  if (!AccountOps.isSelf(access)) throw forbidden();
+/**
+ * Who may list the owner's agents: the owner itself (or a front acting on it), and at an
+ * organization any of its members, as its Tenant says (1).
+ */
+async function requireOwnerReader(
+  access: Account.ContextAccess,
+): Promise<void> {
+  if (AccountOps.isSelf(access)) return;
+  const { context } = access;
+  const principal = AccountOps.principalOf(access);
+  if (
+    context.entity.type !== "Organization" ||
+    principal === undefined ||
+    principal.kind !== "user"
+  )
+    throw forbidden();
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "members",
+    aud: ["repo"],
+    acting: { for: principal.id },
+    rid: access.rid,
+  });
+  const which = await TenantClient.membersWhich(
+    { TenantDomain: context.env.TenantDomain, token },
+    { tenantId: context.entity.accountId },
+    { ids: [principal.id] },
+  );
+  if (!which.members.includes(principal.id)) throw forbidden();
 }
 
 /** GET /agents?after=&limit=: a page of the owner's agents by name. */
-function listAgents(
+async function listAgents(
   access: Account.ContextAccess,
   params: URLSearchParams,
-): Agents.Page {
-  requireOwnerReader(access);
+): Promise<Agents.Page> {
+  // ?creator= narrows the page to the agents one account made: the owner may ask it of anyone, and
+  // a creator (an agent, or an organization's member) of itself.
+  const creatorText = params.get("creator");
+  const creatorId = creatorText === null ? null : Number(creatorText);
+  if (
+    creatorId !== null &&
+    (!Number.isSafeInteger(creatorId) || creatorId <= 0)
+  )
+    throw invalid("creator: an account id");
+  if (creatorId === null || AccountOps.principalOf(access)?.id !== creatorId)
+    await requireOwnerReader(access);
   const { context } = access;
   const limitText = params.get("limit");
   const limit = limitText === null ? DEFAULT_PAGE : Number(limitText);
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE)
     throw invalid("limit: 1 to " + MAX_PAGE);
-  const rows = AgentsSql.pageOwned(context.sql, params.get("after"), limit);
+  const rows = AgentsSql.pageOwned(
+    context.sql,
+    params.get("after"),
+    limit,
+    creatorId,
+  );
   const page = rows.slice(0, limit);
   return {
-    agents: page.map((agent) => ({
-      key: keyOf(context.entity, agent),
-      displayName: agent.displayName,
-      createdAt: agent.createdAt,
-      creatorId: agent.creatorId,
-      // An organization's creators who left come with whichMembers (the tree aspect).
-      creatorLeft: false,
-      // Usage and budget come with their owner-side listing.
-      session:
-        SessionSql.selectListed(
-          context.sql,
-          context.entity.accountId,
-          agent.accountId,
-        ) ?? Session.NO_SESSION,
-      usage: null,
-      budget: null,
-    })),
+    agents: page.map((agent) => {
+      // Its compact state, usage and budget, as the agent last told them (session/listed).
+      const listed = SessionSql.selectListed(
+        context.sql,
+        context.entity.accountId,
+        agent.accountId,
+      );
+      return {
+        key: keyOf(context.entity, agent),
+        displayName: agent.displayName,
+        createdAt: agent.createdAt,
+        creatorId: agent.creatorId,
+        // An organization's creators who left come with whichMembers (the tree aspect).
+        creatorLeft: false,
+        session: listed?.session ?? Session.NO_SESSION,
+        usage: listed?.usage ?? null,
+        budget: listed?.budget ?? null,
+      };
+    }),
     next: rows.length > limit ? (page.at(-1)?.name ?? null) : null,
-    total: AgentsSql.selectLiveCount(context.sql),
+    total:
+      creatorId === null
+        ? AgentsSql.selectLiveCount(context.sql)
+        : AgentsSql.selectCreatedCount(context.sql, creatorId),
   };
 }
 
@@ -554,6 +664,80 @@ function resolveAgent(access: Account.ContextAccess, name: string): Agents.Key {
   return keyOf(access.context.entity, agent);
 }
 
+/**
+ * GET /tree's cascade (TreeState): a retirement's hand-back while it runs, else a revocation running
+ * through this account's children.
+ */
+function cascadeOf(
+  sql: SqlStorage,
+  retiredAt: number | null,
+): Agents.Cascade | null {
+  const state = TreeSql.selectState(sql);
+  if (state.retirePhase !== null && retiredAt !== null)
+    return {
+      kind: "retire",
+      startedAt: retiredAt,
+      phase: state.retirePhase === "children" ? "children" : "work",
+      childrenMoved: state.moved,
+      itemsHanded: state.handed,
+    };
+  return state.cascadeAt === null
+    ? null
+    : { kind: "revoke", startedAt: state.cascadeAt, revoked: state.reached };
+}
+
+const isId = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+
+/** PUT /agents/listed's body: the agent's row, as of `at` (its clock). */
+function parseListedMark(body: unknown): Agents.ListedMark {
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  const { revoked, retired, creatorId, at } = body;
+  if (typeof revoked !== "boolean") throw invalid("revoked: a boolean");
+  if (typeof retired !== "boolean") throw invalid("retired: a boolean");
+  if (!isId(creatorId)) throw invalid("creatorId: the agent's creator, by id");
+  if (!isId(at))
+    throw invalid("at: the agent's time of the mark, in milliseconds");
+  return { revoked, retired, creatorId, at };
+}
+
+/**
+ * PUT /agents/listed, at the owner: the agent auth acts for marks its row in the owner's list (its
+ * tree/step saga). A retirement marks the directory's row first (1), so a front never resolves the
+ * name to it again, then frees the name here. An older mark than the last changes nothing; an agent
+ * the owner hasn't made is 404.
+ */
+async function markListed(
+  access: Account.ContextAccess,
+  mark: Agents.ListedMark,
+): Promise<Agents.ListedMarked> {
+  const { caller, context } = access;
+  if (
+    caller.kind !== "claims" ||
+    caller.opened.iss !== "auth" ||
+    caller.opened.claims.kind !== "service" ||
+    caller.opened.claims.acting.kind !== "for"
+  )
+    throw forbidden();
+  const agentId = caller.opened.claims.acting.id;
+  const notFound = (): HttpError =>
+    new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+  if (AgentsSql.selectOwned(context.sql, agentId) === undefined)
+    throw notFound();
+  if (mark.retired)
+    await retireAgent(
+      {
+        reads: reads(context.env.directory),
+        expected: DIRECTORY_MIGRATIONS.length,
+      },
+      agentId,
+      mark.at,
+    );
+  const applied = AgentsSql.markListed(context.sql, agentId, mark);
+  if (applied === undefined) throw notFound();
+  return { applied };
+}
+
 export {
   bumpGrantVersion,
   constructGrant,
@@ -562,6 +746,8 @@ export {
   createAcceptanceAgent,
   createAgent,
   listAgents,
+  markListed,
+  parseListedMark,
   parseAcceptanceAgentBody,
   parseAgentCreateBody,
   resolveAgent,

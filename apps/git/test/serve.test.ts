@@ -16,7 +16,9 @@ import {
   basicCredential,
   gitRoute,
   type GitDeps,
+  MAX_PUSH_BODY,
   MAX_REPLAY,
+  PUSH_TOO_LARGE,
   serveGit,
   type Verified,
 } from "../src/serve.ts";
@@ -65,10 +67,16 @@ function world(o: {
     n: number,
   ) => Promise<ReadableStream<Uint8Array>>;
   admit?: boolean;
+  /** What the address's verify key answers a credential that isn't seal-cached. */
+  admitVerify?: boolean;
+  /** What the CredentialLimiter answers a seal-cached credential. */
+  admitCredential?: boolean;
 }) {
   const asked = {
     verify: [] as string[],
     ip: 0,
+    verifyIp: 0,
+    credential: [] as string[],
     claims: [] as string[],
     refs: [] as RefsRequest[],
     fetch: [] as FetchHead[],
@@ -118,6 +126,14 @@ function world(o: {
     async admitAnonymous() {
       asked.ip++;
       return o.admit ?? true;
+    },
+    async admitVerify() {
+      asked.verifyIp++;
+      return o.admitVerify ?? true;
+    },
+    async admitCredential(c) {
+      asked.credential.push(c);
+      return o.admitCredential ?? true;
     },
     async cachedSeal(c) {
       return seals.get(c);
@@ -233,7 +249,7 @@ describe("who's asked for credentials", () => {
 });
 
 describe("shedding (platform-lead: only a credential that verifies earns its own bucket)", () => {
-  it("a fresh random password per request is charged to the IP every time, and shed there", async () => {
+  it("a fresh random password per request is charged to the IP's verify key every time, and shed there", async () => {
     const { deps, asked } = world({
       verify: () => ({ refused: "credential" }),
     });
@@ -247,8 +263,9 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
       );
       expect(res.status).toBe(401);
     }
-    expect(asked.ip).toBe(3);
-    const shed = world({ admit: false });
+    expect(asked.verifyIp).toBe(3);
+    expect(asked.ip).toBe(0);
+    const shed = world({ admitVerify: false });
     const res = await serveGit(
       new Request(URL_REFS, {
         headers: { authorization: basic("u", "random") },
@@ -258,6 +275,18 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
     );
     expect(res.status).toBe(429);
     expect(shed.asked.verify).toEqual([]);
+  });
+
+  it("an address whose anonymous probes are shed still verifies a credential (git probes first)", async () => {
+    const { deps, asked } = world({ admit: false });
+    const res = await serveGit(
+      new Request(URL_REFS, { headers: { authorization: basic("u", "t") } }),
+      deps,
+      "r",
+    );
+    expect(res.status).toBe(200);
+    expect(asked.verify).toEqual(["t"]);
+    expect(asked.ip).toBe(0);
   });
 
   it("a shed anonymous request is challenged, so git sends the credentials it holds", async () => {
@@ -279,7 +308,27 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
         "r",
       );
     expect(asked.verify).toEqual(["ghp_x"]);
-    expect(asked.ip).toBe(1);
+    expect(asked.ip).toBe(0);
+    expect(asked.verifyIp).toBe(1);
+    // Once verified, it's charged to its own bucket instead, each time.
+    expect(asked.credential).toEqual(["ghp_x", "ghp_x"]);
+  });
+
+  it("a verified credential over its own bucket is shed, and repo isn't asked", async () => {
+    const { deps, asked } = world({ admitCredential: false });
+    const call = () =>
+      serveGit(
+        new Request(URL_REFS, {
+          headers: { authorization: basic("u", "ghp_x") },
+        }),
+        deps,
+        "r",
+      );
+    expect((await call()).status).toBe(200);
+    const shed = await call();
+    expect(shed.status).toBe(429);
+    expect(shed.headers.get("retry-after")).toBe("10");
+    expect(asked.refs).toHaveLength(1);
   });
 });
 
@@ -335,7 +384,7 @@ describe("grant-stale: one retry with a fresh seal, never more", () => {
     });
     await serveGit(req(), deps, "r");
     const made =
-      asked.ip +
+      asked.verifyIp +
       asked.verify.length +
       asked.refs.length +
       asked.fetch.length +
@@ -439,5 +488,99 @@ describe("grant-stale: one retry with a fresh seal, never more", () => {
     const res = await serveGit(pushRequest(pack), deps, "r");
     expect(res.status).toBe(401);
     expect(asked.receive).toHaveLength(1);
+  });
+});
+
+describe("a push over the request cap", () => {
+  const old = "1".repeat(40);
+  const neu = "2".repeat(40);
+  const head = new Uint8Array([
+    ...pkt(`${old} ${neu} refs/heads/main\0report-status side-band-64k\n`),
+    ...enc.encode("0000"),
+  ]);
+
+  /** The command list, then `n` pack bytes in 1 MB chunks made as they're read. */
+  function chunkedPush(n: number): ReadableStream<Uint8Array> {
+    let left = n;
+    let sentHead = false;
+    return new ReadableStream<Uint8Array>(
+      {
+        pull(c) {
+          if (!sentHead) {
+            sentHead = true;
+            return c.enqueue(head);
+          }
+          if (left <= 0) return c.close();
+          const k = Math.min(left, 1 << 20);
+          left -= k;
+          c.enqueue(new Uint8Array(k));
+        },
+      },
+      { highWaterMark: 0 },
+    );
+  }
+
+  /** A request whose body streams (Node needs `duplex: "half"` for one; workerd doesn't type it). */
+  function streamed(url: string, init: RequestInit): Request {
+    return new Request(url, Object.assign({ duplex: "half" }, init));
+  }
+
+  /** repo reads the whole pack, as the engine does, then reports. */
+  async function readsAll(
+    _c: string,
+    _h: ReceiveHead,
+    pack: ReadableStream<Uint8Array> | null,
+  ) {
+    await pack?.pipeTo(new WritableStream());
+    return ndjson([{ report: { unpack: "ok", refs: [] } }]);
+  }
+
+  it("declaring its length: 413 at once, nothing sent to repo", async () => {
+    const { deps, asked } = world({ receive: readsAll });
+    const res = await serveGit(
+      streamed("https://githost.ai/acme/widgets.git/git-receive-pack", {
+        method: "POST",
+        headers: {
+          authorization: basic("u", "gha_agent"),
+          "content-length": String(MAX_PUSH_BODY + 1),
+        },
+        body: chunkedPush(1),
+      }),
+      deps,
+      "r",
+    );
+    expect(res.status).toBe(413);
+    expect(await res.text()).toBe(PUSH_TOO_LARGE);
+    expect(asked.receive).toEqual([]);
+  });
+
+  it("chunked: 413 with the reason once the count passes the cap", async () => {
+    const { deps } = world({ receive: readsAll });
+    const res = await serveGit(
+      streamed("https://githost.ai/acme/widgets.git/git-receive-pack", {
+        method: "POST",
+        headers: { authorization: basic("u", "gha_agent") },
+        body: chunkedPush(MAX_PUSH_BODY + (1 << 20)),
+      }),
+      deps,
+      "r",
+    );
+    expect(res.status).toBe(413);
+    expect(await res.text()).toBe(PUSH_TOO_LARGE);
+  });
+
+  it("chunked, at the cap: not refused for its size", async () => {
+    const { deps } = world({ receive: readsAll });
+    const res = await serveGit(
+      streamed("https://githost.ai/acme/widgets.git/git-receive-pack", {
+        method: "POST",
+        headers: { authorization: basic("u", "gha_agent") },
+        body: chunkedPush(MAX_PUSH_BODY - head.byteLength),
+      }),
+      deps,
+      "r",
+    );
+    expect(res.status).toBe(200);
+    await res.arrayBuffer();
   });
 });

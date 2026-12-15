@@ -24,6 +24,7 @@ const READ_ACTIONS = [
   "history",
   "commit",
   "compare",
+  "diff",
   "blame",
   "highlight",
   "readme",

@@ -1,5 +1,6 @@
 // The ci aspect's handlers: every route of CI_ROUTES, matched within its own table (as the pulls and
 // merge handlers). can() once at the route; CiOps or CiSql does the rest over the aspect's rows.
+import { requireDispatchFor } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
@@ -10,8 +11,11 @@ import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import type * as Ci from "./ci.ts";
+import * as CiDispatchOps from "./ci-dispatch-ops.ts";
+import * as CiJobsOps from "./ci-jobs-ops.ts";
 import * as CiOps from "./ci-ops.ts";
 import { CI_ROUTES } from "./ci-routes.ts";
+import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
 
 const STATUSES: readonly Ci.Status[] = [
@@ -85,6 +89,64 @@ function parseStatusCreate(body: unknown): Ci.StatusCreate {
   };
 }
 
+const ORDERS: readonly ("name" | "state")[] = ["name", "state"];
+
+/** A state-ordered page's cursor, `rank:name` as pageOf wrote it. */
+function stateCursor(cursor: string): { rank: number; name: string } {
+  const m = /^([0-2]):(.*)$/s.exec(cursor);
+  if (m === null) return Parse.contract("cursor must be rank:name");
+  return { rank: Number(m[1]), name: m[2] ?? "" };
+}
+
+/** GET /ci/states' `oids`: comma-separated commit ids, 1 to MAX_COMBINED, duplicates dropped. */
+function parseOids(url: URL): Repo.Oid[] {
+  const raw = url.searchParams.get("oids") ?? "";
+  const oids = [...new Set(raw.split(",").filter((o) => o !== ""))];
+  if (oids.length === 0 || oids.length > CiSql.MAX_COMBINED)
+    return Parse.contract(
+      "oids must name 1 to " + String(CiSql.MAX_COMBINED) + " commits",
+    );
+  return oids.map((o) => CiOps.oidOf(o, "oids"));
+}
+
+const RUN_STATUSES: readonly (Ci.Status | Ci.Conclusion)[] = [
+  ...STATUSES,
+  ...CONCLUSIONS,
+];
+
+/** GET /ci/runs' filters from the query; `workflow` from the path when it names one. */
+function parseRunFilter(
+  url: URL,
+  workflowId: number | undefined,
+): CiRunsSql.RunFilter {
+  const text = (name: string): string | undefined => {
+    const v = url.searchParams.get(name);
+    return v === null || v === "" ? undefined : v;
+  };
+  const head = text("head");
+  return {
+    workflowId: workflowId ?? Parse.queryInt(url, "workflow"),
+    headOid: head === undefined ? undefined : CiOps.oidOf(head, "head"),
+    branch: text("branch"),
+    event: text("event"),
+    status: Parse.queryOneOf(url, "status", RUN_STATUSES),
+  };
+}
+
+/** A runs page's cursor: the run it continues below, or null for the first page. */
+const runCursor = (url: URL): number | null =>
+  url.searchParams.get("cursor") === null
+    ? null
+    : (Parse.queryInt(url, "cursor") ?? null);
+
+const notFoundAs = (what: string, id: number): never => {
+  throw new HttpError({
+    status: 404,
+    type: "not-found",
+    message: what + " " + String(id) + " not found",
+  });
+};
+
 /** A page by name or context: the next starts after the last, when the page was full. */
 function pageOf<T>(
   items: readonly T[],
@@ -109,6 +171,40 @@ async function routeCi(
   const { sql, entity } = access.context;
   const repoId = entity.repoId;
   switch (route.method + " " + route.path) {
+    case "GET /ci/dispatches/:id/workflows": {
+      const id = Parse.param(params, "id");
+      requireDispatchFor(openedOf(access), repoId, id);
+      return json(
+        await CiDispatchOps.workflows(access.context, { dispatchId: id }),
+      );
+    }
+    case "POST /ci/dispatches/:id/runs": {
+      const id = Parse.param(params, "id");
+      requireDispatchFor(openedOf(access), repoId, id);
+      const reg = CiDispatchOps.parseRegister(await readBody(request));
+      const { made, registered } = CiDispatchOps.registerRun(
+        access.context,
+        { dispatchId: id },
+        reg,
+        now,
+      );
+      return json(registered, made ? 201 : 200);
+    }
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)": {
+      const id = Parse.param(params, "id");
+      requireDispatchFor(openedOf(access), repoId, id);
+      const jobId = Parse.numberParam(params, "jobId");
+      const report = CiJobsOps.parseJobReport(await readBody(request));
+      return json(
+        await CiJobsOps.reportJob(
+          access,
+          { dispatchId: id },
+          jobId,
+          report,
+          now,
+        ),
+      );
+    }
     case "POST /ci/checks": {
       const write = parseCheckWrite(await readBody(request));
       const acting = await writer(access, "checks:write");
@@ -136,14 +232,30 @@ async function routeCi(
       await can(access, "checks:read");
       const oid = CiOps.oidOf(Parse.param(params, "oid"), "sha");
       const limit = Parse.queryLimit(url, MAX_PAGE);
-      const items = CiSql.selectChecksAt(
-        sql,
-        repoId,
-        oid,
-        url.searchParams.get("after") ?? "",
-        limit,
-      );
+      const cursor = url.searchParams.get("cursor");
+      if (Parse.queryOneOf(url, "order", ORDERS) === "state") {
+        const items = CiSql.selectChecksByState(
+          sql,
+          repoId,
+          oid,
+          cursor === null ? null : stateCursor(cursor),
+          limit,
+        );
+        return json(
+          pageOf(
+            items,
+            limit,
+            (c) =>
+              String(CiSql.checkRank(c.status, c.conclusion)) + ":" + c.name,
+          ),
+        );
+      }
+      const items = CiSql.selectChecksAt(sql, repoId, oid, cursor ?? "", limit);
       return json(pageOf(items, limit, (c) => c.name));
+    }
+    case "GET /ci/states": {
+      await can(access, "checks:read");
+      return json(CiSql.commitStates(sql, parseOids(url)));
     }
     case "POST /ci/statuses/:oid": {
       const create = parseStatusCreate(await readBody(request));
@@ -167,7 +279,7 @@ async function routeCi(
         sql,
         repoId,
         oid,
-        url.searchParams.get("after") ?? "",
+        url.searchParams.get("cursor") ?? "",
         limit,
       );
       return json(pageOf(items, limit, (s) => s.context));
@@ -176,6 +288,80 @@ async function routeCi(
       await can(access, "checks:read");
       const oid = CiOps.oidOf(Parse.param(params, "oid"), "sha");
       return json(CiSql.combinedStatus(sql, repoId, oid));
+    }
+    case "GET /ci/workflows": {
+      await can(access, "actions:read");
+      const limit = Parse.queryLimit(url, MAX_PAGE);
+      const items = CiRunsSql.selectWorkflows(
+        sql,
+        repoId,
+        Parse.queryAfter(url),
+        limit,
+      );
+      return json(pageOf(items, limit, (w) => String(w.workflowId)));
+    }
+    case "GET /ci/workflows/:id(\\d+)": {
+      await can(access, "actions:read");
+      const id = Parse.numberParam(params, "id");
+      return json(
+        CiRunsSql.selectWorkflow(sql, repoId, id) ?? notFoundAs("workflow", id),
+      );
+    }
+    case "GET /ci/workflows/:id(\\d+)/runs":
+    case "GET /ci/runs": {
+      await can(access, "actions:read");
+      const workflowId =
+        route.path === "/ci/runs" ? undefined : Parse.numberParam(params, "id");
+      if (
+        workflowId !== undefined &&
+        CiRunsSql.selectWorkflow(sql, repoId, workflowId) === undefined
+      )
+        notFoundAs("workflow", workflowId);
+      return json(
+        CiRunsSql.selectRuns(
+          sql,
+          repoId,
+          parseRunFilter(url, workflowId),
+          runCursor(url),
+          Parse.queryLimit(url, MAX_PAGE),
+        ),
+      );
+    }
+    case "GET /ci/runs/:id(\\d+)": {
+      await can(access, "actions:read");
+      const id = Parse.numberParam(params, "id");
+      return json(
+        CiRunsSql.selectRun(sql, repoId, id) ?? notFoundAs("workflow run", id),
+      );
+    }
+    case "GET /ci/runs/:id(\\d+)/jobs":
+    case "GET /ci/runs/:id(\\d+)/attempts/:attempt(\\d+)/jobs": {
+      await can(access, "actions:read");
+      const id = Parse.numberParam(params, "id");
+      const run =
+        CiRunsSql.selectRun(sql, repoId, id) ?? notFoundAs("workflow run", id);
+      const attempt =
+        params["attempt"] === undefined
+          ? run.attempt
+          : Parse.numberParam(params, "attempt");
+      if (attempt > run.attempt) notFoundAs("attempt", attempt);
+      const limit = Parse.queryLimit(url, CiRunsSql.MAX_JOBS_PAGE);
+      const items = CiRunsSql.selectJobs(
+        sql,
+        repoId,
+        id,
+        attempt,
+        Parse.queryAfter(url),
+        limit,
+      );
+      return json(pageOf(items, limit, (j) => String(j.checkId)));
+    }
+    case "GET /ci/jobs/:id(\\d+)": {
+      await can(access, "actions:read");
+      const id = Parse.numberParam(params, "id");
+      return json(
+        CiRunsSql.selectJob(sql, repoId, id) ?? notFoundAs("job", id),
+      );
     }
     default:
       throw new HttpError({

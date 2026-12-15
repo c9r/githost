@@ -1,23 +1,32 @@
 // The Account Domain's actor queue, composed (backend-actor): every aspect's message union and
 // policies, and the receiver that dispatches by type prefix to the owning aspect.
 import type * as Queue from "@githost/lib/queue";
+import * as BillingActor from "../billing/billing-actor.ts";
+import * as NoticeActor from "../notice/notice-actor.ts";
 import * as CredentialActor from "../credential/credential-actor.ts";
 import * as SessionActor from "../session/session-actor.ts";
 import * as StreamActor from "../stream/stream-actor.ts";
 import * as TranscriptActor from "../transcript/transcript-actor.ts";
+import * as TreeActor from "../tree/tree-actor.ts";
 import type * as Account from "./account.ts";
 
 type AccountMessage =
+  | BillingActor.Message
+  | NoticeActor.Message
   | CredentialActor.Message
   | SessionActor.Message
   | StreamActor.Message
-  | TranscriptActor.Message;
+  | TranscriptActor.Message
+  | TreeActor.Message;
 
 const accountPolicies: Queue.Policies<AccountMessage> = {
+  ...BillingActor.policies,
+  ...NoticeActor.policies,
   ...CredentialActor.policies,
   ...SessionActor.policies,
   ...StreamActor.policies,
   ...TranscriptActor.policies,
+  ...TreeActor.policies,
 };
 
 async function receiveAccountMessage(
@@ -25,12 +34,19 @@ async function receiveAccountMessage(
   message: AccountMessage,
 ): Promise<void> {
   switch (message.type) {
+    case "billing/stripe":
+      return await BillingActor.receive(access, message);
+    case "notice/page":
+      return await NoticeActor.receive(access, message);
     case "credential/retention":
       return await CredentialActor.receive(access, message);
     case "session/listed":
+    case "session/line":
       return await SessionActor.receive(access, message);
     case "stream/deliver":
       return await StreamActor.receive(access, message);
+    case "tree/step":
+      return await TreeActor.receive(access, message);
     case "transcript/retention":
     case "transcript/merge":
       return await TranscriptActor.receive(access, message);

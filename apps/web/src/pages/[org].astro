@@ -2,36 +2,104 @@
 // `/<login>`: users, agents and organizations share one namespace, as on GitHub. An
 // organization's profile renders here, and so does a user's: pages/agents/[...name].astro, through a
 // rewrite that keeps a POST's body, so its forms post here. An agent's login goes to /agents/<login>.
-import Blankslate from "../components/Blankslate.astro";
-import Box from "../components/Box.astro";
-import Label from "../components/Label.astro";
+// Where /<name> names no account, it's the acceptance repository of that name, for its readers.
+//
+// Calls: the login (lib/account/orgs.ts readLogin: an org's 3, 4 with a member's base role), then
+// a page of its repositories from its Tenant (1). A name that's no account reads the acceptance
+// repository (2).
+import { HttpError } from "@githost/lib/http-error";
+import AccountRepos from "../components/AccountRepos.astro";
 import Time from "../components/Time.astro";
 import ProfileLayout from "../layouts/ProfileLayout.astro";
 import { agentPath, loginParam, profilePath, repoPath } from "../lib/format";
 import { orgTabs } from "../lib/nav";
-import { loadOrg } from "../lib/orgs";
-import { loadAccount, loadAccountRepos } from "../lib/users";
-import Count from "../components/Count.astro";
-import Pagination from "../components/Pagination.astro";
-import { pageParam, withParam } from "../lib/paging";
+import { orgRepos, readLogin } from "../lib/account/orgs";
+import { load } from "../lib/page";
+import { exactly, withParam, type Paged } from "../lib/paging";
+import { readRepo } from "../lib/repo/read";
+import type { AccountRepo } from "../lib/users";
 
 const login = loginParam(Astro.params.org);
-const { api } = Astro.locals;
-const [o, repoPage] = await Promise.all([loadOrg(api, login), loadAccountRepos(api, login, "Organization", pageParam(Astro.url))]);
-const repos = repoPage?.items ?? null;
-if (!o) {
-  const account = await loadAccount(api, login);
-  if (account?.type === "User") {
+const s = Astro.locals.services;
+const asked = Astro.url.searchParams.get("cursor");
+const cursor = asked !== null && asked !== "" ? asked : null;
+const found = await load(Astro, async () => {
+  const named = await readLogin(s, login, { base: true });
+  if (named === undefined || named.org === null) return { named, repoPage: null };
+  const org = named.org;
+  // A cursor the Tenant refuses (edited, or stale) reads as the first page.
+  const repoPage =
+    cursor === null
+      ? await orgRepos(s, org, null)
+      : await orgRepos(s, org, cursor).catch((e: unknown) => {
+          if (e instanceof HttpError && e.status === 400) return orgRepos(s, org, null);
+          throw e;
+        });
+  return { named, repoPage };
+});
+if (found instanceof Response) return found;
+const named = found.named;
+
+/** Whether the viewer may read the acceptance repository `name` (2 calls). */
+async function readable(name: string): Promise<boolean> {
+  try {
+    return !(await readRepo(s, `acceptance/${name}`)).moved;
+  } catch (e) {
+    if (e instanceof HttpError && (e.status === 404 || e.status === 401 || e.status === 403)) return false;
+    throw e;
+  }
+}
+
+if (named === undefined) {
+  // No account: an acceptance repository's handle is its bare name, so its readers go to its page;
+  // anyone else gets the not-found page, as for a name that's nothing.
+  if (/^[A-Za-z0-9._-]+$/.test(login) && (await readable(login))) return Astro.redirect(repoPath(`acceptance/${login}`), 302);
+  return Astro.rewrite("/404");
+}
+if (named.org === null) {
+  const account = named.account;
+  // Signed out, a person's profile as a stranger sees it (pages/-/profile), in one rewrite.
+  if (account.type === "User" && Astro.locals.me === null) {
+    Astro.locals.profileAt = profilePath(account.login);
+    return Astro.rewrite(`/-/profile/${account.login}${Astro.url.search}`);
+  }
+  if (account.type === "User") {
     Astro.locals.profileAt = profilePath(account.login);
     return Astro.rewrite(`${agentPath(account.login)}${Astro.url.search}`);
   }
-  if (account?.type === "Bot") return Astro.redirect(`${agentPath(account.login)}${Astro.url.search}`, 302);
   return Astro.rewrite("/404");
 }
-const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "overview" }));
-/** Repository pages route acceptance's repositories by name, the rest by owner/name. */
-const href = (fullName: string, name: string) => repoPath(fullName.startsWith("acceptance/") ? name : fullName);
+const o = named.org;
+const repos = found.repoPage;
+// Someone outside the organization who can see none of its repositories gets the not-found page,
+// as for a login that doesn't exist: its existence isn't theirs to learn (a private organization's
+// doesn't leak). Judged on the first page, where an empty list means none at all.
+if (o.viewerRole === null && cursor === null && (repos?.items.length ?? 0) === 0) return Astro.rewrite("/404");
+// A stranger (signed out) sees the org's public face: Overview is its only tab.
+const tabs = orgTabs(o.login, o.viewerRole).filter((t) => Astro.locals.me !== null || t.key === "overview").map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "overview" }));
 const roles = { none: "No access", read: "Read", write: "Write", admin: "Admin" } as const;
+// The Tenant's count, where it's every repository the viewer reaches: a public count can be smaller
+// than what someone with outside grants lists.
+const total = repos?.count?.of === "all" ? exactly(repos.count.n) : exactly(0);
+const repoPage: Paged<AccountRepo> | null =
+  repos === null
+    ? null
+    : {
+        items: repos.items.map((r) => ({
+          fullName: `${r.ownerLogin}/${r.name}`,
+          name: r.name,
+          private: r.visibility !== "public",
+          description: r.description,
+          pushedAt: r.pushedAt,
+          permissions: null,
+        })),
+        page: 1,
+        perPage: repos.items.length,
+        next: null,
+        after: repos.next,
+        last: null,
+        total,
+      };
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" tabs={tabs}>
   <Fragment slot="facts">
@@ -40,32 +108,5 @@ const roles = { none: "No access", read: "Read", write: "Write", admin: "Admin" 
     {o.baseRole && <><dt>Members' base role</dt><dd>{roles[o.baseRole]}</dd></>}
   </Fragment>
   {o.description && <p class="prose">{o.description}</p>}
-  <section aria-labelledby="org-repos-h" class="stack-sm">
-    <div class="sec-head"><h2 id="org-repos-h">Repositories {repoPage && repoPage.total.n > 0 && <Count n={repoPage.total} quiet why="Counted to this page: the rest are on the pages after it" />}</h2></div>
-    {!repos?.length ? (
-      <Blankslate icon="repo" title="No repositories you can see">{o.login} has no repository you can read.</Blankslate>
-    ) : (
-      <Box flush>
-        <ul class="box-rows">
-          {repos.map((r) => (
-            <li class="box-row">
-              <span class="box-row-main">
-                <a href={href(r.fullName, r.name)} class="org-repo">{r.name}</a>
-                {r.description && <span class="muted small org-repo-desc">{r.description}</span>}
-              </span>
-              <span class="box-row-side">
-                <Label size="sm">{r.private ? "Private" : "Public"}</Label>
-                {r.pushedAt && <span class="muted small">Updated <Time at={r.pushedAt} /></span>}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </Box>
-    )}
-    {repoPage && <Pagination label="Repository pages" page={repoPage.page} last={repoPage.last} next={repoPage.next} href={(n) => withParam(Astro.url, "page", n, "org-repos-h")} />}
-  </section>
+  <AccountRepos login={o.login} page={repoPage} cursor={{ newest: cursor !== null ? withParam(Astro.url, "cursor", null, "org-repos-h") : undefined, older: repos !== null && repos.next !== null ? withParam(Astro.url, "cursor", repos.next, "org-repos-h") : undefined }} />
 </ProfileLayout>
-<style>
-  .org-repo { font-weight: var(--fw-medium); }
-  .org-repo-desc { display: block; }
-</style>

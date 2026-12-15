@@ -92,6 +92,62 @@ class FakeRepoDomainBase extends DurableObject<Env> {
         owners: asked.filter((id) => owners.includes(Number(id))),
       });
     }
+    // The Tenant's repository listing, from what a test stored (`repos`: {repoId, ownerId}),
+    // filtered by ?ownerId= and paged by ?limit=, the cursor an index.
+    if (request.method === "GET" && url.pathname === "/directory/repos") {
+      const all =
+        (await this.ctx.storage.get<{ repoId: number; ownerId: number }[]>(
+          "repos",
+        )) ?? [];
+      const owner = url.searchParams.get("ownerId");
+      const mine = all.filter(
+        (r) => owner === null || r.ownerId === Number(owner),
+      );
+      const from = Number(url.searchParams.get("cursor") ?? "0");
+      const limit = Number(url.searchParams.get("limit") ?? "100");
+      const page = mine.slice(from, from + limit);
+      const next = from + limit < mine.length ? String(from + limit) : null;
+      return Response.json({ repos: page, next });
+    }
+    // The payer's usage, as the Tenant answers it: the limits it was last delivered, and the
+    // counters a test stored (`usage`), else none used.
+    if (request.method === "GET" && url.pathname === "/usage") {
+      const usage = (await this.ctx.storage.get<object>("usage")) ?? {
+        storageBytes: 0,
+        reservedBytes: 0,
+        repoCount: 0,
+        ciSeconds: 0,
+        period: new Date().toISOString().slice(0, 7),
+        engineSeconds: 0,
+      };
+      return Response.json({
+        limits: { unlimited: true, plan: "none" },
+        usage,
+        warnings: [],
+      });
+    }
+    // An org's members, owners only with ?role=owner, by account id after ?after=, as the Tenant
+    // pages them: its first owner and those a test adds (`owners`).
+    if (request.method === "GET" && url.pathname === "/reach/members") {
+      const owners = (await this.ctx.storage.get<number[]>("owners")) ?? [];
+      const after = Number(url.searchParams.get("after") ?? "0");
+      const limit = Number(url.searchParams.get("limit") ?? "30");
+      const rest = [...owners].sort((a, b) => a - b).filter((id) => id > after);
+      const page = rest.slice(0, limit);
+      return Response.json({
+        members: page.map((accountId) => ({
+          accountId,
+          role: "owner",
+          state: "active",
+        })),
+        next: rest.length > limit ? (page.at(-1) ?? null) : null,
+        cursor: null,
+        total: owners.length,
+      });
+    }
+    // A repository's transfer: the row, as Repo answers it (the fake keeps no row).
+    if (request.method === "POST" && url.pathname === "/transfer")
+      return Response.json(sent.body);
     // RunnerQueue's enqueue: a job id, or the refusal a test set (`refuse`, a refusal's type; or
     // `status`, any status), once.
     if (request.method === "POST" && url.pathname === "/jobs") {

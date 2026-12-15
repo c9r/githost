@@ -46,6 +46,110 @@ async function logAfter(
   ).json<Repo.Page<Repo.RefUpdate>>();
 }
 
+/**
+ * `GET /log?before=&limit=`: up to `limit` ref updates before seq `before` (from the newest when
+ * undefined), newest first, or one ref's with `ref`. A page's `next` is the `before` of the next.
+ */
+async function logBefore(
+  access: CollabAccess,
+  repoId: number,
+  q: LogBeforeParams,
+): Promise<Repo.Page<Repo.RefUpdate>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/log" +
+        query({ before: q.before ?? null, limit: q.limit, ref: q.ref ?? null }),
+    )
+  ).json<Repo.Page<Repo.RefUpdate>>();
+}
+
+/**
+ * `GET /refs/kept?ref=&before=&limit=`: kept tips (each the tip a force push or deletion replaced,
+ * kept for the restore window), newest first; one ref's with `ref`. A page's `next` is the `before`
+ * of the next.
+ */
+async function listKept(
+  access: CollabAccess,
+  repoId: number,
+  q: KeptParams,
+): Promise<Repo.Page<Refs.KeptVal>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/refs/kept" +
+        query({ ref: q.ref ?? null, before: q.before ?? null, limit: q.limit }),
+    )
+  ).json<Repo.Page<Refs.KeptVal>>();
+}
+
+/**
+ * `GET /refs/kept?deleted=1`: each deleted ref's latest kept tip, newest first, where the ref
+ * hasn't been made again: the branches page's "Deleted branches".
+ */
+async function listDeleted(
+  access: CollabAccess,
+  repoId: number,
+  q: DeletedParams,
+): Promise<Repo.Page<Refs.KeptVal>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/refs/kept" +
+        query({ deleted: 1, before: q.before ?? null, limit: q.limit }),
+    )
+  ).json<Repo.Page<Refs.KeptVal>>();
+}
+
+/**
+ * `POST /refs/kept/:seq/restore`: put kept tip `seq` back at its ref (replacing what's there), or at
+ * `restore.ref`, a new ref. A ref update like a push's: attributed in the log, checked against
+ * protection and the caller's paths. 403 for a caller who may not push it, 404 for a tip that
+ * expired, 409 when the ref moved meanwhile, 422 when `ref` exists.
+ */
+async function restoreKept(
+  access: CollabAccess,
+  repoId: number,
+  seq: number,
+  restore: Refs.KeptRestore,
+): Promise<Refs.KeptRestored> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      "/refs/kept/" + String(seq) + "/restore",
+      restore,
+    )
+  ).json<Refs.KeptRestored>();
+}
+
+/** listKept's page: one ref's (`ref`), below seq `before` (a previous page's `next`), its size. */
+interface KeptParams {
+  readonly ref?: string | undefined;
+  readonly before?: number | undefined;
+  readonly limit: number;
+}
+
+/** listDeleted's page: below seq `before` (a previous page's `next`), its size. */
+interface DeletedParams {
+  readonly before?: number | undefined;
+  readonly limit: number;
+}
+
+/** logBefore's page: a seq to continue below (a previous page's `next`), its size, one ref's only. */
+interface LogBeforeParams {
+  readonly before?: number | undefined;
+  readonly limit: number;
+  readonly ref?: string | undefined;
+}
+
 /** RepoDomain as a streamed answer needs it: a real Response, its body piped on. */
 interface StreamAccess {
   readonly RepoDomain: {
@@ -95,5 +199,14 @@ async function branchTip(
   return first !== undefined && first.name === name ? first.oid : undefined;
 }
 
-export type { StreamAccess };
-export { acceptanceLog, branchTip, listRefs as list, logAfter };
+export type { DeletedParams, KeptParams, LogBeforeParams, StreamAccess };
+export {
+  acceptanceLog,
+  branchTip,
+  listDeleted,
+  listKept,
+  listRefs as list,
+  logAfter,
+  logBefore,
+  restoreKept,
+};

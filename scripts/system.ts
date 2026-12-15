@@ -1,7 +1,8 @@
 // The split system for one Miniflare (program system-design.md; design/worker-config.md): every
 // Worker in config/workers.ts built as `cf build --mode local`, and each one's secrets and vars
 // for this run. serve (scripts/serve.ts) starts what this returns with startWorkers
-// (scripts/workers.ts), the router first, on $PORT.
+// (scripts/workers.ts), web first, on $PORT: web takes what no Worker's local routes take
+// (config/workers.ts localRoutes: auth's apex paths, api's and mcp's), as the instance's host does.
 //
 // Each Worker gets exactly what its resources.ts declares, no more: its own SERVICE_KEYS, the
 // shared rings it holds (design/secrets.md), every verifier's public keys, and serve's own values
@@ -11,26 +12,53 @@ import { join } from "node:path";
 import { RESOURCES } from "../config/all-resources.ts";
 import { cfBuild } from "../config/cf-build.ts";
 import { keyFor, makeKeys, type KeySet } from "../config/keys.ts";
-import { PENDING, WORKERS, type Role } from "../config/workers.ts";
+import { localRoutes, PENDING, WORKERS, type Role } from "../config/workers.ts";
+import type { Miniflare } from "miniflare";
+import { applyD1Migrations } from "./d1-migrations.ts";
 import type { Project } from "./workers.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
-/** The Workers the system serve runs: config/workers.ts, less the pending ones, router first. */
+/** The Workers the system serve runs: config/workers.ts, less the pending ones, web first. */
 export function systemRoles(): Role[] {
   const roles = WORKERS.map((w) => w.role).filter((r) => !PENDING.has(r));
   return [
-    ...roles.filter((r) => r === "router"),
-    ...roles.filter((r) => r !== "router"),
+    ...roles.filter((r) => r === "web"),
+    ...roles.filter((r) => r !== "web"),
   ];
 }
 
-/** Build every system Worker's local Build Output, one after another. */
+/**
+ * Build every system Worker's local Build Output, one after another. Hold the checkout's build
+ * lock (scripts/build.ts `lock`) around it: web's Astro build writes one dist per checkout.
+ */
 export function buildSystem(roles: readonly Role[] = systemRoles()): void {
   for (const r of roles) {
     const w = WORKERS.find((x) => x.role === r);
     if (w === undefined) throw new Error(`no Worker ${r}`);
     cfBuild(r, join(ROOT, w.dir), "local");
+  }
+}
+
+/**
+ * Migrate each D1 a system Worker owns, as a deploy migrates it: a local D1 starts empty. Calls
+ * `onApplied` with what each database applied, if anything.
+ */
+export async function migrateSystem(
+  mf: Miniflare,
+  onApplied: (what: string) => void = () => {},
+): Promise<void> {
+  for (const role of systemRoles()) {
+    const dir = WORKERS.find((w) => w.role === role)?.dir ?? "";
+    for (const d of RESOURCES[role]("local").d1) {
+      const db = await mf.getD1Database(d.binding, `githost-${role}`);
+      const applied = await applyD1Migrations(
+        db,
+        join(ROOT, dir, d.migrationsDir),
+      );
+      if (applied.length > 0)
+        onApplied(`${role}'s ${d.binding}: applied ${applied.join(", ")}`);
+    }
   }
 }
 
@@ -72,12 +100,19 @@ export function textFor(
   return out;
 }
 
-/** The system's Projects for startWorkers, router first: each Worker's Build Output and its text. */
+/**
+ * The system's Projects for startWorkers, web first: each Worker's Build Output, its text, and its
+ * routes on the one local host.
+ */
 export function systemProjects(o: SystemOptions): Project[] {
   const keys = o.keys ?? makeKeys();
   return systemRoles().map((role) => {
     const w = WORKERS.find((x) => x.role === role);
     if (w === undefined) throw new Error(`no Worker ${role}`);
-    return { dir: join(ROOT, w.dir), text: textFor(role, keys, o) };
+    return {
+      dir: join(ROOT, w.dir),
+      text: textFor(role, keys, o),
+      routes: localRoutes(w),
+    };
   });
 }

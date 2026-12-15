@@ -24,9 +24,15 @@ import { titleOf } from "../../../../lib/board-order";
 import { issueFilePath } from "../../../../lib/record";
 import { flash, load } from "../../../../lib/page";
 import { menuQuery, menusOf } from "../../../../lib/paging";
+import { cursorAt, cursorLinks, withCursor } from "../../../../lib/cursor-trail";
+import { gap } from "../../../../lib/gaps";
+import type { User } from "../../../../lib/collab";
+import { accountIds, labelOf, milestoneOf, onRepo, people as named, issueIds, subjectOf } from "../../../../lib/repo/collab";
+import { repoPage } from "../../../../lib/repo/page";
+import * as IssuesClient from "@githost/repo/issues-client";
 
 const name = repoParam(Astro.params);
-const { api } = Astro.locals;
+const s = Astro.locals.services;
 const sp = Astro.url.searchParams;
 const state: "open" | "closed" | "all" = sp.get("state") === "closed" ? "closed" : sp.get("state") === "all" ? "all" : "open";
 const f: ListFilter = {
@@ -36,27 +42,71 @@ const f: ListFilter = {
   milestone: sp.get("milestone") ?? undefined,
   author: sp.get("author") ?? undefined,
 };
-const pageNo = Math.max(1, Math.floor(Number(sp.get("page"))) || 1);
-const PER = 50; // the conversations list's page (conversations/model.ts PAGE)
+// The page, by repo's cursor, with the cursors of the pages before it (lib/cursor-trail.ts).
+const pageAt = cursorAt(Astro.url);
+const cursor = pageAt.cursor;
+const PER = 50;
 
-// The list and both states' counts are one call (one Repo DO read); then the filter menus'
-// options, each its first 100, or those matching what was typed in its filter (`labels_q`, …).
-// While the labels menu is narrowed, the rows' colors come from the unfiltered first page (one
-// more call, only then). Fixed, whatever the repository's size.
+// The repository (2); the logins the filters name, as ids (1, only when filtered by someone); a
+// page of issues with both states' counts, the labels and the milestones, each its first 100 or
+// those matching what was typed in its filter (`labels_q`, …) (3, in parallel, and 1 more for the
+// closed milestones when that filter is searched); the people the rows name (1). At most 8,
+// whatever the repository's size.
 const menuQ = menuQuery(Astro.url);
-const data = await load(Astro, () =>
-  Promise.all([
-    api.repo(name),
-    api.conversations(name, { state, label: f.label, assignee: f.assignee, milestone: f.milestone, author: f.author, cursor: (pageNo - 1) * PER }),
-    api.labels(name, menuQ.labels),
-    api.milestones(name, "all", menuQ.milestones),
-    api.assignees(name, menuQ.assignees),
-    menuQ.labels !== "" ? api.labels(name) : null,
-  ]),
-);
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
+const someone = (x: string | undefined) => (x !== undefined && x !== "none" && x !== "*" ? [x] : []);
+const data = await load(Astro, async () => {
+  const ids = await accountIds(s, [...someone(f.author), ...someone(f.assignee)]);
+  const idOf = (login: string) => ids.get(login.toLowerCase());
+  // A filter naming no one matches nothing: no list call.
+  const author = f.author === undefined ? undefined : idOf(f.author);
+  const assignee = f.assignee === undefined ? undefined : f.assignee === "none" ? ("none" as const) : f.assignee === "*" ? ("any" as const) : idOf(f.assignee);
+  const nobody = (f.author !== undefined && author === undefined) || (f.assignee !== undefined && assignee === undefined);
+  const milestone = f.milestone === undefined ? undefined : f.milestone === "none" ? ("none" as const) : Number(f.milestone);
+  const [list, labels, milestones] = await Promise.all([
+    nobody || (milestone !== undefined && !Number.isInteger(milestone))
+      ? { items: [], next: null, counts: { open: 0, closed: 0 } }
+      : onRepo(s, "repo issues", (a) =>
+          IssuesClient.list(a, found.repoId, { state, labels: f.label === undefined ? undefined : [f.label], assignee, author, milestone, sort: "updated", direction: "desc", cursor, limit: PER }),
+        ),
+    onRepo(s, "repo labels", (a) =>
+      menuQ.labels !== ""
+        ? IssuesClient.pickLabels(a, found.repoId, menuQ.labels, 100)
+        : IssuesClient.listLabels(a, found.repoId, { limit: 100 }).then((p) => ({ items: p.items, total: p.next === null ? p.items.length : undefined })),
+    ),
+    // Milestones of either state, as the filter lists them. Narrowed, repo searches all the open
+    // ones; it searches no closed ones yet, so those come from the first 100 closed, filtered here.
+    menuQ.milestones === ""
+      ? onRepo(s, "repo milestones", (a) =>
+          IssuesClient.listMilestones(a, found.repoId, "all", { limit: 100 }).then((p) => ({ items: p.items, total: p.next === null ? p.items.length : undefined })),
+        )
+      : Promise.all([
+          onRepo(s, "repo milestones", (a) => IssuesClient.pickMilestones(a, found.repoId, menuQ.milestones, 100)),
+          // The first 100 closed, searched here: past them, closed ones aren't found (milestone-search).
+          onRepo(s, "repo closed milestones", (a) => IssuesClient.listMilestones(a, found.repoId, "closed", { limit: gap("milestone-search", 100) })),
+        ]).then(([open, closed]) => {
+          const q = menuQ.milestones.toLowerCase();
+          const items = [...open.items, ...closed.items.filter((m) => m.title.toLowerCase().includes(q))];
+          return { items, total: open.total === open.items.length && closed.next === null ? items.length : undefined };
+        }),
+  ]);
+  const who = await named(s, list.items.flatMap(issueIds));
+  return { list, labels, milestones, who };
+});
 if (data instanceof Response) return data;
-const [repo, list, labels, milestones, people, colors] = data;
-const menus = menusOf({ labels, milestones, assignees: people }, menuQ);
+const issues = data.list.items.map((i) => subjectOf(i, data.who));
+// Issue files (the record's) join the database's issues here once repo's record reads are served.
+const list = { subjects: [...issues, ...gap("issue-files", [])], next: data.list.next, counts: data.list.counts };
+// A menu's list as menusOf reads it: one page, with its total when repo gives one.
+const menuList = <T,>(m: { items: readonly T[]; total?: number | undefined }) => ({ items: [...m.items], page: 1, next: m.total === undefined ? 2 : null, last: 1, ...(m.total === undefined ? {} : { total: m.total }) });
+const labels = { items: data.labels.items.map(labelOf) };
+const milestones = { items: data.milestones.items.map(milestoneOf) };
+// Who can be assigned: a repository's collaborators, from Tenant, named by the directory.
+const assignable: { items: User[]; total: number } = gap("assignable", { items: [], total: 0 });
+const people = { items: assignable.items };
+const menus = menusOf({ labels: menuList(data.labels), milestones: menuList(data.milestones), assignees: menuList(assignable) }, menuQ);
 // A menu searches the server once it has more than its first page, or while a search is in force.
 const searched = (k: keyof typeof menus, shown: number) => {
   const m = menus[k];
@@ -68,15 +118,19 @@ const sm = searched("milestones", milestones.items.length);
 const nOpen = list.counts.open;
 const nClosed = list.counts.closed;
 // A row's labels carry their colors when the repository defines them; an issue file's may not.
-const labelOf = (n: string) => (colors ?? labels).items.find((l) => l.name.toLowerCase() === n.toLowerCase()) ?? { name: n };
+const rowLabels = data.list.items.flatMap((i) => i.labels.map(labelOf));
+const labelNamed = (n: string) => [...rowLabels, ...labels.items].find((l) => l.name.toLowerCase() === n.toLowerCase()) ?? { name: n };
+// The rows' people, as the directory named them.
+const rowPeople = new Map(data.list.items.flatMap((i) => i.assignees.map((id): [string, User] => [data.who(id).login.toLowerCase(), data.who(id)])));
 const kindFor = (login: string) => {
-  const u = people.items.find((p) => p.login.toLowerCase() === login.toLowerCase());
+  const u = rowPeople.get(login.toLowerCase()) ?? people.items.find((p) => p.login.toLowerCase() === login.toLowerCase());
   return u === undefined ? null : kindOf(u);
 };
 const hrefOf = (i: (typeof list.subjects)[number]) =>
   i.kind === "file" && i.path !== null ? issueFilePath(name, i.path) : issuePath(name, i.number ?? 0);
 const note = flash(Astro.url);
-const at = (g: Partial<ListFilter>) => repoIssuesPath(name, { ...f, ...g, page: undefined });
+const at = (g: Partial<ListFilter>) => repoIssuesPath(name, { ...f, ...g });
+const paging = cursorLinks(pageAt, list.next, (c, t) => withCursor(repoIssuesPath(name, f), c, t));
 const filtered = !!(f.label || f.assignee || f.milestone || f.author);
 const milestoneTitle = (n?: string) => (n === "none" ? "No milestone" : milestones.items.find((m) => String(m.number) === n)?.title ?? `#${n}`);
 const assigneeTitle = (a?: string) => (a === "none" ? "No one" : a === "*" ? "Anyone" : a);
@@ -88,7 +142,7 @@ const desc = [
 ].filter(Boolean).join(", ");
 const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Closed"} issues${desc ? ` ${desc}` : ""}, newest first`;
 ---
-<Layout title={`Issues · ${name}`} repo={{ name, tab: "issues", detail: repo }}>
+<Layout title={`Issues · ${name}`} repo={{ name, tab: "issues", detail: repo, openPulls: found.openPulls }}>
   <div class="stack-lg">
     <PageHeader title="Issues" named>
       {Astro.locals.me !== null && <Button slot="actions" variant="primary" href={newIssuePath(name)} icon="issue-opened">New issue</Button>}
@@ -136,7 +190,7 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
       </Blankslate>
       {list.subjects.map((i) => (
         <ListRow kind="issue" class="issue-row" state={i.state} href={hrefOf(i)} title={i.title}>
-          <Fragment slot="labels">{i.labels.map((l) => <IssueLabel label={labelOf(l)} href={at({ label: l })} />)}</Fragment>
+          <Fragment slot="labels">{i.labels.map((l) => <IssueLabel label={labelNamed(l)} href={at({ label: l })} />)}</Fragment>
           <Fragment slot="meta">
             <span>{i.kind === "file" ? i.path : `#${i.number ?? 0}`}</span>
             {/* An open issue file's board column, as its page and its parent's children say it. */}
@@ -154,7 +208,7 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
         </ListRow>
       ))}
     </ListSheet>
-    <Pagination label="Issue pages" newest={pageNo > 2 ? repoIssuesPath(name, f) : undefined} newer={pageNo > 1 ? repoIssuesPath(name, { ...f, page: pageNo - 1 }) : undefined} older={list.next !== null ? repoIssuesPath(name, { ...f, page: pageNo + 1 }) : undefined} />
+    <Pagination label="Issue pages" newest={paging.newest} newer={paging.newer} older={paging.older} />
   </div>
 </Layout>
 <style>
