@@ -318,7 +318,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "agents")],
     subrequests: 4,
     summary:
-      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, its chain, an owner of its organization (1) or a site administrator (1). Recorded under the caller's personal token when one was used (their Account, 1). Its grant version reaches its home Tenant (1) before this answers; the `tree/step` saga tells its owner's list.",
+      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, an owner of its organization (1) or a site administrator (1), never the agents above it. Recorded under the caller's personal token when one was used (their Account, 1). Its grant version reaches its home Tenant (1) before this answers; the `tree/step` saga tells its owner's list.",
   },
   {
     aspect: "tree",
