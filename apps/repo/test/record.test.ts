@@ -14,6 +14,7 @@ import type {
 } from "@githost/engine/contract";
 import { applyAspectMigrations } from "@githost/lib/migrate";
 import { HttpError } from "@githost/lib/http-error";
+import migration0007 from "../migrations/record/0007-parent.sql";
 import { describe, expect, it } from "vitest";
 import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
@@ -2619,6 +2620,44 @@ describe("record: an issue file's parent and children", () => {
       state: null,
     });
     expect(out.climb).toBeNull();
+  });
+
+  it("fills in the parents of rows indexed before it (migration 7 makes the next pass a rebuild)", async () => {
+    const out = await withCollab(async (plain) => {
+      const files = [
+        issue("issues/epic.md", { title: "Epic" }),
+        issue("issues/a.md", {
+          title: "A",
+          front: { state: "open", parent: "epic.md" },
+        }),
+      ];
+      const access = withEngine(
+        plain,
+        scripted([full(A, index(A, files)), full(A, index(A, files))], []),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      const { sql } = access.context;
+      // As the rows stood before the migration: no parents.
+      sql.exec("UPDATE record_files SET parent = NULL");
+      const before = RecordOps.conversation(access, "issues/epic.md", "admin")
+        .children?.total;
+      for (const statement of migration0007.split(";"))
+        if (statement.replace(/--.*$/gm, "").trim() !== "")
+          try {
+            sql.exec(statement);
+          } catch {
+            // The columns and the index are there already: only the meta reset matters here.
+          }
+      await RecordOps.compute(access, T0 + 1);
+      return {
+        before,
+        after: RecordOps.conversation(access, "issues/epic.md", "admin")
+          .children?.total,
+      };
+    });
+    expect(out.before).toBe(0);
+    expect(out.after).toBe(1);
   });
 
   it("walks a cycle to its end", async () => {
