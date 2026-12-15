@@ -1021,6 +1021,37 @@ describe("agents' grants", () => {
     });
   });
 
+  it("refuses the agent at once while a narrowing auth sealed hasn't reached its home, and waits it out", async () => {
+    const home = tenantName("person");
+    // auth narrowed the agent to version 4 and seals it; the home still holds version 3, the
+    // wider grant. A seal newer than the home's is refused (503, retry after), never served by
+    // the wider grant, at home and elsewhere alike.
+    const getAs = async (object: string): Promise<Response> => {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: principal("agent", 4),
+      });
+      return env.TenantDomain.getByName(object).fetch("https://tenant.local/", {
+        headers: { Authorization: "Bearer " + seal },
+      });
+    };
+    for (const object of [home, tenantName("org")]) {
+      const pending = await getAs(object);
+      expect(pending.status, object + " before the delivery").toBe(503);
+      expect(Number(pending.headers.get("Retry-After"))).toBeGreaterThan(0);
+      expect(await pending.json()).toMatchObject({ type: "grant-pending" });
+    }
+    await deliver(home, { kind: "account", id: A.agent }, [
+      grantEvent(3, A.agent, 4, { ...AGENT_GRANT, repos: [REPOS.personRepo] }),
+    ]);
+    for (const object of [home, tenantName("org")]) {
+      const res = await getAs(object);
+      expect(res.status, object + " after the delivery").toBe(200);
+      await res.text();
+    }
+  });
+
   it("accepts an unrestricted agent never narrowed, at version 0", async () => {
     const seal = await testSeal({
       iss: "auth",
