@@ -119,6 +119,14 @@ function limitOf(url: URL): number {
     : contract("limit must be 1 to " + String(PAGE_LIMIT));
 }
 
+function optionalReviewKind(url: URL): Reviews.Query["kind"] {
+  const v = url.searchParams.get("kind");
+  if (v === null || v === "") return null;
+  return v === "issue" || v === "pull"
+    ? v
+    : contract("kind must be issue or pull");
+}
+
 function waitOf(url: URL): number {
   const v = url.searchParams.get("wait");
   if (v === null || v === "") return 0;
@@ -165,7 +173,7 @@ const REPOS_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
   sourceCursor: (p) => p,
 };
 
-const REVIEWS_KIND: Kind<Reviews.Entry, Reviews.Entry> = {
+const REVIEWS_KIND: Kind<Reviews.Listed, Reviews.Listed> = {
   pick: (p) => p.reviews,
   merge: (pages, before, limit) =>
     Merge.mergePages(Merge.REVIEWS, pages, before, limit),
@@ -196,6 +204,7 @@ async function mergedPage<T, R>(
     readonly filter: Reviews.Query["filter"] | null;
     readonly state: Reviews.Query["state"] | null;
     readonly q: string | null;
+    readonly reviewKind: Reviews.Query["kind"];
   },
   kind: Kind<T, R>,
 ): Promise<{
@@ -224,6 +233,7 @@ async function mergedPage<T, R>(
       filter: q.filter,
       state: q.state,
       q: q.q,
+      reviewKind: q.reviewKind,
       sources,
     },
   );
@@ -314,6 +324,7 @@ async function tailRead(
         filter: null,
         state: null,
         q: null,
+        reviewKind: null,
         sources,
       },
     );
@@ -427,6 +438,7 @@ async function childPages(
                 state: null,
                 after: Number(s.cursor),
                 q: null,
+                reviewKind: null,
               }
             : {
                 kind: body.kind,
@@ -436,6 +448,7 @@ async function childPages(
                 state: body.state,
                 after: null,
                 q: body.q,
+                reviewKind: body.reviewKind,
               },
         );
         const ranked =
@@ -524,7 +537,10 @@ function sourcesBodyOf(v: unknown): Reads.SourcesBody {
       ))
   )
     return contract("a probe reads events, after each source's seq");
-  return { mode, kind, limit, filter, state, q, sources: refs };
+  const reviewKind: unknown = Reflect.get(v, "reviewKind");
+  if (!(reviewKind === null || reviewKind === "issue" || reviewKind === "pull"))
+    return contract("reviewKind must be issue, pull or null");
+  return { mode, kind, limit, filter, state, q, reviewKind, sources: refs };
 }
 
 /** `/reads/*` in repo's service scope. */
@@ -560,6 +576,7 @@ async function routeReadsService(
           filter: null,
           state: null,
           q: null,
+          reviewKind: null,
         },
         REPOS_KIND,
       );
@@ -582,6 +599,7 @@ async function routeReadsService(
           filter: oneOf(url, "filter", FILTERS),
           state: oneOf(url, "state", STATES),
           q: null,
+          reviewKind: optionalReviewKind(url),
         },
         REVIEWS_KIND,
       );
@@ -607,6 +625,7 @@ async function routeReadsService(
           filter: null,
           state: null,
           q,
+          reviewKind: null,
         },
         SEARCH_KIND,
       );
@@ -653,6 +672,7 @@ async function routeReadsService(
           filter: null,
           state: null,
           q: null,
+          reviewKind: null,
         },
         EVENTS_KIND,
       );
