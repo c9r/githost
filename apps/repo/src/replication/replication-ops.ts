@@ -30,7 +30,7 @@ import { parseEvent } from "../tenant/ingest/ingest-ops.ts";
 import type * as Ingest from "../tenant/ingest/ingest.ts";
 import { isInt, isObject } from "../tenant/tenant-parse.ts";
 import * as ReplicationSql from "./replication-sql.ts";
-import { created, translate } from "./replication-translate.ts";
+import { created, facts, translate } from "./replication-translate.ts";
 import { destKey, type Delivered, type Dest } from "./replication.ts";
 
 /** What recording needs: the object's SQL, so construction can record before there's a context. */
@@ -81,6 +81,7 @@ function record(
       scheduleDelivery(context, destKey(old), now, 0);
     }
     ReplicationSql.append(context.sql, dest, created(repo), now);
+    ReplicationSql.append(context.sql, dest, facts(repo), now);
     scheduleDelivery(context, destKey(dest), now, 0);
     return;
   }
