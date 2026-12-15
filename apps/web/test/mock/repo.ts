@@ -782,6 +782,8 @@ const reviewEntries = [
     updatedAt: now - 3 * H,
     comments: 2,
     role: "admin",
+    // Second in main's merge queue.
+    queue: { position: 2, state: "queued", enqueuedAt: now - H },
     pull: {
       baseRef: "refs/heads/main",
       draft: false,

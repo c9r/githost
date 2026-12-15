@@ -882,6 +882,8 @@ void describe("server rendering", () => {
     // In a sentence the agent is its bare name; its head was pushed three times.
     assert.match(page, />builder-1 needs to update the branch with main</);
     assert.match(page, /revision 3/);
+    // A queued pull says its place, from the merged reviews.
+    assert.match(page, /In the merge queue · 2nd/);
     assert.doesNotMatch(page, /Read headers/);
     // identify, the unread count, the merged reviews, their people and their repositories.
     assert.equal(res.headers.get("x-githost-web-subrequests"), "5");
