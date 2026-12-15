@@ -25,6 +25,11 @@ const ACCOUNT_CASES: Readonly<Record<keyof typeof AccountF, Case>> = {
     call: (sent) =>
       CALLS["POST /"](AccountF.constructAnAgentWithItsOwner, sent),
   },
+  constructAnOrganizationWithItsFirstOwner: {
+    f: AccountF.constructAnOrganizationWithItsFirstOwner,
+    call: (sent) =>
+      CALLS["POST /"](AccountF.constructAnOrganizationWithItsFirstOwner, sent),
+  },
   aSecondConstructionIsRefused: {
     f: AccountF.aSecondConstructionIsRefused,
     call: (sent) =>
