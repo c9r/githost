@@ -1,30 +1,31 @@
 ---
 // An organization's runners, for its owners (its Settings tab): the same as your own (Settings →
-// Runners), registered at /orgs/<org>/runners. Calls: the org, the list.
+// Runners), on the org's Account (lib/account/runners.ts). Calls: the org (3), the list.
 import Flash from "../../../../../components/Flash.astro";
 import RunnerList from "../../../../../components/runners/RunnerList.astro";
 import ProfileLayout from "../../../../../layouts/ProfileLayout.astro";
 import { orgSettingsPath, runnersPath } from "../../../../../lib/format";
 import { orgTabs } from "../../../../../lib/nav";
-import { loadOrg } from "../../../../../lib/orgs";
+import { readOrg } from "../../../../../lib/account/orgs";
 import { flash } from "../../../../../lib/page";
-import { listRunners, runnersPost, type Runner } from "../../../../../lib/sessions";
+import { listRunners, runnersPost } from "../../../../../lib/account/runners";
+import type { Runner } from "../../../../../lib/sessions";
 import Button from "../../../../../components/Button.astro";
 
 const org = Astro.params.org!;
-const { api } = Astro.locals;
-const o = await loadOrg(api, org);
-if (!o || o.viewerRole !== "owner") return Astro.rewrite("/404");
+const { services } = Astro.locals;
+const o = await readOrg(services, org);
+if (o === null || o.viewerRole !== "owner") return Astro.rewrite("/404");
 const here = runnersPath(o.login);
 let formError: string | null = null;
 let created: { runner: Runner; token: string } | null = null;
 if (Astro.request.method === "POST") {
-  const r = await runnersPost(api, o.login, await Astro.request.formData());
+  const r = await runnersPost(services, o, here, await Astro.request.formData());
   if ("redirect" in r) return Astro.redirect(r.redirect, 303);
   if ("formError" in r) formError = r.formError;
   else created = { runner: r.created, token: r.token };
 }
-const runners = await listRunners(api, o.login);
+const runners = await listRunners(services, o);
 const showForm = (Astro.url.searchParams.get("new") === "1" && created === null) || formError !== null;
 const note = flash(Astro.url);
 const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "settings" }));

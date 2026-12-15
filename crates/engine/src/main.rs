@@ -2107,29 +2107,61 @@ fn blob_size(db: &gix::odb::Handle, id: &ObjectId) -> Res<u64> {
 
 /// Write counted objects as a pack: entries and deltas copied from the stored packs, a delta
 /// whose base isn't in the set sent as its base object (never thin).
-/// Write `counts` as a pack, one entry per chunk: each entry carries its object's compressed bytes
-/// until it's written, so a chunk of 50 held 50 objects at once, and a repack of big blobs held
-/// about 1.8x the bytes it merged. One per chunk holds about the largest object (program
-/// notebooks/engine-ceiling.md: a 453 MB merge of 48 MiB blobs, +723 MiB at 50, +63 MiB at 1;
-/// a fetch of 59k objects about 20% slower on this machine, with one vCPU in production).
-fn write_counts(db: &gix::odb::Handle, counts: Vec<gix_pack::data::output::Count>, out: &mut dyn Write) -> Res<()> {
+///
+/// One entry at a time, in this thread, each made just before it's written: an entry carries its
+/// object's compressed bytes, so memory holds about the largest object, whatever the pack's size
+/// (program notebooks/engine-memory.md). gix's `iter_from_counts` does the same work per entry, but
+/// in chunks it sizes itself from the count (`optimize_chunk_size_and_thread_limit` ignores the
+/// chunk size asked for once it knows how many there are: up to 1000 entries), on every core,
+/// with finished chunks held in order behind a slow one. A clone of a 1 GiB repository peaked at
+/// 330 MiB of heap single-threaded and over 600 MiB on ten threads, and the process keeps its
+/// high-water mark, so thirty agents fetching at once held 7.2 GB.
+fn write_counts(db: &gix::odb::Handle, mut counts: Vec<gix_pack::data::output::Count>, out: &mut dyn Write) -> Res<()> {
+    use gix_pack::data::output::{Count, Entry, count::PackLocation};
+    let mut buf = Vec::new();
+    for c in &mut counts {
+        if let PackLocation::NotLookedUp = c.entry_pack_location {
+            c.entry_pack_location = PackLocation::LookedUp(gix_pack::Find::location_by_oid(db, &c.id, &mut buf)?);
+        }
+    }
+    // As iter_from_counts' PackCopyAndBaseObjects: objects in no pack first, then by pack and
+    // offset, so a delta's base is written before it and each pack's counts are one range.
+    let key = |c: &Count| match &c.entry_pack_location {
+        PackLocation::LookedUp(Some(l)) => Some((l.pack_id, l.pack_offset)),
+        _ => None,
+    };
+    counts.sort_by_key(key);
+    let mut ranges: Vec<(u32, std::ops::Range<usize>)> = Vec::new();
+    for (i, c) in counts.iter().enumerate() {
+        if let Some((pack, _)) = key(c) {
+            match ranges.last_mut() {
+                Some((p, r)) if *p == pack => r.end = i + 1,
+                _ => ranges.push((pack, i..i + 1)),
+            }
+        }
+    }
     let num = counts.len() as u32;
-    let entries = gix_pack::data::output::entry::iter_from_counts(
-        counts,
-        db.clone(),
-        Box::new(gix::progress::Discard),
-        gix_pack::data::output::entry::iter_from_counts::Options {
-            thread_limit: None,
-            mode: gix_pack::data::output::entry::iter_from_counts::Mode::PackCopyAndBaseObjects,
-            allow_thin_pack: false,
-            chunk_size: 1,
-            version: gix_pack::data::Version::V2,
-            ..Default::default()
-        },
-    )?;
-    let ordered = gix_parallel::InOrderIter::from(entries).map(|r| r.map_err(Into::into));
+    let entry = |i: usize, buf: &mut Vec<u8>| -> gix::error::Result<Entry> {
+        let c = &counts[i];
+        if let PackLocation::LookedUp(Some(l)) = &c.entry_pack_location
+            && let Some(found) = gix_pack::Find::entry_by_location(db, l)
+            && let Ok(at) = ranges.binary_search_by_key(&l.pack_id, |r| r.0)
+        {
+            let range = ranges[at].1.clone();
+            let no_thin: Option<fn(u32, u64) -> gix::error::Result<Option<ObjectId>>> = None;
+            if let Some(e) = Entry::from_pack_entry(found, c, &counts[range.clone()], range.start, no_thin, gix_pack::data::Version::V2) {
+                return e;
+            }
+        }
+        // Not copyable as stored (a loose object, another pack version): decoded and sent whole.
+        match gix_pack::Find::try_find(db, &c.id, buf)? {
+            Some((obj, _)) => Entry::from_data(c, &obj, gix::zlib::Compression::DEFAULT),
+            None => Ok(Entry::invalid()),
+        }
+    };
+    let entries = (0..counts.len()).map(|i| entry(i, &mut buf).map(|e| vec![e]));
     let mut writer =
-        gix_pack::data::output::bytes::FromEntriesIter::new(ordered, out, num, gix_pack::data::Version::V2, gix::hash::Kind::Sha1);
+        gix_pack::data::output::bytes::FromEntriesIter::new(entries, out, num, gix_pack::data::Version::V2, gix::hash::Kind::Sha1);
     for r in &mut writer {
         r?;
     }

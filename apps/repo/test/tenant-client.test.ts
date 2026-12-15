@@ -98,6 +98,7 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         cursor: null,
         limit: 10,
         actorId: null,
+        repoId: null,
       }),
   },
   aMemberAsksWhoCanBeAssigned: {
@@ -115,6 +116,9 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         state: null,
         after: null,
         q: null,
+        reviewKind: null,
+        repoId: null,
+        actorId: null,
       }),
   },
   theMergeReadsTheHead: {
@@ -132,6 +136,7 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         filter: "all",
         state: "open",
         repoId: null,
+        kind: null,
         cursor: null,
         limit: 10,
       }),

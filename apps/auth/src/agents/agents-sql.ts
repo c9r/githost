@@ -253,29 +253,61 @@ function insertTree(sql: SqlStorage, accountId: number, tree: Tree): Tree {
 }
 
 /**
- * The owner's listing marks its agent revoked (`at`, the agent's clock) or live again (null), when
- * `at` is newer than the last mark it had: a late, older mark changes nothing. Whether it applied;
- * undefined when the owner has no such made agent.
+ * The agent moves up to `to`, with `chain` (`to` first), while its creator is still `from`: its
+ * creator retired. The row as it stands after; undefined when the account isn't an agent.
  */
-function markRevoked(
+function rechain(
   sql: SqlStorage,
   accountId: number,
-  revoked: boolean,
-  at: number,
+  from: number,
+  tree: Tree,
+): Tree | undefined {
+  sql
+    .exec(
+      "UPDATE AgentTree SET creatorId = ?, chain = ? WHERE accountId = ? AND creatorId = ? " +
+        "RETURNING accountId",
+      tree.creatorId,
+      JSON.stringify(tree.chain),
+      accountId,
+      from,
+    )
+    .toArray();
+  return selectTree(sql, accountId);
+}
+
+/**
+ * The agent's row in this owner's list, as of `at`: revoked or live, retired (for good: a later mark
+ * never clears it) and its creator. False for an older mark than the last; undefined for an agent
+ * this owner hasn't made.
+ */
+function markListed(
+  sql: SqlStorage,
+  accountId: number,
+  mark: {
+    readonly revoked: boolean;
+    readonly retired: boolean;
+    readonly creatorId: number;
+    readonly at: number;
+  },
 ): boolean | undefined {
   const row = sql
     .exec<{ markedAt: number }>(
-      "SELECT markedAt FROM OwnedAgent WHERE accountId = ? AND made = 1 AND retiredAt IS NULL",
+      "SELECT markedAt FROM OwnedAgent WHERE accountId = ? AND made = 1",
       accountId,
     )
     .toArray()[0];
   if (row === undefined) return undefined;
-  if (at <= row.markedAt) return false;
+  if (mark.at <= row.markedAt) return false;
   sql
     .exec(
-      "UPDATE OwnedAgent SET revokedAt = ?, markedAt = ? WHERE accountId = ? RETURNING accountId",
-      revoked ? at : null,
-      at,
+      "UPDATE OwnedAgent SET revokedAt = ?, " +
+        "retiredAt = CASE WHEN ? THEN coalesce(retiredAt, ?) ELSE retiredAt END, " +
+        "creatorId = ?, markedAt = ? WHERE accountId = ? RETURNING accountId",
+      mark.revoked ? mark.at : null,
+      mark.retired ? 1 : 0,
+      mark.at,
+      mark.creatorId,
+      mark.at,
       accountId,
     )
     .one();
@@ -288,7 +320,8 @@ export {
   insertOwned,
   insertTree,
   markMade,
-  markRevoked,
+  markListed,
+  rechain,
   pageOwned,
   selectGrant,
   selectLiveByName,

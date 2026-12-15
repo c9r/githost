@@ -225,12 +225,16 @@ class AccountDomain extends DurableObject<Env> {
         return await TreeDomain.postRevoke(access);
       case "POST /restore":
         return await TreeDomain.postRestore(access);
+      case "POST /retire":
+        return await TreeDomain.postRetire(access, request);
+      case "POST /tree/rechain":
+        return await TreeDomain.postRechain(access, request);
       case "POST /tree/children":
         return await TreeDomain.postChild(access, request);
       case "DELETE /tree/children/:id":
         return TreeDomain.deleteChild(access, params["id"] ?? "");
-      case "PUT /agents/revoked":
-        return await AgentsDomain.putRevoked(access, request);
+      case "PUT /agents/listed":
+        return await AgentsDomain.putListed(access, request);
       case "GET /grant":
         return AgentsDomain.getGrant(access);
       case "PUT /grant":
