@@ -7,11 +7,18 @@
 // (201) or shows it was never made (404); and `admin` exists as a site administrator.
 import type { Principal } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
-import { SELF, env, runInDurableObject } from "cloudflare:test";
+import {
+  SELF,
+  applyD1Migrations,
+  env,
+  runInDurableObject,
+  type D1Migration,
+} from "cloudflare:test";
 import { inject } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
+import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as Credential from "../../src/credential/credential.ts";
 import * as CredentialSql from "../../src/credential/credential-sql.ts";
 import {
@@ -36,6 +43,8 @@ declare module "vitest" {
       git: string;
       repo: string;
     };
+    /** The directory's migrations (vitest.config.ts). */
+    directoryMigrations: D1Migration[];
   }
 }
 
@@ -72,9 +81,9 @@ const WORLD: Readonly<Record<FixtureAccount, Account.CreateBody>> = {
   },
   agent: {
     accountId: ACCOUNTS.agent,
-    login: "mona/helper",
+    login: "mona/scout",
     type: "Bot",
-    name: "helper",
+    name: "scout",
     ownerId: ACCOUNTS.person,
     grant: {
       scopes: { contents: "read" },
@@ -294,6 +303,23 @@ async function construct(account: FixtureAccount): Promise<Response> {
  * Empty every object the world touches: the Accounts and the fakes of their Tenants and Inboxes.
  * The pool keeps storage across tests, so each test starts here.
  */
+/**
+ * The directory as the world needs it: its schema, and a row for each person and organization, at
+ * the world's ids (auth's sign-in claims them in production). An agent has no directory row.
+ */
+async function seedDirectory(): Promise<void> {
+  await applyD1Migrations(env.directory, inject("directoryMigrations"));
+  for (const def of Object.values(WORLD))
+    if (def.type !== "Bot")
+      await env.directory
+        .prepare(
+          "INSERT OR IGNORE INTO accounts (id, login, login_lc, type, created_at) " +
+            "VALUES (?, ?, ?, ?, 0) RETURNING id",
+        )
+        .bind(def.accountId, def.login, def.login.toLowerCase(), def.type)
+        .all();
+}
+
 async function resetWorld(): Promise<void> {
   for (const id of Object.values(ACCOUNTS)) {
     await runInDurableObject(
@@ -372,11 +398,24 @@ async function makeWorld(f: AnyFixture): Promise<void> {
   if (carried !== null) accounts.add(carried.as);
   if (f.account !== null && unmade) accounts.delete(f.account);
   accounts.delete("admin");
+  await seedDirectory();
   for (const account of accounts) {
     const made = await construct(account);
     if (made.status !== 201)
       throw new Error(account + ": " + (await made.text()));
   }
+  // The world's agent is its owner's: held there by name, as POST /agents leaves it.
+  if (accounts.has("person"))
+    await runInDurableObject(stubOf("person"), (_instance, state) => {
+      AgentsSql.insertOwned(state.storage.sql, {
+        accountId: ACCOUNTS.agent,
+        name: "scout",
+        displayName: "scout",
+        creatorId: ACCOUNTS.person,
+        createdAt: Date.now(),
+      });
+      AgentsSql.markMade(state.storage.sql, ACCOUNTS.agent);
+    });
   // A token a fixture's path names exists in the account it calls.
   const named = /^\/tokens\/([^/]+)/.exec(f.path)?.[1];
   if (named !== undefined && f.account !== null)

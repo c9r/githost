@@ -388,6 +388,9 @@ importers:
 
   apps/auth:
     dependencies:
+      '@githost/directory':
+        specifier: workspace:*
+        version: link:../../packages/directory
       '@githost/lib':
         specifier: workspace:*
         version: link:../../packages/lib

@@ -3,7 +3,7 @@
 // Its entry (test/workerd/worker.ts) is auth's own beside fakes of the repo Domains auth calls,
 // which answer as their contracts do and keep what they were sent. Everything else in auth runs
 // under node --test.
-import { cloudflareTest } from "@cloudflare/vitest-plugin";
+import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 import { makeKeys } from "../../config/keys.ts";
 import { COMPATIBILITY_DATE } from "../../config/worker-config.ts";
@@ -21,8 +21,16 @@ const rings = {
   repo: keys.service.repo ?? "",
 };
 
+/** The directory's schema, applied to the test D1 by the world (replay.ts). */
+const directoryMigrations = await readD1Migrations(
+  "../../packages/directory/migrations/directory",
+);
+
 export default defineConfig({
-  test: { include: ["test/workerd/**/*.test.ts"], provide: { rings } },
+  test: {
+    include: ["test/workerd/**/*.test.ts"],
+    provide: { rings, directoryMigrations },
+  },
   plugins: [
     cloudflareTest({
       main: "./test/workerd/worker.ts",
