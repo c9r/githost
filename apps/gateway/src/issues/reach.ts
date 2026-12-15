@@ -19,13 +19,9 @@
 
 import { peopleMentions } from "./store";
 
-export type Choice = "now" | "send";
+import type { Choices, ReachMark } from "./reach-types";
 
-/** The judged choices, by lowercased login. */
-export type Choices = Record<string, Choice>;
-
-/** What a comment's reads say it asked: only `now` (a send is a plain comment). */
-export type ReachMark = { agent: string; act: "now" };
+export type { Choice, Choices, ReachMark } from "./reach-types";
 
 /** Mentioned logins a comment may choose for (the comment form's rows are 5). */
 export const MAX_REACH = 5;
