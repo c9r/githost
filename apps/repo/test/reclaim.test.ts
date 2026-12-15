@@ -431,6 +431,7 @@ describe("reclaim", () => {
           pick,
           key: first.key,
           extras: [`r9202/extra-${String(i)}.pack`],
+          older: keys.slice(0, keys.indexOf(pick)),
         });
         expect(queued(c.sql, "packs/reclaim")).toBeGreaterThan(0);
         await ReclaimOps.reclaim(c);
@@ -525,6 +526,187 @@ describe("reclaim", () => {
       expect(garbage(c.sql)).toEqual([retried.key, "r9203/x.pack"].sort());
       expect(PacksSql.selectCollect(c.sql)).toBe(undefined);
       expect(PacksSql.select(c.sql).map((p) => p.key)).toEqual([keys[0]]);
+    });
+  });
+
+  // rev-engine's E1: a rewrite leaves to an older pack what it holds; a repack that merged that
+  // older pack while the pick was still listed left out what the pick held. Both swapped, the
+  // object was in no pack. Two ways in: a rewrite kept to collect again (a lost start, a moved root)
+  // while a repack ran, and a job reported but not yet swapped, which counted as not running.
+  it("never swaps a rewrite in over a pack older than its pick that left the list", async () => {
+    const started: JobRequest[] = [];
+    const engine = { down: false };
+    const keys = await repository(9217, 3, started, engine);
+    const [older, pick] = keys;
+    if (older === undefined || pick === undefined) throw new Error("packs");
+    const pickIt = (c: Repo.Context) =>
+      c.storage.transactionSync(() => {
+        PacksSql.replaceLive(
+          c.sql,
+          [
+            {
+              key: pick,
+              bytes: 1000,
+              live: 0,
+              unreachable: 1000,
+              duplicates: 0,
+            },
+          ],
+          1,
+        );
+      });
+    /** A repack's swap, as packs/swap makes it: `older` merged into a pack appended last. */
+    const repackOlder = (c: Repo.Context, out: string) =>
+      c.storage.transactionSync(() => {
+        PacksSql.deletePack(c.sql, older);
+        PacksSql.insertGarbage(c.sql, older, PacksSql.REPACKED, Date.now());
+        PacksSql.insert(
+          c.sql,
+          {
+            key: out,
+            objects: 10,
+            bytes: 1000,
+            duplicates: 0,
+            agent: "githost",
+            cut: null,
+            merged: [older],
+          },
+          null,
+          Date.now(),
+        );
+      });
+    await inRepo(9217, pickIt);
+
+    // (a) A start that fails keeps the rewrite's key to collect again; a repack of the older pack
+    // lands meanwhile. The next start drops the kept output and plans afresh.
+    engine.down = true;
+    await step(9217);
+    const lost = rewriteOf(started[0]);
+    expect(lost.pack).toBe(pick);
+    await inRepo(9217, (c) => {
+      expect(PacksSql.selectCollect(c.sql)?.older).toEqual([older]);
+      repackOlder(c, "r9217/merged-1.pack");
+    });
+    engine.down = false;
+    await step(9217);
+    const fresh = rewriteOf(started[1]);
+    expect(fresh.key, "a new output, never the stale one").not.toBe(lost.key);
+    await inRepo(9217, (c) => {
+      expect(garbage(c.sql)).toContain(lost.key);
+      expect(PacksSql.selectCollect(c.sql)?.older).toEqual([]);
+    });
+
+    // (b) The same at the swap: a pack older than the pick leaves while the job runs (here a
+    // second repository state, set by hand); the report is refused and its output is garbage.
+    const keys2 = await repository(9218, 3, started, engine);
+    const [older2, pick2] = keys2;
+    if (older2 === undefined || pick2 === undefined) throw new Error("packs");
+    await inRepo(9218, (c) =>
+      c.storage.transactionSync(() => {
+        PacksSql.replaceLive(
+          c.sql,
+          [
+            {
+              key: pick2,
+              bytes: 1000,
+              live: 0,
+              unreachable: 1000,
+              duplicates: 0,
+            },
+          ],
+          1,
+        );
+      }),
+    );
+    await step(9218);
+    const req = started.at(-1);
+    if (req === undefined) throw new Error("no rewrite");
+    const job = rewriteOf(req);
+    await inRepo(9218, (c) => {
+      c.storage.transactionSync(() => PacksSql.deletePack(c.sql, older2));
+    });
+    await reportAndSwap(9218, req, {
+      ok: true,
+      kind: "rewrite",
+      value: {
+        key: job.key,
+        objects: 5,
+        bytes: 500,
+        deduplicated: 3,
+        extras: [{ key: "r9218/x.pack", objects: 1, bytes: 9 }],
+      },
+    });
+    await inRepo(9218, (c) => {
+      expect(PacksSql.selectJob(c.sql, req.job_id)).toMatchObject({
+        state: "refused",
+        lastError: "a pack older than it left the list",
+      });
+      expect(PacksSql.select(c.sql).map((p) => p.key)).toContain(pick2);
+      expect(garbage(c.sql)).toEqual(
+        expect.arrayContaining([job.key, "r9218/x.pack"]),
+      );
+      expect(garbage(c.sql)).not.toContain(pick2);
+    });
+  });
+
+  it("counts a job reported but not yet swapped as running: nothing else starts against the old list", async () => {
+    const started: JobRequest[] = [];
+    const keys = await repository(9219, 9, started);
+    const pick = keys[1];
+    if (pick === undefined) throw new Error("packs");
+    await inRepo(9219, (c) =>
+      c.storage.transactionSync(() => {
+        PacksSql.replaceLive(
+          c.sql,
+          [
+            {
+              key: pick,
+              bytes: 1000,
+              live: 0,
+              unreachable: 1000,
+              duplicates: 0,
+            },
+          ],
+          1,
+        );
+      }),
+    );
+    await step(9219);
+    const req = started[0];
+    if (req === undefined) throw new Error("no rewrite");
+    const job = rewriteOf(req);
+    // Its report arrives; its packs/swap hasn't run yet.
+    const report: PackJobReport = {
+      repo: "r9219",
+      job_id: req.job_id,
+      kind: "rewrite",
+      result: {
+        ok: true,
+        kind: "rewrite",
+        value: {
+          key: job.key,
+          objects: 5,
+          bytes: 500,
+          deduplicated: 3,
+          extras: [],
+        },
+      },
+    };
+    expect((await post(9219, req.job_id, report)).status).toBe(200);
+    await inRepo(9219, async (c) => {
+      expect(PacksSql.selectJob(c.sql, req.job_id)?.state).toBe("reported");
+      expect(PacksSql.selectJobRunning(c.sql)).toBe(true);
+      // Nine packs: a repack is due. It, and another reclaim step, wait for the swap.
+      PacksSql.markWork(c.sql, "repack", 1);
+      await JobsOps.repack(c);
+      c.storage.transactionSync(() =>
+        ReclaimOps.markReclaim(c.sql, Date.now()),
+      );
+      await ReclaimOps.reclaim(c);
+      expect(started).toHaveLength(1);
+      JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
+      expect(PacksSql.selectJob(c.sql, req.job_id)?.state).toBe("swapped");
+      expect(PacksSql.selectJobRunning(c.sql)).toBe(false);
     });
   });
 
