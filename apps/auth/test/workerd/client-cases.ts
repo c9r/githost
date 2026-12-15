@@ -292,6 +292,19 @@ const RATELIMIT_CASES: Readonly<Record<keyof typeof RatelimitF, Case>> = {
 };
 
 const SERVICE_CASES: Readonly<Record<keyof typeof ServiceF, Case>> = {
+  acceptanceAgent: {
+    f: ServiceF.acceptanceAgent,
+    call: (sent) =>
+      CALLS["POST /service/acceptance/agents"](ServiceF.acceptanceAgent, sent),
+  },
+  acceptanceAgentBadName: {
+    f: ServiceF.acceptanceAgentBadName,
+    call: (sent) =>
+      CALLS["POST /service/acceptance/agents"](
+        ServiceF.acceptanceAgentBadName,
+        sent,
+      ),
+  },
   info: {
     f: ServiceF.info,
     call: (sent) => CALLS["GET /service/signin/info"](ServiceF.info, sent),
