@@ -24,6 +24,7 @@ import {
   type Fixture,
 } from "./fixtures/fixture.ts";
 import { TENANT_FIXTURES } from "./fixtures/tenant.ts";
+import { expectFixtureAnswer } from "./domain-replay.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 
@@ -280,39 +281,14 @@ async function buildWorld(): Promise<void> {
   await ok(t104, "POST", "/reach/invitations/2/accept", as("member"));
 }
 
-/** Same keys, and each value the same kind of JSON value (null matching null only). */
-function sameShape(got: unknown, want: unknown): boolean {
-  if (want === null || got === null) return want === got;
-  if (Array.isArray(want)) return Array.isArray(got);
-  if (typeof want !== "object") return typeof got === typeof want;
-  if (typeof got !== "object" || Array.isArray(got)) return false;
-  const g = Object.keys(got).toSorted();
-  const w = Object.keys(want).toSorted();
-  return JSON.stringify(g) === JSON.stringify(w);
-}
-
 async function replayAgainstDomain(
   f: Fixture<unknown, unknown>,
 ): Promise<void> {
   if (f.object === null) throw new Error("a Tenant fixture names its object");
-  const res = await call(f.object.name, f.method, f.path, f.caller, f.body);
-  const text = await res.text();
-  expect({ status: res.status, text }).toMatchObject({ status: f.status });
-  const got: unknown = text === "" ? null : JSON.parse(text);
-  if (f.answer === null) {
-    expect(got).toBeNull();
-    return;
-  }
-  expect(typeof got).toBe("object");
-  if (got === null || typeof got !== "object" || typeof f.answer !== "object")
-    return;
-  for (const field of f.match)
-    expect(Reflect.get(got, field), field).toEqual(
-      Reflect.get(f.answer, field),
-    );
-  for (const [field, want] of Object.entries(f.answer))
-    if (!f.match.includes(field))
-      expect(sameShape(Reflect.get(got, field), want), field).toBe(true);
+  await expectFixtureAnswer(
+    f,
+    await call(f.object.name, f.method, f.path, f.caller, f.body),
+  );
 }
 
 describe("the Tenant against its contract fixtures", () => {
