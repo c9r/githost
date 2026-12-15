@@ -315,8 +315,10 @@ try {
   // Last: it uses up this machine's anonymous allowance for a minute.
   await check("rate limiter: the 61st quick anonymous request", async () => {
     const statuses: number[] = [];
+    // The API: anonymous callers are limited there (accounts/ratelimit.ts). The front page is
+    // the web UI's and isn't. A repository that doesn't exist is answered (404) like any other.
     for (let i = 0; i < 61; i++) {
-      const r = await fetch(`${base}/`);
+      const r = await fetch(`${base}/api/v3/repos/check-${run}/none`);
       await r.arrayBuffer();
       statuses.push(r.status);
     }
