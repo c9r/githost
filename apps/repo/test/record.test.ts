@@ -873,6 +873,8 @@ describe("record: the board, similar issues, and decision files", () => {
         high: view("priority:high"),
         december: view("during:2026-12"),
         typo: view("prority:high due:<<x header"),
+        rank: view("rank:<2"),
+        ranked: view("has:rank"),
       };
     });
     const paths = (b: Record_.Board) =>
@@ -894,6 +896,11 @@ describe("record: the board, similar issues, and decision files", () => {
     ).toEqual(["issues/a.md"]);
     expect(out.typo.query?.errors.length).toBeGreaterThan(0);
     expect(out.typo.query?.strange.map((x) => x.key)).toContain("prority");
+    // The schema's rank key is a field too: compared as a number, and there or not.
+    const all = (b: Record_.Board) =>
+      b.columns.flatMap((c) => c.cards.map((x) => x.path)).sort();
+    expect(all(out.rank)).toEqual(["issues/b.md"]);
+    expect(all(out.ranked)).toEqual(["issues/a.md", "issues/b.md"]);
   });
 
   it("sums only plain decimals, never the board's own keys, lists or booleans, and the first five number fields", async () => {
