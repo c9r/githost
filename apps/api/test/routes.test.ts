@@ -11,6 +11,7 @@ import * as Collaborators from "@githost/rest/collaborators";
 import * as Forks from "@githost/rest/forks";
 import * as Invitations from "@githost/rest/invitations";
 import * as Issues from "@githost/rest/issues";
+import * as Branches from "@githost/rest/branches";
 import * as Protection from "@githost/rest/protection";
 import * as Webhooks from "@githost/rest/webhooks";
 import * as Pulls from "@githost/rest/pulls";
@@ -77,7 +78,7 @@ const accountRoute = (key: string): boolean =>
 
 /** A route of the CI and protection area. */
 const ciRoute = (path: string): boolean =>
-  /\/repos\/:owner\/:repo\/(check-runs|check-suites|statuses|branches|actions|commits\/:ref\/check-runs|commits\/:ref\/check-suites)/.test(
+  /\/repos\/:owner\/:repo\/(check-runs|check-suites|statuses|branches|actions|rules|rulesets|commits\/:ref\/check-runs|commits\/:ref\/check-suites)/.test(
     path,
   );
 
@@ -400,6 +401,16 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/branches/main/protection",
     undefined,
   ],
+  ["GET", R_ + "/branches", PIN_ + "/branches?per_page=2", undefined],
+  ["GET", R_ + "/branches/*branch", PIN_ + "/branches/release/1", undefined],
+  [
+    "GET",
+    R_ + "/rules/branches/*branch",
+    PIN_ + "/rules/branches/main",
+    undefined,
+  ],
+  ["GET", R_ + "/rulesets", PIN_ + "/rulesets", undefined],
+  ["GET", R_ + "/rulesets/:ruleset_id", PIN_ + "/rulesets/1", undefined],
   [
     "DELETE",
     R_ + "/branches/:branch/protection",
@@ -1315,6 +1326,11 @@ describe("each route's subrequest bound", () => {
       "GET /branches/:branch/protection": 3 + Protection.BOUNDS.getProtection,
       "DELETE /branches/:branch/protection":
         3 + Protection.BOUNDS.deleteProtection,
+      "GET /branches": 3 + Branches.BOUNDS.listBranches,
+      "GET /branches/*branch": 3 + Branches.BOUNDS.getBranch,
+      "GET /rules/branches/*branch": 3 + Branches.BOUNDS.branchRules,
+      "GET /rulesets": 3 + Branches.BOUNDS.listRulesets,
+      "GET /rulesets/:ruleset_id": 3 + Branches.BOUNDS.getRuleset,
     });
     expect(
       Object.fromEntries(

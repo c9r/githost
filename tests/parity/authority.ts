@@ -1249,7 +1249,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/auth/can.ts:666",
       check: "Writes to refs/archive/* (kept tips) are refused.",
-      system: "apps/repo/src/refs/refs-sql.ts:393",
+      system: "apps/repo/src/refs/refs-sql.ts:404",
       anchor: "r.agentId === null",
       status: "different",
       how: "Kept tips are rows in the Repo's SQL table, not refs, so no push to refs/archive/* can overwrite or forge one.",
@@ -6167,7 +6167,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/protection.ts:929",
       check:
         "GET/PUT/DELETE /branches/:branch/protection require settings:write.",
-      system: "apps/repo/src/protection/protection-http.ts:165",
+      system: "apps/repo/src/protection/protection-http.ts:153",
       anchor: 'await can(access, "settings:write");',
       status: "same",
       how: "",
@@ -6179,10 +6179,11 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/protection.ts:947",
       check:
         "GET /rules/branches/:branch (the rule applying to a branch) requires contents:read.",
-      system: null,
-      status: "missing",
-      how: "Route not ported (apps/api/src/routes.ts has only branches/:branch/protection).",
-      owner: "plat-fetch",
+      system: "apps/repo/src/protection/protection-http.ts:175",
+      anchor: 'case "GET /rules": {',
+      status: "same",
+      how: "api's GET rules/branches/*branch reads the Repo's GET /rules, which checks contents:read (allows) before it answers.",
+      owner: "plat-git",
     },
     {
       id: "A-511",
@@ -6190,10 +6191,11 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/protection.ts:910",
       check:
         "GET /rulesets and /rulesets/:id require contents:read, and show bypass_actors only to callers with settings:write.",
-      system: null,
-      status: "missing",
-      how: "Route not ported (no rulesets route in apps/api/src/routes.ts).",
-      owner: "plat-fetch",
+      system: "apps/repo/src/protection/protection-http.ts:180",
+      anchor: 'url.searchParams.get("actors") === "1" &&',
+      status: "same",
+      how: "api's GET rulesets and rulesets/:id read the Repo's GET /rules behind contents:read; bypass_actors are shown only when can(settings:write) passes for the caller (getRuleset's ?actors=1).",
+      owner: "plat-git",
     },
     {
       id: "A-512",
@@ -6237,7 +6239,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/protection.ts:353",
       check:
         "A required check's app_id must be githost's runner (15368) or any source (null/-1); other apps are refused.",
-      system: "packages/rest/src/protection.ts:60",
+      system: "packages/rest/src/protection.ts:71",
       anchor:
         'throw invalid("required_status_checks.checks[].app_id must be a number");',
       status: "same",
@@ -6250,7 +6252,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/protection.ts:407",
       check:
         "PUT protection refuses non-empty restrictions (who may push), which githost doesn't enforce, rather than store a rule that wouldn't hold.",
-      system: "packages/rest/src/protection.ts:171",
+      system: "packages/rest/src/protection.ts:192",
       anchor:
         'if (b["restrictions"] !== undefined && b["restrictions"] !== null)',
       status: "same",
@@ -6263,7 +6265,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/protection.ts:428",
       check:
         "PUT protection refuses non-empty required_pull_request_reviews.dismissal_restrictions (422), which githost doesn't enforce.",
-      system: "packages/rest/src/protection.ts:96",
+      system: "packages/rest/src/protection.ts:108",
       anchor: 'throw invalid("dismissal_restrictions aren\'t supported");',
       status: "same",
       how: "",
