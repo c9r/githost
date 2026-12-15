@@ -55,6 +55,16 @@ export type Verified =
   | { readonly refused: "credential" }
   | { readonly refused: "rate"; readonly retryAfter: number };
 
+/**
+ * What charging a request served on a cached seal answered (auth's POST /service/rate/charge):
+ * charged, refused by the account's limits (with how long to wait), or the credential no longer
+ * stands (revoked, expired, its account ended).
+ */
+export type Charged =
+  | { readonly charged: true }
+  | { readonly refused: "rate"; readonly retryAfter: number }
+  | { readonly refused: "credential" };
+
 /** Everything git calls, given. */
 export interface GitDeps {
   readonly repo: Fetcher;
@@ -76,6 +86,12 @@ export interface GitDeps {
   admitVerify(ip: string | null): Promise<boolean>;
   /** A verified (seal-cached) credential's own bucket: false when it sheds. */
   admitCredential(credential: string): Promise<boolean>;
+  /**
+   * Charge a request served on `seal`, cached for `credential`, to its account, as verify charged
+   * the first: main charged every git request, so the limits and an owner's caps hold however warm
+   * the seal cache is, and a credential that no longer stands stops on its next request.
+   */
+  chargeSeal(credential: string, seal: string, rid: string): Promise<Charged>;
   /** The seal cached for a credential, if still good. */
   cachedSeal(credential: string): Promise<string | undefined>;
   cacheSeal(credential: string, seal: string, exp: number): Promise<void>;
@@ -481,10 +497,17 @@ async function identify(
         ? { kind: "credential", credential, seal: credential }
         : tooMany(CREDENTIAL_PERIOD_S);
   const cached = await deps.cachedSeal(credential);
-  if (cached !== undefined)
-    return (await deps.admitCredential(credential))
-      ? { kind: "credential", credential, seal: cached }
-      : tooMany(CREDENTIAL_PERIOD_S);
+  if (cached !== undefined) {
+    if (!(await deps.admitCredential(credential)))
+      return tooMany(CREDENTIAL_PERIOD_S);
+    const charged = await deps.chargeSeal(credential, cached, rid);
+    if ("charged" in charged)
+      return { kind: "credential", credential, seal: cached };
+    if (charged.refused === "rate") return tooMany(charged.retryAfter);
+    // The credential no longer stands: its seal goes, and it's refused as a wrong one is.
+    await deps.dropSeal(credential);
+    return challenge();
+  }
   if (!(await deps.admitVerify(ip))) return tooMany(ANON_PERIOD_S);
   const v = await deps.verify(credential, rid);
   if ("seal" in v) {

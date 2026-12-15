@@ -25,6 +25,8 @@ import * as RecordRest from "@githost/rest/record";
 import * as Repos from "@githost/rest/repos";
 import * as Search from "@githost/rest/search";
 import * as Users from "@githost/rest/users";
+import * as Watches from "@githost/rest/watches";
+import * as DecisionsRest from "@githost/rest/decisions";
 import * as Tags from "@githost/rest/tags";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
 import * as Reach from "../src/rest/reach-ops.ts";
@@ -923,6 +925,23 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
   ["/api/v3/orgs/:org/repos", "/api/v3/orgs/acceptance/repos"],
   ["/api/v3/orgs/:org/members", "/api/v3/orgs/acceptance/members"],
   ["/api/v3/orgs/:org/teams", "/api/v3/orgs/acceptance/teams"],
+  [
+    "/api/v3/orgs/:org/members/:username",
+    "/api/v3/orgs/acceptance/members/mona",
+  ],
+  [
+    "/api/v3/orgs/:org/memberships/:username",
+    "/api/v3/orgs/acceptance/memberships/mona",
+  ],
+  ["/api/v3/orgs/:org/teams/:team_slug", "/api/v3/orgs/acceptance/teams/core"],
+  [
+    "/api/v3/orgs/:org/teams/:team_slug/members",
+    "/api/v3/orgs/acceptance/teams/core/members",
+  ],
+  [
+    "/api/v3/orgs/:org/teams/:team_slug/memberships/:username",
+    "/api/v3/orgs/acceptance/teams/core/memberships/mona",
+  ],
   ["/api/v3/repos/:owner/:repo", "/api/v3/repos/acceptance/pin"],
   ["/api/v3/repositories/:id", "/api/v3/repositories/501"],
   ["/api/v3/rate_limit", "/api/v3/rate_limit"],
@@ -1609,6 +1628,71 @@ const CASES: readonly Case[] = [
   },
   ...(
     [
+      ["GET", "/api/v3/repos/:owner/:repo/decisions", "?for=mona", null],
+      [
+        "POST",
+        "/api/v3/repos/:owner/:repo/decisions",
+        "",
+        { kind: "merge", subject: 3, asked_of: "mona" },
+      ],
+      ["GET", "/api/v3/repos/:owner/:repo/decisions/:id", "/7", null],
+      [
+        "POST",
+        "/api/v3/repos/:owner/:repo/decisions/:id",
+        "/7",
+        { action: "delegate", to: "mona" },
+      ],
+    ] as const
+  ).map(([method, route, tail, body]) => ({
+    method,
+    route,
+    name: "a decision as the caller, its logins read and its users named",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, PIN_ + "/decisions" + tail, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(body === null ? {} : { body }),
+      });
+      return w;
+    },
+  })),
+  {
+    method: "GET",
+    route: "/api/user/decisions",
+    name: "the decisions asked of the caller, in repositories they read now",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        inbox: (s) =>
+          s.path.startsWith("/decisions/repos")
+            ? { status: 200, body: { repoIds: [501], more: false } }
+            : s.path.startsWith("/decisions")
+              ? { status: 200, body: { decisions: [], total: 0 } }
+              : undefined,
+      });
+      await call(w, "GET", "/api/user/decisions", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  },
+  ...(["GET", "PUT", "DELETE"] as const).map((method) => ({
+    method,
+    route: "/api/v3/repos/:owner/:repo/subscription",
+    name: "the caller's mute of a repository, the repository read first",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, PIN_ + "/subscription", {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(method === "PUT" ? { body: { ignored: true } } : {}),
+      });
+      return w;
+    },
+  })),
+  ...(
+    [
       "/api/v3/repos/:owner/:repo/collaborators/:username",
       "/api/v3/repos/:owner/:repo/collaborators/:username/permission",
     ] as const
@@ -1965,6 +2049,12 @@ describe("each route's subrequest bound", () => {
       "/api/v3/repos/:owner/:repo/collaborators/:username/permission":
         3 + Collaborator.BOUNDS.getCollaboratorPermission,
       "/api/v3/repos/:owner/:repo/teams": 3 + Collaborator.BOUNDS.getRepoTeams,
+      "/api/v3/repos/:owner/:repo/subscription":
+        3 + Watches.BOUNDS.getRepoSubscription,
+      "/api/v3/repos/:owner/:repo/decisions":
+        3 + DecisionsRest.BOUNDS.listDecisions,
+      "/api/v3/repos/:owner/:repo/decisions/:id":
+        3 + DecisionsRest.BOUNDS.getDecision,
       "/api/v3/orgs/:org/teams/:team_slug/repos/:owner/:repo":
         3 + Collaborator.BOUNDS.teamRepo,
       "/api/v3/users/:username/repos": 3 + Users.BOUNDS.userRepos,
@@ -1974,6 +2064,13 @@ describe("each route's subrequest bound", () => {
       "/api/v3/orgs/:org/repos": 3 + Orgs.BOUNDS.orgRepos,
       "/api/v3/orgs/:org/members": 3 + Orgs.BOUNDS.orgMembers,
       "/api/v3/orgs/:org/teams": 3 + Orgs.BOUNDS.orgTeams,
+      "/api/v3/orgs/:org/members/:username": 3 + Orgs.BOUNDS.orgMember,
+      "/api/v3/orgs/:org/memberships/:username": 3 + Orgs.BOUNDS.orgMembership,
+      "/api/v3/orgs/:org/teams/:team_slug": 3 + Orgs.BOUNDS.orgTeam,
+      "/api/v3/orgs/:org/teams/:team_slug/members":
+        3 + Orgs.BOUNDS.orgTeamMembers,
+      "/api/v3/orgs/:org/teams/:team_slug/memberships/:username":
+        3 + Orgs.BOUNDS.orgTeamMembership,
       "/api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.getRepo,
       "/api/v3/repositories/:id": 3 + Repos.BOUNDS.getRepoById,
       "/api/v3/rate_limit": 3,
@@ -2322,6 +2419,7 @@ describe("each route's subrequest bound", () => {
       "PUT /api/admin/signin": 4,
       "POST /api/admin/signin/invites": 5,
       "PUT /api/admin/instance": 4,
+      "GET /api/user/decisions": 3 + DecisionsRest.BOUNDS.userDecisions,
       "GET /api/admin/accounts/:name": 10,
       "GET /api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
       "GET /api/repos/:owner/:repo/issues/schema":

@@ -2858,9 +2858,10 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         "GET/POST/GET/:id/POST/:id /api/v3/repos/:o/:r/decisions are reachable on the public REST API (token and agent callers), each behind authorize()+can(action).",
-      system: null,
-      status: "missing",
-      how: "Route not ported: apps/api/src/routes.ts has no /repos/:owner/:repo/decisions route; the Domain routes exist only behind web (apps/repo/src/decisions/decisions-routes.ts:14). Token and agent callers have no REST way to list, ask or act on decisions; apps/web/src/lib/api.ts:1459-1493 still calls the gateway paths.",
+      system: "apps/repo/src/decisions/decisions-http.ts:118",
+      anchor: 'const answer = await can(access, "issues:read");',
+      status: "different",
+      how: "GET and POST /api/v3/repos/:o/:r/decisions and /decisions/:id are served on REST (apps/api rest/decisions-ops.ts, @githost/rest decisions.ts) for any credential the caller layer admits, tokens and agents included. Each goes to the Repo on the caller's seal, where decisions-http.ts runs can() at the edge. A read asks can(issues:read) (:118, :140), where main asked metadata:read, so a token without issues:read is refused. An ask or act asks can(issues:write), and approving a merge asks can(pulls:merge) on the base (:150-152). Whom an ask names must read the repository and not be revoked. So it's as strong as main, and stronger for tokens and merges. Anonymous gets 401 on the writes before any Domain.",
       owner: "plat-fetch",
     },
     {
@@ -3073,9 +3074,10 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1152",
       check:
         "GET /api/user/decisions (decisions asked of the caller across repositories) exists on the API for any credential, 401 for anonymous (user-decisions.ts:74).",
-      system: null,
-      status: "missing",
-      how: "Route not ported on apps/api (apps/api/src/routes.ts has no /user/decisions; apps/web/src/lib/api.ts:1450 still calls it). Only web Home reads the Inbox directly for sessions (apps/web/src/lib/inbox/read.ts:276).",
+      system: "packages/rest/src/decisions.ts:371",
+      anchor: "const found = await readReadable(deps.reads, {",
+      status: "same",
+      how: "GET /api/user/decisions (apps/api rest/decisions-ops.ts) answers any credential and gives 401 for anonymous (signedIn, :356). Readability is decided at the read, as main's readableEach did. The Inbox names the repositories holding the caller's open decisions (at most 100; past that incomplete_results), and repo's readable read on their seal (:371) keeps those they read now, with current names. Only those ids are asked of the Inbox, and none at all when none is readable. A narrowed token sees only its own repositories (the Inbox's scope).",
       owner: "plat-fetch",
     },
     {
@@ -3388,7 +3390,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:704",
       check:
         "hideRemoved on direct-collaborator removal (DELETE /repos/:o/:r/collaborators/:u): the owner's Tenant revokes the grant and the person's home hides that repo's fed copies (views, feed, reviews) in the request.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1034",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1046",
       anchor:
         "if (home !== null) await ViewsOps.deliver(access.context, home);",
       status: "same",
@@ -3692,9 +3694,10 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-mutes.ts:123",
       check:
         "GET/PUT/DELETE /repos/:o/:r/subscription require metadata:read on the repository (repository route), so a repo mute names only a repository the caller reads (404 otherwise).",
-      system: null,
-      status: "missing",
-      how: "packages/rest setRepoSubscription has readableRepo (packages/rest/src/watches.ts:70) but is not wired into apps/api; the Inbox's PUT /mutes/repo/:id (mutes-ops.ts:45) accepts any repo id with no read check. Effect limited to the caller's own inbox (label is caller-supplied).",
+      system: "packages/rest/src/watches.ts:71",
+      anchor: "const d = await readableRepo(deps, owner, name);",
+      status: "same",
+      how: "GET, PUT and DELETE /repos/:o/:r/subscription (apps/api rest/watches-ops.ts) each read the repository as the caller first: readableRepo is the directory plus the Repo's GET / on their seal, 404 for one they can't read. Only then do they read or write the mute in their Inbox (getRepoSubscription :71, setRepoSubscription :89, deleteRepoSubscription :112). A narrowed token sees only its repositories' mutes (Inbox GET /mutes/:kind/:key, scope), and the writes take a full credential (the Inbox's FULL_CREDENTIAL), as main's fineGrainedWrite. Anonymous gets 401.",
       owner: "plat-fetch",
     },
     {
@@ -3895,7 +3898,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:308",
       check:
         "GET /user/repository_invitations, /user/memberships/orgs[/:org]: only invitations the caller holds as invitee or as the invited agent's owner.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1038",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1050",
       anchor: "return json(",
       status: "same",
       how: "",
@@ -3993,7 +3996,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:622",
       check:
         "GET /repos/:o/:r/collaborators/:u and /collaborators/:u/permission (metadata:read): any login's effective role, chain-capped (roleOfLogin, can.ts chainCap).",
-      system: "apps/api/src/rest/collaborator-ops.ts:160",
+      system: "apps/api/src/rest/collaborator-ops.ts:163",
       anchor:
         'message: "Must have push access to view collaborator permission.",',
       status: "different",
@@ -4018,7 +4021,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:963",
       check:
         "GET /repos/:o/:r/teams requires metadata:read (any reader, public included).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:932",
+      system: "apps/repo/src/tenant/tenant-domain.ts:944",
       anchor: 'param(params, "repoId"),',
       status: "different",
       how: "REST route not ported; Tenant GET /reach/repos/:repoId/teams requires maintain or admin (requireRepoMaintainer), stricter than main.",
@@ -4505,7 +4508,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-accounts.ts:437",
       check:
         "GET /orgs/:org/members: a non-member gets an empty list, since no membership is public.",
-      system: "packages/rest/src/orgs.ts:132",
+      system: "packages/rest/src/orgs.ts:142",
       anchor: "if (!(await standing(deps, org)).member) return emptyPage();",
       status: "same",
       how: "",
@@ -4517,7 +4520,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-accounts.ts:103",
       check:
         "GET /orgs/:org (and GET /api/orgs/:org at orgs.ts:173): default_repository_permission (base role), the caller's role, and (on /api/orgs) the team list go only to members.",
-      system: "packages/rest/src/orgs.ts:95",
+      system: "packages/rest/src/orgs.ts:105",
       anchor: "{ ...s, baseRole: s.member ? base : null },",
       status: "same",
       how: "",
@@ -4529,7 +4532,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-accounts.ts:504",
       check:
         "GET /user/orgs (and GET /api/me/orgs, api.ts:1192) lists only the caller's own memberships, read from their own account.",
-      system: "packages/rest/src/orgs.ts:210",
+      system: "packages/rest/src/orgs.ts:220",
       anchor:
         "if (v === undefined || isAgentId(v.accountId)) return emptyPage();",
       status: "same",
@@ -4676,9 +4679,10 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:168",
       check:
         "These org read routes gate on membership: GET /orgs/:org/members/:u, GET /orgs/:org/memberships/:u, GET /orgs/:org/teams/:slug, GET /orgs/:org/teams/:slug/memberships/:u (v3-orgs.ts:168-350), and GET /api/orgs/:org/teams/:slug/members.",
-      system: null,
-      status: "missing",
-      how: "Route not ported: the REST API has no single-member, membership, single-team or team-membership read (apps/api/src/routes.ts lists only the org, members, teams and repos). The Tenant's reads behind them (members/which, teams/:id/members) keep requireInside, so no data leaks. The routes are simply absent.",
+      system: "packages/rest/src/orgs.ts:281",
+      anchor: "if (roleOf(viewer.accountId) === null) throw notFound();",
+      status: "different",
+      how: "Ported as GET /api/v3/orgs/:org/members/:u, /memberships/:u, /teams/:slug, /teams/:slug/members and /teams/:slug/memberships/:u. Each gives an anonymous caller 401 (signedIn) and a signed-in non-member 404, as judged by the org's Tenant membersWhich (orgs.ts:281, and teamAsking at orgs.ts:339). The Tenant's own reads (members/which, teams/by-slug, teams/:id/members) refuse a non-member 404 again with requireInside. Main's legacy /api/orgs/:org/teams/:slug/members is served at its v3 path. Stronger than main in two ways: a site administrator who isn't a member is refused, where main treated one as owner, and an agent login as the target answers 404.",
       owner: "plat-fetch",
     },
     {
@@ -5071,7 +5075,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:845",
       check:
         "Issue routes exposed on REST v3 under can(issues:read/write/triage): GET /issues, GET /issues/comments, GET/PATCH/DELETE /issues/comments/:id, comment reactions GET/DELETE, GET /issues/:n/comments, GET/POST/PUT/DELETE /issues/:n/labels, DELETE /issues/:n/labels/:name, POST/DELETE /issues/:n/assignees, GET /assignees, GET /assignees/:login, GET/DELETE /issues/:n/reactions, GET /issues/:n/timeline, GET /issues/:n/events, PUT/DELETE /issues/:n/lock, GET/PATCH/DELETE /labels/:name, GET /labels, GET /milestones, GET/PATCH/DELETE /milestones/:n.",
-      system: "apps/api/src/service.ts:1022",
+      system: "apps/api/src/service.ts:967",
       anchor: "async function routeIssues(",
       status: "different",
       how: "Every route is served (api routeIssues, @githost/rest issues), each on the caller's seal to the Repo, whose issues-http.ts decides issues:read, issues:write or issues:triage (pulls:* for a pull request's issue) as main's action table did. The Repo gained GET /issues/comments, /issues/:n/events, /labels/:name and /milestones/:n. Different, and as strong: /assignees lists through the owner's Tenant's collaborator list, so it asks a signed-in caller where main let any reader list; /assignees/:login lets any reader ask, as main did. Reactions list their first per_page (Repo keys them by subject, person and content; a reaction's id carries its content).",
@@ -7098,9 +7102,10 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:613",
       check:
         "Every JSON API request, collab routes included, runs under an enforced subrequest budget in every mode (production too): past it the request throws instead of fanning out.",
-      system: null,
-      status: "missing",
-      how: "apps/api and apps/repo declare each route's subrequests in route tables (apps/repo/src/routes.ts:105 SUBREQUEST_CEILING 16) and tests check the declarations, but nothing counts or refuses at runtime in production (only apps/web/src/lib/budget.ts does); an undercounted path is caught only by Cloudflare's platform limit.",
+      system: "apps/api/src/service.ts:1323",
+      anchor: "env = budgeted(env, new Budget(apiMaxSubrequests()));",
+      status: "same",
+      how: "Every api request, REST, GraphQL, collab and admin routes alike, runs on bindings that count each call leaving the Worker (@githost/lib/subrequest-budget): Durable Object and service calls, D1 statements and batches, and rate limiter calls. The call past the most any route declares (apiMaxSubrequests) throws instead of being made, in every mode, production included. mcp does the same (apps/mcp/src/service.ts:85, mcpMaxSubrequests), and web counts its own (apps/web/src/lib/budget.ts). Each route is also held to its own declared bound by routes.test.",
       owner: "plat-fetch",
     },
     {
@@ -7458,10 +7463,11 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:319",
       check:
         "Legacy /api/* (index.ts:424), /api/billing/* writes (index.ts:415) and git smart HTTP (index.ts:448) run under limited(): a core meter charged 1 per request (writes toward the secondary limit for /api), refusing 403/429 with Retry-After and X-RateLimit-* headers.",
-      system: null,
-      status: "missing",
-      how: "api and mcp now charge every request on a cached seal (apps/api/src/caller/caller-ops.ts:190, apps/mcp/src/caller/caller-ops.ts:189), with X-RateLimit-* headers on api. Git's cached-seal path (apps/git/src/deps.ts cachedSeal, admitCredential) still charges only the CredentialLimiter shed: git holds no Account binding to charge on a hit. That half is plat-git's.",
-      owner: "plat-fetch",
+      system: "apps/git/src/serve.ts:503",
+      anchor: "const charged = await deps.chargeSeal(credential, cached, rid);",
+      status: "different",
+      how: "Every request is charged to its account's core meter, 1 each, as main's limited() does. api and mcp charge every request on a cached seal at the Account (apps/api/src/caller/caller-ops.ts:190, apps/mcp/src/caller/caller-ops.ts:189); api's writes count toward the secondary limit and it answers X-RateLimit-* headers. git charges every request it serves on a cached seal through auth's POST /service/rate/charge (apps/auth/src/ratelimit/ratelimit-service.ts), on S(git, rate) acting on that seal, because git holds no Account binding. A request on a cache miss is charged inside verify. A git refusal is 429 with the account's Retry-After. A credential revoked or expired since git cached its seal answers 401: git drops the seal and challenges, so it stops on its very next request. This is as strong as main. Git doesn't send X-RateLimit-* headers, which git clients don't read, and it answers 429 where main's git path could answer 403.",
+      owner: "rev-authority",
     },
     {
       id: "A-616",
@@ -7469,7 +7475,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:143",
       check:
         "The acceptance interface (POST /acceptance/agents, POST /acceptance/repos, GET /acceptance/repos/:name/log) answers 404 when ACCEPTANCE_TOKEN is unset and 401 unless the caller presents the admin credential.",
-      system: "apps/api/src/service.ts:101",
+      system: "apps/api/src/service.ts:105",
       anchor: "* @route /acceptance",
       status: "same",
       how: "",
@@ -7516,7 +7522,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:1413",
+      system: "apps/api/src/service.ts:1328",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7565,7 +7571,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:1323",
+      system: "apps/api/src/service.ts:1236",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",

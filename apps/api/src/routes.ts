@@ -68,6 +68,15 @@ const ACCEPTANCE_ROUTES: readonly Route[] = [
 
 const ADMIN_ROUTES: readonly Route[] = [
   {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/user/decisions",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?state=open&per_page=&page=: the open decisions asked of the caller in repositories they read now, oldest asked first, {items, total, incomplete_results}: the Inbox's repositories (1), repo's readable (1), the Inbox's page (1) (rest userDecisions). 401 for anonymous; 422 for another state.",
+  },
+  {
     aspect: "admin",
     method: "GET",
     path: "/api/admin/repos",
@@ -338,6 +347,51 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/orgs/:org/members/:username",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "204 when they're the organization's member; members ask (anyone else 404, as for no such member), anonymous 401: rest orgMember (≤2: the org and the login in one directory query, the Tenant's membersWhich).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/memberships/:username",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Their membership (`admin` for an owner, `member`), 404 for a non-member; members ask (anyone else 404), anonymous 401: rest orgMembership (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/teams/:team_slug",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "One team; members ask (anyone else 404, as for no such team), anonymous 401: rest orgTeam (≤3: the org, the Tenant's membersWhich, its by-slug read).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/teams/:team_slug/members",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "A team's members, Link-paged; members ask (anyone else 404), anonymous 401: rest orgTeamMembers (≤5: orgTeam's three, the Tenant's page of the team's members, the page's names in one directory batch).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/teams/:team_slug/memberships/:username",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Their team membership (`member`, `active`), 404 when they aren't on it; members ask (anyone else 404), anonymous 401: rest orgTeamMembership (≤3: the org and the login in one directory query, the Tenant's membersWhich, its by-slug read with the account).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,
@@ -459,6 +513,69 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "?affiliation=all|direct|outside&per_page=: who holds a role, by login, each with role_name, permissions, ref_patterns, paths and its sources (a team by slug), Link-paged; X-Githost-Members: trimmed outside the owning org; 403 for a public-only reader: rest listCollaborators (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/decisions",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?state=open|closed|all&kind=&for=<login>|@me&subject=&page=&per_page=: the repository's decisions as the caller reads them (the Repo's can(issues:read) on their seal), GitHub's simple users for its people, X-Total-Count: rest listDecisions (≤3). 404 for a repository they can't read; 422 for a bad filter or an unknown login.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/decisions",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{kind: ask | merge, subject, asked_of, question?}: a decision asked as the caller (the Repo's can(issues:write); whom it asks reads the repository, is no organization and isn't revoked): rest askDecision (≤3). 201; 401 for anonymous; 422 for a malformed ask.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/decisions/:id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "One decision, with what the caller may do with it (viewer): rest getDecision (≤3). 404 for none, or a repository they can't read.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/decisions/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{action: approve | feedback | delegate | take_back, to?, note?}: an act as the caller (the Repo's can(issues:write), or can(pulls:merge) on the base to approve a merge): rest actOnDecision (≤3). 401 for anonymous; 422 for a malformed act.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/subscription",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The caller's subscription to a repository they read, which is their mute of it ({subscribed: false, ignored: true}); 404 when there's none, or for a repository they can't read: rest getRepoSubscription (≤3). 401 for anonymous.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/subscription",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{ignored?}: ignored mutes a repository the caller reads, otherwise unmutes it; 422 when ignored isn't a boolean; a full credential's (the Inbox refuses a fine-grained token): rest setRepoSubscription (≤3). 401 for anonymous.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/subscription",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "204: unmutes a repository the caller reads; a full credential's: rest deleteRepoSubscription (≤3). 401 for anonymous.",
   },
   {
     aspect: "rest",
