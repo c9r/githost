@@ -287,6 +287,40 @@ function code(action: string, p: Record<string, unknown>): Response {
       if (short(p.head) === "far")
         return failed(422, "Timeout: the merge base is too far to find");
       const same = short(p.base) === short(p.head);
+      // `wide`: more files than the engine counts, one of them past the page's diff budget, which
+      // its own `path` diff draws.
+      if (short(p.head) === "wide") {
+        const big = {
+          path: "data/big.csv",
+          oldPath: null,
+          status: "added",
+          additions: 4000,
+          deletions: 0,
+          binary: false,
+        };
+        const alone = text(p.path) === big.path;
+        return answered({
+          base: oid(0xa0),
+          head: oid(0xa1),
+          baseRef: text(p.base),
+          headRef: text(p.head),
+          mergeBase: oid(0xa0),
+          status: "ahead",
+          aheadBy: 2,
+          behindBy: 0,
+          countsCapped: false,
+          totalCommits: 2,
+          page: 1,
+          perPage: 250,
+          commits: commits.slice(0, 2).reverse(),
+          files: alone
+            ? [{ ...big, patch: "@@ -0,0 +1,1 @@\n+id,name\n", omitted: null }]
+            : [...pullDiff, { ...big, patch: null, omitted: "budget" }],
+          filesTruncated: !alone,
+          totalFiles: alone ? 1 : 3000,
+          totalFilesCapped: !alone,
+        });
+      }
       return answered({
         base: oid(0xa0),
         head: same ? oid(0xa0) : oid(0xa1),

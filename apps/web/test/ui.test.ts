@@ -1719,6 +1719,31 @@ void describe("server rendering", () => {
     assert.match(tooFar, /git diff main\.\.\.far/);
   });
 
+  void test("compare names a file the page leaves out, and Load diff draws it alone; past the engine's count it says or more", async () => {
+    const get = (q: string) =>
+      fetch(`${base}/acceptance/atlas/compare?${q}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+    const page = await (await get("base=main&head=wide")).text();
+    assert.match(page, /3,000 files changed or more/);
+    assert.match(page, /Diff not shown here/);
+    const loadAt =
+      /<a href="([^"]+)"[^>]*data-load-diff="data\/big\.csv"[^>]*>Load diff/.exec(
+        page,
+      );
+    assert.ok(loadAt !== null, "a Load diff link");
+    const href = loadAt[1]!.replaceAll("&amp;", "&");
+    assert.match(href, /file=data%2Fbig\.csv/);
+    const one = await (
+      await fetch(`${base}${href}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(one, /to one file/);
+    assert.match(one, /id,name/);
+    assert.doesNotMatch(one, /src\/parse\.ts/);
+  });
+
   void test("compare where a pull request is already open for the branches links it instead of the form", async () => {
     const page = await (
       await fetch(
