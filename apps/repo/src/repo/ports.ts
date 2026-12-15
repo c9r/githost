@@ -3,7 +3,7 @@
 // directory/repos-d1 moves into this Worker; the Port interface stays as it is).
 import type { Env } from "../cloudflare.ts";
 import { HttpError } from "@githost/lib/http-error";
-import { Conflict, reads } from "@githost/directory/d1";
+import { Conflict, reads, Refused } from "@githost/directory/d1";
 import * as DirectoryRead from "@githost/directory/read";
 import { renameRepo } from "@githost/directory/repos";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
@@ -18,6 +18,9 @@ import type { CodeAction, Granted, GrantScope } from "@githost/engine/contract";
 import { mintPacksGrant, mintRepoSeal } from "./mint.ts";
 import type * as Repo from "./repo.ts";
 import type * as Tenant from "./tenant-port.ts";
+
+/** The constraint a rename to a name its owner already has meets (classify's naming). */
+const REPOS_OWNER_NAME = "repos.owner_id, repos.name_lc";
 
 /**
  * The access for one Tenant route: repo's service claim for `purpose`. It acts for no principal
@@ -188,7 +191,16 @@ function directoryPort(env: Env): Directory.Port {
         );
         return "renamed";
       } catch (e) {
-        if (e instanceof Conflict) return "taken";
+        // The owner's names (the repos_owner_name index); any other constraint is a fault.
+        if (e instanceof Conflict && e.on === REPOS_OWNER_NAME) return "taken";
+        // D1's migrations are behind this deploy's: a moment, not a fault.
+        if (e instanceof Refused)
+          throw new HttpError({
+            status: 503,
+            type: "unavailable",
+            message: "the directory is upgrading: try again shortly",
+            retryAfter: 5,
+          });
         throw e;
       }
     },
