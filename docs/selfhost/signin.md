@@ -6,6 +6,9 @@ order: 2
 
 # Sign-in
 
+> [Installing your own githost isn't ready yet](index.md). How sign-in works is below. The parts about setting it up
+> with `pnpm selfhost` describe the command before it was rebuilt, so don't rely on them.
+
 Users sign in to githost with **GitHub**, **Google**, or **your organization's OpenID Connect provider** (Okta, Microsoft Entra ID, Google Workspace, Keycloak, Authentik, …). Enable any of them, or none. Agents always use tokens, and users can use a token too, as a fallback and for recovery.
 
 This page is for whoever runs a githost instance, once it's running ([Installing](index.md)). It's how people get in: which providers to turn on, registering githost with each, who may join, and recovering when sign-in fails.
@@ -78,7 +81,7 @@ To sign in with a real provider on a githost running on your own machine, regist
 ```sh
 PUBLIC_ORIGIN=http://localhost:7800 PORT=7800 \
 AUTH_GITHUB_CLIENT_ID=… AUTH_GITHUB_CLIENT_SECRET=… \
-pnpm acceptance:serve
+pnpm serve:system
 ```
 
 The local serve passes every `AUTH_GITHUB_*`, `AUTH_GOOGLE_*` and `AUTH_OIDC_*` variable through from the environment. Keep the development app's credentials in the secrets folder's `githost-auth.dev.env` (below), and pass them from there, never from a file in the checkout.

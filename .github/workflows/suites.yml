@@ -1,0 +1,73 @@
+# Our own suites on GitHub's machines, each command on one of its own. The program's agents start it
+# for a commit that isn't on main yet (program repo: projects/platform/tools/away.ts), so that dozens
+# of them don't wait for one machine.
+#
+# It uses no secret, and its token only reads. What it may run is decided by who may start it:
+# people who can push here.
+name: suites
+run-name: ${{ inputs.title }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: Who asked, and for what. away.ts finds its run by it.
+        required: true
+      sha:
+        description: The commit to test. It has to be on GitHub, on any branch.
+        required: true
+      commands:
+        description: 'A JSON list of shell commands, such as ["pnpm --filter @githost/repo test"].'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    name: ${{ matrix.command }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        command: ${{ fromJSON(inputs.commands) }}
+    env:
+      COMMAND: ${{ matrix.command }}
+      GITHOST_SKIP_PREBUILD: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+          rustup default stable
+          echo "RUST=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_ENV"
+      # What cargo fetched and built, and githost's own cache of finished binaries. Keyed by the Rust
+      # sources, so a change that leaves them alone compiles nothing.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cache/githost
+            target
+          key: rust-${{ env.RUST }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**') }}
+          restore-keys: rust-${{ env.RUST }}-
+      # Ubuntu keeps unprivileged programs from making the namespaces bubblewrap needs.
+      - name: Sandbox
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get install -y --no-install-recommends bubblewrap
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm build
+      - name: Run
+        run: bash -eo pipefail -c "$COMMAND"
