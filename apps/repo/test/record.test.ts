@@ -3007,7 +3007,11 @@ describe("record: what web's board reads of a card's family and the page (web-co
           issue("app/issues/c.md", {
             project: "app",
             title: "C",
-            front: { stage: "built", by: "2000-01-01", parent: "/issues/epic.md" },
+            front: {
+              stage: "built",
+              by: "2000-01-01",
+              parent: "/issues/epic.md",
+            },
           }),
           issue("issues/d.md", {
             title: "D",

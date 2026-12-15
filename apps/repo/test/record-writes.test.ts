@@ -379,9 +379,11 @@ describe("record: writes", () => {
         listed: listed.items
           .map((f) => ({ path: f.path, state: f.state, number: f.number }))
           .sort((a, b) => (a.path < b.path ? -1 : 1)),
-        comments: RecordOps.conversation(access, one.path, "admin").comments.map(
-          (c) => c.path,
-        ),
+        comments: RecordOps.conversation(
+          access,
+          one.path,
+          "admin",
+        ).comments.map((c) => c.path),
         noted: access.context.sql
           .exec<{ path: string; was: string | null }>(
             "SELECT path, was FROM record_noted ORDER BY path",
@@ -1096,9 +1098,11 @@ describe("record: writes", () => {
         },
         T0 + 2_100,
       );
-      const marks = RecordOps.conversation(access, written.path, "admin").comments.map(
-        (c) => c.reach,
-      );
+      const marks = RecordOps.conversation(
+        access,
+        written.path,
+        "admin",
+      ).comments.map((c) => c.reach);
       const before = eventTypes(access).filter(
         (t) => t === "record.file_changed",
       ).length;
@@ -1397,5 +1401,53 @@ describe("pulls: applying suggestions", () => {
     expect(out.head).toBe(out.applied.sha);
     expect(out.pullHead).toBe(out.applied.sha);
     expect(out.calls).toEqual(["blobs", "dirs", "put"]);
+  });
+});
+
+describe("record: noting a landed commit (plat-record's review of /32)", () => {
+  it("leaves a file the commit names no blob for to the pass, rather than failing a write that happened", async () => {
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, {
+        files: new Map(),
+        records: [first()],
+        calls: [],
+      });
+      await started(access);
+      const text = "---\nstate: todo\n---\n# Kept\n";
+      const committed = {
+        commit: "c".repeat(40),
+        tree: "d".repeat(40),
+        old: null,
+        blobs: { "issues/kept.md": "e".repeat(40) },
+      };
+      RecordWrites.note(
+        access.context,
+        { id: OWNER, login: "octo" },
+        committed,
+        "Open two",
+        [
+          {
+            path: "issues/kept.md",
+            project: "",
+            kind: "issue",
+            text,
+            added: true,
+          },
+          {
+            path: "issues/lost.md",
+            project: "",
+            kind: "issue",
+            text,
+            added: true,
+          },
+        ],
+        T0,
+      );
+      const row = (path: string) =>
+        RecordSql.selectFileRow(access.context.sql, "record_files", path);
+      return { kept: row("issues/kept.md")?.oid, lost: row("issues/lost.md") };
+    });
+    expect(out.kept).toBe("e".repeat(40));
+    expect(out.lost).toBeUndefined();
   });
 });

@@ -119,10 +119,18 @@ function note(
         RecordSql.deleteFile(sql, f.path);
         continue;
       }
-      // The blob the commit wrote: a write that follows, before the pass, names it as its base.
+      // The blob the commit wrote: a write that follows, before the pass, names it as its base. The
+      // commit has landed, so a file it names no blob for isn't noted (the pass indexes it), never
+      // a 500 for a write that happened.
       const oid = committed.blobs[f.path];
-      if (oid === undefined)
-        throw new Error("the commit wrote no blob at " + f.path);
+      if (oid === undefined) {
+        console.warn(
+          "record: the commit names no blob at " +
+            f.path +
+            ", left to the pass",
+        );
+        continue;
+      }
       const { front, body } = RecordText.frontMatter(f.text);
       const cut = RecordText.bodyOf(body);
       const file: CodeRecordFile = {
@@ -735,6 +743,7 @@ async function deleteComment(
 }
 
 export {
+  note,
   branchOf,
   callerOf,
   commit,
