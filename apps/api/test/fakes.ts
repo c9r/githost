@@ -1802,7 +1802,15 @@ async function fakeTenant(
               "A person gains access to a repository by accepting an invitation: invite them",
           },
         }
-      : { status: 204, body: null };
+      : {
+          status: 200,
+          // One already granted holds a limit on refs, which a change leaving it out keeps.
+          body: {
+            refs: granted.includes(id) ? ["refs/heads/bot/**"] : null,
+            paths: null,
+            ...(s.body as object),
+          },
+        };
   }
   if (s.method === "DELETE" && grant !== null)
     return { status: 204, body: null };

@@ -952,6 +952,32 @@ function selectAccess(
     .toArray()[0];
 }
 
+/**
+ * The limits someone's access to a repository stands at: a live invitation's, which a new one
+ * or a grant replaces; else their direct grant's; else none.
+ */
+function limitsInForce(
+  sql: SqlStorage,
+  repoId: number,
+  accountId: number,
+  now: number,
+): Pick<Reach.GrantPut, "refs" | "paths"> {
+  const pending = sql
+    .exec<Pick<AccessRow, "refs" | "paths">>(
+      "SELECT refs, paths FROM invitations WHERE invitee_id = ? AND kind = 'repo' " +
+        "AND repo_id = ? AND expires_at > ?",
+      accountId,
+      repoId,
+      now,
+    )
+    .toArray()[0];
+  const row = pending ?? selectAccess(sql, repoId, accountId);
+  return {
+    refs: patterns(row?.refs ?? null),
+    paths: patterns(row?.paths ?? null),
+  };
+}
+
 /** A stored JSON list of patterns, or null for every one. */
 function patterns(stored: string | null): readonly string[] | null {
   if (stored === null) return null;
@@ -1408,6 +1434,22 @@ function removeOrgInvitationOf(
     .toArray()[0]?.inviteId;
 }
 
+/** Remove `inviteeId`'s invitation to a repository, if any, live or expired: its id. */
+function removeRepoInvitationOf(
+  sql: SqlStorage,
+  repoId: number,
+  inviteeId: number,
+): number | undefined {
+  return sql
+    .exec<{ readonly inviteId: number }>(
+      "DELETE FROM invitations WHERE invitee_id = ? AND kind = 'repo' AND repo_id = ? " +
+        "RETURNING invite_id AS inviteId",
+      inviteeId,
+      repoId,
+    )
+    .toArray()[0]?.inviteId;
+}
+
 /** Open invitations, oldest first (≤ 100), optionally one repository's. */
 /** Live invitations after `after` by id, at most `limit` (on `repoId` alone, when given). */
 function listInvitations(
@@ -1495,6 +1537,7 @@ export type {
   TeamRow,
 };
 export {
+  limitsInForce,
   reachMigrations as migrations,
   selectAgentHome,
   repoWindowEnd,
@@ -1561,6 +1604,7 @@ export {
   selectInvitation,
   removeInvitation,
   removeOrgInvitationOf,
+  removeRepoInvitationOf,
   selectRepoInvitations,
   listInvitations,
   putGrant,

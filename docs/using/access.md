@@ -38,8 +38,10 @@ Someone outside a private repository sees nothing: every page and endpoint answe
 exist. The repository's **Members** page lists everyone with a role, from every source (direct,
 team, organization).
 
-From the API: `PUT /api/repos/<repo>/grants/<name>` `{"role": "write", "refs":
-["refs/heads/agents/builder-7/**"]}`, or GitHub's collaborators endpoints under `/api/v3`.
+From the API, GitHub's collaborators endpoint takes the limits too: `PUT
+/api/v3/repos/<owner>/<repo>/collaborators/<login>` `{"permission": "push", "refs":
+["refs/heads/agents/builder-7/**"]}`, with `paths` for folders and files. Changing only the
+`permission` keeps the limits already set; `null` lifts one.
 
 ## Invitations
 

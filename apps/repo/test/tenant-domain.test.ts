@@ -2472,6 +2472,120 @@ describe("lists", () => {
     expect(await agentRow()).toMatchObject({ limitedBy: null });
   });
 
+  it("keeps a limit a change leaves out, on a grant, a pending invitation and a grant replaced by one; null lifts it", async () => {
+    const o = tenantName("org");
+    const access =
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent);
+    const limits = { refs: ["refs/heads/bot/**"], paths: ["docs/"] };
+    expect(await ok(o, "PUT", access, as("person"), { role: "write" })).toEqual(
+      { role: "write", refs: null, paths: null },
+    );
+    await ok(o, "PUT", access, as("person"), { role: "write", ...limits });
+    // The role alone, as a GitHub client sends it.
+    expect(
+      await ok(o, "PUT", access, as("person"), { role: "maintain" }),
+    ).toEqual({ role: "maintain", ...limits });
+    // One limit said, the other kept.
+    expect(
+      await ok(o, "PUT", access, as("person"), { role: "write", refs: null }),
+    ).toEqual({ role: "write", refs: null, paths: limits.paths });
+    expect(
+      await ok(o, "PUT", access, as("person"), { role: "write", paths: null }),
+    ).toEqual({ role: "write", refs: null, paths: null });
+
+    const invite = (body: object) =>
+      ok(o, "POST", "/reach/invitations", as("person"), {
+        kind: "repo",
+        repoId: REPOS.orgRepo,
+        inviteeId: A.stranger,
+        ...body,
+      });
+    await invite({ role: "read", ...limits });
+    // Asked again while it's pending: the same limits, the new role.
+    expect(await invite({ role: "write" })).toMatchObject({
+      role: "write",
+      ...limits,
+    });
+    const made = await invite({ role: "write", paths: null });
+    expect(made).toMatchObject({ refs: limits.refs, paths: null });
+    await ok(
+      o,
+      "POST",
+      "/reach/invitations/" +
+        String(Reflect.get(Object(made), "inviteId")) +
+        "/accept",
+      as("stranger"),
+    );
+    // Invited over a grant they hold: it starts from the grant's limits, which accepting would
+    // otherwise lift.
+    expect(await invite({ role: "maintain" })).toMatchObject({
+      role: "maintain",
+      refs: limits.refs,
+      paths: null,
+    });
+  });
+
+  it("a direct grant replaces a pending invitation, whose limits it starts from; a removal withdraws one", async () => {
+    const o = tenantName("org");
+    const limits = { refs: ["refs/heads/bot/**"], paths: ["docs/"] };
+    const access =
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.stranger);
+    const invite = async (body: object): Promise<string> =>
+      "/reach/invitations/" +
+      String(
+        Reflect.get(
+          Object(
+            await ok(o, "POST", "/reach/invitations", as("person"), {
+              kind: "repo",
+              repoId: REPOS.orgRepo,
+              inviteeId: A.stranger,
+              ...body,
+            }),
+          ),
+          "inviteId",
+        ),
+      ) +
+      "/accept";
+    const grant = (): Promise<unknown> =>
+      ok(
+        o,
+        "GET",
+        "/reach/people?repoId=" + String(REPOS.orgRepo) + "&affiliation=direct",
+        as("person"),
+      ).then((v) => {
+        const people: unknown = Reflect.get(Object(v), "people");
+        if (!Array.isArray(people)) throw new Error("not a people answer");
+        return people.find(
+          (p): boolean => Reflect.get(Object(p), "accountId") === A.stranger,
+        );
+      });
+
+    // Removed while invited, with no grant yet: the invitation can't be accepted afterwards.
+    const first = await invite({ role: "write" });
+    await ok(o, "DELETE", access, as("person"));
+    expect((await call(o, "POST", first, as("stranger"))).status).toBe(404);
+
+    // Invited with limits, then a member of the org: a grant is direct, and starts from them.
+    const second = await invite({ role: "read", ...limits });
+    await ok(o, "POST", "/reach/invitations/1/accept", as("stranger"));
+    expect(await ok(o, "PUT", access, as("person"), { role: "write" })).toEqual(
+      { role: "write", ...limits },
+    );
+    expect((await call(o, "POST", second, as("stranger"))).status).toBe(404);
+
+    // Invited to more, then narrowed: accepting the older offer can't undo it.
+    const third = await invite({ role: "maintain", refs: null, paths: null });
+    await ok(o, "PUT", access, as("person"), { role: "read", ...limits });
+    expect((await call(o, "POST", third, as("stranger"))).status).toBe(404);
+    expect(await grant()).toMatchObject({ ...limits });
+
+    // Removed while holding a grant and an offer: both go.
+    const fourth = await invite({ role: "write" });
+    await ok(o, "DELETE", access, as("person"));
+    expect((await call(o, "POST", fourth, as("stranger"))).status).toBe(404);
+    expect(await grant()).toBeUndefined();
+  });
+
   it("filters invitations by kind and by repository", async () => {
     const o = tenantName("org");
     await ok(o, "POST", "/reach/invitations", as("person"), {

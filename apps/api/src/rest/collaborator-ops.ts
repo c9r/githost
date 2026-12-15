@@ -28,6 +28,7 @@ import {
   type RestCall,
 } from "./rest-ops.ts";
 import { cursorOf, keyOf, limitOf } from "@githost/rest/page";
+import { onlyFields } from "@githost/rest/body";
 import { json, linkedResponse, pageQueryOf } from "./rest-http.ts";
 
 /** Each route's subrequests past the caller's. */
@@ -333,7 +334,10 @@ async function teamRepo(
     });
   let role: Role = "write";
   if (method === "PUT") {
-    const asked = (await bodyOf(call.request))["permission"];
+    const body = await bodyOf(call.request);
+    // A team's grant has no limits on refs or paths, so one asked for is refused.
+    onlyFields(body, ["permission"]);
+    const asked = body["permission"];
     if (asked !== undefined) {
       const r = typeof asked === "string" ? ROLE_OF[asked] : undefined;
       if (r === undefined)

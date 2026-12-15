@@ -353,10 +353,12 @@ function tenantHandler(
         type: "invite-them",
         message: "invite them",
       });
-    return null;
+    return { refs: null, paths: null, ...(body as object) };
   }
   if (path === "POST /reach/invitations")
     return {
+      refs: null,
+      paths: null,
       ...(body as object),
       inviteId: 12,
       invitedBy: MONA,
@@ -1400,10 +1402,18 @@ function collabHandler(calls: CollabCall[]): Handler {
 export interface World {
   readonly deps: Deps;
   readonly counts: Counts;
+  /** What Tenants were sent, in order: each write's path and body. */
+  readonly tenantCalls: readonly TenantCall[];
   /** What the Inbox was asked, in order. */
   readonly inboxCalls: readonly InboxCall[];
   /** What Repo objects were asked for issues and pulls, in order. */
   readonly collabCalls: readonly CollabCall[];
+}
+
+/** A write a Tenant was sent. */
+export interface TenantCall {
+  readonly path: string;
+  readonly body: unknown;
 }
 
 /** What a test may change in its world. */
@@ -1423,6 +1433,7 @@ export function world(viewer?: Viewer, options?: WorldOptions): World {
     inbox: 0,
     code: 0,
   };
+  const tenantCalls: TenantCall[] = [];
   const inboxCalls: InboxCall[] = [];
   const collabCalls: CollabCall[] = [];
   const d1 = new SqliteD1();
@@ -1447,9 +1458,17 @@ export function world(viewer?: Viewer, options?: WorldOptions): World {
     tenant: {
       TenantDomain: {
         getByName: (name) =>
-          stub(name, tenantHandler, () => {
-            counts.tenant++;
-          }),
+          stub(
+            name,
+            (object, method, url, body) => {
+              if (method !== "GET")
+                tenantCalls.push({ path: method + " " + url.pathname, body });
+              return tenantHandler(object, method, url, body);
+            },
+            () => {
+              counts.tenant++;
+            },
+          ),
       },
       token: "seal-repo",
     },
@@ -1496,7 +1515,7 @@ export function world(viewer?: Viewer, options?: WorldOptions): World {
       }),
     viewer,
   };
-  return { deps, counts, inboxCalls, collabCalls };
+  return { deps, counts, tenantCalls, inboxCalls, collabCalls };
 }
 
 export const mona: Viewer = { accountId: MONA };

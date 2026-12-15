@@ -30,6 +30,7 @@ import {
   reposByIds,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
+import { onlyFields } from "@githost/rest/body";
 import { idsOf, parseLimits } from "@githost/rest/limits";
 import { readableBy } from "./limits.ts";
 import { json } from "./rest-http.ts";
@@ -189,8 +190,20 @@ function organizationOf(v: unknown): string | null {
   return login;
 }
 
+/** What a mint takes; anything else is refused, so no limit is dropped without a word. */
+const TOKEN_FIELDS = [
+  "name",
+  "permissions",
+  "repositories",
+  "refs",
+  "paths",
+  "expires_at",
+  "organization",
+] as const;
+
 async function create(call: RestCall, holder: Holder): Promise<Response> {
   const b = await bodyOf(call.request);
+  onlyFields(b, TOKEN_FIELDS);
   const now = Date.now();
   const name = b["name"] ?? "";
   if (typeof name !== "string") throw fail(422, "name must be text");

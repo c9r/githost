@@ -42,9 +42,11 @@ import {
   ROLES,
   type BulkAccessBody,
   type GrantAnswer,
+  type GrantChange,
   type GrantPut,
   type GrantScope,
   type Invitation,
+  type InvitationAsk,
   type InvitationCreate,
   type InvitationsAnswer,
   type InvitationListed,
@@ -843,24 +845,24 @@ function removeTeamGrant(
  * directly only when its owner is the caller or the repository's owner (main's rule, threat review
  * H6): anyone else's agent is invited, and its owner answers for it, so nobody's agent is put to
  * work in a repository its owner didn't agree to. A token that manages this organization's agents
- * gives roles by requireAgentsRole instead of a repository admin's authority.
+ * gives roles by requireAgentsRole instead of a repository admin's authority. A limit the change
+ * leaves out stays as it is. Answers the grant in force.
  */
 async function putAccess(
   access: Tenant.ContextAccess,
   repoId: number,
   accountId: number,
-  grant: {
-    readonly role: Role;
-    readonly refs: readonly string[] | null;
-    readonly paths: readonly string[] | null;
-  },
-): Promise<void> {
+  change: GrantChange,
+): Promise<GrantPut> {
   const context = access.context;
   const { sql } = context;
-  requireRepo(context, repoId);
-  const agentsOrg = TenantAuth.principalOf(access).token?.agentsOrg ?? null;
-  if (agentsOrg === null) TenantAuth.requireRepoAdmin(access, repoId);
-  else requireAgentsRole(access, repoId, accountId, grant.role);
+  const requireGiver = (): void => {
+    requireRepo(context, repoId);
+    const agentsOrg = TenantAuth.principalOf(access).token?.agentsOrg ?? null;
+    if (agentsOrg === null) TenantAuth.requireRepoAdmin(access, repoId);
+    else requireAgentsRole(access, repoId, accountId, change.role);
+  };
+  requireGiver();
   if (
     !isAgentId(accountId) &&
     ReachSql.selectAccess(sql, repoId, accountId) === undefined &&
@@ -875,6 +877,8 @@ async function putAccess(
       "A person gains access to a repository by accepting an invitation: invite them",
     );
   const home = await agentHomeToLearn(context, accountId);
+  // After the await: the repository and the caller's standing are read again, with the write.
+  requireGiver();
   if (isAgentId(accountId)) {
     const owner =
       DirectorySql.selectAccount(sql, accountId)?.ownerId ??
@@ -892,7 +896,7 @@ async function putAccess(
         "Another owner's agent gains access by its owner accepting an invitation: invite it",
       );
   }
-  writeAccess(context, repoId, accountId, grant, home);
+  return writeAccess(context, repoId, accountId, change, home);
 }
 
 /**
@@ -967,18 +971,29 @@ async function restoreAccess(
   writeAccess(context, repoId, accountId, grant, home);
 }
 
-/** A direct grant written, and its grantee's home told, in one transaction. */
+/**
+ * A direct grant written, a limit `change` leaves out kept as it stands, and its grantee's home
+ * told, in one transaction. It replaces an invitation they have waiting here, whose limits count as
+ * standing: accepting that one later would undo this. Answers the grant.
+ */
 function writeAccess(
   context: Tenant.Context,
   repoId: number,
   accountId: number,
-  grant: GrantPut,
+  change: GrantChange,
   home: number | null,
-): void {
+): GrantPut {
   const { sql } = context;
   const now = Date.now();
-  context.storage.transactionSync(() => {
+  return context.storage.transactionSync(() => {
+    const grant = withLimits(
+      change,
+      ReachSql.limitsInForce(sql, repoId, accountId, now),
+    );
     if (home !== null) ReachSql.putAgentHome(sql, accountId, home);
+    const invite = ReachSql.removeRepoInvitationOf(sql, repoId, accountId);
+    if (invite !== undefined)
+      ViewsOps.uninvited(context, accountId, invite, now);
     ReachSql.putAccess(sql, repoId, accountId, grant);
     context.entity = {
       ...context.entity,
@@ -987,7 +1002,20 @@ function writeAccess(
     ViewsOps.standingChanged(context, accountId, now);
     ViewsOps.grantChanged(context, repoId, accountId, grant.role, now);
     ReachLoginsOps.joined(context, now);
+    return grant;
   });
+}
+
+/** `asked` with each limit it leaves out as it stands; null lifts one. */
+function withLimits<T extends Pick<GrantChange, "refs" | "paths">>(
+  asked: T,
+  inForce: Pick<GrantPut, "refs" | "paths">,
+): T & Pick<GrantPut, "refs" | "paths"> {
+  return {
+    ...asked,
+    refs: asked.refs === undefined ? inForce.refs : asked.refs,
+    paths: asked.paths === undefined ? inForce.paths : asked.paths,
+  };
 }
 
 /**
@@ -1012,7 +1040,8 @@ async function agentHomeToLearn(
 }
 
 /**
- * `DELETE /reach/access/:repoId/:accountId`: a direct grant withdrawn. The grantee's home the
+ * `DELETE /reach/access/:repoId/:accountId`: a direct grant withdrawn, and an invitation they have
+ * waiting here, as on GitHub, so they can't accept their way back in. The grantee's home the
  * change goes to (null: none), which the route delivers to before it answers, so the home stops
  * listing the repository at once (main's hideRemoved).
  */
@@ -1024,13 +1053,22 @@ function removeAccess(
   const context = access.context;
   TenantAuth.requireRepoAdmin(access, repoId);
   return context.storage.transactionSync((): number | null => {
+    const now = Date.now();
+    const invite = ReachSql.removeRepoInvitationOf(
+      context.sql,
+      repoId,
+      accountId,
+    );
+    const told =
+      invite === undefined
+        ? null
+        : ViewsOps.uninvited(context, accountId, invite, now);
     if (ReachSql.removeAccess(context.sql, repoId, accountId) === undefined)
-      return null;
+      return told;
     context.entity = {
       ...context.entity,
       epoch: TenantSql.bumpEpoch(context.sql),
     };
-    const now = Date.now();
     ViewsOps.grantChanged(context, repoId, accountId, null, now);
     return ViewsOps.standingChanged(context, accountId, now);
   });
@@ -1503,25 +1541,31 @@ function toInvitation(r: ReachSql.InvitationRow): Invitation {
  */
 async function invite(
   access: Tenant.ContextAccess,
-  i: InvitationCreate,
+  ask: InvitationAsk,
   now: number,
 ): Promise<Invitation> {
   const context = access.context;
   const inviter = (): Principal =>
-    i.kind === "org"
+    ask.kind === "org"
       ? (requireOrg(context), TenantAuth.requireOwner(access, "write"))
-      : (requireRepo(context, i.repoId ?? 0),
-        TenantAuth.requireRepoAdmin(access, i.repoId ?? 0));
+      : (requireRepo(context, ask.repoId ?? 0),
+        TenantAuth.requireRepoAdmin(access, ask.repoId ?? 0));
   inviter();
   // Only a person's seal accepts an org invitation: an agent's could never be accepted.
-  if (i.kind === "org" && isAgentId(i.inviteeId))
+  if (ask.kind === "org" && isAgentId(ask.inviteeId))
     refuse(422, "not-a-user", "Only a person can be an organization's member");
-  const home = await agentHomeToLearn(context, i.inviteeId);
+  const home = await agentHomeToLearn(context, ask.inviteeId);
   return context.storage.transactionSync(() => {
     // After the await: the inviter's standing is read again, with the write.
     const p = inviter();
-    if (home !== null) ReachSql.putAgentHome(context.sql, i.inviteeId, home);
-    underDailyLimit(context.sql, i.repoId ?? 0, now);
+    if (home !== null) ReachSql.putAgentHome(context.sql, ask.inviteeId, home);
+    underDailyLimit(context.sql, ask.repoId ?? 0, now);
+    const i: InvitationCreate = withLimits(
+      ask,
+      ask.repoId === null
+        ? { refs: null, paths: null }
+        : ReachSql.limitsInForce(context.sql, ask.repoId, ask.inviteeId, now),
+    );
     const made = toInvitation(
       written(
         ReachSql.putInvitation(

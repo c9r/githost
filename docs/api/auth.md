@@ -95,7 +95,7 @@ The `member_added` event carries `"restore": true`. `404` for an unknown org or 
 
 ### `PUT /api/admin/repos/:repo/grants/:login` (admin)
 `{"role", "refs"?, "paths"?}` → `{"name", "role", "permission", "refs", "paths", "restore": true}`. Restores a
-repository's collaborator the same way, where `PUT /api/repos/:repo/grants/:login` would invite
+repository's collaborator the same way, where `PUT /api/v3/repos/:owner/:repo/collaborators/:username` would invite
 them; the `member` event carries `"restore": true`. `pnpm backup restore-all` uses both ([Backups](../selfhost/backup.md)).
 
 ### `GET /api/admin/repos/:repo/tree-mirror` (admin)
@@ -268,8 +268,7 @@ path. A malformed list is refused (400 on `/api`, 422 on `/api/v3`) with a messa
 
 Three things carry `paths`, and a write must lie inside every one that applies:
 
-- **A repository grant:** `PUT /api/repos/:repo/grants/:name` and `POST /api/repos`'s writers
-  and collaborators, `PUT /api/v3/repos/:owner/:repo/collaborators/:username`, and invitations
+- **A repository grant:** `PUT /api/v3/repos/:owner/:repo/collaborators/:username` and its invitations
   (accepting one keeps its paths). It applies unless another source (the owner, an organization
   or a team) already gives write without it, as `refs` does. An agent's ancestors' own
   path-limited grants apply to the agents they made.

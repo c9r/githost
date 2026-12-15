@@ -69,10 +69,10 @@ such team.
 are `reader`, write and maintain `writer`). `permissions` is the same as GitHub's object,
 `{pull, triage, push, maintain, admin}`, each true at and below the caller's role.
 
-### `PUT /api/repos/:repo/grants/:name` (repository admins)
-`{"role": "read"|"triage"|"write"|"maintain"|"admin" (or "reader"|"writer"), "refs"?: [pattern]|null, "paths"?: [path]|null}` → `200 grant` when added
-at once, or `201 {"name", "invitation"}` when invited, by the same rule as the PUT collaborator
-of `/api/v3` (see "Repository invitations"). `DELETE` removes it (`204`).
+### Who has access
+A role, with limits on the branches (`refs`) and folders (`paths`) its pushes may change, is given
+and taken with `PUT` and `DELETE /api/v3/repos/:owner/:repo/collaborators/:username`
+([GitHub's API](v3.md)).
 
 ### `PUT /api/repos/:repo/protected` (maintainers and admins)
 `{"patterns": [pattern]}` → `200 {"patterns"}`. Default: none. Each pattern has a branch
