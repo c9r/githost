@@ -175,6 +175,61 @@ const o = (org: string) => `/orgs/${encodeURIComponent(org)}`;
 const s = encodeURIComponent;
 export type BaseRole = "none" | "read" | "write" | "admin";
 
+/** The base roles as a new organization's form offers them, read first (the API's default). */
+export const BASE_ROLES: readonly {
+  value: BaseRole;
+  label: string;
+  description: string;
+}[] = [
+  {
+    value: "read",
+    label: "Read",
+    description: "Every member can clone and comment.",
+  },
+  { value: "write", label: "Write", description: "Every member can push." },
+  {
+    value: "admin",
+    label: "Admin",
+    description: "Every member administers every repository.",
+  },
+  {
+    value: "none",
+    label: "No access",
+    description: "Only what teams and grants give.",
+  },
+];
+
+/**
+ * Creates the organization `login`, owned by `owner` (the signed-in person), with base role
+ * `base`: its login, or the form's error. A refusal (bad or reserved name, taken, not allowed) is
+ * the form's error; a 5xx throws. One subrequest.
+ */
+export async function createOrg(
+  api: Api,
+  b: { login: string; fullName: string; base: BaseRole; owner: string },
+): Promise<{ login: string } | { formError: string }> {
+  if (b.login === "") return { formError: "Give the organization a name." };
+  try {
+    const made = await api.createOrg({
+      login: b.login,
+      fullName: b.fullName !== "" ? b.fullName : null,
+      baseRole: b.base,
+      owners: [b.owner],
+    });
+    return { login: made.login };
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    return {
+      formError:
+        e.status === 409
+          ? `${b.login} is taken: choose another name.`
+          : e.status === 400
+            ? `${b.login} can't be an organization's name: ${e.message}.`
+            : `That wasn't allowed: ${e.message}.`,
+    };
+  }
+}
+
 export async function setBaseRole(
   api: Api,
   org: string,
