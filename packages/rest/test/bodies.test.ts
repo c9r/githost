@@ -53,12 +53,12 @@ void describe("what a body might link", () => {
   void test("issue numbers here, logins and commit ids; code is not prose", () => {
     assert.deepEqual(
       candidates(
-        "Fixes #3 and hubber/web#4, not other/repo#5; @mona. thanks, see abcdef1. `#9 @x 1234567`\n```\n#10\n```",
+        "Fixes #3 and hubber/web#4, not other/repo#5; @mona. thanks, see abcdef1, ask @Mona/Helper. `#9 @x 1234567`\n```\n#10\n```",
         "hubber/web",
       ),
       {
         numbers: [3, 4],
-        logins: ["mona", "hubber/mona"],
+        logins: ["mona", "Mona", "mona/helper", "hubber/mona", "hubber/Mona"],
         shas: ["abcdef1"],
       },
     );
@@ -116,7 +116,7 @@ void describe("a page of bodies", () => {
   void test("every body's references in one of each call, within the bound", async () => {
     const w = ports({ 3: false, 4: true });
     await bodiesHtml(w.p, HERE, [
-      "Fixes #3, thanks @mona and @octo-org",
+      "Fixes #3, thanks @mona and @octo-org, @mona/helper and @MONA/old",
       "See #4 and #5, and abcdef1; @nobody",
       "again #3 @MONA",
     ]);
@@ -129,7 +129,11 @@ void describe("a page of bodies", () => {
         [
           {
             issues: { "3": false, "4": true },
-            accounts: { mona: "User", "octo-org": "Organization" },
+            accounts: {
+              mona: "User",
+              "octo-org": "Organization",
+              "mona/helper": "Bot",
+            },
           },
           ["abcdef1"],
         ],
@@ -151,6 +155,16 @@ void describe("a page of bodies", () => {
       w.calls.markdown.map((m) => [m.shas, m.refs?.issues]),
       [[req.shas, req.refs.issues]],
     );
+  });
+
+  void test("a bare @name in its owner's repository is looked up as the owner's agent too", async () => {
+    const w = ports();
+    await bodiesHtml(w.p, { full: "mona/kiosk" }, ["ask @helper"]);
+    assert.deepEqual(
+      w.calls.markdown.map((m) => m.refs?.accounts),
+      [{ "mona/helper": "Bot" }],
+    );
+    assert.equal(w.counts.d1, 1);
   });
 
   void test("suggestion segments render in the one call and come back joined by the mark", async () => {
