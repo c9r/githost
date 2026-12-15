@@ -35,6 +35,7 @@ macro_rules! timing {
 }
 
 mod api;
+mod carry;
 mod cut;
 mod filter;
 mod highlight;
@@ -392,6 +393,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             hooks: None,
             grant: None,
             default_update: None,
+            updates: Vec::new(),
         };
         // x-githost-hooks: the repository's push-hook matchers (pushhooks.rs), sent only when it has a
         // registration. A bad header is the gateway's bug: refused, never ignored.
@@ -454,6 +456,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                         r.grant = Some((spec, w));
                     }
                     r.default_update = default_update(&all, head.as_ref().map(|(n, _)| n.as_str()));
+                    r.updates = c.commands.iter().map(|c| (c.name.clone(), c.new.clone())).collect();
                     commands = Some(c);
                 }
                 Err(e) => {
@@ -1136,6 +1139,8 @@ struct ReceiveReq {
     grant: Option<(pathgrant::Spec, Vec<pathgrant::Want>)>,
     /// The default branch's update in this push (name, old, new; None: zero), for `.githost/`.
     default_update: Option<(String, Option<ObjectId>, Option<ObjectId>)>,
+    /// The push's commands as (ref, new), in the client's order, for `carried_by` (carry.rs).
+    updates: Vec<(String, String)>,
 }
 
 #[derive(Serialize, Default)]
@@ -1155,6 +1160,10 @@ struct ReceiveRes {
     used: Vec<String>,
     /// Every commit in the pack, for per-commit attribution.
     commits: Vec<String>,
+    /// Per commit of `commits`: the index in the push's commands of the update that carried it, or
+    /// -1 when none reaches it (carry.rs). Absent when the command list wasn't parsed here.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    carried_by: Vec<i32>,
     /// What a fetch must have for this pack to be streamed whole (cut.rs); absent: it can't be.
     #[serde(skip_serializing_if = "Option::is_none")]
     cut: Option<cut::Cut>,
@@ -1542,6 +1551,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     let mut hooks = pushhooks::Answer::default();
     let mut paths_outside = None;
     let mut used: Vec<String> = Vec::new();
+    let mut carried_by = Vec::new();
     let checked = (|| -> Res<Vec<TipInfo>> {
         // `live`: every accepted pack. `new`: the staged pack alone (self-contained: no-thin).
         let live = odb(cfg, repo)?;
@@ -1643,6 +1653,22 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             let workflows = commit.filter(|_| tips.len() < WORKFLOW_TIPS).and_then(|c| has_workflows(db, &c).ok());
             tips.push(TipInfo { oid: tip.clone(), kind: kind.to_string(), peeled, workflows });
         }
+        // Which update carried each pack commit: a walk over the pack's own commits (carry.rs).
+        if let Some(n) = new.as_ref().filter(|_| !r.updates.is_empty() && !commits.is_empty()) {
+            let peeled: HashMap<&str, &str> = tips.iter().map(|t| (t.oid.as_str(), t.peeled.as_deref().unwrap_or(t.oid.as_str()))).collect();
+            let default = r.default_update.as_ref().map(|d| d.0.clone());
+            let mut cbuf = Vec::new();
+            carried_by = carry::carried_by(
+                &commits,
+                &r.updates,
+                default.as_deref(),
+                |t| peeled.get(t).and_then(|p| ObjectId::from_hex(p.as_bytes()).ok()),
+                |c| match n.try_find(c, &mut cbuf) {
+                    Ok(Some(o)) if o.kind == Kind::Commit => o.decode().ok().and_then(|d| d.into_commit()).map(|c| c.parents().collect()).unwrap_or_default(),
+                    _ => Vec::new(),
+                },
+            );
+        }
         let mut budget = protect::BUDGET;
         for (name, old, new_tip) in &r.protect {
             let (o, n) = (ObjectId::from_hex(old.as_bytes())?, ObjectId::from_hex(new_tip.as_bytes())?);
@@ -1730,6 +1756,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             timing!("receive {repo}: stored {} bytes, {:?} after the check ({duplicates} duplicates)", res.bytes, t.elapsed());
             res.stored = true;
             res.commits = std::mem::take(&mut commits);
+            res.carried_by = std::mem::take(&mut carried_by);
             res.cut = cut.take();
             res.sessions = std::mem::take(&mut sessions);
             res.sessions_truncated = sessions_truncated;
@@ -2460,7 +2487,7 @@ fn import(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
             }
         }
     }
-    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect: Vec::new(), paths: Vec::new(), objects: 0, max_objects: None, hooks: None, grant: None, default_update: None }, &mut reader)?;
+    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect: Vec::new(), paths: Vec::new(), objects: 0, max_objects: None, hooks: None, grant: None, default_update: None, updates: Vec::new() }, &mut reader)?;
     let mut v = serde_json::to_value(&res)?;
     v["refs"] = serde_json::Value::Array(refs);
     Ok(v)

@@ -205,6 +205,7 @@ function received(
     tips: v.tips,
     used: optional(v.used, isStrings) ?? [],
     commits: optional(v.commits, isStrings) ?? [],
+    carried_by: optional(v.carried_by, isIndexes),
     cut: optional(v.cut, isCut),
     sessions: optional(v.sessions, isStrings),
     sessions_truncated: v.sessions_truncated === true ? true : undefined,
@@ -217,6 +218,13 @@ function received(
     forgotten,
   };
 }
+
+/** carried_by: a list of command indexes, -1 for none. */
+const isIndexes = (v: unknown): v is number[] =>
+  Array.isArray(v) &&
+  v.every(
+    (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= -1,
+  );
 
 const isImportedRef = (v: unknown): v is ImportedRef =>
   isRecord(v) && typeof v.ref === "string" && typeof v.oid === "string";
