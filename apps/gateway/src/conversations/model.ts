@@ -3,7 +3,7 @@
 // are what githost saw, derived and never stored as entries. Subjects today are issue files (shape
 // C, from the record index) and database issues (issues/store.ts). Pull requests keep their own reads.
 
-import type { ReachMark } from "../issues/reach";
+import type { ReachMark } from "../issues/reach-types";
 
 /** A subject's id: `file:<path>` for an issue file, `issue:<n>` for a database issue. */
 export type SubjectId =

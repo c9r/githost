@@ -118,14 +118,29 @@ export function spawnCf(
   });
 }
 
-/** `cf` against the operator's account. `accountId` pins it, so `cf` never asks. */
+/**
+ * cf's sign-in profile for githost: CLOUDFLARE_AUTH_PROFILE's value, or `githost`. cf's default
+ * profile is shared by everything on the machine, and an operator with several Cloudflare
+ * accounts keeps githost's sign-in apart: `cf auth create githost`.
+ */
+export function authProfile(): string {
+  const p = process.env.CLOUDFLARE_AUTH_PROFILE;
+  return p !== undefined && p !== "" ? p : "githost";
+}
+
+/**
+ * `cf` against the operator's account, signed in through `profile` (every call, the checks and
+ * the deploys alike). `accountId` pins the account, so `cf` never asks.
+ */
 export function realCf({
   accountId,
-}: { accountId?: string | undefined } = {}): Cf {
+  profile = authProfile(),
+}: { accountId?: string | undefined; profile?: string } = {}): Cf {
   const run = (args: string[], opts: RunOptions = {}) =>
     spawnCf(args, {
       ...opts,
       env: {
+        CLOUDFLARE_AUTH_PROFILE: profile,
         ...(accountId !== undefined
           ? { CLOUDFLARE_ACCOUNT_ID: accountId }
           : {}),

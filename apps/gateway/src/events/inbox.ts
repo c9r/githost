@@ -18,6 +18,7 @@ import notify0002 from "../../migrations/notify/0002-rings.sql";
 import notify0003 from "../../migrations/notify/0003-wake.sql";
 import notify0004 from "../../migrations/notify/0004-wake-held.sql";
 import notify0005 from "../../migrations/notify/0005-wake-unacked.sql";
+import notify0006 from "../../migrations/notify/0006-reach.sql";
 import {
   checkWake,
   sleptNow,
@@ -130,6 +131,8 @@ export interface Delivery {
   look?: boolean | undefined;
   /** The recipient reads the repository as a site administrator (the fire-time readability check). */
   admin?: boolean | undefined;
+  /** A mention's reach, as its commenter chose (events/emit.ts NotifySpec): `send` never wakes. */
+  reach?: "now" | "send" | undefined;
   at: number;
 }
 
@@ -294,6 +297,7 @@ export const INBOX_MIGRATIONS: readonly Migration[] = [
   { aspect: "notify", version: 3, name: "wake", sql: notify0003 },
   { aspect: "notify", version: 4, name: "wake-held", sql: notify0004 },
   { aspect: "notify", version: 5, name: "wake-unacked", sql: notify0005 },
+  { aspect: "notify", version: 6, name: "reach", sql: notify0006 },
   { aspect: "stats", version: 1, name: "counts", sql: stats0001 },
   {
     aspect: "inbox",
@@ -462,6 +466,7 @@ export class Inbox extends CountedDurableObject<Env> {
               watch: d.watch,
               retired_mention: d.retired_mention,
               admin: d.admin,
+              reach: d.reach,
               state: d.state,
             },
             t,

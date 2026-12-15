@@ -9,6 +9,7 @@
 // reserved in verdicts' and comments' AUTOINCREMENT sequences, so a review and its comments keep
 // their ids when submitted, as on GitHub. No subrequests here: the Repo DO's own tables.
 import type { SqlStorage } from "@cloudflare/workers-types";
+import type { ReachAsk } from "../issues/reach";
 import { authorCols, commentById, type CommentRow } from "../issues/store";
 import { refuse } from "../issues/store";
 import type { Actor } from "../repo";
@@ -147,6 +148,7 @@ export function pendingAsVerdict(p: PendingRow, revision: number): VerdictRow {
     byId: p.byId,
     byOwner: p.byOwner,
     byOwnerType: p.byOwnerType,
+    reach: null,
   };
 }
 
@@ -373,7 +375,14 @@ export function submitPending(
   a: Actor,
   n: number,
   id: number,
-  o: { event: ReviewEvent; body: string | null; teams?: string[] | undefined },
+  o: {
+    event: ReviewEvent;
+    body: string | null;
+    teams?: string[] | undefined;
+    /** How each agent the summary or a pending comment mentions hears it: nothing is sent until
+     *  now, so the ask made at submit covers every text (issues/reach.ts). */
+    reach?: ReachAsk | undefined;
+  },
   now: number,
 ): number {
   mustOpen(db.sql, n);
@@ -409,6 +418,7 @@ export function submitPending(
         diffHunk: c.diffHunk,
       })),
       keepCommits: true,
+      reach: o.reach,
       // On the head it was started on: an approval of an older head is stale, as on GitHub.
       at: { commit: p.commitId, revision: revisionOf(db.sql, n, p.commitId) },
     },

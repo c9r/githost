@@ -14,6 +14,7 @@
     "deploy:dry-run": "node scripts/selfhost.ts --dry-run --host git.example.com",
     "backup": "node scripts/backup.ts",
     "selfhost": "node scripts/selfhost.ts",
+    "selfhost:check": "node scripts/selfhost/check.ts",
     "test:selfhost": "node tests/selfhost/run.ts",
     "test:api": "node tests/api/run.ts --serve",
     "typecheck": "node scripts/astro-types.ts && tsc -p . && tsc -p tests/ui && pnpm -r typecheck",

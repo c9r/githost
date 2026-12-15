@@ -14,6 +14,10 @@
  * Without JavaScript the panel stands beside the document where there's room, and the button opens
  * it as a popover where there isn't; the filter is the script's, so it shows only with it.
  *
+ * In a page's own sidebar (an issue's), `place="aside"`: a plain block among the sidebar's others,
+ * its words on their edge, no popover, no ✕, not sticky. The page shows it where it has the
+ * sidebar, and where it hasn't, an OutlineButton and a second Outline (the popover) instead.
+ *
  * @example
  * <div class="with-outline"><div class="outline-grid">
  *   <section class="file">…<OutlineButton for="file-outline" />…</section>
@@ -27,8 +31,11 @@ interface Props {
   /** The panel's id: its OutlineButton names it. */
   id: string;
   heads: Heading[];
+  /** Beside the document (the default, with `.with-outline`), or in the page's sidebar. */
+  place?: "beside" | "aside";
 }
-const { id, heads } = Astro.props;
+const { id, heads, place = "beside" } = Astro.props;
+const aside = place === "aside";
 // Nested as the headings are: an h3 under the h2 before it, an h4 under its h3. A heading deeper
 // than the one before it by more than a level (an h4 straight under an h2) nests one level in.
 const top: Branch[] = [];
@@ -42,10 +49,10 @@ for (const head of heads) {
 // A short outline reads at a glance: the filter is for long ones.
 const filter = heads.length >= 6;
 ---
-<nav id={id} class="outline pop-panel align-end" popover="auto" aria-labelledby={`${id}-h`} style={`position-anchor: --${id}`} data-outline>
+<nav id={id} class:list={["outline", aside ? "outline-aside" : "pop-panel align-end"]} popover={aside ? undefined : "auto"} aria-labelledby={`${id}-h`} style={aside ? undefined : `position-anchor: --${id}`} data-outline>
   <div class="outline-head">
     <h2 id={`${id}-h`}>On this page</h2>
-    <button type="button" class="btn btn-sm btn-invisible outline-x" popovertarget={id} popovertargetaction="hide" aria-label="Close" data-outline-close><Icon name="x" /></button>
+    {!aside && <button type="button" class="btn btn-sm btn-invisible outline-x" popovertarget={id} popovertargetaction="hide" aria-label="Close" data-outline-close><Icon name="x" /></button>}
   </div>
   {filter && <input class="input outline-filter" type="search" placeholder="Filter headings" aria-label="Filter headings" aria-controls={`${id}-list`} autocomplete="off" spellcheck="false" hidden />}
   <OutlineList id={`${id}-list`} branches={top} />
@@ -126,17 +133,20 @@ const filter = heads.length >= 6;
     }
 
     // The section being read: the last heading whose top has passed under the page's sticky
-    // toolbar (its scroll-margin) and a little more.
+    // toolbar (its scroll-margin) and a little more. At the end of the page the last sections can't
+    // scroll that far up, so there it's the last heading on the screen: following a link to the
+    // last section marks it.
     const links = Array.from(panel.querySelectorAll<HTMLAnchorElement>(".outline-list a"));
     const heads = links.map((a) => document.getElementById(decodeURIComponent(a.hash.slice(1))));
     let queued = false;
     const mark = (): void => {
       queued = false;
+      const end = innerHeight + scrollY >= document.documentElement.scrollHeight - 2 && scrollY > 0;
       let at = -1;
       heads.forEach((h, i) => {
         if (h === null) return;
         const margin = parseFloat(getComputedStyle(h).scrollMarginTop) || 0;
-        if (h.getBoundingClientRect().top <= margin + 8) at = i;
+        if (h.getBoundingClientRect().top <= (end ? innerHeight - 24 : margin + 8)) at = i;
       });
       links.forEach((a, i) => {
         if (i === at) a.setAttribute("aria-current", "location");

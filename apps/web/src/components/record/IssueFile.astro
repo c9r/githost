@@ -16,6 +16,8 @@ import Flash from "../Flash.astro";
 import Icon from "../Icon.astro";
 import Due from "./Due.astro";
 import Label from "../Label.astro";
+import Outline from "../Outline.astro";
+import OutlineButton from "../OutlineButton.astro";
 import PageHeader from "../PageHeader.astro";
 import StateLabel from "../StateLabel.astro";
 import Time from "../Time.astro";
@@ -83,7 +85,8 @@ const shownBody =
     ? withConvert(docBody, uncheckedItems(opening.markdown), (_item, v) => `<form method="post" action="${hereAttr}" class="convert"><input type="hidden" name="action" value="promote"><input type="hidden" name="item" value="${v}"><button type="submit" class="btn btn-sm btn-invisible convert-b">Convert to issue</button></form>`)
     : docBody;
 // A long body's shape: its sections, linked, once it has three or more (a short one reads whole).
-// Beside the body on a wide screen; above it, folded, on a narrower one.
+// The shared Outline: first in the sidebar on a wide screen; on a narrower one, a popover from
+// "On this page" in the head.
 const sections = outline(docBody).filter((h) => h.level === 2);
 const contents = sections.length >= 3 ? sections : [];
 const editKey = Astro.url.searchParams.get("edit-comment");
@@ -123,7 +126,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
         </p>
       )}
       <PageHeader title={subject.title}>
-        <Fragment slot="status"><StateLabel kind="issue" state={subject.state} label={subject.column !== null ? titleOf(subject.column) : undefined} /></Fragment>
+        <Fragment slot="status"><StateLabel kind="issue" state={subject.state} label={subject.column !== null ? titleOf(subject.column) : undefined} />{contents.length > 0 && <OutlineButton for="issue-outline" words class="issue-outline-btn" />}</Fragment>
         <Fragment slot="description">
           {/* Who it's for is the sidebar's Assignees: the head says who opened it, when, and where it lives. */}
           {subject.author !== null && <>Opened by <Who name={userOf(subject.author).login} kind={subject.author.kind ?? undefined} size={16} link={false} /></>}
@@ -134,6 +137,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
             : <span class="issue-diverged">{" · "}Deleted on its branch, changed on {base}</span>)}
         </Fragment>
       </PageHeader>
+      {contents.length > 0 && <Outline id="issue-outline" heads={contents} />}
     </div>
 
     {note !== null && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
@@ -141,12 +145,6 @@ const historyHref = commitsPath(name, { ref: branch, path });
 
     <div class="issue-cols">
       <div class="stack-lg issue-main">
-        {contents.length > 0 && (
-          <details class="toc-narrow small">
-            <summary>Contents <span class="muted">· {contents.length} sections</span></summary>
-            <ol class="toc">{contents.map((h) => <li><a href={`#${h.id}`}>{h.text}</a></li>)}</ol>
-          </details>
-        )}
         {opening !== undefined && (
           <Comment id="issue-body" user={userOf(opening.author)} at={opening.at} verb="opened this" body={doc === null ? opening.markdown : null} empty="">
             {doc !== null && <div class="markdown talk issue-doc" set:html={nested(shownBody, 1)} />}
@@ -220,7 +218,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
       </div>
 
       <aside class="issue-side small" aria-label="About this issue">
-        {contents.length > 0 && <nav class="toc-wide" aria-labelledby="toc-h"><h2 class="side-h" id="toc-h">Contents</h2><ol class="toc">{contents.map((h) => <li><a href={`#${h.id}`}>{h.text}</a></li>)}</ol></nav>}
+        {contents.length > 0 && <div class="issue-outline-side"><Outline id="issue-outline-side" heads={contents} place="aside" /></div>}
         <div><h2 class="side-h">Assignees</h2>{subject.assignees.length > 0 ? <ul class="side-list">{subject.assignees.map((a) => <li><Who name={login(a)} size={20} /></li>)}</ul> : <p class="muted">No one</p>}</div>
         {subject.labels.length > 0 && <div><h2 class="side-h">Labels</h2><p class="side-labels">{subject.labels.map((l) => <Label size="sm">{l}</Label>)}</p></div>}
         <div><h2 class="side-h">Board</h2><p><a href={boardPath(name, project)}>{projectName}</a>{subject.column !== null && <> · {titleOf(subject.column)}</>}</p></div>
@@ -269,15 +267,19 @@ const historyHref = commitsPath(name, { ref: branch, path });
   .btn-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
   .issue-reply p { margin: 0; text-align: end; }
   .issue-side { display: grid; gap: var(--space-3); align-content: start; }
-  /* Contents: the body's sections, one link a line, quiet until hovered. */
-  .toc { list-style: none; margin: 0; padding: 0; display: grid; }
-  .toc a { display: inline-flex; align-items: center; min-height: 24px; color: var(--fg-muted); text-decoration: none; } /* a 24px target (WCAG 2.5.8) */
-  .toc a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
-  .toc-wide { display: grid; gap: var(--space-1); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-muted); }
-  .toc-narrow > summary { cursor: pointer; padding-block: var(--space-1); }
-  .toc-narrow > .toc { padding: var(--space-2) 0 0 var(--space-4); }
-  @media (min-width: 64rem) { .toc-narrow { display: none; } }
-  @media (max-width: 63.99rem) { .toc-wide { display: none; } }
+  /* On this page: in the sidebar where there is one, from the head's button where there isn't. */
+  @media (min-width: 64rem) {
+    :global(.page-header-title .issue-outline-btn) { display: none; }
+    /* With the outline in it, the sidebar stays in view as the body scrolls, so the section being
+       read stays marked where the reader can see it; taller than the screen, it scrolls on its own. */
+    .issue-side:has(> .issue-outline-side) {
+      position: sticky; top: var(--space-3); align-self: start;
+      max-height: calc(100dvh - 2 * var(--space-3)); overflow-y: auto;
+    }
+  }
+  @media (max-width: 63.99rem) { .issue-side > .issue-outline-side { display: none; } }
+  /* On the state's line, at its trailing end, as the docs' sits beside their title. */
+  :global(.page-header-title .issue-outline-btn) { margin-left: auto; align-self: center; }
   .issue-side > div { display: grid; gap: var(--space-1); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-muted); }
   .issue-side p { margin: 0; }
   .side-h { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-muted); }
