@@ -2,14 +2,24 @@
 // flow and sends the browser to the provider; the callback signs a known person in, sends someone
 // new to /join or refuses them, and links an identity for someone signed in; a join makes the
 // account and signs in, and finishes one that stopped; sign-out ends the session.
-import { SELF, env, runInDurableObject } from "cloudflare:test";
+import {
+  SELF,
+  createScheduledController,
+  env,
+  runInDurableObject,
+} from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import * as Credential from "../../src/credential/credential.ts";
 import { createAccount } from "@githost/directory/accounts";
 import { reads } from "@githost/directory/d1";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
-import { JOIN_WINDOW_MS, sweepJoins } from "../../src/signin/signin-sweep.ts";
+import worker from "../../src/index.ts";
+import {
+  JOIN_WINDOW_MS,
+  SWEEP_BATCH,
+  sweepJoins,
+} from "../../src/signin/signin-sweep.ts";
 import { fixtureCode } from "../fake-github.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
 import { SERVICE_FIXTURES } from "../fixtures/service.ts";
@@ -506,4 +516,33 @@ describe("a join that stopped after claiming its login", () => {
     });
     expect(joined.location).toBe("/dashboard");
   });
+
+  it("drains a backlog past one run's batch, a batch a run", async () => {
+    const old = Date.now() - JOIN_WINDOW_MS - 60_000;
+    for (let i = 0; i < 2 * SWEEP_BATCH + 5; i++) {
+      const someone = newcomer();
+      await stoppedJoin(
+        someone.id,
+        someone.login,
+        "backlog-" + someone.login,
+        old,
+      );
+    }
+    const held = async (): Promise<number> =>
+      (
+        await env.directory
+          .prepare(
+            "SELECT count(*) AS n FROM accounts WHERE join_key LIKE 'backlog-%'",
+          )
+          .first<{ n: number }>()
+      )?.n ?? -1;
+
+    // Each cron run frees one batch, and the next run goes on where it stopped.
+    const left: number[] = [];
+    for (let run = 0; run < 3; run++) {
+      await worker.scheduled(createScheduledController(), env);
+      left.push(await held());
+    }
+    expect(left).toEqual([SWEEP_BATCH + 5, 5, 0]);
+  }, 60_000);
 });
