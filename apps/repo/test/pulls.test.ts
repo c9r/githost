@@ -219,6 +219,50 @@ describe("pulls: opening by branch name", () => {
 });
 
 describe("pulls: reviews", () => {
+  it("refuses a new reviewer's verdict past the reviewers the gate weighs; a comment, or one who has a verdict, still goes", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = open(access).number;
+      // MAX_VERDICTS others' approvals, as rows: the gate weighs them all and no more.
+      for (let i = 0; i < PullsSql.MAX_VERDICTS; i++)
+        sql.exec(
+          "INSERT INTO reviews (review_id, number, author_id, author_relation, state, revision, commit_oid, submitted_at, updated_at, act) " +
+            "VALUES (?, ?, ?, 'collaborator', 'APPROVED', 1, ?, ?, ?, 0)",
+          500_000 + i,
+          n,
+          900_000 + i,
+          B,
+          T0,
+          T0,
+        );
+      const approve = () =>
+        PullsOps.submitReview(access, owner, n, { event: "APPROVE" }, T0 + 1);
+      const refused = thrown(approve);
+      const comment = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "COMMENT", body: "Looks fine." },
+        T0 + 2,
+      ).state;
+      // One of them changing their mind is still weighed.
+      const changed = PullsOps.submitReview(
+        access,
+        acting(900_000, "write"),
+        n,
+        { event: "REQUEST_CHANGES", body: "Wait." },
+        T0 + 3,
+      ).state;
+      return { refused: [refused.status, refused.message], comment, changed };
+    });
+    expect(out.refused).toEqual([
+      422,
+      "at most 1000 people approve or request changes on one pull request; comment instead",
+    ]);
+    expect(out.comment).toBe("COMMENTED");
+    expect(out.changed).toBe("CHANGES_REQUESTED");
+  });
+
   it("gives each review the revision of the head it was given at, and the synchronize its own", async () => {
     const out = await withCollab((access) => {
       const n = open(access).number;
