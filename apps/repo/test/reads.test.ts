@@ -334,6 +334,64 @@ describe("the merged reads", () => {
     expect(badRepo.status).toBe(400);
   });
 
+  it("searches issue and pull request titles across sources, and in one repository", async () => {
+    const upsert = (
+      repoId: number,
+      number: number,
+      title: string,
+      updatedAt: number,
+    ): Ingest.StreamEvent => ({
+      type: "review/upsert",
+      seq: number + 1,
+      at: updatedAt,
+      entry: {
+        repoId,
+        number,
+        kind: "issue",
+        state: "open",
+        title,
+        authorId: A.person,
+        involved: [],
+        updatedAt,
+        comments: 0,
+        pull: null,
+      },
+    });
+    await deliver(A.org, { kind: "repo", id: REPOS.orgRepo }, [
+      upsert(REPOS.orgRepo, 1, "Login fails", 100),
+      upsert(REPOS.orgRepo, 2, "Faster merges", 200),
+    ]);
+    await addRepo(A.member, 601, "notes", "public");
+    await deliver(A.member, { kind: "repo", id: 601 }, [
+      upsert(601, 1, "Remember the login", 300),
+    ]);
+    const search = async (q: string): Promise<[number, number][]> => {
+      const res = await service(
+        "GET",
+        "/reads/reviews?filter=all&state=all&" + q,
+        await readsClaim("member"),
+      );
+      expect(res.status).toBe(200);
+      return (await res.json<Reads.ReviewsAnswer>()).reviews.map((r) => [
+        r.repoId,
+        r.number,
+      ]);
+    };
+    expect(await search("q=login")).toEqual([
+      [601, 1],
+      [REPOS.orgRepo, 1],
+    ]);
+    expect(await search("q=login&repoId=" + String(REPOS.orgRepo))).toEqual([
+      [REPOS.orgRepo, 1],
+    ]);
+    const long = await service(
+      "GET",
+      "/reads/reviews?q=" + "x".repeat(257),
+      await readsClaim("member"),
+    );
+    expect(long.status).toBe(400);
+  });
+
   it("pages events across sources newest first, then tails what arrives after", async () => {
     // seq follows delivery; `at` is the stream's own time, so a late arrival sits lower.
     const feed = (

@@ -119,6 +119,15 @@ function limitOf(url: URL): number {
     : contract("limit must be 1 to " + String(PAGE_LIMIT));
 }
 
+/** A search's words (`q`, at most MAX_QUERY characters); null when absent or blank. */
+function optionalSearch(url: URL): string | null {
+  const q = url.searchParams.get("q");
+  if (q === null || q.trim() === "") return null;
+  return q.length <= MAX_QUERY
+    ? q
+    : contract("q is at most " + String(MAX_QUERY) + " characters");
+}
+
 /** `sort`: name (the default) or updated, newest first. */
 function optionalSort(url: URL): "name" | "updated" {
   const v = url.searchParams.get("sort");
@@ -668,7 +677,7 @@ async function routeReadsService(
           limit: limitOf(url),
           filter: oneOf(url, "filter", FILTERS),
           state: oneOf(url, "state", STATES),
-          q: null,
+          q: optionalSearch(url),
           reviewKind: optionalReviewKind(url),
           repoId: optionalId(url, "repoId"),
           actorId: null,
