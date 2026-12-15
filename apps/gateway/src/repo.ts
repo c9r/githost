@@ -559,7 +559,6 @@ export const reviewRef = pulls.reviewRef;
  * they describe; the outbox then sends them to the `events` queue in one sendBatch, with the
  * repository's summary and changed reviews for the index (`reviews.dirty`); an alarm retries.
  */
-/** How long a merged pack stays in R2 after a repack, for fetches that listed it. */
 /** GET …/forks/network (operators): live packs and garbage listed, each, with their totals. */
 export const NETWORK_LIST = 1000;
 /** GET …/forks/network: repositories listed per pack in the ledger, with each pack's count. */
@@ -571,6 +570,7 @@ export const REF_LIST_INCLUDE = 50;
 /** GET /api/repos/:r/refs: the refs of this many latest updates are listed too (recent pushes). */
 export const REF_LIST_RECENT = 30;
 
+/** How long a merged pack stays in R2 after a repack, for fetches that listed it. */
 const PACK_GRACE_MS = 15 * 60_000;
 /**
  * Kept tips (docs/api/archived-refs.md): every tip a deletion or a non-fast-forward update replaces
@@ -7645,11 +7645,12 @@ export class Repo extends CountedDurableObject<Env> {
   }
 
   /**
-   * The ref picker's list (GET /api/repos/:r/refs): at most `limit` branches (the default branch
-   * first, then by name) and `limit` tags (newest name first), each kind's true total, and the
+   * The ref picker's list (GET /api/repos/:r/refs), by name: at most `limit` branches (the default
+   * branch, then the first by name) and `limit` tags (the last by name), each kind's true total, and the
    * refs named in `include` (the ref a page shows) and those of the latest REF_LIST_RECENT ref
    * updates (what "recent pushes" checks) whether or not they made the cut. `q` keeps only refs
-   * whose short name contains it (case-insensitive); the totals then count those. Each branch whose tip is some pull request's head names it (`pull`).
+   * whose short name contains it (case-insensitive); the totals then count those. Each branch
+   * whose tip is some pull request's head names it (`pull`).
    * Indexed reads: the same at 100,000 refs as at 10.
    */
   refList(o: { limit: number; q: string; include: string[] }): {
@@ -7723,13 +7724,16 @@ export class Repo extends CountedDurableObject<Env> {
         .toArray()
         .map((r) => [r.head, r.id]),
     );
+    // By name, as git lists them (the picker puts the default first itself).
     return {
-      refs: [...out.values()].map((r) => {
-        const pull = r.name.startsWith("refs/heads/")
-          ? pullAt.get(r.oid)
-          : undefined;
-        return pull === undefined ? r : { ...r, pull };
-      }),
+      refs: [...out.values()]
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+        .map((r) => {
+          const pull = r.name.startsWith("refs/heads/")
+            ? pullAt.get(r.oid)
+            : undefined;
+          return pull === undefined ? r : { ...r, pull };
+        }),
       branches: heads.total,
       tags: tags.total,
     };
