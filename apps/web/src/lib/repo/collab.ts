@@ -134,7 +134,9 @@ export async function peopleAndNames(
     ...accountChunks.map((c) => accountsByIdsQuery(c)),
     ...agentChunks.map((c) => agentsByIdsQuery(c)),
     ...nameChunks.map((c) => accountsByLoginsQuery(c)),
-    ...nameChunks.map((c) => agentsByLoginsQuery(c.map((n) => `${owner}/${n}`))),
+    ...nameChunks.map((c) =>
+      agentsByLoginsQuery(c.map((n) => `${owner}/${n}`)),
+    ),
   ]);
   const rows = all.slice(0, accountChunks.length + agentChunks.length);
   // The people first, then the owner's agents over them.
