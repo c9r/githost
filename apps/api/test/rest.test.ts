@@ -6,6 +6,7 @@ import {
   pageQueryOf,
   pageResponse,
 } from "../src/rest/rest-http.ts";
+import { forStranger } from "../src/rest/strangers.ts";
 import { REPO_VIEW, fakeWorld } from "./fakes.ts";
 import { ORIGIN, call } from "./http.ts";
 
@@ -363,5 +364,39 @@ describe("a fine-grained token's account and org writes", () => {
       w.sent.filter((s) => s.to === "repo-service" && s.path === "/repos")
         .length,
     ).toBe(1);
+  });
+});
+
+describe("what a stranger reads", () => {
+  it("leaves out who owns an agent for a stranger, and keeps it for a caller", async () => {
+    const w = fakeWorld();
+    const path = "/api/v3/repos/acceptance/pin/pulls?state=all";
+    const stranger = await call(w, "GET", path);
+    const signedIn = await call(w, "GET", path, {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(stranger.status).toBe(200);
+    expect(JSON.stringify(signedIn.body)).toContain('"agent_owner"');
+    expect(JSON.stringify(stranger.body)).not.toContain('"agent_owner"');
+  });
+
+  it("nulls a repository's access, drops a user's creator and chain and a delegation's people", () => {
+    expect(
+      forStranger({
+        full_name: "o/r",
+        grants: [{ login: "a" }],
+        teams: [],
+        owner: { login: "bot", creator: { login: "p" }, chain: ["p"], id: 3 },
+        event: { on_behalf_of: "p", delegated_by: "q", chain: ["p"], id: 4 },
+        n: [1, "x", null, true],
+      }),
+    ).toEqual({
+      full_name: "o/r",
+      grants: null,
+      teams: null,
+      owner: { login: "bot", id: 3 },
+      event: { id: 4 },
+      n: [1, "x", null, true],
+    });
   });
 });
