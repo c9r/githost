@@ -161,11 +161,19 @@ function accepted(a: Accepts, caller: Caller): boolean {
 }
 
 /**
- * The caller is one the route accepts: else 401 for no credential at all, and 403 for claims the
- * route doesn't take (lib's requireService answers the same: `service-refused`).
+ * The caller is one the route accepts: else 401 for no credential at all (bad credentials on an
+ * exchange route), and 403 for claims the route doesn't take.
  */
 function requireAccepted(route: Route, caller: Caller): void {
   if (route.accepts.some((a) => accepted(a, caller))) return;
+  // An exchange route takes a raw credential and nothing else: any other bearer, a seal included,
+  // is the same bad credentials as a wrong token.
+  if (route.accepts.every((a) => a.kind === "raw"))
+    throw new HttpError({
+      status: 401,
+      type: "bad_credentials",
+      message: "Bad credentials",
+    });
   throw caller.kind === "anonymous"
     ? new HttpError({
         status: 401,

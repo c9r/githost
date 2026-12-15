@@ -17,18 +17,23 @@ import type { DurableObjectState } from "@cloudflare/workers-types";
 import { importIssuerKeys } from "@githost/lib/claims";
 import { HttpError, toHttpErrorResponse } from "@githost/lib/http-error";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
+import * as QueueOps from "@githost/lib/queue-ops";
+import * as QueueSql from "@githost/lib/queue-sql";
 import type { Env } from "../cloudflare.ts";
+import * as CredentialDomain from "../credential/credential-domain.ts";
 import * as CredentialSql from "../credential/credential-sql.ts";
 import * as RateLimitDomain from "../ratelimit/ratelimit-domain.ts";
 import * as RateLimitSql from "../ratelimit/ratelimit-sql.ts";
 import { matchRoute, readCaller, requireAccepted } from "../route-guard.ts";
-import { ACCOUNT_ROUTES, type Route } from "../routes.ts";
+import { ACCOUNT_ROUTES, maxSubrequests, type Route } from "../routes.ts";
 import * as Account from "./account.ts";
+import * as AccountActor from "./account-actor.ts";
 import * as AccountOps from "./account-ops.ts";
 import * as AccountSql from "./account-sql.ts";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
+  ...QueueSql.migrations,
   ...AccountSql.migrations,
   ...CredentialSql.migrations,
   ...RateLimitSql.migrations,
@@ -62,6 +67,30 @@ class AccountDomain extends DurableObject<Env> {
       return toHttpErrorResponse(error);
     } finally {
       if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
+      if (this.context !== undefined)
+        await QueueOps.scheduleNextAlarm(this.context, Date.now());
+    }
+  }
+
+  /** The actor queue's drain: one message at a time, each within what the invocation has left. */
+  override async alarm(): Promise<void> {
+    const context = this.initContext();
+    if (context === undefined) return;
+    let left = maxSubrequests();
+    try {
+      await QueueOps.drain<Account.Context, AccountActor.Message>(context, {
+        entity: "account:" + context.selfName,
+        receive: async (access, message) => {
+          left -= AccountActor.policies[message.type].cost;
+          await AccountActor.receive(access, message);
+        },
+        policies: AccountActor.policies,
+        budgetLeft: () => left,
+        retryAfter: (attempts, retry) =>
+          Math.min(retry.baseMs * 2 ** Math.max(0, attempts - 1), retry.capMs),
+      });
+    } finally {
+      await QueueOps.scheduleNextAlarm(context, Date.now());
     }
   }
 
@@ -95,6 +124,7 @@ class AccountDomain extends DurableObject<Env> {
       sql: this.ctx.storage.sql,
       selfName: this.self(),
       entity,
+      activeStream: undefined,
     };
     return this.context;
   }
@@ -102,7 +132,11 @@ class AccountDomain extends DurableObject<Env> {
   async route(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const rid = request.headers.get("X-Request-Id") ?? crypto.randomUUID();
-    const { route } = matchRoute(ACCOUNT_ROUTES, request.method, url.pathname);
+    const { route, params } = matchRoute(
+      ACCOUNT_ROUTES,
+      request.method,
+      url.pathname,
+    );
     const keys = await importIssuerKeys(
       this.env.PRINCIPAL_PUBLIC_KEYS,
       this.env.SERVICE_PUBLIC_KEYS,
@@ -119,6 +153,28 @@ class AccountDomain extends DurableObject<Env> {
         return await this.getAccount(access);
       case "PATCH /":
         return await this.patchAccount(access, request);
+      case "POST /verify":
+        return await CredentialDomain.postVerify(access, request);
+      case "POST /sessions":
+        return await CredentialDomain.postSessions(access);
+      case "POST /sessions/oidc":
+        return await CredentialDomain.postSessionsOidc(access);
+      case "DELETE /sessions/current":
+        return await CredentialDomain.deleteSessionCurrent(access);
+      case "GET /tokens":
+        return await CredentialDomain.getTokens(access);
+      case "POST /tokens":
+        return await CredentialDomain.postTokens(access, request);
+      case "DELETE /tokens/:tokenId":
+        return await CredentialDomain.deleteToken(
+          access,
+          params["tokenId"] ?? "",
+        );
+      case "POST /tokens/:tokenId/rotate":
+        return await CredentialDomain.postTokenRotate(
+          access,
+          params["tokenId"] ?? "",
+        );
       case "POST /rate/late":
         return await RateLimitDomain.postLate(access, request);
       case "GET /rate":
