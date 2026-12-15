@@ -427,3 +427,93 @@ describe("a site administrator's restore of an agent from a backup (B-23)", () =
     );
   });
 });
+
+describe("a site administrator sets a restored agent's grant once (B-22)", () => {
+  async function at(
+    id: number,
+    method: string,
+    path: string,
+    body: unknown,
+    token?: string,
+  ): Promise<{ status: number; body: unknown }> {
+    const response = await env.AccountDomain.getByName(
+      Account.objectName({ accountId: id }),
+    ).fetch("https://auth" + path, {
+      method,
+      headers: {
+        Authorization:
+          "Bearer " +
+          (token ??
+            (await serviceSeal("api", "admin", { for: ACCOUNTS.admin }))),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, body: await response.json<unknown>() };
+  }
+
+  async function restored(name: string, creator: string): Promise<number> {
+    const made = await at(ACCOUNTS.person, "POST", "/agents/restore", {
+      name,
+      displayName: null,
+      creator,
+      grant: "pending",
+      token: false,
+    });
+    const id = field(made.body, "agent", "accountId");
+    if (typeof id !== "number") throw new Error("not made");
+    return id;
+  }
+
+  const grant = (repos: number[], level: "read" | "write" = "read") => ({
+    grant: {
+      scopes: { contents: level },
+      repos,
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    },
+  });
+
+  it("sets it while it's the restore's empty grant, then refuses (409)", async () => {
+    await makeWorld(AGENTS_FIXTURES.rebuild);
+    const id = await restored("builder", "mona");
+    const set = await at(id, "PUT", "/grant", grant([7]));
+    expect([set.status, set.body]).toEqual([
+      200,
+      { version: 1, grant: grant([7]).grant },
+    ]);
+    const again = await at(id, "PUT", "/grant", grant([8]));
+    expect([again.status, field(again.body, "type")]).toEqual([
+      409,
+      "grant-set",
+    ]);
+    // Another caller's claim isn't an administrator's restore.
+    const web = await at(
+      id,
+      "PUT",
+      "/grant",
+      grant([7]),
+      await serviceSeal("web", "admin", { for: ACCOUNTS.admin }),
+    );
+    expect(web.status).toBe(403);
+  });
+
+  it("keeps it within its creator's when its creator is an agent", async () => {
+    await makeWorld(AGENTS_FIXTURES.rebuild);
+    expect((await construct("agent")).status).toBe(201);
+    await runInDurableObject(stubOf("agent"), (_instance, state) => {
+      AgentsSql.upsertGrant(state.storage.sql, ACCOUNTS.agent, {
+        version: 0,
+        grant: grant([7]).grant,
+      });
+    });
+    const id = await restored("child", "mona/scout");
+    const wider = await at(id, "PUT", "/grant", grant([7, 8]));
+    expect(wider.status).toBe(422);
+    const write = await at(id, "PUT", "/grant", grant([7], "write"));
+    expect(write.status).toBe(422);
+    const within = await at(id, "PUT", "/grant", grant([7]));
+    expect(within.status).toBe(200);
+  });
+});

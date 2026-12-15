@@ -233,6 +233,15 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
     return routing.request.method === "POST"
       ? await AdminAccounts.postAccountIdentity(call, account)
       : notAllowed();
+  if (
+    s.length === 3 &&
+    area === "accounts" &&
+    account !== undefined &&
+    piece === "grant"
+  )
+    return routing.request.method === "PUT"
+      ? await AdminAccounts.putAccountGrant(call, account)
+      : notAllowed();
   // The repository as one segment (`owner%2Fname`, as backup.ts sends it).
   const [, full, grants, login] = s;
   if (

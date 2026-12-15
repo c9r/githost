@@ -939,6 +939,29 @@ const CASES: readonly Case[] = [
     },
   },
   {
+    method: "PUT",
+    route: "/api/admin/accounts/:login/grant",
+    name: "a site administrator's grant naming a repository",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        "PUT",
+        "/api/admin/accounts/" +
+          encodeURIComponent("acceptance-agents/w") +
+          "/grant",
+        {
+          auth: "Bearer " + w.accounts.admin.token,
+          body: {
+            grant: { permissions: {}, repositories: ["acceptance/pin"] },
+          },
+        },
+      );
+      return w;
+    },
+  },
+  {
     method: "DELETE",
     route: "/api/principals/:name/token",
     name: "a site administrator not yet verified",
@@ -1522,6 +1545,7 @@ describe("each route's subrequest bound", () => {
       "PUT /api/admin/repos/:repo/grants/:login": 7,
       "POST /api/admin/accounts/:login/identities": 4,
       "DELETE /api/principals/:name/token": 6,
+      "PUT /api/admin/accounts/:login/grant": 7,
       "POST /api/orgs": 7,
       "POST /api/principals": 7,
       "POST /api/admin/pitr": 7,
