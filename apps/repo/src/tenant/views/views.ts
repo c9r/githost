@@ -36,6 +36,19 @@ type ViewItem =
       readonly kind: "uninvited";
       readonly accountId: number;
       readonly inviteId: number;
+    }
+  | {
+      /** The account holds a direct grant on the sending Tenant's repository, or its role changed. */
+      readonly kind: "granted";
+      readonly accountId: number;
+      readonly repoId: number;
+      readonly role: Reach.Role;
+    }
+  | {
+      /** The direct grant is gone: withdrawn, or its repository with it. */
+      readonly kind: "ungranted";
+      readonly accountId: number;
+      readonly repoId: number;
     };
 
 /** Most items one receive carries. */
@@ -95,6 +108,40 @@ interface ReceivedAnswer {
   readonly cursor: string | null;
 }
 
+/**
+ * `GET /views/repos`: an agent's repositories, at its home. `chain` is the agent's, as auth's tree
+ * has it (at most 8 ids): each link can only lower the roles of the home's repositories.
+ */
+interface AgentReposQuery {
+  readonly accountId: number;
+  readonly chain: readonly number[];
+  /** The last page's `next`; null from the start. */
+  readonly after: string | null;
+  /** 1–100. */
+  readonly limit: number;
+}
+
+/**
+ * One of an agent's repositories. At its home (`effective`), the role the agent acts with, by the
+ * rule and capped by its chain. Elsewhere (`effective` false), the role as granted there: the cap
+ * the agent's chain puts on it at that Tenant isn't known here, so it's the most the agent may have,
+ * never its access; the repository's people page (`limited_by`) has the effective one.
+ */
+interface AgentRepo {
+  readonly repoId: number;
+  /** The Tenant the repository is in. */
+  readonly tenantId: number;
+  readonly role: Reach.Role;
+  readonly effective: boolean;
+}
+
+interface AgentReposAnswer {
+  /** By repoId. */
+  readonly repos: readonly AgentRepo[];
+  /** The next page's `after`; null at the end. A page may be short, even empty, with more to follow. */
+  readonly next: string | null;
+}
+
 export { MAX_RECEIVE_ITEMS };
 export type {
   ViewItem as Item,
@@ -106,4 +153,7 @@ export type {
   SourcesAnswer,
   ReceivedInvitation,
   ReceivedAnswer,
+  AgentReposQuery,
+  AgentRepo,
+  AgentReposAnswer,
 };

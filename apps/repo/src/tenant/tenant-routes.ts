@@ -301,7 +301,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "A direct grant (a repository admin): an agent, an org member, or a change to a person's grant; a person new to it is invited instead (422). A non-member's grant is an outbox item to their home.",
+      "A direct grant (a repository admin): an agent, an org member, or a change to a person's grant; a person new to it is invited instead (422). The grant is an outbox item to the grantee's home; another owner's agent's home is read from the directory once (1).",
   },
   {
     aspect: "reach",
@@ -500,6 +500,15 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "At the principal's home: the invitations it has received from other Tenants, unexpired, oldest first, ≤100 a page with `cursor`. Each names its tenantId, where it's accepted or declined.",
+  },
+  {
+    aspect: "views",
+    method: "GET",
+    path: "/views/repos",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "An agent's repositories, at its home (?accountId=&chain=&after=&limit=): the home's with the role it acts with, and its grants elsewhere with the role as granted; for the agent, its person or an org's owners.",
   },
   {
     aspect: "views",
