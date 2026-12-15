@@ -26,9 +26,11 @@ import type * as Issues from "../issues/issues.ts";
 import * as JobsOps from "../packs/jobs-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
+import type * as Refs from "../refs/refs.ts";
 import { ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -67,6 +69,8 @@ interface Made {
   readonly oid: Repo.Oid;
   readonly method: Merge.Done["method"];
   readonly pack: { readonly objects: number; readonly bytes: number } | null;
+  /** The merger's login, as the directory named it (provenance's pushed_by); null when unknown. */
+  readonly login: string | null;
 }
 
 function refused(
@@ -329,7 +333,12 @@ async function engineMerge(
     );
   const out = r.value;
   if (out.method === "up-to-date" || out.method === "fast-forward")
-    return { oid: out.oid, method: "fast-forward", pack: null };
+    return {
+      oid: out.oid,
+      method: "fast-forward",
+      pack: null,
+      login: logins.get(merger) ?? null,
+    };
   if (out.conflicts.length > 0 && out.pack === undefined)
     return refused(405, "not-mergeable", "Pull Request is not mergeable", {
       conflicts: out.conflicts,
@@ -343,6 +352,7 @@ async function engineMerge(
   return {
     oid: out.oid,
     method: out.method,
+    login: logins.get(merger) ?? null,
     pack:
       out.pack === undefined || out.pack.objects === 0
         ? null
@@ -390,6 +400,13 @@ function apply(
     const gate = blocked(access, as, number);
     if (gate !== null) return end(gate, "gate refused");
     if (made.oid !== tip) {
+      const write: Refs.Write = {
+        by: as.acting.actor,
+        kind: as.acting.actor.ownerId === null ? "user" : "agent",
+        reason: "merge",
+        session: null,
+        chain: [],
+      };
       const [result] = RefsOps.apply(
         access,
         [
@@ -400,13 +417,7 @@ function apply(
             forced: false,
           },
         ],
-        {
-          by: as.acting.actor,
-          kind: as.acting.actor.ownerId === null ? "user" : "agent",
-          reason: "merge",
-          session: null,
-          chain: [],
-        },
+        write,
         now,
         true,
       );
@@ -414,6 +425,16 @@ function apply(
         return end(
           refused(409, "conflict", result?.reason ?? BASE_MOVED),
           "ref refused",
+        );
+      // Provenance: the commit this merge made is the merger's (pushed_by). The engine names only
+      // the new tip, so a rebase's earlier rewritten commits go unrecorded until it lists them.
+      if (made.method !== "fast-forward")
+        ProvenanceSql.recordCommits(
+          sql,
+          [made.oid],
+          { ...write, login: made.login },
+          RefsSql.lastLogSeq(sql),
+          now,
         );
     }
     if (made.pack === null) {
