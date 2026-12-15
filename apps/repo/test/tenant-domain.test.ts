@@ -2007,6 +2007,60 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toBe(400);
   });
 
+  it("searches titles: every word, as the index follows each write, with FTS syntax only text", async () => {
+    const t = tenantName("org");
+    await deliver(t, orgStream, [
+      review(2, 1, { kind: "issue", title: "Login fails on Safari" }),
+      review(3, 2, { title: "Fix login redirect" }),
+      review(4, 3, { title: "Faster merges", state: "closed" }),
+    ]);
+    const found = async (q: string, state = "all"): Promise<number[]> =>
+      reviewsOf(
+        await ok(
+          t,
+          "GET",
+          "/reviews?filter=all&state=" + state + "&q=" + encodeURIComponent(q),
+          as("member"),
+        ),
+      ).reviews.map((r) => r.number);
+    expect(await found("login")).toEqual([2, 1]);
+    expect(await found("LOGIN safari")).toEqual([1]);
+    expect(await found("login", "open")).toEqual([2, 1]);
+    expect(await found("merges", "open")).toEqual([]);
+    expect(await found('"( login* OR')).toEqual([]);
+    // Blank searches nothing: the list as it is.
+    expect(await found("   ")).toEqual([3, 2, 1]);
+    // A retitle moves the entry's index entry with it; an older delivery leaves both alone.
+    await deliver(t, orgStream, [
+      review(5, 2, { title: "Redirect after sign-in" }),
+      review(6, 1, { title: "Stale", updatedAt: T0 }),
+    ]);
+    expect(await found("login")).toEqual([1]);
+    expect(await found("redirect")).toEqual([2]);
+    expect(await found("stale")).toEqual([]);
+    await deliver(t, orgStream, [
+      {
+        type: "review/removed",
+        seq: 7,
+        at: T0 + 7,
+        repoId: REPOS.orgRepo,
+        number: 1,
+      },
+    ]);
+    expect(await found("login")).toEqual([]);
+    // The merge's pull searches the same way.
+    expect(
+      reviewsOf(
+        await ok(
+          t,
+          "GET",
+          "/feed/pull?kind=reviews&filter=all&state=all&q=redirect",
+          as("member"),
+        ),
+      ).reviews.map((r) => r.number),
+    ).toEqual([2]);
+  });
+
   it("lists an invitee's own pending invitations at the org, and no one else's", async () => {
     const t = tenantName("org");
     const mine = await ok(t, "GET", "/reach/invitations", as("stranger"));
@@ -2233,6 +2287,11 @@ describe("retention", () => {
         .exec<{ title: string }>("SELECT title FROM reviews")
         .toArray()
         .map((r) => r.title),
+      // The search index lets go of what was pruned.
+      indexed: sql
+        .exec<{ title: string }>("SELECT title FROM reviews_fts")
+        .toArray()
+        .map((r) => r.title),
       queued: sql
         .exec<{ type: string }>(
           "SELECT type FROM actor_queue WHERE type LIKE 'retention/%'",
@@ -2243,6 +2302,7 @@ describe("retention", () => {
     expect(left).toEqual({
       events: ["issues.closed"],
       reviews: ["old and open"],
+      indexed: ["old and open"],
       // Something's still held: the next prune is a day away.
       queued: ["retention/prune"],
     });

@@ -127,6 +127,7 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         state: "open",
         repoId: null,
         kind: null,
+        q: null,
         cursor: null,
         limit: 10,
       }),
