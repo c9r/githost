@@ -489,10 +489,11 @@ runner's fallback: it needs the runner to start as root, and refuses jobs otherw
   others. So a job can't read the runner's environment, memory or files: not its door secret and
   not the dispatch's token. Nor can it read another job's processes, environment or workspace,
   which also covers their `GITHUB_TOKEN`s and secrets. The data directory lets jobs through to
-  their own directory and lists nothing. **Don't count on this in production yet:** Cloudflare says
-  that in a deployed container every process has root's capabilities, whatever its user. Until it's
-  shown that a job there can't read the dispatch's token, assume that any job of a run could reach
-  all the repository's secrets, not only those its workflow names.
+  their own directory and lists nothing. **Don't count on this against a
+  job that sets out to get past it.** The runner is root and writes into directories the job owns, and
+  Cloudflare says that in a deployed container every process has root's capabilities, whatever its
+  user. So treat any job as able to read all its repository's secrets, not only those its workflow
+  names. A pull request from a fork still gets none.
 - **The runner's secret is this dispatch's own.** It is derived from `RUNNER_SECRET`, which no
   container holds, and the dispatch id, so even if read it would open no other dispatch's
   container. githost doesn't take it at all.
