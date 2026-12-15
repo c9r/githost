@@ -126,6 +126,15 @@ describe("revoking and restoring an agent", () => {
       ? agents.find((a) => field(a, "key", "accountId") === id)
       : undefined;
     expect(field(shown, "key", "revoked")).toBe(true);
+    // The directory's row too: the administrators' list says it's revoked.
+    const agentRevoked = async (): Promise<number | undefined> =>
+      (
+        await env.directory
+          .prepare("SELECT revoked FROM agents WHERE id = ?")
+          .bind(id)
+          .first<{ revoked: number }>()
+      )?.revoked;
+    expect(await agentRevoked()).toBe(1);
 
     const restored = await call(agentStub(id), "person", "POST", "/restore");
     expect(restored.status).toBe(200);
@@ -137,6 +146,7 @@ describe("revoking and restoring an agent", () => {
     expect(await verifies(id, token)).toBe(false);
     await runDurableObjectAlarm(agentStub(id));
     expect(await listed(id)).toBeNull();
+    expect(await agentRevoked()).toBe(0);
 
     // Restoring a live agent is a conflict.
     const twice = await call(agentStub(id), "person", "POST", "/restore");

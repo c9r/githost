@@ -529,7 +529,7 @@ export function agentsPageQuery(
   const name = slash === -1 ? "" : key.slice(slash + 1);
   return {
     sql:
-      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at " +
+      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, g.revoked, g.created_at " +
       "FROM accounts a JOIN agents g ON g.owner_id = a.id " +
       // A range on login_lc (its index walks the owners in order), then past the key's name.
       "WHERE a.login_lc >= ? AND (a.login_lc > ? OR g.name_lc > ?) AND g.retired_at IS NULL " +
@@ -625,6 +625,10 @@ export interface DirectoryAgent {
   readonly name: string;
   readonly login: string;
   readonly retiredAt: number | undefined;
+  /** Its credentials are revoked (a display copy of its owner's list: live again on restore). */
+  readonly revoked: boolean;
+  /** When it was made; undefined for an agent copied here before the directory kept it. */
+  readonly createdAt: number | undefined;
 }
 
 interface AgentRow {
@@ -634,6 +638,8 @@ interface AgentRow {
   owner_type: AccountType;
   name: string;
   retired_at: number | null;
+  revoked: number;
+  created_at: number | null;
 }
 
 const agent = (x: AgentRow): DirectoryAgent => ({
@@ -644,6 +650,8 @@ const agent = (x: AgentRow): DirectoryAgent => ({
   name: x.name,
   login: x.owner + "/" + x.name,
   retiredAt: x.retired_at ?? undefined,
+  revoked: x.revoked === 1,
+  createdAt: x.created_at ?? undefined,
 });
 
 /** Owned agents by id, with their owners' logins: one query. Ids not indexed are left out. */
@@ -655,7 +663,7 @@ export function agentsByIdsQuery(ids: readonly number[]): Query<AgentRow[]> {
 function agentsIn(ids: readonly number[]): Query<AgentRow[]> {
   return {
     sql:
-      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at " +
+      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, g.revoked, g.created_at " +
       "FROM agents g JOIN accounts a ON a.id = g.owner_id " +
       "WHERE g.id IN (SELECT value FROM json_each(?))",
     params: [JSON.stringify(ids)],
@@ -709,7 +717,7 @@ export function agentsByLoginsQuery(
   });
   return {
     sql:
-      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, " +
+      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, g.revoked, g.created_at, " +
       "p.value ->> 0 || '/' || (p.value ->> 1) AS asked " +
       "FROM json_each(?) p " +
       "JOIN accounts a ON a.id = coalesce(" +
@@ -753,7 +761,7 @@ interface AssignableRow {
  * Of `ids` (a repository's collaborators, which its object decides), the live ones whose login
  * starts with `prefix` in any case, ordered by login: one query. An owned agent matches by its
  * owner's login, its own name or the whole `owner/name`. Retired and revoked accounts and retired
- * agents are left out: an assignment names someone who can act.
+ * agents, and revoked ones, are left out: an assignment names someone who can act.
  */
 export function assignableQuery(
   ids: readonly number[],
@@ -783,7 +791,7 @@ export function assignableQuery(
       " UNION ALL " +
       "SELECT g.id, a.login || '/' || g.name, 'Bot', a.login_lc || '/' || g.name_lc " +
       "FROM agents g JOIN accounts a ON a.id = g.owner_id " +
-      "WHERE g.id IN (SELECT value FROM json_each(?1)) AND g.retired_at IS NULL " +
+      "WHERE g.id IN (SELECT value FROM json_each(?1)) AND g.retired_at IS NULL AND g.revoked = 0 " +
       "AND (" +
       starts("a.login_lc || '/' || g.name_lc") +
       " OR " +

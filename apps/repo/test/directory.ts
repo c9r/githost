@@ -7,9 +7,10 @@ import m0003 from "../../../packages/directory/migrations/directory/0003-join-ke
 import m0004 from "../../../packages/directory/migrations/directory/0004-deleted-by.sql";
 import m0005 from "../../../packages/directory/migrations/directory/0005-site-admins.sql";
 import m0006 from "../../../packages/directory/migrations/directory/0006-repo-counts.sql";
+import m0007 from "../../../packages/directory/migrations/directory/0007-agent-facts.sql";
 
 /** Every migration, in order (schema.ts DIRECTORY_MIGRATIONS), so tests see the schema D1 has. */
-const schema = [m0001, m0002, m0003, m0004, m0005, m0006].join(";\n");
+const schema = [m0001, m0002, m0003, m0004, m0005, m0006, m0007].join(";\n");
 
 let applied: Promise<void> | undefined;
 
