@@ -1318,9 +1318,14 @@ describe("decisions over HTTP", () => {
       head: { ref: "wrap", oid: B, repoId },
       base: { ref: "main", oid: A, repoId },
     });
-    await call(stub, OWNER, "POST", "/pulls/1/requested_reviewers", {
-      accounts: [MEMBER],
-    });
+    const requested = await call(
+      stub,
+      OWNER,
+      "POST",
+      "/pulls/1/requested_reviewers",
+      { reviewers: [MEMBER] },
+    );
+    expect(requested.status).toBe(200);
     const mine = await call(stub, MEMBER, "GET", "/decisions?for=me");
     const id = String(
       (mine.body as { items: readonly { id: number }[] }).items[0]?.id,
@@ -1356,11 +1361,10 @@ describe("decisions over HTTP", () => {
       await res.text();
       return res.status;
     };
-    // Answered as any token without the permission is: the thing isn't there for it.
     const issues = { issues: "write" } as const;
-    expect(await act(issues, { action: "approve" })).toBe(404);
+    expect(await act(issues, { action: "approve" })).toBe(403);
     expect(await act(issues, { action: "feedback", note: "Split it." })).toBe(
-      404,
+      403,
     );
     const pulls = { pull_requests: "write" } as const;
     expect(await act(pulls, { action: "approve" })).toBe(200);
