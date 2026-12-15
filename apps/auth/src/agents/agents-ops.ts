@@ -13,6 +13,8 @@ import { validAcceptanceLogin, validAgentName } from "../account/names.ts";
 import * as CredentialClient from "../credential/credential-client.ts";
 import type * as Credential from "../credential/credential.ts";
 import { signService } from "../sign.ts";
+import * as Session from "../session/session.ts";
+import * as SessionSql from "../session/session-sql.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import * as AgentsSql from "./agents-sql.ts";
 import * as Agents from "./agents.ts";
@@ -519,8 +521,13 @@ function listAgents(
       creatorId: agent.creatorId,
       // An organization's creators who left come with whichMembers (the tree aspect).
       creatorLeft: false,
-      // Session, usage and budget come with their aspects.
-      session: { state: "none", since: null, session: null },
+      // Usage and budget come with their owner-side listing.
+      session:
+        SessionSql.selectListed(
+          context.sql,
+          context.entity.accountId,
+          agent.accountId,
+        ) ?? Session.NO_SESSION,
       usage: null,
       budget: null,
     })),

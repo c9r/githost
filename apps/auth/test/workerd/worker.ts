@@ -92,6 +92,30 @@ class FakeRepoDomainBase extends DurableObject<Env> {
         owners: asked.filter((id) => owners.includes(Number(id))),
       });
     }
+    // RunnerQueue's enqueue: a job id, or the refusal a test set (`refuse`, a refusal's type), once.
+    if (request.method === "POST" && url.pathname === "/jobs") {
+      if ((await this.ctx.storage.get<boolean>("down")) === true) {
+        await this.ctx.storage.delete("down");
+        return Response.json(
+          { type: "unavailable", message: "The queue is down" },
+          { status: 503 },
+        );
+      }
+      const refusal = await this.ctx.storage.get<string>("refuse");
+      if (refusal !== undefined) {
+        await this.ctx.storage.delete("refuse");
+        return Response.json(
+          { type: refusal, message: "Refused: " + refusal },
+          { status: 409 },
+        );
+      }
+      return Response.json(
+        { jobId: "j" + String(before.length) },
+        {
+          status: 201,
+        },
+      );
+    }
     return new Response(null, { status: 204 });
   }
 }
