@@ -25,6 +25,7 @@ import * as AgentsSql from "../agents/agents-sql.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as AccountSql from "../account/account-sql.ts";
 import * as ConnectorOps from "../connector/connector-ops.ts";
+import * as ConnectorSql from "../connector/connector-sql.ts";
 import * as RateLimitOps from "../ratelimit/ratelimit-ops.ts";
 import * as Session from "../session/session.ts";
 import * as SessionSql from "../session/session-sql.ts";
@@ -857,7 +858,25 @@ export type {
   CredentialMinted as Minted,
   CredentialVerifyParams as VerifyParams,
 };
+/**
+ * End every credential of a person, the account staying live: personal tokens revoked, web
+ * sessions deleted, the apps they connected cut off. How many tokens and sessions ended. They sign
+ * in again through their identity; a seal already minted lasts its minute.
+ */
+function endCredentials(context: Account.Context, now: number): number {
+  return context.storage.transactionSync(() => {
+    const ended = CredentialSql.revokeAll(
+      context.sql,
+      context.entity.accountId,
+      now,
+    );
+    ConnectorSql.revokeAll(context.sql, now);
+    return ended.length;
+  });
+}
+
 export {
+  endCredentials,
   createToken,
   endSession,
   openSession,

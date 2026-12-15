@@ -121,6 +121,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "credential",
+    method: "DELETE",
+    path: "/credentials",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "End a person's every credential, the account staying live: personal tokens, web sessions and connected apps. The person themselves, or a site administrator (whose own Account says so, 1). An agent gets 422; its tokens end one by one.",
+  },
+  {
+    aspect: "credential",
     method: "GET",
     path: "/tokens",
     accepts: [principal],

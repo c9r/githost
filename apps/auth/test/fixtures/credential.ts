@@ -404,6 +404,18 @@ const CREDENTIAL_FIXTURES = {
     answer: null,
     match: [],
   } satisfies Fixture<null, null>,
+  aPersonSignsOutEverywhere: {
+    name: "a person signs out everywhere: every token and session ends, the account stays",
+    method: "DELETE",
+    route: "/credentials",
+    path: "/credentials",
+    account: "person",
+    caller: { kind: "seal", as: "person", token: "session" },
+    body: null,
+    status: 200,
+    answer: { ended: 0 },
+    match: ["ended"],
+  } satisfies Fixture<null, Credential.Ended>,
 };
 
 export { CREDENTIAL_FIXTURES };
