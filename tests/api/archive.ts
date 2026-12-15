@@ -12,6 +12,8 @@ interface Kept {
   sha: string;
   archived_at: string;
   expires_at: string;
+  reason: string | null;
+  archived_by: { login: string; type: string } | null;
 }
 interface Restored {
   ref: string;
@@ -22,6 +24,7 @@ interface LogRow {
   old: string;
   new: string;
   reason: string;
+  archived: string | null;
 }
 
 export async function run(t: Helpers) {
@@ -79,6 +82,27 @@ export async function run(t: Helpers) {
         "kept tips",
       );
       const tip = k[0]!;
+      eq(
+        [tip.reason, tip.archived_by?.login, tip.archived_by?.type],
+        ["force_push", wri.name, "Bot"],
+        "what replaced it, and who",
+      );
+      // The update's log row names the tip it kept; the branch's own log reads it.
+      const log = await ok<LogRow[]>(
+        "GET",
+        `/api/repos/${repo}/log?ref=refs/heads/main&limit=5`,
+        { auth: bearer(wri) },
+      );
+      expect(
+        log.every((r) => r.ref === "refs/heads/main"),
+        "one ref's log",
+      );
+      eq(
+        [log[0]?.old, log[0]?.archived],
+        [lost, tip.name],
+        "the force push's row",
+      );
+      eq(log.at(-1)?.archived, null, "a creation kept nothing");
       expect(
         /^refs\/archive\/heads\/main\/\d{8}T\d{6}Z$/.test(tip.name),
         `name ${tip.name}`,
@@ -138,6 +162,16 @@ export async function run(t: Helpers) {
         [second],
         "kept after deletion",
       );
+      eq(k[0]?.reason, "deletion", "reason");
+      // The branches page's "deleted branches": one call, the ref's latest kept tip.
+      const gone = await ok<Kept[]>("GET", v3("/archived-refs?deleted=1"), {
+        auth: bearer(rdr),
+      });
+      eq(
+        gone.map((x) => [x.ref, x.sha, x.reason, x.archived_by?.login]),
+        [["refs/heads/topic", second, "deletion", wri.name]],
+        "deleted refs",
+      );
       const r = await call("POST", v3("/archived-refs/restore"), {
         auth: bearer(rdr),
         body: { archive: k[0]!.name },
@@ -157,6 +191,13 @@ export async function run(t: Helpers) {
       eq(r, { ref: "refs/heads/topic", sha: second }, "restored");
       const adv = await git(work, "ls-remote", "origin", "refs/heads/topic");
       eq(adv.split("\t")[0], second, "topic is back");
+      eq(
+        await ok<Kept[]>("GET", v3("/archived-refs?deleted=1"), {
+          auth: bearer(wri),
+        }),
+        [],
+        "no longer deleted",
+      );
       const log = await ok<LogRow[]>("GET", `/api/repos/${repo}/log?limit=1`, {
         auth: bearer(wri),
       });
@@ -194,6 +235,14 @@ export async function run(t: Helpers) {
         body: { archive: k!.name, ref: "refs/heads/rescued" },
       });
       eq(r, { ref: "refs/heads/rescued", sha: lost }, "restored elsewhere");
+      const taken = await call("POST", v3("/archived-refs/restore"), {
+        auth: bearer(wri),
+        body: {
+          archive: (await kept("refs/heads/main"))[0]!.name,
+          ref: "refs/heads/topic",
+        },
+      });
+      eq(taken.status, 422, `over another existing branch: ${taken.text}`);
       const missing = await call("POST", v3("/archived-refs/restore"), {
         auth: bearer(wri),
         body: { archive: "refs/archive/heads/none/20260101T000000Z" },

@@ -42,15 +42,34 @@ curl -H "Authorization: Bearer $TOKEN" \
     "ref": "refs/heads/main",
     "sha": "4f2a…",
     "archived_at": "2026-12-14T12:00:00.000Z",
-    "expires_at": "2027-03-14T12:00:00.000Z"
+    "expires_at": "2027-03-14T12:00:00.000Z",
+    "reason": "force_push",
+    "archived_by": { "login": "ada-agent", "type": "Bot", "agent_owner": { "login": "ada", "type": "User" }, "…": "…" }
   }
 ]
 ```
+
+`reason` says what replaced the tip: `force_push` (any update that wasn't a fast-forward),
+`deletion`, or `restore`. `archived_by` is who made that update, in GitHub's user shape. Both come
+from the repository's ref log, and are null if the log no longer has the update.
 
 The list is newest first. Without `ref`, it shows every kept tip in the repository. It takes
 `per_page` and `before` (the last `name` of the previous page), and a `Link: rel="next"` header
 says when there's more. You need read access to the repository (`contents:read` for a
 fine-grained token).
+
+### Deleted branches
+
+`GET …/archived-refs?deleted=1` lists the refs deleted within the last 90 days that are still
+gone, newest deletion first, each with the tip its deletion kept. A ref deleted twice shows once,
+with its latest deletion. Follow the `Link: rel="next"` header for more. A page can be short and
+still have a next one.
+
+### From the ref log
+
+Each row of the ref log (`GET /api/repos/:repo/log`) carries `archived`: the name of the tip that
+update kept, while it's still kept, or null. `?ref=refs/heads/main` reads one ref's history, so
+a branch's page can show every tip it had and offer to put any of them back.
 
 ## Putting one back
 
@@ -61,7 +80,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 ```
 
 This puts the tip back at the ref it was on. Add `"ref": "refs/heads/rescued"` to restore it to
-another branch instead. The answer is `{"ref", "sha"}`.
+a new branch instead. A `ref` that already exists, other than the tip's own, is refused (422). The answer is `{"ref", "sha"}`.
 
 A restore is a ref update like a push:
 
