@@ -302,7 +302,13 @@ void test("a pull request shows what its author assumed opening it, and said abo
     issue: NamedIssue | null,
     ...assuming: string[]
   ) => ({ id: ++id, at: when, text: "", issue, assuming });
-  const pull = { repoId: HERE, number: 7, openedAt: 100 };
+  const pull = {
+    repoId: HERE,
+    number: 7,
+    repo: "ada/maps",
+    text: "Add it",
+    openedAt: 100,
+  };
   const job = at("job");
   const statuses = [
     said(140, at("other"), "about other work"),
@@ -331,4 +337,41 @@ void test("a pull request shows what its author assumed opening it, and said abo
   );
   // Everything it said came later, about nothing tied to this: nothing is claimed.
   assert.deepEqual(assumedFor([said(120, null, "late")], pull), []);
+});
+
+void test("an issue the pull request closes or links decides which statuses are about it", () => {
+  const pull = { repoId: HERE, number: 7, repo: "ada/maps", openedAt: 100 };
+  const board = { repoId: 99, repo: "ada/board", path: "web/issues/job.md" };
+  const said = [
+    { id: 4, at: 120, text: "", issue: board, assuming: ["since"] },
+    { id: 3, at: 90, text: "", issue: at("other"), assuming: ["other work"] },
+    { id: 2, at: 80, text: "", issue: board, assuming: ["before"] },
+    {
+      id: 1,
+      at: 70,
+      text: "",
+      issue: { repoId: HERE, repo: "ada/maps", number: 3 },
+      assuming: ["three"],
+    },
+  ];
+  const shown = (text: string) =>
+    assumedFor(said, { ...pull, text }).map((a) => a.text);
+  for (const text of [
+    "For [the job](https://x.test/ada/board/blob/main/web/issues/job.md).",
+    "See https://x.test/Ada/Board/issues/web/issues/job.md",
+    "Closes ada/board:web/issues/job.md.",
+  ])
+    assert.deepEqual(shown(text), ["since", "before"], text);
+  for (const text of ["Fixes #3", "fixes: ada/maps#3", "/ada/maps/issues/3"])
+    assert.deepEqual(shown(text), ["three"], text);
+  // A number that's only mentioned says nothing about what it's for.
+  assert.deepEqual(shown("Follows #3"), ["other work"]);
+  // It named no issue, so it isn't known to be about other work.
+  assert.deepEqual(
+    assumedFor([{ id: 1, at: 90, text: "", issue: null, assuming: ["a"] }], {
+      ...pull,
+      text: "Fixes #3",
+    }).map((a) => a.text),
+    ["a"],
+  );
 });

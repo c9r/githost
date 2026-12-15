@@ -204,6 +204,8 @@ const assumed =
         authorId: page.pull.issue.author.accountId,
         repoId: found.repoId,
         number: num,
+        repo: repo.full_name ?? name,
+        text: `${pull.title}\n${pull.body ?? ""}`,
         openedAt: page.pull.issue.createdAt,
         mergedAt: pull.merged_at === null ? null : Date.parse(pull.merged_at),
         owner: { id: found.view.repo.tenantId, login: name.split("/")[0] ?? "" },

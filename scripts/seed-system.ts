@@ -1754,7 +1754,7 @@ await says(
   `${geo}/issues/radius-search.md`,
   [
     "2 km is far enough: every city I tried answers within it. I haven't tried anywhere rural.",
-    "Nobody calls nearest() without a radius yet. I searched atlas only, not the apps that use it.",
+    "Nobody calls nearest() without a radius yet, so giving it a default changes nothing for anyone. I searched atlas and orbit for callers and found two, and both pass one. I haven't searched the apps that use atlas from outside, and the access log doesn't record whether a radius was sent.",
   ],
 );
 const radiusPr = await api(

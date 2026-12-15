@@ -85,6 +85,8 @@ export async function assumedBy(
     readonly authorId: number;
     readonly repoId: number;
     readonly number: number;
+    readonly repo: string;
+    readonly text: string;
     readonly openedAt: number;
     readonly mergedAt: number | null;
     /** The repository's owner, whose agents the viewer reads when they own it too. */

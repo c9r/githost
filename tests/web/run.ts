@@ -5564,6 +5564,144 @@ try {
   );
 
   await check(
+    "where the work stands: what's first, what ada's agent says and is assuming, and what's ready for her; its pull request says it above the merge, then that it was; nobody signed out reads a word of it",
+    async () => {
+      const { url: surl } = await api<{ url: string }>(
+        "POST",
+        "/acceptance/repos",
+        { body: { name: "stand", writers: ["builder"], readers: [] } },
+      );
+      // ada's own agent: its statuses are hers to read, and builder's (acceptance-agents') aren't.
+      const guide = await principal(ada.token, {
+        kind: "agent",
+        name: "guide",
+        ownerToken: ada.token,
+      });
+      await grant("stand", guide, "push", ada);
+      const as = (who: Principal) => ({ auth: `Bearer ${who.token}` });
+      const sremote = surl.replace(
+        "://",
+        `://guide:${encodeURIComponent(guide.token)}@`,
+      );
+      const sw = join(tmp, "stand");
+      await git(tmp, "init", "-q", "-b", "main", sw);
+      for (const d of [".githost", "issues"])
+        mkdirSync(join(sw, d), { recursive: true });
+      writeFileSync(
+        join(sw, ".githost", "config"),
+        "issues: issues/\nboard:\n  column: state\n  order: rank\n  columns: [todo, doing, done]\n",
+      );
+      writeFileSync(
+        join(sw, "issues", "ferry.md"),
+        "---\nstate: doing\nrank: 1\nassignees: [builder]\n---\n# Ferry times\n",
+      );
+      writeFileSync(
+        join(sw, "issues", "signs.md"),
+        "---\nstate: todo\nrank: 2\n---\n# Harbor signs\n",
+      );
+      await git(sw, "add", ".");
+      await git(sw, "commit", "-qm", "File two issues");
+      await git(sw, "push", "-q", sremote, "main");
+      const standing = "/acceptance/stand/standing";
+      const quiet = await until(
+        () => b.get(standing),
+        (r) => r.html.includes("Harbor signs"),
+        "the board read from the push",
+      );
+      expect(
+        quiet.status === 200 && !quiet.html.includes("are assuming</h2>"),
+        `before anyone says a word: ${quiet.status}`,
+      );
+
+      const says = (who: Principal, text: string, assuming: string[]) =>
+        api("POST", "/api/v3/user/statuses", {
+          ...as(who),
+          body: {
+            text,
+            issue: "acceptance/stand:issues/ferry.md",
+            assuming,
+          },
+        });
+      await says(guide, "Reading the ferry's timetable.", [
+        "The winter timetable is the one in force. I haven't asked the harbor.",
+      ]);
+      await says(builder, "Drawing the ferry's route.", [
+        "The route hasn't moved.",
+      ]);
+      await git(sw, "switch", "-q", "-c", "times");
+      writeFileSync(join(sw, "TIMES.md"), "# Times\n\n07:10\n");
+      await git(sw, "add", ".");
+      await git(sw, "commit", "-qm", "Add the times");
+      await git(sw, "push", "-q", sremote, "times");
+      const pr = await api<Pull>(
+        "POST",
+        "/api/v3/repos/acceptance/stand/pulls",
+        {
+          ...as(guide),
+          body: { title: "Add the ferry times", head: "times", base: "main" },
+        },
+      );
+      const r = await until(
+        () => b.get(standing),
+        (x) => x.html.includes("Add the ferry times"),
+        "the pull request ready for ada",
+      );
+      const at = (t: string) => r.html.indexOf(t);
+      const order = [
+        ">What comes first<",
+        "Reading the ferry",
+        ">What your agents are assuming<",
+        "I haven't asked the harbor.",
+        ">Ready for you<",
+        "Add the ferry times",
+      ].map((t) => Math.max(at(t), at(t.replaceAll("'", "&#39;"))));
+      expect(
+        order.every((n, i) => n > 0 && n > (order[i - 1] ?? 0)),
+        `the sections in their order, each with its own: ${order.join(" ")}`,
+      );
+      expect(
+        !r.html.includes("The route has") && !r.html.includes("Drawing the"),
+        "an agent that isn't hers says nothing here",
+      );
+      const v = await audit(standing, r.html);
+      expect(v.length === 0, v.join("\n    "));
+
+      const pull = `/acceptance/stand/pull/${pr.number}`;
+      const open = await b.get(pull);
+      const block =
+        /<div class="assumed[^]*?<\/div>/.exec(open.html)?.[0] ?? "";
+      expect(
+        /\bis\s+assuming/.test(block) &&
+          block.includes("asked the harbor.") &&
+          block.includes('href="#comment-body"') &&
+          open.html.includes('id="comment-body"'),
+        `what guide is assuming, whole, with the comment box to answer in: ${block.slice(0, 400)}`,
+      );
+      const pv = await audit(pull, open.html);
+      expect(pv.length === 0, pv.join("\n    "));
+      for (const p of [standing, pull]) {
+        const out = await browser().get(p);
+        expect(
+          !out.html.includes("asked the harbor"),
+          `${p}, signed out, shows what an agent is assuming`,
+        );
+      }
+      await api(
+        "PUT",
+        `/api/v3/repos/acceptance/stand/pulls/${pr.number}/merge`,
+        { ...as(ada), body: {} },
+      );
+      const merged = await b.get(pull);
+      expect(
+        /class="assumed merged[^]*?\bwas\s+assuming[^]*?asked the harbor\./.test(
+          merged.html,
+        ),
+        "once merged, it says what guide was assuming",
+      );
+    },
+  );
+
+  await check(
     "a project's board: its issues by column, rolled up from the projects below, the folder's README above, done folded; a card links its file and says whose it is; the Record links it and For you lists yours",
     async () => {
       const { url: burl } = await api<{ url: string }>(

@@ -198,7 +198,15 @@ export async function readStanding(
         said.agents.flatMap((a) =>
           a.agentId === e.authorId && a.status !== null ? [a.status] : [],
         ),
-        { repoId, number: e.number, openedAt: e.createdAt },
+        // The list holds no body, so a status about another issue than one only the body names is
+        // still shown here; the pull request's own page knows better.
+        {
+          repoId,
+          number: e.number,
+          repo: found.detail.full_name ?? `${owner}/${found.detail.name}`,
+          text: e.title,
+          openedAt: e.createdAt,
+        },
       ).map((a) => a.text),
     })),
     who,
