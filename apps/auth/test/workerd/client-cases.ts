@@ -290,6 +290,30 @@ const RATELIMIT_CASES: Readonly<Record<keyof typeof RatelimitF, Case>> = {
         sent,
       ),
   },
+  gitChargesACachedSealThroughAuthService: {
+    f: RatelimitF.gitChargesACachedSealThroughAuthService,
+    call: (sent) =>
+      CALLS["POST /service/rate/charge"](
+        RatelimitF.gitChargesACachedSealThroughAuthService,
+        sent,
+      ),
+  },
+  gitSChargeOnARevokedCredentialIsRefused: {
+    f: RatelimitF.gitSChargeOnARevokedCredentialIsRefused,
+    call: (sent) =>
+      CALLS["POST /service/rate/charge"](
+        RatelimitF.gitSChargeOnARevokedCredentialIsRefused,
+        sent,
+      ),
+  },
+  aServiceChargeNotOnASealIsForbidden: {
+    f: RatelimitF.aServiceChargeNotOnASealIsForbidden,
+    call: (sent) =>
+      CALLS["POST /service/rate/charge"](
+        RatelimitF.aServiceChargeNotOnASealIsForbidden,
+        sent,
+      ),
+  },
   aFrontChargesAConditionalRequestThatAnswered200: {
     f: RatelimitF.aFrontChargesAConditionalRequestThatAnswered200,
     call: (sent) =>

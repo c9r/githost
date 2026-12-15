@@ -18,14 +18,7 @@ export const GAPS = {
   },
   // The parity record (tests/parity/): main's checks not yet all located in the system. Each is
   // listed while its area is incomplete, and apps/web/test/gaps.test.ts holds it to the record.
-  "parity-authority": {
-    missing:
-      "main's checks in auth, the Tenant and reach, collab, and the api and mcp callers, not all located in the system (tests/parity/authority.ts)",
-    meanwhile:
-      "the switch waits: a check main makes that the system doesn't could open a hole main doesn't have",
-    closes:
-      "rev-authority (the inventory), each missing row's owner (its check)",
-  },
+  // Every area's record is complete.
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }

@@ -12,6 +12,7 @@ import {
 } from "@githost/lib/shed";
 import {
   createCache,
+  credentialHash,
   forget,
   getCached,
   putCached,
@@ -91,7 +92,9 @@ export function gitDeps(env: GitEnv, packs: PacksClient): GitDeps {
       try {
         const v = await ServiceClient.verifyCredential(
           { AuthService: env.AuthService, token },
-          { credential, aud: ["repo"], rid, meter: METER },
+          // Addressed to auth as well as repo: a request on the cached seal is charged through
+          // auth's POST /service/rate/charge, which opens it (A-615), as api's VERIFY_AUD does.
+          { credential, aud: ["repo", "auth"], rid, meter: METER },
         );
         if (v.seal === null)
           return v.rate !== null && v.rate.refused !== null
@@ -128,6 +131,24 @@ export function gitDeps(env: GitEnv, packs: PacksClient): GitDeps {
         env.CredentialLimiter,
         await sealCacheKey(credential),
       );
+    },
+    async chargeSeal(credential, seal, rid) {
+      const token = await serviceClaim("auth", "rate", seal, rid);
+      try {
+        const rate = await ServiceClient.chargeSeal(
+          { AuthService: env.AuthService, token },
+          { meter: METER, credential: await credentialHash(credential) },
+        );
+        return rate.refused === null
+          ? { charged: true }
+          : { refused: "rate", retryAfter: retryAfter(rate) };
+      } catch (e) {
+        if (e instanceof HttpError && e.status === 401)
+          return { refused: "credential" };
+        if (e instanceof HttpError && e.status === 429)
+          return { refused: "rate", retryAfter: 60 };
+        throw e;
+      }
     },
     async cachedSeal(credential) {
       return getCached(seals, await sealCacheKey(credential), Date.now());
