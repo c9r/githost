@@ -294,6 +294,10 @@ async function artifactCall(
   );
   return new Response(answer.body, {
     status: answer.status,
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+  });
+}
+
 /** A runner's JSON ask's most bytes: a registration of 256 jobs, or a report of its steps, fits well within. */
 const MAX_ASK = 1024 * 1024;
 
