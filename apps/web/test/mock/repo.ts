@@ -1046,7 +1046,7 @@ export class RepoDomain {
     this.empty = ctx.id.name === "r8";
     this.hidden = ctx.id.name === "r9";
   }
-  fetch(request: Request): Response {
+  async fetch(request: Request): Promise<Response> {
     if (this.hidden)
       return json({ type: "not-found", message: "Not Found" }, 404);
     if (this.empty) return emptyRepo(request);
@@ -1308,15 +1308,33 @@ export class RepoDomain {
         },
         201,
       );
-    // A line comment posted on a pull: comment 72.
+    // A line comment posted on a pull: comment 72, unless it was read at a head that has moved (409).
     if (
       request.method === "POST" &&
       /^\/pulls\/\d+\/comments$/.test(url.pathname)
-    )
-      return json({ commentId: 72 }, 201);
+    ) {
+      const b: unknown = await request.json();
+      const at =
+        typeof b === "object" && b !== null && "commitOid" in b
+          ? b.commitOid
+          : undefined;
+      const p = pulls.find(
+        (x) => x.number === Number(url.pathname.split("/")[2]),
+      );
+      return at !== undefined && p !== undefined && at !== p.head.oid
+        ? json(
+            {
+              type: "conflict",
+              message:
+                "the head has moved since this diff was read: reload it and comment on the new head",
+            },
+            409,
+          )
+        : json({ commentId: 72 }, 201);
+    }
     // A pull's page read: its window's review (ada's comment), one thread with a line comment by
     // builder-1, cut at the page read's cap, and no pending review. /threads holds that thread
-    // whole, with ada's reply; /reviews has ada's earlier approval too, outside the window.
+    // whole, with ada's reply; its verdicts and /reviews have ada's earlier approval too.
     const pullRead = /^\/pulls\/(\d+)\/(page|threads|reviews)$/.exec(
       url.pathname,
     );
@@ -1426,6 +1444,18 @@ export class RepoDomain {
           tail: [],
         },
         reviews: [commented],
+        // ada's standing review is her earlier approval, outside the window.
+        verdicts: {
+          items: [
+            {
+              ...commented,
+              reviewId: 60,
+              state: "APPROVED",
+              submittedAt: now - 2 * H,
+            },
+          ],
+          total: 1,
+        },
         threads: {
           items: [
             {
@@ -1934,7 +1964,7 @@ const threads = [
 ];
 
 export class InboxDomain {
-  fetch(request: Request): Response {
+  async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
     if (request.method === "GET" && path === "/threads") {
@@ -2151,7 +2181,7 @@ export class RunnerQueueDomain {
   constructor(state: { id: { name?: string } }) {
     this.name = state.id.name ?? "";
   }
-  fetch(request: Request): Response {
+  async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (request.headers.get("authorization") === null)
       return json({ type: "not-found", message: "Not Found" }, 404);
