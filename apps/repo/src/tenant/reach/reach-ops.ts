@@ -12,6 +12,8 @@ import { storedGrant } from "./reach-grant.ts";
 import * as ReachSql from "./reach-sql.ts";
 import {
   MAX_CHAIN,
+  MAX_ROLES_ACCOUNTS,
+  MAX_ROLES_REPOS,
   MAX_WHICH,
   type GrantAnswer,
   type GrantScope,
@@ -25,6 +27,7 @@ import {
   type RoleAnswer,
   type RoleQuery,
   type Via,
+  type RolesAnswer,
   type TeamsWhichAnswer,
   type WhichAnswer,
 } from "./reach.ts";
@@ -136,6 +139,40 @@ function which(context: Tenant.Context, ids: readonly number[]): WhichAnswer {
     members: rows.map((r) => r.accountId),
     owners: rows.filter((r) => r.role === "owner").map((r) => r.accountId),
   };
+}
+
+/**
+ * `POST /reach/roles`: each (repository, account) pair's role by the one rule (a public repository
+ * counting as read), for an Inbox's settle turn. Bounded: ≤ MAX_ROLES_REPOS × MAX_ROLES_ACCOUNTS
+ * local reads, and no call. A repository not here is left out, as is a pair with no role.
+ */
+function roles(
+  context: Tenant.Context,
+  repos: readonly number[],
+  accounts: readonly number[],
+): RolesAnswer {
+  if (repos.length > MAX_ROLES_REPOS || accounts.length > MAX_ROLES_ACCOUNTS)
+    refuse(
+      422,
+      "too-many-pairs",
+      "At most " +
+        String(MAX_ROLES_REPOS) +
+        " repositories and " +
+        String(MAX_ROLES_ACCOUNTS) +
+        " accounts",
+    );
+  const out: { repoId: number; accountId: number; role: Role }[] = [];
+  for (const repoId of new Set(repos))
+    for (const accountId of new Set(accounts)) {
+      const role = ReachSql.roleAt(
+        ReachSql.rankOn(context.sql, repoId, accountId, {
+          public: true,
+          direct: true,
+        }),
+      );
+      if (role !== null) out.push({ repoId, accountId, role });
+    }
+  return { roles: out };
 }
 
 /**
@@ -585,6 +622,7 @@ function accept(
 }
 
 export {
+  roles,
   teamsWhich,
   INVITATION_MS,
   accept,

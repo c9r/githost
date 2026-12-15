@@ -190,6 +190,25 @@ const TENANT_FIXTURES = {
     answer: { repos: [personRepoEntry], next: null },
     match: ["repos", "next"],
   } satisfies Fixture<null, Directory.ListReposAnswer>,
+  anInboxAsksWhoCanDoWhat: {
+    name: "an Inbox's settle asks each actor's role on the org's repositories",
+    method: "POST",
+    route: "/reach/roles",
+    path: "/reach/roles",
+    object: tenant("org"),
+    caller: { kind: "service", iss: "repo", purpose: "authorize", for: null },
+    body: {
+      repos: [REPOS.orgRepo],
+      accounts: [ACCOUNTS.member, ACCOUNTS.stranger],
+    },
+    status: 200,
+    answer: {
+      roles: [
+        { repoId: REPOS.orgRepo, accountId: ACCOUNTS.member, role: "read" },
+      ],
+    },
+    match: ["roles"],
+  } satisfies Fixture<Reach.RolesBody, Reach.RolesAnswer>,
   repoResolvesTeamSlugs: {
     name: "Repo resolves code owners' team slugs to ids, leaving out what the org hasn't",
     method: "POST",
