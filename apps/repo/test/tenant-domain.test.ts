@@ -6693,7 +6693,16 @@ describe("a person's agent in their organization, on its own seal", () => {
     const events = { kind: "account", id: mine } as const;
     await ownedBy(mine, A.person);
     await deliver(home, events, [
-      { ...created("agent", "Bot", A.person), accountId: mine, login: "mine" },
+      {
+        type: "account/created",
+        seq: 1,
+        at: 0,
+        accountId: mine,
+        login: "mine",
+        kind: "Bot",
+        ownerId: A.person,
+        name: "mine",
+      },
       grantEvent(2, mine, 0, null),
     ]);
     await ok(org, "PUT", "/reach/base", as("person"), { base: "read" });
