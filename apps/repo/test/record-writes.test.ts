@@ -27,6 +27,9 @@ import * as RecordText from "../src/record/record-text.ts";
 import * as RecordViews from "../src/record/record-views.ts";
 import * as ViewsFile from "../src/record/record-views-file.ts";
 import * as RecordWrites from "../src/record/record-writes.ts";
+import * as PushHooksActor from "../src/pushhooks/pushhooks-actor.ts";
+import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
+import type { HooksService } from "@githost/hooks/client";
 import * as RefsOps from "../src/refs/refs-ops.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type { Answer as CanAnswer } from "../src/repo/can.ts";
@@ -1541,6 +1544,136 @@ describe("record: writes", () => {
 });
 
 // Suggestions commit through the same commit path these fakes serve (commits-ops.ts commitFiles).
+describe("record: a pushed hook's comment on an issue file", () => {
+  it("commits it as the pusher, naming the hook, sets off no pushed hook, and marks the run when a write is refused", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    const out = await withCollab(async (plain) => {
+      const base = withFake(plain, fake);
+      await started(base);
+      const issue = await RecordWrites.openIssue(
+        base,
+        owner(),
+        {
+          project: "",
+          title: "Wrap the header",
+          body: "It overflows.",
+          state: "todo",
+          parent: null,
+          assignees: [],
+          labels: [],
+        },
+        T0 + 2_000,
+      );
+      const number = issue.number ?? 0;
+      const leaf: HooksService = {
+        fetch: async () => ({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ran: true,
+            ms: 3,
+            result: {
+              runs: [
+                {
+                  hook: "say",
+                  outcome: "pass",
+                  ms: 1,
+                  effects: [
+                    { kind: "comment", on: { issue: number }, body: "Noted." },
+                    { kind: "comment", on: { issue: number }, body: "Again." },
+                    { kind: "comment", on: { issue: 9999 }, body: "Lost." },
+                  ],
+                },
+              ],
+              logs: [],
+            },
+          }),
+        }),
+      };
+      const access: Repo.ContextAccess = {
+        ...base,
+        context: { ...base.context, ports: { ...base.context.ports, hooks: leaf } },
+      };
+      const { sql } = access.context;
+      access.context.storage.transactionSync(() =>
+        PushHooksSql.writeRegistration(
+          sql,
+          {
+            ref: "refs/heads/main",
+            registration: {
+              tree: "f".repeat(40),
+              bundle: "e".repeat(40),
+              hooks: [
+                {
+                  module: "register.ts",
+                  name: "say",
+                  event: "pushed",
+                  ref: null,
+                  paths: null,
+                  content: false,
+                  partial: false,
+                  catches: false,
+                },
+              ],
+              builtins: { "keep-comments": null },
+            },
+            code: "export default () => {};",
+          },
+          T0,
+        ),
+      );
+      const queued = (type: string) =>
+        sql
+          .exec<{ payload: string }>("SELECT payload FROM actor_queue WHERE type = ? ORDER BY messageId", type)
+          .toArray()
+          .map((r) => JSON.parse(r.payload) as PushHooksActor.CommentFileMessage);
+      const pushedBefore = queued("pushhooks/pushed").length;
+      const tip = RefsSql.select(sql, "refs/heads/main")?.oid ?? A;
+      await PushHooksActor.receivePushed(access, {
+        type: "pushhooks/pushed",
+        event: "7:refs/heads/main",
+        ref: "refs/heads/main",
+        old: A,
+        new: tip,
+        pusher: { name: "octo", kind: "user", accountId: OWNER, ownerId: null },
+        attempt: 1,
+      });
+      const files = queued("pushhooks/comment-file");
+      // The first as the pusher, who may; the second as a stranger, who may not.
+      const [mine, theirs] = files;
+      if (mine === undefined || theirs === undefined) throw new Error("two file comments queued");
+      await PushHooksActor.receiveCommentFile(access, mine);
+      await PushHooksActor.receiveCommentFile(access, {
+        ...theirs,
+        pusher: { name: "bob", kind: "user", accountId: 9, ownerId: null },
+      });
+      return {
+        files: files.map((f) => [f.hook, f.number, f.path, f.body]),
+        comments: RecordOps.conversation(access, issue.path, "admin").comments.map((c) => c.path),
+        loops: queued("pushhooks/pushed").length - pushedBefore,
+        runs: PushHooksSql.selectRuns(sql, 10, null).map((r) => [r.hook, r.event, r.outcome, r.message]),
+        issue: issue.path,
+      };
+    });
+    const footer = "\n\n<sub>register.ts's hook say, on octo's push</sub>";
+    expect(out.files).toEqual([
+      ["say", expect.any(Number), out.issue, "Noted." + footer],
+      ["say", expect.any(Number), out.issue, "Again." + footer],
+    ]);
+    expect(out.comments).toHaveLength(1);
+    expect(out.loops).toBe(0);
+    expect(out.runs).toEqual([
+      ["say", "pushed", "threw", expect.stringMatching(/^couldn't comment on #9999: not an issue; #\d+: /)],
+    ]);
+  });
+});
+
 describe("pulls: applying suggestions", () => {
   it("splices a suggestion's lines, last first, keeping the final newline, and refuses overlaps", () => {
     const text = "one\ntwo\nthree\nfour\n";
