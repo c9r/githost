@@ -83,6 +83,11 @@ export interface WorkerResources {
   /** Secret names, each `bindings.secret()` in production; locally a var serve fills in. */
   readonly secrets: readonly string[];
   /**
+   * The secrets a deploy can't go without: selfhost refuses an instance missing one. Each is also
+   * in `secrets`.
+   */
+  readonly required: readonly string[];
+  /**
    * Plain vars with their local values: valid for serve and tests as they are (a local origin, an
    * empty key the code refuses at use). An instance's own values replace them in production.
    */
@@ -102,6 +107,7 @@ export const NONE: WorkerResources = {
   ratelimits: [],
   uses: [],
   secrets: [],
+  required: [],
   vars: {},
 };
 
@@ -143,16 +149,34 @@ export function consumer(
 }
 
 /**
+ * A rate limiter's namespace: a fixed one locally, where Miniflare emulates it, and in production
+ * none here. Namespace ids are per account, so an instance's come from its own config, chosen by
+ * selfhost for each instance (two instances in one account mustn't share counters); a production
+ * build without them is refused (config/worker-config.ts).
+ */
+function localNamespace(mode: Mode, local: string): string {
+  return mode === "local" ? local : "";
+}
+
+/**
+ * The local origin: the one serve's, which the dev OAuth clients are registered for. Every
+ * Worker's local PUBLIC_ORIGIN is this; an instance sets its own.
+ */
+export const LOCAL_ORIGIN = "http://localhost:7800";
+
+/**
  * Anonymous callers per IP (an IPv6 client is its /64): GitHub's anonymous limit, counted where
  * the request is served (web's page views, git's anonymous fetches, api's and mcp's calls). One
  * namespace, so every Worker's count is the same count.
  */
-export const ANON_LIMITER: RateLimitResource = {
-  binding: "AnonLimiter",
-  namespaceId: "1001",
-  limit: 60,
-  period: 60,
-};
+export function anonLimiter(mode: Mode): RateLimitResource {
+  return {
+    binding: "AnonLimiter",
+    namespaceId: localNamespace(mode, "1001"),
+    limit: 60,
+    period: 60,
+  };
+}
 
 /**
  * Each presented credential, shed in front of the Durable Objects (program
@@ -166,12 +190,14 @@ export const ANON_LIMITER: RateLimitResource = {
  * AnonLimiter, by IP: only a credential that verifies earns its own bucket, and one auth refuses
  * is charged to its IP. Each front's shed tests include the random-credential case.
  */
-export const CREDENTIAL_LIMITER: RateLimitResource = {
-  binding: "CredentialLimiter",
-  namespaceId: "1002",
-  limit: 50,
-  period: 10,
-};
+export function credentialLimiter(mode: Mode): RateLimitResource {
+  return {
+    binding: "CredentialLimiter",
+    namespaceId: localNamespace(mode, "1002"),
+    limit: 50,
+    period: 10,
+  };
+}
 
 /**
  * The claims every Worker verifies with (program design/secrets.md): public keys only, as vars.

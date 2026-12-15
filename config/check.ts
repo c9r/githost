@@ -19,6 +19,8 @@ import type { WorkerInstance, WorkerResources } from "./resources.ts";
 import {
   PENDING,
   QUEUES,
+  WEB_ONLY,
+  patternMatches,
   WORKERS,
   edgesIn,
   serviceBinding,
@@ -45,6 +47,7 @@ interface Built {
   readonly triggers: readonly {
     readonly type: string;
     readonly name?: string;
+    readonly pattern?: string;
   }[];
 }
 
@@ -102,6 +105,11 @@ function instanceFile(hooks: boolean): string {
       name: `t1-${w.role}`,
       resources: {
         ...r,
+        // Chosen per instance by selfhost; any ids do here.
+        ratelimits: r.ratelimits.map((l) => ({
+          ...l,
+          namespaceId: l.binding === "AnonLimiter" ? "9001" : "9002",
+        })),
         containers: r.containers.map((c) => ({
           ...c,
           name: `t1-${c.name}`,
@@ -246,6 +254,13 @@ for (const c of CASES) {
           Object.keys(b.exports).sort(),
           [...spec.defines].sort(),
         );
+        deepStrictEqual(
+          b.triggers.filter((t) => t.type === "fetch").map((t) => t.pattern),
+          c.mode === "production"
+            ? (spec.apex ?? []).map((p) => `git.example.com${p}`)
+            : [],
+          "its apex routes, on the instance's host, in production only",
+        );
         strictEqual(
           b.env.HookLoader?.type === "worker-loader",
           spec.role === "hooks" && c.hooks,
@@ -317,6 +332,28 @@ for (const c of CASES) {
     });
   });
 }
+
+void it("apex routes can't take web's own pages, and required secrets are declared", () => {
+  for (const w of WORKERS) {
+    for (const p of w.apex ?? []) {
+      ok(/^\/[^/]+/.test(p), `${w.role}: ${p} names no first segment`);
+      for (const page of WEB_ONLY)
+        for (const path of [page, `${page}/`, `${page}?x`])
+          ok(
+            !patternMatches(p, path),
+            `${w.role}'s route ${p} would take ${path}`,
+          );
+    }
+    for (const mode of ["local", "production"] as const) {
+      const r = RESOURCES[w.role](mode);
+      for (const s of r.required)
+        ok(
+          r.secrets.includes(s),
+          `${w.role}: ${s} is required but not a secret`,
+        );
+    }
+  }
+});
 
 void it("a cycle is found, naming the Workers along it", () => {
   const g = new Map<Role, Set<Role>>([
