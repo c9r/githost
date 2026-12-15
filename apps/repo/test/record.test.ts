@@ -526,6 +526,135 @@ describe("record: whom a diff tells", () => {
       ),
     });
 
+  it("tells a column's new and old top card's assignees `next`, under each card's own subject", async () => {
+    const out = await withCollab(async (plain) => {
+      const card = (
+        path: string,
+        state: string,
+        rank: number,
+        who: string,
+        sha: string,
+      ): CodeRecordFile =>
+        issue(path, {
+          front: { state, rank, assignees: [who] },
+          ...(sha === B
+            ? { added_by: commit(B, SECOND, "7+alice@noreply.127.0.0.1") }
+            : {}),
+          changed_by: commit(
+            sha,
+            SECOND,
+            sha === B
+              ? "7+alice@noreply.127.0.0.1"
+              : "13+dave@noreply.127.0.0.1",
+          ),
+        });
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(
+              B,
+              index(
+                B,
+                [
+                  card("issues/a.md", "todo", 1, "bob", B),
+                  card("issues/b.md", "todo", 2, "carol", B),
+                ],
+                "diff",
+              ),
+            ),
+            // Dave moves a to doing: b is todo's top now, and a is doing's.
+            full(
+              C,
+              index(C, [card("issues/a.md", "doing", 1, "bob", C)], "diff"),
+            ),
+          ],
+          [],
+        ),
+        directory,
+      );
+      push(access, ZERO, A, T0);
+      for (let i = 0; i < 3; i += 1) await RecordOps.compute(access, T0 + i);
+      return access.context.sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
+        )
+        .toArray()
+        .map((r) => JSON.parse(r.payload) as { path: string; tell: unknown })
+        .map((p) => [p.path, p.tell]);
+    });
+    expect(out.slice(-2)).toEqual([
+      ["issues/b.md", [{ accountId: 12, reason: "next" }]],
+      ["issues/a.md", [{ accountId: 11, reason: "next" }]],
+    ]);
+  });
+
+  it("tells a closed issue's confirmer (its filer, else its parent's first assignee) goal_closed, a reopen state_change, a column change no one", async () => {
+    const D = "d".repeat(40);
+    const E = "e".repeat(40);
+    const F = "f".repeat(40);
+    const out = await withCollab(async (plain) => {
+      const by = (sha: string, who: string) => commit(sha, SECOND, who);
+      const DAVE = "13+dave@noreply.127.0.0.1";
+      // Filed by Alice (7), assigned to Dave (13): Alice confirms.
+      const wrap = (state: string, sha: string): CodeRecordFile =>
+        issue("issues/wrap.md", {
+          front: { state, assignees: ["dave"] },
+          ...(sha === B
+            ? { added_by: by(B, "7+alice@noreply.127.0.0.1") }
+            : {}),
+          changed_by: by(sha, DAVE),
+        });
+      // Filed by Dave for himself, under an epic Erin (14) holds: Erin confirms.
+      const own = (state: string, sha: string): CodeRecordFile =>
+        issue("issues/own.md", {
+          front: { state, assignees: ["dave"], parent: "epic.md" },
+          ...(sha === B ? { added_by: by(B, DAVE) } : {}),
+          changed_by: by(sha, DAVE),
+        });
+      const epic = issue("issues/epic.md", {
+        front: { state: "doing", assignees: ["erin"] },
+        added_by: by(B, "14+erin@noreply.127.0.0.1"),
+        changed_by: by(B, "14+erin@noreply.127.0.0.1"),
+      });
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(B, index(B, [epic, wrap("todo", B), own("todo", B)], "diff")),
+            full(C, index(C, [wrap("doing", C)], "diff")),
+            full(D, index(D, [wrap("done", D), own("done", D)], "diff")),
+            full(E, index(E, [wrap("doing", E)], "diff")),
+            full(F, index(F, [], "diff")),
+          ],
+          [],
+        ),
+        directory,
+      );
+      push(access, ZERO, A, T0);
+      for (let i = 0; i < 5; i += 1) await RecordOps.compute(access, T0 + i);
+      return access.context.sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
+        )
+        .toArray()
+        .map((r) => JSON.parse(r.payload) as { path?: string; tell: unknown })
+        .map((p) => p.tell);
+    });
+    expect(out.slice(-3)).toEqual([
+      [{ accountId: 7, reason: "goal_closed" }],
+      [{ accountId: 14, reason: "goal_closed" }],
+      [{ accountId: 7, reason: "state_change" }],
+    ]);
+    // todo → doing (C) told no one: a column change is `next`'s.
+    expect(out).not.toContainEqual([
+      { accountId: 7, reason: "state_change" },
+      expect.anything(),
+    ]);
+  });
+
   it("tells whom an issue file newly names (an edit only whom it adds), its new assignees, and a comment's issue's people", async () => {
     const out = await withCollab(async (plain) => {
       const wrap = (body: string, at: number, sha: string): CodeRecordFile =>
