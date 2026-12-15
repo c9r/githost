@@ -28,7 +28,11 @@ export type PacksClaim = Packs;
 
 /** The grant's lists, in the body beside the seal. */
 export interface GrantScope {
-  /** Prefixes the call may read: the repository's own, a fork's ancestors', a search page's. */
+  /**
+   * Prefixes the call may read, each a bare storage key (`r7`, never `r7/`): the repository's own, the
+   * prefix of every key in `keys` (a fork's borrowed packs live under its ancestors'), and a search
+   * page's repositories. Deduplicated, in a fixed order, so the digest is stable.
+   */
   read: string[];
   /** The repository's live packs, oldest first: what the engine serves from. */
   keys: string[];
