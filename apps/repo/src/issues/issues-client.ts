@@ -250,9 +250,9 @@ async function commentOn(
   repoId: number,
   number: number,
   comment: { readonly body: string } & Mentions & {
-    /** How mentioned agents hear it: account id to "now" or "send" (judged by the Repo). */
-    readonly reach?: { readonly [accountId: string]: Issues.ReachChoice };
-  },
+      /** How mentioned agents hear it: account id to "now" or "send" (judged by the Repo). */
+      readonly reach?: { readonly [accountId: string]: Issues.ReachChoice };
+    },
 ): Promise<Issues.CommentVal> {
   return (
     await callRepo(
@@ -282,6 +282,42 @@ async function listTimeline(
         query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
     )
   ).json<Repo.Page<Issues.TimelineItem>>();
+}
+
+/** `GET /issues/comments`: a page of the repository's comments, oldest first. */
+async function listRepoComments(
+  access: CollabAccess,
+  repoId: number,
+  page: Repo.PageParams = {},
+): Promise<Repo.Page<Issues.CommentVal>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/issues/comments" +
+        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
+    )
+  ).json<Repo.Page<Issues.CommentVal>>();
+}
+
+/** `GET /issues/:n/events`: a page of an issue's events, oldest first. */
+async function listEvents(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  page: Repo.PageParams = {},
+): Promise<Repo.Page<Issues.EventVal>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      issuePath(number) +
+        "/events" +
+        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
+    )
+  ).json<Repo.Page<Issues.EventVal>>();
 }
 
 /** `GET /issues/comments/:id`. */
@@ -449,6 +485,28 @@ async function readLists(
   ).json<Issues.Lists>();
 }
 
+/** `GET /labels/:name`: a label by its name. */
+async function getLabel(
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+): Promise<Issues.LabelVal> {
+  return (
+    await callRepo(access, repoId, "GET", "/labels/" + seg(name))
+  ).json<Issues.LabelVal>();
+}
+
+/** `GET /milestones/:n`: a milestone by its number. */
+async function getMilestone(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+): Promise<Issues.MilestoneVal> {
+  return (
+    await callRepo(access, repoId, "GET", "/milestones/" + seg(number))
+  ).json<Issues.MilestoneVal>();
+}
+
 /** `PUT /labels/:name`: create, or edit (rename with `newName`). */
 async function saveLabel(
   access: CollabAccess,
@@ -584,6 +642,10 @@ export {
   listLastComments,
   commentOn,
   listTimeline,
+  listRepoComments,
+  listEvents,
+  getLabel,
+  getMilestone,
   getComment,
   editComment,
   deleteComment,

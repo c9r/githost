@@ -8,13 +8,6 @@
 // A page whose gaps are all closed goes to design-head for review.
 
 export const GAPS = {
-  "code-search": {
-    missing: "commit search in one repository (code search is served)",
-    meanwhile:
-      "a repository's Commits search shows no results and says it isn't available yet",
-    closes:
-      "plat-pack (repo's commit index over the engine's log, beside code search)",
-  },
   "ci-live": {
     missing:
       "a runner that uploads a running job's log in live parts (the server takes them: api's POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq, and GET …/actions/jobs/:id/logs/live pages them)",
@@ -54,13 +47,6 @@ export const GAPS = {
       "main's checks in git fetch and push, imports, forks, releases, CI, limits and sheds, and rest's repository routes, not all located (tests/parity/git.ts)",
     meanwhile: "the switch waits",
     closes: "rev-git (the inventory), each missing row's owner (its check)",
-  },
-  "parity-backup": {
-    missing:
-      "the routes scripts/backup.ts calls that the system doesn't serve: a repository's export and restore, and the accounts half (tests/parity/backup.ts)",
-    meanwhile:
-      "a system instance can't be backed up or restored end to end; the switch waits",
-    closes: "each missing row's owner (its check), plat-record (the inventory)",
   },
 } as const satisfies Record<
   string,

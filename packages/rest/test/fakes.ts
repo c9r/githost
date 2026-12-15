@@ -555,6 +555,44 @@ const READABLE: ReadonlyMap<number, Directory.RepoEntry> = new Map([
   [BLANK, entry(BLANK, "blank", HUBBER, "hubber", "private")],
 ]);
 
+/** Each merged search read's URL, in order: what a test's search asked. */
+export const READS_ASKED: URL[] = [];
+
+/** An issue or pull request as repo's reviews read lists it (the fields search shapes). */
+const review = (
+  repoId: number,
+  number: number,
+  kind: "issue" | "pull",
+  title: string,
+  authorId: number,
+  day: number,
+  comments: number,
+) => ({
+  repoId,
+  number,
+  kind,
+  state: kind === "pull" ? "merged" : "open",
+  title,
+  authorId,
+  involved: [],
+  labels: [{ name: "bug", color: "d73a4a" }],
+  createdAt: Date.UTC(2026, 0, day),
+  updatedAt: Date.UTC(2026, 0, day + 1),
+  closedAt: kind === "pull" ? Date.UTC(2026, 0, day + 1) : null,
+  mergedAt: kind === "pull" ? Date.UTC(2026, 0, day + 1) : null,
+  comments,
+  pull: kind === "pull" ? { draft: false } : null,
+  queue: null,
+  role: "read",
+  waitingSince: null,
+});
+
+/** The reviews a search reads, newest update first: hubber/web's issue by Mona, its pull by her agent. */
+export const REVIEWS = [
+  review(WEB, 7, "pull", "Wrap the header", AGENT, 9, 1),
+  review(WEB, 3, "issue", "The header overflows", MONA, 2, 4),
+];
+
 /**
  * repo's merged reads for Mona: her orgs' repositories and a public one, two pages; and which
  * repositories she reads, by id.
@@ -577,6 +615,27 @@ function readsHandler(
         : [{ asked: repo.ownerLogin + "/" + repo.name, repo }];
     });
     return { found } satisfies ReadableAnswer;
+  }
+  if (method === "GET" && url.pathname === "/reads/search") {
+    READS_ASKED.push(url);
+    // Three matches: two of hubber's and octo-org's private docs; counted.
+    return {
+      repos: [
+        entry(WEB, "web", HUBBER, "hubber", "public"),
+        entry(DOCS, "docs", ORG, "octo-org", "private", "admin"),
+        entry(BLANK, "blank", HUBBER, "hubber", "public"),
+      ].slice(0, Number(url.searchParams.get("limit") ?? "30")),
+      cursor: null,
+      total: { count: 3, capped: false },
+    };
+  }
+  if (method === "GET" && url.pathname === "/reads/reviews") {
+    READS_ASKED.push(url);
+    return {
+      reviews: REVIEWS.slice(0, Number(url.searchParams.get("limit") ?? "30")),
+      cursor: null,
+      total: { count: REVIEWS.length, capped: false },
+    };
   }
   if (method !== "GET" || url.pathname !== "/reads/repos") throw notFound();
   const cursor = url.searchParams.get("cursor");
@@ -917,6 +976,57 @@ function ci(
       createdAt: 0,
       updatedAt: 0,
     };
+  // Every rule as a reader sees them: `release/*`, its reviews bypassed by team 7; actors when
+  // asked (?actors=1 is the caller's; the fake's caller may change the rules).
+  if (method === "GET" && path === "/rules")
+    return {
+      rules: [
+        {
+          pattern: "refs/heads/release/*",
+          rule: {
+            reviews: {
+              count: 1,
+              dismissStale: false,
+              lastPush: false,
+              codeOwners: false,
+            },
+            checks: { strict: true, contexts: ["ci", "lint"], runner: ["ci"] },
+            enforceAdmins: false,
+            linearHistory: false,
+            forcePushes: false,
+            deletions: false,
+            lock: false,
+            conversationResolution: false,
+            bypass: [MONA],
+            bypassTeams: [{ id: 7, slug: "core" }],
+            mergeQueue: null,
+          },
+          migrated: false,
+          updatedBy: MONA,
+          updatedAt: 0,
+        },
+      ],
+      actors: asked["actors"] === "1",
+    };
+  // Branches: main, and release/1 (covered by release/*); `gone` isn't one.
+  if (method === "GET" && path === "/refs/branches") {
+    const all = [
+      { name: "main", oid: "a".repeat(40), protected: false },
+      { name: "release/1", oid: "b".repeat(40), protected: true },
+    ];
+    const name = asked["name"];
+    if (typeof name === "string") {
+      const one = all.find((b) => b.name === name);
+      if (one === undefined) throw notFound();
+      return one;
+    }
+    const page = Number(asked["page"] ?? 1);
+    const per = Number(asked["per_page"] ?? 100);
+    return {
+      items: all.slice((page - 1) * per, page * per),
+      total: all.length,
+    };
+  }
   if (path.startsWith("/protection/")) {
     const pattern = decodeURIComponent(path.slice("/protection/".length));
     if (pattern === "unprotected") throw notFound();
@@ -1087,7 +1197,10 @@ function collabHandler(calls: CollabCall[]): Handler {
       };
     if (method === "POST" && /^\/refs\/kept\/\d+\/restore$/.test(url.pathname))
       return { ref: asked["ref"], oid: "c".repeat(40) };
-    const ciAnswer = ci(method, url.pathname, asked);
+    const ciAnswer = ci(method, url.pathname, {
+      ...Object.fromEntries(url.searchParams),
+      ...asked,
+    });
     if (ciAnswer !== undefined) return ciAnswer;
     const pull = COLLAB_FIXTURES.anAgentOpensAPull.answer;
     // A repository's refs by prefix: every repository's `patch` branch is at f…f; no other branch.

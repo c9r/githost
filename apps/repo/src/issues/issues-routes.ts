@@ -181,6 +181,24 @@ const ISSUES_ROUTES: readonly Route[] = [
   {
     aspect: "issues",
     method: "GET",
+    path: "/issues/comments",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A page of the repository's live comments on every issue and pull request, oldest first (cursor, limit): GitHub's repository comment list (issues:read).",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number(\\d+)/events",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A page of an issue's events, oldest first (cursor, limit); its comments aren't events.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
     path: "/issues/comments/:commentId(\\d+)",
     accepts: read,
     subrequests: 1,
@@ -264,6 +282,14 @@ const ISSUES_ROUTES: readonly Route[] = [
   },
   {
     aspect: "issues",
+    method: "GET",
+    path: "/labels/:name",
+    accepts: read,
+    subrequests: 1,
+    summary: "A live label by its name; 404 for none.",
+  },
+  {
+    aspect: "issues",
     method: "PUT",
     path: "/labels/:name",
     accepts: write,
@@ -288,6 +314,15 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "A page of milestones with their open and closed counts: state, cursor, limit. With `q`, the picker instead (Issues.Picker): open milestones whose title contains it, soonest due first, the first `limit` and the total.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/milestones/:number(\\d+)",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A live milestone by its number, with its open and closed counts; 404 for none.",
   },
   {
     aspect: "issues",

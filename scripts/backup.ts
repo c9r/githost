@@ -64,6 +64,8 @@ export interface Contents {
   tables: Record<string, { rows: number; sha256: string }>;
   objects: ObjectEntry[];
   gone?: string[];
+  /** grants.json's sha256: the repository's direct grants and team grants, by login and slug. */
+  grants?: { sha256: string };
   complete?: boolean;
   seconds?: number;
 }
@@ -194,6 +196,79 @@ export function client(base: string, token: string): Client {
 }
 
 const repoPath = (full: string) => `/api/repos/${encodeURIComponent(full)}`;
+
+/** `owner/name` split; a bare name is the acceptance organization's, as main's POST /api/repos defaulted it. */
+function ownerAndName(full: string): { owner: string; name: string } {
+  const [owner = "", name = ""] = full.includes("/")
+    ? full.split("/")
+    : ["acceptance", full];
+  if (owner === "" || name === "")
+    throw new Error(`${full}: a repository is named owner/name`);
+  return { owner, name };
+}
+
+/** GitHub's REST path of a repository. */
+const v3Path = ({ owner, name }: { owner: string; name: string }) =>
+  `/api/v3/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+
+/**
+ * A repository's grants as grants.json holds them. They're the owner's Tenant's, not the
+ * repository's own tables, so the snapshot doesn't carry them: they're read by login and slug.
+ */
+export interface Grants {
+  collaborators: {
+    login: string;
+    role: string;
+    refs: string[] | null;
+    paths: string[] | null;
+  }[];
+  teams: { slug: string; role: string }[];
+}
+
+/** GitHub's team `permission` back to the role it names. */
+const TEAM_ROLE: Readonly<Record<string, string>> = {
+  pull: "read",
+  triage: "triage",
+  push: "write",
+  maintain: "maintain",
+  admin: "admin",
+};
+
+/** The repository's direct grants (people and agents) and its teams' grants, from GitHub's reads. */
+async function exportGrants(c: Client, full: string): Promise<Grants> {
+  const at = v3Path(ownerAndName(full));
+  const grants: Grants = { collaborators: [], teams: [] };
+  for await (const page of pages<{
+    login: string;
+    ref_patterns: string[] | null;
+    paths: string[] | null;
+    sources: { kind: string; role_name: string }[];
+  }>(c, `${at}/collaborators?affiliation=direct&per_page=100`))
+    for (const p of page) {
+      // The direct grant's own role: a team's or the org's isn't this grant's to restore.
+      const direct = p.sources.find((x) => x.kind === "direct");
+      if (direct !== undefined)
+        grants.collaborators.push({
+          login: p.login,
+          role: direct.role_name,
+          refs: p.ref_patterns,
+          paths: p.paths,
+        });
+    }
+  for await (const page of pages<{ slug: string; permission: string }>(
+    c,
+    `${at}/teams?per_page=100`,
+  ))
+    for (const t of page) {
+      const role = TEAM_ROLE[t.permission];
+      if (role === undefined)
+        throw new Error(
+          `${full}: team ${t.slug}'s permission ${t.permission} isn't one this tool knows`,
+        );
+      grants.teams.push({ slug: t.slug, role });
+    }
+  return grants;
+}
 /** Where an object of the export lies in the directory: its path without the storage key. */
 const localPath = (p: string) =>
   join("objects", ...p.replace("{key}/", "").split("/"));
@@ -271,6 +346,12 @@ export async function exportRepo(
         cursor = page.cursor ?? "";
       } while (cursor !== "");
     }
+    const grantsFile = join(dir, "grants.json");
+    writeFileSync(
+      grantsFile,
+      JSON.stringify(await exportGrants(c, full), null, 2) + "\n",
+    );
+    contents.grants = { sha256: await sha256File(grantsFile) };
   } finally {
     await c
       .req("DELETE", `${api}/export/${m.id}`, { ok: [204, 404] })
@@ -333,6 +414,12 @@ export async function verifyExport(dir: string): Promise<string[]> {
     else if ((await sha256File(f)) !== v.sha256)
       problems.push(`${f} has changed`);
   }
+  if (contents.grants !== undefined) {
+    const f = join(dir, "grants.json");
+    if (!existsSync(f)) problems.push(`missing ${f}`);
+    else if ((await sha256File(f)) !== contents.grants.sha256)
+      problems.push(`${f} has changed`);
+  }
   for (const o of contents.objects) {
     const f = join(dir, localPath(o.path));
     if (!existsSync(f)) problems.push(`missing ${f}`);
@@ -355,16 +442,35 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
   const contents = JSON.parse(
     readFileSync(join(dir, "contents.json"), "utf8"),
   ) as Contents;
-  const api = repoPath(full);
-  const exists = await c.req("GET", api, { ok: [200, 404] });
+  const { owner, name } = ownerAndName(full);
+  const api = repoPath(owner + "/" + name);
+  // As GitHub's REST: 404 both when it doesn't exist and when the caller can't read it.
+  const exists = await c.req("GET", v3Path({ owner, name }), {
+    ok: [200, 404],
+  });
+  await exists.arrayBuffer();
   if (exists.status === 404) {
-    const [owner = "", name] = full.includes("/")
-      ? full.split("/")
-      : ["", full];
-    await c.json("POST", "/api/repos", {
-      body: { name, ...(owner !== "" ? { owner } : {}) },
-    });
-  } else await exists.arrayBuffer();
+    // Made empty, as GitHub makes one: the caller's own, or an organization's it may create in.
+    // Nobody makes a repository in another person's namespace; that person restores their own.
+    const me = await c.json<{ login: string }>("GET", "/api/v3/user");
+    const mine = me.login.toLowerCase() === owner.toLowerCase();
+    await c
+      .json(
+        "POST",
+        mine
+          ? "/api/v3/user/repos"
+          : `/api/v3/orgs/${encodeURIComponent(owner)}/repos`,
+        { body: { name } },
+      )
+      .catch((e: unknown) => {
+        throw new Error(
+          `${full} can't be made by ${me.login}: ${e instanceof Error ? e.message : String(e)}` +
+            (mine
+              ? ""
+              : `. A repository is made by its owner, or in an organization by its members; if ${owner} is a person, they restore it themselves.`),
+        );
+      });
+  }
   const { id } = await c.json<{ id: string }>("POST", `${api}/restore`, {
     body: { manifest: m },
   });
@@ -513,29 +619,34 @@ export async function exportAccounts(c: Client, file: string): Promise<number> {
       }
       if (a.type === "Organization") {
         const org = `/api/orgs/${encodeURIComponent(a.login)}`;
-        a.members = [];
-        for (let after = ""; ;) {
-          const ms = await c.json<Member[]>(
-            "GET",
-            `${org}/members?limit=500&after=${encodeURIComponent(after)}`,
-          );
-          a.members.push(...ms);
-          const last = ms.at(-1);
-          if (ms.length < 500 || last === undefined) break;
-          after = last.login;
-        }
+        // Every page, `after` the last row's key, until one comes back empty: a page can be
+        // shorter than asked (100 at most) with more to come.
+        const all = async <T>(path: string, key: (t: T) => string) => {
+          const rows: T[] = [];
+          for (let after = ""; ;) {
+            const page = await c.json<T[]>(
+              "GET",
+              `${path}?limit=100&after=${encodeURIComponent(after)}`,
+            );
+            const last = page.at(-1);
+            if (last === undefined) return rows;
+            rows.push(...page);
+            after = key(last);
+          }
+        };
+        a.members = await all<Member>(`${org}/members`, (m) => m.login);
         a.teams = [];
-        for (const t of await c.json<{ slug: string; name: string }[]>(
-          "GET",
+        for (const t of await all<{ slug: string; name: string }>(
           `${org}/teams`,
+          (t) => t.slug,
         ))
           a.teams.push({
             slug: t.slug,
             name: t.name,
             members: (
-              await c.json<{ login: string }[]>(
-                "GET",
+              await all<{ login: string }>(
                 `${org}/teams/${encodeURIComponent(t.slug)}/members`,
+                (m) => m.login,
               )
             ).map((m) => m.login),
           });
@@ -824,41 +935,48 @@ export async function regrant(
   };
   const textOrNull = (r: ExportRow, k: string): string | null =>
     (r[k] ?? null) === null ? null : text(r, k);
-  const api = repoPath(full);
-  for (const r of rows("collaborators")) {
-    const g = {
-      login: text(r, "login"),
-      role: text(r, "role"),
-      refs: textOrNull(r, "refs"),
-    };
+  const where = ownerAndName(full);
+  const at = where.owner + "/" + where.name;
+  const api = repoPath(at);
+  // grants.json, as this tool writes it now; an export from main held them as its tables.
+  const file = join(dir, "grants.json");
+  const grants: Grants = existsSync(file)
+    ? (JSON.parse(readFileSync(file, "utf8")) as Grants)
+    : {
+        collaborators: rows("collaborators").map((r) => {
+          const refs = textOrNull(r, "refs");
+          return {
+            login: text(r, "login"),
+            role: text(r, "role"),
+            refs:
+              refs !== null && refs !== ""
+                ? (JSON.parse(refs) as string[])
+                : null,
+            paths: null,
+          };
+        }),
+        teams: rows("team_grants").map((r) => ({
+          slug: text(r, "slug"),
+          role: text(r, "role"),
+        })),
+      };
+  const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  for (const g of grants.collaborators)
     await c
       .json(
         "PUT",
-        `/api/admin/repos/${encodeURIComponent(full)}/grants/${encodeURIComponent(g.login)}`,
-        {
-          body: {
-            role: g.role,
-            refs:
-              g.refs !== null && g.refs !== ""
-                ? (JSON.parse(g.refs) as unknown)
-                : null,
-          },
-        },
+        `/api/admin/repos/${encodeURIComponent(at)}/grants/${encodeURIComponent(g.login)}`,
+        { body: { role: g.role, refs: g.refs, paths: g.paths } },
       )
       .catch((e: unknown) =>
-        failed.push({ grant: g.login, error: (e as Error).message }),
+        failed.push({ grant: g.login, error: message(e) }),
       );
-  }
-  for (const r of rows("team_grants")) {
-    const g = { slug: text(r, "slug"), role: text(r, "role") };
+  for (const g of grants.teams)
     await c
       .json("PUT", `${api}/teams/${encodeURIComponent(g.slug)}`, {
         body: { role: g.role },
       })
-      .catch((e: unknown) =>
-        failed.push({ team: g.slug, error: (e as Error).message }),
-      );
-  }
+      .catch((e: unknown) => failed.push({ team: g.slug, error: message(e) }));
   return failed;
 }
 
