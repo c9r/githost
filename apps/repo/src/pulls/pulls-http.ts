@@ -120,7 +120,11 @@ async function routePulls(
       const acting = await writer(access, "pulls:write");
       // A head in another repository must be in this one's fork network: the head says so (1).
       if (parsed.create.head.repoId !== repoId)
-        await ForksOps.headKeys(access.context, parsed.create.head.repoId);
+        await ForksOps.headKeys(
+          access.context,
+          parsed.create.head.repoId,
+          parsed.create.head.ref,
+        );
       const open = {
         ...parsed,
         teamMentions: await NotifyTeams.expand(access.context, parsed.teams),

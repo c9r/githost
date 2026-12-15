@@ -3,12 +3,54 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/forks/0001-forks.sql";
+import migration0002 from "../../migrations/forks/0002-outgoing.sql";
 import type * as Repo from "../repo/repo.ts";
 import type * as Forks from "./forks.ts";
 
 const forksMigrations: readonly Migration[] = [
   { aspect: "forks", version: 1, name: "forks", sql: migration0001 },
+  { aspect: "forks", version: 2, name: "outgoing", sql: migration0002 },
 ];
+
+/** Base `base` has pulls from branch `ref` here. */
+function trackOutgoing(sql: SqlStorage, ref: string, base: number): void {
+  sql.exec(
+    "INSERT OR IGNORE INTO fork_outgoing (head_ref, base_repo_id) VALUES (?, ?)",
+    ref,
+    base,
+  );
+}
+
+const hasOutgoing = (sql: SqlStorage, ref: string): boolean =>
+  sql
+    .exec("SELECT 1 FROM fork_outgoing WHERE head_ref = ? LIMIT 1", ref)
+    .toArray().length > 0;
+
+/** The bases with pulls from `ref`, after base id `after`, at most `limit`: one range of the key. */
+function selectOutgoing(
+  sql: SqlStorage,
+  ref: string,
+  after: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ base: number }>(
+      "SELECT base_repo_id AS base FROM fork_outgoing WHERE head_ref = ? AND base_repo_id > ? ORDER BY base_repo_id LIMIT ?",
+      ref,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.base);
+}
+
+function dropOutgoing(sql: SqlStorage, ref: string, base: number): void {
+  sql.exec(
+    "DELETE FROM fork_outgoing WHERE head_ref = ? AND base_repo_id = ?",
+    ref,
+    base,
+  );
+}
 
 /** The network this repository is in, or undefined before it has a parent or a fork. */
 function selectNetwork(sql: SqlStorage): number | undefined {
@@ -101,6 +143,10 @@ function parseCursor(raw: string): ForksCursor | undefined {
 
 export type { ForksCursor as Cursor };
 export {
+  dropOutgoing,
+  hasOutgoing,
+  selectOutgoing,
+  trackOutgoing,
   forksMigrations as migrations,
   hasFork,
   insertFork,

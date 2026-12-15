@@ -41,7 +41,16 @@ const FORKS_ROUTES: readonly Route[] = [
     accepts: [FORK],
     subrequests: 0,
     summary:
-      "In a pull's head repository, for its base's read ({base, networkId} → {keys}): its live pack keys, for one grant over both (forks.md, fork reads). 403 when it isn't in that network. Checked on every loan, never cached.",
+      "In a pull's head repository, for its base's read ({base, networkId, track?} → {keys}): its live pack keys, for one grant over both (forks.md, fork reads). 403 when it isn't in that network. Checked on every loan, never cached. `track`: a branch the base opens a pull from; its pushes then tell the base (forks/sync-outgoing).",
+  },
+  {
+    aspect: "forks",
+    method: "POST",
+    path: "/forks/synchronized",
+    accepts: [FORK],
+    subrequests: 0,
+    summary:
+      "In a base, from a head repository whose branch moved ({head, ref, before, after, forced, by} → {open}): each open pull that branch heads here follows it, as a push here would (the outdate and the compute queued). `open` 0 tells the head to forget this base.",
   },
   {
     aspect: "forks",

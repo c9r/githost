@@ -12,13 +12,23 @@ interface ForksPort {
   ): Promise<Forks.RefsPage | "gone">;
   /**
    * The head's live pack keys, lent to `baseRepoId` for one call's grant (the head's `forks/lend`):
-   * "refused" when the head isn't in network `networkId` (or isn't live).
+   * "refused" when the head isn't in network `networkId` (or isn't live). `track`: a branch the
+   * base is opening a pull from, which the head records so its pushes tell the base.
    */
   lend(
     headRepoId: number,
     baseRepoId: number,
     networkId: number,
+    track: string | null,
   ): Promise<readonly string[] | "refused">;
+  /**
+   * Tell base `baseRepoId` that branch `body.ref` here moved (its `forks/synchronized`): how many
+   * of its open pulls it heads, or "gone" once the base isn't live.
+   */
+  synchronized(
+    baseRepoId: number,
+    body: Forks.Synchronized,
+  ): Promise<Forks.SynchronizedAnswer | "gone">;
   /** `holder` borrows `keys` (≤ MAX_LEDGER_KEYS) in network `networkId`. */
   borrow(
     networkId: number,

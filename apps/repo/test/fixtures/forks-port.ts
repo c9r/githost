@@ -6,6 +6,7 @@ import type * as ForksPort from "../../src/forks/forks-port.ts";
 const unusedForks: ForksPort.Port = {
   refsPage: () => Promise.reject(new Error("no fork network in this test")),
   lend: () => Promise.reject(new Error("no fork network in this test")),
+  synchronized: () => Promise.reject(new Error("no fork network in this test")),
   borrow: () => Promise.reject(new Error("no fork network in this test")),
   release: () => Promise.reject(new Error("no fork network in this test")),
 };
