@@ -4,6 +4,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/directory/0001-directory.sql";
 import migration0002 from "../../../migrations/directory/0002-order.sql";
 import migration0003 from "../../../migrations/directory/0003-facts.sql";
+import migration0004 from "../../../migrations/directory/0004-counts.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Directory from "./directory.ts";
@@ -12,6 +13,7 @@ const directoryMigrations: readonly Migration[] = [
   { aspect: "directory", version: 1, name: "directory", sql: migration0001 },
   { aspect: "directory", version: 2, name: "order", sql: migration0002 },
   { aspect: "directory", version: 3, name: "facts", sql: migration0003 },
+  { aspect: "directory", version: 4, name: "counts", sql: migration0004 },
 ];
 
 /** A repository as stored: the entry without its owner's login, which accounts or the reader resolves. */
@@ -323,6 +325,21 @@ function selectAccounts(sql: SqlStorage, ids: readonly number[]): AccountRow[] {
     .toArray();
 }
 
+/** An owner's repository counts here (triggers keep them); zeros when it has none. */
+function selectRepoCounts(
+  sql: SqlStorage,
+  ownerId: number,
+): { readonly total: number; readonly public: number } {
+  return (
+    sql
+      .exec<{ readonly total: number; readonly public: number }>(
+        "SELECT total, public FROM repo_counts WHERE owner_id = ?",
+        ownerId,
+      )
+      .toArray()[0] ?? { total: 0, public: 0 }
+  );
+}
+
 /** The agents `ownerId` owns that this Tenant holds, by id, at most `limit`. */
 function selectAgentsOf(
   sql: SqlStorage,
@@ -367,4 +384,5 @@ export {
   selectAccount,
   selectAccounts,
   selectAgentsOf,
+  selectRepoCounts,
 };

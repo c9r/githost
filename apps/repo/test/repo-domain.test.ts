@@ -17,6 +17,7 @@ import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import * as PacksActor from "../src/packs/packs-actor.ts";
 import { enginePacks } from "./fixtures/engine-fake.ts";
+import { NO_RUNNER } from "./fixtures/runner-fake.ts";
 
 const OWNER = 11;
 const OTHER = 22;
@@ -50,6 +51,7 @@ function fakes(
     packCalls,
     sent,
     ports: {
+      runner: NO_RUNNER,
       tenant: {
         role: async (_t, q) => {
           calls.push(`role ${String(q.accountId)}`);
@@ -73,6 +75,7 @@ function fakes(
               }
             : { ok: true, reservationId: "res-1" };
         },
+        admitCi: () => Promise.resolve({ ok: true as const }),
         settle: async (_t, s) => {
           calls.push(`settle ${s.id}`);
         },

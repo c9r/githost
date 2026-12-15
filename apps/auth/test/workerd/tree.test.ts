@@ -347,3 +347,47 @@ describe("an organization's agent", () => {
     ).toBe(202);
   });
 });
+
+describe("an organization's agents, by creator", () => {
+  it("are listed to the organization's members, and to the member who made them by creator", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    for (const account of ["org", "stranger"] as const)
+      expect((await construct(account)).status).toBe(201);
+    const made = await call(stubOf("org"), "person", "POST", "/agents", {
+      name: "deployer",
+      displayName: null,
+      budget: null,
+      grant: null,
+    });
+    expect(made.status).toBe(201);
+
+    const own = await call(
+      stubOf("org"),
+      "person",
+      "GET",
+      "/agents?creator=" + String(ACCOUNTS.person),
+    );
+    expect(own.status).toBe(200);
+    expect(field(own.body, "total")).toBe(1);
+    const agents = field(own.body, "agents");
+    expect(Array.isArray(agents) ? agents.length : 0).toBe(1);
+
+    // A member reads the whole list; someone who isn't one reads neither it nor a creator's.
+    expect((await call(stubOf("org"), "person", "GET", "/agents")).status).toBe(
+      200,
+    );
+    expect(
+      (await call(stubOf("org"), "stranger", "GET", "/agents")).status,
+    ).toBe(403);
+    expect(
+      (
+        await call(
+          stubOf("org"),
+          "stranger",
+          "GET",
+          "/agents?creator=" + String(ACCOUNTS.person),
+        )
+      ).status,
+    ).toBe(403);
+  });
+});

@@ -32,6 +32,7 @@ import { isInt, isObject, isStr } from "../src/tenant/tenant-parse.ts";
 import { acting, OWNER, PERSON, T0 } from "./fixtures/collab-world.ts";
 import { repo } from "./fixtures/repo-values.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
+import { NO_RUNNER } from "./fixtures/runner-fake.ts";
 
 /** One delivery either port was sent: whose (a Tenant or an Inbox), and the batch. */
 interface Sent {
@@ -85,9 +86,11 @@ async function withRepo<T>(
         entity: repo,
         activeStream: undefined,
         ports: {
+          runner: NO_RUNNER,
           tenant: {
             role: () => Promise.reject(new Error("unused")),
             reserve: () => Promise.reject(new Error("unused")),
+            admitCi: () => Promise.resolve({ ok: true as const }),
             settle: () => Promise.reject(new Error("unused")),
             unlist: () => Promise.reject(new Error("unused")),
             teamIds: () => Promise.reject(new Error("unused")),

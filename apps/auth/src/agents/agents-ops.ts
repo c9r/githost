@@ -255,6 +255,7 @@ async function getTree(access: Account.ContextAccess): Promise<Agents.Tree> {
     accountId: entity.accountId,
     creatorId: tree.creatorId,
     chain: tree.chain,
+    ownerId: entity.ownerId,
     retiredAt: entity.retiredAt,
     // A revocation running through its children; retirement's and stops come with their sagas.
     cascade: cascadeOf(context.sql, entity.retiredAt),
@@ -562,44 +563,90 @@ async function makeOwned(
   return { agent: keyOf(context.entity, made ?? held), token };
 }
 
-/** The owner itself, or a front acting on it, may list and resolve its agents. */
-function requireOwnerReader(access: Account.ContextAccess): void {
-  if (!AccountOps.isSelf(access)) throw forbidden();
+/**
+ * Who may list the owner's agents: the owner itself (or a front acting on it), and at an
+ * organization any of its members, as its Tenant says (1).
+ */
+async function requireOwnerReader(
+  access: Account.ContextAccess,
+): Promise<void> {
+  if (AccountOps.isSelf(access)) return;
+  const { context } = access;
+  const principal = AccountOps.principalOf(access);
+  if (
+    context.entity.type !== "Organization" ||
+    principal === undefined ||
+    principal.kind !== "user"
+  )
+    throw forbidden();
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "members",
+    aud: ["repo"],
+    acting: { for: principal.id },
+    rid: access.rid,
+  });
+  const which = await TenantClient.membersWhich(
+    { TenantDomain: context.env.TenantDomain, token },
+    { tenantId: context.entity.accountId },
+    { ids: [principal.id] },
+  );
+  if (!which.members.includes(principal.id)) throw forbidden();
 }
 
 /** GET /agents?after=&limit=: a page of the owner's agents by name. */
-function listAgents(
+async function listAgents(
   access: Account.ContextAccess,
   params: URLSearchParams,
-): Agents.Page {
-  requireOwnerReader(access);
+): Promise<Agents.Page> {
+  // ?creator= narrows the page to the agents one account made: the owner may ask it of anyone, and
+  // a creator (an agent, or an organization's member) of itself.
+  const creatorText = params.get("creator");
+  const creatorId = creatorText === null ? null : Number(creatorText);
+  if (
+    creatorId !== null &&
+    (!Number.isSafeInteger(creatorId) || creatorId <= 0)
+  )
+    throw invalid("creator: an account id");
+  if (creatorId === null || AccountOps.principalOf(access)?.id !== creatorId)
+    await requireOwnerReader(access);
   const { context } = access;
   const limitText = params.get("limit");
   const limit = limitText === null ? DEFAULT_PAGE : Number(limitText);
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE)
     throw invalid("limit: 1 to " + MAX_PAGE);
-  const rows = AgentsSql.pageOwned(context.sql, params.get("after"), limit);
+  const rows = AgentsSql.pageOwned(
+    context.sql,
+    params.get("after"),
+    limit,
+    creatorId,
+  );
   const page = rows.slice(0, limit);
   return {
-    agents: page.map((agent) => ({
-      key: keyOf(context.entity, agent),
-      displayName: agent.displayName,
-      createdAt: agent.createdAt,
-      creatorId: agent.creatorId,
-      // An organization's creators who left come with whichMembers (the tree aspect).
-      creatorLeft: false,
-      // Usage and budget come with their owner-side listing.
-      session:
-        SessionSql.selectListed(
-          context.sql,
-          context.entity.accountId,
-          agent.accountId,
-        ) ?? Session.NO_SESSION,
-      usage: null,
-      budget: null,
-    })),
+    agents: page.map((agent) => {
+      // Its compact state, usage and budget, as the agent last told them (session/listed).
+      const listed = SessionSql.selectListed(
+        context.sql,
+        context.entity.accountId,
+        agent.accountId,
+      );
+      return {
+        key: keyOf(context.entity, agent),
+        displayName: agent.displayName,
+        createdAt: agent.createdAt,
+        creatorId: agent.creatorId,
+        // An organization's creators who left come with whichMembers (the tree aspect).
+        creatorLeft: false,
+        session: listed?.session ?? Session.NO_SESSION,
+        usage: listed?.usage ?? null,
+        budget: listed?.budget ?? null,
+      };
+    }),
     next: rows.length > limit ? (page.at(-1)?.name ?? null) : null,
-    total: AgentsSql.selectLiveCount(context.sql),
+    total:
+      creatorId === null
+        ? AgentsSql.selectLiveCount(context.sql)
+        : AgentsSql.selectCreatedCount(context.sql, creatorId),
   };
 }
 
