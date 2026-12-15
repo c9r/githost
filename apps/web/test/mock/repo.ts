@@ -346,6 +346,92 @@ const atlasEntry = {
   role: "admin",
 };
 
+/**
+ * atlas's issues and pull requests as the merged reviews list them: builder-1's open #3, ada's
+ * merged #2, and ada's open issue #5.
+ */
+const reviewEntries = [
+  {
+    repoId: 7,
+    number: 4,
+    kind: "pull",
+    state: "open",
+    title: "Stream large files",
+    authorId: 2 ** 40 + 1,
+    involved: [101],
+    updatedAt: now - 4 * H,
+    comments: 0,
+    role: "admin",
+    pull: {
+      baseRef: "refs/heads/main",
+      draft: false,
+      reviewState: "none",
+      mergeable: "conflicting",
+      waitingOn: { kind: "author", accounts: [2 ** 40 + 1] },
+      additions: 80,
+      deletions: 12,
+      changedFiles: 3,
+    },
+  },
+  {
+    repoId: 7,
+    number: 5,
+    kind: "issue",
+    state: "open",
+    title: "Quoted newlines split rows",
+    authorId: 101,
+    involved: [101],
+    updatedAt: now - 5 * H,
+    comments: 1,
+    role: "admin",
+    pull: null,
+  },
+  {
+    repoId: 7,
+    number: 3,
+    kind: "pull",
+    state: "open",
+    title: "Parse quoted fields",
+    authorId: 2 ** 40 + 1,
+    involved: [101],
+    updatedAt: now - 3 * H,
+    comments: 2,
+    role: "admin",
+    pull: {
+      baseRef: "refs/heads/main",
+      draft: false,
+      reviewState: "approved",
+      mergeable: "clean",
+      waitingOn: { kind: "merger", accounts: [101] },
+      additions: 40,
+      deletions: 3,
+      changedFiles: 2,
+    },
+  },
+  {
+    repoId: 7,
+    number: 2,
+    kind: "pull",
+    state: "merged",
+    title: "Read headers",
+    authorId: 101,
+    involved: [],
+    updatedAt: now - 30 * H,
+    comments: 0,
+    role: "admin",
+    pull: {
+      baseRef: "refs/heads/main",
+      draft: false,
+      reviewState: "none",
+      mergeable: "unknown",
+      waitingOn: { kind: "nobody", accounts: [] },
+      additions: 12,
+      deletions: 0,
+      changedFiles: 1,
+    },
+  },
+];
+
 export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
@@ -391,6 +477,29 @@ export default {
           409,
         );
       return json({ repoId: 50, name, owner: { id: ownerId } }, 201);
+    }
+    if (request.method === "GET" && url.pathname === "/reads/reviews") {
+      const state = url.searchParams.get("state");
+      const kind = url.searchParams.get("kind");
+      const repoId = url.searchParams.get("repoId");
+      const words = (url.searchParams.get("q") ?? "")
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((w) => w !== "");
+      return json({
+        reviews: reviewEntries.filter(
+          (e) =>
+            (kind === null || kind === "" || e.kind === kind) &&
+            (repoId === null || repoId === "" || String(e.repoId) === repoId) &&
+            words.every((w) => e.title.toLowerCase().includes(w)) &&
+            (state === "open"
+              ? e.state === "open"
+              : state === "closed"
+                ? e.state !== "open"
+                : true),
+        ),
+        cursor: null,
+      });
     }
     const action = /^\/code\/([a-z]+)$/.exec(url.pathname)?.[1];
     if (request.method !== "POST" || action === undefined)
@@ -996,6 +1105,29 @@ const TENANTS: Record<
       });
     if (method === "GET" && url.pathname === "/")
       return json({ tenantId: 1, kind: "Organization", base: "read" });
+    if (method === "GET" && url.pathname === "/directory/repos") {
+      // One page: any cursor is one this Tenant never gave.
+      if (
+        url.searchParams.get("ownerId") !== "1" ||
+        (url.searchParams.get("cursor") ?? "") !== ""
+      )
+        return json({ type: "contract", message: "cursor" }, 400);
+      return json({
+        repos: [
+          atlasEntry,
+          {
+            ...atlasEntry,
+            repoId: 8,
+            name: "empty-repo",
+            description: null,
+            visibility: "public",
+            pushedAt: null,
+          },
+        ],
+        next: null,
+        count: { n: 2, of: "all" },
+      });
+    }
     return undefined;
   },
   t101: (method, url) => {
@@ -1017,17 +1149,31 @@ export class TenantDomain {
     this.name = state.id.name ?? "";
   }
   async fetch(request: Request): Promise<Response> {
-    if (request.headers.get("authorization") === null)
+    const url = new URL(request.url);
+    // A stranger lists an owner's public repositories, and nothing else.
+    if (request.headers.get("authorization") === null) {
+      if (this.name === "t1" && url.pathname === "/directory/repos")
+        return json({
+          repos: [
+            {
+              ...atlasEntry,
+              repoId: 8,
+              name: "empty-repo",
+              description: null,
+              visibility: "public",
+              pushedAt: null,
+            },
+          ],
+          next: null,
+          count: { n: 1, of: "public" },
+        });
       return json({ type: "not-found", message: "Not Found" }, 404);
+    }
     const body: unknown =
       request.method === "POST" || request.method === "PUT"
         ? await request.json().catch(() => null)
         : null;
-    const answer = TENANTS[this.name]?.(
-      request.method,
-      new URL(request.url),
-      body,
-    );
+    const answer = TENANTS[this.name]?.(request.method, url, body);
     return answer ?? json({ type: "not-found", message: "Not Found" }, 404);
   }
 }

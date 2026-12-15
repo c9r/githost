@@ -5,6 +5,8 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Events from "../events/events.ts";
 import type * as Repo from "../repo/repo.ts";
+import { SEARCH_TEXT } from "../tenant/ingest/ingest.ts";
+import { MAX_VERDICTS } from "../tenant/reviews/reviews.ts";
 import type * as Reviews from "../tenant/reviews/reviews.ts";
 import { MAX_FEED_PAYLOAD, type Outgoing } from "./replication.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -51,7 +53,51 @@ function pullOf(
     additions: p.additions,
     deletions: p.deletions,
     changedFiles: p.changedFiles,
+    ...verdictsOf(sql, number),
   };
+}
+
+/**
+ * A pull's revision and the verdicts that changed most recently, as the Tenant's entry carries
+ * them: the Tenant keeps each by reviewer, so one that changed earlier is already there.
+ */
+function verdictsOf(
+  sql: SqlStorage,
+  number: number,
+): Pick<Reviews.Pull, "revision" | "verdicts"> {
+  const rows = PullsSql.selectLatestVerdicts(sql, number, MAX_VERDICTS);
+  return {
+    revision: PullsSql.selectRevision(sql, number),
+    verdicts: rows.map((r) => ({
+      accountId: r.authorId,
+      state:
+        r.state === "APPROVED"
+          ? "approved"
+          : r.state === "CHANGES_REQUESTED"
+            ? "changes_requested"
+            : "dismissed",
+      revision: r.revision,
+    })),
+  };
+}
+
+/** Comments one item's search text reads at most; the text stops sooner at SEARCH_TEXT characters. */
+const SEARCH_COMMENTS = 100;
+
+/**
+ * What the Tenant's search finds words in: the body, then the comments oldest first, to
+ * SEARCH_TEXT characters (never half a surrogate pair).
+ */
+function searchText(sql: SqlStorage, number: number, body: string): string {
+  let text = body;
+  for (const c of IssuesSql.selectCommentBodies(sql, number, SEARCH_COMMENTS)) {
+    if (text.length >= SEARCH_TEXT) break;
+    text += "\n" + c;
+  }
+  if (text.length <= SEARCH_TEXT) return text;
+  const cut = text.slice(0, SEARCH_TEXT);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
 }
 
 /** An issue or pull request as the Tenant's review index keeps it; removed once it's gone. */
@@ -75,7 +121,11 @@ function review(sql: SqlStorage, repoId: number, number: number): Outgoing {
     comments: row.comments,
     pull: row.isPull !== 0 ? pullOf(sql, repoId, number) : null,
   };
-  return { type: "review/upsert", entry };
+  return {
+    type: "review/upsert",
+    entry,
+    text: searchText(sql, number, row.body),
+  };
 }
 
 /** A feed payload, without its fields when they'd outgrow a feed row. */
@@ -132,9 +182,19 @@ function translate(
     default:
       break;
   }
-  const number = Number(event.subject.id);
+  // An issue or pull request, or a comment on one (its payload names which): the entry it changes
+  // goes with the row, so the Tenant's count, order and search text follow every comment.
+  const onIssue = Reflect.get(event.payload, "issue");
+  const number =
+    event.subject.kind === "issue-comment"
+      ? typeof onIssue === "number"
+        ? onIssue
+        : 0
+      : Number(event.subject.id);
   const about =
-    (event.subject.kind === "issue" || event.subject.kind === "pull") &&
+    (event.subject.kind === "issue" ||
+      event.subject.kind === "pull" ||
+      event.subject.kind === "issue-comment") &&
     Number.isSafeInteger(number) &&
     number > 0;
   const feed: Outgoing = {

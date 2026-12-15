@@ -10,13 +10,18 @@ import {
   type Named,
 } from "@githost/directory/read";
 import { iso } from "@githost/github-shapes/time";
+import { HttpError } from "@githost/lib/http-error";
 import type * as Record_ from "@githost/repo/record";
 import * as RecordClient from "@githost/repo/record-client";
 import type { Deps } from "./deps.ts";
-import { notFound } from "./names.ts";
+import { notFound, signedIn } from "./names.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
-export const BOUNDS = { getRecord: 3 } as const;
+export const BOUNDS = {
+  getRecord: 3,
+  getProjects: 3,
+  createProject: 2,
+} as const;
 
 /** An id's login, else its id as text (an account the directory no longer has). */
 function loginOf(named: Named, id: number | null): string | null {
@@ -33,9 +38,7 @@ export function authorIds(s: Record_.Summary): number[] {
     if (c !== null && c.author.accountId !== null) ids.push(c.author.accountId);
   };
   const project = (p: Record_.Project): void => {
-    add(p.last);
-    add(p.branch?.last ?? null);
-    for (const a of p.authors) if (a.accountId !== null) ids.push(a.accountId);
+    ids.push(...projectIds(p));
   };
   add(s.status?.last ?? null);
   if (s.project !== null) project(s.project);
@@ -45,7 +48,64 @@ export function authorIds(s: Record_.Summary): number[] {
   for (const a of s.activity) add(a);
   for (const a of s.projectActivity) add(a);
   for (const f of s.forYou) add(f.last);
+  const signed = (x: Record_.Signed | null): void => {
+    if (x !== null && x.author.accountId !== null) ids.push(x.author.accountId);
+  };
+  const d = s.decisions;
+  for (const x of d === null ? [] : [...d.open, ...d.decided]) {
+    signed(x.added);
+    signed(x.decision.decided);
+    signed(x.decision.feedback);
+  }
   return [...new Set(ids)].slice(0, MAX_LOOKUP);
+}
+
+/** A project as a page or list gives it: its facts, its branch, and how many projects are below. */
+function projectShape(
+  p: Record_.ProjectPage,
+  who: (w: Record_.Who) => { login: string | null; name: string },
+) {
+  const commit = (c: Record_.Commit) => ({
+    sha: c.sha,
+    subject: c.subject,
+    date: iso(c.at),
+    author: who(c.author),
+    ...(c.merge === true ? { merge: true } : {}),
+  });
+  return {
+    path: p.path,
+    name: p.name,
+    parent: p.parent,
+    status_path: p.statusPath,
+    status_line: p.statusLine,
+    plan: p.plan,
+    last: p.last === null ? null : commit(p.last),
+    authors: p.authors.map(who),
+    branch:
+      p.branch === null
+        ? null
+        : {
+            name: p.branch.name,
+            sha: p.branch.sha,
+            ahead: p.branch.ahead,
+            behind: p.branch.behind,
+            capped: p.branch.capped,
+            ahead_capped: p.branch.aheadCapped,
+            behind_capped: p.branch.behindCapped,
+            last: commit(p.branch.last),
+            status_line: p.branch.statusLine,
+          },
+    below: p.below,
+  };
+}
+
+/** The account ids a project names: its last commit's, its branch's and its authors. */
+function projectIds(p: Record_.Project): number[] {
+  const ids: number[] = [];
+  for (const c of [p.last, p.branch?.last ?? null])
+    if (c !== null && c.author.accountId !== null) ids.push(c.author.accountId);
+  for (const a of p.authors) if (a.accountId !== null) ids.push(a.accountId);
+  return ids;
 }
 
 /** A record page as the tool answers it; `brief`, the top of it (the gateway's briefOf). */
@@ -72,31 +132,7 @@ export function recordShape(
     branch: a.branch,
     project: a.project,
   });
-  const project = (p: Record_.ProjectPage) => ({
-    path: p.path,
-    name: p.name,
-    parent: p.parent,
-    status_path: p.statusPath,
-    status_line: p.statusLine,
-    plan: p.plan,
-    last: last(p.last),
-    authors: p.authors.map(who),
-    branch:
-      p.branch === null
-        ? null
-        : {
-            name: p.branch.name,
-            sha: p.branch.sha,
-            ahead: p.branch.ahead,
-            behind: p.branch.behind,
-            capped: p.branch.capped,
-            ahead_capped: p.branch.aheadCapped,
-            behind_capped: p.branch.behindCapped,
-            last: commit(p.branch.last),
-            status_line: p.branch.statusLine,
-          },
-    below: p.below,
-  });
+  const project = (p: Record_.ProjectPage) => projectShape(p, who);
   const slim = (p: Record_.ProjectPage) => ({
     path: p.path,
     name: p.name,
@@ -120,6 +156,73 @@ export function recordShape(
     text: f.text,
     last: last(f.last),
   }));
+  const values = (v: string | readonly string[] | undefined) =>
+    v === undefined ? [] : typeof v === "string" ? [v] : [...v];
+  const first = (v: string | readonly string[] | undefined) =>
+    values(v)[0] ?? null;
+  const asker = (x: Record_.Signed | null) =>
+    x === null ? null : { ...who(x.author), at: iso(x.at), pushed_by: null };
+  // The gateway's Decision. decided_by.pusher and asked_by/feedback's pushed_by are null until the
+  // decision's facts carry pushedBy from provenance (collab-port's change to record-ops' factsOf).
+  const decision = (x: Record_.Decision) => {
+    const value = first(x.front["decided"])?.trim() ?? "";
+    const decided = value === "" ? null : value;
+    const by = x.decision.decided;
+    return {
+      path: x.path,
+      project: x.project,
+      title: x.title,
+      options: values(x.front["options"]),
+      recommend: first(x.front["recommend"]),
+      for: values(x.front["for"]),
+      decided,
+      reported: first(x.front["reported"]) === "true",
+      updated: iso((x.changed ?? x.added)?.at ?? null),
+      decided_by:
+        decided === null || by === null
+          ? null
+          : {
+              sha: by.sha,
+              at: iso(by.at),
+              author: who(by.author),
+              pusher: null,
+            },
+      known: decided === null || x.decision.known,
+      asked_by: asker(x.added),
+      feedback: decided === null ? asker(x.decision.feedback) : null,
+    };
+  };
+  const decisions =
+    s.decisions === null
+      ? null
+      : {
+          open: s.decisions.open.map(decision),
+          open_total: s.decisions.openTotal,
+          for_you: s.decisions.forYou.map(decision),
+          decided: s.decisions.decided.map(decision),
+          decided_more: s.decisions.decidedMore,
+        };
+  // An assigned issue: the index's facts. Not yet the gateway's card's board (column, rank, due,
+  // past_due, schema), talk (comments, last comment) or family (parent, children) fields, nor
+  // assignees_active: they come with repo-record's issue schemas and index (collab-port, plat-actors).
+  const issues =
+    s.issues === null
+      ? null
+      : {
+          for_you: s.issues.forYou.map((f) => ({
+            path: f.path,
+            project: f.project,
+            number: f.number,
+            title: f.title,
+            state: f.state,
+            assignees: values(f.front["assignees"]),
+            labels: values(f.front["labels"]),
+            updated: iso((f.changed ?? f.added)?.at ?? null),
+            branch: f.branch,
+            diverged: f.diverged,
+          })),
+          for_you_more: s.issues.forYouMore,
+        };
   if (brief)
     return {
       brief: true,
@@ -137,6 +240,8 @@ export function recordShape(
       projects: s.projects.map(slim),
       projects_total: s.projectsTotal,
       for_you: forYou,
+      issues,
+      decisions,
       page,
     };
   const root = s.project === null || s.project.path === "";
@@ -185,6 +290,8 @@ export function recordShape(
     activity: (root ? s.activity : s.projectActivity).map(activity),
     activity_more: s.activityMore,
     for_you: forYou,
+    decisions,
+    issues,
     page,
   };
 }
@@ -222,4 +329,89 @@ export function pageOf(
     "/record" +
     (project === "" ? "" : "?project=" + encodeURIComponent(project))
   );
+}
+
+/**
+ * `GET /api/repos/:owner/:repo/projects`: with `path` (`""` the root), that project's page, the
+ * record page without the root's branches (the gateway's readProject); without it, the projects at
+ * and below `under`, a page of PROJECTS_PAGE in path order after `after`. 3 calls: the repository,
+ * the Repo's read, the names.
+ */
+export async function getProjects(
+  deps: Deps,
+  owner: string,
+  name: string,
+  q: {
+    readonly path: string | null;
+    readonly under: string;
+    readonly after: string | null;
+  },
+): Promise<Readonly<Record<string, unknown>>> {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  if (q.path !== null) {
+    const summary = await RecordClient.readRecord(deps.collab, repo.id, q.path);
+    const named = await namedByIds(deps.directory, authorIds(summary));
+    const {
+      branches: _branches,
+      branches_total: _total,
+      branches_truncated: _truncated,
+      ...page
+    } = recordShape(summary, named, pageOf(deps.origin, repo, q.path), false);
+    return page;
+  }
+  const list = await RecordClient.listProjects(
+    deps.collab,
+    repo.id,
+    q.under,
+    q.after,
+  );
+  const named = await namedByIds(
+    deps.directory,
+    [...new Set(list.projects.flatMap(projectIds))].slice(0, MAX_LOOKUP),
+  );
+  const who = (w: Record_.Who) => ({
+    login: loginOf(named, w.accountId),
+    name: w.name,
+  });
+  return {
+    projects: list.projects.map((p) => projectShape(p, who)),
+    next: list.next,
+    truncated: list.truncated,
+    pending: list.pending,
+  };
+}
+
+/**
+ * `POST /api/repos/:owner/:repo/projects` `{name, parent?}`: a new project, its status file one
+ * commit by the caller on the default branch (the Repo object decides, as for any commit). 201
+ * `{path, commit}`. 2 calls: the repository, the commit.
+ */
+export async function createProject(
+  deps: Deps,
+  owner: string,
+  name: string,
+  body: Readonly<Record<string, unknown>>,
+): Promise<Record_.ProjectMade> {
+  signedIn(deps);
+  const project = body["name"];
+  const parent = body["parent"] ?? "";
+  if (typeof project !== "string")
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: "name must be a project's name",
+    });
+  if (typeof parent !== "string")
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: "parent must be a folder's path",
+    });
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  return RecordClient.createProject(deps.collab, repo.id, {
+    name: project,
+    parent,
+  });
 }

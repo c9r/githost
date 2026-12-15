@@ -10,7 +10,7 @@ import type {
 import { describe, expect, it } from "vitest";
 import type { Principal } from "@githost/lib/claims";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
-import type { Created } from "../src/repo/repo-service.ts";
+import type { Created } from "../src/repo/repo.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
 import type * as Tenant from "../src/repo/tenant-port.ts";
 import type * as Usage from "../src/tenant/usage/usage.ts";
