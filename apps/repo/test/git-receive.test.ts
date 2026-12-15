@@ -479,6 +479,48 @@ describe("RepoService POST /git/receive", () => {
     });
   });
 
+  it("tells the pusher of other work already changing the paths it changed, in the report's messages", async () => {
+    const r = await repository("private", [
+      ["refs/heads/main", A],
+      ["refs/heads/maps", C],
+    ]);
+    await sql(r.repoId, (s) =>
+      s.exec(
+        "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES ('refs/heads/maps', 'src/map.ts', ?, NULL, 1)",
+        OTHER_ID,
+      ),
+    );
+    const { engine } = fakeEngine((h) =>
+      stored(h, {
+        paths: [
+          {
+            ref: "refs/heads/geo",
+            paths: ["src/map.ts", "src/geo.ts"],
+            truncated: false,
+          },
+        ],
+      }),
+    );
+    const answer = await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/geo", old: ZERO_OID, new: B }],
+      engine,
+    );
+    expect(answer).toEqual({
+      report: {
+        unpack: "ok",
+        refs: [{ ref: "refs/heads/geo", ok: true }],
+        messages: [
+          "overlap: src/map.ts also changing on maps",
+          "overlap: see GET /repos/" +
+            String(r.repoId) +
+            "/overlaps?ref=geo (overlaps MCP tool, the pull request page)",
+        ],
+      },
+    });
+  });
+
   it("refuses an atomic push whole: no ref moves, the pack is garbage and the reservation is released", async () => {
     const r = await repository("private", [["refs/heads/main", A]]);
     const { engine, calls } = fakeEngine((h) => stored(h));

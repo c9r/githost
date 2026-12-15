@@ -400,6 +400,17 @@ export function renderReceive(
           );
           return c.close();
         }
+        // The push's own messages (other work on its paths), on band 2 before the report: shown
+        // even to a quiet client, which asked only not to see progress.
+        const messages = line.report.messages ?? [];
+        if (messages.length > 0 && call.max > 0)
+          c.enqueue(
+            sideband(
+              encoder.encode(messages.map((m) => m + "\n").join("")),
+              call.max,
+              2,
+            ),
+          );
         c.enqueue(
           reportStatus({
             unpack_error:
@@ -633,6 +644,9 @@ export function isReceiveLine(v: unknown): v is ReceiveLine {
   if (!("report" in v) || !isRecord(v.report)) return false;
   const r = v.report;
   return (
+    (r.messages === undefined ||
+      (Array.isArray(r.messages) &&
+        r.messages.every((m) => typeof m === "string"))) &&
     typeof r.unpack === "string" &&
     Array.isArray(r.refs) &&
     r.refs.every(

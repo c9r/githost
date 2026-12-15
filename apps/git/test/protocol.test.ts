@@ -333,4 +333,30 @@ describe("receive", () => {
       "0000",
     ]);
   });
+
+  it("writes the report's messages on band 2 before report-status, to a quiet client too", async () => {
+    const out = await all(
+      renderReceive(
+        new Framed(
+          answer(
+            [
+              { progress: "Resolving deltas\n" },
+              {
+                report: {
+                  unpack: "ok",
+                  refs: [{ ref: "refs/heads/geo", ok: true }],
+                  messages: ["overlap: src/map.ts also changing on maps"],
+                },
+              },
+            ],
+            raw,
+          ),
+        ),
+        { max: 65515, quiet: true },
+      ),
+    );
+    const lines = pkts(out, true);
+    expect(lines[0]).toBe("2|overlap: src/map.ts also changing on maps\n");
+    expect(lines.slice(1).every((l) => !l.startsWith("2|"))).toBe(true);
+  });
 });
