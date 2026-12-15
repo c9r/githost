@@ -803,7 +803,7 @@ try {
     );
     if (c.status !== 0)
       fail(
-        `the contract check failed against ${short(plan.other)}, the commit the instance runs: this commit's gateway or engine can't run beside it (the output above says which pairing). Nothing was built or created.`,
+        `the contract check failed against ${short(plan.other)}, the commit the instance runs: this commit's gateway or engine can't run beside it (the output above says which pairing). Nothing was built or created for the instance.`,
       );
     say("  both pairings pass");
   }
