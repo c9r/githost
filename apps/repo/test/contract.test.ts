@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { Accepts, Route } from "../src/route-types";
 import * as Routes from "../src/routes";
 import type { Caller, Fixture } from "./fixtures/fixture";
+import { INBOX_FIXTURES } from "./fixtures/inbox";
 import { TENANT_FIXTURES } from "./fixtures/tenant";
 
 /** Every Domain's fixtures, by the class they call. */
@@ -13,6 +14,7 @@ const OBJECT_FIXTURES: Readonly<
   Record<string, readonly Fixture<unknown, unknown>[]>
 > = {
   TenantDomain: TENANT_FIXTURES,
+  InboxDomain: INBOX_FIXTURES,
 };
 
 function pattern(route: string): RegExp {
