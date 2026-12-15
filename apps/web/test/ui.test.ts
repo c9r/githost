@@ -2355,6 +2355,18 @@ void describe("server rendering", () => {
     assert.match(form, /name="assignee" value="ada"/);
     assert.match(form, /name="assignee" value="ada\/builder-1"/);
     assert.doesNotMatch(form, /id="assignees_text"/);
+    // The title's hint asks the page's own read of repo's similar issue files.
+    assert.match(form, /endpoint&quot;:\[0,&quot;\/acceptance\/atlas\/similar&quot;\]/);
+    const like = await fetch(
+      `${base}/acceptance/atlas/similar?similar=${encodeURIComponent("Quote aware fields")}`,
+      { headers: { cookie: `githost_session=${SESSION}` } },
+    );
+    assert.equal(like.status, 200);
+    assert.deepEqual(await like.json(), {
+      similar: [
+        { path: "issues/csv/quoting.md", title: "Quote-aware fields", project: "csv" },
+      ],
+    });
     // Filed: one commit through repo, then the file's page.
     const filed = await fetch(`${base}/acceptance/atlas/issues/new?kind=file`, {
       method: "POST",
