@@ -242,6 +242,7 @@ function fromReviewRow(repoId: number, row: ReviewRow): Pulls.ReviewVal {
     state: oneOf(REVIEW_STATES, row.state, "COMMENTED"),
     body: row.body,
     commitOid: row.commitOid,
+    revision: row.revision > 0 ? row.revision : null,
     submittedAt: row.submittedAt,
     delegatedBy: numbersIn(row.delegatedBy),
     version: String(row.version),
@@ -699,6 +700,23 @@ function selectCommitPulls(
 }
 
 // ---- revisions ----
+
+/** The revision at which `head` was pull `number`'s head, or null: one indexed read. */
+function selectRevisionOf(
+  sql: SqlStorage,
+  number: number,
+  head: string,
+): number | null {
+  return (
+    sql
+      .exec<{ revision: number }>(
+        "SELECT revision FROM pull_revisions INDEXED BY pull_revisions_head WHERE head_oid = ? AND number = ? ORDER BY revision DESC LIMIT 1",
+        head,
+        number,
+      )
+      .toArray()[0]?.revision ?? null
+  );
+}
 
 function insertRevision(
   sql: SqlStorage,
@@ -1959,6 +1977,7 @@ export {
   countUnresolvedThreads,
   selectStanding,
   selectStaleApprovals,
+  selectRevisionOf,
   updateReview,
   selectLastSpoke,
   selectSpeakers,

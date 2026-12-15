@@ -1066,10 +1066,15 @@ void describe("server rendering", () => {
       /merged[\s\S]{0,400}?href="\/acceptance\/atlas\/pull\/2"[\s\S]{0,1200}?into[\s\S]{0,600}?main/,
     );
     assert.match(page, /squash as/);
-    // The merge's own push to main is folded into it: five rows, not six.
-    assert.equal(page.match(/<li class="fe[ "]/g)?.length, 5);
+    // A push to a pull request names the revision it made.
+    assert.match(
+      page,
+      /pushed revision 2 to[\s\S]{0,400}?href="\/acceptance\/atlas\/pull\/4"/,
+    );
+    // The merge's own push to main is folded into it: six rows, not seven.
+    assert.equal(page.match(/<li class="fe[ "]/g)?.length, 6);
     // The side list counts what the feed shows.
-    assert.match(page, /In the latest 5 events/);
+    assert.match(page, /In the latest 6 events/);
     // The owners the merged reads left out are said, not dropped silently.
     assert.match(
       page,
