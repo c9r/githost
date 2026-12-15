@@ -25,7 +25,7 @@ import {
 } from "./engine-auth";
 import { localSized } from "./engine-size";
 import { EngineNotUp } from "./engine-up";
-import { BodyTooLarge, isStrict, MAX_OUTGOING_BODY } from "./limits";
+import { BodyTooLarge, MAX_OUTGOING_BODY } from "./limits";
 
 export { BUDGET, Budget, SubrequestBudgetExceeded } from "./budget-count";
 import { BUDGET, Budget } from "./budget-count";
@@ -139,9 +139,9 @@ export async function engineFetch(
         ? await reach(url, init)
         : await localSized(env, repo, url, init, reach);
   }
-  // Strict mode: a Container's outgoing body is capped (bounded bodies).
+  // A Container's outgoing body is capped (bounded bodies).
   const len = Number(res.headers.get("content-length") ?? 0);
-  if (isStrict(env) && len > MAX_OUTGOING_BODY) {
+  if (len > MAX_OUTGOING_BODY) {
     await res.body?.cancel();
     throw new BodyTooLarge(
       `engine response for ${new URL(url).pathname}`,

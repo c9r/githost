@@ -221,7 +221,6 @@ const OWN_VARS = new Set([
   "DEV_CLOCK",
   "RUNNER_URL",
   "RUN_ID",
-  "STRICT",
   "AUDIT",
   // Tests only (apps/gateway/src/env.ts).
   "IMAGE_PROXY_PRIVATE_TARGETS",

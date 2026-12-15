@@ -42,7 +42,7 @@ import { isNamed, statusOf } from "./crossed";
 import { graphqlHttp } from "./api/graphql";
 import { authorize, chargeDeferred } from "./auth/authorize";
 import { browserDownload } from "./releases/routes";
-import { isStrict, MAX_REQUEST_BODY } from "./limits";
+import { MAX_REQUEST_BODY } from "./limits";
 import { budgeted, newBudget, runWith } from "./budget";
 import { consume, MAX_BATCH as SEARCH_BATCH } from "./search/consumer";
 import { billingRoutes } from "./billing/billing-service";
@@ -602,10 +602,7 @@ const handler = {
       !/^\/(internal|acceptance)\//.test(path) && !GIT_PATH.test(path);
     const budget = newBudget(bounded ? "enforce" : rawEnv.SUBREQUEST_BUDGET);
     budget.label = `${req.method} ${new URL(req.url).pathname}`;
-    if (
-      isStrict(rawEnv) &&
-      Number(req.headers.get("content-length") ?? 0) > MAX_REQUEST_BODY
-    )
+    if (Number(req.headers.get("content-length") ?? 0) > MAX_REQUEST_BODY)
       return new Response(`request body exceeds ${MAX_REQUEST_BODY} bytes\n`, {
         status: 413,
       });

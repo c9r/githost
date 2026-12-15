@@ -47,7 +47,6 @@ const LOCAL_VARS: Readonly<Record<string, string>> = {
   RUNNER_URL: "",
   RUN_ID: "local",
   PUBLIC_ORIGIN: "http://127.0.0.1:8787",
-  STRICT: "0",
   DEV_CLOCK: "0",
   AUDIT: "0",
   SUBREQUEST_BUDGET: "enforce",
@@ -114,9 +113,6 @@ export default defineConfig(({ mode }) => {
       `https://${instance?.host ?? "git.example.com"}`,
     );
     env.SUBREQUEST_BUDGET = bindings.text("count");
-    // The gateway enforces the edge's body caps itself (src/limits.ts), so a push over 100 MB is
-    // refused with a 413 git shows before the edge cuts the stream at 100 MiB with none.
-    env.STRICT = bindings.text("1");
     for (const [k, v] of Object.entries(instance?.vars ?? {}))
       env[k] = bindings.text(v);
     for (const s of r.secrets) env[s] = bindings.secret();
