@@ -400,6 +400,13 @@ export function userSettingsNav(
       enabled: true,
     },
     {
+      key: "repositories",
+      label: "Repositories",
+      icon: "repo",
+      href: settingsPath("repositories"),
+      enabled: true,
+    },
+    {
       key: "watching",
       label: "Watching",
       icon: "bell",

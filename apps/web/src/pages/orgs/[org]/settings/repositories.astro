@@ -1,0 +1,50 @@
+---
+// An organization's deleted repositories, for its owners (its Settings tab): the same as your own
+// (Settings › Repositories), each restorable until its 90 days are over (lib/account/deleted.ts).
+// Only the org's owners see these names; they're hidden everywhere else.
+import DeletedRepos from "../../../../components/DeletedRepos.astro";
+import Flash from "../../../../components/Flash.astro";
+import Pagination from "../../../../components/Pagination.astro";
+import ProfileLayout from "../../../../layouts/ProfileLayout.astro";
+import { deletedKey, deletedOf, restorePost } from "../../../../lib/account/deleted";
+import { readOrg } from "../../../../lib/account/orgs";
+import { orgSettingsPath, repoPath } from "../../../../lib/format";
+import { orgTabs } from "../../../../lib/nav";
+import { flash } from "../../../../lib/page";
+import { keyAt, keyLinks } from "../../../../lib/paging";
+
+const { services } = Astro.locals;
+const o = await readOrg(services, Astro.params.org!);
+if (o === null || o.viewerRole !== "owner") return Astro.rewrite("/404");
+const here = `/orgs/${encodeURIComponent(o.login)}/settings/repositories`;
+if (Astro.request.method === "POST") return Astro.redirect(await restorePost(services, o.login, here, await Astro.request.formData()), 303);
+
+const at = keyAt(Astro.url, deletedKey);
+const page = await deletedOf(services, o.id, at.after);
+const links = keyLinks(Astro.url, at, page.next);
+const asked = Number(Astro.url.searchParams.get("id") ?? "");
+const confirming = Astro.url.searchParams.get("confirm") === "restore" && Number.isSafeInteger(asked) ? asked : null;
+const restored = Astro.url.searchParams.get("restored");
+const note = flash(Astro.url);
+const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "settings" }));
+---
+<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Repositories · ${o.login}`} tabs={tabs}>
+  <div class="stack-lg">
+    <div class="dr-head">
+      <nav aria-label="Settings" class="small dr-back"><a href={orgSettingsPath(o.login)}>← Settings</a></nav>
+      <h2 class="dr-h">Repositories</h2>
+      <p class="dr-d">{o.login}'s deleted repositories stay restorable for 90 days, their names held; after that they're gone for good.</p>
+    </div>
+    {restored !== null && <Flash variant="success" title="Restored." focus><a href={repoPath(restored)}>{restored}</a> is back as it was.</Flash>}
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+    <DeletedRepos owner={o.login} rows={page.items} here={here} confirming={confirming} />
+    <Pagination label="Pages of deleted repositories" previous={links.previous} following={links.next} />
+  </div>
+</ProfileLayout>
+<style>
+  .dr-head { display: flex; flex-direction: column; gap: var(--space-1); padding-inline: var(--head-inset); }
+  .dr-back a { color: var(--fg-muted); text-decoration: none; }
+  .dr-back a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
+  .dr-h { margin: 0; font-size: var(--text-lg); }
+  .dr-d { margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
+</style>
