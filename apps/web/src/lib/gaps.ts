@@ -125,7 +125,7 @@ export const GAPS = {
   "ci-logs": {
     missing: "a job's log, stored or live, and its step-by-step output",
     meanwhile:
-      "a job's page shows its steps and their states, without their log lines",
+      "a job's page shows its steps and their states, without their log lines, and a run's page offers no log download. The job page doesn't switch until this closes (design-head, 2026-12-15): a failed job's output can't be read from the web at all",
     closes: "plat-actors (CI log reads on repo's CI client)",
   },
   "ci-run-actor": {
@@ -143,7 +143,7 @@ export const GAPS = {
   "ci-control": {
     missing: "re-running, canceling and approving a run",
     meanwhile:
-      "a run's page offers none of them, and a post to it says they aren't available yet",
+      "a run's page offers none of them, and a post to it says they aren't available yet. The run page doesn't switch until this closes (design-head, 2026-12-15): losing Re-run and Cancel is a step back from main",
     closes: "plat-actors (run control on repo's CI client)",
   },
   "ci-live": {
