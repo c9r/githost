@@ -19,6 +19,8 @@ import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import { routeCi } from "../ci/ci-http.ts";
 import { routeProtection } from "../protection/protection-http.ts";
+import { routeWatches } from "../watches/watches-http.ts";
+import * as WatchesSql from "../watches/watches-sql.ts";
 import { routeDecisions } from "../decisions/decisions-http.ts";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
 import { routeProvenance } from "../provenance/provenance-http.ts";
@@ -87,6 +89,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...StoredSql.migrations,
   ...ReplicationSql.migrations,
   ...PacksSql.migrations,
+  ...WatchesSql.migrations,
 ];
 
 /** A contributing aspect's routes: the rest of the path after its segment. */
@@ -126,6 +129,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   ci: routeCi,
   packs: routePacks,
   protection: routeProtection,
+  watches: routeWatches,
 };
 
 /** The service claims construction takes: repo's own create (RepoService). */
