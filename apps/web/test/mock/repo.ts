@@ -114,6 +114,13 @@ const refs = [
   { name: "refs/tags/v0.1", oid: oid(0x9f), peeled: null },
 ];
 
+/** Topic branches, past the 100 a ref picker lists: the picker says it shows the first 100. */
+const topics = Array.from({ length: 100 }, (_, i) => ({
+  name: `refs/heads/topic/${String(i).padStart(3, "0")}`,
+  oid: oid(0xa0),
+  peeled: null,
+}));
+
 const tip = (name: string, c: (typeof commits)[number]) => ({
   name,
   oid: c.oid,
@@ -398,10 +405,16 @@ export class RepoDomain {
       });
     }
     if (url.pathname === "/refs") {
+      // A page of refs under the prefix, by name, as repo pages them: past `limit`, `next` names the last.
       const prefix = url.searchParams.get("prefix") ?? "";
+      const limit = Number(url.searchParams.get("limit") ?? "100");
+      const all = [...refs, ...topics]
+        .filter((r) => r.name.startsWith(prefix))
+        .sort((a, b) => (a.name < b.name ? -1 : 1));
+      const items = all.slice(0, limit);
       return json({
-        items: refs.filter((r) => r.name.startsWith(prefix)),
-        next: null,
+        items,
+        next: all.length > limit ? (items.at(-1)?.name ?? null) : null,
       });
     }
     return json({ type: "not-found", message: "Not Found" }, 404);

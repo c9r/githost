@@ -4,6 +4,7 @@ import FileHead from "../../../components/FileHead.astro";
 import LatestCommit from "../../../components/LatestCommit.astro";
 import Layout from "../../../layouts/Layout.astro";
 import RefBar from "../../../components/RefBar.astro";
+import { tagsPath } from "../../../lib/format";
 import { blobPath, branchesPath, bytes, commitsPath, rawPath, refName, treePath, repoParam } from "../../../lib/format";
 import { frontMatter, splitTitle } from "../../../lib/doc";
 import { load } from "../../../lib/page";
@@ -39,7 +40,7 @@ const data = await load(Astro, () => Promise.all([
   markdown && !plain ? code.readme(name, { ref: ref || undefined, path }).catch(() => null) : Promise.resolve(null),
 ]));
 if (data instanceof Response) return data;
-const [refs, blob, hist, rendered] = data;
+const [{ refs, capped }, blob, hist, rendered] = data;
 // The viewer's watches here: Watch shows as not watching until repo answers them by repository.
 const watches = gap("watches", [] as Watch[]);
 const shown = ref || (repo.defaultBranch ?? "");
@@ -68,7 +69,7 @@ const image = /\.(png|jpe?g|gif|webp|avif|svg|ico)$/i.test(path);
 ---
 <Layout title={`${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo }}>
   <div class="stack">
-    <RefBar repo={name} current={current} ref={shown} branches={refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name))} tags={refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name))} defaultBranch={repo.defaultBranch} href={(r) => blobPath(name, r, path)} all={branchesPath(name)} path={path} title={!titled}>
+    <RefBar repo={name} current={current} ref={shown} branches={refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name))} tags={refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name))} defaultBranch={repo.defaultBranch} href={(r) => blobPath(name, r, path)} all={branchesPath(name)} allTags={tagsPath(name)} capped={capped} path={path} title={!titled}>
       {canWatch && <WatchButton repo={name} glob={fileGlob(path)} ref={on} base={base} watching={findWatch(watches, fileGlob(path), on, base) !== undefined} what={path} />}
     </RefBar>
     <section class="file" aria-label={`Contents of ${path}`}>

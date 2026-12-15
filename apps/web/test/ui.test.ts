@@ -481,6 +481,22 @@ void describe("server rendering", () => {
     assert.match(page, /href="\/acceptance\/atlas\/pull\/3"[^>]*>#3/);
   });
 
+  void test("a ref picker past its first 100 branches says so, and links them all", async () => {
+    const page = await (
+      await fetch(
+        `${base}/acceptance/atlas/blob?ref=refs/heads/main&path=README.md`,
+        {
+          headers: { cookie: `githost_session=${SESSION}` },
+        },
+      )
+    ).text();
+    assert.match(
+      page,
+      /The first 100 branches · <a href="\/acceptance\/atlas\/branches"[^>]*>View all branches<\/a>/,
+    );
+    assert.doesNotMatch(page, /The first \d+ tags/);
+  });
+
   void test("raw files and archives download next to the pages, as bytes that set no cookie", async () => {
     const cookie = `githost_session=${SESSION}`;
     const raw = await fetch(

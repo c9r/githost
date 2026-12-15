@@ -180,11 +180,17 @@ function covers(pattern: string, ref: string): boolean {
   return re.test(ref) || re.test(short);
 }
 
-/** The first REFS_LISTED branches and the first REFS_LISTED tags, by name. */
+/** Which of a picker's lists stop at REFS_LISTED, with more past them. */
+export interface RefsCapped {
+  branches: boolean;
+  tags: boolean;
+}
+
+/** The first REFS_LISTED branches and the first REFS_LISTED tags, by name, and which have more. */
 export async function readRefs(
   s: Services,
   r: { repoId: number; detail: RepoDetail },
-): Promise<Ref[]> {
+): Promise<{ refs: Ref[]; capped: RefsCapped }> {
   const e = await s.env();
   // Both pages under one seal: a stale grant re-makes the pair with the fresh one.
   const [heads, tags] = await s.withSeal((on) => {
@@ -201,10 +207,14 @@ export async function readRefs(
       ),
     );
   });
-  return [...heads!.items, ...tags!.items].map((x) => ({
+  const refs = [...heads!.items, ...tags!.items].map((x) => ({
     name: x.name,
     oid: x.oid,
     peeled: x.peeled,
     protected: r.detail.protected.some((p) => covers(p, x.name)),
   }));
+  return {
+    refs,
+    capped: { branches: heads!.next !== null, tags: tags!.next !== null },
+  };
 }
