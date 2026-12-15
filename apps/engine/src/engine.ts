@@ -1264,13 +1264,14 @@ export const JOB_DEADLINE_MS = 30 * 60_000;
 export const MAX_STREAM_BYTES = 32 * 2 ** 30;
 
 /**
- * CPU a streamed fetch spends per GiB it carries (ms), measured on the gateway over 1 MiB slices:
- * native SHA-1 for the trailer, as crypto.DigestStream hashes (0.57 s), and side-band framing
- * (0.17 s), in V8 on Apple silicon, 2026-12-15 (program projects/platform/notebooks/mainfix.md).
- * The system splits that work, hashing in EngineService and framing in git, so each Worker
- * spends a part of it; the whole is held against each. Hashing in wasm cost 2.1 s.
+ * CPU a streamed fetch costs the busiest Worker on its path per GiB it carries (ms), measured on
+ * the system in workerd under Miniflare, over what handing the body on untouched costs (program
+ * projects/platform/tools/stream-cpu, 2026-12-15): EngineService's concat, 1 MiB BYOB slices and
+ * DigestStream SHA-1, 1.3 s; git's side-band framing on 1 MiB slices (apps/git/src/sliced.ts),
+ * 0.5 s; RepoService's pipe, none to measure. git stepping once a 4 KiB piece cost 8 s, and
+ * hashing in wasm cost 2.1 s on the gateway. Each Worker is held to this alone.
  */
-export const STREAM_CPU_MS_PER_GIB = 750;
+export const STREAM_CPU_MS_PER_GIB = 1300;
 
 /** How much more a production core, and R2 handing over the bytes, may cost than measured. */
 export const STREAM_CPU_MARGIN = 4;

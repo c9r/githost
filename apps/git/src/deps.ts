@@ -23,6 +23,7 @@ import { lifetimeOf, sealExpiry } from "@githost/lib/claims";
 import type * as Rate from "@githost/lib/ratelimit";
 import type { GitEnv } from "./env.ts";
 import type { GitDeps, Verified } from "./serve.ts";
+import { sliced } from "./sliced.ts";
 
 /** Seals by credential, and git's service claims by callee, purpose and seal: this isolate's. */
 const seals = createCache(10_000);
@@ -84,6 +85,7 @@ export function gitDeps(env: GitEnv, packs: PacksClient): GitDeps {
   return {
     repo: env.RepoService,
     packs,
+    slices: sliced,
     async verify(credential, rid): Promise<Verified> {
       const token = await serviceClaim("auth", "verify", null, rid);
       try {

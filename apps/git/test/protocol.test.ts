@@ -419,3 +419,46 @@ describe("receive", () => {
     ]);
   });
 });
+
+describe("Framed's slices", () => {
+  it("reads its lines as they come, then the rest through its slicer, from the first byte after them", async () => {
+    const enc = new TextEncoder();
+    const pieces = [
+      enc.encode('{"pack":true}\n'),
+      enc.encode("ab"),
+      enc.encode("cd"),
+      enc.encode("ef"),
+    ];
+    const seen: Uint8Array[][] = [];
+    // A slicer that hands the rest on as one chunk, and records what it was given.
+    const whole = (body: ReadableStream<Uint8Array>) =>
+      new ReadableStream<Uint8Array>({
+        async start(c) {
+          const got: Uint8Array[] = [];
+          for await (const b of body) got.push(b);
+          seen.push(got);
+          c.enqueue(new Uint8Array(got.flatMap((b) => [...b])));
+          c.close();
+        },
+      });
+    const framed = new Framed(
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          for (const p of pieces) c.enqueue(p);
+          c.close();
+        },
+      }),
+      whole,
+    );
+    expect(
+      await framed.line((v): v is { pack: true } => typeof v === "object"),
+    ).toEqual({ pack: true });
+    // Nothing was sliced to read the line.
+    expect(seen).toEqual([]);
+    expect(new TextDecoder().decode((await framed.read()) ?? undefined)).toBe(
+      "abcdef",
+    );
+    expect(await framed.read()).toBeNull();
+    expect(seen).toHaveLength(1);
+  });
+});

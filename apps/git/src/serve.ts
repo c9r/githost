@@ -23,6 +23,7 @@ import {
   renderReceive,
   sidebandMax,
   type Service,
+  type Slicer,
 } from "./protocol.ts";
 import { reportStatus, WireError } from "./wire/wire.ts";
 import {
@@ -81,6 +82,12 @@ export interface GitDeps {
   dropSeal(credential: string): Promise<void>;
   /** Wait `ms` (grant-pending's Retry-After). */
   wait(ms: number): Promise<void>;
+  /**
+   * A body in the slices every later hop reads it in: the Worker's 1 MiB `readAtLeast` slices
+   * (sliced.ts), which workerd alone has; AS_IT_ARRIVES elsewhere. A push is sliced before it's
+   * counted, repo's answers after their lines (Framed).
+   */
+  readonly slices: Slicer;
 }
 
 /** Who the request is from, once git knows. */
@@ -354,7 +361,7 @@ export async function serveGit(
     await req.body?.cancel();
     return pushTooLarge();
   }
-  const counted = countedBody(req);
+  const counted = countedBody(req, deps.slices);
   let push;
   try {
     push = await readReceive(
@@ -388,6 +395,7 @@ export async function serveGit(
             replay.stream(),
           ),
           isReceiveLine,
+          deps.slices,
         ),
       isRefusedLine,
       () => replay.replayable(),
@@ -528,6 +536,7 @@ async function fetchPack(
           streamOf(body),
         ),
         isFetchLine,
+        deps.slices,
       ),
     isRefusedLine,
     () => true,
@@ -548,8 +557,9 @@ async function fetchPack(
 async function first<L>(
   stream: ReadableStream<Uint8Array>,
   is: (v: unknown) => v is L,
+  slices: Slicer,
 ): Promise<Refused | { rest: Framed }> {
-  const framed = new Framed(stream);
+  const framed = new Framed(stream, slices);
   const line = await framed.peekLine(is);
   if (
     line !== null &&
@@ -607,9 +617,12 @@ function pushTooLarge(): Response {
 
 /**
  * The request's body as sent (before any gunzip), counted: past MAX_PUSH_BODY it errors, and
- * `over()` says so. It passes each chunk on as it comes: nothing is held.
+ * `over()` says so. It passes each slice on as it fills: nothing more is held.
  */
-function countedBody(req: Request): {
+function countedBody(
+  req: Request,
+  slices: Slicer,
+): {
   body: ReadableStream<Uint8Array>;
   over: () => boolean;
 } {
@@ -617,7 +630,7 @@ function countedBody(req: Request): {
   let over = false;
   const raw =
     req.body ?? new ReadableStream<Uint8Array>({ start: (c) => c.close() });
-  const body = raw.pipeThrough(
+  const body = slices(raw).pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, c) {
         n += chunk.byteLength;
@@ -687,8 +700,11 @@ function streamOf(b: Uint8Array): ReadableStream<Uint8Array> {
   });
 }
 
-/** How much of a pack git keeps to send again after a grant-stale (git-port.md). */
-export const MAX_REPLAY = 1024 * 1024;
+/**
+ * How much of a pack git keeps to send again after a grant-stale (git-port.md): two of the
+ * Worker's 1 MiB slices (sliced.ts), since repo may read a slice ahead of what it answers.
+ */
+export const MAX_REPLAY = 2 * 1024 * 1024;
 
 /**
  * A pack streamed to repo, with what was sent kept up to `max` bytes, so a refusal before repo read
