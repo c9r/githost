@@ -1316,6 +1316,10 @@ void describe("server rendering", () => {
       await post({ markdown: "Done.", action: "close", base: "c1".repeat(20) }),
       /done=Closed\./,
     );
+    assert.match(
+      await post({ action: "reopen", base: "c1".repeat(20) }),
+      /done=Reopened\./,
+    );
     // A close from a page with no blob is refused, and one from a page read before a change is too.
     assert.match(
       await post({ action: "close" }),

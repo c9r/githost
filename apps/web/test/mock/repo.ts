@@ -1644,7 +1644,7 @@ export class RepoDomain {
           stale: { count: 0, paths: [] },
         },
         schema: {
-          state: { key: "state", closed: "done" },
+          state: { key: "state", open: "todo", closed: "done" },
           due: "due",
           parent: "parent",
           rank: "rank",
