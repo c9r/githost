@@ -9,7 +9,9 @@ import type { Caller, Fixture } from "./fixtures/fixture";
 import { TENANT_FIXTURES } from "./fixtures/tenant";
 
 /** Every Domain's fixtures, by the class they call. */
-const OBJECT_FIXTURES: Readonly<Record<string, readonly Fixture<unknown, unknown>[]>> = {
+const OBJECT_FIXTURES: Readonly<
+  Record<string, readonly Fixture<unknown, unknown>[]>
+> = {
   TenantDomain: TENANT_FIXTURES,
 };
 
@@ -34,16 +36,25 @@ describe("the route tables", () => {
       expect(new Set(keys).size).toBe(keys.length);
     });
 
-    it(cls + " bounds every route by a small fixed number, and says who it accepts", () => {
-      for (const r of table) {
-        expect(Number.isInteger(r.subrequests) && r.subrequests >= 0, r.path).toBe(true);
-        expect(r.accepts.length, r.path).toBeGreaterThan(0);
-      }
-    });
+    it(
+      cls +
+        " bounds every route by a small fixed number, and says who it accepts",
+      () => {
+        for (const r of table) {
+          expect(
+            Number.isInteger(r.subrequests) && r.subrequests >= 0,
+            r.path,
+          ).toBe(true);
+          expect(r.accepts.length, r.path).toBeGreaterThan(0);
+        }
+      },
+    );
   }
 
   it("keeps every invocation within the production subrequest limit", () => {
-    expect(Routes.maxSubrequests()).toBeLessThanOrEqual(Routes.SUBREQUEST_CEILING);
+    expect(Routes.maxSubrequests()).toBeLessThanOrEqual(
+      Routes.SUBREQUEST_CEILING,
+    );
   });
 });
 
@@ -53,7 +64,9 @@ describe("the fixtures", () => {
     for (const f of fixtures) {
       it(cls + ": " + f.name, () => {
         expect(f.object?.class).toBe(cls);
-        const route = table.find((r) => r.method === f.method && r.path === f.route);
+        const route = table.find(
+          (r) => r.method === f.method && r.path === f.route,
+        );
         expect(route, f.method + " " + f.route).toBeDefined();
         expect(f.path).toMatch(pattern(f.route));
         expect(
