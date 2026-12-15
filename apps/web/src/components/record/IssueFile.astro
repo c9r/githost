@@ -29,7 +29,7 @@ import EventRow from "../collab/EventRow.astro";
 import type { Readme } from "../../lib/api";
 import type { IssueEvent, User } from "../../lib/collab";
 import { fileEntries } from "../../lib/entries";
-import { assigneeNames, titleOf } from "../../lib/board-order";
+import { accountOf, assigneeNames, markOf, titleOf, type Named } from "../../lib/board-order";
 import { blobPath, commitsPath, plural, repoIssuesPath } from "../../lib/format";
 import { outline } from "../../lib/doc";
 import { nested } from "../../lib/nest";
@@ -43,12 +43,14 @@ interface Props {
   doc: Readme | null;
   /** Each file's blob as the page read it (the issue's and its comments'), sent as a write's `base`; null where the record has none yet. */
   oids?: ReadonlyMap<string, string | null> | undefined;
+  /** The account each assignee's name is, for its mark. */
+  named: Named;
   /** What the last post did, from the redirect. */
   note: { kind: "ok" | "bad"; text: string } | null;
   /** What was typed into a write the page refused, kept in the reply box. */
   draft?: string | undefined;
 }
-const { name, repo, conv, doc, oids = new Map<string, string | null>(), note, draft = "" } = Astro.props;
+const { name, repo, conv, doc, oids = new Map<string, string | null>(), named: accountNamed, note, draft = "" } = Astro.props;
 const baseOf = (file: string) => oids.get(file) ?? undefined;
 const path = conv.subject.path ?? "";
 const { subject, parent, children, viewer } = conv;
@@ -72,7 +74,12 @@ const doneWhen = /^#{1,6}\s+done when\b/im.test(opening?.markdown ?? "");
 // Children: the open ones first, as on the board; then the done.
 const kids = children !== null ? [...children.items.filter((k) => k.state === "open"), ...children.items.filter((k) => k.state === "closed")] : [];
 // One name for each account the children name (`builder-7` and `ines/builder-7` are one), as the board's lanes.
-const named = assigneeNames(kids.flatMap((k) => k.assignees));
+const named = assigneeNames([...subject.assignees, ...kids.flatMap((k) => k.assignees)]);
+/** An assignee as Who draws it: its account's login and kind, said by its own name. */
+const whoIs = (a: string) => {
+  const m = markOf(named.name(a), accountOf(named.name(a), named, accountNamed));
+  return { name: m.name, kind: m.kind, saidFor: m.kind === "agent" && m.name.includes("/") ? m.name.split("/")[0] : undefined };
+};
 const done = children?.closed ?? 0;
 const total = children?.total ?? 0;
 // A child's date has passed once it's before today in UTC, as the API reads `past_due`.
@@ -179,7 +186,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
                   {/* Whose it is and when it's due, one piece that wraps whole. */}
                   {(k.assignees.length > 0 || (k.due !== null && k.state === "open")) && (
                     <span class="kid-m small muted">
-                      {[...new Set(k.assignees.map((a) => named.name(a)))].map((a, i) => <>{i > 0 && ", "}<Who name={a} size={16} link={false} /></>)}
+                      {[...new Set(k.assignees.map((a) => named.name(a)))].map((a, i) => <>{i > 0 && ", "}<Who {...whoIs(a)} size={16} link={false} /></>)}
                       {k.due !== null && k.state === "open" && <>{k.assignees.length > 0 && " · "}<Due date={k.due} past={k.due < today} /></>}
                     </span>
                   )}
@@ -237,7 +244,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
 
       <aside class="issue-side small" aria-label="About this issue">
         {contents.length > 0 && <div class="issue-outline-side"><Outline id="issue-outline-side" heads={contents} place="aside" /></div>}
-        <div><h2 class="side-h">Assignees</h2>{subject.assignees.length > 0 ? <ul class="side-list">{subject.assignees.map((a) => <li><Who name={login(a)} size={20} /></li>)}</ul> : <p class="muted">No one</p>}</div>
+        <div><h2 class="side-h">Assignees</h2>{subject.assignees.length > 0 ? <ul class="side-list">{subject.assignees.map((a) => <li><Who {...whoIs(a)} size={20} link={whoIs(a).kind !== "unknown"} /></li>)}</ul> : <p class="muted">No one</p>}</div>
         {subject.labels.length > 0 && <div><h2 class="side-h">Labels</h2><p class="side-labels">{subject.labels.map((l) => <Label size="sm">{l}</Label>)}</p></div>}
         <div><h2 class="side-h">Board</h2><p><a href={boardPath(name, project)}>{projectName}</a>{subject.column !== null && <> · {titleOf(subject.column)}</>}</p></div>
         {subject.comments > 0 && <div><h2 class="side-h">Comments</h2><p>{subject.comments}</p></div>}

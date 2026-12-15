@@ -289,6 +289,14 @@ const newIssue = (state: string | null) => `${repoPath(repo)}/issues/new?${new U
   };
   const rows = () => document.querySelectorAll<HTMLElement>(".board-cols");
   const all = () => rows().forEach(mark);
+  // On a phone a lane shows one column at a time: it opens on the first that holds a card, not on an
+  // empty one that reads as nothing to do. Every column is still there, either way.
+  if (matchMedia("(max-width: 719.98px)").matches)
+    for (const row of document.querySelectorAll<HTMLElement>(".laned .board-cols")) {
+      const slot = row.querySelector(".board-card")?.closest<HTMLElement>(".board-slot");
+      const first = row.querySelector<HTMLElement>(".board-slot");
+      if (slot != null && first !== null) row.scrollLeft = slot.offsetLeft - first.offsetLeft;
+    }
   all();
   addEventListener("resize", all);
   document.addEventListener("scroll", (e) => { if (e.target instanceof HTMLElement && e.target.matches(".board-cols")) mark(e.target); }, { capture: true, passive: true });
@@ -376,14 +384,16 @@ const newIssue = (state: string | null) => `${repoPath(repo)}/issues/new?${new U
   .board-lane-goal { display: inline-flex; align-items: center; gap: var(--space-3); margin-inline-start: var(--space-4); }
   .board-lane-prog { display: inline-flex; align-items: center; gap: var(--space-2); font-variant-numeric: tabular-nums; }
   .board-lane-prog .board-progress-bar { display: block; flex: none; width: 3rem; height: 6px; border: 1px solid var(--border-default); border-radius: 3px; overflow: clip; }
-  .board-lane-prog .board-progress-bar > span { display: block; height: 100%; background: var(--fg-success, var(--fg-accent)); }
+  .board-lane-prog .board-progress-bar > span { display: block; height: 100%; background: var(--fg-done); }
   .board-lane-h { display: inline-flex; align-items: baseline; gap: var(--space-2); margin: 0 0 0 var(--space-1); font-size: var(--text-body); font-weight: var(--fw-semibold); }
-  /* Lanes are rows of cells under one row of column heads, as in Linear: the heads show in the first
-     lane only (later lanes keep them for screen readers), and an empty cell stays a slim drop target. */
-  /* Side by side, one row of heads serves every lane; on a phone, one column at a time, each lane
-     names its column. */
+  /* Lanes are rows of cells. The first lane's heads are whole; a later lane's are its column's name
+     and count, small, over the cells that hold cards, so a card far down the page still says its state.
+     An empty cell there keeps its head for screen readers and stays a slim drop target. */
   @media (min-width: 720px) {
-    .laned .board-lane + .board-lane .board-col-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .laned .board-lane + .board-lane .board-col-head { min-height: 24px; }
+    .laned .board-lane + .board-lane .board-col-h { font-size: var(--text-sm); font-weight: var(--fw-medium); color: var(--fg-muted); }
+    .laned .board-lane + .board-lane .board-col-acts { display: none; }
+    .laned .board-lane + .board-lane .board-col:has(.board-list:empty) .board-col-head { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   }
   .laned .board-col { min-height: 3rem; }
   .laned .board-col:has(.board-list:empty) .board-none { display: none; }

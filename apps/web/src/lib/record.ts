@@ -162,6 +162,10 @@ export type Card = {
   assignees: string[];
   /** Each assignee (as written) and their last ref update in this repository (ISO 8601); null: none. */
   assignees_active: { [login: string]: string | null };
+  /** The account each assignee is, as the page names them; undefined: the directory knows none. */
+  assignee_accounts?: {
+    [name: string]: { login: string; kind: "user" | "agent" } | undefined;
+  };
   labels: string[];
   /** When the file last changed (its newest commit); null when unknown. */
   updated: string | null;
