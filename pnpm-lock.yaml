@@ -739,6 +739,9 @@ importers:
       '@githost/directory':
         specifier: workspace:*
         version: link:../directory
+      '@githost/engine':
+        specifier: workspace:*
+        version: link:../../apps/engine
       '@githost/github-shapes':
         specifier: workspace:*
         version: link:../github-shapes
