@@ -1737,6 +1737,38 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     return json(await c.stub.treeMirror());
   }
 
+  // Expire a repository's kept tips now (Repo.expireKept): all of them, or those archived at or
+  // before `before` (ISO 8601); the frozen-pack rewrite then releases packs only they reached.
+  // Administrators only: it ends the restore window the kept tips promised. 202: the Repo DO's
+  // alarm does the work, a page a turn. 1 call besides authorization.
+  if (
+    parts[0] === "admin" &&
+    parts[1] === "repos" &&
+    parts[2] !== undefined &&
+    parts[3] === "kept" &&
+    parts[4] === "expire" &&
+    parts.length === 5 &&
+    m === "POST"
+  ) {
+    if (!p.admin) fail(403, "administrators only");
+    const c = await repoCtx(env, req, url, parts[2]);
+    const v = await body(req);
+    const before =
+      v.before === undefined || v.before === null
+        ? Date.now()
+        : typeof v.before === "string" && !Number.isNaN(Date.parse(v.before))
+          ? Date.parse(v.before)
+          : fail(400, "before must be an ISO 8601 time");
+    const r = await c.stub.expireKept(Math.min(before, Date.now()));
+    return json(
+      {
+        before: new Date(Math.min(before, Date.now())).toISOString(),
+        kept: r.kept,
+      },
+      202,
+    );
+  }
+
   // Point-in-time recovery of one repository's or account's Durable Object, or the Registry's
   // (src/pitr.ts, docs/selfhost/backup.md): 3 calls. The answer's `undo` recovers to just before.
   if (

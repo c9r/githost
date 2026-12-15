@@ -3163,6 +3163,32 @@ export class Repo extends CountedDurableObject<Env> {
    * once, and a finished scan comes back in a day, so a tip goes at most a day past its window.
    * Nothing archived: no pass until an archive write arms it.
    */
+  /**
+   * An administrator's expiry of this repository's kept tips (POST /api/admin/repos/:r/kept/expire):
+   * every kept tip archived at or before `before` (all of them: now) goes on the expiry pass, which
+   * starts at once and pages as it always does (ARCHIVE_EXPIRY_PAGE a turn), logs each as
+   * githost's, and makes the frozen-pack rewrite due, so packs only they reached are released.
+   * → how many kept tips there are now (the pass takes those archived by `before`).
+   */
+  async expireKept(before: number): Promise<{ kept: number }> {
+    this.setMeta("archive_expire_before", String(before));
+    this.setMeta("archive_expiry_cursor", "");
+    // Asked for now: the rewrite that follows isn't held to RECLAIM_EVERY_MS since the last scan.
+    this.setMeta("reclaim_at", "");
+    await retainBy(this.ctx.storage, "archive_expiry", Date.now());
+    return {
+      kept: this.sql
+        .exec<{
+          n: number;
+        }>(
+          "SELECT count(*) AS n FROM refs WHERE name > ? AND name < ?",
+          ARCHIVE_PREFIX,
+          ARCHIVE_END,
+        )
+        .one().n,
+    };
+  }
+
   private archiveExpiryPage(now: number): number | undefined {
     const cursor = this.meta("archive_expiry_cursor");
     const from =
@@ -3175,12 +3201,18 @@ export class Repo extends CountedDurableObject<Env> {
         ARCHIVE_EXPIRY_PAGE,
       )
       .toArray();
+    // An administrator's expiry (expireKept) moves the cutoff earlier until its scan finishes.
+    const asked = Number(this.meta("archive_expire_before") ?? "");
+    const cutoff = Math.max(
+      now - RESTORE_WINDOW_MS,
+      Number.isFinite(asked) && asked > 0 ? asked : 0,
+    );
     const expired = rows.filter((r) => {
       const m = ARCHIVED_AT.exec(r.name);
       if (m === null) return false;
       const [, y, mo, d, h, mi, se] = m;
       const at = Date.parse(`${y}-${mo}-${d}T${h}:${mi}:${se}Z`);
-      return at + RESTORE_WINDOW_MS <= now;
+      return at <= cutoff;
     });
     this.ctx.storage.transactionSync(() => {
       for (const r of expired) {
@@ -3195,10 +3227,9 @@ export class Repo extends CountedDurableObject<Env> {
       }
       if (expired.length > 0) this.setMeta("reclaim_due", "1");
       const last = rows.at(-1)?.name;
-      this.setMeta(
-        "archive_expiry_cursor",
-        rows.length === ARCHIVE_EXPIRY_PAGE && last !== undefined ? last : "",
-      );
+      const more = rows.length === ARCHIVE_EXPIRY_PAGE && last !== undefined;
+      this.setMeta("archive_expiry_cursor", more ? last : "");
+      if (!more) this.setMeta("archive_expire_before", "");
     });
     if (expired.length > 0)
       console.log(
