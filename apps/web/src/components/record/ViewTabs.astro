@@ -195,14 +195,11 @@ const fileHref = v.from !== null ? blobPath(repo, base, v.from) : null;
       if ((e as ToggleEvent).newState === "open") p.querySelector<HTMLInputElement>("[data-focus-on-open]")?.select();
     });
   }
-  // The current tab in view as the page opens, however many views there are.
-  document.querySelector("[data-view-tabs] .vt-current")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 </script>
 <style>
   .vt { min-width: 0; }
   .vt-nav ul { align-items: stretch; }
   .vt-tab { display: flex; align-items: stretch; }
-  .vt-current { position: relative; }
   .vt-dot { display: inline-block; width: 8px; height: 8px; margin-inline-start: var(--space-1); border-radius: 50%; background: var(--fg-accent, var(--accent-fg)); align-self: center; flex: none; }
   .vt-caret { display: inline-grid; place-items: center; min-width: 28px; margin-block: var(--space-1); margin-inline-start: calc(-1 * var(--space-1)); padding: 0 var(--space-1); border: 0; border-radius: var(--radius-control); background: none; color: var(--fg-muted); cursor: pointer; }
   .vt-caret:hover { background: var(--bg-hover); color: var(--fg-default); }
