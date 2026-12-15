@@ -503,18 +503,25 @@ function markListed(sql: SqlStorage, accountId: number): boolean {
   return was.listedDirty === 0;
 }
 
-/** The session/listed message runs: its mark clears first. The row as it stands. */
+/**
+ * The owner has generation `generation`: the mark clears, if that's still the generation (a change
+ * meanwhile keeps it set). True when it cleared.
+ */
 function clearListed(
   sql: SqlStorage,
   accountId: number,
-): Session.StateRow | undefined {
-  return sql
-    .exec<Session.StateRow>(
-      "UPDATE SessionState SET listedDirty = 0 WHERE accountId = ? RETURNING " +
-        STATE_COLUMNS,
-      accountId,
-    )
-    .toArray()[0];
+  generation: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE SessionState SET listedDirty = 0 WHERE accountId = ? AND listedGeneration = ? " +
+          "RETURNING accountId",
+        accountId,
+        generation,
+      )
+      .toArray().length > 0
+  );
 }
 
 /**

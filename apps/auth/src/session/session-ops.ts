@@ -1108,40 +1108,82 @@ function sessionHeard(
   });
 }
 
+/** Whether a refusal answers the same however often it's asked: a 4xx, but a timeout or a throttle. */
+const isFinalRefusal = (error: unknown): boolean =>
+  error instanceof HttpError &&
+  error.status >= 400 &&
+  error.status < 500 &&
+  error.status !== 408 &&
+  error.status !== 429;
+
 /**
  * The session/listed message, at the agent: tell its owner its compact state and the runner its live
- * session is on (1). Its mark clears first, so a change after this re-arms it; a 404 (the owner
- * doesn't list it) is the end of it.
+ * session is on (1). Must not be lost: the listed mark stays set until the owner has the generation
+ * this told, so a push that fails stays pending. The mark clears only when the PUT landed (or was
+ * refused for good, as a 404 for an owner that doesn't list it) and the generation is still the one
+ * sent; else this queues its own successor (now after a change meanwhile, with backoff after a
+ * failure). Never throws. `attempt` counts the failures before it.
  */
-async function tellListed(context: Account.Context): Promise<void> {
+async function tellListed(
+  context: Account.Context,
+  attempt: number,
+): Promise<void> {
   const agent = context.entity;
   if (agent.type !== "Bot") return;
-  const row = SessionSql.clearListed(context.sql, agent.accountId);
-  if (row === undefined) return;
-  const live = SessionSql.selectLive(context.sql, agent.accountId);
+  const { sql } = context;
+  const row = SessionSql.selectState(sql, agent.accountId);
+  if (row === undefined || row.listedDirty === 0) return;
+  const tellLater = (told: boolean): void => {
+    QueueSql.enqueue(
+      sql,
+      { type: "session/listed", attempt: told ? 0 : attempt + 1 },
+      {
+        priority: Queue.PRIORITY_BACKGROUND,
+        scheduled: Date.now() + (told ? 0 : Session.listedRetryMs(attempt)),
+      },
+    );
+  };
+  let use: Awaited<ReturnType<typeof listedUse>>;
+  try {
+    use = await listedUse(context, SessionSql.selectLive(sql, agent.accountId));
+  } catch (error) {
+    console.error("session/listed: what it used", agent.accountId, error);
+    return tellLater(false);
+  }
+  const live = SessionSql.selectLive(sql, agent.accountId);
   const body: Session.ListedBody = {
     agentId: agent.accountId,
     generation: row.listedGeneration,
     compact: Session.compactOfRow(row),
     runner: live?.runner ?? null,
   };
-  const token = await signService({
-    keys: context.env.SERVICE_KEYS,
-    purpose: "session",
-    aud: ["auth"],
-    acting: { for: agent.accountId },
-    rid: crypto.randomUUID(),
-  });
+  let told: boolean;
   try {
+    const token = await signService({
+      keys: context.env.SERVICE_KEYS,
+      purpose: "session",
+      aud: ["auth"],
+      acting: { for: agent.accountId },
+      rid: crypto.randomUUID(),
+    });
     await SessionClient.putSessionListed(
       { AccountDomain: context.env.AccountDomain, token },
       { accountId: agent.ownerId },
       body,
     );
+    told = true;
   } catch (error) {
-    if (error instanceof HttpError && error.status === 404) return;
-    throw error;
+    told = isFinalRefusal(error);
+    console.error(
+      told ? "session/listed: refused" : "session/listed: failed",
+      error,
+    );
   }
+  context.storage.transactionSync(() => {
+    if (told && SessionSql.clearListed(sql, agent.accountId, body.generation))
+      return;
+    tellLater(told);
+  });
 }
 
 // ---- At the owner

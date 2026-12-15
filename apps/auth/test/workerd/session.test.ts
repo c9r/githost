@@ -11,7 +11,11 @@ import type {
 } from "@cloudflare/workers-types";
 import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
 import type * as Inbound from "@githost/lib/inbound";
-import { env, runInDurableObject } from "cloudflare:test";
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
@@ -39,6 +43,7 @@ import {
   runnerSeal,
   sentTo,
   serviceSeal,
+  stubOf,
   storeRunner,
 } from "./replay.ts";
 
@@ -825,7 +830,7 @@ describe("the owner's list", () => {
     await world();
     const id = await started();
     const tell = (): Promise<void> =>
-      inAccount(AGENT, (c) => SessionOps.tellListed(c));
+      inAccount(AGENT, (c) => SessionOps.tellListed(c, 0));
     const loads = (): Promise<number | undefined> =>
       inAccount(
         ACCOUNTS.person,
@@ -884,6 +889,162 @@ describe("the owner's list", () => {
       },
     );
     expect(other.status).toBe(403);
+  });
+});
+
+/** A namespace whose objects answer every fetch 503, after `meanwhile` runs (the call's await). */
+function failing(
+  namespace: DurableObjectNamespace,
+  meanwhile: () => void = () => undefined,
+): DurableObjectNamespace {
+  return new Proxy(namespace, {
+    get(target, prop): unknown {
+      if (prop !== "getByName") {
+        const value: unknown = Reflect.get(target, prop);
+        return value;
+      }
+      return (name: string) =>
+        new Proxy(target.getByName(name), {
+          get(stub, key): unknown {
+            if (key !== "fetch") {
+              const value: unknown = Reflect.get(stub, key);
+              return value;
+            }
+            return () => {
+              meanwhile();
+              return Promise.resolve(
+                Response.json(
+                  { type: "unavailable", message: "The owner is down" },
+                  { status: 503 },
+                ),
+              );
+            };
+          },
+        });
+    },
+  });
+}
+
+/** The agent's queued session/listed messages: when each is due, and its attempt. */
+function listedQueued(
+  context: Account.Context,
+): { scheduled: number; attempt: number }[] {
+  return context.sql
+    .exec<{ scheduled: number; payload: string }>(
+      "SELECT scheduled, payload FROM actor_queue WHERE type = 'session/listed' ORDER BY messageId",
+    )
+    .toArray()
+    .map((r) => {
+      const payload: unknown = JSON.parse(r.payload);
+      const attempt: unknown =
+        typeof payload === "object" && payload !== null
+          ? Reflect.get(payload, "attempt")
+          : undefined;
+      return {
+        scheduled: r.scheduled,
+        attempt: typeof attempt === "number" ? attempt : 0,
+      };
+    });
+}
+
+describe("the owner's list, when its push fails", () => {
+  it("keeps the mark through a failed push and retries it, so an end is never lost", async () => {
+    await world();
+    const id = await started();
+    await inAccount(AGENT, (c) => SessionOps.tellListed(c, 0));
+    const loads = (): Promise<number | undefined> =>
+      inAccount(
+        ACCOUNTS.person,
+        (c) =>
+          RunnerSql.selectLoads(c.sql, ACCOUNTS.person).find(
+            (l) => l.runner.id === "r1",
+          )?.live,
+      );
+    const listed = (): Promise<Session.Compact | undefined> =>
+      inAccount(ACCOUNTS.person, (c) =>
+        SessionSql.selectListed(c.sql, ACCOUNTS.person, AGENT),
+      );
+    expect(await listed()).toMatchObject({ state: "starting" });
+    // The last change: it ended. Its message is lost (dropped); the push that runs fails.
+    await move(moveOf(id, 1, "ended", { why: "crashed" }));
+    const before = Date.now();
+    await inAccount(AGENT, async (c) => {
+      c.sql
+        .exec(
+          "DELETE FROM actor_queue WHERE type = 'session/listed' RETURNING messageId",
+        )
+        .toArray();
+      await SessionOps.tellListed(
+        {
+          ...c,
+          env: { ...c.env, AccountDomain: failing(c.env.AccountDomain) },
+        },
+        0,
+      );
+      expect(SessionSql.selectState(c.sql, AGENT)?.listedDirty).toBe(1);
+      const queued = listedQueued(c);
+      expect(queued).toHaveLength(1);
+      expect(queued[0]?.attempt).toBe(1);
+      expect(queued[0]?.scheduled ?? 0).toBeGreaterThanOrEqual(
+        before + Session.listedRetryMs(0),
+      );
+    });
+    // Still stale at the owner, until the retry lands.
+    expect(await listed()).toMatchObject({ state: "starting" });
+    expect(await loads()).toBe(1);
+    await runInDurableObject(stubOf("agent"), (_instance, state) =>
+      state.storage.sql
+        .exec(
+          "UPDATE actor_queue SET scheduled = 0 WHERE type = 'session/listed' RETURNING messageId",
+        )
+        .toArray(),
+    );
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect(await listed()).toMatchObject({ state: "none", session: null });
+    expect(await loads()).toBe(0);
+    await inAccount(AGENT, (c) => {
+      expect(SessionSql.selectState(c.sql, AGENT)?.listedDirty).toBe(0);
+      expect(listedQueued(c)).toEqual([]);
+    });
+  });
+
+  it("clears the mark only for the generation it told: a change during the push is told next", async () => {
+    await world();
+    await started();
+    await inAccount(AGENT, async (c) => {
+      c.sql
+        .exec(
+          "DELETE FROM actor_queue WHERE type = 'session/listed' RETURNING messageId",
+        )
+        .toArray();
+      const told = SessionSql.selectState(c.sql, AGENT)?.listedGeneration;
+      // The push lands, but the state changed while it was out.
+      const landing: DurableObjectNamespace = new Proxy(c.env.AccountDomain, {
+        get(target, prop): unknown {
+          if (prop !== "getByName") {
+            const value: unknown = Reflect.get(target, prop);
+            return value;
+          }
+          return (name: string) => {
+            SessionSql.markListed(c.sql, AGENT);
+            return target.getByName(name);
+          };
+        },
+      });
+      await SessionOps.tellListed(
+        { ...c, env: { ...c.env, AccountDomain: landing } },
+        0,
+      );
+      const state = SessionSql.selectState(c.sql, AGENT);
+      expect(state?.listedGeneration).toBe((told ?? 0) + 1);
+      expect(state?.listedDirty).toBe(1);
+      // Its successor is due now.
+      const queued = listedQueued(c);
+      expect(queued.map((q) => q.attempt)).toEqual([0]);
+      expect(queued[0]?.scheduled ?? Infinity).toBeLessThanOrEqual(Date.now());
+      await SessionOps.tellListed(c, 0);
+      expect(SessionSql.selectState(c.sql, AGENT)?.listedDirty).toBe(0);
+    });
   });
 });
 
