@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import * as Inbound from "../src/inbound/inbound.ts";
+import * as Inbound from "@githost/lib/inbound";
 import * as Routes from "../src/routes.ts";
 import { ACCOUNT_FIXTURES } from "./fixtures/account.ts";
 import { AGENTS_FIXTURES } from "./fixtures/agents.ts";
@@ -14,12 +14,12 @@ import { SERVICE_FIXTURES } from "./fixtures/service.ts";
 import { SESSION_FIXTURES } from "./fixtures/session.ts";
 
 const ROUTE_FIXTURES = [
-  ...ACCOUNT_FIXTURES,
-  ...CREDENTIAL_FIXTURES,
-  ...RATELIMIT_FIXTURES,
-  ...SERVICE_FIXTURES,
-  ...AGENTS_FIXTURES,
-  ...SESSION_FIXTURES,
+  ...Object.values(ACCOUNT_FIXTURES),
+  ...Object.values(CREDENTIAL_FIXTURES),
+  ...Object.values(RATELIMIT_FIXTURES),
+  ...Object.values(SERVICE_FIXTURES),
+  ...Object.values(AGENTS_FIXTURES),
+  ...Object.values(SESSION_FIXTURES),
 ];
 
 /** The service scope's paths: the typed routes and the public ones share the Worker's path space. */

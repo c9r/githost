@@ -18,7 +18,7 @@
 // so the refusal says nothing about whether a login exists.
 
 import type * as Account from "../account/account.ts";
-import type * as Rate from "../ratelimit/ratelimit.ts";
+import type * as Rate from "@githost/lib/ratelimit";
 import type * as Routes from "../routes.ts";
 
 /**

@@ -96,7 +96,7 @@ function callFor(
 
 void test("the client calls each raw-credential fixture's route as the fixture has it", async () => {
   let ran = 0;
-  for (const f of CREDENTIAL_FIXTURES as readonly AnyFixture[]) {
+  for (const f of Object.values(CREDENTIAL_FIXTURES) as readonly AnyFixture[]) {
     const credential = credentialOf(f);
     if (credential === undefined) continue;
     const seen: Seen[] = [];

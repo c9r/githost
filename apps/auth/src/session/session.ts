@@ -3,7 +3,7 @@
 // in repo; its record is here, at the agent.
 
 import type * as Budget from "../budget/budget.ts";
-import type * as Inbound from "../inbound/inbound.ts";
+import type * as Inbound from "@githost/lib/inbound";
 
 /** Sessions an agent keeps (newest). */
 const KEEP_SESSIONS = 200;

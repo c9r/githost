@@ -6,7 +6,7 @@ import type * as Plan from "../../src/plan/plan.ts";
 import type * as Session from "../../src/session/session.ts";
 import { ACCOUNTS, type Fixture } from "./fixture.ts";
 
-const start: Fixture<Session.StartBody, Session.View> = {
+const start = {
   name: "an agent's person owner starts its session",
   method: "POST",
   route: "/session",
@@ -50,9 +50,9 @@ const start: Fixture<Session.StartBody, Session.View> = {
     guide: null,
   },
   match: ["state", "startedBy", "goal"],
-};
+} satisfies Fixture<Session.StartBody, Session.View>;
 
-const startStranger: Fixture<Session.StartBody, Session.View> = {
+const startStranger = {
   name: "a stranger can't start someone's agent",
   method: "POST",
   route: "/session",
@@ -70,9 +70,9 @@ const startStranger: Fixture<Session.StartBody, Session.View> = {
   status: 404,
   answer: { message: "Not Found" },
   match: ["message"],
-};
+} satisfies Fixture<Session.StartBody, Session.View>;
 
-const moved: Fixture<Session.MovedBody, null> = {
+const moved = {
   name: "the session-moved consumer applies a move",
   method: "POST",
   route: "/session/moved",
@@ -99,9 +99,9 @@ const moved: Fixture<Session.MovedBody, null> = {
   status: 204,
   answer: null,
   match: [],
-};
+} satisfies Fixture<Session.MovedBody, null>;
 
-const wakeCheck: Fixture<Session.WakeCheckBody, Session.WakeCheck> = {
+const wakeCheck = {
   name: "the wake consumer finds no session to wake",
   method: "POST",
   route: "/session/wake-check",
@@ -112,9 +112,9 @@ const wakeCheck: Fixture<Session.WakeCheckBody, Session.WakeCheck> = {
   status: 200,
   answer: { wake: false, why: "no-session" },
   match: ["wake", "why"],
-};
+} satisfies Fixture<Session.WakeCheckBody, Session.WakeCheck>;
 
-const sessionToken: Fixture<null, Session.Token> = {
+const sessionToken = {
   name: "a runner with no session here gets none",
   method: "GET",
   route: "/session/token",
@@ -125,9 +125,9 @@ const sessionToken: Fixture<null, Session.Token> = {
   status: 200,
   answer: { refused: "no-session" },
   match: ["refused"],
-};
+} satisfies Fixture<null, Session.Token>;
 
-const usage: Fixture<Session.UsageBody, Session.UsageRecorded> = {
+const usage = {
   name: "an agent reports a turn's usage",
   method: "POST",
   route: "/session/usage",
@@ -156,12 +156,9 @@ const usage: Fixture<Session.UsageBody, Session.UsageRecorded> = {
   status: 200,
   answer: { reports: 1, budget: null },
   match: ["reports"],
-};
+} satisfies Fixture<Session.UsageBody, Session.UsageRecorded>;
 
-const transcriptCheck: Fixture<
-  Session.TranscriptCheckBody,
-  Session.TranscriptCheck
-> = {
+const transcriptCheck = {
   name: "a runner asks where a transcript part starts",
   method: "PUT",
   route: "/transcripts/:session",
@@ -172,7 +169,7 @@ const transcriptCheck: Fixture<
   status: 200,
   answer: { ok: true },
   match: ["ok"],
-};
+} satisfies Fixture<Session.TranscriptCheckBody, Session.TranscriptCheck>;
 
 const budgetState: Budget.State = {
   budget: 5_000_000,
@@ -182,7 +179,7 @@ const budgetState: Budget.State = {
   exhaustedAt: null,
 };
 
-const fund: Fixture<Budget.FundBody, Budget.Funded> = {
+const fund = {
   name: "an agent's person owner funds it",
   method: "POST",
   route: "/budget/fund",
@@ -193,9 +190,9 @@ const fund: Fixture<Budget.FundBody, Budget.Funded> = {
   status: 200,
   answer: { state: budgetState, resumed: false },
   match: ["state", "resumed"],
-};
+} satisfies Fixture<Budget.FundBody, Budget.Funded>;
 
-const budgetView: Fixture<null, Budget.View> = {
+const budgetView = {
   name: "an agent reads its own budget",
   method: "GET",
   route: "/budget",
@@ -218,9 +215,9 @@ const budgetView: Fixture<null, Budget.View> = {
     next: null,
   },
   match: ["state", "next"],
-};
+} satisfies Fixture<null, Budget.View>;
 
-const setPlan: Fixture<Plan.Change, Plan.Set> = {
+const setPlan = {
   name: "an administrator sets a plan",
   method: "PUT",
   route: "/plan",
@@ -231,9 +228,9 @@ const setPlan: Fixture<Plan.Change, Plan.Set> = {
   status: 200,
   answer: { plan: "team" },
   match: ["plan"],
-};
+} satisfies Fixture<Plan.Change, Plan.Set>;
 
-const setPlanRefused: Fixture<Plan.Change, Plan.Set> = {
+const setPlanRefused = {
   name: "a person can't set their own plan",
   method: "PUT",
   route: "/plan",
@@ -244,9 +241,9 @@ const setPlanRefused: Fixture<Plan.Change, Plan.Set> = {
   status: 403,
   answer: { message: "Must be a site administrator" },
   match: ["message"],
-};
+} satisfies Fixture<Plan.Change, Plan.Set>;
 
-const checkout: Fixture<Plan.BillingCheckoutBody, Plan.BillingRedirect> = {
+const checkout = {
   name: "a stranger can't start an org's checkout",
   method: "POST",
   route: "/billing/checkout",
@@ -261,9 +258,9 @@ const checkout: Fixture<Plan.BillingCheckoutBody, Plan.BillingRedirect> = {
   status: 404,
   answer: { message: "Not Found" },
   match: ["message"],
-};
+} satisfies Fixture<Plan.BillingCheckoutBody, Plan.BillingRedirect>;
 
-const notice: Fixture<null, Plan.NoticeView> = {
+const notice = {
   name: "a person with no notice",
   method: "GET",
   route: "/notice",
@@ -274,9 +271,9 @@ const notice: Fixture<null, Plan.NoticeView> = {
   status: 200,
   answer: { notice: null },
   match: ["notice"],
-};
+} satisfies Fixture<null, Plan.NoticeView>;
 
-const SESSION_FIXTURES = [
+const SESSION_FIXTURES = {
   start,
   startStranger,
   moved,
@@ -290,6 +287,6 @@ const SESSION_FIXTURES = [
   setPlanRefused,
   checkout,
   notice,
-] as const;
+};
 
 export { SESSION_FIXTURES };

@@ -28,13 +28,8 @@ const personPublic: Account.PublicView = {
   revokedAt: null,
 };
 
-const ACCOUNT_FIXTURES: readonly (
-  | Fixture<Account.CreateBody, Account.Val>
-  | Fixture<null, Account.View>
-  | Fixture<Account.ProfileChange, Account.Val>
-  | Fixture<{ readonly siteAdmin: boolean }, Account.Val>
-)[] = [
-  {
+const ACCOUNT_FIXTURES = {
+  constructAPerson: {
     name: "construct a person",
     method: "POST",
     route: "/",
@@ -50,8 +45,8 @@ const ACCOUNT_FIXTURES: readonly (
     status: 201,
     answer: personVal,
     match: ["accountId", "login", "type", "name", "siteAdmin", "ownerId"],
-  },
-  {
+  } satisfies Fixture<Account.CreateBody, Account.Val>,
+  constructAnAgentWithItsOwner: {
     name: "construct an agent with its owner",
     method: "POST",
     route: "/",
@@ -80,8 +75,32 @@ const ACCOUNT_FIXTURES: readonly (
       ownerId: ACCOUNTS.person,
     },
     match: ["accountId", "type", "ownerId"],
-  },
-  {
+  } satisfies Fixture<Account.CreateBody, Account.Val>,
+  constructAnOrganizationWithItsFirstOwner: {
+    name: "construct an organization with its first owner",
+    method: "POST",
+    route: "/",
+    path: "/",
+    account: "org",
+    caller: { kind: "service", iss: "auth", purpose: "create", for: "person" },
+    body: {
+      accountId: ACCOUNTS.org,
+      login: "octo-org",
+      type: "Organization",
+      name: "Octo",
+      firstOwner: ACCOUNTS.person,
+    },
+    status: 201,
+    answer: {
+      ...personVal,
+      accountId: ACCOUNTS.org,
+      login: "octo-org",
+      type: "Organization",
+      name: "Octo",
+    },
+    match: ["accountId", "login", "type", "ownerId"],
+  } satisfies Fixture<Account.CreateBody, Account.Val>,
+  aSecondConstructionIsRefused: {
     name: "a second construction is refused",
     method: "POST",
     route: "/",
@@ -97,8 +116,8 @@ const ACCOUNT_FIXTURES: readonly (
     status: 409,
     answer: { type: "exists", message: "The account exists" },
     match: ["type"],
-  },
-  {
+  } satisfies Fixture<Account.CreateBody, Account.Val>,
+  constructionFromAFrontIsRefused: {
     name: "construction from a front is refused",
     method: "POST",
     route: "/",
@@ -114,8 +133,8 @@ const ACCOUNT_FIXTURES: readonly (
     status: 403,
     answer: { type: "forbidden", message: "Not allowed" },
     match: ["type"],
-  },
-  {
+  } satisfies Fixture<Account.CreateBody, Account.Val>,
+  anyoneSeesThePublicProfile: {
     name: "anyone sees the public profile",
     method: "GET",
     route: "/",
@@ -126,8 +145,8 @@ const ACCOUNT_FIXTURES: readonly (
     status: 200,
     answer: personPublic,
     match: ["accountId", "login", "type", "name", "bio", "retiredAt"],
-  },
-  {
+  } satisfies Fixture<null, Account.View>,
+  theAccountItselfSeesEverything: {
     name: "the account itself sees everything",
     method: "GET",
     route: "/",
@@ -138,8 +157,8 @@ const ACCOUNT_FIXTURES: readonly (
     status: 200,
     answer: personVal,
     match: ["accountId", "siteAdmin", "revokedAt"],
-  },
-  {
+  } satisfies Fixture<null, Account.View>,
+  aNeverMadeAccountIs404TheSameForEveryone: {
     name: "a never-made account is 404, the same for everyone",
     method: "GET",
     route: "/",
@@ -150,8 +169,8 @@ const ACCOUNT_FIXTURES: readonly (
     status: 404,
     answer: { type: "not_found", message: "Not found" },
     match: ["type"],
-  },
-  {
+  } satisfies Fixture<null, Account.View>,
+  theAccountChangesItsOwnProfile: {
     name: "the account changes its own profile",
     method: "PATCH",
     route: "/",
@@ -162,8 +181,8 @@ const ACCOUNT_FIXTURES: readonly (
     status: 200,
     answer: { ...personVal, bio: "Builds things" },
     match: ["bio", "name"],
-  },
-  {
+  } satisfies Fixture<Account.ProfileChange, Account.Val>,
+  aStrangerCanTChangeIt: {
     name: "a stranger can't change it",
     method: "PATCH",
     route: "/",
@@ -174,8 +193,8 @@ const ACCOUNT_FIXTURES: readonly (
     status: 403,
     answer: { type: "forbidden", message: "Not allowed" },
     match: ["type"],
-  },
-  {
+  } satisfies Fixture<Account.ProfileChange, Account.Val>,
+  anAdministratorMakesAnother: {
     name: "an administrator makes another",
     method: "PUT",
     route: "/site-admin",
@@ -186,8 +205,8 @@ const ACCOUNT_FIXTURES: readonly (
     status: 200,
     answer: { ...personVal, siteAdmin: true },
     match: ["siteAdmin"],
-  },
-  {
+  } satisfies Fixture<{ readonly siteAdmin: boolean }, Account.Val>,
+  anAdministratorOnAFineGrainedTokenCanT: {
     name: "an administrator on a fine-grained token can't",
     method: "PUT",
     route: "/site-admin",
@@ -198,7 +217,7 @@ const ACCOUNT_FIXTURES: readonly (
     status: 403,
     answer: { type: "forbidden", message: "Not allowed" },
     match: ["type"],
-  },
-];
+  } satisfies Fixture<{ readonly siteAdmin: boolean }, Account.Val>,
+};
 
 export { ACCOUNT_FIXTURES };
