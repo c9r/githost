@@ -23,6 +23,15 @@ async function resolveAgent(
   return response.json<Agents.Key>();
 }
 
+/** `GET /tree`: the agent's place in its tree; its grant and narrowings only for the near. */
+async function getTree(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Agents.Tree> {
+  const response = await Client.callAccount(access, ref, "GET", "/tree", null);
+  return response.json<Agents.Tree>();
+}
+
 /** `GET /grant`: the agent's grant and its version. */
 async function getGrant(
   access: Client.AccountAccess,
@@ -151,6 +160,7 @@ async function dropChild(
 }
 
 export {
+  getTree,
   resolveAgent,
   getGrant,
   setGrant,

@@ -8,6 +8,7 @@ import * as InboxClient from "@githost/repo/inbox";
 import * as TenantClient from "@githost/repo/tenant";
 import { signService } from "../sign.ts";
 import type * as Account from "./account.ts";
+import * as Agents from "../agents/agents.ts";
 import * as AccountClient from "./account-client.ts";
 import * as AccountSql from "./account-sql.ts";
 import { MAX_BIO, MAX_NAME } from "./account.ts";
@@ -167,9 +168,18 @@ function parseProfileChange(body: unknown): Account.ProfileChange {
 }
 
 /** A construction body: 422 on anything malformed, by kind. */
+/** An agent's grant as its construction gives it: in shape, within the caps, not yet expired. */
+function parseAgentGrant(value: unknown): Agents.Grant {
+  const grant = Agents.readGrant(value);
+  if (typeof grant === "string") throw invalid(grant);
+  if (grant.expiresAt !== null && grant.expiresAt <= Date.now())
+    throw invalid("grant.expiresAt: in the future");
+  return grant;
+}
+
 function parseCreateBody(body: unknown): Account.CreateBody {
   if (!isRecord(body)) throw invalid("Expected an object");
-  const { accountId, login, type, name, ownerId, firstOwner } = body;
+  const { accountId, login, type, name, ownerId, firstOwner, grant } = body;
   if (!isId(accountId)) throw invalid("accountId: a positive integer");
   // The directory claimed the login first (its rules); this is the shape check a forged body meets.
   if (
@@ -183,17 +193,26 @@ function parseCreateBody(body: unknown): Account.CreateBody {
     case "User":
       if (ownerId !== undefined || firstOwner !== undefined)
         throw invalid("a person has no owner");
+      if (grant !== undefined) throw invalid("grant: agents only");
       return { accountId, login, type, name };
     case "Organization":
       if (!isId(firstOwner))
         throw invalid("firstOwner: the person creating the organization");
       if (ownerId !== undefined) throw invalid("ownerId: agents only");
+      if (grant !== undefined) throw invalid("grant: agents only");
       return { accountId, login, type, name, firstOwner };
     case "Bot":
       if (!isId(ownerId)) throw invalid("ownerId: an agent's owner, by id");
       if (firstOwner !== undefined)
         throw invalid("firstOwner: organizations only");
-      return { accountId, login, type, name, ownerId };
+      return {
+        accountId,
+        login,
+        type,
+        name,
+        ownerId,
+        grant: grant === null ? null : parseAgentGrant(grant),
+      };
     default:
       throw invalid("type: User, Organization or Bot");
   }

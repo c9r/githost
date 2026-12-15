@@ -163,6 +163,11 @@ const CALLS = {
     const ref = refOf(f);
     return AgentsClient.resolveAgent(access, ref, arg(f, 0));
   },
+  "GET /tree": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.getTree(access, ref);
+  },
   "GET /grant": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);

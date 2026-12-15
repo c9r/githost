@@ -6,18 +6,7 @@ import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { ACCOUNT_FIXTURES } from "../fixtures/account.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
-import { makeWorld, matched, resetWorld, send } from "./replay.ts";
-import type { Sent } from "./worker.ts";
-
-async function sentTo(
-  namespace: DurableObjectNamespace,
-  name: string,
-): Promise<Sent[]> {
-  return await runInDurableObject(
-    namespace.getByName(name),
-    async (_instance, state) => (await state.storage.get<Sent[]>("sent")) ?? [],
-  );
-}
+import { makeWorld, matched, resetWorld, send, sentTo } from "./replay.ts";
 
 describe("construction", () => {
   it("makes an organization's Tenant with its first owner, then its Inbox, before its row", async () => {
