@@ -578,8 +578,9 @@ const KEPT = /^refs\/archive\/(.+)\/(\d{8}T\d{6}Z)(?:-\d+)?$/;
 /** The ref a kept tip was, and when it was replaced (ms), or null for a name that isn't one. */
 export function keptOf(name: string): { ref: string; at: number } | null {
   const m = KEPT.exec(name);
-  if (m === null) return null;
-  const [, ref, t] = m as unknown as [string, string, string];
+  const ref = m?.[1];
+  const t = m?.[2];
+  if (ref === undefined || t === undefined) return null;
   const at = Date.UTC(
     Number(t.slice(0, 4)),
     Number(t.slice(4, 6)) - 1,

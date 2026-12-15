@@ -190,7 +190,8 @@ function core(storage: DurableObjectStorage): void {
   ])
     tryExec(sql, stmt);
   sql.exec("CREATE INDEX IF NOT EXISTS ref_log_new ON ref_log(new)");
-  // Who replaced a kept tip (repo.ts archivedBy): the update whose old it was.
+  // Who replaced a kept tip (repo.ts archivedBy): the update whose old it was. An index only:
+  // no state an older release, rolled back to, has to understand.
   sql.exec("CREATE INDEX IF NOT EXISTS ref_log_old ON ref_log(old)");
 }
 
