@@ -119,7 +119,7 @@ export async function claimFirstAdminSession(
 ): Promise<{ token: string; session: string }> {
   const b = new Browser(base);
   const atIdp = await b.go("POST", "/signin/oidc", { intent: "claim", code });
-  const callback = await b.go("GET", `${atIdp}&mock_user=${login}`);
+  const callback = await b.go("GET", `${atIdp}&mock_user=${encodeURIComponent(login)}`);
   const join = await b.go("GET", callback);
   if (!join.startsWith("/join"))
     throw new Error(`claim: sign-in went to ${join}, not /join`);
@@ -153,7 +153,7 @@ export async function signInByLink(
   if (!join.includes("/join/link"))
     throw new Error(`sign-in link: went to ${join}, not /join/link`);
   const atIdp = await b.go("POST", "/signin/oidc", { intent: "account" });
-  const callback = await b.go("GET", `${atIdp}&mock_user=${idpUser}`);
+  const callback = await b.go("GET", `${atIdp}&mock_user=${encodeURIComponent(idpUser)}`);
   const landed = await b.go("GET", callback);
   const session = b.cookies.get("githost_session");
   if (session === undefined)
