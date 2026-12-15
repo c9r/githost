@@ -13,7 +13,7 @@
  */
 import type { LogEntry } from "../lib/api";
 import { commitPath, describeUpdate, longDate, pullPath, reasonLabel, refName } from "../lib/format";
-import { keptTip } from "../lib/restore";
+import { keptTip, RESTORE_WINDOW_DAYS } from "../lib/restore";
 import Button from "./Button.astro";
 import DataTable from "./DataTable.astro";
 import Label from "./Label.astro";
@@ -29,8 +29,10 @@ interface Props {
   refHref?: ((ref: string) => string | undefined) | undefined;
   /** The Restore… link for a kept tip, or undefined where the viewer can't restore it. */
   restore?: ((archive: string) => string | undefined) | undefined;
+  /** One ref's history: the page names the ref, so no column repeats it, and the caption is heard only. */
+  oneRef?: boolean;
 }
-const { repo, entries, caption, refHref, restore } = Astro.props;
+const { repo, entries, caption, refHref, restore, oneRef = false } = Astro.props;
 const now = Date.now();
 const keptOf = (l: LogEntry) => {
   const k = l.archived ? keptTip(l.archived) : null;
@@ -38,23 +40,25 @@ const keptOf = (l: LogEntry) => {
 };
 const anyKept = entries.some((l) => keptOf(l) !== null);
 ---
-<DataTable caption={caption} class="log-table">
-  <thead><tr><th scope="col" class="num">#</th><th scope="col">Who</th><th scope="col">Ref</th><th scope="col">Change</th><th scope="col">How</th><th scope="col">When</th>{anyKept && <th scope="col">Kept until</th>}</tr></thead>
+<DataTable caption={caption} captionHidden={oneRef} class="log-table">
+  <thead><tr><th scope="col" class="num">#</th><th scope="col">Who</th>{!oneRef && <th scope="col">Ref</th>}<th scope="col">Change</th><th scope="col">How</th><th scope="col">When</th>{anyKept && <th scope="col">Kept until</th>}</tr></thead>
   <tbody>
     {entries.map((l) => {
       const what = describeUpdate(l.old, l.new);
       const kept = keptOf(l);
-      const keptHref = kept ? commitPath(repo, l.old) : undefined;
+      // The replaced tip links to its commit while it's reachable: kept, or (within the window, where
+      // a non-fast-forward would have been kept) left in the new tip's history by a fast-forward.
+      const oldHref = kept || (what === "updated" && l.at > now - RESTORE_WINDOW_DAYS * 86_400_000) ? commitPath(repo, l.old) : undefined;
       const again = kept && restore ? restore(kept.name) : undefined;
       return (
         <tr>
           <td class="num muted">{l.seq}</td>
           <td class="clip"><Who name={l.agent} kind={l.kind} /></td>
-          <td class="refcell"><Ref name={l.ref} href={l.pull_request ? pullPath(repo, l.pull_request) : refHref?.(l.ref)} /></td>
-          <td class="nowrap">
+          {!oneRef && <td class="refcell"><Ref name={l.ref} href={l.pull_request ? pullPath(repo, l.pull_request) : refHref?.(l.ref)} /></td>}
+          <td class="nowrap ink-links">
             {what === "created" && <>created at <Oid oid={l.new} href={commitPath(repo, l.new)} /></>}
-            {what === "deleted" && <>deleted, was <Oid oid={l.old} href={keptHref} /></>}
-            {what === "updated" && <><Oid oid={l.old} href={keptHref} /> → <Oid oid={l.new} href={commitPath(repo, l.new)} /></>}
+            {what === "deleted" && <>deleted, was <Oid oid={l.old} href={oldHref} /></>}
+            {what === "updated" && <><Oid oid={l.old} href={oldHref} /> → <Oid oid={l.new} href={commitPath(repo, l.new)} /></>}
           </td>
           <td><Label size="sm">{kept && what === "updated" && l.reason === "push" ? "force push" : reasonLabel(l.reason)}</Label></td>
           <td class="nowrap muted"><Time at={l.at} /></td>

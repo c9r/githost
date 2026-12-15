@@ -76,11 +76,12 @@ const b = ref ? refName(ref) : null;
       />
     )}
     {log.length === 0 ? (
-      <p class="empty">No updates{b ? <> to {b}</> : ""}{before ? " before this point" : " yet"}.</p>
+      <p class="empty">{b ? <>No updates to {b}</> : "No ref updates"}{before ? " before this point" : " yet"}.</p>
     ) : (
       <LogTable
         repo={name}
         entries={log}
+        oneRef={ref !== null}
         caption={before ? `Updates before #${before}` : "Newest updates first"}
         refHref={(r) => (/^refs\/(heads|tags)\//.test(r) && r !== ref ? refLogPath(name, r) : undefined)}
         restore={canWrite ? (archive) => refLogPath(name, ref, { before, confirm: "restore", archive }) + "#restore" : undefined}

@@ -37,7 +37,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/actions/runs/[id].astro": 7,
   "[owner]/[repo]/actions/runs/[id]/job/[job].ts": 2,
   "[owner]/[repo]/actions/workflows/[file].ts": 2,
-  "[owner]/[repo]/branches.astro": 6,
+  "[owner]/[repo]/branches.astro": 8, // 6 with the deleted branches (…/archived-refs?deleted=1); a restore's post +1, and +1 more only when it's refused for a taken name
   "[owner]/[repo]/queue/[...branch].astro": 5, // repo, GET …/merge-queue?branch= (entries with titles and their merge groups' checks, from the Repo DO), plus the shell's fixed calls
   "[owner]/[repo]/releases/index.astro": 5, // GET …/releases as html+json (notes rendered in the same call), plus the shell's and page's fixed calls
   "[owner]/[repo]/releases/tag/[...tag].astro": 6, // the release by tag (html+json), the tag's commit (one commits call), plus the shell's and page's fixed calls
@@ -62,7 +62,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/issues/[n].astro": 6, // repo, …/issues/:n/page (issue, its timeline's window: head, Load more slice, tail), …/issues/:n/lists (menus), plus the shell's and page's fixed calls (was 10: one call per list)
   "[owner]/[repo]/issues/index.astro": 10,
   "[owner]/[repo]/issues/new.astro": 7,
-  "[owner]/[repo]/log.astro": 5,
+  "[owner]/[repo]/log.astro": 7, // 5; a restore's post +1 (…/archived-refs/restore), and +1 more only when it's refused for a taken name (one check that the suggested name is free)
   "[owner]/[repo]/pull/[n]/commits.astro": 7, // 5, +1 the last page (the newest), +1 the slice Load more opened
   "[owner]/[repo]/pull/[n]/files.astro": 8, // +1 a later page of line comments (comments_page, only then); +1 the head's check-run annotations (…/commits/:sha/check-annotations, ci-runner, collab-lead ok); repo, …/pulls/:n/page (pull, reviews, review comments), …/pulls/:n/files?hl=1, plus the shell's and page's fixed calls (was 8: pull, reviews, review comments each a call)
   "[owner]/[repo]/pull/[n]/index.astro": 11, // +1 the head's check roll-up when it has more than 100 check runs; repo, …/pulls/:n/page (pull, reviews, review comments), …/issues/:n/page, …/issues/:n/lists, the viewer's held decision (…/decisions?for=@me&subject=n, one call), plus the shell's and page's fixed calls (was 15: one call per list)

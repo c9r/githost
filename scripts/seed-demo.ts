@@ -1398,6 +1398,25 @@ await api(
   { event: "APPROVE", body: "Readable at 15 now. Merge it with the release." },
   ines.token,
 );
+// Kept tips (docs/api/archived-refs.md): builder-7 force-pushes spike/tile-shapes, so its history
+// has a tip to restore, and deletes spike/hex-index, so Branches lists a deleted branch.
+git(A, "remote", "set-url", "origin", url("atlas", builder));
+git(A, "fetch", "-q", "origin", "main");
+git(A, "checkout", "-q", "-B", "spike/tile-shapes", "FETCH_HEAD");
+commit(A, builder, "Spike: tiles as hexagons", { "src/shapes.ts": 'export const SHAPE = "hex";\n' }, ago(6));
+git(A, "push", "-q", "origin", "HEAD:refs/heads/spike/tile-shapes");
+git(A, "push", "-q", "origin", "HEAD:refs/heads/spike/hex-index");
+await clock(5);
+git(A, "reset", "-q", "--hard", "HEAD~1");
+commit(A, builder, "Spike: tiles stay square; hexagons only in the index", { "src/shapes.ts": 'export const SHAPE = "square";\n' }, ago(5));
+git(A, "push", "-q", "-f", "origin", "HEAD:refs/heads/spike/tile-shapes");
+await clock(4);
+git(A, "push", "-q", "origin", ":refs/heads/spike/hex-index");
+const keptTips = await api<{ name: string; ref: string }[]>("GET", "/api/v3/repos/acceptance/atlas/archived-refs");
+const kept = {
+  tip: must(keptTips.find((k) => k.ref === "refs/heads/spike/tile-shapes")?.name, "spike/tile-shapes's kept tip"),
+  deleted: must(keptTips.find((k) => k.ref === "refs/heads/spike/hex-index")?.name, "spike/hex-index's kept tip"),
+};
 // ---- orbit, the program's repository, over the week (program repo
 // projects/product/notebooks/demo-seed-2026-12-13.md). Its .githost/config names its places, so it has a
 // Record home; its projects hold their plans, statuses, issues (files, with a schema in billing),
@@ -2043,6 +2062,7 @@ writeFileSync(
         plan: plan2.number,
       },
       merged: { oid: merged.sha, method: merged.merge_method },
+      kept,
     },
     null,
     2,
