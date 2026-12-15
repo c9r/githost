@@ -36,6 +36,8 @@ export interface ReviewsPage {
   readonly rows: readonly ReviewRow[];
   /** The next page's cursor; null on the last. */
   readonly next: string | null;
+  /** Owners' reviews the merged reads left out, past their 16 sources: their entries aren't here. */
+  readonly omitted: number;
 }
 
 export interface ReviewsAsk {
@@ -46,6 +48,8 @@ export interface ReviewsAsk {
   readonly repoId: number | null;
   /** Words every title holds (repo searches titles); null lists without searching. */
   readonly q: string | null;
+  /** Most recently updated first (the default), or open pull requests longest waiting first. */
+  readonly sort?: "updated" | "waiting" | undefined;
   readonly cursor: string | null;
   readonly limit: number;
 }
@@ -64,47 +68,82 @@ export function namedOf(u: User): Named {
   };
 }
 
+/** The merged reads' answer: one call. */
+export function readReviews(
+  s: Services,
+  ask: ReviewsAsk,
+): Promise<ReadsClient.ReviewsAnswer> {
+  return s.withSeal(async (on) => {
+    const { reads } = await s.rest(on);
+    s.budget.spend("repo reads reviews");
+    // Repo's query leaves `sort` out for its default, rather than undefined.
+    const { sort, ...query } = ask;
+    return ReadsClient.reviews(
+      reads,
+      sort === undefined ? query : { ...query, sort },
+    );
+  });
+}
+
+/** Repositories' full names by id, from the directory: one call, none for none. */
+export type RepoNames = (id: number) => string | undefined;
+export async function repoNames(
+  s: Services,
+  ids: readonly number[],
+): Promise<RepoNames> {
+  if (ids.length === 0) return () => undefined;
+  s.budget.spend("directory repos by id");
+  const repos = await reposByIds(await s.directory(), [...new Set(ids)]);
+  return (id) => {
+    const r = repos.get(id);
+    return r === undefined ? undefined : `${r.owner}/${r.name}`;
+  };
+}
+
+/** The accounts an entry names: its author, and whom an open pull request waits on. */
+export const reviewIds = (entries: readonly Listed[]): number[] =>
+  entries.flatMap((e) => [e.authorId, ...(e.pull?.waitingOn.accounts ?? [])]);
+
+/** Entries as rows, named; one whose repository the directory no longer has (deleted since) is left out. */
+export function reviewRows(
+  entries: readonly Listed[],
+  who: People,
+  repo: RepoNames,
+): ReviewRow[] {
+  return entries.flatMap((entry) => {
+    const r = repo(entry.repoId);
+    if (r === undefined) return [];
+    return [
+      {
+        entry,
+        repo: r,
+        author: namedOf(who(entry.authorId)),
+        waitingOn: waitingOf(entry, who),
+      },
+    ];
+  });
+}
+
 /** A page of the viewer's issues and pull requests, most recently updated first. */
 export async function reviewsPage(
   s: Services,
   ask: ReviewsAsk,
 ): Promise<ReviewsPage> {
-  const answer = await s.withSeal(async (on) => {
-    const { reads } = await s.rest(on);
-    s.budget.spend("repo reads reviews");
-    return ReadsClient.reviews(reads, ask);
-  });
+  const answer = await readReviews(s, ask);
   const entries = answer.reviews;
-  if (entries.length === 0) return { rows: [], next: answer.cursor };
-  const ids = entries.flatMap((e) => [
-    e.authorId,
-    ...(e.pull?.waitingOn.accounts ?? []),
-  ]);
-  const [who, repos] = await Promise.all([
-    people(s, ids),
-    (async () => {
-      s.budget.spend("directory repos by id");
-      return reposByIds(
-        await s.directory(),
-        entries.map((e) => e.repoId),
-      );
-    })(),
+  const omitted = answer.omitted ?? 0;
+  if (entries.length === 0) return { rows: [], next: answer.cursor, omitted };
+  const [who, repo] = await Promise.all([
+    people(s, reviewIds(entries)),
+    repoNames(
+      s,
+      entries.map((e) => e.repoId),
+    ),
   ]);
   return {
-    // An entry whose repository the directory no longer has (deleted since) is left out.
-    rows: entries.flatMap((entry) => {
-      const r = repos.get(entry.repoId);
-      if (r === undefined) return [];
-      return [
-        {
-          entry,
-          repo: `${r.owner}/${r.name}`,
-          author: namedOf(who(entry.authorId)),
-          waitingOn: waitingOf(entry, who),
-        },
-      ];
-    }),
+    rows: reviewRows(entries, who, repo),
     next: answer.cursor,
+    omitted,
   };
 }
 
@@ -115,3 +154,12 @@ function waitingOf(entry: Listed, who: People): WaitingOn {
     logins: entry.pull.waitingOn.accounts.map((id) => namedOf(who(id)).name),
   };
 }
+
+/**
+ * What a cross-repository page says when the merged reads left owners out (past their 16 sources),
+ * or null when nothing was: no cut goes unsaid.
+ */
+export const leftOut = (omitted: number): string | null =>
+  omitted > 0
+    ? `Repositories under ${omitted === 1 ? "1 more account aren't" : `${omitted} more accounts aren't`} included here.`
+    : null;

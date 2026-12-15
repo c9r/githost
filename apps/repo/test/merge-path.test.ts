@@ -18,6 +18,7 @@ import type * as Merge from "../src/merge/merge.ts";
 import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
+import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
@@ -286,6 +287,61 @@ describe("MergePath", () => {
     });
     expect(calls[1]?.params["message"]).toBe(
       "Wrap the header (#1)\n\nFixes the overlap.\n",
+    );
+  });
+
+  it("keeps a pull's newest sessions, each URL once, and counts every one it was given", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access);
+      const { sql } = w.access.context;
+      const at = ProvenanceSql.selectOpenPullsAt(
+        sql,
+        w.access.context.entity.repoId,
+        [A, B],
+        0,
+      );
+      const url = (i: number) =>
+        "https://claude.ai/code/session_" + String(i).padStart(2, "0");
+      // The first, twice in one push: once. Then 22 more and the first again, newer.
+      ProvenanceSql.addPullSessions(sql, at, [url(0), url(0)], AGENT, T0);
+      ProvenanceSql.addPullSessions(
+        sql,
+        at,
+        Array.from({ length: 23 }, (_, i) => url(i)),
+        OWNER,
+        T0 + 1,
+      );
+      return {
+        n,
+        at,
+        after: ProvenanceSql.selectOpenPullsAt(
+          sql,
+          w.access.context.entity.repoId,
+          [B],
+          n,
+        ),
+        pull: PullsSql.selectRow(sql, n),
+        listed: sql
+          .exec<{ session_id: string }>(
+            "SELECT session_id FROM pull_sessions WHERE number = ? ORDER BY session_id",
+            n,
+          )
+          .toArray()
+          .map((r) => r.session_id),
+        total: ProvenanceSql.pullSessionsTotal(sql, n),
+      };
+    });
+    expect(out.at).toEqual([out.n]);
+    expect(out.after).toEqual([]);
+    // 23 given in all; the newest 20 listed, the oldest (the agent's first, then the lowest) dropped.
+    expect(out.total).toBe(23);
+    expect(out.listed).toEqual(
+      Array.from(
+        { length: 20 },
+        (_, i) =>
+          "https://claude.ai/code/session_" + String(i + 3).padStart(2, "0"),
+      ),
     );
   });
 
