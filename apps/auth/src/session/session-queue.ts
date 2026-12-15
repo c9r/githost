@@ -12,7 +12,7 @@
 //
 // Each message is acked or retried on its own. A message no consumer accepts, or a refusal that
 // will answer the same next time (a 4xx: the agent is gone, the runner refused), is acked and
-// logged. Anything else is retried after 2, 10, then 30 s, and past the queue's max_retries goes to
+// logged. Anything else (a 408 or 429 among them) is retried after 2, 10, then 30 s, and past the queue's max_retries goes to
 // githost-dead (resources.ts), which logs it.
 //
 // TODO(plat-retire): wire both into the auth Worker's queue() switch on batch.queue (src/index.ts),
@@ -34,9 +34,16 @@ type WakeOutcome =
   | { readonly heard: true }
   | { readonly skipped: string };
 
-/** A refusal that answers the same however often it's asked: acked, not retried. */
+/**
+ * A refusal that answers the same however often it's asked: acked, not retried. A timeout (408) or
+ * a throttle (429) is a 4xx that may pass later, so it's retried.
+ */
 const isFinal = (error: unknown): error is HttpError =>
-  error instanceof HttpError && error.status >= 400 && error.status < 500;
+  error instanceof HttpError &&
+  error.status >= 400 &&
+  error.status < 500 &&
+  error.status !== 408 &&
+  error.status !== 429;
 
 /** auth's service seal for a consumer's call, acting for the agent. */
 async function sealFor(

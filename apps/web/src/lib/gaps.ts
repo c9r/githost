@@ -1,0 +1,59 @@
+// The gaps: what a ported page reads that no target client answers yet, so the page renders it as
+// absent. Each entry says what's missing, what the page shows meanwhile, and whose read closes it.
+// Beside PENDING_PAGES (pending-pages.ts), this list may only shrink, and both are empty before
+// the switch (platform-lead, 2026-12-14). test/gaps.test.ts holds it to the source: every gap
+// named here is used through gap(), every gap() names one here, and none is added past the
+// ceiling the test keeps.
+//
+// A page whose gaps are all closed goes to design-head for review.
+
+export const GAPS = {
+  "repo-inside": {
+    missing:
+      "whether the viewer holds a role in the repository or reads it only because it's public",
+    meanwhile:
+      "the header shows a role to anyone repo answers a permission for, a public repository's readers included",
+    closes: "plat-actors (Repo.View: a direct-grant flag beside permission)",
+  },
+  "repo-record": {
+    missing: "whether the default branch has .githost/config (the Record tab)",
+    meanwhile: "no Record tab",
+    closes: "plat-actors (Repo.View: record)",
+  },
+  "plan-warnings": {
+    missing: "the owner's plan warnings, for the repository's administrators",
+    meanwhile: "no over-plan line in the header",
+    closes: "plat-actors (plans on Repo.View for admins)",
+  },
+  "commit-checks": {
+    missing: "each commit's checks, rolled up",
+    meanwhile: "no check marks beside commits",
+    closes: "plat-actors (CI's commit states)",
+  },
+  watches: {
+    missing: "the viewer's watches in one repository",
+    meanwhile:
+      "Watch shows as not watching even where the viewer already watches",
+    closes: "plat-git (watches filtered by repository)",
+  },
+  "branch-pulls": {
+    missing: "the open pull requests from a page of branches",
+    meanwhile: "no pull request column on Branches",
+    closes: "collab-port (GET /pulls/heads)",
+  },
+  "tag-releases": {
+    missing: "the releases of a page of tags",
+    meanwhile: "no release labels on Tags",
+    closes: "plat-actors (releases by tag)",
+  },
+} as const satisfies Record<
+  string,
+  { missing: string; meanwhile: string; closes: string }
+>;
+
+export type GapId = keyof typeof GAPS;
+
+/** What a page shows for gap `id` until it closes: `absent`, named so the test can find each use. */
+export function gap<T>(_id: GapId, absent: T): T {
+  return absent;
+}

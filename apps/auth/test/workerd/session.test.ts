@@ -159,11 +159,14 @@ async function jobs(): Promise<unknown[]> {
 }
 
 /** Make r1's queue's next enqueue answer `how`. */
-async function nextEnqueue(how: { refuse: string } | "down"): Promise<void> {
+async function nextEnqueue(
+  how: { refuse: string } | { status: number } | "down",
+): Promise<void> {
   await runInDurableObject(
     env.RunnerQueueDomain.getByName("rr1"),
     async (_instance, state) => {
       if (how === "down") await state.storage.put("down", true);
+      else if ("status" in how) await state.storage.put("status", how.status);
       else await state.storage.put("refuse", how.refuse);
     },
   );
@@ -1316,7 +1319,7 @@ describe("the queue consumers", () => {
     ).toMatchObject({ woke: id });
   });
 
-  it("retries what may pass after 2, 10, then 30 s; acks a refusal that will answer the same", async () => {
+  it("retries what may pass (a throttle too) after 2, 10, then 30 s; acks a refusal that will answer the same", async () => {
     await world();
     const id = await started();
     await move(moveOf(id, 1, "asleep"));
@@ -1340,6 +1343,20 @@ describe("the queue consumers", () => {
       await SessionQueue.consumeWakes(workerEnv(), batch);
       expect(outcomes).toEqual([{ acked: false, retried: delay }]);
     }
+    // A throttle or a timeout may pass later: retried, not acked.
+    for (const status of [429, 408]) {
+      await nextEnqueue({ status });
+      const throttled = batchOf("githost-wake", [{ body: wake, attempts: 1 }]);
+      await SessionQueue.consumeWakes(workerEnv(), throttled.batch);
+      expect(throttled.outcomes, String(status)).toEqual([
+        { acked: false, retried: 2 },
+      ]);
+    }
+    // Another 4xx answers the same next time: acked.
+    await nextEnqueue({ status: 422 });
+    const invalid = batchOf("githost-wake", [{ body: wake, attempts: 1 }]);
+    await SessionQueue.consumeWakes(workerEnv(), invalid.batch);
+    expect(invalid.outcomes).toEqual([{ acked: true, retried: null }]);
     // A runner that refuses is a skip, acked.
     await nextEnqueue({ refuse: "sessions-full" });
     const refused = batchOf("githost-wake", [{ body: wake, attempts: 1 }]);
