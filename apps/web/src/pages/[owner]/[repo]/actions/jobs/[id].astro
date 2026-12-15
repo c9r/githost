@@ -64,7 +64,7 @@ const steps = settledSteps(job);
           <JobLog client:load api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={false} next={log.next} />
         </>
       ) : (
-        <JobLog api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={true} next={log.next} endNote={cut ? "The log ends early: the runner stopped reporting, and githost ended the job." : undefined} />
+        <JobLog api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={true} next={log.next} endNote={cut ? "The log ends early: the runner stopped reporting, and githost ended the job." : gap("ci-logs", "Each step's log isn't available here yet.")} emptyNote={gap("ci-logs", "Its log isn't available yet.")} />
       )}
     </section>
   </div>
