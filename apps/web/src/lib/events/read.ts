@@ -1,0 +1,219 @@
+// Activity's events on repo's merged reads (GET /reads/events): every repository the viewer
+// reads, newest first a page at a time, or the tail since a page, shaped as the GitEvent rows the
+// feed draws (lib/feed.ts, lib/feedrows.ts, islands/ActivityFeed.tsx). Each event's actor and
+// repository are named from the directory; an agent's push says whom it acts for, from its owner.
+//
+// What the feed's payloads don't carry is gapped (feed-payloads): comment and review bodies, a
+// merge's base and method, and why a ref moved. A push reads as a push, a pull request's own ref
+// as its bookkeeping.
+//
+// Bounds, in subrequests: eventsPage 3 (the merged reads' root, the people it names, the
+// repositories), 1 when the page is empty.
+
+import { reposByIds } from "@githost/directory/read";
+import * as ReadsClient from "@githost/repo/reads";
+import type { GitEvent } from "../api";
+import { gap } from "../gaps";
+import { people, type People } from "../repo/collab";
+import { namedOf } from "../reviews/read";
+import type { Services } from "../services/request";
+
+export type MergedEvent = ReadsClient.EventsAnswer["events"][number];
+
+/** A page of events, oldest first as the feed takes them, and where the next reads resume. */
+export interface EventsPage {
+  readonly events: GitEvent[];
+  /** The next page, older; null on the last, and always for the tail. */
+  readonly older: string | null;
+  /** Where the tail resumes; null when a source didn't answer (ask again from the same place). */
+  readonly tail: string | null;
+}
+
+export interface EventsAsk {
+  readonly cursor: string | null;
+  readonly after: string | null;
+  readonly wait: number;
+  readonly limit: number;
+}
+
+/** The kinds Activity shows; the rest of the feed (labels, CI, releases) it leaves out. */
+const SHOWN = new Set([
+  "refs.pushed",
+  "pulls.opened",
+  "pulls.synchronized",
+  "pulls.closed",
+  "pulls.reopened",
+  "pulls.merged",
+  "pulls.review_submitted",
+  "pulls.review_comment_created",
+  "issues.comment_created",
+]);
+
+/** Merged events as the feed draws them, oldest first. */
+export async function eventsPage(
+  s: Services,
+  ask: EventsAsk,
+): Promise<EventsPage> {
+  const answer = await s.withSeal(async (on) => {
+    const { reads } = await s.rest(on);
+    s.budget.spend("repo reads events");
+    return ReadsClient.events(reads, {
+      ...ask,
+      repoId: null,
+      actorId: null,
+    });
+  });
+  // The tail answers oldest first, a page newest first: the feed takes them oldest first.
+  const ordered =
+    ask.after === null ? [...answer.events].reverse() : [...answer.events];
+  const kept = ordered.filter((e) => SHOWN.has(e.kind) && e.actorId !== null);
+  const page = { older: answer.cursor, tail: answer.tail };
+  if (kept.length === 0) return { events: [], ...page };
+  const [who, repos] = await Promise.all([
+    people(
+      s,
+      kept.flatMap((e) => (e.actorId === null ? [] : [e.actorId])),
+    ),
+    (async () => {
+      s.budget.spend("directory repos by id");
+      return reposByIds(
+        await s.directory(),
+        kept.map((e) => e.repoId),
+      );
+    })(),
+  ]);
+  return {
+    // An event whose repository the directory no longer has (deleted since) is left out.
+    events: kept.flatMap((e) => {
+      const r = repos.get(e.repoId);
+      if (r === undefined || e.actorId === null) return [];
+      const shown = gitEvent(e, `${r.owner}/${r.name}`, who, e.actorId);
+      return shown === null ? [] : [shown];
+    }),
+    ...page,
+  };
+}
+
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+const num = (v: unknown): number | null =>
+  typeof v === "number" && Number.isSafeInteger(v) ? v : null;
+
+/** A pull request's own ref, as the feed folds it into opening or revising the pull. */
+const PULL_REF = /^refs\/(?:reviews\/\d+|pull\/\d+\/head)$/;
+
+/** One merged event as a feed row, or null when its payload doesn't say enough to draw it. */
+export function gitEvent(
+  e: MergedEvent,
+  repo: string,
+  who: People,
+  actorId: number,
+): GitEvent | null {
+  const actor = namedOf(who(actorId));
+  const base = {
+    id: `${e.tenantId}:${e.seq}`,
+    // Paging goes by the page's cursor, not an event's.
+    cursor: "",
+    at: e.at,
+    repo,
+    agent: actor.name,
+    kind: actor.kind,
+  };
+  const p = e.payload;
+  if (e.kind === "refs.pushed") {
+    const ref = str(p.ref);
+    const old = str(p.old);
+    const now = str(p.new);
+    if (ref === null || old === null || now === null) return null;
+    return {
+      ...base,
+      type: "ref.updated",
+      ref,
+      old,
+      new: now,
+      // Why it moved isn't in the payload: a pull request's own ref is its bookkeeping, the rest
+      // reads as a push (a merge's branch move too, until the payload says so).
+      reason: PULL_REF.test(ref)
+        ? "review"
+        : gap("feed-payloads", "push"),
+      on_behalf_of:
+        actor.forWhom === undefined ? null : { login: actor.forWhom },
+      session: str(p.session),
+    };
+  }
+  const number =
+    e.kind === "issues.comment_created"
+      ? num(p.issue)
+      : e.kind === "pulls.review_submitted" ||
+          e.kind === "pulls.review_comment_created"
+        ? num(p.pull)
+        : num(e.subject === null ? null : Number(e.subject.id));
+  if (number === null) return null;
+  const about = { number, title: e.title ?? "", pull: true };
+  switch (e.kind) {
+    case "pulls.opened":
+      return { ...base, ...about, type: "pull_request", action: "opened" };
+    case "pulls.synchronized":
+      return {
+        ...base,
+        ...about,
+        type: "pull_request",
+        action: "synchronize",
+        revision: gap("pull-revision", 0),
+      };
+    case "pulls.closed":
+      return { ...base, ...about, type: "pull_request", action: "closed" };
+    case "pulls.reopened":
+      return { ...base, ...about, type: "pull_request", action: "reopened" };
+    case "pulls.merged": {
+      const oid = str(p.commitOid);
+      return {
+        ...base,
+        ...about,
+        type: "pull_request",
+        action: "closed",
+        merged: true,
+        ...(oid === null ? {} : { merge_commit_sha: oid }),
+        // The method and the base branch aren't in the payload.
+        ...gap("feed-payloads", {}),
+      };
+    }
+    case "pulls.review_submitted": {
+      const state = str(p.state);
+      if (
+        state !== "APPROVED" &&
+        state !== "CHANGES_REQUESTED" &&
+        state !== "COMMENTED"
+      )
+        return null;
+      return {
+        ...base,
+        ...about,
+        type: "pull_request_review",
+        action: "submitted",
+        state,
+        body: gap("feed-payloads", null),
+      };
+    }
+    case "pulls.review_comment_created":
+      return {
+        ...base,
+        ...about,
+        type: "pull_request_review_comment",
+        action: "created",
+        path: str(p.path),
+        line: num(p.line),
+        body: gap("feed-payloads", null),
+      };
+    case "issues.comment_created":
+      return {
+        ...base,
+        ...about,
+        pull: p.isPull === true,
+        type: "issue_comment",
+        action: "created",
+        body: gap("feed-payloads", null),
+      };
+    default:
+      return null;
+  }
+}

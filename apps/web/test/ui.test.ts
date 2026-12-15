@@ -710,6 +710,42 @@ void describe("server rendering", () => {
     assert.doesNotMatch(closed, /Parse quoted fields/);
   });
 
+  void test("/activity draws the merged feed, an agent's push for its owner, and polls our tail", async () => {
+    const res = await fetch(`${base}/activity`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    assert.match(page, /opened[\s\S]{0,300}?pull request #4/);
+    assert.match(page, /approved[\s\S]{0,300}?pull request #3/);
+    assert.match(page, /commented on[\s\S]{0,300}?issue #5/);
+    assert.match(page, />ada\/builder-1<[\s\S]{0,400}?for[\s\S]{0,300}?>ada</);
+    assert.match(page, /stream/);
+    // A label isn't something Activity says.
+    assert.doesNotMatch(page, /labeled/);
+    // identify, the unread count, the merged events, their people and their repositories.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "5");
+    // A cursor the reads didn't give shows the newest page.
+    const odd = await fetch(`${base}/activity?before=c1.bm9wZQ`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(odd.status, 200);
+    assert.match(await odd.text(), /pull request #4/);
+
+    const tail = await fetch(`${base}/-/read/events?after=c1.W1sxLCI5Il1d&wait=0`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(tail.status, 200);
+    assert.deepEqual(await tail.json(), { events: [], cursor: "c1.W1sxLCI5Il1d" });
+    const stale = await fetch(`${base}/-/read/events?after=c1.bm9wZQ&wait=0`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(stale.status, 410);
+    assert.deepEqual(await stale.json(), { cursor: "c1.W1sxLCI5Il1d" });
+    const out = await fetch(`${base}/-/read/events?after=c1.W1sxLCI5Il1d`);
+    assert.equal(out.status, 401);
+  });
+
   void test("Involving you searches titles across repositories, and says which qualifiers it ignored", async () => {
     const res = await fetch(
       `${base}/search?type=issues&q=${encodeURIComponent("quoted is:open label:bug")}`,
@@ -1653,13 +1689,13 @@ void describe("in a browser", () => {
     await ctx.close();
   });
 
-  void test("the activity island hydrates and polls the events API", async (t) => {
+  void test("the activity island hydrates and polls the merged feed's tail", async (t) => {
     if (await skipPending(t, "/activity")) return;
     if (browser === undefined) return t.skip(browserError);
     const ctx = await signedIn("light");
     const page = await ctx.newPage();
     const polled = page.waitForRequest(
-      (r) => r.url().includes("/api/events?") && r.url().includes("after="),
+      (r) => r.url().includes("/-/read/events?") && r.url().includes("after=c1."),
     );
     await page.goto(`${base}/activity`);
     await polled;

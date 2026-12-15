@@ -29,6 +29,7 @@ const CEILING: readonly string[] = [
   "issue-search-body",
   "issue-search-reach",
   "org-description",
+  "feed-payloads",
   "code-search",
   "search-ranking",
   "pull-checks",

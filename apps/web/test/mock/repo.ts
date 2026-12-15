@@ -432,6 +432,35 @@ const reviewEntries = [
   },
 ];
 
+// The feed's tail, as the merged reads encode one (`c1.` and base64url).
+const FEED_TAIL = "c1.W1sxLCI5Il1d";
+const feedEvent = (
+  seq: number,
+  actorId: number,
+  kind: string,
+  payload: Record<string, unknown>,
+  subject: { kind: string; id: string },
+  title: string | null,
+) => ({
+  seq,
+  at: Date.UTC(2026, 11, 14, 12, seq),
+  repoId: 7,
+  actorId,
+  kind,
+  payload,
+  subject,
+  title,
+  tenantId: 1,
+});
+// Newest first, as a page answers.
+const feedEvents = [
+  feedEvent(6, 101, "issues.comment_created", { issue: 5, isPull: false }, { kind: "issue-comment", id: "61" }, null),
+  feedEvent(5, 101, "pulls.review_submitted", { pull: 3, state: "APPROVED", commitOid: "c".repeat(40) }, { kind: "review", id: "51" }, null),
+  feedEvent(4, 2 ** 40 + 1, "pulls.opened", { title: "Stream large files", draft: false, head: "stream", base: "main" }, { kind: "pull", id: "4" }, "Stream large files"),
+  feedEvent(3, 101, "issues.labeled", { label: "bug" }, { kind: "issue", id: "5" }, "Quoted newlines split rows"),
+  feedEvent(2, 2 ** 40 + 1, "refs.pushed", { ref: "refs/heads/stream", old: "0".repeat(40), new: "b".repeat(40), forced: null, session: null }, { kind: "ref", id: "refs/heads/stream" }, null),
+];
+
 export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
@@ -466,6 +495,17 @@ export default {
                 : true),
         ),
         cursor: null,
+      });
+    }
+    // The merged feed: atlas's five events newest first, and a tail with nothing new since.
+    if (request.method === "GET" && url.pathname === "/reads/events") {
+      const after = url.searchParams.get("after");
+      if (after !== null && after !== "" && after !== FEED_TAIL)
+        return json({ type: "contract", message: "cursor is not one this read gave" }, 400);
+      return json({
+        events: after === null || after === "" ? feedEvents : [],
+        cursor: null,
+        tail: FEED_TAIL,
       });
     }
     const action = /^\/code\/([a-z]+)$/.exec(url.pathname)?.[1];

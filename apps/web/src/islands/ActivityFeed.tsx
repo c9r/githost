@@ -45,6 +45,8 @@ interface Props {
   agent?: string | undefined;
   /** Poll for new events, with the live line and Pause in the sheet's head. */
   live?: boolean | undefined;
+  /** Where to poll instead of the API's feed (Activity: /-/read/events, on the merged reads). */
+  src?: string | undefined;
   /** The feed's accessible name. */
   label?: string | undefined;
   /** What an empty feed says. */
@@ -443,6 +445,7 @@ export default function ActivityFeed({
   repo,
   agent,
   live = false,
+  src,
   label = "Events, newest first",
   empty = "No activity yet.",
 }: Props) {
@@ -483,9 +486,11 @@ export default function ActivityFeed({
         if (cursor.current !== "") q.set("after", cursor.current);
         if (repo !== undefined && repo !== "") q.set("repo", repo);
         const url =
-          agent !== undefined && agent !== ""
-            ? `/api/agents/${encodeURIComponent(agent)}/activity?${q}`
-            : `/api/events?${q}`;
+          src !== undefined
+            ? `${src}?${q}`
+            : agent !== undefined && agent !== ""
+              ? `/api/agents/${encodeURIComponent(agent)}/activity?${q}`
+              : `/api/events?${q}`;
         try {
           const res = await fetch(url, {
             signal: ctl.signal,
@@ -529,7 +534,7 @@ export default function ActivityFeed({
       }
     })();
     return () => ctl.abort();
-  }, [live, paused, repo, agent]);
+  }, [live, paused, repo, agent, src]);
 
   const owners = ownersIn(events);
   const showWho = agent === undefined || agent === "";
