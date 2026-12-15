@@ -4,7 +4,12 @@
 import type { PacksClient } from "@githost/repo/packs";
 import * as ServiceClient from "@githost/auth/service-client";
 import { HttpError } from "@githost/lib/http-error";
-import { chargeGit, chargeVerify, chargeCredential } from "@githost/lib/shed";
+import {
+  chargeGit,
+  chargeGitStart,
+  chargeVerify,
+  chargeCredential,
+} from "@githost/lib/shed";
 import {
   createCache,
   forget,
@@ -108,8 +113,10 @@ export function gitDeps(env: GitEnv, packs: PacksClient): GitDeps {
       }
     },
     claim: (purpose, seal, rid) => serviceClaim("repo", purpose, seal, rid),
-    async admitAnonymous(ip) {
-      return await chargeGit(env.GitLimiter, ip);
+    async admitAnonymous(ip, start) {
+      return start
+        ? await chargeGitStart(env.GitStartLimiter, ip)
+        : await chargeGit(env.GitLimiter, ip);
     },
     async admitVerify(ip) {
       return await chargeVerify(env.AnonLimiter, ip);

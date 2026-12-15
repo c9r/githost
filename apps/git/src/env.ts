@@ -12,8 +12,10 @@ export interface GitEnv {
   readonly AnonLimiter: RateLimit;
   /** A verified credential's own bucket, keyed by its seal-cache key (@githost/lib/shed). */
   readonly CredentialLimiter: RateLimit;
-  /** Anonymous git per address, apart from AnonLimiter (@githost/lib/shed chargeGit). */
+  /** Anonymous git's POSTs per address, apart from AnonLimiter (@githost/lib/shed chargeGit). */
   readonly GitLimiter: RateLimit;
+  /** Anonymous git's conversations begun (GET info/refs) per address (@githost/lib/shed chargeGitStart). */
+  readonly GitStartLimiter: RateLimit;
   /** git's own Ed25519 ring, `[{kid, privateJwk}]`: it signs git's service claims. */
   readonly SERVICE_KEYS: string;
   readonly PRINCIPAL_PUBLIC_KEYS: string;
