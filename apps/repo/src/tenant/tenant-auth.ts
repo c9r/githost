@@ -21,9 +21,16 @@ const forbidden = (message: string): never => {
   throw new HttpError({ status: 403, type: "forbidden", message });
 };
 
-/** The principal the request's seal names, or 401. */
+/**
+ * The principal the request's seal names, bare or under a service claim `on` it (the route table
+ * decides which issuers may carry one), or 401.
+ */
 function principalOf(access: Tenant.ContextAccess): ClaimsPrincipal {
-  const c = access.opened?.claims;
+  const opened = access.opened?.claims;
+  const c =
+    opened?.kind === "service" && opened.acting.kind === "on"
+      ? opened.acting.claims
+      : opened;
   if (
     c === undefined ||
     (c.kind !== "user" && c.kind !== "agent" && c.kind !== "connector")
