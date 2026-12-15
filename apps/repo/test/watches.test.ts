@@ -12,6 +12,8 @@ import type * as Refs from "../src/refs/refs.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import * as RepoOps from "../src/repo/repo-ops.ts";
+import * as RepoSql from "../src/repo/repo-sql.ts";
 import * as Watches from "../src/watches/watches.ts";
 import {
   keysOf,
@@ -325,6 +327,41 @@ describe("watches: a watch's writes", () => {
       expect(
         queued(access).filter((m) => m.type === "watches/sweep"),
       ).toHaveLength(1);
+    });
+  });
+});
+
+describe("watches: a purged repository", () => {
+  it("tells every watcher's Inbox to drop its copies when the purge begins, and not before", async () => {
+    await withCollab((access) => {
+      const { context } = access;
+      const put = (who: number, id: string) =>
+        WatchesOps.put(access, reader(who), id, { ref: null, paths: ["docs/"] }, T0);
+      put(PERSON, "a");
+      put(PERSON, "b");
+      put(OTHER, "c");
+      const deletes = (who: number) =>
+        (outbox(access).get(who) ?? [])
+          .filter((e) => e.type === "inbox/watch-delete")
+          .map((e) => e.watch);
+      context.storage.transactionSync(() => {
+        RepoSql.setState(context.sql, "deleted", T0);
+        RepoSql.insertDeletion(
+          context.sql,
+          { repoId: 1001, byId: PERSON, lastSeq: 0, restorableUntil: T0 + 1 },
+          T0,
+        );
+      });
+      // Deleted, still restorable: the watches stay, and so do their copies.
+      expect(deletes(PERSON)).toEqual([]);
+      expect(
+        context.storage.transactionSync(() => RepoOps.beginPurge(context, null, T0 + 2)),
+      ).toBe(true);
+      expect(deletes(PERSON)).toEqual([
+        { repoId: 1001, watchId: "a" },
+        { repoId: 1001, watchId: "b" },
+      ]);
+      expect(deletes(OTHER)).toEqual([{ repoId: 1001, watchId: "c" }]);
     });
   });
 });
@@ -689,6 +726,64 @@ describe("watches: ringing", () => {
       expect(rings(access, PERSON)[0]?.subject.title).toBe(
         "plans/q1.md and 1 more changed on main",
       );
+    });
+  });
+});
+
+describe("watches: reordering is quiet (the gateway's changed_keys)", () => {
+  it("an issue file only reordered rings no one; the ring waits for the record to read the push, up to 30 s", async () => {
+    await withCollab(async (access) => {
+      const { sql } = access.context;
+      const D = "d".repeat(40);
+      WatchesOps.put(access, reader(PERSON), "issues", { ref: null, paths: ["issues/"] }, T0);
+      // The record's rows as its pass leaves them: x's last change was its rank, y's its title.
+      const file = (path: string, keys: string) =>
+        sql.exec(
+          "INSERT INTO record_files (path, project, kind, title, front, body, body_truncated, built_from, changed_keys) VALUES (?, '', 'issue', 'T', '{}', '', 0, ?, ?)",
+          path,
+          B,
+          keys,
+        );
+      file("issues/x.md", '["rank"]');
+      file("issues/y.md", '["#title"]');
+      const readTo = (oid: string) =>
+        sql.exec(
+          "INSERT INTO record_meta (k, v) VALUES ('issues_from', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v",
+          oid,
+        );
+      readTo(B);
+      push(access, OTHER, MAIN, A, B, paths("issues/x.md"));
+      await ringAll(access);
+      expect(rings(access, PERSON)).toEqual([]);
+      expect(sql.exec("SELECT seq FROM watch_pending").toArray()).toEqual([]);
+
+      // Not read yet: the step waits, and looks again in 2 s.
+      push(access, OTHER, MAIN, B, C, paths("issues/x.md", "issues/y.md"));
+      expect(await WatchesOps.ringStep(access, T0 + 1)).toBe(false);
+      expect(rings(access, PERSON)).toEqual([]);
+      expect(sql.exec("SELECT seq FROM watch_pending").toArray()).toHaveLength(1);
+      expect(
+        sql
+          .exec<{ scheduled: number }>(
+            "SELECT scheduled FROM actor_queue WHERE type = 'watches/ring'",
+          )
+          .toArray()
+          .map((r) => r.scheduled),
+      ).toContain(T0 + 1 + 2_000);
+      readTo(C);
+      await WatchesOps.ringStep(access, T0 + 2);
+      expect(rings(access, PERSON).map((d) => [d.watch?.after, d.watch?.paths])).toEqual([
+        [C, ["issues/y.md"]],
+      ]);
+
+      // Never read: past 30 s it rings as it would without the record.
+      push(access, OTHER, MAIN, C, D, paths("issues/x.md"));
+      expect(await WatchesOps.ringStep(access, T0 + 29_000)).toBe(false);
+      await WatchesOps.ringStep(access, T0 + 30_001);
+      expect(rings(access, PERSON).map((d) => [d.watch?.after, d.watch?.paths])).toEqual([
+        [C, ["issues/y.md"]],
+        [D, ["issues/x.md"]],
+      ]);
     });
   });
 });

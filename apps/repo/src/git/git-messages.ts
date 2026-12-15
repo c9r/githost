@@ -294,8 +294,24 @@ function outcome(v: unknown): ReceiveOutcome {
     forgotten: strings(v.forgotten, "outcome.forgotten"),
     changed: changes(v.changed),
     commits: oids(v.commits, "outcome.commits"),
+    carriedBy: carriedBy(v.carriedBy, v.commits),
     sessions: strings(v.sessions, "outcome.sessions"),
   };
+}
+
+/** `outcome.carriedBy`: null, or one integer ≥ -1 per commit. */
+function carriedBy(v: unknown, commits: unknown): readonly number[] | null {
+  if (v === null || v === undefined) return null;
+  if (
+    !Array.isArray(v) ||
+    !Array.isArray(commits) ||
+    v.length !== commits.length ||
+    !v.every((i) => Number.isSafeInteger(i) && (i as number) >= -1)
+  )
+    return contract(
+      "outcome.carriedBy must be null or one integer ≥ -1 per commit",
+    );
+  return v as number[];
 }
 
 function parseReceiveCommit(body: unknown): ReceiveCommit {

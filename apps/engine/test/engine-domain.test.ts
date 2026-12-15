@@ -495,6 +495,9 @@ void describe("engine clients", () => {
     assert.deepEqual(v.forgotten, []);
     assert.ok(Array.isArray(v.tips) && v.tips.length === 1);
     assert.ok(typeof v.objects === "number" && v.objects > 0);
+    // The one commit, carried by the one update (index 0 of `commands`).
+    assert.deepEqual(v.commits, [tip2]);
+    assert.deepEqual(v.carried_by, [0]);
     objects2 = v.objects;
   });
 

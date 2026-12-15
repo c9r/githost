@@ -292,6 +292,7 @@ function outcomeOf(a: ReceiveAnswer): ReceiveOutcome {
       changed: changedOf(t),
     })),
     commits: a.commits,
+    carriedBy: a.carried_by ?? null,
     sessions: a.sessions ?? [],
   };
 }

@@ -732,7 +732,7 @@ async function tenantFeedEvents(
   ).json<Feed.EventsAnswer>();
 }
 
-/** `GET /feed/agents` (the owner): its agents, or those among `ids` (≤ 100). */
+/** `GET /feed/agents` (the owner, or an org's member): its agents, or those among `ids` (≤ 100). */
 async function tenantFeedAgents(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,

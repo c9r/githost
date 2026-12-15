@@ -345,6 +345,19 @@ describe("reclaim", () => {
           "INSERT INTO decisions (kind, subject, state, asked_by_id, asked_of_id, holder_id, head, created_at, updated_at) VALUES ('merge', 2, 'approved', 11, 11, 11, ?, 1, 1)",
           oid(99),
         );
+        // A draft release at a commit pins it; a published one (its tag is a ref) and a draft at a
+        // branch name (the branch is) don't.
+        const release = (tag: string, target: string, draft: number): void => {
+          c.sql.exec(
+            "INSERT INTO releases (repo_id, tag, target, draft, author_id, created_at) VALUES (9202, ?, ?, ?, 11, 1)",
+            tag,
+            target,
+            draft,
+          );
+        };
+        release("v2", oid(13), 1);
+        release("v3", oid(98), 0);
+        release("v4", "main", 1);
         PacksSql.replaceLive(
           c.sql,
           [
@@ -364,7 +377,7 @@ describe("reclaim", () => {
     const first = rewriteOf(started[0]);
     expect(first.pack).toBe(pick);
     expect(rootsOf(first)).toEqual(
-      Array.from({ length: 12 }, (_, i) => oid(i + 1)),
+      Array.from({ length: 13 }, (_, i) => oid(i + 1)),
     );
 
     // Each aspect's root moves in turn while a rewrite runs: no swap, the same key started again
@@ -387,6 +400,7 @@ describe("reclaim", () => {
         oid(30),
       ],
       ["UPDATE decisions SET head = ? WHERE subject = 1", oid(31)],
+      ["UPDATE releases SET target = ? WHERE tag = 'v2'", oid(32)],
     ];
     for (const [i, [update, moved]] of moves.entries()) {
       const req = started.at(-1);
@@ -509,6 +523,35 @@ describe("reclaim", () => {
       expect(garbage(c.sql)).toEqual([retried.key, "r9203/x.pack"].sort());
       expect(PacksSql.selectCollect(c.sql)).toBe(undefined);
       expect(PacksSql.select(c.sql).map((p) => p.key)).toEqual([keys[0]]);
+    });
+  });
+
+  it("marks the scan due on its cadence when a pack lands overlapping an older one", async () => {
+    await repository(9210, 1, []);
+    const pack = (key: string, duplicates: number) => ({
+      key,
+      objects: 3,
+      bytes: 300,
+      duplicates,
+      agent: "x",
+      cut: null,
+      merged: null,
+    });
+    await inRepo(9210, (c) => {
+      c.storage.transactionSync(() => {
+        PacksSql.clearWork(c.sql, "reclaim");
+        PacksSql.insert(c.sql, pack("r9210/2-clean.pack", 0), null, 2);
+        JobsOps.noteInsert(c.sql, 2);
+      });
+      expect(PacksSql.selectWork(c.sql, "reclaim")).toBe(undefined);
+      c.storage.transactionSync(() => {
+        PacksSql.insert(c.sql, pack("r9210/3-overlap.pack", 1), null, 3);
+        JobsOps.noteInsert(c.sql, 3);
+      });
+      // Never scanned: due a day after the epoch, so at once; after a scan, a day after it.
+      expect(PacksSql.selectWork(c.sql, "reclaim")).toBe(
+        ReclaimOps.RECLAIM_EVERY_MS,
+      );
     });
   });
 

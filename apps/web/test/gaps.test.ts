@@ -28,7 +28,6 @@ const CEILING: readonly string[] = [
   // web-collab's, approved by platform-lead (2026-12-15).
   "decision-pusher",
   // Added with platform-lead's approval (2026-12-14), for web-home's pages.
-  "issue-search-body",
   "issue-search-reach",
   "org-description",
   "feed-payloads",

@@ -462,7 +462,8 @@ const TENANT_ROUTES: readonly Route[] = [
     path: "/feed/agents",
     accepts: [principal],
     subrequests: 1,
-    summary: "Per-agent activity counts, for the owner's agents page.",
+    summary:
+      "Per-agent activity counts, for the agents page: the owner's, and an org's members' (read-only).",
   },
   // reviews
   {
@@ -472,7 +473,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "Pull requests and issues (?filter=&state=&repoId=&cursor=&limit=), newest update first; a search's qualifiers narrow them (?authorId=&involvedId=&noAssignee=true&requestedId=&mentionedId=&commenterId=&involvesId=&labels=<JSON groups of names>&noLabel=true&merged=&draft=&comments=a..b&updated=a..b), and ?count=1 counts a first page's matches (at most 1,000).",
+      "Pull requests and issues (?filter=&state=&repoId=&cursor=&limit=), newest update first; a search's qualifiers narrow them (?authorId=&involvedId=&noAssignee=true&requestedId=&mentionedId=&commenterId=&involvesId=&labels=<JSON groups of names>&noLabel=true&merged=&draft=&comments=a..b&updated=a..b&created=a..b&closed=a..b&mergedAt=a..b), and ?count=1 counts a first page's matches (at most 1,000).",
   },
   // views
   {
