@@ -918,6 +918,48 @@ describe("RepoService POST /git/receive", () => {
     });
   });
 
+  it("examines a push's newest 20 other refs on its paths, so a push on hot paths reads a bounded few", async () => {
+    const names = Array.from({ length: 25 }, (_, i) => `o${String(i).padStart(2, "0")}`);
+    const r = await repository("private", [
+      ["refs/heads/main", A],
+      ...names.map((n): [string, string] => [`refs/heads/${n}`, C]),
+    ]);
+    await sql(r.repoId, (s) => {
+      names.forEach((n, i) =>
+        s.exec(
+          "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES (?, 'src/map.ts', ?, NULL, ?)",
+          `refs/heads/${n}`,
+          OTHER_ID,
+          i + 1,
+        ),
+      );
+    });
+    const { engine } = fakeEngine((h) =>
+      stored(h, {
+        paths: [{ ref: "refs/heads/geo", paths: ["src/map.ts"], truncated: false }],
+      }),
+    );
+    const answer = await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/geo", old: ZERO_OID, new: B }],
+      engine,
+    );
+    expect(answer).toEqual({
+      report: {
+        unpack: "ok",
+        refs: [{ ref: "refs/heads/geo", ok: true }],
+        messages: ["o24", "o23", "o22", "o21"].map(
+          (n) => `overlap: src/map.ts also changing on ${n}`,
+        ),
+        link: {
+          text: "overlap: 20 other branches change them; the newest is o24 compared with main",
+          path: "/compare?base=main&head=o24",
+        },
+      },
+    });
+  });
+
   it("refuses an atomic push whole: no ref moves, the pack is garbage and the reservation is released", async () => {
     const r = await repository("private", [["refs/heads/main", A]]);
     const { engine, calls } = fakeEngine((h) => stored(h));
