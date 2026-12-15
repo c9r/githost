@@ -1,6 +1,7 @@
 ---
-// Your profile settings: who you are to githost, from GET /api/v3/user; your display name and bio
-// are editable here (PATCH /api/v3/user).
+// Your profile settings: who you are to githost, from your Account on auth (GET /, with your
+// seal); your display name and bio are editable here (the Account's PATCH /).
+import { HttpError } from "@githost/lib/http-error";
 import Button from "../../components/Button.astro";
 import Flash from "../../components/Flash.astro";
 import IdentityMark from "../../components/IdentityMark.astro";
@@ -8,32 +9,30 @@ import Label from "../../components/Label.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Time from "../../components/Time.astro";
 import SettingsLayout from "../../layouts/SettingsLayout.astro";
-import { ApiError } from "../../lib/api";
-import { updateProfile } from "../../lib/agents";
+import { ownerLogin, saveProfile, viewerAccount } from "../../lib/account/read";
 import { orgPath, profilePath, settingsPath } from "../../lib/format";
 import { flash } from "../../lib/page";
 
-const { api, me } = Astro.locals;
+const { services, me } = Astro.locals;
 const here = settingsPath("profile");
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   try {
-    await updateProfile(api, { name: String(form.get("name") ?? "").trim(), bio: String(form.get("bio") ?? "").trim() });
+    await saveProfile(services, { name: String(form.get("name") ?? "").trim(), bio: String(form.get("bio") ?? "").trim() });
     return Astro.redirect(`${here}?${new URLSearchParams({ done: "Your profile is updated." })}`, 303);
   } catch (e) {
-    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
     return Astro.redirect(`${here}?${new URLSearchParams({ failed: `Not saved: ${e.message}.` })}`, 303);
   }
 }
-const u = await api.v3<Record<string, unknown>>("/user");
-const str = (v: unknown) => (typeof v === "string" && v ? v : null);
-const login = str(u.login) ?? me?.name ?? "";
-const name = str(u.name);
-const bio = str(u.bio);
+const u = await viewerAccount(services);
+const owner = await ownerLogin(services, u.ownerId);
+const login = me?.name ?? u.login;
+const name = u.name !== "" ? u.name : null;
+const bio = u.bio !== "" ? u.bio : null;
 const isBot = u.type === "Bot";
-const kind = isBot ? "Agent" : u.site_admin ? "Administrator" : "User";
-const owner = str((u.agent_owner as { login?: unknown } | null)?.login);
-const since = str(u.created_at) ? Date.parse(u.created_at as string) : null;
+const kind = isBot ? "Agent" : "siteAdmin" in u && u.siteAdmin ? "Administrator" : "User";
+const since = u.createdAt;
 const note = flash(Astro.url);
 ---
 <SettingsLayout title="Profile" current="profile">
@@ -49,8 +48,8 @@ const note = flash(Astro.url);
             <p class="pr-name">{name ?? login} <Label size="sm">{kind}</Label></p>
             <p class="pr-meta">
               <span class="mono">{login}</span>
-              {owner && <> · works with <a href={orgPath(owner)}>{owner}</a></>}
-              {since && <> · joined <Time at={since} format="long" /></>}
+              {owner !== null && <> · works with <a href={orgPath(owner)}>{owner}</a></>}
+              {since > 0 && <> · joined <Time at={since} format="long" /></>}
             </p>
           </div>
         </div>
