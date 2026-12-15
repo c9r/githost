@@ -742,7 +742,10 @@ void describe("server rendering", () => {
     // Past a month the day reads as the site writes it, never ISO; blame leads with the author.
     assert.ok(!history.includes(">2026-1"), "no raw ISO day in history");
     assert.match(blame, /Written by[\s\S]*?Rhea Moon/);
-    assert.match(blame, /Rhea Moon[\s\S]*?pushed by builder-1/);
+    assert.match(
+      blame,
+      /Rhea Moon[\s\S]*?<time[^>]*>[^<]*<\/time>[\s\S]*?pushed by builder-1/,
+    );
   });
 
   void test("the inbox groups threads by repository, with messages apart, in a fixed number of calls", async () => {
