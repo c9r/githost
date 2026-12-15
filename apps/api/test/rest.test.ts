@@ -53,6 +53,23 @@ describe("GET /api/v3/repos/:owner/:repo", () => {
     expect(w.credentials.keys.length + w.anon.keys.length).toBeGreaterThan(0);
   });
 
+  it("verifies a new credential even when anonymous requests have spent the address", async () => {
+    // One anonymous request a key: the second from the address is shed.
+    const w = fakeWorld({ anonAllow: 1 });
+    expect((await call(w, "GET", "/api/v3/repos/acceptance/pin")).status).toBe(
+      200,
+    );
+    expect((await call(w, "GET", "/api/v3/repos/acceptance/pin")).status).toBe(
+      429,
+    );
+    // A credential not verified yet charges the address's own verify bucket, as git does.
+    const r = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status).toBe(200);
+    expect(w.anon.keys.filter((k) => k.startsWith("verify:"))).toHaveLength(1);
+  });
+
   it("refuses a bad credential 401, before any Domain", async () => {
     const w = fakeWorld();
     const r = await call(w, "GET", "/api/v3/repos/acceptance/pin", {

@@ -32,8 +32,9 @@ describe("POST /api/admin/signin/links", () => {
       purpose: "admin",
       acting: "for",
     });
-    // The address was charged before auth's verify: the credential hadn't verified yet.
-    expect(w.anon.keys).toEqual(["anon:203.0.113.7"]);
+    // The address's verify bucket was charged before auth's verify: the credential hadn't
+    // verified yet.
+    expect(w.anon.keys).toEqual(["verify:anon:203.0.113.7"]);
   });
 
   it("asks for a day's link when hours isn't given", async () => {

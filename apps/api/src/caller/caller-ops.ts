@@ -31,7 +31,7 @@ import type { Bindings } from "../cloudflare.ts";
 import {
   ANON_PERIOD_S,
   CREDENTIAL_PERIOD_S,
-  chargeAddress,
+  chargeVerify,
   chargeCredential,
 } from "@githost/lib/shed";
 import { VERIFY_AUD, type CallerOutcome } from "./caller.ts";
@@ -154,7 +154,10 @@ async function authenticate(
     // A cached seal that no longer opens (a key rotated away): verify afresh, as a miss.
     await forget(sealCache, credential);
   }
-  if (!(await chargeAddress(env.AnonLimiter, req.ip)))
+  // A credential not verified yet charges the address's verify bucket, as git's does, which
+  // anonymous requests don't drain: an owner behind the same address as agents' git probes (a CI
+  // box, a NAT) still gets their credential checked.
+  if (!(await chargeVerify(env.AnonLimiter, req.ip)))
     return { kind: "limited", retryAfter: ANON_PERIOD_S };
   return await verify(env, credential, sealKey, req);
 }
