@@ -64,30 +64,44 @@ function pathsAllowed(
  * A caller's path check for a write. `limited`: its write is path-limited. `needed(ref)`: whether this
  * write must read its paths at all (a path grant, or the hooks rule on the default branch for a
  * non-admin). `check`: the paths against the scopes, and on the default branch, `.githost/register.ts`
- * an admin's or a path grant's that names it.
+ * an admin's, or a writer's whose own grant names it (grants add, whatever else gives write), or a
+ * path-limited writer's whose every limit names it.
  */
 interface PathGate {
   readonly limited: boolean;
+  /**
+   * A grant gives the caller the hooks: its own grant names them, or its write is path-limited, so
+   * a write its check let through changes only paths its limits all name.
+   */
+  readonly hooksGranted: boolean;
   /** The limits themselves: a push hands them to the engine, which answers what lies outside. */
   readonly scopes: readonly PathScope[];
   needed(ref: string): boolean;
   check(ref: string, changed: readonly string[], complete: boolean): PathAnswer;
 }
 
+/** `grantsHooks`: the caller's own grant names the hooks (the Tenant's `hooks`). */
 function pathGate(
   scopes: readonly PathScope[],
   role: Role,
   toDefault: (ref: string) => boolean,
+  grantsHooks: boolean,
 ): PathGate {
   const limited = scopes.length > 0;
   const admin = rank(role) >= rank("admin");
   return {
     limited,
+    hooksGranted: limited || grantsHooks,
     scopes,
     needed: (ref) => limited || (toDefault(ref) && !admin),
     check: (ref, changed, complete) => {
       if (limited) return pathsAllowed(scopes, changed, complete);
-      if (toDefault(ref) && !admin && changed.includes(HOOKS_PATH))
+      if (
+        toDefault(ref) &&
+        !admin &&
+        !grantsHooks &&
+        changed.includes(HOOKS_PATH)
+      )
         return {
           ok: false,
           status: 403,

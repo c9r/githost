@@ -175,7 +175,7 @@ function owner(): CanAnswer {
       chain: [],
     },
     bypass: null,
-    paths: pathGate([], "admin", (ref) => ref === "refs/heads/main"),
+    paths: pathGate([], "admin", (ref) => ref === "refs/heads/main", false),
   };
 }
 

@@ -569,6 +569,9 @@ const repoViews = new Map<number, Repo.View>([
       empty: false,
       protectedRefs: ["main", "release/*"],
       openPulls: 0,
+      inside: true,
+      record: false,
+      usage: null,
     },
   ],
   [
@@ -579,6 +582,9 @@ const repoViews = new Map<number, Repo.View>([
       empty: true,
       protectedRefs: [],
       openPulls: 0,
+      inside: true,
+      record: false,
+      usage: null,
     },
   ],
 ]);

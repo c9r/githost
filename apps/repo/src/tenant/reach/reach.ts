@@ -45,6 +45,12 @@ interface RoleAnswer {
   /** Folders and files narrowing writes; empty when no grant narrows them. */
   readonly paths: readonly GrantScope[];
   /**
+   * The principal's own grant names the hooks (`.githost/` or `.githost/register.ts`). Grants add:
+   * it holds whatever else gives the principal write, so it isn't one of `paths`' limits, which a
+   * grant is only where nothing else gives write.
+   */
+  readonly hooks: boolean;
+  /**
    * For an agent, its grant's version at its home Tenant: read from this Tenant's own rows when
    * it's the agent's home, else from the home's `GET /reach/grants/:accountId` inside this route
    * (one Tenant → Tenant call). Null for a person.

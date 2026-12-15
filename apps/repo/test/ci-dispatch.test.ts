@@ -107,6 +107,7 @@ async function world(): Promise<World> {
                 epoch: 1,
                 refs: [],
                 paths: [],
+                hooks: false,
                 grantVersion: null,
                 grant: null,
                 teams: [],
@@ -1013,7 +1014,7 @@ const ownerAnswer: CanAnswer = {
     chain: [],
   },
   bypass: null,
-  paths: pathGate([], "admin", () => false),
+  paths: pathGate([], "admin", () => false, false),
 };
 
 /** Run `fn` over the constructed object's ContextAccess. */
