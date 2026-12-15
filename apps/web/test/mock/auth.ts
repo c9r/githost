@@ -18,6 +18,7 @@ interface Env {
   readonly ACCOUNT: string;
   readonly RUNNER: string;
   readonly AGENTS: string;
+  readonly TOKENS: string;
 }
 
 const json = (body: string): Response =>
@@ -39,8 +40,12 @@ export class AccountDomain {
       return json(this.env.VERIFIED);
     const runners = await runnerRoutes(this, request.method, path, request);
     if (runners !== undefined) return runners;
+    const tokens = await tokenRoutes(this, request.method, path, request);
+    if (tokens !== undefined) return tokens;
     const agents = await agentRoutes(this, request.method, path, request);
     if (agents !== undefined) return agents;
+    const plan = planRoutes(this, request.method, path);
+    if (plan !== undefined) return plan;
     if (request.method === "GET" && path === "/")
       return json(this.name === "a1" ? JSON.stringify(ORG) : this.env.ACCOUNT);
     if (request.method === "PATCH" && path === "/") {
@@ -70,6 +75,108 @@ export class AccountDomain {
           );
     return new Response("not in the mock", { status: 404 });
   }
+}
+
+/**
+ * Plans and billing, as auth's plan routes answer them: ada (a101) on Free with no subscription,
+ * the acceptance org (a1) on Team, subscribed; a checkout for one already subscribed is a 409.
+ * Stripe's URLs are stand-ins.
+ */
+function planRoutes(
+  at: { name: string },
+  method: string,
+  path: string,
+): Response | undefined {
+  if (at.name !== "a101" && at.name !== "a1") return undefined;
+  const org = at.name === "a1";
+  const plans = [
+    {
+      name: "free",
+      label: "Free",
+      price: "Free",
+      description: null,
+      purchasable: false,
+    },
+    {
+      name: "team",
+      label: "Team",
+      price: "$10 a month",
+      description: "For a team",
+      purchasable: true,
+    },
+  ];
+  if (method === "GET" && path === "/plan/usage") {
+    const start = Date.UTC(2026, 11, 1);
+    return json(
+      JSON.stringify({
+        accountId: org ? 1 : 101,
+        plan: org
+          ? {
+              name: "team",
+              label: "Team",
+              description: "For a team",
+              price: "$10 a month",
+            }
+          : { name: "free", label: "Free", description: null, price: "Free" },
+        period: "2026-12",
+        periodStart: start,
+        periodEnd: Date.UTC(2027, 0, 1),
+        ciMinutes: { used: 1700, included: 2000, refusedAt: 2200 },
+        storage: { bytes: 120e6, included: 1e9, refusedAt: 1.1e9 },
+        repositories: { included: org ? null : 10 },
+        agents: { count: org ? 1 : 2, included: null },
+        warnings: [
+          {
+            code: "ci_minutes_warning",
+            level: 80,
+            planLabel: org ? "Team" : "Free",
+            used: 1700,
+            included: 2000,
+            refusedAt: 2200,
+            message: "CI minutes are at 85% of what the plan includes.",
+          },
+        ],
+        engineMinutes: null,
+        assignment: null,
+      }),
+    );
+  }
+  if (method === "GET" && path === "/billing")
+    return json(
+      JSON.stringify({
+        plan: org ? "team" : "free",
+        plans,
+        hasCustomer: org,
+        subscription: org
+          ? {
+              status: "active",
+              plan: "team",
+              cancelAtPeriodEnd: false,
+              // Stripe's, and so auth's, in seconds.
+              currentPeriodEnd: Date.UTC(2027, 0, 1) / 1000,
+            }
+          : null,
+        paymentFailedAt: null,
+      }),
+    );
+  if (method === "POST" && path === "/billing/checkout")
+    return org
+      ? new Response(
+          JSON.stringify({ type: "conflict", message: "already subscribed" }),
+          { status: 409, headers: { "content-type": "application/json" } },
+        )
+      : json(JSON.stringify({ url: "https://checkout.stripe.test/c/1" }));
+  if (method === "POST" && path === "/billing/portal")
+    return org
+      ? json(JSON.stringify({ url: "https://billing.stripe.test/p/1" }))
+      : new Response(
+          JSON.stringify({
+            type: "conflict",
+            message: "no billing account yet: subscribe first",
+          }),
+          { status: 409, headers: { "content-type": "application/json" } },
+        );
+  return undefined;
 }
 
 /** A JSON value as an object's fields; anything else, none. */
@@ -122,6 +229,38 @@ async function runnerRoutes(
   return undefined;
 }
 
+/**
+ * A tokens answer, as auth's credential routes give it: ada's own (a101), or her agent
+ * builder-1's (she's its person owner); any other account's answer 403, as auth refuses them.
+ */
+async function tokenRoutes(
+  at: AccountDomain,
+  method: string,
+  path: string,
+  request: Request,
+): Promise<Response | undefined> {
+  if (path !== "/tokens" && !path.startsWith("/tokens/")) return undefined;
+  const fixture = record(JSON.parse(at.env.TOKENS));
+  const list = record(record(fixture.lists)[at.name]);
+  if (Object.keys(list).length === 0)
+    return refused(403, "forbidden", "Not allowed");
+  if (method === "GET" && path === "/tokens") return json(JSON.stringify(list));
+  if (method === "POST" && path === "/tokens") {
+    const b = record(await request.json());
+    const created = record(fixture.created);
+    return new Response(
+      JSON.stringify({
+        token: "ghp_tokenonce",
+        view: { ...record(created.view), ...b, tokenId: "t9" },
+      }),
+      { status: 201, headers: { "content-type": "application/json" } },
+    );
+  }
+  if (method === "DELETE" && path.startsWith("/tokens/"))
+    return new Response(null, { status: 204 });
+  return undefined;
+}
+
 /** A JSON error answer, as auth gives one. */
 const refused = (status: number, type: string, message: string): Response =>
   new Response(JSON.stringify({ type, message }), {
@@ -132,8 +271,8 @@ const refused = (status: number, type: string, message: string): Response =>
 /**
  * An agents answer, as auth's agents routes give it: the owner's, or an agent's own. The caller is
  * always ada (101), and auth's checks hold: an owner's list and create only for the Account itself
- * (requireOwnerReader, requireCreator: the org's a1 answers 403), revoke and restore only for the
- * agent's person owner.
+ * or an owner of the org (ada owns the acceptance org, a1), revoke and restore only for the agent's
+ * person owner or an owner of its org owner; any other owner answers 403.
  */
 async function agentRoutes(
   at: AccountDomain,
@@ -149,12 +288,18 @@ async function agentRoutes(
   const keys = rows.map((r) => record(record(r).key));
   const token = (accountId: unknown) => ({
     token: "ghp_shownonce",
-    view: { ...record(record(created.token).view), accountId },
+    // auth's first token takes the default lifetime (credential DEFAULT_TOKEN_MS, 90 days).
+    view: {
+      ...record(record(created.token).view),
+      accountId,
+      expiresAt: Date.now() + 90 * 86_400_000,
+    },
   });
   const forbidden = () => refused(403, "forbidden", "Forbidden");
   if (Object.keys(page).length > 0) {
+    // ada's own (the Account itself), or the acceptance org's, which she owns.
     if (path === "/agents" || path.startsWith("/agents/"))
-      if (at.name !== "a101") return forbidden();
+      if (at.name !== "a101" && at.name !== "a1") return forbidden();
     if (method === "GET" && path === "/agents")
       return json(JSON.stringify(page));
     if (method === "POST" && path === "/agents") {
@@ -192,7 +337,7 @@ async function agentRoutes(
   });
   const key = all.find((k) => k.accountId === id);
   if (key === undefined) return undefined;
-  if (key.ownerId !== 101) return forbidden();
+  if (key.ownerId !== 101 && key.ownerId !== 1) return forbidden();
   if (method === "POST" && path === "/revoke")
     return json(JSON.stringify({ accountId: id, revokedAt: Date.now() }));
   if (method === "POST" && path === "/restore")
