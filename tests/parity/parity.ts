@@ -12,6 +12,7 @@
 // so does a complete area whose gap is still listed. GAPS is empty before the switch, so the
 // switch can't pass while a row is missing.
 import * as Authority from "./authority.ts";
+import * as Backup from "./backup.ts";
 import * as Engine from "./engine.ts";
 import * as Git from "./git.ts";
 
@@ -31,7 +32,7 @@ export type Kind = "authorization" | "rate" | "size" | "reserve" | "validation";
 export type Status = "same" | "different" | "declined" | "missing";
 
 export interface Row {
-  /** `<area letter>-<n>`, unique across the record: A-12 (authority), G-3 (git), E-7 (engine). */
+  /** `<area letter>-<n>`, unique across the record: A-12 (authority), G-3 (git), E-7 (engine), B-4 (backup). */
   readonly id: string;
   readonly kind: Kind;
   /** main's check, `path:line` at MAIN. */
@@ -60,7 +61,12 @@ export interface Area {
   readonly rows: readonly Row[];
 }
 
-export const AREAS: readonly Area[] = [Authority.area, Git.area, Engine.area];
+export const AREAS: readonly Area[] = [
+  Authority.area,
+  Git.area,
+  Engine.area,
+  Backup.area,
+];
 
 /** Complete: inventoried, and no row missing. */
 export function complete(area: Area): boolean {
