@@ -5,6 +5,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import type * as Queue from "@githost/lib/queue";
 import * as IssuesActor from "../issues/issues-actor.ts";
+import * as MergeActor from "../merge/merge-actor.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PullsActor from "../pulls/pulls-actor.ts";
 import * as RefsActor from "../refs/refs-actor.ts";
@@ -22,7 +23,8 @@ type RepoDomainMessage =
   | IssuesActor.Message
   | PullsActor.Message
   | ReplicationActor.Message
-  | PacksActor.Message;
+  | PacksActor.Message
+  | MergeActor.Message;
 
 async function receiveRepoDomainMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
@@ -48,6 +50,8 @@ async function receiveRepoDomainMessage(
         access,
         message as ReplicationActor.Message,
       );
+    case "merge":
+      return MergeActor.receive(access, message as MergeActor.Message);
     default:
       throw new Error("Unknown actor-queue prefix: " + message.type);
   }
@@ -60,6 +64,7 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...IssuesActor.policies,
   ...PullsActor.policies,
   ...ReplicationActor.policies,
+  ...MergeActor.policies,
   ...PacksActor.policies,
 };
 

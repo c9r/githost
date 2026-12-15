@@ -31,6 +31,7 @@ import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import { isInt, isObject, isStr } from "../src/tenant/tenant-parse.ts";
 import { acting, OWNER, PERSON, T0 } from "./fixtures/collab-world.ts";
 import { repo } from "./fixtures/repo-values.ts";
+import { noEngine } from "./fixtures/engine-fake.ts";
 
 /** One delivery either port was sent: whose (a Tenant or an Inbox), and the batch. */
 interface Sent {
@@ -89,6 +90,7 @@ async function withRepo<T>(
             reserve: () => Promise.reject(new Error("unused")),
             settle: () => Promise.reject(new Error("unused")),
             unlist: () => Promise.reject(new Error("unused")),
+            teamIds: () => Promise.reject(new Error("unused")),
             deliver: async (to, body) => {
               sent.push({ kind: "tenant", to, body });
               return script.answer(body);
@@ -104,7 +106,9 @@ async function withRepo<T>(
             markDeleting: () => Promise.reject(new Error("unused")),
             release: () => Promise.reject(new Error("unused")),
             move: () => Promise.reject(new Error("unused")),
+            codeOwners: () => Promise.reject(new Error("unused")),
           },
+          engine: noEngine,
         },
       };
       return fn({ context, claims: undefined, iss: undefined }, sent, script);

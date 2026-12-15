@@ -863,6 +863,67 @@ function selectStanding(
     .map((r) => ({ ...r, teams: numbersIn(r.teams) }));
 }
 
+/**
+ * Each reviewer's latest verdict (approve, request changes, or a dismissal of either), at any
+ * revision: the gate's input. At most one row per reviewer, and reviewers per pull are bounded by
+ * submitReview, so this is bounded work.
+ */
+function selectVerdicts(
+  sql: SqlStorage,
+  number: number,
+): {
+  readonly authorId: number;
+  readonly authorOwnerId: number | null;
+  readonly state: string;
+  readonly revision: number;
+  readonly teams: readonly number[];
+}[] {
+  return sql
+    .exec<{
+      authorId: number;
+      authorOwnerId: number | null;
+      state: string;
+      revision: number;
+      teams: string;
+    }>(
+      "SELECT r.author_id AS authorId, r.author_owner_id AS authorOwnerId, r.state, r.revision, r.teams " +
+        "FROM reviews r WHERE r.number = ? AND r.review_id = (SELECT MAX(w.review_id) FROM reviews w " +
+        "WHERE w.number = r.number AND w.author_id = r.author_id " +
+        "AND w.state IN ('APPROVED', 'CHANGES_REQUESTED', 'DISMISSED')) ORDER BY r.author_id",
+      number,
+    )
+    .toArray()
+    .map((r) => ({ ...r, teams: numbersIn(r.teams) }));
+}
+
+/** Who pushed revision `revision` of pull `number`, if anyone is recorded. */
+function selectPusher(
+  sql: SqlStorage,
+  number: number,
+  revision: number,
+): Repo.AccountId | null {
+  return (
+    sql
+      .exec<{ by: number | null }>(
+        "SELECT by_id AS by FROM pull_revisions WHERE number = ? AND revision = ?",
+        number,
+        revision,
+      )
+      .toArray()[0]?.by ?? null
+  );
+}
+
+/** How many of a pull's threads are unresolved (outdated ones too, as GitHub counts). */
+function countUnresolvedThreads(sql: SqlStorage, number: number): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM review_threads t JOIN review_comments c ON c.comment_id = t.root_id " +
+        "WHERE t.number = ? AND t.resolved_at IS NULL AND c.deleted_at IS NULL",
+      number,
+    )
+    .one().n;
+}
+
 /** The approvals at an earlier head than `revision`: what a push dismisses as stale. */
 function selectStaleApprovals(
   sql: SqlStorage,
@@ -1551,6 +1612,9 @@ export {
   selectReviews,
   selectReview,
   selectDraft,
+  selectVerdicts,
+  selectPusher,
+  countUnresolvedThreads,
   selectStanding,
   selectStaleApprovals,
   updateReview,

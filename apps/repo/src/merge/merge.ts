@@ -1,0 +1,175 @@
+// The merge aspect's types: what stands between a pull request and its merge (the gate), the
+// mergeability and code owners the engine computes for a (head, base tip), and auto-merge.
+// Ported from the gateway's pulls/gate.ts, owners.ts and automerge.ts, with people as account ids
+// and teams as team ids. The merge itself is plat-actors' MergePath (engine, hooks, ref update),
+// which runs this aspect's gate first and PullsOps.recordMerged after.
+import type * as Issues from "../issues/issues.ts";
+import type * as Pulls from "../pulls/pulls.ts";
+import type * as Repo from "../repo/repo.ts";
+
+/** How one method would merge, as the engine's `mergeability` dry run answers. */
+interface MethodState {
+  /** "unavailable": rebase only, past the engine's rebase limit (merge and squash still answer). */
+  readonly state:
+    | "up-to-date"
+    | "fast-forward"
+    | "clean"
+    | "conflict"
+    | "unavailable";
+  readonly reason: string | null;
+  /** The first conflicting paths. */
+  readonly conflicts: readonly string[];
+}
+
+interface Methods {
+  readonly merge: MethodState;
+  readonly squash: MethodState;
+  readonly rebase: MethodState;
+}
+
+/** One CODEOWNERS line that decides some changed paths: its owners, resolved to ids. */
+interface OwnerSet {
+  readonly pattern: string;
+  readonly accounts: readonly Repo.AccountId[];
+  readonly teams: readonly number[];
+  /** Owners as CODEOWNERS names them that resolved to no account or team. */
+  readonly unresolved: readonly string[];
+  /** How many changed paths this line decides. */
+  readonly paths: number;
+}
+
+/** The code owners of a change, for one (head, base tip). */
+interface Owners {
+  /** The CODEOWNERS file used, or null when the base has none. */
+  readonly file: string | null;
+  readonly sets: readonly OwnerSet[];
+  /** More sets than the engine lists: the requirement can't be met by reviews. */
+  readonly truncated: boolean;
+  /** Why the file was found but not read (over 3 MB), or null. */
+  readonly error: string | null;
+}
+
+/** What merge/compute stored for a pull: mergeability and owners at one (head, base tip). */
+interface Check {
+  readonly head: Repo.Oid;
+  readonly tip: Repo.Oid;
+  readonly methods: Methods;
+  /** null until resolved (or when the base's rule doesn't ask for code owners). */
+  readonly owners: Owners | null;
+  readonly at: Repo.Millis;
+}
+
+/** The setting that blocks a merge. */
+type BlockerRule =
+  | "draft"
+  | "unknown"
+  | "conflict"
+  | "lock_branch"
+  | "required_pull_request_reviews"
+  | "require_code_owner_reviews"
+  | "required_conversation_resolution"
+  | "required_status_checks"
+  | "strict"
+  | "merge_queue";
+
+interface Blocker {
+  readonly rule: BlockerRule;
+  /** Short: what the merge box lists. */
+  readonly reason: string;
+  /** What to do about it. */
+  readonly hint: string;
+  /** pull: blocks everyone (it decides mergeableState); you: only this caller. */
+  readonly scope: "pull" | "you";
+}
+
+/** GitHub's mergeable_state. */
+type MergeableState =
+  | "draft"
+  | "dirty"
+  | "blocked"
+  | "behind"
+  | "unstable"
+  | "clean"
+  | "unknown";
+
+/** Who the gate is asked for: the caller as can() answered, or null for a dry read. */
+interface Who {
+  readonly acting: Issues.Acting | null;
+  /** can() set `bypass` for this base (bypass by account, by team, or as a non-enforced admin). */
+  readonly bypass: boolean;
+}
+
+/** What stands between pull `number` and its merge, for `who`. */
+interface Gate {
+  readonly number: number;
+  /** The protection pattern that applies to the base, or null when it's unprotected. */
+  readonly pattern: string | null;
+  /** The approvals that count toward the rule. */
+  readonly approvals: readonly Repo.AccountId[];
+  readonly required: number;
+  /** The rule needs the head to contain the base's tip. */
+  readonly strict: boolean;
+  /** Mergeability is known for this head and the base's tip. */
+  readonly checked: boolean;
+  /** The head and base tip the gate judged: MergePath merges only if neither moved. */
+  readonly head: Repo.Oid;
+  readonly tip: Repo.Oid | null;
+  /** Blockers `who` may skip (bypass), shown and not enforced. */
+  readonly bypassed: readonly Blocker[];
+  readonly blockers: readonly Blocker[];
+  /** Checks that aren't required failing at the head (GitHub's `unstable`). */
+  readonly failing: readonly string[];
+  readonly mergeableState: MergeableState;
+  readonly methods: Methods | null;
+}
+
+/** A check's state at a head, as the ci aspect reads it (CiSql.checkStates). */
+interface CheckState {
+  readonly context: string;
+  readonly state: "pending" | "success" | "failure";
+}
+
+/** PUT /pulls/:n/auto-merge. */
+interface AutoMergeEnable {
+  readonly method: Pulls.MergeMethod;
+  readonly commitTitle?: string | undefined;
+  readonly commitMessage?: string | undefined;
+}
+
+/** The merge box: the pull page's merge section, read beside the conversation. */
+interface MergeBox {
+  readonly gate: Gate;
+  /** The methods the repository allows. */
+  readonly allowed: readonly Pulls.MergeMethod[];
+  readonly autoMerge: Pulls.AutoMerge | null;
+  /** The caller may merge now (no blocker left for them). */
+  readonly canMerge: boolean;
+  /** The caller may turn auto-merge on or off (the repository allows it and they may merge). */
+  readonly canAutoMerge: boolean;
+}
+
+/**
+ * MergePath's refusal after the gate passed: a push hook's (its lines), or the caller's path grants
+ * (the paths it may not write, as a reason). Auto-merge turns itself off with it; the queue removes
+ * the entry with it.
+ */
+type Refusal =
+  | { readonly refused: "hooks"; readonly lines: readonly string[] }
+  | { readonly refused: "paths"; readonly reason: string };
+
+export type {
+  Refusal,
+  MethodState,
+  Methods,
+  OwnerSet,
+  Owners,
+  Check,
+  BlockerRule,
+  Blocker,
+  MergeableState,
+  Who,
+  Gate,
+  CheckState,
+  AutoMergeEnable,
+  MergeBox,
+};
