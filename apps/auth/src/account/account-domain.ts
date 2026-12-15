@@ -452,14 +452,15 @@ class AccountDomain extends DurableObject<Env> {
     access: Account.ContextAccess,
     request: Request,
   ): Promise<Response> {
-    AccountOps.requireSelf(access);
-    AccountOps.requireNotSession(access);
+    await AccountOps.requireProfileEditor(access);
     const change = AccountOps.parseProfileChange(
       await AccountOps.readJson(request),
     );
     const context = this.initContext();
     if (context === undefined) throw notFound();
-    return AccountOps.json(AccountOps.setProfile(context, change));
+    const entity = AccountOps.setProfile(context, change);
+    await StreamOps.deliverNow(context, access.rid);
+    return AccountOps.json(entity);
   }
 
   /** The caller's own account, session and budget: itself only. */

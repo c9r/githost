@@ -45,9 +45,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Change the profile (the account itself). Its `account/profile` fact goes to the Tenant.",
+      "Change the profile, its name and bio (an organization's description): the account itself, never a session's token, or an owner of the organization (its Tenant says, 1). A new name's `account/profile` fact goes to the Tenant (1).",
   },
   {
     aspect: "account",
