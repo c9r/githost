@@ -249,6 +249,7 @@ describe("record: keeping the index", () => {
           kind: "issue",
           project: "",
           state: null,
+          is: null,
           after: "",
           limit: 30,
         }),
@@ -391,6 +392,7 @@ describe("record: keeping the index", () => {
         kind: "issue",
         project: "",
         state: null,
+        is: null,
         after: "",
         limit: 30,
       }).items.length;
@@ -401,6 +403,7 @@ describe("record: keeping the index", () => {
           kind: "issue",
           project: "",
           state: null,
+          is: null,
           after: "",
           limit: 30,
         }).items.map((f) => f.path),
@@ -490,6 +493,7 @@ describe("record: reading it", () => {
           kind: "issue",
           project: "",
           state: "closed",
+          is: null,
           after: "",
           limit: 30,
         }).items.length,
@@ -1774,6 +1778,7 @@ describe("record: what a pass must not lose (plat-actors' review of /9)", () => 
           kind: "issue",
           project: "",
           state: null,
+          is: null,
           after: "",
           limit: 30,
         }).items.map((f) => f.path),
@@ -2583,7 +2588,22 @@ describe("record: the summary a page reads", () => {
         { assignees: ["octo"] },
         T0 + 7,
       );
+      const issueFiles = (
+        project: string,
+        is: "open" | "closed" | null,
+      ): Record_.FilesPage =>
+        RecordOps.files(access, {
+          kind: "issue",
+          project,
+          state: null,
+          is,
+          after: "",
+          limit: 10,
+        });
       return {
+        openFiles: issueFiles("", "open"),
+        closedFiles: issueFiles("", "closed"),
+        underB: issueFiles("a/b", null),
         root: RecordOps.summary(access, "", {
           owner: true,
           accountId: 1,
@@ -2631,6 +2651,18 @@ describe("record: the summary a page reads", () => {
       { capped: true, aheadCapped: false, behindCapped: true },
     ]);
     expect(out.root.branchesTotal).toBe(4);
+    // The Issues list's halves: open is any state but the closed one (none included), with both
+    // counts for the project and below whichever half is read.
+    expect(out.openFiles.items.map((f) => f.path)).toEqual([
+      "a/b/issues/kern.md",
+      "a/issues/wrap.md",
+    ]);
+    expect(out.closedFiles.items.map((f) => f.path)).toEqual([
+      "a/issues/shipped.md",
+    ]);
+    expect(out.openFiles.counts).toEqual({ open: 2, closed: 1 });
+    expect(out.closedFiles.counts).toEqual({ open: 2, closed: 1 });
+    expect(out.underB.counts).toEqual({ open: 1, closed: 0 });
     expect(out.root.branchesTruncated).toBe(true);
     expect(out.root.config).toEqual({
       status: ["STATUS.md"],

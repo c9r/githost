@@ -417,6 +417,8 @@ interface FilesQuery {
   readonly kind: "issue" | "decision";
   readonly project: string;
   readonly state: string | null;
+  /** Open or closed by CLOSED_STATE (an issue whose `state:` is it is closed); null for both. */
+  readonly is: "open" | "closed" | null;
   readonly after: string;
   readonly limit: number;
 }
@@ -424,6 +426,8 @@ interface FilesQuery {
 interface FilesPage {
   readonly items: readonly RecordFile[];
   readonly next: string | null;
+  /** How many of the kind in the project and below are open and closed, whatever `state` and `is` ask. */
+  readonly counts: { readonly open: number; readonly closed: number };
 }
 
 /** A board's card: an issue file placed by its schema's state key and ordered by its rank key. */

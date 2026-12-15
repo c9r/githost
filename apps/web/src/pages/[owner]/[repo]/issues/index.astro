@@ -21,13 +21,15 @@ import Layout from "../../../../layouts/Layout.astro";
 import { kindOf, ms } from "../../../../lib/collab";
 import { issuePath, newIssuePath, repoIssuesPath, type ListFilter, repoParam } from "../../../../lib/format";
 import { titleOf } from "../../../../lib/board-order";
-import { issueFilePath } from "../../../../lib/record";
+import { issueFilePath, recordPath } from "../../../../lib/record";
 import { flash, load } from "../../../../lib/page";
 import { menuQuery, menusOf } from "../../../../lib/paging";
 import { cursorAt, cursorLinks, withCursor } from "../../../../lib/cursor-trail";
 import { gap } from "../../../../lib/gaps";
 import type { User } from "../../../../lib/collab";
 import { assignable } from "../../../../lib/repo/assignable";
+import { fileRowOf, fileRowPeople } from "../../../../lib/repo/issue-file";
+import * as RecordClient from "@githost/repo/record-client";
 import { accountIds, labelOf, milestoneOf, onRepo, people as named, issueIds, subjectOf } from "../../../../lib/repo/collab";
 import { repoPage } from "../../../../lib/repo/page";
 import * as IssuesClient from "@githost/repo/issues-client";
@@ -50,9 +52,9 @@ const PER = 50;
 
 // The repository (2); the logins the filters name, as ids (1, only when filtered by someone); a
 // page of issues with both states' counts, the labels and the milestones, each its first 100 or
-// those matching what was typed in its filter (`labels_q`, …) (3, in parallel, and 1 more for the
-// closed milestones when that filter is searched); the people the rows name (1). At most 8,
-// whatever the repository's size.
+// those matching what was typed in its filter (`labels_q`, …), and on the first page of a
+// repository that keeps a record, its issue files of the state shown (4, in parallel); the people
+// the rows name (1). At most 8, whatever the repository's size.
 const menuQ = menuQuery(Astro.url);
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
@@ -66,7 +68,12 @@ const data = await load(Astro, async () => {
   const assignee = f.assignee === undefined ? undefined : f.assignee === "none" ? ("none" as const) : f.assignee === "*" ? ("any" as const) : idOf(f.assignee);
   const nobody = (f.author !== undefined && author === undefined) || (f.assignee !== undefined && assignee === undefined);
   const milestone = f.milestone === undefined ? undefined : f.milestone === "none" ? ("none" as const) : Number(f.milestone);
-  const [list, labels, milestones] = await Promise.all([
+  // Issue files join the first page of the list. Filtered by label, assignee or opener, they'd be
+  // matched by repo's view query (the record's list layout); until then a filtered list is the
+  // database's issues alone (the issue-files gap). No issue file has a milestone.
+  const filesFiltered = gap("issue-files", false);
+  const withFiles = repo.record === true && cursor === undefined && !f.milestone && (filesFiltered || !(f.label || f.assignee || f.author));
+  const [list, labels, milestones, files] = await Promise.all([
     nobody || (milestone !== undefined && !Number.isInteger(milestone))
       ? { items: [], next: null, counts: { open: 0, closed: 0 } }
       : onRepo(s, "repo issues", (a) =>
@@ -83,14 +90,25 @@ const data = await load(Astro, async () => {
           IssuesClient.listMilestones(a, found.repoId, "all", { limit: 100 }).then((p) => ({ items: p.items, total: p.next === null ? p.items.length : undefined })),
         )
       : onRepo(s, "repo milestones", (a) => IssuesClient.pickMilestones(a, found.repoId, menuQ.milestones, 100, "all")),
+    withFiles
+      ? onRepo(s, "repo record files", (a) => RecordClient.listRecordFiles(a, found.repoId, { kind: "issue", is: state === "all" ? undefined : state, perPage: PER }))
+      : null,
   ]);
-  const who = await named(s, list.items.flatMap(issueIds));
-  return { list, labels, milestones, who };
+  const who = await named(s, [...list.items.flatMap(issueIds), ...fileRowPeople(files?.items ?? [])]);
+  return { list, labels, milestones, files, who };
 });
 if (data instanceof Response) return data;
 const issues = data.list.items.map((i) => subjectOf(i, data.who));
-// Issue files (the record's) join the database's issues here once repo's record reads are served.
-const list = { subjects: [...issues, ...gap("issue-files", [])], next: data.list.next, counts: data.list.counts };
+// The record's issue files join the first page, newest activity first with the issues; both
+// states counted. Past the first PER of them, the record lists the rest.
+const files = data.files?.items.map((i) => fileRowOf(i, data.who)) ?? [];
+const newest = (x: { updated: string | null }) => x.updated ?? "";
+const list = {
+  subjects: [...issues, ...files].sort((a, b) => newest(b).localeCompare(newest(a))),
+  next: data.list.next,
+  counts: { open: data.list.counts.open + (data.files?.counts.open ?? 0), closed: data.list.counts.closed + (data.files?.counts.closed ?? 0) },
+};
+const moreFiles = data.files !== null && data.files.next !== null ? recordPath(name) : null;
 // A menu's list as menusOf reads it: one page, with its total when repo gives one.
 const menuList = <T,>(m: { items: readonly T[]; total?: number | undefined }) => ({ items: [...m.items], page: 1, next: m.total === undefined ? 2 : null, last: 1, ...(m.total === undefined ? {} : { total: m.total }) });
 const labels = { items: data.labels.items.map(labelOf) };
@@ -202,6 +220,7 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
         </ListRow>
       ))}
     </ListSheet>
+    {moreFiles !== null && <p class="small">More issue files are listed in <a href={moreFiles}>the record</a>.</p>}
     <Pagination label="Issue pages" newest={paging.newest} newer={paging.newer} older={paging.older} />
   </div>
 </Layout>

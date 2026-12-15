@@ -32,7 +32,7 @@ const RECORD_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "Issue or decision files (contents:read): ?kind=issue|decision (issue), project=<path> (the root: all), state, after=<path>, per_page (≤100); by path, `next` the cursor. Record.FilesPage.",
+      "Issue or decision files (contents:read): ?kind=issue|decision (issue), project=<path> (the root: all), state, is=open|closed (closed: `state:` is the closed state), after=<path>, per_page (≤100); by path, `next` the cursor, with the open and closed counts. Record.FilesPage.",
   },
   {
     aspect: "record",

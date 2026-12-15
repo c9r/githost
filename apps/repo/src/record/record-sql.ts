@@ -482,13 +482,18 @@ function selectListed(sql: SqlStorage, path: string): ListedRow | undefined {
 }
 
 /** Files of a kind in `project` and below (all of them for the root ""), by path after `after`. */
-function selectFiles(sql: SqlStorage, q: Record_.FilesQuery): ListedRow[] {
+function selectFiles(
+  sql: SqlStorage,
+  q: Record_.FilesQuery,
+  closed: string,
+): ListedRow[] {
   const under = q.project === "" ? "" : q.project + "/";
   return sql
     .exec<ListedRow & Record<string, SqlStorageValue>>(
       LISTED +
         " WHERE f.kind = ? AND (f.project = ? OR substr(f.project, 1, ?) = ?) AND f.path > ? " +
-        "AND (? IS NULL OR f.state = ?) ORDER BY f.path LIMIT ?",
+        "AND (? IS NULL OR f.state = ?) " +
+        "AND (? IS NULL OR (? = 'closed') = (COALESCE(f.state, '') = ?)) ORDER BY f.path LIMIT ?",
       q.kind,
       q.project,
       under.length,
@@ -496,9 +501,34 @@ function selectFiles(sql: SqlStorage, q: Record_.FilesQuery): ListedRow[] {
       q.after,
       q.state,
       q.state,
+      q.is,
+      q.is,
+      closed,
       q.limit,
     )
     .toArray();
+}
+
+/** How many files of `kind` in `project` and below are open and closed (`state:` is `closed`). */
+function countFiles(
+  sql: SqlStorage,
+  kind: "issue" | "decision",
+  project: string,
+  closed: string,
+): { readonly open: number; readonly closed: number } {
+  const u = underProject(project);
+  const row = sql
+    .exec<{ open: number; closed: number }>(
+      "SELECT COALESCE(SUM(COALESCE(f.state, '') != ?), 0) AS open, " +
+        "COALESCE(SUM(COALESCE(f.state, '') = ?), 0) AS closed FROM record_files f WHERE f.kind = ? AND " +
+        u.where,
+      closed,
+      closed,
+      kind,
+      ...u.args,
+    )
+    .one();
+  return { open: row.open, closed: row.closed };
 }
 
 /** The `limit` issue files changed last (record_files_changed), newest first. */
@@ -1124,6 +1154,7 @@ export {
   pruneHistory,
   selectListed,
   selectFiles,
+  countFiles,
   selectDecisions,
   countOpenDecisions,
   selectAssigned,
