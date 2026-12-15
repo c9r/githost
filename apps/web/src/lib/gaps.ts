@@ -187,12 +187,6 @@ export const GAPS = {
     closes:
       "collab-port (the record posting decision cards to the Inbox's feed)",
   },
-  "review-my-verdict": {
-    missing: "the viewer's own verdict at a pull request's current head",
-    meanwhile:
-      "Home has no Ready to merge, and a pull request the viewer rejected still asks for their review",
-    closes: "plat-git (the viewer's verdict on the merged reviews)",
-  },
   "review-order": {
     missing:
       "open pull requests longest waiting first (the merged reviews order by last update)",
