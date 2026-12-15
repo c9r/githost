@@ -809,6 +809,25 @@ describe("the record over HTTP", () => {
     expect(
       (await call(pub.stub, null, "GET", "/record/files?kind=pulls")).status,
     ).toBe(400);
+    // A view's new settings past a limit are refused, never cut short; the view as read isn't held to them.
+    const long = "x".repeat(1025);
+    const tooLong = await call(pub.stub, OWNER, "POST", "/record/views", {
+      op: "save",
+      name: "Mine",
+      was: { layout: "board", query: "" },
+      view: { layout: "board", query: long },
+    });
+    expect(tooLong.status).toBe(422);
+    expect(JSON.stringify(tooLong.body)).toContain(
+      "view.query is at most 1024 characters",
+    );
+    const wasLong = await call(pub.stub, OWNER, "POST", "/record/views", {
+      op: "save",
+      name: "Mine",
+      was: { layout: "board", query: long },
+      view: { layout: "board", query: "" },
+    });
+    expect(JSON.stringify(wasLong.body)).not.toContain("at most");
     const priv = await repo("private", fakes());
     expect((await call(priv.stub, null, "GET", "/record")).status).toBe(404);
   });
