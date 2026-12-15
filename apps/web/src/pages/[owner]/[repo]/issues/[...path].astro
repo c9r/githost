@@ -85,7 +85,8 @@ if (Astro.request.method === "POST") {
     // Convert to issue: a checklist line made a child issue, the line a link to it.
     if (form !== null && act === "promote") {
       const item = field("item").trim();
-      await onRepo(s, "repo record promote", (a) => RecordClient.promoteItem(a, found.repoId, { path, item }));
+      if (base === undefined) return refuse(changed);
+      await onRepo(s, "repo record promote", (a) => RecordClient.promoteItem(a, found.repoId, { path, base, item }));
       return back({ done: `Made an issue: ${item}` });
     }
     const state = act === "close" ? "closed" : act === "reopen" ? "open" : undefined;
