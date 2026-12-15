@@ -918,15 +918,21 @@ impl Drop for Using {
     }
 }
 
-/// Delete retired packs' files: always the hidden index, and the data unless a marker names the
-/// pack again (one fetched again meanwhile stays). `dir`: the repository's.
+/// The packs the repository's markers name (`dir`: the repository's): one listing.
+fn held_names(dir: &Path) -> HashSet<String> {
+    std::fs::read_dir(dir.join("keys"))
+        .map(|d| d.flatten().filter_map(|e| std::fs::read_to_string(e.path()).ok().map(|n| n.trim().to_owned())).collect())
+        .unwrap_or_default()
+}
+
+/// Delete retired packs' files, unless a marker names the pack again (two keys can hold one pack's
+/// bytes, and one fetched again meanwhile stays): then its data stays, and so does an index, the
+/// retired one put back where none is. `dir`: the repository's.
 fn delete_retired(dir: &Path, retired: Vec<Retired>) -> u64 {
     if retired.is_empty() {
         return 0;
     }
-    let held: HashSet<String> = std::fs::read_dir(dir.join("keys"))
-        .map(|d| d.flatten().filter_map(|e| std::fs::read_to_string(e.path()).ok().map(|n| n.trim().to_owned())).collect())
-        .unwrap_or_default();
+    let held = held_names(dir);
     let mut freed = 0;
     let mut remove = |f: &Path| {
         let len = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
@@ -935,9 +941,18 @@ fn delete_retired(dir: &Path, retired: Vec<Retired>) -> u64 {
         }
     };
     for r in retired {
-        remove(&r.idx);
         if !held.contains(&r.name) {
+            remove(&r.idx);
             remove(&r.pack);
+            continue;
+        }
+        let idx = r.pack.with_extension("idx");
+        if r.idx != idx {
+            if idx.exists() {
+                remove(&r.idx);
+            } else {
+                std::fs::rename(&r.idx, &idx).ok();
+            }
         }
     }
     freed
@@ -950,6 +965,10 @@ fn delete_retired(dir: &Path, retired: Vec<Retired>) -> u64 {
 /// (or to be freed).
 pub(crate) fn retire_pack(cfg: &Cfg, repo: &str, name: &str) -> u64 {
     let dir = cfg.data.join(repo);
+    // Another key's marker names the same pack (identical bytes): it isn't retired, it's still in use.
+    if held_names(&dir).contains(name) {
+        return 0;
+    }
     let pack_dir = objects_dir(cfg, repo).join("pack");
     let idx = pack_dir.join(format!("pack-{name}.idx"));
     let hidden = pack_dir.join(format!("pack-{name}.idx.retired"));
@@ -1019,6 +1038,14 @@ fn ensure_packs(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Using> {
     ensure_packs_counted(cfg, repo, keys, &mut Filled::default())
 }
 
+/// Whether key `k`'s pack is in the cache: its marker, and the pack and index the marker names.
+fn cached(cfg: &Cfg, repo: &str, k: &str) -> bool {
+    let Ok(name) = std::fs::read_to_string(marker(cfg, repo, k)) else { return false };
+    let pack_dir = objects_dir(cfg, repo).join("pack");
+    let name = name.trim();
+    pack_dir.join(format!("pack-{name}.idx")).exists() && pack_dir.join(format!("pack-{name}.pack")).exists()
+}
+
 /// What one ensure_packs did: time waiting on fill locks, and the packs it fetched from R2 (one
 /// streamed get each), with their time. Repack and rewrite log it beside their own work.
 #[derive(Default)]
@@ -1036,19 +1063,26 @@ impl std::fmt::Display for Filled {
 
 pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], filled: &mut Filled) -> Res<Using> {
     let using = Using::new(cfg, repo);
-    if keys.iter().all(|k| marker(cfg, repo, k).exists()) {
+    if keys.iter().all(|k| cached(cfg, repo, k)) {
         return Ok(using);
     }
     for k in keys {
-        if marker(cfg, repo, k).exists() || reclaim::tombstone(cfg, repo, k).exists() {
+        if cached(cfg, repo, k) || reclaim::tombstone(cfg, repo, k).exists() {
             continue;
         }
         let lock = fill_lock(cfg, repo, k);
         let wait = std::time::Instant::now();
         let _g = lock.lock().unwrap_or_else(|e| e.into_inner());
         filled.waited += wait.elapsed();
-        if marker(cfg, repo, k).exists() || reclaim::tombstone(cfg, repo, k).exists() {
+        if cached(cfg, repo, k) || reclaim::tombstone(cfg, repo, k).exists() {
             continue;
+        }
+        // A marker whose files are gone names nothing: filled again, as if it weren't there, so a
+        // key never stays unreadable (the marker is the only thing that would keep it from a fill).
+        let m = marker(cfg, repo, k);
+        if let Ok(n) = std::fs::read_to_string(&m) {
+            eprintln!("cache {repo}: {k} named pack-{} whose files are gone: filled again", n.trim());
+            std::fs::remove_file(&m).ok();
         }
         if valid_key(k, repo) && adopt_staged(cfg, repo, k)? {
             continue;
@@ -3081,6 +3115,64 @@ mod drop_merged_tests {
         std::fs::create_dir_all(m.parent().unwrap()).unwrap();
         std::fs::write(m, &name).unwrap();
         name
+    }
+
+    /// Two keys can name one pack (a repack of one pack writes the same bytes, so the same name).
+    /// Retiring it for one key deleted its index under the other, whose marker stayed: every
+    /// request using that key then failed to open the index, for good (battery, "many pushes").
+    #[test]
+    fn a_pack_another_key_names_keeps_its_files_when_one_key_goes() {
+        let data = std::env::temp_dir().join(format!("shared-name-{}", std::process::id()));
+        std::fs::remove_dir_all(&data).ok();
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        let file = |name: &str, ext: &str| objects_dir(&cfg, r).join("pack").join(format!("pack-{name}.{ext}"));
+        put(&cfg, r, &k("kept"), "kkkk");
+        put(&cfg, r, &k("old"), "aaaa");
+        put(&cfg, r, &k("same"), "aaaa");
+        // With a request in progress (the retire waits on it), and without.
+        let using = ensure_packs(&cfg, r, &[k("kept"), k("old"), k("same")]).unwrap();
+        let req = RepackReq { packs: vec![k("kept"), k("old")], merge: vec![k("old")], key: k("out") };
+        drop_merged(&cfg, r, &req, Some("bbbb"));
+        assert!(file("aaaa", "idx").exists(), "still named: not hidden");
+        drop(using);
+        assert!(file("aaaa", "idx").exists() && file("aaaa", "pack").exists(), "still named: kept");
+        assert!(cached(&cfg, r, &k("same")));
+        // A pack retired before the other key named it again: its index comes back on delete.
+        put(&cfg, r, &k("x"), "xxxx");
+        let using = ensure_packs(&cfg, r, &[k("x")]).unwrap();
+        let m = marker(&cfg, r, &k("x"));
+        assert!(unmark(&cfg, r, &m, "xxxx"));
+        retire_pack(&cfg, r, "xxxx");
+        assert!(!file("xxxx", "idx").exists() && file("xxxx", "idx.retired").exists());
+        std::fs::write(marker(&cfg, r, &k("y")), "xxxx").unwrap();
+        drop(using);
+        assert!(file("xxxx", "idx").exists() && file("xxxx", "pack").exists(), "named again: put back");
+        assert!(!file("xxxx", "idx.retired").exists());
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    /// A marker whose files are gone (however that came about) doesn't keep its key from a fill:
+    /// the next use fills it again, here from a staged push, so no repository stays unreadable.
+    #[test]
+    fn a_marker_whose_files_are_gone_is_filled_again() {
+        let data = std::env::temp_dir().join(format!("stale-marker-{}", std::process::id()));
+        std::fs::remove_dir_all(&data).ok();
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let (r, key) = ("r", "r/1700000000000-p.pack".to_owned());
+        let name = put_real(&cfg, r, &key, "the pushed object\n");
+        let pack = objects_dir(&cfg, r).join("pack");
+        let stage = staging(&cfg, r, &key).join("objects/pack");
+        std::fs::create_dir_all(&stage).unwrap();
+        for e in ["pack", "idx"] {
+            std::fs::rename(pack.join(format!("pack-{name}.{e}")), stage.join(format!("pack-{name}.{e}"))).unwrap();
+        }
+        assert!(marker(&cfg, r, &key).exists() && !cached(&cfg, r, &key), "the stuck state: a marker naming nothing");
+        let using = ensure_packs(&cfg, r, std::slice::from_ref(&key)).unwrap();
+        assert!(cached(&cfg, r, &key));
+        assert_eq!(listed_index(&cfg, r, &key).unwrap().0, name);
+        drop(using);
+        std::fs::remove_dir_all(data).ok();
     }
 
     /// A receive reads its listed packs' indexes by their markers after it began (`live_indexes`),

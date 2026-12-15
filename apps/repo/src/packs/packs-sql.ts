@@ -199,6 +199,27 @@ function selectCollectable(
     .map((r) => r.key);
 }
 
+/** Why a repack's swap makes its inputs garbage: a repack drops no object, so a push may still rely on one. */
+const REPACKED = "repacked";
+
+/**
+ * Those of `keys` a repack merged (garbage as REPACKED), at any depth or into nothing: every object
+ * each held is in a listed pack still. Rows outlive any push (COLLECT_GRACE_MS over a receive's
+ * life), so a push in flight across the swap finds its keys here. One query.
+ */
+function selectRepacked(sql: SqlStorage, keys: readonly string[]): Set<string> {
+  return new Set(
+    sql
+      .exec<{ key: string }>(
+        "SELECT g.key FROM pack_garbage g WHERE g.reason = ? AND g.key IN (SELECT value FROM json_each(?))",
+        REPACKED,
+        JSON.stringify(keys),
+      )
+      .toArray()
+      .map((r) => r.key),
+  );
+}
+
 /** When the oldest garbage left was recorded, or undefined when there's none. */
 function selectGarbageOldest(sql: SqlStorage): number | undefined {
   const [row] = sql
@@ -780,6 +801,8 @@ export type {
 };
 export {
   COLLECT_GRACE_MS,
+  REPACKED,
+  selectRepacked,
   selectCollectable,
   selectGarbageOldest,
   deleteGarbage,

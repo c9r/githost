@@ -9,6 +9,7 @@ import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
 import type * as Forks from "./forks.ts";
+import { isLentPacks } from "../repo/repo-messages.ts";
 import * as ForksOps from "./forks-ops.ts";
 import * as ForksUpstream from "./forks-upstream.ts";
 import { FORKS_ROUTES } from "./forks-routes.ts";
@@ -120,9 +121,12 @@ async function routeForks(
       return json(await ForksUpstream.mergeUpstream(access, branch, now));
     }
     case "/forks/head-gone": {
-      const head = (await readObject(request))["head"];
-      if (!isId(head)) return Parse.contract("head-gone takes {head}");
-      return json(ForksOps.headGone(access, head, now));
+      const body = await readObject(request);
+      const head = body["head"];
+      const packs = body["packs"] ?? [];
+      if (!isId(head) || !isLentPacks(packs))
+        return Parse.contract("head-gone takes {head, packs?}");
+      return json(ForksOps.headGone(access, head, packs, now));
     }
     case "/forks/synchronized": {
       return json(

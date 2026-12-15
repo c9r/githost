@@ -752,7 +752,8 @@ describe("forks", () => {
     const strangerId = await make("unrelated");
     expect((await open(strangerId)).status).toBe(422);
 
-    // The fork's deletion tells the base: its pull shows the head as deleted, and lends nothing.
+    // The fork's deletion tells the base: its pull shows the head as deleted, and the base keeps
+    // the fork's own packs (borrowed in the ledger for it), so the head survives the fork's purge.
     const removed = await domain(forkId).fetch("https://repo/", {
       method: "DELETE",
       headers: { authorization: "Bearer " + (await seal(who)) },
@@ -785,6 +786,9 @@ describe("forks", () => {
       },
     );
     expect(gone.goneAt).not.toBeNull();
-    expect(gone.keys).toEqual([parentPack]);
+    expect(gone.keys).toEqual([parentPack, forkPack]);
+    expect(await borrows(parentId)).toContain(
+      `${forkPack}@${String(parentId)}`,
+    );
   });
 });

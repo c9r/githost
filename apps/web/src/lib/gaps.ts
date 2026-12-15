@@ -89,11 +89,11 @@ export const GAPS = {
   },
   "issue-search-body": {
     missing:
-      "issue and pull request search's label:, mentions:, commenter:, involves: (but @me), review-requested:, no:, created:, closed: and merged: qualifiers, which need roles, labels and dates translate doesn't send yet, and each result's labels",
+      "issue and pull request search's created:, closed: and merged: qualifiers, which need dates translate doesn't send yet, and each result's own created and closed times",
     meanwhile:
-      "those qualifiers are ignored and the page says so; results have no labels",
+      "those qualifiers are ignored and the page says so; a result's created time shows its last update, and its closed time is empty",
     closes:
-      "phase 2 of the review qualifiers (Repo's translate carries labels, mentions, roles and dates)",
+      "phase 2 of the review qualifiers, piece C (Repo's translate carries the dates)",
   },
   "code-search": {
     missing: "code and commit search in one repository",

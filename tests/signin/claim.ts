@@ -108,6 +108,15 @@ export async function claimFirstAdmin(
   code: string,
   login: string,
 ): Promise<string> {
+  return (await claimFirstAdminSession(base, code, login)).token;
+}
+
+/** As claimFirstAdmin, and the person's signed-in session too (githost_session), for pages. */
+export async function claimFirstAdminSession(
+  base: string,
+  code: string,
+  login: string,
+): Promise<{ token: string; session: string }> {
   const b = new Browser(base);
   const atIdp = await b.go("POST", "/signin/oidc", { intent: "claim", code });
   const callback = await b.go("GET", `${atIdp}&mock_user=${login}`);
@@ -132,5 +141,5 @@ export async function claimFirstAdmin(
   if (r.status !== 201)
     throw new Error(`claim: the token -> ${r.status} ${text}`);
   const { token } = JSON.parse(text) as { token: string };
-  return token;
+  return { token, session };
 }

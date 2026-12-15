@@ -136,11 +136,32 @@ function afterJob(sql: SqlStorage, now: number): void {
  * borrowed pack is its owner's to rewrite.
  */
 function pickOf(sql: SqlStorage, repoId: number): string | undefined {
+  return verdictOf(sql, repoId).key;
+}
+
+function verdictOf(
+  sql: SqlStorage,
+  repoId: number,
+): ReturnType<typeof reclaimPick> {
   const own = storageKey(repoId) + "/";
   return reclaimPick(
     PacksSql.selectLive(sql).filter((p) => p.key.startsWith(own)),
     REPACK_MAX_BYTES,
   );
+}
+
+/**
+ * After a swap: the next rewrite due at once, or reclaim settled until something marks it again,
+ * said in the log with why, so a repository's storage can be told apart as under the threshold,
+ * never scanned, or refused (whose job row says why).
+ */
+function next(sql: SqlStorage, repoId: number, now: number): void {
+  const v = verdictOf(sql, repoId);
+  if (v.key !== undefined) {
+    markReclaim(sql, now);
+    return;
+  }
+  console.info(`packs: r${String(repoId)} reclaim settled: ${v.why}`);
 }
 
 /** A pack key under the repository's prefix, new. */
@@ -270,7 +291,7 @@ function swapScan(
   );
   PacksSql.setScannedAt(sql, now);
   PacksSql.endJob(sql, job.jobId, "swapped", null);
-  if (pickOf(sql, repoId) !== undefined) markReclaim(sql, now);
+  next(sql, repoId, now);
 }
 
 /**
@@ -349,7 +370,7 @@ function swapRewrite(
   PacksSql.bumpCacheEpoch(sql);
   PacksSql.setCollect(sql, undefined);
   PacksSql.endJob(sql, job.jobId, "swapped", null);
-  if (pickOf(sql, repoId) !== undefined) markReclaim(sql, now);
+  next(sql, repoId, now);
   return true;
 }
 
