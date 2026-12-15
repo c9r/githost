@@ -14,6 +14,13 @@ const GRANT_STALE = {
   body: { type: "grant-stale", message: "The seal's grant version is older" },
 };
 
+// Retry-After 0, so the test's one wait is a tick, not the Domain's 2 s.
+const GRANT_PENDING = {
+  status: 503,
+  body: { type: "grant-pending", message: "The grant hasn't reached its home" },
+  headers: { "Retry-After": "0" },
+};
+
 const THREADS = { status: 200, body: { threads: [], next: null } };
 
 describe("the 401 and the metadata", () => {
@@ -170,6 +177,32 @@ describe("grant-stale", () => {
       at(r.body, "error", "data", "type"),
     ]).toEqual([200, -32003, "grant-stale"]);
     expect(w.authCalls()).toHaveLength(2);
+    expect(w.repoCalls()).toHaveLength(2);
+  });
+});
+
+describe("grant-pending", () => {
+  it("waits out Retry-After and retries once with the same seal, never re-verifying", async () => {
+    let calls = 0;
+    const w = fakeWorld({
+      inbox: () => (++calls === 1 ? GRANT_PENDING : THREADS),
+    });
+    const r = await callTool(w, w.accounts.agent.token, "notifications", {});
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    expect(w.authCalls()).toHaveLength(1);
+    expect(w.repoCalls()).toHaveLength(2);
+  });
+
+  it("returns a second grant-pending as an MCP error that says to call again, with its Retry-After", async () => {
+    const w = fakeWorld({ inbox: () => GRANT_PENDING });
+    const r = await callTool(w, w.accounts.agent.token, "watches", {});
+    expect([
+      r.status,
+      at(r.body, "error", "code"),
+      at(r.body, "error", "data", "type"),
+      at(r.body, "error", "data", "retryAfter"),
+    ]).toEqual([200, -32003, "grant-pending", 0]);
+    expect(w.authCalls()).toHaveLength(1);
     expect(w.repoCalls()).toHaveLength(2);
   });
 });
