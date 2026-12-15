@@ -140,7 +140,7 @@ const fileHref = v.from !== null ? blobPath(repo, base, v.from) : null;
           <form method="post" action={action} class="stack-sm">
             <input type="hidden" name="op" value="view-add" />
             <label class="vt-label" for={`${id}-name`}>{title as string}</label>
-            <input id={`${id}-name`} name="to" class="form-control input-sm" required maxlength="60" autocomplete="off" value={formOpen === "view-add" && id === "vt-new" ? v.form!.name : (value as string)} placeholder="Bug triage" data-focus-on-open />
+            <input id={`${id}-name`} name="to" required maxlength="60" autocomplete="off" value={formOpen === "view-add" && id === "vt-new" ? v.form!.name : (value as string)} placeholder="Bug triage" data-focus-on-open />
             {choose ? (
               <fieldset class="vt-from small">
                 <legend class="sr-only">Start from</legend>
@@ -157,7 +157,7 @@ const fileHref = v.from !== null ? blobPath(repo, base, v.from) : null;
         <form method="post" action={action} class="stack-sm">
           <input type="hidden" name="op" value="view-rename" /><input type="hidden" name="name" value={cur.name} />
           <label class="vt-label" for="vt-rename-name">Rename {cur.name}</label>
-          <input id="vt-rename-name" name="to" class="form-control input-sm" required maxlength="60" autocomplete="off" value={formOpen === "view-rename" ? v.form!.name : cur.name} data-focus-on-open />
+          <input id="vt-rename-name" name="to" required maxlength="60" autocomplete="off" value={formOpen === "view-rename" ? v.form!.name : cur.name} data-focus-on-open />
           <p class="small muted vt-note">Links to <code>view={cur.slug}</code> will open the first view.</p>
           <div class="vt-acts"><button class="btn btn-sm btn-primary" type="submit">Rename</button></div>
         </form>
