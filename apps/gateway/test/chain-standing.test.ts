@@ -2,7 +2,7 @@
 // A2): someone removed keeps nothing over the agents they made there, at any depth: no sessions,
 // transcripts, budget, fund, token or retire. And a site administrator's revocation is undone only by
 // an administrator, never by the agent's owner.
-import { SELF } from "cloudflare:test";
+import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 const ADMIN = {
@@ -131,5 +131,47 @@ describe("restoring an agent", () => {
     await ok("POST", "/api/v3/user/agents", { login: "rr-two" }, owner);
     await ok("DELETE", "/api/v3/user/agents/rr-two", undefined, owner);
     await ok("POST", "/api/v3/user/agents/rr-two/restore", undefined, owner);
+  });
+});
+
+describe("a site administrator's fine-grained token", () => {
+  it("carries no administrator power; their full token does", async () => {
+    const admin = await user("na-adm");
+    await runInDurableObject(
+      env.ACCOUNT.get(env.ACCOUNT.idFromName("na-adm")),
+      (_instance, state) => {
+        state.storage.sql.exec("UPDATE account SET site_admin = 1");
+      },
+    );
+    await user("na-target");
+    const minted = await ok(
+      "POST",
+      "/api/v3/user/tokens",
+      { name: "narrow", permissions: { contents: "read" } },
+      admin,
+    );
+    const token: unknown =
+      typeof minted === "object" && minted !== null
+        ? Reflect.get(minted, "token")
+        : undefined;
+    if (typeof token !== "string") throw new Error("no token");
+    // The administrators' revoke of a principal: refused on the narrow token.
+    const narrow = await call(
+      "DELETE",
+      "/api/principals/na-target/token",
+      undefined,
+      as(token),
+    );
+    expect(narrow.status).toBe(403);
+    expect(
+      (
+        await call(
+          "DELETE",
+          "/api/principals/na-target/token",
+          undefined,
+          admin,
+        )
+      ).status,
+    ).toBe(204);
   });
 });
