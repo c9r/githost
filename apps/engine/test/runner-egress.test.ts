@@ -211,7 +211,7 @@ void describe("RunnerEgress", () => {
     ] as const) {
       const r = await call(method, path, method === "GET" ? {} : { body: "x" });
       assert.equal(r.status, 403, path);
-      assert.match(r.body, /no internet access/);
+      assert.match(r.body, /only a CI runner's own calls/);
     }
     assert.equal(
       (await call("GET", `${CI}/workflows`, {}, "Unnamed")).status,

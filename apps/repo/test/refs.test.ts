@@ -654,6 +654,30 @@ describe("refs", () => {
     expect((await reclaim()).kept).toEqual([]);
   });
 
+  it("takes every kept tip when asked for all, more than a pass's page", async () => {
+    const stub = await fresh("refs-kept-remove-many", "public");
+    await runInDurableObject(stub, (instance: RepoDomain) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      const { sql } = context;
+      const at = Date.now() - 1000;
+      sql.exec(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1201) " +
+          "INSERT INTO kept_tips (seq, ref, oid, peeled, at) SELECT i, 'refs/heads/b' || i, ?, NULL, ? FROM n",
+        A,
+        at,
+      );
+      const left = (): number =>
+        sql.exec<{ n: number }>("SELECT count(*) AS n FROM kept_tips").one().n;
+      expect(RefsSql.askExpireKept(sql, Date.now(), Date.now())).toBe(1201);
+      const passes: number[] = [];
+      for (let i = 0; i < 4 && left() > 0; i++) {
+        passes.push(RefsSql.expireKept(sql, Date.now()).expired);
+      }
+      expect([left(), passes]).toEqual([0, [500, 500, 201]]);
+    });
+  });
+
   it("forgets kept tips past the window, a page at a time, and disarms when none are left", async () => {
     const stub = await fresh("refs-kept-expiry");
     await runInDurableObject(

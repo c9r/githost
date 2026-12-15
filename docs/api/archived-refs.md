@@ -112,11 +112,12 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" \
 `?all=1` removes every kept tip in the repository instead. The answer is 202 with
 `{"removed": 1}`: how many were removed. It can't be undone.
 
-- **The tip leaves the list at once.** Nobody can restore it.
+- **The tip leaves the list at once,** and nobody can restore it. With `?all=1` they all go a
+  moment later.
 - **Its commits are served until storage is rewritten without them.** That starts at once and
   runs in the background, longer on a large repository. Until it finishes, anyone who can read the
-  repository and has the SHA can still fetch it. Afterwards the SHA is 404 over the API and the web,
-  and git refuses to fetch it.
+  repository and has the SHA can still fetch it. Afterwards nothing serves it: not git, the
+  API or the web.
 - **A commit stays if something else still reaches it:** another branch or tag, another kept tip
   (each force push keeps its own), or a pull request. The name of each kept tip is in the list
   above, so check it for others.
