@@ -3103,7 +3103,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/user-decisions.ts:27",
       check:
         "GET /api/user/decisions looks in at most MAX_DECISION_REPOS (500) repositories and pages at most 100 (events/inbox.ts:709), marking incomplete_results past that.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:802",
+      system: "apps/repo/src/inbox/inbox-domain.ts:807",
       anchor: "...DecisionsSql.list(",
       status: "same",
       how: "",
@@ -3127,7 +3127,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:91",
       check:
         "POST /users/:login/messages: only a signed-in person or agent with an account id may send (401 otherwise).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:741",
+      system: "apps/repo/src/inbox/inbox-domain.ts:746",
       anchor: "if (principal === undefined) return notFound();",
       status: "same",
       how: "",
@@ -3174,7 +3174,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/events/messages.ts:105",
       check: "POST /users/:login/messages: a message to oneself is refused.",
-      system: "apps/repo/src/inbox/threads/threads-ops.ts:194",
+      system: "apps/repo/src/inbox/threads/threads-ops.ts:199",
       anchor: "if (sender.id === context.entity.accountId)",
       status: "same",
       how: "",
@@ -3660,7 +3660,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-watches.ts:179",
       check:
         "GET /user/watches: a fine-grained token limited to some repositories lists only watches in them (tokenScope).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:872",
+      system: "apps/repo/src/inbox/inbox-domain.ts:877",
       anchor: "watches.filter((w) => reaches(scope, w.repoId)),",
       status: "same",
       how: "",
@@ -3672,7 +3672,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-mutes.ts:162",
       check:
         "GET /user/mutes: a fine-grained token limited to some repositories lists only their mutes.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:953",
+      system: "apps/repo/src/inbox/inbox-domain.ts:958",
       anchor: "mutes.filter((m) => muteShown(scope, m)),",
       status: "same",
       how: "",
