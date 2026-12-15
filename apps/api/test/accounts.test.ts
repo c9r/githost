@@ -48,6 +48,30 @@ describe("REST v3 repository and account writes", () => {
       name: "field-guide",
       visibility: "private",
     });
+    // As main: what says nothing is private, and the acceptance org's are always private.
+    const plain = await call(w, "POST", "/api/v3/user/repos", {
+      auth,
+      body: { name: "secrets" },
+    });
+    expect(plain.status).toBe(201);
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo-service" && s.path === "/repos")
+        .at(-1)?.body,
+    ).toMatchObject({ name: "secrets", visibility: "private" });
+    for (const body of [
+      { name: "open", visibility: "public" },
+      { name: "open", private: false },
+    ]) {
+      const open = await call(w, "POST", "/api/v3/orgs/acceptance/repos", {
+        auth,
+        body,
+      });
+      expect([open.status, open.body]).toMatchObject([
+        422,
+        { message: "acceptance repositories are always private" },
+      ]);
+    }
     const person = await call(w, "POST", "/api/v3/orgs/mona/repos", {
       auth,
       body: { name: "x" },
@@ -56,7 +80,7 @@ describe("REST v3 repository and account writes", () => {
     expect(
       w.sent.filter((s) => s.to === "repo-service" && s.path === "/repos")
         .length,
-    ).toBe(1);
+    ).toBe(2);
   });
 
   it("invites a person as a collaborator (201) and grants an agent at once (204)", async () => {

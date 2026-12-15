@@ -26,7 +26,8 @@ import { can } from "./can.ts";
 import type * as Repo from "./repo.ts";
 import * as RepoSql from "./repo-sql.ts";
 
-const NAME = /^[A-Za-z0-9._-]{1,100}$/;
+/** A repository's name: no leading dot (so not `.` or `..`) and no `.git` suffix, which git URLs strip. */
+const NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/;
 
 const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -61,7 +62,8 @@ interface ForkPart {
 }
 
 /** Whether `name` may name a repository: what construction and an edit check, and create before its claim. */
-const validName = (name: string): boolean => NAME.test(name);
+const validName = (name: string): boolean =>
+  NAME.test(name) && !name.toLowerCase().endsWith(".git");
 
 /**
  * POST /: construct. The caller (RepoService's create) has reserved the slot and claimed the name;
@@ -75,7 +77,7 @@ function constructRepo(
   now: number,
   fork: ForkPart | null = null,
 ): Repo.Val {
-  if (!NAME.test(def.name)) return invalid("name", "Invalid repository name");
+  if (!validName(def.name)) return invalid("name", "Invalid repository name");
   return context.storage.transactionSync(() => {
     if (RepoSql.select(context.sql) !== undefined)
       throw new HttpError({
@@ -164,7 +166,7 @@ async function editRepo(
   now: number,
 ): Promise<Repo.Val> {
   const { subject, act } = await can(access, "members:admin");
-  if (edit.name !== undefined && !NAME.test(edit.name))
+  if (edit.name !== undefined && !validName(edit.name))
     return invalid("name", "Invalid repository name");
   if (edit.defaultBranch !== undefined && edit.defaultBranch.length === 0)
     return invalid("default_branch", "Empty default branch");
