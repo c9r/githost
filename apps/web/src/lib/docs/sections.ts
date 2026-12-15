@@ -66,8 +66,8 @@ export const UPSTREAM_REPO = "https://github.com/c9r/githost";
  */
 // Vite replaces import.meta.env at build. When node runs this module directly (apps/web's tests)
 // there is none, so it's read as possibly absent.
-const buildEnv: Partial<ImportMetaEnv> | undefined = import.meta.env;
-const fromBuild: string | undefined = buildEnv?.PUBLIC_SOURCE_REPO;
+const buildEnv = (): Partial<ImportMetaEnv> | undefined => import.meta.env;
+const fromBuild: string | undefined = buildEnv()?.PUBLIC_SOURCE_REPO;
 export const SOURCE_REPO =
   fromBuild !== undefined && fromBuild !== ""
     ? fromBuild.replace(/\/+$/, "")
