@@ -110,7 +110,7 @@ function fakes(
         },
         codeOwners: async () => ({ owner: null, ids: new Map() }),
         logins: async () => new Map(),
-        move: async () => {},
+        move: async () => "moved" as const,
         rename: () => Promise.resolve("renamed" as const),
       },
     },
