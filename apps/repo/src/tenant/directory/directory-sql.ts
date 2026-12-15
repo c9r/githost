@@ -9,6 +9,7 @@ import migration0005 from "../../../migrations/directory/0005-row-facts.sql";
 import migration0006 from "../../../migrations/directory/0006-chains.sql";
 import migration0007 from "../../../migrations/directory/0007-creator.sql";
 import migration0008 from "../../../migrations/directory/0008-retired.sql";
+import migration0009 from "../../../migrations/directory/0009-said.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Directory from "./directory.ts";
@@ -22,6 +23,7 @@ const directoryMigrations: readonly Migration[] = [
   { aspect: "directory", version: 6, name: "chains", sql: migration0006 },
   { aspect: "directory", version: 7, name: "creator", sql: migration0007 },
   { aspect: "directory", version: 8, name: "retired", sql: migration0008 },
+  { aspect: "directory", version: 9, name: "said", sql: migration0009 },
 ];
 
 /** A repository as stored: the entry without its owner's login, which accounts or the reader resolves. */
@@ -432,44 +434,59 @@ function selectAgentsOf(
 }
 
 /**
- * An owner's agents that haven't retired, by id, past one: accounts_working's range, named because
+ * An owner's agents that haven't retired, whoever spoke last first and then those that haven't, past
+ * one: accounts_working's range, read backwards, named because
  * SQLite would take accounts_owner's, which holds the retired too.
  */
 const AGENTS_OF =
-  "SELECT account_id AS id FROM accounts INDEXED BY accounts_working " +
+  "SELECT account_id AS id, said_seq AS said FROM accounts INDEXED BY accounts_working " +
   "WHERE kind = 'Bot' AND retired_at IS NULL " +
-  "AND owner_id = ? AND account_id > ? ORDER BY account_id LIMIT ?";
+  "AND owner_id = ? AND (said_seq, account_id) < (?, ?) " +
+  "ORDER BY said_seq DESC, account_id DESC LIMIT ?";
 /**
- * The agents one account made (the first link of an agent's chain) that haven't retired, by id, past
- * one: accounts_creator's range. `+owner_id` keeps SQLite off the indexes on the owner, whose ranges
+ * The agents one account made (the first link of an agent's chain) that haven't retired, in the same
+ * order: accounts_creator's range. `+owner_id` keeps SQLite off the indexes on the owner, whose ranges
  * are every agent the owner has.
  */
 const AGENTS_MADE_BY =
-  "SELECT account_id AS id FROM accounts WHERE chain IS NOT NULL AND retired_at IS NULL " +
+  "SELECT account_id AS id, said_seq AS said FROM accounts WHERE chain IS NOT NULL AND retired_at IS NULL " +
   "AND json_extract(chain, '$[0]') = ? AND kind = 'Bot' AND +owner_id = ? " +
-  "AND account_id > ? ORDER BY account_id LIMIT ?";
+  "AND (said_seq, account_id) < (?, ?) ORDER BY said_seq DESC, account_id DESC LIMIT ?";
 
-/** The ids of the agents `ownerId` has here, or of those `creatorId` made, past `after`: none retired. */
+/** An agent's place in those lists: the newest thing it said (status.seq, 0 for nothing), and its id. */
+type AgentPlace = { readonly said: number; readonly id: number };
+
+/** The agents `ownerId` has here, or those `creatorId` made, past `after`: none retired. */
 function selectAgentIds(
   sql: SqlStorage,
   ownerId: number,
   creatorId: number | null,
-  after: number,
+  after: AgentPlace | null,
   limit: number,
-): number[] {
+): AgentPlace[] {
   return sql
-    .exec<{ readonly id: number }>(
+    .exec<AgentPlace>(
       creatorId === null ? AGENTS_OF : AGENTS_MADE_BY,
       ...(creatorId === null ? [] : [creatorId]),
       ownerId,
-      after,
+      after?.said ?? Number.MAX_SAFE_INTEGER,
+      after?.id ?? Number.MAX_SAFE_INTEGER,
       limit,
     )
-    .toArray()
-    .map((row) => row.id);
+    .toArray();
+}
+
+/** An agent said something, its newest: `seq` in status. */
+function setSaid(sql: SqlStorage, accountId: number, seq: number): void {
+  sql.exec(
+    "UPDATE accounts SET said_seq = ? WHERE account_id = ?",
+    seq,
+    accountId,
+  );
 }
 
 export type {
+  AgentPlace,
   RepoRow,
   RepoFacts,
   RepoFull,
@@ -502,6 +519,7 @@ export {
   selectAccount,
   selectAccounts,
   selectAgentIds,
+  setSaid,
   selectAgentsOf,
   selectRepoCounts,
 };

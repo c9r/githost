@@ -179,7 +179,7 @@ const draftPull: Pulls.Val = {
   requestedTeams: [],
   autoMerge: null,
   authorRelation: "owner",
-  commits: 1,
+  commits: null,
   additions: 12,
   deletions: 3,
   changedFiles: 2,

@@ -3,7 +3,7 @@
 //   POST /api/v3/user/statuses                   {text, issue?, assuming?}: the agent calling says it
 //   GET  /api/v3/users/:agent/statuses           what one agent said, newest first
 //   GET  /api/v3/users/:login/statuses/agents    what the agents under an account said, newest first
-//   GET  /api/v3/users/:login/statuses/latest    those agents, each with the newest thing it said
+//   GET  /api/v3/users/:login/statuses/latest    those agents, whoever spoke last first, each with the newest thing it said
 //   DELETE /api/v3/users/:agent/statuses/:id     the agent, or its owner, removes one
 //   GET  /api/v3/repos/:owner/:repo/agent-statuses   what agents said about the issues here
 //   DELETE …/agent-statuses/:agent/:id           someone who may delete comments here removes one
@@ -208,7 +208,7 @@ async function find(call: RestCall, login: string): Promise<Found> {
 /** `per_page` (30; at most 100) and the keyset parameter `key`, a page's own Link's. */
 function pageOf(
   url: URL,
-  key: "before" | "after",
+  key: "before",
 ): { readonly limit: number; readonly from: number | null } {
   const per = Number(url.searchParams.get("per_page") ?? PAGE);
   const given = url.searchParams.get(key);
@@ -226,7 +226,7 @@ function pageOf(
 function linkTo(
   url: URL,
   key: "before" | "after",
-  next: number | null,
+  next: number | string | null,
 ): Record<string, string> {
   if (next === null) return {};
   const to = new URL(url);
@@ -299,14 +299,14 @@ async function getLatestStatuses(
 ): Promise<Response> {
   const caller = await signedIn(call, false);
   const who = await find(call, login);
-  const { limit, from } = pageOf(call.url, "after");
+  const { limit } = pageOf(call.url, "before");
   const page = await TenantClient.latestStatuses(
     tenant(call, caller),
     { tenantId: who.tenantId },
     {
       creatorId: who.agent ? who.id : null,
       repoId: null,
-      after: from,
+      after: call.url.searchParams.get("after"),
       limit,
     },
   );
@@ -357,12 +357,9 @@ async function deleteStatus(
 function saidOf(url: URL): Said.Of {
   const issue = url.searchParams.get("issue");
   if (issue !== null && issue !== "")
-    return {
-      kind: "issue",
-      issue: /^[1-9]\d{0,9}$/.test(issue)
-        ? { number: Number(issue) }
-        : { path: issue },
-    };
+    return /^[1-9]\d{0,9}$/.test(issue)
+      ? { kind: "issue", number: Number(issue) }
+      : { kind: "issue", path: issue };
   return url.searchParams.get("newest") === "true"
     ? { kind: "newest" }
     : { kind: "all" };

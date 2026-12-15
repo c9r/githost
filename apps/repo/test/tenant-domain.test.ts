@@ -2681,7 +2681,8 @@ describe("lists", () => {
         const people: unknown = Reflect.get(Object(v), "people");
         if (!Array.isArray(people)) throw new Error("not a people answer");
         return people.find(
-          (p): boolean => Reflect.get(Object(p), "accountId") === A.stranger,
+          (p: unknown): boolean =>
+            Reflect.get(Object(p), "accountId") === A.stranger,
         );
       });
 
@@ -4499,6 +4500,62 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toMatchObject({ statuses: [{ text: "On it" }] });
   });
 
+  it("reads the latest with whoever spoke last first across pages, and the silent after them", async () => {
+    const home = tenantName("person");
+    const made = [31, 32, 33].map((n) => 2 ** 40 + n);
+    await runInDurableObject(
+      env.TenantDomain.getByName(home),
+      (_instance: TenantDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        for (const id of made)
+          sql.exec(
+            "INSERT INTO accounts (account_id, login, kind, name, owner_id, chain) VALUES (?, ?, 'Bot', '', ?, ?)",
+            id,
+            "person/a" + String(id),
+            A.person,
+            JSON.stringify([A.person]),
+          );
+        // The second, then the first; the third never.
+        DirectorySql.setSaid(sql, made[1] ?? 0, 7);
+        DirectorySql.setSaid(sql, made[0] ?? 0, 8);
+      },
+    );
+    for (const whose of ["", "&creatorId=" + String(A.person)]) {
+      const seen: unknown[] = [];
+      let after: unknown = null;
+      do {
+        const page: unknown = await ok(
+          home,
+          "GET",
+          "/statuses/latest?limit=1" +
+            whose +
+            (typeof after === "string" ? "&after=" + after : ""),
+          as("person"),
+        );
+        const agents: unknown = Reflect.get(Object(page), "agents");
+        if (Array.isArray(agents))
+          seen.push(
+            ...agents.map((a): unknown => Reflect.get(Object(a), "agentId")),
+          );
+        after = Reflect.get(Object(page), "next");
+      } while (after !== null && seen.length < 9);
+      expect(seen.filter((id) => made.some((m) => m === id))).toEqual([
+        made[0],
+        made[1],
+        made[2],
+      ]);
+      expect(seen.slice(0, 2)).toEqual([made[0], made[1]]);
+    }
+    const bad = await call(
+      home,
+      "GET",
+      "/statuses/latest?after=7",
+      as("person"),
+    );
+    expect(bad.status).toBe(422);
+    await bad.text();
+  });
+
   it("lists a creator's agents' statuses, and each agent's newest with those that said nothing", async () => {
     const home = tenantName("person");
     await deliver(home, { kind: "account", id: A.agent }, [
@@ -4593,11 +4650,11 @@ describe("the feed and reviews, as a reader sees them", () => {
             .toArray()
             .map((r) => r.detail)
             .join("; ");
-        expect(plan(DirectorySql.AGENTS_MADE_BY, 1, 1, 0, 10)).toMatch(
-          /accounts_creator/,
+        expect(plan(DirectorySql.AGENTS_MADE_BY, 1, 1, 9, 9, 10)).toMatch(
+          /^SEARCH accounts USING .*accounts_creator[^;]*said_seq[^;]*$/,
         );
-        expect(plan(DirectorySql.AGENTS_OF, 1, 0, 10)).toMatch(
-          /accounts_working/,
+        expect(plan(DirectorySql.AGENTS_OF, 1, 9, 9, 10)).toMatch(
+          /^SEARCH accounts USING .*accounts_working[^;]*said_seq[^;]*$/,
         );
         expect(
           plan(

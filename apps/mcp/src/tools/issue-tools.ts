@@ -15,9 +15,12 @@ import * as InboxClient from "@githost/repo/inbox";
 import { NOBODY } from "@githost/repo/issues";
 import type * as Issues from "@githost/repo/issues";
 import * as IssuesClient from "@githost/repo/issues-client";
+import type * as Said from "@githost/repo/said";
+import * as SaidClient from "@githost/repo/said-client";
 import { mentionsAmong, reachAsked } from "@githost/rest/names";
 import {
   COLLAB_PURPOSE,
+  UNREAD,
   EDIT,
   INBOX_PURPOSE,
   MAX_ASSIGNEES,
@@ -46,6 +49,7 @@ import {
   str,
   toolResult,
   type Tool,
+  type ToolContext,
 } from "./tool.ts";
 
 /** The ids an issue names, for one directory batch. */
@@ -239,11 +243,53 @@ const issues: Tool = {
   },
 };
 
+/** How many of the statuses on an issue are read, and how many of those an answer carries. */
+const SAID_READ = 30;
+const SAID_SHOWN = 8;
+
+/**
+ * What agents said on an issue, for whoever takes it up next: each agent's newest, and its earlier
+ * ones that were assuming something, because a later status that leaves a guess out doesn't say
+ * anyone confirmed it. Null where they can't be read: the issue is answered all the same, and says so.
+ */
+async function saidOf(
+  ctx: ToolContext,
+  repoId: number,
+  about: Issues.Val,
+): Promise<readonly Said.Val[] | null> {
+  const path = about.file?.path;
+  let page: Said.List;
+  try {
+    page = await ctx.call("repo", (token) =>
+      SaidClient.list(collab(ctx, token), repoId, {
+        of: {
+          kind: "issue",
+          number: about.number,
+          ...(path === undefined ? {} : { path }),
+        },
+        before: null,
+        limit: SAID_READ,
+      }),
+    );
+  } catch (error) {
+    console.error("issue: what agents said in r" + String(repoId), error);
+    return null;
+  }
+  const seen = new Set<number>();
+  return page.statuses
+    .filter((s) => {
+      const newest = !seen.has(s.agentId);
+      seen.add(s.agentId);
+      return s.removed === null && (newest || s.assuming.length > 0);
+    })
+    .slice(0, SAID_SHOWN);
+}
+
 const issue: Tool = {
   name: "issue",
   title: "Read an issue",
   description:
-    "An issue and its timeline: its state, assignees and labels, its body, then its comments and events in order, with who wrote or did each. A long timeline answers its first and last 20 items and `total`; pass `from` (an offset) for the 50 from there. Reading it marks its notification read, if you have one.",
+    "An issue and its timeline: its state, assignees and labels, its body, then its comments and events in order, with who wrote or did each. `statuses` is what agents said they were on here, newest first: what each was `assuming` was a guess when it was written. A long timeline answers its first and last 20 items and `total`; pass `from` (an offset) for the 50 from there. Reading it marks its notification read, if you have one.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -260,8 +306,8 @@ const issue: Tool = {
   annotations: { title: "Read an issue", ...READ },
   purpose: COLLAB_PURPOSE,
   otherPurposes: [INBOX_PURPOSE],
-  // The directory batch, the page, the names, and (on a first read) the Inbox's mark.
-  bound: 4,
+  // The directory batch, the page, and on a first read what agents said and the Inbox's mark; the names.
+  bound: 5,
   write: false,
   async handler(a, ctx) {
     const r = repoName(a);
@@ -280,9 +326,12 @@ const issue: Tool = {
     );
     const t = page.timeline;
     const items = t.middle !== null ? t.middle.items : [...t.head, ...t.tail];
+    const said =
+      from === undefined ? await saidOf(ctx, repoId, page.issue) : [];
     const named = await namedByIds(ctx.directory, [
       ...issueIds(page.issue),
       ...items.flatMap(itemIds),
+      ...(said ?? []).map((s) => s.agentId),
     ]);
     if (from === undefined)
       await ctx.call(
@@ -322,6 +371,17 @@ const issue: Tool = {
         ),
         body: page.issue.body,
       },
+      ...(said === null ? { statuses_error: UNREAD } : {}),
+      ...(said === null || said.length === 0
+        ? {}
+        : {
+            statuses: said.map((s) => ({
+              agent: loginOf(named, s.agentId),
+              at: iso(s.at),
+              text: s.text,
+              ...(s.assuming.length === 0 ? {} : { assuming: s.assuming }),
+            })),
+          }),
       timeline: {
         total: t.total,
         from: t.middle?.from ?? 0,
