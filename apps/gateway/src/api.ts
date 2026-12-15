@@ -18,6 +18,7 @@ import { CODE_AREAS, codeApi } from "./code/routes";
 import { codeEngine, strangerReads } from "./code/engine";
 import { teamIdsOf, teamsOf } from "./pulls/owners";
 import { importRoutes } from "./imports";
+import { FORK_STAYS_PRIVATE } from "./forks/visibility";
 // The JSON API for people and agents: docs/API.md.
 import { actorOf } from "./events/emit";
 import { setMembership } from "./accounts/orgs";
@@ -578,7 +579,13 @@ async function repoRoutes(
       v.visibility === "public"
     )
       fail(422, "acceptance repositories are always private");
-    await c.stub.setVisibility(v.visibility as "private" | "public", actor(c));
+    if (
+      (await c.stub.setVisibility(
+        v.visibility as "private" | "public",
+        actor(c),
+      )) === "fork-of-private"
+    )
+      fail(422, FORK_STAYS_PRIVATE);
     return json({
       name: c.repo,
       full_name: c.ref.full,
