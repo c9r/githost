@@ -9,8 +9,11 @@
 //   - branches: one ahead of main, one behind and ahead (diverged), one with a long name, and 120
 //     topic branches (Branches pages past 30, a ref picker capped at 100);
 //   - tags: a lightweight v0.1 and an annotated v0.2;
+//   - an open pull request from agents/builder-1/csv into main (GitHub's POST .../pulls, on a host
+//     that serves it; otherwise the seed says so and goes on);
 //   - `acceptance/empty`, a repository with nothing pushed.
-// Sign in to the web UI as builder-1 or reader-1 with its token at /signin ("Use a token").
+// Sign in to the web UI with an agent's login and token at /signin ("Use a token"). Its login is
+// `<name>` on main and `acceptance-agents/<name>` on the target (seed.json names it as `login`).
 //
 // Commit dates are fixed (GIT_AUTHOR_DATE, GIT_COMMITTER_DATE), so both hosts show the same history.
 import { execFileSync } from "node:child_process";
@@ -184,12 +187,42 @@ const authed = (url: string, who: Agent): string => {
 git(dir, ["push", "-q", authed(atlas.url, builder), "--all"]);
 git(dir, ["push", "-q", authed(atlas.url, builder), "--tags"]);
 
+// An open pull request, GitHub-shaped: the same call on every host that serves it.
+const pulled = await fetch(`${BASE}/api/v3/repos/acceptance/atlas/pulls`, {
+  method: "POST",
+  headers: {
+    authorization: `Bearer ${builder.token}`,
+    "content-type": "application/json",
+  },
+  body: JSON.stringify({
+    title: "Quote-aware CSV parsing",
+    head: "agents/builder-1/csv",
+    base: "main",
+    body: "Split on commas outside quotes.",
+  }),
+});
+if (!pulled.ok)
+  console.warn(
+    `no pull request: POST /api/v3/repos/acceptance/atlas/pulls -> ${pulled.status} ${await pulled.text()}`,
+  );
+
+/** The login an agent signs in with: the host's own name for it (whoami), else its name. */
+async function login(who: Agent): Promise<string> {
+  const res = await fetch(`${BASE}/api/v3/user`, {
+    headers: { authorization: `Bearer ${who.token}` },
+  });
+  if (!res.ok) return who.name;
+  const u = (await res.json()) as { login?: unknown };
+  return typeof u.login === "string" ? u.login : who.name;
+}
+const logins = await Promise.all([builder, reader].map(login));
+
 writeFileSync(
   join(WORK, "seed.json"),
   JSON.stringify(
     {
       base: BASE,
-      agents: [builder, reader],
+      agents: [builder, reader].map((a, i) => ({ ...a, login: logins[i] })),
       repos: { atlas: atlas.url, empty: empty.url },
     },
     null,
