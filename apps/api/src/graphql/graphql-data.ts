@@ -17,6 +17,7 @@ import type * as Ci from "@githost/repo/ci";
 import * as CiClient from "@githost/repo/ci-client";
 import type * as Issues from "@githost/repo/issues";
 import * as IssuesClient from "@githost/repo/issues-client";
+import type * as Merge from "@githost/repo/merge";
 import * as MergeClient from "@githost/repo/merge-client";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import * as MergeQueueClient from "@githost/repo/merge-queue-client";
@@ -154,6 +155,7 @@ class GraphqlData {
   private readonly pullViews = new Memo<Named<Pulls.View>>();
   private readonly reviewPages = new Memo<Named<Repo.Page<Pulls.ReviewVal>>>();
   private readonly rollups = new Memo<Ci.Rollup>();
+  private readonly mergeBoxes = new Memo<Merge.MergeBox>();
   private readonly queues = new Memo<Named<MergeQueue.QueueVal>>();
   private readonly logins = new Memo<ReadonlyMap<string, number>>();
   private readonly forkViews = new Memo<Repo.View | null>();
@@ -489,6 +491,18 @@ class GraphqlData {
           cursor: cursor ?? undefined,
           limit: 100,
         }),
+    );
+  }
+
+  /**
+   * `mergeBox` source: what stands between a pull and its merge, for the caller: the Repo's merge
+   * gate (protection's reviews and checks, the head behind the base), GET /pulls/:n/merge (1).
+   */
+  mergeBox(r: GraphqlRepo, number: number): Promise<Merge.MergeBox> {
+    return this.mergeBoxes.once(
+      "merge " + r.dir.id + " " + String(number),
+      async () =>
+        await MergeClient.readMergeBox(this.deps.collab, r.dir.id, number),
     );
   }
 

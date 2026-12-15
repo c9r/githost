@@ -1077,6 +1077,22 @@ describe("a pull request's state, draft, fields and reviewers (gh pr ready, reop
     ]);
   });
 
+  it("answers mergeStateStatus from the merge gate, protection's verdict, in one call of its own", async () => {
+    const w = world();
+    const r = await gql(
+      w,
+      'query{ repository(owner:"acceptance",name:"pin"){ pullRequest(number:' +
+        n +
+        "){ mergeStateStatus } } }",
+    );
+    expect(answerOf(r).errors).toEqual([]);
+    bounded(r);
+    expect(JSON.stringify(answerOf(r).data)).toContain('"CLEAN"');
+    expect(pullCalls(w).map(([call]) => call)).toContain(
+      "GET /pulls/" + n + "/merge",
+    );
+  });
+
   it("replaces the requested reviewers by login: withdraws who goes, asks who's new", async () => {
     const w = world();
     const r = await gql(

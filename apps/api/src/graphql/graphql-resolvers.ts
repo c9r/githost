@@ -1378,15 +1378,13 @@ class PullRequestNode extends Conversation {
         ? "CONFLICTING"
         : "UNKNOWN";
   }
+  /**
+   * GitHub's mergeStateStatus: the merge gate's mergeable_state for the caller, so BLOCKED means a
+   * protection rule isn't met (not that a review was merely requested). One call (mergeBox).
+   */
   async mergeStateStatus(): Promise<string> {
-    const p = (await this.pull()).value;
-    if (p.merged !== null) return "UNKNOWN";
-    if (p.draft) return "DRAFT";
-    if (p.mergeable === "conflicting") return "DIRTY";
-    if (p.mergeable === "unknown") return "UNKNOWN";
-    return p.waitingOn.kind === "merger" || p.waitingOn.kind === "nobody"
-      ? "CLEAN"
-      : "BLOCKED";
+    const box = await this.ctx.data.mergeBox(this.scope, this.number);
+    return box.gate.mergeableState.toUpperCase();
   }
   // The merge queue (the Repo's merge-queue aspect): the view's queueRequired and queueEntry.
   async isInMergeQueue(): Promise<boolean> {

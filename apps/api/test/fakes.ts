@@ -2362,6 +2362,18 @@ function fakePulls(s: Sent): Answer | undefined {
       status: 200,
       body: { ...pull, autoMerge: null, queue: null, queueRequired: false },
     };
+  // The merge box: an unprotected base, nothing in the way.
+  if (s.method === "GET" && /^\/pulls\/\d+\/merge$/.test(path))
+    return {
+      status: 200,
+      body: {
+        gate: { mergeableState: "clean", blockers: [], bypassed: [] },
+        allowed: ["merge", "squash", "rebase"],
+        autoMerge: null,
+        canMerge: true,
+        canAutoMerge: true,
+      },
+    };
   if (s.method === "PUT" && /^\/pulls\/\d+\/merge$/.test(path))
     return {
       status: 200,
