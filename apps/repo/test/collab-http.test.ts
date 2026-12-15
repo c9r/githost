@@ -1562,6 +1562,36 @@ describe("the record over HTTP", () => {
   });
 });
 
+describe("an empty repository's record", () => {
+  it("reads as empty, never an error, for every page before the first push (sh-cfdeploy's Projects 500)", async () => {
+    const empty = await repo("public", fakes());
+    for (const path of [
+      "/record",
+      "/record/files",
+      "/record/projects",
+      "/record/board",
+      "/record/board?layout=list",
+      "/record/schema",
+      "/record/counts",
+      "/record/views",
+    ]) {
+      const read = await call(empty.stub, OWNER, "GET", path);
+      expect({ path, status: read.status }).toEqual({ path, status: 200 });
+    }
+    expect(
+      (await call(empty.stub, null, "GET", "/record/views")).body,
+    ).toMatchObject({ project: "", source: null, views: [], warnings: [] });
+    // A write still says why it can't be made.
+    const save = await call(empty.stub, OWNER, "POST", "/record/views", {
+      op: "save",
+      name: "Mine",
+      was: { layout: "board", query: "" },
+      view: { layout: "board", query: "" },
+    });
+    expect(save.status).toBe(422);
+  });
+});
+
 describe("merge routes for someone who can't read", () => {
   it("answer can()'s refusal for a pull that doesn't exist, as for one that does: nothing says which", async () => {
     const { stub, repoId } = await repo("private", fakes());

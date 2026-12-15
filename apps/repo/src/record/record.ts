@@ -828,7 +828,7 @@ interface Views {
   readonly project: string;
   /** The views.yaml read; null when none up the tree has one (the page shows its built-in view). */
   readonly source: string | null;
-  /** Where this project's own file is, or goes. */
+  /** Where this project's own file is, or goes; empty when the record has no issue folder yet. */
   readonly own: string;
   readonly views: readonly ViewsFile.SavedView[];
   readonly warnings: readonly string[];
