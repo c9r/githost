@@ -129,6 +129,7 @@ function parseCheckWrite(body: unknown): Ci.CheckWrite {
             title: Parse.optStr(out["title"], "output.title"),
             summary: Parse.optStr(out["summary"], "output.summary"),
             text: Parse.optStr(out["text"], "output.text"),
+            annotations: CiOps.annotationsOf(out["annotations"]),
           },
   };
 }
@@ -431,6 +432,41 @@ async function routeCi(
       const acting = await writer(access, "checks:write");
       const id = Parse.numberParam(params, "id");
       return json(CiOps.updateCheck(access, acting, id, write, now));
+    }
+    case "GET /ci/checks/:id(\\d+)/annotations": {
+      await allows(access, "checks:read");
+      const id = Parse.numberParam(params, "id");
+      const check =
+        CiSql.selectCheck(sql, repoId, id) ?? notFoundAs("check run", id);
+      const limit = Parse.queryLimit(url, MAX_PAGE);
+      const items = CiSql.selectAnnotations(
+        sql,
+        repoId,
+        id,
+        Parse.queryAfter(url),
+        limit,
+      );
+      const page: Ci.CheckAnnotations = {
+        ...pageOf(items, limit, (a) => String(a.annotationId)),
+        headOid: check.headOid,
+        total: check.output.annotations,
+        dropped: check.output.annotationsDropped,
+      };
+      return json(page);
+    }
+    case "GET /ci/commits/:oid/annotations": {
+      await allows(access, "checks:read");
+      const oid = CiOps.oidOf(Parse.param(params, "oid"), "sha");
+      // A file as the writes stored it: without a leading ./ or /.
+      const path = (url.searchParams.get("path") ?? "").replace(/^\.?\/+/, "");
+      return json(
+        CiSql.selectCommitAnnotations(
+          sql,
+          repoId,
+          oid,
+          path === "" ? undefined : path,
+        ),
+      );
     }
     case "GET /ci/commits/:oid/checks": {
       await allows(access, "checks:read");

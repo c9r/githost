@@ -132,13 +132,14 @@ const edit = (
 
 async function refused(p: Promise<unknown>): Promise<{
   status: number;
+  type: string | undefined;
   message: string;
 }> {
   try {
     await p;
   } catch (error) {
     if (error instanceof HttpError)
-      return { status: error.status, message: error.message };
+      return { status: error.status, type: error.type, message: error.message };
     throw error;
   }
   throw new Error("expected a refusal");
@@ -253,9 +254,27 @@ describe("POST /commits", () => {
       };
     });
     expect(out.r.status).toBe(409);
+    expect(out.r.type).toBe("changed");
     expect(out.r.message).toMatch(/README\.md/);
     expect(out.puts).toEqual([]);
     expect(out.settles.at(-1)).toBe(0);
+  });
+
+  it("refuses a delete of a file that isn't there as gone, naming it", async () => {
+    const r = await withCollab(async (base) => {
+      const w = world(base);
+      await first(w);
+      return refused(
+        CommitsOps.commitFiles(w.access, owner(), {
+          branch: "main",
+          message: "x\n",
+          edits: [{ path: "MISSING.md", content: null, base: "f".repeat(40) }],
+        }),
+      );
+    });
+    expect(r.status).toBe(409);
+    expect(r.type).toBe("gone");
+    expect(r.message).toMatch(/MISSING\.md/);
   });
 
   it("without bases, the tip must be the one the caller read", async () => {

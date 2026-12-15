@@ -18,6 +18,7 @@ import * as CiOps from "./rest/ci-ops.ts";
 import * as IssuesOps from "./rest/issues-ops.ts";
 import * as PullsOps from "./rest/pulls-ops.ts";
 import * as CodeOps from "./rest/code-ops.ts";
+import * as ContentsOps from "./rest/contents-ops.ts";
 import * as ProvenanceOps from "./rest/provenance-ops.ts";
 import * as RecordOps from "./rest/record-ops.ts";
 import { exportRoute, restoreRoute } from "./rest/export-ops.ts";
@@ -334,6 +335,18 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     }
     if (tail.length === 1 && tail[0] === "activity")
       return await get(() => ReposOps.getActivity(call, b, c));
+    if (tail.length === 1 && tail[0] === "files")
+      return routing.request.method === "POST"
+        ? await ContentsOps.postFiles(call, b, c)
+        : notAllowed();
+    // A file's path holds slashes: the rest of the path is the file's.
+    if (tail.length >= 2 && tail[0] === "contents") {
+      const path = tail.slice(1).join("/");
+      const m = routing.request.method;
+      if (m === "PUT") return await ContentsOps.putContents(call, b, c, path);
+      if (m === "DELETE")
+        return await ContentsOps.deleteContents(call, b, c, path);
+    }
     if (tail.length === 2 && tail[0] === "provenance" && tail[1] === "sessions")
       return routing.request.method === "POST"
         ? await ProvenanceOps.postSessions(call, b, c)
@@ -457,6 +470,15 @@ async function routeCi(
   ): Promise<Response> => (method === m ? await answer() : notAllowed());
   if (s.length === 1 && a === "check-runs")
     return await only("POST", () => CiOps.postCheckRun(call, owner, name));
+  if (
+    s.length === 3 &&
+    a === "check-runs" &&
+    b !== undefined &&
+    c === "annotations"
+  )
+    return await only("GET", () =>
+      CiOps.getCheckRunAnnotations(call, owner, name, b),
+    );
   if (s.length === 2 && a === "statuses" && b !== undefined)
     return await only("POST", () => CiOps.postStatus(call, owner, name, b));
   if (

@@ -13,6 +13,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { reads, type Writer } from "@githost/directory/d1";
 import * as FactsD1 from "@githost/directory/facts";
+import { factStoresOf } from "../../fact-stores.ts";
 import { FACTS_MIGRATIONS } from "@githost/directory/schema";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -102,14 +103,10 @@ function ownerChanged(
 
 /** The fact store `store`'s writer: only the one store exists today. */
 function writerOf(env: Tenant.Context["env"], store: number): Writer {
-  if (store !== NEW_STORE)
-    throw new Error(
-      "fact store " +
-        String(store) +
-        " has no binding: declare facts_" +
-        String(store),
-    );
-  return { reads: reads(env.facts), expected: FACTS_MIGRATIONS.length };
+  return {
+    reads: reads(factStoresOf(env).store(store)),
+    expected: FACTS_MIGRATIONS.length,
+  };
 }
 
 /**

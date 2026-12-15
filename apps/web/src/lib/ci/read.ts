@@ -7,7 +7,8 @@
 // an actor (its login looked up first);
 // runPage 3 (the run, a page of its jobs, the people); jobPage 3 (the job, its run, the people);
 // commitChecks 3 to 5 (a page of check runs and the combined status, then the people; +1 the slice
-// Load more opened, +1 the roll-up past one page); commitMarks 1 (a page of commits' states).
+// Load more opened, +1 the roll-up past one page); commitMarks 1 (a page of commits' states);
+// commitAnnotations 1 (a commit's annotations, its newest check run per name).
 // Each carries the viewer's seal (lib/repo/collab.ts onRepo).
 
 import { accountByLogin, agentsByLogins } from "@githost/directory/read";
@@ -15,6 +16,7 @@ import type * as Ci from "@githost/repo/ci";
 import { HttpError } from "@githost/lib/http-error";
 import * as CiClient from "@githost/repo/ci-client";
 import type {
+  CheckAnnotation,
   CheckRun,
   CiJob,
   CiRun,
@@ -24,6 +26,7 @@ import type {
   CommitStatus,
 } from "../api";
 import type { CiConclusion } from "../ci";
+import { jobPath, repoPath } from "../format";
 import { gap } from "../gaps";
 import { exactly, type Tally } from "../paging";
 import { namedOf } from "../reviews/read";
@@ -425,6 +428,55 @@ export async function commitChecks(
           },
     statuses: combined.statuses.map((st) => statusOf(st, who)),
     rollup,
+  };
+}
+
+/** A commit's check-run annotations as Files changed draws them (FileDiff, CheckAnnotation). */
+export interface CommitAnnotations {
+  /** At most repo's 500, by path and line. */
+  readonly annotations: CheckAnnotation[];
+  /** What the commit's newest check runs store, every path's. */
+  readonly total_count: number;
+  /** What they counted past their cap and didn't store. */
+  readonly dropped: number;
+}
+
+/**
+ * The annotations of a commit's newest check run per name (one call, at most 500 whatever the
+ * count), each linking its check run: a job's page, or a check run's `/runs/<id>`. `repo` is the
+ * repository's full name, for the links.
+ */
+export async function commitAnnotations(
+  s: Services,
+  repoId: number,
+  repo: string,
+  oid: string,
+): Promise<CommitAnnotations> {
+  const found = await onRepo(s, "repo ci annotations", (a) =>
+    CiClient.commitAnnotations(a, repoId, oid, {}),
+  );
+  return {
+    annotations: found.items.map((x): CheckAnnotation => ({
+      path: x.path,
+      start_line: x.startLine,
+      end_line: x.endLine,
+      start_column: x.startColumn,
+      end_column: x.endColumn,
+      annotation_level: x.level,
+      title: x.title,
+      message: x.message,
+      check_run: {
+        id: x.checkId,
+        name: x.checkName,
+        conclusion: conclusionOf(x.conclusion),
+        html_url:
+          x.kind === "job"
+            ? jobPath(repo, x.checkId)
+            : `${repoPath(repo)}/runs/${String(x.checkId)}`,
+      },
+    })),
+    total_count: found.total,
+    dropped: found.dropped,
   };
 }
 

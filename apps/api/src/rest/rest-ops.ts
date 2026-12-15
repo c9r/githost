@@ -317,12 +317,15 @@ async function getRepo(
 }
 
 /**
- * The request's JSON object body: 413 past MAX_BODY_BYTES (read as it streams, never held whole),
- * 400 for anything but an object.
+ * The request's JSON object body: 413 past `max` (MAX_BODY_BYTES unless a route takes more; read
+ * as it streams, never held whole), 400 for anything but an object.
  */
-async function bodyOf(request: Request): Promise<Record<string, unknown>> {
-  const text = await boundedText(request, MAX_BODY_BYTES);
-  if (text === undefined) throw bodyTooLarge();
+async function bodyOf(
+  request: Request,
+  max: number = MAX_BODY_BYTES,
+): Promise<Record<string, unknown>> {
+  const text = await boundedText(request, max);
+  if (text === undefined) throw bodyTooLarge(max);
   // No body at all is an empty object, as GitHub reads it (gh's POST forks sends none).
   if (text.trim() === "") return {};
   let value: unknown;

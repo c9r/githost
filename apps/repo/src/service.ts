@@ -20,6 +20,8 @@ import { routeGitService } from "./git/git-service.ts";
 import { engineFromEnv, type EnginePort } from "./packs/engine-port.ts";
 import * as PackJobs from "./packs/jobs-queue.ts";
 import { routeReadsService } from "./reads/reads-service.ts";
+import { routeRankService } from "./rank/rank-service.ts";
+import { factStoresOf, type FactStores } from "./fact-stores.ts";
 import { portsFromEnv } from "./repo/ports.ts";
 import { routeForksService } from "./forks/forks-service.ts";
 import { routeExportService } from "./export/export-service.ts";
@@ -47,6 +49,8 @@ interface ServicePorts {
   readonly forks: ForksPort.Port;
   /** The visibility beacon (repo/beacon.ts): ctx.exports.Beacon, cached; a test's answers it here. */
   readonly beacon: DomainStub;
+  /** The fact stores, for search's tree (fact-stores.ts): env's, unless a test stands in more. */
+  readonly stores: FactStores;
 }
 
 async function routeService(
@@ -63,6 +67,8 @@ async function routeService(
       return await routeGitService({ ...routing, path }, ports.engine);
     case "reads":
       return await routeReadsService({ ...routing, path }, ports);
+    case "rank":
+      return await routeRankService({ ...routing, path }, ports);
     case "repos":
       return await routeReposService({ ...routing, path }, ports.tenant);
     case "forks":
@@ -137,6 +143,7 @@ async function handleRepoService(
           repo: { RepoDomain: env.RepoDomain, token: undefined },
         }),
     },
+    stores: ports.stores ?? factStoresOf(env),
     self: ports.self ?? {
       fetch: async (input, init) =>
         handleRepoService(new Request(input, init), env, resolved),

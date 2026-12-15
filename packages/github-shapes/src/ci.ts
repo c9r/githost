@@ -61,6 +61,7 @@ export interface RunFacts {
   readonly suiteId: number;
   readonly cancelRequested: boolean;
   readonly approved: { readonly by: ActorFacts; readonly at: number } | null;
+  readonly noSecrets: string | null;
   readonly dispatch: {
     readonly state: "pending" | "sent" | "refused" | "failed";
     readonly tries: number;
@@ -140,6 +141,19 @@ export interface CheckSuiteFacts {
   readonly checks: number;
   readonly createdAt: number;
   readonly updatedAt: number;
+}
+
+/** The parts of Repo's AnnotationVal the check run annotation shape reads. */
+export interface AnnotationFacts {
+  readonly path: string;
+  readonly startLine: number;
+  readonly endLine: number;
+  readonly startColumn: number | null;
+  readonly endColumn: number | null;
+  readonly level: "notice" | "warning" | "failure";
+  readonly title: string | null;
+  readonly message: string;
+  readonly rawDetails: string | null;
 }
 
 export type StatusState = "error" | "failure" | "pending" | "success";
@@ -285,6 +299,8 @@ export function runShape(s: Shaping, r: RunFacts) {
         ? null
         : { login: s.people(r.approved.by.accountId).login },
     approved_at: iso(r.approved?.at),
+    // Ours: why its jobs get no secrets and a read-only token; null when they have them.
+    no_secrets: r.noSecrets,
     // Ours: the runner hasn't taken this run yet (down or starting); githost keeps trying.
     waiting_for_runner:
       r.dispatch !== null && r.dispatch.state === "pending"
@@ -420,6 +436,34 @@ export function checkSuiteShape(s: Shaping, c: CheckSuiteFacts) {
     repository: ciRepository(s),
     // Ours: the workflow run this suite is, if any.
     workflow_run_id: c.runId,
+  };
+}
+
+/**
+ * GitHub's check run annotation (GET …/check-runs/:id/annotations): `blob_href` links the file at
+ * the check run's commit `headOid`.
+ */
+export function annotationShape(
+  s: Pick<Shaping, "origin" | "repo">,
+  headOid: string,
+  a: AnnotationFacts,
+) {
+  return {
+    path: a.path,
+    blob_href:
+      repoHtmlUrl(s.origin, s.repo.owner, s.repo.name) +
+      "/blob/" +
+      headOid +
+      "/" +
+      a.path.split("/").map(encodeURIComponent).join("/"),
+    start_line: a.startLine,
+    start_column: a.startColumn,
+    end_line: a.endLine,
+    end_column: a.endColumn,
+    annotation_level: a.level,
+    title: a.title,
+    message: a.message,
+    raw_details: a.rawDetails,
   };
 }
 

@@ -187,11 +187,11 @@ async function boundedText(
 }
 
 /** A REST body past MAX_BODY_BYTES: 413, in GitHub's error shape. */
-function bodyTooLarge(): HttpError {
+function bodyTooLarge(max: number = MAX_BODY_BYTES): HttpError {
   return new HttpError({
     status: 413,
     type: "too-large",
-    message: "A request body is at most " + String(MAX_BODY_BYTES) + " bytes",
+    message: "A request body is at most " + String(max) + " bytes",
   });
 }
 

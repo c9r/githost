@@ -1143,7 +1143,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:582",
       check:
         "can(): no role on the repository is 401 for anonymous, 404 for anyone else.",
-      system: "apps/repo/src/repo/can.ts:736",
+      system: "apps/repo/src/repo/can.ts:731",
       anchor: "if (role === null) return notFound();",
       status: "different",
       how: "Refused as 404 for everyone (anonymous too): as strong, only the status differs.",
@@ -1155,7 +1155,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:587",
       check:
         "An agent's grant: expired is 401; a repository outside its list is 404.",
-      system: "apps/repo/src/repo/can.ts:724",
+      system: "apps/repo/src/repo/can.ts:719",
       anchor: "if (f.grant !== null) {",
       status: "same",
       how: "",
@@ -1167,8 +1167,8 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:601",
       check:
         "An agent's role is capped by the lowest role of its chain (V2), refused with who caps it.",
-      system: "apps/repo/src/repo/can.ts:250",
-      anchor: "const role: Role | null = owned",
+      system: "apps/repo/src/repo/can.ts:251",
+      anchor: "rank(reach.role) > rank(floor) ? reach.role : floor",
       status: "different",
       how: "The owner's Tenant answers the lowest role over the agent and every chain link (reach.ts:21) and can() takes it as the role; grant-version staleness is refused at can.ts:343.",
       owner: "plat-actors",
@@ -1178,7 +1178,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/auth/can.ts:608",
       check: "Anonymous callers only read (non-read actions 401).",
-      system: "apps/repo/src/repo/can.ts:738",
+      system: "apps/repo/src/repo/can.ts:733",
       anchor: 'if (subject.kind === "anonymous" && !action.endsWith(":read"))',
       status: "same",
       how: "",
@@ -1190,7 +1190,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:613",
       check:
         "A fine-grained token reaches only the repositories it lists (404 otherwise).",
-      system: "apps/repo/src/repo/can.ts:741",
+      system: "apps/repo/src/repo/can.ts:736",
       anchor:
         'if (f.token.repos !== "all" && !f.token.repos.includes(repo.repoId))',
       status: "same",
@@ -1203,7 +1203,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:619",
       check:
         "A fine-grained token must hold each permission the action's rule needs, at the level needed.",
-      system: "apps/repo/src/repo/can.ts:743",
+      system: "apps/repo/src/repo/can.ts:738",
       anchor: "const missing = missingPermission(rule, f.token.scopes);",
       status: "same",
       how: "",
@@ -1215,7 +1215,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:629",
       check:
         "An agent's grant must hold each permission the action's rule needs.",
-      system: "apps/repo/src/repo/can.ts:724",
+      system: "apps/repo/src/repo/can.ts:719",
       anchor: "if (f.grant !== null) {",
       status: "same",
       how: "",
@@ -1226,7 +1226,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/auth/can.ts:641",
       check: "The caller's role must rank at least the action's minimum role.",
-      system: "apps/repo/src/repo/can.ts:772",
+      system: "apps/repo/src/repo/can.ts:767",
       anchor: "if (rank(role) < rank(rule.min)) {",
       status: "same",
       how: "",
@@ -1238,7 +1238,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:663",
       check:
         "Writes to refs/reviews/* are refused (server-managed); refs/for/* is open to any writer.",
-      system: "apps/repo/src/repo/can.ts:473",
+      system: "apps/repo/src/repo/can.ts:468",
       anchor: 'if (ref.startsWith("refs/for/")) return null;',
       status: "same",
       how: "",
@@ -1261,7 +1261,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:674",
       check:
         "An agent may only create its own refs/heads/ended/<login>/<time>, never update or delete one.",
-      system: "apps/repo/src/repo/can.ts:384",
+      system: "apps/repo/src/repo/can.ts:379",
       anchor:
         "function checkEnded(s: CanSubject, ref: string, params: CanParams): void {",
       status: "same",
@@ -1274,7 +1274,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:682",
       check:
         "A ref write must match every ref scope: the direct grant's (unless write comes otherwise), the token's, the agent grant's, and chain ancestors' ref-scoped grants (can.ts:323-342).",
-      system: "apps/repo/src/repo/can.ts:414",
+      system: "apps/repo/src/repo/can.ts:409",
       anchor:
         "function refScopes(f: CanFacts, ended: boolean): (readonly string[])[] {",
       status: "different",
@@ -1287,7 +1287,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:697",
       check:
         "refs/heads/gh-readonly-queue/<base>/* is refused when the base has a merge queue.",
-      system: "apps/repo/src/repo/can.ts:498",
+      system: "apps/repo/src/repo/can.ts:493",
       anchor: "if (queueOwns(rules, ref))",
       status: "same",
       how: "",
@@ -1299,7 +1299,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:704",
       check:
         "Branch protection on writes: a locked branch refuses all; deletion only if allowed; PR-required refuses direct pushes except bypass logins, bypass teams, or admins when not enforced.",
-      system: "apps/repo/src/repo/can.ts:506",
+      system: "apps/repo/src/repo/can.ts:501",
       anchor: "const p = mostSpecific(ref, rules);",
       status: "same",
       how: "",
@@ -2206,7 +2206,8 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/retire.ts:136",
       check:
         "Retiring an agent turns off the auto-merge it enabled on open pull requests (handBack, pulls/store.ts:1960: nobody merges on a retired agent's authority).",
-      system: null,
+      system: "apps/repo/src/merge/merge-actor.ts:80",
+      status: "different",
       anchor: "MergeSql.selectAutoMergeAct(access.context.sql, number)",
       how: "No turn-off at retire, which would walk the agent's pull requests in every repository (a fan-out the subrequest rule forbids). Instead, every merge/auto attempt judges its enabler as it stands now: enablerOf calls canStill for pulls:merge, a write, which never uses can()'s reach cache (can.test: each write asks the Tenant), and auth tells a retired or revoked agent's home an empty grant (homeGrant). So the next attempt refuses, and the auto-merge turns off with the reason before anything merges. plat-actors.",
       owner: "plat-actors",
@@ -4109,9 +4110,10 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:216",
       check:
         "Role sources: owner admin; a Bot-owned repo's User owner admin; org owner admin; member base role and team grants; direct grant; public read. An owner's agents get no implicit role on the owner's repositories (only grants).",
-      system: null,
-      status: "missing",
-      how: "Same sources, plus a third owner term (reach-sql.ts:89) that ranks any agent whose owner_id is the repository's owner as admin on every repository that owner has, bounded only by its grant and chain. Main gave an owner's agent admin only where granted (e.g. a repo it created); here an agent with a grant for 'all' plus administration:write administers all its person's (or org's) repositories, including their collaborators. (System side: apps/repo/src/tenant/reach/reach-sql.ts:78.)",
+      system: "apps/repo/src/tenant/reach/reach-sql.ts:93",
+      status: "same",
+      anchor: '"(CASE WHEN r.owner_id = ? THEN 5"',
+      how: "",
       owner: "plat-git",
     },
     {
@@ -4154,7 +4156,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/auth/can.ts:608",
       check: "Anonymous callers only read (401 on any non-:read action).",
-      system: "apps/repo/src/repo/can.ts:738",
+      system: "apps/repo/src/repo/can.ts:733",
       anchor: 'if (subject.kind === "anonymous" && !action.endsWith(":read"))',
       status: "same",
       how: "",
@@ -4204,7 +4206,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:3534",
       check:
         "removeMember (DELETE /api/orgs/:org/members/:login, DELETE /api/v3/orgs/:org/members|memberships/:username) deletes the member's team memberships in the same transaction, so a removed member keeps no team-granted role.",
-      system: "apps/repo/src/tenant/reach/reach-sql.ts:237",
+      system: "apps/repo/src/tenant/reach/reach-sql.ts:233",
       anchor: "): MemberRow | undefined {",
       status: "same",
       how: "",
@@ -5556,8 +5558,8 @@ export const area: Area = {
         "GET /pulls/:n as diff/patch is capped at 300 files or 3 MB (406 past either), streamed without buffering.",
       system: null,
       status: "missing",
-      how: "Route not ported: no diff/patch media type on any pull route (pulls-routes.ts TODO).",
-      owner: "collab-port",
+      how: "Repo's half is built: POST /code/rawdiff with the body's `pull` is a stream action whose plan fixes maxFiles 300 and maxBytes 3 MiB (code-ops planRawdiff), piped by RepoService without buffering, the engine's 406 counts passed on whole. Missing until api serves GET /pulls/:n with the diff and patch media types on it (plat-fetch).",
+      owner: "plat-fetch",
     },
     {
       id: "A-460",
@@ -5567,8 +5569,8 @@ export const area: Area = {
         "GET /pulls/:n/commits lists at most PULL_COMMITS (250) commits, truncation flagged; GET /pulls/:n/files builds only one page (≤100) of files in the engine.",
       system: null,
       status: "missing",
-      how: "Routes not ported (pulls-routes.ts header TODO: files and commits join when the code aspect serves them).",
-      owner: "collab-port",
+      how: "Repo's half is built: POST /code/diff and /code/compare with the body's `pull` and no sides read the pull's own (code-ops pullSides), at most 100 a page, 3000 files and PULL_COMMITS = 250 commits, with truncated. Missing until api serves GET /pulls/:n/files and /commits on them (plat-fetch).",
+      owner: "plat-fetch",
     },
     {
       id: "A-461",
@@ -5578,8 +5580,8 @@ export const area: Area = {
         "GET /pulls/comments, GET /pulls/comments/:id, GET /pulls/:n/merge, GET /pulls/:n/reviews/:id, GET /pulls/:n/reviews/:id/comments, GET /pulls/:n/threads/:id, GET /pulls/:n/requested_reviewers are served under pulls:read.",
       system: null,
       status: "missing",
-      how: "Routes not ported on the Repo object or REST (apps/api/src/routes.ts lists only pulls list/get/patch/merge/reviews POST/comments/replies/queue/merge-queue); GET /pulls/:n/merge exists only as the merge box (merge-http.ts:94).",
-      owner: "collab-port",
+      how: "Gap, written up (collab-lead's call; the api routes are plat-fetch's). Repo serves today: GET /pulls/:n/comments, /threads, /reviews, /view (its requested reviewers) and /merge (the merge box), each under pulls:read. Repo pieces still to build, each one read under pulls:read: GET /pulls/comments (the repository's line comments, paged by id), GET /pulls/comments/:id, GET /pulls/:n/reviews/:id and its /comments, GET /pulls/:n/threads/:id. GET /pulls/:n/requested_reviewers and REST's GET /pulls/:n/merge (204 or 404) api can answer from /view and GET /pulls/:n without a Repo route.",
+      owner: "plat-fetch",
     },
     {
       id: "A-462",
@@ -5611,7 +5613,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/gate.ts:154",
       check:
         "A base whose rule has lock_branch blocks every merge (unskippable blocker) on PUT /merge, auto-merge and the queue.",
-      system: "apps/repo/src/repo/can.ts:568",
+      system: "apps/repo/src/repo/can.ts:563",
       anchor: "if (p === null) return null;",
       status: "same",
       how: "",
@@ -6141,7 +6143,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:697",
       check:
         "Writes to refs/heads/gh-readonly-queue/<base>/* for a base with a merge queue are refused (the queue's own refs).",
-      system: "apps/repo/src/repo/can.ts:498",
+      system: "apps/repo/src/repo/can.ts:493",
       anchor: "if (queueOwns(rules, ref))",
       status: "same",
       how: "",
@@ -6297,7 +6299,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:252",
       check:
         "Every /api/repos/:repo/... record route (board, issues/schema, issues/counts, record, conversations, decisions/<path>, projects) first requires metadata:read on the repository, answering 404 (or 401 for anonymous callers) so private repositories stay hidden.",
-      system: "apps/repo/src/repo/can.ts:736",
+      system: "apps/repo/src/repo/can.ts:731",
       anchor: "if (role === null) return notFound();",
       status: "same",
       how: "",
@@ -6335,7 +6337,7 @@ export const area: Area = {
         "GET issues/schema (api.ts:814) and GET issues/counts (api.ts:824) require contents:read.",
       system: null,
       status: "missing",
-      how: "Route not ported: the Repo record aspect has no schema or counts route (record-routes.ts), and apps/api fronts only /record and /projects. Because the routes don't exist, nothing is exposed.",
+      how: "Gap, written up (collab-lead's call). Repo serves GET /record/schema under contents:read already; api doesn't front it. Repo piece still to build: GET /record/counts, what a project's issues' front matter holds counted by key and value (the gateway's readValueCounts), one bounded read of record_files under contents:read. Then api fronts both (plat-fetch).",
       owner: "collab-port",
     },
     {
@@ -6455,7 +6457,7 @@ export const area: Area = {
         "POST /conversations with issues[] opens at most 20 issue files in one call (BATCH).",
       system: null,
       status: "missing",
-      how: "Route not ported: the system has no batch issue-file create (POST /record/issues makes one), so nothing is exposed.",
+      how: "Gap, written up (collab-lead's call). Repo piece to build: POST /record/issues taking issues[] (at most 20, the gateway's BATCH), planned as openIssue plans one, with names kept apart within the batch, in one engine read and one commit as the caller under contents:write on the default branch; the MCP open_issue tool and api would send the list.",
       owner: "collab-port",
     },
     {
@@ -6527,7 +6529,7 @@ export const area: Area = {
         "PATCH /board/columns/:value details: description at most 200 characters, limit a whole number from 1 to 10,000, color one of COLUMN_COLORS (routes.ts:462).",
       system: null,
       status: "missing",
-      how: "Route not ported in this form: PATCH /record/board/columns only renames (from, to), with no color, description or limit, so nothing is exposed.",
+      how: "Gap, written up (collab-lead's call): its form waits for design-head's column menu. Repo piece to build: PATCH /record/board/columns/:value taking description (at most 200), limit (a whole number 1 to 10,000) and color (one of RecordSchema's COLUMN_COLORS), written into the schema file's x-githost.columns look in one commit (RecordSchema.looksOf already reads and checks them).",
       owner: "collab-port",
     },
     {
@@ -6538,7 +6540,7 @@ export const area: Area = {
         "DELETE /board/columns/:value never deletes the last (closed) column and only deletes an empty one (routes.ts:553).",
       system: null,
       status: "missing",
-      how: "Route not ported: the system has no column delete, so nothing is exposed.",
+      how: "Gap, written up (collab-lead's call): its form waits for design-head's column menu. Repo piece to build: DELETE /record/board/columns/:value refusing the last (closed) value and any column with issue files in it on any branch (columnIssues, with A-542's branch check), else one commit of the schema file without it.",
       owner: "collab-port",
     },
     {
@@ -6870,7 +6872,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:613",
       check:
         "On every route in this slice, a fine-grained token must cover the repository and hold the action's permission (e.g. contents:write for record writes, issues:write for decision asks and acts).",
-      system: "apps/repo/src/repo/can.ts:741",
+      system: "apps/repo/src/repo/can.ts:736",
       anchor:
         'if (f.token.repos !== "all" && !f.token.repos.includes(repo.repoId))',
       status: "same",
@@ -7148,7 +7150,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/auth/can.ts:567",
       check: "can() refuses an action not in the table (own keys only).",
-      system: "apps/repo/src/repo/can.ts:707",
+      system: "apps/repo/src/repo/can.ts:702",
       anchor: "if (rule === undefined)",
       status: "same",
       how: "",
@@ -7160,7 +7162,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:582",
       check:
         "A caller with no role on the repository is refused: 401 if anonymous, 404 otherwise, on every collab route.",
-      system: "apps/repo/src/repo/can.ts:736",
+      system: "apps/repo/src/repo/can.ts:731",
       anchor: "if (role === null) return notFound();",
       status: "different",
       how: "System answers 404 for both (can.ts:671), anonymous included; it reveals no more and refuses the same callers.",
@@ -7172,7 +7174,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:591",
       check:
         "An agent whose grant has expired is refused 401 on every collab action.",
-      system: "apps/repo/src/repo/can.ts:725",
+      system: "apps/repo/src/repo/can.ts:720",
       anchor:
         "if (f.grant.expiresAt !== null && f.grant.expiresAt <= Date.now())",
       status: "same",
@@ -7185,7 +7187,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:598",
       check:
         "An agent whose grant does not list this repository gets 404 on every collab action.",
-      system: "apps/repo/src/repo/can.ts:732",
+      system: "apps/repo/src/repo/can.ts:727",
       anchor:
         'if (f.grant.repos !== "all" && !f.grant.repos.includes(repo.repoId))',
       status: "same",
@@ -7198,8 +7200,8 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:273",
       check:
         "An agent's role is capped by the lowest role of its chain (creator and theirs) on the repository, and a stopped agent (creator left the org) is refused (roleOf/chainCap; can.ts:601).",
-      system: "apps/repo/src/repo/can.ts:250",
-      anchor: "const role: Role | null = owned",
+      system: "apps/repo/src/repo/can.ts:251",
+      anchor: "rank(reach.role) > rank(floor) ? reach.role : floor",
       status: "different",
       how: "The owner's Tenant answers the role already lowered over the agent and every chain link (can.ts:239-247, reachOf asked with the chain); as strong provided the Tenant's /reach/role computes the cap (plat-git's slice).",
       owner: "plat-actors",
@@ -7210,7 +7212,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:608",
       check:
         "Anonymous callers may only use :read actions (401 on any collab write).",
-      system: "apps/repo/src/repo/can.ts:738",
+      system: "apps/repo/src/repo/can.ts:733",
       anchor: 'if (subject.kind === "anonymous" && !action.endsWith(":read"))',
       status: "same",
       how: "",
@@ -7234,7 +7236,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:617",
       check:
         "A fine-grained token not granted this repository gets 404 on every collab action.",
-      system: "apps/repo/src/repo/can.ts:741",
+      system: "apps/repo/src/repo/can.ts:736",
       anchor:
         'if (f.token.repos !== "all" && !f.token.repos.includes(repo.repoId))',
       status: "same",
@@ -7247,7 +7249,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:624",
       check:
         "A fine-grained token lacking the action's permission (issues/pull_requests/contents read|write) is refused 403.",
-      system: "apps/repo/src/repo/can.ts:743",
+      system: "apps/repo/src/repo/can.ts:738",
       anchor: "const missing = missingPermission(rule, f.token.scopes);",
       status: "same",
       how: "",
@@ -7259,7 +7261,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:636",
       check:
         "An agent's grant lacking the action's permission is refused 403 'outside this agent's grant'.",
-      system: "apps/repo/src/repo/can.ts:763",
+      system: "apps/repo/src/repo/can.ts:758",
       anchor: "const missing = missingPermission(rule, f.grant.scopes);",
       status: "same",
       how: "",
@@ -7271,7 +7273,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:641",
       check:
         "A role below the action's minimum (triage for labels/assignees/closing others', write for reviews/merge) is refused 403.",
-      system: "apps/repo/src/repo/can.ts:772",
+      system: "apps/repo/src/repo/can.ts:767",
       anchor: "if (rank(role) < rank(rule.min)) {",
       status: "same",
       how: "",
@@ -7283,7 +7285,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:682",
       check:
         "pulls:review and pulls:merge with a base ref are refused 403 when the ref is outside any ref scope: a collaborator grant's (when no other source gives write), the token's, the agent grant's, and each chain ancestor's ref-scoped grant (refScopes, can.ts:323).",
-      system: "apps/repo/src/repo/can.ts:483",
+      system: "apps/repo/src/repo/can.ts:478",
       anchor:
         "const outside = refScopes(f, ended).find((scope) => !matchesAny(ref, scope));",
       status: "different",
@@ -7332,7 +7334,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:358",
       check:
         "Path scopes for server-side commits come from the direct grant (when no other source gives write), the token, the agent grant, and each chain ancestor's path grant.",
-      system: "apps/repo/src/repo/can.ts:425",
+      system: "apps/repo/src/repo/can.ts:420",
       anchor: "function pathScopes(f: CanFacts): PathScope[] {",
       status: "different",
       how: "Token's and agent grant's paths directly; grant and chain paths from the Tenant's answer (reach.paths). As strong provided the Tenant includes them.",
@@ -7437,7 +7439,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:143",
       check:
         "The acceptance interface (POST /acceptance/agents, POST /acceptance/repos, GET /acceptance/repos/:name/log) answers 404 when ACCEPTANCE_TOKEN is unset and 401 unless the caller presents the admin credential.",
-      system: "apps/api/src/service.ts:88",
+      system: "apps/api/src/service.ts:92",
       anchor: "* @route /acceptance",
       status: "same",
       how: "",
@@ -7484,7 +7486,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:781",
+      system: "apps/api/src/service.ts:803",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7533,7 +7535,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:714",
+      system: "apps/api/src/service.ts:736",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",

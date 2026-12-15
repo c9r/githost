@@ -764,7 +764,7 @@ const TENANT_FIXTURES = {
     match: ["sources", "total"],
   } satisfies Fixture<null, Views.SourcesAnswer>,
   aPersonListsTheirAgentsRepositories: {
-    name: "a person lists their agent's repositories at its home: theirs, with the role it acts with",
+    name: "a person lists their agent's repositories at its home: none from ownership alone, only what it's granted",
     method: "GET",
     route: "/views/repos",
     path: "/views/repos?accountId=" + String(ACCOUNTS.agent) + "&limit=100",
@@ -772,17 +772,9 @@ const TENANT_FIXTURES = {
     caller: { kind: "seal", as: "person" },
     body: null,
     status: 200,
-    answer: {
-      repos: [
-        {
-          repoId: REPOS.personRepo,
-          tenantId: ACCOUNTS.person,
-          role: "admin",
-          effective: true,
-        },
-      ],
-      next: null,
-    },
+    // An owner's agent holds its owner's repositories only by explicit grants (A-339): ungranted,
+    // it lists none.
+    answer: { repos: [], next: null },
     match: ["repos", "next"],
   } satisfies Fixture<null, Views.AgentReposAnswer>,
   aPersonReadsTheirAgentsActivity: {

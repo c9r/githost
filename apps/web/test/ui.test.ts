@@ -1983,6 +1983,9 @@ void describe("server rendering", () => {
     assert.match(page, /src\/parse\.ts/);
     assert.match(page, /Quotes inside quotes are doubled/);
     assert.match(page, /Commas inside quotes stay in their field/);
+    // The head's check-run annotation, under the line it's on, linking its check run.
+    assert.match(page, /fields is not defined/);
+    assert.match(page, /href="\/acceptance\/atlas\/runs\/30"[^>]*>lint</);
     const posted = await fetch(`${base}/acceptance/atlas/pull/3/files`, {
       method: "POST",
       body: new URLSearchParams({

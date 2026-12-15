@@ -610,7 +610,16 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{name, head_sha, status?, conclusion?, details_url?, external_id?, started_at?, completed_at?, output?}: a check run at a commit, its creator the caller: rest createCheckRun (≤3). 201 with Location; 422 for annotations (not stored yet).",
+      "{name, head_sha, status?, conclusion?, details_url?, external_id?, started_at?, completed_at?, output?}: a check run at a commit, its creator the caller: rest createCheckRun (≤3). 201 with Location. output.annotations (at most 50, else 422) go on to the Repo, which stores up to 1000 a check run and counts the rest.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/check-runs/:check_run_id/annotations",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's annotations of a check run in the order they were made, Link-paged on the Repo's id (per_page at most 100): the repository (1), the Repo's GET /ci/checks/:id/annotations (checks:read) (1) (rest listCheckRunAnnotations). 404 for no such check run.",
   },
   {
     aspect: "rest",
@@ -755,6 +764,33 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "{title, body?, assignees?, labels?, milestone?}: an issue, opened by the Repo object on the caller's seal, its assignees' logins (people and owner/name agents) read as ids: rest createIssue (≤3). 201 with Location; 401 for anonymous; 422 invalid or an unknown login.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/files",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{branch?, from?, expect?, message?, edits: [{path, content | content_base64 | delete: true, mode?, base?}]}: one commit by the caller, made by the Repo object on the caller's seal, which decides contents:write on the branch with its protection and path grants (rest postFiles: the repository's row 1, the commit 1). Body at most 2 MiB. 201 {commit, old, files}; 401 for anonymous; 404 no repository or branch; 409 the tip moved or a file changed since its base (named); 413 past MAX_BYTES; 422 the body.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/contents/*path",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's create or update file contents, {message, content (Base64), sha?, branch?}: one commit by the caller, as POST /files with one edit based on sha (rest putContents: the repository's row 1, the commit 1). 201 created or 200 updated, {content, commit}; 401 for anonymous; 404 no repository or branch; 409 another file than sha there; 422 no message or content, or sha left out for a file that exists.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/contents/*path",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's delete a file, {message, sha, branch?}: one commit by the caller removing the file at sha (rest deleteContents: the repository's row 1, the commit 1). 200 {content: null, commit}; 401 for anonymous; 404 no repository, branch or file; 409 another file than sha there; 422 no message or sha.",
   },
   {
     aspect: "rest",

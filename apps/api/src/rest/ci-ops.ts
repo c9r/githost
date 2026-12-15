@@ -16,7 +16,12 @@ import {
 import * as Ci from "@githost/rest/ci";
 import type { Deps } from "@githost/rest/deps";
 import * as Protection from "@githost/rest/protection";
-import { json, linkedResponse, pageQueryOf } from "./rest-http.ts";
+import {
+  json,
+  linkedResponse,
+  pageQueryOf,
+  pageResponse,
+} from "./rest-http.ts";
 import {
   READ_METER,
   WRITE_METER,
@@ -73,6 +78,24 @@ async function getCheckRuns(
     pageQueryOf(call.url),
   );
   return linkedResponse(deps.origin, call.url, page.body, page.next);
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/check-runs/:check_run_id/annotations */
+async function getCheckRunAnnotations(
+  call: RestCall,
+  owner: string,
+  name: string,
+  checkRunId: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const page = await Ci.listCheckRunAnnotations(
+    deps,
+    owner,
+    name,
+    checkRunId,
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
 }
 
 /** @route POST /api/v3/repos/:owner/:repo/statuses/:sha */
@@ -303,6 +326,7 @@ export {
   deleteProtection,
   getCheckRuns,
   getProtection,
+  getCheckRunAnnotations,
   postCheckRun,
   postStatus,
   putProtection,
