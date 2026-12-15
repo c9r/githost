@@ -433,6 +433,7 @@ void describe("raw bytes can't run on the page host", () => {
     "content-security-policy": CSP,
     vary: "Cookie",
     etag: `"${OID}"`,
+    "cache-control": "no-cache",
   };
 
   void test("an HTML file is text, in a sandbox that loads nothing", async () => {
@@ -470,6 +471,13 @@ void describe("raw bytes can't run on the page host", () => {
       "content-type": "application/octet-stream",
       "content-disposition": "attachment",
     });
+  });
+
+  void test("a signed-out read revalidates every time, so no cache outlives a change of visibility", async () => {
+    assert.equal(
+      (await raw("logo.png", enc.encode("x")))["cache-control"],
+      "no-cache",
+    );
   });
 
   void test("a signed-in read is private to the browser: no shared cache keeps it", async () => {
