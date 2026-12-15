@@ -1,8 +1,9 @@
-// Vendored from the program repository, project/brand, projects/brand/longroom/room/kit/colony.ts
-// (brand's kit, by lr-room): the generator behind the critter avatars. Fixes go to brand's kit first,
-// then are vendored again, so the creatures stay the kit's. One difference: the kit's colony mark(), the mark before
-// the G critter, is left out here, so no one reaches for an old mark (githost's mark is in assets/brand). The kit is strict TypeScript, so this
-// copy is checked like the rest of githost.
+// The generator behind the critter avatars and the front page's colony. It began as brand's kit (by
+// lr-room, projects/brand/longroom/room/kit/colony.ts on the program repository's project/brand),
+// which is now the frozen record of those rounds: this copy is the master, and fixes land here
+// (brand-lead, 2026-12-15). Changes to how a creature looks stay opt-in, so every avatar already
+// drawn stays as it was. The kit's colony mark(), the mark before the G critter, is left out, so no
+// one reaches for an old mark (githost's mark is in assets/brand).
 //
 // The colony, as a kit. Pure functions from a name (or seed) to an SVG string.
 // No I/O, no randomness, no DOM: the same input gives the same bytes, on the server or in the browser.
