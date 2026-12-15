@@ -100,6 +100,9 @@ function principalOf(entity: Account.Val, token: Credential.Val): Principal {
     owner: entity.ownerId,
     // An agent's chain is the tree aspect's; until it lands, an agent names none beyond its owner.
     chain: [],
+    // A person has no grant. An agent's grant version is its Account's; until the agents aspect
+    // keeps one, every agent is at the version its Tenant was constructed with, 0.
+    grantVersion: entity.type === "Bot" ? 0 : null,
     token:
       limits === null
         ? null

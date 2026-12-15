@@ -3,9 +3,9 @@
 // fixture's request (object, method, path and query, body, the caller's credential) and decoded
 // its answer or threw its error. The callee's tests replay the same fixtures against the Domain.
 
-import type * as Client from "../src/client.ts";
-import type * as Account from "../src/account/account.ts";
-import { ACCOUNTS, type Fixture } from "./fixtures/fixture.ts";
+import type * as Client from "../../src/client.ts";
+import type * as Account from "../../src/account/account.ts";
+import { ACCOUNTS, type Fixture } from "../fixtures/fixture.ts";
 
 /** What the fake saw: one entry per call. */
 interface Sent {
@@ -43,7 +43,11 @@ function stub(f: AnyFixture, sent: Sent[], name: string | null) {
   };
 }
 
-function account(f: AnyFixture, sent: Sent[]): Client.AccountAccess {
+/** An Account namespace for both kinds of call: a Workers Response is a DomainResponse too. */
+function account(
+  f: AnyFixture,
+  sent: Sent[],
+): Client.AccountAccess & Client.AccountStreamAccess {
   return {
     AccountDomain: { getByName: (name: string) => stub(f, sent, name) },
     token: TOKEN,

@@ -215,18 +215,18 @@ async function checkTranscript(
 
 /** `POST /transcripts/:session`: append a transcript part, its bytes the body (its runner). */
 async function appendTranscript(
-  access: Client.AccountAccess,
+  access: Client.AccountStreamAccess,
   ref: Account.Ref,
   session: string,
   bytes: Uint8Array,
   q: { readonly start: number; readonly final: boolean },
 ): Promise<Session.TranscriptAppended> {
-  const response = await Client.callAccount(
+  const response = await Client.callAccountBytes(
     access,
     ref,
     "POST",
     "/transcripts/" + segment(session) + query(q),
-    { bytes },
+    bytes,
   );
   return response.json<Session.TranscriptAppended>();
 }
