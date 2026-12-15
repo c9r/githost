@@ -20,7 +20,10 @@ const SESSION_TOKEN_MS = 3_600_000;
 /** A failed session/listed push is tried again after this, doubling with each failure up to the cap. */
 const LISTED_RETRY_BASE_MS = 2_000;
 const LISTED_RETRY_CAP_MS = 5 * 60_000;
-/** A retired agent's stopping session still gets and verifies tokens this long after the retire. */
+/**
+ * A stopping session still gets and verifies tokens this long after it began stopping (and a
+ * retired agent's, after the retire); past it, a repeat stop ends it.
+ */
 const LAST_HOUR_MS = 3_600_000;
 /** The harness a session runs. */
 const HARNESS = "claude-code";
@@ -581,9 +584,9 @@ function compactOfRow(row: SessionCompactRow): SessionCompact {
 
 /**
  * May a token stand for `session` of `agent` at `now`? While the session isn't ended: stopping still
- * may, so its runner pushes the work home with it. A revoked agent's may not, but a retired agent's
- * stopping session may for LAST_HOUR_MS after the retire, so a runner that never acks the retire
- * can't mint forever.
+ * may, so its runner pushes the work home with it, but only for LAST_HOUR_MS after it began stopping
+ * (its `since`), so a runner that never finishes a stop can't mint forever. A revoked agent's may
+ * not, and a retired agent's stopping session may for LAST_HOUR_MS after the retire.
  */
 function mayHoldToken(
   agent: Account.Val,
@@ -592,6 +595,8 @@ function mayHoldToken(
 ): boolean {
   if (agent.type !== "Bot" || session === undefined) return false;
   if (session.state === "ended") return false;
+  if (session.state === "stopping" && now - session.since >= LAST_HOUR_MS)
+    return false;
   if (agent.retiredAt !== null)
     return session.state === "stopping" && now - agent.retiredAt < LAST_HOUR_MS;
   return agent.revokedAt === null;

@@ -538,6 +538,67 @@ describe("stopping", () => {
   });
 });
 
+describe("a stop that never finishes", () => {
+  it("keeps the session's tokens an hour from when it began stopping; a stop past that ends it", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    const stop = async (): Promise<number> =>
+      (await call(AGENT, await seal("person"), "DELETE", "/session", null))
+        .status;
+    const token = async (): Promise<unknown> =>
+      (
+        await call(
+          AGENT,
+          await runnerSeal("r1", "person"),
+          "GET",
+          "/session/token?session=" + id,
+          null,
+        )
+      ).body;
+    expect(await stop()).toBe(204);
+    expect(await newest()).toMatchObject({ state: "stopping" });
+    expect(text(await token(), "token")).not.toBe("");
+    // Within the hour, a repeat stop leaves it stopping.
+    expect(await stop()).toBe(204);
+    expect(await newest()).toMatchObject({ state: "stopping" });
+    // Its runner never finishes: an hour after it began stopping, no token.
+    await inAccount(AGENT, (c) =>
+      c.sql
+        .exec(
+          "UPDATE Session SET since = ? WHERE id = ? RETURNING id",
+          Date.now() - Session.LAST_HOUR_MS,
+          id,
+        )
+        .toArray(),
+    );
+    expect(await token()).toEqual({ refused: "ended" });
+    // The repeat stop ends it, and the owner hears it: listed none, not placed on r1.
+    expect(await stop()).toBe(204);
+    expect(await newest()).toMatchObject({
+      state: "ended",
+      endedWhy: "stopped; its runner didn't finish stopping within the hour",
+    });
+    await inAccount(AGENT, (c) => SessionOps.tellListed(c, 0));
+    expect(
+      await inAccount(ACCOUNTS.person, (c) =>
+        SessionSql.selectListed(c.sql, ACCOUNTS.person, AGENT),
+      ),
+    ).toMatchObject({ state: "none", session: null });
+    expect(
+      await inAccount(
+        ACCOUNTS.person,
+        (c) =>
+          RunnerSql.selectLoads(c.sql, ACCOUNTS.person).find(
+            (l) => l.runner.id === "r1",
+          )?.live,
+      ),
+    ).toBe(0);
+    // Nothing live: a start goes.
+    expect((await start()).status).toBe(201);
+  });
+});
+
 describe("goal and role", () => {
   it("a role set at the start is set at its startedAt; each recast is strictly later, even in the same ms", async () => {
     await world();
@@ -820,12 +881,12 @@ describe("a session's token", () => {
         return (
           Session.mayHoldToken(
             agent,
-            { ...session, state },
+            { ...session, state, since: retiredAt },
             retiredAt + Session.LAST_HOUR_MS - 1,
           ) &&
           !Session.mayHoldToken(
             agent,
-            { ...session, state },
+            { ...session, state, since: retiredAt },
             retiredAt + Session.LAST_HOUR_MS,
           )
         );

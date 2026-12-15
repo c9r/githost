@@ -696,8 +696,8 @@ async function pickRunner(
 }
 
 /**
- * DELETE /session: have its session stop. Stopping keeps its tokens good until its runner answers,
- * so its work is pushed home. Its grant version goes up and reaches its home Tenant first (1), so
+ * DELETE /session: have its session stop. Stopping keeps its tokens good until its runner answers
+ * (an hour at most), so its work is pushed home; asked again past that hour, it's ended here. Its grant version goes up and reaches its home Tenant first (1), so
  * seals minted before the stop are refused; then the runner's stop job (1). A runner with nothing
  * to stop ends it here. A delivery that failed is queued, and said (503) after the job is queued.
  */
@@ -710,7 +710,19 @@ async function stopSession(
   const agent = refreshAgent(context);
   const open = SessionSql.selectOpen(context.sql, agent.accountId);
   if (open === undefined) throw noSession();
-  if (open.state === "stopping") return;
+  if (open.state === "stopping") {
+    // Asked again within the hour: its runner is still stopping it. Past it (its tokens are done),
+    // it's ended here, as when the runner has nothing to stop.
+    if (now - open.since < Session.LAST_HOUR_MS) return;
+    context.storage.transactionSync(() => {
+      SessionSql.move(context.sql, open, "ended", now, {
+        why: "stopped; its runner didn't finish stopping within the hour",
+      });
+      recompact(context);
+      TranscriptOps.scheduleAfterChange(context);
+    });
+    return;
+  }
   context.storage.transactionSync(() => {
     SessionSql.move(context.sql, open, "stopping", now, { by: by.id });
     AgentsOps.bumpGrantVersion(context, now);
