@@ -376,6 +376,27 @@ export class RepoDomain {
               ]
             : [],
       });
+    // The open pull requests from these branches (short names): agents/builder-1/csv is #3.
+    if (url.pathname === "/pulls/heads") {
+      const asked = (url.searchParams.get("refs") ?? "").split(",");
+      return json({
+        items: asked.includes("agents/builder-1/csv")
+          ? [
+              {
+                number: 3,
+                head: {
+                  ref: "agents/builder-1/csv",
+                  oid: oid(0xa1),
+                  repoId: 7,
+                  goneAt: null,
+                },
+                draft: false,
+                issue: { title: "Quote-aware CSV parsing", state: "open" },
+              },
+            ]
+          : [],
+      });
+    }
     if (url.pathname === "/refs") {
       const prefix = url.searchParams.get("prefix") ?? "";
       return json({
