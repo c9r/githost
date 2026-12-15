@@ -28,6 +28,8 @@ interface RecordFeedMessage {
 interface RecordCloseMessage extends Record_.CloseFiles {
   readonly type: "record/close";
   readonly by: Repo.Actor;
+  /** The closer's grant version as they pushed or merged, for an agent; absent in older messages. */
+  readonly grantVersion?: number | null | undefined;
   /** Failed attempts so far: the job retries itself, backing off, CLOSE_TRIES in all. */
   readonly tries: number;
 }
@@ -54,8 +56,12 @@ async function receiveClose(
   const { context } = access;
   try {
     const answer = await canStill(
+      access,
       ActsSql.select(context.sql, message.act),
+      "contents:write",
+      { ref: "refs/heads/" + context.entity.defaultBranch },
       [],
+      message.grantVersion ?? null,
     );
     await RecordWrites.closeFiles(access, answer, message, Date.now());
   } catch (error) {

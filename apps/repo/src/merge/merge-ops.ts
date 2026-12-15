@@ -470,7 +470,7 @@ function enableAutoMerge(
       invalid("this pull request is closed");
     const prior = MergeSql.selectAutoMerge(context.sql, number);
     keep(access, acting, number, prior, "enable", now);
-    MergeSql.putAutoMerge(context.sql, number, auto, now);
+    MergeSql.putAutoMerge(context.sql, number, auto, acting.act, now);
     timeline(
       access,
       acting,

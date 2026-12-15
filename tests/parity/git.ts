@@ -2453,7 +2453,7 @@ const CI: readonly Row[] = [
       "Fork PR run held for approval unless its author writes here, author capped by its agent chain.",
     system: "apps/repo/src/ci/ci-http.ts:291",
     anchor:
-      "const forkWaits = author !== null && !(await writesHere(access, author));",
+      "author.version,",
     status: "same",
     how: "[G-ci-36] Same since ci-attempts-1 (9eb24747b in f8f82df5c): the fork author's write is asked as the act that opened the pull records them, whose agent chain caps the role as a seal's would, and as their grant stands now.",
     owner: "plat-md",

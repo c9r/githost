@@ -63,6 +63,8 @@ interface World {
   readonly logs: Map<string, Uint8Array>;
   /** The roles the payer's Tenant answers, by account; anyone else's read is a mistake here. */
   readonly roles: Map<number, Reach.RoleAnswer["role"]>;
+  /** An agent's grant version at its home, by account; none: unversioned. */
+  readonly versions: Map<number, number>;
   readonly repoId: number;
   /** What the Runner answers next: taken unless set. */
   runner: Dispatch.Sent;
@@ -111,6 +113,7 @@ async function world(): Promise<World> {
     engineCalls: [],
     logs: new Map(),
     roles: new Map(),
+    versions: new Map(),
     repoId,
     runner: { kind: "taken" },
     admit: { ok: true },
@@ -138,7 +141,7 @@ async function world(): Promise<World> {
                 refs: [],
                 paths: [],
                 hooks: false,
-                grantVersion: null,
+                grantVersion: w.versions.get(q.accountId) ?? null,
                 grant: null,
                 teams: [],
               })
@@ -2417,13 +2420,14 @@ describe("a fork's runs", () => {
   const WRITER: Repo.Actor = { accountId: 78, ownerId: null };
 
   /**
-   * A pull from another repository's `fix`, by `author` (an agent with its `chain`), opened: its
-   * dispatch sent. Its dispatch id.
+   * A pull from another repository's `fix`, by `author` (an agent with its `chain`, at its grant
+   * version `version`), opened: its dispatch sent. Its dispatch id.
    */
   async function forkPull(
     w: World,
     author: Repo.Actor,
     chain: readonly number[] = [],
+    version: number | null = null,
   ): Promise<string> {
     await runInDurableObject(
       w.stub,
@@ -2629,6 +2633,22 @@ describe("a fork's runs", () => {
       jobs: [],
       cancelled: true,
     });
+  });
+
+  it("runs a writing agent's fork at the grant version it opened the pull with, and holds it once that's stale or unknown", async () => {
+    const w = await world();
+    const agent: Repo.Actor = { accountId: 80, ownerId: WRITER.accountId };
+    w.roles.set(agent.accountId, "write");
+    w.versions.set(agent.accountId, 5);
+    const held = async (version: number | null): Promise<boolean> => {
+      const id = await forkPull(w, agent, [agent.accountId], version);
+      const res = await register(w, id, [{ key: "build", name: "build" }]);
+      expect(res.status, await res.clone().text()).toBe(201);
+      return (await res.json<Dispatch.Registered>()).cancelled === true;
+    };
+    expect(await held(5)).toBe(false);
+    expect(await held(4)).toBe(true);
+    expect(await held(null)).toBe(true);
   });
 
   it("sends the variables as they stand with each dispatch, and a run's secrets only in its registration answer", async () => {

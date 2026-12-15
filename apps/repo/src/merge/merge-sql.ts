@@ -198,26 +198,43 @@ function selectAutoMerge(
   };
 }
 
+/**
+ * Turn auto-merge on for `number` as `auto` says. `act`: its enabler's, which the merge goes on
+ * within (can.ts canStill).
+ */
 function putAutoMerge(
   sql: SqlStorage,
   number: number,
   auto: Pulls.AutoMerge,
+  act: Acts.Def,
   at: Repo.Millis,
 ): void {
   sql.exec(
-    "INSERT INTO auto_merge (number, method, commit_title, commit_message, enabled_by_id, enabled_by_owner_id, enabled_at) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (number) DO UPDATE SET method = excluded.method, " +
+    "INSERT INTO auto_merge (number, method, commit_title, commit_message, enabled_by_id, enabled_by_owner_id, " +
+      "act, enabled_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (number) DO UPDATE SET method = excluded.method, " +
       "commit_title = excluded.commit_title, commit_message = excluded.commit_message, " +
       "enabled_by_id = excluded.enabled_by_id, enabled_by_owner_id = excluded.enabled_by_owner_id, " +
-      "enabled_at = excluded.enabled_at, decision = NULL",
+      "act = excluded.act, enabled_at = excluded.enabled_at, decision = NULL",
     number,
     auto.method,
     auto.commitTitle,
     auto.commitMessage,
     auto.enabledBy.accountId,
     auto.enabledBy.ownerId,
+    ActsSql.put(sql, act),
     at,
   );
+}
+
+/** The act that turned pull `number`'s auto-merge on; nobody's while it's off. */
+function selectAutoMergeAct(sql: SqlStorage, number: number): Acts.Val {
+  const row = sql
+    .exec<{ act: number }>(
+      "SELECT act FROM auto_merge WHERE number = ?",
+      number,
+    )
+    .toArray()[0];
+  return ActsSql.select(sql, row?.act ?? Acts.NOBODY);
 }
 
 /** The merge decision that turned pull `number`'s auto-merge on, or null (on directly, or off). */
@@ -398,6 +415,7 @@ export {
   putCheck,
   selectAutoMerge,
   putAutoMerge,
+  selectAutoMergeAct,
   deleteAutoMerge,
   selectAutoMergeAtHead,
   selectAutoMergeDecision,

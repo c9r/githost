@@ -93,10 +93,8 @@ async function mergeUpstream(
       type: "forbidden",
       message: "merge-upstream reads the parent for a person or an agent",
     });
-  const reader: Repo.Actor = {
-    accountId: subject.accountId,
-    ownerId: subject.ownerId,
-  };
+  // The caller's own claims go with the loan too (`caller`), which the lender decides by.
+  const reader = allowed.act;
   const parentId = context.entity.parentId;
   const networkId = ForksSql.selectNetwork(context.sql);
   if (parentId === null || networkId === undefined)
