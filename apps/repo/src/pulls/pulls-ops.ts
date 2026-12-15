@@ -13,6 +13,7 @@ import {
 } from "@githost/lib/versions";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as StoredSql from "../stored/stored-sql.ts";
 import type * as Events from "../events/events.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
@@ -85,13 +86,15 @@ function keep(
   reason: string,
   now: number,
 ): void {
-  recordVersion(access.context.sql, PullsSql.VERSIONS_TABLE, {
+  const kept = recordVersion(access.context.sql, PullsSql.VERSIONS_TABLE, {
     thingId,
     prior: JSON.stringify(prior),
     actor: acting?.actor.accountId,
     reason,
     at: now,
   });
+  // The repository's stored bytes count kept versions, in this same transaction.
+  StoredSql.addStoredBytes(access.context.sql, kept.bytes);
   // A kept version (and the tombstone beside it) is due at the window's end: arm the sweep.
   const due = now + RESTORE_WINDOW_MS;
   if (PullsSql.armSweep(access.context.sql, due))
@@ -1675,6 +1678,7 @@ function sweep(access: Repo.ContextAccess, now: number): SweepStep {
         { type: "pulls/sweep" },
         { priority: Queue.PRIORITY_BACKGROUND, scheduled: next },
       );
+    StoredSql.addStoredBytes(context.sql, -swept.bytes);
     return { bytes: swept.bytes, next };
   });
 }

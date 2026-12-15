@@ -8,6 +8,7 @@ import * as IssuesOps from "../src/issues/issues-ops.ts";
 import { actingOf } from "../src/repo/acting.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as StoredSql from "../src/stored/stored-sql.ts";
 import {
   OTHER,
   OWNER,
@@ -303,7 +304,8 @@ describe("issues: every change can be undone", () => {
       );
       const back = IssuesSql.selectComment(sql, 1001, c.commentId)?.body;
       IssuesOps.deleteComment(access, owner, c.commentId, T0 + 4);
-      const armed = queued(access);
+      const armed = queued(access).filter((m) => m.type === "issues/sweep");
+      const stored = StoredSql.select(sql).bytes;
       const early = IssuesOps.sweep(access, T0 + 5);
       const kept = IssuesSql.selectCommentRow(sql, c.commentId) !== undefined;
       const late = IssuesOps.sweep(access, T0 + 5 + RESTORE_WINDOW_MS);
@@ -315,6 +317,8 @@ describe("issues: every change can be undone", () => {
         early,
         kept,
         late,
+        stored,
+        storedAfter: StoredSql.select(sql).bytes,
         gone: IssuesSql.selectCommentRow(sql, c.commentId),
       };
     });
@@ -328,6 +332,9 @@ describe("issues: every change can be undone", () => {
     expect(out.early.next).toBe(T0 + 2 + RESTORE_WINDOW_MS);
     expect(out.kept).toBe(true);
     expect(out.late.bytes).toBeGreaterThan(0);
+    // Kept versions count in the repository's stored bytes until the sweep takes them off.
+    expect(out.stored).toBe(out.late.bytes);
+    expect(out.storedAfter).toBe(0);
     expect(out.late.next).toBeNull();
     expect(out.gone).toBeUndefined();
   });
@@ -498,12 +505,7 @@ describe("issues: the page read", () => {
   it("says what the caller may do and why not, and folds in the pickers", async () => {
     const out = await withCollab((access) => {
       for (const name of ["bug", "docs", "debt"])
-        IssuesOps.saveLabel(
-          access,
-          owner,
-          { name, color: "ededed" },
-          T0,
-        );
+        IssuesOps.saveLabel(access, owner, { name, color: "ededed" }, T0);
       const n = IssuesOps.openIssue(
         access,
         person,
@@ -550,7 +552,10 @@ describe("issues: the page read", () => {
         IssuesOps.openIssue(
           access,
           owner,
-          { create: { title, labels: title === "c" ? [] : ["bug"] }, mentions: [] },
+          {
+            create: { title, labels: title === "c" ? [] : ["bug"] },
+            mentions: [],
+          },
           T0,
         );
       IssuesOps.editIssue(
@@ -561,8 +566,12 @@ describe("issues: the page read", () => {
       );
       return {
         all: IssuesSql.list(access.context.sql, 1001, {}, 10).counts,
-        bug: IssuesSql.list(access.context.sql, 1001, { labels: ["bug"], state: "closed" }, 10)
-          .counts,
+        bug: IssuesSql.list(
+          access.context.sql,
+          1001,
+          { labels: ["bug"], state: "closed" },
+          10,
+        ).counts,
       };
     });
     expect(counts.all).toEqual({ open: 2, closed: 1 });
