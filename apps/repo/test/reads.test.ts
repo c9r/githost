@@ -440,6 +440,7 @@ describe("the merged reads", () => {
         involved: [],
         assignees: [],
         requested: [],
+        labelIds: [],
         updatedAt,
         comments: 0,
         pull: null,
@@ -532,6 +533,7 @@ describe("the merged reads", () => {
         involved: [],
         assignees: [],
         requested: [],
+        labelIds: [],
         updatedAt: at,
         comments: 0,
         pull: {

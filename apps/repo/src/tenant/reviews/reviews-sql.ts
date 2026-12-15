@@ -7,6 +7,7 @@ import migration0004 from "../../../migrations/reviews/0004-text.sql";
 import migration0005 from "../../../migrations/reviews/0005-verdicts.sql";
 import migration0006 from "../../../migrations/reviews/0006-waiting.sql";
 import migration0007 from "../../../migrations/reviews/0007-people.sql";
+import migration0008 from "../../../migrations/reviews/0008-labels.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Reviews from "./reviews.ts";
@@ -19,6 +20,7 @@ const reviewsMigrations: readonly Migration[] = [
   { aspect: "reviews", version: 5, name: "verdicts", sql: migration0005 },
   { aspect: "reviews", version: 6, name: "waiting", sql: migration0006 },
   { aspect: "reviews", version: 7, name: "people", sql: migration0007 },
+  { aspect: "reviews", version: 8, name: "labels", sql: migration0008 },
 ];
 
 /** review_people's roles: the bits of `roles`. */
@@ -63,6 +65,24 @@ function addedPeople(
   addPeople(sql, repoId, number, added.mentioned, MENTIONED);
   if (added.commenter !== null)
     addPeople(sql, repoId, number, [added.commenter], COMMENTED);
+}
+
+/** A label's name as label: matches it (GitHub's are case-insensitive). */
+const labelKey = (name: string): string => name.toLowerCase();
+
+/** A repository's label as it stands now: one row, however many entries carry it. */
+function putLabel(sql: SqlStorage, repoId: number, l: Reviews.Label): void {
+  sql.exec(
+    "INSERT INTO repo_labels (repo_id, label_id, name, name_lc, color, deleted) VALUES (?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT (repo_id, label_id) DO UPDATE SET name = excluded.name, name_lc = excluded.name_lc, " +
+      "color = excluded.color, deleted = excluded.deleted",
+    repoId,
+    l.labelId,
+    l.name,
+    labelKey(l.name),
+    l.color,
+    l.deleted ? 1 : 0,
+  );
 }
 
 /**
@@ -118,6 +138,24 @@ function upsertReview(
     e.repoId,
     e.number,
   );
+  // Its labels are its live ones, replaced; a deleted label's row stays, as the Repo keeps it, for
+  // a restore to show again.
+  const labelIds = JSON.stringify(e.labelIds);
+  sql.exec(
+    "DELETE FROM review_labels WHERE repo_id = ? AND number = ? " +
+      "AND label_id NOT IN (SELECT value FROM json_each(?)) AND NOT EXISTS (SELECT 1 FROM repo_labels l " +
+      "WHERE l.repo_id = review_labels.repo_id AND l.label_id = review_labels.label_id AND l.deleted = 1)",
+    e.repoId,
+    e.number,
+    labelIds,
+  );
+  sql.exec(
+    "INSERT INTO review_labels (repo_id, number, label_id) SELECT ?, ?, value FROM json_each(?) " +
+      "WHERE true ON CONFLICT DO NOTHING",
+    e.repoId,
+    e.number,
+    labelIds,
+  );
   sql.exec("DELETE FROM reviews_fts WHERE rowid = ?", row);
   sql.exec(
     "INSERT INTO reviews_fts (rowid, title, text) VALUES (?, ?, ?)",
@@ -139,11 +177,12 @@ function upsertReview(
 }
 
 function removeReview(sql: SqlStorage, repoId: number, number: number): void {
-  sql.exec(
-    "DELETE FROM review_people WHERE repo_id = ? AND number = ?",
-    repoId,
-    number,
-  );
+  for (const table of ["review_people", "review_labels"])
+    sql.exec(
+      "DELETE FROM " + table + " WHERE repo_id = ? AND number = ?",
+      repoId,
+      number,
+    );
   sql.exec(
     "DELETE FROM review_verdicts WHERE repo_id = ? AND number = ?",
     repoId,
@@ -165,7 +204,8 @@ function removeReview(sql: SqlStorage, repoId: number, number: number): void {
 }
 
 function removeRepoReviews(sql: SqlStorage, repoId: number): void {
-  sql.exec("DELETE FROM review_people WHERE repo_id = ?", repoId);
+  for (const table of ["review_people", "review_labels", "repo_labels"])
+    sql.exec("DELETE FROM " + table + " WHERE repo_id = ?", repoId);
   sql.exec("DELETE FROM review_verdicts WHERE repo_id = ?", repoId);
   sql.exec(
     "DELETE FROM reviews_fts WHERE rowid IN (SELECT rowid FROM reviews WHERE repo_id = ?)",
@@ -188,6 +228,8 @@ type ReviewRow = {
   readonly updatedAt: number;
   readonly comments: number;
   readonly pull: string | null;
+  /** Its live labels, as a JSON array of {name, color}, by name. */
+  readonly labels: string;
   readonly rank: number;
   /** Since when a pull has waited on whom it waits on (0 for an issue). */
   readonly waitingSince: number;
@@ -227,6 +269,11 @@ interface ReviewFilters {
 const PERSON =
   "EXISTS (SELECT 1 FROM review_people p WHERE p.repo_id = v.repo_id AND p.number = v.number " +
   "AND p.account_id = ? AND p.roles & ? != 0)";
+
+/** An entry's labels that aren't deleted, as `l`: the FROM and WHERE of a subquery on `v`. */
+const LIVE_LABELS =
+  "review_labels rl JOIN repo_labels l ON l.repo_id = rl.repo_id AND l.label_id = rl.label_id " +
+  "WHERE rl.repo_id = v.repo_id AND rl.number = v.number AND l.deleted = 0";
 
 function reviewsWhere(q: ReviewFilters): {
   readonly where: string[];
@@ -291,6 +338,17 @@ function reviewsWhere(q: ReviewFilters): {
       ASSIGNED | REQUESTED | MENTIONED | COMMENTED,
     );
   }
+  // One group's names in one bound argument: DO SQL takes at most 100 a statement.
+  for (const group of n.labels ?? []) {
+    where.push(
+      "EXISTS (SELECT 1 FROM " +
+        LIVE_LABELS +
+        " AND l.name_lc IN (SELECT value FROM json_each(?)))",
+    );
+    args.push(JSON.stringify(group.map(labelKey)));
+  }
+  if (n.noLabel === true)
+    where.push("NOT EXISTS (SELECT 1 FROM " + LIVE_LABELS + ")");
   if (n.merged === true) where.push("v.state = 'merged'");
   if (n.merged === false) where.push("v.kind = 'pull' AND v.state = 'closed'");
   if (n.draft !== undefined)
@@ -345,7 +403,10 @@ function reviewsPage(
   return sql
     .exec<ReviewRow>(
       "SELECT v.repo_id AS repoId, v.number, v.kind, v.state, v.title, v.author_id AS authorId, " +
-        "v.involved, v.updated_at AS updatedAt, v.comments, v.pull, COALESCE((SELECT " +
+        "v.involved, v.updated_at AS updatedAt, v.comments, v.pull, " +
+        "(SELECT json_group_array(json_object('name', name, 'color', color)) FROM (SELECT l.name, l.color FROM " +
+        LIVE_LABELS +
+        " ORDER BY l.name_lc, l.label_id)) AS labels, COALESCE((SELECT " +
         q.rank.sql +
         " FROM repos AS r WHERE r.repo_id = v.repo_id), 0) AS rank, " +
         "v.waiting_since AS waitingSince, mv.state AS myState, mv.revision AS myRevision FROM reviews AS v " +
@@ -424,7 +485,7 @@ function pruneClosed(sql: SqlStorage, cutoff: number, limit: number): number {
     cutoff,
     limit,
   );
-  for (const table of ["review_verdicts", "review_people"])
+  for (const table of ["review_verdicts", "review_people", "review_labels"])
     sql.exec(
       "DELETE FROM " +
         table +
@@ -455,6 +516,7 @@ function anyClosed(sql: SqlStorage): boolean {
 export type { ReviewFilters, ReviewKeyset, ReviewOrder, ReviewRow };
 export {
   addedPeople,
+  putLabel,
   reviewsMigrations as migrations,
   anyClosed,
   matchOf,

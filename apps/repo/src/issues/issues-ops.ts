@@ -194,9 +194,13 @@ function happened(
 
 // ---- labels and assignees on an issue ----
 
-/** The live labels named, creating unknown names (as GitHub does), each once. */
+/**
+ * The live labels named, creating unknown names (as GitHub does, each with its own
+ * issues.label_created), each once.
+ */
 function labelsNamed(
   access: Repo.ContextAccess,
+  acting: Issues.Acting,
   names: readonly string[],
   now: number,
 ): Issues.LabelVal[] {
@@ -204,14 +208,23 @@ function labelsNamed(
   const out: Issues.LabelVal[] = [];
   for (const name of names) {
     if (name.trim() === "") invalid("a label name is blank");
-    const label =
-      IssuesSql.selectLabelByName(sql, entity.repoId, name) ??
-      IssuesSql.insertLabel(
+    let label = IssuesSql.selectLabelByName(sql, entity.repoId, name);
+    if (label === undefined) {
+      label = IssuesSql.insertLabel(
         sql,
         entity.repoId,
         { name, color: "ededed", description: null },
         now,
       );
+      emit(
+        access,
+        acting,
+        "issues.label_created",
+        labelSubject(label.labelId),
+        { name },
+        now,
+      );
+    }
     if (!out.some((l) => l.labelId === label.labelId)) out.push(label);
   }
   return out;
@@ -539,7 +552,7 @@ function openIssue(
           access,
           acting,
           row,
-          labelsNamed(access, create.labels, now),
+          labelsNamed(access, acting, create.labels, now),
           now,
         );
       if (create.assignees !== undefined && create.assignees.length > 0)
@@ -691,7 +704,7 @@ function applyIssueEdit(
         access,
         acting,
         mustIssueRow(access, edit.number),
-        labelsNamed(access, patch.labels, now),
+        labelsNamed(access, acting, patch.labels, now),
         now,
       );
     if (patch.assignees !== undefined)
@@ -725,7 +738,8 @@ function labelIssue(
       number,
     );
     let want: Issues.LabelVal[];
-    if (mode === "add") want = [...have, ...labelsNamed(access, names, now)];
+    if (mode === "add")
+      want = [...have, ...labelsNamed(access, acting, names, now)];
     else {
       const drop = names.map(
         (n) =>

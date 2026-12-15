@@ -180,6 +180,16 @@ interface RepoFactsEvent extends StreamEventBase {
   readonly openPulls: number;
 }
 
+/**
+ * One of the repository's labels as it stands after a change: created, edited (renamed or
+ * recolored), deleted or restored. One event per label, never one per entry carrying it.
+ */
+interface RepoLabelEvent extends StreamEventBase {
+  readonly type: "repo/label";
+  readonly repoId: number;
+  readonly label: Reviews.Label;
+}
+
 /** The repository left this Tenant (deleted, or transferred to another owner, whose Tenant gets `repo/created`). */
 interface RepoRemovedEvent extends StreamEventBase {
   readonly type: "repo/removed";
@@ -238,6 +248,7 @@ type RepoEvent =
   | RepoRenamedEvent
   | RepoVisibilityEvent
   | RepoFactsEvent
+  | RepoLabelEvent
   | RepoDeletedEvent
   | RepoRemovedEvent
   | FeedEvent
@@ -283,6 +294,7 @@ export type {
   RepoRenamedEvent,
   RepoVisibilityEvent,
   RepoFactsEvent,
+  RepoLabelEvent,
   RepoDeletedEvent,
   RepoRemovedEvent,
   FeedEvent,
