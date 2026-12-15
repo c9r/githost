@@ -97,6 +97,52 @@ export function challenge(): Response {
   });
 }
 
+/** How long a busy repository asks git to wait, when the failure didn't say. */
+export const BUSY_RETRY_AFTER_S = 5;
+
+/**
+ * What a failure thrown from serving says to git, when it's the repository being busy rather than a
+ * bug: a call to repo that didn't arrive or that repo couldn't serve (HttpError 503, lib's
+ * domain-fetch: an overloaded or resetting object; 502 and 504, a hop that failed or timed
+ * out), or a Durable Object error the runtime marks
+ * overloaded or retryable. 503 with Retry-After and words git prints, not a bare 500. Undefined
+ * for anything else, which stays a 500.
+ */
+export function busyResponse(e: unknown): Response | undefined {
+  if (!(e instanceof Error)) return undefined;
+  const marked = e as Error & {
+    status?: unknown;
+    retryAfter?: unknown;
+    overloaded?: unknown;
+    retryable?: unknown;
+  };
+  const busy =
+    (e.name === "HttpError" &&
+      (marked.status === 502 ||
+        marked.status === 503 ||
+        marked.status === 504)) ||
+    marked.overloaded === true ||
+    marked.retryable === true;
+  if (!busy) return undefined;
+  const wait =
+    typeof marked.retryAfter === "number" && marked.retryAfter > 0
+      ? Math.ceil(marked.retryAfter)
+      : BUSY_RETRY_AFTER_S;
+  return new Response(
+    "githost is busy with this repository just now. Try again in " +
+      String(wait) +
+      " s.\n",
+    {
+      status: 503,
+      headers: {
+        "retry-after": String(wait),
+        "content-type": "text/plain; charset=utf-8",
+        ...NO_CACHE,
+      },
+    },
+  );
+}
+
 function text(status: number, body: string): Response {
   return new Response(`${body}\n`, { status, headers: NO_CACHE });
 }

@@ -1,6 +1,7 @@
 // git's request handling against a fake repo (answering repo's fixtures) and a fake auth: who's
 // asked for credentials, what's charged to an IP, and grant-stale's one retry.
 import { describe, expect, it } from "vitest";
+import { HttpError } from "@githost/lib/http-error";
 import type { Fetcher } from "@cloudflare/workers-types";
 import type {
   FetchHead,
@@ -14,6 +15,8 @@ import type {
 import refsReceiveV0 from "@githost/repo/fixtures/packs/refs-receive-v0.json" with { type: "json" };
 import {
   basicCredential,
+  BUSY_RETRY_AFTER_S,
+  busyResponse,
   unverifiedKind,
   MALFORMED,
   gitRoute,
@@ -644,5 +647,33 @@ describe("a push over the request cap", () => {
     );
     expect(res.status).toBe(200);
     await res.arrayBuffer();
+  });
+});
+
+describe("a busy repository", () => {
+  it("answers 503 with Retry-After for a call repo couldn't serve, and leaves a bug a 500", async () => {
+    const unavailable = new HttpError({
+      status: 503,
+      type: "unavailable",
+      message: "POST /packs/fetch: Durable Object is overloaded.",
+    });
+    const res = busyResponse(unavailable);
+    expect(res?.status).toBe(503);
+    expect(res?.headers.get("retry-after")).toBe(String(BUSY_RETRY_AFTER_S));
+    expect(await res?.text()).toMatch(
+      /^githost is busy with this repository just now\. Try again in \d+ s\.\n$/,
+    );
+    const told = busyResponse(
+      new HttpError({ status: 503, message: "wait", retryAfter: 12 }),
+    );
+    expect(told?.headers.get("retry-after")).toBe("12");
+    const overloaded = Object.assign(new Error("overloaded"), {
+      overloaded: true,
+    });
+    expect(busyResponse(overloaded)?.status).toBe(503);
+    expect(busyResponse(new Error("a bug"))).toBeUndefined();
+    expect(
+      busyResponse(new HttpError({ status: 500, message: "no" })),
+    ).toBeUndefined();
   });
 });

@@ -10,7 +10,7 @@ import type { ExportedHandler } from "@cloudflare/workers-types";
 import { packsClient } from "@githost/repo/packs-client";
 import { gitDeps } from "./deps.ts";
 import type { GitEnv } from "./env.ts";
-import { serveGit } from "./serve.ts";
+import { busyResponse, serveGit } from "./serve.ts";
 
 export default {
   async fetch(req, env) {
@@ -23,8 +23,13 @@ export default {
         console.error(`git: ${String(res.status)} for ${where}`);
       return res;
     } catch (e) {
-      console.error(`git: 500 for ${where}:`, e);
-      return new Response("internal error\n", { status: 500 });
+      // A busy repository (an overloaded object, a call that didn't arrive) is git's to retry.
+      const busy = busyResponse(e);
+      console.error(
+        `git: ${busy === undefined ? "500" : "503 (busy)"} for ${where}:`,
+        e,
+      );
+      return busy ?? new Response("internal error\n", { status: 500 });
     }
   },
 } satisfies ExportedHandler<GitEnv>;
