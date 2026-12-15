@@ -407,6 +407,8 @@ function swapRewrite(
     );
   PacksSql.insertGarbage(sql, pick, "rewritten", now);
   PacksSql.addForget(sql, pick);
+  // A push the engine checked against the old pack is refused as stale (git-receive).
+  PacksSql.addRewritten(sql, pick);
   // What only the old pack held is no longer served: nor cached.
   PacksSql.bumpCacheEpoch(sql);
   PacksSql.setCollect(sql, undefined);
