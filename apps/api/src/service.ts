@@ -36,6 +36,8 @@ import * as DecisionsOps from "./rest/decisions-ops.ts";
 import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as InstanceOps from "./rest/instance-ops.ts";
 import * as PushHooksOps from "./rest/pushhooks-ops.ts";
+import * as UserInbox from "./rest/user-inbox-ops.ts";
+import * as UserAgents from "./rest/user-agents-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as OrgPeopleOps from "./rest/org-people-ops.ts";
 import * as RepoTeamGrantOps from "./rest/repo-team-grant-ops.ts";
@@ -392,7 +394,24 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   if (a === "notifications")
     return await routeNotifications(call, routing.request.method, s);
   if (s.length === 2 && a === "user" && b === "agents")
-    return await post(() => PrincipalsOps.postAgent(call, undefined));
+    return routing.request.method === "POST"
+      ? await PrincipalsOps.postAgent(call, undefined)
+      : await get(() => UserAgents.getAgents(call));
+  // One of the caller's own agents (rest/user-agents-ops.ts), by name or `owner%2Fname`.
+  if (s.length === 3 && a === "user" && b === "agents" && c !== undefined)
+    return routing.request.method === "DELETE"
+      ? await UserAgents.deleteAgent(call, c)
+      : routing.request.method === "PATCH"
+        ? await UserAgents.patchAgent(call, c)
+        : notAllowed();
+  if (
+    s.length === 4 &&
+    a === "user" &&
+    b === "agents" &&
+    c !== undefined &&
+    s[3] === "restore"
+  )
+    return await post(() => UserAgents.postRestore(call, c));
   if (s.length === 3 && a === "orgs" && b !== undefined && c === "agents")
     return await post(() => PrincipalsOps.postAgent(call, b));
   const act = s[3];
@@ -509,6 +528,47 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   }
   if (s.length === 2 && a === "user" && b === "orgs")
     return await get(() => RestOps.getViewerOrgs(call));
+  if (s.length === 2 && a === "user" && b === "plan")
+    return await get(() => RestOps.getViewerPlan(call));
+  // The caller's own Inbox (rest/user-inbox-ops.ts): push devices, mutes, watches, read markers.
+  if (
+    a === "user" &&
+    (b === "push" || b === "mutes" || b === "watches" || b === "marks")
+  ) {
+    const m = routing.request.method;
+    const d = s[3];
+    if (s.length === 2 && b === "push")
+      return await get(() => UserInbox.getPush(call));
+    if (s.length === 3 && b === "push" && c === "devices")
+      return m === "POST"
+        ? await UserInbox.postDevice(call)
+        : await get(() => UserInbox.getDevices(call));
+    if (s.length === 4 && b === "push" && c === "devices" && d !== undefined)
+      return m === "PATCH"
+        ? await UserInbox.patchDevice(call, d)
+        : m === "DELETE"
+          ? await UserInbox.deleteDevice(call, d)
+          : notAllowed();
+    if (
+      s.length === 5 &&
+      b === "push" &&
+      c === "devices" &&
+      d !== undefined &&
+      s[4] === "test"
+    )
+      return await post(() => UserInbox.postDeviceTest(call, d));
+    if (s.length === 2 && b === "mutes")
+      return m === "DELETE"
+        ? await UserInbox.deleteMutes(call)
+        : await get(() => UserInbox.getMutes(call));
+    if (s.length === 2 && b === "watches")
+      return await get(() => UserInbox.getWatches(call));
+    // A marker's thing may hold slashes (main's record:<repo id>/<project>): the rest of the path.
+    if (s.length >= 3 && b === "marks")
+      return m === "PUT"
+        ? await UserInbox.putMark(call, s.slice(2).join("/"))
+        : notAllowed();
+  }
   if (a === "orgs" && b !== undefined) {
     if (s.length === 2) return await get(() => RestOps.getOrg(call, b));
     if (s.length === 3 && c === "repos")

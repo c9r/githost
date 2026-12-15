@@ -5062,7 +5062,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:443",
       check:
         "Every /api/v3 issue route is metered: 1 core unit per request, writes counted toward the secondary limit.",
-      system: "apps/api/src/rest/rest-ops.ts:234",
+      system: "apps/api/src/rest/rest-ops.ts:238",
       anchor:
         "async function depsOf(call: RestCall, meter = READ_METER): Promise<Deps> {",
       status: "same",
@@ -5075,7 +5075,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:845",
       check:
         "Issue routes exposed on REST v3 under can(issues:read/write/triage): GET /issues, GET /issues/comments, GET/PATCH/DELETE /issues/comments/:id, comment reactions GET/DELETE, GET /issues/:n/comments, GET/POST/PUT/DELETE /issues/:n/labels, DELETE /issues/:n/labels/:name, POST/DELETE /issues/:n/assignees, GET /assignees, GET /assignees/:login, GET/DELETE /issues/:n/reactions, GET /issues/:n/timeline, GET /issues/:n/events, PUT/DELETE /issues/:n/lock, GET/PATCH/DELETE /labels/:name, GET /labels, GET /milestones, GET/PATCH/DELETE /milestones/:n.",
-      system: "apps/api/src/service.ts:1278",
+      system: "apps/api/src/service.ts:1329",
       anchor: "async function routeIssues(",
       status: "different",
       how: "Every route is served (api routeIssues, @githost/rest issues), each on the caller's seal to the Repo, whose issues-http.ts decides issues:read, issues:write or issues:triage (pulls:* for a pull request's issue) as main's action table did. The Repo gained GET /issues/comments, /issues/:n/events, /labels/:name and /milestones/:n. Different, and as strong: /assignees lists through the owner's Tenant's collaborator list, so it asks a signed-in caller where main let any reader list; /assignees/:login lets any reader ask, as main did. Reactions list their first per_page (Repo keys them by subject, person and content; a reaction's id carries its content).",
@@ -6980,7 +6980,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/authorize.ts:210",
       check:
         "Anonymous requests to collab routes are charged per IP (/64 for IPv6) on the AnonLimiter binding and refused when over.",
-      system: "apps/api/src/rest/rest-ops.ts:92",
+      system: "apps/api/src/rest/rest-ops.ts:96",
       anchor: "readonly rid: string;",
       status: "same",
       how: "",
@@ -6992,7 +6992,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:744",
       check:
         "A cookie-authenticated write to any /api/v3 repo route (all collab writes) is refused 403 'cross-site request refused' unless it is application/json and its Origin is ours or absent.",
-      system: "apps/api/src/rest/rest-ops.ts:90",
+      system: "apps/api/src/rest/rest-ops.ts:94",
       anchor: "readonly seal: string | undefined;",
       status: "different",
       how: "apps/api reads only the Authorization bearer (rest-ops.ts:90), never a cookie, so a browser cannot be made to send a credential cross-site. The web front's cookie-backed form writes are guarded by Astro's checkOrigin (apps/web/astro.config.ts:178: form-type POST/PUT/PATCH/DELETE refused unless Origin matches) plus SameSite=Lax session cookies (apps/auth/src/signin/signin-flow.ts:161), and JSON needs a CORS preflight; as strong.",
@@ -7004,7 +7004,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/http.ts:30",
       check:
         "The legacy /api/repos/:repo/... collab mount (conversations, projects, boards; api.ts:250) refuses cookie writes that are not JSON or come from another Origin.",
-      system: "apps/api/src/rest/rest-ops.ts:90",
+      system: "apps/api/src/rest/rest-ops.ts:94",
       anchor: "readonly seal: string | undefined;",
       status: "different",
       how: "Same as the /api/v3 row: the ported /api/repos routes (apps/api/src/service.ts:553 projects POST) take only bearer credentials; web writes are under checkOrigin (apps/web/astro.config.ts:178).",
@@ -7102,7 +7102,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:613",
       check:
         "Every JSON API request, collab routes included, runs under an enforced subrequest budget in every mode (production too): past it the request throws instead of fanning out.",
-      system: "apps/api/src/service.ts:1786",
+      system: "apps/api/src/service.ts:1837",
       anchor: "env = budgeted(env, new Budget(apiMaxSubrequests()));",
       status: "same",
       how: "Every api request, REST, GraphQL, collab and admin routes alike, runs on bindings that count each call leaving the Worker (@githost/lib/subrequest-budget): Durable Object and service calls, D1 statements and batches, and rate limiter calls. The call past the most any route declares (apiMaxSubrequests) throws instead of being made, in every mode, production included. mcp does the same (apps/mcp/src/service.ts:85, mcpMaxSubrequests), and web counts its own (apps/web/src/lib/budget.ts). Each route is also held to its own declared bound by routes.test.",
@@ -7114,7 +7114,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:615",
       check:
         "Any request (collab writes included) with Content-Length over MAX_REQUEST_BODY (100 MB) is refused 413 before it is read.",
-      system: "apps/api/src/rest/rest-ops.ts:307",
+      system: "apps/api/src/rest/rest-ops.ts:313",
       anchor: "/** @route GET /api/v3/orgs/:org/teams */",
       status: "different",
       how: "apps/api reads the JSON body without its own cap (rest-ops.ts:250), but Cloudflare's edge refuses bodies over 100 MB before the Worker runs in production (as main's limits.ts:1-5 records); main's own check existed for local serve. Same bound in production.",
@@ -7451,7 +7451,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:615",
       check:
         "Every request whose Content-Length exceeds MAX_REQUEST_BODY (100 MB, limits.ts:8) is refused 413 at the entry, in every mode.",
-      system: "apps/api/src/rest/rest-ops.ts:307",
+      system: "apps/api/src/rest/rest-ops.ts:313",
       anchor: "/** @route GET /api/v3/orgs/:org/teams */",
       status: "different",
       how: "No Worker checks it; api reads JSON bodies whole (rest-ops.ts:250 bodyOf, admin-ops.ts:144). As strong in production only because Cloudflare's edge refuses >100 MB first (main's own limits.ts:1-5 note); local serve has no cap. mcp keeps its own 4 MiB cap (separate row).",
@@ -7522,7 +7522,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:1791",
+      system: "apps/api/src/service.ts:1842",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7571,7 +7571,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:1658",
+      system: "apps/api/src/service.ts:1709",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",
@@ -7900,7 +7900,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:504",
       check:
         "Conditional answers are private to the caller: ETags carry cache-control private and Vary: Accept, Authorization, Cookie; conditional() tags include the caller's login (api/etag.ts:25), and a 304 is given only after authorization.",
-      system: "apps/api/src/rest/rest-ops.ts:298",
+      system: "apps/api/src/rest/rest-ops.ts:304",
       anchor: "const role = roleOf(call.url);",
       status: "different",
       how: "ETag is the version only (rest-http.ts:81), with no Cache-Control/Vary, but the 304/200 is answered only after the Domain authorized the read (rest-ops.ts:238-242), api accepts only Authorization bearers (which RFC 9111 §3.5 keeps out of shared caches), and no Worker caches api answers. As strong.",

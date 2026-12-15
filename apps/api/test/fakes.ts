@@ -766,7 +766,18 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
     return {
       status: 200,
       body: {
+        // mona's (101): an agent's usage is its payer's, so it answers as hers.
+        accountId: 101,
         plan: { name: "team", label: "Team", description: null, price: null },
+        period: "2026-12",
+        periodStart: Date.UTC(2026, 11, 1),
+        periodEnd: Date.UTC(2027, 0, 1),
+        ciMinutes: { used: 12, included: 3000, refusedAt: null },
+        storage: { bytes: 1024, included: null, refusedAt: null },
+        repositories: { included: null },
+        agents: { count: 1, included: 10 },
+        warnings: [],
+        engineMinutes: null,
         assignment: {
           plan: "team",
           source: "stripe",
@@ -792,6 +803,27 @@ function fakeAccount(s: Sent): Answer {
       body: {
         agent: agentKey("owner", 0, String(field(s.body, "name"))),
         token,
+      },
+    };
+  // The owner's agents, a page by name: scout, made by its owner (an agent asks by creator).
+  if (s.method === "GET" && s.path.startsWith("/agents?"))
+    return {
+      status: 200,
+      body: {
+        agents: [
+          {
+            key: agentKey("mona", 101, "scout"),
+            displayName: "Scout",
+            createdAt: Date.UTC(2026, 11, 1),
+            creatorId: 101,
+            creatorLeft: false,
+            session: { state: "none", since: null },
+            usage: null,
+            budget: null,
+          },
+        ],
+        next: null,
+        total: 1,
       },
     };
   const m = /^\/agents\/([^/]+)$/.exec(s.path);
@@ -1514,6 +1546,24 @@ async function fakeTenant(
   failures: { left: number },
   granted: readonly number[] = [],
 ): Promise<Answer> {
+  // What each of an owner's agents reaches and did (its feed): each asked for, 2 repositories.
+  if (s.method === "GET" && s.path.startsWith("/feed/agents?ids="))
+    return {
+      status: 200,
+      body: {
+        agents: s.path
+          .slice("/feed/agents?ids=".length)
+          .split(",")
+          .map((id) => ({
+            agentId: Number(id),
+            events: 3,
+            lastAt: Date.UTC(2026, 11, 3),
+            lastPushAt: Date.UTC(2026, 11, 2),
+            repos: 2,
+            shared: [],
+          })),
+      },
+    };
   // A grant and an invitation on the caller's seal, as the owner's Tenant makes them: a person
   // who holds no grant yet is invited instead (422 invite-them), as the Tenant answers.
   // A team's grant by slug: core has the repository (write); any other team is the Tenant's 404.
@@ -3115,6 +3165,8 @@ interface FakeWorld {
 }
 
 interface FakeOptions {
+  /** The VAPID public key api answers GET /user/push with; "" (push off) unless given. */
+  readonly vapidPublicKey?: string | undefined;
   /** The repository's acceptance log, as repo names it, for its `GET /log?format=acceptance`. */
   readonly log?: readonly Refs.AcceptanceLogEntry[] | undefined;
   /** ACCEPTANCE_TOKEN; the pool's by default. */
@@ -3335,6 +3387,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       PRINCIPAL_PUBLIC_KEYS: env.PRINCIPAL_PUBLIC_KEYS,
       SERVICE_PUBLIC_KEYS: env.SERVICE_PUBLIC_KEYS,
       PUBLIC_ORIGIN: env.PUBLIC_ORIGIN,
+      VAPID_PUBLIC_KEY: options.vapidPublicKey ?? "",
     },
     sent,
     anon,

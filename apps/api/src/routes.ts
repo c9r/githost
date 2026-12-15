@@ -367,6 +367,139 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/user/agents",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A person's agents, by name, with what each reaches and when it last acted (the directory's name, the Account's list, the owner's Tenant's stats); an agent's, those it made (its Account, its owner's name, the owner's list by creator): rest listOwnAgents (≤3). Link-paged.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/user/agents/:login",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Revoke one of a person's agents and those it made, by name or owner/name: the directory's name, auth's resolveAgent and POST /revoke (≤3). 204; 403 for an agent; 404 another's.",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/user/agents/:login",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{rate_limit: {core?, graphql?} | null}: cap one of a person's agents' rate limits, up to the defaults: the directory's name, auth's resolveAgent and the agent's PUT /rate, which decides (≤3). {login, rate_limit}.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/user/agents/:login/restore",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Restore one of a person's revoked agents: the directory's name, auth's resolveAgent and POST /restore (≤3); answers it with its new token, shown once.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/user/push",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS,
+    summary:
+      "{enabled, application_server_key, max_devices}: whether this instance pushes, from api's VAPID_PUBLIC_KEY (no call). 401 signed out.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/user/push/devices",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 1,
+    summary: "The caller's push devices, from their Inbox (1). 401 signed out.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/user/push/devices",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{subscription, name?, renews?, quiet_hours?}: subscribe this browser, or update it (its endpoint's digest is its id), at the caller's Inbox (1). 201 the device; 422 when this instance doesn't push, a subscription that isn't one, or past the Inbox's limit.",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/user/push/devices/:id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{name?, quiet_hours?}: rename a device, or set or clear its quiet hours, at the caller's Inbox (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/user/push/devices/:id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 1,
+    summary: "Remove a device, at the caller's Inbox (1). 204.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/user/push/devices/:id/test",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "One push, now, from the caller's Inbox (1; its one outside call is the Inbox's own): {result}, 202 when sent, else 200.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/user/mutes",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "What the caller muted, newest first, Link-paged: rest listMutes (≤2). 401 signed out.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/user/mutes",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "?kind=&target=: unmute, at the caller's Inbox: rest deleteMute (1). 204; 422 a kind that isn't one.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/user/watches",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The caller's watches everywhere, Link-paged: rest listWatches (≤2). 401 signed out.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/user/marks/*thing",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{at?} (ms or ISO; now by default): move the caller's read marker for thing forward, never back, at their Inbox (1). {thing, at, previous}.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/user/plan",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The caller's plan and this month's usage, main's shape (an agent's: its payer's): auth's GET /plan/usage at the caller's Account, which decides and answers 404 with plans off (1), the payer's login (1): rest viewerPlan (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/user/orgs",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,

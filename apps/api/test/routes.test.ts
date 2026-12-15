@@ -30,6 +30,9 @@ import * as Users from "@githost/rest/users";
 import * as Overlaps from "@githost/rest/overlaps";
 import * as Watches from "@githost/rest/watches";
 import * as NotificationsRest from "@githost/rest/notifications";
+import * as Push from "@githost/rest/push";
+import * as Plans from "@githost/rest/plans";
+import * as AgentsRest from "@githost/rest/agents";
 import * as DecisionsRest from "@githost/rest/decisions";
 import * as Tags from "@githost/rest/tags";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
@@ -253,6 +256,93 @@ const HOOK_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     undefined,
   ],
 ];
+
+/** The caller's own Inbox (user-inbox-ops.ts): push devices, mutes, watches, read markers. */
+const USER_INBOX_CALLS: readonly (readonly [
+  string,
+  string,
+  string,
+  unknown,
+])[] = [
+  ["GET", "/api/v3/user/push", "/api/v3/user/push", undefined],
+  ["GET", "/api/v3/user/push/devices", "/api/v3/user/push/devices", undefined],
+  [
+    "POST",
+    "/api/v3/user/push/devices",
+    "/api/v3/user/push/devices",
+    { subscription: {}, name: "phone" },
+  ],
+  [
+    "PATCH",
+    "/api/v3/user/push/devices/:id",
+    "/api/v3/user/push/devices/d1",
+    { name: "phone" },
+  ],
+  [
+    "DELETE",
+    "/api/v3/user/push/devices/:id",
+    "/api/v3/user/push/devices/d1",
+    undefined,
+  ],
+  [
+    "POST",
+    "/api/v3/user/push/devices/:id/test",
+    "/api/v3/user/push/devices/d1/test",
+    undefined,
+  ],
+  ["GET", "/api/v3/user/mutes", "/api/v3/user/mutes", undefined],
+  [
+    "DELETE",
+    "/api/v3/user/mutes",
+    "/api/v3/user/mutes?kind=repo&target=501",
+    undefined,
+  ],
+  ["GET", "/api/v3/user/watches", "/api/v3/user/watches", undefined],
+  [
+    "PUT",
+    "/api/v3/user/marks/*thing",
+    "/api/v3/user/marks/record:501/roadmap",
+    { at: 1 },
+  ],
+];
+
+/** The caller's own agents (user-agents-ops.ts). */
+const USER_AGENTS_CALLS: readonly (readonly [
+  string,
+  string,
+  string,
+  unknown,
+])[] = [
+  ["GET", "/api/v3/user/agents", "/api/v3/user/agents", undefined],
+  [
+    "DELETE",
+    "/api/v3/user/agents/:login",
+    "/api/v3/user/agents/scout",
+    undefined,
+  ],
+  [
+    "PATCH",
+    "/api/v3/user/agents/:login",
+    "/api/v3/user/agents/scout",
+    { rate_limit: { core: 100 } },
+  ],
+  [
+    "POST",
+    "/api/v3/user/agents/:login/restore",
+    "/api/v3/user/agents/scout/restore",
+    undefined,
+  ],
+];
+
+/** A route of the caller's own agents, but creating one (principals-ops.ts). */
+const userAgentsRoute = (key: string): boolean =>
+  /^(GET \/api\/v3\/user\/agents|(DELETE|PATCH) \/api\/v3\/user\/agents\/:login|POST \/api\/v3\/user\/agents\/:login\/restore)$/.test(
+    key,
+  );
+
+/** A route of the caller's own Inbox. */
+const userInboxRoute = (path: string): boolean =>
+  /^\/api\/v3\/user\/(push|mutes|watches|marks)(\/|$)/.test(path);
 
 /** Repository writes, the caller's profile, site administrators and collaborators. */
 const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
@@ -1117,6 +1207,7 @@ const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
 /** Each REST route, and a path that reaches it. */
 const REST_PATHS: readonly (readonly [string, string])[] = [
   ["/api/v3/user", "/api/v3/user"],
+  ["/api/v3/user/plan", "/api/v3/user/plan"],
   ["/api/v3/users/:username", "/api/v3/users/mona"],
   ["/api/v3/users/:username/repos", "/api/v3/users/mona/repos"],
   ["/api/v3/user/repos", "/api/v3/user/repos"],
@@ -2349,6 +2440,8 @@ const CASES: readonly Case[] = [
     ...RELEASE_CALLS,
     ...HOOK_CALLS,
     ...ACCOUNT_CALLS,
+    ...USER_INBOX_CALLS,
+    ...USER_AGENTS_CALLS,
   ].map(([method, route, path, body]): Case => ({
     method,
     route,
@@ -2616,6 +2709,44 @@ describe("each route's subrequest bound", () => {
     });
   });
 
+  it("the caller's own agents: the caller's 3 and rest's agents BOUNDS", () => {
+    expect(
+      Object.fromEntries(
+        REST_ROUTES.filter((r) => userAgentsRoute(r.method + " " + r.path)).map(
+          (r) => [r.method + " " + r.path, r.subrequests],
+        ),
+      ),
+    ).toEqual({
+      "GET /api/v3/user/agents": 3 + AgentsRest.BOUNDS.listOwnAgents,
+      "DELETE /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.revokeOwnAgent,
+      "PATCH /api/v3/user/agents/:login": 3 + AgentsRest.BOUNDS.capOwnAgent,
+      "POST /api/v3/user/agents/:login/restore":
+        3 + AgentsRest.BOUNDS.restoreOwnAgent,
+    });
+  });
+
+  it("the caller's own Inbox: the caller's 3 and rest's push and watches BOUNDS", () => {
+    expect(
+      Object.fromEntries(
+        REST_ROUTES.filter((r) => userInboxRoute(r.path)).map((r) => [
+          r.method + " " + r.path,
+          r.subrequests,
+        ]),
+      ),
+    ).toEqual({
+      "GET /api/v3/user/push": 3 + Push.BOUNDS.pushInfo,
+      "GET /api/v3/user/push/devices": 3 + Push.BOUNDS.listDevices,
+      "POST /api/v3/user/push/devices": 3 + Push.BOUNDS.addDevice,
+      "PATCH /api/v3/user/push/devices/:id": 3 + Push.BOUNDS.updateDevice,
+      "DELETE /api/v3/user/push/devices/:id": 3 + Push.BOUNDS.removeDevice,
+      "POST /api/v3/user/push/devices/:id/test": 3 + Push.BOUNDS.testDevice,
+      "GET /api/v3/user/mutes": 3 + Watches.BOUNDS.listMutes,
+      "DELETE /api/v3/user/mutes": 3 + Watches.BOUNDS.deleteMute,
+      "GET /api/v3/user/watches": 3 + Watches.BOUNDS.listWatches,
+      "PUT /api/v3/user/marks/*thing": 3 + Push.BOUNDS.mark,
+    });
+  });
+
   it("REST's bounds are the caller's 3 and rest's own BOUNDS", () => {
     expect(
       Object.fromEntries(
@@ -2630,12 +2761,15 @@ describe("each route's subrequest bound", () => {
             !exportRoute(r.path) &&
             !r.path.startsWith("/api/orgs/") &&
             r.path !== "/api/repos/:repo/teams/:slug" &&
+            !userInboxRoute(r.path) &&
+            !userAgentsRoute(r.method + " " + r.path) &&
             !accountRoute(r.method + " " + r.path) &&
             !notificationsRoute(r.path),
         ).map((r) => [r.path, r.subrequests]),
       ),
     ).toEqual({
       "/api/v3/user": 3 + Users.BOUNDS.getViewer,
+      "/api/v3/user/plan": 3 + Plans.BOUNDS.viewerPlan,
       "/api/v3/users/:username": 3 + Users.BOUNDS.getUser,
       "/api/v3/users/:agent/reach": 3 + Reach.BOUNDS.getReach,
       "/api/v3/repos/:owner/:repo/collaborators/:username":
