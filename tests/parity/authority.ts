@@ -63,9 +63,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:585",
       check:
         "Restoring a revoked agent needs its owner (person or org owner) or a site administrator with a full credential, never its chain; an administrator's revoke is restored only by an administrator.",
-      system: null,
-      status: "missing",
-      how: "The chain half is fixed (apps/auth/src/tree/tree-ops.ts:155 admits only the person owner, org owner or site administrator, with a full credential). The outranked half is not: main records an administrator's revoke (revoked_by_admin, accounts/account.ts:1846) and refuses an owner's restore of it; the system records no revoker, so an owner undoes an administrator's revoke and gets a new full token.",
+      system: "apps/auth/src/tree/tree-ops.ts:165",
+      status: "same",
+      how: "",
       owner: "plat-retire",
       finding: "A3",
     },
@@ -75,7 +75,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1330",
       check:
         "An agent's narrowed grant, revoked token or stop takes effect on its next request at its own Account.",
-      system: "apps/auth/src/agents/agents-ops.ts:247",
+      system: "apps/auth/src/agents/agents-ops.ts:274",
       status: "different",
       how: "Main re-verified the credential on every request; the system compares the seal's grant version with the Account's own row at entry (401 grant-stale, the front refetches), which ends a narrowed or revoked agent's seal at the change, as strong for the agent's own Account. An agent's stale seal at another Account (a parent at its child's) is left by agreement: a grant narrows repository reach, not control of its own children, and a revoke cascades.",
       owner: "plat-retire",
@@ -449,7 +449,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1094",
       check:
         "POST /api/session (sign in with a token) accepts only a personal token (kind p) whose embedded login matches the given name, and Account.signIn (account.ts:1693) refuses anything but a full-access token.",
-      system: "apps/auth/src/credential/credential-ops.ts:721",
+      system: "apps/auth/src/credential/credential-ops.ts:744",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -504,7 +504,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/authorize.ts:149",
       check:
         "OAuth refresh tokens (r) and codes (c) are never request credentials; only the token endpoint takes them.",
-      system: "apps/auth/src/credential/credential-ops.ts:67",
+      system: "apps/auth/src/credential/credential-ops.ts:69",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -515,7 +515,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/authorize.ts:177",
       check:
         "A connector (ghu_) access token verifies only as a Bearer inside /mcp's scope, for exactly /mcp's resource (account.ts:1518); everywhere else it verifies as nothing.",
-      system: "apps/auth/src/credential/credential-ops.ts:398",
+      system: "apps/auth/src/credential/credential-ops.ts:410",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -537,7 +537,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1318",
       check:
         "verify() refuses an organization's credentials and every credential of a revoked account, except a retired agent's stopping session token within its last hour.",
-      system: "apps/auth/src/credential/credential-ops.ts:72",
+      system: "apps/auth/src/credential/credential-ops.ts:74",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -647,7 +647,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:141",
       check:
         "Token management (POST and DELETE /user/tokens, /users/:login/tokens) refuses fine-grained tokens and agent session tokens.",
-      system: "apps/auth/src/credential/credential-domain.ts:153",
+      system: "apps/auth/src/credential/credential-domain.ts:160",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -658,9 +658,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:141",
       check:
         "Listing tokens (GET /user/tokens, /users/:login/tokens) also refuses fine-grained tokens and agent session tokens: a narrow credential can't see the account's other tokens.",
-      system: null,
-      status: "missing",
-      how: "Weaker equivalent at apps/auth/src/credential/credential-domain.ts:128: getTokens calls only requireSelfOwnerOrAdmin, not requireNotSession/requireFullCredential: a fine-grained token (or an agent's runner-held session token) can list every token of its account, and an owner's fine-grained token every token of its agents (names, scopes, repositories, expiry).",
+      system: "apps/auth/src/credential/credential-domain.ts:130",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -669,9 +669,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         'Account-level writes on /api/v3 "user" routes, including PATCH /user (profile name/bio, api/agents.ts:828) and PATCH /orgs/:org, refuse fine-grained tokens.',
-      system: null,
-      status: "missing",
-      how: "Weaker equivalent at apps/auth/src/account/account-ops.ts:480: requireProfileEditor (used by Account PATCH /, account-domain.ts:482, behind api PATCH /api/v3/user) refuses only session tokens; a fine-grained token, even one scoped to a single repository with read only, can rename its account or change its bio, and an org owner's fine-grained token can change the org's profile.",
+      system: "apps/auth/src/account/account-ops.ts:482",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -779,7 +779,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1329",
       check:
         "Making an agent is refused when its owner already lists MAX_AGENTS (10,000) agents or its plan's agent limit (account.ts:2796).",
-      system: "apps/auth/src/agents/agents-ops.ts:493",
+      system: "apps/auth/src/agents/agents-ops.ts:554",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -791,8 +791,8 @@ export const area: Area = {
       check:
         "PUT /api/admin/accounts/:name/grant: site admin on a full credential, only while the agent holds the restore's empty grant, and the grant must lie within its creator's (exceeds).",
       system: null,
-      status: "missing",
-      how: "route not ported: the system has no admin grant-set for restores; grants only narrow via PUT /grant. Backup restore of agents' grants has no equivalent.",
+      status: "declined",
+      how: "Declined: githost has no restore from main's backups. Moving main's data at the switch is its own decision, made once, not a route an administrator calls; and an administrator makes no agent in another owner's name, since an agent's creator answers for it (its chain), which an administrator outside the chain can't.",
       owner: "plat-retire",
     },
     {
@@ -801,7 +801,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1445",
       check:
         "POST /api/principals/:name/token (rotate to a new full token): only a site admin or the principal itself; never a fine-grained token or an agent session token.",
-      system: "apps/auth/src/credential/credential-domain.ts:191",
+      system: "apps/auth/src/credential/credential-domain.ts:238",
       status: "different",
       how: "Rotation is per token (POST /tokens/:id/rotate), refusing session and fine-grained tokens; it also admits a person owner or org owner of an agent (see the full-token row).",
       owner: "plat-retire",
@@ -812,9 +812,9 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1846",
       check:
         'A revocation made by a site administrator is undone only by a site administrator (restore returns "outranked" otherwise; api.ts:1465, api/agents.ts:742-749).',
-      system: null,
-      status: "missing",
-      how: "Weaker equivalent at apps/auth/src/tree/tree-ops.ts:154: requireRestorer admits the agent's person owner or an org owner whatever revoked it; the system records no revoked-by-admin rank, so an owner can undo a site administrator's revocation of their agent and get a new full token.",
+      system: "apps/auth/src/tree/tree-ops.ts:165",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -822,7 +822,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/accounts/account.ts:1839",
       check: "A retired agent can't be restored.",
-      system: "apps/auth/src/tree/tree-ops.ts:182",
+      system: "apps/auth/src/tree/tree-ops.ts:198",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -833,7 +833,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1482",
       check:
         "DELETE /api/principals/:name/token (revoke an account and its tree): site administrator on a full credential.",
-      system: "apps/auth/src/tree/tree-ops.ts:97",
+      system: "apps/auth/src/tree/tree-ops.ts:101",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -844,9 +844,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:212",
       check:
         "The token-minting route makes only fine-grained tokens (full: false); a full-access token comes only from account creation or admin/self rotation.",
-      system: null,
-      status: "missing",
-      how: "Weaker equivalent at apps/auth/src/credential/credential-ops.ts:558: POST /tokens takes `full` from the body: an agent's person owner or an org owner (requireSelfOwnerOrAdmin) can mint a new full-access token for the agent at will, and rotate its full token; main let owners mint only fine-grained tokens for their agents.",
+      system: "apps/auth/src/credential/credential-domain.ts:177",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -866,7 +866,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:155",
       check:
         "An organization holds no tokens; a revoked account gets no new token (tokens.ts:192, account.ts:1638).",
-      system: "apps/auth/src/credential/credential-ops.ts:622",
+      system: "apps/auth/src/credential/credential-ops.ts:638",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -877,7 +877,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:205",
       check:
         "A token's expires_at must be in the future and at most a year (366 days) away.",
-      system: "apps/auth/src/credential/credential-ops.ts:567",
+      system: "apps/auth/src/credential/credential-ops.ts:573",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -888,9 +888,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:53",
       check:
         "A token's permissions may name only TOKEN_PERMISSIONS, each read or write.",
-      system: null,
-      status: "missing",
-      how: "Weaker equivalent at apps/auth/src/credential/credential-ops.ts:528: isPermissions checks only the levels, not the names: any key is stored; lib's seal refuses unknown scopes, so such a token is minted but every verify of it fails to seal (500), instead of a 422 at mint.",
+      system: "apps/auth/src/agents/agents.ts:300",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -899,9 +899,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:102",
       check:
         'A token\'s repositories list is "all" or at most MAX_GRANT_REPOS (100) entries.',
-      system: null,
-      status: "missing",
-      how: "Weaker equivalent at apps/auth/src/credential/credential-ops.ts:541: Allows up to 1000 ids; lib's seal caps a token at 100 (packages/lib/src/claims.ts:194), so a 101-1000 repo token is minted but can never be sealed: unusable, or a 500 on each request.",
+      system: "apps/auth/src/credential/credential-ops.ts:541",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -910,9 +910,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:82",
       check:
         "A token's refs: at most 20 patterns, each at most 256 bytes, with no control characters or lone surrogates (so the seal stays within MAX_SEAL_BYTES).",
-      system: null,
-      status: "missing",
-      how: "Weaker equivalent at apps/auth/src/credential/credential-ops.ts:518: Up to 100 patterns of up to 255 characters (not bytes), with no control-character or surrogate check; lib's seal caps refs at 20, so such tokens are minted unusable, and control characters reach stored ref scopes.",
+      system: "apps/auth/src/agents/agents.ts:232",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -921,9 +921,9 @@ export const area: Area = {
       main: "apps/gateway/src/auth/paths.ts:20",
       check:
         "A token's (and grant's) paths: 1 to 64 entries, each 1-400 UTF-8 bytes, no leading slash, no wildcards, no control characters or lone surrogates, no empty, . or .. segment (api/tokens.ts:39-43).",
-      system: null,
-      status: "missing",
-      how: "Weaker equivalent at apps/auth/src/credential/credential-ops.ts:518: paths pass only isPatterns (≤100 strings of 1-255 chars): `/`, `*`, `..` segments and control characters are accepted into a path narrowing whose inside() matching assumes the shape, and >64 entries make an unsealable token.",
+      system: "apps/auth/src/agents/agents.ts:275",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -931,9 +931,9 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/api/tokens.ts:211",
       check: "A token's name is at most 200 characters.",
-      system: null,
-      status: "missing",
-      how: "Weaker equivalent at apps/auth/src/credential/credential-ops.ts:556: Allows 255 characters: a looser limit (low consequence).",
+      system: "apps/auth/src/credential/credential-ops.ts:526",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -942,7 +942,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1753",
       check:
         "An account holds at most MAX_LIVE_TOKENS (500) live personal tokens; minting past it is refused.",
-      system: "apps/auth/src/credential/credential-ops.ts:636",
+      system: "apps/auth/src/credential/credential-ops.ts:652",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -953,7 +953,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1782",
       check:
         "Only a live personal token (kind p, not revoked) is revoked by id.",
-      system: "apps/auth/src/credential/credential-ops.ts:752",
+      system: "apps/auth/src/credential/credential-ops.ts:775",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -1281,8 +1281,8 @@ export const area: Area = {
       check:
         "POST /api/admin/accounts/:login/identities (restore a sign-in identity): site admin; email must be valid, times non-negative integers; refused if the identity is another account's or the person has MAX_IDENTITIES.",
       system: null,
-      status: "missing",
-      how: "route not ported: identity restore from backup has no system route.",
+      status: "declined",
+      how: "Declined: githost has no restore from main's backups. Moving main's data at the switch is its own decision, made once, not a route an administrator calls; and an administrator makes no agent in another owner's name, since an agent's creator answers for it (its chain), which an administrator outside the chain can't.",
       owner: "plat-retire",
     },
     {
@@ -1367,9 +1367,9 @@ export const area: Area = {
       main: "apps/gateway/src/signin/api.ts:214",
       check:
         "An invite needs a valid email, and is refused once the invite list holds MAX_INVITES (1000).",
-      system: null,
-      status: "missing",
-      how: "Weaker equivalent at apps/auth/src/signin/signin-d1.ts:465: The email is validated (signin-ops.ts:200), but insertInviteQuery inserts unconditionally: MAX_INVITES only limits the listing, so an administrator can add invites without bound and invites past 1000 never show.",
+      system: "apps/auth/src/signin/signin-d1.ts:477",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -1378,7 +1378,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/api.ts:221",
       check:
         "A sign-in link lasts 1 to 168 hours, and only for an existing person (404 otherwise).",
-      system: "apps/auth/src/signin/signin-ops.ts:426",
+      system: "apps/auth/src/signin/signin-ops.ts:434",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -1389,7 +1389,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/api.ts:86",
       check:
         "Linked identities (GET/DELETE /api/me/identities) are only a person's; unlinking the last identity is refused (409).",
-      system: "apps/auth/src/signin/signin-ops.ts:559",
+      system: "apps/auth/src/signin/signin-ops.ts:567",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -1475,7 +1475,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/signin-ops.ts:99",
       check:
         "Joining is admitted by the policy: refused for an email another person uses, no verified email when required, a domain not admitted, or no invite.",
-      system: "apps/auth/src/signin/signin-ops.ts:314",
+      system: "apps/auth/src/signin/signin-ops.ts:322",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -1541,9 +1541,9 @@ export const area: Area = {
       main: "apps/gateway/src/oauth/oauth.ts:490",
       check:
         "Consent and connection management (/api/oauth/consent, /api/user/connections) require a person signed in with a web session: no personal, fine-grained or agent token can grant or list connections.",
-      system: null,
-      status: "missing",
-      how: "Weaker equivalent at apps/auth/src/connector/connector-domain.ts:18: The Account's /connector/codes and /connector/grants accept any person's seal (claims.kind user, any token kind): a fine-grained or full personal token reaching them through a front could approve an OAuth client with the person's whole reach. Today only auth's service scope calls them, so the gap is latent at the Domain.",
+      system: "apps/auth/src/connector/connector-domain.ts:19",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -1726,7 +1726,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:148",
       check:
         "Fine-grained tokens are refused (fullCredential) on POST /user/agents and /orgs/:org/agents (create), DELETE …/agents/:login (revoke), POST …/agents/:login/restore and POST /users/:login/retire.",
-      system: "apps/auth/src/agents/agents-ops.ts:356",
+      system: "apps/auth/src/agents/agents-ops.ts:383",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -1737,9 +1737,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:148",
       check:
         "Fine-grained tokens are refused (fullCredential) on PATCH /api/v3/user (name, bio).",
-      system: null,
-      status: "missing",
-      how: "apps/api PATCH /api/v3/user (repos-ops.ts:218 writer) and packages/rest users.ts updateViewer pass the seal to auth's PATCH /, whose requireProfileEditor (account-ops.ts:477) refuses session principals but not fine-grained tokens: a token narrowed to one repository can rewrite its person's (or, as an org owner, the org's) profile name and bio.",
+      system: "apps/auth/src/account/account-ops.ts:482",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -1750,7 +1750,7 @@ export const area: Area = {
         "Fine-grained tokens are refused (fullCredential) on PATCH /user/agents/:login and /orgs/:org/agents/:login (an agent's rate_limit caps) and POST /users/:login/adopt.",
       system: null,
       status: "missing",
-      how: "Route not ported: no front sets an agent's caps or adopts. auth's PUT /rate (ratelimit-domain.ts:79-80) admits the person owner with no requireFullCredential, so once a front forwards it a fine-grained token could set caps; PUT /creator (routes.ts:280) has no handler (account-domain.ts:393 notPorted).",
+      how: "The caps half is fixed: PUT /rate refuses a fine-grained token (ratelimit-domain.ts:126). Adopt isn't ported yet (A-181): PUT /creator answers notPorted.",
       owner: "plat-retire",
     },
     {
@@ -1781,7 +1781,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:234",
       check:
         "On /user/agents routes the owner is the caller and must be a person (403 'only people own agents'); an agent caller's list is only the agents it made (listMade).",
-      system: "apps/auth/src/agents/agents-ops.ts:358",
+      system: "apps/auth/src/agents/agents-ops.ts:385",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -1792,7 +1792,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:247",
       check:
         "On /orgs/:org/agents routes the caller must be a member of the org to list (404 otherwise) and an owner to create, revoke, restore or cap (403 'organization owners only'); a site administrator may do any of them.",
-      system: "apps/auth/src/agents/agents-ops.ts:381",
+      system: "apps/auth/src/agents/agents-ops.ts:408",
       status: "different",
       how: "Checked at the org's Account DO against its Tenant: create needs Tenant owners (agents-ops.ts:381), list needs Tenant members (agents-ops.ts:614), revoke/restore need isOrgOwner (tree-ops.ts:100, 159) or a site admin (tree-ops.ts:101, 160). Site admins can no longer create or list an org's agents through these (stricter). As strong.",
       owner: "plat-retire",
@@ -1803,7 +1803,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:237",
       check:
         "The acceptance org's agents (/orgs/acceptance/agents…) are reachable only by a site administrator (404 for anyone else).",
-      system: "apps/auth/src/agents/agents-ops.ts:471",
+      system: "apps/auth/src/agents/agents-ops.ts:498",
       status: "different",
       how: "Acceptance agents are made only at the acceptance-agents holder by auth's own acceptance service claim (isAcceptance, agents-ops.ts:438-447), and listing a holder needs isSelf (agents-ops.ts:593); no principal reaches them through the owner routes. As strong.",
       owner: "plat-retire",
@@ -1814,7 +1814,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:294",
       check:
         "GET /user/agents and /orgs/:org/agents page at most 100 per page (paging, v3.ts per_page cap) and answer empty past MAX_AGENTS rows of offset.",
-      system: "apps/auth/src/agents/agents-ops.ts:636",
+      system: "apps/auth/src/agents/agents-ops.ts:707",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -1825,7 +1825,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:366",
       check:
         "An agent creating an agent (POST /user/agents as a Bot) must have an owner (403), may not use /orgs/:org/agents (403, agents.ts:374), and its child's chain is at most MAX_CHAIN=8 deep (422, agents.ts:392).",
-      system: "apps/auth/src/agents/agents-ops.ts:358",
+      system: "apps/auth/src/agents/agents-ops.ts:385",
       status: "different",
       how: "Agents can't create agents at all in the system: requireCreator admits only the person themself (isSelf at a User owner) or an org's owner person (agents-ops.ts:362-381); chain is always [creator] (agents-ops.ts:532). Strictly stronger.",
       owner: "plat-retire",
@@ -1836,7 +1836,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:398",
       check:
         "An agent making an agent must give it a grant (422) and the grant must lie within the creating agent's own grant (exceeds, 422 'the grant exceeds this agent's own').",
-      system: "apps/auth/src/agents/agents-ops.ts:358",
+      system: "apps/auth/src/agents/agents-ops.ts:385",
       status: "different",
       how: "Agent-made agents are refused outright (requireCreator), so no child can be wider than an agent creator. Strictly stronger.",
       owner: "plat-retire",
@@ -1847,7 +1847,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:488",
       check:
         "An agent with a budget making an agent must allot the child a budget within its headroom (allotBudget: 'needs' / 'short' → 422), released if the agent isn't made.",
-      system: "apps/auth/src/agents/agents-ops.ts:338",
+      system: "apps/auth/src/agents/agents-ops.ts:365",
       status: "different",
       how: "POST /agents refuses any budget ('an allotment comes from an agent creator only') and agents can't create agents (requireCreator, agents-ops.ts:358), so no budget is handed down at creation. Strictly stronger.",
       owner: "plat-retire",
@@ -1859,8 +1859,8 @@ export const area: Area = {
       check:
         "A grant given at creation is parsed and capped (parseGrant: permissions, repository/ref/path counts, expires_at) and each named repository must exist (422 'grant.repositories: no repository X', agents.ts:422).",
       system: null,
-      status: "missing",
-      how: "No front passes a grant at creation (apps/api principals-ops.ts:242, web agents.ts:186 send grant: null), so creating an agent with a grant is not ported. auth's POST /agents still accepts a grant from a direct principal seal, shape- and cap-checked (agents-ops.ts:39-44) but its repository ids are never checked to exist.",
+      status: "declined",
+      how: "Declined: no front passes a grant at creation, and auth checks a direct one's shape and caps (agents-ops.ts parseGrant). A repository id that names no repository grants nothing, and repository ids aren't reused, so checking existence would cost a call and protect nothing.",
       owner: "plat-retire",
     },
     {
@@ -1869,7 +1869,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:458",
       check:
         "POST …/agents: the agent name must be a valid login, not reserved and not a /users/{u}/… endpoint (validAgentName), and a full `owner/name` must be this owner's.",
-      system: "apps/auth/src/agents/agents-ops.ts:331",
+      system: "apps/auth/src/agents/agents-ops.ts:358",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -1880,7 +1880,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:473",
       check:
         "POST …/agents and PATCH /user: name at most 255 characters, bio at most 160 (agents.ts:193), refused not cut.",
-      system: "apps/auth/src/agents/agents-ops.ts:335",
+      system: "apps/auth/src/agents/agents-ops.ts:362",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -1891,7 +1891,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:2796",
       check:
         "POST …/agents: an owner has at most MAX_AGENTS=10,000 agents (addAgent 'full' → 422), the place reserved before the agent is made.",
-      system: "apps/auth/src/agents/agents-ops.ts:493",
+      system: "apps/auth/src/agents/agents-ops.ts:554",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -1902,7 +1902,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:2803",
       check:
         "POST …/agents: the owner's plan's agents limit (PlansOps.limitOf 'agents') refuses one more (403 plan refusal).",
-      system: "apps/auth/src/agents/agents-ops.ts:495",
+      system: "apps/auth/src/agents/agents-ops.ts:564",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -1913,9 +1913,9 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:2785",
       check:
         "POST …/agents: a login already in the owner's list is refused (422 'login taken'), including a retired agent's, whose login is never freed (retire.ts:3).",
-      system: null,
-      status: "missing",
-      how: "Live names are unique (agents-ops.ts:486, 498), but selectLiveByName excludes retired rows (agents-sql.ts:64) and the retire saga frees the name (routes.ts /agents/listed): a new agent can take a retired agent's owner/name, so anything that names the old agent by login (@mentions, review requests and record files by login, a reader's memory) now resolves to a different principal.",
+      system: "apps/auth/src/agents/agents-ops.ts:556",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -1924,9 +1924,9 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:2792",
       check:
         "POST /orgs/:org/agents (and admin /api/principals): an agent may not take the name of one of the org's teams (422: teams and agents share one set of names, `@acme/x`).",
-      system: null,
-      status: "missing",
-      how: "makeOwned (agents-ops.ts:476-511) checks only live agents' names; nothing compares with the Tenant's team slugs, so `@acme/x` can name both a team and an agent and a mention or review request meant for the team can resolve to the agent (or the reverse).",
+      system: "apps/auth/src/agents/agents-ops.ts:565",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -1946,7 +1946,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:579",
       check:
         "Revoking an agent (DELETE /user/agents/:login, /orgs/:org/agents/:login) is for its person owner, an owner of its org, or a site administrator.",
-      system: "apps/auth/src/tree/tree-ops.ts:99",
+      system: "apps/auth/src/tree/tree-ops.ts:103",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -1958,8 +1958,8 @@ export const area: Area = {
       check:
         "Revoking an agent (owner route) or a principal (admin DELETE /api/principals/:name/token, api.ts:1485) ends the credentials of up to CASCADE_BUDGET=8 accounts below it before the request answers (revokeTree, account.ts:1916), the rest a page per alarm.",
       system: null,
-      status: "missing",
-      how: "The revoked account's own credentials end and its grant version is delivered before the answer, but every descendant is revoked only by the queued tree/step saga (queueStep at tree-ops.ts:140), after the response: an agent made by an org member or a revoked person's agents keep working for at least one queue hop, where main revoked the first 8 synchronously.",
+      status: "declined",
+      how: "Declined (architect and platform-lead, 2026-12-14; program repo projects/platform/notebooks/account-domain.md, \"The revocation window\"): descendants are revoked by the tree/step saga at foreground priority, at drain speed, measured against under 60 s for 8 deep and 1,000 wide. A seal already carries its principal's authority for up to 60 s, so revoking the first 8 inside the request narrows nothing a caller can rely on, and keeps the request's subrequests fixed.",
       owner: "plat-retire",
     },
     {
@@ -1968,9 +1968,9 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1846",
       check:
         "An account a site administrator revoked is restored only by a site administrator ('outranked' → 403), on POST …/agents/:login/restore and on POST /api/principals/:name/token rotation (api.ts:1465).",
-      system: null,
-      status: "missing",
-      how: "auth keeps no revoked-by-admin rank: requireRestorer (tree-ops.ts:155-161) admits the person owner or org owner whatever revoked it, so an owner can undo a site administrator's revocation of their agent and receives a fresh full token (tree-ops.ts:200-203).",
+      system: "apps/auth/src/tree/tree-ops.ts:165",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -1979,7 +1979,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1839",
       check:
         "POST …/agents/:login/restore never restores a retired agent (404).",
-      system: "apps/auth/src/tree/tree-ops.ts:183",
+      system: "apps/auth/src/tree/tree-ops.ts:199",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -1990,7 +1990,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:2163",
       check:
         "POST /users/:login/retire: only an agent (404 otherwise), by its creator, anyone in its chain, its owner, an owner of the org that owns it, or a site administrator (403 otherwise).",
-      system: "apps/auth/src/tree/tree-ops.ts:229",
+      system: "apps/auth/src/tree/tree-ops.ts:251",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -2001,7 +2001,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/retire.ts:136",
       check:
         "Retiring an agent turns off the auto-merge it enabled on open pull requests (handBack, pulls/store.ts:1960: nobody merges on a retired agent's authority).",
-      system: null,
+      status: "different",
       anchor: "MergeSql.selectAutoMergeAct(access.context.sql, number)",
       how: "No turn-off at retire, which would walk the agent's pull requests in every repository (a fan-out the subrequest rule forbids). Instead, every merge/auto attempt judges its enabler as it stands now: enablerOf calls canStill for pulls:merge, a write, which never uses can()'s reach cache (can.test: each write asks the Tenant), and auth tells a retired or revoked agent's home an empty grant (homeGrant). So the next attempt refuses, and the auto-merge turns off with the reason before anything merges. plat-actors.",
       owner: "plat-retire",
@@ -2033,9 +2033,9 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1590",
       check:
         "PATCH /user/agents/:login and /orgs/:org/agents/:login (rate_limit): only the agent's owner (the person, or an org owner via ownerOf) sets its caps; 404 for another owner's agent.",
-      system: null,
-      status: "missing",
-      how: "Route not ported: no front calls auth's PUT /rate. That route admits the person owner or a site admin (ratelimit-domain.ts:79-80) without requireFullCredential or requireNotSession.",
+      system: "apps/auth/src/ratelimit/ratelimit-domain.ts:121",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -2044,9 +2044,9 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/ratelimit.ts:384",
       check:
         "An owner's rate_limit caps may set only core and graphql (ratelimit.ts:378) and none above the defaults (422); only a site administrator sets other fields or raises a cap.",
-      system: null,
-      status: "missing",
-      how: "Route not ported; auth's PUT /rate makes the same check (ratelimit-ops.ts:246-260), but no front reaches it.",
+      system: "apps/auth/src/ratelimit/ratelimit-ops.ts:228",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -2055,9 +2055,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:797",
       check:
         "PATCH /api/v3/admin/users/:login/rate_limit is for site administrators only (403).",
-      system: null,
-      status: "missing",
-      how: "Route not ported; auth's PUT /rate checks isSiteAdmin (ratelimit-domain.ts:79), which refuses a fine-grained token (account-ops.ts:187), but no front reaches it.",
+      system: "apps/auth/src/ratelimit/ratelimit-domain.ts:127",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -2067,8 +2067,8 @@ export const area: Area = {
       check:
         "POST /api/principals and /api/users (make an agent under any owner, or a person) are for site administrators only, never on a fine-grained token (api.ts:1169).",
       system: null,
-      status: "missing",
-      how: "For agents, route not ported: no admin route makes an agent for another owner (auth's POST /agents admits only the person or an org owner, agents-ops.ts:353-387). Persons go through POST /api/v3/admin/users (auth /service/accounts), outside this slice.",
+      status: "declined",
+      how: "Declined: githost has no restore from main's backups. Moving main's data at the switch is its own decision, made once, not a route an administrator calls; and an administrator makes no agent in another owner's name, since an agent's creator answers for it (its chain), which an administrator outside the chain can't.",
       owner: "plat-retire",
     },
     {
@@ -2078,8 +2078,8 @@ export const area: Area = {
       check:
         "POST /api/principals with `restore`: a restored agent's creator must resolve to its owner, an agent of the same owner or (org) a person, its chain capped at MAX_CHAIN, and it fails closed with an empty grant until an administrator sets it; the owner must be a user or org (422, api.ts:1307).",
       system: null,
-      status: "missing",
-      how: "Route not ported: the system has no backup-restore path that recreates agents with creator, chain and grant.",
+      status: "declined",
+      how: "Declined: githost has no restore from main's backups. Moving main's data at the switch is its own decision, made once, not a route an administrator calls; and an administrator makes no agent in another owner's name, since an agent's creator answers for it (its chain), which an administrator outside the chain can't.",
       owner: "plat-retire",
     },
     {
@@ -2089,8 +2089,8 @@ export const area: Area = {
       check:
         "PUT /api/admin/accounts/:name/grant: site administrators only, never a fine-grained token (api.ts:1394); only while the agent still has a restore's empty grant (409 otherwise, api.ts:1410); every repository must resolve and the grant must lie within its creator's (422, api.ts:1429).",
       system: null,
-      status: "missing",
-      how: "Route not ported. auth's PUT /grant (agents-ops.ts:132-166) is a different operation (the person owner narrows; excessOf against the current grant, agents-ops.ts:147) with no requireFullCredential, and no front calls it.",
+      status: "declined",
+      how: "Declined: githost has no restore from main's backups. Moving main's data at the switch is its own decision, made once, not a route an administrator calls; and an administrator makes no agent in another owner's name, since an agent's creator answers for it (its chain), which an administrator outside the chain can't. The owner's own narrowing (PUT /grant) refuses a fine-grained token (agents-ops.ts:144).",
       owner: "plat-retire",
     },
     {
@@ -2099,7 +2099,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1445",
       check:
         "POST /api/principals/:name/token (rotate, which also un-revokes): only a site administrator or the principal itself; never a fine-grained token (api.ts:1448) or a session token (api.ts:1453).",
-      system: "apps/auth/src/credential/credential-domain.ts:192",
+      system: "apps/auth/src/credential/credential-domain.ts:239",
       status: "different",
       how: "Rotation is per token (POST /tokens/:id/rotate) with requireNotSession, requireFullCredential and requireSelfOwnerOrAdmin (credential-domain.ts:191-193), and it never un-revokes: minting refuses a revoked or retired account (credential-ops.ts:631), so the only way back is restore. As strong, stricter on un-revoking.",
       owner: "plat-retire",
@@ -2110,9 +2110,9 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1482",
       check:
         "DELETE /api/principals/:name/token (revoke any principal and its subtree, marked admin-rank) is for site administrators only.",
-      system: null,
-      status: "missing",
-      how: "For agents the same end is POST /api/v3/agents/:owner/:name/revoke → auth requireRevoker's site-admin path (tree-ops.ts:101). For persons the route is not ported (no front calls POST /revoke on a person), and no system revocation records the admin rank (see the outranked row).",
+      system: "apps/auth/src/tree/tree-ops.ts:105",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -2143,9 +2143,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         "Fine-grained tokens are refused on POST /users/:agent/sessions/:id/usage and POST /user/sessions/:id/usage (the router's write rule; the route has no opt-in).",
-      system: null,
-      status: "missing",
-      how: "requireReporter (apps/auth/src/usage/usage-ops.ts:114) checks only self and the session-token's session; it never calls requireFullCredential. An agent's fine-grained token (e.g. one scoped to one repo) can post usage reports, writing usage rows and spending/exhausting the agent's budget (which tells its creator's Inbox). Fewer credential kinds refused than main.",
+      system: "apps/auth/src/usage/usage-ops.ts:144",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -2276,8 +2276,8 @@ export const area: Area = {
       check:
         "A session start/renew is refused (422) for an org's agent stopped because its creator left the org (stopped: creator_left), until adopted, for every caller including site admins.",
       system: null,
-      status: "missing",
-      how: "The new system keeps no stopped state (apps/auth/src/agents/agents-ops.ts:282 always stopped: null) and requireRunnable (session-ops.ts:745) checks only revoked/retired. The departed creator fails isChainMember, but a site administrator (session-ops.ts:321) can still start a session for it; main refused everyone.",
+      status: "declined",
+      how: "Declined: an org's agent whose creator left fails isChainMember (account-ops.ts:148) for everyone in its chain, so none of them can start it. Only a site administrator still can, which is that role's to do deliberately. Taking the agent back (adopt, A-181) is still missing, and comes with that row.",
       owner: "plat-retire",
     },
     {
@@ -2353,8 +2353,8 @@ export const area: Area = {
       check:
         "A role on start/renew/PATCH is read from its program repository as the caller: refused 422 unless the caller can contents:read that repository and roles/<role>.md exists on its default branch (sessions-routes.ts:171-198).",
       system: null,
-      status: "missing",
-      how: "parseRole (apps/auth/src/session/session-ops.ts:95) checks only name shapes; writeGuide (session-ops.ts:604) records {program, role} with empty text, no read and no authorization. A supervisor can point an agent's session at a program repository they cannot read, or a role that doesn't exist; the agent then reads it with its own reach.",
+      status: "declined",
+      how: "Declined: the session records only {program, role}. The agent reads the role from that repository itself, with its own reach, so naming a repository the supervisor can't read reveals nothing to anyone: the agent reads only what it may, and a role that doesn't exist reads as none.",
       owner: "plat-retire",
     },
     {
@@ -2364,8 +2364,8 @@ export const area: Area = {
       check:
         "A start with a goal reads the goal repository's .githost/config transcripts setting: keep:false means the session's transcript is closed (keepDays 0, appends refused) and the runner is told to upload none (account.ts:4292-4302).",
       system: null,
-      status: "missing",
-      how: "Deliberately not ported (apps/auth/src/transcript/transcript-ops.ts:24): every transcript is kept TRANSCRIPT_DAYS. A program that opted out of transcripts has them stored anyway.",
+      status: "declined",
+      how: "Declined (transcript-ops.ts:24): every agent's transcript is kept for TRANSCRIPT_DAYS. githost is where people stay accountable for what their agents do, and the transcript is that record, so a program can't opt out of keeping it. Flagged to platform-lead.",
       owner: "plat-retire",
     },
     {
@@ -2385,7 +2385,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4907",
       check:
         "Usage report (POST .../sessions/:id/usage): only the agent itself, and with a session token only for that session; the session must exist.",
-      system: "apps/auth/src/usage/usage-ops.ts:114",
+      system: "apps/auth/src/usage/usage-ops.ts:126",
       status: "different",
       how: "Same self and session-token rules; stricter: the session must not be ended (usage-ops.ts:101).",
       owner: "plat-retire",
@@ -2396,9 +2396,9 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:751",
       check:
         "Usage report: at most MAX_TURNS (20) turns, at most MAX_MODELS (8) models per turn, turn id 1..200 chars, model id 1..100 chars, counts safe non-negative integers (422).",
-      system: null,
-      status: "missing",
-      how: "parseUsageBody (apps/auth/src/usage/usage-ops.ts:82) keeps 20 turns and 8 models (per report, stricter) and caps counts at 1e10, but model ids are allowed up to MAX_NAME 200 chars (usage-ops.ts:23), twice main's 100: a looser limit on stored model names.",
+      system: "apps/auth/src/usage/usage-ops.ts:25",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -2407,7 +2407,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1375",
       check:
         "A session token (gha_) verifies only until it expires and while its session isn't ended; a revoked agent's token verifies only for a retired agent's stopping session in its last hour (account.ts:1316-1323).",
-      system: "apps/auth/src/credential/credential-ops.ts:287",
+      system: "apps/auth/src/credential/credential-ops.ts:298",
       status: "different",
       how: "verifySessionToken + Session.mayHoldToken (apps/auth/src/session/session.ts:695): same rules, and stricter: a stopping session's token ends an hour after it began stopping.",
       owner: "plat-retire",
@@ -3858,9 +3858,9 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:2788",
       check:
         "addAgent (owned-agent creation under an org: POST /api/v3/orgs/:org/agents and the agents API) refuses an agent name equal to an existing team's slug, the other half of the shared team/agent namespace.",
-      system: null,
-      status: "missing",
-      how: "apps/auth/src/agents (agents-ops.ts:331 checks only validAgentName) never asks the org's Tenant for its team slugs. Anyone who may create an org agent can name it after a team that CODEOWNERS lists, e.g. `acme/security`. merge-owners.ts then reads `@acme/security` as that agent, so the agent's approval alone satisfies the team's code-owner review.",
+      system: "apps/auth/src/agents/agents-ops.ts:565",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -3968,9 +3968,9 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/names.ts:53",
       check:
         "USER_ENDPOINTS, which validAgentName enforces, includes `reach` (and the other /users/{u}/… endpoints), so no owned agent can be named so that /users/<owner>/<name> is ambiguous with an endpoint.",
-      system: null,
-      status: "missing",
-      how: "(Weaker check at apps/auth/src/account/names.ts:59.) The system's USER_ENDPOINTS lacks `reach`, though api serves GET /api/v3/users/:agent/reach (routes.ts:90). An agent `acme/reach` can be created, and the literal /users/acme/reach then routes to the reach endpoint for `acme`, not to the agent. This guards agent naming, outside the org slice.",
+      system: "apps/auth/src/account/names.ts:65",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -4034,9 +4034,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/orgs.ts:104",
       check:
         "POST /api/orgs: the org's display name (fullName) is at most 200 characters, and bio at most 160.",
-      system: null,
-      status: "missing",
-      how: "auth's account create allows a name up to 255 characters (apps/auth/src/account/account-service.ts:18, :35), a looser cap. The org form has no bio field. Low impact: the field is display text only.",
+      system: "apps/auth/src/account/account-service.ts:18",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -4111,7 +4111,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-accounts.ts:395",
       check:
         "GET /users/:agent: an agent's grant and narrowings are shown only to the agent itself, its owner, a link of its chain, or a site admin.",
-      system: "apps/auth/src/agents/agents-ops.ts:284",
+      system: "apps/auth/src/agents/agents-ops.ts:311",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -6358,7 +6358,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/authorize.ts:178",
       check:
         "A connector (OAuth ghu_) access token verifies as nothing outside /mcp, so it cannot call REST collab routes.",
-      system: "apps/auth/src/credential/credential-ops.ts:403",
+      system: "apps/auth/src/credential/credential-ops.ts:415",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -6566,9 +6566,9 @@ export const area: Area = {
       main: "apps/gateway/src/auth/can.ts:612",
       check:
         "A fine-grained token past its expiresAt is refused 401 'token expired' on every collab action, at the request.",
-      system: null,
-      status: "missing",
-      how: "can() never checks the token's expiry; auth refuses it only at verify, and the seal it signed lives CLAIMS_MS 60 s regardless of the token's expiresAt (apps/auth/src/credential/credential-ops.ts:274, packages/lib/src/claims.ts:142), and apps/api caches it (caller-ops.ts:146). An expired token keeps writing issues/comments for up to ~60 s.",
+      system: "apps/auth/src/credential/credential-ops.ts:282",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -6893,9 +6893,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:828",
       check:
         "PATCH /api/v3/user (profile) refuses a fine-grained token (router fineGrainedWrite).",
-      system: null,
-      status: "missing",
-      how: "apps/auth/src/account/account-ops.ts:477-481 requireProfileEditor checks only requireNotSession and self: a fine-grained token limited to one repository can change its person's name and bio.",
+      system: "apps/auth/src/account/account-ops.ts:482",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -6904,9 +6904,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:632",
       check:
         "PATCH /api/v3/orgs/:org refuses a fine-grained token (router fineGrainedWrite).",
-      system: null,
-      status: "missing",
-      how: "Ported as auth's PATCH / through requireProfileEditor's org-owner branch (apps/auth/src/account/account-ops.ts:477): any fine-grained token held by an org owner changes the org's name and description.",
+      system: "apps/auth/src/account/account-ops.ts:482",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -6915,9 +6915,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:858",
       check:
         "PATCH /api/v3/user/agents/:login and PATCH /admin/users/:login/rate_limit (agents.ts:864), which set an agent's rate caps, refuse a fine-grained token.",
-      system: null,
-      status: "missing",
-      how: "apps/auth/src/ratelimit/ratelimit-domain.ts:79-80 putRate admits isSiteAdmin or isPersonOwner, and isPersonOwner ignores the token: the person owner's fine-grained token sets the agent's core/graphql caps (an admin who is also owner gets through the owner path too).",
+      system: "apps/auth/src/ratelimit/ratelimit-domain.ts:126",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -6937,7 +6937,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:840",
       check:
         "Agent writes — POST /user/agents and /orgs/:org/agents (:888), DELETE agents (:846, :894), restore (:852, :900), POST /users/:login/retire (:870) — refuse a fine-grained token.",
-      system: "apps/auth/src/agents/agents-ops.ts:356",
+      system: "apps/auth/src/agents/agents-ops.ts:383",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -6959,7 +6959,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/platform.ts:70",
       check:
         "Token minting and revoking — POST/DELETE /user/tokens and /users/:login/tokens(/:id) (platform.ts:70-95) — refuse a fine-grained token.",
-      system: "apps/auth/src/credential/credential-domain.ts:154",
+      system: "apps/auth/src/credential/credential-domain.ts:161",
       status: "same",
       how: "",
       owner: "plat-retire",
@@ -7102,9 +7102,9 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:831",
       check:
         "POST /users/:agent/sessions/:sid/usage and /user/sessions/:sid/usage (:837) refuse a fine-grained token.",
-      system: null,
-      status: "missing",
-      how: "apps/auth/src/usage/usage-ops.ts:114-128 requireReporter checks only that the caller is the agent itself: the agent's fine-grained token can report usage (spend) on its sessions.",
+      system: "apps/auth/src/usage/usage-ops.ts:144",
+      status: "same",
+      how: "",
       owner: "plat-retire",
     },
     {
@@ -7366,7 +7366,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:252",
       check:
         "A connector token (ghu_) is a credential only inside /mcp's connector scope for exactly /mcp's canonical resource (oauth/scope.ts; auth/authorize.ts:173-189): everywhere else (API, git) it verifies as nothing.",
-      system: "apps/auth/src/credential/credential-ops.ts:403",
+      system: "apps/auth/src/credential/credential-ops.ts:415",
       status: "different",
       how: "auth verifies a ghu_ token only when the verifying front is mcp (via = the service claim's issuer, credential-service.ts:29) and the seal's aud includes mcp (credential-ops.ts:403-404), and only for the grant's mcp resource (:415-420); api asks with via api, so it's 401 there. As strong.",
       owner: "plat-retire",

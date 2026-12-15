@@ -200,6 +200,44 @@ describe("revoking and restoring an agent", () => {
     ).toBe(200);
   });
 
+  it("tells its home an empty grant while revoked, and its own again when restored", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const { id } = await makeAgent("kept");
+    // What the home Tenant was last told of the agent's grant: repo's canStill (an auto-merge's
+    // enabler) judges from it, with no seal.
+    const lastGrant = async (): Promise<unknown> =>
+      (await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person)))
+        .filter((sent) => sent.path === "/replication/deliver")
+        .flatMap((sent) => {
+          const events: unknown = field(sent.body, "events");
+          return Array.isArray(events)
+            ? events.map((e: unknown): unknown => e)
+            : [];
+        })
+        .filter(
+          (e) =>
+            field(e, "type") === "account/grant" &&
+            field(e, "accountId") === id,
+        )
+        .map((e) => field(e, "grant"))
+        .at(-1);
+    const before = await lastGrant();
+    expect(
+      (await call(agentStub(id), "person", "POST", "/revoke")).status,
+    ).toBe(200);
+    expect(await lastGrant()).toEqual({
+      scopes: {},
+      repos: [],
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    });
+    expect(
+      (await call(agentStub(id), "person", "POST", "/restore")).status,
+    ).toBe(200);
+    expect(await lastGrant()).toEqual(before);
+  });
+
   it("doesn't name an org's agent after one of its teams", async () => {
     await makeWorld(AGENTS_FIXTURES.create);
     expect((await construct("org")).status).toBe(201);

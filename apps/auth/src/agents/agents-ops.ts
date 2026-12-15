@@ -158,7 +158,7 @@ async function setGrant(
       type: "account/grant",
       accountId: entity.accountId,
       version: view.version,
-      grant: view.grant,
+      grant: homeGrant(entity, view.grant),
     },
     now,
   );
@@ -185,6 +185,29 @@ async function deliverGrantChange(
     });
 }
 
+/** A grant that allows nothing: no permission, no repository. */
+const NO_GRANT: Agents.Grant = {
+  scopes: {},
+  repos: [],
+  refs: null,
+  paths: null,
+  expiresAt: null,
+};
+
+/**
+ * The grant the agent's home is told: nothing while it's revoked or retired, so whatever the home
+ * judges without a seal (canStill: an auto-merge's enabler, its merge queue) refuses it too, as main
+ * turned a retired agent's auto-merges off. Its own grant is kept, and a restore tells it again.
+ */
+function homeGrant(
+  entity: Account.Val,
+  grant: Agents.Grant | null,
+): Agents.Grant | null {
+  return entity.revokedAt !== null || entity.retiredAt !== null
+    ? NO_GRANT
+    : grant;
+}
+
 /**
  * An agent's token ended (revoked or rotated): the grant is unchanged but its version goes up, so a
  * seal minted from the ended token is refused at repo (grant-stale). Recorded in the caller's
@@ -206,7 +229,7 @@ function bumpGrantVersion(context: Account.Context, now: number): boolean {
       type: "account/grant",
       accountId: entity.accountId,
       version: view.version,
-      grant: view.grant,
+      grant: homeGrant(entity, view.grant),
     },
     now,
   );
