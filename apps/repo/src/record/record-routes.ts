@@ -100,6 +100,33 @@ const RECORD_ROUTES: readonly Route[] = [
   },
   {
     aspect: "record",
+    method: "POST",
+    path: "/record/board/columns",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Add a board column (contents:write), ?project=<path>, {value, before?}: one commit writing the project's schema file with the state value added before `before` (else before the last, which closes). 201 with Record.ColumnsWritten.",
+  },
+  {
+    aspect: "record",
+    method: "PATCH",
+    path: "/record/board/columns",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Rename a board column (contents:write), ?project=<path>, {from, to}: one commit writing the schema file and moving the issue files in it that the schema governs (at most 50, within the board's read: past that, 422, git's to do). Record.ColumnsWritten.",
+  },
+  {
+    aspect: "record",
+    method: "POST",
+    path: "/record/promote",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Make an issue file's unticked checklist item a child issue (contents:write), {path, item, title?, body?}: one commit writing the child beside it (its parent key naming the file, its state the schema's first) and the item made a link to it. 422 when there's no such item, 409 when either file changed meanwhile. 201 with Record.Written (the child).",
+  },
+  {
+    aspect: "record",
     method: "PATCH",
     path: "/record/file",
     accepts: write,
