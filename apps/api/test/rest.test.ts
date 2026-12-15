@@ -546,7 +546,7 @@ describe("the lists gh reads", () => {
     });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body).toMatchObject({
-      total_count: 1,
+      total_count: 2,
       check_runs: [{ head_sha: sha, name: "test" }],
     });
     expect(r.headers.get("link") ?? "").toContain('rel="next"');
