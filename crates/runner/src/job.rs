@@ -17,11 +17,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+mod actions;
+
 /// Runner-wide settings.
 pub struct Config {
     pub data: PathBuf,
     pub sandbox: Sandbox,
     pub limits: Limits,
+    /// Where published actions come from: GitHub, whose archives' addresses it answers.
+    pub actions_url: String,
     /// PATH jobs start with.
     pub path: String,
     pub name: String,
@@ -122,12 +126,21 @@ struct Runner<'a> {
     /// Set by GITHUB_PATH, newest first.
     added_path: Vec<String>,
     step_outputs: Map<String, Value>,
+    /// What an action's script saved for its later ones (GITHUB_STATE).
+    step_state: Vec<(String, String)>,
     stop_token: Option<String>,
     summary: String,
     steps_ctx: Map<String, Value>,
     failed: bool,
-    /// actions/cache steps whose entry is saved after the job, if it succeeds (in step order).
-    post_saves: Vec<PostSave>,
+    /// What steps left to do after the job's last one, in step order.
+    posts: Vec<Post>,
+    /// The `needs` context.
+    needs: Value,
+    /// Published actions fetched so far: `owner/repo@ref` and its directory.
+    actions: BTreeMap<String, PathBuf>,
+    /// The composite action being run, and how deep in others it is.
+    frame: Option<actions::Frame>,
+    depth: usize,
     /// Annotations not yet reported (sent with the next status), those made in all, and those
     /// past MAX_ANNOTATIONS not yet reported as dropped.
     annotations: Vec<Annotation>,
@@ -147,6 +160,14 @@ const ANNOTATION_CUT_MARK: &str = "… (cut at 4096 bytes; the log has it all)";
 /// Uploads one part (number, bytes) of a multipart upload.
 type PutPart<'a> = dyn Fn(u32, &[u8]) -> Result<UploadedPart, String> + 'a;
 
+/// What a step leaves to do after the job's last one.
+enum Post {
+    /// actions/cache's save, if the job succeeds.
+    Cache(PostSave),
+    /// A JavaScript action's post script.
+    Action(actions::PostAction),
+}
+
 /// An actions/cache step's save, run as its post step.
 struct PostSave {
     name: String,
@@ -164,6 +185,8 @@ pub fn cache_version(paths: &str) -> String {
     h.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The most read of one of a step's own files (GITHUB_ENV and the rest).
+const STEP_FILE_MAX: u64 = 64 << 20;
 /// A step's summary is at most this (GitHub's limit); the job's, stored, too.
 pub const SUMMARY_STEP_MAX: usize = 1 << 20;
 pub const SUMMARY_MAX: usize = 1 << 20;
@@ -203,11 +226,16 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
         added_env: Vec::new(),
         added_path: Vec::new(),
         step_outputs: Map::new(),
+        step_state: Vec::new(),
         stop_token: None,
         summary: String::new(),
         steps_ctx: Map::new(),
         failed: false,
-        post_saves: Vec::new(),
+        posts: Vec::new(),
+        needs: needs.clone(),
+        actions: BTreeMap::new(),
+        frame: None,
+        depth: 0,
         annotations: Vec::new(),
         annotations_made: 0,
         annotations_dropped: 0,
@@ -368,6 +396,9 @@ impl Runner<'_> {
         s.set("secrets", Value::Object(secrets));
         s.set("inputs", self.env.inputs.clone());
         s.set("vars", self.env.vars.clone());
+        if let Some(f) = &self.frame {
+            f.apply(&mut s);
+        }
         s.status = status;
         s
     }
@@ -380,8 +411,13 @@ impl Runner<'_> {
             "temp": self.root.join("tmp").to_string_lossy(),
             "tool_cache": self.root.join("toolcache").to_string_lossy(),
             "environment": "self-hosted",
-            "debug": "",
+            "debug": if self.debugging() { "1" } else { "" },
         })
+    }
+
+    /// ACTIONS_STEP_DEBUG, a secret or a variable set to true: steps' debug messages are in the log.
+    fn debugging(&self) -> bool {
+        self.env.secrets.get("ACTIONS_STEP_DEBUG").is_some_and(|v| v == "true") || self.env.vars["ACTIONS_STEP_DEBUG"] == "true"
     }
 
     fn status(&self) -> Status {
@@ -451,6 +487,10 @@ impl Runner<'_> {
         }
         if let Err(e) = self.setup_dirs() {
             return fail(self, &format!("could not create the job's workspace: {e}"));
+        }
+
+        if let Err(e) = self.fetch_actions(&job.steps, 0) {
+            return fail(self, &e);
         }
 
         // Workflow and job env.
@@ -568,33 +608,7 @@ impl Runner<'_> {
             self.report("in_progress", None);
         }
 
-        // Post steps (actions/cache's save), last first, as GitHub runs them: only if the job succeeded.
-        for p in std::mem::take(&mut self.post_saves).into_iter().rev() {
-            let number = self.steps.len() as u32 + 1;
-            let skip = self.failed || self.cancelled() || timed_out;
-            self.steps.push(StepStatus {
-                number,
-                name: self.log.masker.mask_str(&format!("Post {}", p.name)),
-                status: if skip { "completed" } else { "in_progress" }.into(),
-                conclusion: skip.then(|| "skipped".into()),
-                started_at: (!skip).then(now),
-                completed_at: None,
-            });
-            if skip {
-                continue;
-            }
-            self.report("in_progress", None);
-            self.line(&format!("##[group]Post {}", p.name));
-            if let Err(e) = self.cache_save(&p.key, &p.paths, &p.version, number as usize) {
-                self.line(&format!("##[warning]Failed to save: {e}"));
-            }
-            self.line("##[endgroup]");
-            let last = self.steps.last_mut().expect("pushed");
-            last.status = "completed".into();
-            last.conclusion = Some("success".into());
-            last.completed_at = Some(now());
-            self.report("in_progress", None);
-        }
+        self.run_posts(&base_env, timed_out, deadline);
 
         // Job outputs.
         let mut env_ctx = base_env.clone();
@@ -662,25 +676,36 @@ impl Runner<'_> {
         Outcome { conclusion: conclusion.into(), result: result.into(), outputs }
     }
 
+    /// Make the job's directory, and from here on touch files only as the job's user (act_as):
+    /// what's in there is the job's to change, links included, so the runner follows none of it
+    /// with more than the job's own rights.
     fn setup_dirs(&self) -> std::io::Result<()> {
+        std::fs::create_dir_all(&self.root)?;
+        if let Some(uid) = self.uid {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(0o700))?;
+            exec::give(&self.root, uid, uid)?;
+            exec::act_as(Some(uid))?;
+        }
         for d in ["workspace", "home", "tmp", "files", "toolcache"] {
             std::fs::create_dir_all(self.root.join(d))?;
         }
         std::fs::write(self.root.join("files/event.json"), serde_json::to_vec_pretty(&self.env.github["event"]).unwrap_or_default())?;
-        if self.uid.is_some() {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(0o700))?;
-        }
-        self.own()
+        Ok(())
     }
 
-    /// Where each job has its own user: everything in its directory is that user's, including
-    /// what the runner just put there (the checkout, a restored cache, step files). Before each process.
-    fn own(&self) -> std::io::Result<()> {
-        match self.uid {
-            Some(uid) => crate::exec::give(&self.root, uid, uid),
-            None => Ok(()),
+    /// The dispatch's objects with every file's contents, fetched by the first job that asks: the
+    /// runner's own files, so as itself, not as the job's user.
+    fn objects(&self) -> Result<Arc<crate::git::Store>, String> {
+        let act = |uid| exec::act_as(uid).map_err(|e| e.to_string());
+        if self.uid.is_some() {
+            act(None)?;
         }
+        let full = self.env.store.full(&self.env.sha).map_err(|e| e.to_string());
+        if self.uid.is_some() {
+            act(self.uid)?;
+        }
+        full
     }
 
     fn kill_all(&mut self) {
@@ -691,6 +716,9 @@ impl Runner<'_> {
 
     fn cleanup(&mut self) {
         self.kill_all();
+        if self.uid.is_some() {
+            exec::act_as(None).ok();
+        }
         if std::fs::remove_dir_all(&self.root).is_err() {
             // Read-only files a job made: make them writable and try again.
             let _ = std::process::Command::new("chmod").args(["-R", "u+w"]).arg(&self.root).status();
@@ -730,24 +758,32 @@ impl Runner<'_> {
             ("GITHUB_WORKFLOW_REF".into(), gs("workflow_ref")),
             ("GITHUB_SERVER_URL".into(), gs("server_url")),
             ("GITHUB_API_URL".into(), gs("api_url")),
+            ("GITHUB_GRAPHQL_URL".into(), format!("{}/api/graphql", gs("server_url"))),
+            ("GH_HOST".into(), authority(&gs("server_url")).into()),
             ("GITHUB_JOB".into(), self.job.id.clone()),
             ("GITHUB_ACTION".into(), step_id.map_or_else(|| format!("__run_{number}"), str::to_string)),
             ("GITHUB_WORKSPACE".into(), self.workspace.to_string_lossy().into()),
             ("GITHUB_ENV".into(), files.join("env").to_string_lossy().into()),
             ("GITHUB_OUTPUT".into(), files.join("output").to_string_lossy().into()),
             ("GITHUB_PATH".into(), files.join("path").to_string_lossy().into()),
+            ("GITHUB_STATE".into(), files.join("state").to_string_lossy().into()),
             ("GITHUB_STEP_SUMMARY".into(), files.join("summary").to_string_lossy().into()),
             ("RUNNER_OS".into(), runner_os().into()),
             ("RUNNER_ARCH".into(), runner_arch().into()),
             ("RUNNER_NAME".into(), self.env.cfg.name.clone()),
             ("RUNNER_TEMP".into(), self.root.join("tmp").to_string_lossy().into()),
             ("RUNNER_TOOL_CACHE".into(), self.root.join("toolcache").to_string_lossy().into()),
+            ("AGENT_TOOLSDIRECTORY".into(), self.root.join("toolcache").to_string_lossy().into()),
             ("RUNNER_ENVIRONMENT".into(), "self-hosted".into()),
         ];
         // A step's commits are the run's actor's (githost's commit identity): without these, git in
         // the step's private HOME has no identity, or takes the machine's. A workflow's env wins.
         v.extend(git_identity_env(&gs("actor"), &gs("server_url")));
-        for k in ["USER", "LOGNAME"] {
+        if self.debugging() {
+            v.push(("RUNNER_DEBUG".into(), "1".into()));
+        }
+        // ImageOS: some setup actions pick their downloads by it (the image sets it).
+        for k in ["USER", "LOGNAME", "ImageOS"] {
             if let Ok(u) = std::env::var(k) {
                 v.push((k.into(), u));
             }
@@ -760,14 +796,14 @@ impl Runner<'_> {
         let step_env = self.eval_env(&step.env, scope)?;
         match &step.kind {
             StepKind::Uses { action, with } => {
-                let Some(builtin) = workflow::builtin(action) else {
-                    self.line(&format!("##[group]Run {action}"));
-                    self.line("##[endgroup]");
-                    return Err(format!(
-                        "uses: {action} isn't supported by githost's runner: the built-in actions are actions/checkout, actions/upload-artifact, actions/download-artifact and actions/cache (with actions/cache/restore and actions/cache/save). Replace this step with run: commands that do the same."
-                    ));
-                };
                 let with = expr::eval_deep(&Value::Object(with.clone()), scope).map_err(|e| format!("with: {e}"))?;
+                let builtin = match workflow::builtin(action) {
+                    Some(workflow::Builtin::Checkout) if !self.can_checkout(&with) => None,
+                    b => b,
+                };
+                let Some(builtin) = builtin else {
+                    return self.action(action, number, step, &with, scope, env_ctx, step_env, deadline);
+                };
                 match builtin {
                     workflow::Builtin::Checkout => self.checkout(action, &with)?,
                     workflow::Builtin::Upload => self.upload_artifact(action, number, &with)?,
@@ -781,8 +817,10 @@ impl Runner<'_> {
             }
             StepKind::Run { script, shell, working_directory } => {
                 let script = expr::eval_string(script, scope).map_err(|e| format!("run: {e}"))?;
-                let shell = shell.clone().or_else(|| self.job.defaults.shell.clone()).or_else(|| self.env.workflow.defaults.shell.clone());
-                let wd = working_directory.clone().or_else(|| self.job.defaults.working_directory.clone()).or_else(|| self.env.workflow.defaults.working_directory.clone());
+                // `defaults:` is the workflow's own steps', not an action's.
+                let defaults: &[&workflow::RunDefaults] = if self.frame.is_some() { &[] } else { &[&self.job.defaults, &self.env.workflow.defaults] };
+                let shell = shell.clone().or_else(|| defaults.iter().find_map(|d| d.shell.clone()));
+                let wd = working_directory.clone().or_else(|| defaults.iter().find_map(|d| d.working_directory.clone()));
                 let wd = match wd {
                     Some(w) => {
                         let w = expr::eval_string(&w, scope).map_err(|e| format!("working-directory: {e}"))?;
@@ -796,14 +834,7 @@ impl Runner<'_> {
                 };
                 let file = self.root.join("tmp").join(format!("step-{number}.sh"));
                 std::fs::write(&file, &script).map_err(|e| e.to_string())?;
-                let path_env = std::env::var("PATH").unwrap_or_default();
-                let find = |n: &str| {
-                    std::env::split_paths(&std::ffi::OsString::from(&self.env.cfg.path))
-                        .chain(std::env::split_paths(&std::ffi::OsString::from(&path_env)))
-                        .map(|d| d.join(n))
-                        .find(|p| p.is_file())
-                        .map(|p| p.to_string_lossy().to_string())
-                };
+                let find = |n: &str| self.find(n);
                 let f = file.to_string_lossy().to_string();
                 let (argv, shown): (Vec<String>, String) = match shell.as_deref() {
                     Some("bash") => {
@@ -814,7 +845,21 @@ impl Runner<'_> {
                         let s = find("sh").unwrap_or_else(|| "/bin/sh".into());
                         (vec![s.clone(), "-e".into(), f], format!("{s} -e {{0}}"))
                     }
-                    _ => match find("bash") {
+                    // Any other is a command line with {0} where the script goes, or a program's name.
+                    Some(other) => {
+                        let line = match other {
+                            "python" => "python3 {0}",
+                            "pwsh" | "powershell" => "pwsh -command . '{0}'",
+                            o if o.contains("{0}") => o,
+                            o => return Err(format!("shell: {o} isn't one githost's runner knows: use bash, sh, python, or a command with {{0}} where the script's path goes")),
+                        };
+                        let mut argv: Vec<String> = line.split_whitespace().map(|w| w.replace("{0}", &f)).collect();
+                        // From the job's PATH, so that what a setup action installed is the one used.
+                        let own = self.added_path.iter().map(|d| Path::new(d).join(&argv[0])).find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned());
+                        argv[0] = own.or_else(|| find(&argv[0])).ok_or_else(|| format!("shell: {other}: {} isn't installed on this runner", argv[0]))?;
+                        (argv, line.to_string())
+                    }
+                    None => match find("bash") {
                         Some(b) => (vec![b.clone(), "-e".into(), f], format!("{b} -e {{0}}")),
                         None => (vec!["/bin/sh".into(), "-e".into(), f], "/bin/sh -e {0}".into()),
                     },
@@ -832,18 +877,8 @@ impl Runner<'_> {
                     }
                 }
                 self.line("##[endgroup]");
-                for n in ["env", "output", "path", "summary"] {
-                    std::fs::write(self.root.join("files").join(n), b"").map_err(|e| e.to_string())?;
-                }
-                let mut penv = self.base_process_env(number, step.id.as_deref());
-                let overlay: Vec<(String, String)> = env_ctx.iter().map(|(k, v)| (k.clone(), expr::to_string(v))).chain(step_env.into_iter()).collect();
-                for (k, v) in overlay {
-                    if let Some(e) = penv.iter_mut().find(|e| e.0 == k) {
-                        e.1 = v;
-                    } else {
-                        penv.push((k, v));
-                    }
-                }
+                self.reset_files()?;
+                let penv = self.process_env(number, step.id.as_deref(), env_ctx, step_env);
                 let argv = self.env.cfg.sandbox.wrap(argv, &self.root);
                 let res = self.process(&argv, &wd, &penv, deadline);
                 self.read_files();
@@ -852,9 +887,23 @@ impl Runner<'_> {
         }
     }
 
+    /// A program on the PATH jobs start with, or the runner's own.
+    fn find(&self, name: &str) -> Option<String> {
+        let own = std::env::var("PATH").unwrap_or_default();
+        std::env::split_paths(&self.env.cfg.path).chain(std::env::split_paths(&own)).map(|d| d.join(name)).find(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned())
+    }
+
+    /// Empty files for the next process to write its env, outputs, path, state and summary to.
+    fn reset_files(&self) -> Result<(), String> {
+        for n in ["env", "output", "path", "state", "summary"] {
+            std::fs::write(self.root.join("files").join(n), b"").map_err(|e| format!("could not reset GITHUB_{}: {e}", n.to_uppercase()))?;
+        }
+        Ok(())
+    }
+
     fn read_files(&mut self) {
         let files = self.root.join("files");
-        let read = |n: &str| std::fs::read_to_string(files.join(n)).unwrap_or_default();
+        let read = |n: &str| exec::read_regular(&files.join(n), STEP_FILE_MAX).unwrap_or_default();
         match parse_kv(&read("env")) {
             Ok(kv) => {
                 for (k, v) in kv {
@@ -876,6 +925,10 @@ impl Runner<'_> {
             }
             Err(e) => self.line(&format!("##[error]GITHUB_OUTPUT: {e}")),
         }
+        match parse_kv(&read("state")) {
+            Ok(kv) => self.step_state.extend(kv),
+            Err(e) => self.line(&format!("##[error]GITHUB_STATE: {e}")),
+        }
         for p in read("path").lines().map(str::trim).filter(|l| !l.is_empty()) {
             self.added_path.insert(0, p.to_string());
         }
@@ -895,7 +948,6 @@ impl Runner<'_> {
     fn process(&mut self, argv: &[String], cwd: &Path, env: &[(String, String)], deadline: Instant) -> Result<Proc, String> {
         let remaining = deadline.saturating_duration_since(Instant::now());
         let limits = Limits { cpu_secs: remaining.as_secs().max(1) + 60, ..self.env.cfg.limits };
-        self.own().map_err(|e| format!("could not hand the job's directory to its user: {e}"))?;
         let mut child = exec::spawn(argv, cwd, env, limits, self.uid).map_err(|e| format!("could not start {}: {e}", argv[0]))?;
         self.pgids.push(child.id());
         let (tx, rx) = mpsc::channel::<(usize, Option<Vec<u8>>)>();
@@ -987,6 +1039,9 @@ impl Runner<'_> {
             }
             return;
         }
+        if text.starts_with("##[add-matcher]") || text.starts_with("##[remove-matcher") {
+            return;
+        }
         let Some(rest) = text.trim_start().strip_prefix("::") else {
             self.line(&text);
             return;
@@ -1015,10 +1070,14 @@ impl Runner<'_> {
             "stop-commands" => self.stop_token = Some(data.to_string()),
             "group" => self.line(&format!("##[group]{}", unescape_data(data))),
             "endgroup" => self.line("##[endgroup]"),
-            "error" | "warning" | "notice" | "debug" => {
-                if cmd != "debug" {
-                    self.annotate(cmd, &prop, data);
+            // Shown only when someone turned debugging on (a secret or variable), as on GitHub.
+            "debug" => {
+                if self.debugging() {
+                    self.line(&format!("##[debug]{}", unescape_data(data)));
                 }
+            }
+            "error" | "warning" | "notice" => {
+                self.annotate(cmd, &prop, data);
                 let mut loc = String::new();
                 if let Some(f) = prop("file") {
                     loc = format!("{f}");
@@ -1033,7 +1092,13 @@ impl Runner<'_> {
                 self.line(&format!("##[{cmd}]{loc}{}", unescape_data(data)));
             }
             "set-env" | "add-path" => self.line(&format!("##[error]The `{cmd}` command is disabled. Use $GITHUB_ENV or $GITHUB_PATH files instead.")),
-            "save-state" | "echo" => {}
+            "save-state" => {
+                if let Some(n) = prop("name") {
+                    self.step_state.push((n, unescape_data(data)));
+                }
+            }
+            // Problem matchers aren't applied yet; the command isn't output.
+            "echo" | "add-matcher" | "remove-matcher" => {}
             _ => self.line(&text),
         }
     }
@@ -1336,7 +1401,7 @@ impl Runner<'_> {
             if exact {
                 self.line(&format!("Cache hit occurred on the primary key {key}, not saving cache."));
             } else {
-                self.post_saves.push(PostSave { name: name.to_string(), key, paths, version });
+                self.posts.push(Post::Cache(PostSave { name: name.to_string(), key, paths, version }));
             }
         }
         Ok(())
@@ -1441,33 +1506,44 @@ impl Runner<'_> {
         Ok(())
     }
 
+    /// Whether the built-in checkout does what `with` asks: this repository at the run's commit.
+    /// Anything more (another repository or ref, submodules, LFS, part of the tree, another
+    /// credential) is for the real actions/checkout.
+    fn can_checkout(&self, with: &Value) -> bool {
+        let g = &self.env.github;
+        let s = |k: &str| Self::with_str(with, k);
+        let on = |k: &str| s(k).is_some_and(|v| !v.eq_ignore_ascii_case("false"));
+        let this_ref = |r: &str| ["sha", "ref", "ref_name", "head_ref"].iter().any(|k| expr::to_string(&g[*k]) == r) || format!("refs/heads/{r}") == expr::to_string(&g["ref"]);
+        s("repository").is_none_or(|r| r.eq_ignore_ascii_case(&self.env.repo))
+            && s("ref").is_none_or(|r| this_ref(&r))
+            && s("token").is_none_or(|t| self.token.as_deref() == Some(t.as_str()))
+            && !["submodules", "lfs", "sparse-checkout", "filter", "ssh-key", "fetch-tags", "github-server-url"].iter().any(|k| on(k))
+    }
+
+    /// What the real actions/checkout leaves in .git/config: `origin`, the branch following it,
+    /// and the job's token for git to send to githost, unless persist-credentials is false.
+    fn git_config(&mut self, git: &Path, with: &Value) -> std::io::Result<()> {
+        let server = expr::to_string(&self.env.github["server_url"]);
+        let mut c = format!("[remote \"origin\"]\n\turl = {server}/{}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n", self.env.repo);
+        if let Some(b) = &self.env.branch {
+            c.push_str(&format!("[branch \"{}\"]\n\tremote = origin\n\tmerge = refs/heads/{b}\n", b.replace('"', "\\\"")));
+            let tracking = git.join("refs/remotes/origin").join(b);
+            std::fs::create_dir_all(tracking.parent().unwrap_or(git))?;
+            std::fs::write(tracking, format!("{}\n", self.env.sha))?;
+        }
+        if let Some(t) = self.token.clone().filter(|_| Self::with_bool(with, "persist-credentials", true)) {
+            let basic = base64(format!("x-access-token:{t}").as_bytes());
+            self.log.masker.add(&basic);
+            c.push_str(&format!("[http \"{server}/\"]\n\textraheader = AUTHORIZATION: basic {basic}\n"));
+        }
+        use std::io::Write;
+        std::fs::OpenOptions::new().append(true).open(git.join("config"))?.write_all(c.as_bytes())
+    }
+
     fn checkout(&mut self, action: &str, with: &Value) -> Result<(), String> {
         self.line(&format!("##[group]Run {action} (githost builtin)"));
         let w = |k: &str| with.get(k).filter(|v| !v.is_null());
-        let repo = &self.env.repo;
-        if let Some(r) = w("repository") {
-            let r = expr::to_string(r);
-            if !r.is_empty() && !r.eq_ignore_ascii_case(repo) {
-                self.line("##[endgroup]");
-                return Err(format!("actions/checkout: repository: {r} isn't supported; githost's builtin checks out this repository ({repo}) only"));
-            }
-        }
-        if let Some(r) = w("ref") {
-            let r = expr::to_string(r);
-            let g = &self.env.github;
-            let same = r.is_empty()
-                || [g["sha"].clone(), g["ref"].clone(), g["ref_name"].clone(), g["head_ref"].clone()].iter().any(|v| expr::to_string(v) == r)
-                || format!("refs/heads/{r}") == expr::to_string(&g["ref"]);
-            if !same {
-                self.line("##[endgroup]");
-                return Err(format!("actions/checkout: ref: {r} isn't supported; githost's builtin checks out the commit the run is for ({})", self.env.sha));
-            }
-        }
-        for k in with.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default() {
-            if !matches!(k.as_str(), "repository" | "ref" | "path" | "fetch-depth") {
-                self.line(&format!("with.{k}: ignored by githost's builtin checkout"));
-            }
-        }
+        let repo = self.env.repo.clone();
         let rel = w("path").map(expr::to_string).unwrap_or_default();
         if rel.split('/').any(|p| p == "..") {
             self.line("##[endgroup]");
@@ -1487,16 +1563,20 @@ impl Runner<'_> {
         let depth = w("fetch-depth").map(expr::to_number).filter(|n| n.is_finite() && *n >= 0.0).map(|n| n as u32).unwrap_or(1);
         let t = Instant::now();
         let result = if depth == 1 {
-            self.env.store.full(&self.env.sha).and_then(|s| s.checkout(&self.env.sha, &dest, self.env.branch.as_deref()))
+            self.objects().and_then(|s| s.checkout(&self.env.sha, &dest, self.env.branch.as_deref()).map_err(|e| e.to_string()))
         } else {
             // A different depth (0 = all history): fetch it for this job.
             let dir = self.root.join("objects");
             self.line(&format!("Fetching {} with fetch-depth {depth}", self.env.sha));
-            crate::git::fetch(&self.env.gw.git_base(repo), self.env.gw.secret(), &[self.env.sha], depth, &dir)
+            crate::git::fetch(&self.env.gw.git_base(&repo), self.env.gw.secret(), &[self.env.sha], depth, &dir)
                 .and_then(|s| s.checkout(&self.env.sha, &dest, self.env.branch.as_deref()))
+                .map_err(|e| e.to_string())
         };
+        let result = result.and_then(|files| self.git_config(&dest.join(".git"), with).map(|()| files).map_err(|e| e.to_string()));
         match result {
             Ok(files) => {
+                self.step_outputs.insert("commit".into(), json!(self.env.sha.to_string()));
+                self.step_outputs.insert("ref".into(), self.env.github["ref"].clone());
                 self.line(&format!("Checked out {} ({files} files) into {} in {} ms", self.env.sha, dest.display(), t.elapsed().as_millis()));
                 self.line("##[endgroup]");
                 Ok(())
@@ -1507,6 +1587,16 @@ impl Runner<'_> {
             }
         }
     }
+}
+
+fn base64(b: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    b.chunks(3)
+        .flat_map(|c| {
+            let n = c.iter().fold(0u32, |n, &x| n << 8 | x as u32) << (8 * (3 - c.len()));
+            (0..4).map(move |i| if i > c.len() { '=' } else { A[(n >> (18 - 6 * i) & 63) as usize] as char })
+        })
+        .collect()
 }
 
 fn exit_code(st: std::process::ExitStatus) -> i32 {
@@ -1522,6 +1612,24 @@ pub fn runner_arch() -> &'static str {
     if cfg!(target_arch = "aarch64") { "ARM64" } else { "X64" }
 }
 
+/// A URL's `host[:port]`.
+fn authority(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    authority.rsplit_once('@').map_or(authority, |(_, h)| h)
+}
+
+/// `GH_ENTERPRISE_TOKEN` for a step that gives gh a token as a workflow on GitHub does. gh sends
+/// `GH_TOKEN` and `GITHUB_TOKEN` to github.com alone, and takes any other host's from this. None
+/// where the step sets one itself, or points gh at another host: its token isn't that host's to have.
+fn gh_enterprise_token(env: &[(String, String)], host: &str) -> Option<(String, String)> {
+    let get = |k: &str| env.iter().find(|e| e.0 == k).map(|e| e.1.as_str()).filter(|v| !v.is_empty());
+    if get("GH_HOST") != Some(host) || env.iter().any(|e| e.0 == "GH_ENTERPRISE_TOKEN" || e.0 == "GITHUB_ENTERPRISE_TOKEN") {
+        return None;
+    }
+    get("GH_TOKEN").or_else(|| get("GITHUB_TOKEN")).map(|t| ("GH_ENTERPRISE_TOKEN".into(), t.into()))
+}
+
 /// `GIT_AUTHOR_*` and `GIT_COMMITTER_*` for `actor`: its login, and `<login>@noreply.<host>`
 /// (apps/gateway/src/accounts/git-identity.ts, without the id the runner isn't told) under the
 /// server's hostname. None without an actor.
@@ -1529,9 +1637,7 @@ fn git_identity_env(actor: &str, server_url: &str) -> Vec<(String, String)> {
     if actor.is_empty() {
         return Vec::new();
     }
-    let rest = server_url.split_once("://").map_or(server_url, |(_, r)| r);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let authority = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let authority = authority(server_url);
     let host = if let Some(v6) = authority.strip_prefix('[') {
         v6.split(']').next().unwrap_or("")
     } else {
@@ -1560,6 +1666,21 @@ mod tests {
         assert_eq!(git_identity_env("acme/rev", "http://127.0.0.1:8787")[1].1, "acme.rev@noreply.127.0.0.1");
         assert_eq!(git_identity_env("bo", "")[1].1, "bo@noreply.localhost");
         assert!(git_identity_env("", "https://git.example.com").is_empty());
+    }
+
+    #[test]
+    fn gh_gets_the_steps_token_for_this_host_only() {
+        let t = |vars: &[(&str, &str)]| {
+            let env: Vec<(String, String)> = vars.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect();
+            gh_enterprise_token(&env, "git.example.com").map(|e| e.1)
+        };
+        let here = ("GH_HOST", "git.example.com");
+        assert_eq!(t(&[here, ("GH_TOKEN", "a"), ("GITHUB_TOKEN", "b")]).as_deref(), Some("a"));
+        assert_eq!(t(&[here, ("GH_TOKEN", ""), ("GITHUB_TOKEN", "b")]).as_deref(), Some("b"));
+        assert_eq!(t(&[here]), None);
+        assert_eq!(t(&[here, ("GH_TOKEN", "a"), ("GH_ENTERPRISE_TOKEN", "c")]), None);
+        assert_eq!(t(&[("GH_HOST", "github.com"), ("GH_TOKEN", "a")]), None);
+        assert_eq!(authority("https://u@Git.example.com:8443/x?y"), "Git.example.com:8443");
     }
 
     #[test]

@@ -1,0 +1,6 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "scripts": { "test": "node --test" },
+  "dependencies": { "is-odd": "3.0.1" }
+}
