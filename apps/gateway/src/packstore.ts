@@ -98,10 +98,18 @@ export function readPack(
  * sent chunked in pieces of ~8 KB) otherwise cross every later hop one piece at a time, and
  * each hop pays per piece: under CPU contention that, not the bytes, set the time. A stream
  * that isn't a byte stream (a decompressed body) passes through as it is.
+ *
+ * `first`, when given, is the size of the first slice, sent as soon as it has all come: the
+ * engine's protocol lines before a pack (engineStream), which git should have before the engine
+ * has counted. workerd hands a fetch's body to JS in pieces of about 4 KiB, and a stream passed
+ * on one piece at a time moved 3 MB/s where 1 MiB slices moved 67 MB/s (miniflare, 2026-12-15;
+ * the dogfood's fetches crawled at 111 KB/s each with the engine far ahead).
  */
 export function sliced(
   body: ReadableStream<Uint8Array>,
+  first?: number | undefined,
 ): ReadableStream<Uint8Array> {
+  let next = first !== undefined && first > 0 ? first : SLICE;
   let reader: ReadableStreamBYOBReader;
   try {
     reader = body.getReader({ mode: "byob" });
@@ -111,9 +119,11 @@ export function sliced(
   return new ReadableStream<Uint8Array>(
     {
       async pull(c) {
+        const size = next;
+        next = SLICE;
         const { value, done } = await reader.readAtLeast(
-          SLICE,
-          new Uint8Array(SLICE),
+          size,
+          new Uint8Array(size),
         );
         if (value !== undefined && value.byteLength > 0) c.enqueue(value);
         if (done) c.close();

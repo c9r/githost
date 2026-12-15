@@ -17,6 +17,7 @@ import {
   MAX_STREAM_BYTES,
   MAX_STREAM_PACKS,
   readPack,
+  sliced,
 } from "./packstore";
 import {
   type AccessAlso,
@@ -473,7 +474,9 @@ export async function receivePack(
   // A declared length is enforced by the runtime, so only a chunked body needs the counting
   // cap (a JS transform on every chunk). git sends a large push chunked, so it is
   // counted here, locally as in production (acceptance:serve has nothing in front of workerd).
-  const raw = requestBody(req);
+  // Sliced (packstore.ts): the cap and the stall watch below each step once per MiB, not once
+  // per piece git sends.
+  const raw = sliced(requestBody(req));
   const cap =
     req.headers.get("content-length") === null
       ? capped(raw, MAX_REQUEST_BODY, "push")
@@ -1035,7 +1038,9 @@ export function engineStream(
   max: number,
   progress: boolean,
 ): ReadableStream<Uint8Array> {
-  const reader = body.getReader();
+  // In 1 MiB slices after the protocol lines (packstore.ts sliced): one step of this loop per
+  // piece workerd hands over, about 4 KiB, held every engine-built fetch to a few MB/s.
+  const reader = sliced(body, headBytes).getReader();
   let head = headBytes;
   let started = false;
   return new ReadableStream<Uint8Array>(
