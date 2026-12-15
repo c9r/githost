@@ -1161,7 +1161,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         "waiting on author",
       );
       // The author answers in words: it's the reviewers' turn again, even with changes requested.
-      await new Promise((res) => setTimeout(res, 5));
+      // No pause between turns: each is stamped after the one before (pulls/turns.ts).
       await ok("POST", api(`/issues/${n}/comments`), {
         auth: bearer(alice),
         body: { body: "the name is right; see the spec" },
@@ -1172,7 +1172,6 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         { kind: "reviewers", logins: [walt.name] },
         "author replied",
       );
-      await new Promise((res) => setTimeout(res, 5));
       await ok("POST", api(`/issues/${n}/comments`), {
         auth: bearer(walt),
         body: { body: "fair" },
