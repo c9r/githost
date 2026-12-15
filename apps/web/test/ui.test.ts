@@ -8,7 +8,7 @@
 // locations); without either they skip. UI_TEST_AXE_OFF=rule,rule turns named axe rules off.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { createRequire, stripTypeScriptTypes } from "node:module";
+import { createRequire } from "node:module";
 import type { Miniflare } from "miniflare";
 import type * as Playwright from "playwright-core";
 import { tmpdir } from "node:os";
@@ -17,13 +17,11 @@ import { after, before, describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import type { Browser, BrowserContext } from "playwright-core";
-import { mint } from "@githost/auth/credential";
-import type * as Credential from "@githost/auth/credential";
-import { CREDENTIAL_FIXTURES } from "@githost/auth/fixtures/credential";
 import type * as Service from "@githost/auth/service";
 import { makeKeys } from "../../../config/keys.ts";
 import { MOVED, docsHref, movedTo } from "../src/lib/docs/sections.ts";
 import { startWorkers } from "../../../scripts/workers.ts";
+import { SESSION, TOKEN, mockAuth } from "./mock/auth-worker.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -94,7 +92,14 @@ function findChrome() {
 }
 
 const PAGES: readonly (readonly [path: string, heading: string])[] = [
-  ["/signin", "Sign in"],
+  // Signed in, as every page here is visited: the sign-in page says so instead.
+  ["/signin", "already signed in"],
+  ["/join?provider=github&login=grace&as=grace%40example.com", "Welcome to"],
+  ["/join/claim?code=not-the-code", "Claim this instance"],
+  ["/join/link?for=grace", "Sign in as grace"],
+  ["/connect?req=r1", "Connect"],
+  ["/connect?error=invalid_client", "Can't connect this app"],
+  ["/settings/connections", "Connections"],
   ["/", "Home"],
   ["/repos", "Repositories"],
   ["/pulls", "Pull requests"],
@@ -145,33 +150,6 @@ let browser: Browser | undefined;
 let browserError = "no Chrome found (set CHROME_PATH)";
 
 const state = join(tmpdir(), `githost-web-test-${process.pid}`);
-/** One Worker as scripts/workers.ts takes it. */
-type WorkerOptions = Exclude<
-  Parameters<typeof startWorkers>[0]["workers"][number],
-  { dir: string }
->;
-
-/** auth's verify answer for the test's session, from auth's fixtures, as ada. */
-function verified(): Credential.Verified {
-  const f = Object.values(CREDENTIAL_FIXTURES).find(
-    (x) =>
-      x.route === "/verify" &&
-      x.caller.kind === "raw" &&
-      x.caller.token === "session",
-  );
-  if (f === undefined || f.answer === null || !("principal" in f.answer))
-    throw new Error("auth's fixtures have no session verify");
-  return {
-    ...f.answer,
-    seal: "v2.seal",
-    principal: { ...f.answer.principal, login: "ada" },
-    viewer: { siteAdmin: true },
-  };
-}
-
-/** The test's session cookie: a session token for the fixture's account, which mock/auth.ts verifies. */
-const SESSION = mint("s", 101);
-
 /** sign-in info with joining closed: no provider. */
 const SIGN_IN: Service.SignInInfo = {
   name: "githost",
@@ -181,35 +159,6 @@ const SIGN_IN: Service.SignInInfo = {
   plans: null,
   billing: false,
 };
-
-/**
- * test/mock's stand-in for auth as a Worker (mock/auth.ts), its types stripped, named like auth so
- * web's AuthService and AccountDomain bindings reach it.
- */
-function mockAuth(): WorkerOptions {
-  return {
-    config: {
-      name: "githost-auth",
-      compatibilityDate: "2026-12-01",
-      env: {
-        VERIFIED: { type: "text", value: JSON.stringify(verified()) },
-        SIGN_IN: { type: "text", value: JSON.stringify(SIGN_IN) },
-      },
-      exports: { AccountDomain: { type: "durable-object", storage: "sqlite" } },
-      manifest: {
-        mainModule: "auth.ts",
-        modules: {
-          "auth.ts": {
-            type: "esm",
-            contents: stripTypeScriptTypes(
-              readFileSync(join(here, "mock", "auth.ts"), "utf8"),
-            ),
-          },
-        },
-      },
-    },
-  };
-}
 // Backstop: however the run ends, its persisted state goes (after() does it in order first).
 process.on("exit", () => {
   try {
@@ -233,7 +182,7 @@ before(async () => {
   server = await startWorkers({
     workers: [
       { dir: app, text: { SERVICE_KEYS: makeKeys().service.web ?? "" } },
-      mockAuth(),
+      mockAuth(SIGN_IN),
     ],
     port: 0,
     persist: join(state, "workers"),
@@ -401,8 +350,7 @@ void describe("server rendering", () => {
     }
   });
 
-  void test("a bad token is refused, a good one sets an HttpOnly session cookie", async (t) => {
-    if (await skipPending(t, "/signin")) return;
+  void test("a bad token is refused, a good one sets an HttpOnly session cookie", async () => {
     const form = (token: string) => new URLSearchParams({ name: "ada", token });
     const headers = {
       origin: base,
@@ -418,27 +366,95 @@ void describe("server rendering", () => {
     assert.match(await bad.text(), /don&#39;t match|don't match/);
     const ok = await fetch(`${base}/signin?next=/reviews`, {
       method: "POST",
-      body: form("secret"),
+      body: form(TOKEN),
       headers,
       redirect: "manual",
     });
     assert.equal(ok.status, 303);
     assert.equal(ok.headers.get("location"), "/reviews");
+    const cookie = ok.headers.get("set-cookie") ?? "";
+    assert.ok(cookie.startsWith(`githost_session=${SESSION};`), cookie);
+    assert.match(cookie, /HttpOnly/i);
+  });
+
+  void test("connecting an app: its name is text, the answer goes back to it, an expired request starts again", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const page = await fetch(`${base}/connect?req=r1`, { headers: { cookie } });
+    assert.equal(page.status, 200);
     assert.match(
-      ok.headers.get("set-cookie") ?? "",
-      /githost_session=s-ada;.*HttpOnly/i,
+      page.headers.get("content-security-policy") ?? "",
+      /form-action 'self' https:\/\/app\.example/,
+    );
+    const html = await page.text();
+    assert.match(html, /&lt;b&gt;Notes&lt;\/b&gt; app/);
+    assert.doesNotMatch(html, /<b>Notes<\/b>/);
+    assert.match(html, /From <code[^>]*>app\.example<\/code>/);
+    for (const [action, location] of [
+      ["approve", "https://app.example/callback?code=c1"],
+      ["decline", "https://app.example/callback?error=access_denied"],
+    ] as const) {
+      const res = await fetch(`${base}/connect?req=r1`, {
+        method: "POST",
+        body: new URLSearchParams({ req: "r1", action }),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+      assert.equal(res.status, 303, action);
+      assert.equal(res.headers.get("location"), location, action);
+    }
+    const expired = await fetch(`${base}/connect?req=expired`, {
+      headers: { cookie },
+    });
+    assert.equal(expired.status, 410);
+    assert.match(
+      await expired.text(),
+      /This request expired\. Start connecting again from the app\./,
     );
   });
 
-  void test("sign-in never redirects off-site", async (t) => {
-    if (await skipPending(t, "/signin")) return;
+  void test("Settings → Connections lists the connected apps and ends one after a confirmation", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const html = await (
+      await fetch(`${base}/settings/connections`, { headers: { cookie } })
+    ).text();
+    assert.match(html, /Notes app/);
+    assert.match(html, /From app\.example, returning to app\.example/);
+    assert.match(html, /Not used yet/);
+    const confirm = await (
+      await fetch(`${base}/settings/connections?confirm=revoke&id=c1`, {
+        headers: { cookie },
+      })
+    ).text();
+    assert.match(confirm, /End the connection to Notes app\?/);
+    const end = await fetch(`${base}/settings/connections`, {
+      method: "POST",
+      body: new URLSearchParams({ action: "revoke", id: "c1" }),
+      headers: {
+        cookie,
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      redirect: "manual",
+    });
+    assert.equal(end.status, 303);
+    assert.match(
+      end.headers.get("location") ?? "",
+      /done=The\+connection\+is\+ended/,
+    );
+  });
+
+  void test("sign-in never redirects off-site", async () => {
     const headers = {
       origin: base,
       "content-type": "application/x-www-form-urlencoded",
     };
     const res = await fetch(`${base}/signin?next=//evil.example/`, {
       method: "POST",
-      body: new URLSearchParams({ name: "ada", token: "secret" }),
+      body: new URLSearchParams({ name: "ada", token: TOKEN }),
       headers,
       redirect: "manual",
     });

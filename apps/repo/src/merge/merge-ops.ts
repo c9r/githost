@@ -648,6 +648,7 @@ export {
   attemptDue,
   attemptQueued,
   mergeBox,
+  allowedMethods,
   pullVal,
   sweep,
   opened,

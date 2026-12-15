@@ -7,6 +7,7 @@ import {
   type ResourcesOf,
   LOCAL_ORIGIN,
 } from "../../config/resources.ts";
+import { apiMaxSubrequests } from "./src/routes.ts";
 
 export const resources: ResourcesOf = (mode) => ({
   ...NONE,
@@ -18,5 +19,7 @@ export const resources: ResourcesOf = (mode) => ({
   // IMAGE_PROXY_KEYS: api signs image-proxy URLs in what it renders; web alone verifies
   // (design/secrets.md).
   secrets: ["SERVICE_KEYS", "ACCEPTANCE_TOKEN", "IMAGE_PROXY_KEYS"],
+  // Its route table's largest bound (src/routes.ts).
+  subrequests: apiMaxSubrequests(),
   vars: { ...VERIFY_VARS, PUBLIC_ORIGIN: LOCAL_ORIGIN },
 });

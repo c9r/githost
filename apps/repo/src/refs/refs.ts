@@ -56,6 +56,8 @@ interface RefWrite {
   /** The session its writer gave: a push's option, or the seal's. A claim, where the act's isn't. */
   readonly session: string | null;
   readonly chain: readonly Repo.AccountId[];
+  /** Who, by name as their seal said: the acceptance log's `agent`. Absent: no one by name. */
+  readonly login?: string | null | undefined;
 }
 
 /**
@@ -72,6 +74,15 @@ type RefLogQuery =
     };
 
 /** What replaced a kept tip: any update that wasn't a fast-forward, a deletion, or a restore. */
+/** One entry of the acceptance interface's log (GET /log?format=acceptance streams an array of them). */
+interface AcceptanceLogEntry {
+  /** Who made it: an acceptance agent's bare name, anyone else's login, "" for no one. */
+  readonly agent: string;
+  readonly ref: string;
+  readonly old: string;
+  readonly new: string;
+}
+
 type KeptReason = "force_push" | "deletion" | "restore";
 
 /**
@@ -136,6 +147,7 @@ function isRefName(name: string): boolean {
 }
 
 export type {
+  AcceptanceLogEntry,
   RefVal as Val,
   RefCommand as Command,
   RefResult as Result,

@@ -13,6 +13,7 @@ import type * as Account from "./account.ts";
 import * as Agents from "../agents/agents.ts";
 import * as AccountClient from "./account-client.ts";
 import * as AccountSql from "./account-sql.ts";
+import * as ConnectorSql from "../connector/connector-sql.ts";
 import { MAX_BIO, MAX_NAME } from "./account.ts";
 import { validAcceptanceLogin, validAccountLogin } from "./names.ts";
 
@@ -335,6 +336,27 @@ function setProfile(
   return context.entity;
 }
 
+/**
+ * End this account: revoked or retired, with every connection it gave an OAuth client and the tokens
+ * those issued, in one transaction. verify and the token endpoint already refuse an ended account
+ * at read time; this makes the end durable, so nothing that later reopens the account (a restore)
+ * brings a client's connection back with it. The tree's POST /revoke and /retire come through here.
+ */
+function endAccount(
+  context: Account.Context,
+  end: { readonly revokedAt: number } | { readonly retiredAt: number },
+  now: number,
+): Account.Val {
+  context.entity = context.storage.transactionSync(() => {
+    ConnectorSql.revokeAll(context.sql, now);
+    return AccountSql.update(context.sql, {
+      accountId: context.entity.accountId,
+      ...end,
+    });
+  });
+  return context.entity;
+}
+
 /** PUT /site-admin's body. */
 function parseSiteAdminBody(body: unknown): Account.SiteAdmin {
   const siteAdmin = isRecord(body) ? body["siteAdmin"] : undefined;
@@ -395,6 +417,7 @@ async function putSiteAdmin(
 
 export {
   constructExternal,
+  endAccount,
   isPersonOwner,
   isRecord,
   isSelf,

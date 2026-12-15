@@ -203,6 +203,22 @@ function dropForgotten(sql: SqlStorage, forgotten: readonly string[]): void {
     );
 }
 
+/** Whether a purge has deleted every object stored under the repository's prefix. */
+function selectPurged(sql: SqlStorage): boolean {
+  return (
+    sql
+      .exec("SELECT 1 FROM pack_work WHERE name = 'purge' AND cursor = 'done'")
+      .toArray().length > 0
+  );
+}
+
+/** A purge's objects are all deleted. */
+function markPurged(sql: SqlStorage): void {
+  sql.exec(
+    "INSERT OR REPLACE INTO pack_work (name, due_at, cursor) VALUES ('purge', NULL, 'done')",
+  );
+}
+
 export type {
   PackCut as Cut,
   PackDef as Def,
@@ -218,4 +234,6 @@ export {
   takeReceive,
   selectForget,
   dropForgotten,
+  selectPurged,
+  markPurged,
 };

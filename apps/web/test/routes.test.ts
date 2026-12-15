@@ -6,6 +6,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { RESERVED as reserved } from "@githost/auth/names";
+import { PUBLIC_PATTERNS, PUBLIC_ROUTES } from "@githost/auth/routes";
+import { pendingPage } from "../src/lib/pending-pages.ts";
+import { routePattern } from "./gateway-pages.ts";
 
 const web = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pages = join(web, "src/pages");
@@ -67,4 +70,47 @@ void test("the pages auth redirects to are reserved logins: /join and /connect",
 
 void test("the built-in acceptance org isn't reserved away (its repositories live at /acceptance/<name>)", () => {
   assert.ok(!reserved.has("acceptance"));
+});
+
+/** Every page's route pattern, from src/pages. */
+function pagePatterns(dir = pages): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory()
+      ? pagePatterns(join(dir, e.name))
+      : /\.(astro|ts)$/.test(e.name)
+        ? [routePattern(join(dir, e.name))]
+        : [],
+  );
+}
+
+/** Pages auth sends a browser to that web doesn't have yet. May only shrink. */
+const NOT_YET = new Set<string>([]);
+
+void test("every page auth redirects a browser to is web's, and is served (but pending areas)", () => {
+  const have = new Set(pagePatterns());
+  const targets = new Set(PUBLIC_ROUTES.flatMap((r) => r.redirects));
+  for (const t of targets) {
+    assert.ok(
+      !PUBLIC_PATTERNS.some((p) =>
+        p.endsWith("*") ? t.startsWith(p.slice(0, -1)) : t === p,
+      ),
+      `${t} is under auth's own routes, where web's page can't be reached`,
+    );
+    if (NOT_YET.has(t)) {
+      assert.ok(!have.has(t), `${t} is a page now: take it off NOT_YET`);
+      continue;
+    }
+    assert.ok(have.has(t), `auth redirects to ${t}, which web has no page for`);
+  }
+  // The sign-in pages are served: a browser auth sends there must not land on a 404.
+  for (const t of [
+    "/signin",
+    "/join",
+    "/join/refused",
+    "/join/claim",
+    "/join/link",
+  ]) {
+    assert.ok(targets.has(t), `auth no longer redirects to ${t}`);
+    assert.ok(!pendingPage(t), `${t} is pending`);
+  }
 });
