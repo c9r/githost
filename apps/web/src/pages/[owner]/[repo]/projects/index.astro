@@ -75,7 +75,8 @@ const madeListed = made !== null && projects.some((p) => p.status_path === made)
       {projects.map((p) => <ProjectRow repo={name} base={base} project={p} />)}
     </ul>}
     {error !== null && projects.length === 0 && <Flash variant="danger" title="Not started." focus>{error}</Flash>}
-    {projects.length === 0 && (
+    {/* Just started and not listed yet: the line above says so; "No projects yet" would contradict it. */}
+    {projects.length === 0 && (made === null || madeListed) && (
       <Blankslate icon="table" title="No projects yet" level={2}>
         A project is a folder with a <code>STATUS.md</code> that says where its work stands. Write one in any folder, the top one included, and it appears here with who's working in it{canStart ? ", or name one here" : ""}.
         {canStart && <StartProject slot="action" short={short} folders={[]} base={base} values={values} />}

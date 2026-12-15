@@ -4357,6 +4357,35 @@ try {
         blank.status === 200 && !blank.html.includes("Start project"),
         "an empty repository offers a form that can't work",
       );
+      // An issue in the new project needs no setup: New issue files it as an issue file, and the
+      // project's issues/ folder comes in the same commit.
+      let listed = false;
+      for (let i = 0; i < 40 && !listed; i++) {
+        listed = (await wb.get(page)).html.includes(
+          'href="/acceptance/starts/projects/field-notes"',
+        );
+        if (!listed) await new Promise((ok) => setTimeout(ok, 250));
+      }
+      expect(listed, "the started project never listed");
+      const fresh = await wb.get(
+        "/acceptance/starts/issues/new?project=field-notes",
+      );
+      expect(
+        fresh.status === 200 && fresh.html.includes("?kind=file"),
+        "New issue doesn't file an issue file in a repository with a project",
+      );
+      const filed = await wb.post("/acceptance/starts/issues/new?kind=file", {
+        title: "Walk the north ridge",
+        project: "field-notes",
+        body: "## Done when\n\n- the ridge is walked",
+      });
+      expect(
+        filed.status === 303 &&
+          (filed.location ?? "").startsWith(
+            "/acceptance/starts/issues/field-notes/issues/",
+          ),
+        `file an issue with no issues folder yet: ${filed.status} ${filed.location}`,
+      );
     },
   );
 
