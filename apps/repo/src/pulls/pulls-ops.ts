@@ -2449,7 +2449,7 @@ function pullAllowances(
         : !write
           ? refused(
               "Only people with write access to the base branch can approve or request changes.",
-              "You can still comment.",
+              null,
             )
           : ALLOWED,
     dismiss: write
