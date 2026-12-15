@@ -1,4 +1,5 @@
 import type { R2UploadedPart, SqlStorage } from "@cloudflare/workers-types";
+import { CI_UPLOAD_MS } from "../repo/uploads";
 import type { Json } from "../json";
 // The dependency cache (actions/cache): the runner's door, the Repo DO's ops, and GitHub's
 // caches API.
@@ -708,6 +709,12 @@ export async function cacheInternal(
     };
     if (c.evicted.length > 0) await env.packs.delete(c.evicted);
     const up = await env.packs.createMultipartUpload(c.key);
+    // Owned by the repository until done or abort; aborted past CI_UPLOAD_MS (repo/uploads.ts).
+    await ci("uploadOwn", {
+      key: c.key,
+      uploadId: up.uploadId,
+      until: Date.now() + CI_UPLOAD_MS,
+    });
     return json(
       {
         cacheId: c.id,
@@ -783,7 +790,7 @@ export async function cacheInternal(
     const upload = env.packs.resumeMultipartUpload(up.key, up.uploadId);
     if (rest[1] === "abort") {
       await upload.abort().catch(() => {});
-      return out(await ci("cacheAbort", { id, jobId }));
+      return out(await ci("cacheAbort", { id, jobId, uploadId: up.uploadId }));
     }
     const parts = v.parts;
     if (
@@ -796,7 +803,12 @@ export async function cacheInternal(
         `parts must be 1..${up.maxParts} of [{partNumber, etag}]`,
       );
     const obj = await upload.complete(parts);
-    const r = await ci("cacheDone", { id, jobId, size: obj.size });
+    const r = await ci("cacheDone", {
+      id,
+      jobId,
+      size: obj.size,
+      uploadId: up.uploadId,
+    });
     if (isErr(r)) {
       await env.packs.delete(up.key);
       return out(r);
