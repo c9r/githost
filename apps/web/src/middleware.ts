@@ -15,33 +15,25 @@ import {
   importImageProxyRing,
 } from "./lib/image-proxy/sign";
 
-export const SESSION_COOKIE = "githost_session";
-/** Over https, the session cookie's name (gateway src/auth/credentials.ts): Secure, Path=/, no Domain. */
-export const HOST_SESSION_COOKIE = "__Host-githost_session";
-export const sessionCookieName = (https: boolean) =>
-  https ? HOST_SESSION_COOKIE : SESSION_COOKIE;
-/** Forget the session cookie, under either name. */
-export function deleteSessionCookie(
-  cookies: {
-    delete(name: string, o: { path: string; secure?: boolean }): void;
-  },
-  https: boolean,
-): void {
-  cookies.delete(SESSION_COOKIE, { path: "/" });
-  if (https) cookies.delete(HOST_SESSION_COOKIE, { path: "/", secure: true });
-}
-// The sign-in pages, including a new person choosing a username and the first-admin claim, and the
-// status pages a page rewrites to (a signed-out page of a private repository renders /404).
-const PUBLIC = new Set([
-  "/404",
-  "/429",
-  "/500",
+import {
+  HOST_SESSION_COOKIE,
+  SESSION_COOKIE,
+  deleteSessionCookie,
+} from "./lib/session-cookie";
+// The sign-in pages (auth's own /signin/* endpoints redirect to them), including a new person
+// choosing a username and the first-admin claim, and the status pages a page rewrites to (a
+// signed-out page of a private repository renders /404).
+const SIGN_IN_PAGES = [
   "/signin",
-  "/signin/username",
-  "/signin/refused",
-  "/signin/claim",
-  "/signin/link",
-]);
+  "/join",
+  "/join/refused",
+  "/join/claim",
+  "/join/link",
+];
+const PUBLIC = new Set(["/404", "/429", "/500", ...SIGN_IN_PAGES]);
+// Public pages that still ask who's there: signed in, the sign-in pages say so (and the claim is
+// made signed in), and a 404 keeps its header. Not /429 or /500: asking could fail the same way.
+const ASKS_WHO = new Set(["/404", ...SIGN_IN_PAGES]);
 
 /** First path segments that are pages of their own, never an owner (lib/nav.ts). */
 const TOP = new Set<string>(TOP_LEVEL);
@@ -172,11 +164,10 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     );
 
   // Who it's for: the session cookie, opaque here, verified by auth on the Account it names (one
-  // call), or charged to the address when it doesn't verify (lib/services/identity.ts). A page
-  // that rewrites to /404 keeps its header: signed in, the 404 knows who you are. Only /404: on
-  // /429 or /500 asking who you are could fail the same way again.
+  // call), or charged to the address when it doesn't verify (lib/services/identity.ts). Of the
+  // public pages, only ASKS_WHO's ask.
   let seal: string | null = null;
-  if (session !== null && (!isPublic || path === "/404")) {
+  if (session !== null && (!isPublic || ASKS_WHO.has(path))) {
     const env = await boundEnv();
     const id = await identify(
       { cookie: session, ip, method: ctx.request.method, rid },
@@ -213,7 +204,10 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       );
     }
   }
-  ctx.locals.services = services(boundEnv, seal, rid, budget);
+  ctx.locals.services = services(boundEnv, seal, rid, budget, {
+    key: addressKey(ip),
+    over,
+  });
   // A page still written against the gateway's API isn't served yet (lib/pending-pages.ts).
   if (pendingPage(ctx.routePattern)) {
     const res = await status("/404");

@@ -757,9 +757,9 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     path: "/signin/claim",
     shed: "credential",
     subrequests: 3,
-    redirects: ["/join/claim", "/settings/instance"],
+    redirects: ["/join/claim", "/settings/instance/sign-in"],
     summary:
-      "The first administrator's claim, from web's claim page, signed in, with the claim code typed (`code`) or proven at the start (`intent=claim`'s sealed cookie): the session at its account (1), the claim in signin's settings (1), the account's PUT /site-admin (1). Redirects to /settings/instance, or back to /join/claim?error=<code>. The same person's claim again finishes one that stopped.",
+      "The first administrator's claim, from web's claim page, signed in, with the claim code typed (`code`) or proven at the start (`intent=claim`'s sealed cookie): the session at its account (1), the claim in signin's settings (1), the account's PUT /site-admin (1). Redirects to /settings/instance/sign-in?claimed=1, or back to /join/claim?error=<code>. The same person's claim again finishes one that stopped.",
   },
   {
     method: "POST",
