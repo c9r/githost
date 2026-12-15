@@ -424,9 +424,16 @@ await check(
       [...s.values()].reduce((a, b) => a + b, 0);
     const show = (s: Map<string, number>) =>
       JSON.stringify(Object.fromEntries(s));
-    const agent = await admin<Agent>("POST", "/acceptance/agents", {
-      name: `flat-${process.pid}`,
-    });
+    // The requests take turns over several agents, so no one credential passes its burst limit (a
+    // 10-second bucket of its own, packages/lib/src/shed.ts).
+    const agents: Agent[] = [];
+    for (let i = 0; i < 16; i++)
+      agents.push(
+        await admin<Agent>("POST", "/acceptance/agents", {
+          name: `flat-${process.pid}-${i}`,
+        }),
+      );
+    let turn = 0;
     const CONCURRENCY = 32;
     const pool = new http.Agent({ keepAlive: true, maxSockets: CONCURRENCY });
     // GET /api/v3/user: the agent's Account DO answers it.
@@ -438,7 +445,9 @@ await check(
               host: "127.0.0.1",
               port: PORT,
               path: "/api/v3/user",
-              headers: { authorization: `Bearer ${agent.token}` },
+              headers: {
+                authorization: `Bearer ${agents[turn++ % agents.length]!.token}`,
+              },
               agent: pool,
             },
             (r) => {

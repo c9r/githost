@@ -23,7 +23,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { claimFirstAdmin, signInByLink } from "../tests/signin/claim.ts";
+import { claimFirstAdminSession, signInByLink } from "../tests/signin/claim.ts";
 const BASE = process.env.BASE!,
   WORK = process.argv[2]!;
 /** The team's org, where atlas and orbit live, and their REST paths. */
@@ -34,6 +34,10 @@ const AT = `/api/v3/repos/${ORG}/atlas`,
 interface Who {
   name: string;
   token: string;
+}
+/** The first administrator, and the session they signed in to (none when SEED_ADMIN_TOKEN named them). */
+interface FirstAdmin extends Who {
+  session: string | null;
 }
 /** `v`, or a loud failure naming what the host didn't give us. */
 function must<T>(v: T | undefined, what: string): T {
@@ -161,15 +165,15 @@ const ago = (m: number) => new Date(T0 - (m + SHIFT) * 60_000).toISOString();
  * the setup's ADMIN_CLAIM code. Or, given SEED_ADMIN_TOKEN, an administrator already claimed
  * (login SEED_ADMIN, "ines" by default).
  */
-async function firstAdmin(): Promise<Who> {
+async function firstAdmin(): Promise<FirstAdmin> {
   const name = process.env.SEED_ADMIN ?? "ines";
   const given = process.env.SEED_ADMIN_TOKEN ?? "";
-  if (given !== "") return { name, token: given };
+  if (given !== "") return { name, token: given, session: null };
   const code = must(
     process.env.ADMIN_CLAIM,
     "ADMIN_CLAIM (or SEED_ADMIN_TOKEN)",
   );
-  return { name, token: await claimFirstAdmin(BASE, code, name) };
+  return { name, ...(await claimFirstAdminSession(BASE, code, name)) };
 }
 /**
  * A person, made by the administrator, and a full token to act as them. Only the account itself
@@ -1996,6 +2000,7 @@ writeFileSync(
     {
       human: human.name,
       token: human.token,
+      session: human.session,
       reviews: byTopic,
       issues: {
         diacritics: i1.number,
