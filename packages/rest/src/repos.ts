@@ -135,7 +135,27 @@ export async function createOrgRepo(
 ): Promise<RepoFound> {
   signedIn(deps);
   const org = await orgNamed(deps, login);
+  if (
+    org.login.toLowerCase() === ACCEPTANCE_ORG &&
+    visibilityOf(b) === "public"
+  )
+    throw invalid("acceptance repositories are always private");
   return await createUnder(deps, create, org.id, b);
+}
+
+/** The acceptance interface's org: its repositories are always private, as on main. */
+const ACCEPTANCE_ORG = "acceptance";
+
+/**
+ * The visibility a create asks for: `visibility`, else `private`, else private. GitHub defaults to
+ * public; githost defaults to private, as main did, so a client that says nothing publishes nothing.
+ */
+function visibilityOf(b: Body): "public" | "private" {
+  const priv = flag(b, "private");
+  return (
+    oneOf(b, "visibility", ["public", "private"] as const) ??
+    (priv === false ? "public" : "private")
+  );
 }
 
 /** A create under `ownerId` from GitHub's body, and the new repository as GitHub answers it. */
@@ -154,10 +174,7 @@ async function createUnder(
     "team_id",
   ])
     if (b[k] !== undefined) throw invalid(k + " isn't supported yet");
-  const priv = flag(b, "private");
-  const visibility =
-    oneOf(b, "visibility", ["public", "private"] as const) ??
-    (priv === true ? "private" : priv === false ? "public" : "public");
+  const visibility = visibilityOf(b);
   const created = await create({
     owner: { id: ownerId },
     name,
