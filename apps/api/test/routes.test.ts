@@ -658,6 +658,12 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/actions/jobs/7/logs",
     undefined,
   ],
+  [
+    "GET",
+    R_ + "/actions/jobs/:job_id/summary",
+    PIN_ + "/actions/jobs/7/summary",
+    undefined,
+  ],
   ["GET", R_ + "/actions/jobs/:job_id", PIN_ + "/actions/jobs/7", undefined],
   ["GET", R_ + "/actions/workflows", PIN_ + "/actions/workflows", undefined],
   [
@@ -3133,6 +3139,7 @@ describe("each route's subrequest bound", () => {
       ),
     ).toEqual({
       "GET /actions/jobs/:job_id/logs": 3 + 2,
+      "GET /actions/jobs/:job_id/summary": 3 + 2,
       "GET /actions/jobs/:job_id": 3 + Ci.BOUNDS.getJob,
       "GET /actions/workflows": 3 + Actions.BOUNDS.listWorkflows,
       "GET /actions/workflows/:workflow_id": 3 + Actions.BOUNDS.getWorkflow,

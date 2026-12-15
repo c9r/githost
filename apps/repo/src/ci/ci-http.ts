@@ -627,6 +627,12 @@ async function routeCi(
       );
       return new Response(null, { status: 204 });
     }
+    case "GET /ci/jobs/:id(\\d+)/summary": {
+      await allows(access, "actions:read");
+      return json(
+        CiArtifactsOps.summaryPlan(access, Parse.numberParam(params, "id")),
+      );
+    }
     case "GET /ci/jobs/:id(\\d+)/log/plan": {
       await allows(access, "actions:read");
       return json(

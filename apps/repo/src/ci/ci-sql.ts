@@ -119,6 +119,7 @@ type CheckRow = {
   readonly logParts: number;
   readonly workflowName: string | null;
   readonly runEvent: string | null;
+  readonly summaryBytes: number | null;
 };
 
 const CHECK_COLUMNS =
@@ -130,7 +131,8 @@ const CHECK_COLUMNS =
   "c.output_title AS outputTitle, c.output_summary AS outputSummary, c.output_text AS outputText, " +
   "c.annotations AS annotations, c.annotations_dropped AS annotationsDropped, c.version AS version, " +
   "c.created_at AS createdAt, c.updated_at AS updatedAt, c.log_bytes AS logBytes, c.log_at AS logAt, " +
-  "c.log_gone_at AS logGoneAt, c.log_parts AS logParts, w.name AS workflowName, r.event AS runEvent";
+  "c.log_gone_at AS logGoneAt, c.log_parts AS logParts, w.name AS workflowName, r.event AS runEvent, " +
+  "(SELECT s.bytes FROM ci_summaries s WHERE s.job_id = c.check_id) AS summaryBytes";
 
 /** A job's run and workflow, for its workflowName and runEvent (null for an app's check run). */
 const CHECK_RUN_JOIN =
@@ -186,7 +188,7 @@ function fromCheckRow(
     logParts: r.logParts,
     workflowName: r.workflowName,
     runEvent: r.runEvent,
-    summaryBytes: null,
+    summaryBytes: r.summaryBytes,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
   };

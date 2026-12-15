@@ -1118,6 +1118,17 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
           : CiOps.getJobLogsLive(call, b, c, jobId),
       );
     }
+    // What a job wrote to its step summary: …/actions/jobs/:id/summary.
+    if (
+      tail.length === 4 &&
+      tail[0] === "actions" &&
+      tail[1] === "jobs" &&
+      tail[2] !== undefined &&
+      tail[3] === "summary"
+    ) {
+      const jobId = tail[2];
+      return await get(() => CiOps.getJobSummary(call, b, c, jobId));
+    }
     // A run's logs, its latest attempt's or one attempt's: …/runs/:id[/attempts/:n]/logs.
     if (
       (tail.length === 4 || tail.length === 6) &&
