@@ -381,6 +381,23 @@ export function codeReads(d: CodeReadDeps) {
         })),
       };
     },
+    /**
+     * A pull request's changed files from the merge base of its base and head, with highlighting
+     * tokens: compare's, which builds them all (at most 300) on its first page. One subrequest.
+     */
+    pullFiles: async (r: string, q: { base: string; head: string }) => {
+      const out = await json(
+        d,
+        r,
+        "compare",
+        given({ base: q.base, head: q.head, page: 1, perPage: 1, hl: true }),
+      );
+      return {
+        files: out.files ?? [],
+        total: out.totalFiles ?? out.files?.length ?? 0,
+        truncated: out.filesTruncated,
+      };
+    },
     /** Blame, each commit with the account its author's email names (the directory, one batch). */
     blame: async (
       r: string,

@@ -28,6 +28,8 @@ const CEILING: readonly string[] = [
   "recent-repos",
   "cross-repo-titles",
   "milestone-search",
+  "pull-suggestions",
+  "pending-comments",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
@@ -44,7 +46,7 @@ function used(): Set<string> {
   const ids = new Set<string>();
   for (const f of sources(SRC)) {
     if (f.endsWith(join("lib", "gaps.ts"))) continue;
-    for (const m of readFileSync(f, "utf8").matchAll(/\bgap\(\s*"([^"]+)"/g))
+    for (const m of readFileSync(f, "utf8").matchAll(/\bgap(?:<[^(]*?>)?\(\s*"([^"]+)"/g))
       ids.add(m[1]!);
   }
   return ids;

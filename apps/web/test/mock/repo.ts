@@ -211,9 +211,20 @@ function code(action: string, p: Record<string, unknown>): Response {
         totalCommits: 2,
         page: Number(p.page ?? 1),
         commits: commits.slice(0, 2).reverse(),
-        files: [],
+        files: [
+          {
+            path: "src/parse.ts",
+            oldPath: null,
+            status: "modified",
+            additions: 2,
+            deletions: 1,
+            binary: false,
+            patch:
+              '@@ -1,2 +1,3 @@\n export function parse(s) {\n-  return s.split(",");\n+  // Commas inside quotes stay in their field.\n+  return fields(s);\n',
+          },
+        ],
         filesTruncated: false,
-        totalFiles: 0,
+        totalFiles: 1,
       });
     case "history":
       return answered({ commits: commits.slice(0, 1), next: null, scanned: 3 });
@@ -684,6 +695,93 @@ export class RepoDomain {
               },
             ]
           : [],
+      });
+    }
+    // A line comment posted on a pull: comment 72.
+    if (
+      request.method === "POST" &&
+      /^\/pulls\/\d+\/comments$/.test(url.pathname)
+    )
+      return json({ commentId: 72 }, 201);
+    // A pull's page read: its reviews (ada's approval), one thread with a line comment by builder-1,
+    // and no pending review.
+    const pullPaged = /^\/pulls\/(\d+)\/page$/.exec(url.pathname)?.[1];
+    if (pullPaged !== undefined) {
+      const p = pulls.find((x) => x.number === Number(pullPaged));
+      if (p === undefined)
+        return json({ type: "not-found", message: "Not Found" }, 404);
+      const yes = { allowed: true, reason: null, hint: null };
+      const line = {
+        repoId: 7,
+        commentId: 71,
+        pull: p.number,
+        reviewId: null,
+        author: { accountId: BUILDER, ownerId: ADA },
+        authorRelation: "MEMBER",
+        body: "Quotes inside quotes are doubled, as RFC 4180 says.",
+        path: "src/parse.ts",
+        line: 2,
+        side: "RIGHT",
+        startLine: null,
+        startSide: null,
+        commitOid: p.head.oid,
+        originalCommitOid: p.head.oid,
+        originalLine: 2,
+        diffHunk: "@@ -1,2 +1,3 @@",
+        inReplyTo: null,
+        reactions: { total: 0, counts: NO_REACTIONS },
+        version: "1",
+        createdAt: now - H,
+        updatedAt: null,
+      };
+      return json({
+        pull: p,
+        viewer: {
+          account: ADA,
+          role: "admin",
+          can: {
+            comment: yes,
+            edit: yes,
+            close: yes,
+            triage: yes,
+            lock: yes,
+            react: yes,
+          },
+          reactions: [],
+          pull: { review: yes, approve: yes, dismiss: yes, resolve: yes },
+        },
+        timeline: { total: 0, head: [], middle: null, tailFrom: 0, tail: [] },
+        reviews: [
+          {
+            repoId: 7,
+            reviewId: 61,
+            pull: p.number,
+            author: { accountId: ADA, ownerId: null },
+            authorRelation: "OWNER",
+            state: "COMMENTED",
+            body: "",
+            commitOid: p.head.oid,
+            submittedAt: now - H,
+            delegatedBy: [],
+            version: "1",
+          },
+        ],
+        threads: {
+          items: [
+            {
+              threadId: 71,
+              pull: p.number,
+              path: "src/parse.ts",
+              resolved: null,
+              outdated: false,
+              comments: [line],
+            },
+          ],
+          next: null,
+        },
+        pending: null,
+        labels: { items: [BUG, DOCS], total: 2 },
+        milestones: { items: milestones, total: 1 },
       });
     }
     // An issue's page read: issue 5 with one comment and a label event; a pull's number says isPull.
