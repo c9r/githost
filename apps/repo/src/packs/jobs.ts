@@ -5,14 +5,10 @@
 // consumes (jobs-queue.ts) and hands to the repository's RepoDomain, POST /packs/jobs/:job_id
 // (jobs-routes.ts), under repo's own service claim.
 
+import { JOB_DEADLINE_MS } from "@githost/engine/contract";
+
 /** The service claim repo's consumer sends a report under: repo's own, for this purpose only. */
 const PACK_JOBS = { iss: ["repo"], purpose: "pack-jobs" } as const;
-
-/**
- * A job not reported by then is refused at its swap (packs/swap, scheduled at it), and its output,
- * if one comes later, is garbage: the engine reports a lost job never, and a late one finds it ended.
- */
-const JOB_DEADLINE_MS = 30 * 60_000;
 
 /**
  * packs/repack: a merge is due (repackPlan). May be dropped: the next pack insert sets the mark
