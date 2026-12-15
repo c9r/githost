@@ -716,7 +716,8 @@ const NARROWING: readonly {
 const CONSUMERS: readonly Consumer[] = [
   {
     queue: "githost-wake",
-    maxBatchSize: 3,
+    // 2 × 5 = 10 of auth's 16: 3 would be 15, with no room for a call more.
+    maxBatchSize: 2,
     subrequestsPerMessage: 5,
     summary:
       "A wake: the agent's Account judges; where its tree doesn't settle it, a writer's repository's Tenant says the agent's own role there (once, only with a writer), or one author's Account is asked, and the agent judges again; then RunnerQueue gets the wake. A took: the agent's Account, once.",
