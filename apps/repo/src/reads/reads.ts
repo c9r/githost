@@ -126,6 +126,8 @@ interface SourcesBody {
   /** Reviews only (null otherwise): whose, and which state. */
   readonly filter: Reviews.Query["filter"] | null;
   readonly state: Reviews.Query["state"] | null;
+  /** Search only (null otherwise): the words a repository's name contains. */
+  readonly q: string | null;
   /** ≤ 16; past MAX_CHILD_SOURCES the child splits. */
   readonly sources: readonly SourceRef[];
 }
