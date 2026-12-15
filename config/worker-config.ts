@@ -191,6 +191,9 @@ export function workerConfig(
               : {}),
           }),
         ),
+        ...(own.crons ?? []).map((c) =>
+          triggers.scheduled({ schedule: c.schedule }),
+        ),
       ],
       // The most subrequests its routes and consumers declare (resources.ts `subrequests`).
       limits:

@@ -25,7 +25,7 @@ import * as CredentialClient from "../credential/credential-client.ts";
 import type * as Service from "../service/service.ts";
 import { signService } from "../sign.ts";
 import { Conflict, reads } from "@githost/directory/d1";
-import { createAccount } from "@githost/directory/accounts";
+import { createAccount, takeJoinClaim } from "@githost/directory/accounts";
 import { accountsByIds } from "@githost/directory/read";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import { HttpError } from "@githost/lib/http-error";
@@ -611,8 +611,11 @@ async function construct(
 
 /**
  * POST /signin/join: a new person's chosen login. The order is the directory's claim, the identity
- * (with the invitation used), then the account: a join that stopped after the identity is finished
- * by the next attempt, which finds the identity linked and makes the account it names.
+ * (with the invitation used), then the account. A join that stopped after the identity is finished
+ * by the next attempt, which finds the identity linked and makes the account it names. One that
+ * stopped after the claim is taken over by the next join of the same identity: the claim carries
+ * the identity's join key (signin's `joins`), and the next join presents it (takeJoinClaim). A
+ * claim nobody comes back for is freed by the sweep (signin-sweep.ts) after JOIN_WINDOW_MS.
  */
 async function join(access: FlowAccess, request: Request): Promise<Response> {
   const { env, now } = access;
@@ -640,7 +643,13 @@ async function join(access: FlowAccess, request: Request): Promise<Response> {
   const name = external.name.slice(0, 200);
 
   const claiming = (await claimInProgress(access, request)) !== undefined;
-  const admission = await SignInOps.admit(signin, external, claiming);
+  const { admission, joinKey } = await SignInOps.beginJoin(
+    signin,
+    external,
+    claiming,
+    randomToken(),
+    now,
+  );
   if (admission.linked !== undefined) {
     // A join that got as far as the identity (a double submit, or one that stopped): finish it.
     const accounts = await accountsByIds(directory.reads, [admission.linked]);
@@ -660,12 +669,17 @@ async function join(access: FlowAccess, request: Request): Promise<Response> {
 
   let accountId: number;
   try {
-    accountId = (await createAccount(directory, { login, type: "User" }, now))
-      .id;
+    accountId = (
+      await createAccount(directory, { login, type: "User", joinKey }, now)
+    ).id;
   } catch (error) {
-    if (error instanceof Conflict)
+    if (!(error instanceof Conflict)) throw error;
+    // Taken, unless by this identity's own join that stopped after the claim: that one's key is
+    // this join's, and taking it over clears the key so the sweep can't free it under us.
+    const mine = await takeJoinClaim(directory, login, joinKey);
+    if (mine === undefined || mine.type !== "User")
       return redirect(joinUrl(external, login, "taken"));
-    throw error;
+    accountId = mine.id;
   }
   const linked = await SignInOps.joinIdentity(
     signin,
@@ -674,7 +688,8 @@ async function join(access: FlowAccess, request: Request): Promise<Response> {
     admission.invite,
     now,
   );
-  // The identity became someone else's meanwhile; the login just claimed stays unused.
+  // The identity became someone else's meanwhile. The login just claimed keeps its key, and the
+  // sweep frees it once the join is a day old.
   if (linked !== null) return redirect(errorPage("signin", "linked"), [done]);
   await construct(access, { accountId, login, type: "User", name });
   return await signedIn(access, accountId, pending.next, done);

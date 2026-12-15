@@ -6,6 +6,10 @@ import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import * as Credential from "../../src/credential/credential.ts";
+import { createAccount } from "@githost/directory/accounts";
+import { reads } from "@githost/directory/d1";
+import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
+import { JOIN_WINDOW_MS, sweepJoins } from "../../src/signin/signin-sweep.ts";
 import { fixtureCode } from "../fake-github.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
 import { SERVICE_FIXTURES } from "../fixtures/service.ts";
@@ -389,5 +393,117 @@ describe("claiming the first administrator", () => {
       expect(claimed.location).toBe("/settings/instance");
     }
     expect(await isAdmin(ACCOUNTS.person)).toBe(true);
+  });
+});
+
+/** The directory as auth writes it. */
+const directoryWriter = () => ({
+  reads: reads(env.directory),
+  expected: DIRECTORY_MIGRATIONS.length,
+});
+
+/** A join that claimed `login` with `key` and stopped there, as a crash would leave it. */
+async function stoppedJoin(
+  subject: number,
+  login: string,
+  key: string,
+  at: number,
+): Promise<number> {
+  await seed(
+    "INSERT INTO joins (provider, issuer, subject, join_key, created_at) " +
+      "VALUES ('github', 'https://github.com', ?, ?, ?)",
+    String(subject),
+    key,
+    at,
+  );
+  return (
+    await createAccount(directoryWriter(), {
+      login,
+      type: "User",
+      joinKey: key,
+    })
+  ).id;
+}
+
+describe("a join that stopped after claiming its login", () => {
+  beforeEach(async () => {
+    await makeWorld(SERVICE_FIXTURES.identities);
+    await seed("INSERT INTO settings (key, value) VALUES ('join', '\"open\"')");
+  });
+
+  it("is taken over by the same identity's next join, and by no one else's", async () => {
+    const someone = newcomer();
+    const claimed = await stoppedJoin(
+      someone.id,
+      someone.login,
+      "key-" + someone.login,
+      Date.now(),
+    );
+
+    const stranger = newcomer();
+    const other = new Jar();
+    await signIn(
+      other,
+      fixtureCode(stranger.id, stranger.login, stranger.email),
+    );
+    const taken = await browse(other, "POST", "/signin/join", {
+      login: someone.login,
+    });
+    expect(new URL(taken.location, ORIGIN).searchParams.get("error")).toBe(
+      "taken",
+    );
+
+    const jar = new Jar();
+    await signIn(jar, fixtureCode(someone.id, someone.login, someone.email));
+    const joined = await browse(jar, "POST", "/signin/join", {
+      login: someone.login,
+    });
+    expect(joined).toEqual({ status: 303, location: "/dashboard" });
+    expect(await sessionWorks(jar)).toBe(true);
+    const row = await env.signin
+      .prepare("SELECT account_id FROM identities WHERE subject = ?")
+      .bind(String(someone.id))
+      .first<{ account_id: number }>();
+    expect(row?.account_id).toBe(claimed);
+    const left = await env.signin
+      .prepare("SELECT count(*) AS n FROM joins WHERE subject = ?")
+      .bind(String(someone.id))
+      .first<{ n: number }>();
+    expect(left?.n).toBe(0);
+  });
+
+  it("is freed by the sweep a day on, while a recent one is kept", async () => {
+    const now = Date.now();
+    const gone = newcomer();
+    const kept = newcomer();
+    await stoppedJoin(
+      gone.id,
+      gone.login,
+      "key-" + gone.login,
+      now - JOIN_WINDOW_MS - 1,
+    );
+    const keptId = await stoppedJoin(
+      kept.id,
+      kept.login,
+      "key-" + kept.login,
+      now - 60_000,
+    );
+
+    const freed = await sweepJoins(env, now);
+    expect(freed).toHaveLength(1);
+    const logins = await env.directory
+      .prepare("SELECT login FROM accounts WHERE login IN (?, ?)")
+      .bind(gone.login, kept.login)
+      .all<{ login: string }>();
+    expect(logins.results.map((r) => r.login)).toEqual([kept.login]);
+    expect(freed).not.toContain(keptId);
+
+    // The freed login is anyone's again.
+    const jar = new Jar();
+    await signIn(jar, fixtureCode(gone.id + 1_000, gone.login + "y", null));
+    const joined = await browse(jar, "POST", "/signin/join", {
+      login: gone.login,
+    });
+    expect(joined.location).toBe("/dashboard");
   });
 });
