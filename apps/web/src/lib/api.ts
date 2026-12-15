@@ -1739,8 +1739,10 @@ export function api(
      * Past its cap `complete` is false, and the entries it didn't reach are absent: each last
      * changed before `before`.
      */
-    treeCommits: (r: string, q: { ref?: string | undefined; path?: string | undefined }) =>
-      call<TreeCommits>("GET", `${repo(r)}/tree/commits`, q),
+    treeCommits: (
+      r: string,
+      q: { ref?: string | undefined; path?: string | undefined },
+    ) => call<TreeCommits>("GET", `${repo(r)}/tree/commits`, q),
     /** The directory's README, or null when it has none. */
     readme: (
       r: string,
@@ -1818,9 +1820,14 @@ export function api(
         "GET",
         `${repo(r)}/conversations/${seg(`file:${path}`)}`,
       ),
-    /** Comment on an issue file: a commit as the caller, beside it. */
-    /** `reach`: how each mentioned agent hears it (lib/reach.ts), when the form chose; else the server's defaults. */
-    commentOnFile: (r: string, path: string, markdown: string, reach: Record<string, "now" | "send"> = {}) =>
+    /** Comment on an issue file: a commit as the caller, beside it. `reach`: how each mentioned agent
+     *  hears it (lib/reach.ts), when the form chose; else the server's defaults. */
+    commentOnFile: (
+      r: string,
+      path: string,
+      markdown: string,
+      reach: Record<string, "now" | "send"> = {},
+    ) =>
       call<{ entry: string; commit: { sha: string } | null }>(
         "POST",
         `${repo(r)}/conversations/${seg(`file:${path}`)}/entries`,

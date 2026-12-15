@@ -639,7 +639,12 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
         ...q,
       }),
     /** `reach`: how each mentioned agent hears it (lib/reach.ts), when the form chose; else the server's defaults. */
-    issueComment: (r: string, i: number | string, body: string, reach: Record<string, "now" | "send"> = {}) =>
+    issueComment: (
+      r: string,
+      i: number | string,
+      body: string,
+      reach: Record<string, "now" | "send"> = {},
+    ) =>
       call<IssueComment>(
         "POST",
         `${repo(r)}/issues/${n(i)}/comments`,
