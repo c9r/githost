@@ -64,7 +64,7 @@ if (Astro.request.method === "POST" && canDelete) {
     try {
       await deleteRepository(services, found.repoId);
       // Restorable by its owner for 90 days; the page that restores it is to come (gap repo-restore).
-      return Astro.redirect(`${reposPath()}?${new URLSearchParams({ done: gap("repo-restore", `${fullName} is deleted. Its name stays held for 90 days.`) })}`, 303);
+      return Astro.redirect(`${reposPath()}?${new URLSearchParams({ done: gap("repo-restore", `${fullName} is deleted. For 90 days it can be restored and its name stays taken.`) })}`, 303);
     } catch (e) {
       if (!(e instanceof HttpError) || (e.status >= 500 && e.status !== 503)) throw e;
       const why =
@@ -148,7 +148,7 @@ const url = cloneUrl(repo.url, Astro.url.origin);
                 <div class="set-row-main">
                   <p class="set-row-h">Delete this repository</p>
                   <p class="set-row-d">
-                    {deletable ? "Its branches, tags, pull requests, issues and runs go with it. Its name stays held for 90 days, then it's removed for good." : "Acceptance repositories can't be deleted: the host's acceptance tests use them."}
+                    {deletable ? `Deleting removes ${fullName} for everyone at once. For 90 days it can be restored and its name stays taken; after that it's gone for good.` : "Acceptance repositories can't be deleted: the host's acceptance tests use them."}
                   </p>
                 </div>
                 {deletable && confirm !== "delete" && (
@@ -157,7 +157,7 @@ const url = cloneUrl(repo.url, Astro.url.origin);
               </div>
               {deletable && confirm === "delete" && (
                 <Confirm id="delete" title={`Delete ${fullName}?`} action={here} value="delete" confirm="Delete this repository" cancel={`${here}#danger`}>
-                  This deletes {fullName}, its branches, tags, pull requests, issues and runs. Clones elsewhere keep their copies. Its name stays held for 90 days.
+                  This deletes {fullName}, its branches, tags, pull requests, issues and runs. Clones elsewhere keep their copies. For 90 days it can be restored and its name stays taken; after that it's gone for good.
                   <Fragment slot="fields">
                     <div class="field">
                       <label for="verify">To confirm, type <strong class="mono">{fullName}</strong></label>

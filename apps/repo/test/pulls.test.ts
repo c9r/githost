@@ -1,6 +1,7 @@
 // The pulls aspect's ops and storage over real DO SQL: opening (shared numbers), reviews and the
 // decision, stale approvals on a push, pending reviews, threads, waiting-on, merging, and undo.
 import { describe, expect, it } from "vitest";
+import migration0006 from "../migrations/pulls/0006-verdicts.sql";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
@@ -694,6 +695,215 @@ describe("pulls: threads and merging", () => {
     expect(out.fresh).toBe(true);
     expect(out.pull?.mergeable).toBe("conflicting");
     expect(out.pull?.waitingOn.kind).toBe("author");
+  });
+});
+
+describe("pulls: each reviewer's standing review", () => {
+  it("keeps each reviewer's latest verdict over later comments, reads a dismissal, and caps with a true count", async () => {
+    const other = acting(OTHER, "write");
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const approval = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "APPROVE" },
+        T0 + 1,
+      );
+      // A later remark doesn't hide the approval.
+      PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "COMMENT", body: "One more thought." },
+        T0 + 2,
+      );
+      const remark = PullsOps.submitReview(
+        access,
+        other,
+        n,
+        { event: "COMMENT", body: "Looking." },
+        T0 + 3,
+      );
+      const first = PullsOps.readPullPage(access, owner, n, {}).verdicts;
+      const changes = PullsOps.submitReview(
+        access,
+        other,
+        n,
+        { event: "REQUEST_CHANGES", body: "Not yet." },
+        T0 + 4,
+      );
+      PullsOps.dismissReview(
+        access,
+        owner,
+        n,
+        approval.reviewId,
+        "Stale.",
+        T0 + 5,
+      );
+      const later = PullsOps.readPullPage(access, owner, n, {}).verdicts;
+      const capped = PullsSql.selectReviewerVerdicts(
+        access.context.sql,
+        1001,
+        n,
+        1,
+      );
+      const states = (v: Pulls.Verdicts) =>
+        v.items.map((r) => [r.reviewId, r.state]);
+      return {
+        approval: approval.reviewId,
+        remark: remark.reviewId,
+        changes: changes.reviewId,
+        first: states(first),
+        firstTotal: first.total,
+        later: states(later),
+        capped: states(capped),
+        cappedTotal: capped.total,
+      };
+    });
+    expect(out.first).toEqual([
+      [out.remark, "COMMENTED"],
+      [out.approval, "APPROVED"],
+    ]);
+    expect(out.firstTotal).toBe(2);
+    expect(out.later).toEqual([
+      [out.changes, "CHANGES_REQUESTED"],
+      [out.approval, "DISMISSED"],
+    ]);
+    expect(out.capped).toEqual([[out.changes, "CHANGES_REQUESTED"]]);
+    expect(out.cappedTotal).toBe(2);
+  });
+});
+
+describe("pulls: verdicts given before migration 6", () => {
+  it("backfills each reviewer's standing review from the reviews already there", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const other = acting(OTHER, "write");
+      const approval = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "APPROVE" },
+        T0 + 1,
+      );
+      PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "COMMENT", body: "Also." },
+        T0 + 2,
+      );
+      const remark = PullsOps.submitReview(
+        access,
+        other,
+        n,
+        { event: "COMMENT", body: "Hm." },
+        T0 + 3,
+      );
+      const { sql } = access.context;
+      // As a pull stood before the migration: reviews, and no verdict rows.
+      sql.exec("DELETE FROM review_verdicts");
+      const backfill = migration0006.slice(
+        migration0006.indexOf("INSERT INTO review_verdicts"),
+      );
+      sql.exec(backfill);
+      const v = PullsSql.selectReviewerVerdicts(sql, 1001, n, 10);
+      return {
+        approval: approval.reviewId,
+        remark: remark.reviewId,
+        got: v.items.map((r) => [r.reviewId, r.state]),
+        total: v.total,
+      };
+    });
+    expect(out.got).toEqual([
+      [out.remark, "COMMENTED"],
+      [out.approval, "APPROVED"],
+    ]);
+    expect(out.total).toBe(2);
+  });
+});
+
+describe("pulls: a line comment on the head it was read at", () => {
+  it("refuses a comment read at another head, and a review's comment on another commit", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const onHead = PullsOps.commentOnLine(
+        access,
+        owner,
+        n,
+        { path: "a.ts", line: 2, body: "Here.", commitOid: B },
+        T0 + 1,
+      );
+      const stale = thrown(() =>
+        PullsOps.commentOnLine(
+          access,
+          owner,
+          n,
+          { path: "a.ts", line: 2, body: "There.", commitOid: C },
+          T0 + 2,
+        ),
+      ).status;
+      // A reply sits where its parent does, whatever head it names.
+      const reply = PullsOps.commentOnLine(
+        access,
+        owner,
+        n,
+        {
+          path: "",
+          line: 1,
+          body: "Agreed.",
+          commitOid: C,
+          inReplyTo: onHead.commentId,
+        },
+        T0 + 3,
+      );
+      const mixed = thrown(() =>
+        PullsOps.submitReview(
+          access,
+          owner,
+          n,
+          {
+            event: "COMMENT",
+            comments: [{ path: "a.ts", line: 3, body: "Hm.", commitOid: C }],
+          },
+          T0 + 4,
+        ),
+      ).status;
+      return {
+        onHead: onHead.commitOid,
+        stale,
+        reply: reply.commitOid,
+        mixed,
+      };
+    });
+    expect(out.onHead).toBe(B);
+    expect(out.stale).toBe(409);
+    expect(out.reply).toBe(B);
+    expect(out.mixed).toBe(422);
+  });
+});
+
+describe("pulls: a pull's sessions", () => {
+  it("reads only the newest sessions, oldest of them first, however many rows there are", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const { sql } = access.context;
+      for (let i = 0; i < 25; i++)
+        sql
+          .exec(
+            "INSERT INTO pull_sessions (number, session_id, agent_id, attached_at) VALUES (?, ?, ?, ?) RETURNING number",
+            n,
+            "s" + String(i).padStart(2, "0"),
+            AGENT,
+            T0 + i,
+          )
+          .toArray();
+      return PullsSql.selectSessions(sql, n).map((x) => x.sessionId);
+    });
+    expect(out).toHaveLength(20);
+    expect(out[0]).toBe("s05");
+    expect(out[19]).toBe("s24");
   });
 });
 

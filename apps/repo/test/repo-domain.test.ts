@@ -65,6 +65,7 @@ function fakes(
             teams: [],
           };
         },
+        grant: () => Promise.reject(new Error("no grant reads here")),
         reserve: async (_t, r) => {
           calls.push(`reserve ${String(r.repoId)}`);
           return tenant.full

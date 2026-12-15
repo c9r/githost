@@ -5,7 +5,7 @@
 // holds the role once they accept) and an agent is granted at once, since agents accept nothing.
 // Names come from the directory, in one call.
 //
-// Bounds, in subrequests: accessView 6 at most (the Tenant's direct grants, invitations, the
+// Bounds, in subrequests: accessView 5 at most (the Tenant's direct grants, invitations, the
 // repository's teams and the org's teams, under one seal, then one directory naming); each action
 // 1 to 2 (the directory's id for a login, or the Tenant's for a team's slug, then the Tenant).
 
@@ -53,11 +53,11 @@ export interface AccessInvite {
   readonly expiresAt: number;
 }
 
-/** Everything the page reads. `hidden`: the Tenant shows it only to the repository's admins. */
+/** Everything the page reads. `hidden`: the repository's teams, which the Tenant shows its admins only. */
 export interface AccessView {
   readonly collaborators: Collaborator[];
-  /** The account id the next page of direct grants starts after; null on the last. */
-  readonly next: number | null;
+  /** The Tenant's cursor the next page of direct grants starts after; null on the last. */
+  readonly next: string | null;
   readonly invites: AccessInvite[];
   /** The Tenant had more invitations than it lists at once (100). */
   readonly invitesMore: boolean;
@@ -94,7 +94,7 @@ const orNull = <T>(p: Promise<T>): Promise<T | null> =>
 export async function accessView(
   s: Services,
   r: FoundRepo,
-  after: number,
+  after: string | null,
 ): Promise<AccessView> {
   const ref = tenantOf(r);
   const repoId = r.repoId;
@@ -104,41 +104,28 @@ export async function accessView(
     s.budget.spend("tenant repository teams");
     s.budget.spend("tenant teams");
     return Promise.all([
-      orNull(
-        Tenant.people(t, ref, {
-          repoId,
-          via: "direct",
-          after,
-          limit: ACCESS_PAGE,
-        }),
-      ),
-      orNull(Tenant.invitations(t, ref)),
+      // Direct grants and the owner, a page by login; the owner's row is the owner's, not a grant.
+      Tenant.people(t, ref, {
+        repoId,
+        affiliation: "direct",
+        after,
+        limit: ACCESS_PAGE,
+      }),
+      orNull(Tenant.invitations(t, ref, { kind: "repo", repoId })),
       orNull(Tenant.repoTeams(t, ref, repoId)),
       // An org's teams, for the add menu; a person's Tenant has none and refuses.
       orNull(Tenant.teams(t, ref, { after: 0, limit: ORG_TEAMS })),
     ]);
   });
   const [people, invitations, repoTeams, orgTeams] = read;
-  if (people === null)
-    // Who holds a direct grant is the repository admins' to read for now (gap repo-people): a
-    // maintainer sees that it's there, not who.
-    return gap("repo-people", {
-      collaborators: [],
-      next: null,
-      invites: [],
-      invitesMore: false,
-      teams: [],
-      orgTeams: null,
-      orgTeamsMore: false,
-      hidden: true,
-    });
-  const invites = (invitations?.invitations ?? []).filter(
-    (i) => i.kind === "repo" && i.repoId === repoId,
+  const invites = invitations?.invitations ?? [];
+  const direct = people.people.filter((p) =>
+    p.sources.some((x) => x.kind === "direct"),
   );
   s.budget.spend("directory names by id");
   const n = await namedByIds(await s.directory(), [
     ...new Set([
-      ...people.people.map((p) => p.accountId),
+      ...direct.map((p) => p.accountId),
       ...invites.flatMap((i) => [i.inviteeId, i.invitedBy]),
     ]),
   ]);
@@ -154,7 +141,7 @@ export async function accessView(
   };
   const granted = new Set((repoTeams?.teams ?? []).map((t) => t.slug));
   return {
-    collaborators: people.people.flatMap((p): Collaborator[] => {
+    collaborators: direct.flatMap((p): Collaborator[] => {
       const who = named(p.accountId);
       return who === undefined
         ? []
@@ -162,7 +149,11 @@ export async function accessView(
             {
               login: who.login,
               type: who.type,
-              permission: PERMISSION[p.role],
+              // The direct grant's own role, which the row changes; the highest is People's.
+              permission:
+                PERMISSION[
+                  p.sources.find((x) => x.kind === "direct")?.role ?? p.role
+                ],
               refPatterns: p.refs === null ? null : [...p.refs],
               // What an agent's owner's own role caps it to waits on the Tenant saying so.
               limitedBy: gap("repo-access-limits", null),
@@ -187,7 +178,9 @@ export async function accessView(
           ];
     }),
     invitesMore: invitations?.more ?? false,
-    teams: (repoTeams?.teams ?? []).map((t) => ({
+    // The repository's teams are its admins' to read for now: a maintainer sees that they're
+    // there, not which (gap repo-people).
+    teams: (repoTeams?.teams ?? gap("repo-people", [])).map((t) => ({
       slug: t.slug,
       name: t.name,
       permission: PERMISSION[t.role],
@@ -199,7 +192,7 @@ export async function accessView(
             .filter((t) => !granted.has(t.slug))
             .map((t) => ({ slug: t.slug, name: t.name })),
     orgTeamsMore: orgTeams !== null && orgTeams.next !== null,
-    hidden: false,
+    hidden: repoTeams === null,
   };
 }
 

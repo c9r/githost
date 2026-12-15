@@ -226,7 +226,7 @@ const MAX_CLAIMS_PURPOSE = 64;
 /** A pack grant's digest: b64url of a SHA-256, 32 bytes, unpadded. */
 const PACKS_DIGEST = /^[A-Za-z0-9_-]{43}$/;
 /** The purposes a pack grant may have (repo-packs.md). */
-const PACKS_PURPOSES = ["fetch", "push", "code", "job"] as const;
+const PACKS_PURPOSES = ["fetch", "push", "code", "job", "log"] as const;
 type PacksPurpose = (typeof PACKS_PURPOSES)[number];
 /** The longest issuer name, which is also the longest audience name. */
 const MAX_ISSUER_NAME = Math.max(...ISSUER_NAMES.map((name) => name.length));

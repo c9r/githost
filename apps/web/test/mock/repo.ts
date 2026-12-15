@@ -189,6 +189,20 @@ const failed = (status: number, error: string) =>
   json({ ok: false, status, value: { error } });
 const answered = (value: unknown) => json({ ok: true, value });
 
+/** The stand-in pull request's one changed file. */
+const pullDiff = [
+  {
+    path: "src/parse.ts",
+    oldPath: null,
+    status: "modified",
+    additions: 2,
+    deletions: 1,
+    binary: false,
+    patch:
+      '@@ -1,2 +1,3 @@\n export function parse(s) {\n-  return s.split(",");\n+  // Commas inside quotes stay in their field.\n+  return fields(s);\n',
+  },
+];
+
 /** One /code action, as RepoService answers it after the Repo DO and the engine. */
 function code(action: string, p: Record<string, unknown>): Response {
   const ref = typeof p.ref === "string" ? p.ref : "refs/heads/main";
@@ -205,6 +219,23 @@ function code(action: string, p: Record<string, unknown>): Response {
       });
     case "log":
       return answered(commits);
+    // A pull request's commits, oldest first: the stand-in's two newest, whatever the range.
+    case "compare":
+      return answered({
+        totalCommits: 2,
+        page: Number(p.page ?? 1),
+        commits: commits.slice(0, 2).reverse(),
+        files: pullDiff,
+        filesTruncated: false,
+        totalFiles: 1,
+      });
+    // A pull request's changed files, a page at a time, as diff answers them.
+    case "diff":
+      return answered({
+        mergeBase: oid(0xa2),
+        files: Number(p.page ?? 1) === 1 ? pullDiff : [],
+        totalFiles: pullDiff.length,
+      });
     case "history":
       return answered({ commits: commits.slice(0, 1), next: null, scanned: 3 });
     case "commit": {
@@ -925,6 +956,7 @@ const ciRun = (runId: number, over: Record<string, unknown>) => ({
   suiteId: runId,
   cancelRequested: false,
   approved: null,
+  noSecrets: null,
   dispatch: null,
   pulls: [],
   createdAt: now - 4 * H,
@@ -1176,6 +1208,303 @@ export class RepoDomain {
           : [],
       });
     }
+    // A merge: #3 is refused for its conflicts (their paths are the merge box's), others merge.
+    const merging = /^\/pulls\/(\d+)\/merge$/.exec(url.pathname)?.[1];
+    if (merging !== undefined && request.method === "PUT") {
+      if (Number(merging) === 3)
+        return json(
+          {
+            ok: false,
+            status: 405,
+            type: "conflict",
+            message: "The merge has conflicts",
+            conflicts: ["src/parse.ts"],
+          },
+          405,
+        );
+      return json({
+        ok: true,
+        oid: "c".repeat(40),
+        method: "merge",
+        merged: true,
+      });
+    }
+    // A pull's merge box: #3 conflicts (a blocker for everyone), the others merge clean.
+    const boxed = /^\/pulls\/(\d+)\/merge$/.exec(url.pathname)?.[1];
+    if (boxed !== undefined && request.method === "GET") {
+      const p = pulls.find((x) => x.number === Number(boxed));
+      if (p === undefined)
+        return json({ type: "not-found", message: "Not Found" }, 404);
+      const conflict = p.mergeable === "conflicting";
+      const clean = {
+        state: conflict ? "conflict" : "clean",
+        reason: null,
+        conflicts: conflict ? ["src/parse.ts"] : [],
+      };
+      return json({
+        gate: {
+          number: p.number,
+          pattern: null,
+          approvals: [],
+          required: 0,
+          strict: false,
+          checked: true,
+          head: p.head.oid,
+          tip: p.base.oid,
+          bypassed: [],
+          blockers: conflict
+            ? [
+                {
+                  rule: "conflict",
+                  reason: "conflicts with main",
+                  hint: "Rebase onto main.",
+                  scope: "pull",
+                },
+              ]
+            : [],
+          failing: [],
+          mergeableState: conflict ? "dirty" : "clean",
+          methods: { merge: clean, squash: clean, rebase: clean },
+        },
+        allowed: ["merge", "squash", "rebase"],
+        autoMerge: null,
+        canMerge: !conflict,
+        canAutoMerge: true,
+      });
+    }
+    // main's merge queue: #2 in line, queued by ada.
+    if (url.pathname === "/merge-queue") {
+      const branch = url.searchParams.get("branch") ?? "";
+      if (branch !== "main")
+        return json({ base: branch, configuration: null, entries: [] });
+      return json({
+        base: "main",
+        configuration: {
+          timeout: 60,
+          grouping: "ALLGREEN",
+          maxBuild: 5,
+          maxMerge: 5,
+          minMerge: 1,
+          minWait: 0,
+          method: "SQUASH",
+          requiredChecks: ["test"],
+        },
+        entries: [
+          {
+            number: 2,
+            base: "main",
+            position: 1,
+            state: "QUEUED",
+            enqueuer: { accountId: ADA, ownerId: null },
+            jump: false,
+            enqueuedAt: now - H,
+            head: oid(0xa2),
+            group: null,
+          },
+        ],
+      });
+    }
+    // The record: one decision file, open, asked of no one (so of the administrators), from ada.
+    if (url.pathname === "/record/file") {
+      const path = url.searchParams.get("path") ?? "";
+      if (path !== "decisions/release.md")
+        return json(
+          { type: "not-found", message: `no record file at ${path}` },
+          404,
+        );
+      const signed = {
+        sha: oid(0xd1),
+        at: now - 2 * H,
+        author: { accountId: ADA, name: "Ada" },
+      };
+      return json({
+        file: {
+          path,
+          project: "",
+          kind: "decision",
+          number: null,
+          id: null,
+          issue: null,
+          title: "Ship 0.2 this week?",
+          front: { options: ["Ship", "Wait"], recommend: "Ship" },
+          state: null,
+          branch: null,
+          diverged: false,
+          added: signed,
+          changed: signed,
+          edited: false,
+          body: "# Ship 0.2 this week?\n\nThe parser fix is in; the docs aren't.\n\n## Ship\n\nRelease what's on main now. The docs follow in 0.2.1.\n\n## Wait\n\nHold until the docs are done, about a week.\n",
+          bodyTruncated: false,
+        },
+        decision: {
+          oid: oid(0xb1),
+          decided: null,
+          known: true,
+          feedback: null,
+        },
+        comments: [],
+        commentsMore: false,
+        history: [],
+      });
+    }
+    // The viewer's open decisions on a subject: none.
+    if (url.pathname === "/decisions")
+      return json({ items: [], total: 0, version: "1" });
+    // A review submitted on a pull: review 62, the viewer's.
+    if (
+      request.method === "POST" &&
+      /^\/pulls\/\d+\/reviews$/.test(url.pathname)
+    )
+      return json(
+        {
+          reviewId: 62,
+          number: Number(url.pathname.split("/")[2]),
+          author: { accountId: ADA, ownerId: null },
+          state: "APPROVED",
+          body: null,
+          commitOid: null,
+          submittedAt: now,
+        },
+        201,
+      );
+    // A line comment posted on a pull: comment 72.
+    if (
+      request.method === "POST" &&
+      /^\/pulls\/\d+\/comments$/.test(url.pathname)
+    )
+      return json({ commentId: 72 }, 201);
+    // A pull's page read: its window's review (ada's comment), one thread with a line comment by
+    // builder-1, cut at the page read's cap, and no pending review. /threads holds that thread
+    // whole, with ada's reply; /reviews has ada's earlier approval too, outside the window.
+    const pullRead = /^\/pulls\/(\d+)\/(page|threads|reviews)$/.exec(
+      url.pathname,
+    );
+    const pullPaged = pullRead?.[1];
+    if (pullPaged !== undefined) {
+      const p = pulls.find((x) => x.number === Number(pullPaged));
+      if (p === undefined)
+        return json({ type: "not-found", message: "Not Found" }, 404);
+      const yes = { allowed: true, reason: null, hint: null };
+      const line = {
+        repoId: 7,
+        commentId: 71,
+        pull: p.number,
+        reviewId: null,
+        author: { accountId: BUILDER, ownerId: ADA },
+        authorRelation: "MEMBER",
+        body: "Quotes inside quotes are doubled, as RFC 4180 says.",
+        path: "src/parse.ts",
+        line: 2,
+        side: "RIGHT",
+        startLine: null,
+        startSide: null,
+        commitOid: p.head.oid,
+        originalCommitOid: p.head.oid,
+        originalLine: 2,
+        diffHunk:
+          '@@ -1,2 +1,3 @@\n export function parse(line: string) {\n+  // Quotes inside quotes are doubled.\n   return line.split(",");',
+        inReplyTo: null,
+        reactions: { total: 0, counts: NO_REACTIONS },
+        version: "1",
+        createdAt: now - H,
+        updatedAt: null,
+      };
+      const commented = {
+        repoId: 7,
+        reviewId: 61,
+        pull: p.number,
+        author: { accountId: ADA, ownerId: null },
+        authorRelation: "OWNER",
+        state: "COMMENTED",
+        body: "",
+        commitOid: p.head.oid,
+        submittedAt: now - H,
+        delegatedBy: [],
+        version: "1",
+      };
+      if (pullRead?.[2] === "reviews")
+        return json({
+          items: [
+            {
+              ...commented,
+              reviewId: 60,
+              state: "APPROVED",
+              submittedAt: now - 2 * H,
+            },
+            commented,
+          ],
+          next: null,
+        });
+      if (pullRead?.[2] === "threads")
+        return json({
+          items: [
+            {
+              threadId: 71,
+              pull: p.number,
+              path: "src/parse.ts",
+              resolved: null,
+              outdated: false,
+              comments: [
+                line,
+                {
+                  ...line,
+                  commentId: 73,
+                  author: { accountId: ADA, ownerId: null },
+                  body: "Thanks, that settles it.",
+                  inReplyTo: 71,
+                  createdAt: now - H / 2,
+                },
+              ],
+              more: false,
+            },
+          ],
+          next: null,
+        });
+      return json({
+        pull: p,
+        viewer: {
+          account: ADA,
+          role: "admin",
+          can: {
+            comment: yes,
+            edit: yes,
+            close: yes,
+            triage: yes,
+            lock: yes,
+            react: yes,
+          },
+          reactions: [],
+          pull: { review: yes, approve: yes, dismiss: yes, resolve: yes },
+        },
+        timeline: {
+          total: 0,
+          head: [],
+          headNext: null,
+          middle: null,
+          tailFrom: 0,
+          tail: [],
+        },
+        reviews: [commented],
+        threads: {
+          items: [
+            {
+              threadId: 71,
+              pull: p.number,
+              path: "src/parse.ts",
+              resolved: null,
+              outdated: false,
+              comments: [line],
+              // More than the page read's 10: /threads holds it whole.
+              more: true,
+            },
+          ],
+          next: null,
+        },
+        pending: null,
+        labels: { items: [BUG, DOCS], total: 2 },
+        milestones: { items: milestones, total: 1 },
+      });
+    }
     // An issue's page read: issue 5 with one comment and a label event; a pull's number says isPull.
     const paged = /^\/issues\/(\d+)\/page$/.exec(url.pathname)?.[1];
     if (paged !== undefined) {
@@ -1310,6 +1639,13 @@ export class RepoDomain {
     }
     if (url.pathname === "/pulls")
       return listed(pulls, (p) => p.issue.state, url.searchParams.get("state"));
+    const one = /^\/pulls\/(\d+)$/.exec(url.pathname);
+    if (one !== null && request.method === "GET") {
+      const p = pulls.find((x) => x.number === Number(one[1]));
+      return p === undefined
+        ? json({ error: "no such pull request" }, 404)
+        : json({ ...p, autoMerge: null, queue: null, queueRequired: false });
+    }
     if (url.pathname === "/refs") {
       // A page of refs under the prefix, by name, as repo pages them: past `limit`, `next` names the last.
       const prefix = url.searchParams.get("prefix") ?? "";
@@ -1374,6 +1710,7 @@ const TENANTS: Record<
       });
     }
     // hopper's invitation to join, from ada.
+    // The Tenant's invitations, filtered by `kind` and `repoId` when asked.
     if (method === "GET" && url.pathname === "/reach/invitations")
       return json({
         invitations: [
@@ -1430,7 +1767,14 @@ const TENANTS: Record<
             createdAt: now - 3 * H,
             expiresAt: now + 4 * 24 * H,
           },
-        ],
+        ].filter(
+          (x) =>
+            (url.searchParams.get("kind") === null ||
+              x.kind === url.searchParams.get("kind")) &&
+            (url.searchParams.get("repoId") === null ||
+              String(x.repoId) === url.searchParams.get("repoId")),
+        ),
+        more: false,
       });
     // An accepted repository invitation leaves no member behind (204).
     if (method === "POST" && url.pathname === "/reach/invitations/10/accept")
@@ -1444,16 +1788,17 @@ const TENANTS: Record<
         { type: "not-a-user", message: "Only a person can be a member" },
         422,
       );
-    // atlas's people, as its admin (ada) reads them: ada as an org owner, grace through a team,
-    // builder-1 through her, and scout added directly on feature branches.
-    // atlas's people; `via=direct` keeps those reaching it by a direct grant (scout). empty-repo
-    // isn't ada's to administer.
+    // atlas's people, by login, as ada (an org owner) reads them: ada through the org, grace
+    // through a team and the base role, builder-1 through her, and scout added directly on
+    // feature branches. `affiliation=direct` keeps the direct grants and the owner (scout).
+    // empty-repo is public to ada and nothing more: the Tenant refuses its list (403).
     if (method === "GET" && url.pathname === "/reach/people")
       return url.searchParams.get("repoId") !== "7"
         ? json(
             {
               type: "forbidden",
-              message: "Only a repository admin may do this",
+              message:
+                "Must have push access to view repository collaborators.",
             },
             403,
           )
@@ -1462,37 +1807,41 @@ const TENANTS: Record<
               {
                 accountId: 101,
                 role: "admin",
-                via: ["org-owner"],
-                refs: null,
-                paths: null,
-              },
-              {
-                accountId: 102,
-                role: "write",
-                via: ["team", "base"],
+                sources: [{ kind: "org", role: "admin" }],
                 refs: null,
                 paths: null,
               },
               {
                 accountId: BUILDER,
                 role: "write",
-                via: ["agent-owner"],
+                sources: [{ kind: "owner", role: "write" }],
+                refs: null,
+                paths: null,
+              },
+              {
+                accountId: 102,
+                role: "write",
+                sources: [
+                  { kind: "team", team: "core", role: "write" },
+                  { kind: "org", role: "read" },
+                ],
                 refs: null,
                 paths: null,
               },
               {
                 accountId: SCOUT,
                 role: "write",
-                via: ["direct"],
+                sources: [{ kind: "direct", role: "write" }],
                 refs: ["refs/heads/feature/*"],
                 paths: null,
               },
             ].filter(
               (p) =>
-                url.searchParams.get("via") === null ||
-                p.via.includes(url.searchParams.get("via") ?? ""),
+                url.searchParams.get("affiliation") !== "direct" ||
+                p.sources.some((x) => x.kind === "direct"),
             ),
             next: null,
+            trimmed: false,
           });
     // The teams granted atlas: core, to write.
     if (method === "GET" && url.pathname === "/reach/repos/7/teams")
@@ -1892,8 +2241,40 @@ export class InboxDomain {
               updatedAt: now - 60 * 60 * 1000,
             },
           },
+          {
+            repoId: 7,
+            path: "decision/42",
+            v: 1,
+            open: true,
+            askedAt: now - 50 * 60 * 1000,
+            card: {
+              kind: "review",
+              title: "Review Stream large files",
+              question: "Does it stream?",
+              subject: { kind: "pull", number: 4 },
+              askedBy: { accountId: 2 ** 40 + 1, name: null },
+              handedBy: null,
+              updatedAt: now - 50 * 60 * 1000,
+            },
+          },
+          {
+            repoId: 7,
+            path: "decision/43",
+            v: 1,
+            open: true,
+            askedAt: now - 40 * 60 * 1000,
+            card: {
+              kind: "run",
+              title: "Approve the CI run on stream",
+              question: "Run it?",
+              subject: { kind: "run", number: 11 },
+              askedBy: { accountId: 101, name: null },
+              handedBy: null,
+              updatedAt: now - 40 * 60 * 1000,
+            },
+          },
         ],
-        total: 2,
+        total: 4,
       });
     if (path === "/messages") return json({ messageId: "m2" });
     if (

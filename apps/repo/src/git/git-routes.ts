@@ -18,7 +18,7 @@ import type {
   RefsResult,
   Refused,
 } from "../packs/packs.ts";
-import { can, subjectOf } from "../repo/can.ts";
+import { allows, subjectOf } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import {
@@ -105,7 +105,7 @@ async function fetchPlan(
 ): Promise<FetchPlan> {
   try {
     requireService(opened(access), GIT_FETCH);
-    await can(access, "contents:read");
+    await allows(access, "contents:read");
   } catch (error) {
     const refusal = refusalOf(error, anonymous(access));
     if (refusal === undefined) throw error;
@@ -122,7 +122,7 @@ async function refs(
   const push = req.service === "receive-pack";
   try {
     requireService(opened(access), push ? GIT_PUSH : GIT_FETCH);
-    await can(access, push ? "contents:write" : "contents:read");
+    await allows(access, push ? "contents:write" : "contents:read");
   } catch (error) {
     const refusal = refusalOf(error, anonymous(access));
     if (refusal === undefined) throw error;

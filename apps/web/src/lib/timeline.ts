@@ -18,12 +18,18 @@ export interface TimelineWindow {
   slice: TimelineEntry[];
   tail: TimelineEntry[];
   total: number;
-  /** Where the slice and tail start (entries from the first); null: the head is everything. */
+  /**
+   * Where the slice and tail start (entries from the first), for the counts; and the cursors a
+   * slice is read from: after the head (`headNext`), and after the slice (`sliceNext`). Null: the
+   * head is everything.
+   */
   at: {
     slice: number | null;
     sliceEnd: number;
     tail: number;
     headEnd: number;
+    headNext: string | null;
+    sliceNext: string | null;
   } | null;
 }
 
@@ -32,8 +38,11 @@ export const isCommented = (e: TimelineEntry): e is Commented =>
 export const isReviewed = (e: TimelineEntry): e is Reviewed =>
   e.event === "reviewed";
 
-/** The query parameter Load more sets, and the anchor its page lands on without JavaScript. */
-export const TIMELINE_FROM = "timeline_from";
+/** The query parameter Load more sets (repo's cursor), and the anchor its page lands on without JavaScript. */
+export const TIMELINE_AFTER = "timeline_after";
+/** A timeline cursor as repo writes it (`<at>.<c|e>.<id>.<offset>`); anything else reads as none. */
+export const timelineCursor = (v: string | null): string | undefined =>
+  v !== null && /^\d{1,16}\.[ce]\.\d{1,16}\.\d{1,16}$/.test(v) ? v : undefined;
 export const TIMELINE_CHUNK = "timeline-chunk";
 
 /** One row of the conversation: an entry (in the Load more slice or not), or a "more" row. */
@@ -47,7 +56,7 @@ export type WindowRow =
  */
 export function windowRows(
   w: TimelineWindow,
-  href: (from: number) => string,
+  href: (cursor: string) => string,
 ): WindowRow[] {
   const rows: WindowRow[] = w.head.map((e) => ({
     k: "entry",
@@ -56,23 +65,25 @@ export function windowRows(
   }));
   const at = w.at;
   if (at === null) return rows;
-  if (at.slice !== null && at.slice > at.headEnd)
+  if (at.slice !== null && at.slice > at.headEnd && at.headNext !== null)
     rows.push({
       k: "more",
       kind: "earlier",
       n: exactly(at.slice - at.headEnd),
-      href: href(at.headEnd),
+      href: href(at.headNext),
     });
   w.slice.forEach((e, i) =>
     rows.push({ k: "entry", e, chunk: i === 0 ? "first" : "rest" }),
   );
+  // What's between the slice (or the head) and the tail reads from the slice's end, or the head's.
   const gap = at.tail - at.sliceEnd;
-  if (gap > 0)
+  const next = at.slice !== null ? at.sliceNext : at.headNext;
+  if (gap > 0 && next !== null)
     rows.push({
       k: "more",
       kind: "next",
       n: exactly(gap),
-      href: href(at.sliceEnd),
+      href: href(next),
     });
   for (const e of w.tail) rows.push({ k: "entry", e, chunk: false });
   return rows;

@@ -1074,6 +1074,17 @@ function submitReview(
         invalid("this pull request is closed");
     const commitOid = create.commitOid ?? row.headOid;
     if (
+      comments.some(
+        (c) =>
+          c.inReplyTo === undefined &&
+          c.commitOid !== undefined &&
+          c.commitOid !== commitOid,
+      )
+    )
+      invalid(
+        "a review's comments are on its own commit: leave commitOid out of them, or give the review's",
+      );
+    if (
       PullsSql.selectPendingReview(sql, number, acting.actor.accountId) !==
       undefined
     )
@@ -1227,6 +1238,14 @@ function addPendingComment(
         number,
         acting.actor.accountId,
       ) ?? notFound("you have no pending review on this pull request");
+    if (
+      comment.inReplyTo === undefined &&
+      comment.commitOid !== undefined &&
+      comment.commitOid !== p.commitOid
+    )
+      invalid(
+        "a review's comments are on its own commit: leave commitOid out, or give the review's",
+      );
     if (
       PullsSql.selectPendingCommentIds(context.sql, p.reviewId).length >=
       Pulls.MAX_REVIEW_COMMENTS
@@ -1487,6 +1506,14 @@ function commentOnLine(
     const issue = mustIssueRow(access, number);
     if (issue.locked !== 0 && !IssuesOps.atLeast(acting, "write"))
       forbidden("this conversation is locked");
+    if (
+      comment.inReplyTo === undefined &&
+      comment.commitOid !== undefined &&
+      comment.commitOid !== row.headOid
+    )
+      conflict(
+        "the head has moved since this diff was read: reload it and comment on the new head",
+      );
     const commentId = PullsSql.nextId(context.sql, "review-comment");
     writeComments(
       access,
@@ -2266,6 +2293,12 @@ function readPullPage(
     },
     timeline: page.timeline,
     reviews: windowReviews(access, number, page.timeline),
+    verdicts: PullsSql.selectReviewerVerdicts(
+      access.context.sql,
+      access.context.entity.repoId,
+      number,
+      Pulls.PAGE_VERDICTS,
+    ),
     threads: PullsSql.selectThreads(
       access.context.sql,
       access.context.entity.repoId,
