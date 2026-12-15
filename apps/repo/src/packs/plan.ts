@@ -10,6 +10,7 @@
 // - every `want` is a head of the set.
 // Then everything the wants reach is in the set or in the client's history. Packs outside the set
 // don't matter: a merge on another branch, which has no cut, doesn't stop a fetch of this one.
+import { MAX_STREAM_BYTES } from "@githost/engine/contract";
 import type * as PacksSql from "./packs-sql.ts";
 
 /** The most packs one fetch streams: one ranged R2 get each, one after another (≤ 6 connections). */
@@ -23,14 +24,6 @@ const MAX_REDUNDANT_BYTES = 4 << 20;
 
 /** Packs a stream's object count must stay under: a pack header's count is 32 bits. */
 const MAX_PACK_OBJECTS = 2 ** 32;
-
-/**
- * Most bytes one streamed fetch carries; a larger one goes to the engine. A stream is one Worker
- * request, so its CPU grows with its bytes, and past the request's CPU limit the runtime cuts the
- * pack off mid-stream: the client reads "early EOF". The gateway's bound (packstore.ts), which
- * MAX_STREAM_PACKS full packs at the default merge cap fit with a 4× margin (its stream-cost test).
- */
-const MAX_STREAM_BYTES = 32 * 2 ** 30;
 
 interface StreamPlan {
   /** The packs, oldest first. */
@@ -274,7 +267,6 @@ function reclaimPick(
 
 export type { PackLive, StreamPlan };
 export {
-  MAX_STREAM_BYTES,
   MAX_STREAM_PACKS,
   RECLAIM_DUP_FLOOR,
   REPACK_MAX_BYTES,
