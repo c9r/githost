@@ -529,6 +529,9 @@ async function foldStep(
         "overlap/fold: dropping " + current.kind + " of " + current.ref + ":",
         error instanceof Error ? error.message : String(error),
       );
+      // A dropped forget leaves its told pairs (overlap_seen): if the branch's name is used again,
+      // they keep an overlap it shares with an old pair from being told once. Accepted: a forget
+      // is dropped only when its SQL throws.
       context.storage.transactionSync(() => {
         OverlapSql.deletePending(sql, current.seq);
       });
