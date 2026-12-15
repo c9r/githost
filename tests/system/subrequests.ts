@@ -74,7 +74,10 @@ export interface Invocation {
   /** Its request's URL, for a fetch. */
   readonly url: string | null;
   readonly subrequests: number;
-  /** The subrequests' span names, in order, for a report. */
+  /**
+   * The subrequests' span names, in order, for a report; a Durable Object call's with `@` and the
+   * start of its object's id, so two calls can be told apart (the trace doesn't name the class).
+   */
   readonly calls: readonly string[];
 }
 
@@ -99,7 +102,8 @@ export interface Count {
 const SQL = `
 SELECT i.span_id AS id, i.service AS worker, i.name AS name,
        json_extract(i.attributes, '$."url.full"') AS url,
-       (SELECT group_concat(c.name, ' ') FROM spans c
+       (SELECT group_concat(c.name || coalesce('@' ||
+                 substr(json_extract(c.attributes, '$.objectId'), 1, 12), ''), ' ') FROM spans c
          WHERE c.trace_id = i.trace_id AND c.parent_id = i.span_id
            AND c.name NOT LIKE 'durable_object_storage%') AS calls
 FROM spans i
