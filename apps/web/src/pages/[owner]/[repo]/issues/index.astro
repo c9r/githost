@@ -77,15 +77,15 @@ const data = await load(Astro, async () => {
         : IssuesClient.listLabels(a, found.repoId, { limit: 100 }).then((p) => ({ items: p.items, total: p.next === null ? p.items.length : undefined })),
     ),
     // Milestones of either state, as the filter lists them. Narrowed, repo searches all the open
-    // ones; it searches no closed ones yet, so those come from the first 100 closed, filtered here
-    // (closes: collab-port, a state on `/milestones?q=`).
+    // ones; it searches no closed ones yet, so those come from the first 100 closed, filtered here.
     menuQ.milestones === ""
       ? onRepo(s, "repo milestones", (a) =>
           IssuesClient.listMilestones(a, found.repoId, "all", { limit: 100 }).then((p) => ({ items: p.items, total: p.next === null ? p.items.length : undefined })),
         )
       : Promise.all([
           onRepo(s, "repo milestones", (a) => IssuesClient.pickMilestones(a, found.repoId, menuQ.milestones, 100)),
-          onRepo(s, "repo closed milestones", (a) => IssuesClient.listMilestones(a, found.repoId, "closed", { limit: 100 })),
+          // The first 100 closed, searched here: past them, closed ones aren't found (milestone-search).
+          onRepo(s, "repo closed milestones", (a) => IssuesClient.listMilestones(a, found.repoId, "closed", { limit: gap("milestone-search", 100) })),
         ]).then(([open, closed]) => {
           const q = menuQ.milestones.toLowerCase();
           const items = [...open.items, ...closed.items.filter((m) => m.title.toLowerCase().includes(q))];

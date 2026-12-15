@@ -22,6 +22,7 @@ const CEILING: readonly string[] = [
   "issue-files",
   "assignable",
   "cross-repo-titles",
+  "milestone-search",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
