@@ -240,6 +240,7 @@ export const CEILINGS: Record<string, number> = {
   "PUT /api/admin/repos/{r}/grants/{u}": 3,
   "GET /api/admin/repos/{r}/tree-mirror": 4, // authorize ≤ 3 + the Repo DO's read (tests/api/files.ts)
   "GET /api/admin/repos/{r}/reclaim": 4, // authorize ≤ 3 + the Repo DO's read (tests/api/reclaim.ts)
+  "GET /api/admin/repos/{r}/check": 4, // authorize ≤ 3 + the Repo DO's check (tests/api/reclaim.ts)
   "POST /api/admin/repos/{r}/kept/expire": 4, // authorize ≤ 3 + the Repo DO's write (tests/api/reclaim.ts)
   // githost's MCP server (src/mcp/, tests/api/mcp.ts): a tool is its route called in-process, so
   // its ceiling is the route's (mcp.ts checks each call costs exactly what the route does). The

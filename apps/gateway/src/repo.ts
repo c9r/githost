@@ -699,6 +699,21 @@ function reclaimStale(
     : `${gone}, older than ${job.pick}, left the list during its rewrite`;
 }
 
+/** A connectivity check's answer (Repo.checkObjects, engine reclaim.rs `check`). */
+interface CheckAnswer {
+  /** The check's id, which a later call collects it by; null for a repository with no storage yet. */
+  id: string | null;
+  running?: boolean;
+  empty?: boolean;
+  /** Objects the roots reach, and how many roots there were. */
+  objects?: number;
+  roots?: number;
+  /** Objects reached that no pack holds; `missing` names the first 1,000 (`complete` false past it). */
+  missing_total?: number;
+  complete?: boolean;
+  missing?: { id: string; root: string; is_root: boolean }[];
+}
+
 /** The engine's answer to a finished rewrite (reclaim.rs). */
 interface RewriteOut {
   objects: number;
@@ -8456,6 +8471,41 @@ export class Repo extends CountedDurableObject<Env> {
       parentId: id === undefined ? null : Number(id),
       network: this.meta("network") ?? null,
     };
+  }
+
+  /**
+   * A read-only connectivity check, for an administrator (GET /api/admin/repos/:r/check): the
+   * engine walks every object every root (reclaimRoots) reaches over the listed packs, and names
+   * each one no pack holds by id, with the root it hangs from (engine reclaim.rs `check`). A job:
+   * a call without `id` starts one under a new id and answers `{id, running: true}` unless it ends
+   * within seconds; a call with the id collects it. Writes nothing here. One engine call.
+   */
+  async checkObjects(id: string | undefined): Promise<CheckAnswer> {
+    const repo = this.meta("key");
+    if (repo === undefined) return { id: null, empty: true };
+    const packs = this.packList();
+    const check = id ?? `${Date.now()}-${crypto.randomUUID()}`;
+    const res = await engineFetch(
+      this.env,
+      `${this.env.ENGINE_URL}/repos/${repo}/check`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [OBJECTS]: String(packs.reduce((a, p) => a + p.objects, 0)),
+          [BYTES]: String(packs.reduce((a, p) => a + p.bytes, 0)),
+        },
+        body: JSON.stringify({
+          packs: packs.map((p) => p.key),
+          roots: this.reclaimRoots(),
+          id: check,
+        }),
+      },
+    );
+    if (res.status === 202) return { id: check, running: true };
+    if (!res.ok)
+      throw new Error(`check: engine ${res.status}: ${await res.text()}`);
+    return { id: check, ...(await res.json<Omit<CheckAnswer, "id">>()) };
   }
 
   /**

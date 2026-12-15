@@ -654,6 +654,42 @@ async function main() {
           async () => !(await net(name)).packs.includes(pack),
         );
         eq(await path(), "stream", "a full clone streams");
+
+        // The read-only check (GET /api/admin/repos/{r}/check, engine reclaim.rs `check`): after
+        // the rewrite, every object the refs and kept tips reach is held by a listed pack. A job,
+        // collected by its id; administrators only.
+        interface CheckOut {
+          id: string;
+          running?: boolean;
+          objects?: number;
+          missing_total?: number;
+          complete?: boolean;
+          missing?: unknown[];
+        }
+        const first = await ok<CheckOut>(
+          "GET",
+          `/api/admin/repos/${name}/check`,
+        );
+        const done =
+          first.running === true
+            ? await until("the check", async () => {
+                const v = await ok<CheckOut>(
+                  "GET",
+                  `/api/admin/repos/${name}/check?id=${first.id}`,
+                );
+                return v.running === true ? false : v;
+              })
+            : first;
+        eq(
+          [done.missing_total, done.complete, done.missing],
+          [0, true, []],
+          "nothing the refs reach is missing",
+        );
+        expect((done.objects ?? 0) > 3, `objects walked: ${done.objects}`);
+        const refused = await fetch(`${BASE}/api/admin/repos/${name}/check`, {
+          headers: { authorization: `Bearer ${rita.token}` },
+        });
+        eq(refused.status, 403, "a reader isn't an administrator");
       },
     );
   } finally {
