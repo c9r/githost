@@ -312,6 +312,64 @@ describe("RepoService /code", () => {
     });
   });
 
+  it("answers each entry's last commit in one bounded walk: a folder at a ref, names passed on, unreached names absent", async () => {
+    const calls = await repository(3122, "rows", "public", REFS, () => ({
+      ok: true,
+      value: {
+        entries: { "a.txt": TAGGED },
+        commits: { [TAGGED]: engineCommit(TAGGED, []) },
+        complete: false,
+        before: 1_000,
+      },
+    }));
+    const out = await codeClient.read(access(stranger, serviceEngine([])), {
+      repo: { owner: "acme", name: "rows" },
+      action: "treeCommits",
+      params: { path: "docs", names: ["a.txt", "b.txt"] },
+    });
+    expect(calls.map((c) => [c.action, c.params])).toEqual([
+      [
+        "tree-commits",
+        { commit: MAIN, path: "docs", names: ["a.txt", "b.txt"] },
+      ],
+    ]);
+    expect(out).toEqual({
+      ok: true,
+      value: {
+        ref: "refs/heads/main",
+        commit: MAIN,
+        entries: { "a.txt": TAGGED },
+        commits: {
+          [TAGGED]: {
+            oid: TAGGED,
+            parents: [],
+            author: { name: "A", email: "a@example.com", at: 1 },
+            committer: { name: "A", email: "a@example.com", at: 1 },
+            message: "m",
+            pushedBy: null,
+            provenance: {
+              pushed_by: null,
+              on_behalf_of: null,
+              chain: [],
+              chain_ids: [],
+              sessions: [],
+            },
+          },
+        },
+        complete: false,
+        before: 1_000,
+      },
+    });
+    // A names list that isn't one is the caller's 400, before the engine.
+    const bad = await codeClient.read(access(stranger, serviceEngine([])), {
+      repo: { owner: "acme", name: "rows" },
+      action: "treeCommits",
+      params: { names: "a.txt" },
+    });
+    expect(bad).toMatchObject({ ok: false, status: 400 });
+    expect(calls).toHaveLength(1);
+  });
+
   it("keeps an answer: the engine answers a read once, again after a repack's swap, and a refused reader reaches neither it nor the cache", async () => {
     const calls = await repository(3120, "cached", "private", REFS, () => ({
       ok: true,

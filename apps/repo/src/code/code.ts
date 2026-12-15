@@ -21,6 +21,7 @@ const CODE_READ = { iss: ["api", "mcp", "web"], purpose: "code" } as const;
 /** The JSON actions /code serves (CodeActions less what only the Domain asks: merges). */
 const READ_ACTIONS = [
   "tree",
+  "treeCommits",
   "log",
   "history",
   "commit",
