@@ -31,6 +31,7 @@ import {
   type CodeJoins,
 } from "../src/lib/code/reads.ts";
 import { INLINE, intParam, parseRanges } from "../src/lib/code/shape.ts";
+import type { Person } from "../src/lib/directory/people.ts";
 
 const fixtures = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -43,7 +44,6 @@ interface Fixture {
 const fixture = (name: string): Fixture =>
   JSON.parse(readFileSync(join(fixtures, `${name}.json`), "utf8")) as Fixture;
 
-const ORIGIN = "https://githost.example";
 const ACCESS = {
   RepoService: {} as SurfaceAccess["RepoService"],
   claim: "web-claim",
@@ -73,20 +73,16 @@ function fakeClient(answer: (req: Sent) => Answer) {
 /** Joins that record their calls; each answers what it's given. */
 function fakeJoins(
   over: Partial<{
-    accounts: { id: number; login: string; type: string }[];
+    people: Record<string, Person>;
     pulls: Awaited<ReturnType<CodeJoins["pullsForHeads"]>>;
     releases: Awaited<ReturnType<CodeJoins["releasesForTags"]>>;
   }> = {},
 ) {
   const calls: string[] = [];
   const joins: CodeJoins = {
-    accountsByLogins: (logins) => {
-      calls.push(`accounts:${logins.join(",")}`);
-      return Promise.resolve(
-        (over.accounts ?? []).filter((a) =>
-          logins.includes(a.login.toLowerCase()),
-        ),
-      );
+    people: (emails) => {
+      calls.push(`people:${emails.join(",")}`);
+      return Promise.resolve((e: string) => over.people?.[e] ?? null);
     },
     pullsForHeads: (heads) => {
       calls.push(`pulls:${heads.join(",")}`);
@@ -124,8 +120,7 @@ const streamed = (
   ok: true,
   status: 200,
   type: over.type ?? "application/octet-stream",
-  // Node's stream is the Workers one at runtime; the two type libraries describe it twice.
-  body: body as unknown as CodeStreamed["body"],
+  body,
   oid: over.oid ?? "b".repeat(40),
   size: over.size ?? null,
   ref: over.ref ?? null,
@@ -155,7 +150,6 @@ function reads(
       client: c.client,
       access: ACCESS,
       joins: joins.joins,
-      origin: ORIGIN,
       session,
     }),
   };
@@ -241,11 +235,11 @@ void describe("requests", () => {
     }, joins);
     await r.code.blame("acme/widgets", { path: "a" });
     assert.equal(r.sent.length, 1);
-    assert.deepEqual(joins.calls, ["accounts:ines"]);
+    assert.deepEqual(joins.calls, ["people:1+ines@noreply.githost.example"]);
     await r.code.branches("acme/widgets");
     assert.equal(r.sent.length, 2);
     assert.deepEqual(joins.calls.slice(1).sort(), [
-      "accounts:bot",
+      "people:x@example.com,2+bot@noreply.githost.example",
       "pulls:main,dev",
     ]);
     await r.code.tags("acme/widgets");
@@ -568,7 +562,12 @@ void describe("joins", () => {
     const r = reads(
       () => json<"branches">(page),
       fakeJoins({
-        accounts: [{ id: 7, login: "Bot-1", type: "Bot" }],
+        people: {
+          "7+Bot-1@noreply.githost.example": {
+            login: "acme/Bot-1",
+            type: "Bot",
+          },
+        },
         pulls: [
           {
             head: "dev",
@@ -599,7 +598,7 @@ void describe("joins", () => {
       ]),
       [
         ["main", true, true, null, null],
-        ["dev", false, false, { login: "Bot-1", type: "Bot" }, 9],
+        ["dev", false, false, { login: "acme/Bot-1", type: "Bot" }, 9],
       ],
     );
   });
@@ -631,7 +630,8 @@ void describe("joins", () => {
       joins,
     );
     await r.code.branches("a/b");
-    assert.deepEqual(joins.calls, []);
+    // The people join asks the directory nothing when no email is this host's (directory/people.ts).
+    assert.deepEqual(joins.calls, ["people:x@example.com"]);
   });
 
   void test("tags: short names and each one's release", async () => {
@@ -683,7 +683,7 @@ void describe("joins", () => {
     );
   });
 
-  void test("an email names an account only on this host, with a matching id, and never an org", async () => {
+  void test("blame shows each commit's author account as the directory names it, or null", async () => {
     const r = reads(
       () =>
         json<"blame">({
@@ -703,10 +703,9 @@ void describe("joins", () => {
           cached: false,
         }),
       fakeJoins({
-        accounts: [
-          { id: 1, login: "ines", type: "User" },
-          { id: 5, login: "acme", type: "Organization" },
-        ],
+        people: {
+          "1+ines@noreply.githost.example": { login: "ines", type: "User" },
+        },
       }),
     );
     const b = await r.code.blame("a/b", { path: "a" });

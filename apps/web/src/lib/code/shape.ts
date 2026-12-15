@@ -4,15 +4,33 @@
 // same under /api/repos/:repo/; the Repo DO now resolves refs and joins provenance on the /code path,
 // so what's left here is pure: no binding, no call.
 
-import type { ReadableStream as WorkerStream } from "@cloudflare/workers-types";
+import type { CodeBytes } from "@githost/repo/packs";
+
+/** A reader of repo's bytes. */
+type CodeReader = ReturnType<CodeBytes["getReader"]>;
 
 /**
- * A stream a contract hands web (typed by @cloudflare/workers-types) as a Response body (typed by
- * the DOM lib web's pages compile with): the same object at runtime, described twice.
+ * repo's bytes as this runtime's stream, for a Response body: `first` (chunks already read) and
+ * then each read as it comes, so web holds one chunk at a time; canceling cancels repo's.
  */
-export const asBody = (s: WorkerStream<Uint8Array>): ResponseBody =>
-  s as unknown as ResponseBody;
-type ResponseBody = ConstructorParameters<typeof Response>[0];
+export function streamFrom(
+  reader: CodeReader,
+  first: Uint8Array[] = [],
+  done = false,
+): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(ctl) {
+      for (const c of first) ctl.enqueue(c);
+      if (done) ctl.close();
+    },
+    async pull(ctl) {
+      const r = await reader.read();
+      if (r.done || r.value === undefined) ctl.close();
+      else ctl.enqueue(r.value);
+    },
+    cancel: (why) => reader.cancel(why),
+  });
+}
 
 /** Blobs up to this size are inlined in the JSON; past it, `content` is null (the raw link serves it). */
 export const INLINE = 1 << 20;
@@ -53,7 +71,7 @@ export function parseRanges(v: string | null): [number, number][] | null {
  * `declared` (and the rest is canceled) when the engine stated it, or counted from the rest unkept.
  */
 export async function readCapped(
-  body: WorkerStream<Uint8Array>,
+  body: CodeBytes,
   declared: number | null,
   cap: number,
 ): Promise<{ head: Uint8Array; size: number }> {
@@ -63,7 +81,7 @@ export async function readCapped(
   const reader = body.getReader();
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) break;
+    if (done || value === undefined) break;
     size += value.length;
     if (kept <= cap) {
       const take = value.subarray(0, cap + 1 - kept);
@@ -204,23 +222,23 @@ export function rawHeaders(
  * most BINARY_PEEK bytes plus one chunk, whatever the file's size. Images aren't peeked.
  */
 export async function rawResponse(
-  body: WorkerStream<Uint8Array>,
+  body: CodeBytes,
   path: string,
   oid: string,
   session: boolean,
 ): Promise<Response> {
+  const reader = body.getReader();
   if (IMAGE_TYPES[extension(path)] !== undefined)
-    return new Response(asBody(body), {
+    return new Response(streamFrom(reader), {
       headers: rawHeaders(path, oid, false, session),
     });
-  const reader = body.getReader();
   const head: Uint8Array[] = [];
   let seen = 0;
   let binary = false;
   let done = false;
   while (seen < BINARY_PEEK && !binary) {
     const r = await reader.read();
-    if (r.done) {
+    if (r.done || r.value === undefined) {
       done = true;
       break;
     }
@@ -228,18 +246,7 @@ export async function rawResponse(
     binary = r.value.subarray(0, BINARY_PEEK - seen).includes(0);
     seen += r.value.byteLength;
   }
-  const rest = new ReadableStream<Uint8Array>({
-    start(ctl) {
-      for (const c of head) ctl.enqueue(c);
-      if (done) ctl.close();
-    },
-    async pull(ctl) {
-      const r = await reader.read();
-      if (r.done) ctl.close();
-      else ctl.enqueue(r.value);
-    },
-    cancel: (why) => reader.cancel(why),
-  });
+  const rest = streamFrom(reader, head, done);
   return new Response(rest, {
     headers: rawHeaders(path, oid, binary, session),
   });

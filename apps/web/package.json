@@ -20,6 +20,7 @@
   },
   "devDependencies": {
     "@githost/auth": "workspace:*",
+    "@githost/directory": "workspace:*",
     "@githost/engine": "workspace:*",
     "@githost/lib": "workspace:*",
     "@githost/repo": "workspace:*",

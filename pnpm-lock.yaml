@@ -628,6 +628,9 @@ importers:
       '@githost/auth':
         specifier: workspace:*
         version: link:../auth
+      '@githost/directory':
+        specifier: workspace:*
+        version: link:../../packages/directory
       '@githost/engine':
         specifier: workspace:*
         version: link:../engine
