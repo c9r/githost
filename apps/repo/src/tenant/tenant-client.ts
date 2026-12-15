@@ -3,7 +3,11 @@
 // it) and passes it as `access.token`; a principal's route takes the principal's seal.
 
 import { pathSegment as seg, queryString as query } from "../client-url.ts";
-import { fetchDomain, formatAuthorization } from "../lib/domain-fetch.ts";
+import {
+  fetchDomain,
+  formatAuthorization,
+  type DomainResponse,
+} from "../lib/domain-fetch.ts";
 import { fromHttpErrorResponse } from "../lib/http-error.ts";
 import type * as Directory from "./directory/directory.ts";
 import type * as Feed from "./feed/feed.ts";
@@ -24,7 +28,7 @@ async function callTenant(
   method: Method,
   path: string,
   body?: unknown,
-): Promise<Response> {
+): Promise<DomainResponse> {
   const stub = access.TenantDomain.getByName(objectName(ref));
   const response = await fetchDomain(stub, "https://tenant.local" + path, {
     method,
