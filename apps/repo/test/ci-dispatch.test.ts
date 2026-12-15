@@ -1311,6 +1311,46 @@ describe("run control", () => {
     expect(await jobsOf(w, reg.runId)).toMatchObject({
       build: ["queued", null],
     });
+    // Nor its own superseded job's log: 409, so a late runner overwrites nothing.
+    const late = await w.stub.fetch(
+      "https://repo/ci/dispatches/" +
+        id0 +
+        "/jobs/" +
+        String(jobId("lint", reg)) +
+        "/log",
+      { method: "POST", headers: { authorization: "Bearer " + seal0 } },
+    );
+    expect(late.status, await late.clone().text()).toBe(409);
+  });
+
+  it("ends a dispatch's claims 15 minutes after its last run completed", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const upload = (seal: string) =>
+      w.stub.fetch(
+        "https://repo/ci/dispatches/" +
+          r.id +
+          "/jobs/" +
+          String(r.build) +
+          "/log",
+        { method: "POST", headers: { authorization: "Bearer " + seal } },
+      );
+    const settle = (ago: number) =>
+      withAccess(w, (a) => {
+        a.context.sql.exec(
+          "UPDATE ci_runs SET status = 'completed', updated_at = ? WHERE run_id = ?",
+          Date.now() - ago,
+          r.runId,
+        );
+      });
+    // Completed just now: the runner's last uploads still land.
+    await settle(60_000);
+    expect((await upload(r.seal)).status).toBe(200);
+    // Past the grace: every route of the dispatch is refused.
+    await settle(16 * 60_000);
+    const refused = await upload(r.seal);
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).toContain("has ended");
   });
 
   it("re-runs one job and what needs it; cancels a running run and a re-run still waiting", async () => {
@@ -1711,6 +1751,8 @@ describe("job logs", () => {
     }>();
     expect(job.log).toBe("stored");
     expect(job.logExpiresAt).toBe(job.updatedAt + CiSql.LOG_RETENTION_MS);
+    // Stored: no second upload overwrites it (main's {cancel: true}).
+    expect((await post(String(r.build) + "/log", {}, r.seal)).status).toBe(409);
 
     const calls = w.engineCalls.length;
     const first = await withAccess(w, (a) =>

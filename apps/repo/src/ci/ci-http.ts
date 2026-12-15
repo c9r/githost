@@ -12,6 +12,7 @@ import { matchRoute, requireAccepted } from "../route-guard.ts";
 import type * as Ci from "./ci.ts";
 import * as CiControlOps from "./ci-control-ops.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
+import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import * as CiJobsOps from "./ci-jobs-ops.ts";
 import * as CiLogsOps from "./ci-logs-ops.ts";
 import * as CiOps from "./ci-ops.ts";
@@ -235,6 +236,34 @@ async function writesHere(
   }
 }
 
+/** How long a dispatch's claims work after its last run completed (main's SCOPE_GRACE_MS). */
+const DISPATCH_GRACE_MS = 15 * 60 * 1000;
+
+/**
+ * The dispatch `:id` this request acts for: its claims name it, and it is live, as main's
+ * dispatchScope required. One that has ended (each run it registered completed more than
+ * DISPATCH_GRACE_MS ago: the runner's last log uploads) is 403, so its claims stop working with its
+ * work rather than at their exp hours later. One indexed read.
+ */
+function liveDispatch(
+  access: Repo.ContextAccess,
+  params: Readonly<Record<string, string>>,
+  now: number,
+): string {
+  const id = Parse.param(params, "id");
+  requireDispatchFor(openedOf(access), access.context.entity.repoId, id);
+  const endedAt = CiDispatchSql.selectEndedAt(access.context.sql, {
+    dispatchId: id,
+  });
+  if (endedAt !== null && endedAt < now - DISPATCH_GRACE_MS)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "dispatch " + id + " has ended",
+    });
+  return id;
+}
+
 async function routeCi(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -247,15 +276,13 @@ async function routeCi(
   const repoId = entity.repoId;
   switch (route.method + " " + route.path) {
     case "GET /ci/dispatches/:id/workflows": {
-      const id = Parse.param(params, "id");
-      requireDispatchFor(openedOf(access), repoId, id);
+      const id = liveDispatch(access, params, now);
       return json(
         await CiDispatchOps.workflows(access.context, { dispatchId: id }),
       );
     }
     case "POST /ci/dispatches/:id/runs": {
-      const id = Parse.param(params, "id");
-      requireDispatchFor(openedOf(access), repoId, id);
+      const id = liveDispatch(access, params, now);
       const reg = CiDispatchOps.parseRegister(await readBody(request));
       // A fork's pull: its runs wait for approval unless its author writes here (one Tenant call).
       const author = CiDispatchOps.forkAuthorOf(sql, repoId, {
@@ -272,8 +299,7 @@ async function routeCi(
       return json(registered, made ? 201 : 200);
     }
     case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)": {
-      const id = Parse.param(params, "id");
-      requireDispatchFor(openedOf(access), repoId, id);
+      const id = liveDispatch(access, params, now);
       const jobId = Parse.numberParam(params, "jobId");
       const report = CiJobsOps.parseJobReport(await readBody(request));
       return json(
@@ -287,8 +313,7 @@ async function routeCi(
       );
     }
     case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/log": {
-      const id = Parse.param(params, "id");
-      requireDispatchFor(openedOf(access), repoId, id);
+      const id = liveDispatch(access, params, now);
       return json(
         await CiLogsOps.logUpload(
           access,
@@ -298,8 +323,7 @@ async function routeCi(
       );
     }
     case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/log/stored": {
-      const id = Parse.param(params, "id");
-      requireDispatchFor(openedOf(access), repoId, id);
+      const id = liveDispatch(access, params, now);
       const stored = CiLogsOps.parseLogStored(await readBody(request));
       return json(
         CiLogsOps.logStored(
