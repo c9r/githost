@@ -21,6 +21,7 @@ import type * as Usage from "../usage/usage.ts";
 import * as IngestSql from "./ingest-sql.ts";
 import {
   MAX_DELIVER_EVENTS,
+  SEARCH_TEXT,
   type DeliverAnswer,
   type StreamEvent,
   type StreamRef,
@@ -235,7 +236,16 @@ function parseEvent(v: unknown): StreamEvent | null {
         : null;
     case "review/upsert": {
       const entry = parseReview(v.entry);
-      return entry !== null ? { ...base, type: v.type, entry } : null;
+      if (entry === null) return null;
+      // Bounded here too: what a sender sends is never more than the index keeps.
+      return isStr(v.text)
+        ? {
+            ...base,
+            type: v.type,
+            entry,
+            text: v.text.slice(0, SEARCH_TEXT),
+          }
+        : { ...base, type: v.type, entry };
     }
     case "review/removed":
       return isInt(v.repoId) && isInt(v.number)
@@ -398,7 +408,7 @@ function applyEvent(
       RetentionOps.written(context, Date.now());
       return true;
     case "review/upsert":
-      ReviewsSql.upsertReview(sql, e.entry);
+      ReviewsSql.upsertReview(sql, e.entry, e.text ?? "");
       RetentionOps.written(context, Date.now());
       return true;
     case "review/removed":
