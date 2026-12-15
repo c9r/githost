@@ -306,7 +306,9 @@ class RepoDomain extends DurableObject<Env> {
       context,
       claims: opened?.claims,
       iss: opened?.iss,
-      ...(routing.path === RECEIVE_START && token !== undefined
+      ...((routing.path === RECEIVE_START ||
+        IMPORT_FINISH.test(routing.path)) &&
+      token !== undefined
         ? { sealHash: await sha256Hex(token) }
         : {}),
     };
@@ -336,14 +338,19 @@ class RepoDomain extends DurableObject<Env> {
   }
 
   /**
-   * When `POST /git/receive/commit` names a live receive (x-githost-receive) whose start recorded
-   * this same claim token: that start's time, to read the claims as of. Else undefined (now).
+   * When `POST /git/receive/commit` or an import's `POST /imports/:id/commit` names a live receive
+   * (x-githost-receive) whose start recorded this same claim token: that start's time, to read the
+   * claims as of. Else undefined (now). An import's engine step outlasts a seal's 60 s as a long
+   * push's does.
    */
   private async receiveStartedAt(
     routing: Routing<Env>,
     token: string | undefined,
   ): Promise<number | undefined> {
-    if (routing.path !== RECEIVE_COMMIT || token === undefined)
+    if (
+      (routing.path !== RECEIVE_COMMIT && !IMPORT_COMMIT.test(routing.path)) ||
+      token === undefined
+    )
       return undefined;
     const id = routing.request.headers.get(RECEIVE_HEADER);
     if (id === null) return undefined;
@@ -487,6 +494,10 @@ export { RepoDomain, ASPECT_ROUTES, MIGRATIONS };
 
 const RECEIVE_START = "/git/receive/start";
 const RECEIVE_COMMIT = "/git/receive/commit";
+const IMPORT_FINISH =
+  /^\/imports\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/finish$/;
+const IMPORT_COMMIT =
+  /^\/imports\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/commit$/;
 
 /** The bearer token of `request`, if any. */
 function bearerOf(request: Request): string | undefined {
