@@ -263,6 +263,45 @@ async function admit(
     SignInD1.settingsQuery(),
     SignInD1.openInviteQuery(external.emails),
   ]);
+  return decide(external, claim, identity, inUse, settingRows, open);
+}
+
+/**
+ * A join's first batch: the admission, as admit, and this identity's join key (the one it has from
+ * a join that stopped, else `fresh`, kept), which its directory claim carries. One subrequest.
+ */
+async function beginJoin(
+  reads: Reads,
+  external: External,
+  claim: boolean,
+  fresh: string,
+  now: number,
+): Promise<{ readonly admission: Admission; readonly joinKey: string }> {
+  const [identity, inUse, settingRows, open, [kept]] = await SignInD1.write(
+    SignInD1.writer(reads),
+    [
+      SignInD1.identityQuery(external),
+      SignInD1.emailInUseQuery(external.emails),
+      SignInD1.settingsQuery(),
+      SignInD1.openInviteQuery(external.emails),
+      SignInD1.joinKeyQuery(external, fresh, now),
+    ],
+  );
+  return {
+    admission: decide(external, claim, identity, inUse, settingRows, open),
+    joinKey: kept?.join_key ?? fresh,
+  };
+}
+
+/** Admission from the rows read: the identity, addresses in use, the settings, an open invitation. */
+function decide(
+  external: External,
+  claim: boolean,
+  identity: readonly { readonly account_id: number }[],
+  inUse: readonly unknown[],
+  settingRows: readonly { readonly key: string; readonly value: string }[],
+  open: readonly { readonly email: string }[],
+): Admission {
   const linked = identity[0]?.account_id;
   const yes = (email: string | null, invite: string | null): Admission => ({
     ok: true,
@@ -339,6 +378,7 @@ async function joinIdentity(
   try {
     await SignInD1.write(SignInD1.writer(reads), [
       ...SignInD1.insertIdentityQuery(identityOf(external, accountId, now)),
+      SignInD1.deleteJoinQuery(external),
       ...(invited === null
         ? []
         : [SignInD1.useInviteQuery(invited, accountId, now)]),
@@ -438,6 +478,7 @@ export type { Admission, External, LinkRefusal, Refusal, Settings };
 export {
   DEFAULT_NAME,
   admit,
+  beginJoin,
   claim,
   identitiesOf,
   invite,

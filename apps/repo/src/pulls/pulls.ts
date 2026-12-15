@@ -126,11 +126,22 @@ interface PullVal extends PullStored {
 }
 
 /** POST /pulls. The route resolves the branches to oids (and a fork's head to its repository). */
+/**
+ * A branch as POST /pulls names it. `oid` may be left out for this repository's own branches: the
+ * op reads the tip in its transaction, so a front needn't resolve it first (and can't race a push).
+ * A fork's head needs its oid, which the front reads from the fork's own object.
+ */
+interface PullBranchAsked {
+  readonly ref: string;
+  readonly oid?: Repo.Oid | undefined;
+  readonly repoId: number;
+}
+
 interface PullCreate {
   readonly title: string;
   readonly body?: string | undefined;
-  readonly head: PullBranch;
-  readonly base: PullBranch;
+  readonly head: PullBranchAsked;
+  readonly base: PullBranchAsked;
   readonly draft?: boolean | undefined;
   readonly maintainerCanModify?: boolean | undefined;
 }
@@ -287,6 +298,7 @@ interface PullPageRead {
 export type {
   PullMergeMethod as MergeMethod,
   PullBranch as Branch,
+  PullBranchAsked as BranchAsked,
   PullHead as Head,
   PullMerged as Merged,
   PullMergeable as Mergeable,

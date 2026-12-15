@@ -84,6 +84,43 @@ fn body_grants(cfg: &Cfg, body: &[u8]) -> Cfg {
     }
 }
 
+/// A framed head (`x-githost-framed: 1`, the engine Worker's calls; program design/repo-packs.md):
+/// the body opens with a 4-byte big-endian length and that much JSON, then the request's own bytes.
+/// It carries what outgrows a header: the live packs, and the call's egress grants.
+#[derive(serde::Deserialize, Default)]
+struct FramedHead {
+    #[serde(default)]
+    packs: Vec<String>,
+    #[serde(default)]
+    egress_grants: HashMap<String, String>,
+}
+
+/// Most bytes a framed head may take: a repository's whole pack list, with room to spare.
+const MAX_FRAMED_HEAD: usize = 16 << 20;
+
+/// The framed head at the start of `body`, and how many bytes it took (its length prefix included).
+fn read_framed(body: &mut dyn Read) -> Res<(FramedHead, u64)> {
+    let mut len = [0u8; 4];
+    body.read_exact(&mut len)?;
+    let n = u32::from_be_bytes(len) as usize;
+    if n > MAX_FRAMED_HEAD {
+        return Err(format!("framed head: {n} bytes, past {MAX_FRAMED_HEAD}").into());
+    }
+    let mut head = vec![0u8; n];
+    body.read_exact(&mut head)?;
+    Ok((serde_json::from_slice(&head).map_err(|e| format!("framed head: {e}"))?, 4 + n as u64))
+}
+
+/// `cfg` with a framed head's egress grants added.
+fn with_grants(cfg: &Cfg, grants: HashMap<String, String>) -> Cfg {
+    if grants.is_empty() {
+        return cfg.clone();
+    }
+    let mut all = (*cfg.grants).clone();
+    all.extend(grants);
+    Cfg { grants: Arc::new(all), ..cfg.clone() }
+}
+
 /// A GET of `key` from the gateway's /internal: the request's token, and its grant for the key's
 /// storage prefix when it has one (another repository's: a fork's ancestors, a search's page).
 pub(crate) fn internal_get(cfg: &Cfg, url: &str, key: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
@@ -280,6 +317,19 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
     // Counted so index runs can report whether they overlapped git work.
     let _git_op = search::GitOp::start();
     if action == "receive-pack" {
+        // A framed head: the packs (and the egress grants) come in the body, never a header.
+        let framed = if header(&req, "x-githost-framed") == Some("1") {
+            match read_framed(req.as_reader()) {
+                Ok(h) => Some(h),
+                Err(e) => return respond_json(req, 400, &serde_json::json!({"error": e.to_string(), "capabilities": null})),
+            }
+        } else {
+            None
+        };
+        let (head_packs, head_bytes, cfg) = match framed {
+            Some((h, n)) => (Some(h.packs), n, &with_grants(cfg, h.egress_grants)),
+            None => (None, 0, cfg),
+        };
         let list = |name: &'static str| -> Vec<String> {
             header(&req, name).unwrap_or("").split(',').filter(|k| !k.is_empty()).map(str::to_owned).collect()
         };
@@ -287,10 +337,10 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             body_len: req.body_length().map(|n| n as u64),
             key: header(&req, "x-githost-key").unwrap_or("").to_owned(),
             skip: header(&req, "x-githost-skip").and_then(|v| v.parse().ok()).unwrap_or(0),
-            packs: list("x-githost-packs"),
+            packs: head_packs.unwrap_or_else(|| list("x-githost-packs")),
             tips: list("x-githost-tips"),
             protect: Vec::new(),
-            skip_parsed: 0,
+            skip_parsed: head_bytes,
             paths: Vec::new(),
             objects: header(&req, "x-githost-objects").and_then(|v| v.parse().ok()).unwrap_or(0),
             max_objects: header(&req, "x-githost-max-objects").and_then(|v| v.parse().ok()),
@@ -327,7 +377,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         if header(&req, "x-githost-parse") == Some("1") {
             let mut counted = Counted { inner: req.as_reader(), n: 0 };
             let parsed = read_commands(&mut counted);
-            r.skip_parsed = counted.n;
+            r.skip_parsed += counted.n;
             match parsed {
                 Ok(c) => {
                     r.tips = c.commands.iter().map(|c| c.new.clone()).filter(|n| n.bytes().any(|b| b != b'0')).collect();
@@ -399,12 +449,17 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
     let cfg = &body_grants(cfg, &body);
     match action.as_str() {
         "upload-pack" => {
-            let keys: Vec<String> = header(&req, "x-githost-packs")
-                .unwrap_or("")
-                .split(',')
-                .filter(|k| !k.is_empty())
-                .map(str::to_owned)
-                .collect();
+            // A framed head: the packs (and the egress grants) come in the body, never a header.
+            let (keys, body, cfg): (Vec<String>, Vec<u8>, &Cfg) = if header(&req, "x-githost-framed") == Some("1") {
+                let mut at = &body[..];
+                match read_framed(&mut at) {
+                    Ok((h, _)) => (h.packs, at.to_vec(), &with_grants(cfg, h.egress_grants)),
+                    Err(e) => return respond_json(req, 400, &serde_json::json!({"error": e.to_string()})),
+                }
+            } else {
+                let keys = header(&req, "x-githost-packs").unwrap_or("").split(',').filter(|k| !k.is_empty()).map(str::to_owned).collect();
+                (keys, body, cfg)
+            };
             // Held while the response streams: no pack it lists is deleted under it.
             let _using = match ensure_packs(cfg, &repo, &keys) {
                 Ok(u) => u,
@@ -2875,5 +2930,44 @@ pub(crate) mod upload_tests {
         let cfg = super::upload_tests::cfg(&url);
         drop(Upload::with_part(&cfg, &format!("{url}/k"), "k", 4));
         assert!(calls(&seen).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod framed_tests {
+    use super::*;
+
+    fn framed(head: &[u8], rest: &[u8]) -> Vec<u8> {
+        let mut b = (head.len() as u32).to_be_bytes().to_vec();
+        b.extend_from_slice(head);
+        b.extend_from_slice(rest);
+        b
+    }
+
+    #[test]
+    fn a_framed_head_gives_the_packs_and_grants_and_leaves_the_rest() {
+        let body = framed(br#"{"packs":["r7/1-a.pack","r3/2-b.pack"],"egress_grants":{"r3":"g"}}"#, b"PACK");
+        let mut at = &body[..];
+        let (h, n) = read_framed(&mut at).unwrap();
+        assert_eq!(h.packs, ["r7/1-a.pack", "r3/2-b.pack"]);
+        assert_eq!(h.egress_grants.get("r3").map(String::as_str), Some("g"));
+        assert_eq!(n as usize, body.len() - 4);
+        assert_eq!(at, b"PACK");
+    }
+
+    #[test]
+    fn a_framed_head_past_its_bound_or_cut_short_is_refused() {
+        let mut huge = ((MAX_FRAMED_HEAD + 1) as u32).to_be_bytes().to_vec();
+        huge.extend_from_slice(b"{}");
+        assert!(read_framed(&mut &huge[..]).is_err());
+        let short = framed(b"{\"packs\":[]}", b"");
+        assert!(read_framed(&mut &short[..short.len() - 2]).is_err());
+        assert!(read_framed(&mut &framed(b"not json", b"")[..]).is_err());
+    }
+
+    #[test]
+    fn an_empty_framed_head_names_no_packs() {
+        let (h, _) = read_framed(&mut &framed(b"{}", b"")[..]).unwrap();
+        assert!(h.packs.is_empty() && h.egress_grants.is_empty());
     }
 }

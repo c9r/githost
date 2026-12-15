@@ -20,8 +20,9 @@ interface RefCommand {
   readonly new: Repo.Oid;
   readonly peeled?: Repo.Oid | null | undefined;
   /**
-   * Whether `new` doesn't contain `old` (the engine's check on a push). false: a fast-forward, which
-   * keeps nothing. undefined counts as forced, so an update that didn't say keeps the tip it replaces.
+   * Whether the update rewrites history (the engine's force-push check, protect.rs): undefined
+   * counts as forced, so an unchecked update keeps the tip it replaces (kept_tips); false, a
+   * fast-forward, keeps nothing.
    */
   readonly forced?: boolean | undefined;
 }

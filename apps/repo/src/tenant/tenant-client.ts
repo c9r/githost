@@ -46,7 +46,8 @@ async function callTenant(
 
 /**
  * `POST /` (auth `construct`). 409 `constructed` once it exists; 400 `wrong-tenant` when the body
- * names another object; 422 `first-owner` when an org has no first owner or a person has one.
+ * names another object; 422 `first-owner` when an org has no first owner (and isn't `ownerless`)
+ * or a person has one.
  */
 async function createTenant(
   access: Tenant.DomainAccess,

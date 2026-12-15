@@ -13,7 +13,10 @@ import {
 import type * as Service from "../service/service.ts";
 
 /** The migrations this code was written against (the schema guard counts them). */
-const SIGNIN_MIGRATIONS: readonly string[] = ["0001-signin.sql"];
+const SIGNIN_MIGRATIONS: readonly string[] = [
+  "0001-signin.sql",
+  "0002-joins.sql",
+];
 
 /** Most identities one person may link, and most invites listed. */
 const MAX_IDENTITIES = 10;
@@ -256,6 +259,50 @@ function claimQuery(
   ];
 }
 
+// ---- joins in progress
+
+/**
+ * This identity's join key: the one it has (a join that stopped), else `key`; either way stamped
+ * now, so a join in progress is never old enough to sweep.
+ */
+function joinKeyQuery(
+  ref: IdentityRef,
+  key: string,
+  at: number,
+): Query<{ join_key: string }[]> {
+  return {
+    sql:
+      "INSERT INTO joins (provider, issuer, subject, join_key, created_at) VALUES (?, ?, ?, ?, ?) " +
+      "ON CONFLICT (provider, issuer, subject) DO UPDATE SET created_at = excluded.created_at " +
+      "RETURNING join_key",
+    params: [ref.provider, ref.issuer, ref.subject, key, at],
+  };
+}
+
+/**
+ * The sweep's take: at most `limit` joins started before `before` and never finished, deleted now,
+ * so a join that starts again gets a fresh key the release can't touch. Their keys.
+ */
+function takeStaleJoinsQuery(
+  before: number,
+  limit: number,
+): Query<{ join_key: string }[]> {
+  return {
+    sql:
+      "DELETE FROM joins WHERE rowid IN (SELECT rowid FROM joins WHERE created_at < ? " +
+      "ORDER BY created_at LIMIT ?) RETURNING join_key",
+    params: [before, limit],
+  };
+}
+
+/** The join is done: its identity is linked. */
+function deleteJoinQuery(ref: IdentityRef): Query<{ join_key: string }[]> {
+  return {
+    sql: "DELETE FROM joins WHERE provider = ? AND issuer = ? AND subject = ? RETURNING join_key",
+    params: [ref.provider, ref.issuer, ref.subject],
+  };
+}
+
 // ---- invites
 
 type InviteRow = {
@@ -364,6 +411,9 @@ function deleteAdminQuery(accountId: number): Query<{ account_id: number }[]> {
 
 export type { IdentityRef, IdentityRow, IdentityVal, InviteRow };
 export {
+  deleteJoinQuery,
+  joinKeyQuery,
+  takeStaleJoinsQuery,
   linkIdentityQuery,
   MAX_IDENTITIES,
   MAX_INVITES,

@@ -21,6 +21,16 @@ function branch(v: unknown, field: string): Pulls.Branch {
   };
 }
 
+/** POST /pulls's branches: `oid` is optional for this repository's own (Pulls.BranchAsked). */
+function branchAsked(v: unknown, field: string): Pulls.BranchAsked {
+  const b = Parse.record(v);
+  return {
+    ref: Parse.str(b["ref"], field + ".ref"),
+    oid: b["oid"] === undefined ? undefined : oid(b["oid"], field + ".oid"),
+    repoId: Parse.id(b["repoId"], field + ".repoId"),
+  };
+}
+
 const VERDICTS: readonly Pulls.ReviewVerdict[] = [
   "APPROVE",
   "REQUEST_CHANGES",
@@ -38,8 +48,8 @@ function parsePullOpen(body: unknown): {
     create: {
       title: Parse.str(b["title"], "title"),
       body: Parse.optStr(b["body"], "body"),
-      head: branch(b["head"], "head"),
-      base: branch(b["base"], "base"),
+      head: branchAsked(b["head"], "head"),
+      base: branchAsked(b["base"], "base"),
       draft: Parse.optBool(b["draft"], "draft"),
       maintainerCanModify: Parse.optBool(
         b["maintainerCanModify"],

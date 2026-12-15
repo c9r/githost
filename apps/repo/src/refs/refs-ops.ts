@@ -90,6 +90,7 @@ async function restoreKept(
         chain: subject.chain,
       },
       now,
+      true,
     );
     if (result?.ok !== true)
       throw new HttpError({

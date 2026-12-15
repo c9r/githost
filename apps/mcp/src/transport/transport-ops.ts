@@ -9,6 +9,7 @@
 //
 // Subrequests: the limiter, auth (≤), the session (≤), the tool's bound, and on grant-stale one
 // verify and one retried call (routes.ts MCP_FIXED_CALLS).
+import { reads } from "@githost/directory/read";
 import { statusOf } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
 import type { Meter } from "@githost/lib/ratelimit";
@@ -303,6 +304,7 @@ function toolContext(call: McpCall, tool: Tool): ToolContext {
     bindings: call.env,
     principal: call.caller.principal,
     links: publicOrigin(call.env, call.url),
+    directory: reads(call.env.directory),
     async call(callee, fn) {
       try {
         return await attempt(callee, fn);
