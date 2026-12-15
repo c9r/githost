@@ -73,6 +73,7 @@ async function listIssues(
       sort: q.sort ?? null,
       direction: q.direction ?? null,
       pulls: q.pulls ?? false,
+      files: q.files === true ? true : null,
       cursor: q.cursor ?? null,
       limit: q.limit ?? null,
     });

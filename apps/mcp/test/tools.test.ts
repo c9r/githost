@@ -1367,6 +1367,49 @@ describe("the issue tools", () => {
     ]);
   });
 
+  it("issue answers an issue file's number: its file, its names as written, its File notification read", async () => {
+    const file = {
+      path: "issues/flaky.md",
+      branch: null,
+      author: "Mona L.",
+      assignees: ["scout", "someone-else"],
+      truncated: true,
+    };
+    const w = fakeWorld({
+      repo: (s) => {
+        const answer = repoAnswer(s);
+        return s.path.startsWith("/issues/7/page")
+          ? {
+              ...answer,
+              body: {
+                ...Object(answer.body),
+                issue: {
+                  ...ISSUE,
+                  author: { accountId: 0, ownerId: null },
+                  file,
+                },
+              },
+            }
+          : answer;
+      },
+    });
+    const r = await callTool(w, w.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    expect(at(r.body, "result", "structuredContent", "issue")).toMatchObject({
+      number: 7,
+      file: "issues/flaky.md",
+      truncated: true,
+      // Neither the author nor one assignee has an account here: they're named as git and the file do.
+      author: "Mona L.",
+      assignees: ["scout", "someone-else"],
+    });
+    expect(w.repoCalls()[3]?.body).toEqual({
+      subjects: [{ repoId: 501, type: "File", number: 7, path: null }],
+    });
+  });
+
   it("open_issue sends assignees and @mentions as account ids, a bare name as the owner's agent", async () => {
     const w = fakeWorld({ repo: repoAnswer });
     const r = await callTool(w, w.accounts.agent.token, "open_issue", {

@@ -424,6 +424,7 @@ function parseIssueQuery(url: URL): Issues.Query {
     sort: queryOneOf(url, "sort", ["created", "updated", "comments"]),
     direction: queryOneOf(url, "direction", ["asc", "desc"]),
     pulls: q.get("pulls") === "true",
+    files: q.get("files") === "true",
     cursor: q.get("cursor") ?? undefined,
   };
 }

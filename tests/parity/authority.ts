@@ -4716,7 +4716,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:597",
       check:
         'Triage routes (PUT/DELETE /issues/:n/lock, POST/PUT/DELETE /issues/:n/labels, DELETE /issues/:n/labels/:name, POST/DELETE /issues/:n/assignees, POST/PATCH/DELETE /labels, POST/PATCH/DELETE /milestones) require can("issues:triage"): triage role and issues:write on the token.',
-      system: "apps/repo/src/issues/issues-http.ts:261",
+      system: "apps/repo/src/issues/issues-http.ts:430",
       anchor:
         "// under its base and computed again. In the edit's transaction.",
       status: "same",
@@ -4778,10 +4778,10 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1243",
       check:
         "PATCH and DELETE /issues/comments/:id on an issue-file comment (id > FILE_COMMENT_BASE): only the comment file's author or a caller with issues:triage, then a conversation commit as the caller.",
-      system: "apps/repo/src/record/record-routes.ts:179",
-      anchor: 'method: "PATCH",',
+      system: "apps/repo/src/record/record-numbers.ts:589",
+      anchor: "async function editComment(",
       status: "different",
-      how: "Issue-file comments are not reachable by REST comment id in the system; they are edited/removed via PATCH/DELETE /record/file, which requires contents:write (write role, ref checks) for everyone, stricter than author-or-triage.",
+      how: "Reachable by REST comment id: editComment and deleteComment (record-numbers.ts) ask can() for contents:write on the default branch, then commit as the caller against the blob read. Everyone who may write there has triage, so it's as strict as author-or-triage, and stricter for an author who has lost write.",
       owner: "collab-port",
     },
     {
@@ -4837,7 +4837,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:85",
       check:
         "Assignees (POST /issues, PATCH /issues/:n, POST /issues/:n/assignees) and requested reviewers (POST /pulls/:n/requested_reviewers) must be assignable in this repository (a direct collaborator or the caller); any other login is 422.",
-      system: "apps/repo/src/issues/issues-http.ts:202",
+      system: "apps/repo/src/issues/issues-http.ts:373",
       anchor: 'await mustAssign(access, "assignees", open.create.assignees);',
       status: "same",
       how: "",
@@ -5028,7 +5028,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/issues/routes.ts:570",
       check: "GET /issues/:n/lists: each picker's q is cut to 100 characters.",
-      system: "apps/repo/src/issues/issues-http.ts:241",
+      system: "apps/repo/src/issues/issues-http.ts:408",
       anchor: "slice(0, MAX_PICKER_Q)",
       status: "same",
       how: 'GET /issues/:n/lists cuts q to MAX_PICKER_Q = 100 before the label and milestone pickers (collab-http "narrows the pickers" finds a 100-character label with a longer q).',
@@ -5042,7 +5042,7 @@ export const area: Area = {
         "GET /issues/:n/comments on an issue file refuses offsets past MAX_FILE_COMMENTS (deep listing goes through the conversation cursor).",
       system: null,
       status: "declined",
-      how: "Covered by the issue-file path that exists: an issue file's comments are read through GET /record/file, which answers the first PAGE_COMMENTS with commentsMore and takes no offset, so there is no deep offset to refuse. The database-issue route keeps its own limits. collab-lead's call.",
+      how: "A comment page's cursor is an offset into the file's comments, read in the Repo's own SQL: at most a page of rows out, no subrequest, and a scan no longer than the issue's own thread, so a deep page needs no refusal. The page read's own limits are the issues routes'.",
       owner: "collab-port",
     },
     {
@@ -5051,10 +5051,10 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1186",
       check:
         "PATCH /issues/:n on an issue file refuses title/body changes (422): its text changes only by a commit.",
-      system: "apps/repo/src/record/record-routes.ts:179",
-      anchor: 'method: "PATCH",',
-      status: "different",
-      how: "System edits issue files only through PATCH /record/file, which is itself a commit (contents:write, base blob, 409 on change), so text never changes outside a commit. As strong.",
+      system: "apps/repo/src/record/record-numbers.ts:523",
+      anchor: "if (patch.title !== undefined || patch.body !== undefined)",
+      status: "same",
+      how: "PATCH /issues/:n on an issue file's number refuses a title or body (422), naming the file to commit to (record-numbers.ts edit).",
       owner: "collab-port",
     },
     {
@@ -8364,7 +8364,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2909",
       check:
         "MCP `issues / issue` acts as the caller through GET /api/repos/:repo/conversations (and one conversation, tools.ts:2858), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/issue-tools.ts:119",
+      system: "apps/mcp/src/tools/issue-tools.ts:150",
       anchor: 'name: "issues",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
@@ -8376,7 +8376,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2957",
       check:
         "MCP `open_issue` acts as the caller through POST /api/repos/:repo/conversations, so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/issue-tools.ts:299",
+      system: "apps/mcp/src/tools/issue-tools.ts:335",
       anchor: 'name: "open_issue",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
@@ -8388,7 +8388,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:3057",
       check:
         "MCP `comment / edit_comment / delete_comment` acts as the caller through POST/PATCH/DELETE …/conversations/:subject/entries (tools.ts:3110, :3153), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/issue-tools.ts:444",
+      system: "apps/mcp/src/tools/issue-tools.ts:480",
       anchor: 'name: "comment",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",

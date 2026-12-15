@@ -158,6 +158,68 @@ void describe("mcp on serve:system", () => {
     strictEqual(field(top, "brief"), true, JSON.stringify(top));
   });
 
+  void it("an issue file's number works wherever a number is taken: the tools and REST", async () => {
+    const repo = "acceptance/r1";
+    await tool("commit_files", {
+      repo,
+      expect: null,
+      message: "File an issue",
+      edits: [
+        {
+          path: "issues/wrap.md",
+          base: null,
+          content:
+            "---\nstate: todo\nassignees: [w1]\nlabels: [bug]\n---\n# Wrap the header\n\nIt overflows.\n",
+        },
+      ],
+    });
+    // The index reads the push a moment after it.
+    let number: unknown;
+    for (let i = 0; i < 60 && number === undefined; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      const listed = field(await tool("issues", { repo }), "issues");
+      number = (Array.isArray(listed) ? listed : [])
+        .filter((x) => field(x, "file") === "issues/wrap.md")
+        .map((x) => field(x, "number"))[0];
+    }
+    ok(typeof number === "number", "issues never listed the file");
+    const board = JSON.stringify(await tool("board", { repo }));
+    ok(board.includes(`"number":${String(number)}`), board);
+
+    const said = await tool("comment", {
+      repo,
+      number,
+      markdown: "On mobile too.",
+    });
+    const read = await tool("issue", { repo, number });
+    strictEqual(field(read, "issue", "title"), "Wrap the header");
+    strictEqual(field(read, "issue", "body"), "It overflows.");
+    strictEqual(field(read, "issue", "file"), "issues/wrap.md");
+    const items = field(read, "timeline", "items");
+    ok(Array.isArray(items) && items.length === 1, JSON.stringify(read));
+    strictEqual(field(items[0], "id"), field(said, "id"));
+    strictEqual(field(items[0], "author"), "acceptance-agents/w1");
+    await tool("update_issue", { repo, number, state: "closed" });
+
+    const rest = async (path: string): Promise<unknown> => {
+      const res = await fetch(`${base}/api/v3/repos/${repo}${path}`, {
+        headers: { Authorization: "Bearer " + token },
+      });
+      strictEqual(res.status, 200, path + ": " + (await res.clone().text()));
+      return await res.json();
+    };
+    const one = await rest(`/issues/${String(number)}`);
+    strictEqual(field(one, "state"), "closed");
+    strictEqual(field(one, "githost", "path"), "issues/wrap.md");
+    strictEqual(field(one, "comments"), 1);
+    const comments = await rest(`/issues/${String(number)}/comments`);
+    ok(Array.isArray(comments) && comments.length === 1);
+    strictEqual(field(comments[0], "body"), "On mobile too.");
+    const closed = await rest("/issues?state=closed");
+    ok(Array.isArray(closed));
+    strictEqual(closed.map((i) => field(i, "number")).join(), String(number));
+  });
+
   void it("left no failed delivery or error in the serve's log", () => {
     ok(!/delivery to inbox\S* failed/.test(log), log.slice(-4000));
     ok(!/SQLITE_ERROR/.test(log), log.slice(-4000));

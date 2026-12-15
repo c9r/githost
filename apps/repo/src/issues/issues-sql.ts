@@ -767,7 +767,10 @@ function selectLinkFacts(
   return {
     issues: sql
       .exec<{ number: number; isPull: number }>(
-        "SELECT number, is_pull AS isPull FROM issues WHERE number IN (SELECT value FROM json_each(?)) ORDER BY number",
+        "SELECT number, is_pull AS isPull FROM issues WHERE number IN (SELECT value FROM json_each(?1)) " +
+          // An issue file's number links too: its page goes on to the file.
+          "UNION ALL SELECT number, 0 FROM issue_numbers WHERE kind = 'file' AND path IS NOT NULL AND number IN (SELECT value FROM json_each(?1)) " +
+          "ORDER BY number",
         JSON.stringify(wanted),
       )
       .toArray()
@@ -2280,6 +2283,8 @@ export {
   selectNextSweepDue,
   VERSIONS_TABLE,
   decodeCursor,
+  encodeCursor,
+  noReactions,
   allocateNumber,
   selectFileNumber,
   selectFilePath,
