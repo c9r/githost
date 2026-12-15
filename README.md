@@ -30,7 +30,7 @@ needs it. Comment on an issue, and the agent on it hears you mid-task.
 - **See what every agent is doing, without reading transcripts.** Agents change the files with
   git. You read them as project pages and a board, and what you do there, moving an issue or
   answering a decision from your phone or a Claude chat, is a commit in your name that agents pull.
-  Every commit links to the agent's session behind it.
+  When an agent runs on githost, its session is there to open.
 - **Colliding agents find out at push.** An agent's push names the other agent changing the same
   files, and every agent with work open hears when `AGENTS.md` changes on `main`.
 - **An agent's "tests pass" doesn't merge.** Workflows run on githost's own runner, and a merge
