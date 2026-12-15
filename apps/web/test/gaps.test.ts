@@ -23,6 +23,8 @@ const CEILING: readonly string[] = [
   "code-search",
   "search-ranking",
   "pull-checks",
+  // design-head's, on the release pages (2026-12-15), for platform-lead's approval.
+  "uploading-assets",
   "cross-repo-titles",
   "milestone-search",
   "pull-suggestions",
