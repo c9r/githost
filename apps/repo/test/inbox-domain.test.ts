@@ -2115,25 +2115,105 @@ describe("who's asking", () => {
     expect(page.threads[0]).toMatchObject({ relation: null, role: null });
   });
 
-  it("names the writers among a wake's authors", async () => {
+  /** An agent's Inbox whose session listened and then went, so what waits next may wake it. */
+  async function gone(): Promise<string> {
     const name = await fresh("agent");
     await chainOf(name, { owner: A.person, chain: [], version: 1 });
-    fake.roles.set(String(REPOS.personRepo) + ":" + String(A.member), "write");
+    const on = String(REPOS.personRepo) + ":";
+    fake.roles.set(on + String(A.member), "write");
+    fake.roles.set(on + String(A.agent), "write");
     const first = await openChannel(name);
     await until(() => first.frames.length >= 1);
     first.ws.close(1000, "bye");
     await until(async () => (await openSockets(name)) === 0);
+    return name;
+  }
+  const member: Inbox.ActorRef = {
+    accountId: A.member,
+    kind: "User",
+    ownerId: null,
+  };
+  const wakes = (): (readonly [readonly number[], readonly number[]])[] =>
+    fake.wakes.flatMap((m) =>
+      m.kind === "wake" ? [[m.authors, m.writers] as const] : [],
+    );
+  const reachOf = async (name: string): Promise<Inbox.ReachChoice | null> => {
+    const first = (await threadsOf(name, "agent")).threads[0];
+    if (first === undefined) throw new Error("no thread");
+    return first.reach;
+  };
+
+  it("names who asked an agent to look now as who may wake it, never a writer who only wrote", async () => {
+    const name = await gone();
+    await deliver(name, delivery(1, { event: "m1", actor: member }));
+    await settle(name);
+    expect(wakes()).toEqual([[[A.member], []]]);
+    // The same person asks: new, though the last wake named them, so it's said within the minute.
     await deliver(
       name,
       delivery(1, {
-        event: "m1",
-        actor: { accountId: A.member, kind: "User", ownerId: null },
+        event: "m2",
+        at: 1_700_000_000_500,
+        actor: member,
+        reach: "now",
       }),
     );
-    await deliver(name, delivery(2, { event: "s1" }));
+    await settle(name, 61_000);
+    expect(wakes().at(-1)).toEqual([[A.member], [A.member]]);
+    expect(await reachOf(name)).toBe("now");
+  });
+
+  it("lets no one's asking wake an agent where it can't write itself", async () => {
+    const name = await gone();
+    fake.roles.delete(String(REPOS.personRepo) + ":" + String(A.agent));
+    await deliver(
+      name,
+      delivery(1, { event: "m1", actor: member, reach: "now" }),
+    );
     await settle(name);
-    const w = fake.wakes.find((m) => m.kind === "wake");
-    expect(w?.kind === "wake" ? w.writers : null).toEqual([A.member]);
+    expect(wakes()).toEqual([[[A.member], []]]);
+  });
+
+  it("wakes no one for what was only sent, until something else waits with it", async () => {
+    const name = await gone();
+    await deliver(
+      name,
+      delivery(1, { event: "m1", actor: member, reach: "send" }),
+    );
+    await settle(name);
+    await settle(name, 5 * 60_000);
+    expect(wakes()).toEqual([]);
+    expect(await reachOf(name)).toBe("send");
+    await deliver(name, delivery(1, { event: "m2", at: 1_700_000_000_500 }));
+    await settle(name);
+    expect(await reachOf(name)).toBe(null);
+    expect(wakes()).toEqual([[[A.stranger, A.member], []]]);
+  });
+
+  it("forgets how a change asked to be heard once it has been", async () => {
+    const name = await gone();
+    await deliver(
+      name,
+      delivery(1, { event: "m1", actor: member, reach: "now" }),
+    );
+    await settle(name);
+    const res = await call(name, "POST", "/deliveries/take", as("agent"));
+    const answer: unknown = await res.json();
+    const taken = takenOf(Reflect.get(Object(answer), "delivery"));
+    expect(taken?.threads.map((t) => t.reach)).toEqual(["now"]);
+    await ok(
+      name,
+      "POST",
+      "/deliveries/" + (taken?.deliveryId ?? "") + "/ack",
+      as("agent"),
+    );
+    await deliver(
+      name,
+      delivery(1, { event: "m2", at: 1_700_000_000_500, actor: member }),
+    );
+    await settle(name);
+    expect(await reachOf(name)).toBe(null);
+    expect(wakes().at(-1)).toEqual([[A.member], []]);
   });
 });
 

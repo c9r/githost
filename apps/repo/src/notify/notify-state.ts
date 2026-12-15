@@ -7,7 +7,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type * as Events from "../events/events.ts";
 import type * as Inbox from "../inbox/inbox.ts";
-import type { Facets } from "../inbox/inbox-json.ts";
+import { facetsOf, type Facets } from "../inbox/inbox-json.ts";
 import type * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 
@@ -23,6 +23,19 @@ const facet = (name: string, was: string, now: string): NotifyChange => ({
   now: { [name]: now },
   was: { [name]: was },
 });
+
+/** A yes or no of an account's own: assigned, asked, at the top. */
+const flag = (name: string, was: boolean, now: boolean): NotifyChange =>
+  facet(name, was ? "1" : "0", now ? "1" : "0");
+
+const both = (a: NotifyChange, b: NotifyChange): NotifyChange => ({
+  now: { ...a.now, ...b.now },
+  was: { ...a.was, ...b.was },
+});
+
+/** A text edited, by its digest. */
+const textFacet = (name: string, was: string, now: string): NotifyChange =>
+  facet(name, digest(was), digest(now));
 
 const FNV_OFFSET = 0x811c9dc5;
 const FNV_PRIME = 0x01000193;
@@ -129,6 +142,34 @@ function subjectChange(
   }
 }
 
+/** A change as an event's payload carries it. */
+const payloadOf = (c: NotifyChange): Events.Json => ({
+  now: { ...c.now },
+  was: { ...c.was },
+});
+
+function changeIn(v: unknown): NotifyChange {
+  if (typeof v !== "object" || v === null) return UNCHANGED;
+  const now = facetsOf(Reflect.get(v, "now"));
+  const was = facetsOf(Reflect.get(v, "was"));
+  return now === undefined || was === undefined ? UNCHANGED : { now, was };
+}
+
+/** A record file's event (record-ops.ts): what it changed for everyone told, and one account's own. */
+function fileChange(
+  event: Events.Val,
+  accountId: number,
+): { readonly subject: NotifyChange | null; readonly own: NotifyChange } {
+  const { change, own } = event.payload;
+  return {
+    subject: change === undefined ? null : changeIn(change),
+    own:
+      typeof own === "object" && own !== null
+        ? changeIn(Reflect.get(own, String(accountId)))
+        : UNCHANGED,
+  };
+}
+
 /** What the account an event names hears of its own: assigned or not, asked to review or not. */
 function namedChange(type: Events.Type): NotifyChange {
   switch (type) {
@@ -170,4 +211,15 @@ function stateFor(
 }
 
 export type { NotifyChange as Change };
-export { UNCHANGED, namedChange, stateFor, subjectChange };
+export {
+  UNCHANGED,
+  both,
+  facet,
+  fileChange,
+  flag,
+  namedChange,
+  payloadOf,
+  stateFor,
+  subjectChange,
+  textFacet,
+};

@@ -66,6 +66,7 @@ const thread: Inbox.Thread = {
   role: null,
   retiredMentionId: null,
   watch: null,
+  reach: null,
   change: {
     by: [ACCOUNTS.stranger],
     items: [{ kind: "mentioned" }],

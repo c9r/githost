@@ -6,7 +6,12 @@ import { nodeId, type NodeType } from "./ids.ts";
 import { repoHtmlUrl } from "./repos.ts";
 import { iso } from "./time.ts";
 import { simpleUser } from "./users.ts";
-import type { Shaping } from "./people.ts";
+import { repoApiUrl, type Shaping } from "./people.ts";
+import {
+  headCommitShape,
+  statusCommitShape,
+  type CommitFacts,
+} from "./push.ts";
 
 /** Repo's principal: ids only, resolved to an Account through `people`. */
 export interface ActorFacts {
@@ -550,35 +555,114 @@ export const checkSuiteList = (
   check_suites: cs.map((c) => checkSuiteShape(s, c)),
 });
 
-// Webhook payloads (the event-specific part: webhooks.ts adds action, repository and sender).
+// Webhook payloads (the event-specific part: webhooks.ts adds action, repository and sender). They
+// say more of the commit than the REST shapes do: GitHub's carry it, and the open pull requests at it.
+
+/** An open pull request of this repository's own branch whose head is the commit. */
+export interface PullAtFacts {
+  readonly number: number;
+  readonly head: { readonly ref: string; readonly oid: string };
+  readonly base: { readonly ref: string; readonly oid: string };
+}
+
+/** The commit a run, suite or check is of: itself (null: it couldn't be read), and its pulls. */
+export interface AtCommitFacts {
+  readonly commit: CommitFacts | null;
+  readonly pulls: readonly PullAtFacts[];
+}
+
+function pullsAt(s: Shaping, pulls: readonly PullAtFacts[]) {
+  const url = repoApiUrl(s.origin, s.repo);
+  const side = (b: PullAtFacts["head"]) => ({
+    ref: branchOf(b.ref),
+    sha: b.oid,
+    repo: { id: s.repo.id, url, name: s.repo.name },
+  });
+  return pulls.map((p) => ({
+    url: url + "/pulls/" + p.number,
+    id: p.number,
+    number: p.number,
+    head: side(p.head),
+    base: side(p.base),
+  }));
+}
+
+const commitAt = (s: Shaping, at: AtCommitFacts) =>
+  at.commit === null ? null : headCommitShape(s, at.commit);
 
 /** `workflow_run`: the run and its workflow. */
 export const workflowRunPayload = (
   s: Shaping,
   r: RunFacts,
-  w: WorkflowFacts,
-) => ({ workflow_run: runShape(s, r), workflow: workflowShape(s, w) });
+  w: WorkflowFacts | null,
+  at: AtCommitFacts,
+) => ({
+  workflow_run: {
+    ...runShape(s, r),
+    pull_requests: pullsAt(s, at.pulls),
+    head_commit: commitAt(s, at),
+    head_repository: ciRepository(s),
+  },
+  workflow: w === null ? null : workflowShape(s, w),
+});
 
 /** `workflow_job`. */
 export const workflowJobPayload = (s: Shaping, j: JobFacts) => ({
   workflow_job: jobShape(s, j),
 });
 
-/** `check_run`. */
-export const checkRunPayload = (s: Shaping, c: CheckRunFacts) => ({
-  check_run: checkRunShape(s, c),
-});
+/** `check_run`, with its whole suite when there is one. */
+export const checkRunPayload = (
+  s: Shaping,
+  c: CheckRunFacts,
+  suite: CheckSuiteFacts | null,
+  pulls: readonly PullAtFacts[],
+) => {
+  const pull_requests = pullsAt(s, pulls);
+  return {
+    check_run: {
+      ...checkRunShape(s, c),
+      pull_requests,
+      check_suite:
+        suite === null
+          ? { id: c.suiteId }
+          : { ...checkSuiteShape(s, suite), pull_requests },
+    },
+  };
+};
 
 /** `check_suite`. */
-export const checkSuitePayload = (s: Shaping, c: CheckSuiteFacts) => ({
-  check_suite: checkSuiteShape(s, c),
+export const checkSuitePayload = (
+  s: Shaping,
+  c: CheckSuiteFacts,
+  at: AtCommitFacts,
+) => ({
+  check_suite: {
+    ...checkSuiteShape(s, c),
+    pull_requests: pullsAt(s, at.pulls),
+    head_commit: commitAt(s, at),
+  },
 });
 
-/** `status`: the status's fields at the top level, with its commit and the repository's full name. */
-export const statusPayload = (s: Shaping, x: StatusFacts) => ({
+/**
+ * `status`: the status's fields at the top level, with its commit, the branches whose tip it is
+ * and the repository's full name.
+ */
+export const statusPayload = (
+  s: Shaping,
+  x: StatusFacts,
+  commit: CommitFacts | null,
+  branches: readonly { readonly name: string; readonly protected: boolean }[],
+) => ({
   sha: x.oid,
   ...statusShape(s, x),
   name: s.repo.owner + "/" + s.repo.name,
+  commit: commit === null ? null : statusCommitShape(s, commit),
+  branches: branches.map((b) => ({
+    name: branchOf(b.name),
+    commit: { sha: x.oid, url: apiOf(s) + "/commits/" + x.oid },
+    protected: b.protected,
+  })),
 });
 
 /** What an artifact's shape needs: GitHub's fields, in our words. */

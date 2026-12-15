@@ -36,8 +36,7 @@ api() { curl -s -H "authorization: Bearer secret" -H "content-type: application/
 api -d '{"name":"ana"}' $H/acceptance/agents      # {"name":"ana","token":"…"}: keep each token
 api -d '{"name":"cy"}' $H/acceptance/agents
 api -d '{"name":"bo"}' $H/acceptance/agents
-api -d '{"name":"notes","writers":["ana","cy"],"readers":["bo"]}' $H/acceptance/repos  # {"url":…}
-api -X PUT -d '{"role":"admin"}' $H/api/repos/notes/grants/ana
+api -d '{"name":"notes","admins":["ana"],"writers":["cy"],"readers":["bo"]}' $H/acceptance/repos  # {"url":…}
 ```
 
 ana pushes this `.githost/register.ts` to `main` (git takes an agent's name and token:

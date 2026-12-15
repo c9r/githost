@@ -1,10 +1,17 @@
 // The pulls aspect's ops and storage over real DO SQL: opening (shared numbers), reviews and the
 // decision, stale approvals on a push, pending reviews, threads, waiting-on, merging, and undo.
+import * as ActsSql from "../src/acts/acts-sql.ts";
+import type {
+  CodeAction,
+  CodeActions,
+  Granted,
+} from "@githost/engine/contract";
 import { describe, expect, it } from "vitest";
 import migration0006 from "../migrations/pulls/0006-verdicts.sql";
 import migration0007 from "../migrations/pulls/0007-thread-count.sql";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import { withHunks } from "../src/pulls/pulls-hunks.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsParse from "../src/pulls/pulls-parse.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
@@ -15,8 +22,10 @@ import * as Path from "../src/merge-queue/merge-queue-path.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
 import * as ReplicationSql from "../src/replication/replication-sql.ts";
 import { destKey } from "../src/replication/replication.ts";
+import type * as Engine from "../src/repo/engine-port.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import { noEngine } from "./fixtures/engine-fake.ts";
 import {
   AGENT,
   OTHER,
@@ -1214,6 +1223,112 @@ describe("pulls: a line comment on the head it was read at", () => {
     expect(out.stale).toBe(409);
     expect(out.reply).toBe(B);
     expect(out.mixed).toBe(422);
+  });
+});
+
+describe("pulls: a line comment's diff hunk", () => {
+  /** `access` whose engine answers `hunks` with `answer`, what it was asked kept. */
+  function withEngine(
+    access: Repo.ContextAccess,
+    asked: Engine.Params[],
+    answer: () => CodeActions["hunks"]["answer"],
+  ): Repo.ContextAccess {
+    const { context } = access;
+    return {
+      ...access,
+      context: {
+        ...context,
+        ports: {
+          ...context.ports,
+          engine: {
+            ...noEngine,
+            code<T>(_g: Granted, action: CodeAction, params: Engine.Params) {
+              if (action !== "hunks")
+                return Promise.reject(new Error("unexpected: " + action));
+              asked.push(params);
+              // The engine's JSON for `hunks`, which the caller types.
+              return Promise.resolve({
+                ok: true,
+                value: answer(),
+              } as Engine.Answer<T>);
+            },
+          },
+        },
+      },
+    };
+  }
+  const line = (over: Partial<Pulls.ReviewCommentCreate> = {}) => ({
+    path: "a.ts",
+    line: 2,
+    body: "Here.",
+    ...over,
+  });
+
+  it("is the engine's, one call for a review's comments, replies left to their thread", async () => {
+    const out = await withCollab(async (plain) => {
+      const n = open(plain).number;
+      const asked: Engine.Params[] = [];
+      const access = withEngine(plain, asked, () => [
+        { diffHunk: "@@ -1 +1,2 @@\n a\n+b", position: 2 },
+        null,
+      ]);
+      const comments = await withHunks(
+        access,
+        n,
+        [line(), line({ inReplyTo: 4 }), line({ line: 99, side: "LEFT" })],
+        null,
+      );
+      return { asked, hunks: comments.map((c) => c.diffHunk) };
+    });
+    expect(out.asked).toEqual([
+      {
+        base: A,
+        head: B,
+        mergeBase: true,
+        comments: [
+          { path: "a.ts", line: 2, side: "RIGHT" },
+          { path: "a.ts", line: 99, side: "LEFT" },
+        ],
+      },
+    ]);
+    expect(out.hunks).toEqual(["@@ -1 +1,2 @@\n a\n+b", undefined, undefined]);
+  });
+
+  it("is left out when the engine fails or the head moves meanwhile, and the comment still stands", async () => {
+    const out = await withCollab(async (plain) => {
+      const n = open(plain).number;
+      const hunk = [{ diffHunk: "@@", position: 1 }];
+      const failed = await withHunks(
+        withEngine(plain, [], () => {
+          throw new Error("engine down");
+        }),
+        n,
+        [line()],
+        null,
+      );
+      const moved = await withHunks(
+        withEngine(plain, [], () => {
+          plain.context.sql.exec(
+            "UPDATE pulls SET head_oid = ? WHERE number = ?",
+            C,
+            n,
+          );
+          return hunk;
+        }),
+        n,
+        [line()],
+        null,
+      );
+      // On a commit it names, the head's move changes nothing.
+      const named = await withHunks(
+        withEngine(plain, [], () => hunk),
+        n,
+        [line()],
+        B,
+      );
+      return [failed, moved, named].map((cs) => cs.map((c) => c.diffHunk));
+    });
+    expect(out).toEqual([[undefined], [undefined], ["@@"]]);
   });
 });
 

@@ -229,6 +229,8 @@ function recordCheck(
   number: number,
   check: Merge.Check,
   size: {
+    /** Null when the engine stopped counting them (too far from the base). */
+    readonly commits: number | null;
     readonly files: number;
     readonly additions: number;
     readonly deletions: number;
@@ -259,8 +261,9 @@ function recordCheck(
             ? "unknown"
             : "clean",
       rebaseable: rebase === "unavailable" ? null : rebase !== "conflict",
-      // mergeability doesn't count commits: the push path's count stays.
-      commits: pull.commits,
+      // A refusal counts nothing: what's known of this head stays (PullsSql.update forgets the
+      // counts whenever the head or base changes).
+      commits: size === null ? pull.commits : size.commits,
       additions: size?.additions ?? pull.additions,
       deletions: size?.deletions ?? pull.deletions,
       changedFiles: size?.files ?? pull.changedFiles,

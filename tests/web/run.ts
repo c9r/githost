@@ -1469,6 +1469,29 @@ try {
         });
         const more = await after;
         expect(more.includes("1 comment"), `not only what's new: ${more}`);
+        // Asked to look now, over REST, by its name.
+        const asksNow = heard("Warm the cache");
+        const now = await api<{ reach?: unknown }>(
+          "POST",
+          `${issues}/${String(warm.number)}/comments`,
+          {
+            auth: `Bearer ${ada.token}`,
+            body: {
+              body: `@${agent.login}, stop: the index moved.`,
+              reach: { [agent.login]: "now" },
+            },
+          },
+        );
+        expect(
+          JSON.stringify(now.reach) ===
+            JSON.stringify([{ agent: agent.login, act: "now" }]),
+          `the comment doesn't say whom it asked: ${JSON.stringify(now.reach)}`,
+        );
+        const look = await asksNow;
+        expect(
+          look.includes("asked you to look now"),
+          `not asked to look now: ${look}`,
+        );
         // Taken back before it settled: never heard of.
         const mistake = await api<{ number: number }>("POST", issues, {
           auth: `Bearer ${ada.token}`,
@@ -2590,6 +2613,8 @@ try {
       const r = await b.get("/acceptance/atlas/settings/branches/main");
       expect(r.status === 200, `rule page: status ${r.status}`);
       for (const t of [
+        "How a change lands",
+        "A pull request with 1 approval",
         "Required checks",
         "githost runs it",
         "Add a required check",
