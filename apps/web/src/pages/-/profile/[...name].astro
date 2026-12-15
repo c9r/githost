@@ -12,7 +12,7 @@ import Time from "../../../components/Time.astro";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
 import { loginParam } from "../../../lib/format";
 import { pageParam } from "../../../lib/paging";
-import { loadAccount, loadAccountRepos } from "../../../lib/users";
+import { loadAccount, loadAccountRepos, personOf } from "../../../lib/users";
 
 const login = loginParam(Astro.params.name);
 const { api } = Astro.locals;
@@ -23,7 +23,7 @@ if (at === 1 && (repoPage?.total.n ?? 0) === 0) return Astro.rewrite("/404");
 const here = Astro.locals.profileAt ?? Astro.url.pathname;
 const tabs = [{ label: "Overview", href: here, icon: "book" as const, current: true }];
 ---
-<ProfileLayout login={account.login} name={account.name} kind={account.type} owner={account.owner} tabs={tabs}>
+<ProfileLayout login={account.login} name={account.name} kind={account.type} owner={account.owner} person={personOf(account)} tabs={tabs}>
   <Fragment slot="facts">
     {account.createdAt && <><dt>Since</dt><dd><Time at={account.createdAt} /></dd></>}
   </Fragment>
