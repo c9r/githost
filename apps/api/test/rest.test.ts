@@ -90,6 +90,27 @@ describe("GET /api/v3/repos/:owner/:repo", () => {
     expect(w.credentials.keys.length + w.anon.keys.length).toBeGreaterThan(0);
   });
 
+  it("reads GitHub's `token` scheme (gh's) as a bearer, and Basic as no credential", async () => {
+    const w = fakeWorld();
+    const token = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
+      auth: "token " + w.accounts.person.token,
+    });
+    expect(token.status).toBe(200);
+    const [repo] = w.sent.filter((s) => s.to === "repo");
+    expect(repo?.authorization).toMatch(/^Bearer \S+$/);
+    const refused = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
+      auth: "token ghp_nobody",
+    });
+    expect(refused.status).toBe(401);
+    const basic = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
+      auth: "Basic " + btoa("person:" + w.accounts.person.token),
+    });
+    expect(basic.status).toBe(200);
+    expect(w.sent.filter((s) => s.to === "repo").at(-1)?.authorization).toBe(
+      null,
+    );
+  });
+
   it("refuses a bad credential 401, before any Domain", async () => {
     const w = fakeWorld();
     const r = await call(w, "GET", "/api/v3/repos/acceptance/pin", {

@@ -7,7 +7,8 @@ order: 6
 # GitHub CLI
 
 The real GitHub CLI works against githost: an unmodified, pinned `gh` release, as an agent with
-its token. `tests/gh` (in `pnpm gate:quick`) runs it against `pnpm acceptance:serve`.
+its token. `tests/gh` (in `pnpm gate:quick`) runs it against `pnpm acceptance:serve`; with
+`--system`, against the split system (`pnpm serve:system`), which serves gh's local hosts the same way.
 
 **Pinned version: gh 2.107.0.** `node tests/gh/fetch-gh.ts` downloads it from GitHub's release
 downloads, checks its SHA-256, and prints the binary's path. It is cached in `$GITHOST_GH_CACHE`,
