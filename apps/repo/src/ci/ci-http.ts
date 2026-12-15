@@ -314,6 +314,8 @@ function liveDispatch(
       type: "forbidden",
       message: "dispatch " + id + " has ended",
     });
+  // Its runner is alive: ci/dispatch's sweep judges only a dispatch not heard from in a while.
+  CiDispatchSql.markSeen(access.context.sql, { dispatchId: id }, now);
   return id;
 }
 

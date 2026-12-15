@@ -416,7 +416,12 @@ describe("ci/dispatch", () => {
     expect(w.sent[0]?.repo).toMatch(/^acme\/ci-\d+$/);
     expect(w.sent[0]?.dispatchId).not.toBe(w.sent[1]?.dispatchId);
     expect((await rows(w)).map((r) => r.state)).toEqual(["sent", "sent"]);
-    expect(await queued(w)).toEqual([]);
+    // Nothing left to send: the one step queued is the sweep, for when their runner is silent too long.
+    const [sweep, ...more] = await queued(w);
+    expect(more).toEqual([]);
+    expect(sweep).toBeGreaterThan(
+      Date.now() + CiDispatchSql.DISPATCH_GRACE_MS - 60_000,
+    );
   });
 
   it("makes one dispatch of an event recorded twice", async () => {
@@ -572,7 +577,12 @@ describe("ci/dispatch", () => {
     expect((await queued(w))[0]).toBeLessThanOrEqual(now);
     await step(w, now);
     expect(w.sent).toHaveLength(CiDispatchOps.DISPATCH_BATCH + 2);
-    expect(await queued(w)).toEqual([]);
+    // Only the sweep's step is left, a grace away.
+    expect(
+      (await queued(w)).filter(
+        (t) => t <= now + CiDispatchSql.DISPATCH_GRACE_MS / 2,
+      ),
+    ).toEqual([]);
   });
 
   it("holds pending dispatches while the repository has MAX_IN_FLIGHT in flight, and looks again later", async () => {
@@ -3389,5 +3399,103 @@ describe("a dispatch's runs, queued before any runner takes it", () => {
     expect((await placeholders(w)).map((p) => p.path)).toEqual([
       ".github/workflows/ci.yml",
     ]);
+  });
+});
+
+describe("a runner that stops answering", () => {
+  /** When the dispatch's runner was last heard from, as if `ago` ms before `at`. */
+  const silence = (w: World, at: number, ago: number) =>
+    runInDurableObject(w.stub, (_i: RepoDomain, state: DurableObjectState) => {
+      state.storage.sql.exec(
+        "UPDATE ci_dispatch_watch SET seen_at = ?",
+        at - ago,
+      );
+    });
+  const watched = (w: World) =>
+    runInDurableObject(
+      w.stub,
+      (_i: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ n: number }>("SELECT COUNT(*) AS n FROM ci_dispatch_watch")
+          .one().n,
+    );
+  const GRACE = CiDispatchSql.DISPATCH_GRACE_MS;
+
+  it("ends its runs' unfinished jobs failed, saying why, once silent the grace, and not before", async () => {
+    const w = await world();
+    const { id, seal, runId, build, test } = await registered(w);
+    expect(
+      (await report(w, id, build, { status: "in_progress" }, seal)).status,
+    ).toBe(200);
+    const now = Date.now();
+    // Heard from within the grace: kept.
+    await silence(w, now, GRACE - 60_000);
+    await step(w, now);
+    expect((await runState(w, runId))?.status).toBe("in_progress");
+    // Silent past it: its jobs end failed, the run with them, and the dispatch is failed.
+    await silence(w, now, GRACE + 1);
+    await step(w, now);
+    expect(await runState(w, runId)).toMatchObject({
+      status: "completed",
+      conclusion: "failure",
+    });
+    expect(await jobsOf(w, runId)).toEqual({
+      build: ["completed", "failure"],
+      test: ["completed", "failure"],
+    });
+    expect(await rows(w)).toMatchObject([{ state: "failed" }]);
+    expect((await rows(w))[0]?.error).toMatch(/^The runner stopped answering/);
+    const annotations = await runInDurableObject(
+      w.stub,
+      (_i: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ title: string | null }>(
+            "SELECT title FROM ci_annotations WHERE check_id = ?",
+            test,
+          )
+          .toArray(),
+    );
+    expect(annotations).toEqual([{ title: "The runner stopped answering" }]);
+    expect(await watched(w)).toBe(0);
+  });
+
+  it("fails the queued runs of a dispatch whose runner took it and never registered them", async () => {
+    const w = await world();
+    await pushed(w, "refs/heads/main", ZERO, A);
+    const t0 = Date.now();
+    await step(w, t0);
+    expect(await rows(w)).toMatchObject([{ state: "sent" }]);
+    // The sweep is armed for when its runner will have been silent the grace.
+    const [due] = await queued(w);
+    expect(due).toBeGreaterThanOrEqual(t0 + GRACE);
+    await step(w, (due ?? 0) + 1);
+    expect(await allRuns(w)).toMatchObject([
+      { status: "completed", conclusion: "failure" },
+    ]);
+    expect(await placeholders(w)).toEqual([]);
+    expect(await rows(w)).toMatchObject([{ state: "failed" }]);
+  });
+
+  it("stops watching a dispatch whose runs all finished, leaving it as it was", async () => {
+    const w = await world();
+    const { id, seal, runId, build, test } = await registered(w);
+    for (const job of [build, test])
+      expect(
+        (
+          await report(
+            w,
+            id,
+            job,
+            { status: "completed", conclusion: "success" },
+            seal,
+          )
+        ).status,
+      ).toBe(200);
+    const now = Date.now();
+    await silence(w, now, GRACE + 1);
+    await step(w, now);
+    expect(await runState(w, runId)).toMatchObject({ conclusion: "success" });
+    expect(await rows(w)).toMatchObject([{ state: "sent" }]);
+    expect(await watched(w)).toBe(0);
   });
 });
