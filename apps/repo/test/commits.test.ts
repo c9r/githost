@@ -19,7 +19,9 @@ import type { Answer as CanAnswer } from "../src/repo/can.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import { pathGate, type PathScope } from "../src/repo/path-gate.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import type { HooksService } from "@githost/hooks/client";
 import { HttpError } from "@githost/lib/http-error";
+import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { OWNER, eventTypes, withCollab } from "./fixtures/collab-world.ts";
 
@@ -258,6 +260,150 @@ describe("POST /commits", () => {
     expect(out.r.message).toMatch(/README\.md/);
     expect(out.puts).toEqual([]);
     expect(out.settles.at(-1)).toBe(0);
+  });
+
+  it("judges the commit by the push hooks as a push of it: a refusal is 422 hooks, nothing moves, the run kept (G-395, A-545)", async () => {
+    const judge = async (verdict: { refuse: string; by: string } | null) =>
+      withCollab(async (base) => {
+        const w = world(base);
+        await first(w);
+        PushHooksSql.writeRegistration(
+          w.access.context.sql,
+          {
+            ref: "refs/heads/main",
+            registration: {
+              tree: "d".repeat(40),
+              bundle: "e".repeat(40),
+              hooks: [
+                {
+                  module: "register.ts",
+                  name: "no-notes",
+                  event: "push",
+                  ref: null,
+                  paths: ["**"],
+                  content: false,
+                  partial: false,
+                  catches: false,
+                },
+              ],
+              builtins: { "keep-comments": null },
+            },
+            code: "export default 1;",
+          },
+          {
+            act: actOf(OWNER, null, { login: "octo" }),
+            ref: "refs/heads/main",
+            old: "0".repeat(40),
+            new: "a".repeat(40),
+            pull: null,
+          },
+          Date.now(),
+        );
+        const engine = w.access.context.ports.engine;
+        const asked: string[] = [];
+        const leaf: HooksService = {
+          fetch: async (url) => {
+            asked.push(new URL(url).pathname);
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                ran: true,
+                ms: 3,
+                result: [
+                  {
+                    ref: "refs/heads/main",
+                    verdict,
+                    runs: [
+                      {
+                        hook: "no-notes",
+                        outcome: verdict === null ? "pass" : "refuse",
+                        message: null,
+                        ms: 1,
+                      },
+                    ],
+                    logs: [],
+                  },
+                ],
+              }),
+            };
+          },
+        };
+        const access: Repo.ContextAccess = {
+          ...w.access,
+          context: {
+            ...w.access.context,
+            ports: {
+              ...w.access.context.ports,
+              hooks: leaf,
+              engine: {
+                ...engine,
+                code<T>(g: Granted, action: CodeAction, params: Engine.Params) {
+                  if (action !== "push-hooks")
+                    return engine.code<T>(g, action, params);
+                  asked.push(
+                    "push-hooks " + JSON.stringify(params["commands"]),
+                  );
+                  return Promise.resolve({
+                    ok: true,
+                    value: {
+                      refs: [
+                        {
+                          ref: "refs/heads/main",
+                          changes: [{ path: "NOTES.md", status: "A", m: [0] }],
+                        },
+                      ],
+                    },
+                  } as Engine.Answer<T>);
+                },
+              },
+            },
+          },
+        };
+        const before = tipOf(access);
+        const made = await CommitsOps.commitFiles(access, owner(), {
+          branch: "main",
+          message: "Notes\n",
+          edits: [edit("NOTES.md", "n\n", null)],
+        }).then(
+          (c) => ({ ok: true as const, commit: c.commit }),
+          (e: unknown) => {
+            if (!(e instanceof HttpError)) throw e;
+            return {
+              ok: false as const,
+              status: e.status,
+              type: e.type,
+              message: e.message,
+            };
+          },
+        );
+        return {
+          made,
+          asked,
+          moved: tipOf(access) !== before,
+          garbage: access.context.sql
+            .exec<{ reason: string }>("SELECT reason FROM pack_garbage")
+            .toArray()
+            .map((r) => r.reason),
+          runs: PushHooksSql.selectRuns(access.context.sql, 10, null).map(
+            (r) => [r.hook, r.outcome],
+          ),
+        };
+      });
+    const no = await judge({ refuse: "no notes on Fridays", by: "no-notes" });
+    expect(no.asked[0]).toMatch(/^push-hooks \[\["refs\/heads\/main",/);
+    expect(no.asked[1]).toBe("/push");
+    expect(no.made).toMatchObject({ ok: false, status: 422, type: "hooks" });
+    expect(no.made.ok === false && no.made.message).toContain(
+      "no notes on Fridays",
+    );
+    expect(no.moved).toBe(false);
+    expect(no.garbage).toHaveLength(1);
+    expect(no.runs).toEqual([["no-notes", "refuse"]]);
+    const yes = await judge(null);
+    expect(yes.made.ok).toBe(true);
+    expect(yes.moved).toBe(true);
+    expect(yes.runs).toEqual([["no-notes", "pass"]]);
   });
 
   it("refuses a delete of a file that isn't there as gone, naming it", async () => {

@@ -32,6 +32,8 @@ export interface SavedView {
   sort?: string;
   fields?: string[];
   hide?: string[];
+  /** The board's card fields hidden (`cardhide=`). */
+  cardhide?: string[];
   zoom?: string;
 }
 
@@ -114,11 +116,13 @@ function viewOf(
   const sort = str(o["sort"]);
   const fields = list(o["fields"]);
   const hide = list(o["hide"]);
+  const cardhide = list(o["cardhide"]);
   const zoom = str(o["zoom"]);
   if (group !== undefined && group !== "") v.group = group;
   if (sort !== undefined && sort !== "") v.sort = sort;
   if (fields !== undefined) v.fields = fields;
   if (hide !== undefined && hide.length > 0) v.hide = hide;
+  if (cardhide !== undefined && cardhide.length > 0) v.cardhide = cardhide;
   if (zoom !== undefined && zoom !== "") v.zoom = zoom;
   return v;
 }
@@ -178,6 +182,7 @@ const VIEW_KEYS = [
   "sort",
   "fields",
   "hide",
+  "cardhide",
   "zoom",
 ] as const;
 
@@ -190,6 +195,8 @@ export function entryOf(v: Omit<SavedView, "slug">): Record<string, unknown> {
   if (v.sort !== undefined) e["sort"] = v.sort;
   if (v.fields !== undefined) e["fields"] = v.fields;
   if (v.hide !== undefined && v.hide.length > 0) e["hide"] = v.hide;
+  if (v.cardhide !== undefined && v.cardhide.length > 0)
+    e["cardhide"] = v.cardhide;
   if (v.zoom !== undefined) e["zoom"] = v.zoom;
   return e;
 }

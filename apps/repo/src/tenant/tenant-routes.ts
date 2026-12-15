@@ -140,7 +140,12 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/members",
-    accepts: [principal, service(["auth"], "members")],
+    accepts: [
+      principal,
+      service(["auth"], "members"),
+      // api's backup read for a site administrator, whom api has asked auth about.
+      service(["api"], "admin"),
+    ],
     subrequests: 1,
     summary:
       "The org's members by account id, paged (?after=&limit=), only owners or only members with ?role= (an index, in the read), and the total of the role asked (a trigger-kept count).",
@@ -153,6 +158,15 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "Change a member's role, or invite an account that isn't one (pending until it accepts; an org owner). A demotion clears the member's source at their home in the request (1). Refuses last-owner and not-a-user.",
+  },
+  {
+    aspect: "reach",
+    method: "PUT",
+    path: "/reach/members/:accountId/restore",
+    accepts: [service(["api"], "admin")],
+    subrequests: 1,
+    summary:
+      "A member restored from a backup (a site administrator, whom api has asked auth about): added with the role it had, with no invitation; an open invitation to the org for them goes. The member's home hears it in the request (1). Refuses last-owner and not-a-user.",
   },
   {
     aspect: "reach",
@@ -175,7 +189,7 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/teams",
-    accepts: [principal],
+    accepts: [principal, service(["api"], "admin")],
     subrequests: 1,
     summary:
       "The org's teams by id, paged, each with its member count, and the total (a trigger-kept count).",
@@ -198,7 +212,13 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "POST",
     path: "/reach/teams/which",
-    accepts: [service(["repo", "auth"], "teams")],
+    accepts: [
+      service(["repo", "auth"], "teams"),
+      // api's org routes at main's paths, which name a team by slug: anyone inside, or a site
+      // administrator through api.
+      principal,
+      service(["api"], "admin"),
+    ],
     subrequests: 0,
     summary:
       "{slugs ≤100} to {teams: [{slug, teamId}]}, the ones this org has (Repo's code owners; auth naming an org's agent). 422 too-many-slugs, never truncated.",
@@ -216,7 +236,7 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "POST",
     path: "/reach/teams",
-    accepts: [principal],
+    accepts: [principal, service(["api"], "admin")],
     subrequests: 2,
     summary:
       "Create a team (an org owner); the Tenant picks its id, never one used before. 409 slug-taken for another team's slug or one of the org's agents' names (the directory, 1).",
@@ -243,9 +263,10 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "PUT",
     path: "/reach/teams/:teamId/members/:accountId",
-    accepts: [principal],
+    accepts: [principal, service(["api"], "admin")],
     subrequests: 1,
-    summary: "Add a team member, who must be an org member (not-a-member).",
+    summary:
+      "Add a team member, who must be an org member (not-a-member): an org owner, or a site administrator through api.",
   },
   {
     aspect: "reach",
@@ -260,7 +281,7 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/teams/:teamId/members",
-    accepts: [principal],
+    accepts: [principal, service(["api"], "admin")],
     subrequests: 1,
     summary: "A team's members, paged (?after=&limit=).",
   },
@@ -268,9 +289,10 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "PUT",
     path: "/reach/teams/:teamId/grants/:repoId",
-    accepts: [principal],
+    accepts: [principal, service(["api"], "admin")],
     subrequests: 1,
-    summary: "Grant a team a role on a repository (an org owner).",
+    summary:
+      "Grant a team a role on a repository: an org owner, or a site administrator through api (a restore's team grants).",
   },
   {
     aspect: "reach",
@@ -279,6 +301,33 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary: "Withdraw a team's grant. Bumps the epoch.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/team-slugs/:slug/grants/:repoId",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "{team, role}: the team by its slug and its role on the repository (anyone inside the org); 404 no such team, repository or grant.",
+  },
+  {
+    aspect: "reach",
+    method: "PUT",
+    path: "/reach/team-slugs/:slug/grants/:repoId",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "{role}: as PUT /reach/teams/:teamId/grants/:repoId, the team by its slug (an org owner).",
+  },
+  {
+    aspect: "reach",
+    method: "DELETE",
+    path: "/reach/team-slugs/:slug/grants/:repoId",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "As DELETE /reach/teams/:teamId/grants/:repoId, the team by its slug (an org owner). 404 no such team.",
   },
   {
     aspect: "reach",
