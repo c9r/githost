@@ -167,10 +167,27 @@ const opened = (iss: IssuerName, claims: Claims) => ({
   iss,
   claims,
 });
-const refused = (type: string) => ({ outcome: "refused", status: 401, type });
+const refused = (type: string, status = 401) => ({
+  outcome: "refused",
+  status,
+  type,
+});
 
 const sessionSeal = await sign(principal, payload(principal, session));
 const [prefix, body, signature] = sessionSeal.split(".");
+/** A job token as repo mints it: for every Worker a runner presents it at, living an hour here. */
+const JOB_AUD = ["git", "api", "repo"];
+const jobToken = await sign(
+  repo,
+  payload(repo, job, { aud: JOB_AUD, exp: NOW + 3_600_000 }),
+);
+/** git's service claim to repo to fetch, on `seal`. */
+const gitOn = async (seal: string) =>
+  await sign(
+    git,
+    payload(git, { kind: "service", purpose: "fetch", on: seal }),
+  );
+
 const flipped =
   (signature ?? "").slice(0, -2) +
   ((signature ?? "").endsWith("AA") ? "AQ" : "AA");
@@ -186,6 +203,11 @@ interface FixtureCase {
    * then also calls checkGrantVersion with it.
    */
   readonly grantCurrent?: number;
+  /**
+   * The repository the callee resolved, when the fixture is about a job's: the verifier then also
+   * calls requireJobFor with it.
+   */
+  readonly jobRepo?: number;
   readonly expect: unknown;
 }
 
@@ -268,6 +290,73 @@ const fixtures: Record<string, FixtureCase> = {
       purpose: "fetch",
       acting: { kind: "on", claims: session, seal: sessionSeal },
     }),
+  },
+  "job-at-git": {
+    description:
+      "A runner's GITHUB_TOKEN at git: repo's job claims, addressed to git, api and repo, opened by the front itself",
+    self: "git",
+    headers: bearer(jobToken),
+    jobRepo: 7,
+    expect: opened("repo", job),
+  },
+  "service-on-job": {
+    description:
+      "git calling repo to fetch, on the same job token (nested verbatim; repo is in its aud)",
+    self: "repo",
+    headers: bearer(await gitOn(jobToken)),
+    jobRepo: 7,
+    expect: opened("git", {
+      kind: "service",
+      purpose: "fetch",
+      acting: { kind: "on", claims: job, seal: jobToken },
+    }),
+  },
+  "refused-job-repo": {
+    description:
+      "The same job, nested at repo, for a repository other than the one repo resolved (9)",
+    self: "repo",
+    headers: bearer(await gitOn(jobToken)),
+    jobRepo: 9,
+    expect: refused("job-repo", 403),
+  },
+  "refused-job-audience": {
+    description: "A job token addressed to repo alone, presented at git",
+    self: "git",
+    headers: bearer(
+      await sign(
+        repo,
+        payload(repo, job, { aud: ["repo"], exp: NOW + 3_600_000 }),
+      ),
+    ),
+    expect: refused("claims-audience"),
+  },
+  "refused-service-on-job-from-auth": {
+    description:
+      "Job claims signed by auth's principal ring, nested on git's claim to repo: only repo's service ring states them",
+    self: "repo",
+    headers: bearer(
+      await gitOn(
+        await sign(
+          principal,
+          payload(principal, job, { aud: JOB_AUD, exp: NOW + 3_600_000 }),
+        ),
+      ),
+    ),
+    expect: refused("claims-issuer"),
+  },
+  "refused-service-on-job-expired": {
+    description:
+      "A fresh claim from git to repo on a job token past its exp: the job ended",
+    self: "repo",
+    headers: bearer(
+      await gitOn(
+        await sign(
+          repo,
+          payload(repo, job, { aud: JOB_AUD, exp: NOW - CLAIMS_MS }),
+        ),
+      ),
+    ),
+    expect: refused("claims-expired"),
   },
   "service-anonymous": {
     description: "web calling repo to read for a signed-out visitor",
