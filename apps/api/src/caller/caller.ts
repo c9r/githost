@@ -36,11 +36,38 @@ type CallerOutcome =
  */
 const VERIFY_AUD: readonly IssuerName[] = ["api", "auth", "repo"];
 
-/** The bearer of an Authorization header, or undefined for none or another scheme. */
+/**
+ * The token an Authorization header presents, as GitHub reads it: `Bearer <t>`, `token <t>`, or
+ * HTTP Basic with the token as its password (`curl -u login:token`; the login isn't read, the
+ * token says who). Undefined for no header, and for one that presents nothing this reads
+ * (malformedAuthorization): another scheme, a blank token, Basic that isn't base64 `login:token`.
+ */
 function bearerOf(authorization: string | null): string | undefined {
   if (authorization === null) return undefined;
-  return /^Bearer\s+(\S+)$/i.exec(authorization.trim())?.[1];
+  const header = authorization.trim();
+  const bare = /^(?:Bearer|token)\s+(\S+)$/i.exec(header)?.[1];
+  if (bare !== undefined) return bare;
+  const basic = /^Basic\s+([A-Za-z0-9+/]+={0,2})$/i.exec(header)?.[1];
+  if (basic === undefined) return undefined;
+  let decoded: string;
+  try {
+    decoded = atob(basic);
+  } catch {
+    return undefined;
+  }
+  const colon = decoded.indexOf(":");
+  const token = colon < 0 ? "" : decoded.slice(colon + 1);
+  return /^\S+$/.test(token) ? token : undefined;
+}
+
+/**
+ * An Authorization header that's there but presents no token this reads (another scheme, Basic,
+ * a blank bearer): refused 401 Bad credentials, as main refused it, never read as no one, so a
+ * client whose credential is mangled hears so instead of being served as a stranger.
+ */
+function malformedAuthorization(authorization: string | null): boolean {
+  return authorization !== null && bearerOf(authorization) === undefined;
 }
 
 export type { Caller, CallerOutcome };
-export { VERIFY_AUD, bearerOf };
+export { VERIFY_AUD, bearerOf, malformedAuthorization };
