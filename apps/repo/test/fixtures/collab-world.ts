@@ -20,6 +20,7 @@ import type { Role } from "../../src/repo/actions.ts";
 import type { RepoDomain } from "../../src/repo/repo-domain.ts";
 import type * as Repo from "../../src/repo/repo.ts";
 import { repo } from "./repo-values.ts";
+import { noEngine } from "./engine-fake.ts";
 
 const T0 = Date.UTC(2026, 11, 14, 12);
 const OWNER = 11;
@@ -61,6 +62,7 @@ const ports: Repo.Ports = {
     settle: () => Promise.reject(new Error("collab ops never settle")),
     unlist: () => Promise.reject(new Error("collab ops never unlist")),
   },
+  engine: noEngine,
   directory: {
     markDeleting: () => Promise.reject(new Error("unused")),
     release: () => Promise.reject(new Error("unused")),

@@ -14,6 +14,7 @@ import type * as Repo from "../src/repo/repo.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
+import { noEngine } from "./fixtures/engine-fake.ts";
 
 const OWNER = 11;
 const OTHER = 22;
@@ -52,6 +53,7 @@ function fakes(
           calls.push(`unlist ${String(repoId)}`);
         },
       },
+      engine: noEngine,
       directory: {
         markDeleting: async (repoId) => {
           calls.push(`markDeleting ${String(repoId)}`);

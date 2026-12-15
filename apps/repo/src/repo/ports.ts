@@ -6,6 +6,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import type * as TenantTypes from "../tenant/tenant.ts";
 import type * as Directory from "./directory-port.ts";
+import type * as Engine from "./engine-port.ts";
 import { mintRepoSeal } from "./mint.ts";
 import type * as Repo from "./repo.ts";
 import type * as Tenant from "./tenant-port.ts";
@@ -101,8 +102,30 @@ function directoryPort(env: Env): Directory.Port {
   };
 }
 
+/**
+ * The engine, until EngineDomainClient and the pack grant's minting land (engine-client.ts): every
+ * call answers 503, so merge/compute's receiver logs it and retries later, and nothing is recorded.
+ */
+function enginePort(): Engine.Port {
+  return {
+    code() {
+      return Promise.reject(
+        new HttpError({
+          status: 503,
+          type: "unavailable",
+          message: "the engine port isn't wired yet",
+        }),
+      );
+    },
+  };
+}
+
 function portsFromEnv(env: Env): Repo.Ports {
-  return { tenant: tenantPort(env), directory: directoryPort(env) };
+  return {
+    tenant: tenantPort(env),
+    directory: directoryPort(env),
+    engine: enginePort(),
+  };
 }
 
 export { portsFromEnv };

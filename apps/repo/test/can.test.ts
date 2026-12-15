@@ -23,6 +23,7 @@ import type * as Repo from "../src/repo/repo.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
+import { noEngine } from "./fixtures/engine-fake.ts";
 
 const OWNER = 11;
 const PERSON = 22;
@@ -139,6 +140,7 @@ async function decide(c: Case): Promise<Outcome> {
           settle: async () => {},
           unlist: async () => {},
         },
+        engine: noEngine,
         directory: {
           markDeleting: async () => {},
           release: async () => {},
@@ -558,6 +560,7 @@ describe("can: path grants", () => {
             settle: async () => {},
             unlist: async () => {},
           },
+          engine: noEngine,
           directory: {
             markDeleting: async () => {},
             release: async () => {},
