@@ -4,6 +4,7 @@
 // apps/engine/test/fixtures do), and has RepoDomain commit what it answered. The Tenant is a fake
 // port, so the reservation and the settle can be watched.
 import { runInDurableObject } from "cloudflare:test";
+import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
@@ -91,6 +92,7 @@ async function repository(
   const stub = domain(repoId);
   await runInDurableObject(stub, (instance: RepoDomain) => {
     instance.ports = {
+      forks: unusedForks,
       runner: NO_RUNNER,
       tenant: {
         role: async () => ({

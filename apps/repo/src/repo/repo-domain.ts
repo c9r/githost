@@ -20,6 +20,8 @@ import type { Env } from "../cloudflare.ts";
 import { routeCi } from "../ci/ci-http.ts";
 import { routeProtection } from "../protection/protection-http.ts";
 import { routeWatches } from "../watches/watches-http.ts";
+import { routeForks } from "../forks/forks-http.ts";
+import * as ForksSql from "../forks/forks-sql.ts";
 import { routeOverlap } from "../overlap/overlap-http.ts";
 import * as OverlapSql from "../overlap/overlap-sql.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
@@ -93,6 +95,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...PacksSql.migrations,
   ...WatchesSql.migrations,
   ...OverlapSql.migrations,
+  ...ForksSql.migrations,
 ];
 
 /** A contributing aspect's routes: the rest of the path after its segment. */
@@ -134,6 +137,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   protection: routeProtection,
   watches: routeWatches,
   overlaps: routeOverlap,
+  forks: routeForks,
 };
 
 /** The service claims construction takes: repo's own create (RepoService). */
@@ -353,12 +357,13 @@ class RepoDomain extends DurableObject<Env> {
       requireService(opened, CONSTRUCT);
       applyAspectMigrations(this.ctx.storage, MIGRATIONS);
       const body = await readJson(routing.request);
-      const { def, reservationId } = Messages.parseConstruct(body);
+      const { def, reservationId, fork, by } = Messages.parseConstruct(body);
       const made = RepoOps.constructRepo(
         { storage: this.ctx.storage, sql: this.ctx.storage.sql },
         def,
         reservationId,
         now,
+        fork === null ? null : { init: fork, act },
       );
       this.initContext();
       return json(made, 201);

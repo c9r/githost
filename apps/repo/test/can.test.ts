@@ -5,6 +5,7 @@
 import { actOf } from "./fixtures/acts.ts";
 import * as Acts from "../src/acts/acts.ts";
 import { runInDurableObject } from "cloudflare:test";
+import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
@@ -156,6 +157,7 @@ async function decideCounted(
             : { ...home, version: c.reach?.grantVersion ?? 0 },
       };
       const ports: Repo.Ports = {
+        forks: unusedForks,
         runner: NO_RUNNER,
         tenant: {
           role: async () => {
@@ -630,6 +632,7 @@ describe("can: path grants", () => {
           teams: [],
         });
         const ports = (answer: Reach.RoleAnswer): Repo.Ports => ({
+          forks: unusedForks,
           runner: NO_RUNNER,
           tenant: {
             role: async () => answer,

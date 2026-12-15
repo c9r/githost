@@ -4,6 +4,7 @@
 import * as ActsSql from "../src/acts/acts-sql.ts";
 import { actOf, byOf } from "./fixtures/acts.ts";
 import { runInDurableObject } from "cloudflare:test";
+import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
@@ -91,6 +92,7 @@ async function withRepo<T>(
         entity: repo,
         activeStream: undefined,
         ports: {
+          forks: unusedForks,
           runner: NO_RUNNER,
           tenant: {
             role: () => Promise.reject(new Error("unused")),

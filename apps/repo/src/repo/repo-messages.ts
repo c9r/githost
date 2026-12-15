@@ -19,6 +19,10 @@ import * as ReplicationActor from "../replication/replication-actor.ts";
 import * as StoredActor from "../stored/stored-actor.ts";
 import * as WatchesActor from "../watches/watches-actor.ts";
 import * as OverlapActor from "../overlap/overlap-actor.ts";
+import * as ForksActor from "../forks/forks-actor.ts";
+import type * as Forks from "../forks/forks.ts";
+import { MAX_LENT_PACKS, MAX_REFS_PAGE } from "../forks/forks.ts";
+import { ownerOf } from "../network/network.ts";
 import * as RepoActor from "./repo-actor.ts";
 import type * as Repo from "./repo.ts";
 import type * as RepoSql from "./repo-sql.ts";
@@ -40,7 +44,8 @@ type RepoDomainMessage =
   | WatchesActor.Message
   | OverlapActor.Message
   | ProvenanceActor.Message
-  | CiActor.Message;
+  | CiActor.Message
+  | ForksActor.Message;
 
 async function receiveRepoDomainMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
@@ -88,6 +93,8 @@ async function receiveRepoDomainMessage(
       return OverlapActor.receive(access, message as OverlapActor.Message);
     case "ci":
       return CiActor.receive(access, message as CiActor.Message);
+    case "forks":
+      return ForksActor.receive(access, message as ForksActor.Message);
     case "provenance":
       return ProvenanceActor.receive(
         access,
@@ -115,6 +122,7 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...OverlapActor.policies,
   ...ProvenanceActor.policies,
   ...CiActor.policies,
+  ...ForksActor.policies,
 };
 
 const contract = (message: string): never => {
@@ -181,6 +189,68 @@ interface RepoConstruct {
   readonly def: RepoSql.Insert;
   /** The payer's reservation of the slot: construction settles it. */
   readonly reservationId: string | null;
+  /** A fork's part (RepoService's fork): its network, borrowed packs and first refs; else null. */
+  readonly fork: Forks.Init | null;
+  /** Who made it, for a fork's ref_log rows; Acts.nobody otherwise. */
+  readonly act: Acts.Def;
+}
+
+const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+
+/** A fork's part of construction, or 400. */
+function parseForkInit(v: unknown): Forks.Init {
+  if (!isRecord(v)) return contract("fork must be an object");
+  const refs = v["refs"];
+  const packs = v["packs"];
+  const after = v["after"];
+  if (
+    !Array.isArray(refs) ||
+    // A page, and the default branch wherever it sorts.
+    refs.length > MAX_REFS_PAGE + 1 ||
+    !refs.every(
+      (r) =>
+        isRecord(r) &&
+        typeof r["name"] === "string" &&
+        typeof r["oid"] === "string" &&
+        OID.test(r["oid"]) &&
+        (r["peeled"] === null ||
+          (typeof r["peeled"] === "string" && OID.test(r["peeled"]))),
+    )
+  )
+    return contract("fork.refs must be at most 1001 {name, oid, peeled}");
+  if (
+    !Array.isArray(packs) ||
+    packs.length > MAX_LENT_PACKS ||
+    !packs.every(
+      (p) =>
+        isRecord(p) &&
+        typeof p["key"] === "string" &&
+        ownerOf(p["key"]) !== undefined &&
+        Number.isSafeInteger(p["objects"]) &&
+        Number.isSafeInteger(p["bytes"]) &&
+        Number.isSafeInteger(p["duplicates"]),
+    )
+  )
+    return contract(
+      "fork.packs must be at most 1000 {key, objects, bytes, duplicates}",
+    );
+  if (after !== null && typeof after !== "string")
+    return contract("fork.after must be a ref name or null");
+  return {
+    networkId: int(v["networkId"], "fork.networkId"),
+    refs: refs as Forks.Ref[],
+    after,
+    packs: packs as Forks.Pack[],
+  };
+}
+
+function parseActor(v: unknown): Repo.Actor {
+  if (!isRecord(v)) return contract("by must be {accountId, ownerId}");
+  return {
+    accountId: int(v["accountId"], "by.accountId"),
+    ownerId:
+      v["ownerId"] === null ? null : int(v["ownerId"], "by.ownerId"),
+  };
 }
 
 function parseConstruct(body: unknown): RepoConstruct {
@@ -192,7 +262,12 @@ function parseConstruct(body: unknown): RepoConstruct {
     typeof reservationId !== "string"
   )
     return contract("reservationId must be a string");
-  return { def: parseDef(body), reservationId: reservationId ?? null };
+  return {
+    def: parseDef(body),
+    reservationId: reservationId ?? null,
+    fork: body["fork"] === undefined ? null : parseForkInit(body["fork"]),
+    act: parseAct(body["act"]),
+  };
 }
 
 function parseDef(body: Record<string, unknown>): RepoSql.Insert {

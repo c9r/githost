@@ -13,7 +13,9 @@ import { ISSUES_ROUTES } from "./issues/issues-routes.ts";
 import { DECISIONS_ROUTES } from "./decisions/decisions-routes.ts";
 import { PROVENANCE_ROUTES } from "./provenance/provenance-routes.ts";
 import { RECORD_ROUTES } from "./record/record-routes.ts";
+import { FORKS_ROUTES, FORKS_SERVICE_ROUTES } from "./forks/forks-routes.ts";
 import { MERGE_ROUTES } from "./merge/merge-routes.ts";
+import { NETWORK_ROUTES } from "./network/network-routes.ts";
 import { PACKS_CONSUMERS, PACKS_OBJECT_ROUTES } from "./packs/jobs-table.ts";
 import { MERGE_QUEUE_ROUTES } from "./merge-queue/merge-queue-routes.ts";
 import { PROTECTION_ROUTES } from "./protection/protection-routes.ts";
@@ -45,10 +47,12 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...COMMITS_ROUTES,
     ...WATCHES_ROUTES,
     ...OVERLAP_ROUTES,
+    ...FORKS_ROUTES,
   ],
   TenantDomain: TENANT_ROUTES,
   InboxDomain: INBOX_ROUTES,
   RunnerQueueDomain: RUNNER_QUEUE_ROUTES,
+  NetworkDomain: NETWORK_ROUTES,
 };
 
 /** The Worker's service-scope routes (no Domain entered). */
@@ -58,6 +62,7 @@ const SERVICE_ROUTES: readonly Route[] = [
   ...GIT_SERVICE_ROUTES,
   ...CODE_SERVICE_ROUTES,
   ...CI_SERVICE_ROUTES,
+  ...FORKS_SERVICE_ROUTES,
 ];
 
 /**
