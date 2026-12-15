@@ -64,6 +64,13 @@ function canDecide(
         422,
         `delegate: a decision is delegated at most ${String(Decisions.MAX_CHAIN)} times`,
       );
+    // The author's side can never approve, so a hand to the author only strands the decision
+    // (the same refusal requestReviewers makes; an author's agent is refused when it decides).
+    if (d.author !== null && to === d.author)
+      return refuse(
+        422,
+        "delegate: the author can't decide on their own change",
+      );
     if (to === d.askedOf || d.chain.some((h) => h.from === to || h.to === to))
       return refuse(422, "delegate: they already had this decision");
     return { ok: true, counts: false };
