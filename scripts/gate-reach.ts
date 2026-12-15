@@ -15,6 +15,7 @@
 export type SuiteName =
   | "paths"
   | "plugin"
+  | "brand"
   | "unit"
   | "cargo"
   | "api"
@@ -32,6 +33,7 @@ export type SuiteName =
 export const EVERY: readonly SuiteName[] = [
   "paths",
   "plugin",
+  "brand",
   "unit",
   "cargo",
   "api",
@@ -114,6 +116,17 @@ const RULES: readonly Rule[] = [
     ],
     suites: ["unit", "web", "ui", "signin", "selfhost"],
   },
+  // The mark and its kit (brand/render.ts draws them all from brand/mark/): the kit's own test, and for the files
+  // the web UI serves, the web UI's suites too.
+  { paths: ["brand/"], suites: ["brand"] },
+  {
+    paths: [
+      "apps/web/public/",
+      "apps/web/src/assets/brand/",
+      "apps/web/src/lib/critters/colony.ts",
+    ],
+    suites: ["brand", "unit", "web", "ui", "signin"],
+  },
   // The web UI: its own tests, the pages, and sign-in's pages. Not selfhost: web and ui build and
   // serve the UI already, and the dry run checks the Worker's production config, not its pages.
   { paths: ["apps/web/"], suites: ["unit", "web", "ui", "signin"] },
@@ -180,7 +193,6 @@ const RULES: readonly Rule[] = [
       "scripts/ui-shots.ts",
       "scripts/ui-same.ts",
       "scripts/docs-shots.ts",
-      "scripts/favicons.ts",
       "scripts/notify-stats.ts",
       "scripts/stripe-check.ts",
       "scripts/fmt-rebase.ts",

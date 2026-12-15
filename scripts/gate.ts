@@ -129,6 +129,13 @@ const SUITES: Suite[] = [
     ],
     build: false,
   },
+  // The brand kit (brand/test): each upload file against its platform's rules, the served icons' sizes, and the
+  // vector files against the masters that draw them.
+  {
+    name: "brand",
+    cmd: [node, "--test", "--test-reporter=spec", "brand/test/*.test.ts"],
+    build: false,
+  },
   { name: "tsc", cmd: ["pnpm", "typecheck"] },
   // The format (oxfmt, .oxfmtrc.json): `pnpm fmt` fixes it, scripts/fmt-rebase.ts carries a branch over the reformat.
   { name: "fmt", cmd: ["pnpm", "fmt:check"], build: false },
