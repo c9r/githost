@@ -414,7 +414,20 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       .filter((j) => j.due <= now)
       .sort((a, b) => a.due - b.due)
       .slice(0, POLLS_PER_TURN);
-    for (const job of due) await this.pollJob(job, now);
+    for (const job of due)
+      try {
+        await this.pollJob(job, now);
+      } catch (e) {
+        // Its report wasn't sent (the queue refused it): the record stays, and is polled again.
+        console.warn(
+          `jobs: ${job.jobId} of ${job.repo}: ${e instanceof Error ? e.message : String(e)}`,
+        );
+        if (this.ctx.storage.kv.get<JobRecord>(jobKey(job.jobId)) !== undefined)
+          this.ctx.storage.kv.put(jobKey(job.jobId), {
+            ...job,
+            due: now + pollDelay(job.polls, engineIdleMs(this.env)),
+          });
+      }
     const dues = this.jobRecords().map((j) => j.due);
     const next = Math.min(uploads ?? Infinity, ...dues);
     if (Number.isFinite(next))
@@ -912,12 +925,15 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     );
   }
 
-  /** A job's end: forgotten, reported on githost-pack-jobs, and a restart held for it goes. */
+  /**
+   * A job's end: reported on githost-pack-jobs, then forgotten, and a restart held for it goes. A
+   * send that fails leaves the record for the alarm's next poll, so the report isn't lost; repo
+   * checks each report against its pack_jobs row, so one sent twice is harmless.
+   */
   private async endJob(
     record: JobRecord,
     result: PackJobReport["result"],
   ): Promise<void> {
-    this.ctx.storage.kv.delete(jobKey(record.jobId));
     const report: PackJobReport = {
       repo: record.repo,
       job_id: record.jobId,
@@ -925,6 +941,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       result,
     };
     await this.env.PackJobQueue.send(report);
+    this.ctx.storage.kv.delete(jobKey(record.jobId));
     // The last job ended: a restart held for it goes now.
     if (this.jobRecords().length === 0 && this.restartHeld !== null) {
       clearTimeout(this.restartHeld);

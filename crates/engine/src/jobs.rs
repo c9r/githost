@@ -1,8 +1,9 @@
 //! Container jobs collected by id (EngineDomain's alarm; rev-engine's E2). A call to a job's route
 //! (`scan`, `rewrite`, `repack`, `search/index`) carrying `x-githost-job: <id>` starts it on a thread
 //! of its own and is answered 202 at once; `POST /repos/<repo>/job {"id"}` then answers 202 while it
-//! runs, its route's own status and answer once it has ended (once: collected, it's forgotten), and
-//! 404 for an id this process never ran, as after a restart, which the caller reports as failed.
+//! runs, its route's own status and answer once it has ended (as often as it's asked: a caller that
+//! died between the answer and its record asks again), and 404 for an id this process never ran, as
+//! after a restart, which the caller reports as failed.
 //!
 //! Held, a job's call would end with the Durable Object holding it: each pending call keeps one in
 //! memory for at most 15 minutes, and an eviction loses its report. A poll is a short call, so a job
@@ -78,8 +79,10 @@ pub(crate) fn start(repo: &str, id: &str, run: impl FnOnce() -> (u16, Value) + S
     (202, json!({"running": true}))
 }
 
-/// `POST /repos/<repo>/job {"id"}`: 202 while it runs; its status and answer once ended, then
-/// forgotten; 404 for an id this process doesn't know.
+/// `POST /repos/<repo>/job {"id"}`: 202 while it runs; its status and answer once ended, kept
+/// until pruned (KEPT, KEPT_FOR) so a repeated collect gets the same; 404 for an id this process
+/// doesn't know. At least once: a collect that removed it would turn the collector's crash between
+/// this answer and its own record into a finished job reported lost (rev-engine).
 pub(crate) fn collect(repo: &str, body: &[u8]) -> (u16, Value) {
     let id = serde_json::from_slice::<Value>(body).ok().and_then(|v| v.get("id").and_then(Value::as_str).map(str::to_owned));
     let Some(id) = id.filter(|i| valid_id(i)) else {
@@ -91,10 +94,7 @@ pub(crate) fn collect(repo: &str, body: &[u8]) -> (u16, Value) {
     match map.get(&key) {
         None => (404, json!({"error": "unknown job"})),
         Some(State::Running) => (202, json!({"running": true})),
-        Some(State::Ended { .. }) => match map.remove(&key) {
-            Some(State::Ended { status, answer, .. }) => (200, json!({"status": status, "answer": answer})),
-            _ => (500, json!({"error": "job state"})),
-        },
+        Some(State::Ended { status, answer, .. }) => (200, json!({"status": status, "answer": answer})),
     }
 }
 
@@ -113,10 +113,10 @@ mod tests {
         panic!("job {id} never ended");
     }
 
-    /// A job runs once by id, is collected once with its route's own status, and is then unknown;
-    /// a start for an id already taken starts nothing.
+    /// A job runs once by id and is collected with its route's own status, the same each time it's
+    /// asked; a start for an id already taken starts nothing; another repository's id is unknown.
     #[test]
-    fn a_job_runs_once_and_is_collected_once() {
+    fn a_job_runs_once_and_is_collected_alike_each_time() {
         let (tx, rx) = std::sync::mpsc::channel::<()>();
         assert_eq!(start("r-jobs", "j-1", move || {
             rx.recv().ok();
@@ -126,7 +126,8 @@ mod tests {
         assert_eq!(collect("r-jobs", br#"{"id":"j-1"}"#).0, 202, "running");
         tx.send(()).unwrap();
         assert_eq!(wait_ended("r-jobs", "j-1"), (200, json!({"status": 200, "answer": {"done": 1}})));
-        assert_eq!(collect("r-jobs", br#"{"id":"j-1"}"#).0, 404, "collected once, then forgotten");
+        assert_eq!(collect("r-jobs", br#"{"id":"j-1"}"#), (200, json!({"status": 200, "answer": {"done": 1}})), "collected again, the same");
+        assert_eq!(start("r-jobs", "j-1", || panic!("started again")).0, 202, "an ended id starts nothing either");
         assert_eq!(collect("r-other", br#"{"id":"j-1"}"#).0, 404, "another repository's id");
     }
 
