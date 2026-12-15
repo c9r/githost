@@ -296,12 +296,9 @@ const browsers: Browser[] = [];
 // The seed's temp dir, while there is one.
 let work = "";
 const cleanup = () => {
-  if (server?.pid !== undefined)
-    try {
-      process.kill(-server.pid, "SIGKILL");
-    } catch {
-      // Already gone.
-    }
+  // SIGTERM to serve.ts alone: it stops each of its children's process groups (scripts/serve.ts),
+  // which a SIGKILL to it, or to its group, would orphan.
+  server?.kill("SIGTERM");
   if (work !== "")
     rmSync(work, { recursive: true, force: true, maxRetries: 3 });
   work = "";
@@ -409,9 +406,6 @@ try {
         INTERNAL_SECRET: runner.secret,
       },
       stdio: ["ignore", "pipe", "pipe"],
-      // Its own process group, stopped whole by cleanup(): serve.ts's wrangler and engine would
-      // outlive it when a seed fails or the gate exits before serve.ts has stopped them.
-      detached: true,
     });
     server = srv;
     srv.stderr.on("data", () => {});
