@@ -12,9 +12,11 @@ import type { DurableObjectState } from "@cloudflare/workers-types";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { IssuerName, Principal } from "@githost/lib/claims";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
+import type * as Feed from "../src/tenant/feed/feed.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import * as ReachSql from "../src/tenant/reach/reach-sql.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
+import type * as Reviews from "../src/tenant/reviews/reviews.ts";
 import type * as Usage from "../src/tenant/usage/usage.ts";
 import {
   ACCOUNTS,
@@ -1522,5 +1524,191 @@ describe("acceptance's grants in bulk", () => {
     expect(
       (await call(t, "POST", path, auth("acceptance"), { grants: [] })).status,
     ).toBe(401);
+  });
+});
+
+describe("the feed and reviews, as a reader sees them", () => {
+  beforeEach(buildWorld);
+
+  const T0 = 1_700_000_000_000;
+  const orgStream = { kind: "repo" as const, id: REPOS.orgRepo };
+  const feed = (
+    seq: number,
+    actorId: number,
+    kind: string,
+  ): Ingest.StreamEvent => ({
+    type: "feed/event",
+    seq,
+    at: T0 + seq,
+    repoId: REPOS.orgRepo,
+    actorId,
+    kind,
+    payload: { n: seq },
+    involved: [],
+  });
+  const review = (
+    seq: number,
+    number: number,
+    over: Partial<Reviews.Entry> = {},
+  ): Ingest.StreamEvent => ({
+    type: "review/upsert",
+    seq,
+    at: T0 + seq,
+    entry: {
+      repoId: REPOS.orgRepo,
+      number,
+      kind: "pull",
+      state: "open",
+      title: "PR " + String(number),
+      authorId: A.person,
+      involved: [],
+      updatedAt: T0 + seq,
+      ...over,
+    },
+  });
+
+  const eventsOf = (v: unknown): Feed.EventsAnswer => {
+    if (typeof v !== "object" || v === null || !("events" in v))
+      throw new Error("not an events answer");
+    const events: unknown = Reflect.get(v, "events");
+    const cursor: unknown = Reflect.get(v, "cursor");
+    if (!Array.isArray(events)) throw new Error("not an events answer");
+    return {
+      events: events.filter(
+        (e): e is Feed.Item => typeof e === "object" && e !== null,
+      ),
+      cursor: typeof cursor === "string" ? cursor : null,
+    };
+  };
+  const reviewsOf = (v: unknown): Reviews.ReviewsAnswer => {
+    if (typeof v !== "object" || v === null || !("reviews" in v))
+      throw new Error("not a reviews answer");
+    const reviews: unknown = Reflect.get(v, "reviews");
+    const cursor: unknown = Reflect.get(v, "cursor");
+    if (!Array.isArray(reviews)) throw new Error("not a reviews answer");
+    return {
+      reviews: reviews.filter(
+        (e): e is Reviews.Entry => typeof e === "object" && e !== null,
+      ),
+      cursor: typeof cursor === "string" ? cursor : null,
+    };
+  };
+
+  /** Three events and three reviews on org's private repository. */
+  async function fill(): Promise<string> {
+    const t = tenantName("org");
+    await deliver(t, orgStream, [
+      feed(2, A.person, "issues.opened"),
+      feed(3, A.member, "issues.commented"),
+      feed(4, A.person, "pulls.opened"),
+      review(5, 1, { involved: [A.member] }),
+      review(6, 2, { authorId: A.member }),
+      review(7, 3, { state: "merged" }),
+    ]);
+    return t;
+  }
+
+  it("pages the events a member reads, newest first, and shows an outsider none", async () => {
+    const t = await fill();
+    const page = eventsOf(
+      await ok(t, "GET", "/feed/events?limit=2", as("member")),
+    );
+    expect(page.events.map((e) => [e.seq, e.kind, e.payload])).toEqual([
+      [3, "pulls.opened", { n: 4 }],
+      [2, "issues.commented", { n: 3 }],
+    ]);
+    const rest = eventsOf(
+      await ok(
+        t,
+        "GET",
+        "/feed/events?limit=2&cursor=" + String(page.cursor),
+        as("member"),
+      ),
+    );
+    expect(rest.events.map((e) => e.kind)).toEqual(["issues.opened"]);
+    expect(rest.cursor).toBeNull();
+    const mine = eventsOf(
+      await ok(
+        t,
+        "GET",
+        "/feed/events?actorId=" + String(A.member),
+        as("person"),
+      ),
+    );
+    expect(mine.events.map((e) => e.actorId)).toEqual([A.member]);
+    expect(await ok(t, "GET", "/feed/events", as("stranger"))).toEqual({
+      events: [],
+      cursor: null,
+    });
+  });
+
+  it("answers 410 cursor-gone for a cursor older than the window", async () => {
+    const t = await fill();
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_i: unknown, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "INSERT INTO feed_window (id, low_seq, low_at) VALUES (1, 2, 0)",
+        );
+      },
+    );
+    const gone = await call(t, "GET", "/feed/events?cursor=2", as("person"));
+    expect(gone.status).toBe(410);
+    expect(await gone.json()).toMatchObject({ type: "cursor-gone" });
+    expect(
+      (await call(t, "GET", "/feed/events?cursor=3", as("person"))).status,
+    ).toBe(200);
+  });
+
+  it("gives the head's seq and the Tenant's epoch", async () => {
+    const t = await fill();
+    const head = await ok(t, "GET", "/feed/head", as("member"));
+    expect(head).toMatchObject({ seq: 3, at: T0 + 4 });
+  });
+
+  it("filters reviews by state, by who's involved and by author, newest first", async () => {
+    const t = await fill();
+    const numbers = async (q: string, who: Account): Promise<number[]> =>
+      reviewsOf(await ok(t, "GET", "/reviews" + q, as(who))).reviews.map(
+        (r) => r.number,
+      );
+    expect(await numbers("?state=all", "member")).toEqual([3, 2, 1]);
+    expect(await numbers("", "member")).toEqual([2, 1]);
+    expect(await numbers("?state=closed", "member")).toEqual([3]);
+    expect(await numbers("?filter=involved", "member")).toEqual([1]);
+    expect(await numbers("?filter=authored", "member")).toEqual([2]);
+    expect(await numbers("?state=all", "stranger")).toEqual([]);
+    const page = reviewsOf(
+      await ok(t, "GET", "/reviews?state=all&limit=2", as("person")),
+    );
+    expect(page.reviews.map((r) => r.number)).toEqual([3, 2]);
+    expect(
+      await numbers(
+        "?state=all&cursor=" + encodeURIComponent(String(page.cursor)),
+        "person",
+      ),
+    ).toEqual([1]);
+  });
+
+  it("counts the owner's agents' events, for the owner only", async () => {
+    const t = tenantName("person");
+    await deliver(t, { kind: "repo", id: REPOS.personRepo }, [
+      {
+        type: "feed/event",
+        seq: 2,
+        at: T0,
+        repoId: REPOS.personRepo,
+        actorId: A.agent,
+        kind: "pulls.opened",
+        payload: {},
+        involved: [],
+      },
+    ]);
+    expect(await ok(t, "GET", "/feed/agents", as("person"))).toEqual({
+      agents: [{ agentId: A.agent, events: 1, lastAt: T0 }],
+    });
+    expect((await call(t, "GET", "/feed/agents", as("stranger"))).status).toBe(
+      404,
+    );
   });
 });

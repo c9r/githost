@@ -61,9 +61,9 @@ function entry(
   };
 }
 
-/** Whether a listed row is the reader's: reached by every link, and within an agent's grant. */
+/** Whether a row on a repository is the reader's: reached by every link, and within an agent's grant. */
 function visible(
-  r: DirectorySql.ListedRow,
+  r: { readonly rank: number; readonly repoId: number },
   granted: readonly number[] | null,
 ): boolean {
   return r.rank > 0 && (granted === null || granted.includes(r.repoId));
@@ -268,4 +268,13 @@ function accounts(
   };
 }
 
-export { accounts, byName, listRepos, search, unlist };
+export {
+  accounts,
+  byName,
+  grantedIds as readerGrants,
+  listRepos,
+  rankSql as readerRank,
+  search,
+  unlist,
+  visible as readerSees,
+};

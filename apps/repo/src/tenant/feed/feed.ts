@@ -55,11 +55,13 @@ interface EventsQuery {
 
 interface EventsAnswer {
   readonly events: readonly FeedItem[];
-  readonly cursor: string;
+  /** Resumes below the last row scanned; null once the feed is done. */
+  readonly cursor: string | null;
 }
 
 interface AgentStats {
   readonly agentId: number;
+  /** Counted to at most 1,000: a busier agent reads 1000. */
   readonly events: number;
   readonly lastAt: number | null;
 }
