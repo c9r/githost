@@ -84,6 +84,8 @@ function deliverIn(
     reason: d.reason,
     at: d.at,
     actor: d.actor,
+    relation: null,
+    role: null,
     retiredMentionId: d.retiredMentionId,
     watch: null,
   });

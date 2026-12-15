@@ -1,0 +1,568 @@
+// EngineDomain: one per repository storage key (getByName(repo)), which starts and fronts its
+// Container (apps/gateway/src/container.ts's Engine, copied; program design/repo-packs.md,
+// "EngineDomain"). Every call carries a pack grant from repo, verified before anything else
+// (grants.ts); then the Domain mints the Container's egress token for that call (egress-auth.ts),
+// sizes and starts the Container (engine-size.ts), and forwards the call in the native engine's
+// terms. Answers pass back as the engine gives them; engine-client.ts reads them into the contract's
+// types. Where no Container runs (local development, tests), the native engine at ENGINE_URL
+// stands in, sized the same way.
+//
+// Calls: 1, the Container (2 when the grant names packs to forget: the engine retires them first).
+
+import { DurableObject } from "cloudflare:workers";
+import type { Container, Fetcher } from "@cloudflare/workers-types";
+import { importIssuerKeys } from "@githost/lib/claims";
+import type { IssuerKeys } from "@githost/lib/claims";
+import { readPrivateRing } from "@githost/lib/claims-sign";
+import { HttpError } from "@githost/lib/http-error";
+import { toHttpErrorResponse } from "@githost/lib/http-error-response";
+import type { EngineEnv } from "./cloudflare.ts";
+import {
+  type EngineSecrets,
+  engineInbound,
+  engineProxyKey,
+  mintEgress,
+} from "./egress-auth.ts";
+import type { Purpose, ReceiveHead, UploadPackHead } from "./engine.ts";
+import {
+  BYTES,
+  classFor,
+  counting,
+  countOf,
+  type EngineClass,
+  type EngineSize,
+  engineClasses,
+  grown,
+  NEEDS_OBJECTS,
+  OBJECTS,
+  outgrown,
+  Quiesce,
+  restartAfter,
+  untilRead,
+  withLimit,
+} from "./engine-size.ts";
+import { commandList, nativeHead } from "./framing.ts";
+import { type Verified, verifyGranted } from "./grants.ts";
+
+/** Where the engine listens inside the container (Dockerfile: --listen 0.0.0.0:8080). */
+const PORT = 8080;
+/** How long a stop (engine-size.ts) waits for calls in flight before it cuts them off. */
+const STOP_WAIT_MS = 60_000;
+/** The host the Container calls for R2 (its --gateway): EngineEgress. */
+export const EGRESS_HOST = "gateway.internal";
+
+/** The Container's idle time before it sleeps (ENGINE_IDLE_MS; default 2 minutes). */
+function engineIdleMs(env: EngineEnv): number {
+  const v = Number(env.ENGINE_IDLE_MS);
+  return Number.isFinite(v) && v >= 10_000 ? v : 2 * 60_000;
+}
+
+/** The secrets the Container's credentials derive from: each SERVICE_KEYS entry, in ring order. */
+export function engineSecrets(serviceKeys: string): EngineSecrets {
+  return readPrivateRing("SERVICE_KEYS", serviceKeys).map(
+    (e) => `${e.kid}:${e.d}`,
+  );
+}
+
+/** ctx.exports' loopback entrypoint, read with a check (as the gateway's loopback.ts). */
+function isFetcher(v: unknown): v is Fetcher {
+  return (
+    (typeof v === "object" || typeof v === "function") &&
+    v !== null &&
+    typeof Reflect.get(v, "fetch") === "function"
+  );
+}
+
+/** Most bytes a framed head may take (the contract's head JSON: a grant, its scope, the commands). */
+const MAX_HEAD_BYTES = 16 << 20;
+
+/** `parts` then `rest`, as one stream piped natively. */
+function joined(
+  parts: readonly Uint8Array[],
+  rest: ReadableStream<Uint8Array> | null,
+): ReadableStream<Uint8Array> {
+  const { readable, writable } = new IdentityTransformStream();
+  void (async () => {
+    const w = writable.getWriter();
+    for (const p of parts) await w.write(p);
+    w.releaseLock();
+    if (rest === null) await writable.close();
+    else await rest.pipeTo(writable);
+  })().catch(() => {
+    // The reader sees the failure as its stream's error.
+  });
+  return readable;
+}
+
+/** A framed body's head (4-byte length, JSON) read, and the rest of the body left unread. */
+export async function readFramed(
+  body: ReadableStream<Uint8Array>,
+): Promise<{ head: unknown; rest: ReadableStream<Uint8Array> }> {
+  const reader = body.getReader({ mode: "byob" });
+  const len = await reader.readAtLeast(4, new Uint8Array(4));
+  if (len.value === undefined || len.value.byteLength < 4)
+    throw new HttpError({ status: 400, message: "No framed head" });
+  const n = new DataView(len.value.buffer).getUint32(0);
+  if (n > MAX_HEAD_BYTES)
+    throw new HttpError({
+      status: 413,
+      message: "The framed head is too large",
+    });
+  const got = await reader.readAtLeast(n, new Uint8Array(n));
+  if (got.value === undefined || got.value.byteLength < n)
+    throw new HttpError({
+      status: 400,
+      message: "The framed head is cut short",
+    });
+  reader.releaseLock();
+  let head: unknown;
+  try {
+    head = JSON.parse(new TextDecoder().decode(got.value));
+  } catch {
+    throw new HttpError({ status: 400, message: "The framed head isn't JSON" });
+  }
+  return { head, rest: body };
+}
+
+/** A route's purposes: what a grant must be for to make the call. */
+const PURPOSES: Readonly<Record<string, readonly Purpose[]>> = {
+  "receive-pack": ["push"],
+  "upload-pack": ["fetch"],
+  code: ["code", "fetch", "push", "job"],
+  warm: ["fetch", "push", "code"],
+};
+
+export class EngineDomain extends DurableObject<EngineEnv> {
+  private starting: Promise<void> | null = null;
+  /** Requests in flight, and a stop waiting for them (engine-size.ts). */
+  private readonly quiesce = new Quiesce();
+  private stopping: Promise<void> | null = null;
+  /** The stop in progress, when one waits for calls in flight. */
+  private go: (() => void) | null = null;
+
+  override async fetch(req: Request): Promise<Response> {
+    try {
+      return await this.route(req);
+    } catch (e) {
+      return toHttpErrorResponse(e);
+    }
+  }
+
+  private async route(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    if (req.method !== "POST")
+      throw new HttpError({ status: 405, message: "POST only" });
+    const [, first, action] = url.pathname.split("/");
+    const keys = await importIssuerKeys(
+      this.env.PRINCIPAL_PUBLIC_KEYS,
+      this.env.SERVICE_PUBLIC_KEYS,
+    );
+    switch (first) {
+      case "receive-pack":
+        return this.receivePack(req, keys);
+      case "upload-pack":
+        return this.uploadPack(req, keys);
+      case "code":
+        if (action === undefined || action === "")
+          throw new HttpError({ status: 404, message: "No action" });
+        return this.code(action, await req.json(), keys);
+      case "warm": {
+        const v = await this.verified(await req.json(), keys, "warm");
+        return this.native(v, "warm", new Headers(), null);
+      }
+      default:
+        throw new HttpError({ status: 404, message: "Not found" });
+    }
+  }
+
+  /** `body`'s grant verified for `route`, for this Domain's repository. */
+  private async verified(
+    body: unknown,
+    keys: IssuerKeys,
+    route: string,
+  ): Promise<Verified & { grant: string }> {
+    const v = await verifyGranted(body, keys, PURPOSES[route] ?? []);
+    const grant: unknown =
+      typeof body === "object" && body !== null
+        ? Reflect.get(body, "grant")
+        : undefined;
+    if (typeof grant !== "string")
+      throw new HttpError({ status: 401, message: "No grant" });
+    return { ...v, grant };
+  }
+
+  /** POST /code/:action: the action's parameters, with the packs and the egress grants added. */
+  private async code(
+    action: string,
+    body: unknown,
+    keys: IssuerKeys,
+  ): Promise<Response> {
+    const v = await this.verified(body, keys, "code");
+    const params: unknown =
+      typeof body === "object" && body !== null
+        ? Reflect.get(body, "params")
+        : undefined;
+    const own =
+      typeof params === "object" && params !== null ? { ...params } : {};
+    const egress = await this.egressFor(v);
+    const payload = JSON.stringify({
+      ...own,
+      repo: v.claim.repo,
+      packs: v.scope.keys,
+      egress_grants: Object.fromEntries(egress.grants),
+    } satisfies Record<string, unknown>);
+    const headers = new Headers({ "content-type": "application/json" });
+    headers.set("x-githost-egress", egress.token);
+    return this.forward(
+      v,
+      `/engine/code/${encodeURIComponent(action)}`,
+      headers,
+      payload,
+    );
+  }
+
+  /** POST /receive-pack: framed (ReceiveHead, then the pack bytes after the command list). */
+  private async receivePack(req: Request, keys: IssuerKeys): Promise<Response> {
+    if (req.body === null)
+      throw new HttpError({ status: 400, message: "No body" });
+    const { head, rest } = await readFramed(req.body);
+    const v = await this.verified(head, keys, "receive-pack");
+    const h = head as ReceiveHead;
+    if (v.claim.write !== v.claim.repo || !h.key.startsWith(`${v.claim.repo}/`))
+      throw new HttpError({
+        status: 403,
+        type: "grant-purpose",
+        message: "A push writes only under its repository's prefix",
+      });
+    const egress = await this.egressFor(v);
+    const headers = new Headers({
+      "x-githost-framed": "1",
+      "x-githost-parse": "1",
+      "x-githost-key": h.key,
+      [OBJECTS]: String(h.objects),
+      [BYTES]: String(h.bytes),
+      "x-githost-egress": egress.token,
+    });
+    if (h.head !== null)
+      headers.set("x-githost-head", `${h.head.ref} ${h.head.oid}`);
+    if (h.hooks !== null)
+      headers.set(
+        "x-githost-hooks",
+        encodeURIComponent(JSON.stringify(h.hooks)),
+      );
+    if (h.pathGrant !== null)
+      headers.set(
+        "x-githost-paths",
+        encodeURIComponent(JSON.stringify(h.pathGrant)),
+      );
+    const body = joined(
+      [nativeHead(v.scope.keys, egress.grants), commandList(h.commands)],
+      rest,
+    );
+    return this.forward(v, "/receive-pack", headers, body);
+  }
+
+  /** POST /upload-pack: framed (UploadPackHead, then the client's request, untouched). */
+  private async uploadPack(req: Request, keys: IssuerKeys): Promise<Response> {
+    if (req.body === null)
+      throw new HttpError({ status: 400, message: "No body" });
+    const { head, rest } = await readFramed(req.body);
+    const v = await this.verified(head, keys, "upload-pack");
+    const h = head as UploadPackHead;
+    const egress = await this.egressFor(v);
+    const headers = new Headers({
+      "x-githost-framed": "1",
+      "x-githost-tags": h.tags.join(","),
+      "x-githost-protocol": h.protocol === 2 ? "2" : "0",
+      "x-githost-egress": egress.token,
+    });
+    if (h.deepenNot.length > 0)
+      headers.set("x-githost-deepen-not", h.deepenNot.join(","));
+    const body = joined([nativeHead(v.scope.keys, egress.grants)], rest);
+    return this.forward(v, "/upload-pack", headers, body);
+  }
+
+  /** The Container's egress credentials for one verified call. */
+  private async egressFor(
+    v: Verified,
+  ): Promise<{ token: string; grants: Map<string, string> }> {
+    const e = await mintEgress(
+      engineSecrets(this.env.SERVICE_KEYS),
+      v.claim.repo,
+      v.scope.read,
+    );
+    if (e === undefined)
+      throw new HttpError({
+        status: 400,
+        type: "grant-invalid",
+        message: "The grant's repository isn't a storage key",
+      });
+    return e;
+  }
+
+  /** A call with no body of its own (warm): the native route under /repos/<repo>/. */
+  private native(
+    v: Verified,
+    action: string,
+    headers: Headers,
+    body: BodyInit | null,
+  ): Promise<Response> {
+    return this.forward(v, `/${action}`, headers, body);
+  }
+
+  /**
+   * One call to the engine: the grant's forget list retired first, then the call itself, under
+   * /repos/<repo> for repository actions and as is for /engine/… ones.
+   */
+  private async forward(
+    v: Verified,
+    path: string,
+    headers: Headers,
+    body: BodyInit | ReadableStream<Uint8Array> | null,
+  ): Promise<Response> {
+    const repo = v.claim.repo;
+    const inbound = await engineInbound(engineSecrets(this.env.SERVICE_KEYS));
+    headers.set("x-githost-secret", inbound);
+    if (v.scope.forget.length > 0) {
+      const f = await this.send(
+        `/repos/${repo}/forget`,
+        new Headers({
+          "x-githost-secret": inbound,
+          "content-type": "application/json",
+        }),
+        JSON.stringify({ keys: v.scope.forget, packs: v.scope.keys }),
+      );
+      await f.body?.cancel();
+      if (!f.ok)
+        throw new HttpError({
+          status: 502,
+          message: `The engine couldn't retire replaced packs (${f.status})`,
+        });
+    }
+    const target = path.startsWith("/engine/") ? path : `/repos/${repo}${path}`;
+    const res = await this.send(target, headers, body);
+    const out = new Headers(res.headers);
+    out.set("x-githost-forgotten", JSON.stringify(v.scope.forget));
+    return new Response(res.body, { status: res.status, headers: out });
+  }
+
+  // ---- The Container's lifecycle (container.ts, copied), or the native stand-in ----
+
+  /** The largest size this repository has been said to have (engine-size.ts). */
+  private size(): EngineSize {
+    return this.ctx.storage.kv.get<EngineSize>("size") ?? {};
+  }
+
+  /** The class the running container was started as: kept, since the container outlives this object. */
+  private running(): EngineClass {
+    const started = this.ctx.storage.kv.get<string>("instance");
+    const classes = engineClasses(this.env);
+    return classes.find((c) => c.instance === started) ?? classFor({}, classes);
+  }
+
+  /** The Container, or undefined where none runs (the native stand-in). */
+  private container(): Container | undefined {
+    return this.ctx.container;
+  }
+
+  /** One request to the engine: sized, started, counted in flight until its body is read. */
+  private async send(
+    path: string,
+    headers: Headers,
+    body: BodyInit | ReadableStream<Uint8Array> | null,
+  ): Promise<Response> {
+    const known = this.size();
+    const size = grown(known, headers);
+    if (size.objects !== known.objects || size.bytes !== known.bytes)
+      this.ctx.storage.kv.put("size", size);
+    const c = this.container();
+    if (c === undefined) return this.standIn(path, size, headers, body);
+    // Past the running class's limits (its disk, by bytes): stop it once no call is using it, and
+    // this call starts the class that holds the repository.
+    if (c.running && outgrown(this.running(), size)) this.stop(c);
+    // A stop in progress (a restart): wait for it, and start the next container after it.
+    while (this.stopping !== null) await this.stopping;
+    if (!c.running) this.starting = null;
+    this.starting ??= this.start(c).catch((e: unknown) => {
+      this.starting = null;
+      throw e;
+    });
+    await this.starting;
+    this.quiesce.begin();
+    let res: Response;
+    try {
+      res = await c.getTcpPort(PORT).fetch(`http://engine${path}`, {
+        method: "POST",
+        headers: withLimit(headers, this.running()),
+        body: this.pushBody(path, headers, body, c),
+      });
+    } catch (e) {
+      this.ended();
+      throw e;
+    }
+    const needs = countOf(res.headers.get(NEEDS_OBJECTS));
+    if (needs !== undefined) {
+      // A push past this class's limit, refused before it was indexed: keep the count it needs
+      // and stop the container once no other call is using it, so the next start, normally the
+      // client's "push again", is the class that holds it.
+      const answer = await res.arrayBuffer();
+      this.keepNeeds(needs);
+      this.stop(c);
+      this.ended();
+      return new Response(answer, res);
+    }
+    if (res.body === null) {
+      this.ended();
+      return res;
+    }
+    // The call is in flight until its body has been read: a stop waits for that.
+    return new Response(
+      untilRead(res.body, countOf(res.headers.get("content-length")), () =>
+        this.ended(),
+      ),
+      res,
+    );
+  }
+
+  /** The native engine at ENGINE_URL, sized as a Container would be (no start, no stop). */
+  private async standIn(
+    path: string,
+    size: EngineSize,
+    headers: Headers,
+    body: BodyInit | ReadableStream<Uint8Array> | null,
+  ): Promise<Response> {
+    const cls = classFor(size, engineClasses(this.env));
+    const res = await fetch(`${this.env.ENGINE_URL}${path}`, {
+      method: "POST",
+      headers: withLimit(headers, cls),
+      body,
+      ...(body instanceof ReadableStream ? { duplex: "half" } : {}),
+    });
+    const needs = countOf(res.headers.get(NEEDS_OBJECTS));
+    if (needs !== undefined) this.keepNeeds(needs);
+    return res;
+  }
+
+  private keepNeeds(needs: number): void {
+    const now = this.size();
+    this.ctx.storage.kv.put("size", {
+      ...now,
+      objects: Math.max(needs, now.objects ?? 0),
+    });
+  }
+
+  private async start(c: Container): Promise<void> {
+    const secrets = engineSecrets(this.env.SERVICE_KEYS);
+    if (!c.running) {
+      // The Container's only way out: EngineEgress, with this repository in its props.
+      const egress: unknown = Reflect.get(this.ctx.exports, "EngineEgress");
+      const repo = this.ctx.id.name;
+      const fetcher: unknown =
+        typeof egress === "function"
+          ? Reflect.apply(egress, undefined, [{ props: { repo } }])
+          : egress;
+      if (!isFetcher(fetcher))
+        throw new Error("EngineDomain: no EngineEgress in ctx.exports");
+      await c.interceptOutboundHttp(EGRESS_HOST, fetcher);
+      const image = c.images.engine;
+      // Sized by the repository's objects and bytes (engine-size.ts); the largest when unknown.
+      const cls = classFor(this.size(), engineClasses(this.env));
+      this.ctx.storage.kv.put("instance", cls.instance);
+      this.ctx.storage.kv.put("ingested", 0);
+      c.start({
+        ...(image !== undefined ? { image } : {}),
+        instance: cls.instance,
+        enableInternet: false,
+        // Keys derived from the engine's own ring, never the ring: the Container parses anyone's
+        // packs (egress-auth.ts). Its calls out carry each call's egress token instead.
+        env: {
+          GITHOST_ENGINE_SECRET: await engineInbound(secrets),
+          GITHOST_PROXY_KEY: await engineProxyKey(secrets),
+        },
+      });
+      await c.setInactivityTimeout(engineIdleMs(this.env));
+    }
+    // Ready when the engine answers /health.
+    for (let i = 0; i < 300; i++) {
+      try {
+        const r = await c.getTcpPort(PORT).fetch("http://engine/health");
+        if (r.ok) return;
+      } catch {
+        // not listening yet
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error("EngineDomain: container did not become healthy");
+  }
+
+  /**
+   * A push's body, its bytes counted toward the restart (engine-size.ts `restartAfter`): by its
+   * declared length, else as it passes. Other calls' bodies pass as they are.
+   */
+  private pushBody(
+    path: string,
+    headers: Headers,
+    body: BodyInit | ReadableStream<Uint8Array> | null,
+    c: Container,
+  ): BodyInit | ReadableStream<Uint8Array> | null {
+    if (!(body instanceof ReadableStream) || !path.endsWith("/receive-pack"))
+      return body;
+    const declared = countOf(headers.get("content-length"));
+    if (declared !== undefined) {
+      this.ingest(declared, c);
+      return body;
+    }
+    let n = 0;
+    return counting(body, (k) => {
+      n += k;
+      // Counted at each MiB, not each chunk: a sync KV write per chunk is wasted work.
+      if (n >= 1 << 20) {
+        this.ingest(n, c);
+        n = 0;
+      }
+    });
+  }
+
+  /** Push bytes taken in since the container started; past half its memory, a stop is wanted. */
+  private ingest(n: number, c: Container): void {
+    const total = (this.ctx.storage.kv.get<number>("ingested") ?? 0) + n;
+    this.ctx.storage.kv.put("ingested", total);
+    if (total >= restartAfter(this.running())) this.stop(c);
+  }
+
+  /**
+   * Stop the container once no call is using it: now, or when the calls in flight end, at most
+   * STOP_WAIT_MS later. Calls that arrive meanwhile wait for the stop and start a new container,
+   * so a busy repository can't put it off.
+   */
+  private stop(c: Container): void {
+    if (this.stopping !== null) return;
+    let release = (): void => {};
+    this.stopping = new Promise<void>((r) => {
+      release = r;
+    });
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let gone = false;
+    this.go = () => {
+      if (gone) return;
+      gone = true;
+      if (timer !== null) clearTimeout(timer);
+      this.go = null;
+      this.quiesce.reset();
+      this.starting = null;
+      void c
+        .destroy()
+        .catch(() => {})
+        .finally(() => {
+          this.stopping = null;
+          release();
+        });
+    };
+    if (this.quiesce.want()) this.go();
+    else timer = setTimeout(() => this.go?.(), STOP_WAIT_MS);
+  }
+
+  private ended(): void {
+    if (this.quiesce.end()) this.go?.();
+  }
+}

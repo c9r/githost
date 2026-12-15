@@ -6,7 +6,9 @@ import { HttpError } from "@githost/lib/http-error";
 import type * as Queue from "@githost/lib/queue";
 import * as IssuesActor from "../issues/issues-actor.ts";
 import * as MergeActor from "../merge/merge-actor.ts";
+import * as PacksActor from "../packs/packs-actor.ts";
 import * as PullsActor from "../pulls/pulls-actor.ts";
+import * as RefsActor from "../refs/refs-actor.ts";
 import * as ReplicationActor from "../replication/replication-actor.ts";
 import * as StoredActor from "../stored/stored-actor.ts";
 import * as RepoActor from "./repo-actor.ts";
@@ -17,15 +19,19 @@ import type * as RepoSql from "./repo-sql.ts";
 type RepoDomainMessage =
   | RepoActor.Message
   | StoredActor.Message
+  | RefsActor.Message
   | IssuesActor.Message
   | PullsActor.Message
   | ReplicationActor.Message
+  | PacksActor.Message
   | MergeActor.Message;
 
 async function receiveRepoDomainMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
   message: RepoDomainMessage,
 ): Promise<void> {
+  if (PacksActor.isPacksMessage(message))
+    return PacksActor.receive(access, message);
   const slash = message.type.indexOf("/");
   const aspect = slash === -1 ? undefined : message.type.slice(0, slash);
   switch (aspect) {
@@ -33,6 +39,8 @@ async function receiveRepoDomainMessage(
       return RepoActor.receive(access, message as RepoActor.Message);
     case "stored":
       return StoredActor.receive(access, message as StoredActor.Message);
+    case "refs":
+      return RefsActor.receive(access, message as RefsActor.Message);
     case "issues":
       return IssuesActor.receive(access, message as IssuesActor.Message);
     case "pulls":
@@ -52,10 +60,12 @@ async function receiveRepoDomainMessage(
 const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...RepoActor.policies,
   ...StoredActor.policies,
+  ...RefsActor.policies,
   ...IssuesActor.policies,
   ...PullsActor.policies,
   ...ReplicationActor.policies,
   ...MergeActor.policies,
+  ...PacksActor.policies,
 };
 
 const contract = (message: string): never => {

@@ -6,7 +6,10 @@
 // - `?after=&limit=`, oldest first: acceptance's complete record (api's `acceptance` seal), or a reader
 //   catching up.
 // - `?before=&limit=`, newest first: the API's and web's history (`contents:read`, as the gateway's
-//   `GET /log`).
+//   `GET /log`), with `?ref=` for one ref's. Each update says whether the tip it replaced is kept.
+//
+// `GET /refs/kept` and `POST /refs/kept/:seq/restore`: kept tips (refs-sql.ts), the undo for a
+// deletion or a force push, for RESTORE_WINDOW_DAYS.
 import { HttpError } from "@githost/lib/http-error";
 import type { OpenedClaims } from "@githost/lib/claims";
 import { requireService } from "@githost/lib/claims";
@@ -17,6 +20,7 @@ import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
 import { LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX } from "./refs.ts";
+import * as RefsOps from "./refs-ops.ts";
 import * as RefsSql from "./refs-sql.ts";
 
 const ACCEPTANCE = { iss: ["api"], purpose: "acceptance" } as const;
@@ -48,9 +52,14 @@ function logQuery(url: URL): Refs.LogQuery {
       message: `limit must be 1 to ${String(LOG_LIMIT_MAX)}`,
     });
   const after = intParam(url, "after", null);
+  const ref = url.searchParams.get("ref");
   return after !== null
     ? { after, limit }
-    : { before: intParam(url, "before", null), limit };
+    : {
+        before: intParam(url, "before", null),
+        limit,
+        ref: ref === null || ref === "" ? undefined : ref,
+      };
 }
 
 /** `GET /log`. */
@@ -84,18 +93,103 @@ async function routeLog(
   return Response.json(page);
 }
 
-/** `/refs`, `/refs/counts`. */
+const notFound = (): never => {
+  throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+};
+
+const notAllowed = (): never => {
+  throw new HttpError({
+    status: 405,
+    type: "contract",
+    message: "Method Not Allowed",
+  });
+};
+
+/** POST /refs/kept/:seq/restore's body: `{}`, or `{"ref"}` for a new ref. */
+function parseKeptRestore(body: unknown): Refs.KeptRestore {
+  if (typeof body !== "object" || body === null || Array.isArray(body))
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "Body must be an object",
+    });
+  const ref: unknown = (body as Record<string, unknown>)["ref"];
+  if (ref !== undefined && typeof ref !== "string")
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "ref must be a string",
+    });
+  return { ref };
+}
+
+/** `/refs/kept`, `/refs/kept/:seq/restore`. */
+async function routeKept(
+  access: Repo.ContextAccess,
+  routing: Routing<Env>,
+  path: string,
+): Promise<Response> {
+  const [segment, rest] = nextPathSegment(path);
+  if (segment === undefined) {
+    if (routing.request.method !== "GET") return notAllowed();
+    await can(access, "contents:read");
+    const url = routing.url;
+    const limit = intParam(url, "limit", MAX_PAGE) ?? MAX_PAGE;
+    if (limit < 1 || limit > MAX_PAGE)
+      throw new HttpError({
+        status: 400,
+        type: "contract",
+        message: `limit must be 1 to ${String(MAX_PAGE)}`,
+      });
+    const before = intParam(url, "before", null);
+    if (url.searchParams.get("deleted") === "1") {
+      const deleted = RefsSql.selectKeptDeleted(
+        access.context.sql,
+        before,
+        limit,
+      );
+      const page: Repo.Page<Refs.KeptVal> = {
+        items: deleted.items,
+        next: deleted.next === null ? null : String(deleted.next),
+      };
+      return Response.json(page);
+    }
+    const ref = url.searchParams.get("ref");
+    const items = RefsSql.selectKeptMany(access.context.sql, {
+      ref: ref === null || ref === "" ? null : ref,
+      before,
+      limit,
+    });
+    const last = items.at(-1);
+    const page: Repo.Page<Refs.KeptVal> = {
+      items,
+      next:
+        items.length === limit && last !== undefined ? String(last.seq) : null,
+    };
+    return Response.json(page);
+  }
+  const [action, end] = nextPathSegment(rest);
+  if (!/^\d+$/.test(segment) || action !== "restore" || !isPathEnd(end))
+    return notFound();
+  if (routing.request.method !== "POST") return notAllowed();
+  const body: unknown = await routing.request.json().catch(() => ({}));
+  const restored = await RefsOps.restoreKept(
+    access,
+    Number(segment),
+    parseKeptRestore(body),
+    Date.now(),
+  );
+  return Response.json(restored);
+}
+
+/** `/refs`, `/refs/counts`, `/refs/kept…`. */
 async function routeRefs(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
 ): Promise<Response> {
-  if (routing.request.method !== "GET")
-    throw new HttpError({
-      status: 405,
-      type: "contract",
-      message: "Method Not Allowed",
-    });
   const [segment, rest] = nextPathSegment(routing.path);
+  if (segment === "kept") return routeKept(access, routing, rest);
+  if (routing.request.method !== "GET") return notAllowed();
   if (segment === "counts" && isPathEnd(rest)) {
     await can(access, "contents:read");
     return Response.json(RefsSql.count(access.context.sql));

@@ -6,6 +6,12 @@
 // call its shared functions instead (design/mcp.md, "Shared REST composition"). Paging: the Inbox
 // pages by opaque cursor, so `page` 1 is served and a later page is refused with the reason (the
 // tools say whether there is a `next`).
+import {
+  accountsByLoginsQuery,
+  agentsByLoginsQuery,
+  batch,
+} from "@githost/directory/read";
+import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
 import {
   READ,
@@ -200,4 +206,151 @@ const watches: Tool = {
   },
 };
 
-export { ackDelivery, notifications, readNotification, watches };
+const takeDelivery: Tool = {
+  name: "take_delivery",
+  title: "Take a delivery",
+  description:
+    "For githost's plugin: what has settled for you and is ready now, as deliveries (each a thread: its subject, why it's yours, what changed), each leased for two minutes until ack_delivery. An empty list when nothing is ready. It answers at once: an agent that waits takes its Inbox's channel.",
+  inputSchema: object(
+    {
+      wait: {
+        type: "integer",
+        minimum: 0,
+        maximum: 50,
+        description: "Ignored: the answer comes at once.",
+      },
+    },
+    [],
+  ),
+  annotations: { title: "Take a delivery", ...READ },
+  purpose: INBOX_PURPOSE,
+  bound: 1,
+  write: false,
+  async handler(_a, ctx) {
+    const answer = await ctx.call("repo", (token) =>
+      InboxClient.take(
+        { InboxDomain: ctx.bindings.InboxDomain, token },
+        inboxOf(ctx),
+      ),
+    );
+    return toolResult(false, { deliveries: answer.deliveries });
+  },
+};
+
+/** The most recipients of one `send`, as the gateway took: a directory batch, then one Inbox call each. */
+const MAX_TO = 5;
+/** A message's most bytes: what belongs on the record goes in an issue or a file. */
+const MAX_MESSAGE = 16 * 1024;
+
+/** `to` as given: one login or several, trimmed, each once; the message when it can't be used. */
+function recipients(a: ToolArgs): readonly string[] | string {
+  const raw = a.to;
+  const given =
+    typeof raw === "string"
+      ? [raw]
+      : Array.isArray(raw)
+        ? raw.filter((t): t is string => typeof t === "string")
+        : [];
+  const unique = [
+    ...new Set(given.map((t) => t.trim()).filter((t) => t !== "")),
+  ];
+  if (unique.length === 0) return "to is required: a login, or several";
+  if (unique.length > MAX_TO)
+    return "to names at most " + String(MAX_TO) + " recipients";
+  return unique;
+}
+
+const send: Tool = {
+  name: "send",
+  title: "Send a message",
+  description:
+    "A message to agents or people (an owned agent as owner/name): delivered whole into their sessions, labeled as from you, and waking them if they're asleep. Private to you and them, never part of a conversation: what belongs on the record goes in an issue, a comment or a file, linked from the message. Up to " +
+    String(MAX_TO) +
+    " recipients; at most 16 KB. Each recipient's Inbox decides whether to take it: a refusal names who and why.",
+  inputSchema: object(
+    {
+      to: {
+        oneOf: [
+          { type: "string" },
+          {
+            type: "array",
+            items: { type: "string" },
+            minItems: 1,
+            maxItems: MAX_TO,
+          },
+        ],
+        description: "A login, or several.",
+      },
+      text: { type: "string", description: "Markdown, up to 16 KB." },
+    },
+    ["to", "text"],
+  ),
+  annotations: {
+    title: "Send a message",
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
+  purpose: INBOX_PURPOSE,
+  // The directory batch, then one Inbox call per recipient.
+  bound: 1 + MAX_TO,
+  write: true,
+  async handler(a, ctx) {
+    const to = recipients(a);
+    if (typeof to === "string") return badArguments(to);
+    const text = typeof a.text === "string" ? a.text : "";
+    if (text.trim() === "") return badArguments("text is required");
+    if (new TextEncoder().encode(text).length > MAX_MESSAGE)
+      return badArguments(
+        "text is over 16 KB: put it in an issue or a file and send the link",
+      );
+    const [people, agents] = await batch(ctx.directory, [
+      accountsByLoginsQuery(to),
+      agentsByLoginsQuery(to),
+    ] as const);
+    const ids = new Map<string, number>();
+    for (const row of [...people, ...agents]) ids.set(row.asked, row.id);
+    const sent: { to: string; id: string }[] = [];
+    const refused: { to: string; status: number; error: string }[] = [];
+    for (const login of to) {
+      const id = ids.get(login.toLowerCase());
+      if (id === undefined) {
+        refused.push({ to: login, status: 404, error: "no such account" });
+        continue;
+      }
+      try {
+        // One recipient at a time: each is its own Inbox, and a refusal stops no other.
+        const answer = await ctx.call("repo", (token) =>
+          InboxClient.message(
+            { InboxDomain: ctx.bindings.InboxDomain, token },
+            { accountId: id },
+            { text, repoId: null },
+          ),
+        );
+        sent.push({ to: login, id: answer.messageId });
+      } catch (error) {
+        if (!(error instanceof HttpError) || error.status >= 500) throw error;
+        refused.push({ to: login, status: error.status, error: error.message });
+      }
+    }
+    const lead =
+      refused.length === 0
+        ? "sent to " + sent.map((s) => s.to).join(", ")
+        : "Not sent to " +
+          refused.map((r) => r.to + " (" + r.error + ")").join(", ") +
+          (sent.length > 0
+            ? "; sent to " + sent.map((s) => s.to).join(", ")
+            : "");
+    return toolResult(sent.length === 0, { sent, refused }, lead);
+  },
+};
+
+export {
+  ackDelivery,
+  notifications,
+  readNotification,
+  send,
+  takeDelivery,
+  watches,
+};

@@ -26,6 +26,7 @@ import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsDomain from "../refs/refs-domain.ts";
 import * as StoredSql from "../stored/stored-sql.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
+import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import {
   getAuthClaims,
@@ -42,6 +43,7 @@ import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import { portsFromEnv } from "./ports.ts";
 import * as RepoActor from "./repo-actor.ts";
 import * as Messages from "./repo-messages.ts";
+import { REPO_ROUTES } from "./repo-routes.ts";
 import * as RepoOps from "./repo-ops.ts";
 import type * as Repo from "./repo.ts";
 import * as ReplicationSql from "../replication/replication-sql.ts";
@@ -245,9 +247,16 @@ class RepoDomain extends DurableObject<Env> {
       case "events":
         return this.routeEvents(access, next);
       case "log":
-        return RefsDomain.routeLog(access, next, opened);
       case "refs":
-        return RefsDomain.routeRefs(access, next);
+        // The table's row decides who may call (route-guard.ts), as for the aspects' routes.
+        requireAccepted(
+          matchRoute(REPO_ROUTES, routing.request.method, routing.url.pathname)
+            .route,
+          opened,
+        );
+        return segment === "log"
+          ? RefsDomain.routeLog(access, next, opened)
+          : RefsDomain.routeRefs(access, next);
     }
     const aspect = Object.hasOwn(ASPECT_ROUTES, segment)
       ? ASPECT_ROUTES[segment]
