@@ -35,6 +35,10 @@ import { RUNNER_QUEUE_ROUTES } from "./runner-queue/runner-queue-routes.ts";
 import { TENANT_ROUTES } from "./tenant/tenant-routes.ts";
 import { WATCHES_ROUTES } from "./watches/watches-routes.ts";
 import { OVERLAP_ROUTES } from "./overlap/overlap-routes.ts";
+import {
+  WEBHOOKS_CONSUMERS,
+  WEBHOOKS_ROUTES,
+} from "./webhooks/webhooks-routes.ts";
 
 /** Each Domain's object routes, by the class that serves them. */
 const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
@@ -58,6 +62,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...WATCHES_ROUTES,
     ...OVERLAP_ROUTES,
     ...FORKS_ROUTES,
+    ...WEBHOOKS_ROUTES,
   ],
   TenantDomain: TENANT_ROUTES,
   InboxDomain: INBOX_ROUTES,
@@ -99,7 +104,10 @@ const ALARM_BUDGETS = {
 const BEACON_SUBREQUESTS = 2;
 
 /** The queues the Worker consumes. */
-const CONSUMERS: readonly Consumer[] = [...PACKS_CONSUMERS];
+const CONSUMERS: readonly Consumer[] = [
+  ...PACKS_CONSUMERS,
+  ...WEBHOOKS_CONSUMERS,
+];
 
 /** The production subrequest limit every invocation stays comfortably within (charter). */
 const SUBREQUEST_CEILING = 16;

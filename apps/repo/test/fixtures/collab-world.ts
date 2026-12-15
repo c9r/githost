@@ -13,6 +13,7 @@ import type {
 } from "@cloudflare/workers-types";
 import { applyAspectMigrations } from "@githost/lib/migrate";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as WebhooksSql from "../../src/webhooks/webhooks-sql.ts";
 import * as EventsSql from "../../src/events/events-sql.ts";
 import * as RecordSql from "../../src/record/record-sql.ts";
 import type * as Issues from "../../src/issues/issues.ts";
@@ -39,6 +40,8 @@ import { noEngine } from "./engine-fake.ts";
 import { NO_RUNNER } from "./runner-fake.ts";
 import { NO_BEACON } from "./beacon-fake.ts";
 import { NO_CROSS_REFS } from "./cross-refs-fake.ts";
+import { NO_WEBHOOKS } from "./webhooks-fake.ts";
+import { recorded } from "../../src/repo/acting.ts";
 
 const T0 = Date.UTC(2026, 11, 14, 12);
 const OWNER = 11;
@@ -76,6 +79,7 @@ const onBranches = (
 const ports: Repo.Ports = {
   beacon: NO_BEACON,
   crossRefs: NO_CROSS_REFS,
+  webhooks: NO_WEBHOOKS,
   forks: unusedForks,
   runner: NO_RUNNER,
   tenant: {
@@ -137,6 +141,7 @@ async function withCollab<T>(
       applyAspectMigrations(state.storage, [
         ...QueueSql.migrations,
         ...EventsSql.migrations,
+        ...WebhooksSql.migrations,
         ...IssuesSql.migrations,
         ...PullsSql.migrations,
         ...StoredSql.migrations,

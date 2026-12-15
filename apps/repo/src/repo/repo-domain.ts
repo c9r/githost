@@ -78,6 +78,8 @@ import * as RepoOps from "./repo-ops.ts";
 import type * as Repo from "./repo.ts";
 import * as ReplicationSql from "../replication/replication-sql.ts";
 import * as RepoSql from "./repo-sql.ts";
+import { routeWebhooks } from "../webhooks/webhooks-http.ts";
+import * as WebhooksSql from "../webhooks/webhooks-sql.ts";
 import * as GitRoutes from "../git/git-routes.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import { RECEIVE_HEADER } from "../git/git-receive.ts";
@@ -106,6 +108,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...ForksSql.migrations,
   ...ImportsSql.migrations,
   ...SearchSql.migrations,
+  ...WebhooksSql.migrations,
 ];
 
 /** A contributing aspect's routes: the rest of the path after its segment. */
@@ -150,6 +153,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   overlaps: routeOverlap,
   forks: routeForks,
   imports: routeImports,
+  webhooks: routeWebhooks,
 };
 
 /** The service claims construction takes: repo's own create (RepoService). */

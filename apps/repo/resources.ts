@@ -18,6 +18,8 @@ import { CONSUMERS, maxSubrequests } from "./src/routes.ts";
 /** Attempts before a message goes to githost-dead, by queue: what each consumer's port chose. */
 const RETRIES: Readonly<Record<string, number>> = {
   "githost-pack-jobs": 10,
+  // Its own backoff retries 5 times (webhooks-queue.ts BACKOFF), then acks; one more for a throw.
+  "githost-hook-deliveries": 6,
 };
 
 /** What repo sends: its own queues, and what it tells Account (consumed in auth). */

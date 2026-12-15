@@ -413,7 +413,6 @@ const delivery: Webhooks.DeliveryVal = {
   action: null,
   eventSeq: 42,
   redelivery: false,
-  state: "delivered",
   statusCode: 200,
   status: "OK",
   durationMs: 87,

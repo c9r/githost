@@ -22,6 +22,7 @@ import * as RefsSql from "../src/refs/refs-sql.ts";
 const ZERO = "0".repeat(40);
 import { enginePacks } from "./fixtures/engine-fake.ts";
 import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
+import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
 
 const OWNER = 11;
@@ -67,6 +68,7 @@ function fakes(
         },
       },
       crossRefs: NO_CROSS_REFS,
+      webhooks: NO_WEBHOOKS,
       forks: unusedForks,
       runner: NO_RUNNER,
       tenant: {

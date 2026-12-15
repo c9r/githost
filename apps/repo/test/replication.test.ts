@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest";
 import { HttpError } from "@githost/lib/http-error";
 import { applyAspectMigrations } from "@githost/lib/migrate";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as WebhooksSql from "../src/webhooks/webhooks-sql.ts";
 import * as EventsSql from "../src/events/events-sql.ts";
 import type * as Events from "../src/events/events.ts";
 import * as RecordEvent from "../src/events/record.ts";
@@ -40,6 +41,7 @@ import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
+import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 
 /** One delivery either port was sent: whose (a Tenant or an Inbox), and the batch. */
 interface Sent {
@@ -76,6 +78,7 @@ async function withRepo<T>(
         ...ActsSql.migrations,
         ...QueueSql.migrations,
         ...EventsSql.migrations,
+        ...WebhooksSql.migrations,
         ...IssuesSql.migrations,
         ...PullsSql.migrations,
         ...RefsSql.migrations,
@@ -96,6 +99,7 @@ async function withRepo<T>(
         ports: {
           beacon: NO_BEACON,
           crossRefs: NO_CROSS_REFS,
+          webhooks: NO_WEBHOOKS,
           forks: unusedForks,
           runner: NO_RUNNER,
           tenant: {
