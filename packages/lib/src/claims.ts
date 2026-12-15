@@ -1251,13 +1251,19 @@ function requireJobFor(
 }
 
 /**
- * Refuse an agent's seal whose grant version is older than `current`, the version the agent's home
- * Tenant answered (system-design.md, "An agent's grant is read from rows"): 401 `grant-stale`. A
- * front that gets it drops its cached seal (claims-cache.ts `forget`) and asks auth for a fresh one,
- * once. A seal newer than `current` passes: the Tenant lags auth only while a widening is on its way.
+ * Compare an agent's seal with `current`, the version the agent's home Tenant answered (system-design.md,
+ * "An agent's grant is read from rows"). Both directions refuse:
+ * - older: 401 `grant-stale`. The seal predates a narrowing the Tenant already holds. A front that gets
+ *   it drops its cached seal (claims-cache.ts `forget`) and asks auth for a fresh one, once.
+ * - newer: 503 `grant-pending`, with Retry-After. auth has narrowed (or widened) the grant but the Tenant
+ *   hasn't received it yet, so the Tenant's grant may be the wider one. Fail closed until delivery
+ *   catches up (platform-lead, 2026-12-14): the agent waits; it never keeps reach that was taken away.
  * A service claim acting `on` a seal is checked by that seal; everything else (people, connectors,
  * runners, jobs, nested or not, anonymous and `for` work) has no grant, and passes.
  */
+/** How long a front waits before retrying a `grant-pending` refusal: auth's delivery retries are this order. */
+const GRANT_PENDING_RETRY_S = 2;
+
 function checkGrantVersion(claims: Claims, current: number): void {
   if (!isGrantVersion(current))
     throw new HttpError({
@@ -1274,9 +1280,21 @@ function checkGrantVersion(claims: Claims, current: number): void {
     sealed === undefined ||
     sealed.kind !== "agent" ||
     sealed.grantVersion === null ||
-    sealed.grantVersion >= current
+    sealed.grantVersion === current
   )
     return;
+  if (sealed.grantVersion > current)
+    throw new HttpError({
+      status: 503,
+      type: "grant-pending",
+      message:
+        "This agent's grant version " +
+        String(sealed.grantVersion) +
+        " hasn't reached its home yet (at " +
+        String(current) +
+        "); retry shortly",
+      retryAfter: GRANT_PENDING_RETRY_S,
+    });
   throw refused(
     "grant-stale",
     "This seal's grant version " +
@@ -1471,6 +1489,7 @@ export {
   canonicalJson,
   capPerms,
   checkGrantVersion,
+  GRANT_PENDING_RETRY_S,
   formatSeal,
   getAuthClaims,
   importIssuerKeys,
