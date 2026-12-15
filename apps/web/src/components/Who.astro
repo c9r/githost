@@ -39,7 +39,7 @@ const shown = agent && owner !== undefined && name.startsWith(`${owner}/`) ? nam
 ---
 <span class="who">
   {mark && <IdentityMark name={name} kind={kind} size={size} />}
-  {link ? <a href={accountPath(name, kind)} title={name}>{shown}</a> : <span>{shown}</span>}
+  {link ? <a href={accountPath(name, kind)} title={name}>{shown}</a> : <span title={shown === name ? undefined : name}>{shown}</span>}
   {agent && (showKind ? <Label size="sm" class="kind-label">agent</Label> : <span class="sr-only"> (agent)</span>)}
   {agent && forWhom !== undefined && <span class="who-for">for {link ? <a href={profilePath(forWhom)}>{forWhom}</a> : forWhom}</span>}
 </span>
