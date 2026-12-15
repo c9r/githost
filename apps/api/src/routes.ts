@@ -705,6 +705,96 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/secrets",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's {total_count, secrets}: names and dates only, a page by page/per_page with Link: directory repoByName (1), the Repo's GET /ci/secrets, which decides who reads it (secrets:write) (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/secrets/public-key",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's {key_id, key}: the repository's sealed-box public key, made on first use (secrets:write): directory repoByName (1), the Repo's GET /ci/secrets/public-key (1). 503 without DATA_KEYS.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/secrets/:secret_name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One secret's {name, created_at, updated_at}, never its value (secrets:write): directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/actions/secrets/:secret_name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{encrypted_value, key_id} sealed to the public key (as gh secret set sends it), or {value}: kept sealed under DATA_KEYS (secrets:write). 201 new, 204 replaced; 422 for GitHub's name rules, past 48 KB or 100 secrets: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/actions/secrets/:secret_name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Delete a secret (secrets:write). 204; 404 when there's none: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/variables",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's {total_count, variables} with their values, a page by page/per_page with Link (actions:read): directory repoByName (1), the Repo's GET /ci/variables (1).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/actions/variables",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, value}: create a variable (actions:write). 201; 409 when it exists; 422 for GitHub's name rules, past 48 KB, 500 variables or 256 KB in all: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/variables/:name",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One variable {name, value, created_at, updated_at} (actions:read): directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo/actions/variables/:name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name?, value?}: update or rename a variable (actions:write). 204; 404, 409 onto another, 422 as a create's: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/actions/variables/:name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Delete a variable (actions:write). 204; 404 when there's none: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/actions/permissions/artifact-and-log-retention",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,

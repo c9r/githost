@@ -23,6 +23,7 @@ import * as CiJobsOps from "../src/ci/ci-jobs-ops.ts";
 import type * as Issues from "../src/issues/issues.ts";
 import * as CiLogsOps from "../src/ci/ci-logs-ops.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
+import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
@@ -2211,6 +2212,60 @@ describe("a fork's runs", () => {
     expect(await res.json<Dispatch.Registered>()).toMatchObject({
       jobs: [],
       cancelled: true,
+    });
+  });
+
+  it("sends the variables as they stand with each dispatch, and a run's secrets only in its registration answer", async () => {
+    const w = await world();
+    await runInDurableObject(w.stub, async (instance: RepoDomain) => {
+      const context = instance.context;
+      if (context === undefined) throw new Error("not constructed");
+      CiSecretsOps.putVariable(
+        context,
+        undefined,
+        { name: "region", value: "eu" },
+        1,
+      );
+      await CiSecretsOps.putSecret(context, "token", { value: "s3cr3t" }, 1);
+    });
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await step(w);
+    expect(w.sent[0]?.vars).toEqual({ REGION: "eu" });
+    expect(JSON.stringify(w.sent[0])).not.toContain("s3cr3t");
+    const id = await runInDurableObject(
+      w.stub,
+      (_i: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ id: string }>("SELECT dispatch_id AS id FROM ci_dispatches")
+          .one().id,
+    );
+    const seal = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "dispatch", repoId: w.repoId, dispatch: id },
+    });
+    const made = await w.stub.fetch(
+      "https://repo/ci/dispatches/" + id + "/runs",
+      {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + seal,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          workflowPath: ".github/workflows/ci.yml",
+          workflowName: "CI",
+          jobs: [{ key: "build", name: "build" }],
+        }),
+      },
+    );
+    expect(made.status).toBe(201);
+    expect(await made.json()).toMatchObject({ secrets: { TOKEN: "s3cr3t" } });
+    // A fork's pull gets none.
+    await runInDurableObject(w.stub, async (instance: RepoDomain) => {
+      const context = instance.context;
+      if (context === undefined) throw new Error("not constructed");
+      expect(await CiSecretsOps.secretsForRun(context, true)).toEqual({});
     });
   });
 });

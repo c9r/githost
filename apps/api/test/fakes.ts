@@ -1843,6 +1843,48 @@ function fakeCi(s: Sent): Answer | undefined {
         updatedAt: 0,
       },
     };
+  // Actions secrets and variables, as the Repo answers them: TOKEN exists, a PUT of NEW makes one.
+  if (s.path.startsWith("/ci/secrets")) {
+    if (s.path === "/ci/secrets/public-key")
+      return { status: 200, body: { keyId: "1234", key: "a2V5" } };
+    if (s.path.startsWith("/ci/secrets?"))
+      return {
+        status: 200,
+        body: {
+          totalCount: 1,
+          secrets: [{ name: "TOKEN", createdAt: 0, updatedAt: 1000 }],
+        },
+      };
+    if (s.method === "PUT")
+      return s.path.endsWith("/NEW")
+        ? { status: 201, body: {} }
+        : { status: 204, body: null };
+    if (s.method === "DELETE") return { status: 204, body: null };
+    return {
+      status: 200,
+      body: { name: "TOKEN", createdAt: 0, updatedAt: 1000 },
+    };
+  }
+  if (s.path.startsWith("/ci/variables")) {
+    if (s.path.startsWith("/ci/variables?"))
+      return {
+        status: 200,
+        body: {
+          totalCount: 1,
+          variables: [
+            { name: "REGION", value: "eu", createdAt: 0, updatedAt: 0 },
+          ],
+        },
+      };
+    if (s.method === "GET")
+      return {
+        status: 200,
+        body: { name: "REGION", value: "eu", createdAt: 0, updatedAt: 0 },
+      };
+    return s.method === "POST"
+      ? { status: 201, body: {} }
+      : { status: 204, body: null };
+  }
   // The CI log retention: 30 days set; a PUT answers the days asked, as the Repo would.
   if (s.path === "/ci/retention")
     return {

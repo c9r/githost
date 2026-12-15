@@ -551,3 +551,91 @@ describe("a REST body's size", () => {
     expect(fits.status).toBe(201);
   });
 });
+
+describe("Actions secrets and variables", () => {
+  it("answers GitHub's shapes, never a secret's value, and passes the body on as sent", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const list = await call(w, "GET", PIN + "/actions/secrets", { auth });
+    expect(list.status).toBe(200);
+    expect(list.body).toEqual({
+      total_count: 1,
+      secrets: [
+        {
+          name: "TOKEN",
+          created_at: "1970-01-01T00:00:00Z",
+          updated_at: "1970-01-01T00:00:01Z",
+        },
+      ],
+    });
+    expect(
+      (await call(w, "GET", PIN + "/actions/secrets/public-key", { auth }))
+        .body,
+    ).toEqual({ key_id: "1234", key: "a2V5" });
+    const sealed = { encrypted_value: "AAAA", key_id: "1234" };
+    expect(
+      (
+        await call(w, "PUT", PIN + "/actions/secrets/NEW", {
+          auth,
+          body: sealed,
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await call(w, "PUT", PIN + "/actions/secrets/TOKEN", {
+          auth,
+          body: sealed,
+        })
+      ).status,
+    ).toBe(204);
+    const put = w.sent.find((s) => s.to === "repo" && s.method === "PUT");
+    expect(put?.body).toEqual(sealed);
+    expect(
+      (await call(w, "DELETE", PIN + "/actions/secrets/TOKEN", { auth }))
+        .status,
+    ).toBe(204);
+    // Secrets are for a signed-in writer only; a stranger is refused before the Repo is asked.
+    const before = w.sent.length;
+    expect((await call(w, "GET", PIN + "/actions/secrets")).status).toBe(401);
+    expect(w.sent.length).toBe(before);
+
+    const vars = await call(w, "GET", PIN + "/actions/variables?per_page=1", {
+      auth,
+    });
+    expect(vars.body).toEqual({
+      total_count: 1,
+      variables: [
+        {
+          name: "REGION",
+          value: "eu",
+          created_at: "1970-01-01T00:00:00Z",
+          updated_at: "1970-01-01T00:00:00Z",
+        },
+      ],
+    });
+    expect(
+      (
+        await call(w, "POST", PIN + "/actions/variables", {
+          auth,
+          body: { name: "ZONE", value: "a" },
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await call(w, "PATCH", PIN + "/actions/variables/REGION", {
+          auth,
+          body: { value: "us" },
+        })
+      ).status,
+    ).toBe(204);
+    expect(
+      (await call(w, "GET", PIN + "/actions/variables?page=0", { auth }))
+        .status,
+    ).toBe(422);
+    expect(
+      (await call(w, "POST", PIN + "/actions/secrets", { auth })).status,
+    ).toBe(405);
+  });
+});

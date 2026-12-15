@@ -400,6 +400,94 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "GET",
+    path: "/ci/secrets/public-key",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "The repository's sealed-box public key (secrets:write; GitHub's actions/secrets/public-key), made on first use: Ci.SecretsKey {keyId, key}. 503 without DATA_KEYS.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/secrets",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "The repository's secrets, names and dates only (secrets:write): ?limit (at most MAX_PAGE) and ?offset, by name. Ci.Secrets {totalCount, secrets}.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/secrets/:name",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "One secret's name and dates (secrets:write): Ci.SecretVal; 404 when there's none.",
+  },
+  {
+    aspect: "ci",
+    method: "PUT",
+    path: "/ci/secrets/:name",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Keep a secret, sealed under DATA_KEYS (secrets:write): {value} in clear, or {encrypted_value, key_id} sealed to the public key as gh sends it. 201 when new, 204 when replaced; 422 for a name GitHub refuses, a value past 48 KB, or past 100 secrets; 503 without DATA_KEYS.",
+  },
+  {
+    aspect: "ci",
+    method: "DELETE",
+    path: "/ci/secrets/:name",
+    accepts: write,
+    subrequests: 1,
+    summary: "Delete a secret (secrets:write). 204; 404 when there's none.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/variables",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "The repository's configuration variables (actions:read): ?limit (at most MAX_PAGE) and ?offset, by name. Ci.Variables {totalCount, variables}.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/variables",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Create a variable (actions:write): {name, value}. 201; 409 when it exists; 422 for a name GitHub refuses, a value past 48 KB, past 500 variables or 256 KB in all.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/variables/:name",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "One variable (actions:read): Ci.VariableVal; 404 when there's none.",
+  },
+  {
+    aspect: "ci",
+    method: "PATCH",
+    path: "/ci/variables/:name",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Update a variable (actions:write): {name?, value?}, a name renaming it. 204; 404 when there's none; 409 onto another; 422 as a create's.",
+  },
+  {
+    aspect: "ci",
+    method: "DELETE",
+    path: "/ci/variables/:name",
+    accepts: write,
+    subrequests: 1,
+    summary: "Delete a variable (actions:write). 204; 404 when there's none.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
     path: "/ci/retention",
     accepts: write,
     subrequests: 1,

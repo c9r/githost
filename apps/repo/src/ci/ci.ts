@@ -560,3 +560,54 @@ export type {
   CiRunLogsBuild as RunLogsBuild,
   CiRunLogsSettle as RunLogsSettle,
 };
+
+// --- Actions secrets and variables (ci-secrets-ops.ts; GitHub's actions/secrets, actions/variables) ---
+
+/** A secret as the API shows it: its name and dates, never its value. */
+export interface SecretVal {
+  readonly name: string;
+  readonly createdAt: Repo.Millis;
+  readonly updatedAt: Repo.Millis;
+}
+
+export interface Secrets {
+  readonly totalCount: number;
+  readonly secrets: readonly SecretVal[];
+}
+
+/** A secret's new value: in clear, or sealed to the repository's public key (`key_id` its id). */
+export type SecretPut =
+  | { readonly value: string }
+  | { readonly encrypted: string; readonly keyId: string };
+
+/** The repository's sealed-box public key (GitHub's actions/secrets/public-key), base64. */
+export interface SecretsKey {
+  readonly keyId: string;
+  readonly key: string;
+}
+
+/** The key pair as stored: its private key sealed. */
+export interface SecretsKeyRow {
+  readonly keyId: string;
+  readonly publicKey: string;
+  readonly privateKey: string;
+}
+
+/** A configuration variable: readable by readers, not masked. */
+export interface VariableVal {
+  readonly name: string;
+  readonly value: string;
+  readonly createdAt: Repo.Millis;
+  readonly updatedAt: Repo.Millis;
+}
+
+export interface Variables {
+  readonly totalCount: number;
+  readonly variables: readonly VariableVal[];
+}
+
+/** A variable's create ({name, value}) or update (either, a `name` renaming it). */
+export interface VariableWrite {
+  readonly name?: string | undefined;
+  readonly value?: string | undefined;
+}
