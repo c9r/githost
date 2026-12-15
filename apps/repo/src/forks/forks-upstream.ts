@@ -66,6 +66,17 @@ async function mergeUpstream(
   const ref = HEADS + branch;
   const { subject } = await can(access, "contents:write", { ref });
   const { context } = access;
+  // The parent is read for the caller, who must read it there now (a fork outlives its owner's access).
+  if (subject.accountId === null)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "merge-upstream reads the parent for a person or an agent",
+    });
+  const reader: Repo.Actor = {
+    accountId: subject.accountId,
+    ownerId: subject.ownerId,
+  };
   const parentId = context.entity.parentId;
   const networkId = ForksSql.selectNetwork(context.sql);
   if (parentId === null || networkId === undefined)
@@ -82,7 +93,14 @@ async function mergeUpstream(
     { repoId: context.entity.repoId, visibility: context.entity.visibility },
     networkId,
     branch,
+    reader,
   );
+  if (upstream === "unreadable")
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "you can't read this fork's parent repository",
+    });
   if (upstream === "refused")
     return invalid("repository", "the parent isn't in this fork's network");
   const theirs = upstream.tip ?? null;
@@ -110,7 +128,7 @@ async function mergeUpstream(
   const login = subject.login ?? "githost";
   const identity = identityOf(
     login,
-    subject.accountId ?? 0,
+    subject.accountId,
     noreplyHost(context.env.PUBLIC_ORIGIN),
   );
   // The parent's packs are this fork's now (listed above), so the grant needs no loan or carry.
@@ -131,11 +149,7 @@ async function mergeUpstream(
   );
 
   const write: Refs.Write = {
-    by:
-      subject.accountId === null
-        ? null
-        : { accountId: subject.accountId, ownerId: subject.ownerId },
-    kind: subject.ownerId === null ? "user" : "agent",
+    act: allowed.act,
     reason: "merge",
     session: null,
     chain: subject.chain,

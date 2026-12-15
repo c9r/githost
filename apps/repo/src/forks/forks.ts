@@ -73,6 +73,11 @@ interface ForkLoan {
   readonly track: string | null;
   /** A branch whose tip the loan answers too (merge-upstream). */
   readonly ref: string | null;
+  /**
+   * Whom the loan reads for: merge-upstream's caller, or a pull's author (who offered its head to
+   * the base's readers). The lender lends only while they can read it here.
+   */
+  readonly reader: Repo.Actor;
 }
 
 /** The repository a loan is for: its id and its visibility, which the lender checks. */
@@ -110,6 +115,19 @@ interface ForkSynchronized {
   readonly forced: boolean;
   /** Who pushed, as the head's ref write recorded them; null for no one. */
   readonly by: Repo.Actor | null;
+}
+
+/** The most readers one POST /forks/readers asks about (the Tenant's MAX_ROLES_ACCOUNTS). */
+const MAX_READERS = 64;
+
+/** POST /forks/readers's body: the accounts a base asks whether they read the head here. */
+interface ForkReadersBody {
+  readonly readers: readonly Repo.Actor[];
+}
+
+/** Its answer: those of them who read it here now. */
+interface ForkReadersAnswer {
+  readonly readers: readonly Repo.AccountId[];
 }
 
 /** Its answer: how many of the base's open pulls the branch heads (0: the head forgets the base). */
@@ -166,6 +184,8 @@ export type {
   ForkMergedUpstream as MergedUpstream,
   ForkList as List,
   ForkPack as Pack,
+  ForkReadersBody as ReadersBody,
+  ForkReadersAnswer as ReadersAnswer,
   ForkRef as Ref,
   ForkRefsPage as RefsPage,
   ForkSnapshot as Snapshot,
@@ -174,4 +194,4 @@ export type {
   ForkSynchronizedAnswer as SynchronizedAnswer,
   ForkVal as Val,
 };
-export { MAX_FORKS_PAGE, MAX_LENT_PACKS, MAX_REFS_PAGE };
+export { MAX_FORKS_PAGE, MAX_LENT_PACKS, MAX_READERS, MAX_REFS_PAGE };

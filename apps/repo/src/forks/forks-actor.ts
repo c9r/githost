@@ -1,6 +1,7 @@
 // The forks aspect's queued work (forks-ops.ts): `forks/copy-refs`, the fork's copy of its parent's
 // refs past the snapshot's first page, one page a step; `forks/sync-outgoing`, a push here told to
-// the bases its branch heads pulls in; `forks/head-gone`, this repository's deletion told to them.
+// the bases its branch heads pulls in; `forks/follow`, in a base, that push followed by the pulls
+// whose authors still read the head; `forks/head-gone`, this repository's deletion told to them.
 import type * as Queue from "@githost/lib/queue";
 import type * as Repo from "../repo/repo.ts";
 import * as ForksOps from "./forks-ops.ts";
@@ -8,6 +9,7 @@ import * as ForksOps from "./forks-ops.ts";
 type ForksMessage =
   | ForksOps.CopyRefsMessage
   | ForksOps.SyncOutgoingMessage
+  | ForksOps.FollowMessage
   | ForksOps.HeadGoneMessage;
 
 async function receiveForksMessage(
@@ -21,6 +23,8 @@ async function receiveForksMessage(
       return ForksOps.syncOutgoingStep(access.context, message);
     case "forks/head-gone":
       return ForksOps.headGoneStep(access.context, message);
+    case "forks/follow":
+      return ForksOps.followStep(access.context, message, Date.now());
   }
 }
 
@@ -34,6 +38,11 @@ const forksPolicies: Queue.Policies<ForksMessage> = {
     kind: "must-not-be-lost",
     why: "A fork's push to a branch that heads pulls elsewhere: lost, those pulls keep the old head (their diff, checks and mergeability) until the branch moves again. One call to each of ≤ 3 bases; the rest go to the next step.",
     cost: 3,
+  },
+  "forks/follow": {
+    kind: "must-not-be-lost",
+    why: "A head repository's push that pulls here follow: lost, they keep the old head (their diff, checks and mergeability) until the branch moves again. The head's answer of which authors still read it, ≤ 2 calls (MAX_TRACKING authors, 64 a call).",
+    cost: 2,
   },
   "forks/head-gone": {
     kind: "must-not-be-lost",

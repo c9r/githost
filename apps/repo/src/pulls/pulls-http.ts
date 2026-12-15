@@ -124,6 +124,7 @@ async function routePulls(
           access.context,
           parsed.create.head.repoId,
           parsed.create.head.ref,
+          acting.actor,
         );
       const open = {
         ...parsed,

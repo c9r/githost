@@ -55,6 +55,14 @@ function tenantPort(env: Env): Tenant.Port {
         q,
       );
     },
+    async roles(tenantId, body) {
+      const ref = { tenantId };
+      return TenantClient.roles(
+        await tenantAccess(env, ref, "authorize"),
+        ref,
+        body,
+      );
+    },
     async grant(homeId, accountId) {
       const ref = { tenantId: homeId };
       return TenantClient.grant(
@@ -452,6 +460,18 @@ function runnerPort(env: Env): Runner.Port {
 }
 
 /** The forks aspect's calls (forks-port.ts): a parent's refs page and the network's ledger. */
+/** A lender's 403 that says its reader can't read it (forks/lend's "unreadable"), body read. */
+async function unreadable(res: Response): Promise<boolean> {
+  if (res.status !== 403) return false;
+  const body: unknown = await res
+    .clone()
+    .json()
+    .catch(() => null);
+  if (Reflect.get(Object(body), "type") !== "unreadable") return false;
+  await res.body?.cancel();
+  return true;
+}
+
 function forksPort(env: Env): ForksPort.Port {
   const seal = (purpose: "fork" | "network"): Promise<string> =>
     mintRepoSeal(env.SERVICE_KEYS, {
@@ -472,7 +492,7 @@ function forksPort(env: Env): ForksPort.Port {
       if (!res.ok) throw await fromHttpErrorResponse(res);
       return await res.json<Forks.RefsPage>();
     },
-    async lend(headRepoId, base, networkId, track) {
+    async lend(headRepoId, base, networkId, track, reader) {
       const res = await env.RepoDomain.getByName(storageKey(headRepoId)).fetch(
         "https://repo/forks/lend",
         {
@@ -486,9 +506,11 @@ function forksPort(env: Env): ForksPort.Port {
             networkId,
             visibility: base.visibility,
             ...(track === null ? {} : { track }),
+            reader,
           }),
         },
       );
+      if (await unreadable(res)) return "unreadable";
       if (res.status === 403 || res.status === 404) {
         await res.body?.cancel();
         return "refused";
@@ -496,7 +518,26 @@ function forksPort(env: Env): ForksPort.Port {
       if (!res.ok) throw await fromHttpErrorResponse(res);
       return (await res.json<Forks.Lent>()).keys;
     },
-    async upstream(parentId, fork, networkId, branch) {
+    async readers(headRepoId, readers) {
+      const res = await env.RepoDomain.getByName(storageKey(headRepoId)).fetch(
+        "https://repo/forks/readers",
+        {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + (await seal("fork")),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ readers }),
+        },
+      );
+      if (res.status === 404) {
+        await res.body?.cancel();
+        return "gone";
+      }
+      if (!res.ok) throw await fromHttpErrorResponse(res);
+      return (await res.json<Forks.ReadersAnswer>()).readers;
+    },
+    async upstream(parentId, fork, networkId, branch, reader) {
       const res = await env.RepoDomain.getByName(storageKey(parentId)).fetch(
         "https://repo/forks/lend",
         {
@@ -510,9 +551,11 @@ function forksPort(env: Env): ForksPort.Port {
             networkId,
             visibility: fork.visibility,
             ref: branch,
+            reader,
           }),
         },
       );
+      if (await unreadable(res)) return "unreadable";
       if (res.status === 403 || res.status === 404) {
         await res.body?.cancel();
         return "refused";
