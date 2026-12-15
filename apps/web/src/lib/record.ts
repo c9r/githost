@@ -3,6 +3,7 @@
  * the record summary's, GET /api/repos/:repo/record (docs/api/record.md "The record summary"): computed
  * by the engine after ref updates, read in one bounded request.
  */
+import type { ReachMark } from "./reach";
 import { ApiError, type Api } from "./api";
 import { repoPath } from "./format";
 
@@ -263,6 +264,8 @@ export type ConversationEntry = {
   edited: string | null;
   /** The Markdown as HTML, sanitized with references linked; absent when it wasn't rendered (show the text). */
   body_html?: string | undefined;
+  /** The agents its commenter reached now (woke or interrupted), when the server records it (lib/reach.ts ReachMark). */
+  reach?: ReachMark[] | undefined;
 };
 /** GET /api/repos/:repo/conversations/file:<path>: an issue file, its entries, its parent and children. */
 export type FileConversation = {

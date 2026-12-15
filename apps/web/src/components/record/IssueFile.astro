@@ -21,6 +21,7 @@ import StateLabel from "../StateLabel.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
 import Comment from "../collab/Comment.astro";
+import Reach from "../collab/Reach.astro";
 import EventNote from "../collab/EventNote.astro";
 import EventRow from "../collab/EventRow.astro";
 import type { Readme } from "../../lib/api";
@@ -189,7 +190,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
               <EventNote icon="history">Changes before these are in <a href={historyHref}>the file's history</a>.</EventNote>
             )}
             {timeline.map((x) => x.k === "event" ? <EventRow repo={name} e={x.e} /> : x.k === "comment" ? ((c) => (
-              <li class="tl-c"><Comment id={anchorOf(c.id)} user={userOf(c.author)} at={c.at} edited={c.edited} body={c.markdown} html={c.body_html} note={c === closing ? "The assignee's account" : undefined}
+              <li class="tl-c"><Comment id={anchorOf(c.id)} reach={c.reach} user={userOf(c.author)} at={c.at} edited={c.edited} body={c.markdown} html={c.body_html} note={c === closing ? "The assignee's account" : undefined}
                 actions={viewer.write && !c.truncated ? { edit: `${here}?edit-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}`, remove: `${here}?delete-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}-delete` } : undefined}
                 editing={viewer.write && editKey === keyOf(c.id) ? { action: here, entry: c.id, cancel: `${here}#${anchorOf(c.id)}` } : undefined}
                 deleting={viewer.write && deleteKey === keyOf(c.id) ? { action: here, entry: c.id, cancel: `${here}#${anchorOf(c.id)}`, consequence: "It's removed in a commit by you. The file's history keeps it." } : undefined}>
@@ -206,11 +207,12 @@ const historyHref = commitsPath(name, { ref: branch, path });
           <form method="post" class="issue-reply stack-sm">
             <label for="reply" class="small">Comment</label>
             <textarea id="reply" name="markdown" rows="4"></textarea>
+            <Reach repo={name} here={{ kind: "file", repo: name, path }} />
             <div class="btn-row">
               {viewer.write && (subject.state === "closed"
                 ? <Button type="submit" name="action" value="reopen">Reopen with comment</Button>
                 : <Button type="submit" name="action" value="close">Close with comment</Button>)}
-              <Button type="submit" variant="primary">Comment</Button>
+              <Button type="submit" variant="primary" data-reach-button="">Comment</Button>
             </div>
             <p class="small muted">Saved as a commit by you, beside the issue.</p>
           </form>

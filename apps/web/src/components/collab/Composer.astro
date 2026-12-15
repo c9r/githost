@@ -10,6 +10,8 @@
 import type { Abilities } from "../../lib/collab";
 import Button from "../Button.astro";
 import SignInTo from "../SignInTo.astro";
+import Reach from "./Reach.astro";
+import type { ReachHere } from "../../lib/reach";
 interface Props {
   noun: "issue" | "pull request";
   state: "open" | "closed";
@@ -18,6 +20,8 @@ interface Props {
   can: Abilities;
   /** Another act leads this view (the pull request's decision): Comment steps back to secondary. */
   quiet?: boolean;
+  /** The issue or pull request this box is on: with it, the reach line shows under the box (Reach). */
+  here?: ReachHere | undefined;
 }
 const { noun, state, merged = false, can, quiet = false } = Astro.props;
 const issue = noun === "issue";
@@ -36,6 +40,7 @@ const issue = noun === "issue";
         <textarea id="comment-body" name="body" rows="5" aria-describedby="comment-hint" placeholder="Leave a comment"></textarea>
         <span class="hint" id="comment-hint">Markdown; @name notifies a user or an agent.</span>
       </div>
+      {Astro.props.here !== undefined && <Reach repo={Astro.props.here.repo} here={Astro.props.here} />}
       <div class="composer-actions">
         {can.can_close.ok && !merged && (state === "open" ? (
           issue ? (
@@ -48,7 +53,7 @@ const issue = noun === "issue";
         ) : (
           <Button type="submit" name="action" value="reopen" icon={issue ? "issue-reopened" : "git-pull-request"}>Reopen {noun}</Button>
         ))}
-        <Button type="submit" name="action" value="comment" variant={quiet ? "default" : "primary"}>Comment</Button>
+        <Button type="submit" name="action" value="comment" variant={quiet ? "default" : "primary"} data-reach-button="">Comment</Button>
       </div>
     </form>
   ) : <p class="hint">{can.can_comment.why}</p>}

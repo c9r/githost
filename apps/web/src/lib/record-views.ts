@@ -1,4 +1,5 @@
 import type { AstroGlobal } from "astro";
+import { reachChoices } from "./reach";
 import { ApiError, type Readme, type RepoDetail, type Watch } from "./api";
 import { after, failure } from "./collab-forms";
 import { load } from "./page";
@@ -172,7 +173,7 @@ export async function issueView(
         303,
       );
     try {
-      if (text !== "") await api.commentOnFile(name, path, text);
+      if (text !== "") await api.commentOnFile(name, path, text, reachChoices(form));
       if (state !== undefined) await api.setFileState(name, path, state);
       return Astro.redirect(
         after(here, {
