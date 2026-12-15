@@ -28,7 +28,7 @@ interface AuthRoute {
   /** The aspect that serves it. */
   readonly aspect: string;
   readonly method: AuthMethod;
-  /** The path within the Account object; `:name` is a segment parameter. */
+  /** The path within the Account object, or the Worker's for a service route; `:name` is a segment parameter. */
   readonly path: string;
   readonly accepts: readonly AuthAccepts[];
   /** Subrequests the route makes at most: outgoing fetches, DO calls, D1, R2 and Queue sends. */
@@ -208,10 +208,226 @@ const CONSUMERS: readonly AuthConsumer[] = [
   },
 ];
 
+/** The fronts that forward a public URL to auth untouched. */
+type AuthForwarder = "web" | "mcp" | "api";
+
+/**
+ * A public URL auth serves through a front: the front forwards the request as it came, cookies and
+ * query included, and returns auth's response as it is, Set-Cookie and redirects included. Each
+ * front's forward table is tested against this one, so a forwarded path can't fall out of it.
+ */
+interface AuthForwarded {
+  readonly method: AuthMethod;
+  /** The public path, which is also auth's path; `:name` is a segment parameter. */
+  readonly path: string;
+  readonly forwarders: readonly AuthForwarder[];
+  readonly subrequests: number;
+  readonly summary: string;
+}
+
+const FORWARDED: readonly AuthForwarded[] = [
+  {
+    method: "POST",
+    path: "/signin/:provider",
+    forwarders: ["web"],
+    subrequests: 1,
+    summary:
+      "Start a sign-in (github, google, oidc): reads the join policy, sets the state cookie and redirects to the provider.",
+  },
+  {
+    method: "GET",
+    path: "/signin/:provider/callback",
+    forwarders: ["web"],
+    subrequests: 5,
+    summary:
+      "The provider's return: the code exchange and the user info (2), the identity in signin (1), then a session from the account (1), or the join form for someone new; the claim when no administrator exists (1).",
+  },
+  {
+    method: "GET",
+    path: "/signin/claim",
+    forwarders: ["web"],
+    subrequests: 2,
+    summary:
+      "The first-administrator claim: the lock in signin.admins, then the account's PUT /site-admin.",
+  },
+  {
+    method: "POST",
+    path: "/signin/join",
+    forwarders: ["web"],
+    subrequests: 4,
+    summary:
+      "A new person picks a login: the directory claim (D1), the account's POST /, the identity and invite in signin (one batch), and the session.",
+  },
+  {
+    method: "GET",
+    path: "/oauth/authorize",
+    forwarders: ["web", "mcp"],
+    subrequests: 1,
+    summary:
+      "An OAuth client's authorization request: fetches the client's metadata document once, then hands the consent page a signed request.",
+  },
+  {
+    method: "POST",
+    path: "/oauth/token",
+    forwarders: ["web", "mcp"],
+    subrequests: 2,
+    summary:
+      "A code or refresh token to an access token: the grant in signin, then the account's token.",
+  },
+  {
+    method: "GET",
+    path: "/.well-known/oauth-authorization-server",
+    forwarders: ["web", "mcp"],
+    subrequests: 0,
+    summary: "The authorization server's metadata.",
+  },
+  {
+    method: "GET",
+    path: "/.well-known/oauth-protected-resource",
+    forwarders: ["web", "mcp"],
+    subrequests: 0,
+    summary: "The protected resource's metadata.",
+  },
+  {
+    method: "GET",
+    path: "/.well-known/oauth-protected-resource/mcp",
+    forwarders: ["web", "mcp"],
+    subrequests: 0,
+    summary: "The MCP endpoint's protected resource metadata.",
+  },
+  {
+    method: "POST",
+    path: "/billing/webhook",
+    forwarders: ["api"],
+    subrequests: 2,
+    summary:
+      "Stripe's events, signature checked: the customer's account from signin, then that account's billing update.",
+  },
+];
+
+/**
+ * auth's typed service routes: no Domain entered, called by the fronts with service claims acting
+ * `for` the signed-in principal (or for no one, where a route is public). An administrator's route
+ * asks the caller's Account whether it is one (1 subrequest), unless auth is the caller.
+ */
+const SERVICE_ROUTES: readonly AuthRoute[] = [
+  {
+    aspect: "signin",
+    method: "GET",
+    path: "/signin/info",
+    accepts: [service(["web"], "sign-in")],
+    subrequests: 1,
+    summary:
+      "What the sign-in page shows: the instance's name, the join mode, the providers.",
+  },
+  {
+    aspect: "signin",
+    method: "GET",
+    path: "/signin/settings",
+    accepts: [service(["web", "api"], "admin")],
+    subrequests: 2,
+    summary: "The sign-in settings, invites and claim: administrators.",
+  },
+  {
+    aspect: "signin",
+    method: "PUT",
+    path: "/signin/settings",
+    accepts: [service(["web", "api"], "admin")],
+    subrequests: 2,
+    summary: "Set the join policy: administrators.",
+  },
+  {
+    aspect: "signin",
+    method: "PUT",
+    path: "/signin/instance",
+    accepts: [service(["web", "api"], "admin")],
+    subrequests: 2,
+    summary: "Name the instance: administrators.",
+  },
+  {
+    aspect: "signin",
+    method: "POST",
+    path: "/signin/invites",
+    accepts: [service(["web", "api"], "admin")],
+    subrequests: 2,
+    summary: "Invite someone by email: administrators.",
+  },
+  {
+    aspect: "signin",
+    method: "DELETE",
+    path: "/signin/invites/:email",
+    accepts: [service(["web", "api"], "admin")],
+    subrequests: 2,
+    summary: "Withdraw an unused invitation: administrators.",
+  },
+  {
+    aspect: "signin",
+    method: "GET",
+    path: "/signin/identities",
+    accepts: [service(["web", "api"], "identities")],
+    subrequests: 1,
+    summary: "The signed-in person's linked identities.",
+  },
+  {
+    aspect: "signin",
+    method: "DELETE",
+    path: "/signin/identities/:provider/:subject",
+    accepts: [service(["web", "api"], "identities")],
+    subrequests: 1,
+    summary: "Unlink an identity, unless it's the last way in (409).",
+  },
+  {
+    aspect: "accounts",
+    method: "POST",
+    path: "/accounts",
+    accepts: [service(["web", "api", "mcp"], "create")],
+    subrequests: 2,
+    summary:
+      "A new organization (or, for an administrator, a person): the directory claim (D1), then the account's POST /.",
+  },
+  {
+    aspect: "oauth",
+    method: "GET",
+    path: "/oauth/request",
+    accepts: [service(["web"], "consent")],
+    subrequests: 0,
+    summary:
+      "The authorization request the consent page shows, from its signed form.",
+  },
+  {
+    aspect: "oauth",
+    method: "POST",
+    path: "/oauth/consent",
+    accepts: [service(["web"], "consent")],
+    subrequests: 1,
+    summary:
+      "Approve or deny: the grant goes to signin, and the answer is the client's redirect.",
+  },
+  {
+    aspect: "oauth",
+    method: "GET",
+    path: "/connections",
+    accepts: [service(["web", "api"], "connections")],
+    subrequests: 1,
+    summary: "The OAuth clients the signed-in person has authorized.",
+  },
+  {
+    aspect: "oauth",
+    method: "DELETE",
+    path: "/connections/:id",
+    accepts: [service(["web", "api"], "connections")],
+    subrequests: 2,
+    summary:
+      "Disconnect a client: the grant in signin, then its token at the account.",
+  },
+];
+
 /** The most subrequests any one auth invocation makes: what `limits.subrequests` is set from. */
 function maxSubrequests(): number {
   return Math.max(
     ...ACCOUNT_ROUTES.map((r) => r.subrequests),
+    ...FORWARDED.map((r) => r.subrequests),
+    ...SERVICE_ROUTES.map((r) => r.subrequests),
     ...CONSUMERS.map((c) => c.maxBatchSize * c.subrequestsPerMessage),
   );
 }
@@ -222,5 +438,14 @@ export type {
   AuthMethod as Method,
   AuthRoute as Route,
   AuthConsumer as Consumer,
+  AuthForwarder as Forwarder,
+  AuthForwarded as Forwarded,
 };
-export { ACCOUNT_ROUTES, CONSUMERS, FRONTS, maxSubrequests };
+export {
+  ACCOUNT_ROUTES,
+  CONSUMERS,
+  FORWARDED,
+  FRONTS,
+  SERVICE_ROUTES,
+  maxSubrequests,
+};
