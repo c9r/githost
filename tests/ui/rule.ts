@@ -1332,3 +1332,120 @@ export function seatRule({ tolerance = 3 } = {}): Inset[] {
   }
   return out;
 }
+
+// The trailing edge (the owner's catch, 2026-12-14): where a head row (a column's, a sheet's, a
+// section's) sits over its content, the head's last control or count ends on the content's right
+// edge, as insetRule holds its first words to the left one. A control hidden in the row holds no
+// room: a reserved, undrawn slot leaves the visible one short of the edge, which is what this sees.
+//
+// A head row: a flex or grid row that holds a heading, whose last visible control or count is
+// pushed past the row's middle (one beside the title, "Doing 3", isn't trailing anything). Its
+// content: the next thing that shows, in the same column (both edges within 2px). The content's
+// right edge is its objects': a box with an edge on both sides, a lift, or a filled rounded box (a
+// card, a sheet, a field, a button) ends where its border box does; a band (a list row ruled off,
+// a bare wrapper) is looked through to what's in it; words count only where they reach the end of
+// their block (right-aligned meta), never ragged prose. With no object or reaching words, no edge.
+export function trailRule({ tolerance = 1.5 } = {}): Inset[] {
+  if (document.querySelector("main > .page") === null) return [];
+  const out: Inset[] = [];
+  const CONTROLS =
+    "button, a.btn, .btn, input:not([type='hidden']), select, textarea, [role='button']";
+  const COUNTS = ".count, .counter, .Counter";
+  const shows = (e: Element): boolean => {
+    const q = e.getBoundingClientRect();
+    return q.width > 1 && q.height > 1 && e.checkVisibility({ visibilityProperty: true });
+  };
+  const describe = (e: Element): string => {
+    const parts: string[] = [];
+    for (let n: Element | null = e; n !== null && n !== document.body && parts.length < 3; n = n.parentElement) {
+      const cls = [...n.classList].slice(0, 2).join(".");
+      parts.unshift(n.tagName.toLowerCase() + (cls !== "" ? `.${cls}` : ""));
+    }
+    return parts.join(" > ");
+  };
+  const clear = (c: string): boolean => c === "rgba(0, 0, 0, 0)" || c === "transparent";
+  const object = (e: Element): boolean => {
+    if (e.matches(CONTROLS)) return true;
+    const s = getComputedStyle(e);
+    if (parseFloat(s.borderLeftWidth) > 0 && parseFloat(s.borderRightWidth) > 0) return true;
+    if (s.boxShadow !== "none") return true;
+    const parent = e.parentElement;
+    return (
+      !clear(s.backgroundColor) &&
+      parseFloat(s.borderTopRightRadius) > 0 &&
+      (parent === null || getComputedStyle(parent).backgroundColor !== s.backgroundColor)
+    );
+  };
+  // The right edge of what's in `e`: its objects', and words that reach their block's end.
+  const edge = (e: Element, depth: number): number | undefined => {
+    if (!shows(e)) return undefined;
+    if (object(e)) return e.getBoundingClientRect().right;
+    if (depth > 8) return undefined;
+    let best: number | undefined;
+    const s = getComputedStyle(e);
+    const contentRight = e.getBoundingClientRect().right - parseFloat(s.paddingRight) - parseFloat(s.borderRightWidth);
+    for (const n of e.childNodes) {
+      let r: number | undefined;
+      if (n instanceof Element) {
+        if (n.closest(".sr-only") !== null) continue;
+        r = edge(n, depth + 1);
+      } else if (n.nodeType === Node.TEXT_NODE && (n.nodeValue ?? "").trim() !== "") {
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        const rects = [...range.getClientRects()].filter((x) => x.width > 0);
+        const right = Math.max(...rects.map((x) => x.right));
+        if (rects.length > 0 && right >= contentRight - 1) r = right;
+      }
+      if (r !== undefined && (best === undefined || r > best)) best = r;
+    }
+    return best;
+  };
+  // The next thing that shows after the head, through box-less wrappers.
+  const next = (h: Element): Element | undefined => {
+    let n = h.nextElementSibling;
+    while (n !== null) {
+      if (getComputedStyle(n).display === "contents") {
+        const kid = [...n.children].find(shows);
+        if (kid !== undefined) return kid;
+      } else if (shows(n)) return n;
+      n = n.nextElementSibling;
+    }
+    return undefined;
+  };
+  const heads = [...document.querySelectorAll("main *")].filter((e) => {
+    const s = getComputedStyle(e);
+    return (
+      (s.display.endsWith("flex") || s.display.endsWith("grid")) &&
+      !s.flexDirection.startsWith("column") &&
+      (e.matches("h1, h2, h3, h4, h5, h6") || e.querySelector(":scope > :is(h1, h2, h3, h4, h5, h6), :scope > * > :is(h1, h2, h3, h4, h5, h6)") !== null) &&
+      e.closest("dialog, [popover], .menu-panel, .file *, .job-log") === null &&
+      shows(e)
+    );
+  });
+  for (const h of heads) {
+    // An inner row of a head that's checked as a whole (a title row inside a page header).
+    if (heads.some((o) => o !== h && o.contains(h) && next(o) !== undefined)) continue;
+    const box = h.getBoundingClientRect();
+    const items = [...h.querySelectorAll(`${CONTROLS}, ${COUNTS}`)].filter(
+      (i) => shows(i) && (i.parentElement?.closest(CONTROLS) ?? null) === null,
+    );
+    if (items.length === 0) continue;
+    const last = items.reduce((a, b) => (b.getBoundingClientRect().right > a.getBoundingClientRect().right ? b : a));
+    const lr = last.getBoundingClientRect();
+    if (lr.left < box.left + box.width / 2) continue;
+    const c = next(h);
+    if (c === undefined) continue;
+    const cb = c.getBoundingClientRect();
+    if (Math.abs(cb.left - box.left) > 2 || Math.abs(cb.right - box.right) > 2) continue;
+    const right = edge(c, 0);
+    if (right === undefined) continue;
+    const offset = Math.round((lr.right - right) * 100) / 100;
+    if (Math.abs(offset) > tolerance)
+      out.push({
+        selector: `${describe(last)} in ${describe(h)} over ${describe(c)}`,
+        text: `"${(last.textContent ?? "").trim().slice(0, 24) || last.getAttribute("aria-label") || last.tagName.toLowerCase()}" ends ${offset < 0 ? "short of" : "past"} the content's edge`,
+        offset,
+      });
+  }
+  return out;
+}
