@@ -295,7 +295,7 @@ function fakeEngine(
           return await answer(head);
         },
       },
-      service: { concat: unused, tmp: unused },
+      service: { concat: unused },
     },
   };
 }
