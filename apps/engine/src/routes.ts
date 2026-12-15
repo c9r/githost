@@ -173,7 +173,9 @@ const RUNNER_ROUTES: readonly Route[] = [
 /** EngineEgress: the Container's calls out, each its own invocation and one R2 call. */
 /**
  * Its paths, `/internal/<space>/<key>[/uploads…]`: a key has slashes of its own (`r1/<id>.pack`), and
- * every request makes one R2 call whatever its path, so one route per method holds them all.
+ * every request makes one R2 call whatever its path, so one route per method holds them all. A
+ * multipart upload's start and completion (POST) and its abort (DELETE) also tell the repository's
+ * EngineDomain, which owns the upload until it ends (uploads.ts): one call more.
  */
 const EGRESS_PATHS: readonly (readonly [Method, string])[] = [
   ["GET", "/internal/*"],
@@ -189,8 +191,11 @@ const EGRESS_ROUTES: readonly Route[] = EGRESS_PATHS.map(
     // The Container's egress token, minted by EngineDomain for the call it serves (egress-auth.ts):
     // no platform caller reaches it.
     accepts: [],
-    subrequests: 1,
-    summary: "One R2 call, under the call's egress token.",
+    subrequests: method === "POST" || method === "DELETE" ? 2 : 1,
+    summary:
+      method === "POST" || method === "DELETE"
+        ? "One R2 call, under the call's egress token, and for a multipart upload's start, completion or abort, one to its owner, EngineDomain."
+        : "One R2 call, under the call's egress token.",
   }),
 );
 
