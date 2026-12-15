@@ -144,11 +144,30 @@ async function getValueCounts(
   );
 }
 
+/** @route POST /api/repos/:owner/:repo/conversations */
+async function postConversations(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  return json(
+    await Record_.openConversations(
+      deps,
+      owner,
+      name,
+      await bodyOf(call.request),
+    ),
+    201,
+  );
+}
+
 export {
   columns,
   getIssueSchema,
   getProjects,
   getRecord,
   getValueCounts,
+  postConversations,
   postProject,
 };

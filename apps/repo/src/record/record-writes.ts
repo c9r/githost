@@ -65,14 +65,21 @@ function issuesFolder(context: Repo.Context): string {
   );
 }
 
-/** The first of `candidate(1..NAME_TRIES)` that the index holds no file at. */
+/**
+ * The first of `candidate(1..NAME_TRIES)` that the index holds no file at, and that `taken` (the
+ * names earlier files of the same commit took) doesn't hold.
+ */
 function freePath(
   context: Repo.Context,
   candidate: (n: number) => string,
+  taken: ReadonlySet<string> = new Set(),
 ): string {
   for (let n = 1; n <= NAME_TRIES; n++) {
     const p = candidate(n);
-    if (RecordSql.selectFileRow(context.sql, "record_files", p) === undefined)
+    if (
+      !taken.has(p) &&
+      RecordSql.selectFileRow(context.sql, "record_files", p) === undefined
+    )
       return p;
   }
   return fail(
@@ -184,12 +191,87 @@ async function openIssue(
   now: number,
 ): Promise<Record_.Written> {
   const { context } = access;
+  const caller = await callerOf(context, answer);
+  const planned = planIssue(context, input, new Set());
+  const message = `Open ${input.title.trim()}`;
+  const committed = await commit(access, answer, message, [
+    { path: planned.path, content: encoder.encode(planned.text), base: null },
+  ]);
+  note(context, caller, committed, message, [planned], now);
+  return {
+    path: planned.path,
+    commit: committed.commit,
+    number: IssuesSql.selectFileNumber(context.sql, planned.path) ?? null,
+  };
+}
+
+/**
+ * POST /record/issues with `issues`: up to ISSUES_BATCH issue files, each planned as openIssue plans
+ * one, at names kept apart within the batch, in one commit as the caller (the gateway's POST
+ * /conversations with issues[]). The same subrequests as one: no call a file.
+ */
+async function openIssues(
+  access: Repo.ContextAccess,
+  answer: CanAnswer,
+  inputs: readonly Record_.NewIssue[],
+  now: number,
+): Promise<Record_.IssuesWritten> {
+  const { context } = access;
+  if (inputs.length === 0 || inputs.length > Record_.ISSUES_BATCH)
+    fail(
+      422,
+      "validation",
+      `issues must be a list of 1 to ${String(Record_.ISSUES_BATCH)} issues`,
+    );
+  const caller = await callerOf(context, answer);
+  const taken = new Set<string>();
+  const planned = inputs.map((input) => {
+    const p = planIssue(context, input, taken);
+    taken.add(p.path);
+    return p;
+  });
+  const titles = inputs.map((i) => i.title.trim());
+  const message =
+    titles.length === 1
+      ? `Open ${titles[0] ?? ""}`
+      : cutLine(`Open ${titles.join("; ")}`, 200);
+  const committed = await commit(
+    access,
+    answer,
+    message,
+    planned.map((p) => ({
+      path: p.path,
+      content: encoder.encode(p.text),
+      base: null,
+    })),
+  );
+  note(context, caller, committed, message, planned, now);
+  return {
+    commit: committed.commit,
+    issues: planned.map((p) => ({
+      path: p.path,
+      commit: committed.commit,
+      number: IssuesSql.selectFileNumber(context.sql, p.path) ?? null,
+    })),
+  };
+}
+
+/** `s` cut to `n` characters, an ellipsis marking the cut. */
+function cutLine(s: string, n: number): string {
+  return s.length <= n ? s : s.slice(0, n - 1) + "…";
+}
+
+/** A new issue file's path and text, at a name free in the index and in `taken`. */
+function planIssue(
+  context: Repo.Context,
+  input: Record_.NewIssue,
+  taken: ReadonlySet<string>,
+): Noted & { readonly text: string } {
   if (
     input.project !== "" &&
     RecordSql.selectProject(context.sql, input.project) === undefined
   )
     fail(404, "not-found", `no project at ${input.project}`);
-  const caller = await callerOf(context, answer);
   const folder = issuesFolder(context);
   const dir = RecordSchema.issueFolder(input.project, folder);
   const schema = RecordSchema.effectiveSchema(
@@ -214,8 +296,10 @@ async function openIssue(
       : RecordSql.selectFileRow(context.sql, "record_files", input.parent);
   if (input.parent !== null && parentRow?.kind !== "issue")
     fail(422, "validation", `parent: no issue file at ${input.parent}`);
-  const path = freePath(context, (n) =>
-    RecordText.issuePath(dir, input.title, n),
+  const path = freePath(
+    context,
+    (n) => RecordText.issuePath(dir, input.title, n),
+    taken,
   );
   // The state under the schema's own key; a new issue takes its first value when none is given. The
   // parent is a link from the new file: its name when they share a folder, else from the root.
@@ -233,23 +317,7 @@ async function openIssue(
     assignees: [...input.assignees],
     labels: [...input.labels],
   });
-  const message = `Open ${input.title.trim()}`;
-  const committed = await commit(access, answer, message, [
-    { path, content: encoder.encode(text), base: null },
-  ]);
-  note(
-    context,
-    caller,
-    committed,
-    message,
-    [{ path, project: input.project, kind: "issue", text, added: true }],
-    now,
-  );
-  return {
-    path,
-    commit: committed.commit,
-    number: IssuesSql.selectFileNumber(context.sql, path) ?? null,
-  };
+  return { path, project: input.project, kind: "issue", text, added: true };
 }
 
 /** POST /record/comments: a comment file beside issue file `issue`, as the caller. */
@@ -930,6 +998,7 @@ export {
   issuesFolder,
   readFiles,
   openIssue,
+  openIssues,
   comment,
   editIssue,
   promote,
