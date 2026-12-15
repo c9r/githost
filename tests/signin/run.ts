@@ -953,16 +953,11 @@ try {
         `after the link: ${f.to}`,
       );
       expect((await me(jar))?.name === "owen", "not signed in as owen");
-      const ids = await api(
-        "GET",
-        "/api/me/identities",
-        undefined,
-        `Bearer ${token}`,
-      );
+      const ids = (await (
+        await req("GET", "/api/me/identities", { auth: `Bearer ${token}` })
+      ).json()) as Identity[];
       expect(
-        (ids.body as unknown as Identity[]).some(
-          (i) => i.provider === "github",
-        ),
+        ids.some((i) => i.provider === "github"),
         "github not linked",
       );
       // Used: the same link again does nothing.
