@@ -23,6 +23,7 @@ import {
   repoAndLogins,
   repoByName,
   reposByIds,
+  siteAdminsBetween,
   tenantsOf,
   TooMany,
 } from "../src/read.ts";
@@ -146,6 +147,19 @@ void describe("the directory's reads", () => {
       users.items.map((x) => x.login),
       ["bob", "Octo"],
     );
+  });
+
+  void it("answers the site administrators in a range of logins, by login", async () => {
+    const { d1, r } = fresh();
+    seed(d1);
+    d1.db.exec("UPDATE accounts SET site_admin = 1 WHERE id IN (2, 4)");
+    const logins = async (after: string, through: string | null) =>
+      (await siteAdminsBetween(r, after, through, 10)).map((a) => a.login);
+    assert.deepEqual(await logins("", null), ["bob", "Octo"]);
+    // After is exclusive, through inclusive, both case-insensitive.
+    assert.deepEqual(await logins("bob", null), ["Octo"]);
+    assert.deepEqual(await logins("", "BOB"), ["bob"]);
+    assert.deepEqual(await logins("c", "n"), []);
   });
 
   void it("answers tenants and owned agents' owners", async () => {

@@ -7,5 +7,6 @@ export const DIRECTORY_MIGRATIONS = [
   "0002-agents.sql",
   "0003-join-keys.sql",
   "0004-deleted-by.sql",
+  "0005-site-admins.sql",
 ] as const;
 export const FACTS_MIGRATIONS = ["0001-facts.sql"] as const;

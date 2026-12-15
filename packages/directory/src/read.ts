@@ -388,6 +388,45 @@ export async function deletedRepos(
   };
 }
 
+/**
+ * The site administrators whose login is after `after` (exclusive; "" from the start) and at most
+ * `through` (inclusive; null: to the end), by login, at most `limit` (≤ MAX_LOOKUP): what a Users
+ * page adds within the range of logins its Tenant answered, in the same batch as its names.
+ */
+export function siteAdminsBetweenQuery(
+  after: string,
+  through: string | null,
+  limit: number,
+): Query<AccountRow[]> {
+  return {
+    sql:
+      "SELECT " +
+      ACCOUNT_COLUMNS +
+      " FROM accounts a WHERE a.site_admin = 1 AND a.login_lc > ?" +
+      (through === null ? "" : " AND a.login_lc <= ?") +
+      " ORDER BY a.login_lc LIMIT ?",
+    params:
+      through === null
+        ? [after.toLowerCase(), Math.min(limit, MAX_LOOKUP)]
+        : [
+            after.toLowerCase(),
+            through.toLowerCase(),
+            Math.min(limit, MAX_LOOKUP),
+          ],
+  };
+}
+
+export async function siteAdminsBetween(
+  r: Reads,
+  after: string,
+  through: string | null,
+  limit: number,
+): Promise<readonly DirectoryAccount[]> {
+  return (await query(r, siteAdminsBetweenQuery(after, through, limit))).map(
+    account,
+  );
+}
+
 /** Top-level accounts by login, after `after` (exclusive), optionally one type: the administrators' list. */
 export function accountsPageQuery(
   after: string,

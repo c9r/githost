@@ -5,9 +5,10 @@ import m0001 from "../../../packages/directory/migrations/directory/0001-directo
 import m0002 from "../../../packages/directory/migrations/directory/0002-agents.sql";
 import m0003 from "../../../packages/directory/migrations/directory/0003-join-keys.sql";
 import m0004 from "../../../packages/directory/migrations/directory/0004-deleted-by.sql";
+import m0005 from "../../../packages/directory/migrations/directory/0005-site-admins.sql";
 
 /** Every migration, in order (schema.ts DIRECTORY_MIGRATIONS), so tests see the schema D1 has. */
-const schema = [m0001, m0002, m0003, m0004].join(";\n");
+const schema = [m0001, m0002, m0003, m0004, m0005].join(";\n");
 
 let applied: Promise<void> | undefined;
 
