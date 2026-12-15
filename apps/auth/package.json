@@ -2,6 +2,21 @@
   "name": "@githost/auth",
   "private": true,
   "type": "module",
+  "exports": {
+    "./routes": "./src/routes.ts",
+    "./account": "./src/account/account.ts",
+    "./credential": "./src/credential/credential.ts",
+    "./connector": "./src/connector/connector.ts",
+    "./ratelimit": "./src/ratelimit/ratelimit.ts",
+    "./agents": "./src/agents/agents.ts",
+    "./runner": "./src/runner/runner.ts",
+    "./session": "./src/session/session.ts",
+    "./budget": "./src/budget/budget.ts",
+    "./plan": "./src/plan/plan.ts",
+    "./service": "./src/service/service.ts",
+    "./inbound": "./src/inbound/inbound.ts",
+    "./fixtures/*": "./test/fixtures/*.ts"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p test",
     "test": "node --test --test-reporter=spec 'test/*.test.ts'"

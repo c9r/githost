@@ -15,6 +15,22 @@ type ServiceProvider = "github" | "google" | "oidc";
 /** Who may join: anyone, people at the listed email domains, or only the invited. */
 type ServiceJoinMode = "open" | "domains" | "invite";
 
+/** A plan as anyone may see it: never its Stripe ids. No subrequest: plans are configuration. */
+interface ServicePublicPlan {
+  readonly id: string;
+  readonly label: string;
+  /** What the operator wrote, e.g. "$10 a month"; "Free" for a plan with nothing to buy. */
+  readonly price: string | null;
+  readonly description: string | null;
+  /** The limits the plan sets; a missing one is unlimited. */
+  readonly limits: {
+    readonly ciMinutes: number | null;
+    readonly storage: number | null;
+    readonly repositories: number | null;
+    readonly agents: number | null;
+  };
+}
+
 /** GET /signin/info: what the sign-in page shows, to anyone. */
 interface ServiceSignInInfo {
   readonly name: string;
@@ -25,6 +41,10 @@ interface ServiceSignInInfo {
   }[];
   /** Whether the first-administrator claim is still open. */
   readonly claimOpen: boolean;
+  /** The instance's plans as a signed-out visitor sees them; null when it has none. */
+  readonly plans: readonly ServicePublicPlan[] | null;
+  /** Whether billing (Stripe) is configured. */
+  readonly billing: boolean;
 }
 
 /** GET /signin/settings and PUT's body: the join policy (administrators only). */
@@ -142,6 +162,7 @@ export type {
   ServiceProvider as Provider,
   ServiceJoinMode as JoinMode,
   ServiceSignInInfo as SignInInfo,
+  ServicePublicPlan as PublicPlan,
   ServiceSignInPolicy as SignInPolicy,
   ServiceSignInSettings as SignInSettings,
   ServiceInvite as Invite,
