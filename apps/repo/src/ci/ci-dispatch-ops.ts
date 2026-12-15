@@ -364,19 +364,28 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
       }
       // Its runs show as queued from now, whether or not a runner takes it yet.
       if (!CiPlaceholderSql.isPlaced(sql, d)) await placehold(context, d, now);
-      const sent = await ports.runner.dispatch(
-        {
-          dispatchId: d.dispatchId,
-          repo: owner + "/" + repo.name,
-          actor,
-          ...d.body,
-          // The variables as they stand when it's sent, as GitHub's `vars` (never stored with it).
-          vars: CiSecretsOps.varsOf(context),
-        },
-        repo.repoId,
-      );
-      if (sent.kind === "taken") CiDispatchSql.markSent(sql, d, Date.now());
-      else if (sent.kind === "refused") {
+      // Handed over before the call: the runner reads the dispatch (its workflows, its commit) as
+      // soon as it has answered, before its answer is back here. Not taken, it's pending again.
+      CiDispatchSql.markSent(sql, d, Date.now());
+      let sent: Dispatch.Sent;
+      try {
+        sent = await ports.runner.dispatch(
+          {
+            dispatchId: d.dispatchId,
+            repo: owner + "/" + repo.name,
+            actor,
+            ...d.body,
+            // The variables as they stand when it's sent, as GitHub's `vars` (never stored with it).
+            vars: CiSecretsOps.varsOf(context),
+          },
+          repo.repoId,
+        );
+      } catch (error) {
+        sent = { kind: "retry", error: "runner: " + messageOf(error) };
+      }
+      // A runner that registered runs while its answer was on the way took it, whatever it said.
+      if (sent.kind === "taken" || !CiDispatchSql.unsend(sql, d)) continue;
+      if (sent.kind === "refused") {
         CiDispatchSql.markEnded(
           sql,
           d,

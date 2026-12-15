@@ -114,6 +114,21 @@ function markSent(sql: SqlStorage, ref: Dispatch.Ref, now: number): void {
   );
 }
 
+/**
+ * The Runner didn't take a dispatch handed over to it (markSent before the call): pending again.
+ * Not when the runner registered runs for it meanwhile, which means it took it. Whether it moved.
+ */
+function unsend(sql: SqlStorage, ref: Dispatch.Ref): boolean {
+  return (
+    sql.exec(
+      "UPDATE ci_dispatches SET state = 'pending', sent_at = NULL WHERE dispatch_id = ? AND state = 'sent' " +
+        "AND NOT EXISTS (SELECT 1 FROM ci_registrations WHERE dispatch_id = ?)",
+      ref.dispatchId,
+      ref.dispatchId,
+    ).rowsWritten > 0
+  );
+}
+
 /** Not taken: try again at `nextAt`, the try counted and why kept. */
 function markRetry(
   sql: SqlStorage,
@@ -318,6 +333,7 @@ export {
   selectDue,
   selectNextDue,
   markSent,
+  unsend,
   markRetry,
   markEnded,
   arm,

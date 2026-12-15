@@ -72,7 +72,12 @@ interface World {
   reserve: Tenant.Reserved;
   /** The workflow files the engine answers at any commit; null: the engine fails. */
   files: Dispatch.Workflows["files"] | null;
+  /** What the runner does before it answers a dispatch (the real one starts on it at once). */
+  onDispatch: OnDispatch | null;
 }
+
+/** What the runner does with a dispatch before it answers. */
+type OnDispatch = (d: Dispatch.Ref) => Promise<void>;
 
 /** A directory whose only use here is logins: anything else is a mistake in the test. */
 const unused = (): Promise<never> =>
@@ -111,6 +116,7 @@ async function world(): Promise<World> {
     admit: { ok: true },
     reserves: [],
     reserve: { ok: true, reservationId: "res-1" },
+    onDispatch: null,
     files: [{ path: ".github/workflows/ci.yml", content: "on: push" }],
   };
   await runInDurableObject(stub, (instance: RepoDomain) => {
@@ -220,9 +226,11 @@ async function world(): Promise<World> {
         },
       },
       runner: {
-        dispatch: (d) => {
+        dispatch: async (d) => {
           w.sent.push(d);
-          return Promise.resolve(w.runner);
+          const on = w.onDispatch;
+          if (on !== null) await on(d);
+          return w.runner;
         },
       },
     };
@@ -290,6 +298,13 @@ const rows = (w: World) =>
       )
       .toArray(),
   );
+
+/** The Repo's context, as its routes and steps see it. */
+const contextOf = (w: World) =>
+  runInDurableObject(w.stub, (instance: RepoDomain) => {
+    if (instance.context === undefined) throw new Error("not constructed");
+    return instance.context;
+  });
 
 /** One ci/dispatch step at `now`. */
 const step = (w: World, now = Date.now()) =>
@@ -477,6 +492,71 @@ describe("ci/dispatch", () => {
     expect((await rows(w))[0]?.error).toBe(
       "The runner refused this push run, so it will not start: the runner answered 422: bad event. Nothing retries it; re-run it once the runner is fixed.",
     );
+    await step(w, t0 + 60 * 60_000);
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it("hands a dispatch over before the runner answers: its first read is served, and one not taken is pending again", async () => {
+    for (const answer of ["taken", "retry", "refused"] as const) {
+      const w = await world();
+      w.runner =
+        answer === "taken"
+          ? { kind: "taken" }
+          : { kind: answer, error: "the runner answered 503" };
+      const reads: number[] = [];
+      // As the real runner: it answers 202 and reads the dispatch's workflows at once, the read
+      // reaching the Repo before its answer does. (Through the ops the route calls: a test's port
+      // runs inside the Repo, which can't fetch itself.)
+      const context = await contextOf(w);
+      w.onDispatch = async (d) => {
+        reads.push(
+          await CiDispatchOps.workflows(context, {
+            dispatchId: d.dispatchId,
+          }).then(
+            () => 200,
+            (e: unknown) => (e instanceof HttpError ? e.status : 500),
+          ),
+        );
+      };
+      await pushed(w, "refs/heads/main", ZERO, A);
+      await step(w);
+      expect(reads, answer).toEqual([200]);
+      expect(await rows(w), answer).toMatchObject([
+        answer === "taken"
+          ? { state: "sent" }
+          : answer === "retry"
+            ? { state: "pending", tries: 1 }
+            : { state: "refused" },
+      ]);
+    }
+  });
+
+  it("keeps a dispatch its runner registered runs for while its answer was on the way, whatever it answered", async () => {
+    const w = await world();
+    w.runner = { kind: "retry", error: "the runner's answer timed out" };
+    const context = await contextOf(w);
+    w.onDispatch = (d) => {
+      const { made } = CiDispatchOps.registerRun(
+        { context, claims: undefined, iss: undefined },
+        { dispatchId: d.dispatchId },
+        {
+          workflowPath: ".github/workflows/ci.yml",
+          workflowName: "CI",
+          jobs: [{ key: "build", name: "build", needs: [], perms: null }],
+        },
+        false,
+        Date.now(),
+      );
+      expect(made).toBe(true);
+      return Promise.resolve();
+    };
+    await pushed(w, "refs/heads/main", ZERO, A);
+    const t0 = Date.now();
+    await step(w, t0);
+    expect(await rows(w), JSON.stringify(await rows(w))).toMatchObject([
+      { state: "sent", tries: 0 },
+    ]);
+    // Never sent again.
     await step(w, t0 + 60 * 60_000);
     expect(w.sent).toHaveLength(1);
   });
