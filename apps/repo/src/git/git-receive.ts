@@ -41,6 +41,7 @@ import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import { recordedSession } from "../provenance/session.ts";
 import { can, decidingClaims, subjectOf } from "../repo/can.ts";
 import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
+import type { PathGate } from "../repo/path-gate.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "../refs/refs.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
@@ -181,9 +182,12 @@ async function startReceive(
 ): Promise<ReceiveStarted> {
   const once = roleOnce(access);
   let paths;
+  let admin;
   try {
     requireService(opened(access), GIT_PUSH);
-    paths = (await can(once, "contents:write")).paths;
+    const answer = await can(once, "contents:write");
+    paths = answer.paths;
+    admin = answer.role === "admin";
   } catch (error) {
     const refusal = refusalOf(error, anonymous(access));
     if (refusal === undefined) throw error;
@@ -295,8 +299,23 @@ async function startReceive(
       refused,
       bypass,
       scopes: paths.scopes,
+      hooksRule: hooksRuled(paths, allowed),
+      admin,
     },
   };
+}
+
+/**
+ * The refs of `commands` where the writer may not change the hooks: the default branch, for a
+ * writer who isn't an admin and has no grant naming `.githost/` (path-gate.ts). A path-limited
+ * writer is the engine's path grant check's instead.
+ */
+function hooksRuled(
+  paths: PathGate,
+  commands: readonly EngineCommand[],
+): string[] {
+  if (paths.hooksGranted) return [];
+  return commands.filter((c) => paths.needed(c.ref)).map((c) => c.ref);
 }
 
 /**
@@ -423,8 +442,11 @@ function applyReceive(
       tips: new Map(o.tips.map((t) => [t.oid, t])),
       protect: new Map(o.protect.map((p) => [p.ref, p])),
       outside: new Map(o.outside.map((p) => [p.ref, p])),
+      githost: o.githost,
+      changed: new Map(o.changed.map((c) => [c.ref, c.changed])),
     };
-    const changed = new Map(o.changed.map((c) => [c.ref, c.changed]));
+    const changed = facts.changed;
+    const hooksRule = new Set(req.hooksRule);
     const rules = ProtectionSql.list(sql).map(Protection.summary);
     const refusals: RefReport[] = [];
     const going: Refs.Command[] = [];
@@ -435,7 +457,8 @@ function applyReceive(
         facts,
         rules,
         req.scopes,
-        bypass.has(c.ref),
+        req.admin,
+        hooksRule.has(c.ref),
       );
       if (error !== null) refusals.push({ ref: c.ref, error });
       else
@@ -581,6 +604,7 @@ function applyReceive(
 const RECEIVE_HEADER = "x-githost-receive";
 
 export {
+  hooksRuled,
   applyReceive,
   commitReceive,
   MAX_PUSH_BYTES,

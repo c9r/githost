@@ -28,6 +28,7 @@ import { opened, type RefReport, type Report } from "../git/git.ts";
 import { storageKey, readPrefixes } from "../git/git-fetch.ts";
 import {
   applyReceive,
+  hooksRuled,
   MAX_REF_UPDATES,
   refCheck,
   REVIEWS_NOT_YET,
@@ -343,7 +344,7 @@ async function commit(
 ): Promise<{ results: ImportResult[]; unpack: string; done: boolean }> {
   requireService(opened(access), API_IMPORTS);
   const once = roleOnce(access);
-  const { paths } = await can(once, "contents:write");
+  const { paths, role } = await can(once, "contents:write");
   const { sql } = access.context;
   const sent = new Map(req.current);
   const wanted: EngineCommand[] = (
@@ -394,6 +395,8 @@ async function commit(
         ],
     bypass,
     scopes: paths.scopes,
+    hooksRule: hooksRuled(paths, allowed),
+    admin: role === "admin",
     outcome: req.outcome,
     session: null,
   });
