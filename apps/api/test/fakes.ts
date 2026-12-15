@@ -1054,6 +1054,17 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     };
   }
   // A code search: each repository's index read, found empty at its indexed commit.
+  // The merged search reads: nothing matches.
+  if (s.method === "GET" && s.path.startsWith("/reads/search?"))
+    return {
+      status: 200,
+      body: { repos: [], cursor: null, total: { count: 0, capped: false } },
+    };
+  if (s.method === "GET" && s.path.startsWith("/reads/reviews?"))
+    return {
+      status: 200,
+      body: { reviews: [], cursor: null, total: { count: 0, capped: false } },
+    };
   if (s.method === "POST" && s.path === "/code/searchCommits")
     return {
       status: 200,

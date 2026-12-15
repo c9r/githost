@@ -91,6 +91,30 @@ async function searchCommits(call: RestCall): Promise<Response> {
   );
 }
 
+/** The meta searches' query params as given. */
+function metaQuery(call: RestCall): Search.MetaSearchQuery {
+  const p = call.url.searchParams;
+  return {
+    q: p.get("q") ?? "",
+    page: p.get("page"),
+    perPage: p.get("per_page"),
+    sort: p.get("sort"),
+    order: p.get("order"),
+  };
+}
+
+/** @route GET /api/v3/search/issues */
+async function searchIssues(call: RestCall): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return json(await Search.searchIssues(deps, metaQuery(call)));
+}
+
+/** @route GET /api/v3/search/repositories */
+async function searchRepositories(call: RestCall): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return json(await Search.searchRepositories(deps, metaQuery(call)));
+}
+
 /** The Accept header asks for GitHub's raw media type (`application/vnd.github.raw`). */
 const wantsRaw = (request: Request): boolean =>
   /application\/vnd\.github(\.v3)?\.raw/.test(
@@ -356,4 +380,6 @@ export {
   listCommits,
   searchCode,
   searchCommits,
+  searchIssues,
+  searchRepositories,
 };
