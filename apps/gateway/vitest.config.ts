@@ -1,6 +1,8 @@
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
+import { restageWasm } from "../../scripts/wasm.ts";
 import { PushService } from "../../tests/push/service.ts";
 import { ImageHost } from "../../tests/images/service.ts";
 import { buildView, VIEWS } from "./src/mcp/views/build.ts";
@@ -16,6 +18,13 @@ for (const v of VIEWS) await buildView(v);
 const push = new PushService("https://push.test");
 // An image host stand-in (tests/images/service.ts) for the image proxy (test/imageproxy.test.ts).
 const images = new ImageHost("https://images.test");
+
+// The wasm modules, restaged from the bin cache when a cleanup removed them (scripts/wasm.ts).
+if (
+  !existsSync(new URL("./build/wire.wasm", import.meta.url)) ||
+  !existsSync(new URL("./build/commit.wasm", import.meta.url))
+)
+  restageWasm((s) => console.error(`[vitest] ${s}`));
 
 export default defineConfig({
   // The Workers pool resolves `../build/wire.wasm` (and commit.wasm) from the wrong directory; pin them.
