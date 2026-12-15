@@ -1,0 +1,67 @@
+// The Inbox's ports as the Worker wires them: the clock, Web Push (VAPID_KEYS), the wake queue
+// (githost-wake, consumed in auth), and the Tenant reads, through plat-git's tenant-client with
+// service claims repo mints. Tests give fakes instead (inbox-context.ts).
+import type { Env } from "../cloudflare.ts";
+import { HttpError } from "../lib/http-error.ts";
+import { mintRepoSeal } from "../repo/mint.ts";
+import * as TenantClient from "../tenant/tenant-client.ts";
+import type * as Tenant from "../tenant/tenant.ts";
+import { objectName } from "../tenant/tenant.ts";
+import type * as Ctx from "./inbox-context.ts";
+import { sendWebPush } from "./push/webpush.ts";
+
+/** repo's seal for one Tenant route (`authorize`), addressed to that Tenant only. */
+async function tenantAccess(
+  env: Env,
+  ref: Tenant.Ref,
+  forId: number | null,
+): Promise<Tenant.DomainAccess> {
+  const token = await mintRepoSeal(env.SERVICE_KEYS, {
+    sub: { kind: "service", purpose: "authorize", for: forId },
+    aud: [objectName(ref)],
+    rid: crypto.randomUUID(),
+  });
+  return { TenantDomain: env.TenantDomain, token };
+}
+
+function inboxPortsFromEnv(env: Env): Ctx.Ports {
+  return {
+    now: () => Date.now(),
+    push: {
+      send: (address, push, now) => sendWebPush(env, address, push, now),
+    },
+    wake: {
+      async send(message) {
+        await env.WakeQueue.send(message);
+      },
+    },
+    tenant: {
+      async grantVersion(homeId, accountId) {
+        const home: Tenant.Ref = { tenantId: homeId };
+        try {
+          return (
+            await TenantClient.grantVersion(
+              await tenantAccess(env, home, accountId),
+              home,
+              accountId,
+            )
+          ).version;
+        } catch (error) {
+          if (error instanceof HttpError && error.status === 404) return 0;
+          throw error;
+        }
+      },
+      async readable(repo, accountId) {
+        const ref: Tenant.Ref = { tenantId: repo.tenantId };
+        const answer = await TenantClient.role(
+          await tenantAccess(env, ref, accountId),
+          ref,
+          { repoId: repo.repoId, accountId, chain: [], homeId: null },
+        );
+        return answer.role !== null;
+      },
+    },
+  };
+}
+
+export { inboxPortsFromEnv as portsFromEnv };
