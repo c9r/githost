@@ -548,6 +548,11 @@ function putTeamMember(
   });
 }
 
+/**
+ * `DELETE /reach/teams/:teamId/members/:accountId`: an org owner's, as main and GitHub have it. A
+ * member doesn't leave a team on their own: a team carries grants and review requests, which are
+ * the owners' to arrange.
+ */
 function removeTeamMember(
   access: Tenant.ContextAccess,
   teamId: number,
@@ -555,8 +560,7 @@ function removeTeamMember(
 ): void {
   const context = access.context;
   requireOrg(context);
-  const p = TenantAuth.principalOf(access);
-  if (p.id !== accountId) TenantAuth.requireOwner(access);
+  TenantAuth.requireOwner(access);
   context.storage.transactionSync(() => {
     if (ReachSql.removeTeamMember(context.sql, teamId, accountId))
       context.entity = {

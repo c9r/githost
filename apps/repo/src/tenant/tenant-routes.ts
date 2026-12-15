@@ -252,7 +252,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 2,
     summary:
-      "Remove a team member; their home's source is cleared in the request (1).",
+      "Remove a team member (an org owner); their home's source is cleared in the request (1).",
   },
   {
     aspect: "reach",
