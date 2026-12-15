@@ -97,8 +97,8 @@ const log: LogEntry[] = [
   { seq: 1, agent: "planner", kind: "agent", ref: "refs/heads/agents/planner/old-idea", old: oid("9c0d"), new: ZERO, at: now - 90 * H, reason: "push" },
 ];
 const commits: Commit[] = [
-  { oid: oid("3c4d"), parents: [oid("1a2b")], author: { name: "builder-7", email: "builder-7@agents.invalid", at: now - 26 * H }, committer: { name: "builder-7", email: "builder-7@agents.invalid", at: now - 26 * H }, message: "Route every legacy billing region lookup through the atlas forward geocoder instead of the billing service's private gazetteer copy", pushedBy: { agent: "builder-7", at: now - 3 * H } },
-  { oid: oid("1a2b"), parents: [], author: { name: "Builder Bot", email: "builder@agents.example", at: now - 50 * H }, committer: { name: "Builder Bot", email: "builder@agents.example", at: now - 50 * H }, message: "Initial commit", pushedBy: { agent: "planner", at: now - 49 * H } },
+  { oid: oid("3c4d"), parents: [oid("1a2b")], author: { name: "builder-7", email: "builder-7@agents.invalid", at: now - 26 * H }, committer: { name: "builder-7", email: "builder-7@agents.invalid", at: now - 26 * H }, message: "Route every legacy billing region lookup through the atlas forward geocoder instead of the billing service's private gazetteer copy", pushedBy: { agent: "builder-7", at: now - 3 * H, ref: null } },
+  { oid: oid("1a2b"), parents: [], author: { name: "Builder Bot", email: "builder@agents.example", at: now - 50 * H }, committer: { name: "Builder Bot", email: "builder@agents.example", at: now - 50 * H }, message: "Initial commit", pushedBy: { agent: "planner", at: now - 49 * H, ref: null } },
   { oid: oid("0f0e"), parents: [], author: { name: "planner", email: "planner@agents.invalid", at: now - 51 * H }, committer: { name: "planner", email: "planner@agents.invalid", at: now - 51 * H }, message: "Scaffold", pushedBy: null },
 ];
 const stateMatrix: ["pull" | "issue" | "review" | "run", string[]][] = [
