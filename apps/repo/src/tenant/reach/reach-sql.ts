@@ -384,6 +384,22 @@ function selectTeamBySlug(sql: SqlStorage, slug: string): TeamRow | undefined {
     .toArray()[0];
 }
 
+/** Of `slugs` (≤ 100; the caller bounds them), the teams this org has, by slug. */
+function teamsBySlugs(
+  sql: SqlStorage,
+  slugs: readonly string[],
+): { readonly slug: string; readonly teamId: number }[] {
+  if (slugs.length === 0) return [];
+  return sql
+    .exec<{ readonly slug: string; readonly teamId: number }>(
+      "SELECT slug, team_id AS teamId FROM teams WHERE slug IN (" +
+        slugs.map(() => "?").join(", ") +
+        ") ORDER BY slug",
+      ...slugs,
+    )
+    .toArray();
+}
+
 /** Remove a team, and with it its memberships and its grants. */
 function removeTeam(sql: SqlStorage, teamId: number): TeamRow | undefined {
   sql
@@ -847,6 +863,7 @@ export {
   PUBLIC_RANK,
   selectBase,
   selectCounts,
+  teamsBySlugs,
   whichMembers,
   putBase,
   insertTeam,

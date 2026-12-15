@@ -190,6 +190,18 @@ const TENANT_FIXTURES = {
     answer: { repos: [personRepoEntry], next: null },
     match: ["repos", "next"],
   } satisfies Fixture<null, Directory.ListReposAnswer>,
+  repoResolvesTeamSlugs: {
+    name: "Repo resolves code owners' team slugs to ids, leaving out what the org hasn't",
+    method: "POST",
+    route: "/reach/teams/which",
+    path: "/reach/teams/which",
+    object: tenant("org"),
+    caller: { kind: "service", iss: "repo", purpose: "teams", for: null },
+    body: { slugs: ["no-such-team"] },
+    status: 200,
+    answer: { teams: [] },
+    match: ["teams"],
+  } satisfies Fixture<Reach.TeamsWhichBody, Reach.TeamsWhichAnswer>,
   repoAsksAMembersRoleOn: {
     name: "Repo asks a member's role on the org's private repository",
     method: "GET",
