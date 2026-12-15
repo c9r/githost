@@ -301,14 +301,26 @@ type ListedRow = FileRow & {
   readonly comment_id: number | null;
 };
 
-const LISTED =
+/** Listed rows from record_files `f`, an index named by `indexedBy` ("" to let SQLite choose). */
+const listedFrom = (indexedBy: string): string =>
   "SELECT " +
   FILE_COLUMNS.split(", ")
     .map((c) => "f." + c)
     .join(", ") +
   ", n.number AS number, c.id AS comment_id FROM record_files f " +
+  indexedBy +
   "LEFT JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path " +
   "LEFT JOIN record_comment_ids c ON c.path = f.path";
+
+const LISTED = listedFrom("");
+
+/**
+ * The issue files changed last, walked down record_files_changed (forced, and ordered as the index
+ * is, so no sort of every issue before the limit).
+ */
+const RECENT_ISSUES =
+  listedFrom("INDEXED BY record_files_changed ") +
+  " WHERE f.kind = 'issue' ORDER BY f.changed_at DESC, f.path DESC LIMIT ?";
 
 function selectListed(sql: SqlStorage, path: string): ListedRow | undefined {
   return sql
@@ -343,11 +355,7 @@ function selectFiles(sql: SqlStorage, q: Record_.FilesQuery): ListedRow[] {
 /** The `limit` issue files changed last (record_files_changed), newest first. */
 function selectRecentIssues(sql: SqlStorage, limit: number): ListedRow[] {
   return sql
-    .exec<ListedRow & Record<string, SqlStorageValue>>(
-      LISTED +
-        " WHERE f.kind = 'issue' ORDER BY f.changed_at DESC, f.path LIMIT ?",
-      limit,
-    )
+    .exec<ListedRow & Record<string, SqlStorageValue>>(RECENT_ISSUES, limit)
     .toArray();
 }
 
@@ -467,6 +475,7 @@ export {
   selectFiles,
   selectComments,
   selectRecentIssues,
+  RECENT_ISSUES,
   commentId,
   insertHistory,
   selectHistory,
