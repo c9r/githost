@@ -68,8 +68,9 @@ a.link:is(:hover, :focus-visible) {
   font-weight: var(--fw-medium);
 }
 /* Exceptions inside those: a link sharing its line with other words (a meta line, a path, prose)
-   keeps its underline. axe-core's link-in-text-block checks this in a real browser. */
-:is(.muted, .small, .hint, .pathnav, .markdown, .body-text) a:not(:hover) {
+   keeps its underline. axe-core's link-in-text-block checks this in a real browser. An outline's
+   links stand each on a line of their own, so they keep the outline's own look. */
+:is(.muted, .small, .hint, .pathnav, .markdown, .body-text) a:not(:hover, .outline a) {
   text-decoration: underline;
 }
 /* ...but in lists, feeds, tables and sidebars a full underline on every repository name and
@@ -79,13 +80,13 @@ a.link:is(:hover, :focus-visible) {
    faint underline is the cue that isn't color, and it darkens on hover and focus. Prose keeps
    its full underlines. A name (Who) stays a name: ink at medium weight, as in every other line,
    not a blue link in one line and ink in the next. */
-:where(table, aside, .list, .timeline, .box, .panel, .filelist, .event) :is(.muted, .small, .hint) a:not(:is(.markdown, .body-text) a, .who > a) {
+:where(table, aside, .list, .timeline, .box, .panel, .filelist, .event) :is(.muted, .small, .hint) a:not(:is(.markdown, .body-text) a, .who > a, .outline a) {
   color: var(--fg-accent);
   font-weight: var(--fw-normal);
   text-decoration-line: underline;
   text-decoration-color: var(--link-underline);
 }
-:where(table, aside, .list, .timeline, .box, .panel, .filelist, .event) :is(.muted, .small, .hint) a:not(:is(.markdown, .body-text) a, .who > a):is(:hover, :focus-visible) {
+:where(table, aside, .list, .timeline, .box, .panel, .filelist, .event) :is(.muted, .small, .hint) a:not(:is(.markdown, .body-text) a, .who > a, .outline a):is(:hover, :focus-visible) {
   color: var(--fg-accent);
   text-decoration-color: currentColor;
 }

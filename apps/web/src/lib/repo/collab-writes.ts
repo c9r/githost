@@ -5,6 +5,7 @@
 // rest's candidates (MAX_MENTIONS, MAX_SLASHED), and assignees at repo's 10, so a lookup never
 // passes the directory's MAX_LOOKUP.
 
+import { gap } from "../gaps";
 import { candidates } from "@githost/rest/bodies";
 import { HttpError } from "@githost/lib/http-error";
 import * as IssuesClient from "@githost/repo/issues-client";
@@ -38,7 +39,9 @@ export function repoIssueWrites(
     return [...(await accountIds(s, logins)).values()];
   };
   return {
-    async comment(body) {
+    async comment(body, reach) {
+      // Until repo's comments carry it, how a mentioned agent hears one is runner's default.
+      gap("comment-reach", reach);
       const ids = await mentions(body);
       const c = await onRepo(s, "repo comment", (a) =>
         IssuesClient.commentOn(a, repo.repoId, number, {

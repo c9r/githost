@@ -485,6 +485,15 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "views",
     method: "GET",
+    path: "/views/invitations",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "At the principal's home: the invitations it has received from other Tenants, unexpired, oldest first, ≤100 a page with `cursor`. Each names its tenantId, where it's accepted or declined.",
+  },
+  {
+    aspect: "views",
+    method: "GET",
     path: "/views/sources",
     accepts: [principal, service(["repo"], "reads")],
     subrequests: 1,

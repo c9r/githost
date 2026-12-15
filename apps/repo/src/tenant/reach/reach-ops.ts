@@ -10,6 +10,7 @@ import * as TenantSql from "../tenant-sql.ts";
 import type * as Tenant from "../tenant.ts";
 import * as ViewsOps from "../views/views-ops.ts";
 import { storedGrant } from "./reach-grant.ts";
+import * as ReachLoginsOps from "./reach-logins-ops.ts";
 import * as ReachSql from "./reach-sql.ts";
 import {
   MAX_BULK_GRANTS,
@@ -334,13 +335,14 @@ function putMember(
   return context.storage.transactionSync(() => {
     const current = ReachSql.selectMember(context.sql, accountId);
     if (current === undefined) {
-      ReachSql.putInvitation(
+      const made = ReachSql.putInvitation(
         context.sql,
         { kind: "org", repoId: null, inviteeId: accountId, role: memberRole },
         p.id,
         now,
         now + INVITATION_MS,
       );
+      ViewsOps.invited(context, toInvitation(made), now);
       const member: Member = { accountId, role: memberRole, state: "pending" };
       return { member, home: null };
     }
@@ -705,11 +707,13 @@ function invite(
       ? (requireOrg(context), TenantAuth.requireOwner(access))
       : (requireRepo(context, i.repoId ?? 0),
         TenantAuth.requireRepoAdmin(access, i.repoId ?? 0));
-  return context.storage.transactionSync(() =>
-    toInvitation(
+  return context.storage.transactionSync(() => {
+    const made = toInvitation(
       ReachSql.putInvitation(context.sql, i, p.id, now, now + INVITATION_MS),
-    ),
-  );
+    );
+    ViewsOps.invited(context, made, now);
+    return made;
+  });
 }
 
 /** `GET /reach/invitations`: an owner sees all; a repository admin, theirs. */
@@ -756,6 +760,7 @@ function removeInvitation(
   }
   context.storage.transactionSync(() => {
     ReachSql.removeInvitation(context.sql, inviteId);
+    ViewsOps.uninvited(context, row.inviteeId, inviteId, Date.now());
   });
 }
 
@@ -787,6 +792,7 @@ function accept(
       return refuse(410, "invitation-expired", "This invitation has expired");
     }
     ReachSql.removeInvitation(context.sql, inviteId);
+    ViewsOps.uninvited(context, row.inviteeId, inviteId, now);
     context.entity = {
       ...context.entity,
       epoch: TenantSql.bumpEpoch(context.sql),
@@ -795,6 +801,7 @@ function accept(
       const memberRole: MemberRole = row.role === "owner" ? "owner" : "member";
       const m = ReachSql.putMember(context.sql, p.id, memberRole);
       ViewsOps.standingChanged(context, p.id, now);
+      ReachLoginsOps.joined(context, now);
       return { accountId: m.accountId, role: m.role, state: "active" };
     }
     if (row.repoId !== null && row.role !== "owner" && row.role !== "member") {

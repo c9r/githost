@@ -620,6 +620,32 @@ async function fakeRepo(
   if (pulls !== undefined) return pulls;
   const ci = fakeCi(s);
   if (ci !== undefined) return ci;
+  const path = s.path.split("?")[0] ?? "";
+  if (s.method === "GET" && path === "/refs/kept")
+    return {
+      status: 200,
+      body: {
+        items: [
+          {
+            seq: 41,
+            ref: "refs/heads/topic",
+            oid: "c".repeat(40),
+            peeled: null,
+            at: 0,
+            expiresAt: 90 * 86_400_000,
+            reason: "force_push",
+            by: { accountId: 101, ownerId: null },
+            kind: "user",
+          },
+        ],
+        next: null,
+      },
+    };
+  if (s.method === "POST" && /^\/refs\/kept\/\d+\/restore$/.test(path))
+    return {
+      status: 200,
+      body: { ref: field(s.body, "ref"), oid: "c".repeat(40) },
+    };
   const issues = fakeIssues(s);
   if (issues !== undefined) return issues;
   return await fakeLog(s, log);

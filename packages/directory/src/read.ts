@@ -399,6 +399,14 @@ export async function accountsPage(
   };
 }
 
+/** One repository's tenant, by id (none when it has no row): for a front's batch. */
+export function repoTenantQuery(repoId: number): Query<{ tenant: number }[]> {
+  return {
+    sql: "SELECT tenant FROM repo_tenants WHERE id = ?",
+    params: [repoId],
+  };
+}
+
 /** The tenant of each account and repository asked: one batch. */
 export async function tenantsOf(
   r: Reads,

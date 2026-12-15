@@ -95,8 +95,14 @@ function findChrome() {
 /** The notification page's subrequests: identify, the unread count, and two Inbox reads each with the directory's names. */
 const SUBREQUESTS_NOTIFICATIONS = "6";
 
-const PAGES: readonly (readonly [path: string, heading: string])[] = [
-  // Signed in, as every page here is visited: the sign-in page says so instead.
+// Pages as ada sees them, signed in; "signed out" pages as a stranger does (/signin's form is
+// only shown signed out: signed in, it says who you are).
+const PAGES: readonly (readonly [
+  path: string,
+  heading: string,
+  who?: "signed out",
+])[] = [
+  ["/signin", "Sign in", "signed out"],
   ["/signin", "already signed in"],
   ["/join?provider=github&login=grace&as=grace%40example.com", "Welcome to"],
   ["/join/claim?code=not-the-code", "Claim this instance"],
@@ -119,6 +125,8 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/settings/instance/sign-in?claimed=1", "Instance sign-in"],
   ["/", "Home"],
   ["/repos", "Repositories"],
+  ["/orgs", "Your organizations"],
+  ["/organizations/new", "Create a new organization"],
   ["/pulls", "Pull requests"],
   ["/agents", "Users and agents"],
   ["/agents/builder-1", "builder-1"],
@@ -358,6 +366,46 @@ void describe("server rendering", () => {
     assert.match(await get("/agents/old-bot"), /Issue a new token/);
   });
 
+  void test("a person creates an organization they own, and a refused name is the form's error", async (t) => {
+    if (await skipPending(t, "/organizations/new")) return;
+    const cookie = "githost_session=s-ada";
+    const create = (login: string, extra: Record<string, string> = {}) =>
+      fetch(`${base}/organizations/new`, {
+        method: "POST",
+        body: new URLSearchParams({ login, name: "", base: "write", ...extra }),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const form = await (
+      await fetch(`${base}/organizations/new`, { headers: { cookie } })
+    ).text();
+    assert.match(form, /will be its owner/);
+    assert.match(form, /value="read" checked/);
+    // The "+" menu offers it, and so does /orgs.
+    const home = await (
+      await fetch(`${base}/`, { headers: { cookie } })
+    ).text();
+    assert.match(home, /href="\/organizations\/new"/);
+    const made = await create("lab");
+    assert.equal(made.status, 303);
+    assert.equal(made.headers.get("location"), "/lab");
+    const taken = await create("taken", { name: "Our lab" });
+    assert.equal(taken.status, 200);
+    const again = await taken.text();
+    assert.match(again, /taken is taken: choose another name/);
+    // The name is what's wrong: its field says so too, and takes focus.
+    assert.match(again, /id="org-login"[^>]*aria-invalid="true"/);
+    // What was typed stays.
+    assert.match(again, /value="Our lab"/);
+    assert.match(again, /value="write" checked/);
+    const reserved = await (await create("settings")).text();
+    assert.match(reserved, /is reserved/);
+  });
+
   void test("signed out, a repository the API refuses is not found; other pages redirect to sign-in", async (t) => {
     if (await skipPending(t, "/acceptance/atlas")) return;
     // The mock answers every signed-out API call 401, as the gateway does for a private repository.
@@ -368,6 +416,41 @@ void describe("server rendering", () => {
     const res = await fetch(`${base}/repos`, { redirect: "manual" });
     assert.equal(res.status, 303);
     assert.equal(res.headers.get("location"), "/signin?next=%2Frepos");
+  });
+
+  void test("signed out, a profile shows what's public, and one with nothing public is not found", async (t) => {
+    if (await skipPending(t, "/grace")) return;
+    const get = (path: string) =>
+      fetch(`${base}${path}`, { redirect: "manual" });
+    // A person with a public repository: their profile and that repository, at /<login> as at
+    // /agents/<login>, with no sign-in.
+    for (const path of ["/grace", "/agents/grace"]) {
+      const res = await get(path);
+      assert.equal(res.status, 200, path);
+      const page = await res.text();
+      assert.match(page, /<h1 class="profile-login"[^>]*>Grace</, path);
+      assert.match(page, /href="\/grace\/notes"[^>]*>notes</, path);
+    }
+    // No such login, a person with nothing public, an organization with nothing public: the same
+    // not-found page, so a private organization's existence doesn't leak.
+    for (const path of [
+      "/nobody",
+      "/hopper",
+      "/agents/hopper",
+      "/quiet",
+      "/agents/nobody",
+    ]) {
+      const res = await get(path);
+      assert.equal(res.status, 404, path);
+      assert.match(await res.text(), /Page not found/, path);
+    }
+    // An agent's sessions, and the pages of one's own, still ask to sign in, with a way back.
+    const sessions = await get("/agents/grace/sessions");
+    assert.equal(sessions.status, 303);
+    assert.equal(
+      sessions.headers.get("location"),
+      "/signin?next=%2Fagents%2Fgrace%2Fsessions",
+    );
   });
 
   void test("the image proxy answers at /-/img/ itself, and refuses what isn't signed", async () => {
@@ -1222,11 +1305,12 @@ void describe("axe in jsdom (structure, names, ARIA; no layout, so contrast is c
   void test("every page is axe-clean", async () => {
     const { JSDOM, VirtualConsole } = require("jsdom") as Jsdom;
     const failures: string[] = [];
-    for (const [path, heading] of PAGES) {
+    for (const [path, heading, who] of PAGES) {
       // A page web doesn't serve yet: its area isn't ported (src/lib/pending-pages.ts).
       if ((await pendingAt(path)) !== undefined) continue;
       const res = await fetch(base + path, {
-        headers: { cookie: `githost_session=${SESSION}` },
+        headers:
+          who === "signed out" ? {} : { cookie: `githost_session=${SESSION}` },
       });
       const html = await res.text();
       const dom = new JSDOM(html, {
@@ -1311,11 +1395,17 @@ void describe("in a browser", () => {
       void test(`every page is axe-clean (${scheme}, ${width})`, async (t) => {
         if (browser === undefined) return t.skip(browserError);
         const ctx = await signedIn(scheme, width);
-        const page = await ctx.newPage();
+        const signedInPage = await ctx.newPage();
+        const out = await browser.newContext({
+          colorScheme: scheme,
+          viewport: { width, height: width < 600 ? 844 : 900 },
+        });
+        const signedOutPage = await out.newPage();
         const failures: string[] = [];
-        for (const [path, heading] of PAGES) {
+        for (const [path, heading, who] of PAGES) {
           // A page web doesn't serve yet: its area isn't ported (src/lib/pending-pages.ts).
           if ((await pendingAt(path)) !== undefined) continue;
+          const page = who === "signed out" ? signedOutPage : signedInPage;
           // "load", not "networkidle": the activity island long-polls, so the network is never idle.
           await page.goto(base + path, { waitUntil: "load" });
           const h1 = (await page.locator("h1").first().innerText()).trim();
@@ -1374,6 +1464,7 @@ void describe("in a browser", () => {
             );
         }
         await ctx.close();
+        await out.close();
         assert.deepEqual(failures, [], `\n${failures.join("\n")}`);
       });
     }

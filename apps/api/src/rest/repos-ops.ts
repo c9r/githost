@@ -8,17 +8,20 @@
 // routes.ts.
 import { HttpError } from "@githost/lib/http-error";
 import { createRepo } from "@githost/repo/repo-service-client";
+import * as Archived from "@githost/rest/archived";
 import * as Collaborators from "@githost/rest/collaborators";
 import type { Deps } from "@githost/rest/deps";
 import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
 import { serviceClaim } from "../claims/service-claims.ts";
-import { json } from "./rest-http.ts";
+import { json, pageQueryOf, pageResponse } from "./rest-http.ts";
 import {
+  READ_METER,
   WRITE_METER,
   bodyOf,
   callerOf,
   depsFor,
+  depsOf,
   type RestCall,
 } from "./rest-ops.ts";
 
@@ -104,4 +107,46 @@ async function putSiteAdmin(
   return new Response(null, { status: 204 });
 }
 
-export { patchUser, postUserRepo, putCollaborator, putSiteAdmin };
+/** @route GET /api/v3/repos/:owner/:repo/archived-refs */
+async function getArchivedRefs(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const p = call.url.searchParams;
+  const page = await Archived.archivedRefs(
+    deps,
+    owner,
+    name,
+    { ref: p.get("ref") ?? undefined, deleted: p.get("deleted") === "1" },
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/** @route POST /api/v3/repos/:owner/:repo/archived-refs/restore */
+async function postRestoreArchived(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await writer(call);
+  return json(
+    await Archived.restoreArchived(
+      deps,
+      owner,
+      name,
+      await bodyOf(call.request),
+    ),
+  );
+}
+
+export {
+  getArchivedRefs,
+  patchUser,
+  postRestoreArchived,
+  postUserRepo,
+  putCollaborator,
+  putSiteAdmin,
+};
