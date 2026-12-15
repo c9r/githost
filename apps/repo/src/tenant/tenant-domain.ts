@@ -932,6 +932,20 @@ class TenantDomain extends DurableObject<Env> {
         );
         return noContent();
       }
+      case "PUT /reach/restore/:repoId/:accountId": {
+        const body = await readObject(request);
+        await ReachOps.restoreAccess(
+          context,
+          param(params, "repoId"),
+          param(params, "accountId"),
+          {
+            role: roleOf(body.role),
+            refs: refsOf(body.refs),
+            paths: pathsOf(body.paths),
+          },
+        );
+        return noContent();
+      }
       case "DELETE /reach/access/:repoId/:accountId":
         ReachOps.removeAccess(
           access,
