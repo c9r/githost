@@ -203,8 +203,8 @@ function accountObjectName(ref: AccountRef): string {
   return ACCOUNT_NAME_PREFIX + String(ref.accountId);
 }
 
-/** The most characters of a profile's name and bio. */
-const MAX_NAME = 255;
+/** The most characters of a profile's name and bio (main's). */
+const MAX_NAME = 200;
 const MAX_BIO = 160;
 
 export type {

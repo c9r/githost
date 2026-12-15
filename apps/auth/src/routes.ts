@@ -231,10 +231,10 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "connector",
     method: "POST",
     path: "/connector/codes",
-    accepts: [principal, service(["auth"], "consent")],
+    accepts: [service(["auth"], "consent")],
     subrequests: 0,
     summary:
-      "A signed-in person approves a client: a one-use code bound to the client, its redirect and its PKCE challenge.",
+      "A signed-in person approves a client, through auth's consent page: a one-use code bound to the client, its redirect and its PKCE challenge.",
   },
   {
     aspect: "connector",
@@ -249,7 +249,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "connector",
     method: "GET",
     path: "/connector/grants",
-    accepts: [principal, service(["auth"], "connections")],
+    accepts: [service(["auth"], "connections")],
     subrequests: 0,
     summary: "The clients this person has authorized.",
   },
@@ -257,7 +257,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "connector",
     method: "DELETE",
     path: "/connector/grants/:id",
-    accepts: [principal, service(["auth"], "connections")],
+    accepts: [service(["auth"], "connections")],
     subrequests: 0,
     summary: "Revoke a grant and every token it issued.",
   },
@@ -269,6 +269,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       principal,
       service(FRONTS, "agents"),
       service(["auth"], "cascade"),
+      service(["auth"], "cascade-admin"),
     ],
     subrequests: 3,
     summary:

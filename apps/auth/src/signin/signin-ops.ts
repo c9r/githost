@@ -218,7 +218,15 @@ async function invite(
   const [[row]] = await SignInD1.write(SignInD1.writer(reads), [
     SignInD1.insertInviteQuery(email, invitedBy, now),
   ]);
-  if (row === undefined) throw new Error("invite: no row returned");
+  if (row === undefined)
+    throw new HttpError({
+      status: 409,
+      type: "conflict",
+      message:
+        "The invite list holds " +
+        SignInD1.MAX_INVITES +
+        ": withdraw unused invitations first",
+    });
   return SignInD1.fromInviteRow(row);
 }
 
