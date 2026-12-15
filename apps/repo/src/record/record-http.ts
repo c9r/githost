@@ -342,6 +342,9 @@ async function routeRecord(
   }
   if (route.method !== "GET")
     return routeWrite(access, routing, route.method + " " + route.path);
+  // auth's, for a session it's starting: one setting, no file's text, so there's no reader to check.
+  if (route.path === "/record/transcripts")
+    return json(RecordOps.transcripts(access));
   const reader = await can(access, "contents:read");
   switch (route.method + " " + route.path) {
     case "GET /record":

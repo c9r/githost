@@ -2604,9 +2604,10 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:410",
       check:
         "A start with a goal reads the goal repository's .githost/config transcripts setting: keep:false means the session's transcript is closed (keepDays 0, appends refused) and the runner is told to upload none (account.ts:4292-4302).",
-      system: null,
-      status: "declined",
-      how: "Declined (transcript-ops.ts:24): every agent's transcript is kept for TRANSCRIPT_DAYS. githost is where people stay accountable for what their agents do, and the transcript is that record, so a program can't opt out of keeping it. Flagged to platform-lead.",
+      system: "apps/auth/src/session/session-ops.ts:536",
+      anchor: "async function keptDays(",
+      status: "different",
+      how: "The start asks the goal's Repo (GET /record/transcripts, S(auth, session)) and keeps its days with the session: 0 closes the transcript, so every append is refused for as long as the row lasts, and the job says transcripts: false. Different: a repository that doesn't answer refuses the start (503), where main's start failed on the RPC; and a session resuming one that kept none keeps none, since its log holds that conversation, where main took the new goal's setting. tests/system/session-start.test.ts.",
       owner: "plat-retire",
     },
     {

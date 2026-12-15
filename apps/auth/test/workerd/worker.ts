@@ -159,6 +159,20 @@ class FakeRepoDomainBase extends DurableObject<Env> {
         total: owners.length,
       });
     }
+    // How a repository keeps its sessions' transcripts: the days a test stored (`transcriptDays`),
+    // or down (`down`), once.
+    if (request.method === "GET" && url.pathname === "/record/transcripts") {
+      if ((await this.ctx.storage.get<boolean>("down")) === true) {
+        await this.ctx.storage.delete("down");
+        return Response.json(
+          { type: "unavailable", message: "The repository is down" },
+          { status: 503 },
+        );
+      }
+      return Response.json({
+        days: (await this.ctx.storage.get<number>("transcriptDays")) ?? null,
+      });
+    }
     // A repository's transfer: the row, as Repo answers it (the fake keeps no row).
     if (request.method === "POST" && url.pathname === "/transfer")
       return Response.json(sent.body);
