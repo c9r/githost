@@ -149,9 +149,8 @@ void describe("a kept tip removed for good", () => {
   }
 
   /**
-   * Where a commit is served: every place that answered it, by name. Any refusal counts as not
-   * served, a 5xx too (said in the output): the engine doesn't yet answer 404 everywhere for an
-   * object it lacks. So a commit that stays is asked for in the same places after, as a control.
+   * Where a commit is served: every place that answered it, by name. A commit that stays is asked for
+   * in the same places after, as a control.
    */
   async function served(
     credential: string | null,
@@ -172,10 +171,7 @@ void describe("a kept tip removed for good", () => {
     for (const [name, path] of at) {
       const res = await call(credential, "GET", path);
       const text = await res.text();
-      if (res.status >= 500)
-        console.log(
-          `# ${name} answers ${String(res.status)}: ${text.slice(0, 200)}`,
-        );
+      ok(res.status < 500, `${name}: ${String(res.status)} ${text}`);
       if (res.status < 400 || text.includes(SECRET)) found.push(name);
     }
     if (await fetches(credential, sha)) found.push("git fetch");

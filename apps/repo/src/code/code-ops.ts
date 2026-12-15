@@ -31,6 +31,7 @@ import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as SearchSql from "../search/search-sql.ts";
+import { absent, namedAbsent } from "./code-missing.ts";
 import * as CommitsOps from "../search/commits-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import type * as Engine from "../repo/engine-port.ts";
@@ -399,7 +400,13 @@ async function readAction(
   try {
     return { ok: true, value: await answerOf(call, action, params) };
   } catch (error) {
-    const failed = failureOf(error);
+    const id =
+      error instanceof HttpError && error.status === 502
+        ? namedAbsent(error.message, params)
+        : undefined;
+    const failed = failureOf(
+      id === undefined ? error : new CodeFail(404, absent(id)),
+    );
     if (failed === undefined) throw error;
     return failed;
   }
