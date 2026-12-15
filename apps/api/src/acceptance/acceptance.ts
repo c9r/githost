@@ -12,10 +12,7 @@
 const ACCEPTANCE_ORG_ID = 1;
 const ACCEPTANCE_OWNER = "acceptance";
 
-// LOG_PAGES lives in routes.ts, beside the bound it sets: config reads that table, and must not
-// reach this module's runtime code (crypto.subtle.timingSafeEqual is a Workers extension).
 import { ACCEPTANCE_AGENTS } from "@githost/auth/names";
-import { LOG_PAGES } from "../routes.ts";
 
 /** The most writers and readers one repository is made with: one Tenant call's grants. */
 const MAX_GRANTS = 100;
@@ -116,7 +113,6 @@ export type {
 export {
   ACCEPTANCE_ORG_ID,
   ACCEPTANCE_OWNER,
-  LOG_PAGES,
   MAX_GRANTS,
   agentLogin,
   isAcceptanceAdmin,
