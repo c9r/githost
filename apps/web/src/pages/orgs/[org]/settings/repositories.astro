@@ -37,7 +37,7 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
       <p class="dr-d">{o.login}'s deleted repositories stay restorable for 90 days, their names held; after that they're gone for good.</p>
     </div>
     {restored !== null && <Flash variant="success" title="Restored." focus><a href={repoPath(restored)}>{restored}</a> is back as it was.</Flash>}
-    {settling && <Flash variant="attention" title="Not yet." focus>It's still being deleted. Try again in a minute.</Flash>}
+    {settling && <Flash variant="attention" focus>It's still being deleted. Try again in a minute.</Flash>}
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     <DeletedRepos owner={o.login} rows={page.items} here={here} confirming={confirming} />
     <Pagination label="Pages of deleted repositories" previous={links.previous} following={links.next} />

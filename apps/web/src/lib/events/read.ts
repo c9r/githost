@@ -35,6 +35,8 @@ export interface EventsAsk {
   readonly after: string | null;
   readonly wait: number;
   readonly limit: number;
+  /** One account's events only (an agent's page); absent or null: everyone's. */
+  readonly actorId?: number | null | undefined;
 }
 
 /** The kinds Activity shows; the rest of the feed (labels, CI, releases) it leaves out. */
@@ -58,7 +60,14 @@ export function readEvents(
   return s.withSeal(async (on) => {
     const { reads } = await s.rest(on);
     s.budget.spend("repo reads events");
-    return ReadsClient.events(reads, { ...ask, repoId: null, actorId: null });
+    return ReadsClient.events(reads, {
+      cursor: ask.cursor,
+      after: ask.after,
+      wait: ask.wait,
+      limit: ask.limit,
+      repoId: null,
+      actorId: ask.actorId ?? null,
+    });
   });
 }
 

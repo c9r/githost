@@ -10,35 +10,36 @@ import PageHeader from "../../components/PageHeader.astro";
 import ListState from "../../components/ListState.astro";
 import Time from "../../components/Time.astro";
 import Layout from "../../layouts/Layout.astro";
-import type { EventPage, GitEvent, Principal } from "../../lib/api";
+import type { GitEvent, Principal } from "../../lib/api";
+import Pagination from "../../components/Pagination.astro";
+import { myOrgs, readOrg } from "../../lib/account/orgs";
+import type { AgentsOwner } from "../../lib/account/agents";
+import { peopleIndex } from "../../lib/account/people-index";
+import { eventsPage, type EventsPage } from "../../lib/events/read";
+import { keyAt, keyLinks, nameKey } from "../../lib/paging";
 import { ownersIn, refWords } from "../../lib/feedrows";
 import { shown } from "../../lib/feed";
 import { accountPath, describeUpdate, orgPath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
-import { budgetOf, compactOf } from "../../lib/sessions";
 import StateLabel from "../../components/StateLabel.astro";
 
-const { api } = Astro.locals;
-// One fixed call more than the list itself: the latest events say whom each agent acts for and
-// what it did last, for whoever acted lately (an older agent's row has neither).
+const { services, me } = Astro.locals;
 // The switcher: "Yours", then one item per org the viewer belongs to (none: no switcher).
-const orgs = ((await api.myOrgs().catch(() => [])) as { org: string }[]).map((o) => o.org);
+const orgs = (await myOrgs(services)).map((o) => o.org);
 const asked = Astro.url.searchParams.get("org");
-const org = asked && orgs.some((o) => o.toLowerCase() === asked.toLowerCase()) ? orgs.find((o) => o.toLowerCase() === asked.toLowerCase())! : null;
-const [people, recent, started] = await Promise.all([
-  api.agents(org ?? undefined),
-  api.events({ last: 200 }).catch((): EventPage => ({ events: [], cursor: "" })),
-  // The agents you (or the org) started carry their compact session state: running, asleep,
-  // unreachable. One call; anyone else's agents show none.
-  api.v3<{ login: string; session?: unknown; budget?: unknown }[]>(org !== null ? `/orgs/${encodeURIComponent(org)}/agents` : "/user/agents").catch(() => []),
+const org = asked !== null ? (orgs.find((o) => o.toLowerCase() === asked.toLowerCase()) ?? null) : null;
+const owner: AgentsOwner | null = org !== null ? await readOrg(services, org) : services.viewerId !== null && me ? { id: services.viewerId, login: me.name } : null;
+if (owner === null) return Astro.redirect(`/login?return_to=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`, 303);
+const agentsAt = keyAt(Astro.url, nameKey, "a");
+const usersAt = keyAt(Astro.url, nameKey, "u");
+// The latest events say what each one did last, for whoever acted lately (an older row has none).
+const none: EventsPage = { events: [], older: null, tail: null, omitted: 0 };
+const [index, recent] = await Promise.all([
+  peopleIndex(services, owner, agentsAt.after, usersAt.after),
+  eventsPage(services, { cursor: null, after: null, wait: 0, limit: 100 }).catch((): EventsPage => none),
 ]);
-// An agent out of budget with a live session reads so (its budget comes in the same list).
-const sessionOfAgent = new Map(
-  (Array.isArray(started) ? started : []).map((a) => {
-    const c = compactOf(a.session);
-    const out = budgetOf(a.budget)?.exhausted === true && c.state !== "none" && c.state !== "stopping";
-    return [a.login, out ? { ...c, state: "exhausted" as const } : c] as const;
-  }),
-);
+const agentLinks = keyLinks(Astro.url, agentsAt, index.agents.next, "a");
+const usersLinks = keyLinks(Astro.url, usersAt, index.users?.next ?? null, "u");
+const sessionOfAgent = index.sessions;
 const owners = ownersIn(recent.events);
 const lastBy = new Map<string, GitEvent>();
 // shown() leaves out the merge queue's working refs (gh-readonly-queue/*): its act before them shows.
@@ -60,11 +61,14 @@ function lastAct(e: GitEvent): string {
     default: return "acted";
   }
 }
-const agents = people.filter((p) => p.kind === "agent").sort((a, b) => Number(!!a.revoked) - Number(!!b.revoked) || a.name.localeCompare(b.name));
-const humans = people.filter((p) => p.kind !== "agent").sort((a, b) => a.name.localeCompare(b.name));
-const groups: { id: string; title: string; list: Principal[]; icon: IconName; none: string; why: string }[] = [
-  { id: "agents", title: "Agents", list: agents, icon: "cpu", none: "No agents yet", why: "An agent works in your repositories with its own name and token. Make one in Settings › Agents, then give it access to a repository." },
-  { id: "people", title: "Users", list: humans, icon: "people", none: "No one else yet", why: "Users you give access to a repository show here, by what they can do." },
+// Each list is a page by name, as its source keeps it.
+const agents = [...index.agents.rows];
+const humans = [...(index.users?.rows ?? [])];
+// A list's count is exact on a lone first page; past one page, it's left to the pager.
+const countOf = (n: number, at: { after: string | null }, next: string | null): number | null => (at.after === null && next === null ? n : null);
+const groups: { id: string; title: string; list: Principal[]; icon: IconName; none: string; why: string; count: number | null; links: { previous: string | undefined; next: string | undefined }; hidden: string | null }[] = [
+  { id: "agents", title: "Agents", list: agents, icon: "cpu", none: "No agents yet", why: "An agent works in your repositories with its own name and token. Make one in Settings › Agents, then give it access to a repository.", count: countOf(agents.length, agentsAt, index.agents.next), links: agentLinks, hidden: null },
+  { id: "people", title: "Users", list: humans, icon: "people", none: "No one else yet", why: "Users you give access to a repository show here, by what they can do.", count: index.users === null ? null : countOf(humans.length, usersAt, index.users.next), links: usersLinks, hidden: index.users === null ? `Only ${owner.login}'s owners see who has been given its repositories.` : null },
 ];
 /** "Writes atlas, ledger · Reads notes": access grouped by what it allows, strongest first. */
 const VERB: [string, string][] = [["admin", "Administers"], ["writer", "Writes"], ["reader", "Reads"]];
@@ -83,8 +87,8 @@ const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.r
     )}
     {groups.map((g) => (
       <section aria-labelledby={`${g.id}-h`} class="ag-sec">
-        <h2 id={`${g.id}-h`} class="ag-h">{g.title} <span class="ag-n">{g.list.length}</span></h2>
-        {g.list.length === 0 ? <Blankslate icon={g.icon} title={g.none} level={3}>{g.why}</Blankslate> : (
+        <h2 id={`${g.id}-h`} class="ag-h">{g.title}{g.count !== null && <> <span class="ag-n">{g.count}</span></>}</h2>
+        {g.hidden !== null ? <p class="ag-note">{g.hidden}</p> : g.list.length === 0 && g.links.next !== undefined ? <p class="ag-note">None on this page. <a href={g.links.next}>Next</a> has more.</p> : g.list.length === 0 ? <Blankslate icon={g.icon} title={g.none} level={3}>{g.why}</Blankslate> : (
           <ul class="ag-sheet">
             {g.list.map((p) => (
               <li class:list={["ag-row", { revoked: p.revoked }]}>
@@ -116,6 +120,7 @@ const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.r
             ))}
           </ul>
         )}
+        <Pagination label={`${g.title} pages`} previous={g.links.previous} following={g.links.next} />
       </section>
     ))}
   </div>
@@ -140,6 +145,14 @@ const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.r
     font-weight: var(--fw-normal);
     color: var(--fg-subtle);
     margin-left: var(--space-1);
+  }
+  .ag-note {
+    margin: 0;
+    padding: var(--space-4) var(--card-pad);
+    border: 1px solid var(--border-surface); border-radius: var(--radius-container);
+    background: var(--bg-canvas);
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
   }
   .ag-state { text-decoration: none; }
   .ag-state:hover :global(.state) { text-decoration: underline; }
