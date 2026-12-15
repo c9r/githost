@@ -417,7 +417,8 @@ async function start(
   const asked = fields.get("intent");
   const intent: Intent =
     asked === "link" ? "link" : asked === "claim" ? "claim" : "signin";
-  const next = intent === "claim" ? "/join/claim" : safeNext(fields.get("next"));
+  const next =
+    intent === "claim" ? "/join/claim" : safeNext(fields.get("next"));
   if (!sameOrigin(request, origin))
     return redirect(errorPage(intent, "cross_site"));
   const cookies: string[] = [];
