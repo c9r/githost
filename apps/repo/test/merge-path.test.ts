@@ -274,11 +274,11 @@ describe("MergePath", () => {
         pull: PullsSql.selectRow(w.access.context.sql, n),
         packs: packKeys(w.access),
         settles: settles(w.access),
-        reason: w.access.context.sql
-          .exec<{ reason: string }>(
-            "SELECT reason FROM ref_log ORDER BY seq DESC LIMIT 1",
+        log: w.access.context.sql
+          .exec<{ reason: string; login: string | null }>(
+            "SELECT l.reason, a.login FROM ref_log l JOIN acts a ON a.id = l.act ORDER BY l.seq DESC LIMIT 1",
           )
-          .one().reason,
+          .one(),
       };
     });
     expect(out.done).toEqual({
@@ -314,7 +314,8 @@ describe("MergePath", () => {
     expect(out.pull?.mergedAt).not.toBeNull();
     expect(out.packs).toEqual([params?.["key"]]);
     expect(out.settles).toEqual([120]);
-    expect(out.reason).toBe("merge");
+    // The base's ref log names the merger, so the acceptance log does too.
+    expect(out.log).toEqual({ reason: "merge", login: "octo" });
   });
 
   it("merges a fork's pull: the head lends its packs once, and the merge carries its objects", async () => {

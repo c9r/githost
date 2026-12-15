@@ -472,6 +472,8 @@ function apply(
         reason: "merge",
         session: null,
         chain: [],
+        // The merger's login at merge time, so the ref log (and the acceptance log) names them.
+        login: made.login,
       };
       const [result] = RefsOps.apply(
         access,
@@ -498,7 +500,7 @@ function apply(
         ProvenanceSql.recordRewrites(
           sql,
           made.rewritten,
-          { ...write, login: made.login },
+          write,
           RefsSql.lastLogSeq(sql),
           now,
           fullRef(pre.baseRef),
@@ -507,7 +509,7 @@ function apply(
         ProvenanceSql.recordCommits(
           sql,
           [made.oid],
-          { ...write, login: made.login },
+          write,
           RefsSql.lastLogSeq(sql),
           now,
           "push",
