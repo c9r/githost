@@ -137,4 +137,12 @@ void describe("repositories", () => {
     assert.equal(r.permissions.pull, false);
     assert.deepEqual(r.protected_refs, ["main"]);
   });
+
+  void it("answers an empty repository's default branch as null", () => {
+    const r = repoShape(
+      { ...facts, defaultBranch: null },
+      { origin: ORIGIN, owner: octo, role: "read", cloneUrl: "x" },
+    );
+    assert.equal(r.default_branch, null);
+  });
 });

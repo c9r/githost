@@ -95,8 +95,11 @@ type AccountCreateBody =
       readonly login: string;
       readonly type: "Organization";
       readonly name: string;
-      /** The person creating it, who becomes its owner as its Tenant is constructed. */
-      readonly firstOwner: number;
+      /**
+       * The person creating it, who becomes its owner as its Tenant is constructed; null only for
+       * the built-in acceptance org, which has no owner.
+       */
+      readonly firstOwner: number | null;
     }
   | {
       readonly accountId: number;

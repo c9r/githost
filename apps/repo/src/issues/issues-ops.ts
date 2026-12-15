@@ -20,7 +20,7 @@ import {
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as StoredSql from "../stored/stored-sql.ts";
-import * as EventsSql from "../events/events-sql.ts";
+import * as RecordEvent from "../events/record.ts";
 import type * as Events from "../events/events.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { rank, type Role } from "../repo/actions.ts";
@@ -142,8 +142,8 @@ function emit(
   now: number,
   mentions?: readonly Repo.AccountId[],
 ): void {
-  EventsSql.append(
-    access.context.sql,
+  RecordEvent.event(
+    access.context,
     {
       type,
       actor: acting?.actor ?? null,
@@ -885,7 +885,13 @@ function editComment(
         "edit",
         now,
       );
-      IssuesSql.updateCommentBody(context.sql, row.commentId, body, now);
+      // A comment stamped ahead of the clock (a pull's turn) still reads as edited after it.
+      IssuesSql.updateCommentBody(
+        context.sql,
+        row.commentId,
+        body,
+        Math.max(now, row.createdAt + 1),
+      );
       IssuesSql.insertMentions(context.sql, row.number, edit.mentions);
       IssuesSql.update(context.sql, { number: row.number, updatedAt: now });
       emit(

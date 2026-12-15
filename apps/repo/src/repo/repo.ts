@@ -18,6 +18,7 @@ import type { Env } from "../cloudflare.ts";
 import type { Claims, IssuerName } from "@githost/lib/claims";
 import type * as Directory from "./directory-port.ts";
 import type * as Engine from "./engine-port.ts";
+import type * as Inbox from "./inbox-port.ts";
 import type * as Tenant from "./tenant-port.ts";
 
 /** An account's id (directory.accounts): a user, an organization or an agent. */
@@ -115,6 +116,8 @@ interface RepoView {
   readonly empty: boolean;
   /** The protected ref patterns, in the order they were protected (our `protected_refs`). */
   readonly protectedRefs: readonly string[];
+  /** Open pull requests (the header's count): one aggregate over the issues table. */
+  readonly openPulls: number;
 }
 
 /** PATCH / takes any of these. */
@@ -228,6 +231,7 @@ interface RepoContext {
 interface RepoPorts {
   readonly tenant: Tenant.Port;
   readonly directory: Directory.Port;
+  readonly inbox: Inbox.Port;
   readonly engine: Engine.Port;
 }
 

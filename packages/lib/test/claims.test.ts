@@ -48,6 +48,8 @@ import {
   type Sub,
   type Token,
   TOKEN_SCOPES,
+  PACKS_DIGEST,
+  packsDigest,
 } from "../src/claims.ts";
 import {
   importSigningKey,
@@ -1620,5 +1622,56 @@ void describe("keys", () => {
         badConfig,
         json.slice(0, 60),
       );
+  });
+});
+
+void describe("packsDigest", () => {
+  const scope = {
+    read: ["r7/a.pack", "r7/b.pack"],
+    keys: ["r7/a.pack"],
+    forget: ["r7/old.pack"],
+  };
+
+  void it("is b64url SHA-256 of the canonical {read, keys, forget}: fixed vectors to pin", async () => {
+    assert.equal(
+      await packsDigest({ read: [], keys: [], forget: [] }),
+      "c57q2Tf4CgWlRr2lnup99tqqgl90XPTG68scPlAV88k",
+    );
+    assert.equal(
+      await packsDigest(scope),
+      "E2kO24vgkoscsfNZBS1hlmeuX5k_7GZZPZgLHFfDqcc",
+    );
+    assert.match(await packsDigest(scope), PACKS_DIGEST);
+  });
+
+  void it("doesn't depend on the order the keys were written in, nor on other fields", async () => {
+    const reordered = {
+      forget: scope.forget,
+      extra: ["ignored"],
+      keys: scope.keys,
+      read: scope.read,
+    };
+    assert.equal(await packsDigest(reordered), await packsDigest(scope));
+  });
+
+  void it("depends on each list's order and duplicates: lists aren't sorted", async () => {
+    const base = await packsDigest(scope);
+    assert.notEqual(
+      await packsDigest({ ...scope, read: ["r7/b.pack", "r7/a.pack"] }),
+      base,
+    );
+    assert.notEqual(
+      await packsDigest({ ...scope, keys: ["r7/a.pack", "r7/a.pack"] }),
+      base,
+    );
+    // A key moved between lists is another grant.
+    assert.notEqual(
+      await packsDigest({
+        ...scope,
+        keys: [],
+        forget: ["r7/old.pack", "r7/a.pack"],
+      }),
+      base,
+    );
   });
 });

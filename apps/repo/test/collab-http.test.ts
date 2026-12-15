@@ -53,11 +53,21 @@ function fakes(
           calls.push(`settle ${s.id}`);
         },
         teamIds: async () => [],
+        deliver: async (_t, b) => ({
+          acked: b.events.at(-1)?.seq ?? 0,
+          refused: [],
+        }),
         unlist: async (_t, repoId) => {
           calls.push(`unlist ${String(repoId)}`);
         },
       },
       engine: noEngine,
+      inbox: {
+        deliver: async (_a, b) => ({
+          acked: b.events.at(-1)?.seq ?? 0,
+          refused: [],
+        }),
+      },
       directory: {
         markDeleting: async (repoId) => {
           calls.push(`markDeleting ${String(repoId)}`);

@@ -7,7 +7,8 @@
 // - await can() (view, edit, remove, transfer): one Tenant call; requests and the alarm may run
 //   meanwhile. After: the transaction re-reads the row and refuses a deleting repository.
 // - await tenant.reserve (transfer): the same; the transaction re-checks owner and generation.
-import * as EventsSql from "../events/events-sql.ts";
+import * as RecordEvent from "../events/record.ts";
+import * as IssuesSql from "../issues/issues-sql.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
@@ -60,8 +61,8 @@ function constructRepo(
         message: "Already constructed",
       });
     const made = RepoSql.insert(context.sql, def, now);
-    EventsSql.append(
-      context.sql,
+    RecordEvent.event(
+      context,
       {
         type: "repo.created",
         actor: null,
@@ -89,6 +90,7 @@ async function viewRepo(access: Repo.ContextAccess): Promise<Repo.View> {
     empty: !RefsSql.hasRefs(sql),
     // Bounded: at most Protection.MAX_RULES rows.
     protectedRefs: ProtectionSql.list(sql).map((r) => r.pattern),
+    openPulls: IssuesSql.countOpenPulls(sql),
   };
 }
 
@@ -107,8 +109,8 @@ async function editRepo(
   return context.storage.transactionSync(() => {
     const current = liveRow(context);
     const after = RepoSql.update(context.sql, current, edit, now);
-    EventsSql.append(
-      context.sql,
+    RecordEvent.event(
+      context,
       {
         type: "repo.edited",
         actor:
@@ -145,8 +147,8 @@ async function removeRepo(
   const { context } = access;
   context.storage.transactionSync(() => {
     const current = liveRow(context);
-    const lastSeq = EventsSql.append(
-      context.sql,
+    const lastSeq = RecordEvent.event(
+      context,
       {
         type: "repo.deleted",
         actor:
@@ -212,8 +214,8 @@ async function transferRepo(
     if (current.ownerId !== t.from || t.generation <= current.generation)
       return current;
     const after = RepoSql.updateOwner(context.sql, t, now);
-    EventsSql.append(
-      context.sql,
+    RecordEvent.event(
+      context,
       {
         type: "repo.transferred",
         actor: null,

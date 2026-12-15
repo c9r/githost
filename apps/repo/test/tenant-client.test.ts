@@ -67,6 +67,10 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         limit: 100,
       }),
   },
+  anInboxAsksWhoCanDoWhat: {
+    f: F.anInboxAsksWhoCanDoWhat,
+    call: (a) => TenantClient.roles(a, org, F.anInboxAsksWhoCanDoWhat.body),
+  },
   repoResolvesTeamSlugs: {
     f: F.repoResolvesTeamSlugs,
     call: (a) => TenantClient.teamsWhich(a, org, F.repoResolvesTeamSlugs.body),

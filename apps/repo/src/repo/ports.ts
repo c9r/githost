@@ -4,10 +4,12 @@
 import type { Env } from "../cloudflare.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as DirectoryRead from "@githost/directory/read";
+import type * as Engine from "./engine-port.ts";
+import * as InboxClient from "../inbox/inbox-client.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import type * as TenantTypes from "../tenant/tenant.ts";
 import type * as Directory from "./directory-port.ts";
-import type * as Engine from "./engine-port.ts";
+import type * as Inbox from "./inbox-port.ts";
 import { mintRepoSeal } from "./mint.ts";
 import type * as Repo from "./repo.ts";
 import type * as Tenant from "./tenant-port.ts";
@@ -57,6 +59,14 @@ function tenantPort(env: Env): Tenant.Port {
       const ref = { tenantId };
       await TenantClient.settle(await tenantAccess(env, ref, "usage"), ref, s);
     },
+    async deliver(tenantId, body) {
+      const ref = { tenantId };
+      return TenantClient.deliver(
+        await tenantAccess(env, ref, "replication"),
+        ref,
+        body,
+      );
+    },
     async unlist(tenantId, repoId) {
       const ref = { tenantId };
       await TenantClient.unlist(
@@ -73,6 +83,23 @@ function tenantPort(env: Env): Tenant.Port {
         { slugs },
       );
       return answer.teams;
+    },
+  };
+}
+
+/** A principal's Inbox, with repo's `replication` claim acting for no one (the stream names whose). */
+function inboxPort(env: Env): Inbox.Port {
+  return {
+    async deliver(accountId, body) {
+      const token = await mintRepoSeal(env.SERVICE_KEYS, {
+        sub: { kind: "service", purpose: "replication", anonymous: true },
+        rid: crypto.randomUUID(),
+      });
+      return InboxClient.replicate(
+        { InboxDomain: env.InboxDomain, token },
+        { accountId },
+        body,
+      );
     },
   };
 }
@@ -161,6 +188,7 @@ function portsFromEnv(env: Env): Repo.Ports {
     tenant: tenantPort(env),
     directory: directoryPort(env),
     engine: enginePort(),
+    inbox: inboxPort(env),
   };
 }
 

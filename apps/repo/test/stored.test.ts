@@ -43,9 +43,19 @@ async function repo(failures = 0): Promise<{
         settles.push(s);
       },
       teamIds: async () => [],
+      deliver: async (_t, b) => ({
+        acked: b.events.at(-1)?.seq ?? 0,
+        refused: [],
+      }),
       unlist: async () => {},
     },
     engine: noEngine,
+    inbox: {
+      deliver: async (_a, b) => ({
+        acked: b.events.at(-1)?.seq ?? 0,
+        refused: [],
+      }),
+    },
     directory: {
       markDeleting: async () => {},
       release: async () => {},

@@ -6,7 +6,9 @@ import {
   MAX_LOOKUP,
   accountByLogin,
   accountsByIdsQuery,
+  agentsByIdsQuery,
   batch,
+  isAgentId,
   repoByName,
   reposByIdsQuery,
   type DirectoryAccount,
@@ -47,15 +49,25 @@ export async function readableRepo(
   return d;
 }
 
-/** The names a page's ids resolve to; an id the directory hasn't (an owned agent's) is absent. */
+/** The names a page's ids resolve to; an id the directory hasn't (a deletion in flight) is absent. */
 export interface Names {
   readonly repos: ReadonlyMap<number, DirectoryRepo>;
+  /** People and orgs, and owned agents as Bots named `owner/name` with their owner. */
   readonly accounts: ReadonlyMap<number, Account>;
 }
 
+/** `xs` in lists of at most MAX_LOOKUP, as each directory lookup takes them. */
+function chunks<T>(xs: readonly T[]): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < xs.length; i += MAX_LOOKUP)
+    out.push(xs.slice(i, i + MAX_LOOKUP));
+  return out;
+}
+
 /**
- * Repositories and accounts by id, as one directory batch: 1 call, or 0 when there's nothing to
- * name. Accounts go in chunks of MAX_LOOKUP within the batch, so a page's people never cost more.
+ * Repositories, accounts and owned agents by id, as one directory batch: 1 call, or 0 when
+ * there's nothing to name. Each kind goes in chunks of MAX_LOOKUP within the batch, so a page's
+ * names never cost more. An agent comes back as a Bot, `owner/name`, with its owner.
  */
 export async function namesOf(
   deps: Deps,
@@ -66,38 +78,40 @@ export async function namesOf(
   const accountSet = [...new Set(accountIds)];
   if (repoSet.length === 0 && accountSet.length === 0)
     return { repos: new Map(), accounts: new Map() };
-  const chunks: number[][] = [];
-  for (let i = 0; i < accountSet.length; i += MAX_LOOKUP)
-    chunks.push(accountSet.slice(i, i + MAX_LOOKUP));
-  const [repoRows, ...accountRows] = await batch(deps.directory, [
-    reposByIdsQuery(repoSet),
-    ...chunks.map(accountsByIdsQuery),
+  const rows = await batch(deps.directory, [
+    ...chunks(repoSet).map(reposByIdsQuery),
+    ...chunks(accountSet.filter((id) => !isAgentId(id))).map(
+      accountsByIdsQuery,
+    ),
+    ...chunks(accountSet.filter(isAgentId)).map(agentsByIdsQuery),
   ]);
-  return {
-    repos: new Map(
-      repoRows.map((r): [number, DirectoryRepo] => [
-        r.id,
-        {
-          id: r.id,
-          ownerId: r.owner_id,
-          owner: r.owner,
-          ownerType: r.owner_type,
-          name: r.name,
-          createdAt: r.created_at,
-          ownerLoginV: r.login_v,
-          redirected: false,
-        },
-      ]),
-    ),
-    accounts: new Map(
-      accountRows
-        .flat()
-        .map((a): [number, Account] => [
-          a.id,
-          { id: a.id, login: a.login, type: a.type },
-        ]),
-    ),
-  };
+  const repos = new Map<number, DirectoryRepo>();
+  const accounts = new Map<number, Account>();
+  // The kinds share one batch of chunks, so each row tells its kind by its columns: only
+  // accounts have a login, and of the others only repositories a creation time.
+  for (const r of rows.flat()) {
+    if ("login" in r)
+      accounts.set(r.id, { id: r.id, login: r.login, type: r.type });
+    else if ("created_at" in r)
+      repos.set(r.id, {
+        id: r.id,
+        ownerId: r.owner_id,
+        owner: r.owner,
+        ownerType: r.owner_type,
+        name: r.name,
+        createdAt: r.created_at,
+        ownerLoginV: r.login_v,
+        redirected: false,
+      });
+    else
+      accounts.set(r.id, {
+        id: r.id,
+        login: r.owner + "/" + r.name,
+        type: "Bot",
+        owner: { login: r.owner, type: r.owner_type },
+      });
+  }
+  return { repos, accounts };
 }
 
 /** The directory account a login names (an old login follows its rename), or 404. 1 call. */

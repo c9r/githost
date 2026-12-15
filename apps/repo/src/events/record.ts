@@ -1,0 +1,31 @@
+// The one way a write records an event: into the repository's own log (repo_events, webhooks' and
+// the API's source), and through each recorder that keeps a stream downstream: replication to the
+// payer's Tenant, and notify's notifications to each recipient's Inbox. Call it inside the
+// transaction of the write it records, after the write: everything it does is local and
+// synchronous, and delivery is queued.
+import * as NotifyRecord from "../notify/notify-record.ts";
+import * as ReplicationOps from "../replication/replication-ops.ts";
+import * as RepoSql from "../repo/repo-sql.ts";
+import * as EventsSql from "./events-sql.ts";
+import type * as Events from "./events.ts";
+
+/** Record `event`: its seq in the repository's log. */
+function recordEvent(
+  context: ReplicationOps.Recording,
+  event: Events.Def,
+  now: number,
+): number {
+  const seq = EventsSql.append(context.sql, event, now);
+  // The repository's row as the change left it (a rename, a transfer): what the recorders report.
+  const repo = RepoSql.select(context.sql);
+  if (repo === undefined) return seq;
+  ReplicationOps.record(context, repo, event, now);
+  NotifyRecord.record(
+    { sql: context.sql, entity: repo },
+    { ...event, seq, at: now },
+    ReplicationOps.inboxOutbox(context, repo, now),
+  );
+  return seq;
+}
+
+export { recordEvent as event };

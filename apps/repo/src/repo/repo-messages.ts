@@ -7,6 +7,7 @@ import type * as Queue from "@githost/lib/queue";
 import * as IssuesActor from "../issues/issues-actor.ts";
 import * as MergeActor from "../merge/merge-actor.ts";
 import * as PullsActor from "../pulls/pulls-actor.ts";
+import * as ReplicationActor from "../replication/replication-actor.ts";
 import * as StoredActor from "../stored/stored-actor.ts";
 import * as RepoActor from "./repo-actor.ts";
 import type * as Repo from "./repo.ts";
@@ -18,6 +19,7 @@ type RepoDomainMessage =
   | StoredActor.Message
   | IssuesActor.Message
   | PullsActor.Message
+  | ReplicationActor.Message
   | MergeActor.Message;
 
 async function receiveRepoDomainMessage(
@@ -35,6 +37,11 @@ async function receiveRepoDomainMessage(
       return IssuesActor.receive(access, message as IssuesActor.Message);
     case "pulls":
       return PullsActor.receive(access, message as PullsActor.Message);
+    case "replication":
+      return ReplicationActor.receive(
+        access,
+        message as ReplicationActor.Message,
+      );
     case "merge":
       return MergeActor.receive(access, message as MergeActor.Message);
     default:
@@ -47,6 +54,7 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...StoredActor.policies,
   ...IssuesActor.policies,
   ...PullsActor.policies,
+  ...ReplicationActor.policies,
   ...MergeActor.policies,
 };
 

@@ -5,6 +5,7 @@
 // committed test keys, so the claims mcp opens and nests are the ones production would carry.
 import { env } from "cloudflare:workers";
 import type { Verified } from "@githost/auth/credential";
+import type { D1Like } from "@githost/directory/read";
 import {
   getAuthClaims,
   importIssuerKeys,
@@ -281,6 +282,156 @@ async function fakeVerify(
   return { status: 200, body: verified };
 }
 
+/** The D1 session and statement shapes read.ts uses, from the one type fronts may import. */
+type D1SessionLike = ReturnType<D1Like["withSession"]>;
+type D1StatementLike = ReturnType<D1SessionLike["prepare"]>;
+
+/** The fake directory's people, owned agents and repositories. */
+const DIRECTORY = {
+  accounts: [
+    { id: 101, login: "mona", type: "User" },
+    { id: 102, login: "hubot", type: "User" },
+  ],
+  agents: [{ id: 2 ** 40 + 1, owner_id: 101, name: "scout" }],
+  repos: [{ id: 501, owner_id: 101, name: "kiosk" }],
+} as const;
+
+function accountRow(a: (typeof DIRECTORY.accounts)[number]) {
+  return {
+    id: a.id,
+    login: a.login,
+    type: a.type,
+    created_at: 1,
+    creator_id: null,
+    revoked: 0,
+    retired_at: null,
+    login_v: 0,
+  };
+}
+
+function agentRow(g: (typeof DIRECTORY.agents)[number]) {
+  const owner = DIRECTORY.accounts.find((a) => a.id === g.owner_id);
+  return {
+    id: g.id,
+    owner_id: g.owner_id,
+    owner: owner?.login ?? "",
+    owner_type: "User",
+    name: g.name,
+    retired_at: null,
+  };
+}
+
+function jsonParam(params: readonly unknown[]): unknown[] {
+  const p = params[0];
+  const v: unknown = typeof p === "string" ? JSON.parse(p) : [];
+  return Array.isArray(v) ? v : [];
+}
+
+/**
+ * The directory's reads, answered from DIRECTORY by which of read.ts's statements is asked: the
+ * repository by name, accounts and agents by login and by id. Anything else is a test's mistake.
+ */
+function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
+  const lc = (x: unknown) => (typeof x === "string" ? x.toLowerCase() : "");
+  if (sql.includes("repo_redirects")) {
+    const [owner, , , name] = params;
+    return DIRECTORY.repos.flatMap((r) => {
+      const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
+      return o !== undefined && o.login === lc(owner) && r.name === lc(name)
+        ? [
+            {
+              id: r.id,
+              owner_id: r.owner_id,
+              owner: o.login,
+              owner_type: o.type,
+              name: r.name,
+              created_at: 1,
+              login_v: 0,
+              redirected: 0,
+            },
+          ]
+        : [];
+    });
+  }
+  if (sql.startsWith("WITH asked (lc)")) {
+    const asked = jsonParam(params).map(lc);
+    return DIRECTORY.accounts.flatMap((a) =>
+      asked.includes(a.login) ? [{ asked: a.login, ...accountRow(a) }] : [],
+    );
+  }
+  if (sql.includes("FROM json_each(?) p")) {
+    return jsonParam(params).flatMap((pair) => {
+      if (!Array.isArray(pair)) return [];
+      const owner: unknown = pair[0];
+      const name: unknown = pair[1];
+      return DIRECTORY.agents.flatMap((g) => {
+        const row = agentRow(g);
+        return row.owner === owner && g.name === name
+          ? [{ ...row, asked: row.owner + "/" + g.name }]
+          : [];
+      });
+    });
+  }
+  if (sql.includes("FROM accounts a WHERE a.id IN")) {
+    const ids = jsonParam(params);
+    return DIRECTORY.accounts.filter((a) => ids.includes(a.id)).map(accountRow);
+  }
+  if (sql.includes("FROM agents g JOIN accounts a ON a.id = g.owner_id")) {
+    const ids = jsonParam(params);
+    return DIRECTORY.agents.filter((g) => ids.includes(g.id)).map(agentRow);
+  }
+  throw new Error("the fake directory doesn't answer: " + sql);
+}
+
+/** A D1 over directoryRows; each query or batch is one call in `sent`, to "directory". */
+function fakeDirectory(sent: Sent[]): D1Like {
+  // Each statement's rows, unrecorded, so a batch records itself once.
+  const rowsOf = new Map<D1StatementLike, () => unknown[]>();
+  const statement = (
+    sql: string,
+    params: readonly unknown[],
+  ): D1StatementLike => {
+    const st: D1StatementLike = {
+      bind: (...values: unknown[]) => statement(sql, values),
+      all<T>() {
+        sent.push({
+          to: "directory",
+          name: "",
+          method: "QUERY",
+          path: sql,
+          authorization: null,
+          body: params,
+        });
+        // Rows are the statement's own shapes (read.ts types them by its Query<T>).
+        return Promise.resolve({ results: directoryRows(sql, params) as T[] });
+      },
+    };
+    rowsOf.set(st, () => directoryRows(sql, params));
+    return st;
+  };
+  const session: D1SessionLike = {
+    prepare: (sql: string) => statement(sql, []),
+    batch(statements: D1StatementLike[]) {
+      sent.push({
+        to: "directory",
+        name: "",
+        method: "BATCH",
+        path: String(statements.length),
+        authorization: null,
+        body: null,
+      });
+      return Promise.resolve(
+        statements.map((st) => ({
+          results: rowsOf.get(st)?.() ?? [],
+          meta: {},
+        })),
+      );
+    },
+    getBookmark: () => null,
+  };
+  return { withSession: () => session };
+}
+
 /** A world of fakes, and the bindings mcp's service is handed. */
 interface FakeWorld {
   readonly bindings: Bindings;
@@ -288,7 +439,7 @@ interface FakeWorld {
   readonly sent: Sent[];
   readonly anon: FakeLimiter;
   readonly credentials: FakeLimiter;
-  /** Calls to repo (Inbox and reads), in order. */
+  /** Subrequests a tool makes: calls to repo (the Repo, Inbox and reads) and directory reads, in order. */
   repoCalls(): readonly Sent[];
   authCalls(): readonly Sent[];
 }
@@ -296,6 +447,7 @@ interface FakeWorld {
 interface FakeOptions {
   readonly inbox?: Responder | undefined;
   readonly reads?: Responder | undefined;
+  readonly repo?: Responder | undefined;
   readonly anonAllow?: number | undefined;
   readonly credentialAllow?: number | undefined;
 }
@@ -310,6 +462,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
   const reads =
     options.reads ??
     (() => ({ status: 200, body: { repos: [], cursor: null } }));
+  const repo = options.repo ?? (() => NO_CONTENT);
   const accounts = newAccounts();
   const known = Object.values(accounts);
   return {
@@ -317,10 +470,14 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
     bindings: {
       SessionDomain: env.SessionDomain,
       AuthService: fakeStub("auth", "", sent, (s) => fakeVerify(s, known)),
+      RepoDomain: {
+        getByName: (name: string) => fakeStub("repo", name, sent, repo),
+      },
       InboxDomain: {
         getByName: (name: string) => fakeStub("inbox", name, sent, inbox),
       },
       RepoService: fakeStub("reads", "", sent, reads),
+      directory: fakeDirectory(sent),
       AnonLimiter: anon,
       CredentialLimiter: credentials,
       SERVICE_KEYS: env.SERVICE_KEYS,
@@ -332,7 +489,14 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
     sent,
     anon,
     credentials,
-    repoCalls: () => sent.filter((s) => s.to === "inbox" || s.to === "reads"),
+    repoCalls: () =>
+      sent.filter(
+        (s) =>
+          s.to === "repo" ||
+          s.to === "inbox" ||
+          s.to === "reads" ||
+          s.to === "directory",
+      ),
     authCalls: () => sent.filter((s) => s.to === "auth"),
   };
 }
@@ -373,6 +537,7 @@ export type { AccountName, Answer, FakeWorld, Responder, Sent };
 export { newToken };
 export {
   AGENT,
+  DIRECTORY,
   FakeLimiter,
   NO_CONTENT,
   PERSON,

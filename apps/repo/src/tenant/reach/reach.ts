@@ -100,6 +100,28 @@ interface WhichBody {
 
 const MAX_WHICH = 100;
 
+/**
+ * `POST /reach/roles`: who can do what on which of this Tenant's repositories, for an Inbox's settle
+ * turn (who's asking, design/inbox.md). At most MAX_ROLES_REPOS repositories and MAX_ROLES_ACCOUNTS
+ * accounts; more is 422, never truncated.
+ */
+interface RolesBody {
+  readonly repos: readonly number[];
+  readonly accounts: readonly number[];
+}
+
+const MAX_ROLES_REPOS = 20;
+const MAX_ROLES_ACCOUNTS = 64;
+
+/** Each (repository, account) pair with a role by the one rule; a pair without one is left out. */
+interface RolesAnswer {
+  readonly roles: readonly {
+    readonly repoId: number;
+    readonly accountId: number;
+    readonly role: Role;
+  }[];
+}
+
 /** `POST /reach/teams/which`: at most MAX_WHICH team slugs (more is 422, never truncated). */
 interface TeamsWhichBody {
   readonly slugs: readonly string[];
@@ -196,7 +218,8 @@ type Refusal =
   | "invitation-expired"
   | "chain-too-long"
   | "too-many-ids"
-  | "too-many-slugs";
+  | "too-many-slugs"
+  | "too-many-pairs";
 
 /** `GET /reach/members` and `GET /reach/people`: a page after an account id. */
 interface PageQuery {
@@ -273,6 +296,8 @@ export type {
   WhichAnswer,
   TeamsWhichBody,
   TeamsWhichAnswer,
+  RolesBody,
+  RolesAnswer,
   MemberPut,
   Member,
   BasePut,
@@ -287,4 +312,11 @@ export type {
   PeopleAnswer,
   Refusal,
 };
-export { MAX_CHAIN, MAX_WHICH, ROLES, isRole };
+export {
+  MAX_CHAIN,
+  MAX_ROLES_ACCOUNTS,
+  MAX_ROLES_REPOS,
+  MAX_WHICH,
+  ROLES,
+  isRole,
+};

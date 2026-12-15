@@ -681,6 +681,37 @@ describe("ingest", () => {
     expect(res.status).toBe(400);
   });
 
+  it("restarts a repository's stream at a newer epoch, and refuses an older one with 410", async () => {
+    const t = tenantName("person");
+    const renamed = (seq: number, name: string): Ingest.StreamEvent => ({
+      type: "repo/renamed",
+      seq,
+      at: 0,
+      repoId: REPOS.personRepo,
+      name,
+    });
+    const stream = { kind: "repo" as const, id: REPOS.personRepo };
+    await deliver(t, stream, [renamed(1, "a"), renamed(2, "b")]);
+    expect(
+      await deliver(t, { ...stream, epoch: 1 }, [renamed(1, "after")]),
+    ).toEqual({ acked: 1, refused: [] });
+    const old = await call(
+      t,
+      "POST",
+      "/replication/deliver",
+      repoSvc("replication"),
+      { stream, events: [renamed(3, "late")] },
+    );
+    expect(old.status).toBe(410);
+    const list = await ok(
+      t,
+      "GET",
+      "/directory/repos?after=0&limit=100",
+      auth("list"),
+    );
+    expect(list).toMatchObject({ repos: [{ name: "after" }] });
+  });
+
   it("bumps the epoch when a repository's visibility changes", async () => {
     const t = tenantName("person");
     const before = await ok(
@@ -1355,5 +1386,85 @@ describe("team slugs", () => {
     });
     expect(asPerson.status).toBe(401);
     await asPerson.text();
+  });
+});
+
+describe("roles for an Inbox's settle", () => {
+  beforeEach(buildWorld);
+
+  it("answers each pair's role in one call, leaves out the rest, and refuses past its bound", async () => {
+    const o = tenantName("org");
+    expect(
+      await ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
+        repos: [REPOS.orgRepo, 999],
+        accounts: [A.person, A.member, A.stranger, A.orgAgent],
+      }),
+    ).toEqual({
+      roles: [
+        { repoId: REPOS.orgRepo, accountId: A.person, role: "admin" },
+        { repoId: REPOS.orgRepo, accountId: A.member, role: "read" },
+        { repoId: REPOS.orgRepo, accountId: A.orgAgent, role: "admin" },
+      ],
+    });
+    const many = await call(o, "POST", "/reach/roles", repoSvc("authorize"), {
+      repos: [REPOS.orgRepo],
+      accounts: Array.from({ length: 65 }, (_, i) => i + 1),
+    });
+    expect(many.status).toBe(422);
+    expect(await many.json()).toMatchObject({ type: "too-many-pairs" });
+  });
+});
+
+describe("an ownerless organization", () => {
+  beforeEach(buildWorld);
+
+  it("is constructed only when the body says so, with no members, and refuses a person's owner call", async () => {
+    const t = tenantName("newOrg");
+    await ok(t, "DELETE", "/", auth("delete"));
+    const unsaid = await call(t, "POST", "/", auth("construct"), {
+      tenantId: A.newOrg,
+      kind: "Organization",
+      firstOwner: null,
+    });
+    expect(unsaid.status).toBe(422);
+    const both = await call(t, "POST", "/", auth("construct"), {
+      tenantId: A.newOrg,
+      kind: "Organization",
+      firstOwner: A.person,
+      ownerless: true,
+    });
+    expect(both.status).toBe(422);
+    await ok(t, "POST", "/", auth("construct"), {
+      tenantId: A.newOrg,
+      kind: "Organization",
+      firstOwner: null,
+      ownerless: true,
+    });
+    expect(
+      await ok(t, "POST", "/reach/members/which", auth("members"), {
+        ids: [A.person],
+      }),
+    ).toEqual({ members: [], owners: [] });
+    const add = await call(
+      t,
+      "PUT",
+      "/reach/members/" + String(A.member),
+      as("person"),
+      { role: "owner" },
+    );
+    // No one is inside: a person's owner call is an outsider's, told nothing (404), as at any org.
+    expect(add.status).toBe(404);
+  });
+
+  it("isn't a person's", async () => {
+    const t = tenantName("stranger");
+    await ok(t, "DELETE", "/", auth("delete"));
+    const res = await call(t, "POST", "/", auth("construct"), {
+      tenantId: A.stranger,
+      kind: "User",
+      firstOwner: null,
+      ownerless: true,
+    });
+    expect(res.status).toBe(422);
   });
 });

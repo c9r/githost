@@ -4,6 +4,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/threads/0001-threads.sql";
 import type { Migration } from "@githost/lib/migrate";
+import { scopeTerm } from "../inbox-scope.ts";
 import {
   actorOf,
   netChangeOf,
@@ -241,9 +242,11 @@ function listThreads(
   sql: SqlStorage,
   q: Inbox.ThreadsQuery,
   after: { readonly updatedAt: number; readonly threadId: number } | null,
+  scope: Inbox.RepoScope,
 ): Inbox.Thread[] {
-  const where = ["t.done = 0"];
-  const args: (string | number)[] = [];
+  const scoped = scopeTerm(scope, "t.repo_id");
+  const where = ["t.done = 0", scoped.sql];
+  const args: (string | number)[] = [...scoped.args];
   if (!q.all) where.push("t.unread = 1");
   if (q.participating) {
     where.push("t.reason IN (SELECT value FROM json_each(?))");
@@ -280,15 +283,21 @@ function listThreads(
     .filter(keep);
 }
 
-/** One thread, not done. */
+/** One thread, not done, within the scope. */
 function getThread(
   sql: SqlStorage,
   threadId: number,
+  scope: Inbox.RepoScope,
 ): Inbox.Thread | undefined {
+  const scoped = scopeTerm(scope, "t.repo_id");
   const r = sql
     .exec<ThreadRow>(
-      "SELECT " + COLUMNS + " WHERE t.thread_id = ? AND t.done = 0",
+      "SELECT " +
+        COLUMNS +
+        " WHERE t.thread_id = ? AND t.done = 0 AND " +
+        scoped.sql,
       threadId,
+      ...scoped.args,
     )
     .toArray()[0];
   return r === undefined ? undefined : threadOf(r);
@@ -305,10 +314,13 @@ function getThreadByKey(
   return r === undefined ? undefined : threadOf(r);
 }
 
-function countUnread(sql: SqlStorage): number {
+function countUnread(sql: SqlStorage, scope: Inbox.RepoScope): number {
+  const scoped = scopeTerm(scope, "repo_id");
   return sql
     .exec<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM threads WHERE unread = 1 AND done = 0",
+      "SELECT COUNT(*) AS n FROM threads WHERE unread = 1 AND done = 0 AND " +
+        scoped.sql,
+      ...scoped.args,
     )
     .one().n;
 }
@@ -337,15 +349,20 @@ function readUpTo(
   lastReadAt: number,
   repoId: number | null,
   now: number,
+  scope: Inbox.RepoScope,
 ): string[] {
+  const scoped = scopeTerm(scope, "repo_id");
   return sql
     .exec<{ key: string }>(
       "UPDATE threads SET unread = 0, last_read_at = ? " +
-        "WHERE unread = 1 AND done = 0 AND updated_at <= ? AND (? IS NULL OR repo_id = ?) RETURNING key",
+        "WHERE unread = 1 AND done = 0 AND updated_at <= ? AND (? IS NULL OR repo_id = ?) AND " +
+        scoped.sql +
+        " RETURNING key",
       now,
       lastReadAt,
       repoId,
       repoId,
+      ...scoped.args,
     )
     .toArray()
     .map((r) => r.key);
