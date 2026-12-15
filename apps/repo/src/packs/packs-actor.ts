@@ -1,0 +1,147 @@
+// The pack aspect's messages (backend-actor): a push's two continuations, both must-not-be-lost.
+// - packs/receive-expire, scheduled at a receive's expiry: a push RepoService never committed (it
+//   died, or the client hung up) releases its reservation, and its pack, if the engine stored one,
+//   is garbage. A receive committed first is gone, and the message does nothing.
+// - packs/settle: the Tenant's usage settled for one receive (idempotent by its id there): the bytes
+//   a push added, or 0 to release what it reserved. Enqueued in the transaction that decided it, so
+//   a settle is never lost and never sent for an undecided push. A failed call schedules its own
+//   retry, doubling from 2 s up to an hour.
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
+import type * as Repo from "../repo/repo.ts";
+import * as PacksSql from "./packs-sql.ts";
+
+interface PacksReceiveExpireMessage {
+  readonly type: "packs/receive-expire";
+  readonly id: string;
+}
+
+interface PacksSettleMessage {
+  readonly type: "packs/settle";
+  /** The receive's id: the Tenant's settle is idempotent by it. */
+  readonly id: string;
+  readonly reservationId: string;
+  /** What the push added to the repository; 0 releases the reservation. */
+  readonly bytes: number;
+  /** Failed calls so far: the next waits twice as long. */
+  readonly failures: number;
+}
+
+type PacksMessage = PacksReceiveExpireMessage | PacksSettleMessage;
+
+const SETTLE_FIRST_MS = 2_000;
+const SETTLE_MAX_MS = 3_600_000;
+
+/** Settle a receive: in the caller's transaction, beside the write that decided it. */
+function enqueueSettle(
+  context: Repo.Context,
+  receive: PacksSql.Receive,
+  bytes: number,
+): void {
+  QueueSql.enqueue<PacksSettleMessage>(
+    context.sql,
+    {
+      type: "packs/settle",
+      id: receive.id,
+      reservationId: receive.reservation,
+      bytes,
+      failures: 0,
+    },
+    { priority: Queue.PRIORITY_BACKGROUND },
+  );
+}
+
+/** End a receive no commit applied: its reservation released, its pack (if stored) garbage. In the caller's transaction. */
+function expireReceive(
+  context: Repo.Context,
+  receive: PacksSql.Receive,
+  reason: string,
+  now: number,
+): void {
+  PacksSql.insertGarbage(context.sql, receive.packKey, reason, now);
+  enqueueSettle(context, receive, 0);
+}
+
+function receiveExpire(
+  context: Repo.Context,
+  message: PacksReceiveExpireMessage,
+): void {
+  context.storage.transactionSync(() => {
+    const receive = PacksSql.takeReceive(context.sql, message.id);
+    if (receive !== undefined)
+      expireReceive(context, receive, "receive expired", Date.now());
+  });
+}
+
+async function receiveSettle(
+  context: Repo.Context,
+  message: PacksSettleMessage,
+): Promise<void> {
+  const repo = context.entity;
+  try {
+    await context.ports.tenant.settle(repo.tenantId, {
+      repoId: repo.repoId,
+      id: "receive:" + message.id,
+      reservationId: message.reservationId,
+      bytes: message.bytes,
+    });
+  } catch (error) {
+    const failures = message.failures + 1;
+    console.warn(
+      `packs/settle r${String(repo.repoId)} ${message.id}: ${error instanceof Error ? error.message : String(error)} (failure ${String(failures)})`,
+    );
+    QueueSql.enqueue<PacksSettleMessage>(
+      context.sql,
+      { ...message, failures },
+      {
+        priority: Queue.PRIORITY_BACKGROUND,
+        scheduled:
+          Date.now() +
+          Math.min(SETTLE_MAX_MS, SETTLE_FIRST_MS * 2 ** (failures - 1)),
+      },
+    );
+  }
+}
+
+async function receivePacksMessage(
+  access: Queue.ReceiveAccess<Repo.Context>,
+  message: PacksMessage,
+): Promise<void> {
+  switch (message.type) {
+    case "packs/receive-expire":
+      return receiveExpire(access.context, message);
+    case "packs/settle":
+      return receiveSettle(access.context, message);
+  }
+}
+
+/** Whether a Domain message is this aspect's: its type's prefix. */
+function isPacksMessage(message: Queue.Message): message is PacksMessage {
+  return message.type.startsWith("packs/");
+}
+
+const packsPolicies: Queue.Policies<PacksMessage> = {
+  "packs/receive-expire": {
+    kind: "must-not-be-lost",
+    why: "A push never committed holds its reservation against the payer's limit, and its stored pack is reachable by nothing, until this runs. Scheduled at the receive's expiry.",
+    cost: 0,
+  },
+  "packs/settle": {
+    kind: "must-not-be-lost",
+    why: "A push's usage, decided in its commit's transaction: lost, the payer's count is wrong forever. Queued so the commit makes no call, and retried by itself.",
+    cost: 1,
+  },
+};
+
+export type {
+  PacksMessage as Message,
+  PacksReceiveExpireMessage as ReceiveExpireMessage,
+  PacksSettleMessage as SettleMessage,
+};
+export {
+  enqueueSettle,
+  expireReceive,
+  isPacksMessage,
+  packsPolicies as policies,
+  receivePacksMessage as receive,
+};

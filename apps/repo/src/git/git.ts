@@ -1,9 +1,24 @@
 // The git aspect: what RepoDomain answers git's calls with (packs.ts's contract), and the refusal
 // git renders. Every route here takes S(git, fetch) or S(git, push) and nothing else.
-import type { Accept } from "@githost/lib/claims";
+import type * as Acts from "../acts/acts.ts";
+import type { Accept, OpenedClaims } from "@githost/lib/claims";
+import type * as Repo from "../repo/repo.ts";
 import { HttpError } from "@githost/lib/http-error";
-import type { ConcatRequest, UploadPackHead } from "@githost/engine/contract";
-import type { FetchLine, Refused } from "../packs/packs.ts";
+import type {
+  ConcatRequest,
+  PathsOutside,
+  ProtectCheck,
+  ReceiveHead as EngineReceiveHead,
+  TipInfo,
+  UploadPackHead,
+} from "@githost/engine/contract";
+import type {
+  Command,
+  FetchLine,
+  ReceiveLine,
+  Refused,
+} from "../packs/packs.ts";
+import type { PathScope } from "../repo/path-gate.ts";
 
 /** A fetch, a clone or an upload-pack advertisement. */
 const GIT_FETCH: Accept = { iss: ["git"], purpose: "fetch" };
@@ -26,6 +41,89 @@ type FetchPlan =
   | { error: string }
   | (StreamLine & { concat: ConcatRequest | null })
   | { engine: UploadPackHead };
+
+/** The request's claims, as requireService takes them. */
+function opened(access: Repo.ContextAccess): OpenedClaims | undefined {
+  return access.iss === undefined || access.claims === undefined
+    ? undefined
+    : { iss: access.iss, claims: access.claims };
+}
+
+/** Whether git's claim acts for no one: a signed-out clone. */
+function anonymous(access: Repo.ContextAccess): boolean {
+  const c = access.claims;
+  return c?.kind === "service" && c.acting.kind === "anonymous";
+}
+
+/** A push's report: unpack's result and each ref's (git encodes it as report-status). */
+type Report = Extract<ReceiveLine, { report: unknown }>["report"];
+type RefReport = Report["refs"][number];
+
+/** RepoService → RepoDomain `POST /git/receive/start`: the push's commands, before any byte of its pack. */
+interface ReceiveStart {
+  readonly commands: readonly Command[];
+  readonly atomic: boolean;
+  /** The most the pack can add, for the Tenant's reservation (the body's length, or the cap). */
+  readonly bytes: number;
+}
+
+/**
+ * Start's answer: a refusal of the whole push; a report when nothing is left to send the engine
+ * (every command refused, or an atomic push with one refused); or the receive, open until `exp`.
+ */
+type ReceiveStarted =
+  | Refused
+  | { readonly report: Report }
+  | {
+      readonly started: {
+        readonly id: string;
+        /** The engine's call: the commands can() allowed, the grant, the sizing. */
+        readonly engine: EngineReceiveHead;
+        /** The commands can() refused, reported as they are. */
+        readonly refused: readonly RefReport[];
+        /** The refs whose pull request requirement can() let this push bypass (logged so). */
+        readonly bypass: readonly string[];
+        /** A path-limited writer's scopes, which commit checks the engine's answer against. */
+        readonly scopes: readonly PathScope[];
+      };
+    };
+
+/**
+ * What commit reads of the engine's answer (engine.ts ReceiveAnswer, narrowed by RepoService): a push
+ * the engine's class can't hold, or what it checked and stored.
+ */
+type ReceiveOutcome =
+  | { readonly kind: "too-large"; readonly error: string }
+  | {
+      readonly kind: "received";
+      readonly error: string | null;
+      readonly stored: boolean;
+      readonly objects: number;
+      readonly bytes: number;
+      readonly duplicates: number;
+      readonly tips: readonly TipInfo[];
+      readonly used: readonly string[];
+      readonly cut: {
+        readonly bottom: string[];
+        readonly heads: string[];
+      } | null;
+      readonly protect: readonly ProtectCheck[];
+      readonly outside: readonly PathsOutside[];
+      readonly forgotten: readonly string[];
+    };
+
+/** RepoService → RepoDomain `POST /git/receive/commit`: what the engine answered, for the receive `id`. */
+interface ReceiveCommit {
+  readonly id: string;
+  readonly atomic: boolean;
+  /** The commands the engine checked (start's `engine.commands`). */
+  readonly commands: readonly Command[];
+  readonly refused: readonly RefReport[];
+  /** The refs whose pull request requirement can() let this push bypass. */
+  readonly bypass: readonly string[];
+  readonly scopes: readonly PathScope[];
+  readonly outcome: ReceiveOutcome;
+}
 
 /**
  * The refusal an HttpError from can() means to git, or undefined for one that isn't a refusal (it
@@ -57,5 +155,21 @@ function refusalOf(error: unknown, anonymous: boolean): Refused | undefined {
   return undefined;
 }
 
-export type { FetchPlan, StreamLine };
-export { GIT_FETCH, GIT_PUSH, RECEIVE_CAPABILITIES, refusalOf };
+export type {
+  FetchPlan,
+  ReceiveCommit,
+  ReceiveOutcome,
+  ReceiveStart,
+  ReceiveStarted,
+  RefReport,
+  Report,
+  StreamLine,
+};
+export {
+  anonymous,
+  opened,
+  GIT_FETCH,
+  GIT_PUSH,
+  RECEIVE_CAPABILITIES,
+  refusalOf,
+};

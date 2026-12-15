@@ -13,8 +13,11 @@ import {
   type Route,
 } from "@githost/lib/route-table";
 
-/** The most client calls one tool may make (system-design.md: each tool declares its bound, ≤ 4). */
-const MAX_TOOL_BOUND = 4;
+/**
+ * The most subrequests one tool may make (system-design.md: each tool declares a fixed bound). 6:
+ * send, the gateway's five recipients and the directory batch that resolves them.
+ */
+const MAX_TOOL_BOUND = 6;
 
 /** What every session route accepts: mcp's service claims for the session, on the caller's seal. */
 const SESSION_ACCEPT = { iss: ["mcp"], purpose: "session" } as const;
