@@ -518,7 +518,20 @@ function selectHistory(
 }
 
 export type { FileRow, FileInput, ListedRow, Table, StoredProject, MetaKey };
+
+/** The schema files the index holds for a project (kind issue_schema), whether or not they read. */
+function schemaFilesIn(sql: SqlStorage, project: string): string[] {
+  return sql
+    .exec<{ path: string }>(
+      "SELECT path FROM record_files WHERE kind = 'issue_schema' AND project = ?",
+      project,
+    )
+    .toArray()
+    .map((r) => r.path);
+}
+
 export {
+  schemaFilesIn,
   migrations,
   metaGet,
   metaSet,
