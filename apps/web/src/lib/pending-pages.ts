@@ -49,8 +49,6 @@ export const PENDING_PAGES: ReadonlySet<string> = new Set([
   "/orgs/[org]/agents",
   "/orgs/[org]/invitation",
   "/orgs/[org]/settings",
-  "/orgs/[org]/settings/runners",
-  "/orgs/[org]/settings/runners/[id]",
   "/pulls",
   "/repos",
   "/search",
@@ -59,8 +57,6 @@ export const PENDING_PAGES: ReadonlySet<string> = new Set([
   "/settings/billing",
   "/settings/notifications",
   "/settings/notifications/renew",
-  "/settings/runners",
-  "/settings/runners/[id]",
   "/settings/tokens",
   "/settings/watching",
 ]);

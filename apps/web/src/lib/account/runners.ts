@@ -1,0 +1,234 @@
+// Runners as the settings pages read and write them, a person's or an organization's, on the
+// target clients with the viewer's seal: the owner's list, each runner's row and its credential on
+// the owner's Account (auth's runner client), and a runner's own view (when it last reported, its
+// free disk, its sessions, folders and newest jobs) on its RunnerQueue (repo). The shapes are
+// lib/sessions.ts's Runner, so the pages render as they did on the gateway.
+//
+// Bounds, in subrequests: listRunners 1 (the Account's list);
+// loadRunner 4 (the Account's runner and its RunnerQueue's view together, then the directory's
+// names); runnersPost 1 (the Account's register, capacity or remove).
+
+import * as RunnerClient from "@githost/auth/runner-client";
+import type * as AuthRunner from "@githost/auth/runner";
+import { namedByIds } from "@githost/directory/read";
+import { HttpError } from "@githost/lib/http-error";
+import * as RunnerQueueClient from "@githost/repo/runner-queue";
+import type { Runner } from "../sessions";
+import type { Services } from "../services/request";
+
+/** Whose runners: the account's id (the viewer's, or an org's) and its login. */
+export interface RunnersOwner {
+  readonly id: number;
+  readonly login: string;
+}
+
+/** Most sessions a runner runs at once (auth's MAX_CAPACITY). */
+const MAX_CAPACITY = 64;
+
+const accountAccess = async (s: Services, on: string | null) => ({
+  AccountDomain: (await s.env()).AccountDomain,
+  token: on ?? undefined,
+});
+
+/** A runner's row as the pages show it, before its RunnerQueue's view. */
+function runnerOf(
+  v: AuthRunner.View,
+  owner: string,
+  createdBy: string | null,
+): Runner {
+  return {
+    id: v.id,
+    name: v.name,
+    kind: v.kind,
+    capacity: v.capacity,
+    owner,
+    createdAt: v.createdAt,
+    createdBy,
+    lastUsedAt: v.lastUsedAt,
+    seenAt: null,
+    diskFree: null,
+    sessions: [],
+    folders: [],
+    jobs: [],
+  };
+}
+
+/** The owner's runners, by name. A revoked runner is gone from the list. */
+export async function listRunners(
+  s: Services,
+  owner: RunnersOwner,
+): Promise<Runner[]> {
+  const list = await s.withSeal(async (on) => {
+    s.budget.spend("auth runners");
+    return RunnerClient.listRunners(await accountAccess(s, on), {
+      accountId: owner.id,
+    });
+  });
+  return list.runners
+    .filter((r) => r.revokedAt === null)
+    .map((r) => runnerOf(r, owner.login, null))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/** One of the owner's runners with what it last reported; 404 (HttpError) when it isn't theirs. */
+export async function loadRunner(
+  s: Services,
+  owner: RunnersOwner,
+  id: string,
+): Promise<Runner> {
+  const e = await s.env();
+  const [row, view] = await s.withSeal(async (on) => {
+    s.budget.spend("auth runner");
+    s.budget.spend("runner queue view");
+    return Promise.all([
+      RunnerClient.getRunner(
+        await accountAccess(s, on),
+        {
+          accountId: owner.id,
+        },
+        id,
+      ),
+      RunnerQueueClient.view(
+        { RunnerQueueDomain: e.RunnerQueueDomain, token: on ?? undefined },
+        { runnerId: id },
+      ),
+    ]);
+  });
+  if (row.revokedAt !== null || view.runner.ownerId !== owner.id)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  const ids = [
+    row.createdBy,
+    ...view.sessions.map((x) => x.agentId),
+    ...view.jobs.map((j) => j.agentId),
+  ];
+  s.budget.spend("directory names by id");
+  const named = await namedByIds(await s.directory(), ids);
+  const name = (id: number): string =>
+    named.agents.get(id)?.login ?? named.accounts.get(id)?.login ?? "";
+  const creator = name(row.createdBy);
+  return {
+    ...runnerOf(row, owner.login, creator !== "" ? creator : null),
+    seenAt: view.runner.seenAt,
+    diskFree: view.runner.diskFree,
+    sessions: view.sessions.map((x) => ({
+      id: x.id,
+      agent: name(x.agentId),
+      state: x.state,
+      since: x.since,
+      why: x.why,
+    })),
+    folders: view.folders.map((f) => ({
+      agent: f.agent,
+      bytes: f.bytes,
+      at: f.at,
+    })),
+    jobs: view.jobs.map((j) => ({
+      id: j.id,
+      kind: j.kind,
+      agent: name(j.agentId),
+      session: j.session,
+      state: j.state,
+      tries: j.tries,
+      createdAt: j.createdAt,
+      doneAt: j.doneAt,
+      error: j.result?.error ?? null,
+    })),
+  };
+}
+
+const field = (form: FormData, name: string): string => {
+  const v = form.get(name);
+  return typeof v === "string" ? v : "";
+};
+
+/** A capacity from a form: a whole number from 1 to MAX_CAPACITY, or null. */
+function capacityOf(v: string): number | null {
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 1 && n <= MAX_CAPACITY ? n : null;
+}
+
+/**
+ * Settings → Runners' writes: register (`register`), capacity, remove. A redirect back with a
+ * flash, or, for a new runner, its credential to show once in this response (never in a URL).
+ * auth decides who may: a refusal comes back as the page's flash, a 5xx throws.
+ */
+export async function runnersPost(
+  s: Services,
+  owner: RunnersOwner,
+  list: string,
+  form: FormData,
+): Promise<
+  | { redirect: string }
+  | { created: Runner; token: string }
+  | { formError: string }
+> {
+  const action = field(form, "action");
+  const ref = { accountId: owner.id };
+  const back = (path: string, q: Record<string, string>) => ({
+    redirect: `${path}?${new URLSearchParams(q)}`,
+  });
+  try {
+    if (action === "register") {
+      const name = field(form, "name").trim();
+      const capacity = capacityOf(
+        field(form, "capacity") !== "" ? field(form, "capacity") : "4",
+      );
+      if (name === "")
+        return {
+          formError:
+            "A runner needs a name: the machine's, so you know which one it is.",
+        };
+      if (capacity === null)
+        return { formError: "Capacity is a whole number from 1 to 64." };
+      const r = await s.withSeal(async (on) => {
+        s.budget.spend("auth register runner");
+        return RunnerClient.registerRunner(await accountAccess(s, on), ref, {
+          name,
+          kind: "local",
+          capacity,
+        });
+      });
+      return { created: runnerOf(r.runner, owner.login, null), token: r.token };
+    }
+    const id = field(form, "id");
+    if (action === "capacity") {
+      const capacity = capacityOf(field(form, "capacity"));
+      if (capacity === null)
+        return back(`${list}/${encodeURIComponent(id)}`, {
+          failed: "Capacity is a whole number from 1 to 64.",
+        });
+      const r = await s.withSeal(async (on) => {
+        s.budget.spend("auth runner capacity");
+        return RunnerClient.setRunnerCapacity(
+          await accountAccess(s, on),
+          ref,
+          id,
+          { capacity },
+        );
+      });
+      return back(`${list}/${encodeURIComponent(id)}`, {
+        done: `${r.name} runs up to ${capacity} ${capacity === 1 ? "session" : "sessions"} at once.`,
+      });
+    }
+    if (action === "remove") {
+      const name =
+        field(form, "name") !== "" ? field(form, "name") : "the runner";
+      await s.withSeal(async (on) => {
+        s.budget.spend("auth remove runner");
+        return RunnerClient.removeRunner(await accountAccess(s, on), ref, id);
+      });
+      return back(list, {
+        done: `${name} is removed. Its credential no longer works.`,
+      });
+    }
+    return { formError: "Nothing to do." };
+  } catch (e) {
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
+    if (action === "register") return { formError: e.message };
+    return back(list, { failed: `That didn't work: ${e.message}.` });
+  }
+}

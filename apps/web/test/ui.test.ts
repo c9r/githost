@@ -106,6 +106,10 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/orgs", "Your organizations"],
   ["/orgs/acceptance/people", "Acceptance"],
   ["/orgs/acceptance/teams", "Acceptance"],
+  ["/settings/runners", "Runners"],
+  ["/settings/runners/r1", "laptop"],
+  ["/orgs/acceptance/settings/runners", "Acceptance"],
+  ["/orgs/acceptance/settings/runners/r2", "Acceptance"],
   ["/settings/instance/sign-in?claimed=1", "Instance sign-in"],
   ["/", "Home"],
   ["/repos", "Repositories"],
@@ -562,6 +566,55 @@ void describe("server rendering", () => {
       headers: { cookie },
     });
     assert.equal(missing.status, 404);
+  });
+
+  void test("the runners pages read auth's runners and each runner's queue, and show a new credential once", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (path: string, form: Record<string, string>) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    assert.match(await get("/settings/runners"), /laptop/);
+    const one = await get("/settings/runners/r1");
+    // The queue's view, its agents named through the directory, and who registered it.
+    assert.match(one, /acceptance\/scout/);
+    assert.match(one, /claude: not logged in on this machine/);
+    assert.match(one, /120 GB/);
+    assert.match(one, /by ada/);
+    assert.match(await get("/orgs/acceptance/settings/runners"), /rack/);
+    assert.match(await get("/orgs/acceptance/settings/runners/r2"), /rack/);
+    // A runner that isn't yours is not found.
+    const missing = await fetch(`${base}/settings/runners/r2`, {
+      headers: { cookie },
+    });
+    assert.equal(missing.status, 404);
+    // Registering shows the credential in this response, never in a URL.
+    const made = await post("/settings/runners", {
+      action: "register",
+      name: "desk",
+      capacity: "2",
+    });
+    assert.equal(made.status, 200);
+    assert.match(await made.text(), /ghn_shownonce/);
+    const removed = await post("/settings/runners/r1", {
+      action: "remove",
+      id: "r1",
+      name: "laptop",
+    });
+    assert.equal(removed.status, 303);
+    assert.match(
+      removed.headers.get("location") ?? "",
+      /done=laptop\+is\+removed/,
+    );
   });
 
   void test("the profile reads and writes the viewer's own Account on auth", async () => {

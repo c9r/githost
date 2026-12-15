@@ -510,4 +510,78 @@ export class InboxDomain {
     return json({ type: "not-found", message: "Not Found" }, 404);
   }
 }
-export class RunnerQueueDomain extends InboxDomain {}
+/**
+ * A runner's queue: r1 is ada's laptop, r2 the acceptance org's rack. Its view: when it last
+ * reported, its free disk, scout's running session, its folder and two jobs, the older failed.
+ */
+export class RunnerQueueDomain {
+  readonly name: string;
+  constructor(state: { id: { name?: string } }) {
+    this.name = state.id.name ?? "";
+  }
+  fetch(request: Request): Response {
+    const url = new URL(request.url);
+    if (request.headers.get("authorization") === null)
+      return json({ type: "not-found", message: "Not Found" }, 404);
+    const own =
+      this.name === "rr1"
+        ? { runnerId: "r1", ownerId: 101, ownerType: "User", name: "laptop" }
+        : this.name === "rr2"
+          ? {
+              runnerId: "r2",
+              ownerId: 1,
+              ownerType: "Organization",
+              name: "rack",
+            }
+          : null;
+    if (own === null || request.method !== "GET" || url.pathname !== "/")
+      return json({ type: "not-found", message: "Not Found" }, 404);
+    return json({
+      runner: {
+        ...own,
+        kind: "local",
+        capacity: 4,
+        createdAt: now - 900 * H,
+        revokedAt: null,
+        seenAt: now - H,
+        diskFree: 120e9,
+      },
+      sessions: [
+        {
+          id: "s1",
+          agentId: SCOUT,
+          state: "running",
+          nativeId: null,
+          since: now - 2 * H,
+          why: null,
+        },
+      ],
+      folders: [{ agent: "acceptance/scout", bytes: 3 * 2 ** 20, at: now - H }],
+      jobs: [
+        {
+          id: "j2",
+          kind: "start",
+          agentId: SCOUT,
+          session: "s1",
+          state: "done",
+          tries: 1,
+          createdAt: now - 2 * H,
+          doneAt: now - 2 * H,
+          result: { ok: true },
+        },
+        {
+          id: "j1",
+          kind: "start",
+          agentId: SCOUT,
+          session: "s0",
+          state: "done",
+          tries: 2,
+          createdAt: now - 5 * H,
+          doneAt: now - 5 * H,
+          result: { ok: false, error: "claude: not logged in on this machine" },
+        },
+      ],
+      jobsPrunedBefore: null,
+    });
+  }
+}
