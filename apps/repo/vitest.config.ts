@@ -45,6 +45,9 @@ export default defineConfig({
         },
         // The directory, which RepoService resolves names in (test/directory.ts applies its schema).
         d1Databases: ["directory"],
+        // The read caches the Repo DO keeps (code-cache.ts): KV here is strongly consistent, so the
+        // tests check what's written and what's asked, never staleness.
+        kvNamespaces: ["reads"],
         outboundService: (req: Request) => {
           throw new Error(`tests reach no network: ${req.method} ${req.url}`);
         },
