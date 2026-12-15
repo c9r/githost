@@ -1414,3 +1414,57 @@ describe("roles for an Inbox's settle", () => {
     expect(await many.json()).toMatchObject({ type: "too-many-pairs" });
   });
 });
+
+describe("an ownerless organization", () => {
+  beforeEach(buildWorld);
+
+  it("is constructed only when the body says so, with no members, and refuses a person's owner call", async () => {
+    const t = tenantName("newOrg");
+    await ok(t, "DELETE", "/", auth("delete"));
+    const unsaid = await call(t, "POST", "/", auth("construct"), {
+      tenantId: A.newOrg,
+      kind: "Organization",
+      firstOwner: null,
+    });
+    expect(unsaid.status).toBe(422);
+    const both = await call(t, "POST", "/", auth("construct"), {
+      tenantId: A.newOrg,
+      kind: "Organization",
+      firstOwner: A.person,
+      ownerless: true,
+    });
+    expect(both.status).toBe(422);
+    await ok(t, "POST", "/", auth("construct"), {
+      tenantId: A.newOrg,
+      kind: "Organization",
+      firstOwner: null,
+      ownerless: true,
+    });
+    expect(
+      await ok(t, "POST", "/reach/members/which", auth("members"), {
+        ids: [A.person],
+      }),
+    ).toEqual({ members: [], owners: [] });
+    const add = await call(
+      t,
+      "PUT",
+      "/reach/members/" + String(A.member),
+      as("person"),
+      { role: "owner" },
+    );
+    // No one is inside: a person's owner call is an outsider's, told nothing (404), as at any org.
+    expect(add.status).toBe(404);
+  });
+
+  it("isn't a person's", async () => {
+    const t = tenantName("stranger");
+    await ok(t, "DELETE", "/", auth("delete"));
+    const res = await call(t, "POST", "/", auth("construct"), {
+      tenantId: A.stranger,
+      kind: "User",
+      firstOwner: null,
+      ownerless: true,
+    });
+    expect(res.status).toBe(422);
+  });
+});
