@@ -201,6 +201,18 @@ interface ProjectList {
   readonly pending: boolean;
 }
 
+/** POST /record/projects: a project to make, `name` under `parent` ("" the root). */
+interface NewProject {
+  readonly name: string;
+  readonly parent: string;
+}
+
+/** A project made: its status file's path and the commit that added it. */
+interface ProjectMade {
+  readonly path: string;
+  readonly commit: string;
+}
+
 /**
  * Who reads a page: a repository admin (`owner`) sees its for-you lines and the decisions `for:`
  * leaves to nobody; `accountId` and `login` (owner/name for an agent) find what's theirs. Anonymous:
@@ -341,6 +353,8 @@ export type {
   Summary,
   ProjectPage,
   ProjectList,
+  NewProject,
+  ProjectMade,
   Viewer,
   FileKind,
   RecordFile as File,
