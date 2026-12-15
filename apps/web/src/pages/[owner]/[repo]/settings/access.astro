@@ -108,7 +108,7 @@ const values = editing && !formError ? { login: editing.login, permission: editi
 const note = flash(Astro.url);
 const writes = (p: Permission) => order[p] <= order.push;
 ---
-<SettingsLayout title="Access" repo={{ name, detail: repo }} current="access">
+<SettingsLayout title="Access" repo={{ name, detail: repo, openPulls: found.openPulls }} current="access">
   <PageHeader title="Access" description="Who can access this repository and what each can do. A writer can be limited to some branches, which keeps an agent on its own.">
     {manage && formFor === undefined && <Button slot="actions" variant="primary" href={`${withQ({ add: "1" })}#grant`}>Add users or agents</Button>}
   </PageHeader>
@@ -244,7 +244,7 @@ const writes = (p: Permission) => order[p] <= order.push;
                       <span class="set-icon" aria-hidden="true"><Icon name="people" /></span>
                       <div class="set-row-main">
                         <p class="set-row-h"><span class="set-name">{t.name}</span> <span class="set-kind">team</span></p>
-                        <p class="set-row-d"><span class="ac-perm">{permissionLabel(t.permission)}</span> · {PERMISSIONS.find((p) => p.key === t.permission)?.hint}</p>
+                        <p class="set-row-d"><span class="ac-perm">{permissionLabel(t.permission)}</span> · {writes(t.permission) ? "pushes to any branch" : PERMISSIONS.find((p) => p.key === t.permission)?.hint}</p>
                       </div>
                     </div>
                     {ownsOrg && removingTeam !== t && <div class="set-row-side"><Button size="sm" href={`${withQ({ confirm: "remove-team", team: t.slug })}#remove-team`} aria-label={`Remove the ${t.name} team`}>Remove…</Button></div>}

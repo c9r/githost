@@ -267,13 +267,20 @@ export const GAPS = {
     closes:
       "plat-git (repo/facts into Directory.RepoEntry: lastPush, refs, openPulls)",
   },
-  "repo-access-limits": {
-    missing:
-      "what caps a grant: an agent's cap by its owner's own role on the repository, and ref and path limits on a repository invitation",
+  "deleted-by": {
+    missing: "who deleted a repository, on the Directory's deleted record",
     meanwhile:
-      "Access doesn't say what caps an agent's grant, and a person's ref limits are set with Change once they accept",
+      "a deleted repository's row says when it was deleted, not by whom",
     closes:
-      "plat-git (an agent's owner cap in Tenant.people; refs and paths on InvitationCreate)",
+      "plat-actors (markDeleted takes the deleter; deletedRepos returns it)",
+  },
+  "watch-purge": {
+    missing:
+      "ending a watch whose repository was deleted: its Repo answers 404, and nothing drops the Inbox's copy when the repository is purged",
+    meanwhile:
+      "Watching lists a deleted repository's watches with no Unwatch, and they stay after the purge",
+    closes:
+      "collab-watches-port (watch-delete on purge, or the Inbox ending its own copy)",
   },
 } as const satisfies Record<
   string,

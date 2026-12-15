@@ -24,7 +24,7 @@ if (Astro.request.method === "POST") {
   if (pattern) return Astro.redirect(rulePath(name, pattern), 303);
 }
 ---
-<SettingsLayout title="Branches" repo={{ name, detail: repo }} current="branches">
+<SettingsLayout title="Branches" repo={{ name, detail: repo, openPulls: found.openPulls }} current="branches">
   <PageHeader title="Branch protection" description="A rule sets what a branch asks for before a change lands there: approving reviews, checks that pass, or both. A rule that asks for reviews takes every change by pull request, and refuses direct pushes to everyone, administrators included." />
   <section class="set-sec" aria-labelledby="prot-h">
     <div class="set-head">

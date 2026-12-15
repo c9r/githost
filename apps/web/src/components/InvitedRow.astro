@@ -39,6 +39,9 @@ interface Props {
 }
 const { login, kind, role, owner = false, inviter, created, expires, cancelHref, confirming = false, action, id, join = false, focus = true } = Astro.props;
 const who = login ?? "someone";
+// The Tenant lists an invitation until it's swept; past its date it can't be accepted, so say so.
+const at = expires ?? null;
+const expired = at !== null && at <= Date.now();
 ---
 <li>
   <div class="set-row">
@@ -52,7 +55,7 @@ const who = login ?? "someone";
         </p>
         <p class="set-row-d">
           {role && <><span class="ac-perm">{role}</span>{" · "}</>}
-          {role ? "invited" : "Invited"}{inviter && <> by {inviter}</>} <Time at={created} />{expires && <>, expires <Time at={expires} format="long" /></>}
+          {role ? "invited" : "Invited"}{inviter && <> by {inviter}</>} <Time at={created} />{at !== null && (expired ? <> <Label variant="attention" size="sm">expired <Time at={at} format="long" /></Label></> : <>, expires <Time at={at} format="long" /></>)}
         </p>
       </div>
     </div>
