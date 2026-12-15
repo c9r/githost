@@ -23,7 +23,8 @@ import {
   accountStubByLogin,
 } from "../env";
 import { authenticate } from "../auth/authorize";
-import { hookTargetRefusal } from "../hooks/target";
+import { withinAnonLimit } from "../auth/client";
+import { targetRefusal } from "../hooks/target";
 import { seal, unseal } from "../signin/seal";
 import { parseToken } from "../accounts/tokens";
 import type { CodeRequest } from "../accounts/connector";
@@ -84,11 +85,8 @@ async function withinLimit(
   what: string,
 ): Promise<boolean> {
   const ip = clientIp(req);
-  if (ip === null || env.AnonLimiter === undefined) return true;
-  return env.AnonLimiter.limit({ key: `oauth-${what}:${ip}` }).then(
-    (r) => r.success,
-    () => true,
-  );
+  if (ip === null) return true;
+  return withinAnonLimit(env, `oauth-${what}:${ip}`);
 }
 
 /** The client a metadata document describes, as githost uses it. */
@@ -126,10 +124,7 @@ function clientIdRefusal(env: Env, clientId: string): string | undefined {
     u.pathname.split("/").some((s) => s === "." || s === "..")
   )
     return "client_id must have a path, with no dot segments";
-  const refused = hookTargetRefusal(
-    u,
-    allowLoopback(env) ? { WEBHOOK_PRIVATE_TARGETS: "allow" } : {},
-  );
+  const refused = targetRefusal(u, allowLoopback(env));
   return refused === null ? undefined : `client_id ${refused}`;
 }
 

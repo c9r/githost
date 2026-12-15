@@ -1649,7 +1649,6 @@ export class Repo extends CountedDurableObject<Env> {
       );
       await this.flush();
       if (
-        this.env.EVENTS !== undefined &&
         this.sql
           .exec("SELECT 1 FROM repo_events WHERE sent = 0 LIMIT 1")
           .toArray().length > 0
@@ -2604,6 +2603,8 @@ export class Repo extends CountedDurableObject<Env> {
     to: { path: string } | { project: string },
     /** New issues' titles: the open issues like each (conversations/read.ts similarIssues). */
     titles: string[] = [],
+    /** New issues' parents: which of them the index holds (conversations/read.ts knownIssues). */
+    parents: string[] = [],
   ):
     | (Omit<convRead.FileTarget, "ref"> & {
         ref: string;
@@ -2612,6 +2613,7 @@ export class Repo extends CountedDurableObject<Env> {
         tip: string | null;
         packs: string[];
         similar: convRead.Similar[][];
+        parents: string[];
       })
     | null {
     const t =
@@ -2629,6 +2631,7 @@ export class Repo extends CountedDurableObject<Env> {
       tip: s.refs.find((r) => r.name === ref)?.oid ?? null,
       packs: s.packs,
       similar: convRead.similarIssues(this.sql, titles),
+      parents: convRead.knownIssues(this.sql, parents),
     };
   }
 
@@ -2861,8 +2864,8 @@ export class Repo extends CountedDurableObject<Env> {
   private async recordFeedPass(now: number): Promise<number | undefined> {
     const id = repoIdentity(this.sql)?.id;
     const q = this.env.NotifyDeliverQueue;
-    // A repository without an id has no key in any Inbox; a host without the queue has no Inboxes to feed.
-    if (id === undefined || q === undefined) {
+    // A repository without an id has no key in any Inbox.
+    if (id === undefined) {
       feedDrop(this.sql);
       return undefined;
     }
@@ -2882,7 +2885,6 @@ export class Repo extends CountedDurableObject<Env> {
     if (page === null || repo === undefined) return undefined;
     if (page.items.length > 0) {
       const notify = this.env.NOTIFY_QUEUE;
-      if (notify === undefined) return undefined;
       const handle = this.meta("name") ?? handleOf(repo.full_name);
       await notify.sendBatch(
         involveMessages(repo, handle, page.items, now).map((body) => ({

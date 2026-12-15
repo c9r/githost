@@ -126,7 +126,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
         </p>
       )}
       <PageHeader title={subject.title}>
-        <Fragment slot="status"><StateLabel kind="issue" state={subject.state} label={subject.column !== null ? titleOf(subject.column) : undefined} />{contents.length > 0 && <OutlineButton for="issue-outline" words class="issue-outline-btn" />}</Fragment>
+        <Fragment slot="status"><StateLabel kind="issue" state={subject.state} label={subject.column !== null ? titleOf(subject.column) : undefined} /></Fragment>
         <Fragment slot="description">
           {/* Who it's for is the sidebar's Assignees: the head says who opened it, when, and where it lives. */}
           {subject.author !== null && <>Opened by <Who name={userOf(subject.author).login} kind={subject.author.kind ?? undefined} size={16} link={false} /></>}
@@ -136,6 +136,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
             ? <span class="issue-diverged">{" · "}Changed on {base} too: <a href={blobPath(name, base, path)}>{base}’s version</a></span>
             : <span class="issue-diverged">{" · "}Deleted on its branch, changed on {base}</span>)}
         </Fragment>
+        {contents.length > 0 && <OutlineButton slot="actions" for="issue-outline" words class="issue-outline-btn" />}
       </PageHeader>
       {contents.length > 0 && <Outline id="issue-outline" heads={contents} />}
     </div>
@@ -269,7 +270,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
   .issue-side { display: grid; gap: var(--space-3); align-content: start; }
   /* On this page: in the sidebar where there is one, from the head's button where there isn't. */
   @media (min-width: 64rem) {
-    :global(.page-header-title .issue-outline-btn) { display: none; }
+    :global(.issue-outline-btn) { display: none; }
     /* With the outline in it, the sidebar stays in view as the body scrolls, so the section being
        read stays marked where the reader can see it; taller than the screen, it scrolls on its own. */
     .issue-side:has(> .issue-outline-side) {
@@ -278,8 +279,6 @@ const historyHref = commitsPath(name, { ref: branch, path });
     }
   }
   @media (max-width: 63.99rem) { .issue-side > .issue-outline-side { display: none; } }
-  /* On the state's line, at its trailing end, as the docs' sits beside their title. */
-  :global(.page-header-title .issue-outline-btn) { margin-left: auto; align-self: center; }
   .issue-side > div { display: grid; gap: var(--space-1); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-muted); }
   .issue-side p { margin: 0; }
   .side-h { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-muted); }

@@ -167,7 +167,7 @@ const isAgent = !!agent || me?.kind === "agent";
                     <div class="set-who">
                       <span class="set-icon" aria-hidden="true"><Icon name="key" /></span>
                       <div class="set-row-main">
-                        <p class="set-row-h"><span class="token-name">{t.name}</span> {t.revokedAt ? <Label size="sm" variant="danger">revoked</Label> : expired ? <Label size="sm" variant="attention">expired</Label> : null}</p>
+                        <p class="set-row-h"><span class="token-name">{t.name}</span> {t.revokedAt ? <Label size="sm" variant="danger">Revoked</Label> : expired ? <Label size="sm" variant="attention">Expired</Label> : null}</p>
                         <p class="set-row-d token-what">{describePermissions(t)} · {t.repositories === "all" ? "all repositories" : t.repositories.join(", ")}{t.refs?.length ? ` · refs ${t.refs.join(", ")}` : ""}</p>
                         <p class="set-row-d">
                           {t.expiresAt === null ? "Never expires" : <>{expired ? "Expired" : "Expires"} <Time at={t.expiresAt} /></>}

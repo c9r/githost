@@ -205,12 +205,12 @@ export type Board = {
   built_from: string | null;
   /** "No state" (value null) first when any card lacks the key, then the listed columns, then others in use. At most 50 cards each; `count` is the column's size. */
   /** `unlisted`: a state set that no schema here lists, a column of its own before the closed one. */
-  columns: {
+  columns: ({
     value: string | null;
     count: number;
     cards: Card[];
     unlisted: boolean;
-  }[];
+  } & ColumnDetails)[];
   /** The page's issue folder's README. */
   description: Description | null;
 };
@@ -222,6 +222,24 @@ export type ConversationWho = {
   kind: "user" | "agent" | null;
   /** Who pushed the commit, when that isn't the author and githost saw the push. */
   pushed_by: string | null;
+};
+/** The colors a column can be (docs/api/issues.md "Column details"): identities, never statuses. */
+export const COLUMN_COLORS = [
+  "gray",
+  "blue",
+  "green",
+  "yellow",
+  "orange",
+  "red",
+  "pink",
+  "purple",
+] as const;
+export type ColumnColor = (typeof COLUMN_COLORS)[number];
+/** What a column says besides its name: the page's schema's `x-columns`, null for the others. */
+export type ColumnDetails = {
+  color: ColumnColor | null;
+  description: string | null;
+  limit: number | null;
 };
 /** A board's columns changed: the schema file written, the columns now, the issues moved, the commit. */
 export type ColumnChange = {
@@ -344,7 +362,9 @@ const reserved = (project: string) => /(^|\/)(board|overview)$/.test(project);
  * (/projects/<path>/board when the folder itself is named board or overview).
  */
 export const boardPath = (repo: string, project = "") =>
-  project === "" ? `${repoPath(repo)}/projects` : `${repoPath(repo)}/projects/${segs(project)}${reserved(project) ? "/board" : ""}`;
+  project === ""
+    ? `${repoPath(repo)}/projects`
+    : `${repoPath(repo)}/projects/${segs(project)}${reserved(project) ? "/board" : ""}`;
 /** The Projects tab: every project's board. */
 export const projectsPath = (repo: string) => `${repoPath(repo)}/projects`;
 /** GET /api/repos/:repo/decisions/<path>. */
@@ -453,18 +473,27 @@ export function projectLine(p: RecordProject): string | null {
  * `overview`'s, is /projects/<its path>/overview. projectOf reads either back.
  */
 export const recordPath = (repo: string, project = ""): string =>
-  project === "" ? repoPath(repo) : `${repoPath(repo)}/projects/${segs(project)}/overview`;
+  project === ""
+    ? repoPath(repo)
+    : `${repoPath(repo)}/projects/${segs(project)}/overview`;
 /**
  * What a /projects/<path> page is: a project's overview (its path then `/overview`), or its board
  * (its path, or its path then `/board`, the older address). `canonical` is false where the address
  * is an older one boardPath no longer writes.
  */
-export const projectRoute = (path: string): { page: "board" | "overview"; project: string; canonical: boolean } => {
+export const projectRoute = (
+  path: string,
+): { page: "board" | "overview"; project: string; canonical: boolean } => {
   const m = /^(?:(.*)\/)?(overview|board)$/.exec(path);
   if (m === null) return { page: "board", project: path, canonical: true };
   const project = m[1] ?? "";
-  if (m[2] === "overview") return { page: "overview", project, canonical: true };
-  return { page: "board", project, canonical: project !== "" && reserved(project) };
+  if (m[2] === "overview")
+    return { page: "overview", project, canonical: true };
+  return {
+    page: "board",
+    project,
+    canonical: project !== "" && reserved(project),
+  };
 };
 /**
  * What to call a plan or status file: its heading, unless that's only a generic word ("Plan",

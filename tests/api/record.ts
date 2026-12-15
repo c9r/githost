@@ -131,6 +131,9 @@ interface Board {
     count: number;
     cards: Card[];
     unlisted: boolean;
+    color: string | null;
+    description: string | null;
+    limit: number | null;
   }[];
   schema: { source: string; warnings: string[] };
   closed: string | null;
@@ -1358,6 +1361,126 @@ export async function run(t: Helpers) {
           ).status,
           404,
           "no such column",
+        );
+        // A column's details: color, description and limit, each a commit of the schema file.
+        const review = `${columns}/review`;
+        const detailed = await call<Changed>("PATCH", review, {
+          auth: bearer(sync),
+          body: {
+            color: "blue",
+            description: "Waiting on a  second pair of eyes ",
+            limit: 2,
+          },
+        });
+        const reviewCol = async () =>
+          (await board()).json.columns.find((c) => c.value === "review");
+        const shown = await reviewCol();
+        eq(
+          [
+            detailed.status,
+            detailed.json.moved,
+            shown?.color,
+            shown?.description,
+            shown?.limit,
+            (await board()).json.columns.find((c) => c.value === "todo")?.color,
+          ],
+          [200, 0, "blue", "Waiting on a second pair of eyes", 2, null],
+          `a column's details on the board at once: ${detailed.text}`,
+        );
+        await git(work, "pull", "-q", remote(R, sync), "main");
+        eq(
+          [
+            await git(work, "log", "-1", "--format=%an|%s"),
+            /\n {4}x-columns:\n {6}review: \{color: blue, description: Waiting on a second pair of eyes, limit: 2\}\n/.test(
+              readFileSync(join(work, "issues/schema.yaml"), "utf8"),
+            ),
+          ],
+          [
+            `${sync.name}|Edit the review column's details on the root's board`,
+            true,
+          ],
+          "written beside the enum, on one line, as the writer",
+        );
+        const unlimited = await call<Changed>("PATCH", review, {
+          auth: bearer(sync),
+          body: { limit: null },
+        });
+        await git(work, "pull", "-q", remote(R, sync), "main");
+        eq(
+          [
+            unlimited.status,
+            (await reviewCol())?.limit,
+            (await reviewCol())?.color,
+            await git(work, "log", "-1", "--format=%s"),
+          ],
+          [
+            200,
+            null,
+            "blue",
+            "Remove the review column's limit on the root's board",
+          ],
+          "null clears one detail, the others kept",
+        );
+        eq(
+          [
+            (
+              await call("PATCH", review, {
+                auth: bearer(sync),
+                body: { color: "teal" },
+              })
+            ).status,
+            (await call("PATCH", review, { auth: bearer(sync), body: {} }))
+              .status,
+            (
+              await call("PATCH", review, {
+                auth: bearer(kim),
+                body: { limit: 3 },
+              })
+            ).status,
+          ],
+          [422, 422, 403],
+          "a color not on the list, nothing to change, and a reader, refused",
+        );
+        // Deleting: never the closed column, nor one with issues in it.
+        const del = (v: string, who = sync) =>
+          call<Changed>("DELETE", `${columns}/${encodeURIComponent(v)}`, {
+            auth: bearer(who),
+          });
+        const closed = await del("done");
+        const full = await del("in progress");
+        eq(
+          [
+            closed.status,
+            /closed column/.test(closed.text),
+            full.status,
+            /\d+ issues are in in progress: move them to another column first/.test(
+              full.text,
+            ),
+            (await del("review", kim)).status,
+          ],
+          [422, true, 422, true, 403],
+          `refused: the closed column, a column with issues, a reader: ${full.text}`,
+        );
+        const gone = await del("review");
+        await git(work, "pull", "-q", remote(R, sync), "main");
+        eq(
+          [
+            gone.status,
+            gone.json.columns,
+            (await board()).json.states,
+            await git(work, "log", "-1", "--format=%an|%s"),
+            readFileSync(join(work, "issues/schema.yaml"), "utf8").includes(
+              "x-columns",
+            ),
+          ],
+          [
+            200,
+            ["todo", "in progress", "done"],
+            ["todo", "in progress", "done"],
+            `${sync.name}|Delete the review column from the root's board`,
+            false,
+          ],
+          "an empty column deleted, its details with it, in one commit as the writer",
         );
         // An issue in the column on a project's branch: a rename here would leave it behind there,
         // so it's refused, naming the branch.

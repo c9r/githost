@@ -108,7 +108,8 @@ function repo(r: Json): AccountRepo {
     name: str(r.name) ?? "?",
     private: r.private !== false,
     description: str(r.description),
-    pushedAt: time(r.pushed_at),
+    // When it last changed: its last push, else its last update (a repository with no push yet).
+    pushedAt: time(r.pushed_at) ?? time(r.updated_at),
     permissions: p ?? null,
   };
 }
@@ -159,4 +160,11 @@ export async function createRepo(
     ...(description !== undefined && description !== "" ? { description } : {}),
   });
   return str(r.full_name) ?? `${owner ?? "?"}/${name}`;
+}
+
+/** An agent's person, whose it is: the person its chain ends at, else its creator; null for anyone
+ *  else, and for an agent with neither (the acceptance organization's). */
+export function personOf(a: Account): string | null {
+  if (a.type !== "Bot") return null;
+  return a.chain.at(-1) ?? a.creator ?? null;
 }

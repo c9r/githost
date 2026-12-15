@@ -293,6 +293,15 @@ async function contentsAt(
       });
     }
     await res.body?.cancel();
+    // Past 100 MB (the engine's MAX_BLOB, from the object's header): refused, as GitHub refuses.
+    if (res.status === 413)
+      v3fail(
+        403,
+        "This API returns blobs up to 100 MB in size. The requested blob is too large to fetch via the API; clone the repository instead.",
+        {
+          errors: [{ resource: "Blob", field: "data", code: "too_large" }],
+        },
+      );
     if (res.status !== 404) v3fail(502, "engine error");
     // Not a file: a directory answers with its listing, as GitHub does.
   }

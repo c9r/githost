@@ -68,6 +68,7 @@ The gateway's optional settings are Worker vars. Put them under `vars` in `githo
 | Var                                          | Default                             | What it is                                                                                                                                                                                                                                                                                                                                                    |
 | -------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PLANS`                                      | unset: no plans, limits or metering | Plans and their limits, as JSON ("Plans and limits" below).                                                                                                                                                                                                                                                                                                   |
+| `SIGNIN_JOIN`                                | unset: invite only                  | `open`: anyone with a verified email may join, once the instance is claimed, until an administrator sets a policy ([Sign-in](signin.md)).                                                                                                                                                                                                                     |
 | `STRIPE_PORTAL_CONFIGURATION`                | the Stripe account's default        | A customer portal configuration id (`bpc_…`), with billing on ("Billing with Stripe" below).                                                                                                                                                                                                                                                                  |
 | `CI_MAX_INFLIGHT_DISPATCHES`                 | `20`                                | At most this many CI dispatches of one repository in flight at once; `0` means no limit. The rest wait, queued ([CI and workflows](../using/ci.md), _Limits_).                                                                                                                                                                                                |
 | `ENGINE_IDLE_MS`                             | `120000` (2 minutes)                | How long the engine container runs after its last request ("Plans and limits" below).                                                                                                                                                                                                                                                                         |
@@ -75,7 +76,6 @@ The gateway's optional settings are Worker vars. Put them under `vars` in `githo
 | `ENGINE_CLASS_OBJECTS`, `ENGINE_CLASS_BYTES` | the limits in "What deploys where"  | The engine classes' object and pack-byte limits, `"<basic>,<standard-1>[,…]"`.                                                                                                                                                                                                                                                                                |
 | `REPACK_MAX_BYTES`                           | 4 GiB                               | The largest pack a repack merges into (`src/packstore.ts`).                                                                                                                                                                                                                                                                                                   |
 | `HOOK_BACKOFF`                               | `60,300,1800,7200,21600`            | Webhook retry delays in seconds.                                                                                                                                                                                                                                                                                                                              |
-| `WEBHOOK_PRIVATE_TARGETS`                    | unset                               | Unset, webhooks deliver only to public addresses ([Webhooks](../api/v3.md#webhooks-apiv3reposownerrepohooks)): anyone who can create a repository can set a hook's URL, and the delivery log shows the response. Set it to `allow` only where hooks must reach a private network (an internal CI server) and everyone who can create repositories is trusted. |
 
 `pnpm selfhost` refuses a var that is a secret (those go through `wrangler secret put`, as for Stripe below), one it sets itself (`PUBLIC_ORIGIN`, the sign-in vars, `VAPID_SUBJECT`), and the ones only local development and the tests use.
 
@@ -88,7 +88,7 @@ The Workers as a production build makes them (`pnpm deploy:dry-run`, cf 1.1.0, 2
 | githost-gateway | 5.0 MiB (4.0 MiB of it the script, unminified; the rest wasm and SQL) | 1.2 MiB | 64 MiB uncompressed  |
 | githost-web     | 4.7 MiB                                                               | 1.1 MiB | 64 MiB uncompressed  |
 
-`pnpm deploy:dry-run` is `pnpm selfhost --dry-run --host git.example.com`: it builds both Workers for a pretend instance and checks each with `cf deploy --dry-run`, against a stand-in of Cloudflare's API, so it needs no account. The container images in it are references to images copied into a stand-in registry, so it needs no Docker either: `cf` builds an image from a Dockerfile with Docker even in a dry run. `pnpm selfhost` doesn't build them: GitHub Actions does, and the command copies the matching image into the account's registry and pins it by digest ([Container images](index.md#container-images)).
+`pnpm deploy:dry-run` is `pnpm selfhost --dry-run --host git.example.com`: it builds both Workers for a pretend instance and checks each with `cf deploy --dry-run`, against a stand-in of Cloudflare's API, so it needs no account. The container images in it are references into a stand-in registry, recorded rather than built, so it needs no Docker either. A real run uses the image CI pushed for the commit, or builds it with Docker, in the account's registry, pinned by digest ([Container images](index.md#container-images)).
 
 Production limits the design stays within:
 
@@ -115,13 +115,13 @@ What plays this part in production, per Cloudflare's documentation (read 2026-12
 - **The period.** The binding allows a period of 10 or 60 seconds only ([Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/), read 2026-12-10). So the production setting is 60 a minute, not GitHub's 60 an hour. If GitHub's figure matters, add a WAF rate-limiting rule on `/api/v3/*` and `/api/graphql` for requests without an `Authorization` header (counting period 1 hour, 60 requests per IP). That is a zone setting the owner configures and may bill, and nothing in the Worker changes.
 - **Per location.** The binding counts per Cloudflare location, so an IP spread over locations gets more. That's the same caveat as GitHub's own anonymous limit being approximate.
 - **`namespace_id`.** It must be unique in the account; change 1001 if the account already uses it.
-- **Check after deploying:** 61 anonymous `curl https://<route>/api/v3/users/acceptance` within a minute from one IP gives a 403 on the 61st, with `X-RateLimit-Remaining: 0`.
+- **Check after deploying:** 61 anonymous `curl https://<route>/api/v3/users/acceptance` within a minute from one IP gives a 403 from about the 61st (Cloudflare's rate-limiting binding counts approximately; githost.ai's first 403 came at the 62nd), with `X-RateLimit-Remaining: 0`.
 - **The web UI's pages** call the gateway through its `UiApi` entrypoint (apps/web/cloudflare.config.ts's service binding names it), which isn't metered at all. So browsing counts against no API limit. Signed-out pages of public repositories count against `AnonLimiter` per client, under their own key (60 a minute), with no setting of their own. Deploy the gateway first, so the entrypoint exists when the web Worker binds to it (`pnpm selfhost` does, as below).
 
-## Push hooks run in the Worker Loader (on by default)
+## Push hooks run in the Worker Loader
 
 A repository's `.githost/register.ts` (docs/using/hooks.md) runs in a Dynamic Worker, through a
-`worker_loaders` binding named `HookLoader`, which the gateway binds by default.
+`worker_loaders` binding named `HookLoader`, which every instance binds: hooks are always on.
 
 **What hooks cost.** Dynamic Workers need Workers Paid, and they bill only when used, so a host
 pays nothing for hooks until a repository commits a `register.ts`
@@ -133,17 +133,9 @@ pays nothing for hooks until a repository commits a `register.ts`
   repository's `register.ts` at one version, counted once a day however often it runs, and a
   repository registers at most 100 a day (docs/using/hooks.md, "Limits").
 
-**To turn hooks off**, set `"hooks": false` in your instance's `githost.config.jsonc`. The gateway
-then binds no Worker Loader:
+The built-ins (keep-comments) don't use it: githost runs those itself.
 
-- a push that brings a new `register.ts` is refused, saying that hooks are off on this host and
-  how to turn them on;
-- hooks a repository registered earlier are skipped, and each run is recorded with the reason
-  ("hooks are off on this instance"). The push goes through, as it would with no hook;
-- the built-ins (keep-comments) judge either way, since githost runs those itself.
-  Local development (`pnpm acceptance:serve`) always binds it.
-
-**Check on the first deploy with it on.** Cloudflare's Dynamic Workers docs state the CPU
+**Check on the first deploy.** Cloudflare's Dynamic Workers docs state the CPU
 (`cpuMs`) and subrequest limits per call, which githost sets (50 ms, none), but not a dynamic
 isolate's memory, nor whether its startup counts toward `cpuMs`. Locally neither is enforced.
 Before strangers' repositories run hooks, push two hostile `register.ts` to a test repository and
@@ -155,9 +147,9 @@ read the results in `GET …/push-hooks` and the Workers dashboard:
   first call rather than at startup, so its top level should run under `cpuMs`: expected, the
   push is refused within the 50 ms limit, not after seconds, and the dashboard shows no
   invocation's CPU above it. If instead the CPU shows the full 2 s (startup outside `cpuMs`),
-  each cold isolate can cost up to the platform's startup limit. In that case, keep hooks off for
-  strangers until githost's runtime refuses a `register.ts` with top-level code (only
-  declarations and `export function register` outside functions), and say so in
+  each cold isolate can cost up to the platform's startup limit. In that case, githost's runtime
+  has to refuse a `register.ts` with top-level code (only declarations and `export function
+  register` outside functions) before strangers' repositories run hooks; say so in
   docs/using/hooks.md.
 - **Cost:** each new `register.ts` is a new Dynamic Worker for the day (billed past 1,000 a month),
   and a repository registers at most 100 a day (docs/using/hooks.md, "Limits"). Hook runs aren't
@@ -189,6 +181,8 @@ githost is one product. A host with no `PLANS` var has no plans, no limits and n
 - **Adding a plan** is a change to `PLANS`, no code. For example, for agent programs that run CI all day: `"program": {"label": "Program", "price": "$500 a month", "stripePrice": "price_…", "limits": {"ciMinutes": 300000, "storage": 100000000000}}`.
 - **Idle times, general operator tools.** `ENGINE_IDLE_MS` (default 120000, 2 minutes) is how long the engine container runs after its last request. Prewarming (`src/prewarm.ts`) starts it when someone begins a push, so most pushes don't wait on the start. A code read or fetch after 2 quiet minutes waits on a cold start: 1–3 s for the container, plus the refill of its packs from R2 (Class B reads, nearly free). Raise it (1800000 is 30 minutes) to trade idle memory for fewer cold starts: each idle minute of an engine is $0.00015 (basic) to $0.0009 (standard-2) of memory. `RUNNER_IDLE_MS` (default 300000, 5 minutes) is the CI runner's tail after a dispatch's last job; it is never charged to the account. A dispatch is one run, so a long tail mostly serves re-runs. On a service, set it to 60000 (1 minute): a tail costs $0.00095 a minute idle, so a 5-minute tail adds about 44% to a 5-minute run's cost and 3.2× to a 1-minute run's, and 1 minute cuts those to about 9% and 1.4×. githost.ai's recommendation is `ENGINE_IDLE_MS=120000` and `RUNNER_IDLE_MS=60000`, to revisit with real figures. Both work with or without plans.
 - **Setting a plan by hand:** `PUT /api/v3/admin/accounts/<login>/plan {"plan": "paid"}` with the administrator token.
+
+A plan with `"listed": false` is the operator's own, for its own organization or dogfood: pricing and the billing page never show or offer it, and an administrator puts an account on it (`PUT /api/v3/admin/accounts/<login>/plan` with `{"plan"}`). Give it no limits to exempt that account. The default plan must be listed.
 
 ## Cost
 

@@ -4,14 +4,54 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { placeAt } from "../src/lib/board-order.ts";
 
-type Card = { path: string; project: string; title: string; column: string | null; rank: string | null; assignees: string[]; labels: string[]; updated: string; branch: string | null };
-const card = (path: string, column: string | null, rank: string | null): Card => ({ path, project: "", title: path.toUpperCase(), column, rank, assignees: [], labels: [], updated: "", branch: null });
+type Card = {
+  path: string;
+  project: string;
+  title: string;
+  column: string | null;
+  rank: string | null;
+  assignees: string[];
+  labels: string[];
+  updated: string;
+  branch: string | null;
+};
+const card = (
+  path: string,
+  column: string | null,
+  rank: string | null,
+): Card => ({
+  path,
+  project: "",
+  title: path.toUpperCase(),
+  column,
+  rank,
+  assignees: [],
+  labels: [],
+  updated: "",
+  branch: null,
+});
 const board = (cols: [string | null, Card[]][]) => ({
-  project: "", column: "state", order: "rank", pending: false, built_from: null, description: null,
-  columns: cols.map(([value, cards]) => ({ value, count: cards.length, cards })),
+  project: "",
+  column: "state",
+  order: "rank",
+  pending: false,
+  built_from: null,
+  description: null,
+  columns: cols.map(([value, cards]) => ({
+    value,
+    count: cards.length,
+    cards,
+  })),
 });
 // Todo: a(1) b(2) c(3); Doing: d(1) e(2).
-const b = () => board([["todo", [card("a", "todo", "1"), card("b", "todo", "2"), card("c", "todo", "3")]], ["doing", [card("d", "doing", "1"), card("e", "doing", "2")]]]) as never;
+const b = () =>
+  board([
+    [
+      "todo",
+      [card("a", "todo", "1"), card("b", "todo", "2"), card("c", "todo", "3")],
+    ],
+    ["doing", [card("d", "doing", "1"), card("e", "doing", "2")]],
+  ]) as never;
 
 void test("a drop into another column lands right after the neighbor it was dropped after", () => {
   const r = placeAt(b(), "a", "doing", "d");
@@ -55,14 +95,39 @@ void test("a drop is refused only when its card or its neighbor changed", () => 
   assert.deepEqual(placeAt(b(), "zz", "doing", "d"), { refused: "card" });
   assert.deepEqual(placeAt(b(), "a", "review", null), { refused: "column" });
   // Another card moving elsewhere in the column (e out of Doing) doesn't matter.
-  const moved = board([["todo", [card("a", "todo", "1"), card("b", "todo", "2"), card("c", "todo", "3"), card("e", "todo", "4")]], ["doing", [card("d", "doing", "1")]]]) as never;
+  const moved = board([
+    [
+      "todo",
+      [
+        card("a", "todo", "1"),
+        card("b", "todo", "2"),
+        card("c", "todo", "3"),
+        card("e", "todo", "4"),
+      ],
+    ],
+    ["doing", [card("d", "doing", "1")]],
+  ]) as never;
   const r = placeAt(moved, "a", "doing", "d");
   assert.ok(!("refused" in r));
   assert.equal(r.rank, "2");
 });
 
 void test("a card without a number dropped after an unnumbered one goes after the numbered ones", () => {
-  const r = placeAt(board([["todo", [card("a", "todo", "1"), card("x", "todo", null), card("y", "todo", null)]]]) as never, "y", "todo", "x");
+  const r = placeAt(
+    board([
+      [
+        "todo",
+        [
+          card("a", "todo", "1"),
+          card("x", "todo", null),
+          card("y", "todo", null),
+        ],
+      ],
+    ]),
+    "y",
+    "todo",
+    "x",
+  );
   assert.ok(!("refused" in r));
   assert.equal(r.rank, "2");
 });

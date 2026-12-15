@@ -16,6 +16,7 @@ import type {
   Board,
   RecordProject,
   ColumnChange,
+  ColumnColor,
   DecisionPage,
   FileConversation,
   Record as RecordSummary,
@@ -961,7 +962,7 @@ export function overCap(e: unknown): boolean {
   return (
     e instanceof ApiError &&
     e.status === 422 &&
-    e.message.startsWith("Timeout:")
+    (e.message.startsWith("Timeout:") || e.message.startsWith("Too large:"))
   );
 }
 
@@ -1103,12 +1104,17 @@ export function api(
       ? `/v3/repos/${r.split("/").map(seg).join("/")}`
       : `/v3/repos/acceptance/${seg(r)}`;
 
-  /** A text body (a job's log), and whether the server says it is whole. */
+  /**
+   * A text body (a job's log), and whether the server says it is whole. With `tail`, only its last
+   * `tail` bytes (`Range: bytes=-tail`); `size` is the whole body's, so `from > 0` says it was cut.
+   */
   async function text(
     path: string,
-  ): Promise<{ text: string; complete: boolean }> {
+    tail?: number,
+  ): Promise<{ text: string; complete: boolean; from: number; size: number }> {
     budget?.spend(`API GET ${path}`);
     const headers = new Headers({ accept: "text/plain" });
+    if (tail !== undefined) headers.set("range", `bytes=-${tail}`);
     if (given(session)) headers.set("authorization", `Bearer ${session}`);
     let res: Response;
     try {
@@ -1133,16 +1139,28 @@ export function api(
       }
       throw new ApiError(res.status, msg);
     }
+    // 206: `Content-Range: bytes <from>-<to>/<size>`.
+    const range = /^bytes (\d+)-\d+\/(\d+)$/.exec(
+      res.headers.get("content-range") ?? "",
+    );
     return {
       text: body,
       complete: res.headers.get("x-githost-log-complete") !== "false",
+      from: range !== null ? Number(range[1]) : 0,
+      size:
+        range !== null
+          ? Number(range[2])
+          : Number(res.headers.get("content-length") ?? body.length),
     };
   }
 
-  /** A body as text with its answer's headers (a session's transcript: ndjson, paged by Link). */
+  /**
+   * A body as bytes with its answer's headers (a session's transcript: ndjson, paged by Link). Bytes,
+   * so the reader cuts a page at a line's end rather than inside a character.
+   */
   async function raw(
     path: string,
-  ): Promise<{ text: string; headers: Headers }> {
+  ): Promise<{ body: Uint8Array; headers: Headers }> {
     budget?.spend(`API GET ${path}`);
     const headers = new Headers({
       accept: "application/x-ndjson, application/json",
@@ -1161,22 +1179,24 @@ export function api(
         `the API is unreachable (${(e as Error).message})`,
       );
     }
-    const body = await res.text();
+    const body = new Uint8Array(await res.arrayBuffer());
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
       try {
-        msg = (JSON.parse(body) as { message?: string }).message ?? msg;
+        msg =
+          (JSON.parse(new TextDecoder().decode(body)) as { message?: string })
+            .message ?? msg;
       } catch {
         /* not JSON */
       }
       throw new ApiError(res.status, msg);
     }
-    return { text: body, headers: res.headers };
+    return { body, headers: res.headers };
   }
 
   return {
-    /** A GitHub-shaped read from /api/v3 as text, with its headers (lib/sessions.ts: transcripts). One call. */
-    v3text: (path: string) => raw(`/v3${path}`),
+    /** A GitHub-shaped read from /api/v3 as bytes, with its headers (lib/sessions.ts: transcripts). One call. */
+    v3bytes: (path: string) => raw(`/v3${path}`),
     // CI (docs/api/ci.md, "CI"): one call each.
     ci: {
       /** A page of a repository's workflows (100 a page); `total_count` is all of them. */
@@ -1224,8 +1244,9 @@ export function api(
       job: (r: string, id: string | number) =>
         call<CiJob>("GET", `${v3(r)}/actions/jobs/${seg(String(id))}`),
       /** The whole log, or (still running) its first live page: `complete` says which. */
-      log: (r: string, id: string | number) =>
-        text(`${v3(r)}/actions/jobs/${seg(String(id))}/logs`),
+      /** A finished job's log, or with `tail` only its last `tail` bytes. One call. */
+      log: (r: string, id: string | number, tail?: number) =>
+        text(`${v3(r)}/actions/jobs/${seg(String(id))}/logs`, tail),
       live: (r: string, id: string | number, after: number) =>
         call<CiLivePage>(
           "GET",
@@ -1383,6 +1404,17 @@ export function api(
     },
     /** The organizations the signed-in account belongs to (lib/orgs.ts reads it). */
     myOrgs: () => call<unknown[]>("GET", "/me/orgs"),
+    /** Creates an organization the signed-in person owns (POST /api/orgs; lib/orgs.ts createOrg). */
+    createOrg: (b: {
+      login: string;
+      fullName: string | null;
+      baseRole: "none" | "read" | "write" | "admin";
+      owners: string[];
+    }) =>
+      call<{ login: string; id: number }>("POST", "/orgs", undefined, {
+        ...b,
+        fullName: b.fullName ?? undefined,
+      }),
     /** A GitHub-shaped read from /api/v3 (lib/orgs.ts and other adapters own the shapes). */
     v3: <T>(path: string) => call<T>("GET", `/v3${path}`),
     /** `v3` with the answer's headers, for a list that says it was cut (x-githost-truncated). */
@@ -1782,7 +1814,12 @@ export function api(
     ) => call<SubjectPage>("GET", `${repo(r)}/conversations`, q),
     /** Every project, the root first, in path order, at most 100 (docs/api/projects.md): one Repo DO read. */
     projects: (r: string) =>
-      call<{ projects: RecordProject[]; next: string | null; truncated: boolean; pending: boolean }>("GET", `${repo(r)}/projects`),
+      call<{
+        projects: RecordProject[];
+        next: string | null;
+        truncated: boolean;
+        pending: boolean;
+      }>("GET", `${repo(r)}/projects`),
     /** A project's board (docs/api/record.md): 404 without `issues:` and `board:`, or when `project` names none. */
     board: (r: string, project = "", due?: string) =>
       call<Board>("GET", `${repo(r)}/record/board`, {
@@ -1803,15 +1840,35 @@ export function api(
         before !== undefined ? { value, before } : { value },
       ),
     /**
-     * A column renamed, its issues (≤ 50) moved in the same commit. ApiError as addColumn, and 404
-     * no such column, 422 more issues in it than one commit moves (git's to do then).
+     * A column edited: renamed (`value`, its issues, ≤ 50, moved in the same commit) and its
+     * color, description and limit set (null clears one; one left out stays). ApiError as
+     * addColumn, and 404 no such column, 422 more issues in it than one commit moves (git's to do).
      */
-    renameColumn: (r: string, project: string, from: string, to: string) =>
+    editColumn: (
+      r: string,
+      project: string,
+      from: string,
+      change: {
+        value?: string;
+        color?: ColumnColor | null;
+        description?: string | null;
+        limit?: number | null;
+      },
+    ) =>
       call<ColumnChange>(
         "PATCH",
         `${repo(r)}/record/board/columns/${seg(from)}`,
         { project: project !== "" ? project : undefined },
-        { value: to },
+        change,
+      ),
+    /** An empty column deleted, its details with it. 422 for the closed column or one with issues in it. */
+    deleteColumn: (r: string, project: string, value: string) =>
+      call<ColumnChange>(
+        "DELETE",
+        `${repo(r)}/record/board/columns/${seg(value)}`,
+        {
+          project: project !== "" ? project : undefined,
+        },
       ),
     decision: (r: string, path: string) =>
       call<DecisionPage>(
@@ -1867,6 +1924,10 @@ export function api(
         project?: string;
         assignees?: string[];
         labels?: string[];
+        /** One of the project's schema columns; absent, its first. */
+        state?: string;
+        /** The issue file it's part of, by its path from the repository's top. */
+        parent?: string;
       },
     ) =>
       call<{

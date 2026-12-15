@@ -1332,3 +1332,198 @@ export function seatRule({ tolerance = 3 } = {}): Inset[] {
   }
   return out;
 }
+
+// The trailing edge (the owner's catch, 2026-12-14): a head row over its content (a column's, a
+// sheet's, a section's) ends where it starts; over a list of bordered cards, on the cards' edge. Its last control or count stands as far in from the
+// content's right edge as its first words (or lead mark) stand from the left: on a sheet's inset
+// both sides for a head above a sheet or inside one, on --head-inset both sides for a board
+// column. A control hidden in the row holds no room: a reserved, undrawn slot leaves the visible
+// one further in on the right than the title is on the left, which is what this sees.
+//
+// A head row: a flex or grid row holding a heading, whose last visible control or count is pushed
+// away from what's before it (more than 24px; one beside the title, "Doing 3", trails nothing). A row: one heading, at most
+// 80px tall, no box of its own. Its content: the next thing that shows, in the same column (both
+// edges within 2px of the row's).
+export function trailRule({ tolerance = 1.5 } = {}): Inset[] {
+  if (document.querySelector("main > .page") === null) return [];
+  const out: Inset[] = [];
+  const CONTROLS =
+    "button, a.btn, .btn, input:not([type='hidden']), select, textarea, [role='button']";
+  const COUNTS = ".count, .counter, .Counter";
+  const LEADS = "svg, img, .avatar, .mark, .dot, input, select, button, .btn";
+  const shows = (e: Element): boolean => {
+    const q = e.getBoundingClientRect();
+    return (
+      q.width > 1 &&
+      q.height > 1 &&
+      e.checkVisibility({ visibilityProperty: true })
+    );
+  };
+  const describe = (e: Element): string => {
+    const parts: string[] = [];
+    for (
+      let n: Element | null = e;
+      n !== null && n !== document.body && parts.length < 3;
+      n = n.parentElement
+    ) {
+      const cls = [...n.classList].slice(0, 2).join(".");
+      parts.unshift(n.tagName.toLowerCase() + (cls !== "" ? `.${cls}` : ""));
+    }
+    return parts.join(" > ");
+  };
+  // Where the row's content starts: its leftmost words or lead box that show.
+  const start = (h: Element): number | undefined => {
+    let left: number | undefined;
+    const w = document.createTreeWalker(h, NodeFilter.SHOW_TEXT);
+    for (let t = w.nextNode(); t !== null; t = w.nextNode()) {
+      if (
+        (t.nodeValue ?? "").trim() === "" ||
+        t.parentElement === null ||
+        t.parentElement.closest(".sr-only") !== null
+      )
+        continue;
+      if (!shows(t.parentElement)) continue;
+      const r = document.createRange();
+      r.selectNodeContents(t);
+      for (const q of r.getClientRects())
+        if (q.width > 0 && (left === undefined || q.left < left)) left = q.left;
+    }
+    for (const b of h.querySelectorAll(LEADS)) {
+      if (!shows(b)) continue;
+      const q = b.getBoundingClientRect();
+      if (left === undefined || q.left < left) left = q.left;
+    }
+    return left;
+  };
+  const next = (h: Element): Element | undefined => {
+    let n = h.nextElementSibling;
+    while (n !== null) {
+      if (getComputedStyle(n).display === "contents") {
+        const kid = [...n.children].find(shows);
+        if (kid !== undefined) return kid;
+      } else if (shows(n)) return n;
+      n = n.nextElementSibling;
+    }
+    return undefined;
+  };
+  const heads = [...document.querySelectorAll("main *")].filter((e) => {
+    const s = getComputedStyle(e);
+    return (
+      (s.display.endsWith("flex") || s.display.endsWith("grid")) &&
+      !s.flexDirection.startsWith("column") &&
+      (e.matches("h1, h2, h3, h4, h5, h6") ||
+        e.querySelector(
+          ":scope > :is(h1, h2, h3, h4, h5, h6), :scope > * > :is(h1, h2, h3, h4, h5, h6)",
+        ) !== null) &&
+      e.closest("dialog, [popover], .menu-panel, .job-log") === null &&
+      shows(e) &&
+      // A row, not a block that holds rows: one heading, a line or two tall, and no box of its
+      // own (a sheet with an edge on both sides or a lift is content, not a head over it).
+      (e.matches("h1, h2, h3, h4, h5, h6")
+        ? 1
+        : e.querySelectorAll("h1, h2, h3, h4, h5, h6").length) === 1 &&
+      e.getBoundingClientRect().height <= 80 &&
+      !(
+        parseFloat(s.borderLeftWidth) > 0 && parseFloat(s.borderRightWidth) > 0
+      ) &&
+      s.boxShadow === "none"
+    );
+  });
+  for (const h of heads) {
+    // An inner row of a head checked as a whole (a title row inside a page header).
+    if (heads.some((o) => o !== h && o.contains(h) && next(o) !== undefined))
+      continue;
+    const box = h.getBoundingClientRect();
+    const items = [...h.querySelectorAll(`${CONTROLS}, ${COUNTS}`)].filter(
+      (i) => shows(i) && (i.parentElement?.closest(CONTROLS) ?? null) === null,
+    );
+    if (items.length === 0) continue;
+    const last = items.reduce((a, b) =>
+      b.getBoundingClientRect().right > a.getBoundingClientRect().right ? b : a,
+    );
+    const lr = last.getBoundingClientRect();
+    // Trailing: pushed away from what's before it on its line (more than a gap's room), not set
+    // beside the title as a count is ("Doing 3"), however far right a long title carries it.
+    let before: number | undefined;
+    const w = document.createTreeWalker(h, NodeFilter.SHOW_TEXT);
+    for (let t = w.nextNode(); t !== null; t = w.nextNode()) {
+      if (
+        (t.nodeValue ?? "").trim() === "" ||
+        last.contains(t) ||
+        t.parentElement === null ||
+        !shows(t.parentElement)
+      )
+        continue;
+      const r = document.createRange();
+      r.selectNodeContents(t);
+      for (const q of r.getClientRects())
+        if (
+          q.width > 0 &&
+          q.right <= lr.left + 0.5 &&
+          q.bottom > lr.top &&
+          q.top < lr.bottom &&
+          (before === undefined || q.right > before)
+        )
+          before = q.right;
+    }
+    for (const b of h.querySelectorAll(`${LEADS}, ${COUNTS}`)) {
+      if (b === last || last.contains(b) || b.contains(last) || !shows(b))
+        continue;
+      const q = b.getBoundingClientRect();
+      if (
+        q.right <= lr.left + 0.5 &&
+        q.bottom > lr.top &&
+        q.top < lr.bottom &&
+        (before === undefined || q.right > before)
+      )
+        before = q.right;
+    }
+    if (before === undefined || lr.left - before < 24) continue;
+    const c = next(h);
+    if (c === undefined) continue;
+    const cb = c.getBoundingClientRect();
+    if (Math.abs(cb.left - box.left) > 2 || Math.abs(cb.right - box.right) > 2)
+      continue;
+    const from = start(h);
+    if (from === undefined || from >= lr.left) continue;
+    // The control by its words, else its label, else its tag.
+    const said = (e: Element): string => {
+      const words = e.textContent.trim().slice(0, 24);
+      if (words !== "") return words;
+      return e.getAttribute("aria-label") ?? e.tagName.toLowerCase();
+    };
+    // Over a list of bordered boxes (a board column's cards, a card grid), the boxes draw the
+    // column's edge, so the control's box ends on their outer edge; its own padding insets the
+    // glyph about as far as the title's words sit in (design-head, 2026-12-15, the owner's
+    // alignment on the board). Over words or a sheet, the inset mirrors the title's.
+    const cards = [...c.children].filter(shows);
+    // An empty list (a lane's column with no cards yet, held open by a min-height) draws no edge
+    // of its own to end on: nothing to hold the head to.
+    if (cards.length === 0 && c.matches("ol, ul")) continue;
+    const boxed =
+      cards.length > 0 &&
+      cards.every((k) => {
+        const ks = getComputedStyle(k);
+        return (
+          (parseFloat(ks.borderLeftWidth) > 0 &&
+            parseFloat(ks.borderRightWidth) > 0) ||
+          ks.boxShadow !== "none"
+        );
+      });
+    const lead = boxed ? 0 : from - cb.left;
+    const trail =
+      (boxed
+        ? Math.max(...cards.map((k) => k.getBoundingClientRect().right))
+        : cb.right) - lr.right;
+    const offset = Math.round((lead - trail) * 100) / 100;
+    if (Math.abs(offset) > tolerance)
+      out.push({
+        selector: `${describe(last)} in ${describe(h)} over ${describe(c)}`,
+        text: boxed
+          ? `"${said(last)}" ends ${Math.round(trail * 100) / 100}px in from its cards' outer edge`
+          : `"${said(last)}" ends ${Math.round(trail * 100) / 100}px in from the right, the head starts ${Math.round(lead * 100) / 100}px in from the left`,
+        offset,
+      });
+  }
+  return out;
+}

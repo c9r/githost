@@ -20,12 +20,23 @@ export type Arrangement = {
   view: "board" | "list";
   lanes: "none" | "assignee" | "project" | "parent";
   group: "state" | "assignee" | "project" | "parent" | "none";
-  sort: "priority" | "due" | "updated" | "title";
+  /** `priority`, or a table field, either way (table-fields.ts's SortBy). */
+  sort: { key: string; desc: boolean };
+  /** The table's columns as chosen; null: its defaults. */
+  fields: string[] | null;
+  /** The board's columns left out, by state value. */
+  hide: string[];
   filters: { q: string };
 };
 
+/** A setting the URL changed: the dot's words. */
+export type Change = "layout" | "group" | "sort" | "fields" | "hide" | "query";
+
+/** `sort=` as the URL writes it (table-fields.ts's sortParam): "" for priority. */
+const sortText = (s: Arrangement["sort"]) => (s.key === "priority" ? "" : `${s.desc ? "-" : ""}${s.key}`);
+
 /** The keys a view fixes, and the old keys that stand for them. */
-const OVERRIDES = ["layout", "group", "sort", "q", "lanes", "by", "assignee", "label", "project", "due"] as const;
+const OVERRIDES = ["layout", "group", "sort", "fields", "hide", "q", "lanes", "by", "assignee", "label", "project", "due"] as const;
 
 /** Where a project has no views.yaml anywhere: one view, the board, unnamed in any file. */
 export const BUILT_IN: SavedView = { name: "Board", slug: "board", layout: "board", query: "" };
@@ -47,6 +58,8 @@ export function savedParams(v: SavedView): URLSearchParams {
   p.set("layout", v.layout === "table" ? "table" : "board");
   if (v.group !== undefined) p.set("group", v.group);
   if (v.sort !== undefined) p.set("sort", v.sort);
+  if (v.fields !== undefined && v.fields.length > 0) p.set("fields", v.fields.join(","));
+  if (v.hide !== undefined && v.hide.length > 0) p.set("hide", v.hide.join(","));
   if (v.query !== "") p.set("q", v.query);
   return p;
 }
@@ -70,9 +83,12 @@ export function mergedParams(v: SavedView, url: URLSearchParams): URLSearchParam
 const settings = (a: Arrangement) => ({
   layout: a.view === "list" ? "table" : "board",
   group: a.view === "list" ? a.group : a.lanes,
-  sort: a.sort,
+  sort: sortText(a.sort),
+  fields: a.fields?.join(",") ?? "",
+  hide: a.hide.join(","),
   q: a.filters.q.trim(),
 });
+const KEYS = ["layout", "group", "sort", "fields", "hide", "q"] as const;
 
 /**
  * The URL for an arrangement, as overrides on top of a saved view: `view=<slug>` (left out for
@@ -82,26 +98,22 @@ export function viewQuery(view: SavedView, first: boolean, saved: Arrangement, n
   const out: [string, string][] = first ? [] : [["view", view.slug]];
   const a = settings(saved);
   const b = settings(next);
-  for (const k of ["layout", "group", "sort", "q"] as const) if (a[k] !== b[k]) out.push([k, b[k]]);
+  // An empty value says "the default" (no grouping, priority, the table's own columns, none hidden).
+  for (const k of KEYS) if (a[k] !== b[k]) out.push([k, b[k]]);
   return out;
 }
 
 /** Has the URL changed the view? Which settings, for the dot's words. */
-export function changes(saved: Arrangement, now: Arrangement): ("layout" | "group" | "sort" | "query")[] {
+export function changes(saved: Arrangement, now: Arrangement): Change[] {
   const a = settings(saved);
   const b = settings(now);
-  const out: ("layout" | "group" | "sort" | "query")[] = [];
-  if (a.layout !== b.layout) out.push("layout");
-  if (a.group !== b.group) out.push("group");
-  if (a.sort !== b.sort) out.push("sort");
-  if (a.q !== b.q) out.push("query");
-  return out;
+  return KEYS.filter((k) => a[k] !== b[k]).map((k) => (k === "q" ? "query" : k));
 }
 
 /**
  * What Save writes for the view: the arrangement's settings, defaults left out, and what the page
- * doesn't change yet (`fields`, `hide`, `zoom`) kept as the view had them. A roadmap view stays a
- * roadmap until the page draws one.
+ * doesn't change yet (`zoom`) kept as the view had it. A roadmap view stays a roadmap until the
+ * page draws one.
  */
 export function settingsToSave(view: SavedView, a: Arrangement): Omit<SavedView, "slug" | "name"> {
   const out: Omit<SavedView, "slug" | "name"> = {
@@ -111,10 +123,11 @@ export function settingsToSave(view: SavedView, a: Arrangement): Omit<SavedView,
   const group = a.view === "list" ? (a.group !== "state" ? a.group : undefined) : a.lanes !== "none" ? a.lanes : undefined;
   if (group !== undefined) out.group = group;
   else if (view.layout === "roadmap" && view.group !== undefined) out.group = view.group;
-  if (a.view === "list" && a.sort !== "priority") out.sort = a.sort;
+  const sort = sortText(a.sort);
+  if (a.view === "list" && sort !== "") out.sort = sort;
   else if (view.layout === "roadmap" && view.sort !== undefined) out.sort = view.sort;
-  if (view.fields !== undefined) out.fields = view.fields;
-  if (view.hide !== undefined) out.hide = view.hide;
+  if (a.fields !== null) out.fields = a.fields;
+  if (a.hide.length > 0) out.hide = a.hide;
   if (view.zoom !== undefined) out.zoom = view.zoom;
   return out;
 }

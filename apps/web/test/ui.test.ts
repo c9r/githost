@@ -99,6 +99,8 @@ const PAGES: readonly (readonly [
   ["/signin", "You're already signed in"],
   ["/", "Home"],
   ["/repos", "Repositories"],
+  ["/orgs", "Your organizations"],
+  ["/organizations/new", "Create a new organization"],
   ["/pulls", "Pull requests"],
   ["/agents", "Users and agents"],
   ["/agents/builder-1", "builder-1"],
@@ -305,6 +307,45 @@ void describe("server rendering", () => {
     assert.match(await get("/agents/old-bot"), /Issue a new token/);
   });
 
+  void test("a person creates an organization they own, and a refused name is the form's error", async () => {
+    const cookie = "githost_session=s-ada";
+    const create = (login: string, extra: Record<string, string> = {}) =>
+      fetch(`${base}/organizations/new`, {
+        method: "POST",
+        body: new URLSearchParams({ login, name: "", base: "write", ...extra }),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const form = await (
+      await fetch(`${base}/organizations/new`, { headers: { cookie } })
+    ).text();
+    assert.match(form, /will be its owner/);
+    assert.match(form, /value="read" checked/);
+    // The "+" menu offers it, and so does /orgs.
+    const home = await (
+      await fetch(`${base}/`, { headers: { cookie } })
+    ).text();
+    assert.match(home, /href="\/organizations\/new"/);
+    const made = await create("lab");
+    assert.equal(made.status, 303);
+    assert.equal(made.headers.get("location"), "/lab");
+    const taken = await create("taken", { name: "Our lab" });
+    assert.equal(taken.status, 200);
+    const again = await taken.text();
+    assert.match(again, /taken is taken: choose another name/);
+    // The name is what's wrong: its field says so too, and takes focus.
+    assert.match(again, /id="org-login"[^>]*aria-invalid="true"/);
+    // What was typed stays.
+    assert.match(again, /value="Our lab"/);
+    assert.match(again, /value="write" checked/);
+    const reserved = await (await create("settings")).text();
+    assert.match(reserved, /is reserved/);
+  });
+
   void test("signed out, a repository the API refuses is not found; other pages redirect to sign-in", async () => {
     // The mock answers every signed-out API call 401, as the gateway does for a private repository.
     const repo = await fetch(`${base}/acceptance/atlas`, {
@@ -314,6 +355,77 @@ void describe("server rendering", () => {
     const res = await fetch(`${base}/repos`, { redirect: "manual" });
     assert.equal(res.status, 303);
     assert.equal(res.headers.get("location"), "/signin?next=%2Frepos");
+  });
+
+  void test("an acceptance repository's bare name leads its readers to its page, and is not found for anyone else", async () => {
+    const get = (path: string, cookie?: string) =>
+      fetch(`${base}${path}`, {
+        redirect: "manual",
+        headers: cookie === undefined ? {} : { cookie },
+      });
+    // ada reads atlas: /atlas is its page, at its address.
+    const read = await get("/atlas?tab=x", "githost_session=s-ada");
+    assert.equal(read.status, 302);
+    assert.equal(read.headers.get("location"), "/acceptance/atlas?tab=x");
+    // A stranger can't read it: the same not-found page as for a name that's nothing at all.
+    for (const [path, cookie] of [
+      ["/atlas", undefined],
+      ["/nothing-here", undefined],
+      ["/nothing-here", "githost_session=s-ada"],
+    ] as const) {
+      const res = await get(path, cookie);
+      assert.equal(res.status, 404, `${path} ${cookie ?? "signed out"}`);
+    }
+  });
+
+  void test("signed out, a profile shows what's public, and one with nothing public is not found", async () => {
+    const get = (path: string) =>
+      fetch(`${base}${path}`, { redirect: "manual" });
+    // A person with a public repository: their profile and that repository, at /<login> as at
+    // /agents/<login>, with no sign-in.
+    for (const path of ["/grace", "/agents/grace"]) {
+      const res = await get(path);
+      assert.equal(res.status, 200, path);
+      const page = await res.text();
+      assert.match(page, /<h1 class="profile-login"[^>]*>Grace</, path);
+      assert.match(page, /href="\/grace\/notes"[^>]*>notes</, path);
+    }
+    // No such login, a person with nothing public, an organization with nothing public: the same
+    // not-found page, so a private organization's existence doesn't leak.
+    for (const path of [
+      "/nobody",
+      "/hopper",
+      "/agents/hopper",
+      "/quiet",
+      "/agents/nobody",
+    ]) {
+      const res = await get(path);
+      assert.equal(res.status, 404, path);
+      assert.match(await res.text(), /Page not found/, path);
+    }
+    // An agent says whose it is; its repository says when it last changed, with no push yet.
+    const scout = await (await get("/agents/scout")).text();
+    assert.match(
+      scout,
+      /class="profile-for"[^>]*>for <a href="\/grace"[^>]*>grace</,
+    );
+    assert.match(scout, /Updated <time/);
+    // An organization shows a stranger its Overview, and no tab that leads to a sign-in or a 404.
+    const lab = await get("/lab");
+    assert.equal(lab.status, 200);
+    const labPage = await lab.text();
+    assert.match(labPage, /href="\/lab\/bench"/);
+    assert.doesNotMatch(labPage, />Members</);
+    // The not-found page's Sign in comes back to the address asked for.
+    const missing = await (await get("/nobody")).text();
+    assert.match(missing, /href="\/signin\?next=%2Fnobody"/);
+    // An agent's sessions, and the pages of one's own, still ask to sign in, with a way back.
+    const sessions = await get("/agents/grace/sessions");
+    assert.equal(sessions.status, 303);
+    assert.equal(
+      sessions.headers.get("location"),
+      "/signin?next=%2Fagents%2Fgrace%2Fsessions",
+    );
   });
 
   void test("a bad token is refused, a good one sets an HttpOnly session cookie", async () => {

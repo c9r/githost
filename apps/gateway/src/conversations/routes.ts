@@ -47,8 +47,15 @@ import {
   type SubjectFilter,
   type SubjectId,
 } from "./model";
+import { parentPath, placementFront } from "./new-issue";
 import { SIMILAR, similarWithin } from "./read";
-import { withStates } from "../repo/issue-schema";
+import {
+  COLUMN_COLORS,
+  columnDetails,
+  type ColumnDetails,
+  parseSchema,
+  withStates,
+} from "../repo/issue-schema";
 import { columnsFile } from "../repo/record";
 
 /** The subject a route names (one URL segment, percent-encoded), or 404. */
@@ -121,8 +128,9 @@ async function writable(
   c: CollabCtx,
   to: { path: string } | { project: string },
   titles: string[] = [],
+  parents: string[] = [],
 ): Promise<Target> {
-  const t = await c.stub.conversationTarget(to, titles);
+  const t = await c.stub.conversationTarget(to, titles, parents);
   if (t === null)
     return fail(
       404,
@@ -203,6 +211,10 @@ type NewIssue = {
   markdown: string;
   assignees: string[];
   labels: string[];
+  /** One of the project's columns (new-issue.ts); the schema's first when absent. */
+  state?: string | undefined;
+  /** An issue file's path, from the top (new-issue.ts parentPath). */
+  parent?: string | undefined;
 };
 
 function newIssue(v: Record<string, unknown>): NewIssue {
@@ -213,6 +225,10 @@ function newIssue(v: Record<string, unknown>): NewIssue {
     markdown: optStr(v.markdown, "markdown") ?? "",
     assignees: names(v.assignees, "assignees") ?? [],
     labels: names(v.labels, "labels") ?? [],
+    state: optStr(v.state, "state", 256),
+    parent: ((p) => (p === undefined ? undefined : parentPath(p)))(
+      optStr(v.parent, "parent", 1024),
+    ),
   };
 }
 
@@ -414,6 +430,41 @@ function columnValue(v: unknown, field: string): string {
   return s;
 }
 
+/**
+ * A column's details from a request (PATCH …/board/columns/:value): each of `color`, `description`
+ * and `limit` that's present, null clearing it. Absent ones stay as they are.
+ */
+function detailsIn(v: Record<string, unknown>): Partial<ColumnDetails> {
+  const out: Partial<ColumnDetails> = {};
+  if (v.color !== undefined)
+    out.color =
+      v.color === null
+        ? null
+        : (COLUMN_COLORS.find((k) => k === v.color) ??
+          fail(
+            422,
+            `color must be one of ${COLUMN_COLORS.join(", ")}, or null`,
+          ));
+  if (v.description !== undefined) {
+    const d =
+      v.description === null
+        ? ""
+        : str(v.description, "description", 200).trim().replace(/\s+/g, " ");
+    out.description = d === "" ? null : d;
+  }
+  if (v.limit !== undefined)
+    out.limit =
+      v.limit === null
+        ? null
+        : typeof v.limit === "number" &&
+            Number.isInteger(v.limit) &&
+            v.limit > 0 &&
+            v.limit <= 10000
+          ? v.limit
+          : fail(422, "limit must be a whole number from 1 to 10000, or null");
+  return out;
+}
+
 /** Files at a commit, read in one engine call (≤ 100): each one's blob and text, or null where none. */
 async function filesAt(
   c: CollabCtx,
@@ -448,22 +499,30 @@ async function filesAt(
 
 /**
  * A board's columns changed, in one commit as the caller on the project's branch: its schema
- * file's state values (the project's own file, written out from the schema that applies when it
- * has none), and for a rename, each issue in the old column moved to the new name in the same
- * commit (at most 50: more, and it's git's to do). Compare-and-swap on every file; a file changed
- * meanwhile is read again once, then 409.
+ * file's state values and their details (the project's own file, written out from the schema that
+ * applies when it has none). An edit sets a column's details and may rename it, each issue in the
+ * old column moved to the new name in the same commit (at most 50: more, and it's git's to do). A
+ * column is deleted only when no issue is in it, and never the closed one. Compare-and-swap on
+ * every file; a file changed meanwhile is read again once, then 409.
  */
 async function changeColumns(
   c: CollabCtx,
   project: string,
-  change: { add: string; before: string | null } | { from: string; to: string },
+  change:
+    | { add: string; before: string | null }
+    | { from: string; to: string | null; set: Partial<ColumnDetails> }
+    | { remove: string },
 ): Promise<Response> {
   const where = project === "" ? "the root" : project;
   for (let tries = 0; tries < 2; tries++) {
     const t =
       (await c.stub.columnTarget(
         project,
-        "from" in change ? change.from : null,
+        "from" in change
+          ? change.from
+          : "remove" in change
+            ? change.remove
+            : null,
       )) ??
       fail(
         404,
@@ -476,8 +535,28 @@ async function changeColumns(
     const tip = t.tip ?? fail(404, `no branch ${t.ref}`);
     const { schema, folder, issues, more, elsewhere } = t.plan;
     const values = schema.state.values;
+    // A rename: an edit whose name differs. Its issues move with it.
+    const renamed =
+      "from" in change && change.to !== null && change.to !== change.from
+        ? { from: change.from, to: change.to }
+        : null;
     let next: string[];
-    if ("add" in change) {
+    if ("remove" in change) {
+      const v = change.remove;
+      if (!values.includes(v)) fail(404, `no column ${v}`);
+      if (v === values.at(-1))
+        fail(
+          422,
+          `${v} is the closed column: the last one closes an issue, so it can't be deleted. Add another after it first`,
+        );
+      const n = issues.length + elsewhere.count;
+      if (n > 0 || more)
+        fail(
+          422,
+          `${more ? `more than ${issues.length} issues are` : n === 1 ? "an issue is" : `${n} issues are`} in ${v}: move ${n === 1 && !more ? "it" : "them"} to another column first`,
+        );
+      next = values.filter((x) => x !== v);
+    } else if ("add" in change) {
       if (values.includes(change.add))
         fail(422, `${change.add} is already a column`);
       // Before the closed one by default: the last value closes an issue, and stays last.
@@ -488,10 +567,13 @@ async function changeColumns(
       if (at < 0)
         fail(422, `no column ${change.before ?? ""} to put it before`);
       next = [...values.slice(0, at), change.add, ...values.slice(at)];
+    } else if (renamed === null) {
+      if (!values.includes(change.from)) fail(404, `no column ${change.from}`);
+      next = values;
     } else {
       if (!values.includes(change.from)) fail(404, `no column ${change.from}`);
-      if (values.includes(change.to))
-        fail(422, `${change.to} is already a column`);
+      if (values.includes(renamed.to))
+        fail(422, `${renamed.to} is already a column`);
       if (elsewhere.count > 0) {
         const shown = elsewhere.branches.slice(0, 3).join(", ");
         const others =
@@ -508,7 +590,7 @@ async function changeColumns(
           422,
           `more than ${issues.length} issues are in ${change.from}: rename it with git, or move some out first`,
         );
-      next = values.map((v) => (v === change.from ? change.to : v));
+      next = values.map((v) => (v === renamed.from ? renamed.to : v));
     }
     // The project's own file: the one it reads, when that's in its issue folder; else a new
     // schema.yaml there, from the schema that applies (the default, or a file above it).
@@ -518,13 +600,29 @@ async function changeColumns(
     const base =
       (path === schema.source ? file.text : schema.text) ??
       fail(422, `${path} is too large to rewrite here: change it with git`);
+    // The columns' details as the file being rewritten has them: renamed with their column, gone
+    // with it, set where an edit sets them.
+    const read = parseSchema(path, base);
+    const details =
+      "schema" in read
+        ? columnDetails(read.schema, schema.state.key)
+        : new Map<string, ColumnDetails>();
+    if ("from" in change) {
+      const was = details.get(change.from) ?? {
+        color: null,
+        description: null,
+        limit: null,
+      };
+      details.delete(change.from);
+      details.set(renamed?.to ?? change.from, { ...was, ...change.set });
+    }
     const text =
-      withStates(path, base, schema.state.key, next) ??
+      withStates(path, base, schema.state.key, next, details) ??
       fail(422, `${path} doesn't read as a schema: fix it with git first`);
     const edits: FileEdit[] = [
       { path, content: enc.encode(text), base: file.oid },
     ];
-    if ("from" in change)
+    if (renamed !== null)
       for (const f of moved) {
         // Gone since the index read it: nothing to move.
         if (f.oid === null) continue;
@@ -534,11 +632,11 @@ async function changeColumns(
             422,
             `${f.path} is too large to rewrite here: rename the column with git`,
           );
-        if (frontFirst(was, schema.state.key) !== change.from) continue;
+        if (frontFirst(was, schema.state.key) !== renamed.from) continue;
         edits.push({
           path: f.path,
           content: enc.encode(
-            withFront(was, { [schema.state.key]: change.to }),
+            withFront(was, { [schema.state.key]: renamed.to }),
           ),
           base: f.oid,
         });
@@ -553,10 +651,7 @@ async function changeColumns(
       ref: t.ref,
       expect: tip,
       edits,
-      message:
-        "add" in change
-          ? `Add the ${change.add} column to ${where}'s board\n`
-          : `Rename the ${change.from} column to ${change.to} on ${where}'s board\n`,
+      message: columnsMessage(change, renamed, where),
     });
     if ("ok" in r)
       return reply(
@@ -572,6 +667,29 @@ async function changeColumns(
     if (r.conflict === undefined) return fail(r.status, r.error);
   }
   return fail(409, "the schema or its issues keep changing: try again");
+}
+
+/** A column change's commit message: what a reader of the history needs, in a line. */
+function columnsMessage(
+  change:
+    | { add: string; before: string | null }
+    | { from: string; to: string | null; set: Partial<ColumnDetails> }
+    | { remove: string },
+  renamed: { from: string; to: string } | null,
+  where: string,
+): string {
+  if ("add" in change)
+    return `Add the ${change.add} column to ${where}'s board\n`;
+  if ("remove" in change)
+    return `Delete the ${change.remove} column from ${where}'s board\n`;
+  if (renamed !== null)
+    return `Rename the ${renamed.from} column to ${renamed.to} on ${where}'s board\n`;
+  const keys = Object.keys(change.set);
+  if (keys.length === 1 && change.set.limit !== undefined)
+    return change.set.limit === null
+      ? `Remove the ${change.from} column's limit on ${where}'s board\n`
+      : `Limit the ${change.from} column to ${change.set.limit} on ${where}'s board\n`;
+  return `Edit the ${change.from} column's details on ${where}'s board\n`;
 }
 
 /** `?project=`: a project's path, the root's when empty; a trailing slash is ignored. */
@@ -605,16 +723,33 @@ export const conversationRoutes: Route[] = [
     },
   },
   {
-    // A column renamed: the schema file and the issues in it, one commit as the caller.
+    // A column edited: renamed (`value`, the issues in it moved too) and its color, description
+    // and limit set (null clears one), in one commit of the schema file as the caller.
     method: "PATCH",
     pattern: "/board/columns/:value",
     action: "issues:read",
     async handler(c) {
       const v = await body(c.req);
-      const to = columnValue(v.value, "value");
+      const to = v.value === undefined ? null : columnValue(v.value, "value");
+      const set = detailsIn(v);
+      if (to === null && Object.keys(set).length === 0)
+        fail(422, "send value, color, description or limit");
       return changeColumns(c, projectOf(c.url), {
         from: c.params.value ?? "",
         to,
+        set,
+      });
+    },
+  },
+  {
+    // A column deleted: its value gone from the schema file, one commit as the caller. Only an
+    // empty one, and never the closed one.
+    method: "DELETE",
+    pattern: "/board/columns/:value",
+    action: "issues:read",
+    async handler(c) {
+      return changeColumns(c, projectOf(c.url), {
+        remove: c.params.value ?? "",
       });
     },
   },
@@ -689,10 +824,15 @@ export const conversationRoutes: Route[] = [
         "",
       );
       const titles = items.map((i) => i.title);
+      const parents = [
+        ...new Set(
+          items.flatMap((i) => (i.parent === undefined ? [] : [i.parent])),
+        ),
+      ];
       const t =
         project === undefined
-          ? await c.stub.conversationTarget({ project: "" }, titles)
-          : await writable(c, { project }, titles);
+          ? await c.stub.conversationTarget({ project: "" }, titles, parents)
+          : await writable(c, { project }, titles, parents);
       if (t === null) {
         if (batch)
           return fail(
@@ -701,6 +841,11 @@ export const conversationRoutes: Route[] = [
           );
         const [one] = items;
         if (one === undefined) return fail(422, "no issue");
+        if (one.state !== undefined || one.parent !== undefined)
+          return fail(
+            422,
+            "state and parent place an issue file, and issue files are turned off in this repository (`issues: []` in .githost/config)",
+          );
         const o = await viaIssues(c, "POST", "/issues", {
           title: one.title,
           body: one.markdown,
@@ -720,7 +865,7 @@ export const conversationRoutes: Route[] = [
         items.map((i) => ({
           name: (n: number) => issuePath(dir, i.title, n),
           content: issueText(i.title, i.markdown, {
-            ...(at.opened === null ? {} : { [at.column]: at.opened }),
+            ...placementFront(i, at),
             assignees: i.assignees,
             labels: i.labels,
           }),

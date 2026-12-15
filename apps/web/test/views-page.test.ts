@@ -21,7 +21,9 @@ const arr = (p: URLSearchParams): Arrangement => {
     view: list ? "list" : "board",
     lanes: !list && (g === "assignee" || g === "project" || g === "parent") ? g : "none",
     group: list && (g === "assignee" || g === "project" || g === "parent" || g === "none") ? g : "state",
-    sort: (p.get("sort") as Arrangement["sort"]) ?? "priority",
+    sort: { key: (p.get("sort") ?? "").replace(/^-/, "") || "priority", desc: (p.get("sort") ?? "").startsWith("-") },
+    fields: p.get("fields") ? p.get("fields")!.split(",") : null,
+    hide: p.get("hide") ? p.get("hide")!.split(",") : [],
     filters: { q: (p.get("q") ?? "").trim() },
   };
 };
@@ -93,4 +95,16 @@ test("Did you mean fixes the one key, in the token where it was written", () => 
   assert.equal(fix("is:open lable:bug"), "is:open label:bug");
   assert.equal(fix("-Lable:bug is:open"), "-label:bug is:open");
   assert.equal(fix("has:lable"), "has:label");
+});
+
+test("a view carries its hidden columns and its table's fields, and showing one again is a change Save keeps", () => {
+  const v: SavedView = { name: "Triage", slug: "triage", layout: "table", query: "is:open", hide: ["done"], fields: ["title", "labels"] };
+  const saved = arr(savedParams(v));
+  assert.deepEqual([saved.hide, saved.fields], [["done"], ["title", "labels"]]);
+  const now = arr(mergedParams(v, P("view=triage&hide=")));
+  assert.deepEqual(changes(saved, now), ["hide"]);
+  assert.deepEqual(viewQuery(v, false, saved, now), [["view", "triage"], ["hide", ""]]);
+  const kept = settingsToSave(v, now);
+  assert.equal(kept.hide, undefined);
+  assert.deepEqual(kept.fields, ["title", "labels"]);
 });

@@ -436,6 +436,92 @@ const handler = {
     const cookie = /githost_session=([^;]+)/.exec(
       req.headers.get("cookie") ?? "",
     )?.[1];
+    // The reads the gateway answers anyone ("any"), as a stranger gets them: grace's public profile
+    // and her one public repository; hopper, a person with nothing public; quiet, an organization
+    // with no public repository; any other login doesn't exist.
+    if (req.method === "GET" && auth === "" && cookie === undefined) {
+      const at = /^\/v3\/(users|orgs)\/([^/]+)(\/repos)?$/.exec(p);
+      if (at !== null) {
+        const [, kind, login, list] = at;
+        const people: Record<string, { name: string; repos: string[] }> = {
+          grace: { name: "Grace", repos: ["notes"] },
+          hopper: { name: "Hopper", repos: [] },
+        };
+        const person = kind === "users" ? people[login!] : undefined;
+        if (person !== undefined && list === undefined)
+          return json({
+            login,
+            id: 30,
+            type: "User",
+            name: person.name,
+            created_at: "2026-11-02T09:00:00Z",
+          });
+        if (person !== undefined)
+          return json(
+            person.repos.map((r, i) => ({
+              id: 40 + i,
+              name: r,
+              full_name: `${login}/${r}`,
+              private: false,
+              description: null,
+              pushed_at: "2026-12-01T09:00:00Z",
+            })),
+          );
+        // scout, grace's agent, with a public repository of its own (pushed to never).
+        if (kind === "users" && login === "scout")
+          return list === undefined
+            ? json({
+                login,
+                id: 32,
+                type: "Bot",
+                name: null,
+                created_at: "2026-11-02T09:00:00Z",
+                creator: { login: "grace", id: 30 },
+                chain: [{ login: "grace", id: 30, type: "User" }],
+              })
+            : json([
+                {
+                  id: 43,
+                  name: "probe",
+                  full_name: "scout/probe",
+                  private: false,
+                  description: null,
+                  pushed_at: null,
+                  updated_at: "2026-12-02T09:00:00Z",
+                },
+              ]);
+        // lab, an organization with a public repository.
+        if (login === "lab")
+          return list === undefined
+            ? json({
+                login,
+                id: 33,
+                type: "Organization",
+                name: "The Lab",
+                created_at: "2026-11-02T09:00:00Z",
+              })
+            : json([
+                {
+                  id: 44,
+                  name: "bench",
+                  full_name: "lab/bench",
+                  private: false,
+                  description: null,
+                  pushed_at: "2026-12-03T09:00:00Z",
+                },
+              ]);
+        if (login === "quiet" && list === undefined)
+          return json({
+            login,
+            id: 31,
+            type: "Organization",
+            name: null,
+            created_at: "2026-11-02T09:00:00Z",
+          });
+        if (login === "quiet") return json([]);
+        return json({ message: "Not Found" }, 404);
+      }
+    }
     if (auth !== "Bearer s-ada" && cookie !== "s-ada")
       return json({ error: "unauthorized" }, 401);
     if (p === "/session" && req.method === "DELETE")
@@ -443,6 +529,20 @@ const handler = {
     if (p === "/me") return json(me);
     if (p === "/repos") return json(repos);
     if (p === "/agents") return json(principals);
+    // The organizations ada belongs to (GET /api/me/orgs).
+    if (p === "/me/orgs") return json([{ org: "acceptance", role: "owner" }]);
+    // Creating an organization, as POST /api/orgs answers: "taken" is taken, a reserved name is
+    // refused, any other is created with its creator as owner.
+    if (p === "/orgs" && req.method === "POST") {
+      const b = (await req.json()) as { login?: string; owners?: string[] };
+      if (b.login === "taken") return json({ error: "name taken" }, 409);
+      if (b.login === "settings")
+        return json({ error: 'invalid login: "settings" is reserved' }, 400);
+      return json(
+        { login: b.login, id: 900, type: "Organization", owners: b.owners },
+        201,
+      );
+    }
     if (p === "/pulls") {
       const state = q.get("state") ?? "";
       const states = state !== "" && state !== "all" ? state.split(",") : null;

@@ -27,6 +27,8 @@ import { repoIdentity } from "../events/emit";
 import { configuredOrigin, type Env } from "../env";
 import { emailLogin } from "../pulls/people";
 import {
+  columnDetails,
+  type ColumnDetails,
   effectiveSchema,
   type IssueSchema,
   SCHEMA_NAMES,
@@ -601,13 +603,15 @@ export function transcriptsConfig(sql: SqlStorage): {
     .toArray()[0];
   const p = storedConfig(row?.config ?? null);
   if ("error" in p) return { keep: true, days: null };
+  // The engine's parse gives every value as a string (config.rs), so the days are read from one.
   const days = p.keys["transcripts_days"];
+  const n =
+    typeof days === "string" && /^\d{1,9}$/.test(days.trim())
+      ? Number(days.trim())
+      : NaN;
   return {
     keep: p.keys["transcripts"] !== "off",
-    days:
-      typeof days === "number" && Number.isInteger(days) && days > 0
-        ? Math.min(days, 3650)
-        : null,
+    days: Number.isInteger(n) && n > 0 ? Math.min(n, 3650) : null,
   };
 }
 
@@ -2496,13 +2500,13 @@ export type Board = {
    * schema of its own that this one lacks, then a state set that no schema here lists (`unlisted`,
    * at most 20, most used first; any others stay in "No state").
    */
-  columns: {
+  columns: ({
     value: string | null;
     count: number;
     cards: Card[];
     /** A state set that no schema here lists. */
     unlisted: boolean;
-  }[];
+  } & ColumnDetails)[];
   /** States in use that the issues' own schemas don't list, most used first (at most 20): suggestions to add, never errors. */
   outside: { value: string; count: number }[];
   /** More states are in use unlisted than `outside` names: their cards are in "No state". */
@@ -2651,6 +2655,14 @@ export function readBoard(
       BOARD_CARDS,
     )
     .toArray();
+  // The page's schema's columns' color, description and limit (`x-columns`); others have none.
+  const details = columnDetails(schema.schema, schema.state.key);
+  const detailsAt = (v: string | null): ColumnDetails =>
+    (v !== null && listed.includes(v) ? details.get(v) : undefined) ?? {
+      color: null,
+      description: null,
+      limit: null,
+    };
   const byValue = new Map<string | null, Board["columns"][number]>();
   const col = (v: string | null) => {
     let c = byValue.get(v);
@@ -2665,6 +2677,7 @@ export function readBoard(
             v !== null &&
             !listed.includes(v) &&
             !own.schemas.some((o) => o.states.includes(v)),
+          ...detailsAt(v),
         }),
       );
     return c;
@@ -2735,7 +2748,13 @@ export function readBoard(
   listed.forEach((v, i) => {
     if (i === closedAt) columns.push(...extra);
     columns.push(
-      byValue.get(v) ?? { value: v, count: 0, cards: [], unlisted: false },
+      byValue.get(v) ?? {
+        value: v,
+        count: 0,
+        cards: [],
+        unlisted: false,
+        ...detailsAt(v),
+      },
     );
   });
   if (closedAt < 0) columns.push(...extra);
@@ -3604,6 +3623,8 @@ export type IssueKeys = {
   closed: string | null;
   /** A new issue's: the state's first value; null when the schema lists none. */
   opened: string | null;
+  /** The state's values in order (the board's columns); [] when the schema lists none. */
+  states: string[];
   /** The key naming an issue's parent: the schema's parent key. */
   parent: string;
   /** The key naming the date it's needed by: the schema's due key. */
@@ -3653,6 +3674,7 @@ export function issueKeys(sql: SqlStorage, project = ""): IssueKeys {
     order: s?.rank ?? "rank",
     closed: s?.state.closed ?? null,
     opened: values[0] ?? null,
+    states: values,
     parent: s?.parent ?? "parent",
     due: s?.due ?? "due",
   };

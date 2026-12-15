@@ -21,11 +21,13 @@ import { agentPath, loginParam, profilePath, repoPath, sessionPath, sessionsPath
 import { fundAgent, goalInput, listRunners, loadBudget, loadSessions, usd, usdExact, goalWords, parseGoal, renewSession, setGoal, startSession, stopSession, wakeSession, type Goal, type Runner } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
-import { loadAccount } from "../../lib/users";
+import { loadAccount, personOf } from "../../lib/users";
 
 const name = loginParam(Astro.params.name);
 const { api, me } = Astro.locals;
 const served = Astro.locals.profileAt;
+// Signed out: the profile as a stranger sees it (pages/-/profile), from the reads that answer anyone.
+if (me === null) return Astro.rewrite(`/-/profile/${name}${Astro.url.search}`);
 const early = served === undefined ? await loadAccount(api, name) : undefined;
 if (early?.type === "User") {
   const tab = Astro.url.searchParams.get("tab");
@@ -159,12 +161,12 @@ const tabs = [
   ...PROFILE_TABS.map((t) => ({ label: t.label, href: tabPath(t.key), icon: t.icon, current: t.key === tab, count: t.key === "repositories" && !everywhere ? (p.repos ?? []).length : null })),
   ...(sess !== null ? [{ label: "Sessions", href: sessionsPath(name), icon: "history" as const, current: tab === "sessions", count: null }] : []),
 ];
-const labels = [...(p.admin ? [{ text: "administrator" }] : []), ...(p.revoked ? [{ text: "revoked", variant: "danger" as const }] : [])];
+const labels = [...(p.admin ? [{ text: "administrator" }] : []), ...(p.revoked ? [{ text: "Revoked", variant: "danger" as const }] : [])];
 const ROLE: Record<string, string> = { reader: "Reads", writer: "Writes", admin: "Administers" };
 const ROLE_NAME: Record<string, string> = { read: "Read", triage: "Triage", write: "Write", maintain: "Maintain", admin: "Admin" };
 const creds = `${tabPath()}#credentials`;
 ---
-<ProfileLayout login={p.name} kind={account?.type ?? p.kind} name={account?.name ?? null} owner={account?.owner && account.owner !== "acceptance" ? account.owner : null} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
+<ProfileLayout login={p.name} kind={account?.type ?? p.kind} name={account?.name ?? null} owner={account?.owner && account.owner !== "acceptance" ? account.owner : null} person={account ? personOf(account) : null} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
   <Fragment slot="facts">
     <dt>Since</dt><dd><Time at={p.createdAt} /></dd>
     <dt>Repositories</dt><dd>{everywhere ? "all" : (p.repos ?? []).length}</dd>
@@ -385,7 +387,7 @@ const creds = `${tabPath()}#credentials`;
     <section aria-labelledby="ledger-h" class="pf-sec ledger-sec">
       <div class="pf-head">
         <h2 id="ledger-h">Budget</h2>
-        <span class="pf-sub">in notional dollars, priced from what its sessions reported</span>
+        <span class="pf-sub">in notional dollars, at list prices</span>
         {canFund && !fundForm && <Button size="sm" variant={budget.exhausted ? "primary" : "default"} href={`${sessionsPath(name, { fund: "1" })}#fund`}>Fund…</Button>}
       </div>
       {fundForm && (
@@ -452,11 +454,15 @@ const creds = `${tabPath()}#credentials`;
   .profile-flash { margin-bottom: var(--space-4); }
   .pf { display: flex; flex-direction: column; gap: var(--space-6); }
   .pf-sec { display: flex; flex-direction: column; gap: var(--space-3); }
-  .pf-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+  /* One line: the title and its control keep their room, and the words between them wrap within
+     theirs; on a phone a long one ("in notional dollars, priced…") would otherwise take a line and
+     push the control to a third, alone at the left. */
+  .pf-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
+  .pf-head > :not(.pf-sub) { flex: none; }
   .pf-head h2 { margin: 0; font-size: var(--text-md); }
   /* The live feed's island has no box, so section-head.css can't see the sheet after the head. */
   .pf-head:has(~ astro-island) { padding-inline: var(--head-inset); }
-  .pf-sub { font-size: var(--text-meta); color: var(--fg-muted); margin-right: auto; }
+  .pf-sub { flex: 1 1 auto; min-width: 0; font-size: var(--text-meta); color: var(--fg-muted); }
   .pf-more { font-size: var(--text-meta); color: var(--fg-muted); }
   /* What it did lately, counted: a strip of figures on one sheet, each with its words under it. */
   /* Across the column, its figures sharing it evenly in one row (a strip narrower than its column

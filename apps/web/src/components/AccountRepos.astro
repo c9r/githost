@@ -1,0 +1,56 @@
+---
+/**
+ * A profile's repositories: a page of them, each with its visibility and when it was last pushed,
+ * and the pages after it. An organization's profile and the profile a stranger sees share it.
+ *
+ * @example <AccountRepos login={o.login} page={repoPage} />
+ */
+import Blankslate from "./Blankslate.astro";
+import Box from "./Box.astro";
+import Count from "./Count.astro";
+import Label from "./Label.astro";
+import Pagination from "./Pagination.astro";
+import Time from "./Time.astro";
+import { repoPath } from "../lib/format";
+import { withParam, type Paged } from "../lib/paging";
+import type { AccountRepo } from "../lib/users";
+
+interface Props {
+  /** Whose repositories: named in the empty state. */
+  login: string;
+  /** The page read, or null when there's none to show. */
+  page: Paged<AccountRepo> | null;
+}
+const { login, page } = Astro.props;
+const repos = page?.items ?? null;
+/** Repository pages route acceptance's repositories by name, the rest by owner/name. */
+const href = (fullName: string, name: string) => repoPath(fullName.startsWith("acceptance/") ? name : fullName);
+---
+<section aria-labelledby="org-repos-h" class="stack-sm">
+  <div class="sec-head"><h2 id="org-repos-h">Repositories {page && page.total.n > 0 && <Count n={page.total} quiet why="Counted to this page: the rest are on the pages after it" />}</h2></div>
+  {!repos?.length ? (
+    <Blankslate icon="repo" title="No repositories you can see">{login} has no repository you can read.</Blankslate>
+  ) : (
+    <Box flush>
+      <ul class="box-rows">
+        {repos.map((r) => (
+          <li class="box-row">
+            <span class="box-row-main">
+              <a href={href(r.fullName, r.name)} class="org-repo">{r.name}</a>
+              {r.description && <span class="muted small org-repo-desc">{r.description}</span>}
+            </span>
+            <span class="box-row-side">
+              <Label size="sm">{r.private ? "Private" : "Public"}</Label>
+              {r.pushedAt && <span class="muted small">Updated <Time at={r.pushedAt} /></span>}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Box>
+  )}
+  {page && <Pagination label="Repository pages" page={page.page} last={page.last} next={page.next} href={(n) => withParam(Astro.url, "page", n, "org-repos-h")} />}
+</section>
+<style>
+  .org-repo { font-weight: var(--fw-medium); }
+  .org-repo-desc { display: block; }
+</style>
