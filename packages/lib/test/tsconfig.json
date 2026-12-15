@@ -15,6 +15,6 @@
     "erasableSyntaxOnly": true
   },
   "include": [".", "../vitest.config.ts"],
-  // Checked by its own config, against the vitest plugin's types.
-  "exclude": ["vitest-globals"]
+  // Each checked by its own config: against the vitest plugin's types, and under the DOM lib.
+  "exclude": ["vitest-globals", "dom"]
 }
