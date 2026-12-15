@@ -1937,6 +1937,24 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toBe(400);
   });
 
+  it("lists an invitee's own pending invitations at the org, and no one else's", async () => {
+    const t = tenantName("org");
+    const mine = await ok(t, "GET", "/reach/invitations", as("stranger"));
+    expect(mine).toEqual({
+      invitations: [
+        expect.objectContaining({
+          inviteId: 1,
+          kind: "org",
+          inviteeId: A.stranger,
+          invitedBy: A.person,
+        }),
+      ],
+    });
+    expect(await ok(t, "GET", "/reach/invitations", as("member"))).toEqual({
+      invitations: [],
+    });
+  });
+
   it("counts the owner's agents' events, for the owner only", async () => {
     const t = tenantName("person");
     await deliver(t, { kind: "repo", id: REPOS.personRepo }, [

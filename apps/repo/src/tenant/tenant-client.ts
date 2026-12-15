@@ -761,21 +761,10 @@ async function listTenantRepoTeams(
   ).json<Reach.RepoTeamsAnswer>();
 }
 
-/** `GET /views/invitations` (the home's principal): invitations received. */
-async function tenantReceivedInvitations(
-  access: Tenant.DomainAccess,
-  ref: Tenant.Ref,
-): Promise<Reach.InvitationsAnswer> {
-  return (
-    await callTenant(access, ref, "GET", "/views/invitations")
-  ).json<Reach.InvitationsAnswer>();
-}
-
 export {
   createTenantTeam as createTeam,
   listTenantTeamMembers as teamMembers,
   listTenantRepoTeams as repoTeams,
-  tenantReceivedInvitations as receivedInvitations,
   acceptTenantInvitation as acceptInvitation,
   admitTenantCi as admitCi,
   chargeTenantCi as chargeCi,
