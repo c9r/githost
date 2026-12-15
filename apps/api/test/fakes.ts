@@ -509,7 +509,69 @@ async function fakeRepo(
     return { status: 200, body: REPO_VIEW };
   if (s.method === "POST" && s.path === "/pulls")
     return { status: 201, body: COLLAB_FIXTURES.anAgentOpensAPull.answer };
+  const issues = fakeIssues(s);
+  if (issues !== undefined) return issues;
   return await fakeLog(s, log);
+}
+
+/** A Repo's issues, comments, reactions, labels and milestones, as the collab fixtures answer. */
+function fakeIssues(s: Sent): Answer | undefined {
+  const issue = COLLAB_FIXTURES.aPersonOpensAnIssue.answer;
+  const body = (s.body ?? {}) as Record<string, unknown>;
+  if (s.method === "POST" && s.path === "/issues")
+    return { status: 201, body: issue };
+  if (/^\/issues\/\d+$/.test(s.path))
+    return {
+      status: 200,
+      body:
+        s.method === "GET"
+          ? issue
+          : { ...issue, state: body["state"] ?? issue.state },
+    };
+  if (s.method === "POST" && /^\/issues\/\d+\/comments$/.test(s.path))
+    return { status: 201, body: COLLAB_FIXTURES.anAgentComments.answer };
+  if (s.method === "POST" && s.path.endsWith("/reactions"))
+    return {
+      status: 201,
+      body: {
+        subject: s.path.includes("/comments/") ? "issue-comment" : "issue",
+        subjectId: 1,
+        account: 101,
+        content: body["content"],
+        at: 1_700_000_000_000,
+      },
+    };
+  if (s.method === "PUT" && s.path.startsWith("/labels/"))
+    return {
+      status: 200,
+      body: {
+        repoId: 501,
+        labelId: 9,
+        name: decodeURIComponent(s.path.slice("/labels/".length)),
+        color: "ededed",
+        description: null,
+        isDefault: false,
+      },
+    };
+  if (s.method === "POST" && s.path === "/milestones")
+    return {
+      status: 201,
+      body: {
+        repoId: 501,
+        number: 1,
+        title: body["title"],
+        description: null,
+        dueOn: null,
+        state: "open",
+        creator: { accountId: 101, ownerId: null },
+        openIssues: 0,
+        closedIssues: 0,
+        createdAt: 0,
+        updatedAt: 0,
+        closedAt: null,
+      },
+    };
+  return undefined;
 }
 
 /** A Repo's `GET /log?format=acceptance` over `log`, already named: S(api, acceptance). */
