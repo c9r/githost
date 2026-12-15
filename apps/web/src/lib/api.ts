@@ -762,6 +762,11 @@ export interface CiRun {
   approved_by?: { login: string } | null;
   approved_at?: string | null;
   /** Ours: no runner has taken this run yet; githost keeps trying. */
+  /** A finished run's re-run that hasn't reached a runner (githost's): queued, or refused and why. */
+  rerun_waiting?: {
+    state: "pending" | "refused" | "failed";
+    error: string | null;
+  } | null;
   waiting_for_runner?: {
     tries: number;
     next_try_at: string | null;

@@ -2,8 +2,9 @@
 // A job: its state, its run, and its log step by step. A finished job's whole log renders on
 // the server; a running job's first live page does, and the JobLog island tails the rest (without
 // JavaScript, reload for more). On repo's CI client (lib/ci/read.ts): the repository (2), the job,
-// then its run (2), and the people the run names (1). Its log isn't served there yet (ci-logs,
-// ci-live): the steps show without their lines.
+// then its run (2), and the people the run names (1); beside them its stored log, a 1 MiB range
+// at a time, at most LOG_RANGES_READ (4). A running job's log isn't tailed (ci-live): it's stored
+// when the job ends.
 import Oid from "../../../../../components/Oid.astro";
 import PageHeader from "../../../../../components/PageHeader.astro";
 import Ref from "../../../../../components/Ref.astro";
@@ -11,10 +12,10 @@ import StateLabel from "../../../../../components/StateLabel.astro";
 import Time from "../../../../../components/Time.astro";
 import JobLog from "../../../../../islands/JobLog";
 import Layout from "../../../../../layouts/Layout.astro";
-import { ciApiPath, ciState, ciWord, commitPath, ms, runPath, settledSteps, took as tookOf, DIDNT_START, repoParam } from "../../../../../lib/format";
+import { bytes, ciApiPath, ciState, ciWord, commitPath, ms, runPath, settledSteps, took as tookOf, DIDNT_START, repoParam } from "../../../../../lib/format";
 import { load } from "../../../../../lib/page";
 import { gap } from "../../../../../lib/gaps";
-import { jobPage } from "../../../../../lib/ci/read";
+import { jobLogRead, jobPage, type JobLogRead } from "../../../../../lib/ci/read";
 import { repoPage } from "../../../../../lib/repo/page";
 
 const name = repoParam(Astro.params);
@@ -23,22 +24,22 @@ const jobId = /^\d+$/.test(id) ? Number(id) : null;
 if (jobId === null) return Astro.rewrite("/404");
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
-const data = await load(Astro, () => jobPage(Astro.locals.services, found.repoId, jobId));
+const data = await load(Astro, () => Promise.all([jobPage(Astro.locals.services, found.repoId, jobId), jobLogRead(Astro.locals.services, found.repoId, jobId)]));
 if (data instanceof Response) return data;
-const { job, run } = data;
+const [{ job, run }, read] = data;
 // A check that isn't a workflow job has no job page.
 if (run === null) return Astro.rewrite("/404");
 const jobTook = tookOf(job.started_at, job.completed_at, job.status === "completed", job.conclusion);
-// No log reads yet: the steps without their lines, and no live tail.
-const log = gap("ci-logs", { text: "", complete: true, next: 0 });
+const stored: Extract<JobLogRead, { state: "stored" }> | null = read.state === "stored" ? read : null;
+const log = { text: stored?.text ?? "", complete: true, next: 0 };
 const st = ciState(job.status, job.conclusion);
 const started = ms(job.started_at);
 // A finished job is finished, even when its log isn't: githost ends a job whose runner went quiet
 // (its log stops where the runner did, and its open step ends with it).
 const done = job.status === "completed";
 // A running job's log isn't tailed yet: its steps show as they stand, reload for more.
-const live = !done && !log.complete && gap("ci-live", false);
-const cut = done && !log.complete && !job.log.expired_at;
+const live = !done && gap<boolean>("ci-live", false);
+const emptyNote = read.state === "expired" ? "Its log has expired." : read.state === "none" ? (done ? "No log was stored for this job." : "Its log is stored when the job ends.") : undefined;
 const steps = settledSteps(job);
 ---
 <Layout title={`${job.name} · ${run.name} #${run.run_number} · ${name}`} repo={{ name, tab: "actions", detail: found.detail, openPulls: found.openPulls }}>
@@ -54,7 +55,7 @@ const steps = settledSteps(job);
         {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
         <div><dt>Commit</dt><dd class="row"><Oid oid={job.head_sha} href={commitPath(name, job.head_sha)} />{job.head_branch && <Ref name={job.head_branch} />}</dd></div>
         {job.needs.length > 0 && <div><dt>After</dt><dd>{job.needs.join(", ")}</dd></div>}
-        <div><dt>Log</dt><dd>{job.log.expired_at ? <span class="muted">expired <Time at={ms(job.log.expired_at)!} /></span> : live ? <span class="muted">still being written</span> : <span class="muted">{gap("ci-logs", "not available yet")}</span>}</dd></div>
+        <div><dt>Log</dt><dd>{job.log.expired_at ? <span class="muted">expired <Time at={ms(job.log.expired_at)!} /></span> : live ? <span class="muted">still being written</span> : <span class="muted">{stored !== null ? gap("ci-log-download", bytes(stored.size)) : read.state === "expired" ? "expired" : done ? "none stored" : "stored when it ends"}</span>}</dd></div>
       </dl>
     </div>
     <section aria-labelledby="log-h" class="stack">
@@ -64,7 +65,7 @@ const steps = settledSteps(job);
           <JobLog client:load api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={false} next={log.next} />
         </>
       ) : (
-        <JobLog api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={true} next={log.next} endNote={cut ? "The log ends early: the runner stopped reporting, and githost ended the job." : gap("ci-logs", "Each step's log isn't available here yet.")} emptyNote={gap("ci-logs", "Its log isn't available yet.")} />
+        <JobLog api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={true} next={log.next} endNote={stored !== null && !stored.complete ? `Showing the first ${bytes(stored.shown)} of its ${bytes(stored.size)} log.` : undefined} emptyNote={emptyNote} />
       )}
     </section>
   </div>
