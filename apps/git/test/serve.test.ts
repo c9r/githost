@@ -296,7 +296,7 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
     expect(res.headers.get("retry-after")).toBe("10");
     expect(res.headers.get("www-authenticate")).toBeNull();
     expect(await res.text()).toMatch(
-      /^Too many anonymous git requests from your address\. Try again in 10 s/,
+      /^This host serves at most 200 anonymous git requests in 10 s from one address\./,
     );
     expect(shed.asked.verify).toEqual([]);
     expect(shed.asked.claims).toEqual([]);

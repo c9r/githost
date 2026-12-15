@@ -281,6 +281,7 @@ export function gitLimiter(mode: Mode): RateLimitResource {
   return {
     binding: "GitLimiter",
     namespaceId: localNamespace(mode, "1003"),
+    // shed.ts GIT_LIMIT, which git's refusal states.
     limit: 200,
     period: 10,
   };
