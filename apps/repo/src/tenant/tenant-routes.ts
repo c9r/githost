@@ -194,6 +194,15 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "reach",
     method: "POST",
+    path: "/reach/teams/expand",
+    accepts: [service(["repo"], "teams")],
+    subrequests: 0,
+    summary:
+      "{slugs ≤16} to {teams: [{slug, teamId, members ≤100, truncated}]}, read live (notify's team mentions, one call per event). 422 too-many-slugs.",
+  },
+  {
+    aspect: "reach",
+    method: "POST",
     path: "/reach/teams",
     accepts: [principal],
     subrequests: 1,
