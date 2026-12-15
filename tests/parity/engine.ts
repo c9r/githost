@@ -247,11 +247,10 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1792",
     check:
       "Expiring a repository's kept tips early (ending the restore window) is for administrators only (403), on a full credential, behind E-10.",
-    system: null,
-    status: "missing",
-    how:
-      UNPORTED +
-      "; kept tips expire only by their natural window (apps/repo/src/refs/refs-actor.ts), so content pushed by mistake (a secret) can't be purged before it ends.",
+    system: "apps/api/src/admin/admin-repos.ts:58",
+    anchor: "const who = await siteAdmin(call);",
+    status: "different",
+    how: "Stronger: a person on their own full credential whom auth says is a site administrator (agents, connectors and every token 403), before the body is read; repo's POST /refs/kept/expire takes only api's kept-expire seal. No repoCtx: a site administrator needs no role on the repository, and an unknown one is 404. apps/api/test/admin.test.ts",
     owner: "plat-pack",
   },
   {
@@ -260,9 +259,10 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1801",
     check:
       "The purge's `before` must be an ISO 8601 time (400) and is clamped to now, so no tip expires ahead of its time.",
-    system: null,
-    status: "missing",
-    how: UNPORTED + ".",
+    system: "apps/api/src/admin/admin-repos.ts:48",
+    anchor: "return Math.min(at, now);",
+    status: "same",
+    how: "",
     owner: "plat-pack",
   },
   // ---- POST /api/admin/pitr: a Durable Object's point-in-time recovery ----
@@ -394,6 +394,7 @@ const ADMIN: readonly Row[] = [
 /** A row of the engine part: main's location is under apps/gateway/src/ unless it names crates/. */
 /** Each helper-built row's anchor (parity.ts Row.anchor), by id: text at or near its system line. */
 const ANCHORS: Readonly<Record<string, string>> = {
+  "E-63": "receive.listed ?? o.used,",
   "E-79": "const COLLECT_GRACE_MS = 15 * 60_000;",
   "E-39": "await c.uploads.own(scope.w, key, up.uploadId, scope.exp);",
   "E-31": 'if ((first !== "packs" && first !== "logs") || route === undefined)',
@@ -794,9 +795,9 @@ const ENGINE: readonly Row[] = [
     "validation",
     "git.ts:692",
     "A pushed pack overlaps when a pack was listed since the engine's check: `known` is every pack the push was sent.",
-    null,
-    "missing",
-    "git-receive.ts:501 passes the answer's `used`, the packs the check relied on (crates/engine/src/main.rs:1718), so in a repository of two or more packs most pushes are flagged duplicates: the cut dropped, clones built by the engine, a repack queued after nearly every push.",
+    "apps/repo/src/git/git-receive.ts:586",
+    "same",
+    "",
     "plat-pack",
     "E5",
   ),
