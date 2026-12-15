@@ -21,7 +21,6 @@ const CEILING: readonly string[] = [
   // platform-lead asked for it back, narrowed to the agents' counts (2026-12-15), owner plat-git.
   // plat-web's, for the Overview and /tree (2026-12-15); asked of platform-lead.
   // The parity record's, one per area (platform-lead, 2026-12-15: a switch condition).
-  "parity-git",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");

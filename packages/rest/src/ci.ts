@@ -10,6 +10,7 @@
 
 import { repoByName, type DirectoryRepo } from "@githost/directory/read";
 import {
+  artifactShape,
   annotationShape,
   checkRunShape,
   checkSuiteList,
@@ -20,6 +21,9 @@ import {
 import type { Shaping } from "@githost/github-shapes/people";
 import type { Account } from "@githost/github-shapes/users";
 import {
+  deleteArtifact as repoDeleteArtifact,
+  getArtifact as repoArtifact,
+  listArtifacts as repoArtifacts,
   commitSuites,
   createCheck,
   createStatus,
@@ -61,6 +65,9 @@ export const BOUNDS = {
   getCheckSuite: 3,
   listCommitCheckSuites: 3,
   getJobLogsLive: 3,
+  listArtifacts: 2,
+  getArtifact: 2,
+  deleteArtifact: 2,
 } as const;
 
 export type { Body } from "./body.ts";
@@ -438,4 +445,83 @@ export async function createCommitStatus(
   const d = await repoNamed(deps, owner, name);
   const x = await createStatus(deps.collab, d.id, oid, create);
   return statusShape(await shapingFor(deps, d, x.creator), x);
+}
+
+/** A path's id (an artifact's, a run's), else 404. */
+function idOf(raw: string): number {
+  if (!/^[1-9]\d{0,15}$/.test(raw)) throw notFound();
+  return Number(raw);
+}
+
+/** GitHub's `per_page` (30, at most 100) and `page` (1). */
+function pagingOf(query: URLSearchParams): { perPage: number; page: number } {
+  const perPage = Number(query.get("per_page") ?? 30);
+  const page = Number(query.get("page") ?? 1);
+  return {
+    perPage: Number.isInteger(perPage)
+      ? Math.min(Math.max(perPage, 1), 100)
+      : 30,
+    page: Number.isInteger(page) && page >= 1 ? page : 1,
+  };
+}
+
+/**
+ * `GET /repos/:owner/:repo/actions/artifacts` and `…/actions/runs/:run_id/artifacts`
+ * (`?name=&per_page=&page=`): ready and expired artifacts, newest first, `{total_count,
+ * artifacts}`. Calls: directory repoByName (1), the Repo's page (1), which decides who reads it
+ * (actions:read; a private repository's artifacts are no stranger's). The page is at most 100.
+ */
+export async function listArtifacts(
+  deps: Deps,
+  owner: string,
+  name: string,
+  runId: string | undefined,
+  query: URLSearchParams,
+) {
+  const run = runId === undefined ? undefined : idOf(runId);
+  const d = await repoNamed(deps, owner, name);
+  const named = query.get("name");
+  const page = await repoArtifacts(deps.collab, d.id, {
+    runId: run,
+    name: named === null || named === "" ? undefined : named,
+    ...pagingOf(query),
+  });
+  const naming = { origin: deps.origin, repo: d };
+  return {
+    total_count: page.total,
+    artifacts: page.artifacts.map((a) => artifactShape(naming, a)),
+  };
+}
+
+/**
+ * `GET /repos/:owner/:repo/actions/artifacts/:artifact_id`: one artifact, ready or expired. Calls:
+ * directory repoByName (1), the Repo's (1; actions:read).
+ */
+export async function getArtifact(
+  deps: Deps,
+  owner: string,
+  name: string,
+  artifactId: string,
+) {
+  const id = idOf(artifactId);
+  const d = await repoNamed(deps, owner, name);
+  return artifactShape(
+    { origin: deps.origin, repo: d },
+    await repoArtifact(deps.collab, d.id, id),
+  );
+}
+
+/**
+ * `DELETE /repos/:owner/:repo/actions/artifacts/:artifact_id`: gone at once, its bytes deleted in
+ * the Repo's queue. Calls: directory repoByName (1), the Repo's delete (1; actions:write).
+ */
+export async function deleteArtifact(
+  deps: Deps,
+  owner: string,
+  name: string,
+  artifactId: string,
+): Promise<void> {
+  const id = idOf(artifactId);
+  const d = await repoNamed(deps, owner, name);
+  await repoDeleteArtifact(deps.collab, d.id, id);
 }
