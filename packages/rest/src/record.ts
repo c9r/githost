@@ -45,6 +45,15 @@ export function authorIds(s: Record_.Summary): number[] {
   for (const a of s.activity) add(a);
   for (const a of s.projectActivity) add(a);
   for (const f of s.forYou) add(f.last);
+  const signed = (x: Record_.Signed | null): void => {
+    if (x !== null && x.author.accountId !== null) ids.push(x.author.accountId);
+  };
+  const d = s.decisions;
+  for (const x of d === null ? [] : [...d.open, ...d.decided]) {
+    signed(x.added);
+    signed(x.decision.decided);
+    signed(x.decision.feedback);
+  }
   return [...new Set(ids)].slice(0, MAX_LOOKUP);
 }
 
@@ -120,6 +129,70 @@ export function recordShape(
     text: f.text,
     last: last(f.last),
   }));
+  const values = (v: string | readonly string[] | undefined) =>
+    v === undefined ? [] : typeof v === "string" ? [v] : [...v];
+  const first = (v: string | readonly string[] | undefined) =>
+    values(v)[0] ?? null;
+  const asker = (x: Record_.Signed | null) =>
+    x === null ? null : { ...who(x.author), at: iso(x.at), pushed_by: null };
+  // The gateway's Decision: who pushed what decided isn't joined here yet (pusher, pushed_by null).
+  const decision = (x: Record_.Decision) => {
+    const value = first(x.front["decided"])?.trim() ?? "";
+    const decided = value === "" ? null : value;
+    const by = x.decision.decided;
+    return {
+      path: x.path,
+      project: x.project,
+      title: x.title,
+      options: values(x.front["options"]),
+      recommend: first(x.front["recommend"]),
+      for: values(x.front["for"]),
+      decided,
+      reported: first(x.front["reported"]) === "true",
+      updated: iso((x.changed ?? x.added)?.at ?? null),
+      decided_by:
+        decided === null || by === null
+          ? null
+          : {
+              sha: by.sha,
+              at: iso(by.at),
+              author: who(by.author),
+              pusher: null,
+            },
+      known: decided === null || x.decision.known,
+      asked_by: asker(x.added),
+      feedback: decided === null ? asker(x.decision.feedback) : null,
+    };
+  };
+  const decisions =
+    s.decisions === null
+      ? null
+      : {
+          open: s.decisions.open.map(decision),
+          open_total: s.decisions.openTotal,
+          for_you: s.decisions.forYou.map(decision),
+          decided: s.decisions.decided.map(decision),
+          decided_more: s.decisions.decidedMore,
+        };
+  // An assigned issue: the index's facts (the gateway's card without its board, talk and family).
+  const issues =
+    s.issues === null
+      ? null
+      : {
+          for_you: s.issues.forYou.map((f) => ({
+            path: f.path,
+            project: f.project,
+            number: f.number,
+            title: f.title,
+            state: f.state,
+            assignees: values(f.front["assignees"]),
+            labels: values(f.front["labels"]),
+            updated: iso((f.changed ?? f.added)?.at ?? null),
+            branch: f.branch,
+            diverged: f.diverged,
+          })),
+          for_you_more: s.issues.forYouMore,
+        };
   if (brief)
     return {
       brief: true,
@@ -137,6 +210,8 @@ export function recordShape(
       projects: s.projects.map(slim),
       projects_total: s.projectsTotal,
       for_you: forYou,
+      issues,
+      decisions,
       page,
     };
   const root = s.project === null || s.project.path === "";
@@ -185,6 +260,8 @@ export function recordShape(
     activity: (root ? s.activity : s.projectActivity).map(activity),
     activity_more: s.activityMore,
     for_you: forYou,
+    decisions,
+    issues,
     page,
   };
 }

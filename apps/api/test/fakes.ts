@@ -626,6 +626,8 @@ const RECORD_SUMMARY = {
   projectsTotal: 0,
   projectActivity: [],
   activityMore: false,
+  decisions: null,
+  issues: null,
 };
 
 /** A Repo object: `GET /` (anyone; the seal's as it came) and the acceptance log. */
