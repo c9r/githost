@@ -427,6 +427,7 @@ describe("the merged reads", () => {
       updatedAt: number,
     ): Ingest.StreamEvent => ({
       type: "review/upsert",
+      added: { mentioned: [], commenter: null },
       seq: number + 1,
       at: updatedAt,
       entry: {
@@ -437,6 +438,8 @@ describe("the merged reads", () => {
         title,
         authorId: A.person,
         involved: [],
+        assignees: [],
+        requested: [],
         updatedAt,
         comments: 0,
         pull: null,
@@ -516,6 +519,7 @@ describe("the merged reads", () => {
       at: number,
     ): Ingest.StreamEvent => ({
       type: "review/upsert",
+      added: { mentioned: [], commenter: null },
       seq: number + 1,
       at,
       entry: {
@@ -526,6 +530,8 @@ describe("the merged reads", () => {
         title: "Pull " + String(number),
         authorId: A.person,
         involved: [],
+        assignees: [],
+        requested: [],
         updatedAt: at,
         comments: 0,
         pull: {
