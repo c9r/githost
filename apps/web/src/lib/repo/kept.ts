@@ -7,6 +7,7 @@
 // Bounds, in subrequests: readDeleted 2 (one page of deleted branches, then the people it names);
 // restoring 1, and 1 more to suggest a free name after "already exists".
 
+import { HttpError } from "@githost/lib/http-error";
 import * as RefsClient from "@githost/repo/refs-client";
 import type { ArchivedRef, ArchivedRefs } from "../api";
 import { keptName, seqOf, type RestoreApi } from "../restore";
@@ -37,27 +38,23 @@ export async function readDeleted(
         : [k.by.accountId, k.by.ownerId],
   );
   const who = await people(s, ids);
-  const items = page.items.map(
-    (k): ArchivedRef => ({
-      name: keptName(k),
-      ref: k.ref,
-      sha: k.oid,
-      archived_at: new Date(k.at).toISOString(),
-      expires_at: new Date(k.expiresAt).toISOString(),
-      archived_by:
-        k.by === null
-          ? null
-          : {
-              login: who(k.by.accountId).login,
-              type: k.kind === "agent" ? "Bot" : "User",
-              agent_owner:
-                k.by.ownerId === null
-                  ? null
-                  : { login: who(k.by.ownerId).login },
-            },
-      reason: k.reason,
-    }),
-  );
+  const items = page.items.map((k): ArchivedRef => ({
+    name: keptName(k),
+    ref: k.ref,
+    sha: k.oid,
+    archived_at: new Date(k.at).toISOString(),
+    expires_at: new Date(k.expiresAt).toISOString(),
+    archived_by:
+      k.by === null
+        ? null
+        : {
+            login: who(k.by.accountId).login,
+            type: k.kind === "agent" ? "Bot" : "User",
+            agent_owner:
+              k.by.ownerId === null ? null : { login: who(k.by.ownerId).login },
+          },
+    reason: k.reason,
+  }));
   return { items, next: page.next };
 }
 
@@ -69,15 +66,32 @@ export function repoRestore(s: Services, repoId: number): RestoreApi {
       // A name not made here is no kept tip: lib/restore.ts says it's gone.
       if (seq === null)
         throw Object.assign(new Error("no such kept tip"), { status: 404 });
-      const r = await onRepo(s, "repo restore kept tip", (a) =>
-        RefsClient.restoreKept(
-          a,
-          repoId,
-          seq,
-          body.ref === undefined ? {} : { ref: body.ref },
-        ),
-      );
-      return { ref: r.ref, sha: r.oid };
+      try {
+        const r = await onRepo(s, "repo restore kept tip", (a) =>
+          RefsClient.restoreKept(
+            a,
+            repoId,
+            seq,
+            body.ref === undefined ? {} : { ref: body.ref },
+          ),
+        );
+        return { ref: r.ref, sha: r.oid };
+      } catch (e) {
+        // Repo refuses a force over a protected branch as a 403 that says "protected"; the gateway
+        // answered it as a 422, which restoreAction words as the protection it is (restore to a
+        // new branch, then propose it), not as a writer's missing access.
+        if (
+          e instanceof HttpError &&
+          e.status === 403 &&
+          e.message.startsWith("protected")
+        )
+          throw new HttpError({
+            status: 422,
+            type: "validation",
+            message: e.message,
+          });
+        throw e;
+      }
     },
     async branchExists(_repo, branch) {
       const tip = await onRepo(s, "repo branch tip", (a) =>
