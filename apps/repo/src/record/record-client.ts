@@ -3,6 +3,8 @@
 import { queryString as query } from "../client-url.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Issues from "../issues/issues.ts";
+import type * as RecordViews from "./record-views.ts";
+import type * as ViewsFile from "./record-views-file.ts";
 import type * as Record_ from "./record.ts";
 
 /** `GET /record`: the root's page, or `project`'s. */
@@ -176,6 +178,35 @@ async function renameBoardColumn(
   ).json<Record_.ColumnsWritten>();
 }
 
+/** `GET /record/views?project=`: the views the project's page shows. */
+async function readViews(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+): Promise<RecordViews.Views> {
+  return (
+    await callRepo(access, repoId, "GET", "/record/views" + query({ project }))
+  ).json<RecordViews.Views>();
+}
+
+/** `POST /record/views?project=`: one change to the project's views, one commit. */
+async function changeViews(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+  change: ViewsFile.ViewOp,
+): Promise<RecordViews.ViewsWritten> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      "/record/views" + query({ project }),
+      change,
+    )
+  ).json<RecordViews.ViewsWritten>();
+}
+
 /** `POST /record/promote`: a checklist item made a child issue; `title` defaults to the item. */
 async function promoteItem(
   access: CollabAccess,
@@ -227,6 +258,8 @@ export {
   commentOnFile,
   editIssueFile,
   promoteItem,
+  readViews,
+  changeViews,
   addBoardColumn,
   renameBoardColumn,
   deleteCommentFile,

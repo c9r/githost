@@ -10,6 +10,8 @@ import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as Record_ from "./record.ts";
 import * as RecordOps from "./record-ops.ts";
+import * as RecordViews from "./record-views.ts";
+import * as ViewsFile from "./record-views-file.ts";
 import * as RecordWrites from "./record-writes.ts";
 import { RECORD_ROUTES } from "./record-routes.ts";
 
@@ -54,6 +56,92 @@ function columnValue(v: unknown, field: string): string {
         " must be at most 64 characters, starting with a letter or digit, then letters, digits, spaces, _ . or -",
     });
   return s;
+}
+
+const VIEW_STRS = ["layout", "query", "group", "sort", "zoom"] as const;
+
+/** A view's settings as sent: layout, query, group, sort, fields, hide, zoom. */
+function viewSettings(
+  v: unknown,
+  field: string,
+): Omit<ViewsFile.SavedView, "slug" | "name"> {
+  const b = Parse.record(v);
+  const layout = Parse.optStr(b["layout"], field + ".layout") ?? "board";
+  if (!(ViewsFile.LAYOUTS as readonly string[]).includes(layout))
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: field + ".layout is board, table or roadmap",
+    });
+  const out: {
+    layout: ViewsFile.Layout;
+    query: string;
+    group?: string;
+    sort?: string;
+    fields?: string[];
+    hide?: string[];
+    zoom?: string;
+  } = {
+    layout: layout as ViewsFile.Layout,
+    query: (Parse.optStr(b["query"], field + ".query") ?? "").slice(0, 1024),
+  };
+  for (const k of VIEW_STRS) {
+    if (k === "layout" || k === "query") continue;
+    const s = Parse.optStr(b[k], field + "." + k);
+    if (s !== undefined && s !== "") out[k] = s.slice(0, 64);
+  }
+  const fields = Parse.optStrs(b["fields"], field + ".fields");
+  if (fields !== undefined) out.fields = fields.slice(0, 50);
+  const hide = Parse.optStrs(b["hide"], field + ".hide");
+  if (hide !== undefined && hide.length > 0) out.hide = hide.slice(0, 50);
+  return out;
+}
+
+/** POST /record/views's body: one change to the views file. */
+function parseViewOp(body: unknown): ViewsFile.ViewOp {
+  const b = Parse.record(body);
+  const op = Parse.str(b["op"], "op");
+  switch (op) {
+    case "save":
+      return {
+        op,
+        name: Parse.str(b["name"], "name"),
+        was: viewSettings(b["was"], "was"),
+        view: viewSettings(b["view"], "view"),
+      };
+    case "add":
+      return {
+        op,
+        view: {
+          ...viewSettings(b["view"], "view"),
+          name: Parse.str(Parse.record(b["view"])["name"], "view.name"),
+        },
+        after: Parse.nullableStr(b["after"], "after") ?? null,
+      };
+    case "rename":
+      return {
+        op,
+        name: Parse.str(b["name"], "name"),
+        to: Parse.str(b["to"], "to"),
+      };
+    case "move": {
+      const by = b["by"];
+      if (by !== -1 && by !== 1)
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: "by is -1 or 1",
+        });
+      return { op, name: Parse.str(b["name"], "name"), by };
+    }
+    case "delete":
+      return { op, name: Parse.str(b["name"], "name") };
+  }
+  throw new HttpError({
+    status: 422,
+    type: "validation",
+    message: "op is save, add, rename, move or delete",
+  });
 }
 
 function oid(v: unknown, field: string): string {
@@ -126,6 +214,10 @@ async function routeRecord(
         ),
       );
     }
+    case "GET /record/views":
+      return json(
+        await RecordViews.readViews(access, reader, projectParam(url)),
+      );
     case "GET /record/similar":
       return json(
         RecordOps.similar(
@@ -215,6 +307,16 @@ async function routeWrite(
         201,
       );
     }
+    case "POST /record/views":
+      return json(
+        await RecordViews.changeViews(
+          access,
+          answer,
+          projectParam(url),
+          parseViewOp(await readBody(request)),
+        ),
+        201,
+      );
     case "POST /record/board/columns": {
       const b = Parse.record(await readBody(request));
       const before = Parse.nullableStr(b["before"], "before") ?? null;

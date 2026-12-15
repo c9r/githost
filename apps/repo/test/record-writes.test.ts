@@ -19,6 +19,8 @@ import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
 import * as RecordText from "../src/record/record-text.ts";
+import * as RecordViews from "../src/record/record-views.ts";
+import * as ViewsFile from "../src/record/record-views-file.ts";
 import * as RecordWrites from "../src/record/record-writes.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
@@ -654,6 +656,75 @@ describe("record: writes", () => {
       );
     });
     expect(status).toBe(422);
+  });
+
+  it("reads and changes a project's saved views, one commit each, refusing a save over someone else's", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const none = await RecordViews.readViews(access, owner(), "");
+      const triage = {
+        layout: "table" as const,
+        query: "is:open label:bug no:assignee",
+      };
+      const add: ViewsFile.ViewOp = {
+        op: "add",
+        view: { name: "Bug triage", ...triage },
+        after: null,
+      };
+      const added = await RecordViews.changeViews(access, owner(), "", add);
+      // What the commit wrote, as the engine will read it next.
+      const written = ViewsFile.writeViews(null, add);
+      if ("refused" in written) throw new Error(written.refused);
+      await keep(fake, added.path, written.text);
+      const read = await RecordViews.readViews(access, owner(), "");
+      // Someone saved it meanwhile: a save from the older read is refused.
+      const stale = await refused(
+        RecordViews.changeViews(access, owner(), "", {
+          op: "save",
+          name: "Bug triage",
+          was: { layout: "board", query: "" },
+          view: { layout: "board", query: "is:open" },
+        }),
+      );
+      const last = await refused(
+        RecordViews.changeViews(access, owner(), "", {
+          op: "delete",
+          name: "Bug triage",
+        }),
+      );
+      return { none, added, read, stale, last };
+    });
+    expect(out.none).toEqual({
+      project: "",
+      source: null,
+      own: "issues/views.yaml",
+      views: [],
+      warnings: [],
+    });
+    expect(out.added).toMatchObject({
+      path: "issues/views.yaml",
+      slug: "bug-triage",
+    });
+    expect(out.read.source).toBe("issues/views.yaml");
+    expect(out.read.views).toEqual([
+      {
+        name: "Bug triage",
+        slug: "bug-triage",
+        layout: "table",
+        query: "is:open label:bug no:assignee",
+      },
+    ]);
+    expect(out.stale).toBe(409);
+    // A project keeps at least one view.
+    expect(out.last).toBe(422);
   });
 
   it("writes a schema's columns in place: YAML keeps its comments, JSON is rewritten", () => {

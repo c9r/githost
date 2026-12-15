@@ -694,6 +694,12 @@ async function deleteComment(
 }
 
 export {
+  branchOf,
+  callerOf,
+  commit,
+  fail,
+  issuesFolder,
+  readFiles,
   createProject,
   openIssue,
   comment,
