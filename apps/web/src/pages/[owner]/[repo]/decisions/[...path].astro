@@ -147,6 +147,13 @@ const at = params.get("at") ?? "";
 const base = /^[0-9a-f]{40,64}$/.test(at) ? at : d.oid;
 const open = decided === undefined;
 const project = d.project;
+// Who hears the answer, said where it's given: an answer reads as the end of it, and others may have
+// built on another one. githost tells the agent that asked, and only of a first answer.
+const asker = d.asked_by?.login?.includes("/") === true ? d.asked_by.login : null; // an agent's login names its owner
+const told =
+  before === "" && asker !== null
+    ? `${asker} is told. If others have built on another answer, tell them.`
+    : "If others have built on another answer, tell them.";
 const folder = path.includes("/") ? `${path.slice(0, path.lastIndexOf("/") + 1)}` : path;
 const asked = handed !== undefined ? [handed] : d.for.length > 0 ? d.for : null;
 const by = d.decided_by;
@@ -198,7 +205,7 @@ const crumbs = [
           <input type="hidden" name="action" value="undo" />
           <input type="hidden" name="answer" value={before} />
           <input type="hidden" name="base" value={base} />
-          <span>Committed as you.</span>
+          <span>Committed as you. {told}</span>
           <Button type="submit" size="sm" icon="history">Undo</Button>
         </form>
       </Flash>
