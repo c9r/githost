@@ -108,6 +108,63 @@ describe("pulls: opening", () => {
   });
 });
 
+describe("pulls: opening by branch name", () => {
+  it("reads this repository's tips when the oids are left out, and refuses what it can't read", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      sql.exec(
+        "INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?), ('refs/heads/named', ?)",
+        A,
+        C,
+      );
+      const asked = (head: Pulls.BranchAsked, base: Pulls.BranchAsked) => () =>
+        PullsOps.openPull(
+          access,
+          agent,
+          { create: { title: "By name", head, base }, mentions: [] },
+          T0,
+        );
+      const pull = asked(
+        { ref: "named", repoId: 1001 },
+        { ref: "main", repoId: 1001 },
+      )();
+      return {
+        head: pull.head.oid,
+        base: pull.base.oid,
+        noBranch: thrown(
+          asked(
+            { ref: "missing", repoId: 1001 },
+            { ref: "main", repoId: 1001 },
+          ),
+        ).message,
+        forkNoOid: thrown(
+          asked({ ref: "named", repoId: 2002 }, { ref: "main", repoId: 1001 }),
+        ).message,
+        moved: thrown(
+          asked(
+            { ref: "named", oid: B, repoId: 1001 },
+            { ref: "main", repoId: 1001 },
+          ),
+        ).status,
+        foreignBase: thrown(
+          asked(
+            { ref: "named", oid: B, repoId: 1001 },
+            { ref: "main", oid: A, repoId: 2002 },
+          ),
+        ).message,
+      };
+    });
+    expect(out.head).toBe(C);
+    expect(out.base).toBe(A);
+    expect(out.noBranch).toBe("head branch missing doesn't exist");
+    expect(out.forkNoOid).toBe(
+      "head.oid is required for a branch of another repository",
+    );
+    expect(out.moved).toBe(409);
+    expect(out.foreignBase).toBe("base must be a branch of this repository");
+  });
+});
+
 describe("pulls: reviews", () => {
   it("decides on approval, waits on a merger, and dismisses the approval when the head moves", async () => {
     const out = await withCollab((access) => {
@@ -182,6 +239,59 @@ describe("pulls: reviews", () => {
     });
     expect(out.waiting).toEqual({ kind: "author", accounts: [AGENT] });
     expect(out.answered).toEqual({ kind: "reviewers", accounts: [OWNER] });
+  });
+
+  it("orders turns in the same millisecond: a reply stamped with the review's clock still hands the turn back", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const at = T0 + 5;
+      const review = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "REQUEST_CHANGES", body: "Add a test." },
+        at,
+      );
+      const waiting = PullsSql.select(access.context.sql, 1001, n)?.waitingOn;
+      const reply = IssuesOps.commentOn(
+        access,
+        agent,
+        { number: n, body: "Done.", mentions: [] },
+        PullsOps.turnAt(access, n, at),
+      );
+      PullsOps.refreshWaiting(access, n);
+      const answered = PullsSql.select(access.context.sql, 1001, n)?.waitingOn;
+      const line = PullsOps.commentOnLine(
+        access,
+        owner,
+        n,
+        { body: "And here.", path: "a.ts", line: 1, side: "RIGHT" },
+        at,
+      );
+      const edited = PullsOps.editLineComment(
+        access,
+        owner,
+        line.commentId,
+        "And here, please.",
+        at,
+      );
+      return {
+        reviewAt: review.submittedAt,
+        replyAt: reply.createdAt,
+        lineAt: line.createdAt,
+        editedAt: edited.updatedAt,
+        waiting,
+        answered,
+        back: PullsSql.select(access.context.sql, 1001, n)?.waitingOn,
+      };
+    });
+    expect(out.reviewAt).toBe(T0 + 5);
+    expect(out.replyAt).toBe(T0 + 6);
+    expect(out.lineAt).toBe(T0 + 7);
+    expect(out.editedAt).toBe(T0 + 8);
+    expect(out.waiting).toEqual({ kind: "author", accounts: [AGENT] });
+    expect(out.answered).toEqual({ kind: "reviewers", accounts: [OWNER] });
+    expect(out.back).toEqual({ kind: "author", accounts: [AGENT] });
   });
 
   it("keeps a pending review to its author and keeps its ids when submitted", async () => {

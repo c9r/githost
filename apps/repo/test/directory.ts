@@ -1,0 +1,51 @@
+// The directory D1 in the test pool: its schema, applied once per test file, and rows a test adds.
+import type { D1Database } from "@cloudflare/workers-types";
+import schema from "../../../packages/directory/migrations/directory/0001-directory.sql";
+
+let applied: Promise<void> | undefined;
+
+/** The schema's statements, without comments: D1 batches them as the migration runner does. */
+function statements(sql: string): string[] {
+  return sql
+    .split("\n")
+    .map((line) => line.replace(/--.*$/, ""))
+    .join("\n")
+    .split(";")
+    .map((s) => s.trim())
+    .filter((s) => s !== "");
+}
+
+/** Apply the directory's schema to `db`, once. */
+function applyDirectory(db: D1Database): Promise<void> {
+  applied ??= (async () => {
+    await db.batch(statements(schema).map((s) => db.prepare(s)));
+  })();
+  return applied;
+}
+
+/** An account and its ready repository, as auth and repo would have written them. */
+async function addRepo(
+  db: D1Database,
+  r: {
+    readonly ownerId: number;
+    readonly owner: string;
+    readonly repoId: number;
+    readonly name: string;
+  },
+): Promise<void> {
+  await applyDirectory(db);
+  await db.batch([
+    db
+      .prepare(
+        "INSERT OR IGNORE INTO accounts (id, login, login_lc, type, created_at) VALUES (?, ?, ?, 'User', 1)",
+      )
+      .bind(r.ownerId, r.owner, r.owner.toLowerCase()),
+    db
+      .prepare(
+        "INSERT INTO repos (id, owner_id, name, name_lc, created_at, state, at) VALUES (?, ?, ?, ?, 1, 'ready', 1)",
+      )
+      .bind(r.repoId, r.ownerId, r.name, r.name.toLowerCase()),
+  ]);
+}
+
+export { addRepo, applyDirectory };

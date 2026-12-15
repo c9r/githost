@@ -11,6 +11,7 @@ import {
   RESTORE_WINDOW_MS,
   sweepVersions,
 } from "@githost/lib/versions";
+import type { SqlStorage } from "@cloudflare/workers-types";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as StoredSql from "../stored/stored-sql.ts";
@@ -22,6 +23,7 @@ import { HttpError } from "@githost/lib/http-error";
 import type * as Repo from "../repo/repo.ts";
 import * as Pulls from "./pulls.ts";
 import * as PullsSql from "./pulls-sql.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
 
 /** Open pulls one branch may head (one per base): a push to it moves each, all in that push. */
 const MAX_TRACKING = 100;
@@ -195,6 +197,53 @@ function waitingOn(
   return { kind: "reviewers", accounts: [...accounts].sort((a, b) => a - b) };
 }
 
+/**
+ * When a turn (a comment, a review, a line comment, a push) happens: the clock, or one past the
+ * pull's latest turn. waitingOn orders turns by `at`, and the clock doesn't move during a request's
+ * synchronous work, so an agent's reply in the same millisecond as the review it answers would tie
+ * with it and leave the pull waiting on its author. Strictly increasing per pull, without a column.
+ */
+function turnAt(
+  access: Repo.ContextAccess,
+  number: number,
+  clock: number,
+): number {
+  const { sql } = access.context;
+  const author = mustIssueRow(access, number).authorId;
+  const latest = Math.max(
+    PullsSql.selectLastSpoke(
+      sql,
+      number,
+      author,
+      true,
+      Number.MAX_SAFE_INTEGER,
+    ),
+    PullsSql.selectLastSpoke(
+      sql,
+      number,
+      author,
+      false,
+      Number.MAX_SAFE_INTEGER,
+    ),
+    IssuesSql.selectLastCommentAt(
+      sql,
+      number,
+      author,
+      true,
+      Number.MAX_SAFE_INTEGER,
+    ),
+    IssuesSql.selectLastCommentAt(
+      sql,
+      number,
+      author,
+      false,
+      Number.MAX_SAFE_INTEGER,
+    ),
+    PullsSql.selectLastPushAt(sql, number, Number.MAX_SAFE_INTEGER),
+  );
+  return Math.max(clock, latest + 1);
+}
+
 /** Store the pull's waiting-on, if it changed. Called by every op that can change it. */
 function refreshWaiting(
   access: Repo.ContextAccess,
@@ -214,6 +263,35 @@ interface PullOpen {
   readonly mentions: readonly Repo.AccountId[];
 }
 
+/**
+ * A branch's tip as POST /pulls names it: this repository's ref read now (409 when a given oid
+ * no longer matches it), or a fork's head, which must carry its oid (it lives in the fork's object).
+ */
+function tipOf(
+  sql: SqlStorage,
+  here: number,
+  asked: Pulls.BranchAsked,
+  side: "head" | "base",
+): Pulls.Branch {
+  const tip =
+    asked.repoId === here
+      ? RefsSql.select(sql, "refs/heads/" + asked.ref)
+      : undefined;
+  if (asked.oid === undefined) {
+    if (asked.repoId !== here)
+      invalid(side + ".oid is required for a branch of another repository");
+    if (tip === undefined)
+      invalid(side + " branch " + asked.ref + " doesn't exist");
+    return { ref: asked.ref, oid: tip.oid, repoId: here };
+  }
+  // An oid given for a branch here is what the caller saw: if a push moved it since, say so
+  // rather than open the pull on a stale tip. (A given oid with no ref here is taken as given,
+  // as before refs shared the object; the push path is what moves it.)
+  if (tip !== undefined && tip.oid !== asked.oid)
+    conflict(side + " " + asked.ref + " moved: it's at " + tip.oid + " now");
+  return { ref: asked.ref, oid: asked.oid, repoId: asked.repoId };
+}
+
 /** POST /pulls: the issue part (its number from the one sequence), the pull, its first revision. */
 function openPull(
   access: Repo.ContextAccess,
@@ -225,26 +303,26 @@ function openPull(
   const { create } = open;
   const title = IssuesOps.checkTitle(create.title);
   const body = IssuesOps.checkBody(create.body ?? "");
-  if (
-    create.head.repoId === context.entity.repoId &&
-    create.head.ref === create.base.ref
-  )
+  const here = context.entity.repoId;
+  if (create.base.repoId !== here)
+    invalid("base must be a branch of this repository");
+  if (create.head.repoId === here && create.head.ref === create.base.ref)
     invalid("head and base are the same branch");
-  if (create.head.oid === create.base.oid)
-    invalid(
-      "no commits between " + create.base.ref + " and " + create.head.ref,
-    );
   return context.storage.transactionSync(() => {
     const { sql } = context;
+    const head = tipOf(sql, here, create.head, "head");
+    const base = tipOf(sql, here, create.base, "base");
+    if (head.oid === base.oid)
+      invalid("no commits between " + base.ref + " and " + head.ref);
     const tracking = PullsSql.selectOpenPullsWithHead(
       sql,
-      create.head.repoId,
-      create.head.ref,
+      head.repoId,
+      head.ref,
       MAX_TRACKING + 1,
     );
     for (const n of tracking)
-      if (PullsSql.selectRow(sql, n)?.baseRef === create.base.ref)
-        invalid("a pull request already exists for " + create.head.ref);
+      if (PullsSql.selectRow(sql, n)?.baseRef === base.ref)
+        invalid("a pull request already exists for " + head.ref);
     if (tracking.length >= MAX_TRACKING)
       invalid(
         "a branch heads at most " +
@@ -267,8 +345,8 @@ function openPull(
     const draft = create.draft ?? false;
     PullsSql.insert(sql, {
       number,
-      head: create.head,
-      base: create.base,
+      head,
+      base,
       draft,
       maintainerCanModify: create.maintainerCanModify ?? false,
       waitingOn: draft
@@ -279,8 +357,8 @@ function openPull(
       sql,
       number,
       1,
-      create.head.oid,
-      create.base.oid,
+      head.oid,
+      base.oid,
       acting.actor,
       now,
     );
@@ -289,7 +367,7 @@ function openPull(
       acting,
       "pulls.opened",
       pullSubject(number),
-      { title, draft, head: create.head.ref, base: create.base.ref },
+      { title, draft, head: head.ref, base: base.ref },
       now,
       open.mentions,
     );
@@ -426,10 +504,11 @@ function moveHead(
   access: Repo.ContextAccess,
   by: Issues.Acting | null,
   move: HeadMove,
-  now: number,
+  clock: number,
 ): void {
   const { context } = access;
   context.storage.transactionSync(() => {
+    const now = turnAt(access, move.number, clock);
     const { sql } = context;
     const row = mustPullRow(access, move.number);
     if (row.headOid === move.head && row.baseOid === move.base) return;
@@ -802,7 +881,7 @@ function submitReview(
   acting: Issues.Acting,
   number: number,
   create: Pulls.ReviewCreate,
-  now: number,
+  clock: number,
 ): Pulls.ReviewVal {
   const comments = create.comments ?? [];
   if (comments.length > Pulls.MAX_REVIEW_COMMENTS)
@@ -812,6 +891,7 @@ function submitReview(
   const body = IssuesOps.checkBody(create.body ?? "");
   const { context } = access;
   return context.storage.transactionSync(() => {
+    const now = turnAt(access, number, clock);
     const { sql } = context;
     const row = mustPullRow(access, number);
     const issue = mustIssueRow(access, number);
@@ -974,10 +1054,11 @@ function submitPending(
   number: number,
   event: Pulls.ReviewVerdict,
   body: string | undefined,
-  now: number,
+  clock: number,
 ): Pulls.ReviewVal {
   const { context } = access;
   return context.storage.transactionSync(() => {
+    const now = turnAt(access, number, clock);
     const { sql } = context;
     const p =
       PullsSql.selectPendingReview(sql, number, acting.actor.accountId) ??
@@ -1145,10 +1226,11 @@ function commentOnLine(
   acting: Issues.Acting,
   number: number,
   comment: Pulls.ReviewCommentCreate,
-  now: number,
+  clock: number,
 ): Pulls.ReviewCommentVal {
   const { context } = access;
   return context.storage.transactionSync(() => {
+    const now = turnAt(access, number, clock);
     const row = mustPullRow(access, number);
     const issue = mustIssueRow(access, number);
     if (issue.locked !== 0 && !IssuesOps.atLeast(acting, "write"))
@@ -1254,7 +1336,13 @@ function editLineComment(
         "edit",
         now,
       );
-      PullsSql.updateReviewCommentBody(context.sql, commentId, text, now);
+      // A line comment stamped ahead of the clock (turnAt) still reads as edited after it.
+      PullsSql.updateReviewCommentBody(
+        context.sql,
+        commentId,
+        text,
+        Math.max(now, row.createdAt + 1),
+      );
       IssuesOps.emit(
         access,
         acting,
@@ -1960,6 +2048,7 @@ export {
   editPull,
   moveHead,
   recordFacts,
+  turnAt,
   markHeadGone,
   recordMerged,
   requestReviewers,

@@ -18,6 +18,7 @@ import {
   accountsPage,
   ownerRepos,
   ownersOfAgents,
+  repoAndLogins,
   repoByName,
   reposByIds,
   tenantsOf,
@@ -85,6 +86,41 @@ void describe("the directory's reads", () => {
     assert.deepEqual(
       [...(await reposByIds(r, [10, 11, 12])).keys()].sort((a, b) => a - b),
       [10, 12],
+    );
+  });
+
+  void it("answers a write's repository and the people and agents it names, in one batch", async () => {
+    const { d1, r } = fresh();
+    seed(d1);
+    d1.db.exec(
+      "INSERT INTO agents (id, owner_id, name, name_lc, retired_at) VALUES " +
+        `(${String(AGENT_IDS + 1)}, 2, 'Scout', 'scout', NULL), (${String(AGENT_IDS + 2)}, 2, 'old', 'old', 5);`,
+    );
+    const names = await repoAndLogins(r, "octocat", "kitten", [
+      "BOB",
+      "octo/scout",
+      "octo/old",
+      "nobody",
+      "bob",
+    ]);
+    assert.ok(names.repo !== undefined);
+    assert.equal(names.repo.id, 10);
+    assert.equal(names.repo.redirected, true);
+    assert.deepEqual([...names.accounts.keys()].sort(), ["bob"]);
+    assert.equal(names.accounts.get("bob")?.id, 4);
+    assert.deepEqual([...names.agents.keys()], ["octo/scout"]);
+    assert.equal(names.agents.get("octo/scout")?.id, AGENT_IDS + 1);
+    const none = await repoAndLogins(r, "octo", "dog", []);
+    assert.equal(none.repo, undefined, "pending");
+    assert.equal(none.accounts.size + none.agents.size, 0);
+    await assert.rejects(
+      repoAndLogins(
+        r,
+        "octo",
+        "cat",
+        Array.from({ length: 101 }, (_, i) => "u" + String(i)),
+      ),
+      TooMany,
     );
   });
 

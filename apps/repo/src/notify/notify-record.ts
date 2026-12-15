@@ -34,14 +34,14 @@ function namedOf(event: Events.Val): number | null {
 
 /** Notify each recipient of `event` through `outbox`; nothing for a type that notifies no one. */
 function record(
-  access: Repo.ContextAccess,
+  context: Pick<Repo.Context, "sql" | "entity">,
   event: Events.Val,
   outbox: Notify.Outbox,
 ): void {
   if (!NotifyRecipients.notifies(event.type)) return;
   const number = itemNumber(event);
   if (number === null) return;
-  const { sql, entity } = access.context;
+  const { sql, entity } = context;
   const row = IssuesSql.selectRow(sql, number);
   if (row === undefined) return;
   const recipients = NotifyRecipients.recipients({

@@ -35,7 +35,7 @@ function recordAll(
 ): { readonly type: string; readonly puts: readonly Put[] }[] {
   return EventsSql.selectAfter(access.context.sql, after, 100).map((event) => {
     const puts: Put[] = [];
-    NotifyRecord.record(access, event, {
+    NotifyRecord.record(access.context, event, {
       put: (dest, item) => puts.push({ dest, item }),
     });
     return { type: event.type, puts };

@@ -16,6 +16,7 @@ import * as IssuesSql from "../../src/issues/issues-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as StoredSql from "../../src/stored/stored-sql.ts";
 import * as PullsSql from "../../src/pulls/pulls-sql.ts";
+import * as RefsSql from "../../src/refs/refs-sql.ts";
 import * as ReplicationSql from "../../src/replication/replication-sql.ts";
 import * as RepoSql from "../../src/repo/repo-sql.ts";
 import type { Role } from "../../src/repo/actions.ts";
@@ -64,6 +65,9 @@ const ports: Repo.Ports = {
     deliver: () => Promise.reject(new Error("collab ops never deliver")),
     unlist: () => Promise.reject(new Error("collab ops never unlist")),
   },
+  inbox: {
+    deliver: () => Promise.reject(new Error("collab ops never deliver")),
+  },
   directory: {
     markDeleting: () => Promise.reject(new Error("unused")),
     release: () => Promise.reject(new Error("unused")),
@@ -90,6 +94,7 @@ async function withCollab<T>(
         ...IssuesSql.migrations,
         ...PullsSql.migrations,
         ...StoredSql.migrations,
+        ...RefsSql.migrations,
         ...RepoSql.migrations,
         ...ReplicationSql.migrations,
       ]);
