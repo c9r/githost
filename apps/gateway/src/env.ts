@@ -99,6 +99,17 @@ export interface Env {
   JOB_TOKEN_KEYS?: string;
   /** Secret: keys CI secrets are stored under, JSON [{kid, key (base64, ≥ 32 bytes)}]; the first encrypts (src/ci/at-rest.ts). */
   CI_SECRETS_KEYS?: string;
+  /**
+   * R2's S3 API, so import parts go straight to the bucket by presigned URL (src/presign.ts):
+   * the account's endpoint (https://<account>.r2.cloudflarestorage.com), the packs bucket's
+   * name, and an API token's S3 credentials, as secrets. Unset: parts come through the Worker.
+   */
+  R2_S3_ENDPOINT?: string;
+  R2_BUCKET?: string;
+  /** Secret: see R2_S3_ENDPOINT. */
+  R2_ACCESS_KEY_ID?: string;
+  /** Secret: see R2_S3_ENDPOINT. */
+  R2_SECRET_ACCESS_KEY?: string;
   /** The web UI Worker (apps/web). Optional so the gateway runs without it. */
   WebService?: Fetcher;
   /** Rate limits: anonymous callers per IP (the Workers rate-limiting binding; accounts/ratelimit.ts). Required: without it, anonymous callers are refused (auth/client.ts withinAnonLimit). */

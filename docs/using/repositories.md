@@ -73,16 +73,24 @@ shows `error: RPC failed; HTTP 413`.
 ## Imports
 
 A repository's history can also arrive as an **import**: a git bundle (or a pack) of any size,
-uploaded in parts: `POST` an import, `PUT` each part, then `complete` it. An import
+uploaded in parts: `POST` an import, `PUT` each part, then `complete` it. Where the host has
+set it up (`direct`), each part goes straight to storage at a URL githost signs for it. An import
 goes through the same checks, rules and log as a push, and is credited to you:
 
 ```sh
 git bundle create repo.bundle main                     # refs/heads/main, with its history
 API=$GITHOST/api/repos/<repo>/imports; AUTH="authorization: Bearer $TOKEN"
-read ID SIZE < <(curl -sf -X POST -H "$AUTH" $API | jq -r '"\(.id) \(.partSize)"')
+read ID SIZE DIRECT < <(curl -sf -X POST -H "$AUTH" $API | jq -r '"\(.id) \(.partSize) \(.direct)"')
 split -b "$SIZE" -d -a 4 repo.bundle part.             # parts of at most partSize (64 MiB)
 n=0; for f in part.*; do n=$((n+1))
-  curl -sf -X PUT -H "$AUTH" --data-binary @"$f" $API/$ID/parts/$n
+  if [ "$DIRECT" = true ]; then                        # straight to storage; the ETag is the etag
+    URL=$(curl -sf -H "$AUTH" $API/$ID/parts/$n | jq -r .url)
+    ETAG=$(curl -sf -X PUT --data-binary @"$f" -o /dev/null -D - "$URL" |
+      tr -d '\r' | sed -n 's/^[Ee][Tt][Aa][Gg]: *//p')
+    jq -n --argjson n $n --arg e "$ETAG" '{partNumber: $n, etag: $e}'
+  else                                                 # through githost
+    curl -sf -X PUT -H "$AUTH" --data-binary @"$f" $API/$ID/parts/$n
+  fi
 done | jq -s '{parts: .}' > parts.json                  # [{partNumber, etag}, …]
 curl -sf -X POST -H "$AUTH" -H 'content-type: application/json' -d @parts.json $API/$ID/complete
 ```
