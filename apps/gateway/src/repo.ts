@@ -2302,6 +2302,11 @@ export class Repo extends CountedDurableObject<Env> {
     await retain(this.ctx.storage, "tree_mirror", Date.now(), (t) =>
       this.mirrorPass(t),
     );
+    // Kept tips past the restore window (archiveExpiryPage, local SQL only). Before the packs step,
+    // so a scan in this turn already walks without them, rather than a day later.
+    await retain(this.ctx.storage, "archive_expiry", Date.now(), (t) =>
+      this.archiveExpiryPage(t),
+    );
     // One call for packs a turn: a repack, else a reclaim step, else a page of the orphan sweep
     // (CEILINGS.Repo). One pass, so a failed repack doesn't spend a second call this turn.
     await pass("packs", async () => {
@@ -2314,9 +2319,6 @@ export class Repo extends CountedDurableObject<Env> {
     await pass("ci charges", () => this.flushCiCharges());
     await pass("exports", () => exp.expireExportState(this.sql, Date.now()));
     await pass("retention", () => this.retention(Date.now()));
-    await retain(this.ctx.storage, "archive_expiry", Date.now(), (t) =>
-      this.archiveExpiryPage(t),
-    );
     if (failed.length > 0) await this.alarmBy(Date.now() + ALARM_RETRY_MS);
     // A record compute due later (or due now, armed meanwhile) keeps the alarm set for its turn.
     const recordNext = this.passDue("record");
