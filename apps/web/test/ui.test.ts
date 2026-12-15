@@ -499,6 +499,27 @@ void describe("server rendering", () => {
     assert.match(closed, /merged/);
   });
 
+  void test("Issues lists repo's issues, filtered by a label or a person the directory names", async () => {
+    const get = async (q: string) =>
+      (
+        await fetch(`${base}/acceptance/atlas/issues${q}`, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).text();
+    const open = await get("");
+    assert.match(open, /href="\/acceptance\/atlas\/issues\/5"/);
+    assert.doesNotMatch(open, /href="\/acceptance\/atlas\/issues\/4"/);
+    // The label menu lists repo's labels, and the milestone menu its milestones.
+    assert.match(open, /v1\.0/);
+    assert.match(open, /label=docs/);
+    const closed = await get("?state=closed");
+    assert.match(closed, /href="\/acceptance\/atlas\/issues\/4"/);
+    const byAgent = await get("?assignee=ada%2Fbuilder-1");
+    assert.match(byAgent, /href="\/acceptance\/atlas\/issues\/5"/);
+    const byNoOne = await get("?assignee=nobody-here");
+    assert.doesNotMatch(byNoOne, /href="\/acceptance\/atlas\/issues\/5"/);
+  });
+
   void test("a ref picker past its first 100 branches says so, and links them all", async () => {
     const page = await (
       await fetch(

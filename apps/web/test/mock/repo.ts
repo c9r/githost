@@ -347,14 +347,14 @@ const issue = (
   title: string,
   author: number,
   o: {
-    state?: "open" | "closed";
-    labels?: unknown[];
-    assignees?: number[];
-    comments?: number;
-    isPull?: boolean;
-    at?: number;
-    closedAt?: number | null;
-    mergedAt?: number | null;
+    state?: "open" | "closed" | undefined;
+    labels?: unknown[] | undefined;
+    assignees?: number[] | undefined;
+    comments?: number | undefined;
+    isPull?: boolean | undefined;
+    at?: number | undefined;
+    closedAt?: number | null | undefined;
+    mergedAt?: number | null | undefined;
   } = {},
 ) => ({
   repoId: 7,
@@ -448,11 +448,49 @@ const pulls = [
     labels: [DOCS],
     at: now - 3 * H,
   }),
-  pull(1, "Initial parser", ADA, { head: "parser", merged: true, at: now - 48 * H }),
+  pull(1, "Initial parser", ADA, {
+    head: "parser",
+    merged: true,
+    at: now - 48 * H,
+  }),
+];
+
+const issues = [
+  issue(5, "Empty input crashes parse()", ADA, {
+    labels: [BUG],
+    assignees: [BUILDER],
+    comments: 2,
+    at: now - 2 * H,
+  }),
+  issue(4, "Header row detection", BUILDER, {
+    state: "closed",
+    at: now - 30 * H,
+    closedAt: now - 30 * H,
+  }),
+];
+const milestones = [
+  {
+    repoId: 7,
+    number: 1,
+    title: "v1.0",
+    description: null,
+    dueOn: null,
+    state: "open",
+    creator: { accountId: ADA, ownerId: null },
+    openIssues: 1,
+    closedIssues: 0,
+    createdAt: now - 72 * H,
+    updatedAt: now - 72 * H,
+    closedAt: null,
+  },
 ];
 
 /** A list's page with both states' counts, as GET /issues and GET /pulls answer. */
-function listed<T>(all: T[], state: (x: T) => string, asked: string | null): Response {
+function listed<T>(
+  all: T[],
+  state: (x: T) => string,
+  asked: string | null,
+): Response {
   const counts = {
     open: all.filter((x) => state(x) === "open").length,
     closed: all.filter((x) => state(x) === "closed").length,
@@ -462,9 +500,50 @@ function listed<T>(all: T[], state: (x: T) => string, asked: string | null): Res
   return json({ items, next: null, counts });
 }
 
+/** empty-repo's object: its view, and empty lists. */
+function emptyRepo(request: Request): Response {
+  if (request.headers.get("authorization") === null)
+    return json({ type: "not-found", message: "Not Found" }, 404);
+  const url = new URL(request.url);
+  if (url.pathname === "/")
+    return json({
+      repo: {
+        repoId: 8,
+        ownerId: 1,
+        tenantId: 1,
+        name: "empty-repo",
+        description: null,
+        homepage: null,
+        visibility: "private",
+        defaultBranch: "main",
+        state: "live",
+        generation: 0,
+        parentId: null,
+        settings: {},
+        version: "1",
+        createdAt: now - 72 * H,
+        updatedAt: now - 72 * H,
+        pushedAt: null,
+      },
+      permission: "admin",
+      empty: true,
+      protectedRefs: [],
+      openPulls: 0,
+    });
+  if (url.pathname === "/issues" || url.pathname === "/pulls")
+    return json({ items: [], next: null, counts: { open: 0, closed: 0 } });
+  return json({ items: [], next: null });
+}
+
 /** The repository's object: its view and its refs, to a caller with a seal. */
 export class RepoDomain {
+  /** Which repository this object is: `r7` is atlas, `r8` empty-repo (no refs, no collab). */
+  readonly empty: boolean;
+  constructor(ctx: { id: { name?: string | undefined } }) {
+    this.empty = ctx.id.name === "r8";
+  }
   fetch(request: Request): Response {
+    if (this.empty) return emptyRepo(request);
     if (request.headers.get("authorization") === null)
       return json({ type: "not-found", message: "Not Found" }, 404);
     const url = new URL(request.url);
@@ -538,6 +617,22 @@ export class RepoDomain {
           : [],
       });
     }
+    if (url.pathname === "/issues") {
+      // Filtered by label and assignee as repo filters them; the rest of the query is ignored here.
+      const lbl = url.searchParams.get("labels");
+      const who = url.searchParams.get("assignee");
+      const shown = issues.filter(
+        (i) =>
+          (lbl === null ||
+            i.labels.some((l) => (l as { name: string }).name === lbl)) &&
+          (who === null || i.assignees.includes(Number(who))),
+      );
+      return listed(shown, (i) => i.state, url.searchParams.get("state"));
+    }
+    if (url.pathname === "/labels")
+      return json({ items: [BUG, DOCS], next: null });
+    if (url.pathname === "/milestones")
+      return json({ items: milestones, next: null });
     if (url.pathname === "/pulls")
       return listed(pulls, (p) => p.issue.state, url.searchParams.get("state"));
     if (url.pathname === "/refs") {

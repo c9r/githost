@@ -152,8 +152,7 @@ export function pullOf(p: Pulls.Stored, who: People): Pull {
     base: { ref: p.base.ref.replace(/^refs\/heads\//, ""), sha: p.base.oid },
     draft: p.draft,
     merged: p.merged !== null,
-    mergeable:
-      p.mergeable === "unknown" ? null : p.mergeable === "clean",
+    mergeable: p.mergeable === "unknown" ? null : p.mergeable === "clean",
     mergeable_state: mergeableStateOf(p),
     checks: gap("commit-checks", null),
     merged_at: p.merged === null ? null : iso(p.merged.at),
