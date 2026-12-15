@@ -116,8 +116,10 @@ interface ReceivedAnswer {
 }
 
 /**
- * `GET /views/repos`: an agent's repositories, at its home. The chain that caps them, and that says
- * who may read, is the home's own record of it (account/chain), never the caller's.
+ * `GET /views/repos`: an agent's repositories, or the Tenant's person's, at their home. An agent's
+ * chain, which caps them and says who may read, is the home's own record of it (account/chain),
+ * never the caller's. A person's are for anyone signed in, filtered to what the viewer can see.
+ * Neither lists what an org's membership reaches: that's the org's page.
  */
 interface AgentReposQuery {
   readonly accountId: number;
