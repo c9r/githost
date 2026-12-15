@@ -257,6 +257,14 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
     expect(shed.asked.verify).toEqual([]);
   });
 
+  it("a shed anonymous request is challenged, so git sends the credentials it holds", async () => {
+    const shed = world({ admit: false });
+    const res = await serveGit(new Request(URL_REFS), shed.deps, "r");
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toContain("Basic");
+    expect(shed.asked.verify).toEqual([]);
+  });
+
   it("a credential that verified isn't charged to the IP again, nor verified again", async () => {
     const { deps, asked } = world({});
     for (let i = 0; i < 3; i++)
