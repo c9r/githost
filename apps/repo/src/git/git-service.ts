@@ -169,9 +169,6 @@ async function postFetch(
   ]);
 }
 
-/** A push's body is at most this (git's own cap): what's reserved when its length isn't declared. */
-const MAX_PUSH_BYTES = 100 * 1024 * 1024;
-
 /**
  * `POST /git/receive`: RepoDomain opens the receive and grants the push; the engine checks and
  * stores the pack, piped from git; RepoDomain commits what it answered. The answer is one line, a
@@ -183,7 +180,6 @@ async function postReceive(
 ): Promise<Response> {
   const { env, request } = routing;
   const anonymous = await gitClaim(env, request, true);
-  const declared = Number(request.headers.get("Content-Length"));
   const { head: raw, rest } = await readFrame(request.body);
   const head = parseReceiveHead(raw);
   const repoId = await resolve(env, head.repo);
@@ -225,10 +221,7 @@ async function postReceive(
     await call("start", {
       commands: head.commands,
       atomic,
-      bytes:
-        Number.isSafeInteger(declared) && declared > 0
-          ? Math.min(declared, MAX_PUSH_BYTES)
-          : MAX_PUSH_BYTES,
+      declared: head.declared,
     })
   ).json<ReceiveStarted>();
   if ("refused" in started) return answer([line(started)]);

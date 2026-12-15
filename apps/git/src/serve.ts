@@ -292,14 +292,19 @@ export async function serveGit(
 
   // receive-pack. A push over the request cap is refused as soon as it's known to be: at once
   // when it declares its length, else when the count passes the cap, whatever hop reads it then.
-  if (Number(req.headers.get("content-length") ?? 0) > MAX_PUSH_BODY) {
+  const length = Number(req.headers.get("content-length") ?? 0);
+  if (length > MAX_PUSH_BODY) {
     await req.body?.cancel();
     return pushTooLarge();
   }
   const counted = countedBody(req);
   let push;
   try {
-    push = await readReceive(route.repo, new Framed(counted.body));
+    push = await readReceive(
+      route.repo,
+      new Framed(counted.body),
+      Number.isSafeInteger(length) && length > 0 ? length : null,
+    );
   } catch (e) {
     if (counted.over()) return pushTooLarge();
     if (e instanceof WireError) return text(400, `bad request: ${e.message}`);

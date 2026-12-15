@@ -7,8 +7,13 @@ import type {
 } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 
-/** The largest head repo reads (git refuses to send one larger). */
-const MAX_HEAD_BYTES = 1 << 20;
+/**
+ * The largest head repo reads. git caps a push's command list at 1 MiB of pkt-lines
+ * (apps/git/src/protocol.ts MAX_RECEIVE_HEAD); as JSON the same commands run about a fifth larger
+ * (each `{"ref":…,"old":…,"new":…}`), so twice that leaves room for the options too. A head git
+ * accepted is never refused here as a contract error (rev-git).
+ */
+const MAX_HEAD_BYTES = 2 << 20;
 
 const contract = (message: string): never => {
   throw new HttpError({ status: 400, type: "contract", message });

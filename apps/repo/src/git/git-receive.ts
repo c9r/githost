@@ -67,6 +67,53 @@ const REVIEWS_NOT_YET =
   "refs/for/* reviews aren't served by this host yet; push a branch and open a pull request";
 
 const PUSH_AGAIN = "push again";
+/** A push past its window: pushing the same again on the same link would fail the same way. */
+const TOOK_TOO_LONG =
+  "githost: this push took longer than its upload window; on a slow connection, push less at a time (an older commit of the branch first, then the rest)";
+
+/**
+ * Most ref updates one push (or import) applies. CPU sets it: the DO applies every update in one
+ * transaction (two events, pull tracking, auto-merge each), and 9,000 took 9–18 s of a 30 s CPU
+ * limit (crates/engine MAX_REF_UPDATES, the gateway's). git's 1 MiB command list holds about 10k,
+ * so repo refuses past it before checking any.
+ */
+const MAX_REF_UPDATES = 5_000;
+const TOO_MANY_UPDATES = `this host accepts at most ${String(MAX_REF_UPDATES)} ref updates in one push`;
+
+/** A push's body is at most this (git's MAX_PUSH_BODY). */
+const MAX_PUSH_BYTES = 100 * 1024 * 1024;
+/**
+ * Reserved for a push whose client sent its body chunked (git does past http.postBuffer, 1 MiB):
+ * its size is unknown until stored, and the settle charges what it stored. The reservation is a
+ * guard on the quota, not the charge, so it needn't be the cap: reserving the cap refused small
+ * pushes near the quota and let few pushes run at once (rev-git).
+ */
+const UNDECLARED_PUSH_BYTES = 16 * 1024 * 1024;
+/**
+ * The slowest uplink a push's window is sized for (256 kbit/s): its receive and grant last as long
+ * as its body takes at this rate, and never less than REQUEST_GRANT_MS. A chunked push is sized as
+ * the cap, since it may be.
+ */
+const SLOW_UPLINK_BYTES_PER_S = 32 * 1024;
+
+/** What a push reserves at the Tenant: its declared length up to the cap, or the undeclared guess. */
+function pushReservation(declared: number | null): number {
+  return declared === null || declared === 0
+    ? UNDECLARED_PUSH_BYTES
+    : Math.min(declared, MAX_PUSH_BYTES);
+}
+
+/** How long a push's receive and grant last: its body at the slow uplink's rate, at least 10 min. */
+function pushWindowMs(declared: number | null): number {
+  const bound =
+    declared === null || declared === 0
+      ? MAX_PUSH_BYTES
+      : Math.min(declared, MAX_PUSH_BYTES);
+  return Math.max(
+    REQUEST_GRANT_MS,
+    Math.ceil(bound / SLOW_UPLINK_BYTES_PER_S) * 1000,
+  );
+}
 const HEADS = "refs/heads/";
 
 /** The Tenant's role, asked once per request however many refs can() checks. */
@@ -135,6 +182,16 @@ async function startReceive(
     if (refusal === undefined) throw error;
     return refusal;
   }
+  // Before any ref is checked: each check is work the cap exists to bound.
+  if (req.commands.length > MAX_REF_UPDATES)
+    return {
+      report: refusedAll(
+        req.commands,
+        [],
+        "too many ref updates",
+        TOO_MANY_UPDATES,
+      ),
+    };
   const refused: RefReport[] = [];
   const allowed: EngineCommand[] = [];
   const bypass: string[] = [];
@@ -161,7 +218,7 @@ async function startReceive(
   const repo = context.entity;
   const held = await context.ports.tenant.reserve(repo.tenantId, {
     repoId: repo.repoId,
-    bytes: req.bytes,
+    bytes: pushReservation(req.declared),
     use: "push",
   });
   if (!held.ok) return { refused: "forbidden", message: held.message };
@@ -170,7 +227,8 @@ async function startReceive(
   const id = crypto.randomUUID();
   const prefix = storageKey(repo.repoId);
   const key = `${prefix}/${String(now)}-${crypto.randomUUID()}.pack`;
-  const exp = now + REQUEST_GRANT_MS;
+  const windowMs = pushWindowMs(req.declared);
+  const exp = now + windowMs;
   const packs = context.storage.transactionSync(() => {
     PacksSql.insertReceive(context.sql, {
       id,
@@ -201,6 +259,7 @@ async function startReceive(
     write: prefix,
     scope,
     rid: crypto.randomUUID(),
+    ttlMs: windowMs,
   });
   const headRef = "refs/heads/" + context.entity.defaultBranch;
   const headOid = RefsSql.select(context.sql, headRef)?.oid;
@@ -248,12 +307,7 @@ function applyReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
     const receive = PacksSql.takeReceive(sql, req.id);
     // Gone: the expiry ran first, and released it.
     if (receive === undefined)
-      return refusedAll(
-        req.commands,
-        req.refused,
-        PUSH_AGAIN,
-        "githost: this push took too long; push again",
-      );
+      return refusedAll(req.commands, req.refused, PUSH_AGAIN, TOOK_TOO_LONG);
     const end = (
       reason: string,
       rest: string,
@@ -269,11 +323,7 @@ function applyReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
       );
     };
     if (now > receive.exp)
-      return end(
-        "receive expired",
-        PUSH_AGAIN,
-        "githost: this push took too long; push again",
-      );
+      return end("receive expired", PUSH_AGAIN, TOOK_TOO_LONG);
     const o = req.outcome;
     if (o.kind === "too-large")
       return end("engine class too small", PUSH_AGAIN, o.error);
@@ -461,9 +511,16 @@ const RECEIVE_HEADER = "x-githost-receive";
 export {
   applyReceive,
   commitReceive,
+  MAX_PUSH_BYTES,
+  MAX_REF_UPDATES,
+  pushReservation,
+  pushWindowMs,
   RECEIVE_HEADER,
   refCheck,
   REVIEWS_NOT_YET,
   roleOnce,
   startReceive,
+  TOO_MANY_UPDATES,
+  TOOK_TOO_LONG,
+  UNDECLARED_PUSH_BYTES,
 };
