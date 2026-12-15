@@ -8,6 +8,7 @@
 // begin its own: a second `start()` throws "start() cannot be called on a container that is
 // already running", which the push answered as a 502.
 import type { ContainerStartupOptions } from "@cloudflare/workers-types";
+import { HttpError } from "@githost/lib/http-error";
 
 /** What a start uses of a Container: workers-types' `Container` has all of it. */
 export interface Startable<Egress> {
@@ -98,5 +99,30 @@ export class StartOnce {
   forget(): void {
     this.#starting = null;
     this.#up = false;
+  }
+}
+
+/** How long a caller is asked to wait after a refused start, in seconds (main's). */
+export const NOT_STARTED_RETRY_S = 5;
+
+/**
+ * `starts.ready`, or the 503 a refused start answers, with Retry-After: the account's Containers are
+ * all in use, or this one never became healthy. Never a bare 500 (main's readyOrRefused;
+ * rev-engine's E-48): a caller retries it, and repo hands git's client the same.
+ */
+export async function readyOrRefused<Egress>(
+  starts: StartOnce,
+  c: Startable<Egress>,
+  plan: StartPlan<Egress>,
+): Promise<void> {
+  try {
+    await starts.ready(c, plan);
+  } catch (e) {
+    throw new HttpError({
+      status: 503,
+      type: "not-started",
+      message: `${plan.name}: the container couldn't start (${e instanceof Error ? e.message : String(e)}). Try again shortly.`,
+      retryAfter: NOT_STARTED_RETRY_S,
+    });
   }
 }
