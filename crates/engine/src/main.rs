@@ -482,7 +482,8 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
         },
         "rewrite" => match reclaim::rewrite(cfg, &repo, &body) {
-            Ok(v) => respond_json(req, 200, &v),
+            Ok(Some(v)) => respond_json(req, 200, &v),
+            Ok(None) => respond_json(req, 202, &serde_json::json!({"running": true})),
             Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
         },
         "repack" => match repack(cfg, &repo, &body) {
