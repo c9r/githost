@@ -115,6 +115,36 @@ export const GAPS = {
       "the Issues list's milestone menu, searched, finds every open milestone but only the first 100 closed ones",
     closes: "collab-port (a state filter on repo's /milestones?q=)",
   },
+  "ci-logs": {
+    missing: "a job's log, stored or live, and its step-by-step output",
+    meanwhile:
+      "a job's page shows its steps and their states, without their log lines",
+    closes: "plat-actors (CI log reads on repo's CI client)",
+  },
+  "ci-run-actor": {
+    missing: "runs filtered by who started them",
+    meanwhile:
+      "the Actions tab filters by workflow, status and branch, with no Actor field",
+    closes: "plat-actors (an actor filter on GET /ci/runs)",
+  },
+  "ci-run-count": {
+    missing: "how many runs match, a total repo keeps rather than counts",
+    meanwhile:
+      "the Actions tab's runs, and a run's jobs past 100, have no count, and page by Newest and Older",
+    closes: "plat-actors (run and job totals on GET /ci/runs and a run's jobs)",
+  },
+  "ci-control": {
+    missing: "re-running, canceling and approving a run",
+    meanwhile:
+      "a run's page offers none of them, and a post to it says they aren't available yet",
+    closes: "plat-actors (run control on repo's CI client)",
+  },
+  "ci-live": {
+    missing: "a running job's log as it's written",
+    meanwhile:
+      "a running job's page shows its steps as they stand; reload for more",
+    closes: "plat-actors (the live log tail on repo's CI client)",
+  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }

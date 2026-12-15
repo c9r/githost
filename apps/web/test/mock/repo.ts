@@ -681,6 +681,165 @@ function emptyRepo(request: Request): Response {
   return json({ items: [], next: null });
 }
 
+// atlas's CI, in repo's shapes (plat-actors' ci-runs): one workflow, two runs (builder-1's #4,
+// failed in test; ada's #5, waiting for a runner), #4's two jobs, and a check run (30) that isn't
+// a job's.
+const CI_HEAD = "c".repeat(40);
+const ciAgent = { accountId: BUILDER, ownerId: ADA };
+const ciAda = { accountId: ADA, ownerId: null };
+const ciWorkflow = {
+  repoId: 7,
+  workflowId: 1,
+  path: ".githost/workflows/ci.yml",
+  name: "CI",
+  state: "active",
+  createdAt: now - 72 * H,
+  updatedAt: now - 72 * H,
+};
+const ciRun = (runId: number, over: Record<string, unknown>) => ({
+  repoId: 7,
+  runId,
+  version: "1",
+  workflowId: 1,
+  workflowPath: ciWorkflow.path,
+  workflowName: "CI",
+  runNumber: runId - 7,
+  attempt: 1,
+  title: "Parse quoted fields",
+  event: "push",
+  headOid: CI_HEAD,
+  headBranch: "main",
+  actor: ciAgent,
+  triggeringActor: ciAgent,
+  status: "completed",
+  conclusion: "failure",
+  suiteId: runId,
+  cancelRequested: false,
+  approved: null,
+  dispatch: null,
+  pulls: [],
+  createdAt: now - 4 * H,
+  updatedAt: now - 4 * H + 90_000,
+  startedAt: now - 4 * H,
+  ...over,
+});
+const ciRuns = [
+  ciRun(12, {
+    title: "Read headers",
+    actor: ciAda,
+    triggeringActor: ciAda,
+    status: "queued",
+    conclusion: null,
+    dispatch: { state: "pending", tries: 2, nextAt: null, error: "no runner" },
+    createdAt: now - H,
+    updatedAt: now - H,
+    startedAt: now - H,
+  }),
+  ciRun(11, {}),
+];
+const ciCheck = (
+  checkId: number,
+  over: Record<string, unknown>,
+): Record<string, unknown> => ({
+  repoId: 7,
+  checkId,
+  version: "1",
+  kind: "job",
+  runId: 11,
+  attempt: 1,
+  suiteId: 11,
+  key: null,
+  needs: [],
+  headOid: CI_HEAD,
+  headBranch: "main",
+  name: "",
+  status: "completed",
+  conclusion: "success",
+  steps: [],
+  startedAt: now - 4 * H,
+  completedAt: now - 4 * H + 40_000,
+  creator: ciAgent,
+  detailsUrl: null,
+  externalId: null,
+  output: {
+    title: null,
+    summary: null,
+    text: null,
+    annotations: 0,
+    annotationsDropped: 0,
+  },
+  log: "stored",
+  logExpiresAt: null,
+  workflowName: "CI",
+  runEvent: "push",
+  summaryBytes: null,
+  createdAt: now - 4 * H,
+  updatedAt: now - 4 * H,
+  ...over,
+});
+const step = (number: number, name: string, conclusion: string) => ({
+  number,
+  name,
+  status: "completed",
+  conclusion,
+  startedAt: now - 4 * H,
+  completedAt: now - 4 * H + 10_000,
+});
+const ciJobs = [
+  ciCheck(21, {
+    key: "build",
+    name: "build",
+    steps: [step(1, "Check out", "success"), step(2, "Build", "success")],
+  }),
+  ciCheck(22, {
+    key: "test",
+    name: "test",
+    needs: ["build"],
+    conclusion: "failure",
+    steps: [step(1, "Check out", "success"), step(2, "Run tests", "failure")],
+  }),
+];
+
+/** repo's CI routes for atlas, or undefined for a path that isn't one. */
+function ciAnswer(url: URL): Response | undefined {
+  const p = url.pathname;
+  if (p === "/ci/workflows") return json({ items: [ciWorkflow], next: null });
+  if (p === "/ci/runs" || p === "/ci/workflows/1/runs") {
+    const status = url.searchParams.get("status");
+    const branch = url.searchParams.get("branch");
+    return json({
+      items: ciRuns.filter(
+        (r) =>
+          (status === null || r.status === status || r.conclusion === status) &&
+          (branch === null || r.headBranch === branch),
+      ),
+      next: null,
+    });
+  }
+  const run = /^\/ci\/runs\/(\d+)(\/jobs)?$/.exec(p);
+  if (run !== null) {
+    const r = ciRuns.find((x) => x.runId === Number(run[1]));
+    if (r === undefined)
+      return json({ type: "not-found", message: "Not Found" }, 404);
+    return run[2] === undefined
+      ? json(r)
+      : json({ items: r.runId === 11 ? ciJobs : [], next: null });
+  }
+  const job = /^\/ci\/(jobs|checks)\/(\d+)$/.exec(p);
+  if (job !== null) {
+    const id = Number(job[2]);
+    const found =
+      ciJobs.find((j) => j.checkId === id) ??
+      (job[1] === "checks" && id === 30
+        ? ciCheck(30, { kind: "check", runId: null, name: "lint" })
+        : undefined);
+    return found === undefined
+      ? json({ type: "not-found", message: "Not Found" }, 404)
+      : json(found);
+  }
+  return undefined;
+}
+
 /** The repository's object: its view and its refs, to a caller with a seal. */
 export class RepoDomain {
   /** Which repository this object is: `r7` is atlas, `r8` empty-repo (no refs, no collab). */
@@ -693,6 +852,10 @@ export class RepoDomain {
     if (request.headers.get("authorization") === null)
       return json({ type: "not-found", message: "Not Found" }, 404);
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/ci/")) {
+      const ci = ciAnswer(url);
+      if (ci !== undefined) return ci;
+    }
     if (url.pathname === "/")
       return json({
         repo: {

@@ -28,6 +28,11 @@ const CEILING: readonly string[] = [
   "pull-checks",
   "cross-repo-titles",
   "milestone-search",
+  "ci-logs",
+  "ci-run-actor",
+  "ci-run-count",
+  "ci-control",
+  "ci-live",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
