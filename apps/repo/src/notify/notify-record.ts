@@ -53,6 +53,8 @@ const TOLD_REASONS: readonly Inbox.Reason[] = [
   "comment",
   "decision",
   "state_change",
+  "goal_closed",
+  "next",
 ];
 
 /** Whom an event tells by name: its payload's `tell`, `[{accountId, reason}]`, as far as it reads. */
@@ -142,11 +144,29 @@ function recordFile(
     admin: false,
     at: event.at,
   };
+  const stateOf = (
+    accountId: number,
+    reason: Inbox.Reason | null,
+  ): Inbox.SlotState => {
+    const { subject, own } = NotifyState.fileChange(event, accountId);
+    return NotifyState.stateFor(event, base.event, subject, own, reason);
+  };
   for (const [accountId, reason] of recipients)
     outbox.put(Notify.inboxDest(accountId), {
       type: "inbox/delivery",
       at: event.at,
-      delivery: { ...base, reason },
+      delivery: { ...base, reason, state: stateOf(accountId, reason) },
+    });
+  // The actor's own change, where it's one of the file's people: a look, as on an issue.
+  if (event.actor !== null && event.payload.look === true)
+    outbox.put(Notify.inboxDest(event.actor.accountId), {
+      type: "inbox/delivery",
+      at: event.at,
+      delivery: {
+        ...base,
+        look: true,
+        state: stateOf(event.actor.accountId, null),
+      },
     });
 }
 
