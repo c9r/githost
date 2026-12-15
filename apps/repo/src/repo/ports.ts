@@ -499,7 +499,7 @@ function forksPort(env: Env): ForksPort.Port {
       if (!res.ok) throw await fromHttpErrorResponse(res);
       return await res.json<Forks.RefsPage>();
     },
-    async lend(headRepoId, base, networkId, track, reader) {
+    async lend(headRepoId, base, networkId, track, reader, caller) {
       const res = await env.RepoDomain.getByName(storageKey(headRepoId)).fetch(
         "https://repo/forks/lend",
         {
@@ -514,6 +514,7 @@ function forksPort(env: Env): ForksPort.Port {
             visibility: base.visibility,
             ...(track === null ? {} : { track, ref: track }),
             reader,
+            ...(caller === null ? {} : { caller }),
           }),
         },
       );
@@ -544,7 +545,7 @@ function forksPort(env: Env): ForksPort.Port {
       if (!res.ok) throw await fromHttpErrorResponse(res);
       return (await res.json<Forks.ReadersAnswer>()).readers;
     },
-    async upstream(parentId, fork, networkId, branch, reader) {
+    async upstream(parentId, fork, networkId, branch, reader, caller) {
       const res = await env.RepoDomain.getByName(storageKey(parentId)).fetch(
         "https://repo/forks/lend",
         {
@@ -559,6 +560,7 @@ function forksPort(env: Env): ForksPort.Port {
             visibility: fork.visibility,
             ref: branch,
             reader,
+            ...(caller === null ? {} : { caller }),
           }),
         },
       );

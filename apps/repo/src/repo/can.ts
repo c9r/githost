@@ -7,7 +7,11 @@
 // - protection comes from this repository's own table.
 // Refusal follows GitHub's split: a caller who can't read the repository gets not-found, exactly as
 // for a missing one; one who can read but lacks the action gets forbidden, naming what it needs.
-import type { Claims, Token as ClaimsToken } from "@githost/lib/claims";
+import type {
+  Claims,
+  Principal as ClaimsPrincipal,
+  Token as ClaimsToken,
+} from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as CiRunsSql from "../ci/ci-runs-sql.ts";
 import type * as Issues from "../issues/issues.ts";
@@ -724,6 +728,44 @@ function canStill(
     params,
     true,
   );
+}
+
+/**
+ * The caller's own principal claims (a person's, an agent's, a connector's; a front's service claim
+ * on a seal is that seal's), for a check another repository makes as them (canAsCaller); null for
+ * any other caller.
+ */
+function callerOf(access: Repo.ContextAccess): ClaimsPrincipal | null {
+  const c = decidingClaims(access.claims);
+  return c !== undefined &&
+    (c.kind === "user" || c.kind === "agent" || c.kind === "connector")
+    ? c
+    : null;
+}
+
+/** `caller`, when it is `actor` itself (a loan's reader); else null, and the reader's account decides. */
+function sameCaller(
+  caller: ClaimsPrincipal | null,
+  actor: Repo.Actor,
+): ClaimsPrincipal | null {
+  return caller !== null && caller.id === actor.accountId ? caller : null;
+}
+
+/**
+ * can() for a caller of another repository, with the claims it presented there (callerOf): its
+ * token, its seal's grant version and its chain hold here as they would on its own request, which
+ * canNow's account alone doesn't (rev-git's G-fork-18: a token scoped to a fork, or an agent whose
+ * chain lost the parent, still read the parent). The claims' signatures were checked where they
+ * were presented; repo's own seal carries them here.
+ */
+function canAsCaller(
+  access: Repo.ContextAccess,
+  caller: ClaimsPrincipal,
+  action: Action,
+  params: CanParams = {},
+): Promise<CanAnswer> {
+  const as: Repo.ContextAccess = { ...access, claims: caller, iss: undefined };
+  return canAs(as, subjectOf(as), action, params, true);
 }
 
 /**

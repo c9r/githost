@@ -1,5 +1,7 @@
 // The forks aspect's HTTP surface in the Repo DO (forks-routes.ts): the parent's snapshot and refs
 // page, and the list. The route table's row decides who may call; each handler checks the rest.
+import * as Acts from "../acts/acts.ts";
+import { parsePrincipalClaims } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
@@ -104,8 +106,13 @@ async function routeForks(
       const ref = body["ref"] ?? null;
       const visibility = body["visibility"];
       const reader = actorOf(body["reader"]);
+      const rawCaller = body["caller"] ?? null;
+      const caller =
+        rawCaller === null ? null : parsePrincipalClaims(rawCaller);
       if (
         reader === undefined ||
+        caller === undefined ||
+        (caller !== null && caller.id !== reader.accountId) ||
         !isId(base) ||
         !isId(networkId) ||
         !isVisibility(visibility) ||
@@ -113,7 +120,7 @@ async function routeForks(
         (ref !== null && typeof ref !== "string")
       )
         return Parse.contract(
-          "lend takes {base, networkId, visibility, reader, track?, ref?}",
+          "lend takes {base, networkId, visibility, reader, caller?, track?, ref?}",
         );
       return json(
         await ForksOps.lend(access, {
@@ -123,6 +130,7 @@ async function routeForks(
           track,
           ref,
           reader,
+          caller,
         }),
       );
     }

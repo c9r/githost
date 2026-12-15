@@ -1,6 +1,8 @@
 // What the forks aspect reaches outside its own object, as one interface so tests fake it: the
 // parent's refs page and the network's ledger. Each call is one subrequest, under repo's own seal
 // (ports.ts): S(repo, "fork") at the parent, S(repo, "network") at the ledger.
+import type * as Acts from "../acts/acts.ts";
+import type { Principal } from "@githost/lib/claims";
 import type * as Repo from "../repo/repo.ts";
 import type * as Forks from "./forks.ts";
 
@@ -20,7 +22,8 @@ interface ForksPort {
    * "refused" when the head isn't in network `networkId` (or isn't live). `track`: a branch the
    * base is opening a pull from, which the head records so its pushes tell the base, and whose tip
    * the answer carries (null when there's no such branch). `reader`: whom it's read for (the
-   * pull's author); "unreadable" once they can't read the head.
+   * pull's author); "unreadable" once they can't read the head. `caller`: the reader's own claims
+   * when they're the caller now (Forks.Loan's `caller`).
    */
   lend(
     headRepoId: number,
@@ -28,11 +31,13 @@ interface ForksPort {
     networkId: number,
     track: string | null,
     reader: Repo.Actor,
+    caller: Principal | null,
   ): Promise<Forks.Lent | "refused" | "unreadable">;
   /**
    * The parent's live keys and its branch `branch`'s tip, lent to fork `forkId` (the parent's
    * `forks/lend` with `ref`): merge-upstream's one read of its parent, for its caller `reader`.
-   * "refused" outside the network; "unreadable" when the caller can't read the parent.
+   * "refused" outside the network; "unreadable" when the caller can't read the parent, decided
+   * with `caller`, its own claims, when it has them.
    */
   upstream(
     parentId: number,
@@ -40,6 +45,7 @@ interface ForksPort {
     networkId: number,
     branch: string,
     reader: Repo.Actor,
+    caller: Principal | null,
   ): Promise<Forks.Lent | "refused" | "unreadable">;
   /**
    * Tell base `baseRepoId` that branch `body.ref` here moved (its `forks/synchronized`): how many
