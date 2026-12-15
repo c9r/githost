@@ -34,6 +34,7 @@ import * as MergeClient from "@githost/repo/merge-client";
 import * as OverlapClient from "@githost/repo/overlap-client";
 import * as PullsClient from "@githost/repo/pulls-client";
 import { gap } from "../../../../../lib/gaps";
+import { assignable } from "../../../../../lib/repo/assignable";
 import { bodies, decisionIds, decisionOf, labelOf, lineCommentOf, milestoneOf, onRepo, overlapIds, overlapOf, pendingOf, people as nameAll, provenanceOf, pullIds, pullOf, pullQueueEntry, pullViewerOf, queueIds, reactionsOf, reviewIds as reviewerIds, reviewOf, timelineIds, windowOf, withMergeBox } from "../../../../../lib/repo/collab";
 import { repoIssueWrites } from "../../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../../lib/repo/page";
@@ -168,7 +169,6 @@ const win = windowOf(page.timeline, who, { origin: Astro.url.origin, here: place
 const menuList = <T,>(items: T[], total: number) => ({ items, page: 1, next: total > items.length ? 2 : null, last: 1, total });
 const labels = menuList(data.labels.items.map(labelOf), data.labels.total);
 const milestones = menuList(data.milestones.items.map(milestoneOf), data.milestones.total);
-const people = gap("assignable", menuList<User>([], 0));
 // Other open work on this pull's files: overlap's groups, one per other branch or pull.
 const overlaps = data.overlaps.groups.map((g) => overlapOf(g, who, name));
 // The conversation's window (lib/timeline.ts): its ends, the slice Load more asked for, and what's
@@ -177,6 +177,11 @@ const heldEntries = windowEntries(win);
 const comments = heldEntries.filter(isCommented);
 const eventOf = (e: (typeof heldEntries)[number]): e is IssueEvent => !isCommented(e) && !isReviewed(e);
 const can = abilities(me, repo, pull, reviews.items);
+// Who can be assigned (1, lib/repo/assignable.ts), only for someone who may assign: the menu's
+// first 100 by login, or those starting with what was typed in its filter.
+const assignees = can.can_label.ok ? await load(Astro, () => assignable(s, me !== null, repo.full_name ?? name, menuQ.assignees)) : { items: [], more: false };
+if (assignees instanceof Response) return assignees;
+const people = menuList<User>(assignees.items, assignees.items.length + (assignees.more ? 1 : 0));
 // A comment's ⋯ menu (Edit, Delete): its author's, or anyone's who may triage, as on the issue page.
 const mayChange = (login: string) => me !== null && (me.name === login || can.can_label.ok);
 const editComment = Astro.url.searchParams.get("edit-comment");

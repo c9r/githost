@@ -2028,8 +2028,10 @@ void describe("server rendering", () => {
     // The labels and milestones come from repo.
     assert.match(form, /value="docs"/);
     assert.match(form, /v1\.0/);
-    // Until the assignable read is served, assignees are typed rather than picked.
-    assert.match(form, /id="assignees_text"/);
+    // Who can be assigned is picked from repo's assignable read (the post still takes them typed).
+    assert.match(form, /name="assignee" value="ada"/);
+    assert.match(form, /name="assignee" value="ada\/builder-1"/);
+    assert.doesNotMatch(form, /id="assignees_text"/);
     const posted = await fetch(`${base}/acceptance/atlas/issues/new`, {
       method: "POST",
       body: new URLSearchParams({
