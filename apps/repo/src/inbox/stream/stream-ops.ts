@@ -1,20 +1,27 @@
 // The stream aspect's ops: `POST /replication/deliver`, a Repo's notifications for this principal
-// in seq order (program notebooks/notify-at-ingest.md). One transaction applies the batch: each
+// (and the decisions its record asks of them, applied by version) in seq order (program notebooks/notify-at-ingest.md). One transaction applies the batch: each
 // delivery goes through the threads aspect's own deliver, which also ignores an event it has
 // seen, so a resend is harmless twice over.
 import { HttpError } from "@githost/lib/http-error";
 import { isInt, isObject, isStr } from "../../tenant/tenant-parse.ts";
 import type * as Ctx from "../inbox-context.ts";
-import { deliveryOf } from "../inbox-json.ts";
+import * as DecisionsSql from "../decisions/decisions-sql.ts";
+import { decisionEntryOf, deliveryOf } from "../inbox-json.ts";
 import type * as Inbox from "../inbox.ts";
 import * as ThreadsOps from "../threads/threads-ops.ts";
 import * as Stream from "./stream.ts";
 import * as StreamSql from "./stream-sql.ts";
 
-/** A batch as parsed: each event's delivery, or null when it isn't one (refused, not applied). */
+/** What an event applies: a delivery, a decision, or null when it's neither (refused, not applied). */
+type Applied =
+  | { readonly kind: "delivery"; readonly delivery: Inbox.Delivery }
+  | { readonly kind: "decision"; readonly decision: Inbox.DecisionEntry }
+  | null;
+
+/** A batch as parsed: each event at its seq. */
 interface ParsedEvent {
   readonly seq: number;
-  readonly delivery: Inbox.Delivery | null;
+  readonly applied: Applied;
 }
 
 interface ParsedBatch {
@@ -41,10 +48,21 @@ function streamOf(v: unknown): Stream.Ref {
 function eventOf(e: unknown): ParsedEvent {
   if (!isObject(e) || !isInt(e.seq) || e.seq < 1)
     return contract("Every event needs a seq of at least 1");
+  if (e.type === "inbox/decision") {
+    const decision = decisionEntryOf(e.decision);
+    return {
+      seq: e.seq,
+      applied:
+        typeof decision === "string" ? null : { kind: "decision", decision },
+    };
+  }
   if (!isStr(e.type) || e.type !== "inbox/delivery" || !isObject(e.delivery))
-    return { seq: e.seq, delivery: null };
+    return { seq: e.seq, applied: null };
   const d = deliveryOf(e.delivery);
-  return { seq: e.seq, delivery: typeof d === "string" ? null : d };
+  return {
+    seq: e.seq,
+    applied: typeof d === "string" ? null : { kind: "delivery", delivery: d },
+  };
 }
 
 function parseBatch(body: unknown): ParsedBatch {
@@ -93,9 +111,9 @@ function deliver(context: Ctx.Context, body: unknown): Stream.Answer {
     if (first.seq > acked + 1) return { resendFrom: acked + 1 };
     const refused: number[] = [];
     let last = acked;
-    for (const { seq, delivery } of batch.events) {
+    for (const { seq, applied } of batch.events) {
       if (seq <= acked) continue;
-      if (delivery === null) {
+      if (applied === null) {
         console.error(
           "inbox: refused repo " +
             String(batch.stream.id) +
@@ -105,7 +123,9 @@ function deliver(context: Ctx.Context, body: unknown): Stream.Answer {
             String(seq),
         );
         refused.push(seq);
-      } else ThreadsOps.deliverIn(context, delivery, now);
+      } else if (applied.kind === "delivery")
+        ThreadsOps.deliverIn(context, applied.delivery, now);
+      else DecisionsSql.feed(context.sql, [applied.decision], now);
       last = seq;
     }
     if (last > acked) StreamSql.setAckedSeq(context.sql, batch.stream, last);

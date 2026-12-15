@@ -72,6 +72,7 @@ function fakes(
             teams: [],
           };
         },
+        grant: () => Promise.reject(new Error("no grant reads here")),
         reserve: async () => ({ ok: true, reservationId: "res-1" }),
         admitCi: () => Promise.resolve({ ok: true as const }),
         settle: async (_t, s) => {
@@ -100,9 +101,10 @@ function fakes(
       inbox: {
         deliver: async (a, b) => {
           for (const e of b.events)
-            told.push(
-              `${String(a)} ${e.delivery.look ? "look" : (e.delivery.reason ?? "look")}`,
-            );
+            if (e.type === "inbox/delivery")
+              told.push(
+                `${String(a)} ${e.delivery.look ? "look" : (e.delivery.reason ?? "look")}`,
+              );
           return { acked: b.events.at(-1)?.seq ?? 0, refused: [] };
         },
       },

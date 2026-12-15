@@ -1,6 +1,5 @@
 ---
 import Count from "../../components/Count.astro";
-import type { Tally } from "../../lib/paging";
 import Button from "../../components/Button.astro";
 import Confirm from "../../components/Confirm.astro";
 import Flash from "../../components/Flash.astro";
@@ -9,19 +8,24 @@ import PageHeader from "../../components/PageHeader.astro";
 import Time from "../../components/Time.astro";
 import ThisDevice from "../../islands/ThisDevice";
 import SettingsLayout from "../../layouts/SettingsLayout.astro";
-import { ApiError, type Mute, type PushDevice } from "../../lib/api";
+import { ApiError } from "../../lib/api-error";
+import { notificationSettings, push, unmute, type MyMute } from "../../lib/account/notifications";
+import type { PushDevice } from "../../lib/inbox/push";
 import { repoPath, settingsPath } from "../../lib/format";
 import { flash } from "../../lib/page";
+import { HttpError } from "@githost/lib/http-error";
 
 // Settings › Notifications: where a person's notifications reach them. This device (turn
-// notifications on), every device with its quiet hours, a test and Remove; Watching is its own
-// page, linked here. Everything works as plain forms; only turning on needs the browser, so only
-// that is an island (islands/ThisDevice.tsx). docs/api/push.md has the API behind it.
+// notifications on), every device with its quiet hours, a test and Remove; what's muted; Watching
+// is its own page, linked here. Everything works as plain forms; only turning on needs the
+// browser, so only that is an island (islands/ThisDevice.tsx). On the viewer's Inbox with the
+// viewer's seal (lib/account/notifications.ts).
 
-const { api } = Astro.locals;
+const { services } = Astro.locals;
 const here = settingsPath("notifications");
 const withQ = (q: Record<string, string>) => `${here}?${new URLSearchParams(q)}`;
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
+const MUTE_KINDS: readonly MyMute["kind"][] = ["repo", "thread", "subject"];
 
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
@@ -36,20 +40,22 @@ if (Astro.request.method === "POST") {
       } catch {
         return Astro.redirect(withQ({ failed: "The browser didn't give a subscription. Try again." }), 303);
       }
-      const d = await api.addPushDevice({ subscription, name: name !== "" ? name : "This device" });
+      const d = await push(services, "inbox put device", (p) => p.addPushDevice({ subscription, name: name !== "" ? name : "This device" }));
       return Astro.redirect(withQ({ done: `Notifications are on for ${d.name}.` }), 303);
     }
     if (action === "save" && id !== "") {
       const quiet = form.get("quiet") === "on";
       const zone = str(form, "zone");
-      const d = await api.updatePushDevice(id, {
-        ...(name !== "" ? { name } : {}),
-        quiet_hours: quiet ? { start: str(form, "start"), end: str(form, "end"), time_zone: zone !== "" ? zone : "UTC" } : null,
-      });
+      const d = await push(services, "inbox patch device", (p) =>
+        p.updatePushDevice(id, {
+          ...(name !== "" ? { name } : {}),
+          quiet_hours: quiet ? { start: str(form, "start"), end: str(form, "end"), time_zone: zone !== "" ? zone : "UTC" } : null,
+        }),
+      );
       return Astro.redirect(withQ({ done: `Saved ${d.name}.` }), 303);
     }
     if (action === "test" && id !== "") {
-      const r = await api.testPushDevice(id);
+      const r = await push(services, "inbox test device", (p) => p.testPushDevice(id));
       const msg =
         r.result === "sent"
           ? `Sent a test to ${name}. It should appear within a few seconds.`
@@ -59,53 +65,44 @@ if (Astro.request.method === "POST") {
       return Astro.redirect(withQ(r.result === "sent" || r.result === "gone" ? { done: msg } : { failed: msg }), 303);
     }
     if (action === "unmute") {
-      const kind = str(form, "kind");
-      if (kind === "thread" || kind === "repo") {
-        await api.unmute(kind, str(form, "target"));
+      const kind = MUTE_KINDS.find((k) => k === str(form, "kind"));
+      const key = str(form, "target");
+      if (kind !== undefined && key !== "") {
+        await unmute(services, kind, key);
         return Astro.redirect(withQ({ done: `Unmuted ${name}. You'll hear about it again when it's yours.` }), 303);
       }
     }
     if (action === "remove" && id !== "") {
-      await api.removePushDevice(id);
+      await push(services, "inbox delete device", (p) => p.removePushDevice(id));
       return Astro.redirect(withQ({ done: `Removed ${name}. It gets no more notifications.` }), 303);
     }
   } catch (e) {
-    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    const status = e instanceof ApiError || e instanceof HttpError ? e.status : 500;
+    if (status >= 500 || !(e instanceof Error)) throw e;
     return Astro.redirect(withQ({ failed: `That didn't work: ${e.message}.` }), 303);
   }
 }
 
-let devices: PushDevice[];
-let enabled: boolean;
-let key: string | null;
-let max: number;
-let watches: Tally;
-let muted: Mute[];
-try {
-  const [info, list, w, m] = await Promise.all([api.pushInfo(), api.pushDevices(), api.myWatches(1, 100), api.mutes()]);
-  muted = m;
-  devices = list;
-  enabled = info.enabled;
-  key = info.application_server_key;
-  max = info.max_devices;
-  watches = w.total;
-} catch (e) {
-  if (e instanceof ApiError && (e.status === 403 || e.status === 404)) return Astro.rewrite("/404");
-  throw e;
-}
+const { info, devices, mutes: muted, muteCount, watches } = await notificationSettings(services);
+const enabled = info.enabled;
+const key = info.application_server_key;
+const max = info.max_devices;
 const note = flash(Astro.url);
 const editing = devices.find((d) => d.id === Astro.url.searchParams.get("edit"));
 const confirming =
   Astro.url.searchParams.get("confirm") === "remove" ? devices.find((d) => d.id === Astro.url.searchParams.get("id")) : undefined;
 // Subjects first: muting one is what the notifications page offers; a repository is GitHub parity.
-const mutedSubjects = muted.filter((m) => m.kind === "thread");
+const mutedSubjects = muted.filter((m) => m.kind !== "repo");
 const mutedRepos = muted.filter((m) => m.kind === "repo");
-/** A subject's thread key, `acme/atlas|Issue|12`, as people say it: "Issue #12". */
-const subjectWhere = (m: Mute) => {
+/** A thread's or subject's subject key, `7|Issue|12`, as people say it: "Issue #12". */
+const subjectWhere = (m: MyMute): string | null => {
+  if (m.kind === "repo") return null;
   const [, type, n] = m.target.split("|");
   const what = type === "PullRequest" ? "Pull request" : type === "Issue" ? "Issue" : (type ?? "");
-  return n !== undefined && /^\d+$/.test(n) ? `${what} #${n}` : what;
+  return n !== undefined && /^\d+$/.test(n) ? `${what} #${n}` : what !== "" ? what : null;
 };
+/** How a mute is named in its Unmute button and flash. */
+const muteName = (m: MyMute) => (m.kind === "repo" ? (m.repo ?? m.label) : m.label);
 const mobile = (d: PushDevice) => /iphone|ipad|android|phone|pixel|galaxy/i.test(d.name);
 ---
 <SettingsLayout title="Notifications" current="notifications">
@@ -214,7 +211,7 @@ const mobile = (d: PushDevice) => /iphone|ipad|android|phone|pixel|galaxy/i.test
     <section aria-labelledby="muted-h" class="set-sec">
       <div class="set-head">
         <h2 id="muted-h">Muted</h2>
-        {muted.length > 0 && <p class="set-count">{muted.length}</p>}
+        {muted.length > 0 && <p class="set-count"><Count n={muteCount} /></p>}
       </div>
       <div class="set-sheet">
         {muted.length === 0 ? (
@@ -227,10 +224,10 @@ const mobile = (d: PushDevice) => /iphone|ipad|android|phone|pixel|galaxy/i.test
                   <div class="set-who">
                     <span class="set-icon" aria-hidden="true"><Icon name={m.kind === "repo" ? "repo" : "bell-slash"} /></span>
                     <div class="set-row-main">
-                      <p class="set-row-h">{m.kind === "repo" ? <a href={repoPath(m.repository)}>{m.repository}</a> : m.label}</p>
+                      <p class="set-row-h">{m.kind === "repo" && m.repo !== null ? <a href={repoPath(m.repo)}>{m.repo}</a> : muteName(m)}</p>
                       <p class="set-row-d">
-                        {m.kind === "repo" ? "The whole repository" : <>{subjectWhere(m)} in <a href={repoPath(m.repository)}>{m.repository}</a></>}
-                        {" · "}Muted <Time at={Date.parse(m.created_at)} />
+                        {m.kind === "repo" ? "The whole repository" : m.repo === null ? (subjectWhere(m) ?? "Your account") : subjectWhere(m) === null ? <>In <a href={repoPath(m.repo)}>{m.repo}</a></> : <>{subjectWhere(m)} in <a href={repoPath(m.repo)}>{m.repo}</a></>}
+                        {" · "}Muted <Time at={m.createdAt} />
                       </p>
                     </div>
                   </div>
@@ -238,9 +235,9 @@ const mobile = (d: PushDevice) => /iphone|ipad|android|phone|pixel|galaxy/i.test
                     <form method="post" action={here}>
                       <input type="hidden" name="action" value="unmute" />
                       <input type="hidden" name="kind" value={m.kind} />
-                      <input type="hidden" name="target" value={m.target} />
-                      <input type="hidden" name="name" value={m.kind === "repo" ? m.repository : `“${m.label}”`} />
-                      <Button type="submit" size="sm" aria-label={`Unmute ${m.kind === "repo" ? m.repository : m.label}`}>Unmute</Button>
+                      <input type="hidden" name="target" value={m.key} />
+                      <input type="hidden" name="name" value={m.kind === "repo" ? muteName(m) : `“${m.label}”`} />
+                      <Button type="submit" size="sm" aria-label={`Unmute ${muteName(m)}`}>Unmute</Button>
                     </form>
                   </div>
                 </div>

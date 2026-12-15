@@ -17,7 +17,7 @@ import * as Parse from "../issues/issues-parse.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Issues from "../issues/issues.ts";
 import { readerOf } from "../repo/acting.ts";
-import { can } from "../repo/can.ts";
+import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
@@ -82,7 +82,7 @@ async function routePulls(
 
   switch (route.method + " " + route.path) {
     case "GET /pulls": {
-      await can(access, "pulls:read");
+      await allows(access, "pulls:read");
       const page = PullsSql.list(
         sql,
         repoId,
@@ -103,7 +103,7 @@ async function routePulls(
       return json(listed);
     }
     case "GET /pulls/heads": {
-      await can(access, "pulls:read");
+      await allows(access, "pulls:read");
       const raw = url.searchParams.get("refs") ?? "";
       const refs = [...new Set(raw.split(",").filter((r) => r !== ""))];
       if (refs.length > HEADS_PAGE)
@@ -130,7 +130,7 @@ async function routePulls(
       return json(pull, 201);
     }
     case "GET /pulls/:number(\\d+)": {
-      await can(access, "pulls:read");
+      await allows(access, "pulls:read");
       await MergeArranged.settlePull(
         access,
         MergeQueuePath.domainPath,
@@ -215,7 +215,7 @@ async function routePulls(
       );
     }
     case "GET /pulls/:number(\\d+)/reviews": {
-      await can(access, "pulls:read");
+      await allows(access, "pulls:read");
       PullsOps.mustPull(access, number());
       return json(
         PullsSql.selectReviews(
@@ -363,7 +363,7 @@ async function routePulls(
       );
     }
     case "GET /pulls/:number(\\d+)/comments": {
-      await can(access, "pulls:read");
+      await allows(access, "pulls:read");
       PullsOps.mustPull(access, number());
       return json(
         PullsSql.selectReviewComments(
@@ -384,7 +384,7 @@ async function routePulls(
       );
     }
     case "GET /pulls/:number(\\d+)/threads": {
-      await can(access, "pulls:read");
+      await allows(access, "pulls:read");
       return json(
         PullsOps.threads(
           access,
@@ -407,7 +407,7 @@ async function routePulls(
       return noContent();
     }
     case "GET /pulls/comments/:commentId(\\d+)/reactions": {
-      await can(access, "pulls:read");
+      await allows(access, "pulls:read");
       PullsOps.mustReviewComment(access, commentId());
       return json(
         IssuesSql.selectReactions(
@@ -460,7 +460,7 @@ async function routePulls(
       return noContent();
     }
     case "GET /commits/:oid/pulls": {
-      await can(access, "pulls:read");
+      await allows(access, "pulls:read");
       const oid = PullsParse.oid(Parse.param(params, "oid"), "oid");
       return json({
         items: PullsSql.selectCommitPulls(sql, oid, COMMIT_PULLS).flatMap(

@@ -1,5 +1,5 @@
 // The stream aspect's contract (program notebooks/notify-at-ingest.md): a Repo's notifications for
-// this principal, delivered in seq order through Repo's per-destination outbox (event-path.md, A)
+// this principal, and the decisions its record asks of them, delivered in seq order through Repo's per-destination outbox (event-path.md, A)
 // with `POST /replication/deliver`. The wire is the Tenant's (tenant/ingest/ingest.ts): a batch
 // that follows on is applied in one transaction and acked; a resend at or below the ack is acked
 // again; a batch past the next seq is answered `resendFrom`, and nothing of it is applied.
@@ -24,13 +24,27 @@ interface DeliveryEvent {
   readonly delivery: Inbox.Delivery;
 }
 
+/**
+ * One decision asked of this principal, or no longer (open false), from the repository's record
+ * (record-feed.ts): applied by its `v` per (repository, path), as `POST /feed` applies it.
+ */
+interface DecisionEvent {
+  readonly seq: number;
+  readonly at: number;
+  readonly type: "inbox/decision";
+  readonly decision: Inbox.DecisionEntry;
+}
+
+/** What a Repo's stream carries to an Inbox. */
+type StreamEvent = DeliveryEvent | DecisionEvent;
+
 /** The most events one batch carries (the sender's cap; more is refused 413). */
 const MAX_STREAM_EVENTS = 100;
 
 interface StreamBody {
   readonly stream: StreamRef;
   /** In seq order, contiguous. */
-  readonly events: readonly DeliveryEvent[];
+  readonly events: readonly StreamEvent[];
 }
 
 /** As the Tenant answers: `acked` (with seqs it couldn't apply), or where to resend from. */
@@ -40,7 +54,9 @@ type StreamAnswer =
 
 export type {
   StreamRef as Ref,
-  DeliveryEvent as Event,
+  StreamEvent as Event,
+  DeliveryEvent,
+  DecisionEvent,
   StreamBody as Body,
   StreamAnswer as Answer,
 };

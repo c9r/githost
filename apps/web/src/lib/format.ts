@@ -581,3 +581,12 @@ export const queuePath = (repo: string, branch: string) =>
     .split("/")
     .map((s) => encodeURIComponent(s))
     .join("/")}`;
+
+/**
+ * An agent's name as it reads beside its owner (design-head): "builder-1" where "for ada" follows
+ * or is said, the full "ada/builder-1" anywhere else. `owner` undefined: the full name.
+ */
+export const agentShown = (login: string, owner: string | undefined): string =>
+  owner !== undefined && login.startsWith(`${owner}/`)
+    ? login.slice(owner.length + 1)
+    : login;

@@ -45,6 +45,23 @@ export function pageOf(
 /** The most threads one read lists (GitHub's default page of notifications). */
 export const THREADS_LISTED = Notifications.NOTIFICATIONS_LIMIT;
 
+/**
+ * `call` against the viewer's Inbox with their seal, counted as `what` on the page's budget: the
+ * Inbox's own calls (watches, marks, messages), as onRepo (lib/repo/collab.ts) is repo's. A grant
+ * refusal re-makes it with a fresh seal (services.withSeal), counted again.
+ */
+export async function onInbox<T>(
+  s: Services,
+  what: string,
+  call: (access: InboxClient.DomainAccess) => Promise<T>,
+): Promise<T> {
+  const e = await s.env();
+  return s.withSeal((on) => {
+    s.budget.spend(what);
+    return call({ InboxDomain: e.InboxDomain, token: on ?? undefined });
+  });
+}
+
 /** `owner/name` as the pages name a repository; a bare name is the acceptance org's. */
 function split(handle: string): { owner: string; name: string } {
   const i = handle.indexOf("/");
@@ -170,7 +187,7 @@ export async function message(
   to: Sender,
   text: string,
 ): Promise<void> {
-  const [e, dir] = await Promise.all([s.env(), s.directory()]);
+  const dir = await s.directory();
   s.budget.spend("directory account by login");
   const accountId =
     to.owner === undefined
@@ -184,14 +201,9 @@ export async function message(
       type: "not-found",
       message: "Not Found",
     });
-  await s.withSeal((on) => {
-    s.budget.spend("inbox message");
-    return InboxClient.message(
-      { InboxDomain: e.InboxDomain, token: on ?? undefined },
-      { accountId },
-      { text, repoId: null },
-    );
-  });
+  await onInbox(s, "inbox message", (a) =>
+    InboxClient.message(a, { accountId }, { text, repoId: null }),
+  );
 }
 
 /**
@@ -206,16 +218,9 @@ export async function markFeedSeen(s: Services, at: number): Promise<void> {
       type: "unauthenticated",
       message: "Requires authentication",
     });
-  const e = await s.env();
-  await s.withSeal((on) => {
-    s.budget.spend("inbox feed mark");
-    return InboxClient.mark(
-      { InboxDomain: e.InboxDomain, token: on ?? undefined },
-      { accountId },
-      FEED_MARK,
-      { at },
-    );
-  });
+  await onInbox(s, "inbox feed mark", (a) =>
+    InboxClient.mark(a, { accountId }, FEED_MARK, { at }),
+  );
 }
 
 /**

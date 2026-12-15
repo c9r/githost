@@ -275,6 +275,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       tail[1] === "restore"
     )
       return await post(() => ReposOps.postRestoreArchived(call, b, c));
+    if (tail.length === 1 && tail[0] === "collaborators")
+      return await get(() => ReposOps.getCollaborators(call, b, c));
     // An agent's `owner/name` is one segment (%2F) or two, as GitHub's clients send it either way.
     if (
       (tail.length === 2 || tail.length === 3) &&

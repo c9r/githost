@@ -1,6 +1,6 @@
 ---
 /**
- * An account's plan and this month's usage (plans; GET /api/v3/user/plan or /orgs/:org/plan):
+ * An account's plan and this month's usage (lib/account/billing.ts planOf, in lib/billing.ts's PlanJson):
  * plain facts as settings rows (a thin neutral bar under each limit), the warnings when usage is past 80% of what the plan includes, and where refusing
  * starts. Shown only on hosts with plans (Me.plans).
  *
@@ -9,21 +9,7 @@
 import Flash from "./Flash.astro";
 import Time from "./Time.astro";
 
-export interface PlanWarning {
-  code: "storage_warning" | "ci_minutes_warning";
-  level: 80 | 100;
-  message: string;
-}
-export interface PlanJson {
-  account: string;
-  plan: { name: string; label: string; description: string | null; price: string | null };
-  period: { name: string; start: string; end: string };
-  ci_minutes: { used: number; included: number | null; refused_at: number | null };
-  storage: { used_bytes: number; included_bytes: number | null; refused_at_bytes: number | null };
-  repositories: { included: number | null };
-  agents: { count: number; included: number | null };
-  warnings: PlanWarning[];
-}
+import type { PlanJson } from "../lib/billing";
 interface Props {
   plan: PlanJson;
   /** Heading level of the box title. Default 2. */

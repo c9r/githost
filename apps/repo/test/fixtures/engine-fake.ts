@@ -26,6 +26,9 @@ const noEngine: Engine.Port = {
   startJob() {
     return unexpected("startJob");
   },
+  logRange() {
+    return unexpected("logRange");
+  },
 };
 
 /**

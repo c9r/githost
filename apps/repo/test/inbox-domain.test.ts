@@ -551,6 +551,42 @@ describe("a Repo's stream of notifications", () => {
     });
   });
 
+  it("applies a decision the record feeds by its version, and refuses one that doesn't read", async () => {
+    const name = await fresh("person");
+    const decision = (seq: number, v: number, open: boolean) => ({
+      seq,
+      at: 1_700_000_000_000,
+      type: "inbox/decision",
+      decision: {
+        repoId: REPOS.personRepo,
+        path: "record/decisions/width.md",
+        v,
+        open,
+        askedAt: 1_700_000_000_000,
+        card: { kind: "file", title: "Width" },
+      },
+    });
+    expect(
+      await send(name, [
+        decision(1, 5, true),
+        // An older version, late: changes nothing.
+        decision(2, 4, false),
+        { seq: 3, at: 1, type: "inbox/decision", decision: { path: 1 } },
+      ]),
+    ).toEqual({ acked: 3, refused: [3] });
+    const open = (await ok(name, "GET", "/decisions", as("person"))) as {
+      decisions: { path: string; card: { title: string } }[];
+      total: number;
+    };
+    expect(open.total).toBe(1);
+    expect(open.decisions[0]?.card.title).toBe("Width");
+    await send(name, [decision(4, 6, false)]);
+    expect(
+      ((await ok(name, "GET", "/decisions", as("person"))) as { total: number })
+        .total,
+    ).toBe(0);
+  });
+
   it("restarts at a transfer's newer epoch, and answers an older epoch 410", async () => {
     const name = await fresh("person");
     await send(name, [item(1), item(2)]);

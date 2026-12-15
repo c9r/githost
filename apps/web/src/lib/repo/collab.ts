@@ -19,20 +19,32 @@ import {
 import { bodiesHtml, candidates } from "@githost/rest/bodies";
 import type * as Issues from "@githost/repo/issues";
 import * as IssuesClient from "@githost/repo/issues-client";
+import * as PullsClient from "@githost/repo/pulls-client";
 import type * as Pulls from "@githost/repo/pulls";
+import type * as Merge from "@githost/repo/merge";
+import type * as Decisions from "@githost/repo/decisions";
 import type * as Repo from "@githost/repo/repo";
 import type {
   Ability,
+  CommitProvenance,
+  PullCommit,
   Issue,
   IssueEvent,
   Label,
   Milestone,
+  PendingReview,
   Pull,
+  PullFile,
+  PullProvenance,
+  PullReview,
   Reactions,
+  ReviewComment,
   User,
   Viewer,
   WaitingOn,
 } from "../collab";
+import type { Decision, DiffFile } from "../api";
+import { sessionPath } from "../format";
 import type { Commented, TimelineEntry, TimelineWindow } from "../timeline";
 import type { Subject } from "../conversations-model";
 import { gap } from "../gaps";
@@ -504,7 +516,9 @@ export function windowOf(
       const e = eventOf(t.event, who, places);
       return e === undefined ? [] : [e];
     });
-  const whole = w.middle === null && w.tail.length === 0;
+  // Whole only when the head and tail hold every item: repo's byte budget can cut a short
+  // timeline's head too, and then the gap shows from headEnd.
+  const whole = w.middle === null && w.head.length + w.tail.length === w.total;
   return {
     head: entries(w.head),
     slice: entries(w.middle?.items ?? []),
@@ -517,6 +531,8 @@ export function windowOf(
           sliceEnd: (w.middle?.from ?? 0) + (w.middle?.items.length ?? 0),
           tail: w.tailFrom,
           headEnd: w.head.length,
+          headNext: w.headNext,
+          sliceNext: w.middle?.next ?? null,
         },
   };
 }
@@ -572,3 +588,384 @@ export function issueOf(
     viewer: viewerOf(viewer),
   };
 }
+
+/** A pull request as its pages' header reads it: GET /pulls/:n (1), then its people (1). */
+export async function readPull(
+  s: Services,
+  repoId: number,
+  number: number,
+): Promise<{ stored: Pulls.Val; pull: Pull; who: People }> {
+  const stored = await onRepo(s, "repo pull", (a) =>
+    PullsClient.get(a, repoId, number),
+  );
+  const who = await people(s, pullIds(stored));
+  return { stored, pull: pullOf(stored, who), who };
+}
+
+/** A commit as compare lists it, with the account its email names, as the pull pages draw it. */
+export function pullCommitOf(c: {
+  readonly oid: string;
+  readonly parents: readonly string[];
+  readonly message: string;
+  readonly author: { name: string; email: string; at: number };
+  readonly committer: { name: string; email: string; at: number };
+  readonly provenance: CommitProvenance;
+  readonly account: { login: string; type: "User" | "Bot" } | null;
+}): PullCommit {
+  const sig = (x: { name: string; email: string; at: number }) => ({
+    name: x.name,
+    email: x.email,
+    date: iso(x.at),
+  });
+  return {
+    sha: c.oid,
+    commit: {
+      message: c.message,
+      author: sig(c.author),
+      committer: sig(c.committer),
+    },
+    author:
+      c.account === null
+        ? null
+        : { login: c.account.login, type: c.account.type },
+    parents: c.parents.map((sha) => ({ sha })),
+    provenance: c.provenance,
+  };
+}
+
+/** A pull's viewer as abilities() reads it: the issue part's, and whether they may review. */
+export function pullViewerOf(v: Pulls.Viewer): Viewer {
+  const out = viewerOf(v);
+  const reasons = out.reasons ?? {};
+  const review = v.pull.review;
+  out.can_review = review.allowed;
+  if (!review.allowed)
+    reasons.can_review = {
+      reason: review.reason ?? "",
+      ...(review.hint === null ? {} : { hint: review.hint }),
+    };
+  // Applying a suggestion isn't served yet (pull-suggestions): no one is offered it.
+  out.can_apply_suggestion = gap<boolean>("pull-suggestions", false);
+  if (!out.can_apply_suggestion)
+    reasons.can_apply_suggestion = {
+      reason: "Suggestions can't be applied here yet",
+    };
+  out.reasons = reasons;
+  return out;
+}
+
+/** A submitted review as the pull pages draw it (lib/collab.ts PullReview); null for a pending one. */
+export function reviewOf(r: Pulls.ReviewVal, who: People): PullReview | null {
+  if (r.state === "PENDING" || r.submittedAt === null) return null;
+  return {
+    id: r.reviewId,
+    user: who(r.author.accountId),
+    body: r.body === "" ? null : r.body,
+    state: r.state,
+    commit_id: r.commitOid,
+    submitted_at: iso(r.submittedAt),
+    revision: gap("pull-revision", 1),
+  };
+}
+
+/** A line comment as the diff draws it (lib/collab.ts ReviewComment). */
+export function lineCommentOf(
+  c: Pulls.ReviewCommentVal,
+  who: People,
+): ReviewComment {
+  return {
+    id: c.commentId,
+    pull_request_review_id: c.reviewId,
+    diff_hunk: c.diffHunk,
+    path: c.path,
+    commit_id: c.commitOid,
+    original_commit_id: c.originalCommitOid,
+    user: who(c.author.accountId),
+    body: c.body,
+    created_at: iso(c.createdAt),
+    updated_at: iso(c.updatedAt ?? c.createdAt),
+    ...(c.inReplyTo === null ? {} : { in_reply_to_id: c.inReplyTo }),
+    start_line: c.startLine,
+    line: c.line,
+    original_line: c.originalLine,
+    side: c.side,
+    subject_type: "line",
+    reactions: reactionsOf(c.reactions),
+  };
+}
+
+const NO_REACTIONS: Reactions = {
+  total_count: 0,
+  "+1": 0,
+  "-1": 0,
+  laugh: 0,
+  confused: 0,
+  heart: 0,
+  hooray: 0,
+  rocket: 0,
+  eyes: 0,
+};
+
+/**
+ * The viewer's pending review as the diff draws it. Its comments have no ids yet
+ * (pending-comments): each gets a negative one, unique on the page, that no write accepts.
+ */
+export function pendingOf(
+  p: Pulls.PendingReviewVal,
+  who: People,
+  now: number,
+): PendingReview {
+  const r = p.review;
+  // Repo keeps no time on a draft, so the page shows none (ReviewThread); `now` only orders the
+  // drafts after the posted comments.
+  const at = iso(now);
+  return {
+    review: {
+      id: r.reviewId,
+      body: r.body === "" ? null : r.body,
+      commit_id: r.commitOid,
+    },
+    comments: p.comments.map((c, i) => ({
+      id: -(i + 1),
+      pull_request_review_id: r.reviewId,
+      diff_hunk: c.diffHunk ?? "",
+      path: c.path,
+      commit_id: r.commitOid,
+      original_commit_id: r.commitOid,
+      user: who(r.author.accountId),
+      body: c.body,
+      created_at: at,
+      updated_at: at,
+      start_line: c.startLine ?? null,
+      line: c.line,
+      original_line: c.line,
+      side: c.side ?? "RIGHT",
+      subject_type: "line",
+      reactions: NO_REACTIONS,
+    })),
+  };
+}
+
+/** The people a pull page's reviews and line comments name. */
+export function reviewIds(
+  reviews: readonly Pulls.ReviewVal[],
+  threads: readonly Pulls.ReviewThreadVal[],
+  pending: Pulls.PendingReviewVal | null,
+): number[] {
+  return [
+    ...reviews.map((r) => r.author.accountId),
+    ...threads.flatMap((t) => t.comments.map((c) => c.author.accountId)),
+    ...(pending === null ? [] : [pending.review.author.accountId]),
+  ];
+}
+
+/** An engine diff's file as the Files tab draws it (lib/collab.ts PullFile, GitHub's names). */
+export function pullFileOf(f: DiffFile): PullFile {
+  return {
+    filename: f.path,
+    status: f.status === "deleted" ? "removed" : f.status,
+    additions: f.additions,
+    deletions: f.deletions,
+    changes: f.additions + f.deletions,
+    ...(f.patch === null ? {} : { patch: f.patch }),
+    ...(f.oldPath === null || f.oldPath === f.path
+      ? {}
+      : { previous_filename: f.oldPath }),
+    ...(f.hl === undefined ? {} : { hl: f.hl }),
+  };
+}
+
+/**
+ * The pull with what its merge box says (GET /pulls/:n/merge): what blocks its merge, how each
+ * method would go, auto-merge, and whether the viewer may merge. A base whose rule asks for a
+ * merge queue says so as a blocker.
+ */
+/**
+ * Where a pull stands with its base's merge queue, from GET pull, and what the viewer may do there:
+ * `mayMerge` is their permission to merge (write), whatever blocks a merge now.
+ */
+export interface QueueStanding {
+  readonly required: boolean;
+  readonly queued: boolean;
+  readonly mayMerge: boolean;
+  readonly me: string | undefined;
+}
+
+/**
+ * The merge box's facts on a pull, and the viewer's merge, enqueue and dequeue, by the gateway's
+ * rules (pulls/viewer.ts): "Merge when ready" for whoever may merge an open, ready, conflict-free
+ * pull that isn't queued or waiting yet, on a base that merges through a queue; out again for
+ * whoever turned auto-merge on, the author, or anyone who may merge.
+ */
+export function withMergeBox(
+  pull: Pull,
+  box: Merge.MergeBox,
+  who: People,
+  q: QueueStanding,
+): Pull {
+  const g = box.gate;
+  const m = g.methods;
+  const method = (x: Merge.MethodState) => ({
+    state: x.state,
+    conflicts: x.conflicts.length === 0 ? null : [...x.conflicts],
+  });
+  const conflicted =
+    m === null
+      ? undefined
+      : [m.merge, m.squash, m.rebase].find((x) => x.state === "conflict");
+  const viewer = pull.viewer ?? {};
+  const reasons = viewer.reasons ?? {};
+  const mine = g.blockers.find((b) => b.scope === "you") ?? g.blockers[0];
+  if (!box.canMerge && mine !== undefined)
+    reasons.can_merge = { reason: mine.reason, hint: mine.hint };
+  const open = pull.state === "open" && pull.merged !== true;
+  const conflict = conflicted !== undefined;
+  const waiting = box.autoMerge !== null;
+  const enqueue =
+    !q.required || !open
+      ? { reason: "not queued", hint: "its base doesn't merge through a queue" }
+      : q.queued
+        ? { reason: "queued", hint: "it's in the merge queue" }
+        : waiting
+          ? {
+              reason: "waiting",
+              hint: "it joins the merge queue once it's ready",
+            }
+          : !q.mayMerge
+            ? { reason: "not permitted", hint: "you can't merge here" }
+            : pull.draft === true
+              ? { reason: "draft", hint: "mark it ready for review first" }
+              : conflict
+                ? {
+                    reason: "conflict",
+                    hint: `it conflicts with ${pull.base.ref}; rebase it first`,
+                  }
+                : null;
+  if (enqueue !== null) reasons.can_enqueue = enqueue;
+  const by =
+    box.autoMerge === null
+      ? undefined
+      : who(box.autoMerge.enabledBy.accountId).login;
+  const same = (x: string | undefined) =>
+    x !== undefined &&
+    q.me !== undefined &&
+    x.toLowerCase() === q.me.toLowerCase();
+  const dequeue =
+    !q.queued && !waiting
+      ? { reason: "not queued", hint: "it isn't in the merge queue" }
+      : same(by) || same(pull.user.login) || q.mayMerge
+        ? null
+        : {
+            reason: "not permitted",
+            hint: "only who queued it, the author, or someone who may merge takes it out",
+          };
+  if (dequeue !== null) reasons.can_dequeue = dequeue;
+  return {
+    ...pull,
+    merge_blockers: g.blockers.map((b) => ({
+      rule: b.rule,
+      reason: b.reason,
+      hint: b.hint,
+      scope: b.scope,
+    })),
+    ...(m === null
+      ? {}
+      : {
+          mergeability: {
+            merge: method(m.merge),
+            squash: method(m.squash),
+            rebase: method(m.rebase),
+          },
+        }),
+    conflicts: conflicted === undefined ? null : [...conflicted.conflicts],
+    merge_queue_required: g.blockers.some((b) => b.rule === "merge_queue"),
+    auto_merge:
+      box.autoMerge === null
+        ? null
+        : {
+            enabled_by: who(box.autoMerge.enabledBy.accountId),
+            merge_method: box.autoMerge.method,
+          },
+    viewer: {
+      ...viewer,
+      can_merge: box.canMerge,
+      can_enqueue: enqueue === null,
+      can_dequeue: dequeue === null,
+      reasons,
+    },
+  };
+}
+
+/** A decision the viewer holds, as the review form reads it (lib/api.ts Decision). */
+export function decisionOf(d: Decisions.Read, who: People): Decision {
+  const v = d.viewer;
+  return {
+    id: d.id,
+    kind: d.kind === "ask" ? "merge" : d.kind,
+    state: d.state,
+    subject: { type: "pull_request", number: d.subject },
+    ...(v === null
+      ? {}
+      : {
+          viewer: {
+            approve: v.approve.allowed
+              ? { allowed: true, counts: v.approve.counts }
+              : { allowed: false },
+            feedback: { allowed: v.feedback.allowed },
+            delegate: v.delegate.allowed
+              ? {
+                  allowed: true,
+                  asker:
+                    v.delegate.asker === null ? null : who(v.delegate.asker),
+                  suggested: v.delegate.suggested.map(who),
+                }
+              : { allowed: false },
+          },
+        }),
+  };
+}
+
+/** The people a decision's viewer names (its asker and suggestions). */
+export function decisionIds(d: Decisions.Read): number[] {
+  const v = d.viewer;
+  if (v === null || !v.delegate.allowed) return [];
+  return [
+    ...(v.delegate.asker === null ? [] : [v.delegate.asker]),
+    ...v.delegate.suggested,
+  ];
+}
+
+/**
+ * A pull's provenance from its sessions (GET /pulls/:n): each session linked on its agent's page,
+ * and the agents that pushed, with whom each acts for.
+ */
+export function provenanceOf(
+  all: readonly Pulls.Session[],
+  who: People,
+): PullProvenance {
+  // The newest SESSIONS_SHOWN (repo answers them all, oldest first); past them the page says so.
+  const sessions = all.slice(-SESSIONS_SHOWN);
+  const agents = [...new Set(sessions.map((x) => x.agentId))].map((id) => {
+    const u = who(id);
+    return {
+      login: u.login,
+      id,
+      on_behalf_of:
+        u.agent_owner === undefined || u.agent_owner === null
+          ? null
+          : { login: u.agent_owner.login, id: null },
+    };
+  });
+  return {
+    // Repo keeps no way a session was attached: "trailer" draws none.
+    sessions: sessions.map((x) => ({
+      url: sessionPath(who(x.agentId).login, x.sessionId),
+      via: "trailer",
+    })),
+    agents,
+    truncated: all.length > sessions.length,
+  };
+}
+
+/** The most agent sessions a pull's sidebar lists. */
+export const SESSIONS_SHOWN = 20;
