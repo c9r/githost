@@ -427,5 +427,137 @@ export class TenantDomain {
     return json({ type: "not-found", message: "Not Found" }, 404);
   }
 }
-export class InboxDomain extends TenantDomain {}
+/**
+ * The viewer's Inbox (ada, 101), as the notification pages read it: an issue and a pull in atlas,
+ * a message from grace (102) and an account notice. Marks, reads, done and mutes answer as the
+ * Inbox does and change nothing. The unread count stays unanswered (no dot in the header).
+ */
+const thread = (
+  threadId: number,
+  t: {
+    repo: boolean;
+    subject: Record<string, unknown>;
+    reason: string;
+    unread: boolean;
+    ago: number;
+    actor: number | null;
+    text?: string;
+  },
+) => ({
+  threadId,
+  repo: t.repo ? { repoId: 7, tenantId: 1, visibility: "private" } : null,
+  subject: t.subject,
+  reason: t.reason,
+  unread: t.unread,
+  updatedAt: now - t.ago * H,
+  lastReadAt: t.unread ? null : now - t.ago * H,
+  actor:
+    t.actor === null
+      ? null
+      : { accountId: t.actor, kind: "User", ownerId: null },
+  relation: null,
+  role: null,
+  retiredMentionId: null,
+  watch: null,
+  change: null,
+  text: t.text ?? null,
+});
+const threads = [
+  thread(41, {
+    repo: true,
+    subject: {
+      type: "PullRequest",
+      number: 3,
+      title: "Quote-aware CSV parsing",
+      url: "/repos/7/pulls/3",
+    },
+    reason: "review_requested",
+    unread: true,
+    ago: 1,
+    actor: 102,
+  }),
+  thread(42, {
+    repo: false,
+    subject: {
+      type: "Message",
+      id: "m1",
+      title: "Can you look at the parser?",
+      url: "/grace",
+    },
+    reason: "manual",
+    unread: true,
+    ago: 2,
+    actor: 102,
+    text: "Can you look at the parser?\nQuoted fields with commas split in two.",
+  }),
+  thread(43, {
+    repo: true,
+    subject: {
+      type: "Issue",
+      number: 5,
+      title: "Empty input crashes parse()",
+      url: "/repos/7/issues/5",
+    },
+    reason: "mention",
+    unread: false,
+    ago: 5,
+    actor: 102,
+  }),
+  thread(44, {
+    repo: false,
+    subject: {
+      type: "AccountNotice",
+      title: "You've used 80% of your plan's storage",
+      url: "/settings/billing",
+    },
+    reason: "manual",
+    unread: false,
+    ago: 30,
+    actor: null,
+  }),
+];
+
+export class InboxDomain {
+  fetch(request: Request): Response {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    if (request.method === "GET" && path === "/threads") {
+      const all = url.searchParams.get("all") === "true";
+      const repoId = url.searchParams.get("repoId");
+      const participating = url.searchParams.get("participating") === "true";
+      return json({
+        threads: threads.filter(
+          (t) =>
+            (all || t.unread) &&
+            (repoId === null || t.repo?.repoId === Number(repoId)) &&
+            (!participating || t.repo !== null),
+        ),
+        next: null,
+      });
+    }
+    const one = /^\/threads\/(\d+)$/.exec(path)?.[1];
+    if (request.method === "GET" && one !== undefined) {
+      const t = threads.find((x) => x.threadId === Number(one));
+      return t === undefined
+        ? json({ type: "not-found", message: "Not Found" }, 404)
+        : json(t);
+    }
+    if (/^\/mutes\/thread\/\d+$/.test(path))
+      return json({
+        kind: "thread",
+        key: path.split("/")[3],
+        label: "",
+        createdAt: now,
+        until: null,
+      });
+    if (path.startsWith("/marks/")) return json({ previous: null });
+    if (path === "/messages") return json({ messageId: "m2" });
+    if (
+      request.method === "POST" &&
+      (path === "/threads/read" || /^\/threads\/\d+\/(read|done)$/.test(path))
+    )
+      return json({});
+    return json({ type: "not-found", message: "Not Found" }, 404);
+  }
+}
 export class RunnerQueueDomain extends TenantDomain {}
