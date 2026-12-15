@@ -81,7 +81,10 @@ async function readPullPage(
       "GET",
       pullPath(number) +
         "/page" +
-        query({ timeline_from: params.timelineFrom ?? null }),
+        query({
+          timeline_after: params.timelineAfter ?? null,
+          timeline_from: params.timelineFrom ?? null,
+        }),
     )
   ).json<Pulls.PageRead>();
 }
