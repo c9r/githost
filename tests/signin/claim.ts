@@ -129,17 +129,56 @@ export async function claimFirstAdminSession(
     throw new Error(`claim: the claim went to ${claimed}`);
   const session = b.cookies.get("githost_session");
   if (session === undefined) throw new Error("claim: no session cookie");
+  const token = await ownToken(base, login, session, "first administrator");
+  return { token, session };
+}
+
+/**
+ * A person the administrator made signs in for the first time, as an operator hands them in
+ * (docs/selfhost/signin.md): the administrator's one-time sign-in link (`POST /api/admin/signin/links`,
+ * its `url`), then the mock IdP as `idpUser` (one of claimIdp's users, used by no one else: the
+ * identity is linked to this account), then a full token minted from their own session. Only the
+ * account itself makes a full-access token, so this is how anyone but the first administrator gets one.
+ */
+export async function signInByLink(
+  base: string,
+  linkUrl: string,
+  login: string,
+  idpUser: string,
+): Promise<{ token: string; session: string }> {
+  const b = new Browser(base);
+  // The link names the instance's public origin, which may not be the address `base` reaches.
+  const link = new URL(linkUrl, base);
+  const join = await b.go("GET", link.pathname + link.search);
+  if (!join.includes("/join/link"))
+    throw new Error(`sign-in link: went to ${join}, not /join/link`);
+  const atIdp = await b.go("POST", "/signin/oidc", { intent: "account" });
+  const callback = await b.go("GET", `${atIdp}&mock_user=${idpUser}`);
+  const landed = await b.go("GET", callback);
+  const session = b.cookies.get("githost_session");
+  if (session === undefined)
+    throw new Error(`sign-in link: no session cookie (went to ${landed})`);
+  const token = await ownToken(base, login, session, "signed in by link");
+  return { token, session };
+}
+
+/** A full token for `login`, minted with their own session's raw token as the bearer. */
+async function ownToken(
+  base: string,
+  login: string,
+  session: string,
+  note: string,
+): Promise<string> {
   const r = await fetch(`${base}/api/v3/admin/users/${login}/authorizations`, {
     method: "POST",
     headers: {
       authorization: `Bearer ${session}`,
       "content-type": "application/json",
     },
-    body: JSON.stringify({ scopes: ["repo"], note: "first administrator" }),
+    body: JSON.stringify({ scopes: ["repo"], note }),
   });
   const text = await r.text();
   if (r.status !== 201)
-    throw new Error(`claim: the token -> ${r.status} ${text}`);
-  const { token } = JSON.parse(text) as { token: string };
-  return { token, session };
+    throw new Error(`${login}'s own token -> ${r.status} ${text}`);
+  return (JSON.parse(text) as { token: string }).token;
 }

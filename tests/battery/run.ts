@@ -116,15 +116,26 @@ const SERVE_SCRIPT =
 const CLAIM_CODE = randomBytes(32).toString("base64url");
 const EARLY_PATH = REAL ? "/healthz" : "/acceptance/agents";
 const FIRST_ADMIN = `admin-${RUN}`;
+// The IdP's users for everyone else, one each as they first sign in (an identity links to one
+// account): the owner, each agent's person (writer, reader, outsider and the concurrency writers).
+const IDP_PEOPLE: readonly string[] = Array.from(
+  { length: 4 + CONC },
+  (_, i) => `person-${String(i + 1)}-${RUN}`,
+);
 const REAL_STATE: {
+  /** How many of IDP_PEOPLE have signed in. */
+  signedIn: number;
   admin?: string;
   owner?: { login: string; token: string };
-  /** Every person made, by login: a person accepts their own invitations. */
+  /**
+   * Every person made, by login, with their signed-in session: a person accepts their own
+   * invitations and their agents', on their session (never a token).
+   */
   people?: Map<string, string>;
 } =
   REAL && env("BATTERY_ADMIN_TOKEN") !== ""
-    ? { admin: env("BATTERY_ADMIN_TOKEN") }
-    : {};
+    ? { signedIn: 0, admin: env("BATTERY_ADMIN_TOKEN") }
+    : { signedIn: 0 };
 let IDP: {
   env: Readonly<Record<string, string>>;
   close: () => Promise<unknown>;
@@ -430,25 +441,33 @@ async function realAdmin(): Promise<string> {
   return REAL_STATE.admin;
 }
 
-/** A person the administrator makes, with a full API token for them. */
+/**
+ * A person the administrator makes, who then signs in by the administrator's one-time link (as the
+ * IdP's next unused user) and mints their own full token: only the account itself makes one.
+ */
 async function realPerson(
   login: string,
   name: string,
 ): Promise<{ login: string; token: string }> {
   const admin = await realAdmin();
   await apiOk("POST", "/api/v3/admin/users", { login, name }, admin, login);
-  const t = field(
+  const url = field(
     await apiOk(
       "POST",
-      `/api/v3/admin/users/${login}/authorizations`,
-      { note: "battery" },
+      "/api/admin/signin/links",
+      { login },
       admin,
-      `${login}'s token`,
+      `${login}'s sign-in link`,
     ),
-    "token",
+    "url",
   );
-  expect(typeof t === "string" && t.length >= 16, `${login}: no usable token`);
-  (REAL_STATE.people ??= new Map()).set(login, t);
+  expect(typeof url === "string" && url !== "", `${login}: no sign-in link`);
+  const idpUser = IDP_PEOPLE[REAL_STATE.signedIn++];
+  expect(idpUser !== undefined, `${login}: the IdP has no unused user left`);
+  const { signInByLink } = await import("../signin/claim.ts");
+  const { token: t, session } = await signInByLink(BASE, url, login, idpUser);
+  expect(t.length >= 16, `${login}: no usable token`);
+  (REAL_STATE.people ??= new Map()).set(login, session);
   return { login, token: t };
 }
 
@@ -527,8 +546,9 @@ async function createRepo(
     ] as const)
       for (const login of logins)
         for (const who of [login.split("/")[0] ?? login, login]) {
-          // An agent is granted at once (204); a person is invited (201) and accepts with their
-          // own token, as GitHub's collaborators do.
+          // A grant may be an invitation (201), a person's and an agent's alike: the person
+          // answers it, for themselves or for their agent, signed in (an invitation is never
+          // answered on a token or by an agent). A 204 is a grant made at once.
           const r = await admin(
             "PUT",
             `/api/v3/repos/${full}/collaborators/${encodeURIComponent(who)}`,
@@ -541,7 +561,8 @@ async function createRepo(
           );
           if (r.status !== 201) continue;
           const id = field(r.json, "id");
-          const theirs = REAL_STATE.people?.get(who);
+          const person = who.split("/")[0] ?? who;
+          const theirs = REAL_STATE.people?.get(person);
           expect(
             typeof id === "number" && theirs !== undefined,
             `${who}'s invitation to ${full}: ${oneLine(r.text, 200)}`,
@@ -551,7 +572,7 @@ async function createRepo(
             `/api/v3/user/repository_invitations/${String(id)}`,
             undefined,
             theirs,
-            `${who} accepts ${full}`,
+            `${person} accepts ${full} for ${who}`,
           );
         }
     return { name: full, url: new URL(url, BASE).toString() };
@@ -758,7 +779,7 @@ async function startServer(
 ): Promise<ChildProcess> {
   if (REAL) {
     const { claimIdp } = await import("../signin/claim.ts");
-    IDP = await claimIdp(BASE, [FIRST_ADMIN], "Battery SSO");
+    IDP = await claimIdp(BASE, [FIRST_ADMIN, ...IDP_PEOPLE], "Battery SSO");
   }
   await HELD?.release();
   onSpawn();
