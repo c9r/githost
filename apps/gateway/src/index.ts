@@ -102,7 +102,13 @@ import { BOOKMARK_HEADER, bookmark, withReads, writes } from "./d1";
 import { sweepDirectory } from "./directory/sweep";
 import { mcp } from "./mcp/mcp";
 import { isOAuthPath, oauth } from "./oauth/oauth";
-import { ENGINE_RETRY_AFTER_S, engineHealth, engineNotUp } from "./engine-up";
+import {
+  ENGINE_RETRY_AFTER_S,
+  engineHealth,
+  engineNotUp,
+  objectBusy,
+  objectBusyResponse,
+} from "./engine-up";
 export { Engine, EngineEgress } from "./container";
 export { Runner, RunnerEgress } from "./ci/runner";
 
@@ -634,6 +640,14 @@ const handler = {
       if (isNamed(e, "BodyTooLarge"))
         return new Response(`${e.message}\n`, { status: 502 });
       if (isNamed(e, "EngineNotUp")) return engineNotUp(e);
+      // A Durable Object that couldn't keep up (overloaded, or a transient failure the runtime's
+      // own retries didn't cover): 503 with Retry-After rather than the runtime's bare 500.
+      if (objectBusy(e)) {
+        console.error(
+          `${req.method} ${new URL(req.url).pathname}: busy object: ${e.message}`,
+        );
+        return objectBusyResponse();
+      }
       // A store's refusal is returned as a value; one a method forgot to catch still answers its own status.
       // The directory's schema is behind this code (a deploy whose migrations haven't run): the
       // write changed nothing, and it can be retried once they have (src/d1.ts).

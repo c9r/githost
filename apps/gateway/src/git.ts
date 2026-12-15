@@ -57,7 +57,7 @@ import {
 import { type PushPaths, remoteLines } from "./overlap/store";
 import { judge, SKIP_OPTION, specHeader } from "./pushhooks/push";
 import type { EngineHooks } from "./pushhooks/types";
-import { EngineNotUp, engineNotUp } from "./engine-up";
+import { EngineNotUp, engineBusy, engineNotUp } from "./engine-up";
 
 const AGENT = "agent=githost/0.1";
 const UPLOAD_CAPS = [
@@ -289,10 +289,10 @@ export async function uploadPack(
       body,
     },
   );
-  if (!res.ok)
-    return new Response(`engine: ${await res.text()}`, {
-      status: res.status === 400 ? 400 : 500,
-    });
+  // A bad request stays git's to fix; any other failure is the engine's, and passes: 503.
+  if (res.status === 400)
+    return new Response(`engine: ${await res.text()}`, { status: 400 });
+  if (!res.ok) return engineBusy(res.status, await res.text());
   const streamed = res.headers.get("x-githost-pack-stream");
   if (streamed !== null && res.body !== null)
     return result(

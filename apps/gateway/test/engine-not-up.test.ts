@@ -7,7 +7,13 @@
 // push's 503 is checked against a real cold engine instead, in tests/serve/run.ts (check 1b).
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { ENGINE_RETRY_AFTER_S, engineHealth } from "../src/engine-up";
+import {
+  ENGINE_RETRY_AFTER_S,
+  engineBusy,
+  engineHealth,
+  objectBusy,
+  objectBusyResponse,
+} from "../src/engine-up";
 
 describe("the local engine isn't up", () => {
   it("healthz answers 503, not ready, saying why", async () => {
@@ -55,5 +61,35 @@ describe("the local engine isn't up", () => {
       async () => new Response("ok"),
     );
     expect(answer).toBeNull();
+  });
+});
+
+describe("an engine or object that couldn't keep up", () => {
+  it("an engine's failure is a 503 with Retry-After and its words, cut short", async () => {
+    const res = engineBusy(502, "pack build failed: " + "x".repeat(1000));
+    expect(res.status).toBe(503);
+    expect(res.headers.get("retry-after")).toBe(String(ENGINE_RETRY_AFTER_S));
+    const text = await res.text();
+    expect(text).toMatch(
+      /^githost couldn't serve this just now \(engine 502: pack build failed: x+\)\. Try again in \d+ s\.\n$/,
+    );
+    expect(text.length).toBeLessThan(420);
+  });
+
+  it("a Durable Object's overload or transient failure is busy; any other error isn't", () => {
+    const overloaded = Object.assign(
+      new Error("Durable Object is overloaded. Too many requests queued."),
+      { overloaded: true },
+    );
+    const transient = Object.assign(new Error("Network connection lost."), {
+      retryable: true,
+    });
+    expect(objectBusy(overloaded)).toBe(true);
+    expect(objectBusy(transient)).toBe(true);
+    expect(objectBusy(new Error("a bug"))).toBe(false);
+    expect(objectBusy("overloaded")).toBe(false);
+    const res = objectBusyResponse();
+    expect(res.status).toBe(503);
+    expect(res.headers.get("retry-after")).toBe(String(ENGINE_RETRY_AFTER_S));
   });
 });
