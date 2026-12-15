@@ -66,6 +66,7 @@ import * as ReplicationSql from "../replication/replication-sql.ts";
 import * as RepoSql from "./repo-sql.ts";
 import * as GitRoutes from "../git/git-routes.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import { RECEIVE_HEADER } from "../git/git-receive.ts";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -262,9 +263,14 @@ class RepoDomain extends DurableObject<Env> {
       this.env.PRINCIPAL_PUBLIC_KEYS,
       this.env.SERVICE_PUBLIC_KEYS,
     );
+    // A push's commit may come after its claim's 60 s life: it presents the claim its start
+    // recorded, and the claims are read as of that start (signatures still checked).
+    const token = bearerOf(routing.request);
+    const startedAt = await this.receiveStartedAt(routing, token);
     const opened = await getAuthClaims(routing.request, {
       keys,
       self: "repo",
+      ...(startedAt === undefined ? {} : { now: startedAt }),
     });
     const [segment, rest] = nextPathSegment(routing.path);
     if (segment === undefined) return this.routeRoot(routing, opened);
@@ -277,6 +283,9 @@ class RepoDomain extends DurableObject<Env> {
       context,
       claims: opened?.claims,
       iss: opened?.iss,
+      ...(routing.path === RECEIVE_START && token !== undefined
+        ? { sealHash: await sha256Hex(token) }
+        : {}),
     };
     const next: Routing<Env> = { ...routing, path: rest };
     switch (segment) {
@@ -301,6 +310,27 @@ class RepoDomain extends DurableObject<Env> {
       : undefined;
     if (aspect === undefined) return notFound();
     return aspect(access, next);
+  }
+
+  /**
+   * When `POST /git/receive/commit` names a live receive (x-githost-receive) whose start recorded
+   * this same claim token: that start's time, to read the claims as of. Else undefined (now).
+   */
+  private async receiveStartedAt(
+    routing: Routing<Env>,
+    token: string | undefined,
+  ): Promise<number | undefined> {
+    if (routing.path !== RECEIVE_COMMIT || token === undefined)
+      return undefined;
+    const id = routing.request.headers.get(RECEIVE_HEADER);
+    if (id === null) return undefined;
+    const context = this.initContext();
+    if (context === undefined) return undefined;
+    const seal = PacksSql.receiveSeal(context.sql, id, Date.now());
+    if (seal === undefined) return undefined;
+    return seal.sealHash === (await sha256Hex(token))
+      ? seal.startedAt
+      : undefined;
   }
 
   /** `/`: construct, view, edit, delete. */
@@ -430,3 +460,22 @@ class RepoDomain extends DurableObject<Env> {
 
 export type { AspectRouter };
 export { RepoDomain, ASPECT_ROUTES, MIGRATIONS };
+
+const RECEIVE_START = "/git/receive/start";
+const RECEIVE_COMMIT = "/git/receive/commit";
+
+/** The bearer token of `request`, if any. */
+function bearerOf(request: Request): string | undefined {
+  const header = request.headers.get("Authorization");
+  const token =
+    header === null ? undefined : /^Bearer (.+)$/i.exec(header)?.[1]?.trim();
+  return token === undefined || token === "" ? undefined : token;
+}
+
+/** SHA-256 of `s`, as hex. */
+async function sha256Hex(s: string): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(d)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
