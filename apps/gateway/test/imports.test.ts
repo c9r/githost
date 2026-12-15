@@ -1,6 +1,11 @@
 // Imports (src/imports.ts): what `complete` refuses before it touches the upload or the engine.
-import { SELF } from "cloudflare:test";
+import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { repoName } from "../src/accounts/names";
+import { authorize } from "../src/auth/authorize";
+import { repoStub } from "../src/env";
+import { importRoutes } from "../src/imports";
+import { envWith } from "./env-with";
 import {
   MAX_COMPLETE_BYTES,
   MAX_OPEN_IMPORTS,
@@ -122,5 +127,117 @@ describe("POST /api/repos/:r/imports", () => {
     });
     expect(r.status).toBe(409);
     expect(await r.text()).toContain(TOO_MANY_IMPORTS);
+  });
+});
+
+describe("an import's updates get a push's checks", () => {
+  it("a protected branch's force-push rule holds, with the engine asked as for a push", async () => {
+    const name = `imp-prot-${Date.now()}`;
+    const id = await started(name);
+    const full = `acceptance/${name}`;
+    const stub = repoStub(env, full);
+    const [A, B] = ["a".repeat(40), "b".repeat(40)];
+    const key = await runInDurableObject(stub, (_o, state) => {
+      const sql = state.storage.sql;
+      sql.exec(
+        "INSERT OR REPLACE INTO refs VALUES ('refs/heads/main', ?, NULL)",
+        A,
+      );
+      return sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = 'key'").one()
+        .v;
+    });
+    const set = await stub.setProtectionRule(
+      { repo: full, name: "alice", kind: "user", id: 11 },
+      "main",
+      {
+        reviews: null,
+        checks: null,
+        enforceAdmins: false,
+        linearHistory: false,
+        forcePushes: false,
+        deletions: false,
+        lock: false,
+        conversationResolution: false,
+        bypass: [],
+        bypassTeams: [],
+        mergeQueue: null,
+      },
+    );
+    expect("error" in set).toBe(false);
+    const bytes = new TextEncoder().encode("PACK");
+    const part = await SELF.fetch(
+      `http://h/api/repos/${name}/imports/${id}/parts/1`,
+      {
+        method: "PUT",
+        headers: { ...ADMIN, "content-length": String(bytes.byteLength) },
+        body: bytes,
+      },
+    );
+    expect(part.status).toBe(200);
+    const { partNumber, etag } = await part.json<{
+      partNumber: number;
+      etag: string;
+    }>();
+
+    const asked: unknown[] = [];
+    const engine = envWith({
+      EngineDomain: {
+        idFromName: (n: string) => n,
+        get: () => ({
+          fetch: async (req: Request) => {
+            asked.push(await req.json());
+            return Response.json({
+              error: null,
+              stored: false,
+              objects: 0,
+              bytes: 0,
+              duplicates: 0,
+              tips: [{ oid: B, kind: "commit", peeled: null }],
+              commits: [],
+              refs: [],
+              protected: [
+                { ref: "refs/heads/main", forced: true, merges: false },
+              ],
+            });
+          },
+        }),
+      },
+      ENGINE_URL: "http://engine",
+    });
+    const req = new Request(
+      `http://h/api/repos/${name}/imports/${id}/complete`,
+      {
+        method: "POST",
+        headers: ADMIN,
+        body: JSON.stringify({
+          parts: [{ partNumber, etag }],
+          updates: [{ ref: "refs/heads/main", new: B }],
+        }),
+      },
+    );
+    const auth = await authorize(engine, req, repoName("acceptance", name));
+    const r = await importRoutes(
+      req,
+      engine,
+      { repo: key, handle: name, auth, stub },
+      [id, "complete"],
+    );
+    expect(r.status).toBe(409);
+    const { results } = await r.json<{
+      results: { ref: string; error: string | null }[];
+    }>();
+    expect(results[0]?.error).toContain("force pushes are not allowed");
+    expect(asked).toMatchObject([{ updates: [["refs/heads/main", A, B]] }]);
+    expect(
+      await runInDurableObject(
+        stub,
+        (_o, state) =>
+          state.storage.sql
+            .exec<{ oid: string }>(
+              "SELECT oid FROM refs WHERE name = 'refs/heads/main'",
+            )
+            .one().oid,
+      ),
+    ).toBe(A);
   });
 });
