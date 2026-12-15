@@ -1325,6 +1325,64 @@ describe("RepoService POST /git/receive", () => {
     });
   });
 
+  it("refuses as stale a push checked against a pack a rewrite replaced while the engine held it", async () => {
+    // rev-engine's E3: the rewrite dropped what was unreachable at its roots, and the engine may
+    // have found the push's tip only in the old pack. Its copy lists it `merged`, which a repack's
+    // would make good; a rewrite's mustn't (the gateway's reclaim_gone).
+    const r = await repository("private");
+    const old = `r${String(r.repoId)}/1-old.pack`;
+    await sql(r.repoId, (s) => {
+      PacksSql.insert(
+        s,
+        {
+          key: old,
+          objects: 9,
+          bytes: 900,
+          duplicates: 0,
+          agent: "x",
+          cut: null,
+          merged: null,
+        },
+        null,
+        1,
+      );
+    });
+    const { engine } = fakeEngine(async (h) => {
+      // What swapRewrite does while the push is out.
+      await sql(r.repoId, (s) => {
+        PacksSql.replaceInPlace(s, old, {
+          key: `r${String(r.repoId)}/2-copy.pack`,
+          objects: 5,
+          bytes: 500,
+          deduplicated: 0,
+        });
+        PacksSql.insertGarbage(s, old, "rewritten", Date.now());
+        PacksSql.addRewritten(s, old);
+      });
+      return stored(h, { used: [old] });
+    });
+    const out = await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+      engine,
+    );
+    expect(out).toMatchObject({
+      report: {
+        refs: [
+          {
+            ref: "refs/heads/main",
+            error:
+              "githost: the repository's storage was rewritten during this push; push again",
+          },
+        ],
+      },
+    });
+    await sql(r.repoId, (s) => {
+      expect(RefsSql.select(s, "refs/heads/main")).toBeUndefined();
+    });
+  });
+
   it("refuses a branch at anything but a commit, and refs/for reviews, ref by ref", async () => {
     const r = await repository("private");
     const { engine, calls } = fakeEngine((h) =>
