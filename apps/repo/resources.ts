@@ -9,6 +9,7 @@ import {
   consumer,
   type QueueProducer,
   type ResourcesOf,
+  LOCAL_ORIGIN,
 } from "../../config/resources.ts";
 
 /** Each queue repo consumes: [queue, batch size locally, in production, retries, dead letters]. */
@@ -87,7 +88,7 @@ export const resources: ResourcesOf = (mode) => {
     // unset, and nothing is pushed.
     vars: {
       ...VERIFY_VARS,
-      PUBLIC_ORIGIN: "http://127.0.0.1:8787",
+      PUBLIC_ORIGIN: LOCAL_ORIGIN,
       VAPID_SUBJECT: "",
     },
   };
