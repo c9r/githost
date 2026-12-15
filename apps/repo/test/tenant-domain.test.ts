@@ -1918,7 +1918,7 @@ describe("lists", () => {
     await publicOnly.text();
   });
 
-  it("grants a person only by invitation; an existing grant, an org member and an agent go direct", async () => {
+  it("grants a person only by invitation; an existing grant, an org member and the caller's own agent go direct", async () => {
     const o = tenantName("org");
     const access = (id: number) =>
       "/reach/access/" + String(REPOS.orgRepo) + "/" + String(id);
@@ -1931,6 +1931,18 @@ describe("lists", () => {
     // Theirs now: a change is direct.
     await ok(o, "PUT", access(A.stranger), as("person"), { role: "write" });
     await ok(o, "PUT", access(A.member), as("person"), { role: "maintain" });
+    // An agent goes direct only when it's the caller's or the repository owner's: until the
+    // directory names person as its owner, it's invited.
+    await applyDirectory(env.directory);
+    const unknown = await call(o, "PUT", access(A.agent), as("person"), {
+      role: "write",
+    });
+    expect(unknown.status).toBe(422);
+    expect(await unknown.json()).toMatchObject({ type: "invite-them" });
+    await env.directory
+      .prepare("INSERT OR REPLACE INTO id_blocks (b, owner_id) VALUES (?, ?)")
+      .bind(blockOf(A.agent), A.person)
+      .run();
     await ok(o, "PUT", access(A.agent), as("person"), { role: "write" });
     // Withdrawn, the next grant is a new one again.
     await ok(o, "DELETE", access(A.stranger), as("person"));
@@ -2040,20 +2052,33 @@ describe("lists", () => {
         .bind(blockOf(A.agent), A.stranger),
       env.directory
         .prepare(
-          "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'scout', 'scout')",
+          "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'scout', 'scout')",
         )
         .bind(A.agent, A.stranger),
     ]);
-    await ok(
+    // Another owner's agent: person invites it, and its owner answers for it.
+    const direct = await call(
       o,
       "PUT",
       "/reach/access/" + repo + "/" + String(A.agent),
       as("person"),
-      {
-        role: "write",
-        refs: null,
-        paths: null,
-      },
+      { role: "write", refs: null, paths: null },
+    );
+    expect(direct.status).toBe(422);
+    expect(await direct.json()).toMatchObject({ type: "invite-them" });
+    const made = await ok(o, "POST", "/reach/invitations", as("person"), {
+      kind: "repo",
+      repoId: REPOS.orgRepo,
+      inviteeId: A.agent,
+      role: "write",
+    });
+    await ok(
+      o,
+      "POST",
+      "/reach/invitations/" +
+        String(Reflect.get(Object(made), "inviteId")) +
+        "/accept",
+      as("stranger"),
     );
     const agentRow = async (): Promise<unknown> => {
       await runInDurableObject(
@@ -2730,6 +2755,31 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     };
     expect(await repos("person")).toEqual(whole);
     expect(await repos("agent")).toEqual(whole);
+    // The person on a token narrowed to kiosk: only kiosk (main's tokenHandles).
+    const narrowed = await env.TenantDomain.getByName(at).fetch(
+      "https://tenant.local/views/repos?accountId=" + String(A.person),
+      {
+        headers: {
+          Authorization:
+            "Bearer " +
+            (await testSeal({
+              iss: "auth",
+              key: TEST_KEYS.authPrivate,
+              sub: {
+                ...principal("person"),
+                token: {
+                  id: "t1",
+                  scopes: { metadata: "read" },
+                  repos: [REPOS.personRepo],
+                  refs: null,
+                  paths: null,
+                },
+              },
+            })),
+        },
+      },
+    );
+    expect(await narrowed.json()).toEqual({ repos: [kiosk], next: null });
     // Anyone else: the home's they can see (the public one), and nothing elsewhere while the
     // org's is private.
     expect(await repos("stranger")).toEqual({ repos: [kiosk], next: null });
@@ -4061,6 +4111,115 @@ describe("the feed and reviews, as a reader sees them", () => {
         token: token([REPOS.orgRepo], { administration: "write" }),
       }),
     ).toBeLessThan(300);
+  });
+
+  it("reads and answers reach only within the caller's token and grant, as main did", async () => {
+    const t = tenantName("org");
+    const send = async (
+      p: Principal,
+      method: string,
+      path: string,
+      body: unknown = null,
+    ): Promise<{ readonly status: number; readonly body: unknown }> => {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: p,
+      });
+      const res = await env.TenantDomain.getByName(t).fetch(
+        "https://tenant.local" + path,
+        {
+          method,
+          headers: {
+            Authorization: "Bearer " + seal,
+            ...(body === null ? {} : { "Content-Type": "application/json" }),
+          },
+          ...(body === null ? {} : { body: JSON.stringify(body) }),
+        },
+      );
+      const text = await res.text();
+      return {
+        status: res.status,
+        body: text === "" ? null : JSON.parse(text),
+      };
+    };
+    const person = principal("person");
+    const elsewhere: Principal = {
+      ...person,
+      token: {
+        id: "t1",
+        scopes: { metadata: "read", administration: "write" },
+        repos: [REPOS.personRepo],
+        refs: null,
+        paths: null,
+      },
+    };
+    const repo = String(REPOS.orgRepo);
+    // A token for another repository: the org's repository's people and assignees are not its.
+    expect(
+      (await send(elsewhere, "GET", "/reach/people?repoId=" + repo)).status,
+    ).toBe(404);
+    expect(
+      (await send(elsewhere, "GET", "/reach/assignable?repoId=" + repo)).status,
+    ).toBe(404);
+    // Nor its invitations, though the person owns the org.
+    await ok(t, "POST", "/reach/invitations", as("person"), {
+      kind: "repo",
+      repoId: REPOS.orgRepo,
+      inviteeId: A.stranger,
+      role: "write",
+    });
+    const listed = (body: unknown): unknown[] => {
+      const v: unknown = Reflect.get(Object(body), "invitations");
+      return Array.isArray(v) ? v : [];
+    };
+    const ours = (body: unknown): unknown[] =>
+      listed(body).filter(
+        (v) => Reflect.get(Object(v), "repoId") === REPOS.orgRepo,
+      );
+    const all = await send(person, "GET", "/reach/invitations");
+    const mine = listed(all.body).find(
+      (v) =>
+        Reflect.get(Object(v), "repoId") === REPOS.orgRepo &&
+        Reflect.get(Object(v), "inviteeId") === A.stranger,
+    );
+    expect(mine).toBeDefined();
+    const narrowed = await send(elsewhere, "GET", "/reach/invitations");
+    expect(narrowed.status).toBe(200);
+    expect(ours(narrowed.body)).toEqual([]);
+    // The invitee answers on their own credential, never a token's.
+    const id = String(Reflect.get(Object(mine), "inviteId"));
+    const strangerToken: Principal = {
+      ...principal("stranger"),
+      token: {
+        id: "t2",
+        scopes: { metadata: "read", administration: "write" },
+        repos: "all",
+        refs: null,
+        paths: null,
+      },
+    };
+    expect(
+      (
+        await send(
+          strangerToken,
+          "POST",
+          "/reach/invitations/" + id + "/accept",
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (await send(strangerToken, "DELETE", "/reach/invitations/" + id)).status,
+    ).toBe(403);
+    await ok(t, "POST", "/reach/invitations/" + id + "/accept", as("stranger"));
+    // An org's base role is its members' to know.
+    await ok(t, "PUT", "/reach/base", as("person"), { base: "read" });
+    expect(await ok(t, "GET", "/", as("member"))).toMatchObject({
+      base: "read",
+    });
+    expect(await ok(t, "GET", "/", as("stranger"))).toMatchObject({
+      base: null,
+    });
   });
 
   it("names who can be assigned to the org's members and to whoever may assign, never to a reader from outside", async () => {

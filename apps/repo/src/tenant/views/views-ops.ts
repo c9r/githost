@@ -744,7 +744,8 @@ const AGENT_REPOS_WINDOW = 1_000;
 /**
  * Who reads an account's repositories here, and how much: an agent's (requireAgentReader: its
  * chain caps the roles, every one shows), or the person whose Tenant this is. A person's are for
- * anyone signed in: the person and their agents see every one, here and elsewhere; anyone else
+ * anyone signed in: the person and their agents see every one, here and elsewhere, within the
+ * viewer's token and grant (agentRepos); anyone else
  * sees only the ones here they can see themselves (`seen`, with their chain), and of those
  * elsewhere only the public ones (the home doesn't know who else reads a private one; a front
  * re-checks each against what its viewer reads). 404 for anyone else's.
@@ -820,7 +821,12 @@ function agentRepos(
     q.limit + 1,
     reader.elsewhere === "public",
   ).map((g) => ({ ...g, effective: false }));
-  const merged = [...home, ...elsewhere].sort((a, b) => a.repoId - b.repoId);
+  // Only what the viewer's token and grant reach, whoever it reads as (main's tokenHandles and
+  // grantIds): a page may come out short, with `next` to follow.
+  const within = TenantAuth.reposWithin(access, TenantAuth.principalOf(access));
+  const merged = [...home, ...elsewhere]
+    .filter((r) => within === null || within.includes(r.repoId))
+    .sort((a, b) => a.repoId - b.repoId);
   const page = merged.slice(0, q.limit);
   const last = page.at(-1);
   return {
