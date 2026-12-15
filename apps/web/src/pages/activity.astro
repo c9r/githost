@@ -10,7 +10,7 @@ import Layout from "../layouts/Layout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import type { Kind } from "../lib/api";
 import { eventsPage, type EventsPage } from "../lib/events/read";
-import { ownersIn } from "../lib/feedrows";
+import { feedRows, ownersIn } from "../lib/feedrows";
 import { leftOut } from "../lib/reviews/read";
 import { accountPath, agentShown, orgPath, plural, repoPath } from "../lib/format";
 
@@ -32,9 +32,12 @@ try {
 }
 const olderHref = page.older !== null ? `/activity?before=${encodeURIComponent(page.older)}` : undefined;
 const owners = ownersIn(page.events);
+// What the feed shows: a pull request's own ref and a merge's push fold into their acts
+// (lib/feedrows.ts), so the side counts them once.
+const shownEvents = feedRows(page.events).flatMap((r) => ("one" in r ? [r.one] : r.run));
 const who = new Map<string, { kind: Kind; n: number; at: number }>();
 const where = new Map<string, number>();
-for (const e of page.events) {
+for (const e of shownEvents) {
   const w = who.get(e.agent) ?? { kind: e.kind, n: 0, at: 0 };
   w.n++;
   w.at = Math.max(w.at, e.at);
@@ -56,7 +59,7 @@ const repos = [...where].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     {people.length > 0 && (
       <aside class="act-side" aria-labelledby="who-h">
         <h2 id="who-h" class="act-h">Users and agents</h2>
-        <p class="act-sub">{before !== null ? `In these ${plural(page.events.length, "event")}` : `In the latest ${plural(page.events.length, "event")}`}</p>
+        <p class="act-sub">{before !== null ? `In these ${plural(shownEvents.length, "event")}` : `In the latest ${plural(shownEvents.length, "event")}`}</p>
         <ul class="act-who">
           {people.map(([name, w]) => (
             <li>
