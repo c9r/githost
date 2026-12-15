@@ -843,6 +843,8 @@ function fakeAccount(s: Sent): Answer {
   }
   if (s.method === "POST" && s.path === "/revoke")
     return { status: 200, body: { started: true } };
+  if (s.method === "POST" && s.path === "/retire")
+    return { status: 204, body: null };
   if (s.method === "POST" && s.path === "/restore")
     return {
       status: 200,
@@ -1154,7 +1156,8 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     };
   const code = fakeCode(s);
   if (code !== undefined) return code;
-  // The merged reads' `readable`: acceptance/pin (501) is public, and every reader reads it.
+  // The merged reads' `readable`, by id or by name: acceptance/pin (501) is public, and every reader
+  // reads it.
   if (s.method === "POST" && s.path === "/reads/readable") {
     const ids = field(s.body, "ids");
     const pin = {
@@ -1178,7 +1181,10 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       status: 200,
       body: {
         found:
-          Array.isArray(ids) && ids.includes(501)
+          (Array.isArray(ids) && ids.includes(501)) ||
+          JSON.stringify(field(s.body, "names") ?? []).includes(
+            '{"owner":"acceptance","name":"pin"}',
+          )
             ? [{ asked: "acceptance/pin", repo: pin }]
             : [],
       },

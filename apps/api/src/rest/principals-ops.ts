@@ -19,6 +19,7 @@ import {
   createAgent,
   resolveAgent,
   restoreAgent,
+  retireAgent,
   revokeAccount,
 } from "@githost/auth/agents-client";
 import { createToken } from "@githost/auth/credential-client";
@@ -270,10 +271,40 @@ async function postAgentState(
   );
 }
 
+/**
+ * @route POST /api/v3/users/:agent/retire
+ * End an agent for good (docs/api/accounts.md): auth's POST /retire at its Account, on the
+ * caller's seal, which decides who may (its creator, its chain, its owner, an owner of the org that
+ * owns it, an administrator), ends its tokens and session, and hands what it held up a page at a
+ * time in its own saga. A repeat changes nothing there. 202.
+ */
+async function postRetire(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const body = await bodyOf(call.request);
+  const reason = optionalText(body, "reason") ?? null;
+  const caller = await signedIn(call);
+  const o = await accountByLogin(reads(call.env.directory), owner);
+  if (o === undefined) throw notFound();
+  const access = { AccountDomain: call.env.AccountDomain, token: caller.seal };
+  const key = await resolveAgent(access, { accountId: o.id }, name);
+  await retireAgent(access, { accountId: key.accountId }, { reason });
+  return json(
+    {
+      ...agentAnswer(call, { ...key, revoked: true }, undefined),
+      retired: true,
+    },
+    202,
+  );
+}
+
 export {
   postAdminOrganization,
   postAdminUser,
   postAgent,
   postAgentState,
   postImpersonationToken,
+  postRetire,
 };

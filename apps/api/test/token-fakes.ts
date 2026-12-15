@@ -1,0 +1,36 @@
+// auth's token routes at an account, as the fakes answer them (src/rest/tokens-ops.ts): one token,
+// narrowed to acceptance/pin (501).
+import type { Answer, Sent } from "./fakes.ts";
+
+const TOKEN_ID = "00000000-0000-4000-8000-0000000000aa";
+
+const TOKEN_VIEW = {
+  accountId: 2 ** 40 + 1025,
+  tokenId: TOKEN_ID,
+  kind: "p",
+  name: "ci",
+  full: false,
+  permissions: { contents: "write" },
+  repositories: [501],
+  refs: null,
+  paths: null,
+  expiresAt: 2_000_000_000_000,
+  lastUsedAt: null,
+  revokedAt: null,
+  createdAt: 1_700_000_000_000,
+};
+
+function tokenAccount(s: Sent): Answer | undefined {
+  if (s.path === "/tokens" && s.method === "GET")
+    return { status: 200, body: { tokens: [TOKEN_VIEW], more: true } };
+  if (s.path === "/tokens" && s.method === "POST")
+    return {
+      status: 201,
+      body: { token: "ghp_secret", view: { ...TOKEN_VIEW, name: "new" } },
+    };
+  if (s.path === "/tokens/" + TOKEN_ID && s.method === "DELETE")
+    return { status: 204, body: null };
+  return undefined;
+}
+
+export { TOKEN_ID, TOKEN_VIEW, tokenAccount };
