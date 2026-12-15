@@ -333,7 +333,7 @@ void describe("server rendering", () => {
       section("await-h"),
       /href="\/acceptance\/atlas\/[^"]*csv-dialect[^"]*"[^>]*>Which CSV dialect do we parse\?<[\s\S]*Asked by[\s\S]*Grace Hopper[\s\S]*parser[\s\S]*RFC 4180 or Excel[\s\S]*recommends RFC 4180/,
     );
-    assert.doesNotMatch(section("await-h"), /Merge Parse quoted fields/);
+    assert.doesNotMatch(section("await-h"), /Merge Parse quoted fields|Showing the/);
     // A conflict's paths come from its merge box: the first kept, and how many more.
     assert.match(
       section("blocked-h"),
