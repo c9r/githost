@@ -234,6 +234,7 @@ async function startReceive(
   const windowMs = pushWindowMs(req.declared);
   const exp = now + windowMs;
   const packs = context.storage.transactionSync(() => {
+    const listed = PacksSql.select(context.sql);
     PacksSql.insertReceive(context.sql, {
       id,
       packKey: key,
@@ -241,13 +242,14 @@ async function startReceive(
       exp,
       sealHash: access.sealHash ?? null,
       startedAt: now,
+      listed: listed.map((p) => p.key),
     });
     QueueSql.enqueue<PacksActor.ReceiveExpireMessage>(
       context.sql,
       { type: "packs/receive-expire", id },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: exp },
     );
-    return PacksSql.select(context.sql);
+    return listed;
   });
   const keys = packs.map((p) => p.key);
   const live = new Set(keys);
@@ -501,7 +503,10 @@ function applyReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
           cut: o.cut,
           merged: null,
         },
-        o.used,
+        // The packs listed when the receive opened (main's state.packs): a pack listed since may
+        // share objects with this one. Not `used`, the few the check relied on, which counted
+        // every push to a repository of two packs or more as duplicated (rev-engine's E5).
+        receive.listed ?? o.used,
         now,
       );
       JobsOps.noteInsert(sql, now);

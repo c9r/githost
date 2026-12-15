@@ -10,6 +10,7 @@ import migration0001 from "../../migrations/packs/0001-packs.sql";
 import migration0002 from "../../migrations/packs/0002-pack-jobs.sql";
 import migration0003 from "../../migrations/packs/0003-receive-seal.sql";
 import migration0004 from "../../migrations/packs/0004-reclaim.sql";
+import migration0005 from "../../migrations/packs/0005-receive-listed.sql";
 import type { PackLive } from "./plan.ts";
 
 const packsMigrations: readonly Migration[] = [
@@ -17,6 +18,12 @@ const packsMigrations: readonly Migration[] = [
   { aspect: "packs", version: 2, name: "pack-jobs", sql: migration0002 },
   { aspect: "packs", version: 3, name: "receive-seal", sql: migration0003 },
   { aspect: "packs", version: 4, name: "reclaim", sql: migration0004 },
+  {
+    aspect: "packs",
+    version: 5,
+    name: "receive-listed",
+    sql: migration0005,
+  },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
@@ -57,6 +64,8 @@ interface ReceiveVal {
   /** The SHA-256 (hex) of the claim token that started it, and when: its commit may present it late. */
   readonly sealHash: string | null;
   readonly startedAt: number;
+  /** The packs listed when it opened (a push's, an import's): insertPack's `known` at its commit. */
+  readonly listed?: readonly string[] | undefined;
 }
 
 type PackRow = {
@@ -76,6 +85,7 @@ type ReceiveRow = {
   readonly exp: number;
   readonly seal_hash: string | null;
   readonly started_at: number | null;
+  readonly listed: string | null;
 };
 
 const split = (s: string): string[] => (s === "" ? [] : s.split(","));
@@ -105,8 +115,8 @@ function selectPacks(sql: SqlStorage): PackVal[] {
 }
 
 /**
- * Record a pack a push stored. `known`: the packs the engine checked it against (its answer's
- * `used`). A pack recorded since, other than a repack whose inputs were all checked, may share
+ * Record a pack a push stored. `known`: the packs listed when its receive opened (ReceiveVal's
+ * `listed`, the gateway's state.packs), not only those its check used. A pack recorded since, other than a repack whose inputs were all checked, may share
  * objects with this one, so it's counted as having duplicates (the gateway's insertPack). A cut is
  * kept only for a pack with none.
  */
@@ -258,14 +268,15 @@ function setCount(sql: SqlStorage, name: string, n: number): void {
 
 function insertReceive(sql: SqlStorage, r: ReceiveVal): void {
   sql.exec(
-    "INSERT INTO receives (id, pack_key, reservation, exp, seal_hash, started_at) " +
-      "VALUES (?, ?, ?, ?, ?, ?)",
+    "INSERT INTO receives (id, pack_key, reservation, exp, seal_hash, started_at, listed) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?)",
     r.id,
     r.packKey,
     r.reservation,
     r.exp,
     r.sealHash,
     r.startedAt,
+    r.listed === undefined ? null : r.listed.join(","),
   );
 }
 
@@ -292,7 +303,7 @@ function takeReceive(sql: SqlStorage, id: string): ReceiveVal | undefined {
   const [row] = sql
     .exec<ReceiveRow>(
       "DELETE FROM receives WHERE id = ? " +
-        "RETURNING id, pack_key, reservation, exp, seal_hash, started_at",
+        "RETURNING id, pack_key, reservation, exp, seal_hash, started_at, listed",
       id,
     )
     .toArray();
@@ -305,6 +316,7 @@ function takeReceive(sql: SqlStorage, id: string): ReceiveVal | undefined {
         exp: row.exp,
         sealHash: row.seal_hash,
         startedAt: row.started_at ?? 0,
+        listed: row.listed === null ? undefined : split(row.listed),
       };
 }
 

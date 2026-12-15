@@ -221,6 +221,7 @@ async function finish(
   const key = `${prefix}/${String(now)}-${crypto.randomUUID()}.pack`;
   const exp = now + importWindowMs(size);
   const packs = context.storage.transactionSync(() => {
+    const listed = PacksSql.select(context.sql);
     // A complete still open for it (its engine failed, its caller went, or it runs beside this
     // one) gives way to this one: its commit then finds its receive gone, and applies nothing.
     // Read here, after the reserve, so two completes at once can't both miss each other.
@@ -237,13 +238,14 @@ async function finish(
       exp,
       sealHash: access.sealHash ?? null,
       startedAt: now,
+      listed: listed.map((p) => p.key),
     });
     QueueSql.enqueue<PacksActor.ReceiveExpireMessage>(
       context.sql,
       { type: "packs/receive-expire", id: receive },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: exp },
     );
-    return PacksSql.select(context.sql);
+    return listed;
   });
   const checks = importChecks(context, req.asked, paths);
   const keys = packs.map((p) => p.key);

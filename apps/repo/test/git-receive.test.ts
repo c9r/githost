@@ -1384,6 +1384,85 @@ describe("RepoService POST /git/receive", () => {
     });
   });
 
+  it("counts a push's pack as duplicated only for a pack listed after it opened, not one its check didn't use", async () => {
+    // rev-engine's E5: `used` (the packs the check relied on) as insertPack's `known` counted every
+    // push to a repository of two packs or more as duplicated: its cut dropped, clones to the
+    // engine, a repack after nearly every push. main passes the packs listed (state.packs).
+    const r = await repository("private");
+    const [p0, p1] = [1, 2].map(
+      (n) => `r${String(r.repoId)}/${String(n)}-p.pack`,
+    );
+    await sql(r.repoId, (s) => {
+      for (const key of [p0, p1])
+        PacksSql.insert(
+          s,
+          {
+            key: key ?? "",
+            objects: 9,
+            bytes: 900,
+            duplicates: 0,
+            agent: "x",
+            cut: null,
+            merged: null,
+          },
+          null,
+          1,
+        );
+    });
+    const late = `r${String(r.repoId)}/3-late.pack`;
+    const pushed = async (
+      ref: string,
+      during?: () => Promise<void>,
+    ): Promise<{ duplicates: number; heads: string | null }> => {
+      const { engine } = fakeEngine(async (h) => {
+        await during?.();
+        return stored(h, { used: [p1 ?? ""] });
+      });
+      await push(
+        await pushClaim(OWNER),
+        r.name,
+        [{ ref, old: ZERO_OID, new: A }],
+        engine,
+      );
+      return sql(r.repoId, (s) => {
+        const [row] = s
+          .exec<{ duplicates: number; heads: string | null }>(
+            "SELECT duplicates, heads FROM packs WHERE key NOT IN (?, ?, ?) ORDER BY seq DESC LIMIT 1",
+            p0 ?? "",
+            p1 ?? "",
+            late,
+          )
+          .toArray();
+        if (row === undefined) throw new Error("no pack stored");
+        return row;
+      });
+    };
+    const clean = await pushed("refs/heads/main");
+    expect(clean.duplicates, "only p1 used, both listed").toBe(0);
+    expect(clean.heads, "its cut kept").not.toBeNull();
+    // A pack listed while the push was out may share its objects.
+    const raced = await pushed("refs/heads/other", () =>
+      sql(r.repoId, (s) => {
+        PacksSql.insert(
+          s,
+          {
+            key: late,
+            objects: 1,
+            bytes: 100,
+            duplicates: 0,
+            agent: "x",
+            cut: null,
+            merged: null,
+          },
+          null,
+          1,
+        );
+      }),
+    );
+    expect(raced.duplicates).toBe(1);
+    expect(raced.heads).toBeNull();
+  });
+
   it("refuses a branch at anything but a commit, and refs/for reviews, ref by ref", async () => {
     const r = await repository("private");
     const { engine, calls } = fakeEngine((h) =>
