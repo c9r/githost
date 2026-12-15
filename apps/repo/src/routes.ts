@@ -4,6 +4,7 @@
 // contract test holds it under the production limit.
 
 import type { Consumer, Route } from "@githost/lib/route-table";
+import { CI_ROUTES } from "./ci/ci-routes.ts";
 import { GIT_OBJECT_ROUTES, GIT_SERVICE_ROUTES } from "./git/git-table.ts";
 import { ISSUES_ROUTES } from "./issues/issues-routes.ts";
 import { MERGE_ROUTES } from "./merge/merge-routes.ts";
@@ -22,6 +23,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...PULLS_ROUTES,
     ...GIT_OBJECT_ROUTES,
     ...MERGE_ROUTES,
+    ...CI_ROUTES,
   ],
   TenantDomain: TENANT_ROUTES,
   InboxDomain: INBOX_ROUTES,

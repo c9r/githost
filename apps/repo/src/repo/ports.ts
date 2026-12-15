@@ -109,10 +109,19 @@ function inboxPort(env: Env): Inbox.Port {
 /** directory.repos (design/directory.md): repo is its single writer. Each statement is idempotent. */
 function directoryPort(env: Env): Directory.Port {
   return {
-    async markDeleting(repoId) {
+    // packages/directory's markDeleted and restoreRepo, statement for statement.
+    async markDeleted(repoId) {
       await env.directory
         .prepare(
-          "UPDATE repos SET state = 'deleting', at = ? WHERE id = ? AND state != 'deleting'",
+          "UPDATE repos SET state = 'deleted', at = ? WHERE id = ? AND state = 'ready'",
+        )
+        .bind(Date.now(), repoId)
+        .run();
+    },
+    async restore(repoId) {
+      await env.directory
+        .prepare(
+          "UPDATE repos SET state = 'ready', at = ? WHERE id = ? AND state = 'deleted'",
         )
         .bind(Date.now(), repoId)
         .run();

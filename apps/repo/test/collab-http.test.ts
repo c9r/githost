@@ -12,6 +12,7 @@ import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
+import { CI_FIXTURES } from "./fixtures/ci.ts";
 import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
 import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
 import { TEST_KEYS } from "./keys.ts";
@@ -69,8 +70,11 @@ function fakes(
         }),
       },
       directory: {
-        markDeleting: async (repoId) => {
-          calls.push(`markDeleting ${String(repoId)}`);
+        restore: async (repoId) => {
+          calls.push(`restore ${String(repoId)}`);
+        },
+        markDeleted: async (repoId) => {
+          calls.push(`markDeleted ${String(repoId)}`);
         },
         release: async (repoId) => {
           calls.push(`release ${String(repoId)}`);
@@ -441,7 +445,10 @@ describe("the collab fixtures, replayed against the Domain", () => {
     return stub;
   }
 
-  for (const f of Object.values(COLLAB_FIXTURES)) {
+  for (const f of [
+    ...Object.values(COLLAB_FIXTURES),
+    ...Object.values(CI_FIXTURES),
+  ]) {
     it(f.name, async () => {
       const stub = await world();
       await expectFixtureAnswer(

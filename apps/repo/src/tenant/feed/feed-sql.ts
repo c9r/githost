@@ -130,11 +130,52 @@ function agentActivity(
   return { events, lastAt };
 }
 
+/**
+ * Prune the oldest events from before `cutoff`, at most `limit`, by seq: every seq below the window's
+ * new low goes, so a cursor below it is 410, never a page with holes. How many went.
+ */
+function pruneEvents(sql: SqlStorage, cutoff: number, limit: number): number {
+  const oldest = sql
+    .exec<{ readonly seq: number; readonly at: number }>(
+      "SELECT seq, at FROM feed_events ORDER BY seq LIMIT ?",
+      limit,
+    )
+    .toArray();
+  let through = 0;
+  let throughAt = 0;
+  for (const r of oldest) {
+    if (r.at >= cutoff) break;
+    through = r.seq;
+    throughAt = r.at;
+  }
+  if (through === 0) return 0;
+  const gone = sql
+    .exec("DELETE FROM feed_events WHERE seq <= ? RETURNING seq", through)
+    .toArray().length;
+  sql
+    .exec(
+      "INSERT INTO feed_window (id, low_seq, low_at) VALUES (1, ?, ?) " +
+        "ON CONFLICT (id) DO UPDATE SET low_seq = MAX(feed_window.low_seq, excluded.low_seq), " +
+        "low_at = excluded.low_at RETURNING id",
+      through + 1,
+      throughAt,
+    )
+    .toArray();
+  return gone;
+}
+
+/** Whether any event is held (retention keeps running while one is). */
+function anyEvents(sql: SqlStorage): boolean {
+  return sql.exec("SELECT 1 FROM feed_events LIMIT 1").toArray().length > 0;
+}
+
 export type { EventRow };
 export {
   feedMigrations as migrations,
   agentActivity,
+  anyEvents,
   eventsPage,
+  pruneEvents,
   insertEvent,
   removeRepoEvents,
   selectHead,
