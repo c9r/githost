@@ -71,6 +71,8 @@ const user = (id: number): Claims => ({
   owner: null,
   chain: [],
   token: null,
+  grant: null,
+  grantVersion: null,
   siteAdmin: false,
 });
 

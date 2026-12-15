@@ -1,150 +1,580 @@
-// can(): the one authorization of every Repo route (program design/repo.md, "The edge"). It asks
-// what the caller may do from the claims, the repository row and, for anyone but the owner and the
-// owner's agents, the payer's Tenant (`GET /reach/role`, one subrequest). Refusal follows GitHub's
-// split: a caller who can't read the repository gets not-found, exactly as for a missing one; a
-// caller who can read but lacks the action gets forbidden, naming what it needs.
-//
-// What's ported as is from the gateway's auth/can.ts in the shell's next step: ref patterns, path
-// limits and protection (ActionRule.ref), and an agent's grant. This module keeps their place in
-// the signature (`CanParams`), so callers don't change when they arrive.
+// can(): the one authorization of every Repo route (program design/repo.md, "The edge"), ported from
+// the gateway's auth/can.ts. The decision's order and words are the gateway's. What moved is where the
+// facts come from:
+// - the role, capped by an agent's chain, and the collaborator grants' ref and path limits come from
+//   the payer's Tenant (`GET /reach/role`, one subrequest), never from a policy loaded here;
+// - an agent's grant and a token's limits come from the seal;
+// - protection comes from this repository's own table.
+// Refusal follows GitHub's split: a caller who can't read the repository gets not-found, exactly as
+// for a missing one; one who can read but lacks the action gets forbidden, naming what it needs.
+import type { ClaimsGrant, ClaimsToken } from "../lib/claims.ts";
 import { HttpError } from "../lib/http-error.ts";
-import { ACTIONS, type Action, rank, type Role } from "./actions.ts";
+import * as ProtectionSql from "../protection/protection-sql.ts";
+import type * as Protection from "../protection/protection.ts";
+import { summary as protectionSummary } from "../protection/protection.ts";
+import type * as Reach from "../tenant/reach/reach.ts";
+import {
+  ACTIONS,
+  type Action,
+  type ActionRule,
+  rank,
+  type Role,
+} from "./actions.ts";
+import { pathGate, type PathGate, type PathScope } from "./path-gate.ts";
+import { matchesAny, mostSpecific, normalizePattern } from "./patterns.ts";
 import type * as Repo from "./repo.ts";
 
-/** What an action is checked against beyond the repository: the ref it writes, the paths it touches. */
+/** What an action is checked against beyond the repository: the ref it writes, and how. */
 interface CanParams {
   readonly ref?: string | undefined;
-  readonly paths?: readonly string[] | undefined;
+  /** The write deletes the ref (allow_deletions). */
+  readonly delete?: boolean | undefined;
+  /** The ref doesn't exist yet (a push's old id is zero): what `refs/heads/ended/*` takes. */
+  readonly create?: boolean | undefined;
 }
 
-/** Who the caller is, for the role: an account (with its owner for an agent), or no one. */
+type CanSubjectKind =
+  | "user"
+  | "agent"
+  | "connector"
+  | "service"
+  | "job"
+  | "anonymous";
+
+/** Who the caller is: an account (with its owner for an agent), a job, or no one. */
 interface CanSubject {
   readonly accountId: Repo.AccountId | null;
   readonly ownerId: Repo.AccountId | null;
+  readonly login: string | null;
+  readonly kind: CanSubjectKind;
   readonly chain: readonly Repo.AccountId[];
 }
 
-/** What can() answers on success: the caller's role here and who it is. */
+/** What can() answers on success. */
 interface CanAnswer {
   readonly role: Role;
   readonly subject: CanSubject;
+  /** The protection pattern whose pull request requirement this write bypasses, if any. */
+  readonly bypass: string | null;
+  /** The caller's path limits, for the write's changed paths. */
+  readonly paths: PathGate;
 }
 
-const notFound = (): never => {
-  throw new HttpError({
-    status: 404,
-    type: "not-found",
-    message: "Not Found",
-  });
-};
+type CanPerms = Readonly<Record<string, "read" | "write" | "none">>;
 
-const forbidden = (action: Action, role: Role | null): never => {
-  const rule = ACTIONS[action];
+/** The facts can() decides from, gathered before any rule runs. */
+interface CanFacts {
+  readonly subject: CanSubject;
+  readonly role: Role | null;
+  readonly token: ClaimsToken | null;
+  readonly grant: ClaimsGrant | null;
+  /** The seal's grant version: an agent's, else null. */
+  readonly grantVersion: number | null;
+  /** The Tenant's answer, when it was asked: grant scopes and the agent's grant version. */
+  readonly reach: Reach.RoleAnswer | null;
+  /** A CI job's permissions. */
+  readonly jobPerms: CanPerms | null;
+}
+
+type CanFactsBase = Omit<CanFacts, "role" | "reach">;
+
+function refuse(
+  status: 401 | 403 | 404,
+  type: Repo.ErrorType,
+  message: string,
+  hint?: string,
+): never {
   throw new HttpError({
-    status: 403,
-    type: "forbidden",
-    message: `${rule.does} needs the ${rule.min} role (you have ${role ?? "none"})`,
+    status,
+    type,
+    message: hint === undefined ? message : `${message} (${hint})`,
   });
+}
+
+const notFound = (hint?: string): never =>
+  refuse(404, "not-found", "Not Found", hint);
+
+const NO_ONE: CanSubject = {
+  accountId: null,
+  ownerId: null,
+  login: null,
+  kind: "anonymous",
+  chain: [],
 };
 
 function subjectOf(access: Repo.ContextAccess): CanSubject {
   const c = access.claims;
-  if (c === undefined) return { accountId: null, ownerId: null, chain: [] };
+  if (c === undefined) return NO_ONE;
   switch (c.kind) {
     case "user":
     case "agent":
     case "connector":
-      return { accountId: c.id, ownerId: c.owner, chain: c.chain };
+      return {
+        accountId: c.id,
+        ownerId: c.owner,
+        login: c.login,
+        kind: c.kind,
+        chain: c.chain,
+      };
     case "service":
-      return { accountId: c.for, ownerId: null, chain: [] };
+      return { ...NO_ONE, accountId: c.for, kind: "service" };
     case "job":
+      return { ...NO_ONE, kind: "job" };
     case "runner":
-      return { accountId: null, ownerId: null, chain: [] };
+      return NO_ONE;
   }
 }
 
-/** The token's limit on an action: every permission the action needs, at least at its level. */
-function tokenAllows(access: Repo.ContextAccess, action: Action): boolean {
-  const c = access.claims;
-  const needs = ACTIONS[action].token;
-  if (c === undefined) return true;
-  if (c.kind === "job") {
-    if (c.repoId !== access.context.entity.repoId) return false;
-    return needs.every(([name, level]) => {
-      const have = c.perms[name];
-      return have === "write" || (have === "read" && level === "read");
-    });
-  }
-  if (c.kind !== "user" && c.kind !== "agent" && c.kind !== "connector")
-    return true;
-  const token = c.token;
-  if (token === null) return true;
-  return needs.every(([name, level]) => {
-    const have = token.scopes[name];
-    return have === "write" || (have === "read" && level === "read");
-  });
-}
-
-/** Whether the caller's token (or job) covers this repository at all: outside it, the repository isn't there. */
-function tokenCovers(access: Repo.ContextAccess): boolean {
-  const c = access.claims;
-  const repoId = access.context.entity.repoId;
-  if (c === undefined) return true;
-  if (c.kind === "job") return c.repoId === repoId;
-  if (c.kind !== "user" && c.kind !== "agent" && c.kind !== "connector")
-    return true;
-  return (
-    c.token === null ||
-    c.token.repos === "all" ||
-    c.token.repos.includes(repoId)
-  );
-}
-
-/** The role before the token's limit: owner, the owner's agents, the visibility, then the Tenant. */
-async function roleOf(
+/**
+ * The facts: the role (a job's repository, the visibility, the owner, then the Tenant), and the
+ * seal's token and grant. A person who owns the repository is answered with no Tenant call. Anyone
+ * else with an account asks the Tenant: an agent always, even its owner's, so its grant version is
+ * compared on every route.
+ */
+async function factsOf(
   access: Repo.ContextAccess,
   subject: CanSubject,
-): Promise<Role | null> {
+): Promise<CanFacts> {
   const repo = access.context.entity;
   const c = access.claims;
-  if (c !== undefined && c.kind === "job")
-    return c.repoId === repo.repoId ? "write" : null;
+  const principal =
+    c !== undefined &&
+    (c.kind === "user" || c.kind === "agent" || c.kind === "connector")
+      ? c
+      : undefined;
+  const base: CanFactsBase = {
+    subject,
+    token: principal?.token ?? null,
+    grant: principal?.grant ?? null,
+    grantVersion: principal?.grantVersion ?? null,
+    jobPerms: c?.kind === "job" ? c.perms : null,
+  };
+  if (c?.kind === "job")
+    return {
+      ...base,
+      role: c.repoId === repo.repoId ? "write" : null,
+      reach: null,
+    };
   const floor: Role | null =
     repo.visibility === "public" ||
     (repo.visibility === "internal" && subject.accountId !== null)
       ? "read"
       : null;
-  if (subject.accountId === null) return floor;
-  if (subject.accountId === repo.ownerId || subject.ownerId === repo.ownerId)
-    return "admin";
-  const answer = await access.context.ports.tenant.role(repo.tenantId, {
+  if (subject.accountId === null) return { ...base, role: floor, reach: null };
+  if (subject.kind === "user" && subject.accountId === repo.ownerId)
+    return { ...base, role: "admin", reach: null };
+  const reach = await access.context.ports.tenant.role(repo.tenantId, {
     repoId: repo.repoId,
     accountId: subject.accountId,
     chain: subject.chain,
     homeId: subject.ownerId,
   });
-  return rank(answer.role) > rank(floor) ? answer.role : floor;
+  // An owner's agent holds admin from its owner; with a chain (V2) the Tenant's answer is already the
+  // lowest over the agent and every link, and caps it.
+  const owned = subject.ownerId !== null && subject.ownerId === repo.ownerId;
+  const role: Role | null = owned
+    ? subject.chain.length === 0
+      ? "admin"
+      : reach.role
+    : rank(reach.role) > rank(floor)
+      ? reach.role
+      : floor;
+  return { ...base, role, reach };
 }
 
 /**
- * Whether the caller may do `action` here: its role and who it is, or an HttpError (not-found or
- * forbidden). 0 subrequests for the owner, its agents and public reads; 1 otherwise. A route that
- * writes calls it before its transaction, and the transaction re-reads the row it writes
- * (re-validate after await, ARCHITECTURE.md).
+ * A narrowed or revoked agent is refused on the next request: its seal names an older version than
+ * its home Tenant holds (401 grant-stale; the front fetches a fresh seal, once). An agent's seal
+ * without a version, against a Tenant that holds one, is refused the same way (closed). Queued work
+ * has no seal to be out of date: it goes by the grant as it stands.
+ */
+function checkGrantVersion(f: CanFacts): void {
+  const latest = f.reach?.grantVersion ?? null;
+  if (latest === null || f.subject.kind !== "agent" || !f.sealed) return;
+  if (f.grantVersion === null || f.grantVersion < latest)
+    refuse(
+      401,
+      "grant-stale",
+      "this agent's grant has changed",
+      "fetch a fresh seal and retry once",
+    );
+}
+
+/** The first permission the action needs that `have` lacks, as `perm:level`, or null. */
+function missingPermission(rule: ActionRule, have: CanPerms): string | null {
+  for (const [perm, level] of rule.token) {
+    const h = have[perm];
+    if (h === undefined || h === "none" || (level === "write" && h !== "write"))
+      return `${perm}:${level}`;
+  }
+  return null;
+}
+
+/**
+ * An agent's ended work (program projects/runner/notebooks/server.md): when its session stops, the
+ * runner keeps what wasn't pushed at `refs/heads/ended/<login>/<time>`. An agent may only create its
+ * own there, never update, force or delete one, and only where it may write at all; there its
+ * grant's and chain's ref limits don't apply (a fine-grained token's own refs, branch protection and
+ * path grants do).
+ */
+const ENDED = "refs/heads/ended/";
+const ENDED_TIME = /^\d{8}T\d{4}(?:\d{2})?Z$/;
+
+function checkEnded(s: CanSubject, ref: string, params: CanParams): void {
+  const rest = ref.slice(ENDED.length);
+  const cut = rest.lastIndexOf("/");
+  const login = rest.slice(0, cut);
+  const time = rest.slice(cut + 1);
+  const me = s.login ?? "";
+  const hint = `push to ${ENDED}${me}/<yyyymmddThhmmssZ>, a new ref`;
+  if (
+    cut <= 0 ||
+    login.toLowerCase() !== me.toLowerCase() ||
+    !ENDED_TIME.test(time)
+  )
+    refuse(
+      403,
+      "forbidden",
+      `${ENDED}* takes only an agent's own ended work`,
+      hint,
+    );
+  if (params.create !== true || params.delete === true)
+    refuse(
+      403,
+      "forbidden",
+      `ended work is kept as it was: ${ENDED}* is never updated or deleted`,
+      hint,
+    );
+}
+
+/** Ref pattern lists that limit the caller's writes; a ref must match every one. */
+function refScopes(f: CanFacts, ended: boolean): (readonly string[])[] {
+  const out: (readonly string[])[] = [];
+  if (f.token !== null && f.token.refs !== null) out.push(f.token.refs);
+  out.push(...(f.arranged?.credential.refs ?? []));
+  // At ended/, a fine-grained token's own refs still narrow (its holder chose them); the rest don't.
+  if (ended) return out;
+  if (f.grant !== null && f.grant.refs !== null) out.push(f.grant.refs);
+  for (const g of f.reach?.refs ?? []) out.push(g.patterns);
+  return out;
+}
+
+/** The caller's path limits, each named for the refusal. */
+function pathScopes(f: CanFacts): PathScope[] {
+  const out: PathScope[] = [];
+  const me = f.subject.login ?? "this caller";
+  for (const g of f.reach?.paths ?? [])
+    out.push({
+      source:
+        g.accountId === f.subject.accountId
+          ? `${me}'s grant`
+          : `${g.login}'s grant (${me}'s creator)`,
+      paths: g.patterns,
+    });
+  if (f.token !== null && f.token.paths !== null)
+    out.push({ source: "this token", paths: f.token.paths });
+  if (f.grant !== null && f.grant.paths !== null)
+    out.push({ source: `${me}'s agent grant`, paths: f.grant.paths });
+  return out;
+}
+
+/** The permissions left by every one of `limits` that set some; null: none did. */
+function scopesLeft(
+  limits: readonly (CanPerms | null)[],
+): Acts.Credential["scopes"] {
+  const set = limits.filter((l) => l !== null);
+  const [first, ...rest] = set;
+  if (first === undefined) return null;
+  const out: Record<string, "read" | "write"> = {};
+  for (const permission of Object.keys(first)) {
+    const levels = [first, ...rest].map((l) => l[permission] ?? "none");
+    if (levels.includes("none")) continue;
+    out[permission] = levels.includes("read") ? "read" : "write";
+  }
+  return out;
+}
+
+/** Who the caller is and what it was let do, as the write it's let make records it (acts.ts). */
+function actOf(access: Repo.ContextAccess, f: CanFacts, role: Role): Acts.Def {
+  const { subject: s, arranged } = f;
+  const roleFrom = f.reach?.countsAs ?? null;
+  // Queued work is the act that arranged it, at the role its account has now.
+  if (arranged !== null) return { ...arranged, role, roleFrom };
+  const c = decidingClaims(access.claims);
+  const credential: Acts.Credential = {
+    kind: credentialKindOf(c),
+    id:
+      c !== undefined && "credential" in c
+        ? credentialIdOf(c.credential)
+        : null,
+    scopes: scopesLeft([
+      f.token?.scopes ?? null,
+      f.grant?.scopes ?? null,
+      f.jobPerms,
+    ]),
+    refs: refScopes(f, false),
+    paths: pathScopes(f)
+      .filter((p) => p.except !== true)
+      .map(({ source, paths }) => ({ source, paths })),
+  };
+  if (c?.kind === "job")
+    return {
+      ...Acts.nobody,
+      accountId: JOB_ID,
+      login: JOB_LOGIN,
+      role,
+      credential,
+      job: { runId: c.run, jobId: c.job },
+      cause: CiRunsSql.selectAct(access.context.sql, c.run),
+    };
+  return {
+    accountId: s.accountId,
+    ownerId: s.ownerId,
+    login: s.login,
+    chain: s.chain,
+    role,
+    roleFrom,
+    credential,
+    session: c !== undefined && "session" in c ? c.session : null,
+    job: null,
+    hook: null,
+    cause: null,
+  };
+}
+
+/** Who makes a repository that isn't there to ask yet: its administrator, with the credential `c` has. */
+function actOfMaker(c: ClaimsPrincipal): Acts.Def {
+  return {
+    ...Acts.nobody,
+    accountId: c.id,
+    ownerId: c.owner,
+    login: c.login,
+    chain: c.chain,
+    role: "admin",
+    credential: {
+      kind: c.credential.kind,
+      id: credentialIdOf(c.credential),
+      scopes: c.token?.scopes ?? null,
+      refs: c.token?.refs == null ? [] : [c.token.refs],
+      paths:
+        c.token?.paths == null
+          ? []
+          : [{ source: "this token", paths: c.token.paths }],
+    },
+    session: c.session,
+  };
+}
+
+/** Which credential it was: a token by its id, a connected app by its name; null for any other. */
+const credentialIdOf = (c: ClaimsPrincipal["credential"]): string | null =>
+  c.kind === "token" ? c.id : c.kind === "connector" ? c.app : null;
+
+function credentialKindOf(c: Claims | undefined): Acts.CredentialKind {
+  if (c === undefined) return "none";
+  if ("credential" in c) return c.credential.kind;
+  return c.kind === "job" || c.kind === "service" ? c.kind : "none";
+}
+
+const QUEUE_PREFIX = "refs/heads/gh-readonly-queue/";
+
+/**
+ * Is `ref` under refs/heads/gh-readonly-queue/<base>/ for a base whose rule has a merge queue? A base
+ * may hold slashes, so each split point is tried (bounded by the ref's slashes).
+ */
+function queueOwns(rules: readonly Protection.Summary[], ref: string): boolean {
+  if (!ref.startsWith(QUEUE_PREFIX) || !rules.some((p) => p.queue))
+    return false;
+  const rest = ref.slice(QUEUE_PREFIX.length);
+  for (let i = rest.indexOf("/"); i > 0; i = rest.indexOf("/", i + 1))
+    if (mostSpecific(`refs/heads/${rest.slice(0, i)}`, rules)?.queue === true)
+      return true;
+  return false;
+}
+
+/**
+ * A named ref's checks: review refs, ended work, ref scopes, the merge queue's refs, then protection.
+ * Answers the protection pattern bypassed, or null.
+ */
+function checkRef(
+  access: Repo.ContextAccess,
+  f: CanFacts,
+  role: Role,
+  rule: ActionRule,
+  ref: string,
+  params: CanParams,
+): string | null {
+  if (rule.ref === "write") {
+    // Review refs: any writer may propose a change to any branch.
+    if (ref.startsWith("refs/for/")) return null;
+    if (ref.startsWith("refs/reviews/"))
+      refuse(403, "forbidden", "refs/reviews/* is managed by the server");
+  }
+  const ended =
+    rule.ref === "write" && f.subject.kind === "agent" && ref.startsWith(ENDED);
+  if (ended) checkEnded(f.subject, ref, params);
+  const outside = refScopes(f, ended).find((scope) => !matchesAny(ref, scope));
+  if (outside !== undefined)
+    refuse(
+      403,
+      "forbidden",
+      "not permitted: outside this agent's ref scope",
+      `push to ${outside.join(" or ")}, or open a pull request (git push origin HEAD:refs/for/<branch>)`,
+    );
+  if (rule.ref !== "write") return null;
+  const rules = ProtectionSql.list(access.context.sql).map(protectionSummary);
+  if (queueOwns(rules, ref))
+    refuse(
+      403,
+      "forbidden",
+      "refs/heads/gh-readonly-queue/* is managed by the merge queue",
+      "add the pull request to the merge queue instead (gh pr merge --auto)",
+    );
+  // Branch protection, last: it never widens a token's or an agent's ref scope (above).
+  const p = mostSpecific(ref, rules);
+  if (p === null) return null;
+  const short = ref.replace(/^refs\/heads\//, "");
+  if (p.lock)
+    refuse(
+      403,
+      "forbidden",
+      "protected: the branch is locked",
+      "a maintainer unlocks it in its protection rule (lock_branch)",
+    );
+  if (params.delete === true) {
+    if (!p.deletions)
+      refuse(
+        403,
+        "forbidden",
+        "protected: deleting it is not allowed",
+        "a maintainer allows it in its protection rule (allow_deletions)",
+      );
+    return null;
+  }
+  if (!p.pr) return null;
+  const id = f.subject.accountId;
+  const teams = f.reach?.teams ?? [];
+  const bypass =
+    (id !== null && p.bypass.includes(id)) ||
+    p.bypassTeams.some((t) => teams.includes(t)) ||
+    (role === "admin" && !p.enforceAdmins);
+  if (!bypass)
+    refuse(
+      403,
+      "forbidden",
+      `protected: merge a pull request instead (git push origin HEAD:refs/for/${short})`,
+      `git push origin HEAD:refs/for/${short}`,
+    );
+  return p.pattern;
+}
+
+/**
+ * Whether the caller may do `action` here, or an HttpError: not-found, unauthenticated, forbidden, or
+ * an agent's grant refused (401 grant-stale, grant-expired). 0 subrequests for a person who owns the
+ * repository and for anonymous reads; 1 otherwise. A route that writes calls it before its
+ * transaction, and the transaction re-reads the row it writes (re-validate after await,
+ * ARCHITECTURE.md).
  */
 async function can(
   access: Repo.ContextAccess,
   action: Action,
-  _params: CanParams = {},
+  params: CanParams = {},
 ): Promise<CanAnswer> {
-  if (access.context.entity.state !== "live") return notFound();
+  // Own keys only: a cast string ("constructor", say) is no action and finds no rule.
+  const rule: ActionRule | undefined = Object.hasOwn(ACTIONS, action)
+    ? ACTIONS[action]
+    : undefined;
+  if (rule === undefined)
+    return refuse(403, "forbidden", `unknown action ${action}`);
+  const repo = access.context.entity;
+  if (repo.state !== "live") return notFound();
   const subject = subjectOf(access);
-  const role = await roleOf(access, subject);
-  if (role === null || !tokenCovers(access)) return notFound();
-  if (rank(role) < rank(ACTIONS[action].min) || !tokenAllows(access, action))
-    return forbidden(action, role);
-  return { role, subject };
+  const f = await factsOf(access, subject);
+  checkGrantVersion(f);
+  // An agent's grant bounds what it reaches before its chain does.
+  if (f.grant !== null) {
+    if (f.grant.expiresAt !== null && f.grant.expiresAt <= Date.now())
+      refuse(
+        401,
+        "grant-expired",
+        "this agent's grant has expired",
+        "its creator makes a new agent",
+      );
+    if (f.grant.repos !== "all" && !f.grant.repos.includes(repo.repoId))
+      notFound("this agent's grant doesn't include this repository");
+  }
+  const role = f.role;
+  if (role === null) return notFound();
+  // Anonymous callers (public repositories) only read.
+  if (subject.kind === "anonymous" && !action.endsWith(":read"))
+    refuse(401, "unauthenticated", "authentication required");
+  if (f.token !== null) {
+    if (f.token.repos !== "all" && !f.token.repos.includes(repo.repoId))
+      notFound("this token is not granted this repository");
+    const missing = missingPermission(rule, f.token.scopes);
+    if (missing !== null)
+      refuse(
+        403,
+        "forbidden",
+        `token lacks ${missing}`,
+        `create a token with ${missing}`,
+      );
+  }
+  if (f.jobPerms !== null) {
+    const missing = missingPermission(rule, f.jobPerms);
+    if (missing !== null)
+      refuse(
+        403,
+        "forbidden",
+        `this job's token lacks ${missing}`,
+        "the workflow's permissions grant it",
+      );
+  }
+  if (f.grant !== null) {
+    const missing = missingPermission(rule, f.grant.scopes);
+    if (missing !== null)
+      refuse(
+        403,
+        "forbidden",
+        `outside this agent's grant: ${missing}`,
+        "its creator makes a new agent with a grant that includes it",
+      );
+  }
+  if (rank(role) < rank(rule.min)) {
+    const readOnly =
+      rank(role) < rank("write") && rank(rule.min) >= rank("write");
+    refuse(
+      403,
+      "forbidden",
+      `${rule.does} needs the ${rule.min} role (you have ${role})`,
+      readOnly
+        ? "open a pull request or ask an admin for write access"
+        : undefined,
+    );
+  }
+  // Without a ref this is the coarse check (may the caller do it to some ref?); callers check each
+  // ref they touch again.
+  const bypass =
+    rule.ref !== undefined && params.ref !== undefined
+      ? checkRef(access, f, role, rule, normalizePattern(params.ref), params)
+      : null;
+  const defaultRef = `refs/heads/${repo.defaultBranch}`;
+  return {
+    role,
+    subject,
+    bypass,
+    paths: pathGate(
+      pathScopes(f),
+      role,
+      (ref) => normalizePattern(ref) === defaultRef,
+    ),
+  };
 }
 
-export type { CanParams as Params, CanSubject as Subject, CanAnswer as Answer };
+export type {
+  CanParams as Params,
+  CanSubject as Subject,
+  CanSubjectKind as SubjectKind,
+  CanAnswer as Answer,
+  CanFacts as Facts,
+};
 export { can, subjectOf };
