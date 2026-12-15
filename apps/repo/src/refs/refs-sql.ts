@@ -13,6 +13,7 @@ import migration0005 from "../../migrations/refs/0005-commit-provenance.sql";
 import migration0006 from "../../migrations/refs/0006-pull-session-counts.sql";
 import migration0007 from "../../migrations/refs/0007-ref-facts.sql";
 import migration0008 from "../../migrations/refs/0008-commit-push-ref.sql";
+import migration0009 from "../../migrations/refs/0009-kept-expiry-asked.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -44,6 +45,12 @@ const refsMigrations: readonly Migration[] = [
     version: 8,
     name: "commit-push-ref",
     sql: migration0008,
+  },
+  {
+    aspect: "refs",
+    version: 9,
+    name: "kept-expiry-asked",
+    sql: migration0009,
   },
 ];
 
@@ -464,18 +471,26 @@ function selectKeptDeleted(
 const EXPIRE_PAGE = 500;
 
 /**
- * Forget kept tips past the window (kept_tips_at), a page at a time. `due` is when to look again:
- * now when a full page went (more may be due), the oldest left's expiry, or null when none are left,
- * which also disarms (deletes the kept_expiry mark), so the next kept tip arms it again. `expired`:
- * how many went, whose objects reclaim may now take.
+ * Forget kept tips past the window (kept_tips_at), or kept at or before an administrator's `asked`
+ * (askExpireKept), a page at a time. `due` is when to look again: now when a full page went (more
+ * may be due), the oldest left's expiry, or null when none are left, which also disarms (deletes the
+ * kept_expiry mark), so the next kept tip arms it again. `expired`: how many went, whose objects
+ * reclaim may now take; `asked`: whether an administrator asked for them now.
  */
 function expireKept(
   sql: SqlStorage,
   now: number,
-): { due: number | null; expired: number } {
+): { due: number | null; expired: number; asked: boolean } {
+  const mark = sql
+    .exec<{ asked: number | null }>(
+      "SELECT asked FROM kept_expiry WHERE id = 1",
+    )
+    .toArray()[0];
+  const asked = mark?.asked ?? null;
+  const cutoff = Math.max(now - RESTORE_WINDOW_MS, asked ?? 0);
   const expired = sql.exec(
     "DELETE FROM kept_tips WHERE seq IN (SELECT seq FROM kept_tips WHERE at <= ? ORDER BY at LIMIT ?)",
-    now - RESTORE_WINDOW_MS,
+    cutoff,
     EXPIRE_PAGE,
   ).rowsWritten;
   const oldest = sql
@@ -483,11 +498,43 @@ function expireKept(
     .toArray()[0];
   if (oldest === undefined) {
     sql.exec("DELETE FROM kept_expiry WHERE id = 1");
-    return { due: null, expired };
+    return { due: null, expired, asked: asked !== null };
   }
-  const due = Math.max(now, oldest.at + RESTORE_WINDOW_MS);
-  sql.exec("UPDATE kept_expiry SET due = ? WHERE id = 1", due);
-  return { due, expired };
+  // A full page under an ask goes on at once; a short one has taken all it asked for.
+  const more = expired === EXPIRE_PAGE;
+  const due = more ? now : Math.max(now, oldest.at + RESTORE_WINDOW_MS);
+  sql.exec(
+    "UPDATE kept_expiry SET due = ?, asked = ? WHERE id = 1",
+    due,
+    more ? asked : null,
+  );
+  return { due, expired, asked: asked !== null };
+}
+
+/**
+ * An administrator's expiry: every kept tip kept at or before `before` goes on the next pass, now,
+ * not when the window ends. Arms the pass at once (one refs/expire-kept now; a later one queued
+ * meanwhile finds its due moved and does nothing). → how many kept tips there are now.
+ */
+function askExpireKept(sql: SqlStorage, before: number, now: number): number {
+  sql.exec(
+    "INSERT INTO kept_expiry (id, due, asked) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET due = excluded.due, asked = excluded.asked",
+    now,
+    before,
+  );
+  QueueSql.enqueue(
+    sql,
+    { type: "refs/expire-kept" },
+    { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
+  );
+  return sql.exec<{ n: number }>("SELECT count(*) AS n FROM kept_tips").one().n;
+}
+
+/** When the expiry pass is next due, or undefined when it's disarmed. */
+function selectKeptExpiryDue(sql: SqlStorage): number | undefined {
+  return sql
+    .exec<{ due: number }>("SELECT due FROM kept_expiry WHERE id = 1")
+    .toArray()[0]?.due;
 }
 
 /**
@@ -547,4 +594,6 @@ export {
   selectKeptMany,
   selectKeptDeleted,
   expireKept,
+  askExpireKept,
+  selectKeptExpiryDue,
 };

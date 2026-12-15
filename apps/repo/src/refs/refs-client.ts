@@ -34,6 +34,21 @@ async function listRefs(
   ).json<Repo.Page<Refs.Val>>();
 }
 
+/**
+ * `POST /refs/kept/expire`: an administrator's expiry of the repository's kept tips kept at or
+ * before `before` (ms; now when undefined). `access` carries api's `kept-expire` seal, made once
+ * auth has said the caller is a site administrator.
+ */
+async function expireKept(
+  access: CollabAccess,
+  repoId: number,
+  before?: number,
+): Promise<Refs.KeptExpired> {
+  return (
+    await callRepo(access, repoId, "POST", "/refs/kept/expire", { before })
+  ).json<Refs.KeptExpired>();
+}
+
 /** `GET /refs/counts`: how many branches and tags the repository has (contents:read). */
 async function refCounts(
   access: CollabAccess,
@@ -213,6 +228,7 @@ export type { DeletedParams, KeptParams, LogBeforeParams, StreamAccess };
 export {
   acceptanceLog,
   branchTip,
+  expireKept,
   listDeleted,
   listKept,
   listRefs as list,

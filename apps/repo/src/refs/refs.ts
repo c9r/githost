@@ -142,6 +142,12 @@ interface KeptRestore {
 }
 
 /** What a restore did: the ref and the tip it points at now. */
+/** POST /refs/kept/expire's answer (202): the cutoff it took, and how many kept tips there are now. */
+interface KeptExpired {
+  readonly before: string;
+  readonly kept: number;
+}
+
 interface KeptRestored {
   readonly ref: string;
   readonly oid: Repo.Oid;
@@ -184,5 +190,6 @@ export type {
   KeptDeletedPage,
   KeptRestore,
   KeptRestored,
+  KeptExpired,
 };
 export { isRefName, ZERO_OID, LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX };

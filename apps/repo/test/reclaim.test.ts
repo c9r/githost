@@ -863,6 +863,88 @@ describe("reclaim", () => {
     });
     expect(started.map((r) => r.job.kind)).toEqual(["scan"]);
   });
+
+  it("an administrator's expiry takes kept tips now, and a scan out meanwhile doesn't hold the next a day", async () => {
+    // main's /89: a scan in flight when the administrator asked set the scan's time on finishing,
+    // and the expiry's scan then waited RECLAIM_EVERY_MS. Here the mark is reclaim's own.
+    const started: JobRequest[] = [];
+    const [p0] = await repository(9221, 1, started);
+    if (p0 === undefined) throw new Error("one pack");
+    const kept = oid(77);
+    await inRepo(9221, (c) => {
+      // Kept a minute ago: inside the restore window, its own pass 90 days off.
+      c.sql.exec(
+        "INSERT INTO kept_tips (seq, ref, oid, peeled, at) VALUES (1, 'refs/heads/gone', ?, NULL, ?)",
+        kept,
+        Date.now() - 60_000,
+      );
+      c.sql.exec(
+        "INSERT OR REPLACE INTO kept_expiry (id, due) VALUES (1, ?)",
+        Date.now() + 90 * 86_400_000,
+      ); // Scanned an hour ago: the daily cadence would hold the next scan a day.
+      PacksSql.setScannedAt(c.sql, Date.now() - 3_600_000);
+    });
+    await step(9221);
+    const scan = started[0];
+    if (scan?.job.kind !== "scan") throw new Error("no scan started");
+    expect(rootsOf(scan.job), "the scan out walks with the kept tip").toContain(
+      kept,
+    );
+
+    const expire = async (purpose: string): Promise<Response> =>
+      stub(9221).fetch("https://repo/refs/kept/expire", {
+        method: "POST",
+        headers: {
+          authorization:
+            "Bearer " +
+            (await testSeal({
+              iss: "api",
+              key: TEST_KEYS.apiPrivate,
+              sub: { kind: "service", purpose, anonymous: true },
+            })),
+          "content-type": "application/json",
+        },
+        body: "{}",
+      });
+    expect(
+      (await expire("acceptance")).status,
+      "only api's kept-expire seal",
+    ).toBe(401);
+    const asked = await expire("kept-expire");
+    expect(asked.status).toBe(202);
+    expect(await asked.json()).toMatchObject({ kept: 1 });
+
+    await runInDurableObject(stub(9221), async (instance: RepoDomain) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      await instance.alarm();
+      expect(context.sql.exec("SELECT 1 FROM kept_tips").toArray()).toEqual([]);
+    });
+    expect(started.length, "one job at a time: the scan out runs on").toBe(1);
+
+    await reportAndSwap(9221, scan, {
+      ok: true,
+      kind: "scan",
+      value: {
+        packs: [
+          { key: p0, bytes: 1000, live: 1000, unreachable: 0, duplicates: 0 },
+        ],
+        reachable: 10,
+        missing: 0,
+      },
+    });
+    await runInDurableObject(stub(9221), async (instance: RepoDomain) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      context.sql.exec(
+        "UPDATE actor_queue SET scheduled = 0, heldUntil = NULL",
+      );
+      await instance.alarm();
+    });
+    const next = started[1];
+    if (next?.job.kind !== "scan") throw new Error("no second scan, at once");
+    expect(rootsOf(next.job)).not.toContain(kept);
+  });
 });
 
 // The gateway's cases (repack.test.ts): the pick is the same function.

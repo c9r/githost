@@ -330,7 +330,7 @@ class RepoDomain extends DurableObject<Env> {
         );
         return segment === "log"
           ? RefsDomain.routeLog(access, next, opened)
-          : RefsDomain.routeRefs(access, next);
+          : RefsDomain.routeRefs(access, next, opened);
     }
     const aspect = Object.hasOwn(ASPECT_ROUTES, segment)
       ? ASPECT_ROUTES[segment]
