@@ -8,6 +8,7 @@ import migration0005 from "../../../migrations/reviews/0005-verdicts.sql";
 import migration0006 from "../../../migrations/reviews/0006-waiting.sql";
 import migration0007 from "../../../migrations/reviews/0007-people.sql";
 import migration0008 from "../../../migrations/reviews/0008-labels.sql";
+import migration0009 from "../../../migrations/reviews/0009-dates-queue.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Reviews from "./reviews.ts";
@@ -21,6 +22,7 @@ const reviewsMigrations: readonly Migration[] = [
   { aspect: "reviews", version: 6, name: "waiting", sql: migration0006 },
   { aspect: "reviews", version: 7, name: "people", sql: migration0007 },
   { aspect: "reviews", version: 8, name: "labels", sql: migration0008 },
+  { aspect: "reviews", version: 9, name: "dates-queue", sql: migration0009 },
 ];
 
 /** review_people's roles: the bits of `roles`. */
@@ -100,10 +102,11 @@ function upsertReview(
   const row = sql
     .exec<{ readonly rowid: number }>(
       "INSERT INTO reviews (repo_id, number, kind, state, title, author_id, involved, updated_at, comments, pull, " +
-        "waiting_key, waiting_since) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repo_id, number) DO UPDATE SET " +
+        "waiting_key, waiting_since, created_at, closed_at, merged_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repo_id, number) DO UPDATE SET " +
         "kind = excluded.kind, state = excluded.state, title = excluded.title, " +
         "author_id = excluded.author_id, involved = excluded.involved, updated_at = excluded.updated_at, " +
+        "created_at = excluded.created_at, closed_at = excluded.closed_at, merged_at = excluded.merged_at, " +
         "comments = excluded.comments, pull = excluded.pull, waiting_key = excluded.waiting_key, " +
         "waiting_since = CASE WHEN reviews.waiting_key IS excluded.waiting_key THEN reviews.waiting_since " +
         "ELSE excluded.waiting_since END " +
@@ -120,6 +123,9 @@ function upsertReview(
       e.pull === null ? null : JSON.stringify({ ...e.pull, verdicts: [] }),
       waiting,
       at,
+      e.createdAt,
+      e.closedAt,
+      e.mergedAt,
     )
     .toArray()[0]?.rowid;
   // The index entry follows the row it indexes (an older delivery wrote nothing).
@@ -156,6 +162,25 @@ function upsertReview(
     e.number,
     labelIds,
   );
+  // Its queue entry, as it stands: replaced, or gone.
+  if (e.queue === null)
+    sql.exec(
+      "DELETE FROM review_queue WHERE repo_id = ? AND number = ?",
+      e.repoId,
+      e.number,
+    );
+  else
+    sql.exec(
+      "INSERT INTO review_queue (repo_id, number, base, seq, state, enqueued_at) VALUES (?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT (repo_id, number) DO UPDATE SET base = excluded.base, seq = excluded.seq, " +
+        "state = excluded.state, enqueued_at = excluded.enqueued_at",
+      e.repoId,
+      e.number,
+      e.queue.base,
+      e.queue.seq,
+      e.queue.state,
+      e.queue.enqueuedAt,
+    );
   sql.exec("DELETE FROM reviews_fts WHERE rowid = ?", row);
   sql.exec(
     "INSERT INTO reviews_fts (rowid, title, text) VALUES (?, ?, ?)",
@@ -177,7 +202,7 @@ function upsertReview(
 }
 
 function removeReview(sql: SqlStorage, repoId: number, number: number): void {
-  for (const table of ["review_people", "review_labels"])
+  for (const table of ["review_people", "review_labels", "review_queue"])
     sql.exec(
       "DELETE FROM " + table + " WHERE repo_id = ? AND number = ?",
       repoId,
@@ -204,7 +229,12 @@ function removeReview(sql: SqlStorage, repoId: number, number: number): void {
 }
 
 function removeRepoReviews(sql: SqlStorage, repoId: number): void {
-  for (const table of ["review_people", "review_labels", "repo_labels"])
+  for (const table of [
+    "review_people",
+    "review_labels",
+    "review_queue",
+    "repo_labels",
+  ])
     sql.exec("DELETE FROM " + table + " WHERE repo_id = ?", repoId);
   sql.exec("DELETE FROM review_verdicts WHERE repo_id = ?", repoId);
   sql.exec(
@@ -230,6 +260,13 @@ type ReviewRow = {
   readonly pull: string | null;
   /** Its live labels, as a JSON array of {name, color}, by name. */
   readonly labels: string;
+  readonly createdAt: number;
+  readonly closedAt: number | null;
+  readonly mergedAt: number | null;
+  /** Its queue entry's place (1 at the head), state and time; null when it isn't queued. */
+  readonly queuePosition: number | null;
+  readonly queueState: Reviews.Queue["state"] | null;
+  readonly queuedAt: number | null;
   readonly rank: number;
   /** Since when a pull has waited on whom it waits on (0 for an issue). */
   readonly waitingSince: number;
@@ -358,6 +395,9 @@ function reviewsWhere(q: ReviewFilters): {
     );
   rangeWhere(where, args, "v.comments", n.comments);
   rangeWhere(where, args, "v.updated_at", n.updated);
+  rangeWhere(where, args, "v.created_at", n.created);
+  rangeWhere(where, args, "v.closed_at", n.closed);
+  rangeWhere(where, args, "v.merged_at", n.mergedAt);
   return { where, args };
 }
 
@@ -406,11 +446,15 @@ function reviewsPage(
         "v.involved, v.updated_at AS updatedAt, v.comments, v.pull, " +
         "(SELECT json_group_array(json_object('name', name, 'color', color)) FROM (SELECT l.name, l.color FROM " +
         LIVE_LABELS +
-        " ORDER BY l.name_lc, l.label_id)) AS labels, COALESCE((SELECT " +
+        " ORDER BY l.name_lc, l.label_id)) AS labels, v.created_at AS createdAt, v.closed_at AS closedAt, " +
+        "v.merged_at AS mergedAt, q.state AS queueState, q.enqueued_at AS queuedAt, " +
+        "CASE WHEN q.number IS NULL THEN NULL ELSE (SELECT COUNT(*) FROM review_queue a " +
+        "WHERE a.repo_id = q.repo_id AND a.base = q.base AND a.seq <= q.seq) END AS queuePosition, COALESCE((SELECT " +
         q.rank.sql +
         " FROM repos AS r WHERE r.repo_id = v.repo_id), 0) AS rank, " +
         "v.waiting_since AS waitingSince, mv.state AS myState, mv.revision AS myRevision FROM reviews AS v " +
-        "LEFT JOIN review_verdicts AS mv ON mv.repo_id = v.repo_id AND mv.number = v.number AND mv.account_id = ?" +
+        "LEFT JOIN review_verdicts AS mv ON mv.repo_id = v.repo_id AND mv.number = v.number AND mv.account_id = ? " +
+        "LEFT JOIN review_queue AS q ON q.repo_id = v.repo_id AND q.number = v.number" +
         (where.length === 0 ? "" : " WHERE " + where.join(" AND ")) +
         (waiting
           ? " ORDER BY v.waiting_since, v.repo_id, v.number LIMIT ?"
@@ -485,7 +529,12 @@ function pruneClosed(sql: SqlStorage, cutoff: number, limit: number): number {
     cutoff,
     limit,
   );
-  for (const table of ["review_verdicts", "review_people", "review_labels"])
+  for (const table of [
+    "review_verdicts",
+    "review_people",
+    "review_labels",
+    "review_queue",
+  ])
     sql.exec(
       "DELETE FROM " +
         table +

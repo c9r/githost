@@ -23,6 +23,7 @@ import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import * as ReplicationOps from "../replication/replication-ops.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as MergeQueueSql from "./merge-queue-sql.ts";
 import type * as MergeQueue from "./merge-queue.ts";
@@ -128,13 +129,30 @@ function entryVal(
 
 /** A queue entry's state as a pull shows it. */
 function pullState(e: MergeQueue.Entry): Pulls.QueueEntry["state"] {
-  return e.state === "queued"
+  return shownState(e.state);
+}
+
+function shownState(s: MergeQueue.EntryState): Pulls.QueueEntry["state"] {
+  return s === "queued"
     ? "queued"
-    : e.state === "failed"
+    : s === "failed"
       ? "failed"
-      : e.state === "locked"
+      : s === "locked"
         ? "landing"
         : "building";
+}
+
+/**
+ * A step moved pull `number` from one shown state to another (queued, building, landing, failed)
+ * without an event of its own: the Tenant's entry follows it. Entering and leaving the queue are
+ * events (merge_queue.added and .removed), which send the entry themselves.
+ */
+function reshown(
+  access: Repo.ContextAccess,
+  number: number,
+  now: number,
+): void {
+  ReplicationOps.recordReview(access.context, number, now);
 }
 
 /** GET /pulls' queue parts: where each listed pull stands in its base's queue, in one read. */
@@ -311,7 +329,7 @@ function enqueue(
       now,
     );
     // A jump goes ahead of every group: each is rebuilt on top of it.
-    if (jump) invalidateFrom(access, path, pull.baseRef, seq);
+    if (jump) invalidateFrom(access, path, pull.baseRef, seq, now);
     schedule(access, pull.baseRef, now);
     return entryVal(access, number) ?? fail(500, "internal", "entry lost");
   });
@@ -342,7 +360,7 @@ function remove(
   context.storage.transactionSync(() => {
     const e = MergeQueueSql.selectEntry(context.sql, number);
     if (e === undefined) return;
-    invalidateFrom(access, path, e.base, e.seq);
+    invalidateFrom(access, path, e.base, e.seq, now);
     MergeQueueSql.deleteEntry(context.sql, number);
     said(
       access,
@@ -374,10 +392,15 @@ function invalidateFrom(
   path: Path.Path,
   base: string,
   seq: number | null,
+  now: number,
 ): void {
   const { sql } = access.context;
   const entries = MergeQueueSql.selectBase(sql, base);
   const dropped = MergeQueueSql.invalidate(sql, base, seq);
+  // Each entry queued again that showed otherwise: at most the queue's MAX_ENTRIES.
+  for (const e of entries)
+    if ((seq === null || e.seq >= seq) && shownState(e.state) !== "queued")
+      reshown(access, e.number, now);
   // The refs go as each one's enqueuer wrote them.
   for (const d of dropped) {
     const by = entries.find((e) => e.groupRef === d.ref)?.by;
@@ -425,12 +448,14 @@ function start(
         "locked",
         now,
       )
-    )
+    ) {
+      reshown(access, first.number, now);
       step(access, {
         type: "merge-queue/land",
         number: first.number,
         gen: first.gen,
       });
+    }
     return;
   }
   if (entries.some((e) => e.state === "building" || e.state === "locked"))
@@ -451,12 +476,14 @@ function start(
     return;
   const onto = prev?.groupHead ?? RefsSql.select(sql, refOf(base))?.oid;
   if (onto === undefined) return;
-  if (MergeQueueSql.markBuilding(sql, next.number, next.gen, onto, now))
+  if (MergeQueueSql.markBuilding(sql, next.number, next.gen, onto, now)) {
+    reshown(access, next.number, now);
     step(access, {
       type: "merge-queue/build",
       number: next.number,
       gen: next.gen,
     });
+  }
 }
 
 function step(
@@ -583,7 +610,7 @@ function built(
         { head: answer.oid, ref: groupRef },
         now,
       );
-      settle(access, e.number);
+      settle(access, e.number, now);
       schedule(access, e.base, now);
       return;
     }
@@ -632,6 +659,7 @@ function built(
       return;
     }
     MergeQueueSql.markBuildFailed(sql, e.number, e.gen);
+    reshown(access, e.number, now);
     schedule(access, e.base, now);
   });
 }
@@ -658,7 +686,7 @@ function verdictOf(
  * locked) becomes mergeable, failed, or waiting again. A check that fails or reruns after the
  * group passed takes it back, so nothing lands on a verdict that no longer holds.
  */
-function settle(access: Repo.ContextAccess, number: number): void {
+function settle(access: Repo.ContextAccess, number: number, now: number): void {
   const { sql } = access.context;
   const e = MergeQueueSql.selectEntry(sql, number);
   if (e === undefined || e.groupHead === null) return;
@@ -682,8 +710,12 @@ function settle(access: Repo.ContextAccess, number: number): void {
       : verdict === "failure"
         ? "failed"
         : "awaiting_checks";
-  if (to !== e.state)
-    MergeQueueSql.setState(sql, e.number, e.gen, e.state, to, e.stepAt);
+  if (
+    to !== e.state &&
+    MergeQueueSql.setState(sql, e.number, e.gen, e.state, to, e.stepAt) &&
+    shownState(to) !== shownState(e.state)
+  )
+    reshown(access, e.number, now);
 }
 
 /**
@@ -699,7 +731,7 @@ function checksChanged(
   MergeOps.checksChanged(access, oid, now);
   const bases = new Set<string>();
   for (const e of MergeQueueSql.selectGroupsAt(access.context.sql, oid)) {
-    settle(access, e.number);
+    settle(access, e.number, now);
     bases.add(e.base);
   }
   for (const base of bases) schedule(access, base, now);
@@ -884,7 +916,7 @@ function land(
       return;
     }
     // The group's checks as they stand now: one that failed or reran since it passed holds it.
-    settle(access, e.number);
+    settle(access, e.number, now);
     if (MergeQueueSql.selectEntry(sql, e.number)?.state !== "locked") {
       schedule(access, e.base, now);
       return;
@@ -913,7 +945,7 @@ function land(
       return;
     }
     if (RefsSql.select(sql, refOf(e.base))?.oid !== ask.groupBase) {
-      invalidateFrom(access, path, e.base, null);
+      invalidateFrom(access, path, e.base, null, now);
       schedule(access, e.base, now);
       return;
     }
@@ -954,13 +986,13 @@ function baseMoved(
   // Deleted: every group drops in one statement here, and the tick removes the entries a page at
   // a time (QUEUE_CLEARED), so the push's transaction doesn't grow with the queue.
   if (tip === null) {
-    invalidateFrom(access, path, base, null);
+    invalidateFrom(access, path, base, null, now);
     schedule(access, base, now);
     return;
   }
   const built = entries.find((e) => e.groupBase !== null);
   if (built !== undefined && built.groupBase !== tip)
-    invalidateFrom(access, path, base, null);
+    invalidateFrom(access, path, base, null, now);
   schedule(access, base, now);
 }
 
@@ -991,7 +1023,7 @@ function ruleChanged(
   now: number,
 ): void {
   for (const e of MergeQueueSql.selectBase(access.context.sql, base))
-    settle(access, e.number);
+    settle(access, e.number, now);
   schedule(access, base, now);
 }
 

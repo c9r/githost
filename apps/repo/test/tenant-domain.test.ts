@@ -2634,6 +2634,10 @@ describe("the feed and reviews, as a reader sees them", () => {
       assignees: [],
       requested: [],
       labelIds: [],
+      createdAt: 0,
+      closedAt: null,
+      mergedAt: null,
+      queue: null,
       updatedAt: T0 + seq,
       comments: 0,
       pull: null,
@@ -3277,6 +3281,71 @@ describe("the feed and reviews, as a reader sees them", () => {
       ).toBe(400);
   });
 
+  it("narrows by created, closed and merged times, and places each queued pull in its base's queue", async () => {
+    const t = tenantName("org");
+    const queue = (
+      base: string,
+      seq: number,
+      state: Reviews.Queue["state"] = "queued",
+    ): Reviews.Queue => ({ base, seq, state, enqueuedAt: T0 + seq });
+    await deliver(t, orgStream, [
+      review(2, 1, { kind: "issue", createdAt: T0 - 300 }),
+      review(3, 2, {
+        state: "merged",
+        createdAt: T0 - 200,
+        closedAt: T0 - 50,
+        mergedAt: T0 - 50,
+      }),
+      review(4, 3, {
+        createdAt: T0 - 100,
+        queue: queue("main", 5, "building"),
+      }),
+      review(5, 4, { createdAt: T0 - 90, queue: queue("main", 9) }),
+      review(6, 5, { createdAt: T0 - 80, queue: queue("dev", 7) }),
+    ]);
+    const listed = async (q: string) =>
+      reviewsOf(await ok(t, "GET", "/reviews?state=all" + q, as("person")))
+        .reviews;
+    const numbers = async (q: string) => (await listed(q)).map((r) => r.number);
+    expect(await numbers("&created=" + String(T0 - 250) + "..")).toEqual([
+      5, 4, 3, 2,
+    ]);
+    expect(await numbers("&created=.." + String(T0 - 100))).toEqual([3, 2, 1]);
+    expect(await numbers("&closed=" + String(T0 - 60) + "..")).toEqual([2]);
+    expect(await numbers("&mergedAt=.." + String(T0))).toEqual([2]);
+    const all = await listed("");
+    expect(
+      all.map((r) => [r.number, r.queue?.position, r.queue?.state]),
+    ).toEqual([
+      [5, 1, "queued"],
+      [4, 2, "queued"],
+      [3, 1, "building"],
+      [2, undefined, undefined],
+      [1, undefined, undefined],
+    ]);
+    expect(all.find((r) => r.number === 2)).toMatchObject({
+      createdAt: T0 - 200,
+      closedAt: T0 - 50,
+      mergedAt: T0 - 50,
+      queue: null,
+    });
+    // #3 leaves the queue: the one behind it moves up with nothing sent for it.
+    await deliver(t, orgStream, [review(7, 3, { createdAt: T0 - 100 })]);
+    expect(
+      (await listed("")).map((r) => [r.number, r.queue?.position ?? null]),
+    ).toEqual([
+      [3, null],
+      [5, 1],
+      [4, 1],
+      [2, null],
+      [1, null],
+    ]);
+    expect(
+      (await call(t, "GET", "/reviews?state=all&created=x", as("person")))
+        .status,
+    ).toBe(400);
+  });
+
   it("lists only pull requests or only issues, with a pull's own state, the reader's verdict and role", async () => {
     const t = tenantName("org");
     const pull: Reviews.Pull = {
@@ -3715,7 +3784,7 @@ describe("the feed and reviews, as a reader sees them", () => {
     await bad.text();
   });
 
-  it("counts the owner's agents' events, pushes and grants at any Tenant, for the owner only", async () => {
+  it("counts the owner's agents' events, pushes and grants at any Tenant, for whoever's inside", async () => {
     const t = tenantName("person");
     await deliver(t, { kind: "repo", id: REPOS.personRepo }, [
       {
@@ -3800,6 +3869,14 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect((await call(t, "GET", "/feed/agents", as("stranger"))).status).toBe(
       404,
     );
+    // An org's members read its agents' page, as they read its people; outside it, nothing.
+    const org = tenantName("org");
+    expect(await ok(org, "GET", "/feed/agents", as("member"))).toMatchObject({
+      agents: [{ agentId: A.orgAgent, events: 0 }],
+    });
+    const outside = await call(org, "GET", "/feed/agents", as("stranger"));
+    expect(outside.status).toBe(404);
+    await outside.text();
   });
 });
 
@@ -3916,6 +3993,10 @@ describe("retention", () => {
           assignees: [A.person],
           requested: [],
           labelIds: [],
+          createdAt: 0,
+          closedAt: null,
+          mergedAt: null,
+          queue: null,
           updatedAt: old,
           comments: 0,
           pull: null,
@@ -3937,6 +4018,10 @@ describe("retention", () => {
           assignees: [],
           requested: [],
           labelIds: [],
+          createdAt: 0,
+          closedAt: null,
+          mergedAt: null,
+          queue: null,
           updatedAt: old,
           comments: 0,
           pull: null,

@@ -362,7 +362,17 @@ function applyReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
         RefsSql.lastLogSeq(sql),
         now,
         "push",
-        ProvenanceOps.carriedRefs(applied, context.entity.defaultBranch),
+        ProvenanceOps.carriedRefs(
+          applied,
+          context.entity.defaultBranch,
+          o.carriedBy === null
+            ? null
+            : {
+                commits: o.commits,
+                commands: req.commands,
+                carriedBy: o.carriedBy,
+              },
+        ),
       );
     // Each update goes through the one recorder, which feeds the payer's Tenant (the push feed) and
     // notify; RefsOps.apply set pushed_at and sent the repository's facts.

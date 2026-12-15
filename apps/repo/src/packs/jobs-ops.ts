@@ -65,9 +65,11 @@ function ownPacks(
  */
 function noteInsert(sql: SqlStorage, now: number): void {
   // A frozen pack that may overlap older ones, never scanned: a merge never takes it in, so the
-  // scan's exact count settles it, now rather than on reclaim's cadence.
+  // scan's exact count settles it, now rather than on reclaim's cadence. Any other such pack: the
+  // scan measures the overlap on its cadence (reclaimPick's rule 3), which no deletion may ever mark.
   if (PacksSql.selectUnsettled(sql, REPACK_MAX_BYTES / 2))
     ReclaimOps.markReclaim(sql, now);
+  else if (PacksSql.selectUnsettled(sql, 0)) ReclaimOps.noteReclaim(sql, now);
   if (repackPlan(ownPacks(sql), MAX_STREAM_PACKS, REPACK_MAX_BYTES) === null)
     return;
   if (PacksSql.markWork(sql, "repack", now))

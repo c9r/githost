@@ -28,6 +28,7 @@ import type * as Issues from "../issues/issues.ts";
 import * as Notify from "../notify/notify.ts";
 import type * as Refs from "../refs/refs.ts";
 import { ZERO_OID } from "../refs/refs.ts";
+import * as RecordOps from "../record/record-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -43,6 +44,10 @@ const QUEUE_REFS = "refs/heads/gh-readonly-queue/";
 const MAX_ATTEMPTS = 5;
 /** The pause before an engine read that failed is tried again. */
 const ENGINE_RETRY_MS = 30_000;
+/** How long a default-branch update waits for the record to read it, to tell a reorder (the gateway's). */
+const QUIET_WAIT_MS = 30_000;
+/** How often a waiting update looks again. */
+const QUIET_POLL_MS = 2_000;
 /** Versions one sweep removes. */
 const SWEEP_PAGE = 100;
 
@@ -147,6 +152,21 @@ function tellInboxDelete(
     at: now,
     watch: { repoId: access.context.entity.repoId, watchId: ref.watchId },
   });
+}
+
+/**
+ * The repository's purge began (RepoOps.beginPurge, in its transaction): every watcher's Inbox copy
+ * of every watch here is removed through the outbox stream, which the purge drains before it wipes.
+ * One read and ≤ REPO_GLOBS outbox rows, local SQL; the rows go when the wipe takes the tables.
+ */
+function forgetAll(context: Repo.Context, now: number): void {
+  const out = ReplicationOps.inboxOutbox(context, context.entity, now);
+  for (const ref of WatchesSql.selectAllRefs(context.sql))
+    out.put(Notify.inboxDest(ref.accountId), {
+      type: "inbox/watch-delete",
+      at: now,
+      watch: { repoId: context.entity.repoId, watchId: ref.watchId },
+    });
 }
 
 /** Write `def` as the watch, within the repository's glob cap; its prior row is kept. In a transaction. */
@@ -631,7 +651,33 @@ function ringPage(access: Repo.ContextAccess, now: number): boolean {
   if (p !== undefined && p.paths !== null) {
     const paths = parseStrings(p.paths);
     const oids = parseOids(paths, p.oids);
-    const page = matchPage(sql, p, paths, Watches.RING_PAGE + 1);
+    // Reordering is quiet: on the default branch, an issue file whose change touched only its
+    // board's order key, or no value, rings no one. The record reads the push first: the first page
+    // waits for it, up to QUIET_WAIT_MS. A truncated push isn't judged: its unlisted paths ring.
+    const quiet =
+      p.truncated === 0 && p.ref === HEADS + entity.defaultBranch
+        ? RecordOps.quietPaths(
+            sql,
+            p.after,
+            RefsSql.select(sql, p.ref)?.oid ?? null,
+            paths,
+          )
+        : new Set<string>();
+    if (quiet === "unread" && p.cursor === "" && now - p.at < QUIET_WAIT_MS) {
+      QueueSql.enqueue(
+        sql,
+        { type: "watches/ring" },
+        { priority: Queue.PRIORITY_BACKGROUND, scheduled: now + QUIET_POLL_MS },
+      );
+      return false;
+    }
+    const heard =
+      quiet === "unread" ? paths : paths.filter((x) => !quiet.has(x));
+    // Every path quiet: nothing rings. (A wide update's list may be empty: it still rings.)
+    const page =
+      heard.length === 0 && paths.length > 0
+        ? []
+        : matchPage(sql, p, heard, Watches.RING_PAGE + 1);
     const ringing = page.slice(0, Watches.RING_PAGE);
     const last = ringing.at(-1);
     if (page.length > Watches.RING_PAGE && last !== undefined)
@@ -708,6 +754,7 @@ export {
   restore,
   sweep,
   refMoved,
+  forgetAll,
   ringStep,
   watchTitle,
   facets,
