@@ -467,8 +467,48 @@ function withLook(
   return doc.toString({ flowCollectionPadding: false, lineWidth: 0 });
 }
 
+/** At most this many schema files below a project are read for their states (statesBelow). */
+const SCHEMAS_BELOW = 64;
+
+/**
+ * The states that projects below `project` list in schema files of their own, under the same state
+ * key, in path order and then each schema's order, leaving out those `own` lists. Their issues'
+ * states are the board's own, as old main's board took them: columns like the page's, never
+ * "unlisted" and never suggested to add. One bounded read of the repo object's own index
+ * (SCHEMAS_BELOW files, inside the board's one call, no subrequest). Past SCHEMAS_BELOW, in path
+ * order, a schema's states aren't read, so a state only those list counts as unlisted: the honest
+ * fallback, a column still, marked as one this board doesn't list.
+ */
+function statesBelow(
+  sql: SqlStorage,
+  project: string,
+  key: string,
+  own: readonly string[],
+): string[] {
+  const files = sql
+    .exec<{ path: string; body: string; body_truncated: number }>(
+      "SELECT path, body, body_truncated FROM record_files WHERE kind = 'issue_schema' AND project > ? AND project < ? ORDER BY path LIMIT ?",
+      project === "" ? "" : project + "/",
+      project === "" ? "\u{10FFFF}" : project + "0",
+      SCHEMAS_BELOW,
+    )
+    .toArray();
+  const out: string[] = [];
+  for (const f of files) {
+    if (f.body_truncated !== 0) continue;
+    const r = parseSchema(f.path, f.body);
+    if ("error" in r) continue;
+    const k = keysOf(r.schema);
+    if (k.state !== key) continue;
+    for (const v of k.values ?? [])
+      if (!own.includes(v) && !out.includes(v)) out.push(v);
+  }
+  return out;
+}
+
 export {
   chain,
+  statesBelow,
   COLUMN_COLORS,
   withLook,
   DEFAULT_SCHEMA_TEXT,

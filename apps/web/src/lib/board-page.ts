@@ -25,6 +25,8 @@ import * as CommitsClient from "@githost/repo/commits-client";
 import * as RecordClient from "@githost/repo/record-client";
 import { ApiError, type Readme } from "./api";
 import {
+  assigneeNames,
+  namedAssignees,
   place,
   placeAt,
   reassigned,
@@ -34,6 +36,7 @@ import {
   withWritten,
   writtenOf,
   writtenParams,
+  type AssigneeNames,
   type Move,
   type Placed,
   type Written,
@@ -319,7 +322,11 @@ export function queryEdited(q: string, e: Edit): string {
 export const filtering = (f: Filters) => f.q.trim() !== "";
 
 /** A card as the query sees it; `closed` by the board's closed column. */
-export function itemOf(card: Card, closed: string | null): Item {
+export function itemOf(
+  card: Card,
+  closed: string | null,
+  names?: AssigneeNames,
+): Item {
   const start = (card as Card & { start?: string | null }).start ?? null;
   return {
     title: card.title,
@@ -327,7 +334,10 @@ export function itemOf(card: Card, closed: string | null): Item {
     project: card.project,
     state: card.state,
     closed: closed !== null && card.column === closed,
-    assignees: card.assignees,
+    assignees:
+      names === undefined
+        ? card.assignees
+        : card.assignees.flatMap((a) => names.forms(a)),
     labels: card.labels,
     parent: card.parent,
     due: card.due,
@@ -349,7 +359,12 @@ export type Shown = Omit<Board, "columns"> & {
   })[];
   query: Query;
 };
-export function filtered(board: Board, f: Filters, ctx: Context): Shown {
+export function filtered(
+  board: Board,
+  f: Filters,
+  ctx: Context,
+  names?: AssigneeNames,
+): Shown {
   const on = filtering(f);
   const m = matcher(f.q, ctx);
   return {
@@ -357,7 +372,7 @@ export function filtered(board: Board, f: Filters, ctx: Context): Shown {
     query: m.query,
     columns: board.columns.map((c) => {
       const cards = on
-        ? c.cards.filter((k) => m.test(itemOf(k, board.closed)))
+        ? c.cards.filter((k) => m.test(itemOf(k, board.closed, names)))
         : c.cards;
       return {
         ...c,
@@ -1132,6 +1147,9 @@ export async function boardPage(
         card.assignees,
         form("from") !== "" ? form("from") : null,
         who,
+        assigneeNames(
+          drawn.columns.flatMap((c) => c.cards.flatMap((k) => k.assignees)),
+        ),
       );
       if (next === undefined)
         return {
@@ -1345,7 +1363,7 @@ export async function boardPage(
     movedPath !== undefined
       ? drawn?.columns.flatMap((c) => c.cards).find((k) => k.path === movedPath)
       : undefined;
-  const board =
+  const asRead =
     drawn !== null &&
     movedCard !== undefined &&
     error === undefined &&
@@ -1353,6 +1371,12 @@ export async function boardPage(
     assigned.length > 0
       ? withAssignees(drawn, movedCard.path, assigned)
       : drawn;
+  // One name for each account the cards name (`builder-7` and `ines/builder-7` are one lane, one
+  // entry in Assignee, and `assignee:` takes either), as old main's board drew them.
+  const names = assigneeNames(
+    asRead?.columns.flatMap((c) => c.cards.flatMap((k) => k.assignees)) ?? [],
+  );
+  const board = asRead === null ? null : namedAssignees(asRead, names);
   const rootName = name.split("/").pop() ?? name;
   const projectName =
     project !== "" ? (project.split("/").at(-1) ?? project) : rootName;
@@ -1385,10 +1409,12 @@ export async function boardPage(
     arrangement,
     board:
       board !== null
-        ? filtered(board, arrangement.filters, {
-            me,
-            today: new Date().toISOString().slice(0, 10),
-          })
+        ? filtered(
+            board,
+            arrangement.filters,
+            { me, today: new Date().toISOString().slice(0, 10) },
+            names,
+          )
         : null,
     all: board?.columns.flatMap((c) => c.cards) ?? [],
     unset: board === null ? { noProject } : null,

@@ -425,10 +425,14 @@ export function reassigned(
   assignees: string[],
   from: string | null,
   to: string,
+  /** The board's names, so a lane called `builder-7` takes `ines/builder-7` as written. */
+  names?: AssigneeNames,
 ): string[] | undefined {
-  if (assignees.some((a) => same(a, to))) return undefined;
+  const one = (a: string, b: string) =>
+    names === undefined ? same(a, b) : same(names.name(a), names.name(b));
+  if (assignees.some((a) => one(a, to))) return undefined;
   const kept =
-    from === null ? assignees : assignees.filter((a) => !same(a, from));
+    from === null ? assignees : assignees.filter((a) => !one(a, from));
   return [...kept.map(login), login(to)];
 }
 
@@ -442,6 +446,71 @@ export function withAssignees<
     columns: board.columns.map((c) => ({
       ...c,
       cards: c.cards.map((k) => (k.path === path ? { ...k, assignees } : k)),
+    })),
+  };
+}
+
+/**
+ * One name for each account a board's assignees name. An issue file may name an agent bare
+ * (`builder-7`) or by its login (`ines/builder-7`); when every login on the board with that name
+ * has the same owner, they're one account, called by its name (`builder-7`), as old main's board
+ * called it. Two owners' agents of the same name stay apart, each by its login. A person's login
+ * has no "/", so it's its own name. Case aside and a leading "@" allowed, as everywhere here.
+ *
+ * `name` is what the board draws, groups and lists; `forms` is every way the board writes that
+ * account, so `assignee:` matches whichever form the query uses.
+ */
+export interface AssigneeNames {
+  name(a: string): string;
+  forms(name: string): string[];
+}
+export function assigneeNames(written: readonly string[]): AssigneeNames {
+  const short = (a: string) => login(a).slice(login(a).lastIndexOf("/") + 1);
+  const byShort = new Map<string, string[]>();
+  for (const a of written) {
+    const k = short(a).toLowerCase();
+    const seen = byShort.get(k) ?? [];
+    if (!seen.some((s) => same(s, a))) seen.push(login(a));
+    byShort.set(k, seen);
+  }
+  const names = new Map<string, string>();
+  const forms = new Map<string, string[]>();
+  for (const group of byShort.values()) {
+    const owners = new Set(
+      group
+        .filter((a) => a.includes("/"))
+        .map((a) => a.slice(0, a.lastIndexOf("/")).toLowerCase()),
+    );
+    if (owners.size <= 1) {
+      // One account: called by its name as the board writes it bare, else as its login ends.
+      const name = group.find((a) => !a.includes("/")) ?? short(group[0]!);
+      for (const a of group) names.set(a.toLowerCase(), name);
+      forms.set(name.toLowerCase(), [...new Set([name, ...group])]);
+    } else
+      for (const a of group) {
+        names.set(a.toLowerCase(), a);
+        forms.set(a.toLowerCase(), [a]);
+      }
+  }
+  return {
+    name: (a) => names.get(login(a).toLowerCase()) ?? login(a),
+    forms: (n) => forms.get(login(n).toLowerCase()) ?? [login(n)],
+  };
+}
+
+/** The board with each card's assignees by `names` (one account once), for drawing and grouping. */
+export function namedAssignees<
+  C extends Card & { assignees: string[] },
+  B extends { columns: { cards: C[] }[] },
+>(board: B, names: AssigneeNames): B {
+  return {
+    ...board,
+    columns: board.columns.map((c) => ({
+      ...c,
+      cards: c.cards.map((k) => ({
+        ...k,
+        assignees: [...new Set(k.assignees.map((a) => names.name(a)))],
+      })),
     })),
   };
 }
