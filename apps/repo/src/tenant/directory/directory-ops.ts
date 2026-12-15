@@ -6,73 +6,184 @@ import * as ReachSql from "../reach/reach-sql.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import type * as Tenant from "../tenant.ts";
 import * as DirectorySql from "./directory-sql.ts";
-import {
-  MAX_LIST_REPOS,
-  type AccountsAnswer,
-  type ByNameAnswer,
-  type ListReposAnswer,
-  type RepoEntry,
-  type SearchAnswer,
-} from "./directory.ts";
+import type * as Directory from "./directory.ts";
+import { MAX_LIST_REPOS } from "./directory.ts";
 
 /** Most rows one listing scans to fill a page for a principal: a bounded read, never one that grows. */
 const MAX_SCAN = 2000;
 
-function entry(context: Tenant.Context, r: DirectorySql.RepoRow): RepoEntry {
+/** The reader's rank as SQL per `repos` row: every repository for `all`, public ones signed out. */
+function rankSql(reader: Directory.Reader): ReachSql.RankSql {
+  switch (reader.kind) {
+    case "all":
+      return { sql: "1", args: [] };
+    case "public":
+      return ReachSql.PUBLIC_RANK;
+    case "account":
+      return ReachSql.lowestRank(reader.accounts, {
+        public: true,
+        direct: true,
+      });
+  }
+}
+
+/**
+ * The repositories an agent's grant and the token leave the reader: null for any, else the ids
+ * both allow (an expired grant leaves none: expired reads as no reach, never as no limit).
+ */
+function grantedIds(
+  reader: Directory.Reader,
+  now: number,
+): readonly number[] | null {
+  if (reader.kind !== "account") return null;
+  const grant = reader.grant;
+  if (grant !== null && grant.expiresAt !== null && grant.expiresAt <= now)
+    return [];
+  const byGrant = grant === null || grant.repos === "all" ? null : grant.repos;
+  const byToken = reader.tokenRepos;
+  if (byGrant === null) return byToken;
+  if (byToken === null) return byGrant;
+  return byGrant.filter((id) => byToken.includes(id));
+}
+
+function entry(
+  reader: Directory.Reader,
+  r: DirectorySql.ListedRow,
+): Directory.RepoEntry {
   return {
     repoId: r.repoId,
     name: r.name,
     ownerId: r.ownerId,
-    ownerLogin: DirectorySql.selectAccount(context.sql, r.ownerId)?.login ?? "",
+    ownerLogin: r.ownerLogin,
     visibility: r.visibility,
+    createdAt: r.createdAt,
+    role: reader.kind === "account" ? ReachSql.roleAt(r.rank) : null,
   };
 }
 
-/** Whether the reader (null: all of them, for a service) reaches the repository. */
-function reaches(
-  context: Tenant.Context,
-  reader: number | null,
-  repoId: number,
+/** Whether a listed row is the reader's: reached by every link, and within an agent's grant. */
+function visible(
+  r: DirectorySql.ListedRow,
+  granted: readonly number[] | null,
 ): boolean {
-  return (
-    reader === null ||
-    ReachSql.rankOn(context.sql, repoId, reader, {
-      public: true,
-      direct: true,
-    }) > 0
-  );
+  return r.rank > 0 && (granted === null || granted.includes(r.repoId));
 }
 
-/** `GET /directory/repos`: by id after `after`; the reader's reach only, scanning ≤ MAX_SCAN rows. */
+const contract = (message: string): never => {
+  throw new HttpError({ status: 400, type: "contract", message });
+};
+
+/** A list's cursor: its sort and direction, then the last row's id and key, so it's only good for the same list. */
+function cursorOf(
+  sort: Directory.RepoSort,
+  direction: Directory.Direction,
+  r: DirectorySql.ListedRow,
+): string {
+  const key = sort === "name" ? r.nameLc : String(r.createdAt);
+  return sort + "." + direction + "." + String(r.repoId) + "." + key;
+}
+
+function keysetOf(
+  sort: Directory.RepoSort,
+  direction: Directory.Direction,
+  cursor: string,
+): DirectorySql.RepoKeyset {
+  const [s, d, id, ...rest] = cursor.split(".");
+  const key = rest.join(".");
+  const repoId = Number(id);
+  if (s !== sort || d !== direction || !Number.isSafeInteger(repoId))
+    return contract("The cursor is for another list");
+  if (sort === "name") return { key, repoId };
+  const at = Number(key);
+  return Number.isSafeInteger(at)
+    ? { key: at, repoId }
+    : contract("Bad cursor");
+}
+
+/** GitHub's defaults: by name ascending, newest first. */
+const DEFAULT_DIRECTION: Readonly<
+  Record<Directory.RepoSort, Directory.Direction>
+> = { name: "asc", created: "desc" };
+
+/**
+ * `GET /directory/repos`: the reader's repositories in the list's order, a page of at most `limit`,
+ * scanning at most MAX_SCAN rows; `next` resumes after the last row scanned.
+ */
 function listRepos(
   context: Tenant.Context,
-  reader: number | null,
-  after: number,
-  limit: number,
-): ListReposAnswer {
-  const repos: RepoEntry[] = [];
-  let cursor = after;
+  reader: Directory.Reader,
+  q: Directory.ListReposQuery,
+  now: number,
+): Directory.ListReposAnswer {
+  const direction = q.direction ?? DEFAULT_DIRECTION[q.sort];
+  const granted = grantedIds(reader, now);
+  const rank = rankSql(reader);
+  const repos: Directory.RepoEntry[] = [];
+  let after = q.cursor === null ? null : keysetOf(q.sort, direction, q.cursor);
+  let last: DirectorySql.ListedRow | undefined;
   let scanned = 0;
-  while (repos.length < limit && scanned < MAX_SCAN) {
-    const rows = DirectorySql.listRepos(context.sql, cursor, MAX_LIST_REPOS);
+  while (repos.length < q.limit && scanned < MAX_SCAN) {
+    const rows = DirectorySql.repoPage(context.sql, {
+      ownerId: q.ownerId,
+      sort: q.sort,
+      direction,
+      after,
+      repoIds: granted,
+      rank,
+      limit: MAX_LIST_REPOS,
+    });
     for (const r of rows) {
-      cursor = r.repoId;
+      last = r;
       scanned++;
-      if (reaches(context, reader, r.repoId)) repos.push(entry(context, r));
-      if (repos.length === limit) break;
+      if (visible(r, granted)) repos.push(entry(reader, r));
+      if (repos.length === q.limit) break;
     }
-    if (rows.length < MAX_LIST_REPOS)
-      return { repos, next: repos.length === limit ? cursor : null };
+    if (last === undefined) return { repos, next: null };
+    if (rows.length < MAX_LIST_REPOS && repos.length < q.limit)
+      return { repos, next: null };
+    after = {
+      key: q.sort === "name" ? last.nameLc : last.createdAt,
+      repoId: last.repoId,
+    };
   }
-  return { repos, next: cursor };
+  return {
+    repos,
+    next: last === undefined ? null : cursorOf(q.sort, direction, last),
+  };
+}
+
+/** Rows by a condition, ranked for the reader (≤ `limit`; the caller's condition bounds them). */
+function rankedWhere(
+  context: Tenant.Context,
+  reader: Directory.Reader,
+  where: string,
+  args: readonly (string | number)[],
+  limit: number,
+): DirectorySql.ListedRow[] {
+  const rank = rankSql(reader);
+  return context.sql
+    .exec<DirectorySql.ListedRow>(
+      "SELECT " +
+        DirectorySql.REPO_COLUMNS +
+        ", COALESCE(o.login, '') AS ownerLogin, r.name_lc AS nameLc, " +
+        rank.sql +
+        " AS rank FROM repos AS r LEFT JOIN accounts AS o ON o.account_id = r.owner_id WHERE " +
+        where +
+        " ORDER BY r.repo_id LIMIT ?",
+      ...rank.args,
+      ...args,
+      limit,
+    )
+    .toArray();
 }
 
 /** `POST /directory/repos/by-name`: ≤ 100 names to the repositories the reader reaches. */
 function byName(
   context: Tenant.Context,
-  reader: number | null,
+  reader: Directory.Reader,
   names: readonly string[],
-): ByNameAnswer {
+  now: number,
+): Directory.ByNameAnswer {
   if (names.length > MAX_LIST_REPOS)
     throw new HttpError({
       status: 422,
@@ -80,55 +191,44 @@ function byName(
       message: "At most " + String(MAX_LIST_REPOS) + " names",
     });
   if (names.length === 0) return { repos: [] };
-  const rows = context.sql
-    .exec<DirectorySql.RepoRow>(
-      "SELECT " +
-        DirectorySql.REPO_COLUMNS +
-        " FROM repos AS r WHERE r.name IN (" +
-        names.map(() => "?").join(", ") +
-        ") ORDER BY r.repo_id",
-      ...names,
-    )
-    .toArray();
+  const granted = grantedIds(reader, now);
+  const rows = rankedWhere(
+    context,
+    reader,
+    "r.name IN (" + names.map(() => "?").join(", ") + ")",
+    names,
+    MAX_SCAN,
+  );
   return {
-    repos: rows
-      .filter((r) => reaches(context, reader, r.repoId))
-      .map((r) => entry(context, r)),
+    repos: rows.filter((r) => visible(r, granted)).map((r) => entry(reader, r)),
   };
 }
 
 /** `GET /directory/search`: names containing `q`, the reader's reach only, by id after the cursor. */
 function search(
   context: Tenant.Context,
-  reader: number | null,
+  reader: Directory.Reader,
   q: string,
   cursor: string | null,
   limit: number,
-): SearchAnswer {
+  now: number,
+): Directory.SearchAnswer {
   const after = cursor === null ? 0 : Number(cursor);
-  if (!Number.isSafeInteger(after))
-    throw new HttpError({
-      status: 400,
-      type: "contract",
-      message: "Bad cursor",
-    });
+  if (!Number.isSafeInteger(after)) return contract("Bad cursor");
   const like = "%" + q.replace(/[\\%_]/g, (c) => "\\" + c) + "%";
-  const rows = context.sql
-    .exec<DirectorySql.RepoRow>(
-      "SELECT " +
-        DirectorySql.REPO_COLUMNS +
-        " FROM repos AS r WHERE r.repo_id > ? AND r.name LIKE ? ESCAPE '\\' " +
-        "ORDER BY r.repo_id LIMIT ?",
-      after,
-      like,
-      MAX_SCAN,
-    )
-    .toArray();
-  const repos: RepoEntry[] = [];
+  const granted = grantedIds(reader, now);
+  const rows = rankedWhere(
+    context,
+    reader,
+    "r.repo_id > ? AND r.name LIKE ? ESCAPE '\\'",
+    [after, like],
+    MAX_SCAN,
+  );
+  const repos: Directory.RepoEntry[] = [];
   let last = after;
   for (const r of rows) {
     last = r.repoId;
-    if (reaches(context, reader, r.repoId)) repos.push(entry(context, r));
+    if (visible(r, granted)) repos.push(entry(reader, r));
     if (repos.length === limit) break;
   }
   const more = repos.length === limit || rows.length === MAX_SCAN;
@@ -150,7 +250,7 @@ function unlist(context: Tenant.Context, repoId: number): void {
 function accounts(
   context: Tenant.Context,
   ids: readonly number[],
-): AccountsAnswer {
+): Directory.AccountsAnswer {
   if (ids.length > MAX_LIST_REPOS)
     throw new HttpError({
       status: 422,

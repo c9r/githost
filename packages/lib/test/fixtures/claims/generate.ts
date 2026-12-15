@@ -409,6 +409,19 @@ const fixtures: Record<string, FixtureCase> = {
     grantCurrent: 1,
     expect: refused("grant-stale"),
   },
+  "refused-grant-pending": {
+    description:
+      "An undelivered narrowing: auth's seal at version 2, the home Tenant still at 1 with the wider grant",
+    self: "repo",
+    headers: bearer(
+      await sign(
+        principal,
+        payload(principal, { ...unrestricted, grantVersion: 2 }),
+      ),
+    ),
+    grantCurrent: 1,
+    expect: refused("grant-pending", 503),
+  },
   "refused-agent-without-grant-version": {
     description:
       "An agent's seal with no grantVersion: every agent's carries one, grant or none",

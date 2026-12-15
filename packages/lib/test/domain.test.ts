@@ -59,6 +59,24 @@ void describe("HttpError's round trip", () => {
     );
     assert.equal(plain.status, 404);
     assert.equal(plain.type, undefined);
+    assert.equal(plain.retryAfter, undefined);
+  });
+
+  void it("a refusal that ends on its own carries Retry-After across, in whole seconds", async () => {
+    const response = toHttpErrorResponse(
+      new HttpError({
+        status: 503,
+        type: "grant-pending",
+        message: "Paused",
+        retryAfter: 2,
+      }),
+    );
+    assert.equal(response.headers.get("Retry-After"), "2");
+    const back = await fromHttpErrorResponse(response);
+    assert.deepEqual(
+      { status: back.status, type: back.type, retryAfter: back.retryAfter },
+      { status: 503, type: "grant-pending", retryAfter: 2 },
+    );
   });
 
   void it("a body that isn't an HttpError's is the status alone", async () => {

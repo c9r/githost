@@ -1,6 +1,7 @@
 // The directory aspect's contract: the Tenant's copies of its repositories and accounts, built
 // only from the owners' streams (ingest), and the listings and search over them. Principals are
 // account ids; a login is display only, and lives here, updated by Account's rename.
+import type * as Reach from "../reach/reach.ts";
 
 type Visibility = "public" | "private" | "internal";
 
@@ -14,7 +15,32 @@ interface RepoEntry {
   readonly ownerId: number;
   readonly ownerLogin: string;
   readonly visibility: Visibility;
+  /** When Repo created it: the repo/created event's time, ms since the epoch. */
+  readonly createdAt: number;
+  /**
+   * The reader's role by the one rule: the lowest over the principal and each link of its chain,
+   * before an agent's grant narrows what it may do. Null for a service reading every repository,
+   * and for a signed-out reader.
+   */
+  readonly role: Reach.Role | null;
 }
+
+/**
+ * Who a listing is for. `all`: Account acting for an account (its deletion and billing), which
+ * reads every repository; `public`: a signed-out reader; `account`: a principal and its chain,
+ * each link's reach bounding it, and an agent's grant (null: none, or not an agent) narrowing it.
+ */
+type Reader =
+  | { readonly kind: "all" }
+  | { readonly kind: "public" }
+  | {
+      readonly kind: "account";
+      /** The principal first, then each link of its chain. */
+      readonly accounts: readonly number[];
+      readonly grant: Reach.AgentGrant | null;
+      /** A fine-grained token's repositories (null: it names none, or there's no token). */
+      readonly tokenRepos: readonly number[] | null;
+    };
 
 /** An account the Tenant knows: its own, its agents', its members', and its grantees'. */
 interface AccountEntry {
@@ -25,16 +51,34 @@ interface AccountEntry {
   readonly ownerId: number | null;
 }
 
-/** Repositories by repoId ascending, after `after` (exclusive). */
+/**
+ * How a repository list orders (GitHub's orders, platform-lead 2026-12-14): `name`, which within one
+ * owner is GitHub's full_name (case-insensitive), or `created`. Each pages by a keyset on (key,
+ * repoId) over its own index, never an offset.
+ */
+type RepoSort = "name" | "created";
+
+type Direction = "asc" | "desc";
+
+/**
+ * `GET /directory/repos`. GitHub's defaults: `name` ascending; `created` descending. `cursor` is
+ * the last answer's `next`, opaque, and only good for the same sort and direction (400 otherwise).
+ */
 interface ListReposQuery {
-  readonly after: number;
+  /** Only this owner's repositories (an agent's live in its owner's Tenant); null: all of them. */
+  readonly ownerId: number | null;
+  readonly sort: RepoSort;
+  /** Null: the sort's default. */
+  readonly direction: Direction | null;
+  readonly cursor: string | null;
   /** 1–100. */
   readonly limit: number;
 }
 
 interface ListReposAnswer {
   readonly repos: readonly RepoEntry[];
-  readonly next: number | null;
+  /** The cursor for the next page; null at the end. */
+  readonly next: string | null;
 }
 
 const MAX_LIST_REPOS = 100;
@@ -78,6 +122,9 @@ export type {
   AccountEntry,
   ListReposQuery,
   ListReposAnswer,
+  RepoSort,
+  Direction,
+  Reader,
   ByNameBody,
   ByNameAnswer,
   SearchQuery,

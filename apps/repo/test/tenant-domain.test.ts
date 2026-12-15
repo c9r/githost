@@ -495,7 +495,11 @@ describe("the one rule", () => {
                 ownerId: a.ownerId,
               });
             for (const r of m.repos)
-              DirectorySql.putRepo(sql, { ...r, name: "r" + String(r.repoId) });
+              DirectorySql.putRepo(sql, {
+                ...r,
+                name: "r" + String(r.repoId),
+                createdAt: 0,
+              });
             for (const [id, role] of m.members)
               ReachSql.putMember(sql, id, role);
             ReachSql.putBase(sql, m.base);
@@ -1017,6 +1021,37 @@ describe("agents' grants", () => {
     });
   });
 
+  it("refuses the agent at once while a narrowing auth sealed hasn't reached its home, and waits it out", async () => {
+    const home = tenantName("person");
+    // auth narrowed the agent to version 4 and seals it; the home still holds version 3, the
+    // wider grant. A seal newer than the home's is refused (503, retry after), never served by
+    // the wider grant, at home and elsewhere alike.
+    const getAs = async (object: string): Promise<Response> => {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: principal("agent", 4),
+      });
+      return env.TenantDomain.getByName(object).fetch("https://tenant.local/", {
+        headers: { Authorization: "Bearer " + seal },
+      });
+    };
+    for (const object of [home, tenantName("org")]) {
+      const pending = await getAs(object);
+      expect(pending.status, object + " before the delivery").toBe(503);
+      expect(Number(pending.headers.get("Retry-After"))).toBeGreaterThan(0);
+      expect(await pending.json()).toMatchObject({ type: "grant-pending" });
+    }
+    await deliver(home, { kind: "account", id: A.agent }, [
+      grantEvent(3, A.agent, 4, { ...AGENT_GRANT, repos: [REPOS.personRepo] }),
+    ]);
+    for (const object of [home, tenantName("org")]) {
+      const res = await getAs(object);
+      expect(res.status, object + " after the delivery").toBe(200);
+      await res.text();
+    }
+  });
+
   it("accepts an unrestricted agent never narrowed, at version 0", async () => {
     const seal = await testSeal({
       iss: "auth",
@@ -1030,5 +1065,223 @@ describe("agents' grants", () => {
       },
     );
     expect(res.status).toBe(200);
+  });
+});
+
+// ---- lists ----
+
+describe("lists", () => {
+  beforeEach(async () => {
+    await buildWorld();
+    // person's Tenant gains three more: two of person's, one of its agent's, created out of
+    // name order so the two sorts differ.
+    const more = [
+      { repoId: 601, name: "Bravo", ownerId: A.person, at: 3000, v: "private" },
+      { repoId: 602, name: "alpha", ownerId: A.person, at: 1000, v: "public" },
+      {
+        repoId: 603,
+        name: "charlie",
+        ownerId: A.agent,
+        at: 2000,
+        v: "private",
+      },
+    ] as const;
+    for (const r of more)
+      await deliver(tenantName("person"), { kind: "repo", id: r.repoId }, [
+        {
+          type: "repo/created",
+          seq: 1,
+          at: r.at,
+          repoId: r.repoId,
+          name: r.name,
+          ownerId: r.ownerId,
+          visibility: r.v,
+        },
+      ]);
+  });
+
+  type Listed = {
+    readonly repos: readonly Record<string, unknown>[];
+    readonly next: string | null;
+  };
+
+  const isListed = (v: unknown): v is Listed =>
+    typeof v === "object" && v !== null && "repos" in v && "next" in v;
+
+  async function list(caller: Caller, query: string): Promise<Listed> {
+    const answer = await ok(
+      tenantName("person"),
+      "GET",
+      "/directory/repos?" + query,
+      caller,
+    );
+    if (!isListed(answer)) throw new Error("not a list: " + String(answer));
+    return answer;
+  }
+
+  /** A list read with a seal of our own making (a chain, a grant version auth has moved to). */
+  async function listSealed(sub: Principal, query: string): Promise<Response> {
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub,
+    });
+    return env.TenantDomain.getByName(tenantName("person")).fetch(
+      "https://tenant.local/directory/repos?" + query,
+      { headers: { Authorization: "Bearer " + seal } },
+    );
+  }
+
+  const names = (l: Listed): unknown[] => l.repos.map((r) => r["name"]);
+
+  it("orders by name case-insensitively by default, newest first by created, and one owner's alone", async () => {
+    expect(names(await list(as("person"), "limit=100"))).toEqual([
+      "alpha",
+      "Bravo",
+      "charlie",
+      "kiosk",
+    ]);
+    expect(names(await list(as("person"), "sort=created&limit=100"))).toEqual([
+      "Bravo",
+      "charlie",
+      "alpha",
+      "kiosk",
+    ]);
+    expect(
+      names(await list(as("person"), "sort=created&direction=asc&limit=100")),
+    ).toEqual(["kiosk", "alpha", "charlie", "Bravo"]);
+    expect(
+      names(
+        await list(as("person"), "ownerId=" + String(A.person) + "&limit=100"),
+      ),
+    ).toEqual(["alpha", "Bravo", "kiosk"]);
+    const first = await list(as("person"), "sort=created&limit=1");
+    expect(first.repos[0]).toMatchObject({ name: "Bravo", createdAt: 3000 });
+  });
+
+  it("pages by its cursor without repeating or skipping, and refuses a cursor from another list", async () => {
+    const seen: unknown[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 4; i++) {
+      const page: Listed = await list(
+        as("person"),
+        "limit=2" +
+          (cursor === null ? "" : "&cursor=" + encodeURIComponent(cursor)),
+      );
+      seen.push(...names(page));
+      cursor = page.next;
+      if (cursor === null) break;
+    }
+    expect(seen).toEqual(["alpha", "Bravo", "charlie", "kiosk"]);
+    expect(cursor).toBeNull();
+    const byName = await list(as("person"), "limit=1");
+    expect(byName.next).not.toBeNull();
+    const res = await call(
+      tenantName("person"),
+      "GET",
+      "/directory/repos?sort=created&cursor=" +
+        encodeURIComponent(byName.next ?? ""),
+      as("person"),
+    );
+    expect(res.status).toBe(400);
+    await res.text();
+  });
+
+  it("gives each entry the reader's role, and a signed-out reader the public ones", async () => {
+    const mine = await list(as("person"), "limit=100");
+    expect(mine.repos.map((r) => r["role"])).toEqual([
+      "admin",
+      "admin",
+      "admin",
+      "admin",
+    ]);
+    const theirs = await list(as("stranger"), "limit=100");
+    expect(theirs.repos).toMatchObject([
+      { name: "alpha", role: "read" },
+      { name: "kiosk", role: "read" },
+    ]);
+    const anyone = await list({ kind: "anonymous" }, "limit=100");
+    expect(anyone.repos).toMatchObject([
+      { name: "alpha", role: null },
+      { name: "kiosk", role: null },
+    ]);
+  });
+
+  it("bounds an agent by each link of its chain, by its grant, and by an expired grant to nothing", async () => {
+    const chained = await listSealed(
+      { ...principal("agent"), chain: [A.stranger] },
+      "limit=100",
+    );
+    const chainedAnswer: unknown = await chained.json();
+    if (!isListed(chainedAnswer)) throw new Error("not a list");
+    expect(chainedAnswer.repos).toMatchObject([
+      { name: "alpha", role: "read" },
+      { name: "kiosk", role: "read" },
+    ]);
+    const t = tenantName("person");
+    await deliver(t, { kind: "account", id: A.agent }, [
+      grantEvent(3, A.agent, 4, { ...AGENT_GRANT, repos: [601, 603] }),
+    ]);
+    const narrowed = await listSealed(principal("agent", 4), "limit=100");
+    const narrowedAnswer: unknown = await narrowed.json();
+    if (!isListed(narrowedAnswer)) throw new Error("not a list");
+    expect(names(narrowedAnswer)).toEqual(["Bravo", "charlie"]);
+    await deliver(t, { kind: "account", id: A.agent }, [
+      grantEvent(4, A.agent, 5, { ...AGENT_GRANT, expiresAt: 1 }),
+    ]);
+    const expired = await listSealed(principal("agent", 5), "limit=100");
+    expect(await expired.json()).toEqual({ repos: [], next: null });
+  });
+
+  it("answers an org's base role with its entity, and null for a person's", async () => {
+    expect(await ok(tenantName("org"), "GET", "/", as("person"))).toMatchObject(
+      { kind: "Organization", base: "read" },
+    );
+    expect(
+      await ok(tenantName("person"), "GET", "/", as("person")),
+    ).toMatchObject({ kind: "User", base: null });
+  });
+
+  it("counts a team's members as they join and leave", async () => {
+    const o = tenantName("org");
+    const team = await ok(o, "POST", "/reach/teams", as("person"), {
+      slug: "core",
+      name: "Core",
+    });
+    expect(team).toMatchObject({ members: 0 });
+    const teamId = String(Reflect.get(Object(team), "teamId"));
+    for (const id of [A.member, A.person])
+      await ok(
+        o,
+        "PUT",
+        "/reach/teams/" + teamId + "/members/" + String(id),
+        as("person"),
+      );
+    await ok(
+      o,
+      "PUT",
+      "/reach/teams/" + teamId + "/members/" + String(A.member),
+      as("person"),
+    );
+    expect(await ok(o, "GET", "/reach/teams", as("member"))).toMatchObject({
+      teams: [{ slug: "core", members: 2 }],
+    });
+    await ok(o, "DELETE", "/reach/members/" + String(A.member), as("member"));
+    expect(await ok(o, "GET", "/reach/teams", as("person"))).toMatchObject({
+      teams: [{ slug: "core", members: 1 }],
+    });
+  });
+
+  it("filters members by role in the read", async () => {
+    const o = tenantName("org");
+    expect(
+      await ok(o, "GET", "/reach/members?role=owner", as("member")),
+    ).toMatchObject({ members: [{ accountId: A.person, role: "owner" }] });
+    expect(
+      await ok(o, "GET", "/reach/members?role=member", as("member")),
+    ).toMatchObject({ members: [{ accountId: A.member, role: "member" }] });
+    const bad = await call(o, "GET", "/reach/members?role=admin", as("member"));
+    expect(bad.status).toBe(400);
+    await bad.text();
   });
 });

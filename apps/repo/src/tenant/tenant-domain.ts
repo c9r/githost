@@ -43,6 +43,7 @@ import * as ReachSql from "./reach/reach-sql.ts";
 import {
   MAX_CHAIN,
   isRole,
+  type AgentGrant,
   type InvitationCreate,
   type MemberRole,
   type Role,
@@ -293,14 +294,19 @@ class TenantDomain extends DurableObject<Env> {
       return noContent();
     }
     if (this.initContext() === undefined) return notFound();
-    await this.requireFreshGrant(opened);
+    const grant = await this.requireFreshGrant(opened);
     // Re-read the entity after the await: another request may have changed it meanwhile.
     const context = this.initContext();
     if (context === undefined) return notFound();
-    const access: Tenant.ContextAccess = { context, opened };
+    const access: Tenant.ContextAccess = { context, opened, grant };
     switch (route.aspect) {
-      case "tenant":
-        return json(TenantSql.val(context.entity));
+      case "tenant": {
+        const answer: Tenant.Answer = {
+          ...TenantSql.val(context.entity),
+          base: ReachSql.selectBase(context.sql),
+        };
+        return json(answer);
+      }
       case "ingest":
         return json(IngestOps.deliver(context, await readObject(request)));
       case "directory":
@@ -321,14 +327,18 @@ class TenantDomain extends DurableObject<Env> {
    * home holds no grant is 403 `no-grant` (fail closed). This is the +1 subrequest every principal
    * route counts, and no subrequest when the agent's home is this Tenant.
    */
-  async requireFreshGrant(opened: OpenedClaims | undefined): Promise<void> {
+  /** The acting agent's grant, after refusing a seal older than it (null: no agent acts). */
+  async requireFreshGrant(
+    opened: OpenedClaims | undefined,
+  ): Promise<AgentGrant | null> {
     const context = this.context;
     const c = actingAgent(opened);
     if (opened === undefined || context === undefined || c === undefined)
-      return;
-    if (c.owner === null) return;
-    const latest = (await TenantAuth.homeGrant(context, c.id, c.owner)).version;
-    checkGrantVersion(opened.claims, latest);
+      return null;
+    if (c.owner === null) return null;
+    const home = await TenantAuth.homeGrant(context, c.id, c.owner);
+    checkGrantVersion(opened.claims, home.version);
+    return home.grant;
   }
 
   /**
@@ -385,25 +395,40 @@ class TenantDomain extends DurableObject<Env> {
     request: Request,
   ): Promise<Response> {
     const context = access.context;
-    // A service reads every repository; a principal what it reaches by the one rule.
-    const reader = isService(access.opened)
-      ? null
-      : TenantAuth.principalOf(access).id;
+    const reader = TenantAuth.readerOf(access);
+    const now = Date.now();
     switch (key) {
-      case "GET /directory/repos":
+      case "GET /directory/repos": {
+        const sort = url.searchParams.get("sort") ?? "name";
+        const direction = url.searchParams.get("direction");
+        const owner = url.searchParams.get("ownerId");
+        if (sort !== "name" && sort !== "created")
+          return contract("sort must be name or created");
+        if (direction !== null && direction !== "asc" && direction !== "desc")
+          return contract("direction must be asc or desc");
         return json(
           DirectoryOps.listRepos(
             context,
             reader,
-            intParam(url, "after", 0),
-            limitParam(url, MAX_LIST_REPOS),
+            {
+              ownerId:
+                owner === null || owner === ""
+                  ? null
+                  : requiredIntParam(url, "ownerId"),
+              sort,
+              direction,
+              cursor: url.searchParams.get("cursor"),
+              limit: limitParam(url, MAX_LIST_REPOS),
+            },
+            now,
           ),
         );
+      }
       case "POST /directory/repos/by-name": {
         const body = await readObject(request);
         if (!isStrs(body.names))
           return contract("names must be a list of names");
-        return json(DirectoryOps.byName(context, reader, body.names));
+        return json(DirectoryOps.byName(context, reader, body.names, now));
       }
       case "GET /directory/search":
         return json(
@@ -413,6 +438,7 @@ class TenantDomain extends DurableObject<Env> {
             url.searchParams.get("q") ?? "",
             url.searchParams.get("cursor"),
             limitParam(url, MAX_LIST_REPOS),
+            now,
           ),
         );
       case "DELETE /directory/repos/:repoId":
@@ -467,10 +493,14 @@ class TenantDomain extends DurableObject<Env> {
       case "GET /reach/members": {
         TenantAuth.requireInside(access);
         const limit = limitParam(url, PAGE);
+        const role = url.searchParams.get("role");
+        if (role !== null && role !== "" && !isMemberRole(role))
+          return contract("role must be owner or member");
         const rows = ReachSql.listMembers(
           context.sql,
           intParam(url, "after", 0),
           limit,
+          role === null || role === "" ? null : role,
         );
         const last = rows.at(-1);
         return json({

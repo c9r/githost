@@ -9,6 +9,7 @@ import type {
 import type { Env } from "../cloudflare.ts";
 import type { OpenedClaims } from "@githost/lib/claims";
 import type { DomainStub } from "@githost/lib/domain-fetch";
+import type * as Reach from "./reach/reach.ts";
 
 /** The address of a Tenant: the User's or Organization's account id. */
 interface TenantRef {
@@ -59,6 +60,13 @@ interface TenantContext {
 interface TenantContextAccess {
   readonly context: TenantContext;
   readonly opened: OpenedClaims | undefined;
+  /** The acting agent's grant, read at its home on this call; null: no agent acts, or it's unrestricted. */
+  readonly grant: Reach.AgentGrant | null;
+}
+
+/** `GET /`: the entity, and an org's base role (null: none, and always for a person). */
+interface TenantAnswer extends TenantVal {
+  readonly base: Reach.Role | null;
 }
 
 /** The name a Tenant's object is addressed by. */
@@ -80,6 +88,7 @@ export type {
   TenantDef as Def,
   TenantConstruct as Construct,
   TenantVal as Val,
+  TenantAnswer as Answer,
   TenantDomainAccess as DomainAccess,
   TenantContext as Context,
   TenantContextAccess as ContextAccess,

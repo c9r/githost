@@ -4,6 +4,7 @@
 // members, a repository's admins by the one rule. Site administration isn't sealed (system-design.md,
 // claims): an admin's action on repo's state arrives as auth's service claim for purpose `admin`.
 import type { Principal as ClaimsPrincipal } from "@githost/lib/claims";
+import type * as Directory from "./directory/directory.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { mintRepoSeal } from "../repo/mint.ts";
 import { noGrant, storedGrant } from "./reach/reach-grant.ts";
@@ -89,6 +90,34 @@ function requireRepoAdmin(
   return p;
 }
 
+/**
+ * Who a directory read is for: a principal's seal, bare or under a front's service claim, is that
+ * principal with its chain, grant and token; a service acting for an id is Account's own listing,
+ * which reads every repository; anyone else (signed out, a job) reads what's public.
+ */
+function readerOf(access: Tenant.ContextAccess): Directory.Reader {
+  const c = access.opened?.claims;
+  const sealed =
+    c?.kind === "service" && c.acting.kind === "on" ? c.acting.claims : c;
+  if (
+    sealed !== undefined &&
+    (sealed.kind === "user" ||
+      sealed.kind === "agent" ||
+      sealed.kind === "connector")
+  )
+    return {
+      kind: "account",
+      accounts: [sealed.id, ...sealed.chain],
+      grant: access.grant,
+      tokenRepos:
+        sealed.token === null || sealed.token.repos === "all"
+          ? null
+          : sealed.token.repos,
+    };
+  if (c?.kind === "service" && c.acting.kind === "for") return { kind: "all" };
+  return { kind: "public" };
+}
+
 /** An agent's grant at its home: the version, and the grant (null: unrestricted). */
 interface HomeGrant {
   readonly version: number;
@@ -139,6 +168,7 @@ export {
   isPrincipal,
   notFound,
   principalOf,
+  readerOf,
   requireInside,
   requireOwner,
   requireRepoAdmin,

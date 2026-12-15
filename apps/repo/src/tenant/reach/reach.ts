@@ -130,6 +130,8 @@ interface TeamPut {
 
 interface Team extends TeamPut {
   readonly teamId: number;
+  /** How many members it has. */
+  readonly members: number;
 }
 
 interface GrantPut {
@@ -192,6 +194,11 @@ interface PageQuery {
   readonly limit: number;
 }
 
+/** `GET /reach/members`: a page after an account id; with `role`, only owners or only members. */
+interface MembersQuery extends PageQuery {
+  readonly role: MemberRole | null;
+}
+
 interface MembersAnswer {
   readonly members: readonly Member[];
   readonly next: number | null;
@@ -230,6 +237,7 @@ interface RepoTeamsAnswer {
 }
 
 export type {
+  MembersQuery,
   TeamCreate,
   TeamMembersAnswer,
   RepoTeamsAnswer,

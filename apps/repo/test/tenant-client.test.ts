@@ -58,7 +58,14 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
   },
   accountListsATenantsRepositories: {
     f: F.accountListsATenantsRepositories,
-    call: (a) => TenantClient.listRepos(a, person, { after: 0, limit: 100 }),
+    call: (a) =>
+      TenantClient.listRepos(a, person, {
+        ownerId: ACCOUNTS.person,
+        sort: "name",
+        direction: null,
+        cursor: null,
+        limit: 100,
+      }),
   },
   repoAsksAMembersRoleOn: {
     f: F.repoAsksAMembersRoleOn,
