@@ -1,0 +1,393 @@
+// The pulls aspect's ops and storage over real DO SQL: opening (shared numbers), reviews and the
+// decision, stale approvals on a push, pending reviews, threads, waiting-on, merging, and undo.
+import { describe, expect, it } from "vitest";
+import * as IssuesOps from "../src/issues/issues-ops.ts";
+import * as PullsOps from "../src/pulls/pulls-ops.ts";
+import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import type * as Pulls from "../src/pulls/pulls.ts";
+import type * as Repo from "../src/repo/repo.ts";
+import {
+  AGENT,
+  OTHER,
+  OWNER,
+  T0,
+  acting,
+  eventTypes,
+  thrown,
+  withAct,
+  withCollab,
+} from "./fixtures/collab.ts";
+
+const owner = acting(OWNER, "admin");
+const agent = acting(AGENT, "write", OWNER);
+const reader = acting(OTHER, "read");
+
+const A = "a".repeat(40);
+const B = "b".repeat(40);
+const C = "c".repeat(40);
+
+function open(
+  access: Repo.ContextAccess,
+  head = "feature",
+  draft = false,
+): Pulls.Stored {
+  return PullsOps.openPull(
+    access,
+    agent,
+    {
+      create: {
+        title: "Wrap the header",
+        head: { ref: head, oid: B, repoId: 1001 },
+        base: { ref: "main", oid: A, repoId: 1001 },
+        draft,
+      },
+      mentions: [],
+    },
+    T0,
+  );
+}
+
+describe("pulls: opening", () => {
+  it("takes the next number of the one sequence and refuses a second pull for the same branches", async () => {
+    const out = await withCollab((access) => {
+      const issue = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "An issue" }, mentions: [] },
+        T0,
+      );
+      const pull = open(access);
+      return {
+        issue: issue.number,
+        pull,
+        again: thrown(() => open(access)).status,
+        same: thrown(() =>
+          PullsOps.openPull(
+            access,
+            agent,
+            {
+              create: {
+                title: "x",
+                head: { ref: "main", oid: B, repoId: 1001 },
+                base: { ref: "main", oid: A, repoId: 1001 },
+              },
+              mentions: [],
+            },
+            T0,
+          ),
+        ).status,
+        types: eventTypes(access),
+      };
+    });
+    expect(out.issue).toBe(1);
+    expect(out.pull.number).toBe(2);
+    expect(out.pull.issue.isPull).toBe(true);
+    expect(out.pull.issue.author).toEqual({ accountId: AGENT, ownerId: OWNER });
+    expect(out.pull.waitingOn).toEqual({ kind: "reviewers", accounts: [] });
+    expect(out.pull.mergeable).toBe("unknown");
+    expect(out.again).toBe(422);
+    expect(out.same).toBe(422);
+    expect(out.types).toEqual(["issues.opened", "pulls.opened"]);
+  });
+
+  it("makes a draft wait on its author, and ready for review hands it to reviewers", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access, "feature", true).number;
+      const before = PullsSql.select(access.context.sql, 1001, n)?.waitingOn;
+      const after = PullsOps.editPull(
+        access,
+        agent,
+        { number: n, patch: { draft: false }, mentions: [] },
+        T0 + 1,
+      ).waitingOn;
+      return { before, after };
+    });
+    expect(out.before).toEqual({ kind: "author", accounts: [AGENT] });
+    expect(out.after.kind).toBe("reviewers");
+  });
+});
+
+describe("pulls: reviews", () => {
+  it("decides on approval, waits on a merger, and dismisses the approval when the head moves", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const ownApproval = thrown(() =>
+        PullsOps.submitReview(access, agent, n, { event: "APPROVE" }, T0 + 1),
+      ).status;
+      const review = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "APPROVE" },
+        T0 + 2,
+      );
+      const approved = PullsSql.select(access.context.sql, 1001, n);
+      PullsOps.moveHead(
+        access,
+        agent,
+        {
+          number: n,
+          head: C,
+          base: A,
+          forced: false,
+          pastPaths: false,
+          changedPaths: [],
+          keepApprovals: false,
+          act: agent.act,
+        },
+        T0 + 3,
+      );
+      const moved = PullsSql.select(access.context.sql, 1001, n);
+      const dismissed = PullsSql.selectReviewRow(
+        access.context.sql,
+        n,
+        review.reviewId,
+      )?.state;
+      return { ownApproval, approved, moved, dismissed };
+    });
+    expect(out.ownApproval).toBe(422);
+    expect(out.approved?.reviewState).toBe("approved");
+    expect(out.approved?.waitingOn).toEqual({
+      kind: "merger",
+      accounts: [OWNER],
+    });
+    expect(out.moved?.head.oid).toBe(C);
+    expect(out.moved?.reviewState).toBe("none");
+    expect(out.dismissed).toBe("DISMISSED");
+  });
+
+  it("takes turns: a change request waits on the author, the author's reply hands it back", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "REQUEST_CHANGES", body: "Add a test." },
+        T0 + 1,
+      );
+      const waiting = PullsSql.select(access.context.sql, 1001, n)?.waitingOn;
+      IssuesOps.commentOn(
+        access,
+        agent,
+        { number: n, body: "Done in words.", mentions: [] },
+        T0 + 2,
+      );
+      PullsOps.refreshWaiting(access, n);
+      return {
+        waiting,
+        answered: PullsSql.select(access.context.sql, 1001, n)?.waitingOn,
+      };
+    });
+    expect(out.waiting).toEqual({ kind: "author", accounts: [AGENT] });
+    expect(out.answered).toEqual({ kind: "reviewers", accounts: [OWNER] });
+  });
+
+  it("keeps a pending review to its author and keeps its ids when submitted", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const pending = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { comments: [{ path: "a.ts", line: 3, body: "Hmm." }] },
+        T0 + 1,
+      );
+      const others = PullsSql.selectReviews(access.context.sql, 1001, n, 0, 10)
+        .items.length;
+      const otherSees = PullsOps.pendingReview(access, reader, n);
+      const comments = PullsSql.selectReviewComments(
+        access.context.sql,
+        1001,
+        n,
+        0,
+        10,
+      ).items.length;
+      const submitted = PullsOps.submitPending(
+        access,
+        owner,
+        n,
+        "COMMENT",
+        "See inline.",
+        T0 + 2,
+      );
+      const lines = PullsSql.selectReviewComments(
+        access.context.sql,
+        1001,
+        n,
+        0,
+        10,
+      ).items;
+      return { pending, others, otherSees, comments, submitted, lines };
+    });
+    expect(out.pending.state).toBe("PENDING");
+    expect(out.others).toBe(0);
+    expect(out.otherSees).toBeUndefined();
+    expect(out.comments).toBe(0);
+    expect(out.submitted.reviewId).toBe(out.pending.reviewId);
+    expect(out.submitted.state).toBe("COMMENTED");
+    expect(out.lines.map((c) => [c.path, c.line, c.reviewId])).toEqual([
+      ["a.ts", 3, out.pending.reviewId],
+    ]);
+  });
+});
+
+describe("pulls: threads and merging", () => {
+  it("resolves a thread, outdates its line on a push, and closes the issue part on merge", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = open(access).number;
+      const root = PullsOps.commentOnLine(
+        access,
+        owner,
+        n,
+        { path: "a.ts", line: 1, body: "Why?" },
+        T0 + 1,
+      );
+      PullsOps.commentOnLine(
+        access,
+        agent,
+        n,
+        { path: "a.ts", line: 1, body: "Because.", inReplyTo: root.commentId },
+        T0 + 2,
+      );
+      const refused = thrown(() =>
+        PullsOps.resolveThread(access, reader, root.commentId, true, T0 + 3),
+      ).status;
+      PullsOps.resolveThread(access, agent, root.commentId, true, T0 + 3);
+      PullsOps.moveHead(
+        access,
+        agent,
+        {
+          number: n,
+          head: C,
+          base: A,
+          forced: true,
+          pastPaths: false,
+          changedPaths: ["a.ts"],
+          keepApprovals: false,
+          act: agent.act,
+        },
+        T0 + 4,
+      );
+      const thread = PullsOps.threads(access, n, 0, 10).items[0];
+      PullsOps.recordMerged(access, owner, n, {
+        at: T0 + 5,
+        by: owner.actor,
+        oid: C,
+        method: "squash",
+      });
+      const merged = PullsSql.select(sql, 1001, n);
+      return {
+        refused,
+        thread,
+        merged,
+        commit: PullsSql.selectCommitPulls(sql, C, 10),
+      };
+    });
+    expect(out.refused).toBe(403);
+    expect(out.thread?.comments.length).toBe(2);
+    expect(out.thread?.resolved?.by.accountId).toBe(AGENT);
+    expect(out.thread?.outdated).toBe(true);
+    expect(out.merged?.merged?.method).toBe("squash");
+    expect(out.merged?.issue.state).toBe("closed");
+    expect(out.merged?.issue.mergedAt).toBe(T0 + 5);
+    expect(out.merged?.waitingOn).toEqual({ kind: "nobody", accounts: [] });
+    expect(out.commit).toEqual([1]);
+  });
+
+  it("ignores the engine's facts for a head that has moved on", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const facts = {
+        head: A,
+        mergeable: "clean",
+        rebaseable: true,
+        commits: 1,
+        additions: 1,
+        deletions: 0,
+        changedFiles: 1,
+      } as const;
+      const stale = PullsOps.recordFacts(access, n, facts);
+      const fresh = PullsOps.recordFacts(access, n, {
+        ...facts,
+        head: B,
+        mergeable: "conflicting",
+      });
+      return {
+        stale,
+        fresh,
+        pull: PullsSql.select(access.context.sql, 1001, n),
+      };
+    });
+    expect(out.stale).toBe(false);
+    expect(out.fresh).toBe(true);
+    expect(out.pull?.mergeable).toBe("conflicting");
+    expect(out.pull?.waitingOn.kind).toBe("author");
+  });
+});
+
+describe("pulls: every change can be undone", () => {
+  it("restores a dismissed review, and a discarded pending review for its author only", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const review = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "APPROVE" },
+        T0 + 1,
+      );
+      PullsOps.dismissReview(
+        access,
+        owner,
+        n,
+        review.reviewId,
+        "Too early.",
+        T0 + 2,
+      );
+      const dismissed = PullsSql.select(
+        access.context.sql,
+        1001,
+        n,
+      )?.reviewState;
+      PullsOps.restoreVersion(
+        access,
+        owner,
+        { thingId: "review/" + String(review.reviewId), version: 1 },
+        T0 + 3,
+      );
+      const restored = PullsSql.select(
+        access.context.sql,
+        1001,
+        n,
+      )?.reviewState;
+      const pending = PullsOps.submitReview(
+        access,
+        agent,
+        n,
+        { comments: [{ path: "b.ts", line: 2, body: "Note." }] },
+        T0 + 4,
+      );
+      PullsOps.discardPending(access, agent, n, T0 + 5);
+      const thing = {
+        thingId: "pending/" + String(pending.reviewId),
+        version: 1,
+      };
+      const stranger = thrown(() =>
+        PullsOps.restoreVersion(access, owner, thing, T0 + 6),
+      ).status;
+      PullsOps.restoreVersion(access, agent, thing, T0 + 6);
+      return {
+        dismissed,
+        restored,
+        stranger,
+        back: PullsOps.pendingReview(access, agent, n),
+      };
+    });
+    expect(out.dismissed).toBe("none");
+    expect(out.restored).toBe("approved");
+    expect(out.stranger).toBe(403);
+    expect(out.back?.comments.map((c) => c.body)).toEqual(["Note."]);
+  });
+});

@@ -1,0 +1,114 @@
+// A harness for collab's aspects (issues, pulls) over real DO SQL: each case borrows a fresh
+// RepoDomain's storage (never constructed), applies only the events, issues and pulls migrations,
+// and builds a Context around the repository fixture. Ops take the route's can() answer as
+// Issues.Acting, so no claims or ports are exercised here.
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import type {
+  DurableObjectState,
+  DurableObjectStub,
+} from "@cloudflare/workers-types";
+import { applyAspectMigrations } from "@githost/lib/migrate";
+import * as EventsSql from "../../src/events/events-sql.ts";
+import type * as Issues from "../../src/issues/issues.ts";
+import * as IssuesSql from "../../src/issues/issues-sql.ts";
+import { HttpError } from "@githost/lib/http-error";
+import * as PullsSql from "../../src/pulls/pulls-sql.ts";
+import type { Role } from "../../src/repo/actions.ts";
+import type { RepoDomain } from "../../src/repo/repo-domain.ts";
+import type * as Repo from "../../src/repo/repo.ts";
+import { repo } from "./repo-values.ts";
+
+const T0 = Date.UTC(2026, 11, 14, 12);
+const OWNER = 11;
+const PERSON = 22;
+const AGENT = 44;
+const OTHER = 33;
+
+/** Someone acting with `role`. */
+function acting(
+  accountId: number,
+  role: Role | null,
+  ownerId: number | null = null,
+): Issues.Acting {
+  return {
+    actor: { accountId, ownerId },
+    role,
+    relation:
+      role === "admin" ? "owner" : role === null ? "none" : "collaborator",
+  };
+}
+
+const ports: Repo.Ports = {
+  tenant: {
+    role: () => Promise.reject(new Error("collab ops never ask the Tenant")),
+    reserve: () => Promise.reject(new Error("collab ops never reserve")),
+    settle: () => Promise.reject(new Error("collab ops never settle")),
+    unlist: () => Promise.reject(new Error("collab ops never unlist")),
+  },
+  directory: {
+    markDeleting: () => Promise.reject(new Error("unused")),
+    release: () => Promise.reject(new Error("unused")),
+    move: () => Promise.reject(new Error("unused")),
+  },
+};
+
+let next = 0;
+
+/** Run `fn` with a ContextAccess over a fresh object's SQL, with collab's tables. */
+async function withCollab<T>(
+  fn: (access: Repo.ContextAccess) => T,
+): Promise<T> {
+  next += 1;
+  const stub = env.RepoDomain.getByName(
+    "collab-" + String(next),
+  ) as DurableObjectStub<RepoDomain>;
+  return runInDurableObject(
+    stub,
+    (_instance: RepoDomain, state: DurableObjectState) => {
+      applyAspectMigrations(state.storage, [
+        ...EventsSql.migrations,
+        ...IssuesSql.migrations,
+        ...PullsSql.migrations,
+      ]);
+      const context: Repo.Context = {
+        env,
+        state,
+        storage: state.storage,
+        sql: state.storage.sql,
+        entity: repo,
+        activeStream: undefined,
+        ports,
+      };
+      return fn({ context, claims: undefined, iss: undefined });
+    },
+  );
+}
+
+/** The HttpError `fn` throws; fails when it throws none. */
+function thrown(fn: () => unknown): HttpError {
+  try {
+    fn();
+  } catch (e) {
+    if (e instanceof HttpError) return e;
+    throw e;
+  }
+  throw new Error("expected an HttpError");
+}
+
+/** The event types appended so far, in order. */
+function eventTypes(access: Repo.ContextAccess): string[] {
+  return EventsSql.selectAfter(access.context.sql, 0, 1000).map((e) => e.type);
+}
+
+export {
+  T0,
+  OWNER,
+  PERSON,
+  AGENT,
+  OTHER,
+  acting,
+  withCollab,
+  thrown,
+  eventTypes,
+};
