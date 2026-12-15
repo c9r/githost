@@ -27,6 +27,7 @@ import {
 } from "./egress-auth.ts";
 import { JOB_DEADLINE_MS, SEARCH_MAX_SEGMENTS } from "./engine.ts";
 import type {
+  CheckResult,
   IndexResult,
   Job,
   JobAccepted,
@@ -225,6 +226,7 @@ function jobOf(raw: unknown, v: Verified): Job {
       return { kind, merge, key: newKey() };
     }
     case "scan":
+    case "check":
       return { kind, rootsKey: rootsKey() };
     case "rewrite": {
       const pack = get("pack");
@@ -259,7 +261,7 @@ function jobOf(raw: unknown, v: Verified): Job {
       return { kind, target, base, segments, prefix };
     }
     default:
-      return bad("kind must be repack, scan, rewrite or index");
+      return bad("kind must be repack, scan, rewrite, index or check");
   }
 }
 
@@ -309,7 +311,7 @@ async function withRoots(
 
 /** The engine's answer as the report's: its JSON, which repo reads by kind (engine.ts). */
 function jobResult(kind: Job["kind"], value: unknown): PackJobReport["result"] {
-  // The engine's own JSON for each job (main.rs repack, reclaim.rs scan and rewrite), as typed.
+  // The engine's own JSON for each job (main.rs repack, reclaim.rs scan, rewrite and check), as typed.
   switch (kind) {
     case "repack":
       return { ok: true, kind, value: value as RepackResult };
@@ -319,7 +321,47 @@ function jobResult(kind: Job["kind"], value: unknown): PackJobReport["result"] {
       return { ok: true, kind, value: value as RewriteResult };
     case "index":
       return { ok: true, kind, value: value as IndexResult };
+    case "check": {
+      const checked = checkResult(value);
+      return checked === undefined
+        ? { ok: false, error: "the engine's check answer isn't one" }
+        : { ok: true, kind, value: checked };
+    }
   }
+}
+
+/** A check's answer as the engine gives it (reclaim.rs walk_missing), or undefined. */
+function checkResult(value: unknown): CheckResult | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const get = (k: string): unknown => Reflect.get(value, k);
+  const objects = get("objects");
+  const roots = get("roots");
+  const total = get("missing_total");
+  const complete = get("complete");
+  const listed = get("missing");
+  if (
+    typeof objects !== "number" ||
+    typeof roots !== "number" ||
+    typeof total !== "number" ||
+    typeof complete !== "boolean" ||
+    !Array.isArray(listed)
+  )
+    return undefined;
+  const missing: CheckResult["missing"] = [];
+  for (const m of listed) {
+    if (typeof m !== "object" || m === null) return undefined;
+    const id: unknown = Reflect.get(m, "id");
+    const root: unknown = Reflect.get(m, "root");
+    const isRoot: unknown = Reflect.get(m, "is_root");
+    if (
+      typeof id !== "string" ||
+      typeof root !== "string" ||
+      typeof isRoot !== "boolean"
+    )
+      return undefined;
+    missing.push({ id, root, is_root: isRoot });
+  }
+  return { objects, roots, missing_total: total, complete, missing };
 }
 
 function errorOf(value: unknown, status: number): string {
@@ -761,7 +803,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                 prefix: job.prefix,
               },
             }
-          : job.kind === "scan"
+          : job.kind === "scan" || job.kind === "check"
             ? { body: { packs: v.scope.keys }, rootsKey: job.rootsKey }
             : {
                 body: {
