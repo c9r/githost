@@ -250,9 +250,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/pulls",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 5,
+    subrequests: CALLER_CALLS + 6,
     summary:
-      "{title, head, base, body?, draft?, maintainer_can_modify?, head_repo?}: a pull request from a branch of the repository or of a fork in its network (`owner:branch`, head_repo), opened by the Repo object on the caller's seal: rest createPull (≤5: a fork head's row and tip). 201 with Location; 401 for anonymous; 422 invalid, no such head, or a fork outside the network.",
+      "{title, head, base, body?, draft?, maintainer_can_modify?, head_repo?}: a pull request from a branch of the repository or of a fork in its network (`owner:branch`, head_repo), opened by the Repo object on the caller's seal: rest createPull (≤6: a fork head's row and tip; the repositories' visibility as the caller reads them). 201 with Location; 401 for anonymous; 422 invalid, no such head, or a fork outside the network.",
   },
   {
     aspect: "rest",
@@ -608,27 +608,27 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 4,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "?state=&head=&base=&sort=&direction=&cursor=&per_page=: a page of pull requests as the caller sees them, `head` a branch or a fork's `owner:branch`: rest listPulls (≤4). Link rel=next.",
+      "?state=&head=&base=&sort=&direction=&cursor=&per_page=: a page of pull requests as the caller sees them, `head` a branch or a fork's `owner:branch`: rest listPulls (≤5: the base's and every fork head's visibility in one merged read). Link rel=next.",
   },
   {
     aspect: "rest",
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls/:number",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "A pull request with its auto-merge and place in the queue: rest getPull (≤3).",
+      "A pull request with its auto-merge and place in the queue: rest getPull (≤4).",
   },
   {
     aspect: "rest",
     method: "PATCH",
     path: "/api/v3/repos/:owner/:repo/pulls/:number",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "{title?, body?, state?, maintainer_can_modify?}: a pull request edited on the caller's seal: rest editPull (≤3). 422 for a new base (not yet).",
+      "{title?, body?, state?, maintainer_can_modify?}: a pull request edited on the caller's seal: rest editPull (≤4). 422 for a new base (not yet).",
   },
   {
     aspect: "rest",
