@@ -4349,7 +4349,9 @@ try {
       expect(v.length === 0, v.join("\n    "));
       const again = await wb.post(page, { name: "Field notes", parent: "" });
       expect(
-        again.status === 200 && again.html.includes("Not started."),
+        again.status === 200 &&
+          again.html.includes("Not started.") &&
+          again.html.includes("path=field-notes%2FSTATUS.md"),
         `again: ${again.status}`,
       );
       const blank = await wb.get("/acceptance/blank/projects");
