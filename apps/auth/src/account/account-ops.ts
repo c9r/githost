@@ -225,7 +225,8 @@ function parseCreateBody(body: unknown): Account.CreateBody {
         throw invalid("grant, creatorId, chain: agents only");
       return { accountId, login, type, name };
     case "Organization":
-      if (!isId(firstOwner))
+      // The acceptance org (directory id 1) is the one organization with no owner.
+      if (!(isId(firstOwner) || (firstOwner === null && accountId === 1)))
         throw invalid("firstOwner: the person creating the organization");
       if (ownerId !== undefined) throw invalid("ownerId: agents only");
       if (grant !== undefined || creatorId !== undefined || chain !== undefined)

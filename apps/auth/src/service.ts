@@ -6,6 +6,7 @@ import { importIssuerKeys } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import type { Env } from "./cloudflare.ts";
+import * as AgentsService from "./agents/agents-service.ts";
 import * as CredentialService from "./credential/credential-service.ts";
 import { matchRoute, readCaller, requireAccepted } from "./route-guard.ts";
 import * as SignInService from "./signin/signin-service.ts";
@@ -30,6 +31,8 @@ async function route(request: Request, env: Env): Promise<Response> {
   switch (route.method + " " + route.path) {
     case "POST /service/credentials/verify":
       return await CredentialService.postServiceVerify(env, request);
+    case "POST /service/acceptance/agents":
+      return await AgentsService.postAcceptanceAgent(env, request, rid);
     case "GET /service/signin/info":
       return await SignInService.getInfo(signin);
     case "GET /service/signin/settings":
