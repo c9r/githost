@@ -305,7 +305,7 @@ async function push(
       body: await new Response(body).arrayBuffer(),
     }),
     env,
-    engine,
+    { engine },
   );
   expect(res.status).toBe(200);
   const lines = new TextDecoder()
