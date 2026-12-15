@@ -7,7 +7,6 @@ import {
   answerFile,
   answerPath,
   assumptionPath,
-  backOf,
   beliefKey,
   beliefRefOf,
 } from "../src/lib/repo/assumption.ts";
@@ -31,23 +30,6 @@ test("a belief's address reads back, and one that names none is refused", () => 
     "agent=ines/wren&status=4.1&belief=1",
   ])
     assert.equal(beliefRefOf(new URLSearchParams(q)), undefined, q);
-});
-
-test("a box on another page is returned to, and nowhere off this site", () => {
-  assert.equal(
-    backOf("/ines/pulse/pull/7#assuming"),
-    "/ines/pulse/pull/7#assuming",
-  );
-  for (const v of [
-    null,
-    "",
-    "//evil.test",
-    "/\\evil.test",
-    "https://evil.test",
-    "/a b",
-    "/a\nb",
-  ])
-    assert.equal(backOf(v), undefined, String(v));
 });
 
 test("the file goes in the project its issue is in, under a name only this belief has", () => {

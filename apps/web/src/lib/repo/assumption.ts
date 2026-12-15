@@ -39,16 +39,6 @@ export function beliefRefOf(q: URLSearchParams): BeliefRef | undefined {
 export const beliefKey = (ref: BeliefRef): string =>
   `${ref.agent.toLowerCase()}#${ref.status}.${ref.n}`;
 
-/**
- * Where to go once it's sent: the page whose box it was written in, when the form names one here.
- * Undefined for anything that isn't a path on this site.
- */
-export function backOf(v: FormDataEntryValue | null): string | undefined {
-  if (typeof v !== "string" || !/^\/(?![/\\])[\x21-\x7e]*$/.test(v))
-    return undefined;
-  return v.includes("\\") ? undefined : v;
-}
-
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 /**
