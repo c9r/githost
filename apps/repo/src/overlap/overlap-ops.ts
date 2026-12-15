@@ -204,6 +204,10 @@ function refMoved(
   now: number,
 ): void {
   const { context } = access;
+  if (command.name === HEADS + context.entity.defaultBranch) {
+    watchedMoved(context, write, command, now);
+    return;
+  }
   if (!indexed(context, command.name)) return;
   if (command.new === ZERO_OID) {
     queueForget(context, command.name, now);
@@ -226,6 +230,100 @@ function refMoved(
     actor: Acts.actorOf(write.act),
     at: now,
   });
+}
+
+/**
+ * The default branch moved: if it changed a file every agent works by (Overlap.WATCHED), one
+ * pending row tells each agent with open work here, a page per step. O(1). Unknown paths (a merge,
+ * a queue landing) tell no one, as on the gateway.
+ */
+function watchedMoved(
+  context: Context,
+  write: Refs.Write,
+  command: Refs.Command,
+  now: number,
+): void {
+  const changed = command.changed ?? null;
+  if (command.new === ZERO_OID || changed === null) return;
+  const reverted = new Set(changed.reverted);
+  const watched = changed.paths.filter(
+    (p) => Overlap.WATCHED.includes(p) && !reverted.has(p),
+  );
+  if (watched.length === 0) return;
+  queueFold(context, {
+    kind: "watched",
+    ref: command.name,
+    oid: command.new,
+    paths: watched,
+    actor: write.by,
+    at: now,
+  });
+}
+
+/**
+ * One page of a watched row: the next WATCH_PAGE agents with open work, each told once (reason
+ * "subscribed"), never the pusher. Returns whether the row is done. ≤ WATCH_PAGE seeks and puts.
+ */
+function watchedPage(
+  context: Context,
+  row: OverlapSql.PendingRow,
+  now: number,
+): boolean {
+  const { sql, entity } = context;
+  const agents = OverlapSql.selectAgentsAfter(sql, row.cursor, Overlap.WATCH_PAGE);
+  const paths = OverlapSql.strings(row.paths);
+  const box = ReplicationOps.inboxOutbox(context, entity, now);
+  const actor: Inbox.ActorRef | null =
+    row.actor === null
+      ? null
+      : {
+          accountId: row.actor,
+          kind: row.actorOwner === null ? "User" : "Bot",
+          ownerId: row.actorOwner,
+        };
+  for (const agentId of agents) {
+    if (agentId === row.actor) continue;
+    const delivery: Inbox.Delivery = {
+      event: "r" + String(entity.repoId) + ".a" + String(row.seq),
+      repo: {
+        repoId: entity.repoId,
+        tenantId: entity.tenantId,
+        visibility: entity.visibility,
+      },
+      subject: {
+        type: "Commit",
+        title:
+          paths.join(", ") +
+          " changed on " +
+          shortRef(row.ref) +
+          " (" +
+          row.oid.slice(0, 7) +
+          ")",
+        url: "/repos/" + String(entity.repoId) + "/commits/" + row.oid,
+      },
+      reason: "subscribed",
+      involved: null,
+      actor,
+      retiredMentionId: null,
+      watch: null,
+      state: null,
+      look: false,
+      admin: false,
+      at: row.at,
+    };
+    box.put(Notify.inboxDest(agentId), {
+      type: "inbox/delivery",
+      at: row.at,
+      delivery,
+    });
+  }
+  const last = agents.at(-1);
+  if (agents.length < Overlap.WATCH_PAGE || last === undefined) {
+    OverlapSql.deletePending(sql, row.seq);
+    return true;
+  }
+  OverlapSql.setPendingCursor(sql, row.seq, last);
+  return false;
 }
 
 /** One push into the index: fresh, its set-back paths gone, its paths in (≤ REF_PATHS); what it holds of them. */
@@ -478,6 +576,7 @@ function foldRow(
       OverlapSql.deletePending(sql, row.seq);
       return true;
     }
+    if (row.kind === "watched") return watchedPage(context, row, now);
     OverlapSql.deletePending(sql, row.seq);
     if (!live(context, row.ref)) return true;
     let paths = row.paths === null ? null : OverlapSql.strings(row.paths);
