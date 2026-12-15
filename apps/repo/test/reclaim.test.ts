@@ -345,6 +345,19 @@ describe("reclaim", () => {
           "INSERT INTO decisions (kind, subject, state, asked_by_id, asked_of_id, holder_id, head, created_at, updated_at) VALUES ('merge', 2, 'approved', 11, 11, 11, ?, 1, 1)",
           oid(99),
         );
+        // A draft release at a commit pins it; a published one (its tag is a ref) and a draft at a
+        // branch name (the branch is) don't.
+        const release = (tag: string, target: string, draft: number): void => {
+          c.sql.exec(
+            "INSERT INTO releases (repo_id, tag, target, draft, author_id, created_at) VALUES (9202, ?, ?, ?, 11, 1)",
+            tag,
+            target,
+            draft,
+          );
+        };
+        release("v2", oid(13), 1);
+        release("v3", oid(98), 0);
+        release("v4", "main", 1);
         PacksSql.replaceLive(
           c.sql,
           [
@@ -364,7 +377,7 @@ describe("reclaim", () => {
     const first = rewriteOf(started[0]);
     expect(first.pack).toBe(pick);
     expect(rootsOf(first)).toEqual(
-      Array.from({ length: 12 }, (_, i) => oid(i + 1)),
+      Array.from({ length: 13 }, (_, i) => oid(i + 1)),
     );
 
     // Each aspect's root moves in turn while a rewrite runs: no swap, the same key started again
@@ -387,6 +400,7 @@ describe("reclaim", () => {
         oid(30),
       ],
       ["UPDATE decisions SET head = ? WHERE subject = 1", oid(31)],
+      ["UPDATE releases SET target = ? WHERE tag = 'v2'", oid(32)],
     ];
     for (const [i, [update, moved]] of moves.entries()) {
       const req = started.at(-1);
