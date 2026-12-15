@@ -419,8 +419,27 @@ async function oldTreeBody(
   recursive: boolean,
   api: string,
   cap = 100_000,
+  // The engine's MAX_TREE_BYTES: GitHub's 7 MB, counted over the entries as written.
+  capBytes = 7_000_000,
 ) {
   const root = await git(cwd, "rev-parse", `${rev}^{tree}`);
+  const entryOf = (e: {
+    path: string;
+    mode: string;
+    type: string;
+    oid: string;
+    size: number | null;
+  }) => ({
+    path: e.path,
+    mode: e.mode,
+    type: e.type,
+    sha: e.oid,
+    ...(e.type === "blob"
+      ? { size: e.size ?? 0, url: `${api}/git/blobs/${e.oid}` }
+      : e.type === "tree"
+        ? { url: `${api}/git/trees/${e.oid}` }
+        : {}),
+  });
   const out: {
     path: string;
     mode: string;
@@ -429,6 +448,7 @@ async function oldTreeBody(
     size: number | null;
   }[] = [];
   let truncated = false;
+  let bytes = 0;
   const stack: [string, string][] = [["", root]];
   walk: while (stack.length > 0) {
     const [dir, tid] = stack.pop()!;
@@ -452,18 +472,25 @@ async function oldTreeBody(
         string,
       ];
       const path = dir !== "" ? `${dir}/${name}` : name;
-      if (recursive && type === "tree") stack.push([path, oid]);
-      out.push({
+      if (out.length >= cap) {
+        truncated = true;
+        break walk;
+      }
+      const e = {
         path,
         mode,
         type,
         oid,
         size: size === "-" ? null : Number(size),
-      });
-      if (out.length >= cap) {
+      };
+      const n = Buffer.byteLength(JSON.stringify(entryOf(e))) + 1;
+      if (bytes + n > capBytes) {
         truncated = true;
         break walk;
       }
+      bytes += n;
+      if (recursive && type === "tree") stack.push([path, oid]);
+      out.push(e);
     }
   }
   if (recursive)
@@ -473,17 +500,7 @@ async function oldTreeBody(
   return JSON.stringify({
     sha: root,
     url: `${api}/git/trees/${root}`,
-    tree: out.map((e) => ({
-      path: e.path,
-      mode: e.mode,
-      type: e.type,
-      sha: e.oid,
-      ...(e.type === "blob"
-        ? { size: e.size ?? 0, url: `${api}/git/blobs/${e.oid}` }
-        : e.type === "tree"
-          ? { url: `${api}/git/trees/${e.oid}` }
-          : {}),
-    })),
+    tree: out.map(entryOf),
     truncated,
   });
 }
@@ -4753,8 +4770,10 @@ async function codeReads({
         404,
         "a blob is not a tree",
       );
-      // At the cap: 100,002 entries (one blob shared; a path with quotes, a backslash, a tab, a
-      // control character and non-ASCII, which serde_json must escape as JSON.stringify does) truncate at 100,000, in the engine's walk order.
+      // Past the caps: 100,002 entries (one blob shared; a path with quotes, a backslash, a tab, a
+      // control character and non-ASCII, which serde_json must escape as JSON.stringify does). Each
+      // is ~200 bytes with its URLs, so the walk stops at 7 MB of entries, well before 100,000
+      // (GitHub's git/trees: 100,000 entries or 7 MB), in the engine's walk order.
       const big = `${R}-big`;
       await ok("POST", "/api/repos", {
         body: { name: big, writers: [alice.name], readers: [rita.name] },
@@ -4779,15 +4798,18 @@ async function codeReads({
         `${BV}/git/trees/main?recursive=1`,
         as,
       );
+      const want = await oldTreeBody(bw, "main", true, `${BASE}${BV}`);
+      const wantLength = (JSON.parse(want) as { tree: unknown[] }).tree.length;
       eq(
         [bt.status, bt.json?.tree.length, bt.json?.truncated],
-        [200, 100_000, true],
+        [200, wantLength, true],
         "recursive tree at the cap",
       );
       expect(
-        bt.text === (await oldTreeBody(bw, "main", true, `${BASE}${BV}`)),
-        "truncated git/trees: not the old bytes",
+        wantLength > 0 && wantLength < 100_000 && bt.text.length < 7_100_000,
+        `recursive tree within 7 MB: ${wantLength} entries, ${bt.text.length} bytes`,
       );
+      expect(bt.text === want, "truncated git/trees: not the old bytes");
       rmSync(bw, { recursive: true, force: true });
       const blob = await ok<V3Blob>(
         "GET",
