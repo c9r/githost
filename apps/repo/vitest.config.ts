@@ -56,7 +56,10 @@ export default defineConfig({
         },
         bindings: {
           SERVICE_KEYS: TEST_KEYS.repoPrivate,
-          DATA_KEYS: "",
+          // A fixed test ring: a repository list seals a cursor that stops on a hidden row under it.
+          DATA_KEYS: JSON.stringify([
+            { kid: "c1", key: "V8H5ydw59QkGhf3MR94k+OY1CcwWFNxCQO0D/R/9nNw=" },
+          ]),
           PRINCIPAL_PUBLIC_KEYS: TEST_KEYS.principalPublic,
           SERVICE_PUBLIC_KEYS: TEST_KEYS.servicePublic,
           PUBLIC_ORIGIN: "http://127.0.0.1:8787",

@@ -24,6 +24,7 @@ import { mintRepoSeal } from "../repo/mint.ts";
 import type * as Directory from "../tenant/directory/directory.ts";
 import type * as Feed from "../tenant/feed/feed.ts";
 import type * as Reviews from "../tenant/reviews/reviews.ts";
+import * as DirectoryCursor from "../tenant/directory/directory-cursor.ts";
 import * as DirectoryNarrow from "../tenant/directory/directory-narrow.ts";
 import * as ReviewsNarrow from "../tenant/reviews/reviews-narrow.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
@@ -237,6 +238,11 @@ interface Kind<T, R> {
     limit: number,
   ) => { readonly items: R[]; readonly positions: Map<number, Merge.Position> };
   readonly sourceCursor: (position: Merge.Position) => string | null;
+  /** A repository list's order, whose sources may stop on a hidden row with a sealed cursor; null for another kind. */
+  readonly list: {
+    readonly sort: Directory.RepoSort;
+    readonly direction: Directory.Direction;
+  } | null;
 }
 
 const REPOS_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
@@ -244,6 +250,7 @@ const REPOS_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
   merge: (pages, before, limit) =>
     Merge.mergePages(Merge.REPOS, pages, before, limit),
   sourceCursor: (p) => p,
+  list: { sort: "name", direction: "asc" },
 };
 
 const RECENT_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
@@ -251,6 +258,7 @@ const RECENT_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
   merge: (pages, before, limit) =>
     Merge.mergePages(Merge.RECENT, pages, before, limit),
   sourceCursor: (p) => p,
+  list: { sort: "updated", direction: "desc" },
 };
 
 const REVIEWS_KIND: Kind<Reviews.Listed, Reviews.Listed> = {
@@ -258,6 +266,7 @@ const REVIEWS_KIND: Kind<Reviews.Listed, Reviews.Listed> = {
   merge: (pages, before, limit) =>
     Merge.mergePages(Merge.REVIEWS, pages, before, limit),
   sourceCursor: (p) => p,
+  list: null,
 };
 
 const WAITING_KIND: Kind<Reviews.Listed, Reviews.Listed> = {
@@ -265,6 +274,7 @@ const WAITING_KIND: Kind<Reviews.Listed, Reviews.Listed> = {
   merge: (pages, before, limit) =>
     Merge.mergePages(Merge.WAITING, pages, before, limit),
   sourceCursor: (p) => p,
+  list: null,
 };
 
 const PUSHED_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
@@ -272,6 +282,7 @@ const PUSHED_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
   merge: (pages, before, limit) =>
     Merge.mergePages(Merge.PUSHED, pages, before, limit),
   sourceCursor: (p) => p,
+  list: { sort: "pushed", direction: "desc" },
 };
 
 const searchKind = (
@@ -281,12 +292,14 @@ const searchKind = (
   merge: (pages, before, limit) =>
     Merge.mergePages(Merge.searchOrder(q), pages, before, limit),
   sourceCursor: (p) => p,
+  list: null,
 });
 
 const EVENTS_KIND: Kind<Feed.Item, Reads.MergedEvent> = {
   pick: (p) => p.events,
   merge: Merge.mergeEvents,
   sourceCursor: Merge.eventsCursor,
+  list: null,
 };
 
 /** The sources' totals summed: capped when one capped, or didn't answer with one. */
@@ -377,12 +390,37 @@ async function mergedPage<T, R>(
   );
   const pages: Merge.SourcePage<T>[] = [];
   const heads = new Map<number, Merge.Position>();
+  // A source's sealed cursor (directory-cursor.ts), opened only to compare positions, by tenant:
+  // the merged cursor carries it as the source sealed it.
+  const sealed = new Map<
+    number,
+    { readonly open: string; readonly sealed: string }
+  >();
   for (const p of answer.pages)
     if (p.page !== null) {
+      let cursor = p.page.cursor;
+      if (
+        cursor !== null &&
+        kind.list !== null &&
+        DirectoryCursor.isSealed(cursor)
+      ) {
+        const open = await DirectoryCursor.openCursor(
+          env.DATA_KEYS,
+          {
+            tenantId: p.tenantId,
+            ownerId: null,
+            ...kind.list,
+            reader: reader.id,
+          },
+          cursor,
+        );
+        sealed.set(p.tenantId, { open, sealed: cursor });
+        cursor = open;
+      }
       pages.push({
         tenantId: p.tenantId,
         items: Merge.itemsOf(p.page, kind.pick),
-        cursor: p.page.cursor,
+        cursor,
       });
       if (p.page.head !== undefined) heads.set(p.tenantId, String(p.page.head));
     }
@@ -390,6 +428,9 @@ async function mergedPage<T, R>(
   // cursor, and one that failed this time keeps its place.
   const kept = new Map(ids.map((id) => [id, before.get(id) ?? null]));
   const merged = kind.merge(pages, kept, q.limit);
+  for (const [tenantId, s] of sealed)
+    if (merged.positions.get(tenantId) === s.open)
+      merged.positions.set(tenantId, s.sealed);
   return {
     items: merged.items,
     cursor: Merge.encodeCursor(merged.positions),

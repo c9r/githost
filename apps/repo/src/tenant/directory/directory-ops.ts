@@ -6,6 +6,7 @@ import * as ReachSql from "../reach/reach-sql.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import * as ViewsOps from "../views/views-ops.ts";
 import type * as Tenant from "../tenant.ts";
+import * as DirectoryCursor from "./directory-cursor.ts";
 import * as DirectorySql from "./directory-sql.ts";
 import type * as Directory from "./directory.ts";
 import { MAX_LIST_REPOS, MAX_SEARCH_COUNT } from "./directory.ts";
@@ -133,23 +134,49 @@ function timeKey(
   }
 }
 
+/** What a list's sealed cursor is bound to (directory-cursor.ts): this Tenant's list, for this reader. */
+function bindingOf(
+  context: Tenant.Context,
+  reader: Directory.Reader,
+  q: Directory.ListReposQuery,
+  direction: Directory.Direction,
+): DirectoryCursor.CursorBinding {
+  return {
+    tenantId: context.entity.tenantId,
+    ownerId: q.ownerId,
+    sort: q.sort,
+    direction,
+    reader: reader.kind === "account" ? (reader.accounts[0] ?? 0) : reader.kind,
+  };
+}
+
 /**
  * `GET /directory/repos`: the reader's repositories in the list's order, a page of at most `limit`,
- * scanning at most MAX_SCAN rows; `next` resumes after the last row scanned.
+ * scanning at most MAX_SCAN rows; `next` resumes after the last row scanned, sealed when that row
+ * is one the reader can't see (directory-cursor.ts).
  */
-function listRepos(
+async function listRepos(
   context: Tenant.Context,
   reader: Directory.Reader,
   q: Directory.ListReposQuery,
   now: number,
-): Directory.ListReposAnswer {
+): Promise<Directory.ListReposAnswer> {
   const count =
     q.ownerId === null ? null : repoCount(context, reader, q.ownerId);
   const direction = q.direction ?? DEFAULT_DIRECTION[q.sort];
+  const binding = bindingOf(context, reader, q, direction);
+  const keys = context.env.DATA_KEYS;
   const granted = grantedIds(reader, now);
   const rank = rankSql(reader);
   const repos: Directory.RepoEntry[] = [];
-  let after = q.cursor === null ? null : keysetOf(q.sort, direction, q.cursor);
+  let after =
+    q.cursor === null
+      ? null
+      : keysetOf(
+          q.sort,
+          direction,
+          await DirectoryCursor.openCursor(keys, binding, q.cursor),
+        );
   let last: DirectorySql.ListedRow | undefined;
   let scanned = 0;
   while (repos.length < q.limit && scanned < MAX_SCAN) {
@@ -176,9 +203,13 @@ function listRepos(
       repoId: last.repoId,
     };
   }
+  if (last === undefined) return { repos, next: null, count };
+  const next = cursorOf(q.sort, direction, last);
   return {
     repos,
-    next: last === undefined ? null : cursorOf(q.sort, direction, last),
+    next: visible(last, granted)
+      ? next
+      : await DirectoryCursor.sealCursor(keys, binding, next),
     count,
   };
 }
