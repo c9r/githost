@@ -116,7 +116,7 @@ const WAIVERS: Readonly<Record<string, { cause: string; owner: string }>> = {
   },
   "repo POST /ci/dispatches/:id/settled": {
     cause:
-      "the same alarm's sendDue (the directory's logins, admitCi at the Tenant, RunnerDomain) while the first dispatch's runner says which workflows it starts; the route itself only writes the object's own SQL",
+      "the same alarm's sendDue (the directory's logins, admitCi at the Tenant, RunnerDomain) while the first dispatch's runner says which workflows it starts; the route itself is SQL only, so a call added to it later would be hidden here whenever an alarm overlaps: drop this waiver then",
     owner: "sys-battery",
   },
 };
