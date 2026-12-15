@@ -2434,6 +2434,15 @@ export class RepoDomain {
     }
     if (request.method === "POST" && url.pathname === "/record/projects")
       return json({ path: "parsers/status.md", commit: oid(0xe2) }, 201);
+    // A project's saved views: atlas has no views.yaml, so the page draws its built-in view.
+    if (request.method === "GET" && url.pathname === "/record/views")
+      return json({
+        project: url.searchParams.get("project") ?? "",
+        source: null,
+        own: "issues/views.yaml",
+        views: [],
+        warnings: [],
+      });
     if (url.pathname === "/record/board/columns")
       return json({
         project: url.searchParams.get("project") ?? "",
