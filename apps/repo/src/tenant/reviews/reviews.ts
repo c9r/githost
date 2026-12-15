@@ -49,6 +49,8 @@ interface ReviewsQuery {
   readonly repoId: number | null;
   /** Issues or pull requests only; null: both. */
   readonly kind: ReviewEntry["kind"] | null;
+  /** Words every title must hold (issue and pull request search); null or blank: no search. */
+  readonly q: string | null;
   readonly cursor: string | null;
   readonly limit: number;
 }

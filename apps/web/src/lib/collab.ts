@@ -617,13 +617,13 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
       r: string,
       i: number | string,
       b: {
-        title?: string;
-        body?: string;
-        state?: "open" | "closed";
-        state_reason?: string;
-        labels?: string[];
-        assignees?: string[];
-        milestone?: number | null;
+        title?: string | undefined;
+        body?: string | undefined;
+        state?: "open" | "closed" | undefined;
+        state_reason?: string | undefined;
+        labels?: string[] | undefined;
+        assignees?: string[] | undefined;
+        milestone?: number | null | undefined;
       },
     ) => call<Issue>("PATCH", `${repo(r)}/issues/${n(i)}`, undefined, b),
     issueComments: (

@@ -43,6 +43,8 @@ interface ReviewsQuery {
   readonly state: Reviews.Query["state"];
   /** Issues or pull requests only; null: both. */
   readonly kind: Reviews.Query["kind"];
+  /** Words every title must hold (issue and pull request search); null: no search. */
+  readonly q?: string | null;
   /** One repository's; null: every source's. */
   readonly repoId: number | null;
   readonly cursor: string | null;
@@ -135,7 +137,7 @@ interface SourcesBody {
   /** Reviews only (null otherwise): whose, and which state. */
   readonly filter: Reviews.Query["filter"] | null;
   readonly state: Reviews.Query["state"] | null;
-  /** Search only (null otherwise): the words a repository's name contains. */
+  /** Search: the words a repository's name contains; reviews: the words every title holds; null otherwise. */
   readonly q: string | null;
   /** Reviews only (null otherwise, and then both): issues or pull requests. */
   readonly reviewKind: Reviews.Query["kind"];
