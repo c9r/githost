@@ -1,0 +1,33 @@
+{
+  "call": "RepoService POST /git/fetch",
+  "claim": "git's service claim for an agent whose seal is newer than its home Tenant's grant",
+  "request": {
+    "head": {
+      "repo": {
+        "owner": "acme",
+        "name": "widgets"
+      },
+      "protocol": 2,
+      "wants": [
+        "2222222222222222222222222222222222222222"
+      ],
+      "haves": [],
+      "shallow": [],
+      "deepen": null,
+      "deepenSince": null,
+      "deepenNot": [],
+      "filter": null,
+      "done": true,
+      "caps": []
+    },
+    "body": "the client's upload-pack request"
+  },
+  "response": [
+    {
+      "refused": "grant-pending",
+      "message": "the agent's grant is still reaching this repository",
+      "retryAfter": 2
+    }
+  ],
+  "git": "wait Retry-After (2 s at most) and the same call again, with the same seal, at most 3 calls in all; still pending: 503 with Retry-After"
+}

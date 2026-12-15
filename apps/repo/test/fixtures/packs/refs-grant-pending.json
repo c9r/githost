@@ -1,0 +1,21 @@
+{
+  "call": "RepoService POST /git/refs",
+  "claim": "git's service claim for an agent whose seal is newer than its home Tenant's grant",
+  "request": {
+    "repo": {
+      "owner": "acme",
+      "name": "widgets"
+    },
+    "service": "upload-pack",
+    "protocol": 2,
+    "symrefs": true,
+    "peel": true,
+    "unborn": true
+  },
+  "response": {
+    "refused": "grant-pending",
+    "message": "the agent's grant is still reaching this repository",
+    "retryAfter": 2
+  },
+  "git": "wait Retry-After (2 s at most) and the same call again, with the same seal, at most 3 calls in all; still pending: 503 with Retry-After"
+}

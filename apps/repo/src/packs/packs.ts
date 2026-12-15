@@ -41,10 +41,17 @@ export interface RepoName {
  * the principal's current state (auth's), so the caller gets a fresh seal from auth and makes the
  * call once more; a second one is the client's 401. Any call can answer it, since access can change
  * between the advertisement and the fetch or push; in a stream, only as the first line.
+ * `grant-pending`: the seal is newer than the home Tenant's copy of the grant (lib's two-sided
+ * check), so the caller waits `retryAfter` seconds and makes the same call again, bounded, without
+ * verifying again; when it still is, the client's 503 with Retry-After. A refusal
+ * is an answer, so RepoService sends it 200 (refs' whole body, or a stream's first line); anything
+ * not 2xx is an error, which the client throws as HttpError.
  */
 export interface Refused {
-  refused: "auth" | "not-found" | "forbidden" | "grant-stale";
+  refused: "auth" | "not-found" | "forbidden" | "grant-stale" | "grant-pending";
   message: string;
+  /** Seconds to wait before the same call again: `grant-pending`'s. */
+  retryAfter?: number | undefined;
 }
 
 // --- RepoService POST /git/refs ---
