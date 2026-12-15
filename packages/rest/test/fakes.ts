@@ -405,7 +405,6 @@ export const WATCH_THREAD: Inbox.Thread = {
     repoId: WEB,
     tenantId: HUBBER,
     visibility: "public",
-    ownerType: "User",
   },
   subject: {
     type: "File",
@@ -437,7 +436,6 @@ export const GONE_THREAD: Inbox.Thread = {
     repoId: GONE,
     tenantId: HUBBER,
     visibility: "public",
-    ownerType: "User",
   },
 };
 const inboxThreads: readonly Inbox.Thread[] = [
