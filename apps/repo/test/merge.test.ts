@@ -42,6 +42,7 @@ const clean: Merge.MethodState = {
   state: "clean",
   reason: null,
   conflicts: [],
+  conflictCount: 0,
 };
 const methods: Merge.Methods = { merge: clean, squash: clean, rebase: clean };
 
@@ -57,6 +58,7 @@ const base = {
   },
   tip: A,
   verdicts: [],
+  verdictsCut: false,
   pusher: AGENT,
   checks: [],
   unresolvedThreads: 0,
@@ -91,6 +93,7 @@ describe("merge: the gate", () => {
       state: "unavailable",
       reason: "the merge base is too far",
       conflicts: [],
+      conflictCount: 0,
     };
     const refused = evaluate({
       ...base,
@@ -138,6 +141,20 @@ describe("merge: the gate", () => {
     expect(g.approvals).toEqual([]);
     expect(g.blockers.map((b) => [b.rule, b.reason, b.scope])).toEqual([
       ["required_pull_request_reviews", "approval required", "pull"],
+    ]);
+    expect(g.mergeableState).toBe("blocked");
+  });
+
+  it("blocks rather than weigh part of the verdicts when more reviewers reviewed than it reads", () => {
+    const rule = protectedBy(Protection.MIGRATED);
+    const g = evaluate({
+      ...base,
+      protection: rule,
+      verdicts: [approved(OTHER)],
+      verdictsCut: true,
+    });
+    expect(g.blockers.map((b) => [b.rule, b.reason])).toEqual([
+      ["required_pull_request_reviews", "too many reviews"],
     ]);
     expect(g.mergeableState).toBe("blocked");
   });
@@ -267,6 +284,7 @@ describe("merge: the gate", () => {
       state: "conflict",
       reason: null,
       conflicts: ["a.txt"],
+      conflictCount: 1,
     };
     const g = evaluate({
       ...base,
@@ -449,6 +467,7 @@ describe("merge: mergeability", () => {
       state: "unavailable",
       reason: "the merge base is too far",
       conflicts: [],
+      conflictCount: 0,
     });
     expect(out.mergeable).toBe("unknown");
   });
@@ -576,7 +595,8 @@ describe("merge: the one door for ref writes", () => {
       );
       return queued(access).map((m) => m.type);
     });
-    expect(out).toEqual(["merge/base"]);
+    // The record pass is armed by any branch's move; the merge-queue ref arms nothing.
+    expect(out).toEqual(["record/compute", "merge/base"]);
   });
 });
 

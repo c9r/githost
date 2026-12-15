@@ -14,22 +14,29 @@ import {
   type OpenedClaims,
 } from "@githost/lib/claims";
 import type { DomainStub } from "@githost/lib/domain-fetch";
+import { reads } from "@githost/directory/d1";
+import * as DirectoryRead from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { FRONTS } from "@githost/lib/route-table";
 import { nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { mintRepoSeal } from "../repo/mint.ts";
+import type * as Directory from "../tenant/directory/directory.ts";
 import type * as Feed from "../tenant/feed/feed.ts";
 import type * as Reviews from "../tenant/reviews/reviews.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import * as ReadsClient from "./reads-client.ts";
 import * as Merge from "./reads-merge.ts";
 import type * as Reads from "./reads.ts";
-import { MAX_CHILD_SOURCES } from "./reads.ts";
+import { MAX_CHILD_SOURCES, MAX_WAIT_S, PROBE_EVERY_S } from "./reads.ts";
 
 /** The most sources one read merges: the home and its sources, through one child's four grandchildren. */
 const MAX_SOURCES = MAX_CHILD_SOURCES * MAX_CHILD_SOURCES;
 const PAGE_LIMIT = 100;
+/** The longest search a reader may ask. */
+const MAX_QUERY = 256;
+/** The tail asks its child at most this many times, however long it waits (with the home's read: 4 calls). */
+const MAX_PROBES = 3;
 const FILTERS: readonly [
   Reviews.Query["filter"],
   ...Reviews.Query["filter"][],
@@ -112,6 +119,58 @@ function limitOf(url: URL): number {
     : contract("limit must be 1 to " + String(PAGE_LIMIT));
 }
 
+/** A search's words (`q`, at most MAX_QUERY characters); null when absent or blank. */
+function optionalSearch(url: URL): string | null {
+  const q = url.searchParams.get("q");
+  if (q === null || q.trim() === "") return null;
+  return q.length <= MAX_QUERY
+    ? q
+    : contract("q is at most " + String(MAX_QUERY) + " characters");
+}
+
+/** `sort`: name (the default) or updated, newest first. */
+function optionalSort(url: URL): "name" | "updated" {
+  const v = url.searchParams.get("sort");
+  if (v === null || v === "" || v === "name") return "name";
+  return v === "updated" ? v : contract("sort must be name or updated");
+}
+
+function optionalReviewKind(url: URL): Reviews.Query["kind"] {
+  const v = url.searchParams.get("kind");
+  if (v === null || v === "") return null;
+  return v === "issue" || v === "pull"
+    ? v
+    : contract("kind must be issue or pull");
+}
+
+/** An optional id filter in the query (repoId, actorId); null when absent. */
+function optionalId(url: URL, name: string): number | null {
+  const v = url.searchParams.get(name);
+  if (v === null || v === "") return null;
+  const n = Number(v);
+  return Number.isSafeInteger(n) && n > 0
+    ? n
+    : contract(name + " must be an id");
+}
+
+/** An optional id filter in a sources body; null when absent. */
+function optionalBodyId(v: object, name: string): number | null {
+  const id: unknown = Reflect.get(v, name);
+  if (id === undefined || id === null) return null;
+  return typeof id === "number" && Number.isSafeInteger(id) && id > 0
+    ? id
+    : contract(name + " must be an id or null");
+}
+
+function waitOf(url: URL): number {
+  const v = url.searchParams.get("wait");
+  if (v === null || v === "") return 0;
+  const n = Number(v);
+  return Number.isSafeInteger(n) && n >= 0 && n <= MAX_WAIT_S
+    ? n
+    : contract("wait must be 0 to " + String(MAX_WAIT_S) + " seconds");
+}
+
 function oneOf<T extends string>(
   url: URL,
   name: string,
@@ -131,7 +190,52 @@ function oneOf<T extends string>(
  * One merged page of `kind` for the reader: the home's sources (1 call), then the child's pages
  * (1 call), merged. Sources that are done aren't read again.
  */
-async function mergedPage<T>(
+/** How one kind merges: its items in a source's pull, the merge, and a source's own cursor from its position. */
+interface Kind<T, R> {
+  readonly pick: (p: Feed.PullAnswer) => readonly T[] | undefined;
+  readonly merge: (
+    pages: readonly Merge.SourcePage<T>[],
+    before: Merge.Positions,
+    limit: number,
+  ) => { readonly items: R[]; readonly positions: Map<number, Merge.Position> };
+  readonly sourceCursor: (position: Merge.Position) => string | null;
+}
+
+const REPOS_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
+  pick: (p) => p.repos,
+  merge: (pages, before, limit) =>
+    Merge.mergePages(Merge.REPOS, pages, before, limit),
+  sourceCursor: (p) => p,
+};
+
+const RECENT_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
+  pick: (p) => p.repos,
+  merge: (pages, before, limit) =>
+    Merge.mergePages(Merge.RECENT, pages, before, limit),
+  sourceCursor: (p) => p,
+};
+
+const REVIEWS_KIND: Kind<Reviews.Listed, Reviews.Listed> = {
+  pick: (p) => p.reviews,
+  merge: (pages, before, limit) =>
+    Merge.mergePages(Merge.REVIEWS, pages, before, limit),
+  sourceCursor: (p) => p,
+};
+
+const SEARCH_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
+  pick: (p) => p.repos,
+  merge: (pages, before, limit) =>
+    Merge.mergePages(Merge.SEARCH, pages, before, limit),
+  sourceCursor: (p) => p,
+};
+
+const EVENTS_KIND: Kind<Feed.Item, Reads.MergedEvent> = {
+  pick: (p) => p.events,
+  merge: Merge.mergeEvents,
+  sourceCursor: Merge.eventsCursor,
+};
+
+async function mergedPage<T, R>(
   env: Env,
   ports: ReadsPorts,
   reader: Reader,
@@ -141,30 +245,32 @@ async function mergedPage<T>(
     readonly limit: number;
     readonly filter: Reviews.Query["filter"] | null;
     readonly state: Reviews.Query["state"] | null;
+    readonly q: string | null;
+    readonly reviewKind: Reviews.Query["kind"];
+    readonly repoId: number | null;
+    readonly actorId: number | null;
   },
-  order: Merge.Order<T>,
-  pick: (p: Feed.PullAnswer) => readonly T[] | undefined,
-): Promise<{ readonly items: T[]; readonly cursor: string | null }> {
+  kind: Kind<T, R>,
+): Promise<{
+  readonly items: R[];
+  readonly cursor: string | null;
+  /** Each source's head, when this was a first page and every source answered with one. */
+  readonly tail: string | null;
+  /** Sources past MAX_SOURCES, not read. */
+  readonly omitted: number;
+}> {
   const before = Merge.decodeCursor(q.cursor);
-  const token = await onSeal(env, reader, "reads");
-  const held = await TenantClient.viewSources(
-    { TenantDomain: env.TenantDomain, token },
-    { tenantId: reader.home },
-  );
-  const ids = [
-    reader.home,
-    ...held.sources.map((s) => s.sourceId).filter((id) => id !== reader.home),
-  ].slice(0, MAX_SOURCES);
-  const sigs = new Map(held.sources.map((s) => [s.sourceId, s]));
+  const { ids, omitted, sigs } = await sourcesOf(env, reader);
   const sources: Reads.SourceRef[] = ids
     .filter((id) => before.get(id) !== Merge.END)
     .map((tenantId) => ({
       tenantId,
       sig: sigs.get(tenantId)?.sig ?? null,
       epoch: sigs.get(tenantId)?.epoch ?? 0,
-      cursor: before.get(tenantId) ?? null,
+      cursor: kind.sourceCursor(before.get(tenantId) ?? null),
     }));
-  if (sources.length === 0) return { items: [], cursor: null };
+  if (sources.length === 0)
+    return { items: [], cursor: null, tail: null, omitted };
   const answer = await ReadsClient.sources(
     { RepoService: ports.self, token: await onSeal(env, reader, "sources") },
     {
@@ -173,21 +279,190 @@ async function mergedPage<T>(
       limit: q.limit,
       filter: q.filter,
       state: q.state,
+      q: q.q,
+      reviewKind: q.reviewKind,
+      repoId: q.repoId,
+      actorId: q.actorId,
       sources,
     },
   );
   const pages: Merge.SourcePage<T>[] = [];
+  const heads = new Map<number, Merge.Position>();
   for (const p of answer.pages)
-    if (p.page !== null)
+    if (p.page !== null) {
       pages.push({
         tenantId: p.tenantId,
-        items: Merge.itemsOf(p.page, pick),
+        items: Merge.itemsOf(p.page, kind.pick),
         cursor: p.page.cursor,
       });
-  // Only the sources the reader has now: one it left drops out of the cursor.
-  const kept = new Map([...before].filter(([id]) => ids.includes(id)));
-  const merged = Merge.mergePages(order, pages, kept, q.limit);
-  return { items: merged.items, cursor: Merge.encodeCursor(merged.positions) };
+      if (p.page.head !== undefined) heads.set(p.tenantId, String(p.page.head));
+    }
+  // Only the sources the reader has now, each with its position: one it left drops out of the
+  // cursor, and one that failed this time keeps its place.
+  const kept = new Map(ids.map((id) => [id, before.get(id) ?? null]));
+  const merged = kind.merge(pages, kept, q.limit);
+  return {
+    items: merged.items,
+    cursor: Merge.encodeCursor(merged.positions),
+    tail:
+      q.cursor === null && heads.size === ids.length
+        ? Merge.encodeCursor(heads)
+        : null,
+    omitted,
+  };
+}
+
+/** The reader's home and the sources it holds (1 call), and what it signed for each. */
+async function sourcesOf(
+  env: Env,
+  reader: Reader,
+): Promise<{
+  readonly ids: readonly number[];
+  /** Sources past MAX_SOURCES, not read. */
+  readonly omitted: number;
+  readonly sigs: ReadonlyMap<
+    number,
+    { readonly sig: string | null; readonly epoch: number }
+  >;
+}> {
+  const held = await TenantClient.viewSources(
+    {
+      TenantDomain: env.TenantDomain,
+      token: await onSeal(env, reader, "reads"),
+    },
+    { tenantId: reader.home },
+  );
+  const all = [
+    reader.home,
+    ...held.sources.map((s) => s.sourceId).filter((id) => id !== reader.home),
+  ];
+  // The home holds the first 16 by id and counts them all: what neither it nor this read reaches
+  // is left out, and the answer says how many.
+  const others =
+    held.total - (held.sources.some((s) => s.sourceId === reader.home) ? 1 : 0);
+  return {
+    ids: all.slice(0, MAX_SOURCES),
+    omitted: Math.max(0, 1 + others - MAX_SOURCES),
+    sigs: new Map(held.sources.map((s) => [s.sourceId, s])),
+  };
+}
+
+/** `omitted` for an answer: present only when sources were left out. */
+const omittedOf = (n: number): { readonly omitted?: number } =>
+  n > 0 ? { omitted: n } : {};
+
+/**
+ * The tail: what each source added after its position, oldest first. With nothing new and `wait`,
+ * it probes again (at most MAX_PROBES in all, every min(PROBE_EVERY_S, wait / 2) s): a fixed number
+ * of calls however long it waits. A source the reader gained since its position isn't read: the
+ * next first page brings it in. One it lost drops out.
+ */
+async function tailRead(
+  env: Env,
+  ports: ReadsPorts,
+  reader: Reader,
+  q: {
+    readonly after: string;
+    readonly limit: number;
+    readonly wait: number;
+    readonly repoId: number | null;
+    readonly actorId: number | null;
+  },
+): Promise<Reads.EventsAnswer> {
+  let positions: Merge.Positions = Merge.decodeCursor(q.after);
+  const { ids, omitted, sigs } = await sourcesOf(env, reader);
+  const step = Math.min(PROBE_EVERY_S, q.wait / 2) * 1000;
+  for (let probe = 1; ; probe++) {
+    const sources: Reads.SourceRef[] = ids
+      .filter((id) => positions.has(id))
+      .map((tenantId) => ({
+        tenantId,
+        sig: sigs.get(tenantId)?.sig ?? null,
+        epoch: sigs.get(tenantId)?.epoch ?? 0,
+        cursor: String(Merge.tailSeq(positions.get(tenantId))),
+      }));
+    if (sources.length === 0)
+      return {
+        events: [],
+        cursor: null,
+        tail: q.after,
+        ...omittedOf(omitted),
+      };
+    const answer = await ReadsClient.sources(
+      { RepoService: ports.self, token: await onSeal(env, reader, "sources") },
+      {
+        mode: "probe",
+        kind: "events",
+        limit: q.limit,
+        filter: null,
+        state: null,
+        q: null,
+        reviewKind: null,
+        repoId: q.repoId,
+        actorId: q.actorId,
+        sources,
+      },
+    );
+    const pages: (Merge.SourcePage<Feed.Item> & { head: number })[] = [];
+    for (const p of answer.pages)
+      if (p.page !== null)
+        pages.push({
+          tenantId: p.tenantId,
+          items: p.page.events ?? [],
+          cursor: p.page.cursor,
+          head: p.page.head ?? Merge.tailSeq(positions.get(p.tenantId)),
+        });
+    const kept = new Map(
+      ids.flatMap((id): [number, Merge.Position][] => {
+        const p = positions.get(id);
+        return p === undefined ? [] : [[id, p]];
+      }),
+    );
+    const merged = Merge.mergeTail(pages, kept, q.limit);
+    positions = merged.positions;
+    if (merged.items.length > 0 || step <= 0 || probe >= MAX_PROBES)
+      return {
+        events: merged.items,
+        cursor: null,
+        tail: Merge.encodeCursor(positions),
+        ...omittedOf(omitted),
+      };
+    await scheduler.wait(step);
+  }
+}
+
+// ---- the assignee picker ----
+
+/**
+ * `GET /reads/assignable`: the repository by name from the directory, its Tenant's assignable ids
+ * on the reader's seal (the Tenant refuses a reader who can't see it, as 404), then the directory's
+ * names for them by login prefix. An agent's repository lives in its person's Tenant.
+ */
+async function assignablePage(
+  env: Env,
+  reader: Reader,
+  q: Reads.AssignableQuery,
+): Promise<Reads.AssignableAnswer> {
+  const directory = reads(env.directory);
+  const repo =
+    (await DirectoryRead.repoByName(directory, q.owner, q.name)) ?? notFound();
+  const tenantId = DirectoryRead.isAgentId(repo.ownerId)
+    ? ((await DirectoryRead.namedByIds(directory, [repo.ownerId])).agents.get(
+        repo.ownerId,
+      )?.ownerId ?? notFound())
+    : repo.ownerId;
+  const { ids, more } = await TenantClient.assignable(
+    {
+      TenantDomain: env.TenantDomain,
+      token: await onSeal(env, reader, "reads"),
+    },
+    { tenantId },
+    repo.id,
+  );
+  return {
+    assignees: await DirectoryRead.assignable(directory, ids, q.q, q.limit),
+    more,
+  };
 }
 
 // ---- the child ----
@@ -230,13 +505,31 @@ async function childPages(
         const page = await TenantClient.pull(
           { TenantDomain: env.TenantDomain, token },
           { tenantId: s.tenantId },
-          {
-            kind: body.kind,
-            cursor: s.cursor,
-            limit: body.limit,
-            filter: body.filter,
-            state: body.state,
-          },
+          body.mode === "probe"
+            ? {
+                kind: "events",
+                cursor: null,
+                limit: body.limit,
+                filter: null,
+                state: null,
+                after: Number(s.cursor),
+                q: null,
+                reviewKind: null,
+                repoId: body.repoId,
+                actorId: body.actorId,
+              }
+            : {
+                kind: body.kind,
+                cursor: s.cursor,
+                limit: body.limit,
+                filter: body.filter,
+                state: body.state,
+                after: null,
+                q: body.q,
+                reviewKind: body.reviewKind,
+                repoId: body.repoId,
+                actorId: body.actorId,
+              },
         );
         const ranked =
           page.sig !== s.sig || page.epoch !== s.epoch
@@ -244,6 +537,8 @@ async function childPages(
             : null;
         return { tenantId: s.tenantId, page, ranked };
       } catch (error) {
+        // A position outside a source's window is the reader's to restart from, not a failure.
+        if (error instanceof HttpError && error.status === 410) throw error;
         console.error("reads: t" + String(s.tenantId) + " failed", error);
         return { tenantId: s.tenantId, page: null, ranked: null };
       }
@@ -260,9 +555,21 @@ function sourcesBodyOf(v: unknown): Reads.SourcesBody {
   const filter: unknown = Reflect.get(v, "filter");
   const state: unknown = Reflect.get(v, "state");
   const sources: unknown = Reflect.get(v, "sources");
-  if (mode !== "page") return contract("mode must be page");
-  if (kind !== "repos" && kind !== "reviews" && kind !== "events")
-    return contract("kind must be repos, reviews or events");
+  if (mode !== "page" && mode !== "probe")
+    return contract("mode must be page or probe");
+  if (
+    kind !== "repos" &&
+    kind !== "recent" &&
+    kind !== "reviews" &&
+    kind !== "events" &&
+    kind !== "search"
+  )
+    return contract("kind must be repos, recent, reviews, events or search");
+  const q: unknown = Reflect.get(v, "q");
+  if (!(q === null || (typeof q === "string" && q.length <= MAX_QUERY)))
+    return contract(
+      "q must be a string of at most " + String(MAX_QUERY) + " or null",
+    );
   if (
     typeof limit !== "number" ||
     !Number.isSafeInteger(limit) ||
@@ -300,7 +607,38 @@ function sourcesBodyOf(v: unknown): Reads.SourcesBody {
       return contract("a source is {tenantId, sig, epoch, cursor}");
     return { tenantId, sig, epoch, cursor };
   });
-  return { mode, kind, limit, filter, state, sources: refs };
+  if (
+    mode === "probe" &&
+    (kind !== "events" ||
+      refs.some(
+        (r) =>
+          r.cursor === null ||
+          !Number.isSafeInteger(Number(r.cursor)) ||
+          Number(r.cursor) < 0,
+      ))
+  )
+    return contract("a probe reads events, after each source's seq");
+  const reviewKind: unknown = Reflect.get(v, "reviewKind");
+  if (!(reviewKind === null || reviewKind === "issue" || reviewKind === "pull"))
+    return contract("reviewKind must be issue, pull or null");
+  const repoId = optionalBodyId(v, "repoId");
+  const actorId = optionalBodyId(v, "actorId");
+  if (kind !== "events" && actorId !== null)
+    return contract("actorId filters events only");
+  if (kind !== "events" && kind !== "reviews" && repoId !== null)
+    return contract("repoId filters events and reviews only");
+  return {
+    mode,
+    kind,
+    limit,
+    filter,
+    state,
+    q,
+    reviewKind,
+    repoId,
+    actorId,
+    sources: refs,
+  };
 }
 
 /** `/reads/*` in repo's service scope. */
@@ -325,23 +663,28 @@ async function routeReadsService(
   switch (segment) {
     case "repos": {
       const reader = readerOf(opened, FRONTS, "reads");
+      const recent = optionalSort(url) === "updated";
       const page = await mergedPage(
         env,
         ports,
         reader,
         {
-          kind: "repos",
+          kind: recent ? "recent" : "repos",
           cursor: url.searchParams.get("cursor"),
           limit: limitOf(url),
           filter: null,
           state: null,
+          q: null,
+          reviewKind: null,
+          repoId: null,
+          actorId: null,
         },
-        Merge.REPOS,
-        (p) => p.repos,
+        recent ? RECENT_KIND : REPOS_KIND,
       );
       const answer: Reads.ReposAnswer = {
         repos: page.items,
         cursor: page.cursor,
+        ...omittedOf(page.omitted),
       };
       return json(answer);
     }
@@ -357,13 +700,99 @@ async function routeReadsService(
           limit: limitOf(url),
           filter: oneOf(url, "filter", FILTERS),
           state: oneOf(url, "state", STATES),
+          q: optionalSearch(url),
+          reviewKind: optionalReviewKind(url),
+          repoId: optionalId(url, "repoId"),
+          actorId: null,
         },
-        Merge.REVIEWS,
-        (p) => p.reviews,
+        REVIEWS_KIND,
       );
       const answer: Reads.ReviewsAnswer = {
         reviews: page.items,
         cursor: page.cursor,
+        ...omittedOf(page.omitted),
+      };
+      return json(answer);
+    }
+    case "search": {
+      const reader = readerOf(opened, FRONTS, "reads");
+      const q = url.searchParams.get("q") ?? "";
+      if (q.length > MAX_QUERY)
+        return contract("q is at most " + String(MAX_QUERY) + " characters");
+      const page = await mergedPage(
+        env,
+        ports,
+        reader,
+        {
+          kind: "search",
+          cursor: url.searchParams.get("cursor"),
+          limit: limitOf(url),
+          filter: null,
+          state: null,
+          q,
+          reviewKind: null,
+          repoId: null,
+          actorId: null,
+        },
+        SEARCH_KIND,
+      );
+      const answer: Reads.SearchAnswer = {
+        repos: page.items,
+        cursor: page.cursor,
+        ...omittedOf(page.omitted),
+      };
+      return json(answer);
+    }
+    case "assignable": {
+      const reader = readerOf(opened, FRONTS, "reads");
+      const owner = url.searchParams.get("owner") ?? "";
+      const name = url.searchParams.get("name") ?? "";
+      if (owner === "" || name === "")
+        return contract("owner and name are required");
+      return json(
+        await assignablePage(env, reader, {
+          owner,
+          name,
+          q: url.searchParams.get("q") ?? "",
+          limit: limitOf(url),
+        }),
+      );
+    }
+    case "events": {
+      const reader = readerOf(opened, FRONTS, "reads");
+      const after = url.searchParams.get("after");
+      if (after !== null && after !== "")
+        return json(
+          await tailRead(env, ports, reader, {
+            after,
+            limit: limitOf(url),
+            wait: waitOf(url),
+            repoId: optionalId(url, "repoId"),
+            actorId: optionalId(url, "actorId"),
+          }),
+        );
+      const page = await mergedPage(
+        env,
+        ports,
+        reader,
+        {
+          kind: "events",
+          cursor: url.searchParams.get("cursor"),
+          limit: limitOf(url),
+          filter: null,
+          state: null,
+          q: null,
+          reviewKind: null,
+          repoId: optionalId(url, "repoId"),
+          actorId: optionalId(url, "actorId"),
+        },
+        EVENTS_KIND,
+      );
+      const answer: Reads.EventsAnswer = {
+        events: page.items,
+        cursor: page.cursor,
+        tail: page.tail,
+        ...omittedOf(page.omitted),
       };
       return json(answer);
     }

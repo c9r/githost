@@ -1,6 +1,6 @@
 // Who reads a repository, as `repository` created events carry it to the index. Today's grants
 // (reader, writer with ref patterns); plat-accounts' access table replaces them.
-import type { WriterSpec } from "../registry";
+import type { WriterSpec } from "../directory/directory";
 
 export type Collaborator = {
   login: string;

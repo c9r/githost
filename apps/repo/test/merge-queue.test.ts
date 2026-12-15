@@ -81,7 +81,12 @@ function open(access: Repo.ContextAccess, ref: string, head: string): number {
     },
     T0,
   ).number;
-  const clean = { state: "clean" as const, reason: null, conflicts: [] };
+  const clean = {
+    state: "clean" as const,
+    reason: null,
+    conflicts: [],
+    conflictCount: 0,
+  };
   MergeSql.putCheck(access.context.sql, n, {
     head,
     tip: A,

@@ -148,25 +148,60 @@ describe("waking an agent", () => {
     });
   });
 
-  it("wakes for a teammate in `writers`, in one Account call; never for itself alone there", async () => {
-    const { agent, runner, session } = await asleep("wk-team");
-    await user("wk-mate");
+  it("wakes for a teammate in `writers` once the agent writes in `repo` too; never for itself alone, nor where the agent can't write", async () => {
+    const { person, agent, runner, session } = await asleep("wk-team");
+    const mate = await user("wk-mate");
+    await ok("POST", "/api/v3/user/repos", { name: "notes" }, person);
+    await ok("POST", "/api/v3/user/repos", { name: "own" }, mate);
+    // The agent writes in its person's notes: a direct grant, accepted when it's an invitation.
+    // An invitation answers with its id; a direct add answers with nothing.
+    const g = (await ok(
+      "PUT",
+      `/api/v3/repos/wk-team/notes/collaborators/${encodeURIComponent(agent)}`,
+      { permission: "push" },
+      person,
+    )) as J | null;
+    const invitation = g?.id;
+    if (typeof invitation === "number")
+      await ok(
+        "PATCH",
+        `/api/v3/users/${encodeURIComponent(agent)}/repository_invitations/${invitation}`,
+        undefined,
+        await tokenFor(agent),
+      );
     // The agent itself as the only writer is no teammate: the tree rule, as without writers.
     expect(
-      await wakeOne(env, { ...msg(agent, [agent]), writers: [agent] }),
+      await wakeOne(env, {
+        ...msg(agent, [agent]),
+        writers: [agent],
+        repo: "wk-team/notes",
+      }),
+    ).toEqual({ skipped: "no author inside its tree" });
+    // A writer in a repository the agent can't write in: the tree rule, so not woken.
+    expect(
+      await wakeOne(env, {
+        ...msg(agent, ["wk-mate"]),
+        writers: ["wk-mate"],
+        repo: "wk-mate/own",
+      }),
+    ).toEqual({ skipped: "no author inside its tree" });
+    // No repository named: nothing to check the agent against, so the tree rule.
+    expect(
+      await wakeOne(env, { ...msg(agent, ["wk-mate"]), writers: ["wk-mate"] }),
     ).toEqual({ skipped: "no author inside its tree" });
     expect(await take(runner)).toBeNull();
-    // A writer where the line is, outside the agent's tree: notify judged it a teammate.
+    // A writer where the line is, where the agent writes too: its teammate.
     const budget = new Budget(1000);
     const out = await runWith(budget, () =>
       wakeOne(budgeted(env, budget, BINDINGS), {
         ...msg(agent, ["wk-mate"]),
         writers: ["wk-mate"],
+        repo: "wk-team/notes",
       }),
     );
     expect(out).toMatchObject({ woke: session });
-    // The agent's Account, then its runner's queue: no author's Account is asked.
-    expect(budget.used).toBe(2);
+    // The agent's account and its role in the repository (3), its Account's judging, its runner's queue.
+    expect(budget.used).toBe(5);
     expect((await take(runner))!).toMatchObject({ kind: "wake", session });
   });
 
@@ -354,7 +389,7 @@ describe("waking an agent", () => {
 });
 
 describe("the wake consumer's subrequests", () => {
-  it("a full batch at its worst (each message looks up an author below, then wakes) stays within 4 a message, under the budget", async () => {
+  it("a full batch at its worst (a teammate's repository the agent can't write in, then an author below, then a wake) stays within 7 a message, under the budget", async () => {
     const bodies = [];
     for (let i = 0; i < WAKE_BATCH; i++) {
       const { agent } = await asleep(`wk-bud${i}`);
@@ -378,7 +413,17 @@ describe("the wake consumer's subrequests", () => {
         },
         await tokenFor(sub),
       );
-      bodies.push(msg(agent, [deep]));
+      await ok(
+        "POST",
+        "/api/v3/user/repos",
+        { name: `x${i}` },
+        await user(`wk-bx${i}`),
+      );
+      bodies.push({
+        ...msg(agent, [deep, `wk-bx${i}`]),
+        writers: [`wk-bx${i}`],
+        repo: `wk-bx${i}/x${i}`,
+      });
     }
     const budget = new Budget(1000);
     const e = budgeted(env, budget, BINDINGS);
@@ -389,7 +434,7 @@ describe("the wake consumer's subrequests", () => {
     const raw: MessageBatch<unknown> = batch;
     await runWith(budget, () => consumer(raw as MessageBatch<QueueBody>, e));
     expect(ms.every((m) => m.acked)).toBe(true);
-    expect(budget.used).toBe(4 * WAKE_BATCH);
+    expect(budget.used).toBe(7 * WAKE_BATCH);
     expect(budget.used).toBeLessThanOrEqual(BUDGET);
   });
 

@@ -243,6 +243,14 @@ interface Person {
   readonly paths: readonly string[] | null;
 }
 
+/** `GET /reach/assignable`: who an issue or pull request may be assigned to, by id. */
+interface AssignableAnswer {
+  /** By id; at most 500. */
+  readonly ids: readonly number[];
+  /** The scan stopped at a bound (500 kept, or 2,000 ranked) with candidates left. */
+  readonly more: boolean;
+}
+
 interface PeopleAnswer {
   readonly people: readonly Person[];
   readonly next: number | null;
@@ -270,11 +278,20 @@ interface PageQuery {
 /** `GET /reach/members`: a page after an account id; with `role`, only owners or only members. */
 interface MembersQuery extends PageQuery {
   readonly role: MemberRole | null;
+  /**
+   * `login`: by login, case-insensitive, resuming after `cursor` (GitHub's order for an org's
+   * people); absent or `id`: by account id after `after`.
+   */
+  readonly sort?: "id" | "login";
+  readonly cursor?: string | null;
 }
 
 interface MembersAnswer {
   readonly members: readonly Member[];
+  /** By id: the next page's `after`; null at the end, and when sorted by login. */
   readonly next: number | null;
+  /** By login: the next page's `cursor`; null at the end, and when sorted by id. */
+  readonly cursor: string | null;
   /** How many members the org has in all, of the role asked if one was. */
   readonly total: number;
 }
@@ -293,7 +310,10 @@ interface PeopleQuery extends PageQuery {
 }
 
 interface InvitationsAnswer {
+  /** The first 100 by id the viewer may see. */
   readonly invitations: readonly Invitation[];
+  /** Whether more the viewer may see follow (the list isn't paged: answer or withdraw some). */
+  readonly more: boolean;
 }
 
 /** `POST /reach/teams`: a new team; the Tenant picks its id. */
@@ -352,6 +372,7 @@ export type {
   Via,
   Person,
   PeopleAnswer,
+  AssignableAnswer,
   Refusal,
 };
 export {

@@ -1,6 +1,6 @@
 ---
 /**
- * The signed-in account's inbox: platform's notification threads (/api/v3/notifications),
+ * The signed-in account's inbox: its notification threads (repo's Inbox, through lib/inbox/read.ts),
  * grouped by repository. Read, done and "mark all read" are plain forms posting back here
  * (no JavaScript), then a 303 back to the same view. Filters are links: unread (default), all,
  * participating, and one repository.
@@ -15,21 +15,23 @@ import Pagination from "../../components/Pagination.astro";
 import Time from "../../components/Time.astro";
 import Who from "../../components/Who.astro";
 import Layout from "../../layouts/Layout.astro";
-import { type AccountNotice, ApiError, type NotificationThread } from "../../lib/api";
-import { issuePath, notificationsPath, pullPath, repoPath } from "../../lib/format";
+import { HttpError } from "@githost/lib/http-error";
+import * as Inbox from "../../lib/inbox/read";
+import { notificationsPath, repoPath } from "../../lib/format";
 import { flash, load } from "../../lib/page";
 
-const { api } = Astro.locals;
+const s = Astro.locals.services;
 const sp = Astro.url.searchParams;
 const view = sp.get("view") === "all" ? "all" : sp.get("view") === "participating" ? "participating" : "unread";
 const repo = sp.get("repo") || null;
-const page = Math.max(1, Number(sp.get("page") ?? 1) || 1);
-const PER_PAGE = 50;
+const cursor = sp.get("cursor") ?? undefined;
+const PER_PAGE = Inbox.THREADS_LISTED;
+const RECENT = 100;
 
 /** This view's URL with some parameters changed (null removes one). */
 function here(change: Record<string, string | number | null> = {}): string {
   const p = new URLSearchParams();
-  const v: Record<string, string | number | null> = { view: view === "unread" ? null : view, repo, page: page > 1 ? page : null, ...change };
+  const v: Record<string, string | number | null> = { view: view === "unread" ? null : view, repo, cursor: cursor ?? null, ...change };
   for (const [k, x] of Object.entries(v)) if (x !== null && x !== "") p.set(k, String(x));
   const s = p.toString();
   return s ? `${notificationsPath()}?${s}` : notificationsPath();
@@ -44,58 +46,63 @@ if (Astro.request.method === "POST") {
   const sep = back.includes("?") ? "&" : "?";
   let done = "";
   try {
-    if (action === "read" && id) {
-      await api.notifications.read(id);
+    if (action === "read" && id !== "") {
+      await Inbox.markRead(s, id);
       done = `Marked “${title}” read.`;
-    } else if (action === "done" && id) {
-      await api.notifications.done(id);
+    } else if (action === "done" && id !== "") {
+      await Inbox.markDone(s, id);
       done = `Done with “${title}”. It comes back if something new happens.`;
-    } else if (action === "mute" && id) {
-      await api.notifications.mute(id);
-      await api.notifications.read(id);
+    } else if (action === "mute" && id !== "") {
+      await Inbox.mute(s, id);
+      await Inbox.markRead(s, id);
       done = `Muted “${title}”. You won't hear about it again; Settings › Notifications lists what you've muted.`;
     } else if (action === "read-all") {
       const r = String(form.get("repo") ?? "") || null;
-      await api.notifications.readAll(r);
+      await Inbox.markAllRead(s, r);
       done = r ? `Marked everything in ${r} read.` : "Marked everything read.";
     } else {
-      throw new ApiError(400, "Unknown action.");
+      throw new HttpError({ status: 400, type: "validation", message: "Unknown action." });
     }
   } catch (e) {
-    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
     const msg = e.status === 404 ? "That notification is gone." : e.message;
     return Astro.redirect(`${back}${sep}${new URLSearchParams({ failed: msg })}`, 303);
   }
   return Astro.redirect(`${back}${sep}${new URLSearchParams({ done })}`, 303);
 }
 
-// The threads with no repository, on the first page of every view but one repository's: one call.
-// Messages (from an agent or a person under the same root) are in every view; account notices (a
-// plan's warnings, billing) exist only on hosts with plans, and aren't "participating".
-const withNotices = !repo && page === 1;
+// Two Inbox reads: this view's page of threads, and the newest 100 for the repository filter and its
+// counts. Messages (from an agent or a person under the same root) and account notices (a plan's
+// warnings, billing) are the threads with no repository, in the same list; account notices aren't
+// "participating".
 const data = await load(Astro, () =>
   Promise.all([
-    api.notifications.list({ all: view === "all", participating: view === "participating", repo, page, per_page: PER_PAGE }),
-    // The repository filter lists the repositories with something in the inbox (one call).
-    api.notifications.list({ all: true, per_page: 100 }),
-    withNotices ? api.notifications.notices({ all: view === "all" }) : Promise.resolve([] as AccountNotice[]),
+    Inbox.threads(s, { all: view === "all", participating: view === "participating", repo, cursor, limit: PER_PAGE }),
+    Inbox.threads(s, { all: true, participating: false, repo: null, cursor: undefined, limit: RECENT }),
   ]),
 );
 if (data instanceof Response) return data;
-const [threads, recent, noRepo] = data;
+const [listed, { items: recentAll }] = data;
+type RepoThread = Inbox.Thread & { repository: NonNullable<Inbox.Thread["repository"]> };
+const inRepo = (t: Inbox.Thread): t is RepoThread => t.repository !== null;
+const threads = listed.items.filter(inRepo);
+const recent = recentAll.filter(inRepo);
+const noRepo = listed.items.filter((t) => t.repository === null);
 const messages = noRepo.filter((t) => t.subject.type === "Message");
 const notices = noRepo.filter((t) => t.subject.type !== "Message" && view !== "participating");
 /** What a message says after its first line (its title), on one line, for the row's second line. */
-function preview(t: AccountNotice): string {
+function preview(t: Inbox.Thread): string {
   const text = (t.message?.text ?? "").trim();
   const first = text.split("\n").find((l) => l.trim() !== "")?.trim() ?? "";
   const rest = (text.startsWith(first) ? text.slice(first.length) : text).replace(/\s+/g, " ").trim();
   return rest.length > 160 ? `${rest.slice(0, 159).trimEnd()}…` : rest;
 }
 const note = flash(Astro.url);
+/** When the thread last changed (the Inbox always says; the shape allows none). */
+const updatedAt = (t: Inbox.Thread): number => (t.updated_at === null ? 0 : Date.parse(t.updated_at));
 
 // Groups in order of each repository's newest thread.
-const groups = new Map<string, NotificationThread[]>();
+const groups = new Map<string, RepoThread[]>();
 for (const t of threads) {
   const g = groups.get(t.repository.full_name) ?? [];
   g.push(t);
@@ -106,12 +113,12 @@ const inbox = [...new Set(recent.map((t) => t.repository.full_name))].sort();
 const isOrg = (full: string) => recent.filter((t) => t.repository.full_name === full).every((t) => t.subject.type === "OrganizationInvitation");
 const repos = inbox.filter((r) => !isOrg(r));
 const orgs = inbox.filter(isOrg);
-if (repo && !repos.includes(repo) && !orgs.includes(repo)) repos.unshift(repo);
+if (repo !== null && !repos.includes(repo) && !orgs.includes(repo)) repos.unshift(repo);
 
 /** The UI names acceptance repositories by their bare name (lib/format.ts). */
 const handle = (full: string) => (full.startsWith("acceptance/") ? full.slice("acceptance/".length) : full);
 
-const ICON: Record<NotificationThread["subject"]["type"], IconName> = {
+const ICON: Record<string, IconName | undefined> = {
   PullRequest: "git-pull-request",
   Issue: "issue-opened",
   File: "issue-opened",
@@ -122,7 +129,7 @@ const ICON: Record<NotificationThread["subject"]["type"], IconName> = {
   RepositoryInvitation: "person",
   OrganizationInvitation: "organization",
 };
-const KIND: Record<NotificationThread["subject"]["type"], string> = {
+const KIND: Record<string, string | undefined> = {
   PullRequest: "Pull request",
   Issue: "Issue",
   File: "Issue",
@@ -133,20 +140,8 @@ const KIND: Record<NotificationThread["subject"]["type"], string> = {
   RepositoryInvitation: "Invitation",
   OrganizationInvitation: "Invitation",
 };
-/** The subject's number, from its API URL (…/pulls/7, …/issues/7). */
-const numberOf = (t: NotificationThread) => /\/(?:pulls|issues)\/(\d+)$/.exec(t.subject.url ?? "")?.[1] ?? null;
-function link(t: NotificationThread): string {
-  const r = handle(t.repository.full_name);
-  const n = numberOf(t);
-  if (n && t.subject.type === "PullRequest") return pullPath(r, n);
-  // An issue file with its number opens as the issue it is (its subject URL is the issue's).
-  if (n && (t.subject.type === "Issue" || t.subject.type === "File")) return issuePath(r, n);
-  // GitHub's URL for accepting or declining (design-pages builds the page).
-  if (t.subject.type === "RepositoryInvitation") return `${repoPath(r)}/invitations`;
-  // An org's: its thread's "repository" is the org (GitHub's page is /orgs/:org/invitation).
-  if (t.subject.type === "OrganizationInvitation") return `/orgs/${encodeURIComponent(t.repository.full_name)}/invitation`;
-  return repoPath(r);
-}
+const numberOf = Inbox.numberOf;
+const link = Inbox.pageOf;
 const REASON: Record<string, string> = {
   author: "author",
   assign: "assigned",
@@ -162,17 +157,16 @@ const REASON: Record<string, string> = {
 };
 
 const views = [
-  { label: "Unread", href: here({ view: null, page: null }), icon: "inbox" as const, current: view === "unread" },
-  { label: "Participating", href: here({ view: "participating", page: null }), icon: "person" as const, current: view === "participating" },
-  { label: "All", href: here({ view: "all", page: null }), icon: "bell" as const, current: view === "all" },
+  { label: "Unread", href: here({ view: null, cursor: null }), icon: "inbox" as const, current: view === "unread" },
+  { label: "Participating", href: here({ view: "participating", cursor: null }), icon: "person" as const, current: view === "participating" },
+  { label: "All", href: here({ view: "all", cursor: null }), icon: "bell" as const, current: view === "all" },
 ];
 const repoItems = [
-  { label: "Every repository", full: "", href: here({ repo: null, page: null }), current: !repo },
-  ...repos.map((r) => ({ label: handle(r), full: r, href: here({ repo: r, page: null }), current: r === repo })),
+  { label: "Every repository", full: "", href: here({ repo: null, cursor: null }), current: repo === null },
+  ...repos.map((r) => ({ label: handle(r), full: r, href: here({ repo: r, cursor: null }), current: r === repo })),
 ];
-const orgItems = orgs.map((r) => ({ label: r, full: r, href: here({ repo: r, page: null }), current: r === repo }));
-const older = threads.length === PER_PAGE ? here({ page: page + 1 }) : undefined;
-const newer = page > 1 ? here({ page: page - 1 > 1 ? page - 1 : null }) : undefined;
+const orgItems = orgs.map((r) => ({ label: r, full: r, href: here({ repo: r, cursor: null }), current: r === repo }));
+const older = listed.next !== null ? here({ cursor: listed.next }) : undefined;
 const anyUnread = threads.some((t) => t.unread) || noRepo.some((t) => t.unread);
 const empty = {
   unread: { title: "No unread notifications", text: "New activity on pull requests, issues and runs you take part in appears here." },
@@ -181,18 +175,16 @@ const empty = {
 }[view];
 const unreadIn = new Map<string, number>();
 for (const t of recent) if (t.unread) unreadIn.set(t.repository.full_name, (unreadIn.get(t.repository.full_name) ?? 0) + 1);
-const unreadAll = recent.filter((t) => t.unread).length;
+const unreadAll = recentAll.filter((t) => t.unread).length;
 // Counted from the newest 100 threads: when that read is full there may be older unread ones, so
 // the counts say "at least" ("3+"), never a wrong exact number.
-const RECENT = 100;
-const bounded = recent.length >= RECENT;
+const bounded = recentAll.length >= RECENT;
 const countText = (n: number) => (bounded ? `${n}+` : String(n));
 const countTitle = bounded ? `At least: counted from your newest ${RECENT} notifications` : undefined;
-// Messages and account notices come 20 at a time (…/user/notices): a full read says "20+".
-const NOTICES = 20;
-const noticesCut = noRepo.length >= NOTICES;
+// Messages and account notices are counted on this page of threads: a full page says "n+".
+const noticesCut = listed.next !== null;
 const noticeCount = (n: number) => (noticesCut ? `${n}+` : String(n));
-const noticeTitle = noticesCut ? `At least: from your newest ${NOTICES} messages and notices` : undefined;
+const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifications` : undefined;
 ---
 <Layout title="Notifications" section={null}>
   <PageHeader title="Notifications" description="Pull requests, issues and runs you take part in, newest first.">
@@ -250,8 +242,8 @@ const noticeTitle = noticesCut ? `At least: from your newest ${NOTICES} messages
                     {more !== "" && <p class="nt-preview">{more}</p>}
                     <p class="meta">
                       <span>Message</span>
-                      {t.actor && <span class="nt-dot by">from&nbsp;<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} forWhom={t.actor.owner !== undefined && t.actor.owner.toLowerCase() !== Astro.locals.me?.name.toLowerCase() ? t.actor.owner : undefined} /></span>}
-                      <span class="nt-dot"><Time at={Date.parse(t.updated_at)} /></span>
+                      {t.actor && <span class="nt-dot by">from&nbsp;<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} forWhom={t.actor.owner} /></span>}
+                      <span class="nt-dot"><Time at={updatedAt(t)} /></span>
                     </p>
                   </div>
                   <div class="actions">
@@ -260,7 +252,7 @@ const noticeTitle = noticesCut ? `At least: from your newest ${NOTICES} messages
                         <input type="hidden" name="action" value="read" />
                         <input type="hidden" name="id" value={t.id} />
                         <input type="hidden" name="title" value={`${from}'s message`} />
-                        <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label={`Mark ${from}'s message “${t.subject.title}” read`}>Mark as read</Button>
+                        <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label={`Mark as read: ${from}'s message “${t.subject.title}”`}>Mark as read</Button>
                       </form>
                     )}
                     <form method="post" action={here()}>
@@ -292,7 +284,7 @@ const noticeTitle = noticesCut ? `At least: from your newest ${NOTICES} messages
                   </a>
                   <p class="meta">
                     <span>Account notice</span>
-                    <span class="nt-dot"><Time at={Date.parse(t.updated_at)} /></span>
+                    <span class="nt-dot"><Time at={updatedAt(t)} /></span>
                   </p>
                 </div>
                 <div class="actions">
@@ -301,7 +293,7 @@ const noticeTitle = noticesCut ? `At least: from your newest ${NOTICES} messages
                       <input type="hidden" name="action" value="read" />
                       <input type="hidden" name="id" value={t.id} />
                       <input type="hidden" name="title" value="the account notice" />
-                      <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label="Mark the account notice read">Mark as read</Button>
+                      <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label="Mark as read: the account notice">Mark as read</Button>
                     </form>
                   )}
                   <form method="post" action={here()}>
@@ -338,10 +330,10 @@ const noticeTitle = noticesCut ? `At least: from your newest ${NOTICES} messages
                         {t.unread && <span class="sr-only">Unread: </span>}{t.subject.title}
                       </a>
                       <p class="meta">
-                        <span>{KIND[t.subject.type]}{numberOf(t) ? ` #${numberOf(t)}` : ""}</span>
+                        <span>{KIND[t.subject.type] ?? "Notification"}{numberOf(t) !== null ? ` #${numberOf(t)}` : ""}</span>
                         <span class="nt-dot">{t.summary ?? REASON[t.reason] ?? t.reason}</span>
                         {t.actor && <span class="nt-dot by"><Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} /></span>}
-                        <span class="nt-dot"><Time at={Date.parse(t.updated_at)} /></span>
+                        <span class="nt-dot"><Time at={updatedAt(t)} /></span>
                       </p>
                     </div>
                     <div class="actions">
@@ -350,7 +342,7 @@ const noticeTitle = noticesCut ? `At least: from your newest ${NOTICES} messages
                           <input type="hidden" name="action" value="read" />
                           <input type="hidden" name="id" value={t.id} />
                           <input type="hidden" name="title" value={t.subject.title} />
-                          <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label={`Mark “${t.subject.title}” read`}>Mark as read</Button>
+                          <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label={`Mark as read: “${t.subject.title}”`}>Mark as read</Button>
                         </form>
                       )}
                       <form method="post" action={here()}>
@@ -373,7 +365,7 @@ const noticeTitle = noticesCut ? `At least: from your newest ${NOTICES} messages
           ))}
         </div>
       )}
-      {(older || newer) && <Pagination label="Notification pages" newest={page > 2 ? here({ page: null }) : undefined} newer={newer} older={older} />}
+      {(older !== undefined || cursor !== undefined) && <Pagination label="Notification pages" newest={cursor !== undefined ? here({ cursor: null }) : undefined} older={older} />}
     </div>
   </div>
 </Layout>

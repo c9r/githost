@@ -8,6 +8,12 @@ import { join } from "node:path";
 import { mint } from "@githost/auth/credential";
 import type * as Credential from "@githost/auth/credential";
 import { CREDENTIAL_FIXTURES } from "@githost/auth/fixtures/credential";
+import { ACCOUNT_FIXTURES } from "@githost/auth/fixtures/account";
+import { RUNNER_FIXTURES } from "@githost/auth/fixtures/runner";
+import { AGENTS_FIXTURES } from "@githost/auth/fixtures/agents";
+import type * as Agents from "@githost/auth/agents";
+import type * as Runner from "@githost/auth/runner";
+import type * as Account from "@githost/auth/account";
 import type * as Service from "@githost/auth/service";
 import type { startWorkers } from "../../../../scripts/workers.ts";
 
@@ -40,6 +46,79 @@ function verified(): Credential.Verified {
   };
 }
 
+/** ada's Account as she reads it herself (GET /), from auth's fixture of the account itself. */
+function account(): Account.Val {
+  return {
+    ...ACCOUNT_FIXTURES.theAccountItselfSeesEverything.answer,
+    accountId: 101,
+    login: "ada",
+    name: "Ada Lovelace",
+    bio: "Writes the first programs.",
+    siteAdmin: true,
+    createdAt: Date.UTC(2026, 10, 1),
+  };
+}
+
+/** ada's one runner, r1 ("laptop"), from auth's fixture of a person reading one of theirs. */
+function runner(): Runner.View {
+  return {
+    ...RUNNER_FIXTURES.get.answer,
+    createdBy: 101,
+    createdAt: Date.UTC(2026, 10, 2),
+    lastUsedAt: Date.UTC(2026, 11, 9, 11, 0),
+  };
+}
+
+/** The first agent account id (lib/directory's isAgentId), as repo-worker seeds them. */
+const AGENT = 2 ** 40;
+
+/**
+ * The agents the stand-in's owners have, from auth's fixtures of listing and creating one: ada's
+ * builder-1 (live, as the directory has it) and old-bot (revoked), the acceptance org's scout;
+ * and the answer a create takes its shape from (its token, shown once).
+ */
+function agents(): {
+  readonly owners: Record<string, Agents.Page>;
+  readonly created: Agents.Created;
+} {
+  const row = AGENTS_FIXTURES.list.answer.agents[0];
+  if (row === undefined) throw new Error("auth's list fixture has no agent");
+  const listed = (
+    accountId: number,
+    ownerId: number,
+    login: string,
+    revoked: boolean,
+    displayName: string,
+  ): Agents.Listed => ({
+    ...row,
+    key: {
+      accountId,
+      ownerId,
+      name: login.slice(login.indexOf("/") + 1),
+      login,
+      revoked,
+    },
+    displayName,
+    createdAt: Date.UTC(2026, 10, 3),
+    creatorId: ownerId,
+  });
+  const page = (list: Agents.Listed[]): Agents.Page => ({
+    agents: list,
+    next: null,
+    total: list.length,
+  });
+  return {
+    owners: {
+      a101: page([
+        listed(AGENT + 1, 101, "ada/builder-1", false, "Builder"),
+        listed(AGENT + 3, 101, "ada/old-bot", true, "old-bot"),
+      ]),
+      a1: page([listed(AGENT + 2, 1, "acceptance/scout", false, "scout")]),
+    },
+    created: AGENTS_FIXTURES.create.answer,
+  };
+}
+
 /** The stand-in auth Worker, answering `signIn` for the sign-in info. */
 export function mockAuth(signIn: Service.SignInInfo): WorkerOptions {
   return {
@@ -50,6 +129,9 @@ export function mockAuth(signIn: Service.SignInInfo): WorkerOptions {
         VERIFIED: { type: "text", value: JSON.stringify(verified()) },
         SIGN_IN: { type: "text", value: JSON.stringify(signIn) },
         TOKEN: { type: "text", value: TOKEN },
+        ACCOUNT: { type: "text", value: JSON.stringify(account()) },
+        RUNNER: { type: "text", value: JSON.stringify(runner()) },
+        AGENTS: { type: "text", value: JSON.stringify(agents()) },
         OPENED: {
           type: "text",
           value: JSON.stringify({

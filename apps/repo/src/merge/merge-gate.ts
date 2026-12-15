@@ -22,7 +22,14 @@ interface Verdict {
 }
 
 /** Everything the gate decides from. */
-interface GateInput {
+/** The reviewers' latest verdicts, and whether there were more than the gate weighs. */
+interface GateVerdicts {
+  readonly verdicts: readonly Verdict[];
+  /** Past PullsSql.MAX_VERDICTS reviewers: the gate blocks rather than weigh part of them. */
+  readonly verdictsCut: boolean;
+}
+
+interface GateInput extends GateVerdicts {
   readonly number: number;
   /** The rule's pattern and rule for the base, or null when it's unprotected. */
   readonly protection: {
@@ -38,7 +45,6 @@ interface GateInput {
   };
   /** The base's current tip, or null when the base branch doesn't exist. */
   readonly tip: Repo.Oid | null;
-  readonly verdicts: readonly Verdict[];
   /** Who pushed the current revision, if recorded. */
   readonly pusher: Repo.AccountId | null;
   readonly checks: readonly Merge.CheckState[];
@@ -178,6 +184,13 @@ function evaluate(input: GateInput): Merge.Gate {
   const approvals = counted.map((v) => v.authorId).sort((a, b) => a - b);
   const required = reviews?.count ?? 0;
   if (reviews !== null) {
+    if (input.verdictsCut)
+      add({
+        rule: "required_pull_request_reviews",
+        reason: "too many reviews",
+        hint: "more reviewers have reviewed this pull request than the gate weighs: someone on the rule's bypass list merges",
+        scope: "pull",
+      });
     const changes = input.verdicts.filter(
       (v) => v.state === "CHANGES_REQUESTED",
     ).length;
@@ -343,5 +356,5 @@ function evaluate(input: GateInput): Merge.Gate {
   };
 }
 
-export type { Verdict, GateInput };
+export type { Verdict, GateInput, GateVerdicts };
 export { evaluate };

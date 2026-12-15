@@ -1,0 +1,510 @@
+// Pull requests (docs/api/v3.md): open, list, read, edit and merge them; reviews; line comments
+// and replies; and the merge queue (ours: GitHub's is GraphQL's). The Repo object does each on the
+// caller's seal and decides who may (its not-found covers a repository the caller can't read);
+// rest resolves the names and shapes GitHub's answers.
+
+import { repoByName, type DirectoryRepo } from "@githost/directory/read";
+import { actor, type Shaping } from "@githost/github-shapes/people";
+import {
+  pullShape,
+  reviewCommentShape,
+  reviewShape,
+  type ForkNaming,
+} from "@githost/github-shapes/pulls";
+import type { Account } from "@githost/github-shapes/users";
+import { mergePull as merge } from "@githost/repo/merge-client";
+import { enqueue, readQueue } from "@githost/repo/merge-queue-client";
+import type * as MergeQueue from "@githost/repo/merge-queue";
+import {
+  commentOnLine,
+  edit as editStored,
+  get as getStored,
+  list as listStored,
+  listLineComments,
+  open as openPull,
+  submitReview,
+} from "@githost/repo/pulls-client";
+import type * as Pulls from "@githost/repo/pulls";
+import type { Deps } from "./deps.ts";
+import { count, flag, invalid, oneOf, text, type Body } from "./body.ts";
+import { namesOf, notFound, type Names } from "./names.ts";
+import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
+
+/** Each function's subrequests at most: directory queries and Domain calls together. */
+export const BOUNDS = {
+  createPull: 3,
+  listPulls: 3,
+  getPull: 3,
+  editPull: 3,
+  mergePull: 2,
+  createReview: 3,
+  listReviewComments: 3,
+  createReviewComment: 3,
+  createReply: 3,
+  enqueuePull: 3,
+  mergeQueue: 3,
+} as const;
+
+export type { Body } from "./body.ts";
+
+/** GitHub's `POST /pulls` body, as the client sends it. */
+export interface PullCreateBody {
+  readonly title?: unknown;
+  readonly head?: unknown;
+  readonly base?: unknown;
+  readonly body?: unknown;
+  readonly draft?: unknown;
+  readonly maintainer_can_modify?: unknown;
+}
+
+/**
+ * A head as GitHub names it: `branch`, or `owner:branch` for the repository's own owner. A fork's
+ * head needs its tip read from the fork's object, which this doesn't do yet: refused, not guessed.
+ */
+function headRef(head: string, owner: string): string {
+  const colon = head.indexOf(":");
+  if (colon < 0) return head;
+  if (head.slice(0, colon).toLowerCase() !== owner.toLowerCase())
+    throw invalid("a head in another repository isn't supported yet");
+  return head.slice(colon + 1);
+}
+
+/** The ids a pull's shape names: its author, assignees, reviewers, and who merged or closed it. */
+function accountIdsOf(p: Pulls.Stored): number[] {
+  const i = p.issue;
+  const actors = [i.author, i.closedBy, p.merged?.by ?? null].flatMap((a) =>
+    a === null
+      ? []
+      : a.ownerId === null
+        ? [a.accountId]
+        : [a.accountId, a.ownerId],
+  );
+  return [...actors, ...i.assignees, ...p.requestedReviewers];
+}
+
+/**
+ * `POST /repos/:owner/:repo/pulls`: a pull request from a branch of this repository. Calls:
+ * directory repoByName (1), the Repo's POST /pulls on the caller's seal (1), then the names in
+ * one directory batch (1).
+ */
+export async function createPull(
+  deps: Deps,
+  owner: string,
+  name: string,
+  body: PullCreateBody,
+) {
+  if (typeof body.title !== "string" || body.title.trim() === "")
+    throw invalid("title is required");
+  if (typeof body.head !== "string" || body.head === "")
+    throw invalid("head is required");
+  if (typeof body.base !== "string" || body.base === "")
+    throw invalid("base is required");
+  if (
+    body.body !== undefined &&
+    body.body !== null &&
+    typeof body.body !== "string"
+  )
+    throw invalid("body must be a string");
+  if (body.draft !== undefined && typeof body.draft !== "boolean")
+    throw invalid("draft must be a boolean");
+  if (
+    body.maintainer_can_modify !== undefined &&
+    typeof body.maintainer_can_modify !== "boolean"
+  )
+    throw invalid("maintainer_can_modify must be a boolean");
+  const d = await repoByName(deps.directory, owner, name);
+  if (d === undefined) throw notFound();
+  const stored = await openPull(deps.collab, d.id, {
+    title: body.title,
+    body: typeof body.body === "string" ? body.body : undefined,
+    head: { ref: headRef(body.head, d.owner), repoId: d.id },
+    base: { ref: body.base, repoId: d.id },
+    draft: body.draft,
+    maintainerCanModify: body.maintainer_can_modify,
+  });
+  const names = await namesOf(deps, [], accountIdsOf(stored));
+  // A pull just opened has no auto-merge and no place in a queue; the shape reads neither else.
+  return pullOf(deps, d, names, stored);
+}
+
+/** A pull's shape on its repository's names: a list row or a stored pull reads as one with none. */
+function pullOf(
+  deps: Deps,
+  d: DirectoryRepo,
+  names: Names,
+  p: Pulls.Stored | Pulls.Val,
+) {
+  const val: Pulls.Val =
+    "autoMerge" in p
+      ? p
+      : { ...p, autoMerge: null, queue: null, queueRequired: false };
+  return pullShape(
+    { ...shapingOf(deps, d, names), forks: forksOf(names) },
+    val,
+  );
+}
+
+/** The Shaping of one repository's answers, its people from `names`. */
+function shapingOf(deps: Deps, d: DirectoryRepo, names: Names): Shaping {
+  return {
+    origin: deps.origin,
+    repo: { id: d.id, owner: d.owner, name: d.name },
+    people: (id: number): Account =>
+      names.accounts.get(id) ?? { id, login: "ghost", type: "User" },
+  };
+}
+
+/** A head's fork by id, as the directory named it; undefined for one it no longer names. */
+function forksOf(names: Names): (repoId: number) => ForkNaming | undefined {
+  return (repoId) => {
+    const r = names.repos.get(repoId);
+    return r === undefined
+      ? undefined
+      : { id: r.id, owner: r.owner, name: r.name, ownerId: r.ownerId };
+  };
+}
+
+/** The repositories a pull names besides its own: a fork's head. */
+const forkIdsOf = (d: DirectoryRepo, p: Pulls.Stored): number[] =>
+  p.head.repoId === d.id ? [] : [p.head.repoId];
+
+/** The ids an actor names: the account, and an agent's owner. */
+const actorIds = (a: Pulls.ReviewVal["author"]): number[] =>
+  a.ownerId === null ? [a.accountId] : [a.accountId, a.ownerId];
+
+/** The repository by name, or 404. 1 call. */
+async function repoNamed(
+  deps: Deps,
+  owner: string,
+  name: string,
+): Promise<DirectoryRepo> {
+  const d = await repoByName(deps.directory, owner, name);
+  if (d === undefined) throw notFound();
+  return d;
+}
+
+/** The filters of `GET /pulls`, as GitHub names them. */
+export interface PullFilters {
+  readonly state?: string | undefined;
+  readonly head?: string | undefined;
+  readonly base?: string | undefined;
+  readonly sort?: string | undefined;
+  readonly direction?: string | undefined;
+}
+
+const pick = <T extends string>(
+  key: string,
+  v: string | undefined,
+  values: readonly T[],
+): T | undefined => oneOf<T>(v === undefined ? {} : { [key]: v }, key, values);
+
+/**
+ * `GET /repos/:owner/:repo/pulls`: a page of pull requests, newest first unless asked. Calls:
+ * directory repoByName (1), the Repo's GET /pulls (1), the page's names in one batch (1).
+ */
+export async function listPulls(
+  deps: Deps,
+  owner: string,
+  name: string,
+  f: PullFilters,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof pullOf>>> {
+  const state = pick("state", f.state, ["open", "closed", "all"] as const);
+  const sort = pick("sort", f.sort, ["created", "updated"] as const);
+  const direction = pick("direction", f.direction, ["asc", "desc"] as const);
+  const limit = limitOf(q);
+  const cursor = keyOf(q, "pulls");
+  const d = await repoNamed(deps, owner, name);
+  const list = await listStored(deps.collab, d.id, {
+    state,
+    head:
+      f.head === undefined
+        ? undefined
+        : { repoId: d.id, ref: headRef(f.head, d.owner) },
+    base: f.base,
+    sort,
+    direction,
+    cursor,
+    limit,
+  });
+  const names = await namesOf(
+    deps,
+    list.items.flatMap((p) => forkIdsOf(d, p)),
+    list.items.flatMap(accountIdsOf),
+  );
+  return {
+    items: list.items.map((p) => pullOf(deps, d, names, p)),
+    next: list.next === null ? null : cursorOf("pulls", list.next),
+  };
+}
+
+/** `GET /repos/:owner/:repo/pulls/:number`. 3 calls. */
+export async function getPull(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+) {
+  const d = await repoNamed(deps, owner, name);
+  const p = await getStored(deps.collab, d.id, number);
+  const names = await namesOf(deps, forkIdsOf(d, p), accountIdsOf(p));
+  return pullOf(deps, d, names, p);
+}
+
+/**
+ * `PATCH /repos/:owner/:repo/pulls/:number {title?, body?, state?, maintainer_can_modify?}`.
+ * A new base needs its tip read, which this doesn't do yet: refused, not guessed. 3 calls.
+ */
+export async function editPull(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  b: Body,
+) {
+  if (b["base"] !== undefined)
+    throw invalid("changing a pull request's base isn't supported yet");
+  const patch: Pulls.Patch = {
+    title: text(b, "title"),
+    body: text(b, "body"),
+    state: oneOf(b, "state", ["open", "closed"] as const),
+    maintainerCanModify: flag(b, "maintainer_can_modify"),
+  };
+  const d = await repoNamed(deps, owner, name);
+  const p = await editStored(deps.collab, d.id, number, patch);
+  const names = await namesOf(deps, forkIdsOf(d, p), accountIdsOf(p));
+  return pullOf(deps, d, names, p);
+}
+
+/**
+ * `PUT /repos/:owner/:repo/pulls/:number/merge {merge_method?, sha?, commit_title?,
+ * commit_message?}`: GitHub's `{sha, merged, message}`. Repo answers a refusal with its status
+ * (405 not mergeable, 409 the head moved). 2 calls.
+ */
+export async function mergePull(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  b: Body,
+) {
+  const method =
+    oneOf(b, "merge_method", ["merge", "squash", "rebase"] as const) ?? "merge";
+  const d = await repoNamed(deps, owner, name);
+  const done = await merge(deps.collab, d.id, number, {
+    method,
+    sha: text(b, "sha"),
+    commitTitle: text(b, "commit_title"),
+    commitMessage: text(b, "commit_message"),
+  });
+  return {
+    sha: done.oid,
+    merged: done.merged,
+    message: "Pull Request successfully merged",
+  };
+}
+
+/** A line comment as GitHub's review and comment bodies give it. `field` names it in a refusal. */
+function lineCommentOf(c: unknown, field: string): Pulls.ReviewCommentCreate {
+  if (typeof c !== "object" || c === null || Array.isArray(c))
+    throw invalid(field + " must be an object");
+  const b: Body = { ...c };
+  if (b["position"] !== undefined)
+    throw invalid(field + ": position is retired; give line and side");
+  const path = text(b, "path");
+  const body = text(b, "body");
+  const line = count(b, "line");
+  if (path === undefined || path === "")
+    throw invalid(field + ".path is required");
+  if (body === undefined) throw invalid(field + ".body is required");
+  if (line === undefined) throw invalid(field + ".line is required");
+  const sides = ["LEFT", "RIGHT"] as const;
+  return {
+    path,
+    body,
+    line,
+    side: oneOf(b, "side", sides),
+    startLine: count(b, "start_line"),
+    startSide: oneOf(b, "start_side", sides),
+    inReplyTo: count(b, "in_reply_to"),
+  };
+}
+
+/**
+ * `POST /repos/:owner/:repo/pulls/:number/reviews {event?, body?, commit_id?, comments?}`: a review,
+ * submitted with an event, else left pending. 3 calls.
+ */
+export async function createReview(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  b: Body,
+) {
+  const raw = b["comments"];
+  if (raw !== undefined && raw !== null && !Array.isArray(raw))
+    throw invalid("comments must be a list");
+  const comments = (Array.isArray(raw) ? raw : []).map((c: unknown, i) =>
+    lineCommentOf(c, "comments[" + String(i) + "]"),
+  );
+  const review: Pulls.ReviewCreate = {
+    event: oneOf(b, "event", [
+      "APPROVE",
+      "REQUEST_CHANGES",
+      "COMMENT",
+    ] as const),
+    body: text(b, "body"),
+    commitOid: text(b, "commit_id"),
+    comments: comments.length === 0 ? undefined : comments,
+  };
+  const d = await repoNamed(deps, owner, name);
+  const v = await submitReview(deps.collab, d.id, number, review);
+  const names = await namesOf(deps, [], actorIds(v.author));
+  return reviewShape(shapingOf(deps, d, names), v);
+}
+
+/** `GET /repos/:owner/:repo/pulls/:number/comments`: a page of line comments, oldest first. 3 calls. */
+export async function listReviewComments(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof reviewCommentShape>>> {
+  const limit = limitOf(q);
+  const cursor = keyOf(q, "pulls");
+  const d = await repoNamed(deps, owner, name);
+  const page = await listLineComments(deps.collab, d.id, number, {
+    cursor,
+    limit,
+  });
+  const names = await namesOf(
+    deps,
+    [],
+    page.items.flatMap((m) => actorIds(m.author)),
+  );
+  const s = shapingOf(deps, d, names);
+  return {
+    items: page.items.map((m) => reviewCommentShape(s, m)),
+    next: page.next === null ? null : cursorOf("pulls", page.next),
+  };
+}
+
+/**
+ * `POST /repos/:owner/:repo/pulls/:number/comments {body, path, line, side?, start_line?,
+ * start_side?, in_reply_to?}`: a line comment outside a review, or a reply. 3 calls.
+ */
+export async function createReviewComment(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  b: Body,
+) {
+  const reply = count(b, "in_reply_to");
+  const comment =
+    reply === undefined ? lineCommentOf(b, "comment") : replyOf(b, reply);
+  return await commentAs(deps, owner, name, number, comment);
+}
+
+/** A reply: its body, and the comment it answers; Repo puts it on that comment's line. */
+function replyOf(b: Body, inReplyTo: number): Pulls.ReviewCommentCreate {
+  const body = text(b, "body");
+  if (body === undefined) throw invalid("body is required");
+  return { path: "", line: 1, body, inReplyTo };
+}
+
+/**
+ * `POST /repos/:owner/:repo/pulls/:number/comments/:comment_id/replies {body}`: a reply in the
+ * comment's thread. 3 calls.
+ */
+export async function createReply(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  commentId: number,
+  b: Body,
+) {
+  return await commentAs(deps, owner, name, number, replyOf(b, commentId));
+}
+
+async function commentAs(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  comment: Pulls.ReviewCommentCreate,
+) {
+  const d = await repoNamed(deps, owner, name);
+  const m = await commentOnLine(deps.collab, d.id, number, comment);
+  const names = await namesOf(deps, [], actorIds(m.author));
+  return reviewCommentShape(shapingOf(deps, d, names), m);
+}
+
+/** A queue entry as our merge queue answers it (GitHub's MergeQueueEntry, in REST). */
+function entryShape(s: Shaping, e: MergeQueue.EntryVal) {
+  return {
+    pull_number: e.number,
+    position: e.position,
+    state: e.state,
+    enqueuer: actor(s, e.enqueuer),
+    jump: e.jump,
+    enqueued_at: new Date(e.enqueuedAt).toISOString(),
+    base_ref: e.base.replace(/^refs\/heads\//, ""),
+    head_sha: e.head,
+    // The group: what will land, on its temporary branch, and what it was built on.
+    merge_group:
+      e.group === null
+        ? null
+        : {
+            head_sha: e.group.head,
+            head_ref: e.group.ref,
+            base_sha: e.group.base,
+          },
+  };
+}
+
+/**
+ * `PUT /repos/:owner/:repo/pulls/:number/queue {expected_head_oid?, jump?}`: the pull into its
+ * base's merge queue. Ours: GitHub's merge queue is GraphQL's enqueuePullRequest. 3 calls.
+ */
+export async function enqueuePull(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  b: Body,
+) {
+  const ask: MergeQueue.Enqueue = {
+    expectedHead: text(b, "expected_head_oid"),
+    jump: flag(b, "jump"),
+  };
+  const d = await repoNamed(deps, owner, name);
+  const e = await enqueue(deps.collab, d.id, number, ask);
+  const names = await namesOf(deps, [], actorIds(e.enqueuer));
+  return entryShape(shapingOf(deps, d, names), e);
+}
+
+/** `GET /repos/:owner/:repo/merge-queue?branch=`: a base's queue and its configuration. 3 calls. */
+export async function mergeQueue(
+  deps: Deps,
+  owner: string,
+  name: string,
+  branch: string,
+) {
+  if (branch === "") throw invalid("branch is required");
+  const d = await repoNamed(deps, owner, name);
+  const q = await readQueue(deps.collab, d.id, branch);
+  const names = await namesOf(
+    deps,
+    [],
+    q.entries.flatMap((e) => actorIds(e.enqueuer)),
+  );
+  const s = shapingOf(deps, d, names);
+  return {
+    branch: q.base.replace(/^refs\/heads\//, ""),
+    configuration: q.configuration,
+    entries: q.entries.map((e) => entryShape(s, e)),
+  };
+}

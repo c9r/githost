@@ -3,6 +3,7 @@
 // deliver here with an ack in the answer: `acked` lets the sender prune, `resendFrom` says where to
 // pick up after a gap. An event the Tenant can't apply (a contract bug between versions) is
 // recorded in `refused` and acked past, never retried.
+import * as ReviewsOps from "../reviews/reviews-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as FeedSql from "../feed/feed-sql.ts";
@@ -13,6 +14,7 @@ import * as RetentionOps from "../retention/retention-ops.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import type * as Tenant from "../tenant.ts";
 import * as UsageOps from "../usage/usage-ops.ts";
+import * as ViewsOps from "../views/views-ops.ts";
 import type * as Directory from "../directory/directory.ts";
 import type * as Reviews from "../reviews/reviews.ts";
 import type * as Usage from "../usage/usage.ts";
@@ -22,6 +24,7 @@ import {
   type DeliverAnswer,
   type StreamEvent,
   type StreamRef,
+  type Subject,
 } from "./ingest.ts";
 
 // ---- reading a body ----
@@ -33,6 +36,14 @@ const isObject = (v: unknown): v is Json =>
 const isInt = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v);
 const isStr = (v: unknown): v is string => typeof v === "string";
+
+/** A feed event's subject, or null where it's absent or malformed: the event stands without it. */
+function parseSubject(v: unknown): Subject | null {
+  if (typeof v !== "object" || v === null) return null;
+  const kind: unknown = Reflect.get(v, "kind");
+  const id: unknown = Reflect.get(v, "id");
+  return isStr(kind) && isStr(id) ? { kind, id } : null;
+}
 const isIntOrNull = (v: unknown): v is number | null => v === null || isInt(v);
 const isIds = (v: unknown): v is readonly number[] =>
   Array.isArray(v) && v.every(isInt);
@@ -83,6 +94,8 @@ function parseReview(v: unknown): Reviews.Entry | null {
     !isInt(v.updatedAt)
   )
     return null;
+  // `comments` and `pull` came later: an entry sent without them is still one.
+  const pull = v.kind === "pull" ? ReviewsOps.parsePull(v.pull) : null;
   return {
     repoId: v.repoId,
     number: v.number,
@@ -92,6 +105,8 @@ function parseReview(v: unknown): Reviews.Entry | null {
     authorId: v.authorId,
     involved: v.involved,
     updatedAt: v.updatedAt,
+    comments: isInt(v.comments) ? v.comments : 0,
+    pull,
   };
 }
 
@@ -214,6 +229,8 @@ function parseEvent(v: unknown): StreamEvent | null {
             kind: v.kind,
             payload: v.payload,
             involved: v.involved,
+            subject: parseSubject(v.subject),
+            title: isStr(v.title) ? v.title : null,
           }
         : null;
     case "review/upsert": {
@@ -370,6 +387,7 @@ function applyEvent(
       TenantSql.bumpEpoch(sql);
       return true;
     case "repo/removed":
+      ViewsOps.repoGone(context, e.repoId, Date.now());
       DirectorySql.removeRepo(sql, e.repoId);
       FeedSql.removeRepoEvents(sql, e.repoId);
       ReviewsSql.removeRepoReviews(sql, e.repoId);

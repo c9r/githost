@@ -12,9 +12,10 @@
 //   restore-all <dir>               a whole backup onto an instance: accounts, repositories, grants
 //   accounts <file>                 the instance's accounts only (an administrator's token)
 //   verify  <dir>                   check an export's files against its contents.json
-//   pitr <repo|account|registry> [name] --at <ISO time> | --bookmark <b>
+//   pitr <repo|account> <name> --at <ISO time> | --bookmark <b>
 //                                   point-in-time recovery of one Durable Object (Cloudflare keeps
-//                                   30 days); prints the bookmark that undoes it
+//                                   30 days); prints the bookmark that undoes it. The directory is
+//                                   D1: `wrangler d1 time-travel restore` recovers it.
 //
 // Every step is one bounded request (the charter's rule: no request's work grows with the data),
 // so a large repository is many small requests, never one large one. Node built-ins only.
@@ -487,7 +488,7 @@ export async function exportAccounts(c: Client, file: string): Promise<number> {
     }) + "\n",
   );
   let n = 0;
-  // From the Registry itself (GET /api/admin/export/accounts), not its D1 read copy.
+  // From D1's primary (GET /api/admin/export/accounts).
   for await (const page of pages<{ name: string }>(
     c,
     "/api/admin/export/accounts?limit=500",
@@ -1019,11 +1020,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     else if (
       cmd === "pitr" &&
       a !== undefined &&
-      ["repo", "account", "registry"].includes(a) &&
-      (b !== undefined || a === "registry")
+      ["repo", "account"].includes(a) &&
+      b !== undefined
     ) {
-      // pitr <repo|account|registry> [name] --at <ISO time> | --bookmark <bookmark>
-      const rest = process.argv.slice(a === "registry" ? 4 : 5);
+      // pitr <repo|account> <name> --at <ISO time> | --bookmark <bookmark>
+      const rest = process.argv.slice(5);
       const flag = (f: string) =>
         rest.indexOf(f) >= 0 ? rest[rest.indexOf(f) + 1] : undefined;
       const r = await need().json<{
@@ -1034,45 +1035,26 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       }>("POST", "/api/admin/pitr", {
         body: {
           object: a,
-          name: a === "registry" ? undefined : b,
+          name: b,
           at: flag("--at"),
           bookmark: flag("--bookmark"),
         },
       });
       log(JSON.stringify(r, null, 2));
       log(
-        `recovered ${r.object} ${r.name}. To undo: pnpm backup pitr ${a}${a === "registry" ? "" : ` ${b}`} --bookmark ${r.undo}`,
+        `recovered ${r.object} ${r.name}. To undo: pnpm backup pitr ${a} ${b} --bookmark ${r.undo}`,
       );
       if (r.missing_packs !== undefined && r.missing_packs.length > 0)
         log(
           `WARNING: ${r.missing_packs.length} packs the recovered refs need are gone from R2; restore this repository from its export instead`,
         );
-      // The Registry's D1 read copy catches up from the object's alarm: wait until it says so.
-      if (a === "registry")
-        for (let t0 = Date.now(); ;) {
-          const st = await need().json<{
-            accounts: { pruning: boolean; done_at?: number };
-          }>("POST", "/api/admin/mirror/sync");
-          const doneAt = st.accounts.done_at ?? 0;
-          if (!st.accounts.pruning && doneAt !== 0) {
-            log(
-              `the D1 read copy matches the recovered Registry (${new Date(doneAt).toISOString()})`,
-            );
-            break;
-          }
-          if (Date.now() - t0 > 30 * 60_000)
-            die(
-              "the D1 read copy is still catching up after 30 minutes; run POST /api/admin/mirror/sync to follow it",
-            );
-          await new Promise((d) => setTimeout(d, 5000));
-        }
     } else if (cmd === "verify" && a !== undefined) {
       const p = await verifyExport(resolve(a));
       log(p.length > 0 ? p.join("\n") : "whole");
       if (p.length > 0) process.exit(1);
     } else
       die(
-        "usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> | accounts <file> | verify <dir> | pitr <repo|account|registry> [name] --at <time> | --bookmark <b>",
+        "usage: backup export <owner/name> <dir> | restore <dir> <owner/name> | backup <dir> | restore-all <dir> | accounts <file> | verify <dir> | pitr <repo|account> <name> --at <time> | --bookmark <b>",
       );
   } catch (e) {
     die((e as Error).message);

@@ -238,10 +238,6 @@ Hooks are sandboxed: no network, no bindings, nothing but what the push hands th
   globals can outlive a push. Never another repository's: each one's hooks load on their own.
 - A push nothing matches runs no hook code at all and costs what it would without hooks.
 
-**On a self-hosted githost** without the Worker Loader bound (docs/selfhost/deploy.md), any push a
-program hook matches is refused, and so is a new `register.ts`; built-ins still run. A `pushed`
-hook's run records `threw`: this host runs no hooks.
-
 ## What githost records
 
 Every run, `push` or `pushed`, is witnessed by githost, not by the hook: which hook, on which push

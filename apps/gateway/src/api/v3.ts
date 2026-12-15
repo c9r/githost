@@ -11,7 +11,7 @@
 import { conditionalTag, ifNoneMatchHas, weakTag } from "./etag";
 import { type Env, publicOrigin, repoStub, accountStubByLogin } from "../env";
 import { scopedParts, USER_ENDPOINTS } from "../accounts/names";
-import type { Kind, Principal } from "../registry";
+import type { Kind, Principal } from "../directory/directory";
 import {
   parseRepo,
   type RepoName,
@@ -67,6 +67,7 @@ import { routes as muteRoutes } from "./v3-mutes";
 import { routes as runnerRoutes } from "../runners/runners-routes";
 import { routes as sessionRoutes } from "../runners/sessions-routes";
 import { routes as budgetRoutes } from "../runners/budget-routes";
+import { routes as reachRoutes } from "../runners/reach-routes";
 import { routes as rateRoutes } from "./ratelimit";
 import {
   type MeterCtx,
@@ -295,6 +296,7 @@ export const ROUTES: Route[] = [
   ...platformRoutes,
   ...sessionRoutes,
   ...budgetRoutes,
+  ...reachRoutes,
   ...accountRoutes,
   ...runnerRoutes,
   ...planRoutes,

@@ -32,6 +32,7 @@ import { isInt, isObject, isStr } from "../src/tenant/tenant-parse.ts";
 import { acting, OWNER, PERSON, T0 } from "./fixtures/collab-world.ts";
 import { repo } from "./fixtures/repo-values.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
+import { NO_RUNNER } from "./fixtures/runner-fake.ts";
 
 /** One delivery either port was sent: whose (a Tenant or an Inbox), and the batch. */
 interface Sent {
@@ -85,9 +86,11 @@ async function withRepo<T>(
         entity: repo,
         activeStream: undefined,
         ports: {
+          runner: NO_RUNNER,
           tenant: {
             role: () => Promise.reject(new Error("unused")),
             reserve: () => Promise.reject(new Error("unused")),
+            admitCi: () => Promise.resolve({ ok: true as const }),
             settle: () => Promise.reject(new Error("unused")),
             unlist: () => Promise.reject(new Error("unused")),
             teamIds: () => Promise.reject(new Error("unused")),
@@ -108,6 +111,7 @@ async function withRepo<T>(
             markDeleted: () => Promise.reject(new Error("unused")),
             release: () => Promise.reject(new Error("unused")),
             move: () => Promise.reject(new Error("unused")),
+            takenNames: () => Promise.reject(new Error("unused")),
             rename: () => Promise.resolve("renamed" as const),
             codeOwners: () => Promise.reject(new Error("unused")),
             logins: async () => new Map(),
@@ -157,7 +161,12 @@ describe("replication: recording", () => {
         0,
         parseEvent,
       );
-      return { types: pending(access), facts: events[1], review: events[3] };
+      return {
+        types: pending(access),
+        facts: events[1],
+        feed: events[2],
+        review: events[3],
+      };
     });
     expect(out.types).toEqual([
       "repo/created#1",
@@ -170,6 +179,13 @@ describe("replication: recording", () => {
       repoId: repo.repoId,
       parentId: null,
       pushedAt: null,
+    });
+    // The feed row names what it's about, with the title as it stands at the event.
+    expect(out.feed).toMatchObject({
+      type: "feed/event",
+      kind: "issues.opened",
+      subject: { kind: "issue", id: "1" },
+      title: "Broken",
     });
     expect(out.review).toMatchObject({
       type: "review/upsert",

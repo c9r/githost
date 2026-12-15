@@ -19,6 +19,8 @@ type RouteAccepts =
   | { readonly kind: "runner" }
   /** A CI job's claims from repo. */
   | { readonly kind: "job" }
+  /** A CI dispatch's claims from repo, before its runs exist. */
+  | { readonly kind: "dispatch" }
   /** A pack grant from repo (the engine's routes, and RepoService's code reads). */
   | { readonly kind: "packs" }
   /** Service claims from one of these issuers, for this purpose. */
@@ -52,6 +54,7 @@ const principal: RouteAccepts = { kind: "principal" };
 const raw: RouteAccepts = { kind: "raw" };
 const runner: RouteAccepts = { kind: "runner" };
 const job: RouteAccepts = { kind: "job" };
+const dispatch: RouteAccepts = { kind: "dispatch" };
 const packs: RouteAccepts = { kind: "packs" };
 
 /** Service claims from `iss` for `purpose`. */
@@ -88,6 +91,7 @@ export type {
 export {
   FRONTS,
   anonymous,
+  dispatch,
   job,
   maxSubrequests,
   packs,

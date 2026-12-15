@@ -17,38 +17,45 @@ import { kindOf, ms, ownersOf } from "../../../../lib/collab";
 import { waitOf } from "../../../../lib/pull-row";
 import { comparePath, pullPath, queuePath, repoIssuesPath, repoPullsPath, repoParam } from "../../../../lib/format";
 import { viewerCan } from "../../../../lib/can";
-import { recentPushes } from "../../../../lib/propose";
+import { cursorAt, cursorLinks, withCursor } from "../../../../lib/cursor-trail";
+import { gap } from "../../../../lib/gaps";
 import { flash, load } from "../../../../lib/page";
+import { onRepo, people, pullIds, pullOf } from "../../../../lib/repo/collab";
+import { repoPage } from "../../../../lib/repo/page";
+import * as PullsClient from "@githost/repo/pulls-client";
 
 const name = repoParam(Astro.params);
-const { api, me } = Astro.locals;
+const s = Astro.locals.services;
+const { me } = Astro.locals;
 const sp = Astro.url.searchParams;
 const state = sp.get("state") === "closed" ? "closed" : sp.get("state") === "all" ? "all" : "open";
-const pageNo = Math.max(1, Number(sp.get("page")) || 1);
-const data = await load(Astro, () =>
-  Promise.all([
-    api.repo(name),
-    api.pulls(name, { state, sort: "updated", page: pageNo, per_page: 25 }),
-    api.pulls(name, { state: "open", per_page: 1 }),
-    api.pulls(name, { state: "closed", per_page: 1 }),
-    // For "Compare & pull request": the viewer's recent pushes, and the branches already proposed.
-    api.refs(name),
-    api.log(name, { limit: 30 }),
-    api.pulls(name, { state: "open", sort: "updated", per_page: 100 }),
-  ]),
-);
+// The page, by repo's cursor, with the cursors of the pages before it (lib/cursor-trail.ts).
+const pageAt = cursorAt(Astro.url);
+const cursor = pageAt.cursor;
+// The repository (2), a page of its pull requests with both states' counts (1), and the people
+// they name (1): 4 subrequests, whatever the repository's size.
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
+const data = await load(Astro, async () => {
+  const page = await onRepo(s, "repo pulls", (a) => PullsClient.list(a, found.repoId, { state, sort: "updated", direction: "desc", cursor, limit: 25 }));
+  const who = await people(s, page.items.flatMap(pullIds));
+  return { page, items: page.items.map((p) => pullOf(p, who)) };
+});
 if (data instanceof Response) return data;
-const [repo, list, openP, closedP, refs, log, allOpen] = data;
+const list = data.items;
 const canOpen = viewerCan(repo, "contents:write");
-const pushes = canOpen ? recentPushes(me?.name, log, refs, allOpen.items.map((p) => p.head.ref), repo.defaultBranch) : { shown: [], more: 0 };
-const nOpen = openP.items.length ? openP.last : 0;
-const nClosed = closedP.items.length ? closedP.last : 0;
+// "Compare & pull request" offers the viewer's recent pushes, read from the ref log newest first.
+const pushes = gap("recent-pushes", { shown: [], more: 0 });
+const nOpen = data.page.counts.open;
+const nClosed = data.page.counts.closed;
 const note = flash(Astro.url);
-const at = (s: string, page?: number) => repoPullsPath(name, { state: s === "open" ? undefined : s, page });
+const at = (s: string) => repoPullsPath(name, { state: s === "open" ? undefined : s });
+const paging = cursorLinks(pageAt, data.page.next, (c, t) => withCursor(at(state), c, t));
 const canReview = viewerCan(repo, "pulls:review");
 // Branches whose merge queue has a pull request on this page in it (no extra call: the list carries
 // each one's entry), to link their queue pages from the head.
-const queued = [...new Set(list.items.filter((p) => p.merge_queue_entry).map((p) => p.base.ref))];
+const queued = [...new Set(list.filter((p) => p.merge_queue_entry).map((p) => p.base.ref))];
 const caption = `${state === "all" ? "All" : state === "open" ? "Open" : "Closed"} pull requests, most recently updated first`;
 ---
 <Layout title={`Pull requests · ${name}`} repo={{ name, tab: "pulls", detail: repo, openPulls: nOpen }}>
@@ -63,7 +70,7 @@ const caption = `${state === "all" ? "All" : state === "open" ? "Open" : "Closed
       <Blankslate level={2} icon="git-pull-request" title="No pull requests yet">
         {canOpen ? "Push a branch, then open one from it." : "No one has proposed a change here yet."}
       </Blankslate>
-    ) : <ListSheet caption={caption} empty={list.items.length === 0}>
+    ) : <ListSheet caption={caption} empty={list.length === 0}>
       <ListState slot="tabs" label="Pull request state" items={[
         { label: "Open", href: at("open"), icon: "git-pull-request", count: nOpen, current: state === "open" },
         { label: "Closed", href: at("closed"), icon: "check", count: nClosed, current: state === "closed" },
@@ -72,7 +79,7 @@ const caption = `${state === "all" ? "All" : state === "open" ? "Open" : "Closed
       <Blankslate slot="empty" level={2} icon="git-pull-request" title={state === "open" ? "No open pull requests" : "No closed pull requests"}>
         {state === "open" ? "Every pull request here is merged or closed." : "Nothing has been merged or closed yet."}
       </Blankslate>
-      {list.items.map((p) => (
+      {list.map((p) => (
         <PullRow
           number={p.number}
           href={pullPath(name, p.number)}
@@ -96,7 +103,7 @@ const caption = `${state === "all" ? "All" : state === "open" ? "Open" : "Closed
         </PullRow>
       ))}
     </ListSheet>}
-    <Pagination label="Pull request pages" newest={pageNo > 2 ? at(state) : undefined} newer={list.prev ? at(state, list.prev) : undefined} older={list.next ? at(state, list.next) : undefined} />
+    <Pagination label="Pull request pages" newest={paging.newest} newer={paging.newer} older={paging.older} />
     {canOpen && <p class="small muted agents-way">Agents open pull requests with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code> or <code>POST /pulls</code>.</p>}
   </div>
 </Layout>

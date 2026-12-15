@@ -32,13 +32,13 @@ import { ISSUERS, makeKeys } from "./keys.ts";
 import {
   LOCAL_ORIGIN,
   secretProblems,
+  subrequestLimit,
   type WorkerInstance,
   type WorkerResources,
 } from "./resources.ts";
 import {
   PENDING,
   QUEUES,
-  UNBOUNDED,
   WEB_ONLY,
   patternMatches,
   WORKERS,
@@ -139,7 +139,7 @@ function instanceFile(): string {
         })),
       },
       vars: {},
-      ...(w.role === "router" ? { host: "git.example.com" } : {}),
+      ...(w.role === "web" ? { host: "git.example.com" } : {}),
       ...(w.role === "mcp" ? { host: "mcp.example.com" } : {}),
     };
   }
@@ -285,12 +285,18 @@ for (const c of CASES) {
             : [],
           "its apex routes, on the instance's host, in production only",
         );
+        // No Worker on the platform's default: each declares its worst invocation's subrequests,
+        // a fixed number, and its built limit is that plus the margin.
         const declared = RESOURCES[spec.role](c.mode).subrequests;
         ok(
-          declared !== undefined || UNBOUNDED.has(spec.role),
-          `${spec.role} declares no subrequest bound and isn't listed UNBOUNDED`,
+          Number.isInteger(declared) && declared >= 0,
+          `${spec.role} declares no fixed subrequest bound (${String(declared)})`,
         );
-        strictEqual(b.limits.subrequests, declared, "limits.subrequests");
+        strictEqual(
+          b.limits.subrequests,
+          subrequestLimit(declared),
+          `${spec.role}: limits.subrequests is its declared bound plus the margin`,
+        );
         const crons = RESOURCES[spec.role](c.mode).crons ?? [];
         deepStrictEqual(
           b.triggers
@@ -305,7 +311,7 @@ for (const c of CASES) {
             `${spec.role}: ${k.schedule} isn't a five-field cron`,
           );
           ok(
-            declared === undefined || k.subrequests <= declared,
+            k.subrequests <= declared,
             `${spec.role}: its cron makes ${String(k.subrequests)} subrequests, over its limit of ${String(declared)}`,
           );
         }
@@ -340,6 +346,17 @@ for (const c of CASES) {
       strictEqual(cycleIn(graph)?.join(" → "), undefined);
     });
 
+    void it("each consumer's batch is within its Worker's bound", () => {
+      for (const spec of specs) {
+        const r = RESOURCES[spec.role](c.mode);
+        for (const q of r.queues.consumers)
+          ok(
+            q.maxBatchSize * q.subrequestsPerMessage <= r.subrequests,
+            `${spec.role}: a batch of ${q.queue} makes ${String(q.maxBatchSize)} × ${String(q.subrequestsPerMessage)} subrequests, over its bound of ${String(r.subrequests)}`,
+          );
+      }
+    });
+
     void it("each queue has one consumer, and only the Workers QUEUES names send to it", () => {
       const consumers = new Map<string, Role[]>();
       const producers = new Map<string, Role[]>();
@@ -368,7 +385,7 @@ for (const c of CASES) {
         ok(want !== undefined, `${q} isn't in config/workers.ts QUEUES`);
         deepStrictEqual(
           consumers.get(q) ?? [],
-          [want.consumer],
+          want.unconsumed === undefined ? [want.consumer] : [],
           `${q}'s consumer`,
         );
         deepStrictEqual(
@@ -380,6 +397,20 @@ for (const c of CASES) {
     });
   });
 }
+
+void it("lists the queues nothing consumes yet", (t) => {
+  const open = Object.entries(QUEUES).filter(
+    ([, q]) => q.unconsumed !== undefined,
+  );
+  for (const [name, q] of open)
+    t.diagnostic(
+      `${name}: unconsumed (${q.consumer}: ${String(q.unconsumed)})`,
+    );
+  ok(
+    open.every(([, q]) => q.unconsumed !== ""),
+    "an unconsumed queue says why",
+  );
+});
 
 void it("apex routes can't take web's own pages, and required secrets are declared", () => {
   for (const w of WORKERS) {
@@ -585,7 +616,7 @@ void it("an instance can't set MCP_ORIGIN for one Worker, nor leave mcp without 
 
 void it("a cycle is found, naming the Workers along it", () => {
   const g = new Map<Role, Set<Role>>([
-    ["router", new Set<Role>(["git"])],
+    ["web", new Set<Role>(["git"])],
     ["git", new Set<Role>(["repo"])],
     ["repo", new Set<Role>(["auth"])],
     ["auth", new Set<Role>(["repo"])],

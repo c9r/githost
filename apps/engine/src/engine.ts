@@ -364,10 +364,19 @@ export interface CodeProvenance {
   } | null;
   /** Absent in a stranger's answer. */
   on_behalf_of?: { login: string; id: number | null } | null;
-  /** The pushing agent's creators, nearest first, ending at a person; [] for a person or a root agent. */
-  chain: { login: string; id: number; type: string }[];
+  /**
+   * The pushing agent's creators, nearest first, ending at a person; [] for a person, a root agent
+   * or a push with no chain recorded. Null where the Repo knows them by id only (`chain_ids`):
+   * a front names them, or answers null, never a shorter list.
+   */
+  chain: { login: string; id: number; type: string }[] | null;
+  /** The chain's account ids, as the push's seal named them ([] where there's none). */
+  chain_ids: number[];
   /** `trailer`: claimed by the commit; `squash`: carried into a squash; `push`: the pusher's own. */
-  sessions: { url: string; via: "trailer" | "squash" | "push" }[];
+  sessions: {
+    url: string;
+    via: "trailer" | "squash" | "push" | "api" | "rebase";
+  }[];
   origin?: string;
 }
 
@@ -433,7 +442,10 @@ export interface CodeTreeEntry {
 export interface CodeBranches {
   /** The default branch's name (branches), or null (tags). */
   default: string | null;
+  /** Every branch or tag, counted. */
   total: number;
+  /** Past MAX_TIPS, only the first by name are ordered and paged (the Repo DO's cap). */
+  truncated?: boolean;
   page: number;
   perPage: number;
   branches: {
@@ -452,8 +464,222 @@ export interface CodeBranches {
   }[];
 }
 
+/** A commit as the record pass names it (crates/engine/src/record.rs): time in ms, its git author. */
+export interface CodeRecordCommit {
+  sha: string;
+  subject: string;
+  at: number;
+  author: { name: string; email: string };
+  merge?: boolean;
+}
+
+/** A status document as the record pass reads it: at most 16 KiB per project. */
+export interface CodeRecordDoc {
+  path: string;
+  branch: string;
+  markdown: string | null;
+  html?: string;
+  truncated: boolean;
+  too_large?: number;
+  last: CodeRecordCommit | null;
+}
+
+/** A project: a directory holding a status or plan file ("" is the root). */
+export interface CodeRecordProject {
+  path: string;
+  name: string;
+  parent: string | null;
+  status_path: string | null;
+  status_line: string | null;
+  plan: { path: string; heading: string } | null;
+  last: CodeRecordCommit | null;
+  authors: { name: string; email: string }[];
+  branch: {
+    name: string;
+    sha: string;
+    ahead: number;
+    behind: number;
+    capped: boolean;
+    ahead_capped: boolean;
+    behind_capped: boolean;
+    last: CodeRecordCommit;
+    status_line: string | null;
+  } | null;
+  activity: (CodeRecordCommit & { branch: string; project: string })[];
+  status: CodeRecordDoc | null;
+}
+
+/** Front matter as the index reads it: top-level strings and lists. */
+export type CodeRecordFront = Record<string, string | string[]>;
+
+/** One index file (record/issues.rs `file`): gone, or an issue, comment, readme, schema or decision. */
+export type CodeRecordFile =
+  | {
+      path: string;
+      project: string;
+      kind:
+        | "issue"
+        | "decision"
+        | "comment"
+        | "issue_readme"
+        | "decision_readme"
+        | "issue_schema";
+      deleted: true;
+    }
+  | {
+      path: string;
+      project: string;
+      kind:
+        | "issue"
+        | "comment"
+        | "issue_readme"
+        | "decision_readme"
+        | "issue_schema";
+      /** A comment's issue file. */
+      issue?: string;
+      title: string;
+      front: CodeRecordFront;
+      changed_keys?: string[];
+      branch?: string;
+      body: string;
+      body_truncated: boolean;
+      added_by?: CodeRecordCommit | null;
+      changed_by?: CodeRecordCommit | null;
+      diverged?: boolean;
+    }
+  | {
+      path: string;
+      project: string;
+      kind: "decision";
+      title: string;
+      front: CodeRecordFront;
+      changed_keys?: string[];
+      oid: string;
+      body: string;
+      body_truncated: boolean;
+      decided_by: CodeRecordCommit | null;
+      known: boolean;
+      feedback_added?: boolean;
+      asked_by?: CodeRecordCommit | null;
+      feedback_by?: CodeRecordCommit | null;
+      changed_by?: CodeRecordCommit | null;
+    };
+
+/** One commit in an issue file's history (record/issues.rs `history`). */
+export interface CodeRecordHistoryEntry {
+  subject: string;
+  sha: string;
+  at: number;
+  author: { name: string; email: string };
+  changed: Record<
+    string,
+    { old: string | string[] | null; new: string | string[] | null }
+  >;
+  body: boolean;
+  comments: string[];
+  created: boolean;
+}
+
+/** The index's part: a diff from the index's tip, or a page of a rebuild. */
+export type CodeRecordIssues = {
+  sig: string;
+  built_from: string;
+  sources: Record<string, string>;
+  at: number;
+  files: CodeRecordFile[];
+} & (
+  | {
+      mode: "diff";
+      history?: { entries: CodeRecordHistoryEntry[]; cut: string[] };
+    }
+  | { mode: "page"; next: string | null; truncated: boolean }
+);
+
+/** Where the pass found the projects, sent back with the next pass (opaque to the Repo). */
+export interface CodeRecordPlaces {
+  from: string;
+  sig: string;
+  projects: string[];
+  truncated: boolean;
+}
+
+/** The record pass's answer: nothing to read (no branches), or the summary and the index's part. */
+export type CodeRecordAnswer =
+  | { githost?: undefined; built_from: null; ref: string | null }
+  | {
+      githost: true;
+      config: {
+        tree: string | null;
+        parsed:
+          | { keys: Record<string, unknown>; warnings: string[] }
+          | { error: string };
+      };
+      places: CodeRecordPlaces;
+      built_from: string;
+      ref: string | null;
+      status: CodeRecordDoc | null;
+      plan: { path: string; heading: string } | null;
+      projects: CodeRecordProject[];
+      projects_truncated: boolean;
+      notes: {
+        path: string;
+        project: string | null;
+        heading: string;
+        last: CodeRecordCommit;
+      }[];
+      branches: {
+        name: string;
+        sha: string;
+        ahead: number;
+        behind: number;
+        capped: boolean;
+        ahead_capped: boolean;
+        behind_capped: boolean;
+        last: CodeRecordCommit;
+      }[];
+      branches_total: number;
+      activity: (CodeRecordCommit & { branch: string; project: string })[];
+      for_you: {
+        path: string;
+        branch: string;
+        project: string | null;
+        line: number;
+        text: string;
+        last: CodeRecordCommit | null;
+      }[];
+      issues: CodeRecordIssues | null;
+    }
+  | {
+      githost: true;
+      places: CodeRecordPlaces;
+      built_from: string;
+      issues: CodeRecordIssues | null;
+    };
+
+/** The index's ask: a rebuild, its next page, or a diff from the index's tip. */
+export type CodeRecordIssuesAsk =
+  | Record<string, never>
+  | { cursor: string }
+  | { from: string; sig: string; sources: Record<string, string> };
+
 /** Each JSON action's parameters (as a surface sends them: refs by name) and its answer. */
 export interface CodeActions {
+  /**
+   * The record pass (record.rs): projects, status, activity and the issue index's part, for these
+   * tips (at most 10,000 branches) with `head` the default branch. `summary: false` asks for the
+   * index alone (a rebuild's later pages).
+   */
+  record: {
+    params: {
+      head: string | null;
+      tips: [string, string][];
+      issues: CodeRecordIssuesAsk;
+      places: CodeRecordPlaces | null;
+      links: { blob: string; tree: string; raw: string } | null;
+      summary?: boolean;
+    };
+    answer: CodeRecordAnswer;
+  };
   /** 404 "directory not found". */
   tree: {
     params: {
@@ -495,6 +721,29 @@ export interface CodeActions {
       files: CodeDiffFile[];
       filesTruncated: boolean;
       totalFiles: number;
+    };
+  };
+  /**
+   * Changed files a page at a time (crates/engine api.rs `diff`): from merge-base(base, head) with
+   * `base` (a pull request's Files changed), else from head's first parent (a commit's). `perPage`
+   * at most 100 (0: no files, with `stats` only the sums); `stats` adds the sums over every file;
+   * `hl` each file's highlighting tokens, as compare's. 422 past the merge base's caps.
+   */
+  diff: {
+    params: {
+      head: string;
+      base?: string;
+      page?: number;
+      perPage?: number;
+      stats?: boolean;
+      hl?: boolean;
+    };
+    answer: {
+      mergeBase: string | null;
+      files: CodeDiffFile[];
+      totalFiles: number;
+      additions?: number;
+      deletions?: number;
     };
   };
   /** Commits oldest first, a page at a time; files on page 1 only. 422 CodeTimeout. */
@@ -692,6 +941,11 @@ export interface CodeActions {
       conflictCommit?: string;
       commits?: number;
       pack?: { key: string; objects: number; bytes: number };
+      /**
+       * Rebase: each commit it wrote, as [original, new], in order (a commit dropped as already
+       * applied has no pair). Empty otherwise: a merge or squash writes the one commit, `oid`.
+       */
+      rewritten: readonly (readonly [string, string])[];
     };
   };
 }

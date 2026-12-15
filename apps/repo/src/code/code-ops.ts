@@ -18,6 +18,7 @@ import { grantFor } from "../git/git-fetch.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import type { CodeFailed, RepoName } from "../packs/packs.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Engine from "../repo/engine-port.ts";
 import { matchesAny } from "../repo/patterns.ts";
@@ -46,7 +47,11 @@ const fail = (status: number, message: string): never => {
 const HEX40 = /^[0-9a-f]{40}$/;
 const ABBREVIATED = /^[0-9a-f]{7,39}$/;
 /** Every name a ref under `prefix` can have sorts before `prefix + TOP` (refs-sql's bound). */
-const ALL = Number.MAX_SAFE_INTEGER;
+/**
+ * The most branch or tag tips one page sends the engine to order by date (about 0.5 MB of body).
+ * Past it, the first by name are ordered and the answer says `truncated`, with the true total.
+ */
+const MAX_TIPS = 5000;
 /**
  * Most entries `tree` lists (#103). At the engine's 100,000 a recursive listing was 14 MB of JSON
  * and +62 MB of workerd; the UI asks for 1,000, and a whole big tree is v3 git/trees' job.
@@ -100,13 +105,9 @@ function resolveRef(
   }
   if (HEX40.test(want)) return { ref: want, oid: want };
   if (ABBREVIATED.test(want)) {
-    const hits = new Set(
-      RefsSql.selectMany(sql, { prefix: "", after: "", limit: ALL })
-        .map((x) => x.peeled ?? x.oid)
-        .filter((o) => o.startsWith(want)),
-    );
+    const hits = RefsSql.targetsWithPrefix(sql, want.toLowerCase());
     const [oid] = hits;
-    if (hits.size === 1 && oid !== undefined) return { ref: want, oid };
+    if (hits.length === 1 && oid !== undefined) return { ref: want, oid };
   }
   return undefined;
 }
@@ -190,37 +191,103 @@ function linksParam(p: Params): Record<string, string> | undefined {
 
 // --- Who pushed each commit ---
 
-/** A commit's provenance with no push record: its Agent-Session trailers, claimed by the commit. */
-function provenanceOf(sessions: readonly string[] | undefined): CodeProvenance {
+/**
+ * A commit's provenance: who first pushed it and for whom (its commit_pushes row, when githost saw
+ * the push), the session stored with it, then its Agent-Session trailers (claimed by the commit),
+ * each URL once. The chain is kept by id: it answers null with `chain_ids` for a front to name.
+ */
+function provenanceOf(
+  sessions: readonly string[] | undefined,
+  row: ProvenanceSql.CommitPush | undefined,
+): CodeProvenance {
+  const stored =
+    row?.session != null && row.sessionVia !== null
+      ? [{ url: row.session, via: row.sessionVia }]
+      : [];
+  const seen = new Set(stored.map((s) => s.url));
+  const trailers = (sessions ?? [])
+    .filter((url) => !seen.has(url))
+    .map((url) => ({ url, via: "trailer" as const }));
+  const login = row?.act.login ?? null;
+  const kind = row === undefined ? null : Acts.kindOf(row.act);
+  const owner =
+    kind === "agent" &&
+    row !== undefined &&
+    row.ownerId !== null &&
+    login !== null
+      ? { login: login.split("/")[0] ?? login, id: row.ownerId }
+      : null;
   return {
-    pushed_by: null,
-    on_behalf_of: null,
-    chain: [],
-    sessions: (sessions ?? []).map((url) => ({ url, via: "trailer" })),
+    pushed_by:
+      row === undefined || login === null
+        ? null
+        : {
+            login,
+            id: row.agentId,
+            type: kind === "agent" ? "Bot" : "User",
+            kind: Acts.kindOf(row.act),
+          },
+    on_behalf_of: owner,
+    // The chain's ids only: a front names them (GET …/provenance/{ref}), never a shorter list.
+    chain: row !== undefined && row.act.chain.length > 0 ? null : [],
+    chain_ids: row === undefined ? [] : [...row.act.chain],
+    sessions: [...stored, ...trailers],
+    ...(row?.origin != null ? { origin: row.origin } : {}),
   };
 }
 
 /** The engine's commit on the /code path: `tree` and `sessions` dropped, who pushed it joined. */
 function joinCommit<T extends CodeEngineCommit>(
   c: T,
+  rows: ReadonlyMap<string, ProvenanceSql.CommitPush>,
 ): Omit<T, "tree" | "sessions"> & CodeCommit {
   const { tree: _tree, sessions, ...rest } = c;
-  return { ...rest, pushedBy: null, provenance: provenanceOf(sessions) };
+  const row = rows.get(c.oid);
+  return {
+    ...rest,
+    pushedBy:
+      row === undefined || row.act.login === null
+        ? null
+        : { agent: row.login, at: row.at, seq: row.seq },
+    provenance: provenanceOf(sessions, row),
+  };
+}
+
+/** Commits with who pushed each: one local read over their rows. */
+function joinCommits<T extends CodeEngineCommit>(
+  call: CodeCall,
+  commits: readonly T[],
+): (Omit<T, "tree" | "sessions"> & CodeCommit)[] {
+  const rows = ProvenanceSql.selectCommitPushes(
+    call.context.sql,
+    commits.slice(0, MAX_JOIN).map((c) => c.oid),
+  );
+  return commits.map((c) => joinCommit(c, rows));
 }
 
 type BlameCommits = CodeActions["blame"]["answer"]["commits"];
 
 /** Blame's commits: provenance for the first MAX_JOIN, and no raw `sessions` on any. */
-function joinBlame(commits: Readonly<Record<string, CodeEngineCommit>>): {
+function joinBlame(
+  call: CodeCall,
+  commits: Readonly<Record<string, CodeEngineCommit>>,
+): {
   commits: BlameCommits;
   truncated: boolean;
 } {
+  const entries = Object.entries(commits);
+  const rows = ProvenanceSql.selectCommitPushes(
+    call.context.sql,
+    entries.slice(0, MAX_JOIN).map(([oid]) => oid),
+  );
   const out: BlameCommits = {};
   let n = 0;
-  for (const [oid, c] of Object.entries(commits)) {
+  for (const [oid, c] of entries) {
     const { tree: _tree, sessions, ...rest } = c;
     out[oid] =
-      n < MAX_JOIN ? { ...rest, provenance: provenanceOf(sessions) } : rest;
+      n < MAX_JOIN
+        ? { ...rest, provenance: provenanceOf(sessions, rows.get(oid)) }
+        : rest;
     n++;
   }
   return { commits: out, truncated: n > MAX_JOIN };
@@ -309,6 +376,8 @@ async function answerOf(
       return commit(call, p);
     case "compare":
       return compare(call, p);
+    case "diff":
+      return diff(call, p);
     case "blame":
       return blame(call, p);
     case "highlight":
@@ -353,7 +422,7 @@ async function log(call: CodeCall, p: Params): Answer<"log"> {
     limit: intParam(p, "limit", 50, 500),
     after: optString(p, "after") ?? null,
   });
-  return commits.map(joinCommit);
+  return joinCommits(call, commits);
 }
 
 /** A path's history, a page at a time; `next` is the engine's cursor. */
@@ -373,7 +442,7 @@ async function history(call: CodeCall, p: Params): Answer<"history"> {
     limit: intParam(p, "limit", 50, 500),
     ...(cursor !== undefined ? { cursor } : {}),
   });
-  return { ...h, commits: h.commits.map(joinCommit) };
+  return { ...h, commits: joinCommits(call, h.commits) };
 }
 
 /** A commit against its first parent; `hl` adds highlighting tokens to its files. */
@@ -384,7 +453,7 @@ async function commit(call: CodeCall, p: Params): Answer<"commit"> {
     Omit<CodeActions["commit"]["answer"], "pushedBy" | "provenance"> &
       CodeEngineCommit
   >(call, "commit", { oid, hl: optBool(p, "hl") });
-  return joinCommit(c);
+  return joinCommits(call, [c])[0] ?? fail(404, "unknown commit");
 }
 
 async function compare(call: CodeCall, p: Params): Answer<"compare"> {
@@ -413,8 +482,28 @@ async function compare(call: CodeCall, p: Params): Answer<"compare"> {
     ...cmp,
     baseRef: base.ref,
     headRef: head.ref,
-    commits: cmp.commits.map(joinCommit),
+    commits: joinCommits(call, cmp.commits),
   };
+}
+
+/**
+ * A commit's or a pull request's changed files, a page of at most 100 (the gateway's Files changed
+ * and commit pages): from merge-base(base, head) with `base`, else from head's first parent.
+ */
+async function diff(call: CodeCall, p: Params): Answer<"diff"> {
+  const head = resolve(call.context, needString(p, "head"));
+  const baseName = optString(p, "base");
+  const base =
+    baseName === undefined ? undefined : resolve(call.context, baseName);
+  return await engine<CodeActions["diff"]["answer"]>(call, "diff", {
+    head: head.oid,
+    ...(base === undefined ? {} : { base: base.oid }),
+    page: intParam(p, "page", 1, 1_000_000),
+    // 0 is meaningful here: no files, only the sums (`stats`), as a commit page asks.
+    perPage: p.perPage === 0 ? 0 : intParam(p, "perPage", 100, 100),
+    stats: optBool(p, "stats"),
+    hl: optBool(p, "hl"),
+  });
 }
 
 async function blame(call: CodeCall, p: Params): Answer<"blame"> {
@@ -429,7 +518,7 @@ async function blame(call: CodeCall, p: Params): Answer<"blame"> {
       commits: Record<string, CodeEngineCommit>;
     }
   >(call, "blame", { commit: oid, path, ranges: rangesParam(p) });
-  const joined = joinBlame(out.commits);
+  const joined = joinBlame(call, out.commits);
   return {
     ...out,
     ref,
@@ -517,19 +606,21 @@ async function branches(call: CodeCall, p: Params): Answer<"branches"> {
   const heads = RefsSql.selectMany(sql, {
     prefix: "refs/heads/",
     after: "",
-    limit: ALL,
+    limit: MAX_TIPS + 1,
   });
+  const cut = heads.length > MAX_TIPS;
   const out = await engine<EngineBranches>(call, "branches", {
     base,
     default: head,
-    tips: heads.map((r) => [r.name, r.oid]),
+    tips: heads.slice(0, MAX_TIPS).map((r) => [r.name, r.oid]),
     page,
     perPage,
   });
   const rules = ProtectionSql.list(sql).map((r) => r.pattern);
   return {
     default: head,
-    total: out.total,
+    total: cut ? RefsSql.count(sql).branches : out.total,
+    ...(cut ? { truncated: true } : {}),
     page,
     perPage,
     branches: out.branches.map((x) => ({
@@ -546,18 +637,20 @@ async function tags(call: CodeCall, p: Params): Answer<"tags"> {
   const all = RefsSql.selectMany(call.context.sql, {
     prefix: "refs/tags/",
     after: "",
-    limit: ALL,
+    limit: MAX_TIPS + 1,
   });
+  const cut = all.length > MAX_TIPS;
   const out = await engine<EngineBranches>(call, "branches", {
     base: null,
     default: null,
-    tips: all.map((r) => [r.name, r.peeled ?? r.oid]),
+    tips: all.slice(0, MAX_TIPS).map((r) => [r.name, r.peeled ?? r.oid]),
     page,
     perPage,
   });
   return {
     default: null,
-    total: out.total,
+    total: cut ? RefsSql.count(call.context.sql).tags : out.total,
+    ...(cut ? { truncated: true } : {}),
     page,
     perPage,
     branches: out.branches.map((x) => ({ ...x, protected: false })),
@@ -625,4 +718,4 @@ async function planStream(
 }
 
 export type { CodeCall };
-export { codeGrant, planStream, readAction };
+export { MAX_TIPS, codeGrant, planStream, readAction };

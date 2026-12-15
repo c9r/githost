@@ -14,8 +14,8 @@
 // Subrequests, a fixed bound: can() 1, compute ≤3, the paths' dry run ≤1, the Tenant's reserve 1, the
 // directory's logins 1, the engine's merge 1. ≤8.
 //
-// Not here yet, each plainly: push hooks (Repo has no hook registration yet; git-receive.ts skips them
-// the same way), and a rebase's rewritten commits for provenance.
+// Not here yet, plainly: push hooks (Repo has no hook registration yet; git-receive.ts skips them the
+// same way).
 import type { CodeActions } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
@@ -23,11 +23,14 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import { codeGrant } from "../code/code-ops.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import type * as Issues from "../issues/issues.ts";
+import * as JobsOps from "../packs/jobs-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
+import type * as Refs from "../refs/refs.ts";
 import { ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -38,6 +41,7 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import { computeNow } from "./merge-compute.ts";
 import * as MergeOps from "./merge-ops.ts";
 import type * as Merge from "./merge.ts";
+import { MAX_CONFLICT_PATHS } from "./merge.ts";
 
 /** Changed paths a path check reads at most; past them, a path-limited merger fails closed. */
 const PATHS_CHECKED = 10_000;
@@ -66,6 +70,10 @@ interface Made {
   readonly oid: Repo.Oid;
   readonly method: Merge.Done["method"];
   readonly pack: { readonly objects: number; readonly bytes: number } | null;
+  /** The merger's login, as the directory named it (provenance's pushed_by); null when unknown. */
+  readonly login: string | null;
+  /** A rebase's commits as [original, new], in order; empty for any other method. */
+  readonly rewritten: readonly (readonly [Repo.Oid, Repo.Oid])[];
 }
 
 function refused(
@@ -269,6 +277,8 @@ async function mergePull(
       packKey: key,
       reservation: held.reservationId,
       exp,
+      sealHash: null,
+      startedAt: now,
     });
     QueueSql.enqueue<PacksActor.ReceiveExpireMessage>(
       context.sql,
@@ -326,10 +336,17 @@ async function engineMerge(
     );
   const out = r.value;
   if (out.method === "up-to-date" || out.method === "fast-forward")
-    return { oid: out.oid, method: "fast-forward", pack: null };
+    return {
+      oid: out.oid,
+      method: "fast-forward",
+      pack: null,
+      login: logins.get(merger) ?? null,
+      rewritten: [],
+    };
   if (out.conflicts.length > 0 && out.pack === undefined)
     return refused(405, "not-mergeable", "Pull Request is not mergeable", {
-      conflicts: out.conflicts,
+      conflicts: out.conflicts.slice(0, MAX_CONFLICT_PATHS),
+      conflictCount: out.conflicts.length,
     });
   if (out.method !== req.method)
     return refused(
@@ -340,6 +357,8 @@ async function engineMerge(
   return {
     oid: out.oid,
     method: out.method,
+    login: logins.get(merger) ?? null,
+    rewritten: out.method === "rebase" ? out.rewritten : [],
     pack:
       out.pack === undefined || out.pack.objects === 0
         ? null
@@ -387,6 +406,13 @@ function apply(
     const gate = blocked(access, as, number);
     if (gate !== null) return end(gate, "gate refused");
     if (made.oid !== tip) {
+      const write: Refs.Write = {
+        by: as.acting.actor,
+        kind: as.acting.actor.ownerId === null ? "user" : "agent",
+        reason: "merge",
+        session: null,
+        chain: [],
+      };
       const [result] = RefsOps.apply(
         access,
         [
@@ -397,13 +423,7 @@ function apply(
             forced: false,
           },
         ],
-        {
-          by: as.acting.actor,
-          kind: as.acting.actor.ownerId === null ? "user" : "agent",
-          reason: "merge",
-          session: null,
-          chain: [],
-        },
+        write,
         now,
         true,
       );
@@ -411,6 +431,24 @@ function apply(
         return end(
           refused(409, "conflict", result?.reason ?? BASE_MOVED),
           "ref refused",
+        );
+      // Provenance: the commits this merge made are the merger's (pushed_by). A rebase's each carry
+      // their original's session and name it as origin; a merge or squash makes the one, the tip.
+      if (made.method === "rebase")
+        ProvenanceSql.recordRewrites(
+          sql,
+          made.rewritten,
+          { ...write, login: made.login },
+          RefsSql.lastLogSeq(sql),
+          now,
+        );
+      else if (made.method !== "fast-forward")
+        ProvenanceSql.recordCommits(
+          sql,
+          [made.oid],
+          { ...write, login: made.login },
+          RefsSql.lastLogSeq(sql),
+          now,
         );
     }
     if (made.pack === null) {
@@ -432,6 +470,7 @@ function apply(
         null,
         now,
       );
+      JobsOps.noteInsert(sql, now);
       PacksActor.enqueueSettle(context, receive, made.pack.bytes);
     }
     const merged: Pulls.Merged = {

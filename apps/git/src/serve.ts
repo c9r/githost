@@ -23,6 +23,7 @@ import {
   type Service,
 } from "./protocol.ts";
 import { WireError } from "./wire/wire.ts";
+import { ANON_PERIOD_S, CREDENTIAL_PERIOD_S } from "@githost/lib/shed";
 import type { Fetcher } from "@cloudflare/workers-types";
 
 /** RepoService calls per request at most: the first, then grant-pending's waits and grant-stale's one retry. */
@@ -57,7 +58,11 @@ export interface GitDeps {
     rid: string,
   ): Promise<string>;
   /** The per-IP limiter for what hasn't verified: false when it sheds. */
-  admitAnonymous(ip: string): Promise<boolean>;
+  admitAnonymous(ip: string | null): Promise<boolean>;
+  /** The per-IP limiter for checking a credential, apart from anonymous probes: false when it sheds. */
+  admitVerify(ip: string | null): Promise<boolean>;
+  /** A verified (seal-cached) credential's own bucket: false when it sheds. */
+  admitCredential(credential: string): Promise<boolean>;
   /** The seal cached for a credential, if still good. */
   cachedSeal(credential: string): Promise<string | undefined>;
   cacheSeal(credential: string, seal: string, exp: number): Promise<void>;
@@ -285,28 +290,42 @@ export async function serveGit(
     }
   }
 
-  // receive-pack
+  // receive-pack. A push over the request cap is refused as soon as it's known to be: at once
+  // when it declares its length, else when the count passes the cap, whatever hop reads it then.
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_PUSH_BODY) {
+    await req.body?.cancel();
+    return pushTooLarge();
+  }
+  const counted = countedBody(req);
   let push;
   try {
-    push = await readReceive(route.repo, new Framed(requestBody(req)));
+    push = await readReceive(route.repo, new Framed(counted.body));
   } catch (e) {
+    if (counted.over()) return pushTooLarge();
     if (e instanceof WireError) return text(400, `bad request: ${e.message}`);
     throw e;
   }
   const replay = new Replay(push.pack, MAX_REPLAY);
-  const answer = await withRetry(
-    async (claim) =>
-      first(
-        await deps.packs.receive(
-          { RepoService: deps.repo, claim },
-          push.head,
-          replay.stream(),
+  let answer;
+  try {
+    answer = await withRetry(
+      async (claim) =>
+        first(
+          await deps.packs.receive(
+            { RepoService: deps.repo, claim },
+            push.head,
+            replay.stream(),
+          ),
+          isReceiveLine,
         ),
-        isReceiveLine,
-      ),
-    isRefusedLine,
-    () => replay.replayable(),
-  );
+      isRefusedLine,
+      () => replay.replayable(),
+    );
+  } catch (e) {
+    if (counted.over()) return pushTooLarge();
+    throw e;
+  }
+  if (counted.over()) return pushTooLarge();
   if (isRefusedLine(answer)) return refusedResponse(answer, caller);
   return result(
     service,
@@ -331,7 +350,7 @@ async function identify(
   rid: string,
 ): Promise<Caller | Response> {
   const credential = basicCredential(req);
-  const ip = req.headers.get("cf-connecting-ip") ?? "unknown";
+  const ip = req.headers.get("cf-connecting-ip");
   // Shed with a challenge, not a 429: git asks anonymously first on every command and sends its
   // credentials only when challenged, so a 429 here would refuse authenticated git (a CI box, many
   // agents behind one address) for its probes. A client with credentials answers the challenge,
@@ -342,8 +361,10 @@ async function identify(
       : challenge();
   const cached = await deps.cachedSeal(credential);
   if (cached !== undefined)
-    return { kind: "credential", credential, seal: cached };
-  if (!(await deps.admitAnonymous(ip))) return tooMany(60);
+    return (await deps.admitCredential(credential))
+      ? { kind: "credential", credential, seal: cached }
+      : tooMany(CREDENTIAL_PERIOD_S);
+  if (!(await deps.admitVerify(ip))) return tooMany(ANON_PERIOD_S);
   const v = await deps.verify(credential, rid);
   if ("seal" in v) {
     await deps.cacheSeal(credential, v.seal, v.exp);
@@ -452,14 +473,69 @@ function isRefusedLine(v: Refused | { rest: Framed }): v is Refused {
   return "refused" in v;
 }
 
-/** The request's body, gunzipped when git compressed it. */
-function requestBody(req: Request): ReadableStream<Uint8Array> {
-  const body =
+/**
+ * The most one HTTP request may carry (Cloudflare's edge on Free and Pro zones is 100 MiB): a push
+ * past it is refused with PUSH_TOO_LARGE, everywhere, so local serve refuses what production does.
+ */
+export const MAX_PUSH_BODY = 100_000_000;
+
+/** What git shows for a push refused for its size. */
+export const PUSH_TOO_LARGE =
+  `push refused: the request body exceeds ${String(MAX_PUSH_BODY / 1e6)} MB, the most one HTTP request may carry.\n` +
+  `Push in steps of fewer commits (see docs/using/repositories.md, "Large pushes").\n`;
+
+function pushTooLarge(): Response {
+  return new Response(PUSH_TOO_LARGE, {
+    status: 413,
+    headers: { "content-type": "text/plain", ...NO_CACHE },
+  });
+}
+
+/**
+ * The request's body as sent (before any gunzip), counted: past MAX_PUSH_BODY it errors, and
+ * `over()` says so. It passes each chunk on as it comes: nothing is held.
+ */
+function countedBody(req: Request): {
+  body: ReadableStream<Uint8Array>;
+  over: () => boolean;
+} {
+  let n = 0;
+  let over = false;
+  const raw =
     req.body ?? new ReadableStream<Uint8Array>({ start: (c) => c.close() });
+  const body = raw.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, c) {
+        n += chunk.byteLength;
+        if (n > MAX_PUSH_BODY) {
+          over = true;
+          c.error(new Error(`push body over ${String(MAX_PUSH_BODY)} bytes`));
+          return;
+        }
+        c.enqueue(chunk);
+      },
+    }),
+  );
+  return { body: decoded(req, body), over: () => over };
+}
+
+/** `body`, gunzipped when git compressed it. */
+function decoded(
+  req: Request,
+  body: ReadableStream<Uint8Array>,
+): ReadableStream<Uint8Array> {
   const enc = req.headers.get("content-encoding");
   return enc === "gzip" || enc === "x-gzip"
     ? body.pipeThrough(new DecompressionStream("gzip"))
     : body;
+}
+
+/** The request's body, gunzipped when git compressed it. */
+function requestBody(req: Request): ReadableStream<Uint8Array> {
+  return decoded(
+    req,
+    req.body ?? new ReadableStream<Uint8Array>({ start: (c) => c.close() }),
+  );
 }
 
 async function readBounded(

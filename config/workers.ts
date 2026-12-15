@@ -4,13 +4,12 @@
 // every config and checks what they produced against this list; `pnpm selfhost` provisions and
 // deploys from it, leaves first. A ninth Worker is one entry.
 //
-// Node loads this module directly (configs, selfhost, the check), and the router bundles it, so it
-// holds data and types only, and imports only data (auth's route patterns).
+// Node loads this module directly (configs, selfhost, the check, serve), so it holds data and types
+// only, and imports only data (auth's route patterns).
 import { PUBLIC_PATTERNS } from "../apps/auth/src/routes.ts";
 
 /** A Worker, by the part it plays. Its deployed name is `githost-<role>`, or an instance's. */
 export type Role =
-  | "router"
   | "web"
   | "api"
   | "mcp"
@@ -43,14 +42,20 @@ export interface WorkerSpec {
   readonly defines: readonly string[];
   readonly binds: readonly Edge[];
   /**
-   * Path patterns this Worker takes on the instance's own host by Cloudflare route, ahead of the
-   * router's custom domain (system-design.md: auth's credential paths, as VizMode routes them).
-   * Each becomes the route `<host><pattern>`; a trailing `*` takes the rest, query string included.
-   * Locally the router sends the same paths here. A pattern's first segment is a reserved login,
-   * or a route could swallow a user's pages (auth's routes test holds it to RESERVED).
+   * Path patterns this Worker takes on the instance's own host by Cloudflare route, ahead of web's
+   * custom domain (system-design.md: auth's credential paths, as VizMode routes them). Each
+   * becomes the route `<host><pattern>`; a trailing `*` takes the rest, query string included.
+   * A pattern's first segment is a reserved login, or a route could swallow a user's pages
+   * (auth's routes test holds it to RESERVED).
    */
   readonly apex?: readonly string[] | undefined;
-  /** It also answers `www.<host>`, redirecting to the host in its own code (the router). */
+  /**
+   * Path patterns this Worker takes on the one local host only (serve:system, where every Worker
+   * shares 127.0.0.1:$PORT), as `apex` patterns are written: in production it has its own
+   * hostname. With `apex`, they make serve's routes (localRoutes); the rest is web's.
+   */
+  readonly local?: readonly string[] | undefined;
+  /** It holds the instance's host and also answers `www.<host>`, redirecting in its own code. */
   readonly www?: boolean | undefined;
 }
 
@@ -69,37 +74,36 @@ const edge = (
 ): Edge => ({ to, classes, mode });
 
 /**
- * The DAG (system-design.md): router → {web, git}; {web, api, mcp, git} → {auth, repo};
+ * The DAG (system-design.md, "No router Worker"): web → git; {web, api, mcp, git} → {auth, repo};
  * auth → repo; repo → {hooks, engine}; hooks and engine → nothing in the platform. api and mcp
- * also bind web for the page cache's purge. Locally, acceptance:serve has one host and port, so
- * the router also binds api and mcp, which have their own hostnames in production, and auth,
- * whose apex paths are its own routes there.
+ * also bind web for the page cache's purge. web receives the instance's host and hands git's
+ * infix paths to git unchanged; no Worker binds anything only locally.
  */
 export const WORKERS: readonly WorkerSpec[] = [
-  {
-    role: "router",
-    dir: "apps/router",
-    defines: [],
-    // The apex's custom domain is the router's, so www's is too (VizMode does it in auth).
-    www: true,
-    binds: [
-      edge("web"),
-      edge("git"),
-      edge("api", [], "local"),
-      edge("mcp", [], "local"),
-      edge("auth", [], "local"),
-    ],
-  },
   {
     role: "web",
     dir: "apps/web",
     defines: [],
-    binds: [edge("auth", ["AccountDomain"]), edge("repo", REPO_DOMAINS)],
+    // The apex's custom domain is web's (page views are most of its traffic), so www's is too.
+    www: true,
+    binds: [
+      edge("auth", ["AccountDomain"]),
+      edge("repo", REPO_DOMAINS),
+      edge("git"),
+    ],
   },
   {
     role: "api",
     dir: "apps/api",
     defines: [],
+    // api.<host> in production; the acceptance interface is the local serve's alone.
+    local: [
+      "/api",
+      "/api/*",
+      "/acceptance/agents",
+      "/acceptance/repos",
+      "/acceptance/repos/*",
+    ],
     binds: [
       edge("auth", ["AccountDomain"]),
       edge("repo", REPO_DOMAINS),
@@ -110,6 +114,8 @@ export const WORKERS: readonly WorkerSpec[] = [
     role: "mcp",
     dir: "apps/mcp",
     defines: ["SessionDomain"],
+    // mcp.<host> in production.
+    local: ["/mcp", "/.well-known/oauth-protected-resource/mcp"],
     binds: [
       edge("auth", ["AccountDomain"]),
       edge("repo", REPO_DOMAINS),
@@ -172,6 +178,9 @@ export function edgesIn(spec: WorkerSpec, mode: Mode): readonly Edge[] {
   return spec.binds.filter((e) => e.mode === undefined || e.mode === mode);
 }
 
+/** repo's queues' consumers, still to port: none has a queue() handler in apps/repo yet. */
+const PORT = "repo has no queue() handler for it yet";
+
 /**
  * Who may send to each queue, and who consumes it: the queue binding is the authority (program
  * design/secrets.md: messages between Workers go unsigned), so the check holds every Worker's
@@ -180,22 +189,39 @@ export function edgesIn(spec: WorkerSpec, mode: Mode): readonly Edge[] {
 export const QUEUES: Readonly<
   Record<
     string,
-    { readonly consumer: Role; readonly producers: readonly Role[] }
+    {
+      readonly consumer: Role;
+      readonly producers: readonly Role[];
+      /**
+       * Why its consumer has no trigger yet: the handler and its bound come with the consumer's
+       * port. Until then nothing consumes it, and check:workers lists it, so the gap shows rather
+       * than its messages piling up unseen.
+       */
+      readonly unconsumed?: string | undefined;
+    }
   >
 > = {
-  "githost-events": { consumer: "repo", producers: ["repo"] },
-  "githost-index": { consumer: "repo", producers: ["repo"] },
-  "githost-ci": { consumer: "repo", producers: ["repo"] },
-  "githost-collab": { consumer: "repo", producers: ["repo"] },
-  "githost-pushed": { consumer: "repo", producers: ["repo"] },
-  "githost-notify": { consumer: "repo", producers: ["repo"] },
-  "githost-notify-deliver": { consumer: "repo", producers: ["repo"] },
-  "githost-hooks": { consumer: "repo", producers: ["repo"] },
-  "githost-hook-deliveries": { consumer: "repo", producers: ["repo"] },
-  "githost-search": { consumer: "repo", producers: ["repo"] },
+  "githost-events": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
+  "githost-index": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
+  "githost-ci": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
+  "githost-collab": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
+  "githost-pushed": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
+  "githost-notify": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
+  "githost-notify-deliver": {
+    consumer: "repo",
+    producers: ["repo"],
+    unconsumed: PORT,
+  },
+  "githost-hooks": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
+  "githost-hook-deliveries": {
+    consumer: "repo",
+    producers: ["repo"],
+    unconsumed: PORT,
+  },
+  "githost-search": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
   "githost-pack-jobs": { consumer: "repo", producers: ["engine"] },
   // A dead-letter queue: Cloudflare sends to it, no Worker does.
-  "githost-dead": { consumer: "repo", producers: [] },
+  "githost-dead": { consumer: "repo", producers: [], unconsumed: PORT },
   // What repo tells Account (system-design.md: repo never calls auth).
   "githost-wake": { consumer: "auth", producers: ["repo"] },
   "githost-session-moved": { consumer: "auth", producers: ["repo"] },
@@ -218,22 +244,17 @@ export function patternMatches(pattern: string, path: string): boolean {
     : path === pattern;
 }
 
+/**
+ * Each Worker's routes on the one local host (serve:system), as Miniflare matches them on its
+ * entry: its apex and local patterns, on any host. web, first, takes what no route does.
+ */
+export function localRoutes(spec: WorkerSpec): string[] {
+  return [...(spec.apex ?? []), ...(spec.local ?? [])].map((p) => `*${p}`);
+}
+
 /** The Worker that takes `path` by an apex route, if any. */
 export function apexOwner(path: string): Role | undefined {
   for (const w of WORKERS)
     for (const p of w.apex ?? []) if (patternMatches(p, path)) return w.role;
   return undefined;
 }
-
-/**
- * Workers that don't declare their subrequest bound yet: each is a placeholder or a port still
- * filling in its route table. The list may only shrink; check:workers holds every other Worker's
- * built `limits.subrequests` to what its resources.ts declares.
- */
-export const UNBOUNDED: ReadonlySet<Role> = new Set<Role>([
-  "web",
-  "api",
-  "git",
-  "repo",
-  "engine",
-]);

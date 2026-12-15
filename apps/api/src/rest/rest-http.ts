@@ -1,0 +1,123 @@
+// REST v3's HTTP (program design/api.md, "GitHub's shapes, pagination and headers live only in
+// api"): a page request read from `?cursor=&per_page=`, a page answered with GitHub's Link header,
+// a repository's ETag and If-None-Match, a renamed repository's 301. @githost/rest answers values
+// and opaque cursors; only this module turns them into URLs and headers.
+import { HttpError } from "@githost/lib/http-error";
+import { MAX_LIMIT, type Page, type PageQuery } from "@githost/rest/page";
+
+/** GitHub's media type, on every answer. */
+const MEDIA_TYPE = "github.v3; format=json";
+
+function headers(extra: Record<string, string> = {}): Headers {
+  return new Headers({
+    "Content-Type": "application/json; charset=utf-8",
+    "X-GitHub-Media-Type": MEDIA_TYPE,
+    ...extra,
+  });
+}
+
+/** A JSON answer with GitHub's headers. */
+function json(
+  body: unknown,
+  status = 200,
+  extra: Record<string, string> = {},
+): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: headers(extra),
+  });
+}
+
+/**
+ * The page a request asks: `cursor` (a page's own Link gives it) and `per_page`. GitHub's `page`
+ * numbers aren't kept: every list here is keyset-paged, so a page number would mean a scan. A
+ * `page` other than 1 is refused rather than answered as the first.
+ */
+function pageQueryOf(url: URL): PageQuery {
+  const p = url.searchParams;
+  const page = p.get("page");
+  if (page !== null && page !== "1")
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: "page numbers aren't supported: follow the Link header's next",
+    });
+  const perPage = p.get("per_page");
+  const limit = perPage === null ? undefined : Number(perPage);
+  if (limit !== undefined && !Number.isInteger(limit))
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: "per_page must be a whole number",
+    });
+  const cursor = p.get("cursor") ?? undefined;
+  // GitHub answers a larger per_page with its most, 100, rather than refusing it.
+  return {
+    cursor,
+    limit: limit === undefined ? undefined : Math.min(limit, MAX_LIMIT),
+  };
+}
+
+/** The URL of the page after this one: the request's own, its cursor replaced. */
+function nextUrl(origin: string, url: URL, next: string): string {
+  const u = new URL(url.pathname + url.search, origin);
+  u.searchParams.delete("page");
+  u.searchParams.set("cursor", next);
+  return u.toString();
+}
+
+/** A page as GitHub answers a list: the items, and `Link: <…>; rel="next"` unless it's the last. */
+function pageResponse<T>(origin: string, url: URL, page: Page<T>): Response {
+  return json(
+    page.items,
+    200,
+    page.next === null
+      ? {}
+      : { Link: "<" + nextUrl(origin, url, page.next) + '>; rel="next"' },
+  );
+}
+
+/** A strong ETag for a version, as GitHub quotes it. */
+const etagOf = (version: string): string => '"' + version + '"';
+
+/** Whether If-None-Match names this ETag (or `*`). */
+function notModified(request: Request, etag: string): boolean {
+  const asked = request.headers.get("if-none-match");
+  if (asked === null) return false;
+  return asked
+    .split(",")
+    .map((t) => t.trim().replace(/^W\//, ""))
+    .some((t) => t === "*" || t === etag);
+}
+
+/** A cached representation still current: 304, no body. */
+function notModifiedResponse(etag: string): Response {
+  return new Response(null, {
+    status: 304,
+    headers: { ETag: etag, "X-GitHub-Media-Type": MEDIA_TYPE },
+  });
+}
+
+/** A renamed or moved repository, as GitHub answers it: 301 to its id's URL. */
+function movedResponse(url: string): Response {
+  return json(
+    {
+      message: "Moved Permanently",
+      url,
+      documentation_url:
+        "https://docs.github.com/rest/guides/best-practices-for-using-the-rest-api#follow-redirects",
+    },
+    301,
+    { Location: url },
+  );
+}
+
+export {
+  etagOf,
+  json,
+  movedResponse,
+  notModified,
+  notModifiedResponse,
+  pageQueryOf,
+  pageResponse,
+};

@@ -4,6 +4,7 @@
 // role signature and the Tenant's epoch, which key the merge's page cache.
 
 import type * as Directory from "../directory/directory.ts";
+import type * as Ingest from "../ingest/ingest.ts";
 import type * as Reviews from "../reviews/reviews.ts";
 
 /** An event as a feed shows it. */
@@ -14,9 +15,14 @@ interface FeedItem {
   readonly actorId: number | null;
   readonly kind: string;
   readonly payload: Readonly<Record<string, unknown>>;
+  /** What the event is about (an issue's or a pull request's number, a ref's name); null before it was kept. */
+  readonly subject: Ingest.Subject | null;
+  /** An issue's or a pull request's title at the event; null for any other subject. */
+  readonly title: string | null;
 }
 
-type PullKind = "repos" | "reviews" | "events";
+/** `recent`: repositories by last update, newest first (a reader's recent repositories). */
+type PullKind = "repos" | "recent" | "reviews" | "events" | "search";
 
 interface PullQuery {
   readonly kind: PullKind;
@@ -27,6 +33,19 @@ interface PullQuery {
   readonly filter: Reviews.Query["filter"] | null;
   /** Reviews only (null otherwise, and then "open"): which state. */
   readonly state: Reviews.Query["state"] | null;
+  /**
+   * Events only: the tail. Non-null reads the events after this seq, oldest first, instead of a
+   * page newest first; `cursor` is then unused.
+   */
+  readonly after: number | null;
+  /** Search: the words a repository's name contains; reviews: the words every title holds; null otherwise. */
+  readonly q: string | null;
+  /** Reviews only (null otherwise, and then both): issues or pull requests. */
+  readonly reviewKind: Reviews.Entry["kind"] | null;
+  /** Events and reviews (null otherwise, and then all): one repository's. */
+  readonly repoId: number | null;
+  /** Events only (null otherwise, and then all): one actor's. */
+  readonly actorId: number | null;
 }
 
 /**
@@ -41,9 +60,14 @@ const MAX_PULL_SCAN = 2000;
 
 interface PullAnswer {
   readonly repos?: readonly Directory.RepoEntry[] | undefined;
-  readonly reviews?: readonly Reviews.Entry[] | undefined;
+  readonly reviews?: readonly Reviews.Listed[] | undefined;
   readonly events?: readonly FeedItem[] | undefined;
   readonly cursor: string | null;
+  /**
+   * Events only: the seq a tail resumes after. A page gives the feed's newest; a tail, the last row
+   * it scanned (its `cursor` is non-null only when it stopped with more to read).
+   */
+  readonly head?: number | undefined;
   /** The reader's role signature in this Tenant, as the rule computed it now; NO_SIG: never cache. */
   readonly sig: string;
   readonly epoch: number;
@@ -62,6 +86,8 @@ interface EventsQuery {
   readonly limit: number;
   /** One actor's events (an agent's page); null: all. */
   readonly actorId: number | null;
+  /** One repository's events; null: all. */
+  readonly repoId: number | null;
 }
 
 interface EventsAnswer {
@@ -74,7 +100,11 @@ interface AgentStats {
   readonly agentId: number;
   /** Counted to at most 1,000: a busier agent reads 1000. */
   readonly events: number;
+  /** Its latest event in the feed's window, and its latest push. */
   readonly lastAt: number | null;
+  readonly lastPushAt: number | null;
+  /** The repositories here it holds a grant on, directly or through a team. */
+  readonly repos: number;
 }
 
 interface AgentsAnswer {

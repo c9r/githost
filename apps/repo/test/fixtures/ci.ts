@@ -149,9 +149,27 @@ const CI_FIXTURES = {
     caller: { kind: "anonymous" },
     body: null,
     status: 200,
-    answer: { oid: HEAD, version: "1", state: "success", statuses: [deploy] },
-    match: ["oid", "state"],
+    answer: {
+      oid: HEAD,
+      version: "1",
+      state: "success",
+      statuses: [deploy],
+      totalCount: 1,
+    },
+    match: ["oid", "state", "totalCount"],
   } satisfies Fixture<null, Ci.CombinedStatus>,
+  anyoneReadsCommitStates: {
+    name: "anyone reads the rolled-up state of a page of commits",
+    method: "GET",
+    route: "/ci/states",
+    path: "/ci/states?oids=" + HEAD,
+    object: personRepo,
+    caller: { kind: "anonymous" },
+    body: null,
+    status: 200,
+    answer: [{ oid: HEAD, state: "success" }],
+    match: [],
+  } satisfies Fixture<null, Ci.CommitState[]>,
 };
 
 export { CI_FIXTURES };
