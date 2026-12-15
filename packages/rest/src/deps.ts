@@ -7,6 +7,7 @@ import type { AccountAccess } from "@githost/auth/client";
 import type { Reads } from "@githost/directory/read";
 import type { DomainAccess as InboxAccess } from "@githost/repo/inbox";
 import type { CollabAccess } from "@githost/repo/issues-client";
+import type { SurfaceAccess as CodeAccess } from "@githost/repo/packs";
 import type { Access as ReadsAccess } from "@githost/repo/reads";
 import type { Ref as RepoRef, View as RepoView } from "@githost/repo/repo";
 import type { DomainAccess as TenantAccess } from "@githost/repo/tenant";
@@ -40,6 +41,12 @@ export interface Deps {
   readonly repo: RepoPort;
   /** Repo objects (issues, pull requests), with the caller's principal seal for repo. */
   readonly collab: CollabAccess;
+  /**
+   * repo's code reads (RepoService `/code/:action`, one subrequest each) on a `code` service claim
+   * on the caller's seal: built when a function first asks, so a request that reads no code signs
+   * no claim for it.
+   */
+  readonly code: () => Promise<CodeAccess>;
   /** Inbox objects (repo), with the caller's principal seal for repo: only the caller's own is called. */
   readonly inbox: InboxAccess;
   readonly viewer: Viewer | undefined;
