@@ -7,6 +7,7 @@ import migration0001 from "../../migrations/record/0001-record.sql";
 import migration0002 from "../../migrations/record/0002-board.sql";
 import migration0003 from "../../migrations/record/0003-noted.sql";
 import migration0004 from "../../migrations/record/0004-reach.sql";
+import migration0005 from "../../migrations/record/0005-board-index.sql";
 import * as Record_ from "./record.ts";
 
 const migrations: readonly Migration[] = [
@@ -14,6 +15,7 @@ const migrations: readonly Migration[] = [
   { aspect: "record", version: 2, name: "board", sql: migration0002 },
   { aspect: "record", version: 3, name: "noted", sql: migration0003 },
   { aspect: "record", version: 4, name: "reach", sql: migration0004 },
+  { aspect: "record", version: 5, name: "board-index", sql: migration0005 },
 ];
 
 /** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
