@@ -5,6 +5,11 @@
 export interface Agent {
   name: string;
   token: string;
+  /**
+   * Its login as the host names it (GraphQL's viewer): the name on main's gateway,
+   * `acceptance-agents/<name>` on the split system, where an agent's login names its holder.
+   */
+  login: string;
 }
 
 /** One call gh made, from its GH_DEBUG=api trace. */
