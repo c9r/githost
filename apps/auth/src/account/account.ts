@@ -75,8 +75,16 @@ type AccountCreateBody =
   | {
       readonly accountId: number;
       readonly login: string;
-      readonly type: "User" | "Organization";
+      readonly type: "User";
       readonly name: string;
+    }
+  | {
+      readonly accountId: number;
+      readonly login: string;
+      readonly type: "Organization";
+      readonly name: string;
+      /** The person creating it, who becomes its owner as its Tenant is constructed. */
+      readonly firstOwner: number;
     }
   | {
       readonly accountId: number;
