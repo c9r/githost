@@ -4,6 +4,7 @@
 import type { ReachMark } from "./reach";
 import type { Kind, Me, RepoDetail } from "./api";
 import type { TimelineWindow } from "./timeline";
+import { agentShown } from "./format";
 
 export interface User {
   login: string;
@@ -12,6 +13,13 @@ export interface User {
   /** A Bot's owner, whom it acts for; older rows have none, and type null where it wasn't kept. */
   agent_owner?: AgentOwner | null;
 }
+/**
+ * Someone as a sentence names them: an agent by its own name ("builder-1"), where the page has said
+ * whom it acts for (design-head); anyone else by their login.
+ */
+export const sentenceName = (u: User): string =>
+  agentShown(u.login, u.agent_owner?.login ?? undefined);
+
 /** `agent_owner`: a person, an organization, or (later) another agent. */
 export interface AgentOwner {
   login: string;
