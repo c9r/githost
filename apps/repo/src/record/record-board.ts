@@ -941,7 +941,7 @@ function similar(
 
 /** The issue files in one state, within the board's capped read: their paths and projects. */
 const COLUMN_ISSUES =
-  "SELECT path, project FROM (SELECT path, project, " +
+  "SELECT path, project, branch FROM (SELECT path, project, branch, " +
   "CAST(COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS TEXT) AS raw " +
   BOARD_RANGE +
   " ORDER BY path LIMIT ?) WHERE raw = ? ORDER BY path";
@@ -959,6 +959,8 @@ function columnIssues(
   readonly issues: readonly {
     readonly path: string;
     readonly project: string;
+    /** Null on the default branch; else the branch the index found it on. */
+    readonly branch: string | null;
   }[];
   readonly truncated: boolean;
 } {
@@ -972,7 +974,7 @@ function columnIssues(
   ];
   const k = pathOf(keyOr(key, "state"));
   const issues = sql
-    .exec<{ path: string; project: string }>(
+    .exec<{ path: string; project: string; branch: string | null }>(
       COLUMN_ISSUES,
       k,
       k,
