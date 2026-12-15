@@ -20,7 +20,7 @@ const here = runnersPath(o.login);
 let formError: string | null = null;
 let created: { runner: Runner; token: string } | null = null;
 if (Astro.request.method === "POST") {
-  const r = await runnersPost(services, o, here, await Astro.request.formData());
+  const r = await runnersPost(services, { ...o, type: "Organization" }, here, await Astro.request.formData());
   if ("redirect" in r) return Astro.redirect(r.redirect, 303);
   if ("formError" in r) formError = r.formError;
   else created = { runner: r.created, token: r.token };

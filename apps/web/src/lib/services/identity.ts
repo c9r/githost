@@ -113,11 +113,16 @@ export async function chargeAddress(
   return ok;
 }
 
-/** The meter a page's verify charges: a page view on the `web` bucket for a GET or HEAD, nothing else. */
-export function pageMeter(method: string): Rate.Meter | null {
+/**
+ * The meter a page's verify charges: a page view on the `web` bucket for a GET or HEAD; any other
+ * method is a form's write, charged as an API client's write is (one unit of `core`, and the
+ * secondary write limit), as main charged the web UI's writes (H4 3). Past either, verify answers
+ * no seal and the page is 429.
+ */
+export function pageMeter(method: string): Rate.Meter {
   return method === "GET" || method === "HEAD"
     ? { resource: "web", cost: 1, write: false, conditional: false }
-    : null;
+    : { resource: "core", cost: 1, write: true, conditional: false };
 }
 
 function viewerOf(v: Credential.Verified): Viewer {

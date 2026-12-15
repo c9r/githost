@@ -2503,9 +2503,9 @@ export class RepoDomain {
       const closed = all.filter((f) => f.state === "done");
       const open = all.filter((f) => f.state !== "done");
       return json({
-        items: [...(is === "closed" ? closed : is === "open" ? open : all)].sort(
-          (a, b) => a.path.localeCompare(b.path),
-        ),
+        items: [
+          ...(is === "closed" ? closed : is === "open" ? open : all),
+        ].sort((a, b) => a.path.localeCompare(b.path)),
         next: null,
         counts: { open: open.length, closed: closed.length },
       });
@@ -3003,7 +3003,10 @@ export class RepoDomain {
     ) {
       const b: unknown = await request.json();
       const asked =
-        typeof b === "object" && b !== null && "comments" in b && Array.isArray(b.comments)
+        typeof b === "object" &&
+        b !== null &&
+        "comments" in b &&
+        Array.isArray(b.comments)
           ? b.comments.filter((x): x is number => typeof x === "number")
           : [];
       return json({ sha: oid(0x5a), applied: asked, revision: 2 }, 201);
@@ -4372,8 +4375,25 @@ export class InboxDomain {
               updatedAt: now - 40 * 60 * 1000,
             },
           },
+          // Asked in hopper's diary, which ada no longer reads: the Inbox still holds it.
+          {
+            repoId: 9,
+            path: "decisions/secret.md",
+            v: 1,
+            open: true,
+            askedAt: now - 30 * 60 * 1000,
+            card: {
+              kind: "file",
+              title: "Diary: the secret plan",
+              project: "diary",
+              options: ["Yes", "No"],
+              recommend: null,
+              askedBy: { accountId: null, name: "Hopper" },
+              updatedAt: now - 30 * 60 * 1000,
+            },
+          },
         ],
-        total: 4,
+        total: 5,
       });
     if (path === "/messages") return json({ messageId: "m2" });
     if (
@@ -4408,7 +4428,39 @@ export class RunnerQueueDomain {
               name: "rack",
             }
           : null;
-    if (own === null || request.method !== "GET" || url.pathname !== "/")
+    const key = `${request.method} ${url.pathname}`;
+    // A runner registered here (desk, r9) gets its queue constructed, as repo's POST / does.
+    if (key === "POST /" && this.name === "rr9") {
+      const def = (await request.json()) as Record<string, unknown>;
+      if (def.runnerId !== "r9" || def.ownerType !== "User")
+        return json({ type: "validation", message: "bad def" }, 422);
+      return json(
+        {
+          ...def,
+          createdAt: now,
+          revokedAt: null,
+          seenAt: null,
+          diskFree: null,
+        },
+        201,
+      );
+    }
+    // The owner sizes its queue and revokes it (a removed runner takes nothing more).
+    if (own !== null && key === "PUT /capacity") {
+      const b = (await request.json()) as { capacity: number };
+      return json({
+        ...own,
+        kind: "local",
+        capacity: b.capacity,
+        createdAt: now - 900 * H,
+        revokedAt: null,
+        seenAt: now - H,
+        diskFree: 120e9,
+      });
+    }
+    if (own !== null && key === "POST /revoke")
+      return new Response(null, { status: 204 });
+    if (own === null || key !== "GET /")
       return json({ type: "not-found", message: "Not Found" }, 404);
     return json({
       runner: {

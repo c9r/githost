@@ -18,7 +18,7 @@ const o = await readOrg(services, org);
 if (o === null || o.viewerRole !== "owner") return Astro.rewrite("/404");
 const here = runnersPath(o.login, id);
 if (Astro.request.method === "POST") {
-  const r = await runnersPost(services, o, runnersPath(o.login), await Astro.request.formData());
+  const r = await runnersPost(services, { ...o, type: "Organization" }, runnersPath(o.login), await Astro.request.formData());
   if ("redirect" in r) return Astro.redirect(r.redirect, 303);
 }
 let runner;

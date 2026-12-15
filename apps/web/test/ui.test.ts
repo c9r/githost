@@ -372,8 +372,11 @@ void describe("server rendering", () => {
     });
     const html = await res.text();
     // identify, the unread count; the merged reviews and events, the feed marker, the decisions
-    // asked; their people and repositories; the conflicting pull request's merge box.
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "9");
+    // asked; their people and repositories, and which of the decisions' the viewer reads; the
+    // conflicting pull request's merge box.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "10");
+    // A decision asked in a repository the viewer no longer reads (hopper's diary) isn't shown.
+    assert.doesNotMatch(html, /the secret plan/);
     const section = (id: string) =>
       html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
     // Approved by the viewer at its current head, clean: theirs to merge, not to review again.
@@ -672,6 +675,13 @@ void describe("server rendering", () => {
         "not a signed image URL",
       );
     }
+  });
+
+  void test("a stranger's sign-in page is charged to their address, as its sign-in info is a read", async () => {
+    const res = await fetch(`${base}/signin`);
+    assert.equal(res.status, 200);
+    // The address's page-view limit (AnonLimiter) and auth's sign-in info.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "2");
   });
 
   void test("a bad token is refused, a good one sets an HttpOnly session cookie", async () => {
@@ -1150,7 +1160,9 @@ void describe("server rendering", () => {
         )
       ).text();
     const said = (page: string): string =>
-      /Nothing matches[\s\S]{0,300}?<\/p>/.exec(page)?.[0].replace(/hopper\/\w+/g, "x") ?? "";
+      /Nothing matches[\s\S]{0,300}?<\/p>/
+        .exec(page)?.[0]
+        .replace(/hopper\/\w+/g, "x") ?? "";
     const hidden = await repoQ("hopper/diary", true);
     const missing = await repoQ("hopper/nowhere", true);
     assert.match(hidden, /Nothing matches[\s\S]{0,200}?repo:hopper\/diary/);
@@ -1158,7 +1170,10 @@ void describe("server rendering", () => {
     for (const repo of ["hopper/diary", "hopper/nowhere"])
       assert.doesNotMatch(await repoQ(repo, false), /Nothing matches/);
     // One the viewer reads is searched.
-    assert.doesNotMatch(await repoQ("acceptance/atlas", true), /Nothing matches/);
+    assert.doesNotMatch(
+      await repoQ("acceptance/atlas", true),
+      /Nothing matches/,
+    );
   });
 
   void test("a repository's Issues and Pull requests search its titles, the tab deciding which", async () => {
@@ -1846,7 +1861,10 @@ void describe("server rendering", () => {
     assert.match(open, /href="\/acceptance\/atlas\/issues\/5"/);
     // atlas keeps a record: its open issue files join the issues, each linked to its file, and
     // both states count them; the closed one is listed with the closed issues.
-    assert.match(open, /href="\/acceptance\/atlas\/issues\/issues\/csv\/quoting\.md"[^>]*>Quote-aware fields</);
+    assert.match(
+      open,
+      /href="\/acceptance\/atlas\/issues\/issues\/csv\/quoting\.md"[^>]*>Quote-aware fields</,
+    );
     assert.match(open, /Backslash escapes/);
     assert.doesNotMatch(open, /Skip a BOM/);
     assert.doesNotMatch(open, /href="\/acceptance\/atlas\/issues\/4"/);
@@ -2356,7 +2374,10 @@ void describe("server rendering", () => {
     assert.match(form, /name="assignee" value="ada\/builder-1"/);
     assert.doesNotMatch(form, /id="assignees_text"/);
     // The title's hint asks the page's own read of repo's similar issue files.
-    assert.match(form, /endpoint&quot;:\[0,&quot;\/acceptance\/atlas\/similar&quot;\]/);
+    assert.match(
+      form,
+      /endpoint&quot;:\[0,&quot;\/acceptance\/atlas\/similar&quot;\]/,
+    );
     const like = await fetch(
       `${base}/acceptance/atlas/similar?similar=${encodeURIComponent("Quote aware fields")}`,
       { headers: { cookie: `githost_session=${SESSION}` } },
@@ -2364,7 +2385,11 @@ void describe("server rendering", () => {
     assert.equal(like.status, 200);
     assert.deepEqual(await like.json(), {
       similar: [
-        { path: "issues/csv/quoting.md", title: "Quote-aware fields", project: "csv" },
+        {
+          path: "issues/csv/quoting.md",
+          title: "Quote-aware fields",
+          project: "csv",
+        },
       ],
     });
     // Filed: one commit through repo, then the file's page.
@@ -2590,6 +2615,21 @@ void describe("server rendering", () => {
     });
     assert.equal(made.status, 200);
     assert.match(await made.text(), /ghn_shownonce/);
+    // identify, the unread count, auth's register, and its queue constructed (the stand-in refuses
+    // a wrong owner or id).
+    assert.equal(made.headers.get("x-githost-web-subrequests"), "6");
+    // A new capacity is the queue's too, so lowering it bites.
+    const sized = await post("/settings/runners/r1", {
+      action: "capacity",
+      id: "r1",
+      capacity: "2",
+    });
+    assert.equal(sized.status, 303);
+    assert.match(
+      sized.headers.get("location") ?? "",
+      /done=laptop\+runs\+up\+to\+2/,
+    );
+    assert.equal(sized.headers.get("x-githost-web-subrequests"), "4");
     const removed = await post("/settings/runners/r1", {
       action: "remove",
       id: "r1",
@@ -2600,6 +2640,8 @@ void describe("server rendering", () => {
       removed.headers.get("location") ?? "",
       /done=laptop\+is\+removed/,
     );
+    // Removed at the Account, and its queue revoked: it takes nothing more.
+    assert.equal(removed.headers.get("x-githost-web-subrequests"), "4");
   });
 
   void test("the agents pages read and write the owner's agents on auth, and show a new token once", async () => {

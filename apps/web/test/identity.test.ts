@@ -121,10 +121,17 @@ void test("a session: one verify at its account, for repo and auth, charging a p
   });
   assert.deepEqual(w.charged, []);
   assert.deepEqual(w.spent, ["auth verify"]);
-  // A form's POST charges no page view.
-  const post = world(() => Response.json(sessionAnswer(false)));
-  await identify(page(session, undefined, "POST"), post.deps);
-  assert.equal((post.verifies[0]!.body as { meter: unknown }).meter, null);
+  // A form's POST is a write: no page view, but a unit of core and the secondary write limit, as
+  // an API client's write.
+  for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+    const post = world(() => Response.json(sessionAnswer(false)));
+    await identify(page(session, undefined, method), post.deps);
+    assert.deepEqual(
+      (post.verifies[0]!.body as { meter: unknown }).meter,
+      { resource: "core", cost: 1, write: true, conditional: false },
+      method,
+    );
+  }
 });
 
 void test("the administrator hint shows; an agent is an agent", async () => {
