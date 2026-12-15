@@ -40,7 +40,6 @@ const CEILING: readonly string[] = [
   "milestone-search",
   "pull-suggestions",
   "pending-comments",
-  "pull-overlaps",
   "queue-pulls",
   "ci-log-download",
   "ci-run-actor",

@@ -1367,6 +1367,34 @@ export class RepoDomain {
         },
         201,
       );
+    // The other work changing a pull's files: builder-1's docs branch and an unowned push share
+    // src/parse.ts, and more than repo reads do.
+    if (url.pathname === "/overlaps" && url.searchParams.has("pull"))
+      return json({
+        groups: [
+          {
+            ref: "refs/heads/agents/builder-1/quote-docs",
+            branch: "agents/builder-1/quote-docs",
+            pull: null,
+            agentId: BUILDER,
+            ownerId: ADA,
+            pushedAt: now - 3 * H,
+            paths: ["src/parse.ts"],
+          },
+          // A push by no account here (a deploy key, say): the row says "Someone".
+          {
+            ref: "refs/heads/vendor-sync",
+            branch: "vendor-sync",
+            pull: null,
+            agentId: null,
+            ownerId: null,
+            pushedAt: now - 5 * H,
+            paths: ["src/parse.ts", "src/fields.ts"],
+          },
+        ],
+        // More shared rows than repo reads: the row ends "and others".
+        more: true,
+      });
     // A line comment posted on a pull: comment 72, unless it was read at a head that has moved (409).
     if (
       request.method === "POST" &&
@@ -1474,6 +1502,7 @@ export class RepoDomain {
                 },
               ],
               more: false,
+              replies: 1,
             },
           ],
           next: null,
@@ -1526,6 +1555,8 @@ export class RepoDomain {
               comments: [line],
               // More than the page read's 10: /threads holds it whole.
               more: true,
+              // ada's reply, past the page read's.
+              replies: 1,
             },
           ],
           next: null,
