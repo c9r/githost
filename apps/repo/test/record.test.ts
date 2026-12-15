@@ -666,6 +666,129 @@ describe("record: whom a diff tells", () => {
     ]);
   });
 
+  it("tells whoever assigned an assignee before the filer, each confirmer once; a close nobody holds its filer; a reopen its assignees (collab-lead's rules)", async () => {
+    const D = "d".repeat(40);
+    const E = "e".repeat(40);
+    const out = await withCollab(async (plain) => {
+      const ALICE = "7+alice@noreply.127.0.0.1";
+      const DAVE = "13+dave@noreply.127.0.0.1";
+      const ERIN = "14+erin@noreply.127.0.0.1";
+      // Each filed by Alice (7) at B; at C, a commit Alice wrote and Bob (11) pushed assigns them.
+      const file = (
+        path: string,
+        state: string,
+        assignees: string[],
+        sha: string,
+        author: string,
+      ): CodeRecordFile =>
+        issue(path, {
+          front: { state, assignees },
+          ...(sha === B ? { added_by: commit(B, SECOND, ALICE) } : {}),
+          changed_by: commit(sha, SECOND, author),
+        });
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(
+              B,
+              index(
+                B,
+                [
+                  file("issues/wrap.md", "todo", [], B, ALICE),
+                  file("issues/solo.md", "todo", [], B, ALICE),
+                  file("issues/pair.md", "todo", [], B, ALICE),
+                ],
+                "diff",
+              ),
+            ),
+            full(
+              C,
+              index(
+                C,
+                [
+                  file("issues/wrap.md", "todo", ["dave"], C, ALICE),
+                  file("issues/pair.md", "todo", ["dave", "carol"], C, ALICE),
+                ],
+                "diff",
+              ),
+            ),
+            // Dave closes all three.
+            full(
+              D,
+              index(
+                D,
+                [
+                  file("issues/wrap.md", "done", ["dave"], D, DAVE),
+                  file("issues/solo.md", "done", [], D, DAVE),
+                  file("issues/pair.md", "done", ["dave", "carol"], D, DAVE),
+                ],
+                "diff",
+              ),
+            ),
+            // Erin reopens wrap.
+            full(
+              E,
+              index(
+                E,
+                [file("issues/wrap.md", "todo", ["dave"], E, ERIN)],
+                "diff",
+              ),
+            ),
+          ],
+          [],
+        ),
+        directory,
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      await RecordOps.compute(access, T0 + 1);
+      ProvenanceSql.recordCommits(
+        access.context.sql,
+        [C],
+        {
+          act: actOf(11),
+          reason: "push",
+          session: null,
+          chain: [],
+        },
+        1,
+        T0,
+      );
+      for (let i = 2; i < 5; i += 1) await RecordOps.compute(access, T0 + i);
+      return access.context.sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
+        )
+        .toArray()
+        .map((r) => JSON.parse(r.payload) as { path: string; tell: unknown })
+        .map((p) => [p.path, p.tell]);
+    });
+    expect(out.slice(-4)).toEqual([
+      // Bob assigned Dave: Bob confirms, not Alice who filed it.
+      ["issues/wrap.md", [{ accountId: 11, reason: "goal_closed" }]],
+      // Nobody held it: its filer hears it.
+      ["issues/solo.md", [{ accountId: 7, reason: "goal_closed" }]],
+      // Bob confirms both Dave and Carol: told once. (Carol hears `next`: pair left todo's top.)
+      [
+        "issues/pair.md",
+        [
+          { accountId: 11, reason: "goal_closed" },
+          { accountId: 12, reason: "next" },
+        ],
+      ],
+      // Erin's reopen: Bob, who assigned the work, and Dave, who has it back.
+      [
+        "issues/wrap.md",
+        [
+          { accountId: 11, reason: "state_change" },
+          { accountId: 13, reason: "state_change" },
+        ],
+      ],
+    ]);
+  });
+
   it("tells whom an issue file newly names (an edit only whom it adds), its new assignees, and a comment's issue's people", async () => {
     const out = await withCollab(async (plain) => {
       const wrap = (body: string, at: number, sha: string): CodeRecordFile =>
@@ -3122,5 +3245,46 @@ describe("record: what web's board reads of a card's family and the page (web-co
     expect(cards(out.app)["app/issues/c.md"]?.schema).toBeNull();
     expect(out.app.description).toBeNull();
     expect(out.app.columnsEditable).toBe(false);
+  });
+});
+
+describe("record: an issue's comment count (web-collab's issue-comment-total)", () => {
+  it("counts every comment past the page, and a short thread by its page", async () => {
+    const out = await withCollab(async (plain) => {
+      const comment = (issuePath: string, n: number): CodeRecordFile =>
+        issue(
+          issuePath.replace(/\.md$/, "") +
+            "/2026-12-15-" +
+            String(n).padStart(3, "0") +
+            ".md",
+          { kind: "comment", issue: issuePath, title: "", front: {} },
+        );
+      const files = [
+        issue("issues/long.md", { title: "Long" }),
+        issue("issues/short.md", { title: "Short" }),
+        ...Array.from({ length: Record_.PAGE_COMMENTS + 3 }, (_, i) =>
+          comment("issues/long.md", i),
+        ),
+        comment("issues/short.md", 1),
+        comment("issues/short.md", 2),
+      ];
+      const access = withEngine(
+        plain,
+        scripted([full(A, index(A, files))], []),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      const read = (path: string) => {
+        const c = RecordOps.conversation(access, path, "admin");
+        return [c.comments.length, c.commentsMore, c.commentsTotal];
+      };
+      return { long: read("issues/long.md"), short: read("issues/short.md") };
+    });
+    expect(out.long).toEqual([
+      Record_.PAGE_COMMENTS,
+      true,
+      Record_.PAGE_COMMENTS + 3,
+    ]);
+    expect(out.short).toEqual([2, false, 2]);
   });
 });
