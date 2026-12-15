@@ -73,12 +73,17 @@ pub enum Outcome {
         commits: usize,
         rewritten: Vec<(ObjectId, ObjectId)>,
     },
-    /// Unresolved paths; for rebase, the head-side commit whose replay conflicted.
+    /// Unresolved paths, the first MAX_CONFLICT_PATHS in order, and how many there are; for
+    /// rebase, the head-side commit whose replay conflicted.
     Conflict {
         paths: Vec<String>,
+        total: usize,
         commit: Option<ObjectId>,
     },
 }
+
+/// Most conflicting paths an outcome names; `total` counts them all.
+pub const MAX_CONFLICT_PATHS: usize = 100;
 
 /// Most commits a rebase replays in one request.
 pub const REBASE_LIMIT: usize = 5_000;
@@ -204,8 +209,10 @@ fn conflict(g: &gix::Repository, ours: ObjectId, theirs: ObjectId) -> Res<Outcom
         labels(),
         opts.with_allow_missing_merge_base(true),
     )?;
+    let (paths, total) = paths(&out.tree_merge);
     Ok(Outcome::Conflict {
-        paths: paths(&out.tree_merge),
+        paths,
+        total,
         commit: None,
     })
 }
@@ -222,7 +229,8 @@ fn how() -> gix::merge::tree::TreatAsUnresolved {
     gix::merge::tree::TreatAsUnresolved::git()
 }
 
-fn paths(t: &gix::merge::tree::Outcome<'_>) -> Vec<String> {
+/// The unresolved paths, sorted: the first MAX_CONFLICT_PATHS, and how many.
+fn paths(t: &gix::merge::tree::Outcome<'_>) -> (Vec<String>, usize) {
     let mut p: Vec<String> = t
         .conflicts
         .iter()
@@ -231,7 +239,9 @@ fn paths(t: &gix::merge::tree::Outcome<'_>) -> Vec<String> {
         .collect();
     p.sort();
     p.dedup();
-    p
+    let total = p.len();
+    p.truncate(MAX_CONFLICT_PATHS);
+    (p, total)
 }
 
 fn signature(w: &Who, now: i64) -> gix::actor::Signature {
@@ -352,8 +362,10 @@ fn rebase(g: &gix::Repository, ours: ObjectId, theirs: ObjectId, o: &Opts) -> Re
             let opts = g.tree_merge_options()?;
             let mut out = g.merge_trees(base, tip_tree, tree, labels(), opts)?;
             if out.has_unresolved_conflicts(how()) {
+                let (paths, total) = paths(&out);
                 return Ok(Outcome::Conflict {
-                    paths: paths(&out),
+                    paths,
+                    total,
                     commit: Some(id),
                 });
             }
@@ -496,6 +508,37 @@ pub(crate) mod tests {
         (r, main, topic)
     }
 
+    #[test]
+    fn a_conflict_names_its_first_paths_and_counts_them_all() {
+        let n = MAX_CONFLICT_PATHS + 5;
+        let name = |i: usize| format!("f{i:03}.txt");
+        let r = Repo::new("many-conflicts");
+        for i in 1..n {
+            r.write(&name(i), "1\n2\n3\n");
+        }
+        r.commit(&name(0), "1\n2\n3\n", "base");
+        r.git(&["checkout", "-q", "-b", "topic"]);
+        for i in 1..n {
+            r.write(&name(i), "1\nTOPIC\n3\n");
+        }
+        let topic = r.commit(&name(0), "1\nTOPIC\n3\n", "topic");
+        r.git(&["checkout", "-q", "main"]);
+        for i in 1..n {
+            r.write(&name(i), "1\nMAIN\n3\n");
+        }
+        let main = r.commit(&name(0), "1\nMAIN\n3\n", "main");
+        let g = r.open();
+        for m in [Method::Merge, Method::Rebase] {
+            match run(&g, main, topic, &opts(m)).unwrap() {
+                Outcome::Conflict { paths, total, .. } => {
+                    assert_eq!(total, n, "{m:?}");
+                    assert_eq!(paths, (0..MAX_CONFLICT_PATHS).map(name).collect::<Vec<_>>(), "{m:?}");
+                }
+                o => panic!("{m:?}: expected a conflict, got {o:?}"),
+            }
+        }
+    }
+
     fn created(o: Outcome) -> (ObjectId, usize) {
         match o {
             Outcome::Created {
@@ -629,6 +672,7 @@ pub(crate) mod tests {
                 run(&g, main, topic, &opts(m)).unwrap(),
                 Outcome::Conflict {
                     paths: vec!["a.txt".into()],
+                    total: 1,
                     commit: None
                 },
                 "{m:?}"
@@ -638,6 +682,7 @@ pub(crate) mod tests {
             run(&g, main, topic, &opts(Method::Rebase)).unwrap(),
             Outcome::Conflict {
                 paths: vec!["a.txt".into()],
+                total: 1,
                 commit: Some(topic)
             }
         );

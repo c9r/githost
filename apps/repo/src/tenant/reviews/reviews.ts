@@ -19,6 +19,33 @@ interface ReviewPull {
   readonly additions: number;
   readonly deletions: number;
   readonly changedFiles: number;
+  /** The pull's current revision: a verdict given at it is current. */
+  readonly revision: number;
+  /**
+   * The reviewers' latest verdicts that changed most recently, at most MAX_VERDICTS: the Tenant
+   * keeps each by (pull, reviewer), so one that changed earlier is already held.
+   */
+  readonly verdicts: readonly ReviewVerdict[];
+}
+
+/** The most reviewers' verdicts one entry carries. */
+const MAX_VERDICTS = 30;
+
+/** A reviewer's latest verdict on a pull request. */
+interface ReviewVerdict {
+  readonly accountId: number;
+  readonly state: "approved" | "changes_requested" | "dismissed";
+  /** The revision it was given at. */
+  readonly revision: number;
+}
+
+/** A pull request as a reader lists it: their own verdict, not everyone's. */
+interface ReviewListedPull extends Omit<ReviewPull, "verdicts"> {
+  /** The reader's latest verdict, and whether it was given at the current revision; null for none. */
+  readonly myVerdict: {
+    readonly state: ReviewVerdict["state"];
+    readonly current: boolean;
+  } | null;
 }
 
 interface ReviewEntry {
@@ -37,9 +64,15 @@ interface ReviewEntry {
   readonly pull: ReviewPull | null;
 }
 
-/** An entry as a reader lists it: with the reader's role on its repository (null signed out). */
-interface ReviewListed extends ReviewEntry {
+/**
+ * An entry as a reader lists it: with the reader's role on its repository (null signed out), and of
+ * a pull request's verdicts only the reader's own.
+ */
+interface ReviewListed extends Omit<ReviewEntry, "pull"> {
+  readonly pull: ReviewListedPull | null;
   readonly role: Reach.Role | null;
+  /** A pull request's wait: since when it has waited on whom it waits on; null for an issue. */
+  readonly waitingSince: number | null;
 }
 
 interface ReviewsQuery {
@@ -49,6 +82,13 @@ interface ReviewsQuery {
   readonly repoId: number | null;
   /** Issues or pull requests only; null: both. */
   readonly kind: ReviewEntry["kind"] | null;
+  /** Words every title must hold (issue and pull request search); null or blank: no search. */
+  readonly q: string | null;
+  /**
+   * Newest update first (absent: the default), or the longest waiting first: open pull requests
+   * only, by since when each has waited on whom it waits on.
+   */
+  readonly sort?: "updated" | "waiting";
   readonly cursor: string | null;
   readonly limit: number;
 }
@@ -62,6 +102,9 @@ export type {
   ReviewsAnswer,
   ReviewEntry as Entry,
   ReviewListed as Listed,
+  ReviewListedPull as ListedPull,
   ReviewPull as Pull,
+  ReviewVerdict as Verdict,
   ReviewsQuery as Query,
 };
+export { MAX_VERDICTS };

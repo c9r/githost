@@ -23,6 +23,19 @@ const CASES: readonly Case[] = [
     call: (a) => RefsClient.logBefore(a, R, { limit: 1 }),
   },
   {
+    f: F.webListsOneRefsKeptTips,
+    call: (a) =>
+      RefsClient.listKept(a, R, { ref: "refs/heads/topic", limit: 30 }),
+  },
+  {
+    f: F.webListsDeletedBranches,
+    call: (a) => RefsClient.listDeleted(a, R, { limit: 30 }),
+  },
+  {
+    f: F.aWriterRestoresABranch,
+    call: (a) => RefsClient.restoreKept(a, R, 3, {}),
+  },
+  {
     f: F.anyoneReadsAPublicRepository,
     call: (a) => RepoClient.get(a, R),
   },

@@ -1,0 +1,175 @@
+// The shared conversation forms' writes (lib/collab-forms.ts IssueWrites) on repo's issues client,
+// with the viewer's seal. A write resolves the people it names (assignees, a body's @mentions) to
+// account ids in one directory batch, then makes one call to repo: at most 2 subrequests for each
+// write. Close or reopen with a comment makes two writes, so 4. A body's mentions are capped by
+// rest's candidates (MAX_MENTIONS, MAX_SLASHED), and assignees at repo's 10, so a lookup never
+// passes the directory's MAX_LOOKUP.
+
+import { gap } from "../gaps";
+import { candidates } from "@githost/rest/bodies";
+import { HttpError } from "@githost/lib/http-error";
+import * as IssuesClient from "@githost/repo/issues-client";
+import type * as Issues from "@githost/repo/issues";
+import type { IssueUpdate, IssueWrites, ReactTarget } from "../collab-forms";
+import type { Services } from "../services/request";
+import { accountIds, onRepo } from "./collab";
+
+/** Repo's cap on one issue's assignees (GitHub's). */
+const MAX_ASSIGNEES = 10;
+
+const refused = (message: string): HttpError =>
+  new HttpError({ status: 422, type: "contract", message });
+
+/** Logins nobody goes by, in words: an agent's is its owner's and its own (`ada/builder-1`). */
+function noOne(logins: readonly string[]): string {
+  const bare = logins.some((l) => !l.includes("/"));
+  return `No one goes by ${logins.join(", ")}${bare ? ". Name an agent as owner/name, as on its page" : ""}`;
+}
+
+/** A positive integer from a form's id, or a 422. */
+function idOf(raw: string, what: string): number {
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n <= 0) throw refused(`Unknown ${what}.`);
+  return n;
+}
+
+export function repoIssueWrites(
+  s: Services,
+  repo: { readonly repoId: number; readonly full: string },
+  number: number,
+): IssueWrites {
+  // The ids a body mentions: none asked when it names no one.
+  const mentions = async (text: string): Promise<number[]> => {
+    const logins = candidates(text, repo.full).logins;
+    if (logins.length === 0) return [];
+    return [...(await accountIds(s, logins)).values()];
+  };
+  return {
+    async comment(body, reach) {
+      // Until repo's comments carry it, how a mentioned agent hears one is runner's default.
+      gap("comment-reach", reach);
+      const ids = await mentions(body);
+      const c = await onRepo(s, "repo comment", (a) =>
+        IssuesClient.commentOn(a, repo.repoId, number, {
+          body,
+          mentions: ids,
+        }),
+      );
+      return { id: c.commentId };
+    },
+    async update(u: IssueUpdate) {
+      // Each person once, then the cap.
+      const logins = [
+        ...new Map(
+          (u.assignees ?? []).map((l) => [l.toLowerCase(), l]),
+        ).values(),
+      ];
+      if (logins.length > MAX_ASSIGNEES)
+        throw refused(`At most ${MAX_ASSIGNEES} people can be assigned`);
+      const named =
+        u.body === undefined ? [] : candidates(u.body, repo.full).logins;
+      const asked = [...new Set([...logins, ...named])];
+      const ids =
+        asked.length === 0
+          ? new Map<string, number>()
+          : await accountIds(s, asked);
+      const missing = logins.filter((l) => !ids.has(l.toLowerCase()));
+      if (missing.length > 0) throw refused(noOne(missing));
+      const mentioned = named.flatMap((l) => ids.get(l.toLowerCase()) ?? []);
+      const patch: Issues.Patch & IssuesClient.Mentions = {
+        ...(u.title === undefined ? {} : { title: u.title }),
+        ...(u.body === undefined ? {} : { body: u.body, mentions: mentioned }),
+        ...(u.state === undefined ? {} : { state: u.state }),
+        ...(u.state_reason === undefined
+          ? {}
+          : { stateReason: u.state_reason }),
+        ...(u.labels === undefined ? {} : { labels: u.labels }),
+        ...(u.assignees === undefined
+          ? {}
+          : {
+              assignees: logins.flatMap((l) => ids.get(l.toLowerCase()) ?? []),
+            }),
+        ...(u.milestone === undefined ? {} : { milestone: u.milestone }),
+      };
+      await onRepo(s, "repo issue edit", (a) =>
+        IssuesClient.edit(a, repo.repoId, number, patch),
+      );
+    },
+    async changeComment(entry, markdown) {
+      const id = idOf(entry, "comment");
+      if (markdown === null) {
+        await onRepo(s, "repo comment delete", (a) =>
+          IssuesClient.deleteComment(a, repo.repoId, id),
+        );
+        return;
+      }
+      const ids = await mentions(markdown);
+      await onRepo(s, "repo comment edit", (a) =>
+        IssuesClient.editComment(a, repo.repoId, id, {
+          body: markdown,
+          mentions: ids,
+        }),
+      );
+    },
+    async react(target: ReactTarget, content) {
+      if ("reviewComment" in target)
+        throw refused("Reactions on line comments are the pull request page's");
+      const [subject, id] =
+        "comment" in target
+          ? (["issue-comment", idOf(target.comment, "comment")] as const)
+          : (["issue", idOf(target.issue, "issue")] as const);
+      await onRepo(s, "repo react", (a) =>
+        IssuesClient.react(a, repo.repoId, subject, id, content),
+      );
+    },
+  };
+}
+
+/** A new database issue as the New issue form makes it: people by login, labels by name. */
+export interface IssueOpening {
+  readonly title: string;
+  readonly body: string;
+  readonly labels: readonly string[];
+  readonly assignees: readonly string[];
+  readonly milestone: number | undefined;
+}
+
+/**
+ * Open a database issue (POST /issues): the assignees' logins and the body's @mentions as ids in
+ * one directory batch, then one call. Its number. Repo drops labels, assignees and a milestone for
+ * someone who may not triage, as GitHub does.
+ */
+export async function openIssue(
+  s: Services,
+  repo: { readonly repoId: number; readonly full: string },
+  o: IssueOpening,
+): Promise<number> {
+  // Ticked and typed alike: each person once, then the cap.
+  const assignees = [
+    ...new Map(o.assignees.map((l) => [l.toLowerCase(), l])).values(),
+  ];
+  if (assignees.length > MAX_ASSIGNEES)
+    throw refused(`At most ${MAX_ASSIGNEES} people can be assigned`);
+  const mentioned = candidates(o.body, repo.full).logins;
+  const asked = [...new Set([...assignees, ...mentioned])];
+  const ids =
+    asked.length === 0 ? new Map<string, number>() : await accountIds(s, asked);
+  const missing = assignees.filter((l) => !ids.has(l.toLowerCase()));
+  if (missing.length > 0) throw refused(noOne(missing));
+  const create: Issues.Create & IssuesClient.Mentions = {
+    title: o.title,
+    body: o.body,
+    mentions: mentioned.flatMap((l) => ids.get(l.toLowerCase()) ?? []),
+    ...(o.labels.length > 0 ? { labels: o.labels } : {}),
+    ...(assignees.length > 0
+      ? {
+          assignees: assignees.flatMap((l) => ids.get(l.toLowerCase()) ?? []),
+        }
+      : {}),
+    ...(o.milestone === undefined ? {} : { milestone: o.milestone }),
+  };
+  const i = await onRepo(s, "repo issue open", (a) =>
+    IssuesClient.open(a, repo.repoId, create),
+  );
+  return i.number;
+}

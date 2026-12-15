@@ -9,12 +9,15 @@ import Icon from "../../../../components/Icon.astro";
 import Layout from "../../../../layouts/Layout.astro";
 import { bodyOf, commitPath, pullPath, short, subject, treePath, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
+import { repoPage } from "../../../../lib/repo/page";
 import { gap } from "../../../../lib/gaps";
 import { commitPulls } from "../../../../lib/repo/read";
 import { pageParam, withParam, type MoreWindow } from "../../../../lib/paging";
 
 const name = repoParam(Astro.params);
 const oid = Astro.params.oid!;
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
 const code = await Astro.locals.services.code();
 // The commit, its checks beside it, and the pull request it landed (three calls; the last two may
 // fail alone: no checks, or no link, shown then). Past 100 check runs, the checks are a window
@@ -36,7 +39,7 @@ const mergedIn = pulls.find((p) => p.merged)?.number;
 const pusher = c.provenance?.pushed_by?.login ?? c.pushedBy?.agent;
 const pushedByOther = pusher !== undefined && pusher !== c.author.name;
 ---
-<Layout title={`${subject(c.message)} · ${short(c.oid)}`} repo={{ name, tab: "code", code: "commits" }}>
+<Layout title={`${subject(c.message)} · ${short(c.oid)}`} repo={{ name, tab: "code", code: "commits", detail: found.detail, openPulls: found.openPulls }}>
   <div class="stack-lg">
     <header class="ch">
       <h1 class="ch-title">{subject(c.message) || "(no message)"}</h1>

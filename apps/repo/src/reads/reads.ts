@@ -26,6 +26,8 @@ const MAX_WAIT_S = 25;
 const PROBE_EVERY_S = 8;
 
 interface ReposQuery {
+  /** By name (absent: the default), or by last update, newest first: a reader's recent repositories. */
+  readonly sort?: "name" | "updated";
   readonly cursor: string | null;
   /** 1–100. */
   readonly limit: number;
@@ -34,6 +36,11 @@ interface ReposQuery {
 interface ReposAnswer {
   readonly repos: readonly Directory.RepoEntry[];
   readonly cursor: string | null;
+  /**
+   * Sources the read left out: past its 16 (the reader's home first), their items aren't here.
+   * Absent when every source was read.
+   */
+  readonly omitted?: number;
 }
 
 interface ReviewsQuery {
@@ -41,6 +48,12 @@ interface ReviewsQuery {
   readonly state: Reviews.Query["state"];
   /** Issues or pull requests only; null: both. */
   readonly kind: Reviews.Query["kind"];
+  /** Words every title must hold (issue and pull request search); null: no search. */
+  readonly q?: string | null;
+  /** One repository's; null: every source's. */
+  readonly repoId: number | null;
+  /** Newest update first (absent: the default), or open pull requests the longest waiting first. */
+  readonly sort?: "updated" | "waiting";
   readonly cursor: string | null;
   readonly limit: number;
 }
@@ -48,6 +61,11 @@ interface ReviewsQuery {
 interface ReviewsAnswer {
   readonly reviews: readonly Reviews.Listed[];
   readonly cursor: string | null;
+  /**
+   * Sources the read left out: past its 16 (the reader's home first), their items aren't here.
+   * Absent when every source was read.
+   */
+  readonly omitted?: number;
 }
 
 /**
@@ -80,6 +98,11 @@ interface EventsAnswer {
    * past what it answered. Null when a source didn't answer, so the reader asks again.
    */
   readonly tail: string | null;
+  /**
+   * Sources the read left out: past its 16 (the reader's home first), their items aren't here.
+   * Absent when every source was read.
+   */
+  readonly omitted?: number;
 }
 
 interface SearchQuery {
@@ -91,6 +114,11 @@ interface SearchQuery {
 interface SearchAnswer {
   readonly repos: readonly Directory.RepoEntry[];
   readonly cursor: string | null;
+  /**
+   * Sources the read left out: past its 16 (the reader's home first), their items aren't here.
+   * Absent when every source was read.
+   */
+  readonly omitted?: number;
 }
 
 /** `GET /reads/assignable`: a repository's assignee picker, by login prefix. */
@@ -131,11 +159,11 @@ interface SourcesBody {
   /** Reviews only (null otherwise): whose, and which state. */
   readonly filter: Reviews.Query["filter"] | null;
   readonly state: Reviews.Query["state"] | null;
-  /** Search only (null otherwise): the words a repository's name contains. */
+  /** Search: the words a repository's name contains; reviews: the words every title holds; null otherwise. */
   readonly q: string | null;
   /** Reviews only (null otherwise, and then both): issues or pull requests. */
   readonly reviewKind: Reviews.Query["kind"];
-  /** Events only (null otherwise, and then all): one repository's, one actor's. */
+  /** Events and reviews (null otherwise, and then all): one repository's. Events only: one actor's. */
   readonly repoId: number | null;
   readonly actorId: number | null;
   /** ≤ 16; past MAX_CHILD_SOURCES the child splits. */

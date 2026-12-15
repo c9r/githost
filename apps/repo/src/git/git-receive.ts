@@ -7,7 +7,8 @@
 //   and its expiry, in one transaction), and grant the engine the push. ≤ 2 subrequests: the
 //   Tenant's role (once, however many refs) and the reservation.
 // - commit: in one transactionSync, with no call: the receive taken (gone or past `exp`: the
-//   client is told to push again), the engine's answer checked (packs it relied on still live,
+//   client is told to push again), the engine's answer checked (packs it relied on still live, or
+//   merged into a live repack,
 //   branches at commits, protection's force and merge rules, path grants), the refs applied per
 //   ref (or all, atomic) with their compare-and-swap, the pack recorded, `refs.pushed` events, and
 //   the usage settle enqueued. A push that applied nothing leaves its pack to collection.
@@ -34,11 +35,14 @@ import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as Protection from "../protection/protection.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
-import { can, subjectOf } from "../repo/can.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
+import { recordedSession } from "../provenance/session.ts";
+import { can, decidingClaims, subjectOf } from "../repo/can.ts";
 import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
-import * as RepoSql from "../repo/repo-sql.ts";
 import type * as Refs from "../refs/refs.ts";
+import * as PullsOps from "../pulls/pulls-ops.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import { ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -61,6 +65,7 @@ const REVIEWS_NOT_YET =
   "refs/for/* reviews aren't served by this host yet; push a branch and open a pull request";
 
 const PUSH_AGAIN = "push again";
+const HEADS = "refs/heads/";
 
 /** The Tenant's role, asked once per request however many refs can() checks. */
 function roleOnce(access: Repo.ContextAccess): Repo.ContextAccess {
@@ -170,6 +175,8 @@ async function startReceive(
       packKey: key,
       reservation: held.reservationId,
       exp,
+      sealHash: access.sealHash ?? null,
+      startedAt: now,
     });
     QueueSql.enqueue<PacksActor.ReceiveExpireMessage>(
       context.sql,
@@ -262,9 +269,14 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
       return end("engine class too small", PUSH_AGAIN, o.error);
     if (o.error !== null)
       return end("unpack failed", "unpacker error", o.error);
+    // A pack a repack merged since is gone, but every object it held is in the repack's output
+    // (packs-sql.ts `merged`), so what the engine checked against it stands: background
+    // maintenance never refuses a push. Only a pack gone otherwise (or merged twice over during
+    // this push) asks the client to push again.
     const packs = PacksSql.select(sql);
     const live = new Set(packs.map((p) => p.key));
-    if (!o.used.every((k) => live.has(k)))
+    const merged = new Set(packs.flatMap((p) => p.merged ?? []));
+    if (!o.used.every((k) => live.has(k) || merged.has(k)))
       return end(
         "packs rewritten during the push",
         "githost: the repository was repacked during this push; push again",
@@ -303,28 +315,39 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
     if (going.length === 0 || (req.atomic && refusals.length > 0))
       return end("push refused", "atomic push failed", "ok", refusals);
 
+    const claims = decidingClaims(access.claims);
+    const session = recordedSession(
+      context.env.PUBLIC_ORIGIN,
+      req.session,
+      subject.login,
+      claims !== undefined && "session" in claims ? claims.session : null,
+    );
     const actor: Repo.Actor | null =
       subject.accountId === null
         ? null
         : { accountId: subject.accountId, ownerId: subject.ownerId };
-    const results = RefsOps.apply(
-      access,
-      going,
-      {
-        by: actor,
-        kind: subject.kind === "agent" ? "agent" : "user",
-        reason: "push",
-        session: null,
-        chain: subject.chain,
-        login: subject.login,
-      },
-      now,
-      req.atomic,
-    );
+    const write: Refs.Write = {
+      by: actor,
+      kind: subject.kind === "agent" ? "agent" : "user",
+      reason: "push",
+      session,
+      chain: subject.chain,
+      login: subject.login,
+    };
+    const results = RefsOps.apply(access, going, write, now, req.atomic);
     const applied = going.filter((_, i) => results[i]?.ok === true);
-    // pushed_at first, so the recorders' facts carry it; each update then goes through the one
-    // recorder, which feeds the payer's Tenant (the push feed and `pushed` order) and notify.
-    if (applied.length > 0) RepoSql.setPushedAt(sql, now);
+    // Provenance: the pack's commits are this push's (pushed_by), each first one kept, in the
+    // transaction that moved the refs naming them. A push that moved nothing attributes nothing.
+    if (applied.length > 0)
+      ProvenanceSql.recordCommits(
+        sql,
+        o.commits,
+        write,
+        RefsSql.lastLogSeq(sql),
+        now,
+      );
+    // Each update goes through the one recorder, which feeds the payer's Tenant (the push feed) and
+    // notify; RefsOps.apply set pushed_at and sent the repository's facts.
     const act = ActsSql.put(sql, write.act);
     for (const u of applied)
       RecordEvent.event(
@@ -338,10 +361,31 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
             old: u.old,
             new: u.new,
             forced: u.forced ?? null,
+            session,
           },
         },
         now,
       );
+    // Pulls' provenance: the open pulls a pushed branch heads keep the push's session option and
+    // its pack's trailer sessions, as the pusher's (a few pulls per branch, local rows).
+    const urls = [...(session === null ? [] : [session]), ...o.sessions];
+    if (actor !== null && urls.length > 0)
+      for (const u of applied)
+        if (u.name.startsWith(HEADS) && u.new !== ZERO_OID)
+          ProvenanceSql.addPullSessions(
+            sql,
+            PullsSql.selectOpenPullsWithHead(
+              sql,
+              context.entity.repoId,
+              u.name.slice(HEADS.length),
+              // Every one: opening or reopening a pull refuses a branch's MAX_TRACKING + 1st open
+              // pull (pulls-ops.ts), so a branch never heads more than this reads.
+              PullsOps.MAX_TRACKING,
+            ),
+            urls,
+            actor.accountId,
+            now,
+          );
     if (applied.length > 0 && o.stored) {
       PacksSql.insert(
         sql,
@@ -377,4 +421,7 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
   });
 }
 
-export { commitReceive, startReceive };
+/** The receive a commit is for (RepoService sets it): lets the commit present its start's claim. */
+const RECEIVE_HEADER = "x-githost-receive";
+
+export { commitReceive, RECEIVE_HEADER, startReceive };

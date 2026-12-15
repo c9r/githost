@@ -4,6 +4,7 @@
 // assembles a role by hand.
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
+import type * as Refs from "../refs/refs.ts";
 import type { Answer as CanAnswer } from "./can.ts";
 import type * as Repo from "./repo.ts";
 
@@ -65,4 +66,27 @@ function readerOf(
   return answer.subject.accountId === null ? null : actingOf(access, answer);
 }
 
-export { actingOf, readerOf, relationOf };
+/**
+ * The Acting for a ref write's author: who a push moved a pull's head as. can() let them write the
+ * ref, so they're the owner or a collaborator. Null for a write by githost itself.
+ */
+function pusherOf(
+  access: Repo.ContextAccess,
+  write: Pick<Refs.Write, "act">,
+): Issues.Acting | null {
+  const actor = Acts.actorOf(write.act);
+  if (actor === null) return null;
+  return {
+    [judged]: true,
+    actor,
+    act: write.act,
+    role: write.act.role,
+    relation:
+      actor.accountId === access.context.entity.ownerId
+        ? "owner"
+        : "collaborator",
+    chain: write.chain,
+  };
+}
+
+export { actingOf, pusherOf, readerOf, relationOf };

@@ -235,6 +235,7 @@ const treeNear = {
     accountId: ACCOUNTS.agent,
     creatorId: ACCOUNTS.person,
     chain: [ACCOUNTS.person],
+    ownerId: ACCOUNTS.person,
     retiredAt: null,
     cascade: null,
     stopped: null,
@@ -251,7 +252,7 @@ const treeNear = {
     narrowed: [],
     narrowedMore: false,
   },
-  match: ["accountId", "creatorId", "chain", "grant", "narrowed"],
+  match: ["accountId", "creatorId", "chain", "ownerId", "grant", "narrowed"],
 } satisfies Fixture<null, Agents.Tree>;
 
 const treeFar = {
@@ -267,11 +268,12 @@ const treeFar = {
     accountId: ACCOUNTS.agent,
     creatorId: ACCOUNTS.person,
     chain: [ACCOUNTS.person],
+    ownerId: ACCOUNTS.person,
     retiredAt: null,
     cascade: null,
     stopped: null,
   },
-  match: ["accountId", "creatorId", "chain", "grant", "narrowed"],
+  match: ["accountId", "creatorId", "chain", "ownerId", "grant", "narrowed"],
 } satisfies Fixture<null, Agents.Tree>;
 
 const AGENTS_FIXTURES = {

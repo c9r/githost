@@ -11,6 +11,8 @@ type PullMergeMethod = "merge" | "squash" | "rebase";
 
 /** The most reviewers and teams one request names (GitHub's cap), so a request stays bounded. */
 const MAX_REVIEWERS = 15;
+/** The most reviewers and teams one pull request has requested at a time, so every read of them is bounded. */
+const MAX_REQUESTED = 100;
 /** The most line comments one review submits at once. */
 const MAX_REVIEW_COMMENTS = 100;
 
@@ -113,8 +115,18 @@ interface PullStored extends PullDef, Repo.Versioned {
   readonly deletions: number;
   readonly changedFiles: number;
   readonly reviewComments: number;
-  /** Read by GET /pulls/:n only (null in lists). */
+  /** 1 at opening, one more each time the head moves ("revision N"). */
+  readonly revision: number;
+  /** Read by GET /pulls/:n only (null in lists): the newest 20 (provenance-sql.ts MAX_PULL_SESSIONS). */
   readonly sessions: readonly PullSession[] | null;
+  /** How many sessions the pull has been given, all told, beside `sessions`; null in lists. */
+  readonly sessionsTotal: number | null;
+}
+
+/** A pull as GET /pulls lists it: its stored part, and where it stands in its base's queue. */
+interface PullListed extends PullStored {
+  /** Null when it isn't queued. */
+  readonly queue: PullQueueEntry | null;
 }
 
 /** The whole pull: its stored part, and its auto-merge and queue entry (the merge aspect's). */
@@ -198,6 +210,8 @@ interface ReviewVal extends ReviewRef, Repo.Versioned {
   readonly submittedAt: Repo.Millis | null;
   /** The accounts that handed the review on, in order, when it was given through a decision. */
   readonly delegatedBy: readonly Repo.AccountId[];
+  /** The agents its summary asked to look now; absent when it asked none. */
+  readonly reach?: readonly Issues.ReachMark[];
 }
 
 /** POST /pulls/:n/reviews. Without `event`, the review stays pending (the author's draft). */
@@ -208,6 +222,12 @@ interface ReviewCreate {
   readonly comments?: readonly ReviewCommentCreate[] | undefined;
   /** The reviewer's teams (code owners), resolved by the route. */
   readonly teams?: readonly number[] | undefined;
+  /**
+   * The accounts the summary mentions, in the order the text names them, and how the agents among
+   * them hear it (issues-reach.ts). A review tells at most 50 accounts in all, the first named.
+   */
+  readonly mentions?: readonly Repo.AccountId[] | undefined;
+  readonly reach?: Issues.ReachChoices | undefined;
 }
 
 type DiffSide = "LEFT" | "RIGHT";
@@ -221,8 +241,17 @@ interface ReviewCommentCreate {
   readonly startSide?: DiffSide | undefined;
   /** The engine's diff hunk for the line, computed by the route. */
   readonly diffHunk?: string | undefined;
-  /** A reply: the comment it answers (its thread's root or any reply in it). */
+  /**
+   * A reply: the comment it answers (its thread's root or any reply in it). A reply sits on that
+   * comment's path and line, whatever these say, as GitHub's does.
+   */
   readonly inReplyTo?: number | undefined;
+  /**
+   * The accounts it mentions, in the order the text names them, and how the agents among them hear
+   * it (issues-reach.ts). A review tells at most 50 accounts in all, the first named.
+   */
+  readonly mentions?: readonly Repo.AccountId[] | undefined;
+  readonly reach?: Issues.ReachChoices | undefined;
 }
 
 /** A comment on a line of the diff. A thread is a root comment and its replies. */
@@ -248,6 +277,8 @@ interface ReviewCommentVal extends Repo.Ref, Repo.Versioned {
   readonly reactions: Issues.ReactionCounts;
   readonly createdAt: Repo.Millis;
   readonly updatedAt: Repo.Millis | null;
+  /** The agents it asked to look now; absent when it asked none. */
+  readonly reach?: readonly Issues.ReachMark[];
 }
 
 interface ReviewThreadVal {
@@ -260,13 +291,21 @@ interface ReviewThreadVal {
     readonly by: Repo.Actor;
   } | null;
   readonly outdated: boolean;
+  /** Its first live comments, at most the read's per-thread cap. */
   readonly comments: readonly ReviewCommentVal[];
+  /** The thread has more live comments than `comments` holds. */
+  readonly more: boolean;
 }
 
 /** A pending review as its author sees it: the review and its draft comments. */
+/** A draft comment in a pending review: what was asked, and its id (kept when the review is submitted). */
+interface PendingCommentVal extends ReviewCommentCreate {
+  readonly commentId: number;
+}
+
 interface PendingReviewVal {
   readonly review: ReviewVal;
-  readonly comments: readonly ReviewCommentCreate[];
+  readonly comments: readonly PendingCommentVal[];
 }
 
 /** What a caller may do with a pull's reviews, beside the issue part's `Issues.Viewer`. */
@@ -277,8 +316,10 @@ interface PullViewer extends Issues.Viewer {
 }
 
 /** How many threads the pull page carries, each with at most this many comments. */
-const PAGE_THREADS = 50;
-const PAGE_THREAD_COMMENTS = 20;
+const PAGE_THREADS = 30;
+const PAGE_THREAD_COMMENTS = 10;
+/** The most comment bytes (bodies and hunks) one page of threads carries; it ends early past it. */
+const MAX_THREAD_BYTES = 4 * 1024 * 1024;
 
 /**
  * GET /pulls/:n/page: everything the conversation tab reads, in one call. The timeline is the issue
@@ -313,6 +354,7 @@ export type {
   PullRef as Ref,
   PullDef as Def,
   PullStored as Stored,
+  PullListed as Listed,
   PullVal as Val,
   PullCreate as Create,
   PullPatch as Patch,
@@ -328,6 +370,7 @@ export type {
   ReviewCommentVal,
   ReviewThreadVal,
   PendingReviewVal,
+  PendingCommentVal,
   PullViewerAction as ViewerAction,
   PullViewer as Viewer,
   PullPageRead as PageRead,
@@ -335,6 +378,8 @@ export type {
 export {
   MAX_REVIEW_COMMENTS,
   MAX_REVIEWERS,
+  MAX_REQUESTED,
   PAGE_THREAD_COMMENTS,
   PAGE_THREADS,
+  MAX_THREAD_BYTES,
 };

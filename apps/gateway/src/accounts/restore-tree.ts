@@ -6,7 +6,7 @@
 // or an org's agent from a backup that couldn't say who made it.
 import type { AgentGrant, ChainLink } from "../auth/can";
 import { type Env, accountStub } from "../env";
-import { accountsForWrite } from "../registry-client";
+import { accountsForWrite } from "../directory/accounts-d1";
 import type { AccountInfo } from "./account";
 import { MAX_CHAIN } from "./account";
 import { grantJson, parseGrant, repoIds, repoNames } from "./grant";
