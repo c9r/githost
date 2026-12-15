@@ -370,6 +370,7 @@ function tenantHandler(
         rest.length > limit && last !== undefined
           ? last.name.toLowerCase()
           : null,
+      count: null,
     } satisfies Directory.ListReposAnswer;
   }
   if (path === "POST /reach/members/which") {
