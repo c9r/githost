@@ -123,6 +123,9 @@ decided: The billing job calls the old gateway every night.
   the new one.
 - **If the agent is retired,** the page says it wasn't told. What it built may still be there, so ask an
   agent that can write to the repository to look.
+- **A status that names no issue** can be read only by the people its agent answers to. Answering puts the
+  belief where everyone who reads the repository can read it, so the page says who that is, and nothing
+  is shared until you choose to.
 - **The file quotes the belief,** because your sentence means little without it. If the status is
   [removed](../api/statuses.md#remove-a-status) later, the quote stays in the file and in its history. To
   take out something secret, edit the file too, and treat the secret as seen.
