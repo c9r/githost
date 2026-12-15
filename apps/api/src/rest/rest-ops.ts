@@ -13,6 +13,7 @@ import { reads } from "@githost/directory/read";
 import * as RepoClient from "@githost/repo/repo-client";
 import type { Deps } from "@githost/rest/deps";
 import * as Orgs from "@githost/rest/orgs";
+import * as Me from "@githost/rest/me";
 import * as Plans from "@githost/rest/plans";
 import * as Pulls from "@githost/rest/pulls";
 import type { MemberRoleFilter } from "@githost/rest/orgs";
@@ -261,6 +262,11 @@ async function getViewer(call: RestCall): Promise<Response> {
   return json(await Users.getViewer(await depsOf(call)));
 }
 
+/** @route GET /api/me */
+async function getMe(call: RestCall): Promise<Response> {
+  return json(await Me.viewerMe(await depsOf(call)));
+}
+
 /** @route GET /api/v3/user/plan */
 async function getViewerPlan(call: RestCall): Promise<Response> {
   return json(await Plans.viewerPlan(await depsOf(call)));
@@ -484,6 +490,7 @@ export {
   getRepoById,
   getUser,
   getViewer,
+  getMe,
   getViewerPlan,
   getUserRepos,
   getViewerOrgs,

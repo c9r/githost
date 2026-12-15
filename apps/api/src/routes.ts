@@ -239,6 +239,15 @@ const ADMIN_ROUTES: readonly Route[] = [
       "{email, invitedBy?, createdAt?, usedBy?, usedAt?}: given createdAt, an invite restored as it was, its logins resolved in one directory batch (1); then auth's POST /service/signin/invites (1). 201 the invite.",
   },
   {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/me",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{name, login, id, type, kind, admin, git: {name, email}, owner?, creator?, chain?, session?}, main's (docs/api/auth.md): auth's GET /whoami at the caller's Account; an agent's GET /tree with it, and one directory batch of the names it answers to (≤3). 401 signed out.",
+  },
+  {
     aspect: "admin",
     method: "GET",
     path: "/api/instance",
