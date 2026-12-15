@@ -1086,14 +1086,14 @@ void describe("server rendering", () => {
 
   void test("Involving you searches titles across repositories, and says which qualifiers it ignored", async () => {
     const res = await fetch(
-      `${base}/search?type=issues&q=${encodeURIComponent("quoted is:open label:bug")}`,
+      `${base}/search?type=issues&q=${encodeURIComponent("quoted is:open milestone:v1")}`,
       { headers: { cookie: `githost_session=${SESSION}` } },
     );
     assert.equal(res.status, 200);
     const page = await res.text();
     assert.match(page, /href="\/acceptance\/atlas\/pull\/3"/);
     assert.match(page, /href="\/acceptance\/atlas\/issues\/5"/);
-    assert.match(page, /Searched without[\s\S]{0,200}?label:bug/);
+    assert.match(page, /Searched without[\s\S]{0,200}?milestone:v1/);
     // identify, the unread count, the merged reviews, their people and their repositories.
     assert.equal(res.headers.get("x-githost-web-subrequests"), "5");
     // With nothing typed: what's open and involves you.

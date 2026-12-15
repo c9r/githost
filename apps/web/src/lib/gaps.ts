@@ -138,14 +138,6 @@ export const GAPS = {
       "the reach line's choice isn't sent with a comment on a ported page, so runner's default applies",
     closes: "collab-port (reach on repo's comment write) with runner-server",
   },
-  "issue-search-reach": {
-    missing:
-      "a repository's issue and pull request search for a stranger, or for a reader who reaches it only because it's public (the merged reviews read the viewer's own sources)",
-    meanwhile:
-      "a repository's Issues and Pull requests search say it isn't available here yet, and link the lists",
-    closes:
-      "plat-git (a public repository's reviews, read through its own Tenant)",
-  },
   "org-description": {
     missing: "an organization's description",
     meanwhile: "an organization's page has no description under its name",

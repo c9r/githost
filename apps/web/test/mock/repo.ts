@@ -811,7 +811,8 @@ const notesOfGrace = {
 
 /**
  * atlas's issues and pull requests as the merged reviews list them: builder-1's open #3, ada's
- * merged #2, and ada's open issue #5.
+ * merged #2, and ada's open issue #5. Each has what every listed entry carries (no labels, opened a day
+ * before it was last updated, and closed or merged then if it isn't open), unless it says otherwise.
  */
 const reviewEntries = [
   {
@@ -904,7 +905,14 @@ const reviewEntries = [
       revision: 1,
     },
   },
-];
+].map((e) => ({
+  labels: [],
+  createdAt: e.updatedAt - 24 * H,
+  closedAt: e.state === "open" ? null : e.updatedAt,
+  mergedAt: e.state === "merged" ? e.updatedAt : null,
+  queue: null,
+  ...e,
+}));
 
 // The feed's tail, as the merged reads encode one (`c1.` and base64url).
 const FEED_TAIL = "c1.W1sxLCI5Il1d";
