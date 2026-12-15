@@ -10,6 +10,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as RecordEvent from "../events/record.ts";
+import { storageKey } from "../git/git-fetch.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
@@ -535,7 +536,10 @@ function synchronized(
   });
 }
 
-/** A deleted repository telling the bases its branches head pulls in, ≤ SYNC_STEP a step. */
+/**
+ * A deleted repository telling the bases its branches head pulls in, one a step: each lists the
+ * deleted one's packs, borrowed through the ledger, so its pulls keep their heads past the purge.
+ */
 interface ForksHeadGoneMessage {
   readonly type: "forks/head-gone";
   /** The last base done: the step resumes after it. */
@@ -558,26 +562,55 @@ function deleting(context: Repo.Context): void {
   );
 }
 
-/** One step of forks/head-gone: ≤ SYNC_STEP bases told; a base with more to mark is asked again. */
+/**
+ * The packs a base keeps of a deleted head: this repository's listed packs but the base's own, or
+ * none past MAX_LENT_PACKS (a deleted repository never repacks; its pulls then lose their heads at
+ * its purge, as before).
+ */
+function keptBy(sql: SqlStorage, base: number): Forks.Pack[] {
+  const packs = PacksSql.select(sql);
+  if (packs.length > Forks.MAX_LENT_PACKS) return [];
+  const own = storageKey(base) + "/";
+  return packs
+    .filter((p) => !p.key.startsWith(own))
+    .map((p) => ({
+      key: p.key,
+      objects: p.objects,
+      bytes: p.bytes,
+      duplicates: p.duplicates,
+    }));
+}
+
+/**
+ * One step of forks/head-gone, for one base: it lists this repository's packs and marks its pulls
+ * from here (1); then the ledger records its borrow (≤1), so this repository's purge leaves them.
+ * Told first, so a base that's gone borrows nothing; a lost step runs again whole, each part
+ * idempotent, and the purge waits the restore window. A base with more pulls to mark is asked
+ * again. 2 subrequests.
+ */
 async function headGoneStep(
   context: Repo.Context,
   message: ForksHeadGoneMessage,
 ): Promise<void> {
-  const bases = ForksSql.selectOutgoingBases(
-    context.sql,
-    message.cursor,
-    SYNC_STEP,
+  const [base] = ForksSql.selectOutgoingBases(context.sql, message.cursor, 1);
+  if (base === undefined) return;
+  const networkId = ForksSql.selectNetwork(context.sql);
+  const packs = networkId === undefined ? [] : keptBy(context.sql, base);
+  const answer = await context.ports.forks.headGone(
+    base,
+    context.entity.repoId,
+    packs,
   );
-  let cursor = message.cursor;
-  for (const base of bases) {
-    const answer = await context.ports.forks.headGone(
+  if (answer !== "gone" && networkId !== undefined && packs.length > 0)
+    await context.ports.forks.borrow(
+      networkId,
       base,
-      context.entity.repoId,
+      packs.map((p) => p.key),
     );
-    if (answer !== "gone" && answer.more) break;
-    cursor = base;
-  }
-  const more = ForksSql.selectOutgoingBases(context.sql, cursor, 1).length > 0;
+  const cursor = answer !== "gone" && answer.more ? message.cursor : base;
+  const more =
+    cursor === message.cursor ||
+    ForksSql.selectOutgoingBases(context.sql, cursor, 1).length > 0;
   if (more)
     context.storage.transactionSync(() =>
       QueueSql.enqueue<ForksHeadGoneMessage>(
@@ -589,15 +622,20 @@ async function headGoneStep(
 }
 
 /**
- * POST /forks/head-gone, in a base: repository `head` was deleted. Its pulls here are marked
- * head-gone, ≤ HEAD_GONE_STEP a call (`more` when others remain). No subrequest.
+ * POST /forks/head-gone, in a base: repository `head` was deleted. Its `packs` are listed here
+ * (the head borrows them for this repository next), and its pulls here are marked head-gone, ≤
+ * HEAD_GONE_STEP a call (`more` when others remain). No subrequest.
  */
 function headGone(
   access: Repo.ContextAccess,
   head: number,
+  packs: readonly Forks.Pack[],
   now: number,
 ): Forks.HeadGoneAnswer {
   const { context } = access;
+  // The head's packs, listed for good: the pulls read their heads here once the head is purged.
+  if (packs.length > 0)
+    context.storage.transactionSync(() => addPacks(context.sql, packs, now));
   const pulls = PullsSql.selectPullsHeadedIn(
     context.sql,
     head,

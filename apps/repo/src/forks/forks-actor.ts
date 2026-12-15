@@ -37,8 +37,8 @@ const forksPolicies: Queue.Policies<ForksMessage> = {
   },
   "forks/head-gone": {
     kind: "must-not-be-lost",
-    why: "A deleted repository's pulls into other repositories: lost, those pulls go on asking it for their head's objects (and failing) instead of showing the head as deleted. One call to each of ≤ 3 bases; the rest, and a base with more pulls to mark, go to the next step.",
-    cost: 3,
+    why: "A deleted repository's pulls into other repositories: lost, those pulls go on asking it for their head's objects, and lose them at its purge, instead of keeping them and showing the head as deleted. One base a step: its call, then the ledger's borrow; a base with more pulls to mark is asked again.",
+    cost: 2,
   },
 };
 
