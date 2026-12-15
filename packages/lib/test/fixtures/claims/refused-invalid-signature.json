@@ -3,7 +3,7 @@
   "description": "A principal's seal with its signature's last bytes changed",
   "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImlkIjoxLCJraW5kIjoidXNlciIsImxvZ2luIjoicm9vdCIsIm93bmVyIjpudWxsLCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.hSWROssEsBL8IfXDAif0fsAowkE9FPjhIWwEzHuYU3ncx4do3WRD3D-enswCjJEV58y5SGW6gprBlNRc8feXAA"
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImdyYW50VmVyc2lvbiI6bnVsbCwiaWQiOjEsImtpbmQiOiJ1c2VyIiwibG9naW4iOiJyb290Iiwib3duZXIiOm51bGwsInNlc3Npb24iOm51bGwsInRva2VuIjpudWxsfSwidiI6Mn0.1que8WzP8EjeVSjjensLKAHwobVx5RjGR0LFDH2bXlWhObpVESRhsZ6mfkh0ZuUWcqbw7C-0Krz1jDtudJHMAQ"
   },
   "expect": {
     "outcome": "refused",

@@ -3,7 +3,7 @@
   "description": "A principal signed with the principal ring's previous key (k1), still listed during a rotation",
   "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMSIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImlkIjoxLCJraW5kIjoidXNlciIsImxvZ2luIjoicm9vdCIsIm93bmVyIjpudWxsLCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.Hm0wytO00FVGuEtUyZi9a6zGfwH7G47PGW2iRtYriJIRizIryOWf9eGlYDfMYTqRh0Nmsto-fo7ko64P8UKhDQ"
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMSIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImdyYW50VmVyc2lvbiI6bnVsbCwiaWQiOjEsImtpbmQiOiJ1c2VyIiwibG9naW4iOiJyb290Iiwib3duZXIiOm51bGwsInNlc3Npb24iOm51bGwsInRva2VuIjpudWxsfSwidiI6Mn0.WakNMtQPGxG0HvgHZF1gDXCKDW1_01rOHRbYYADb-z9Te17MzE3gc9qNe73mZpDyIbTxiP7Qi-iKjc6iRxM9Bw"
   },
   "expect": {
     "outcome": "opened",
@@ -15,7 +15,8 @@
       "owner": null,
       "chain": [],
       "token": null,
-      "session": null
+      "session": null,
+      "grantVersion": null
     }
   }
 }

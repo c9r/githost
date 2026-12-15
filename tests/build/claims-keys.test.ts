@@ -43,6 +43,7 @@ void test("a principal ring and a service ring per Worker, each opening with the
       chain: [],
       token: null,
       session: null,
+      grantVersion: null,
     },
     aud: [...ISSUER_NAMES],
     exp: now + 60_000,

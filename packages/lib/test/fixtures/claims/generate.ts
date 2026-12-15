@@ -96,6 +96,7 @@ const session: Sub = {
   chain: [],
   token: null,
   session: null,
+  grantVersion: null,
 };
 const fullToken: Sub = {
   kind: "agent",
@@ -105,6 +106,7 @@ const fullToken: Sub = {
   chain: [5],
   token: null,
   session: "sess-1",
+  grantVersion: 3,
 };
 const fineGrained: Sub = {
   kind: "connector",
@@ -120,6 +122,18 @@ const fineGrained: Sub = {
     paths: ["docs/"],
   },
   session: null,
+  grantVersion: null,
+};
+/** An agent with no grant (unrestricted), signed in with its full token, whose version auth bumped to 1 when an earlier token was revoked. */
+const unrestricted: Sub = {
+  kind: "agent",
+  id: 13,
+  login: "ana/runner-bot",
+  owner: 5,
+  chain: [5],
+  token: null,
+  session: null,
+  grantVersion: 1,
 };
 const job: Sub = {
   kind: "job",
@@ -167,6 +181,11 @@ interface FixtureCase {
   /** The Worker it's presented at. */
   readonly self: IssuerName;
   readonly headers: Readonly<Record<string, string>>;
+  /**
+   * The grant version the agent's home Tenant answers, when the fixture is about it: the verifier
+   * then also calls checkGrantVersion with it.
+   */
+  readonly grantCurrent?: number;
   readonly expect: unknown;
 }
 
@@ -279,6 +298,58 @@ const fixtures: Record<string, FixtureCase> = {
       purpose: "account",
       acting: { kind: "for", id: 5 },
     }),
+  },
+  "agent-grant-current": {
+    description:
+      "An unrestricted agent whose token was revoked (version 0 to 1) gets a fresh seal at version 1: accepted at the Tenant's 1",
+    self: "repo",
+    headers: bearer(await sign(principal, payload(principal, unrestricted))),
+    grantCurrent: 1,
+    expect: opened("auth", unrestricted),
+  },
+  "refused-grant-stale": {
+    description:
+      "The same agent's seal from before the revocation, at version 0, against the Tenant's 1",
+    self: "repo",
+    headers: bearer(
+      await sign(
+        principal,
+        payload(principal, { ...unrestricted, grantVersion: 0 }),
+      ),
+    ),
+    grantCurrent: 1,
+    expect: refused("grant-stale"),
+  },
+  "refused-agent-without-grant-version": {
+    description:
+      "An agent's seal with no grantVersion: every agent's carries one, grant or none",
+    self: "repo",
+    headers: bearer(
+      await sign(
+        principal,
+        payload(principal, {
+          kind: "agent",
+          id: 13,
+          login: "ana/runner-bot",
+          owner: 5,
+          chain: [5],
+          token: null,
+          session: null,
+        }),
+      ),
+    ),
+    expect: refused("claims-invalid"),
+  },
+  "refused-user-grant-version": {
+    description: "A user's seal with a grantVersion: only an agent's has one",
+    self: "repo",
+    headers: bearer(
+      await sign(
+        principal,
+        payload(principal, { ...session, grantVersion: 2 }),
+      ),
+    ),
+    expect: refused("claims-invalid"),
   },
   "no-claims": {
     description: "No Authorization: a caller with no claims",
