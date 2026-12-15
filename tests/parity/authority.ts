@@ -4780,7 +4780,7 @@ export const area: Area = {
       system: "apps/repo/src/record/record-numbers.ts:589",
       anchor: "async function editComment(",
       status: "different",
-      how: "Reachable by REST comment id since issue-files-1: editComment and deleteComment (record-numbers.ts) ask can() for contents:write on the default branch, then commit as the caller against the blob read. Everyone who may write there has triage, so it's as strict as author-or-triage, and stricter for an author who has lost write.",
+      how: "Reachable by REST comment id: editComment and deleteComment (record-numbers.ts) ask can() for contents:write on the default branch, then commit as the caller against the blob read. Everyone who may write there has triage, so it's as strict as author-or-triage, and stricter for an author who has lost write.",
       owner: "collab-port",
     },
     {
