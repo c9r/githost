@@ -165,7 +165,7 @@ export async function accessView(
               permission: PERMISSION[p.role],
               refPatterns: p.refs === null ? null : [...p.refs],
               // What an agent's owner's own role caps it to waits on the Tenant saying so.
-              limitedBy: null,
+              limitedBy: gap("repo-access-limits", null),
             },
           ];
     }),
@@ -229,6 +229,8 @@ export async function grantAccess(
       return "granted";
     }
     s.budget.spend("tenant create invitation");
+    // An invitation carries no ref limits yet: Change sets them once the person accepts.
+    gap("repo-access-limits", undefined);
     await Tenant.createInvitation(t, tenantOf(r), {
       kind: "repo",
       repoId: r.repoId,

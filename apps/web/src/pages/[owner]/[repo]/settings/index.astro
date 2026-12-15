@@ -18,6 +18,7 @@ import { viewerCan } from "../../../../lib/can";
 import { cloneUrl, reposPath, repoSettingsPath, repoParam } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
 import { repoPage } from "../../../../lib/repo/page";
+import { gap } from "../../../../lib/gaps";
 import { deleteRepository, editAbout, setVisibility, settingsBranches } from "../../../../lib/repo/settings";
 
 const found = await repoPage(Astro, repoParam(Astro.params));
@@ -62,7 +63,8 @@ if (Astro.request.method === "POST" && canDelete) {
     }
     try {
       await deleteRepository(services, found.repoId);
-      return Astro.redirect(`${reposPath()}?${new URLSearchParams({ done: `${fullName} is deleted. Its name stays held for 90 days.` })}`, 303);
+      // Restorable by its owner for 90 days; the page that restores it is to come (gap repo-restore).
+      return Astro.redirect(`${reposPath()}?${new URLSearchParams({ done: gap("repo-restore", `${fullName} is deleted. Its name stays held for 90 days.`) })}`, 303);
     } catch (e) {
       if (!(e instanceof HttpError) || (e.status >= 500 && e.status !== 503)) throw e;
       const why =

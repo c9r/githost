@@ -232,6 +232,21 @@ export const GAPS = {
     closes:
       "plat-git (repo/facts into Directory.RepoEntry: lastPush, refs, openPulls)",
   },
+  "repo-access-limits": {
+    missing:
+      "what caps a grant: an agent's cap by its owner's own role on the repository, and ref and path limits on a repository invitation",
+    meanwhile:
+      "Access doesn't say what caps an agent's grant, and a person's ref limits are set with Change once they accept",
+    closes:
+      "plat-git (an agent's owner cap in Tenant.people; refs and paths on InvitationCreate)",
+  },
+  "repo-restore": {
+    missing:
+      "a page where a repository's owner sees and restores its deleted repositories",
+    meanwhile:
+      "a deleted repository stays restorable for 90 days, but nothing in web restores it",
+    closes: "web-account (the restore page, on Repo's restore routes)",
+  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }
