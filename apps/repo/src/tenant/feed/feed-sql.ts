@@ -2,6 +2,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/feed/0001-feed.sql";
 import migration0002 from "../../../migrations/feed/0002-window.sql";
+import migration0003 from "../../../migrations/feed/0003-subject.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Ingest from "../ingest/ingest.ts";
 import type * as ReachSql from "../reach/reach-sql.ts";
@@ -9,19 +10,24 @@ import type * as ReachSql from "../reach/reach-sql.ts";
 const feedMigrations: readonly Migration[] = [
   { aspect: "feed", version: 1, name: "feed", sql: migration0001 },
   { aspect: "feed", version: 2, name: "window", sql: migration0002 },
+  { aspect: "feed", version: 3, name: "subject", sql: migration0003 },
 ];
 
 function insertEvent(sql: SqlStorage, e: Ingest.FeedEvent): number {
   return sql
     .exec<{ readonly seq: number }>(
-      "INSERT INTO feed_events (at, repo_id, actor_id, kind, payload, involved) " +
-        "VALUES (?, ?, ?, ?, ?, ?) RETURNING seq",
+      "INSERT INTO feed_events " +
+        "(at, repo_id, actor_id, kind, payload, involved, subject_kind, subject_id, title) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
       e.at,
       e.repoId,
       e.actorId,
       e.kind,
       JSON.stringify(e.payload),
       JSON.stringify(e.involved),
+      e.subject?.kind ?? null,
+      e.subject?.id ?? null,
+      e.title,
     )
     .one().seq;
 }
@@ -41,6 +47,9 @@ type EventRow = {
   readonly actorId: number | null;
   readonly kind: string;
   readonly payload: string;
+  readonly subjectKind: string | null;
+  readonly subjectId: string | null;
+  readonly title: string | null;
   readonly rank: number;
 };
 
@@ -75,6 +84,7 @@ function eventsPage(
   return sql
     .exec<EventRow>(
       "SELECT f.seq, f.at, f.repo_id AS repoId, f.actor_id AS actorId, f.kind, f.payload, " +
+        "f.subject_kind AS subjectKind, f.subject_id AS subjectId, f.title, " +
         "COALESCE((SELECT " +
         q.rank.sql +
         " FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS rank FROM feed_events AS f" +
@@ -111,6 +121,7 @@ function eventsAfter(
   return sql
     .exec<EventRow>(
       "SELECT f.seq, f.at, f.repo_id AS repoId, f.actor_id AS actorId, f.kind, f.payload, " +
+        "f.subject_kind AS subjectKind, f.subject_id AS subjectId, f.title, " +
         "COALESCE((SELECT " +
         q.rank.sql +
         " FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS rank FROM feed_events AS f" +

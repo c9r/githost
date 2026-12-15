@@ -46,6 +46,11 @@ function itemOf(r: FeedSql.EventRow): Feed.Item {
       typeof payload === "object" && payload !== null && !Array.isArray(payload)
         ? Object.fromEntries(Object.entries(payload))
         : {},
+    subject:
+      r.subjectKind !== null && r.subjectId !== null
+        ? { kind: r.subjectKind, id: r.subjectId }
+        : null,
+    title: r.title,
   };
 }
 

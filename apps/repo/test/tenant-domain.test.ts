@@ -1712,6 +1712,8 @@ describe("the feed and reviews, as a reader sees them", () => {
     kind,
     payload: { n: seq },
     involved: [],
+    subject: null,
+    title: null,
   });
   const review = (
     seq: number,
@@ -1809,6 +1811,30 @@ describe("the feed and reviews, as a reader sees them", () => {
       events: [],
       cursor: null,
     });
+  });
+
+  it("keeps each event's subject and title, and null where it has none", async () => {
+    const t = tenantName("org");
+    await deliver(t, orgStream, [
+      {
+        type: "feed/event",
+        seq: 2,
+        at: T0 + 2,
+        repoId: REPOS.orgRepo,
+        actorId: A.person,
+        kind: "pulls.closed",
+        payload: {},
+        involved: [],
+        subject: { kind: "pull", id: "7" },
+        title: "Faster merges",
+      },
+      feed(3, A.person, "refs.pushed"),
+    ]);
+    const page = eventsOf(await ok(t, "GET", "/feed/events", as("member")));
+    expect(page.events.map((e) => [e.kind, e.subject, e.title])).toEqual([
+      ["refs.pushed", null, null],
+      ["pulls.closed", { kind: "pull", id: "7" }, "Faster merges"],
+    ]);
   });
 
   it("filters events and the tail to one repository or one actor", async () => {
@@ -1995,6 +2021,8 @@ describe("the feed and reviews, as a reader sees them", () => {
         kind: "pulls.opened",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
     ]);
     expect(await ok(t, "GET", "/feed/agents", as("person"))).toEqual({
@@ -2043,6 +2071,8 @@ describe("retention", () => {
         kind: "issues.opened",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
       {
         type: "feed/event",
@@ -2053,6 +2083,8 @@ describe("retention", () => {
         kind: "issues.closed",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
     ]);
     const queued = await inOrg((sql) =>
@@ -2080,6 +2112,8 @@ describe("retention", () => {
         kind: "issues.opened",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
       {
         type: "feed/event",
@@ -2090,6 +2124,8 @@ describe("retention", () => {
         kind: "issues.closed",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
       {
         type: "review/upsert",
@@ -2188,6 +2224,8 @@ describe("retention", () => {
         kind: "issues.closed",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
     ]);
     // The first step can't take more than 1,000; seeing it full, it queues the next for now.
@@ -2332,6 +2370,8 @@ describe("the fed-views pull, and the reader's signature", () => {
         kind: "push",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
     ]);
     const page: unknown = await ok(
