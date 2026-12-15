@@ -8,11 +8,15 @@
 // message per pass, each within its own bound (repo-actor.ts).
 import {
   anonymous,
+  FRONTS,
   job,
   principal,
   service,
   type Route,
 } from "@githost/lib/route-table";
+
+/** A front (api, mcp, web) calling for the caller on its seal: S(front, "collab"). */
+const COLLAB = service(FRONTS, "collab");
 
 const REPO_ROUTES: readonly Route[] = [
   // repo
@@ -78,7 +82,7 @@ const REPO_ROUTES: readonly Route[] = [
     aspect: "refs",
     method: "GET",
     path: "/log",
-    accepts: [anonymous, principal, service(["api"], "acceptance")],
+    accepts: [anonymous, principal, service(["api"], "acceptance"), COLLAB],
     subrequests: 1,
     summary:
       "The ref log: `?before=` newest first (contents:read), or `?after=` oldest first (acceptance's record).",
@@ -87,7 +91,7 @@ const REPO_ROUTES: readonly Route[] = [
     aspect: "refs",
     method: "GET",
     path: "/refs",
-    accepts: [anonymous, principal, job],
+    accepts: [anonymous, principal, job, COLLAB],
     subrequests: 1,
     summary: "Refs under `prefix`, by name, paged by `after` (contents:read).",
   },
@@ -95,7 +99,7 @@ const REPO_ROUTES: readonly Route[] = [
     aspect: "refs",
     method: "GET",
     path: "/refs/counts",
-    accepts: [anonymous, principal, job],
+    accepts: [anonymous, principal, job, COLLAB],
     subrequests: 1,
     summary: "How many branches and tags (contents:read).",
   },
@@ -103,7 +107,7 @@ const REPO_ROUTES: readonly Route[] = [
     aspect: "refs",
     method: "GET",
     path: "/refs/kept",
-    accepts: [anonymous, principal],
+    accepts: [anonymous, principal, COLLAB],
     subrequests: 1,
     summary:
       "Kept tips, newest first: what deletions and force pushes replaced, for 90 days. `?ref=` one ref's, `?deleted=1` deleted refs only; paged by `before` (contents:read).",
@@ -112,7 +116,7 @@ const REPO_ROUTES: readonly Route[] = [
     aspect: "refs",
     method: "POST",
     path: "/refs/kept/:seq(\\d+)/restore",
-    accepts: [principal],
+    accepts: [principal, COLLAB],
     subrequests: 1,
     summary:
       "Put a kept tip back at its ref (replacing what's there), or at a new `ref` (contents:write, checked as a push).",
