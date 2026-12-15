@@ -1,4 +1,4 @@
-// UI tests: build the Astro Worker, run it in workerd (wrangler dev) against a mock of the JSON
+// UI tests: build the Astro Worker, run it in workerd (one Miniflare, scripts/workers.ts) against a mock of the JSON
 // API (test/mock), drive it with a real Chrome, and require every page to be axe-clean
 // (WCAG 2.2 A/AA plus best practices) in both light and dark themes.
 //
@@ -6,10 +6,9 @@
 // when the change touches pages), so a bare `node --test` starts no Chrome. Then the platform
 // browser ($PROGRAM_BROWSER) when set, else a local Chrome ($CHROME_PATH or the usual install
 // locations); without either they skip. UI_TEST_AXE_OFF=rule,rule turns named axe rules off.
-import { execFileSync, spawn } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, stripTypeScriptTypes } from "node:module";
 import type * as Playwright from "playwright-core";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
@@ -19,6 +18,7 @@ import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import type { Browser, BrowserContext } from "playwright-core";
+import { startWorkers } from "../../../scripts/workers.ts";
 import { MOVED, docsHref, movedTo } from "../src/lib/docs/sections.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -143,12 +143,46 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
 ];
 
 const chromePath = findChrome();
-let server: ChildProcess | undefined;
+let server: Miniflare | undefined;
 let base: string;
 let browser: Browser | undefined;
 let browserError = "no Chrome found (set CHROME_PATH)";
 
 const state = join(tmpdir(), `githost-web-test-${process.pid}`);
+/** The Workers' runtime, and one Worker as it takes it (scripts/workers.ts names Miniflare's types). */
+type Miniflare = Awaited<ReturnType<typeof startWorkers>>;
+type WorkerOptions = Exclude<
+  Parameters<typeof startWorkers>[0]["workers"][number],
+  { dir: string }
+>;
+
+/**
+ * test/mock's stand-in for the gateway's JSON API as a Worker: its two modules with their types
+ * stripped, named like the gateway so the UI's service binding reaches its UiApi entrypoint, and
+ * binding the UI as the gateway did, to hand it every page.
+ */
+function mockGateway(): WorkerOptions {
+  const module = (name: string) => ({
+    type: "esm" as const,
+    contents: stripTypeScriptTypes(
+      readFileSync(join(here, "mock", name), "utf8"),
+    ),
+  });
+  return {
+    config: {
+      name: "githost-gateway",
+      compatibilityDate: "2026-12-01",
+      env: { WebService: { type: "worker", worker: "githost-web" } },
+      manifest: {
+        mainModule: "api.ts",
+        modules: {
+          "api.ts": module("api.ts"),
+          "collab.ts": module("collab.ts"),
+        },
+      },
+    },
+  };
+}
 // Backstop: however the run ends, its persisted state goes (after() does it in order first).
 process.on("exit", () => {
   try {
@@ -168,49 +202,23 @@ before(async () => {
   );
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
-  server = spawn(
-    process.execPath,
-    [
-      join(app, "node_modules/wrangler/bin/wrangler.js"),
-      "dev",
-      "-c",
-      join(here, "mock/wrangler.jsonc"),
-      "-c",
-      join(app, "dist/server/wrangler.json"),
-      "--ip",
-      "127.0.0.1",
-      "--port",
-      String(port),
-      "--persist-to",
-      join(state, "wrangler"),
-      "--show-interactive-dev-session=false",
-    ],
-    {
-      cwd: app,
-      env: {
-        ...process.env,
-        WRANGLER_SEND_METRICS: "false",
-        WRANGLER_LOG_PATH: join(state, "logs"),
-        XDG_CONFIG_HOME: join(state, "config"),
-        // No network, as scripts/serve.ts: no banner update check, and no fetch of the `Request.cf`
-        // object from workers.cloudflare.com, which waits up to 3 s on each start where it's refused.
-        WRANGLER_HIDE_BANNER: "true",
-        CLOUDFLARE_CF_FETCH_ENABLED: "false",
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
+  // The mock in front, as the gateway was: /api/* is its own, and everything else goes on to the
+  // UI's Build Output beside it, in one Miniflare as serve runs it (scripts/workers.ts).
   let out = "";
-  server.stdout!.on("data", (d) => (out += d));
-  server.stderr!.on("data", (d) => (out += d));
+  server = await startWorkers({
+    workers: [mockGateway(), { dir: app, text: {} }],
+    port,
+    persist: join(state, "workers"),
+    onLog: (l) => (out += `${l}\n`),
+  });
   const deadline = Date.now() + 60_000;
   for (;;) {
     try {
       const res = await fetch(`${base}/signin`);
       if (res.ok) break;
     } catch {}
-    if (Date.now() > deadline || server.exitCode !== null)
-      throw new Error(`wrangler dev didn't come up:\n${out}`);
+    if (Date.now() > deadline)
+      throw new Error(`the Workers didn't come up:\n${out}`);
     await new Promise((r) => setTimeout(r, 250));
   }
   const programBrowser = process.env.PROGRAM_BROWSER ?? "";
@@ -249,12 +257,8 @@ before(async () => {
 
 after(async () => {
   await browser?.close();
-  if (server !== undefined && server.exitCode === null) {
-    const exited = new Promise((r) => server!.once("exit", r));
-    server.kill("SIGTERM");
-    await Promise.race([exited, new Promise((r) => setTimeout(r, 10_000))]);
-  }
-  // wrangler's persisted state (DO and R2 storage): runs left behind fill the disk.
+  await server?.dispose();
+  // The Workers' persisted state: runs left behind fill the disk.
   rmSync(state, { recursive: true, force: true, maxRetries: 3 });
 });
 
@@ -325,6 +329,23 @@ void describe("server rendering", () => {
     const res = await fetch(`${base}/repos`, { redirect: "manual" });
     assert.equal(res.status, 303);
     assert.equal(res.headers.get("location"), "/signin?next=%2Frepos");
+  });
+
+  void test("the image proxy answers at /-/img/ itself, and refuses what isn't signed", async () => {
+    // A renderer's marker no one signed (and this build has no key): the placeholder, never a
+    // fetch, a page or a sign-in redirect (lib/image-proxy; test/image-proxy.test.ts has the rest).
+    for (const method of ["GET", "HEAD"]) {
+      const res = await fetch(
+        `${base}/-/img/-/aHR0cHM6Ly9pbWcuZXhhbXBsZS9hLnBuZw`,
+        { method, redirect: "manual" },
+      );
+      assert.equal(res.status, 403, method);
+      assert.equal(res.headers.get("content-type"), "image/svg+xml");
+      assert.equal(
+        res.headers.get("x-githost-image-refused"),
+        "not a signed image URL",
+      );
+    }
   });
 
   void test("a bad token is refused, a good one sets an HttpOnly session cookie", async () => {
@@ -517,7 +538,7 @@ void describe("docs", () => {
 
   void test("every docs page has its h1, and every /docs link and #anchor in it resolves", () => {
     // The prerendered pages, as built (build.format "file": /docs/api/auth is docs/api/auth.html).
-    const root = join(app, "dist/client");
+    const root = join(app, ".cloudflare/output/v1/workers/default/assets");
     const files: string[] = [];
     const walk = (dir: string): void => {
       for (const e of readdirSync(dir, { withFileTypes: true }))
