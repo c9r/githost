@@ -279,14 +279,19 @@ function applyReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
       return end("engine class too small", PUSH_AGAIN, o.error);
     if (o.error !== null)
       return end("unpack failed", "unpacker error", o.error);
-    // A pack a repack merged since is gone, but every object it held is in the repack's output
-    // (packs-sql.ts `merged`), so what the engine checked against it stands: background
-    // maintenance never refuses a push. Only a pack gone otherwise (or merged twice over during
-    // this push) asks the client to push again.
+    // A pack a repack merged since is gone, but every object it held is in a listed pack still
+    // (the repack's output, or a kept pack), so what the engine checked against it stands:
+    // background maintenance never refuses a push, however many repacks ran during it. A pack a
+    // rewrite replaced (listed `merged` on its copy) stands too. Only a pack gone otherwise asks
+    // the client to push again.
     const packs = PacksSql.select(sql);
     const live = new Set(packs.map((p) => p.key));
     const merged = new Set(packs.flatMap((p) => p.merged ?? []));
-    if (!o.used.every((k) => live.has(k) || merged.has(k)))
+    const repacked = PacksSql.selectRepacked(
+      sql,
+      o.used.filter((k) => !live.has(k) && !merged.has(k)),
+    );
+    if (!o.used.every((k) => live.has(k) || merged.has(k) || repacked.has(k)))
       return end(
         "packs rewritten during the push",
         "githost: the repository was repacked during this push; push again",
