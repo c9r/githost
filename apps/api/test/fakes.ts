@@ -676,6 +676,18 @@ function fakeCode(s: Sent): Answer | undefined {
         },
       },
     };
+  if (action === "archive")
+    return {
+      status: 200,
+      body: null,
+      text: "tgz",
+      headers: {
+        "Content-Type": "application/gzip",
+        "x-githost-oid": "c".repeat(40),
+        "x-githost-size": "3",
+        "x-githost-ref": "refs/heads/feature/x",
+      },
+    };
   if (action === "blob") {
     const base64 = field(params, "encoding") === "base64";
     return {
