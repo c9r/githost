@@ -454,7 +454,7 @@ void describe("server rendering", () => {
     assert.match(confirm, /Revoke builder-1 and the 2 agents it made\?/);
     assert.match(
       confirm,
-      /helper and ledger-bot\. Their tokens and sessions end at once; you can restore them from <a href="\/settings\/agents"[^>]*>Settings › Agents/,
+      /helper and ledger-bot\. Their tokens and sessions end at once; you can restore them from <a class="nowrap" href="\/settings\/agents"[^>]*>Settings › Agents/,
     );
     assert.match(confirm, /Yes, revoke it/);
     const revoked = await fetch(`${base}/agents/ada/builder-1`, {
@@ -535,7 +535,8 @@ void describe("server rendering", () => {
       new URL(cut.headers.get("location")!, base).searchParams.get("done")!,
       /grace is signed out everywhere: 2 credentials ended/,
     );
-    assert.match(grace, /Repositories<\/dt><dd[^>]*>\d/);
+    // Her own notes, which ada reads; her grants elsewhere are hers to see (gap person-repos).
+    assert.match(grace, /Repositories<\/dt><dd[^>]*>1</);
     // The live tail: one account's acts since a tail; none, and the feed says where to start; a
     // tail that isn't one, 400; no such account, 404, after which the feed stops.
     assert.equal(
