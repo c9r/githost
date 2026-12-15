@@ -173,6 +173,8 @@ pnpm selfhost --rotate INTERNAL_SECRET
 
 Each rotated value replaces the old one in [the secrets folder](#the-secrets-folder).
 
+`CI_SECRETS_KEYS` isn't on the list. Every repository's CI secrets are stored under it, so replacing it would make all of them unreadable. Rotate it by putting a new key first and keeping the old one ([deploy.md](deploy.md)).
+
 A sign-in provider's client secret comes from the provider. Generate a new one there, replace it in the secrets folder's `githost-auth.prod.env`, and run `pnpm selfhost` again: every run sets the providers' credentials from that file ([Sign-in](signin.md)).
 
 ## The secrets folder

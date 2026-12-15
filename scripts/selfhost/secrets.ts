@@ -155,7 +155,7 @@ const KNOWN: { match: RegExp; what: string; readBy: string }[] = [
   },
   {
     match: /^githost-gateway\.(dev|staging|prod)\.env$/,
-    what: "The gateway's keys, made by `pnpm selfhost`, and HOST, the hostname this environment belongs to: INTERNAL_SECRET, AUTH_SECRET, JOB_TOKEN_KEYS, VAPID_KEYS, and ADMIN_CLAIM and ACCEPTANCE_TOKEN when issued. AUTH_SECRET signs every session and VAPID_KEYS is what push subscriptions were made with: lose them and every session or subscription goes too.",
+    what: "The gateway's keys, made by `pnpm selfhost`, and HOST, the hostname this environment belongs to: INTERNAL_SECRET, AUTH_SECRET, JOB_TOKEN_KEYS, CI_SECRETS_KEYS, VAPID_KEYS, and ADMIN_CLAIM and ACCEPTANCE_TOKEN when issued. AUTH_SECRET signs every session and VAPID_KEYS is what push subscriptions were made with: lose them and every session or subscription goes too. CI_SECRETS_KEYS is what every repository's CI secrets are stored under: lose it and they all have to be set again.",
     readBy: "`pnpm selfhost`, which uploads them to the gateway Worker.",
   },
   {
