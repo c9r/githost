@@ -21,6 +21,7 @@
   "devDependencies": {
     "@githost/auth": "workspace:*",
     "@githost/engine": "workspace:*",
+    "@githost/lib": "workspace:*",
     "@githost/repo": "workspace:*",
     "@cloudflare/workers-types": "catalog:",
     "@types/react": "catalog:",

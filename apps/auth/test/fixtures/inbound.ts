@@ -1,7 +1,7 @@
 // The inbound queues' contract fixtures: messages repo's producers send, and which auth's consumers
 // accept. repo's producer tests check what they send against the same validators.
 
-import * as Inbound from "../../src/inbound/inbound.ts";
+import * as Inbound from "@githost/lib/inbound";
 import { ACCOUNTS } from "./fixture.ts";
 
 /** A message and whether the consumer accepts it. */

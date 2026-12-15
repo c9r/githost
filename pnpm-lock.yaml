@@ -383,6 +383,10 @@ importers:
         version: 6.0.3
 
   apps/auth:
+    dependencies:
+      '@githost/lib':
+        specifier: workspace:*
+        version: link:../../packages/lib
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 'catalog:'
@@ -591,6 +595,9 @@ importers:
       '@githost/engine':
         specifier: workspace:*
         version: link:../engine
+      '@githost/lib':
+        specifier: workspace:*
+        version: link:../../packages/lib
       '@githost/repo':
         specifier: workspace:*
         version: link:../repo

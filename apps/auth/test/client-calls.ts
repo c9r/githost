@@ -14,7 +14,7 @@ import type * as Credential from "../src/credential/credential.ts";
 import * as CredentialClient from "../src/credential/credential-client.ts";
 import type * as Plan from "../src/plan/plan.ts";
 import * as PlanClient from "../src/plan/plan-client.ts";
-import type * as Rate from "../src/ratelimit/ratelimit.ts";
+import type * as Rate from "@githost/lib/ratelimit";
 import * as RateClient from "../src/ratelimit/ratelimit-client.ts";
 import type * as Runner from "../src/runner/runner.ts";
 import * as RunnerClient from "../src/runner/runner-client.ts";

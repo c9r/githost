@@ -1,7 +1,7 @@
 // The credential aspect's contract fixtures: verify, sign-in, sessions and tokens.
 
 import type * as Credential from "../../src/credential/credential.ts";
-import type * as Rate from "../../src/ratelimit/ratelimit.ts";
+import type * as Rate from "@githost/lib/ratelimit";
 import { ACCOUNTS, type Fixture } from "./fixture.ts";
 
 const principal: Credential.Principal = {

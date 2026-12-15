@@ -4,7 +4,7 @@
 
 import * as Client from "../client.ts";
 import type * as Account from "../account/account.ts";
-import type * as Rate from "./ratelimit.ts";
+import type * as Rate from "@githost/lib/ratelimit";
 
 /** `POST /rate/late`: charge a request whose cost was known only at its end (`rate`). */
 async function chargeLate(
