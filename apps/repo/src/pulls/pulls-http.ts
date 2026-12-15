@@ -52,6 +52,8 @@ async function routePulls(
   const number = (): number => Parse.numberParam(params, "number");
   const reviewId = (): number => Parse.numberParam(params, "reviewId");
   const commentId = (): number => Parse.numberParam(params, "commentId");
+  // A cause and what it re-arms in the merge aspect commit together (savepoints nest).
+  const tx = <T>(fn: () => T): T => access.context.storage.transactionSync(fn);
 
   switch (route.method + " " + route.path) {
     case "GET /pulls": {
@@ -68,12 +70,21 @@ async function routePulls(
     case "POST /pulls": {
       const open = PullsParse.parsePullOpen(await readBody(request));
       const acting = await writer(access, "pulls:write");
-      const pull = PullsOps.openPull(access, acting, open, now);
-      MergeOps.requestCompute(access, pull.number, now);
+      // The pull and its compute in one transaction: a compute is never lost to a failure between.
+      const pull = tx(() => {
+        const p = PullsOps.openPull(access, acting, open, now);
+        MergeOps.opened(access, p.number, p.base.ref, now);
+        return p;
+      });
       return json(pull, 201);
     }
     case "GET /pulls/:number(\\d+)": {
       await can(access, "pulls:read");
+      await MergeArranged.settlePull(
+        access,
+        MergeQueuePath.domainPath,
+        number(),
+      );
       return json(
         MergeOps.pullVal(access, PullsOps.mustPull(access, number())),
       );
@@ -96,15 +107,19 @@ async function routePulls(
         await readBody(request),
       );
       const acting = await writer(access, "pulls:write");
-      const edited = PullsOps.editPull(
-        access,
-        acting,
-        { number: number(), patch, mentions },
-        now,
-      );
-      // Closing a pull turns its auto-merge off (a no-op when off).
-      if (patch.state === "closed")
-        MergeOps.disableAutoMerge(access, null, edited.number, "closed", now);
+      const edited = tx(() => {
+        const e = PullsOps.editPull(
+          access,
+          acting,
+          { number: number(), patch, mentions },
+          now,
+        );
+        // Closing turns auto-merge off; reopening or a new base lists it and computes it again.
+        if (patch.state === "closed") MergeOps.closed(access, e.number, now);
+        else if (patch.state === "open" || patch.base !== undefined)
+          MergeOps.opened(access, e.number, e.base.ref, now);
+        return e;
+      });
       return json(edited);
     }
     case "POST /pulls/:number(\\d+)/requested_reviewers":
@@ -144,7 +159,17 @@ async function routePulls(
       const review = PullsParse.parseReview(await readBody(request));
       const acting = await writer(access, "pulls:review");
       return json(
-        PullsOps.submitReview(access, acting, number(), review, now),
+        tx(() => {
+          const r = PullsOps.submitReview(
+            access,
+            acting,
+            number(),
+            review,
+            now,
+          );
+          MergeOps.reconsider(access, number(), now);
+          return r;
+        }),
         201,
       );
     }
@@ -169,7 +194,18 @@ async function routePulls(
       const { event, body } = PullsParse.parseSubmit(await readBody(request));
       const acting = await writer(access, "pulls:review");
       return json(
-        PullsOps.submitPending(access, acting, number(), event, body, now),
+        tx(() => {
+          const r = PullsOps.submitPending(
+            access,
+            acting,
+            number(),
+            event,
+            body,
+            now,
+          );
+          MergeOps.reconsider(access, number(), now);
+          return r;
+        }),
       );
     }
     case "DELETE /pulls/:number(\\d+)/reviews/pending": {
@@ -188,14 +224,18 @@ async function routePulls(
       const message = PullsParse.parseDismissal(await readBody(request));
       const acting = await writer(access, "pulls:write");
       return json(
-        PullsOps.dismissReview(
-          access,
-          acting,
-          number(),
-          reviewId(),
-          message,
-          now,
-        ),
+        tx(() => {
+          const r = PullsOps.dismissReview(
+            access,
+            acting,
+            number(),
+            reviewId(),
+            message,
+            now,
+          );
+          MergeOps.reconsider(access, number(), now);
+          return r;
+        }),
       );
     }
     case "GET /pulls/:number(\\d+)/comments": {
@@ -288,7 +328,11 @@ async function routePulls(
     case "PUT /pulls/comments/:commentId(\\d+)/resolution": {
       const resolved = PullsParse.parseResolution(await readBody(request));
       const acting = await writer(access, "pulls:write");
-      PullsOps.resolveThread(access, acting, commentId(), resolved, now);
+      tx(() => {
+        PullsOps.resolveThread(access, acting, commentId(), resolved, now);
+        const pull = PullsSql.selectReviewCommentRow(sql, commentId())?.number;
+        if (pull !== undefined) MergeOps.reconsider(access, pull, now);
+      });
       return noContent();
     }
     case "GET /commits/:oid/pulls": {

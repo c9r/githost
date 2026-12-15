@@ -56,3 +56,12 @@ CREATE TABLE merge_sweep (
   due INTEGER
 );
 INSERT INTO merge_sweep (one, due) VALUES (1, NULL);
+
+-- Open pull requests by base: what merge/base pages when a base moves, without scanning closed
+-- ones. Kept by opening, reopening and rebasing; a closed or merged pull is dropped by the page
+-- that finds it (or by MergeOps.closed and MergeOps.merged).
+CREATE TABLE merge_open (
+  number INTEGER PRIMARY KEY,
+  base_ref TEXT NOT NULL
+);
+CREATE INDEX merge_open_base ON merge_open (base_ref, number);

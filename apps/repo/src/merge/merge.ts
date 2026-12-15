@@ -62,6 +62,7 @@ interface Check {
 /** The setting that blocks a merge. */
 type BlockerRule =
   | "draft"
+  | "unknown"
   | "conflict"
   | "lock_branch"
   | "required_pull_request_reviews"
