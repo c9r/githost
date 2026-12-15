@@ -1,11 +1,10 @@
 // EngineService's pack routes (program design/repo-packs.md, "EngineService"): the streams and the
 // storage calls repo makes outside any repository's Container. Each verifies its pack grant first
 // (grants.ts), then touches only what the grant names. Copied from the gateway's git.ts
-// (streamPacks, enginePack) and internal.ts (delete, list), minus the side-band framing, which git
-// does now.
+// (streamPacks) and internal.ts (delete, list), minus the side-band framing, which git does now.
+// An engine-built fetch pack never passes here: the engine streams it as it writes it.
 //
-// Calls, each fixed: concat ≤ MAX_CONCAT R2 gets; tmp 2 (the get, then the delete); delete 1; list 1;
-// put 1.
+// Calls, each fixed: concat ≤ MAX_CONCAT R2 gets; delete 1; list 1; put 1.
 
 import type { R2Bucket } from "@cloudflare/workers-types";
 import type { IssuerKeys } from "@githost/lib/claims";
@@ -13,7 +12,8 @@ import { HttpError } from "@githost/lib/http-error";
 import type { ListPage, Purpose } from "./engine.ts";
 import { readFramed } from "./engine-domain.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
-import { packKey, readEntries, readWhole } from "./packstore.ts";
+import { storeLog } from "./logs.ts";
+import { packKey, readEntries } from "./packstore.ts";
 import { MAX_CONCAT } from "./routes.ts";
 import { PackConcat } from "./wire.ts";
 
@@ -33,7 +33,6 @@ const outside = (message: string) =>
 /** A route's purposes: what a grant must be for. Collection is repo's background work: a job. */
 const PURPOSES: Readonly<Record<string, readonly Purpose[]>> = {
   concat: ["fetch"],
-  tmp: ["fetch"],
   delete: ["job"],
   list: ["job"],
   put: ["push"],
@@ -56,8 +55,6 @@ export async function packsRoute(
   switch (route) {
     case "concat":
       return concat(ctx.packs, v, field("packs"), field("objects"));
-    case "tmp":
-      return tmp(ctx.packs, v, field("key"));
     case "delete":
       return Response.json(await deleteKeys(ctx.packs, v, field("keys")));
     default:
@@ -143,48 +140,6 @@ function concatenated(
   );
 }
 
-/** An engine-built fetch pack's key: `<repo>/fetch-<id>.pack` (main.rs upload_pack). */
-const TMP_KEY = /^[^/]+\/fetch-[A-Za-z0-9-]+\.pack$/;
-
-/**
- * POST /packs/tmp: the pack EngineDomain's upload-pack built for this fetch, streamed whole, then
- * deleted (on cancel too). Only the grant's own repository's.
- */
-function tmp(packs: R2Bucket, v: Verified, key: unknown): Response {
-  if (typeof key !== "string" || !TMP_KEY.test(key))
-    throw bad("Not a fetch pack's key");
-  if (prefixOf(key) !== v.claim.repo)
-    throw outside("The fetch pack is another repository's");
-  let body: ReadableStreamDefaultReader<Uint8Array> | null = null;
-  const drop = (): Promise<void> =>
-    packs.delete(packKey(key)).catch(() => undefined);
-  const stream = new ReadableStream<Uint8Array>(
-    {
-      async pull(c) {
-        body ??= readWhole(packs, key).getReader();
-        const { done, value } = await body.read().catch(async (e: unknown) => {
-          await drop();
-          throw e;
-        });
-        if (value !== undefined) c.enqueue(value);
-        if (done) {
-          // Gone before the reader sees the end: nothing outlives the response.
-          await drop();
-          c.close();
-        }
-      },
-      async cancel() {
-        await body?.cancel();
-        await drop();
-      },
-    },
-    { highWaterMark: 1 },
-  );
-  return new Response(stream, {
-    headers: { "content-type": "application/x-git-packfile" },
-  });
-}
-
 /** The prefix a collection grant may change: its write prefix, which must be its repository. */
 function writePrefix(v: Verified): string {
   if (v.claim.write === null || v.claim.write !== v.claim.repo)
@@ -235,11 +190,14 @@ export async function putRoute(
   if (v.claim.write === null || prefixOf(key) !== v.claim.write)
     throw outside(`${key} isn't under the grant's write prefix`);
   const sized = new FixedLengthStream(bytes);
-  const piped = rest.pipeTo(sized.writable);
-  const stored = await ctx.packs.put(packKey(key), sized.readable, {
-    onlyIf: new Headers({ "If-None-Match": "*" }),
-  });
-  await piped;
+  // Together: a body of the wrong length fails the pipe and the put at once, and neither failure
+  // is left unhandled.
+  const [stored] = await Promise.all([
+    ctx.packs.put(packKey(key), sized.readable, {
+      onlyIf: new Headers({ "If-None-Match": "*" }),
+    }),
+    rest.pipeTo(sized.writable),
+  ]);
   if (stored === null)
     throw new HttpError({
       status: 409,
@@ -247,6 +205,15 @@ export async function putRoute(
       message: `${key} is already stored`,
     });
   return Response.json({ key, bytes: stored.size });
+}
+
+/** POST /logs/put: the framed head read, then the log stored (logs.ts storeLog). */
+export async function logPutRoute(
+  body: ReadableStream<Uint8Array>,
+  ctx: { packs: R2Bucket; keys: IssuerKeys },
+): Promise<Response> {
+  const { head, rest } = await readFramed(body);
+  return storeLog(head, rest, ctx, (bytes) => new FixedLengthStream(bytes));
 }
 
 /** Where stored packs live in R2 (packstore.ts packKey). */

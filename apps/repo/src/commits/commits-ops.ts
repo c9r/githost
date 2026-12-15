@@ -39,7 +39,6 @@ import * as RefsSql from "../refs/refs-sql.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import { REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
-import * as RepoSql from "../repo/repo-sql.ts";
 import { Committer, type Row } from "./commit-wasm.ts";
 import * as Commits from "./commits.ts";
 
@@ -332,6 +331,13 @@ async function commitFiles(
               old: tip ?? ZERO_OID,
               new: out.commit,
               forced: false,
+              // The edited paths, whole (≤ MAX_EDITS); their blob ids aren't kept here.
+              changed: {
+                paths: req.edits.map((e) => e.path).toSorted(),
+                reverted: [],
+                oids: null,
+                truncated: false,
+              },
             },
           ],
           {
@@ -366,9 +372,8 @@ async function commitFiles(
           at,
         );
         PacksActor.enqueueSettle(context, taken, out.pack_bytes);
-        // As a push records it (git-receive): pushed_at first, then the one recorder, which feeds
-        // the payer's Tenant (the push feed) and notify, not only the repository's own log.
-        RepoSql.setPushedAt(sql, at);
+        // As a push records it (git-receive): the one recorder, which feeds the payer's Tenant (the
+        // push feed) and notify, not only the repository's own log. RefsOps.apply set pushed_at.
         RecordEvent.event(
           context,
           {

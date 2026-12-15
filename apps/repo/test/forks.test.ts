@@ -1,0 +1,706 @@
+// Forks, end to end in the Workers runtime (program projects/platform/notebooks/forks.md): RepoService's
+// POST /forks (the claim, the reservation, the parent's snapshot on the caller's seal, the network
+// ledger's borrow, the fork's construction), the fork's refs copy past the first page, the
+// parent's list, and the ledger's release rules a purge relies on.
+import * as Acts from "../src/acts/acts.ts";
+import { actOf } from "./fixtures/acts.ts";
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import type {
+  DurableObjectState,
+  DurableObjectStub,
+} from "@cloudflare/workers-types";
+import { describe, expect, it } from "vitest";
+import type { Principal } from "@githost/lib/claims";
+import type * as Forks from "../src/forks/forks.ts";
+import * as ForksOps from "../src/forks/forks-ops.ts";
+import * as ForksSql from "../src/forks/forks-sql.ts";
+import type { NetworkDomain } from "../src/network/network-domain.ts";
+import * as PacksActor from "../src/packs/packs-actor.ts";
+import * as PacksSql from "../src/packs/packs-sql.ts";
+import { ZERO_OID } from "../src/refs/refs.ts";
+import * as RefsOps from "../src/refs/refs-ops.ts";
+import * as RefsSql from "../src/refs/refs-sql.ts";
+import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import { codeGrant } from "../src/code/code-ops.ts";
+import { portsFromEnv } from "../src/repo/ports.ts";
+import type { RepoDomain } from "../src/repo/repo-domain.ts";
+import * as RepoSql from "../src/repo/repo-sql.ts";
+import type * as Tenant from "../src/repo/tenant-port.ts";
+import { handleRepoService } from "../src/service.ts";
+import { addAccount, applyDirectory } from "./directory.ts";
+import { TEST_KEYS } from "./keys.ts";
+import { testSeal } from "./seal.ts";
+
+const OWNER = 4301;
+
+function user(id: number, login: string): Principal {
+  return {
+    kind: "user",
+    id,
+    login,
+    owner: null,
+    chain: [],
+    token: null,
+    session: null,
+    grantVersion: null,
+  };
+}
+
+/** A Tenant that reserves and settles everything: forks' admission is a create's. */
+const tenant: Tenant.Port = {
+  role: () => Promise.reject(new Error("an owner's reads ask no role")),
+  grant: () => Promise.reject(new Error("no grant reads here")),
+  reserve: async (_t, body) => ({
+    ok: true,
+    reservationId: "res-" + String(body.repoId),
+  }),
+  admitCi: () => Promise.resolve({ ok: true as const }),
+  settle: async () => {},
+  deliver: async (_t, b) => ({ acked: b.events.at(-1)?.seq ?? 0, refused: [] }),
+  unlist: async () => {},
+  teamIds: async () => [],
+  expandTeams: async () => [],
+};
+
+async function seal(who: Principal): Promise<string> {
+  return testSeal({ iss: "auth", key: TEST_KEYS.authPrivate, sub: who });
+}
+
+/** api's create claim on `who`'s seal. */
+async function createClaim(who: Principal): Promise<string> {
+  return testSeal({
+    iss: "api",
+    key: TEST_KEYS.apiPrivate,
+    sub: { kind: "service", purpose: "create", on: await seal(who) },
+  });
+}
+
+async function service(
+  path: string,
+  claim: string,
+  body: unknown,
+): Promise<{ status: number; body: unknown }> {
+  const res = await handleRepoService(
+    new Request("https://repo" + path, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + claim,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    }),
+    env,
+    { tenant },
+  );
+  return { status: res.status, body: await res.json() };
+}
+
+function domain(repoId: number): DurableObjectStub<RepoDomain> {
+  return env.RepoDomain.getByName(
+    "r" + String(repoId),
+  ) as DurableObjectStub<RepoDomain>;
+}
+
+const oid = (n: number): string => n.toString(16).padStart(40, "0");
+
+/** Seed `repoId` with `count` branches (refs/heads/b0000 …) and the pack `key`. */
+async function seed(repoId: number, count: number, key: string): Promise<void> {
+  await runInDurableObject(
+    domain(repoId),
+    (_: RepoDomain, state: DurableObjectState) => {
+      const sql = state.storage.sql;
+      const commands = Array.from({ length: count }, (_v, i) => ({
+        name: "refs/heads/b" + String(i).padStart(4, "0"),
+        old: ZERO_OID,
+        new: oid(i + 1),
+      }));
+      commands.push({ name: "refs/heads/main", old: ZERO_OID, new: oid(9999) });
+      RefsSql.apply(
+        sql,
+        commands,
+        { by: null, kind: "user", reason: "push", session: null, chain: [] },
+        Date.now(),
+        false,
+      );
+      addPack(sql, key);
+    },
+  );
+}
+
+function addPack(sql: DurableObjectState["storage"]["sql"], key: string): void {
+  PacksSql.insert(
+    sql,
+    {
+      key,
+      objects: 10,
+      bytes: 1000,
+      duplicates: 0,
+      agent: "pusher",
+      cut: null,
+      merged: null,
+    },
+    null,
+    Date.now(),
+  );
+}
+
+/** Run `repoId`'s queue now, scheduled messages too, with the Worker's ports and the fake Tenant. */
+async function drain(repoId: number): Promise<void> {
+  await runInDurableObject(
+    domain(repoId),
+    async (instance: RepoDomain, state: DurableObjectState) => {
+      instance.ports = { ...instance.portsOf(), tenant };
+      instance.context = undefined;
+      state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+      await instance.alarm();
+    },
+  );
+}
+
+interface Seen {
+  readonly network: number | undefined;
+  readonly parentId: number | null;
+  readonly packs: readonly string[];
+  readonly refs: number;
+}
+
+async function seen(repoId: number): Promise<Seen> {
+  return runInDurableObject(
+    domain(repoId),
+    (_: RepoDomain, state: DurableObjectState) => {
+      const sql = state.storage.sql;
+      return {
+        network: ForksSql.selectNetwork(sql),
+        parentId: RepoSql.select(sql)?.parentId ?? null,
+        packs: PacksSql.select(sql).map((p) => p.key),
+        refs: RefsSql.count(sql).branches,
+      };
+    },
+  );
+}
+
+async function borrows(networkId: number): Promise<string[]> {
+  return runInDurableObject(
+    env.NetworkDomain.getByName("n" + String(networkId)),
+    (_: NetworkDomain, state: DurableObjectState) =>
+      state.storage.sql
+        .exec<{ row: string }>(
+          "SELECT key || '@' || holder AS row FROM pack_borrows ORDER BY row",
+        )
+        .toArray()
+        .map((r) => r.row),
+  );
+}
+
+const isCreated = (v: unknown): v is Forks.Created =>
+  typeof v === "object" && v !== null && "networkId" in v;
+
+describe("forks", () => {
+  it("forks a repository: its refs and packs lent, the ledger told, the rest of its refs copied", async () => {
+    await applyDirectory(env.directory);
+    await addAccount(env.directory, { id: OWNER, login: "upstreamer" });
+    const claim = await createClaim(user(OWNER, "upstreamer"));
+    const made = await service("/repos", claim, {
+      owner: { id: OWNER },
+      name: "upstream",
+      visibility: "public",
+    });
+    expect(made.status).toBe(201);
+    const parentId = (made.body as { repoId: number }).repoId;
+    const first = `r${String(parentId)}/p1.pack`;
+    // 1,005 branches and main: the snapshot carries 1,000 names, the copy the rest.
+    await seed(parentId, 1005, first);
+
+    const forked = await service("/forks", claim, {
+      parent: { id: parentId },
+      owner: { id: OWNER },
+      name: "upstream-fork",
+    });
+    expect(forked.status).toBe(202);
+    if (!isCreated(forked.body)) throw new Error("not a fork's answer");
+    const forkId = forked.body.repoId;
+    expect(forked.body).toEqual({
+      repoId: forkId,
+      name: "upstream-fork",
+      owner: { id: OWNER },
+      parentId,
+      networkId: parentId,
+    });
+
+    // The parent joined the network its own id names, and the fork is in it, borrowing its pack.
+    expect((await seen(parentId)).network).toBe(parentId);
+    const fresh = await seen(forkId);
+    expect(fresh).toMatchObject({
+      network: parentId,
+      parentId,
+      packs: [first],
+      // The first 1,000 names, and the default branch wherever it sorts.
+      refs: 1001,
+    });
+    expect(await borrows(parentId)).toEqual([`${first}@${String(forkId)}`]);
+
+    // A pack the parent stored since: the copy step meets it, borrows it, and lists it.
+    const second = `r${String(parentId)}/p2.pack`;
+    await runInDurableObject(
+      domain(parentId),
+      (_: RepoDomain, state: DurableObjectState) =>
+        addPack(state.storage.sql, second),
+    );
+    await drain(forkId);
+    const copied = await seen(forkId);
+    expect(copied.refs).toBe(1006);
+    expect(copied.packs).toEqual([first, second]);
+    expect(await borrows(parentId)).toEqual([
+      `${first}@${String(forkId)}`,
+      `${second}@${String(forkId)}`,
+    ]);
+
+    // The parent lists it, newest first, by keyset.
+    const listed = await domain(parentId).fetch(
+      "https://repo/forks?per_page=10",
+      {
+        headers: {
+          authorization: "Bearer " + (await seal(user(OWNER, "upstreamer"))),
+        },
+      },
+    );
+    expect(listed.status).toBe(200);
+    const list = await listed.json<Forks.List>();
+    expect(list.forks.map((f) => f.repoId)).toEqual([forkId]);
+    expect(list.next).toBeNull();
+
+    // merge-upstream: the parent's main moved on, with a new pack; the fork fast-forwards to it.
+    const ahead = oid(0xa11);
+    const third = `r${String(parentId)}/p4.pack`;
+    await runInDurableObject(
+      domain(parentId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        RefsSql.apply(
+          state.storage.sql,
+          [{ name: "refs/heads/main", old: oid(9999), new: ahead }],
+          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          Date.now(),
+          false,
+        );
+        addPack(state.storage.sql, third);
+      },
+    );
+    const asked: unknown[] = [];
+    const reserved: number[] = [];
+    // The engine's merge: a fast-forward first; then, after both sides moved, a merge commit.
+    let merged: {
+      method: string;
+      oid: string;
+      pack?: object;
+      conflicts?: string[];
+    } = {
+      method: "fast-forward",
+      oid: ahead,
+    };
+    await runInDurableObject(domain(forkId), (instance: RepoDomain) => {
+      const ports = instance.portsOf();
+      instance.ports = {
+        ...ports,
+        tenant: {
+          ...ports.tenant,
+          reserve: async (_t, body) => {
+            reserved.push(body.repoId);
+            return { ok: true, reservationId: "res-sync", warnings: [] };
+          },
+          settle: async () => {},
+        },
+        engine: {
+          ...ports.engine,
+          code: async <T>(_g: unknown, action: string, params: unknown) => {
+            const {
+              key: _key,
+              now: _now,
+              ...rest
+            } = params as Record<string, unknown>;
+            asked.push({ action, params: rest });
+            return {
+              ok: true as const,
+              value: {
+                conflicts: [],
+                conflictsTotal: 0,
+                rewritten: [],
+                ...merged,
+              } as T,
+            };
+          },
+        },
+      };
+      instance.context = undefined;
+    });
+    const sync = async (): Promise<Response> =>
+      domain(forkId).fetch("https://repo/forks/merge-upstream", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + (await seal(user(OWNER, "upstreamer"))),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ branch: "main" }),
+      });
+    const synced = await sync();
+    expect(synced.status).toBe(200);
+    expect(await synced.json()).toEqual({
+      mergeType: "fast-forward",
+      branch: "main",
+      parentId,
+    });
+    const identity = {
+      name: "upstreamer",
+      email: `${String(OWNER)}+upstreamer@noreply.${new URL(env.PUBLIC_ORIGIN).hostname}`,
+    };
+    expect(asked).toEqual([
+      {
+        action: "merge",
+        params: {
+          ours: oid(9999),
+          theirs: ahead,
+          method: "merge",
+          fastForward: true,
+          dryRun: false,
+          message: "Merge branch 'main' of its parent repository into main",
+          ...identity,
+        },
+      },
+    ]);
+    expect(reserved).toEqual([forkId]);
+    const after = await runInDurableObject(
+      domain(forkId),
+      (_: RepoDomain, state: DurableObjectState) => ({
+        main: RefsSql.select(state.storage.sql, "refs/heads/main")?.oid,
+        packs: PacksSql.select(state.storage.sql).map((p) => p.key),
+      }),
+    );
+    expect(after).toEqual({ main: ahead, packs: [first, second, third] });
+    expect(await borrows(parentId)).toContain(`${third}@${String(forkId)}`);
+
+    // Both moved: the fork's main has a commit of its own, the parent's another. The engine's
+    // merge commit is the fork's main now, and its pack is the fork's own.
+    const mine = oid(0xb22);
+    const theirs = oid(0xc33);
+    const joined = oid(0xd44);
+    await runInDurableObject(
+      domain(forkId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        RefsSql.apply(
+          state.storage.sql,
+          [{ name: "refs/heads/main", old: ahead, new: mine }],
+          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          Date.now(),
+          false,
+        );
+      },
+    );
+    await runInDurableObject(
+      domain(parentId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        RefsSql.apply(
+          state.storage.sql,
+          [{ name: "refs/heads/main", old: ahead, new: theirs }],
+          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          Date.now(),
+          false,
+        );
+      },
+    );
+    merged = {
+      method: "merge",
+      oid: joined,
+      pack: { key: "ignored", objects: 2, bytes: 300 },
+    };
+    const diverged = await sync();
+    expect(diverged.status).toBe(200);
+    expect(await diverged.json()).toEqual({
+      mergeType: "merge",
+      branch: "main",
+      parentId,
+    });
+    const joinedState = await runInDurableObject(
+      domain(forkId),
+      (_: RepoDomain, state: DurableObjectState) => ({
+        main: RefsSql.select(state.storage.sql, "refs/heads/main")?.oid,
+        own: PacksSql.select(state.storage.sql)
+          .map((p) => p.key)
+          .filter((k) => k.startsWith(`r${String(forkId)}/`)).length,
+      }),
+    );
+    expect(joinedState).toEqual({ main: joined, own: 1 });
+
+    // Conflicts: a 409, and the branch stays where it was.
+    await runInDurableObject(
+      domain(parentId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        RefsSql.apply(
+          state.storage.sql,
+          [{ name: "refs/heads/main", old: theirs, new: oid(0xe55) }],
+          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          Date.now(),
+          false,
+        );
+      },
+    );
+    merged = { method: "merge", oid: oid(0xf66), conflicts: ["README.md"] };
+    const conflicted = await sync();
+    expect(conflicted.status).toBe(409);
+    const kept = await runInDurableObject(
+      domain(forkId),
+      (_: RepoDomain, state: DurableObjectState) =>
+        RefsSql.select(state.storage.sql, "refs/heads/main")?.oid,
+    );
+    expect(kept).toBe(joined);
+
+    // The parent's purge: it releases each page to the ledger and deletes only what no fork holds.
+    const own = `r${String(parentId)}/p3.pack`;
+    const deleted: string[] = [];
+    await runInDurableObject(domain(parentId), async (instance: RepoDomain) => {
+      const ports = instance.portsOf();
+      instance.ports = {
+        ...ports,
+        engine: {
+          ...ports.engine,
+          listPacks: async (_repo, cursor) =>
+            cursor === null
+              ? {
+                  objects: [first, second, own].map((key) => ({
+                    key,
+                    uploaded: 0,
+                    size: 1,
+                  })),
+                  cursor: null,
+                }
+              : { objects: [], cursor: null },
+          deletePacks: async (_repo, keys) => {
+            deleted.push(...keys);
+            return keys.length;
+          },
+        },
+      };
+      instance.context = undefined;
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("no parent");
+      expect(await PacksActor.purgeStep(context, 0, Date.now())).toBe("done");
+    });
+    expect(deleted).toEqual([own]);
+  });
+
+  it("makes a fork with its parent's visibility, which it keeps, and lends nothing to a wider audience", async () => {
+    await addAccount(env.directory, { id: 4302, login: "quiet" });
+    const who = user(4302, "quiet");
+    const claim = await createClaim(who);
+    const made = await service("/repos", claim, {
+      owner: { id: 4302 },
+      name: "hidden",
+      visibility: "private",
+    });
+    const parentId = (made.body as { repoId: number }).repoId;
+    // A visibility in the body is no part of GitHub's fork request, and is ignored.
+    const forked = await service("/forks", claim, {
+      parent: { id: parentId },
+      owner: { id: 4302 },
+      name: "hidden-fork",
+      visibility: "public",
+    });
+    expect(forked.status).toBe(202);
+    const forkId = (forked.body as Forks.Created).repoId;
+    const visibility = await runInDurableObject(
+      domain(forkId),
+      (_: RepoDomain, state: DurableObjectState) =>
+        RepoSql.select(state.storage.sql)?.visibility,
+    );
+    expect(visibility).toBe("private");
+
+    // The fork keeps it: it shows its parent's packs to whoever can read it.
+    const edit = await domain(forkId).fetch("https://repo/", {
+      method: "PATCH",
+      headers: {
+        Authorization: "Bearer " + (await seal(who)),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ visibility: "public" }),
+    });
+    expect(edit.status).toBe(422);
+    expect(await edit.json()).toMatchObject({
+      message: "visibility: a fork's visibility can't be changed",
+    });
+
+    // A loan to a more widely read repository is refused, whichever way the network changed.
+    const refused = await runInDurableObject(
+      domain(forkId),
+      (instance: RepoDomain) => {
+        const context = instance.context;
+        if (context === undefined) throw new Error("the fork isn't live");
+        try {
+          ForksOps.lend(context, {
+            base: parentId,
+            networkId: parentId,
+            visibility: "public",
+            track: null,
+            ref: null,
+          });
+          return null;
+        } catch (e) {
+          return e instanceof Error ? e.message : String(e);
+        }
+      },
+    );
+    expect(refused).toBe(
+      "visibility: this private repository's objects can't be lent to a public one",
+    );
+  });
+
+  it("the ledger keeps a borrowed pack past its owner's release, and gives it up with the last borrow", async () => {
+    const forks = portsFromEnv(env).forks;
+    const net = 777;
+    const owned = "r777/a.pack";
+    const alone = "r777/b.pack";
+    await forks.borrow(net, 778, [owned]);
+    await forks.borrow(net, 779, [owned]);
+    // The owner's release: its unborrowed pack goes, its borrowed one stays.
+    expect(await forks.release(net, 777, [owned, alone])).toEqual([alone]);
+    expect(await forks.release(net, 778, [owned])).toEqual([]);
+    // The last borrow of an orphan: now no one holds it.
+    expect(await forks.release(net, 779, [owned])).toEqual([owned]);
+    // A borrow its owner never released stays the owner's to delete.
+    await forks.borrow(net, 778, ["r777/c.pack"]);
+    expect(await forks.release(net, 778, ["r777/c.pack"])).toEqual([]);
+  });
+  it("a pull from a fork reads under a grant that borrows the head's packs; one from outside the network is refused", async () => {
+    await addAccount(env.directory, { id: 4303, login: "lender" });
+    const who = user(4303, "lender");
+    const claim = await createClaim(who);
+    const make = async (name: string): Promise<number> => {
+      const made = await service("/repos", claim, {
+        owner: { id: 4303 },
+        name,
+        visibility: "public",
+      });
+      expect(made.status).toBe(201);
+      return (made.body as { repoId: number }).repoId;
+    };
+    const parentId = await make("lent");
+    const parentPack = `r${String(parentId)}/p1.pack`;
+    await seed(parentId, 2, parentPack);
+    const forked = await service("/forks", claim, {
+      parent: { id: parentId },
+      owner: { id: 4303 },
+      name: "lent-fork",
+    });
+    expect(forked.status).toBe(202);
+    const forkId = (forked.body as Forks.Created).repoId;
+    // The fork's own push: a branch and its pack under the fork's prefix.
+    const forkPack = `r${String(forkId)}/f1.pack`;
+    const feature = oid(0xfeed);
+    await runInDurableObject(
+      domain(forkId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        RefsSql.apply(
+          state.storage.sql,
+          [{ name: "refs/heads/feature", old: ZERO_OID, new: feature }],
+          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          Date.now(),
+          false,
+        );
+        addPack(state.storage.sql, forkPack);
+      },
+    );
+
+    const headers = {
+      authorization: "Bearer " + (await seal(who)),
+      "content-type": "application/json",
+    };
+    const open = (head: number): Promise<Response> =>
+      domain(parentId).fetch("https://repo/pulls", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          title: "From the fork",
+          head: { ref: "feature", repoId: head, oid: feature },
+          base: { ref: "main", repoId: parentId },
+        }),
+      });
+    const opened = await open(forkId);
+    expect(opened.status).toBe(201);
+    const number = (await opened.json<{ number: number }>()).number;
+
+    // The pull's reads borrow the head's live keys, after the base's own.
+    const keys = await runInDurableObject(
+      domain(parentId),
+      async (instance: RepoDomain) => {
+        instance.context = undefined;
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("no parent");
+        const plain = await codeGrant(context, null);
+        const forPull = await codeGrant(context, null, "code", number);
+        return { plain: plain.scope.keys, forPull: forPull.scope.keys };
+      },
+    );
+    expect(keys.plain).toEqual([parentPack]);
+    expect(keys.forPull).toEqual([parentPack, forkPack]);
+
+    // The fork's push to the branch moves the pull on the base: the head told it.
+    expect(
+      await runInDurableObject(
+        domain(forkId),
+        (_: RepoDomain, state: DurableObjectState) =>
+          ForksSql.selectOutgoing(state.storage.sql, "feature", 0, 10),
+      ),
+    ).toEqual([parentId]);
+    const pushed = oid(0xbeef);
+    await runInDurableObject(domain(forkId), (instance: RepoDomain) => {
+      instance.context = undefined;
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("no fork");
+      context.storage.transactionSync(() =>
+        RefsOps.apply(
+          { context, claims: undefined, iss: undefined },
+          [
+            {
+              name: "refs/heads/feature",
+              old: feature,
+              new: pushed,
+              forced: false,
+            },
+          ],
+          {
+            by: { accountId: 4303, ownerId: null },
+            kind: "user",
+            reason: "push",
+            session: null,
+            chain: [],
+          },
+          Date.now(),
+          false,
+        ),
+      );
+    });
+    // The fork's queue holds the step (its other messages need an engine): run it alone.
+    await runInDurableObject(domain(forkId), async (instance: RepoDomain) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("no fork");
+      const [row] = context.sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM actor_queue WHERE type = 'forks/sync-outgoing'",
+        )
+        .toArray();
+      if (row === undefined) throw new Error("no synchronize queued");
+      await ForksOps.syncOutgoingStep(
+        context,
+        JSON.parse(row.payload) as ForksOps.SyncOutgoingMessage,
+      );
+    });
+    const head = await runInDurableObject(
+      domain(parentId),
+      (_: RepoDomain, state: DurableObjectState) =>
+        PullsSql.selectRow(state.storage.sql, number)?.headOid,
+    );
+    expect(head).toBe(pushed);
+
+    // A head outside the network.
+    const strangerId = await make("unrelated");
+    expect((await open(strangerId)).status).toBe(422);
+  });
+});

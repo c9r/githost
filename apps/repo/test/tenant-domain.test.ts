@@ -12,6 +12,7 @@ import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
 import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { IssuerName, Principal } from "@githost/lib/claims";
+import { blockOf } from "@githost/directory/read";
 import { addAccount } from "./directory.ts";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
 import * as Feed from "../src/tenant/feed/feed.ts";
@@ -176,6 +177,32 @@ const repoSvc = (purpose: string): Caller => ({
   for: null,
 });
 const as = (who: Account): Caller => ({ kind: "seal", as: who });
+
+/**
+ * A person's first grant on a repository, the only way one comes: the person (who administers
+ * person's and org's repositories) invites `who`, and `who` accepts.
+ */
+async function grantByInvitation(
+  object: string,
+  repoId: number,
+  who: Account,
+  grant: {
+    readonly role: Reach.Role;
+    readonly refs?: readonly string[];
+    readonly paths?: readonly string[];
+  },
+): Promise<void> {
+  const made = await ok(object, "POST", "/reach/invitations", as("person"), {
+    kind: "repo",
+    repoId,
+    inviteeId: A[who],
+    role: grant.role,
+    refs: grant.refs ?? null,
+    paths: grant.paths ?? null,
+  });
+  const id = String(Reflect.get(Object(made), "inviteId"));
+  await ok(object, "POST", "/reach/invitations/" + id + "/accept", as(who));
+}
 
 const limits: Usage.Limits = {
   unlimited: false,
@@ -862,21 +889,63 @@ describe("membership", () => {
     ).toMatchObject({ role: null });
   });
 
-  it("refuses an org invitation accepted with an agent's seal", async () => {
-    const inv = await ok(t(), "POST", "/reach/invitations", as("person"), {
+  it("refuses to invite an agent to the org, since only a person's seal could accept", async () => {
+    const res = await call(t(), "POST", "/reach/invitations", as("person"), {
       kind: "org",
       repoId: null,
       inviteeId: A.agent,
       role: "member",
     });
-    const id = Number(Reflect.get(Object(inv), "inviteId"));
-    const res = await call(
+    expect(res.status).toBe(422);
+    await res.text();
+  });
+
+  it("lets the person who owns an invited agent accept for it, as the directory names its owner", async () => {
+    // The agent as the directory has it: person's.
+    await addAccount(env.directory, { id: A.person, login: "mona" });
+    await env.directory
+      .prepare(
+        "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'scout', 'scout')",
+      )
+      .bind(A.agent, A.person)
+      .run();
+    const made: unknown = await ok(
       t(),
       "POST",
-      "/reach/invitations/" + String(id) + "/accept",
-      as("agent"),
+      "/reach/invitations",
+      as("person"),
+      {
+        kind: "repo",
+        repoId: REPOS.orgRepo,
+        inviteeId: A.agent,
+        role: "write",
+      },
     );
-    expect(res.status).toBe(422);
+    const id = Number(Reflect.get(Object(made), "inviteId"));
+    const path = "/reach/invitations/" + String(id);
+    const stranger = await call(t(), "POST", path + "/accept", as("stranger"));
+    expect(stranger.status).toBe(403);
+    await stranger.text();
+    // Declining is for the invitee, its owner or an admin: to a stranger the private repository's
+    // invitation isn't there.
+    const declined = await call(t(), "DELETE", path, as("stranger"));
+    expect(declined.status).toBe(404);
+    await declined.text();
+    const accepted = await call(t(), "POST", path + "/accept", as("person"));
+    expect(accepted.status).toBe(204);
+    // The grant is the agent's, not the person's who answered.
+    expect(
+      await ok(
+        t(),
+        "GET",
+        "/reach/role?repoId=" +
+          String(REPOS.orgRepo) +
+          "&accountId=" +
+          String(A.agent) +
+          "&chain=",
+        repoSvc("authorize"),
+      ),
+    ).toMatchObject({ role: "write" });
   });
 
   it("checks the route's callers before anything else", async () => {
@@ -1424,6 +1493,399 @@ describe("lists", () => {
     await bad.text();
   });
 
+  it("lists a repository's people by login, each with its sources, trimmed for a reader outside the org", async () => {
+    const o = tenantName("org");
+    const repo = String(REPOS.orgRepo);
+    const team = await ok(o, "POST", "/reach/teams", as("person"), {
+      slug: "core",
+      name: "Core",
+    });
+    const teamId = String(Reflect.get(Object(team), "teamId"));
+    await ok(
+      o,
+      "PUT",
+      "/reach/teams/" + teamId + "/members/" + String(A.member),
+      as("person"),
+    );
+    await ok(
+      o,
+      "PUT",
+      "/reach/teams/" + teamId + "/grants/" + repo,
+      as("person"),
+      {
+        role: "write",
+      },
+    );
+    // A direct grant: the stranger is outside the org.
+    await grantByInvitation(o, REPOS.orgRepo, "stranger", {
+      role: "read",
+      refs: ["refs/heads/docs/*"],
+    });
+    await addAccount(env.directory, { id: A.person, login: "mona" });
+    await addAccount(env.directory, { id: A.member, login: "Lisa" });
+    await addAccount(env.directory, { id: A.stranger, login: "hubot" });
+    await runInDurableObject(
+      env.TenantDomain.getByName(o),
+      async (instance: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+        await instance.alarm();
+      },
+    );
+    const people = (who: Account, q = ""): Promise<unknown> =>
+      ok(o, "GET", "/reach/people?repoId=" + repo + q, as(who));
+    // hubot, lisa, mona: by login, whatever the ids or case.
+    expect(await people("member")).toEqual({
+      people: [
+        {
+          accountId: A.stranger,
+          role: "read",
+          sources: [{ kind: "direct", role: "read" }],
+          refs: ["refs/heads/docs/*"],
+          paths: null,
+          limitedBy: null,
+        },
+        {
+          accountId: A.member,
+          role: "write",
+          sources: [
+            { kind: "team", team: "core", role: "write" },
+            { kind: "org", role: "read" },
+          ],
+          refs: null,
+          paths: null,
+          limitedBy: null,
+        },
+        {
+          accountId: A.person,
+          role: "admin",
+          sources: [{ kind: "org", role: "admin" }],
+          refs: null,
+          paths: null,
+          limitedBy: null,
+        },
+      ],
+      next: null,
+      trimmed: false,
+    });
+    // A page at a time, by the cursor.
+    const first = await people("member", "&limit=2");
+    const next: unknown = Reflect.get(Object(first), "next");
+    expect(typeof next).toBe("string");
+    expect(
+      await people(
+        "member",
+        "&limit=2&after=" + encodeURIComponent(String(next)),
+      ),
+    ).toMatchObject({ people: [{ accountId: A.person }], next: null });
+    // Only direct grants, and only to people outside the org.
+    expect(await people("member", "&affiliation=outside")).toMatchObject({
+      people: [{ accountId: A.stranger }],
+    });
+    // Outside the org and only reading: direct grants alone, and no outside list.
+    expect(await people("stranger")).toMatchObject({
+      people: [{ accountId: A.stranger }],
+      trimmed: true,
+    });
+    const outside = await call(
+      o,
+      "GET",
+      "/reach/people?repoId=" + repo + "&affiliation=outside",
+      as("stranger"),
+    );
+    expect(outside.status).toBe(403);
+    await outside.text();
+    const bad = await call(
+      o,
+      "GET",
+      "/reach/people?repoId=" + repo + "&after=nope",
+      as("member"),
+    );
+    expect(bad.status).toBe(400);
+    await bad.text();
+  });
+
+  it("lists the people in a Tenant's repositories by login, with how many each, for its owners only", async () => {
+    const o = tenantName("org");
+    await grantByInvitation(o, REPOS.orgRepo, "stranger", { role: "read" });
+    await ok(
+      o,
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.member),
+      as("person"),
+      { role: "write" },
+    );
+    await addAccount(env.directory, { id: A.person, login: "mona" });
+    await addAccount(env.directory, { id: A.member, login: "Lisa" });
+    await addAccount(env.directory, { id: A.stranger, login: "hubot" });
+    await runInDurableObject(
+      env.TenantDomain.getByName(o),
+      async (instance: TenantDomain, state: DurableObjectState) => {
+        // The stranger on a second repository too: counted from `holds`, not scanned.
+        ReachSql.putAccess(state.storage.sql, 503, A.stranger, {
+          role: "read",
+          refs: null,
+          paths: null,
+        });
+        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+        await instance.alarm();
+      },
+    );
+    // hubot, lisa: by login; mona is a member with no direct grant, so not here.
+    expect(await ok(o, "GET", "/reach/grantees", as("person"))).toEqual({
+      people: [
+        { accountId: A.stranger, repos: 2 },
+        { accountId: A.member, repos: 1 },
+      ],
+      next: null,
+    });
+    const first = await ok(o, "GET", "/reach/grantees?limit=1", as("person"));
+    const next: unknown = Reflect.get(Object(first), "next");
+    expect(typeof next).toBe("string");
+    expect(
+      await ok(
+        o,
+        "GET",
+        "/reach/grantees?limit=1&after=" + encodeURIComponent(String(next)),
+        as("person"),
+      ),
+    ).toMatchObject({ people: [{ accountId: A.member }] });
+    // A member isn't an owner (403); to someone outside, the Tenant's people aren't there (404).
+    for (const [who, status] of [
+      ["member", 403],
+      ["stranger", 404],
+    ] as const) {
+      const refused = await call(o, "GET", "/reach/grantees", as(who));
+      expect(refused.status).toBe(status);
+      await refused.text();
+    }
+  });
+
+  it("shows a person's repository's people to who reads it, and not to someone reading it only because it's public", async () => {
+    const t = tenantName("person");
+    const repo = String(REPOS.personRepo);
+    expect(
+      await ok(t, "GET", "/reach/people?repoId=" + repo, as("person")),
+    ).toMatchObject({
+      people: [
+        { accountId: A.person, role: "admin", sources: [{ kind: "owner" }] },
+      ],
+      trimmed: false,
+    });
+    const publicOnly = await call(
+      t,
+      "GET",
+      "/reach/people?repoId=" + repo,
+      as("stranger"),
+    );
+    expect(publicOnly.status).toBe(403);
+    await publicOnly.text();
+  });
+
+  it("grants a person only by invitation; an existing grant, an org member and an agent go direct", async () => {
+    const o = tenantName("org");
+    const access = (id: number) =>
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(id);
+    const refused = await call(o, "PUT", access(A.stranger), as("person"), {
+      role: "read",
+    });
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({ type: "invite-them" });
+    await grantByInvitation(o, REPOS.orgRepo, "stranger", { role: "read" });
+    // Theirs now: a change is direct.
+    await ok(o, "PUT", access(A.stranger), as("person"), { role: "write" });
+    await ok(o, "PUT", access(A.member), as("person"), { role: "maintain" });
+    await ok(o, "PUT", access(A.agent), as("person"), { role: "write" });
+    // Withdrawn, the next grant is a new one again.
+    await ok(o, "DELETE", access(A.stranger), as("person"));
+    const again = await call(o, "PUT", access(A.stranger), as("person"), {
+      role: "read",
+    });
+    expect(again.status).toBe(422);
+    await again.text();
+  });
+
+  it("carries a repository invitation's ref and path limits to the invitee's home and to the grant", async () => {
+    const o = tenantName("org");
+    const home = tenantName("stranger");
+    const repo = REPOS.orgRepo;
+    await ok(home, "POST", "/", auth("construct"), {
+      tenantId: A.stranger,
+      kind: "User",
+      firstOwner: null,
+    });
+    const invite = (limits: object) =>
+      call(o, "POST", "/reach/invitations", as("person"), {
+        kind: "repo",
+        repoId: repo,
+        inviteeId: A.stranger,
+        role: "write",
+        ...limits,
+      });
+    // main's limits: a non-empty list of ref patterns; folders or files, no wildcards.
+    for (const bad of [
+      { refs: [] },
+      { refs: ["has space"] },
+      { paths: ["docs/*"] },
+    ]) {
+      const refused = await invite(bad);
+      expect(refused.status).toBe(400);
+      await refused.text();
+    }
+    const made = await invite({ refs: ["docs/*"], paths: ["docs/"] });
+    expect(made.status).toBe(201);
+    const invitation: unknown = await made.json();
+    expect(invitation).toMatchObject({
+      refs: ["refs/heads/docs/*"],
+      paths: ["docs/"],
+    });
+    const drain = async (name: string): Promise<void> => {
+      await runInDurableObject(
+        env.TenantDomain.getByName(name),
+        async (instance: TenantDomain, state: DurableObjectState) => {
+          state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+          await instance.alarm();
+        },
+      );
+    };
+    await drain(o);
+    // The invitee's home holds the limits as sent.
+    const held: unknown = Reflect.get(
+      Object(await ok(home, "GET", "/views/invitations", as("stranger"))),
+      "invitations",
+    );
+    expect(
+      Array.isArray(held)
+        ? held.find((i) => Reflect.get(Object(i), "kind") === "repo")
+        : undefined,
+    ).toMatchObject({
+      repoId: repo,
+      refs: ["refs/heads/docs/*"],
+      paths: ["docs/"],
+    });
+    // Accepted, the grant takes them on.
+    const id = String(Reflect.get(Object(invitation), "inviteId"));
+    await ok(o, "POST", "/reach/invitations/" + id + "/accept", as("stranger"));
+    await addAccount(env.directory, { id: A.stranger, login: "hubot" });
+    await drain(o);
+    const people: unknown = Reflect.get(
+      Object(
+        await ok(
+          o,
+          "GET",
+          "/reach/people?repoId=" + String(repo),
+          as("person"),
+        ),
+      ),
+      "people",
+    );
+    expect(
+      Array.isArray(people)
+        ? people.find((p) => Reflect.get(Object(p), "accountId") === A.stranger)
+        : undefined,
+    ).toMatchObject({
+      role: "write",
+      refs: ["refs/heads/docs/*"],
+      paths: ["docs/"],
+      limitedBy: null,
+    });
+  });
+
+  it("says what an agent's owner takes away, as GET /reach/role caps it, with the owner from the directory", async () => {
+    const o = tenantName("org");
+    const repo = String(REPOS.orgRepo);
+    // person's agent, as the directory has it, but owned by the stranger here: outside the org,
+    // so this Tenant holds no row for it and asks the directory's id blocks.
+    await addAccount(env.directory, { id: A.person, login: "mona" });
+    await addAccount(env.directory, { id: A.stranger, login: "hubot" });
+    await env.directory.batch([
+      env.directory
+        .prepare("INSERT OR REPLACE INTO id_blocks (b, owner_id) VALUES (?, ?)")
+        .bind(blockOf(A.agent), A.stranger),
+      env.directory
+        .prepare(
+          "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'scout', 'scout')",
+        )
+        .bind(A.agent, A.stranger),
+    ]);
+    await ok(
+      o,
+      "PUT",
+      "/reach/access/" + repo + "/" + String(A.agent),
+      as("person"),
+      {
+        role: "write",
+        refs: null,
+        paths: null,
+      },
+    );
+    const agentRow = async (): Promise<unknown> => {
+      await runInDurableObject(
+        env.TenantDomain.getByName(o),
+        async (instance: TenantDomain, state: DurableObjectState) => {
+          state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+          await instance.alarm();
+        },
+      );
+      const answer = await ok(
+        o,
+        "GET",
+        "/reach/people?repoId=" + repo,
+        as("person"),
+      );
+      const people: unknown = Reflect.get(Object(answer), "people");
+      return Array.isArray(people)
+        ? people.find((p) => Reflect.get(Object(p), "accountId") === A.agent)
+        : undefined;
+    };
+    // Its owner holds nothing on the private repository: the agent acts with nothing.
+    expect(await agentRow()).toMatchObject({
+      role: "write",
+      limitedBy: { accountId: A.stranger, role: null },
+    });
+    await grantByInvitation(o, REPOS.orgRepo, "stranger", { role: "read" });
+    expect(await agentRow()).toMatchObject({
+      limitedBy: { accountId: A.stranger, role: "read" },
+    });
+    // Its owner as high as its grant: nothing taken away.
+    await ok(
+      o,
+      "PUT",
+      "/reach/access/" + repo + "/" + String(A.stranger),
+      as("person"),
+      {
+        role: "maintain",
+        refs: null,
+        paths: null,
+      },
+    );
+    expect(await agentRow()).toMatchObject({ limitedBy: null });
+  });
+
+  it("filters invitations by kind and by repository", async () => {
+    const o = tenantName("org");
+    await ok(o, "POST", "/reach/invitations", as("person"), {
+      kind: "repo",
+      repoId: REPOS.orgRepo,
+      inviteeId: A.stranger,
+      role: "write",
+    });
+    const kinds = async (q: string): Promise<unknown[]> => {
+      const v: unknown = await ok(
+        o,
+        "GET",
+        "/reach/invitations" + q,
+        as("person"),
+      );
+      const list: unknown = Reflect.get(Object(v), "invitations");
+      if (!Array.isArray(list)) throw new Error("not an invitations answer");
+      return list.map((i): unknown => Reflect.get(Object(i), "kind"));
+    };
+    expect(await kinds("?kind=org")).toEqual(["org"]);
+    expect(await kinds("?kind=repo")).toEqual(["repo"]);
+    expect(await kinds("?repoId=" + String(REPOS.orgRepo))).toEqual(["repo"]);
+    expect((await kinds("")).length).toBe(2);
+  });
+
   it("answers the org's totals from counts its writes keep, through a role change and a team's removal", async () => {
     const o = tenantName("org");
     const totals = async (): Promise<number[]> =>
@@ -1667,10 +2129,11 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
 
   it("makes an org a source at its new member's home, with the role, and signs it after a miss", async () => {
     await ok(org(), "POST", "/reach/invitations/1/accept", as("stranger"));
-    expect(await sources()).toEqual({ sources: [] });
+    expect(await sources()).toEqual({ sources: [], total: 0 });
     await drainOrg();
     expect(await sources()).toEqual({
       sources: [{ sourceId: A.org, role: "member", sig: null, epoch: 0 }],
+      total: 1,
     });
     await ok(home(), "PUT", "/views/sources/" + String(A.org), as("stranger"), {
       sig: "s1",
@@ -1678,6 +2141,7 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     });
     expect(await sources()).toEqual({
       sources: [{ sourceId: A.org, role: "member", sig: "s1", epoch: 4 }],
+      total: 1,
     });
     // A role change clears what it signed: the next read asks the org again.
     await ok(
@@ -1690,6 +2154,7 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     // No drain: the role change delivered it before it answered.
     expect(await sources()).toEqual({
       sources: [{ sourceId: A.org, role: "owner", sig: null, epoch: 0 }],
+      total: 1,
     });
     expect(
       (
@@ -1711,20 +2176,23 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
       as("person"),
     );
     // No drain: the removal delivered it itself.
-    expect(await sources()).toEqual({ sources: [] });
+    expect(await sources()).toEqual({ sources: [], total: 0 });
   });
 
   it("makes a direct grant a source with no role, until the last grant goes", async () => {
     const access =
       "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.stranger);
-    await ok(org(), "PUT", access, as("person"), { role: "read" });
+    await grantByInvitation(org(), REPOS.orgRepo, "stranger", {
+      role: "read",
+    });
     await drainOrg();
     expect(await sources()).toEqual({
       sources: [{ sourceId: A.org, role: null, sig: null, epoch: 0 }],
+      total: 1,
     });
     await ok(org(), "DELETE", access, as("person"));
     await drainOrg();
-    expect(await sources()).toEqual({ sources: [] });
+    expect(await sources()).toEqual({ sources: [], total: 0 });
   });
 
   it("applies a sender's items once each, in order, and asks for what it missed", async () => {
@@ -1757,6 +2225,7 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     ).toEqual({ applied: 2 });
     expect(await sources()).toEqual({
       sources: [{ sourceId: 77, role: "owner", sig: null, epoch: 0 }],
+      total: 1,
     });
     // Only repo's views claim delivers.
     expect(
@@ -1768,6 +2237,74 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
         })
       ).status,
     ).toBe(401);
+  });
+
+  it("tells another owner's agent's home of its grants, read from the directory, and lists them as granted", async () => {
+    // person's agent, which org's Tenant holds no row for: its owner from the directory's id blocks.
+    await env.directory
+      .prepare("INSERT OR REPLACE INTO id_blocks (b, owner_id) VALUES (?, ?)")
+      .bind(blockOf(A.agent), A.person)
+      .run();
+    const access =
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.agent);
+    await ok(org(), "PUT", access, as("person"), { role: "write" });
+    await drainOrg();
+    const at = tenantName("person");
+    const repos = (who: Account, q: string): Promise<unknown> =>
+      ok(at, "GET", "/views/repos?accountId=" + String(A.agent) + q, as(who));
+    const mine = {
+      repoId: REPOS.personRepo,
+      tenantId: A.person,
+      role: "admin",
+      effective: true,
+    };
+    const granted = {
+      repoId: REPOS.orgRepo,
+      tenantId: A.org,
+      role: "write",
+      effective: false,
+    };
+    // Its person's repository, with the role it acts with; org's, as granted.
+    expect(await repos("person", "&chain=" + String(A.person))).toEqual({
+      repos: [mine, granted],
+      next: null,
+    });
+    // The agent itself reads it too, a page at a time.
+    const first = await repos("agent", "&limit=1");
+    expect(first).toEqual({ repos: [mine], next: String(REPOS.personRepo) });
+    expect(
+      await repos("agent", "&limit=1&after=" + String(REPOS.personRepo)),
+    ).toEqual({ repos: [granted], next: null });
+    // A link that only reads the (public) repository caps the agent there at read, as GET
+    // /reach/role does.
+    expect(await repos("person", "&chain=" + String(A.stranger))).toEqual({
+      repos: [{ ...mine, role: "read" }, granted],
+      next: null,
+    });
+    // The agent's merged reads now reach org's Tenant: a source at its home.
+    expect(await ok(at, "GET", "/views/sources", as("agent"))).toMatchObject({
+      sources: [{ sourceId: A.org, role: null }],
+      total: 1,
+    });
+    // Someone else: as if there were no such agent.
+    for (const who of ["stranger", "member"] as const) {
+      const refused = await call(
+        at,
+        "GET",
+        "/views/repos?accountId=" + String(A.agent),
+        as(who),
+      );
+      expect(refused.status).toBe(404);
+      await refused.text();
+    }
+    // Withdrawn, the grant and the source go from its home.
+    await ok(org(), "DELETE", access, as("person"));
+    await drainOrg();
+    expect(await repos("person", "")).toEqual({ repos: [mine], next: null });
+    expect(await ok(at, "GET", "/views/sources", as("agent"))).toEqual({
+      sources: [],
+      total: 0,
+    });
   });
 });
 
@@ -1842,6 +2379,7 @@ describe("the feed and reviews, as a reader sees them", () => {
     at: T0 + seq,
     repoId: REPOS.orgRepo,
     actorId,
+    actorHome: null,
     kind,
     payload: { n: seq },
     involved: [],
@@ -1946,6 +2484,99 @@ describe("the feed and reviews, as a reader sees them", () => {
     });
   });
 
+  it("keeps an agent's activity at its home, wherever it acted, newest first and for 90 days", async () => {
+    const home = tenantName("person");
+    const now = Date.now();
+    const DAY = 86_400_000;
+    const acted = (
+      seq: number,
+      repoId: number,
+      actorId: number,
+      at: number,
+    ): Ingest.StreamEvent => ({
+      type: "feed/event",
+      seq,
+      at,
+      repoId,
+      actorId,
+      actorHome: actorId === A.agent ? A.person : null,
+      kind: "issues.opened",
+      payload: { n: seq },
+      involved: [],
+      subject: { kind: "issue", id: String(seq) },
+      title: "Item " + String(seq),
+    });
+    // person's agent acts in org's repository (copied home through org's outbox), and at home
+    // (copied at once); person acts too, and isn't an agent: no copy. One act is past 90 days.
+    await deliver(tenantName("org"), orgStream, [
+      acted(2, REPOS.orgRepo, A.agent, now - 2 * DAY),
+      acted(3, REPOS.orgRepo, A.person, now - DAY),
+      acted(4, REPOS.orgRepo, A.agent, now - 100 * DAY),
+    ]);
+    await deliver(home, { kind: "repo", id: REPOS.personRepo }, [
+      acted(2, REPOS.personRepo, A.agent, now - DAY),
+    ]);
+    await runInDurableObject(
+      env.TenantDomain.getByName(tenantName("org")),
+      async (instance: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+        await instance.alarm();
+      },
+    );
+    const activity = (who: Account, q: string): Promise<unknown> =>
+      ok(
+        home,
+        "GET",
+        "/views/activity?accountId=" + String(A.agent) + q,
+        as(who),
+      );
+    const all = await activity("person", "");
+    expect(all).toMatchObject({
+      events: [
+        {
+          tenantId: A.person,
+          seq: 1,
+          repoId: REPOS.personRepo,
+          actorId: A.agent,
+          kind: "issues.opened",
+          payload: { n: 2 },
+          subject: { kind: "issue", id: "2" },
+          title: "Item 2",
+        },
+        { tenantId: A.org, repoId: REPOS.orgRepo, payload: { n: 2 } },
+      ],
+      cursor: null,
+    });
+    // What's kept starts 90 days back, and says so; the older act isn't listed.
+    const since = Number(Reflect.get(Object(all), "retainedSince"));
+    expect(since).toBeGreaterThan(now - 91 * DAY);
+    expect(since).toBeLessThan(now - 89 * DAY);
+    // A page at a time, by the cursor; the agent reads its own.
+    const first = await activity("agent", "&limit=1");
+    expect(first).toMatchObject({ events: [{ tenantId: A.person }] });
+    const cursor = String(Reflect.get(Object(first), "cursor"));
+    expect(
+      await activity("agent", "&limit=1&cursor=" + encodeURIComponent(cursor)),
+    ).toMatchObject({ events: [{ tenantId: A.org }], cursor: null });
+    // Someone else: as if there were no such agent; and a cursor this list didn't give.
+    const refused = await call(
+      home,
+      "GET",
+      "/views/activity?accountId=" + String(A.agent),
+      as("stranger"),
+    );
+    expect(refused.status).toBe(404);
+    await refused.text();
+    const bad = await call(
+      home,
+      "GET",
+      "/views/activity?accountId=" + String(A.agent) + "&cursor=x",
+      as("person"),
+    );
+    expect(bad.status).toBe(400);
+    await bad.text();
+  });
+
   it("keeps each event's subject and title, and null where it has none", async () => {
     const t = tenantName("org");
     await deliver(t, orgStream, [
@@ -1955,6 +2586,7 @@ describe("the feed and reviews, as a reader sees them", () => {
         at: T0 + 2,
         repoId: REPOS.orgRepo,
         actorId: A.person,
+        actorHome: null,
         kind: "pulls.closed",
         payload: {},
         involved: [],
@@ -2080,7 +2712,7 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toEqual([1]);
   });
 
-  it("lists only pull requests or only issues, with a pull's own state and the reader's role", async () => {
+  it("lists only pull requests or only issues, with a pull's own state, the reader's verdict and role", async () => {
     const t = tenantName("org");
     const pull: Reviews.Pull = {
       baseRef: "main",
@@ -2091,6 +2723,11 @@ describe("the feed and reviews, as a reader sees them", () => {
       additions: 12,
       deletions: 3,
       changedFiles: 2,
+      revision: 2,
+      verdicts: [
+        { accountId: A.member, state: "changes_requested", revision: 2 },
+        { accountId: A.person, state: "approved", revision: 1 },
+      ],
     };
     await deliver(t, orgStream, [
       review(2, 1, { kind: "issue", comments: 4 }),
@@ -2099,15 +2736,56 @@ describe("the feed and reviews, as a reader sees them", () => {
     const pulls = reviewsOf(
       await ok(t, "GET", "/reviews?kind=pull", as("member")),
     );
+    // A reader sees their own verdict, not everyone's.
+    const { verdicts: _all, ...listed } = pull;
     expect(pulls.reviews).toEqual([
       expect.objectContaining({
         number: 2,
         kind: "pull",
         comments: 1,
-        pull,
+        pull: {
+          ...listed,
+          myVerdict: { state: "changes_requested", current: true },
+        },
         role: "read",
       }),
     ]);
+    const asPerson = reviewsOf(
+      await ok(t, "GET", "/reviews?kind=pull", as("person")),
+    );
+    expect(asPerson.reviews[0]?.pull?.myVerdict).toEqual({
+      state: "approved",
+      current: false,
+    });
+    const asStranger = reviewsOf(
+      await ok(t, "GET", "/reviews?kind=pull&filter=all", as("stranger")),
+    );
+    expect(asStranger.reviews.map((r) => r.pull?.myVerdict ?? null)).toEqual(
+      asStranger.reviews.map(() => null),
+    );
+    // A later entry carries 30 other reviewers' verdicts and a new revision: member's, given
+    // earlier, is still found, and no longer current.
+    await deliver(t, orgStream, [
+      review(4, 2, {
+        pull: {
+          ...pull,
+          revision: 3,
+          verdicts: Array.from({ length: 30 }, (_, i) => ({
+            accountId: 700_000 + i,
+            state: "approved" as const,
+            revision: 3,
+          })),
+        },
+        comments: 1,
+      }),
+    ]);
+    const later = reviewsOf(
+      await ok(t, "GET", "/reviews?kind=pull", as("member")),
+    );
+    expect(later.reviews[0]?.pull?.myVerdict).toEqual({
+      state: "changes_requested",
+      current: false,
+    });
     const issues = reviewsOf(
       await ok(t, "GET", "/reviews?kind=issue", as("member")),
     );
@@ -2190,6 +2868,117 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toEqual([2]);
   });
 
+  it("lists open pull requests the longest waiting first; a wait restarts only when whom it waits on changes", async () => {
+    const t = tenantName("org");
+    const pull = (
+      kind: Reviews.Pull["waitingOn"]["kind"],
+      accounts: number[],
+    ): Reviews.Pull => ({
+      baseRef: "main",
+      draft: false,
+      reviewState: "none",
+      mergeable: "clean",
+      waitingOn: { kind, accounts },
+      additions: 1,
+      deletions: 0,
+      changedFiles: 1,
+      revision: 1,
+      verdicts: [],
+    });
+    await deliver(t, orgStream, [
+      review(2, 1, { pull: pull("reviewers", [A.member]) }),
+      review(3, 2, { pull: pull("reviewers", [A.member]) }),
+      review(4, 3, { pull: pull("author", [A.person]) }),
+      review(5, 4, { kind: "issue" }),
+      // Pull 1 changes again but still waits on member: its wait goes on from seq 2.
+      review(6, 1, { pull: pull("reviewers", [A.member]), comments: 3 }),
+      // Pull 2 now waits on its author: its wait restarts at seq 7.
+      review(7, 2, { pull: pull("author", [A.person]) }),
+    ]);
+    const waiting = async (
+      path: string,
+    ): Promise<{
+      numbers: number[];
+      since: (number | null)[];
+      cursor: string | null;
+    }> => {
+      const a = reviewsOf(await ok(t, "GET", path, as("member")));
+      return {
+        numbers: a.reviews.map((r) => r.number),
+        since: a.reviews.map((r) => r.waitingSince),
+        cursor: a.cursor,
+      };
+    };
+    const all = await waiting("/reviews?sort=waiting");
+    expect(all.numbers).toEqual([1, 3, 2]);
+    expect(all.since).toEqual([T0 + 2, T0 + 4, T0 + 7]);
+    // A page at a time, in the same order; an update-order cursor isn't one of its.
+    const first = await waiting("/reviews?sort=waiting&limit=2");
+    expect(first.numbers).toEqual([1, 3]);
+    const rest = await waiting(
+      "/reviews?sort=waiting&limit=2&cursor=" +
+        encodeURIComponent(String(first.cursor)),
+    );
+    expect(rest.numbers).toEqual([2]);
+    const wrong = await call(
+      t,
+      "GET",
+      "/reviews?sort=waiting&cursor=" + encodeURIComponent(String(T0) + ".1.1"),
+      as("member"),
+    );
+    expect(wrong.status).toBe(400);
+    await wrong.text();
+    // The merge's pull reads the same order.
+    expect(
+      reviewsOf(
+        await ok(t, "GET", "/feed/pull?kind=waiting&filter=all", as("member")),
+      ).reviews.map((r) => r.number),
+    ).toEqual([1, 3, 2]);
+  });
+
+  it("searches bodies and comments too, as each update carries them, up to 16,000 characters", async () => {
+    const t = tenantName("org");
+    const withText = (
+      seq: number,
+      number: number,
+      text: string,
+      over: Partial<Reviews.Entry> = {},
+    ): Ingest.StreamEvent => {
+      const e = review(seq, number, over);
+      if (e.type !== "review/upsert") throw new Error("not a review");
+      return { ...e, text };
+    };
+    await deliver(t, orgStream, [
+      withText(2, 1, "The token expires\nSeen on staging too", {
+        kind: "issue",
+        title: "Login fails",
+      }),
+      withText(3, 2, "x ".repeat(8_000) + "zeppelin"),
+      // An older sender sends no text: its title alone is found.
+      review(4, 3, { title: "Quiet one" }),
+    ]);
+    const found = async (q: string): Promise<number[]> =>
+      reviewsOf(
+        await ok(
+          t,
+          "GET",
+          "/reviews?filter=all&state=all&q=" + encodeURIComponent(q),
+          as("member"),
+        ),
+      ).reviews.map((r) => r.number);
+    expect(await found("token")).toEqual([1]);
+    expect(await found("staging login")).toEqual([1]);
+    expect(await found("quiet")).toEqual([3]);
+    // Past 16,000 characters the text isn't kept.
+    expect(await found("zeppelin")).toEqual([]);
+    // A new comment arrives as the item's next update: its words replace the old text's.
+    await deliver(t, orgStream, [
+      withText(5, 1, "The token expires\nFixed by rotating keys"),
+    ]);
+    expect(await found("rotating")).toEqual([1]);
+    expect(await found("staging")).toEqual([]);
+  });
+
   it("lists an invitee's own pending invitations at the org, and no one else's", async () => {
     const t = tenantName("org");
     const mine = await ok(t, "GET", "/reach/invitations", as("stranger"));
@@ -2202,10 +2991,111 @@ describe("the feed and reviews, as a reader sees them", () => {
           invitedBy: A.person,
         }),
       ],
+      more: false,
     });
     expect(await ok(t, "GET", "/reach/invitations", as("member"))).toEqual({
       invitations: [],
+      more: false,
     });
+  });
+
+  it("ranks at most 2,000 assignable candidates, and says more only when some are left", async () => {
+    const t = tenantName("org");
+    // Read-only collaborators: candidates the scan ranks, none of them assignable.
+    const readers = async (from: number, to: number): Promise<void> => {
+      await runInDurableObject(
+        env.TenantDomain.getByName(t),
+        (_: TenantDomain, state: DurableObjectState) => {
+          for (let i = from; i < to; i++)
+            state.storage.sql.exec(
+              "INSERT INTO access (repo_id, account_id, role, refs, paths) VALUES (?, ?, 'read', NULL, NULL)",
+              REPOS.orgRepo,
+              800_000 + i,
+            );
+        },
+      );
+    };
+    const assignable = async (): Promise<unknown> =>
+      ok(
+        t,
+        "GET",
+        "/reach/assignable?repoId=" + String(REPOS.orgRepo),
+        as("member"),
+      );
+    await readers(0, 1_900);
+    expect(await assignable()).toEqual({
+      ids: [A.person, A.member],
+      more: false,
+    });
+    await readers(1_900, 2_050);
+    expect(await assignable()).toEqual({
+      ids: [A.person, A.member],
+      more: true,
+    });
+  });
+
+  it("finds a viewer's own invitation past 100 others; an owner reads 100 and more; the 1,001st is refused", async () => {
+    const t = tenantName("org");
+    const far = Date.now() + 86_400_000;
+    // 150 invitations to others, ahead of the stranger's (made in the world, id 1, now moved last).
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_: TenantDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        sql.exec(
+          "UPDATE invitations SET invite_id = 10000 WHERE invite_id = 1",
+        );
+        for (let i = 0; i < 150; i++)
+          sql.exec(
+            "INSERT INTO invitations (invite_id, kind, repo_id, invitee_id, role, invited_by, created_at, expires_at) " +
+              "VALUES (?, 'org', NULL, ?, 'member', ?, 0, ?)",
+            i + 2,
+            900_000 + i,
+            A.person,
+            far,
+          );
+      },
+    );
+    const mine = await ok(t, "GET", "/reach/invitations", as("stranger"));
+    expect(mine).toEqual({
+      invitations: [
+        expect.objectContaining({ inviteId: 10000, inviteeId: A.stranger }),
+      ],
+      more: false,
+    });
+    const all: unknown = await ok(t, "GET", "/reach/invitations", as("person"));
+    expect(Reflect.get(Object(all), "more")).toBe(true);
+    expect(Reflect.get(Object(all), "invitations")).toHaveLength(100);
+    // Up to the cap: 151 live now, 849 more fill it; the next is refused, a replacement isn't.
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_: TenantDomain, state: DurableObjectState) => {
+        for (let i = 150; i < 999; i++)
+          state.storage.sql.exec(
+            "INSERT INTO invitations (invite_id, kind, repo_id, invitee_id, role, invited_by, created_at, expires_at) " +
+              "VALUES (?, 'org', NULL, ?, 'member', ?, 0, ?)",
+            i + 2,
+            900_000 + i,
+            A.person,
+            far,
+          );
+      },
+    );
+    const full = await call(t, "POST", "/reach/invitations", as("person"), {
+      kind: "org",
+      repoId: null,
+      inviteeId: 990_000,
+      role: "member",
+    });
+    expect(full.status).toBe(422);
+    expect(await full.json()).toMatchObject({ type: "too-many-invitations" });
+    const again = await call(t, "POST", "/reach/invitations", as("person"), {
+      kind: "org",
+      repoId: null,
+      inviteeId: A.stranger,
+      role: "member",
+    });
+    expect(again.status).toBe(201);
   });
 
   it("tells the invitee's home what it received, and that it's gone once declined", async () => {
@@ -2269,6 +3159,7 @@ describe("the feed and reviews, as a reader sees them", () => {
         at: T0,
         repoId: REPOS.personRepo,
         actorId: A.agent,
+        actorHome: null,
         kind: "pulls.opened",
         payload: {},
         involved: [],
@@ -2296,6 +3187,7 @@ describe("the feed and reviews, as a reader sees them", () => {
         at: T0 + 5,
         repoId: REPOS.personRepo,
         actorId: A.agent,
+        actorHome: null,
         kind: "refs.pushed",
         payload: {},
         involved: [],
@@ -2364,6 +3256,7 @@ describe("retention", () => {
         at: before,
         repoId: REPOS.orgRepo,
         actorId: A.person,
+        actorHome: null,
         kind: "issues.opened",
         payload: {},
         involved: [],
@@ -2376,6 +3269,7 @@ describe("retention", () => {
         at: before,
         repoId: REPOS.orgRepo,
         actorId: A.person,
+        actorHome: null,
         kind: "issues.closed",
         payload: {},
         involved: [],
@@ -2405,6 +3299,7 @@ describe("retention", () => {
         at: old,
         repoId: REPOS.orgRepo,
         actorId: A.person,
+        actorHome: null,
         kind: "issues.opened",
         payload: {},
         involved: [],
@@ -2417,6 +3312,7 @@ describe("retention", () => {
         at: fresh,
         repoId: REPOS.orgRepo,
         actorId: A.person,
+        actorHome: null,
         kind: "issues.closed",
         payload: {},
         involved: [],
@@ -2523,6 +3419,7 @@ describe("retention", () => {
         at: Date.now(),
         repoId: REPOS.orgRepo,
         actorId: A.person,
+        actorHome: null,
         kind: "issues.closed",
         payload: {},
         involved: [],
@@ -2630,13 +3527,7 @@ describe("the fed-views pull, and the reader's signature", () => {
 
   it("never signs a page that's the reader's alone", async () => {
     // A direct grant: an outside collaborator's page is theirs.
-    await ok(
-      t(),
-      "PUT",
-      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.stranger),
-      as("person"),
-      { role: "write" },
-    );
+    await grantByInvitation(t(), REPOS.orgRepo, "stranger", { role: "write" });
     expect(await pulled(as("stranger"), "kind=repos")).toMatchObject({
       sig: Feed.NO_SIG,
       rows: 1,
@@ -2669,6 +3560,7 @@ describe("the fed-views pull, and the reader's signature", () => {
         at: 1,
         repoId: REPOS.orgRepo,
         actorId: A.person,
+        actorHome: null,
         kind: "push",
         payload: {},
         involved: [],
@@ -2813,7 +3705,7 @@ describe("repository facts, and the updated and pushed orders", () => {
     repoId: number,
     pushedAt: number | null,
     updatedAt: number,
-  ): Ingest.StreamEvent => ({
+  ): Ingest.RepoFactsEvent => ({
     type: "repo/facts",
     seq,
     at: updatedAt,
@@ -2823,6 +3715,9 @@ describe("repository facts, and the updated and pushed orders", () => {
     parentId: null,
     updatedAt,
     pushedAt,
+    lastPush: null,
+    refs: 0,
+    openPulls: 0,
   });
 
   /** The names of person's page of the org's repositories, and its next cursor. */
@@ -2922,7 +3817,12 @@ describe("repository facts, and the updated and pushed orders", () => {
       facts(2, OTHER, 100, 300),
     ]);
     await deliver(t(), { kind: "repo", id: REPOS.orgRepo }, [
-      facts(2, REPOS.orgRepo, 200, 50),
+      {
+        ...facts(2, REPOS.orgRepo, 200, 50),
+        lastPush: { accountId: A.person, ref: "refs/heads/topic" },
+        refs: 3,
+        openPulls: 2,
+      },
     ]);
     const pushed = await page("sort=pushed&limit=1");
     expect(pushed.ids).toEqual([REPOS.orgRepo]);
@@ -2932,12 +3832,17 @@ describe("repository facts, and the updated and pushed orders", () => {
       parentId: null,
       updatedAt: 50,
       pushedAt: 200,
+      lastPush: { accountId: A.person, ref: "refs/heads/topic" },
+      refs: 3,
+      openPulls: 2,
     });
     expect(pushed.next).not.toBeNull();
     const rest = await page(
       "sort=pushed&limit=1&cursor=" + String(pushed.next),
     );
     expect(rest.ids).toEqual([OTHER]);
+    // Never pushed by anyone: no last push, and nothing counted.
+    expect(rest.first).toMatchObject({ lastPush: null, refs: 0, openPulls: 0 });
     expect((await page("sort=updated")).ids).toEqual([OTHER, REPOS.orgRepo]);
     expect((await page("sort=updated&direction=asc")).ids).toEqual([
       REPOS.orgRepo,

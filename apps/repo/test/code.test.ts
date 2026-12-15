@@ -29,6 +29,7 @@ import { MAX_TIPS } from "../src/code/code-ops.ts";
 import type { EnginePort } from "../src/packs/engine-port.ts";
 import type { CodeBytes, SurfaceAccess } from "../src/packs/packs.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
+import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
@@ -95,6 +96,7 @@ async function repository(
         deletePacks: () => Promise.reject(new Error("not a code read")),
         putPack: () => Promise.reject(new Error("not a code read")),
         startJob: () => Promise.reject(new Error("not a code read")),
+        logRange: () => Promise.reject(new Error("not a code read")),
       },
     };
   });
@@ -196,7 +198,7 @@ function serviceEngine(calls: CodeRequest[]): EnginePort {
         });
       },
     },
-    service: { concat: unused, tmp: unused },
+    service: { concat: unused },
   };
 }
 
@@ -308,6 +310,45 @@ describe("RepoService /code", () => {
     });
   });
 
+  it("keeps an answer: the engine answers a read once, again after a repack's swap, and a refused reader reaches neither it nor the cache", async () => {
+    const calls = await repository(3120, "cached", "private", REFS, () => ({
+      ok: true,
+      value: {
+        commit: MAIN,
+        path: "",
+        entries: [],
+        truncated: false,
+        total: 0,
+      },
+    }));
+    const read = (claim: string) =>
+      codeClient.read(access(claim, serviceEngine([])), {
+        repo: { owner: "acme", name: "cached" },
+        action: "tree",
+        params: {},
+      });
+    const first = await read(owner);
+    expect(await read(owner)).toEqual(first);
+    expect(calls).toHaveLength(1);
+    const kept = async () =>
+      (await env.reads.list({ prefix: "code/3120/" })).keys.map((k) => k.name);
+    expect(await kept()).toHaveLength(1);
+    // A swap dropped packs: what only they held may be gone, so the engine is asked again.
+    await runInDurableObject(
+      stub(3120),
+      (_: RepoDomain, state: DurableObjectState) => {
+        PacksSql.bumpCacheEpoch(state.storage.sql);
+      },
+    );
+    expect(await read(owner)).toEqual(first);
+    expect(calls).toHaveLength(2);
+    expect(await kept()).toHaveLength(2);
+    // The gate comes first: a stranger is refused before the cache or the engine.
+    expect(await read(stranger)).toMatchObject({ refused: "auth" });
+    expect(calls).toHaveLength(2);
+    expect(await kept()).toHaveLength(2);
+  });
+
   it("pages diff's files from the merge base, refs resolved, and keeps perPage 0 for the sums alone", async () => {
     const answer = {
       mergeBase: MAIN,
@@ -348,11 +389,27 @@ describe("RepoService /code", () => {
     ]);
   });
 
-  it("resolves a tag by its short name, peeled, and joins each commit's provenance", async () => {
+  it("resolves a tag by its short name, peeled, and joins each commit's provenance: its push and its trailers", async () => {
     const calls = await repository(3102, "log", "public", REFS, () => ({
       ok: true,
       value: [engineCommit(TAGGED, ["https://example.com/s/1"])],
     }));
+    // An agent's push brought TAGGED in, with its own session (the push option).
+    await runInDurableObject(stub(3102), (_o, state) => {
+      ProvenanceSql.recordCommits(
+        state.storage.sql,
+        [TAGGED],
+        {
+          act: actOf(2 ** 40 + 1, 11, { login: "acme/scout" }),
+          reason: "push",
+          session: "https://example.com/s/0",
+          chain: [11],
+          login: "acme/scout",
+        },
+        7,
+        5_000,
+      );
+    });
     const out = await codeClient.read(access(stranger, serviceEngine([])), {
       repo: { owner: "acme", name: "log" },
       action: "log",
@@ -370,12 +427,21 @@ describe("RepoService /code", () => {
           author: { name: "A", email: "a@example.com", at: 1 },
           committer: { name: "A", email: "a@example.com", at: 1 },
           message: "m",
-          pushedBy: null,
+          pushedBy: { agent: "acme/scout", at: 5_000, seq: 7 },
           provenance: {
-            pushed_by: null,
-            on_behalf_of: null,
-            chain: [],
-            sessions: [{ url: "https://example.com/s/1", via: "trailer" }],
+            pushed_by: {
+              login: "acme/scout",
+              id: 2 ** 40 + 1,
+              type: "Bot",
+              kind: "agent",
+            },
+            on_behalf_of: { login: "acme", id: 11 },
+            chain: null,
+            chain_ids: [11],
+            sessions: [
+              { url: "https://example.com/s/0", via: "push" },
+              { url: "https://example.com/s/1", via: "trailer" },
+            ],
           },
         },
       ],
@@ -641,6 +707,52 @@ describe("RepoService /code", () => {
       }),
     ).toEqual({ ok: false, status: 404, value: { error: "file not found" } });
     expect(domain).toEqual([]);
+  });
+
+  it("keeps a small blob's bytes: the engine streams it once, again after a repack's swap, and a refused reader reaches neither", async () => {
+    await repository(3121, "kept", "private", REFS, () => {
+      throw new Error("a blob's bytes skip the Domain's engine");
+    });
+    const streamed: CodeRequest[] = [];
+    const read = async (claim: string) => {
+      const out = await codeClient.stream(
+        access(claim, serviceEngine(streamed)),
+        {
+          repo: { owner: "acme", name: "kept" },
+          action: "blob",
+          params: { ref: "main", path: "a.txt" },
+        },
+      );
+      if (!("ok" in out) || !out.ok || out.body === null) return out;
+      return { ...out, body: await textOf(out.body) };
+    };
+    const first = await read(owner);
+    expect(first).toEqual({
+      ok: true,
+      status: 200,
+      type: "application/octet-stream",
+      body: "hello\n",
+      oid: "7".repeat(40),
+      size: 6,
+      ref: "refs/heads/main",
+    });
+    expect(await read(owner)).toEqual(first);
+    expect(streamed).toHaveLength(1);
+    const kept = async () =>
+      (await env.reads.list({ prefix: "blob/3121/" })).keys.length;
+    expect(await kept()).toBe(1);
+    await runInDurableObject(
+      stub(3121),
+      (_: RepoDomain, state: DurableObjectState) => {
+        PacksSql.bumpCacheEpoch(state.storage.sql);
+      },
+    );
+    expect(await read(owner)).toEqual(first);
+    expect(streamed).toHaveLength(2);
+    // The Repo DO's plan is the gate: a stranger is refused before the cache or the engine.
+    expect(await read(stranger)).toMatchObject({ refused: "auth" });
+    expect(streamed).toHaveLength(2);
+    expect(await kept()).toBe(2);
   });
 
   it("plans an archive under the gateway's name, and answers its size alone for head", async () => {

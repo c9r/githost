@@ -63,9 +63,17 @@ export async function seedDirectory(mf: Miniflare): Promise<void> {
     db.prepare(
       "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (1099511627778, 1, 'scout', 'scout')",
     ),
+    // hopper's private diary (9), which ada can't see: its Repo object refuses her; ada's notes (10).
     db.prepare(
-      "INSERT OR IGNORE INTO repos (id, owner_id, name, name_lc, created_at, state, at) VALUES (7, 1, 'atlas', 'atlas', 1, 'ready', 1), (8, 1, 'empty-repo', 'empty-repo', 1, 'ready', 1)",
+      "INSERT OR IGNORE INTO repos (id, owner_id, name, name_lc, created_at, state, at) VALUES (7, 1, 'atlas', 'atlas', 1, 'ready', 1), (8, 1, 'empty-repo', 'empty-repo', 1, 'ready', 1), (9, 103, 'diary', 'diary', 1, 'ready', 1), (10, 101, 'notes', 'notes', 1, 'ready', 1), (13, 1, 'legacy', 'legacy', 1, 'ready', 1)",
     ),
+    // Deleted, in their restore window: ada's old-notes (11), two days ago, and the acceptance
+    // org's retired (12), a day ago, whose delete is still settling.
+    db
+      .prepare(
+        "INSERT OR IGNORE INTO repos (id, owner_id, name, name_lc, created_at, state, at) VALUES (11, 101, 'old-notes', 'old-notes', 1, 'deleted', ?), (12, 1, 'retired', 'retired', 1, 'deleted', ?)",
+      )
+      .bind(Date.now() - 2 * 86_400_000, Date.now() - 86_400_000),
     // ada's agent builder-1, who opens pull requests in the repo stand-in's collab answers.
     db.prepare(
       "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (1099511627777, 101, 'builder-1', 'builder-1')",

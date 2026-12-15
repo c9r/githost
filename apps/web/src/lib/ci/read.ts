@@ -1,0 +1,360 @@
+// The Actions pages' reads on repo's CI client (plat-actors' ci-runs), as the pages render them:
+// repo's runs and jobs carry people as account ids, so a page names everyone it shows in one
+// directory batch, then maps repo's values onto the GitHub-shaped CiRun and CiJob it already
+// draws. What repo doesn't answer yet is a gap (lib/gaps.ts), rendered absent.
+//
+// Bounds, in subrequests: runsPage 3 (the workflows, a page of runs, the people they name);
+// runPage 3 (the run, a page of its jobs, the people); jobPage 3 (the job, its run, the people).
+// Each carries the viewer's seal (lib/repo/collab.ts onRepo).
+
+import type * as Ci from "@githost/repo/ci";
+import { HttpError } from "@githost/lib/http-error";
+import * as CiClient from "@githost/repo/ci-client";
+import type { CiJob, CiRun, CiUser, CiWorkflow } from "../api";
+import type { CiConclusion } from "../ci";
+import { gap } from "../gaps";
+import { namedOf } from "../reviews/read";
+import { onRepo, people, type People } from "../repo/collab";
+import type { Services } from "../services/request";
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+const isoOrNull = (ms: number | null): string | null =>
+  ms === null ? null : iso(ms);
+
+/** repo's conclusion as the pages draw it: they know no startup_failure, a failure to them. */
+function conclusionOf(c: Ci.Conclusion | null): CiConclusion {
+  return c === "startup_failure" ? "failure" : c;
+}
+
+/** Someone as a run names them: their login, and an agent's owner beside it (lib/collab.ts shownOwner). */
+function userOf(who: People, id: number): CiUser {
+  const n = namedOf(who(id));
+  if (n.kind !== "agent") return { login: n.name, type: "User" };
+  return n.forWhom === undefined
+    ? { login: n.name, type: "Bot" }
+    : {
+        login: n.name,
+        type: "Bot",
+        agent_owner: { login: n.forWhom, type: null },
+      };
+}
+
+/** A workflow as the Actions nav lists it. */
+export function workflowOf(w: Ci.WorkflowVal): CiWorkflow {
+  return { id: w.workflowId, name: w.name, path: w.path };
+}
+
+/** repo's run as the pages draw it. */
+export function runOf(r: Ci.RunVal, who: People): CiRun {
+  const approver =
+    r.approved === null ? null : userOf(who, r.approved.by.accountId);
+  return {
+    id: r.runId,
+    name: r.workflowName,
+    display_title: r.title ?? r.workflowName,
+    path: r.workflowPath,
+    workflow_id: r.workflowId,
+    run_number: r.runNumber,
+    run_attempt: r.attempt,
+    event: r.event,
+    status: r.status,
+    conclusion: conclusionOf(r.conclusion),
+    head_branch: r.headBranch ?? "",
+    head_sha: r.headOid,
+    actor: userOf(who, r.actor.accountId),
+    triggering_actor: userOf(who, r.triggeringActor.accountId),
+    created_at: iso(r.createdAt),
+    updated_at: iso(r.updatedAt),
+    run_started_at: iso(r.startedAt),
+    check_suite_id: r.suiteId,
+    cancel_requested: r.cancelRequested,
+    approved_by: approver === null ? null : { login: approver.login },
+    approved_at: r.approved === null ? null : iso(r.approved.at),
+    // A finished run's re-run, not yet with a runner: queued, or refused (over CI minutes).
+    rerun_waiting:
+      r.dispatch !== null &&
+      r.dispatch.state !== "sent" &&
+      r.status === "completed"
+        ? { state: r.dispatch.state, error: r.dispatch.error }
+        : null,
+    // Not yet handed to a runner: githost keeps trying.
+    waiting_for_runner:
+      r.dispatch !== null &&
+      r.dispatch.state !== "sent" &&
+      r.status !== "completed"
+        ? {
+            tries: r.dispatch.tries,
+            next_try_at: isoOrNull(r.dispatch.nextAt),
+            last_error: r.dispatch.error,
+          }
+        : null,
+  };
+}
+
+/** repo's job as the pages draw it. Its live log isn't tailed yet (ci-live); the stored one is read apart. */
+export function jobOf(c: Ci.CheckVal): CiJob {
+  return {
+    id: c.checkId,
+    run_id: c.runId ?? 0,
+    run_attempt: c.attempt ?? 1,
+    name: c.name,
+    key: c.key,
+    needs: [...c.needs],
+    status: c.status,
+    conclusion: conclusionOf(c.conclusion),
+    head_sha: c.headOid,
+    head_branch: c.headBranch,
+    created_at: iso(c.createdAt),
+    started_at: isoOrNull(c.startedAt),
+    completed_at: isoOrNull(c.completedAt),
+    workflow_name: c.workflowName,
+    steps: c.steps.map((s) => ({
+      number: s.number,
+      name: s.name,
+      status: s.status,
+      conclusion: conclusionOf(s.conclusion),
+      started_at: isoOrNull(s.startedAt),
+      completed_at: isoOrNull(s.completedAt),
+    })),
+    log: gap("ci-live", {
+      complete: c.log !== "live",
+      parts: 0,
+      live_url: "",
+      expired_at: c.log === "expired" ? isoOrNull(c.logExpiresAt) : null,
+    }),
+  };
+}
+
+const runIds = (r: Ci.RunVal): number[] => [
+  r.actor.accountId,
+  r.triggeringActor.accountId,
+  ...(r.approved === null ? [] : [r.approved.by.accountId]),
+];
+
+/** The filters the Actions tab takes, as repo's run query. */
+export interface RunsAsk {
+  /** A workflow's id, or its file name (GitHub's workflow URL); empty: every workflow. */
+  readonly workflow: string;
+  readonly status: Ci.Status | Ci.Conclusion | undefined;
+  readonly branch: string | undefined;
+  readonly cursor: string | undefined;
+  readonly limit: number;
+}
+
+/** How many workflows the Actions nav lists a page. */
+export const WORKFLOWS_LISTED = 100;
+
+/**
+ * The Actions tab: a page of the repository's workflows (from `wfCursor`) and a page of its runs,
+ * filtered, newest first. A workflow named by file is found on the workflows page read.
+ */
+export async function runsPage(
+  s: Services,
+  repoId: number,
+  ask: RunsAsk,
+  wfCursor: string | undefined,
+): Promise<{
+  workflows: CiWorkflow[];
+  wfNext: string | null;
+  workflow: CiWorkflow | undefined;
+  runs: CiRun[];
+  next: string | null;
+}> {
+  const byId = /^\d+$/.test(ask.workflow) ? Number(ask.workflow) : undefined;
+  const byFile = ask.workflow !== "" && byId === undefined;
+  const runs = (workflowId: number | undefined) =>
+    onRepo(s, "repo ci runs", (a) =>
+      CiClient.listRuns(a, repoId, {
+        workflowId,
+        status: ask.status,
+        branch: ask.branch,
+        cursor: ask.cursor,
+        limit: ask.limit,
+      }),
+    );
+  const [wfs, unnamed] = await Promise.all([
+    onRepo(s, "repo ci workflows", (a) =>
+      CiClient.listWorkflows(a, repoId, {
+        cursor: wfCursor,
+        limit: WORKFLOWS_LISTED,
+      }),
+    ),
+    // By id or none: the runs alongside; by file, once the workflows name it.
+    byFile ? null : runs(byId),
+  ]);
+  const workflows = wfs.items.map(workflowOf);
+  const listed =
+    ask.workflow === ""
+      ? undefined
+      : workflows.find(
+          (w) => w.id === byId || w.path.endsWith(`/${ask.workflow}`),
+        );
+  // A workflow named by id past this page of workflows: read it (1 more), so its runs keep its
+  // name. One that doesn't exist reads as none.
+  const workflow =
+    listed !== undefined || byId === undefined
+      ? listed
+      : await onRepo(s, "repo ci workflow", (a) =>
+          CiClient.getWorkflow(a, repoId, byId),
+        ).then(workflowOf, (e: unknown) => {
+          if (e instanceof HttpError && e.status === 404) return undefined;
+          throw e;
+        });
+  // A workflow file that isn't on this page of workflows has no runs it can find.
+  const page =
+    unnamed ??
+    (workflow === undefined
+      ? { items: [], next: null }
+      : await runs(workflow.id));
+  const who = await people(s, page.items.flatMap(runIds));
+  return {
+    workflows,
+    wfNext: wfs.next,
+    workflow,
+    runs: page.items.map((r) => runOf(r, who)),
+    next: page.next,
+  };
+}
+
+/** How many jobs a run's page lists. */
+export const JOBS_LISTED = 100;
+
+/** A run and a page of one attempt's jobs (the latest's without `attempt`). */
+export async function runPage(
+  s: Services,
+  repoId: number,
+  runId: number,
+  attempt: number | undefined,
+  cursor: string | undefined,
+): Promise<{ run: CiRun; jobs: CiJob[]; next: string | null }> {
+  const run = await onRepo(s, "repo ci run", (a) =>
+    CiClient.getRun(a, repoId, runId),
+  );
+  // An earlier attempt only: past the run's own (or its latest), the latest attempt's jobs.
+  const asked =
+    attempt !== undefined && attempt >= 1 && attempt < run.attempt
+      ? attempt
+      : undefined;
+  const [jobs, who] = await Promise.all([
+    onRepo(s, "repo ci jobs", (a) =>
+      CiClient.listJobs(a, repoId, runId, {
+        attempt: asked,
+        cursor,
+        limit: JOBS_LISTED,
+      }),
+    ),
+    people(s, runIds(run)),
+  ]);
+  return {
+    run: runOf(run, who),
+    jobs: jobs.items.map(jobOf),
+    next: jobs.next,
+  };
+}
+
+/** A job, and the run it's part of (none for a check that isn't a job's). */
+export async function jobPage(
+  s: Services,
+  repoId: number,
+  jobId: number,
+): Promise<{ job: CiJob; run: CiRun | null }> {
+  const job = await onRepo(s, "repo ci job", (a) =>
+    CiClient.getJob(a, repoId, jobId),
+  );
+  const runId = job.runId;
+  if (runId === null) return { job: jobOf(job), run: null };
+  const run = await onRepo(s, "repo ci run", (a) =>
+    CiClient.getRun(a, repoId, runId),
+  );
+  const who = await people(s, runIds(run));
+  return { job: jobOf(job), run: runOf(run, who) };
+}
+
+/**
+ * A job's stored log as a page shows it: one range (repo's, at most 1 MiB), cut after its last
+ * whole line so the next range starts on a line of its own.
+ */
+export type JobLogRange =
+  | {
+      readonly state: "stored";
+      readonly text: string;
+      /** The byte this range starts at, and where the next starts (null: it reaches the end). */
+      readonly from: number;
+      readonly next: number | null;
+      /** The whole log's size, in bytes. */
+      readonly size: number;
+    }
+  /** No log (a job that hasn't stored one), one past its retention, or a start past its end. */
+  | { readonly state: "none" | "expired" | "past" };
+
+/**
+ * One range of a job's log from repo's CI client, from byte `from`: one call. A page draws one
+ * range per response (the first, and the one "Show more of the log" asks for), so no page waits
+ * on a whole log.
+ */
+export async function jobLogRange(
+  s: Services,
+  repoId: number,
+  jobId: number,
+  from = 0,
+): Promise<JobLogRange> {
+  let page: Ci.LogPage;
+  try {
+    page = await onRepo(s, "repo ci job log", (a) =>
+      CiClient.jobLog(a, repoId, jobId, from),
+    );
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 404) return { state: "none" };
+    if (e instanceof HttpError && e.status === 410) return { state: "expired" };
+    if (e instanceof HttpError && e.status === 416) return { state: "past" };
+    throw e;
+  }
+  const { text, next, size } = page;
+  // A range ends at a character, often mid-line: it keeps its whole lines, and the next range
+  // starts after them (a range without a line break is kept whole).
+  const cut = text.lastIndexOf("\n") + 1;
+  if (next === null || cut === 0 || cut === text.length)
+    return { state: "stored", text, from: page.from, next, size };
+  const kept = text.slice(0, cut);
+  return {
+    state: "stored",
+    text: kept,
+    from: page.from,
+    next: page.from + new TextEncoder().encode(kept).length,
+    size,
+  };
+}
+
+/** What a writer asks of a run from its page. */
+export type RunControl = "rerun" | "rerun-failed" | "cancel" | "approve";
+
+/**
+ * Re-run a run (every job, or the failed ones and those that need them), cancel it, or approve a
+ * fork's run that waits for a writer: one call. A refusal comes back as repo's HttpError (409
+ * while it runs or a re-run waits, or a held run re-run rather than approved; 422 nothing to
+ * re-run; 403 not a writer, or the pull's own author approving).
+ */
+export async function controlRun(
+  s: Services,
+  repoId: number,
+  runId: number,
+  control: RunControl,
+): Promise<void> {
+  if (control === "cancel") {
+    await onRepo(s, "repo ci cancel", (a) =>
+      CiClient.cancelRun(a, repoId, runId),
+    );
+    return;
+  }
+  if (control === "approve") {
+    await onRepo(s, "repo ci approve", (a) =>
+      CiClient.approveRun(a, repoId, runId),
+    );
+    return;
+  }
+  await onRepo(s, "repo ci rerun", (a) =>
+    CiClient.rerun(a, repoId, runId, {
+      kind: control === "rerun" ? "all" : "failed",
+    }),
+  );
+}

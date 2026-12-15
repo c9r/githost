@@ -2,7 +2,9 @@
 // program design/repo-packs.md, "EngineEgress"). EngineDomain registers it for each start with the
 // repository in its props, so the egress knows which repository it serves without trusting the
 // Container. Each request makes one R2 call and carries at most PART bytes; the Container drives
-// multipart loops.
+// multipart loops. A multipart upload's start, completion and abort also tell the repository's
+// EngineDomain, which owns the upload until it ends and aborts it past its deadline (uploads.ts):
+// those requests make two calls.
 //   GET    /internal/imports/<repo>/<id>                 an uploaded import (one get)
 //   GET    /internal/packs/<key>                         the whole pack, streamed (one get)
 //   PUT    /internal/packs/<key>                         a pack of at most PART bytes (one put)
@@ -15,8 +17,9 @@
 // is the path after /internal/.
 //
 // Every request carries the egress token EngineDomain minted for the call it serves
-// (egress-auth.ts): writes only under that call's repository, reads there or under a prefix the
-// call holds a read grant for (`x-githost-grant`).
+// (egress-auth.ts): writes only under that call's repository, and its lasting objects (packs/,
+// search/) only when the token says so (`p`: a push, a job, a merge); reads there or under a prefix
+// the call holds a read grant for (`x-githost-grant`).
 
 import type {
   R2Bucket,
@@ -62,9 +65,26 @@ const notFound = (): Response => new Response("not found\n", { status: 404 });
 const json = (v: unknown, status = 200): Response =>
   Response.json(v, { status });
 
-/** What the egress needs: the bucket, the secrets its tokens derive from, and the start's repository. */
+/** The EngineDomain that owns a repository's multipart uploads (uploads.ts). */
+export interface UploadOwner {
+  /** Started: abort at `until` unless it ends first. */
+  own(
+    repo: string,
+    key: string,
+    uploadId: string,
+    until: number,
+  ): Promise<void>;
+  /** Completed or aborted. */
+  ended(repo: string, uploadId: string): Promise<void>;
+}
+
+/**
+ * What the egress needs: the bucket, the secrets its tokens derive from, the start's repository,
+ * and the uploads' owner.
+ */
 export interface EgressContext {
   packs: R2Bucket;
+  uploads: UploadOwner;
   secrets: EngineSecrets;
   /** The repository this Container start serves (the entrypoint's props); undefined: any. */
   repo: string | undefined;
@@ -90,13 +110,19 @@ export async function egress(
     !/^\/internal\/(packs|search|imports)\//.test(url.pathname)
   )
     return forbidden();
-  /** Writes only under the call's own repository's prefix; reads there, or under a granted prefix. */
-  const allowed = async (key: string, write: boolean): Promise<boolean> => {
+  /**
+   * Writes only under the call's own repository's prefix, lasting ones only with `p`; reads there,
+   * or under a granted prefix.
+   */
+  const allowed = async (
+    key: string,
+    access: "read" | "tmp" | "write",
+  ): Promise<boolean> => {
     const p = prefixOf(key);
     if (p === undefined) return false;
-    if (p === scope.w) return true;
+    if (p === scope.w) return access !== "write" || scope.p;
     return (
-      !write &&
+      access === "read" &&
       (await verifyGrant(
         c.secrets,
         scope,
@@ -108,7 +134,7 @@ export async function egress(
   const imp = /^\/internal\/imports\/(.+)$/.exec(url.pathname)?.[1];
   if (imp !== undefined && req.method === "GET") {
     if (!validImportObject(imp)) return notFound();
-    if (!(await allowed(imp, false))) return forbidden();
+    if (!(await allowed(imp, "read"))) return forbidden();
     const obj = await c.packs.get(importKey(imp));
     if (obj === null) return notFound();
     return objectResponse(obj);
@@ -123,10 +149,15 @@ export async function egress(
   if (kind === "packs" ? !validPackKey(key) : !validSegmentKey(key))
     return notFound();
   const isUpload = url.pathname.includes("/uploads");
-  if (!(await allowed(key, isUpload || req.method !== "GET")))
-    return forbidden();
   const packKey =
     kind === "packs" ? storedPackKey : (k: string): string => `search/${k}`;
+  const access =
+    !isUpload && req.method === "GET"
+      ? "read"
+      : packKey(key).startsWith("tmp/")
+        ? "tmp"
+        : "write";
+  if (!(await allowed(key, access))) return forbidden();
   const sized = (): number | Response => {
     const len = Number(req.headers.get("content-length"));
     return req.body !== null && len > 0 && len <= PART
@@ -152,6 +183,8 @@ export async function egress(
   }
   if (isUpload && uploadId === undefined && req.method === "POST") {
     const up = await c.packs.createMultipartUpload(packKey(key));
+    // Owned until it ends, at most as long as the token that can finish it.
+    await c.uploads.own(scope.w, packKey(key), up.uploadId, scope.exp);
     return json({ uploadId: up.uploadId }, 201);
   }
   if (uploadId !== undefined) {
@@ -166,10 +199,12 @@ export async function egress(
     if (part === "complete" && req.method === "POST") {
       const parts = await req.json<R2UploadedPart[]>();
       await up.complete(parts);
+      await c.uploads.ended(scope.w, uploadId);
       return new Response(null, { status: 201 });
     }
     if (part === undefined && req.method === "DELETE") {
       await up.abort();
+      await c.uploads.ended(scope.w, uploadId);
       return new Response(null, { status: 204 });
     }
   }

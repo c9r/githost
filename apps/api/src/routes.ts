@@ -5,6 +5,7 @@
 // claims. config's `limits.subrequests` for api is the most of these (resources.ts).
 import {
   anonymous,
+  dispatch,
   maxSubrequests,
   raw,
   type Route,
@@ -176,9 +177,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/pulls",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "{title, head, base, body?, draft?, maintainer_can_modify?}: a pull request from a branch of the repository, opened by the Repo object on the caller's seal: rest createPull (≤3). 201 with Location; 401 for anonymous; 422 invalid or a fork's head.",
+      "{title, head, base, body?, draft?, maintainer_can_modify?, head_repo?}: a pull request from a branch of the repository or of a fork in its network (`owner:branch`, head_repo), opened by the Repo object on the caller's seal: rest createPull (≤5: a fork head's row and tip). 201 with Location; 401 for anonymous; 422 invalid, no such head, or a fork outside the network.",
   },
   {
     aspect: "rest",
@@ -244,12 +245,48 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/collaborators",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?affiliation=all|direct|outside&per_page=: who holds a role, by login, each with role_name, permissions, ref_patterns, paths and its sources (a team by slug), Link-paged; X-Githost-Members: trimmed outside the owning org; 403 for a public-only reader: rest listCollaborators (≤3).",
+  },
+  {
+    aspect: "rest",
     method: "PUT",
     path: "/api/v3/repos/:owner/:repo/collaborators/:username",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
       "{permission?}: a person invited (201, GitHub's repository invitation) or an owned agent granted at once (204), by the owner's Tenant on the caller's seal: rest putCollaborator (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/forks",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "{organization?, name?, default_branch_only?}: a fork under the caller or an org, made by repo's service on S(api, create) on the caller's seal: rest createFork (≤5). 202 with the repository; 422 a name taken, 403 another's account or over the limit, 404 a parent the caller can't read, 409 retry.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/merge-upstream",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{branch}: bring a fork's branch up to its parent's (GitHub's Sync fork): {message, merge_type: none|fast-forward, base_branch: parent-owner:branch}. rest mergeUpstream (≤3). 409 diverged, 422 not a fork or no such branch upstream, 404 no such branch here.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/forks",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?sort=newest&per_page=: the parent's direct forks the caller may see, newest first, minimal repositories with fork and created_at, Link-paged on repo's keyset: rest listForks (≤3).",
   },
   {
     aspect: "rest",
@@ -397,6 +434,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/jobs/:job_id/logs",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A job's whole log as text/plain, piped with its Content-Length and never buffered (GitHub redirects to a download; the bytes come at once): directory repoByName (1), RepoService GET /ci/:repoId/jobs/:jobId/log (1), whose Repo decides who reads it (actions:read). 404 no repository, job or log; 410 expired.",
+  },
+  {
+    aspect: "rest",
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/check-runs",
     accepts: [raw],
@@ -445,9 +491,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "?state=&head=&base=&sort=&direction=&cursor=&per_page=: a page of pull requests as the caller sees them: rest listPulls (≤3). Link rel=next.",
+      "?state=&head=&base=&sort=&direction=&cursor=&per_page=: a page of pull requests as the caller sees them, `head` a branch or a fork's `owner:branch`: rest listPulls (≤4). Link rel=next.",
   },
   {
     aspect: "rest",
@@ -538,6 +584,51 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "{title, body?, assignees?, labels?, milestone?}: an issue, opened by the Repo object on the caller's seal, its assignees' logins (people and owner/name agents) read as ids: rest createIssue (≤3). 201 with Location; 401 for anonymous; 422 invalid or an unknown login.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/commits/:ref",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "?page=&per_page=: the commit at a branch, tag or sha as GitHub's, with its stats and files (the engine's first 300; total_files and files_truncated say when there are more, patch_too_large where a text file has no patch) and ours: pushed_by and provenance, its chain named: the Repo's code read on the caller's code claim, which decides who may read (1), the authors' accounts (2), the chain's names (1) (rest getCommit). 422 for an unknown ref.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/provenance/:ref",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The provenance of the commit at a branch, tag or sha: who pushed it, for whom, its chain named, its sessions: the Repo's code read (1), the chain's names (1) (rest getProvenance). 422 for an unknown ref.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/provenance/sessions",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{commits (≤100 full SHAs), session}: attaches a session to commits whose push the Repo object recorded, all or nothing, once per commit; the caller must be each commit's pusher, its owner or a repository admin: rest attachSessions (≤2). 201 {session, via, commits}; 401 for anonymous; 403 or 422 naming the commits at fault.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/projects",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      '{name, parent?}: a new project, <parent>/<slug(name)>/STATUS.md (the status file\'s name) holding "# <name>", one commit by the caller on the default branch: rest createProject (≤2). 201 {path, commit}; 401 anonymous; 403 no push there; 409 no commits yet or a status file already there; 422 the name, the parent, or status files off.',
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/projects",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?path=<path>: that project's page (the record page without the root's branches; path= the root's); else ?under=<path>&after=<path>: the projects at and below `under`, ≤100 in path order, `next` the cursor: rest getProjects (≤3). 404 for an unknown project.",
   },
   {
     aspect: "rest",
@@ -683,11 +774,28 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   },
 ];
 
+/**
+ * The CI runner's calls (runner/runner-ops.ts), on its dispatch's claims: api opens them itself, at
+ * no call, and goes to repo's service. No caller step: the claims are repo's, not a credential.
+ */
+const RUNNER_ROUTES: readonly Route[] = [
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/log",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "A job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log (1), which stores it through the engine and answers the job, its log stored. 413 past the engine's cap, 403 another dispatch's job.",
+  },
+];
+
 const API_ROUTES: readonly Route[] = [
   ...ACCEPTANCE_ROUTES,
   ...ADMIN_ROUTES,
   ...REST_ROUTES,
   ...PRINCIPAL_ROUTES,
+  ...RUNNER_ROUTES,
 ];
 
 /** api's `limits.subrequests`: its worst route. */
@@ -701,5 +809,6 @@ export {
   API_ROUTES,
   PRINCIPAL_ROUTES,
   REST_ROUTES,
+  RUNNER_ROUTES,
   apiMaxSubrequests,
 };

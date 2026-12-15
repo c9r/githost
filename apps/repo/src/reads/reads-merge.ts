@@ -118,6 +118,28 @@ const RECENT: Order<Directory.RepoEntry> = {
   after: (r) => "updated.desc." + String(r.repoId) + "." + String(r.updatedAt),
 };
 
+/**
+ * Repositories by last push, newest first (each source's `pushed.desc.<id>.<pushedAt>`, where a
+ * repository never pushed stands at 0, so it sorts last).
+ */
+const PUSHED: Order<Directory.RepoEntry> = {
+  desc: true,
+  key: (r) => [r.pushedAt ?? 0, r.repoId],
+  at(cursor) {
+    const [sort, direction, id, at] = cursor.split(".");
+    const repoId = Number(id);
+    const pushedAt = Number(at);
+    return sort === "pushed" &&
+      direction === "desc" &&
+      Number.isSafeInteger(repoId) &&
+      Number.isSafeInteger(pushedAt)
+      ? [pushedAt, repoId]
+      : gone();
+  },
+  after: (r) =>
+    "pushed.desc." + String(r.repoId) + "." + String(r.pushedAt ?? 0),
+};
+
 /** Reviews by last update, newest first (each source's keyset: `<updatedAt>.<repoId>.<number>`). */
 const REVIEWS: Order<Reviews.Listed> = {
   desc: true,
@@ -130,6 +152,31 @@ const REVIEWS: Order<Reviews.Listed> = {
   },
   after: (r) =>
     String(r.updatedAt) + "." + String(r.repoId) + "." + String(r.number),
+};
+
+/**
+ * Open pull requests, the longest waiting first (each source's keyset:
+ * `waiting.<waitingSince>.<repoId>.<number>`).
+ */
+const WAITING: Order<Reviews.Listed> = {
+  desc: false,
+  key: (r) => [r.waitingSince ?? 0, r.repoId, r.number],
+  at(cursor) {
+    const [w, ...rest] = cursor.split(".");
+    const parts = rest.map(Number);
+    return w === "waiting" &&
+      parts.length === 3 &&
+      parts.every(Number.isSafeInteger)
+      ? parts
+      : gone();
+  },
+  after: (r) =>
+    "waiting." +
+    String(r.waitingSince ?? 0) +
+    "." +
+    String(r.repoId) +
+    "." +
+    String(r.number),
 };
 
 /** Search matches by repo id (each source's keyset: `<repoId>`): ids are global, so every source agrees. */
@@ -345,7 +392,9 @@ export type { Order, Position, Positions, SourcePage };
 export {
   END,
   RECENT,
+  WAITING,
   REPOS,
+  PUSHED,
   REVIEWS,
   SEARCH,
   decodeCursor,

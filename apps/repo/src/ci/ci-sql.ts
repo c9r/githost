@@ -9,6 +9,8 @@ import migration0002 from "../../migrations/ci/0002-runs.sql";
 import migration0003 from "../../migrations/ci/0003-dispatches.sql";
 import migration0004 from "../../migrations/ci/0004-registrations.sql";
 import migration0005 from "../../migrations/ci/0005-job-perms.sql";
+import migration0006 from "../../migrations/ci/0006-reruns.sql";
+import migration0007 from "../../migrations/ci/0007-logs.sql";
 import type * as Merge from "../merge/merge.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
@@ -19,6 +21,8 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 3, name: "dispatches", sql: migration0003 },
   { aspect: "ci", version: 4, name: "registrations", sql: migration0004 },
   { aspect: "ci", version: 5, name: "job-perms", sql: migration0005 },
+  { aspect: "ci", version: 6, name: "reruns", sql: migration0006 },
+  { aspect: "ci", version: 7, name: "logs", sql: migration0007 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
@@ -78,6 +82,8 @@ type CheckRow = {
   readonly version: number;
   readonly createdAt: number;
   readonly updatedAt: number;
+  readonly logBytes: number | null;
+  readonly logAt: number | null;
   readonly workflowName: string | null;
   readonly runEvent: string | null;
 };
@@ -90,7 +96,8 @@ const CHECK_COLUMNS =
   "c.creator_owner_id AS creatorOwnerId, c.details_url AS detailsUrl, c.external_id AS externalId, " +
   "c.output_title AS outputTitle, c.output_summary AS outputSummary, c.output_text AS outputText, " +
   "c.annotations AS annotations, c.annotations_dropped AS annotationsDropped, c.version AS version, " +
-  "c.created_at AS createdAt, c.updated_at AS updatedAt, w.name AS workflowName, r.event AS runEvent";
+  "c.created_at AS createdAt, c.updated_at AS updatedAt, c.log_bytes AS logBytes, c.log_at AS logAt, " +
+  "w.name AS workflowName, r.event AS runEvent";
 
 /** A job's run and workflow, for its workflowName and runEvent (null for an app's check run). */
 const CHECK_RUN_JOIN =
@@ -137,14 +144,28 @@ function fromCheckRow(repoId: number, r: CheckRow): Ci.CheckVal {
       annotations: r.annotations,
       annotationsDropped: r.annotationsDropped,
     },
-    log: "none",
-    logExpiresAt: null,
+    ...logOf(r.logAt),
     workflowName: r.workflowName,
     runEvent: r.runEvent,
     summaryBytes: null,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
   };
+}
+
+/** How long a job's stored log is kept (GitHub's default retention), from when it was stored. */
+const LOG_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+
+/** A job's log as its row says: stored until it expires, or none yet. */
+interface CheckLog {
+  readonly log: Ci.CheckVal["log"];
+  readonly logExpiresAt: number | null;
+}
+
+function logOf(at: number | null, now = Date.now()): CheckLog {
+  if (at === null) return { log: "none", logExpiresAt: null };
+  const expires = at + LOG_RETENTION_MS;
+  return { log: expires <= now ? "expired" : "stored", logExpiresAt: expires };
 }
 
 /** The suite of `creator` at `head`: its own, made on its first check there. */
@@ -609,6 +630,8 @@ function checkStates(
 
 export type { CheckInsert, CheckUpdate, StatusInsert, CheckRow, JobPlace };
 export {
+  LOG_RETENTION_MS,
+  logOf,
   CHECK_COLUMNS,
   CHECK_RUN_JOIN,
   fromCheckRow,

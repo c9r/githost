@@ -105,6 +105,20 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.aMemberAsksWhoCanBeAssigned,
     call: (a) => TenantClient.assignable(a, org, REPOS.orgRepo),
   },
+  aMemberListsARepositorysPeople: {
+    f: F.aMemberListsARepositorysPeople,
+    call: (a) =>
+      TenantClient.people(a, org, {
+        repoId: REPOS.orgRepo,
+        affiliation: "all",
+        after: null,
+        limit: 100,
+      }),
+  },
+  theOwnerListsThePeopleInItsRepositories: {
+    f: F.theOwnerListsThePeopleInItsRepositories,
+    call: (a) => TenantClient.grantees(a, org, { after: null, limit: 100 }),
+  },
   aMemberPullsTheOrgsRepositories: {
     f: F.aMemberPullsTheOrgsRepositories,
     call: (a) =>
@@ -159,6 +173,25 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
   theMergeReadsAHomesSources: {
     f: F.theMergeReadsAHomesSources,
     call: (a) => TenantClient.viewSources(a, person),
+  },
+  aPersonListsTheirAgentsRepositories: {
+    f: F.aPersonListsTheirAgentsRepositories,
+    call: (a) =>
+      TenantClient.agentRepos(a, person, {
+        accountId: ACCOUNTS.agent,
+        chain: [ACCOUNTS.person],
+        after: null,
+        limit: 100,
+      }),
+  },
+  aPersonReadsTheirAgentsActivity: {
+    f: F.aPersonReadsTheirAgentsActivity,
+    call: (a) =>
+      TenantClient.agentActivity(a, person, {
+        accountId: ACCOUNTS.agent,
+        cursor: null,
+        limit: 100,
+      }),
   },
   theMergeSignsASourceItDoesntHold: {
     f: F.theMergeSignsASourceItDoesntHold,
@@ -228,6 +261,11 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.accountAsksWhichAccountsAreThe,
     call: (a) =>
       TenantClient.membersWhich(a, org, F.accountAsksWhichAccountsAreThe.body),
+  },
+  accountPagesTheOrgsOwners: {
+    f: F.accountPagesTheOrgsOwners,
+    call: (a) =>
+      TenantClient.members(a, org, { after: 0, limit: 8, role: "owner" }),
   },
   moreIdsThanAPageIs: {
     f: F.moreIdsThanAPageIs,

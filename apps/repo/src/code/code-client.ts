@@ -29,7 +29,11 @@ function post(access: SurfaceAccess, req: CodeReadRequest | CodeStreamRequest) {
         ...formatAuthorization(access.claim),
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ repo: req.repo, params: req.params }),
+      body: JSON.stringify({
+        repo: req.repo,
+        params: req.params,
+        ...(req.pull === undefined ? {} : { pull: req.pull }),
+      }),
     },
   );
 }

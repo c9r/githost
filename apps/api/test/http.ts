@@ -52,7 +52,13 @@ async function call(
   return {
     status: r.status,
     headers: r.headers,
-    body: answer === "" ? null : JSON.parse(answer),
+    // A JSON answer parsed; any other (a log's text) as it came.
+    body:
+      answer === ""
+        ? null
+        : (r.headers.get("content-type") ?? "").includes("json")
+          ? JSON.parse(answer)
+          : answer,
   };
 }
 

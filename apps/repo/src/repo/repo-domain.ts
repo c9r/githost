@@ -21,8 +21,15 @@ import { routeCi } from "../ci/ci-http.ts";
 import { routeProtection } from "../protection/protection-http.ts";
 import { routeReleases } from "../releases/releases-http.ts";
 import * as ReleasesSql from "../releases/releases-sql.ts";
+import { routeWatches } from "../watches/watches-http.ts";
+import { routeForks } from "../forks/forks-http.ts";
+import * as ForksSql from "../forks/forks-sql.ts";
+import { routeOverlap } from "../overlap/overlap-http.ts";
+import * as OverlapSql from "../overlap/overlap-sql.ts";
+import * as WatchesSql from "../watches/watches-sql.ts";
 import { routeDecisions } from "../decisions/decisions-http.ts";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
+import { routeProvenance } from "../provenance/provenance-http.ts";
 import { routeRecord } from "../record/record-http.ts";
 import * as RecordSql from "../record/record-sql.ts";
 import { routeCode } from "../code/code-routes.ts";
@@ -89,6 +96,9 @@ const MIGRATIONS: readonly Migration[] = [
   ...ReplicationSql.migrations,
   ...PacksSql.migrations,
   ...ReleasesSql.migrations,
+  ...WatchesSql.migrations,
+  ...OverlapSql.migrations,
+  ...ForksSql.migrations,
 ];
 
 /** A contributing aspect's routes: the rest of the path after its segment. */
@@ -117,6 +127,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   "merge-queue": routeMergeQueue,
   decisions: routeDecisions,
   record: routeRecord,
+  provenance: routeProvenance,
   // POST /commits is the commits aspect's; GET /commits/:oid/pulls is the pulls aspect's.
   commits: (access, routing) =>
     ownsCommitsPath(routing.request.method, routing.url.pathname)
@@ -128,6 +139,9 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   packs: routePacks,
   protection: routeProtection,
   releases: routeReleases,
+  watches: routeWatches,
+  overlaps: routeOverlap,
+  forks: routeForks,
 };
 
 /** The service claims construction takes: repo's own create (RepoService). */
@@ -253,7 +267,7 @@ class RepoDomain extends DurableObject<Env> {
 
   /** The ports: the Worker's own, unless a test set fakes before the first call. */
   portsOf(): Repo.Ports {
-    this.ports ??= portsFromEnv(this.env);
+    this.ports ??= portsFromEnv(this.env, Reflect.get(this.ctx, "exports"));
     return this.ports;
   }
 
@@ -347,12 +361,13 @@ class RepoDomain extends DurableObject<Env> {
       requireService(opened, CONSTRUCT);
       applyAspectMigrations(this.ctx.storage, MIGRATIONS);
       const body = await readJson(routing.request);
-      const { def, reservationId } = Messages.parseConstruct(body);
+      const { def, reservationId, fork, by } = Messages.parseConstruct(body);
       const made = RepoOps.constructRepo(
         { storage: this.ctx.storage, sql: this.ctx.storage.sql },
         def,
         reservationId,
         now,
+        fork === null ? null : { init: fork, act },
       );
       this.initContext();
       return json(made, 201);

@@ -5,9 +5,10 @@ import type {
   Queue,
   R2Bucket,
 } from "@cloudflare/workers-types";
+import type { EngineDomain } from "./engine-domain.ts";
 
 interface EngineEnv {
-  readonly EngineDomain: DurableObjectNamespace;
+  readonly EngineDomain: DurableObjectNamespace<EngineDomain>;
   readonly RunnerDomain: DurableObjectNamespace;
   /** Packs, archives, CI logs and artifacts: this Worker is their only writer of packs. */
   readonly packs: R2Bucket;

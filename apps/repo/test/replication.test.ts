@@ -4,6 +4,7 @@
 import * as ActsSql from "../src/acts/acts-sql.ts";
 import { actOf, byOf } from "./fixtures/acts.ts";
 import { runInDurableObject } from "cloudflare:test";
+import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
@@ -19,7 +20,11 @@ import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import * as RefsOps from "../src/refs/refs-ops.ts";
+import * as RefsSql from "../src/refs/refs-sql.ts";
+import type * as Refs from "../src/refs/refs.ts";
 import * as ReplicationOps from "../src/replication/replication-ops.ts";
+import { facts } from "../src/replication/replication-translate.ts";
 import * as ReplicationSql from "../src/replication/replication-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
@@ -29,10 +34,11 @@ import type * as Stream from "../src/inbox/stream/stream.ts";
 import { parseEvent } from "../src/tenant/ingest/ingest-ops.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import { isInt, isObject, isStr } from "../src/tenant/tenant-parse.ts";
-import { acting, OWNER, PERSON, T0 } from "./fixtures/collab-world.ts";
+import { acting, AGENT, OWNER, PERSON, T0 } from "./fixtures/collab-world.ts";
 import { repo } from "./fixtures/repo-values.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
+import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 
 /** One delivery either port was sent: whose (a Tenant or an Inbox), and the batch. */
 interface Sent {
@@ -71,6 +77,7 @@ async function withRepo<T>(
         ...EventsSql.migrations,
         ...IssuesSql.migrations,
         ...PullsSql.migrations,
+        ...RefsSql.migrations,
         ...StoredSql.migrations,
         ...RepoSql.migrations,
         ...ReplicationSql.migrations,
@@ -86,9 +93,12 @@ async function withRepo<T>(
         entity: repo,
         activeStream: undefined,
         ports: {
+          beacon: NO_BEACON,
+          forks: unusedForks,
           runner: NO_RUNNER,
           tenant: {
             role: () => Promise.reject(new Error("unused")),
+            grant: () => Promise.reject(new Error("no grant reads here")),
             reserve: () => Promise.reject(new Error("unused")),
             admitCi: () => Promise.resolve({ ok: true as const }),
             settle: () => Promise.reject(new Error("unused")),
@@ -152,8 +162,18 @@ describe("replication: recording", () => {
       IssuesOps.openIssue(
         access,
         acting(OWNER, "admin"),
-        { create: { title: "Broken", labels: [] }, mentions: [] },
+        {
+          create: { title: "Broken", body: "It crashes on start", labels: [] },
+          mentions: [],
+        },
         T0 + 1,
+      );
+      // The owner's agent comments: its home (its owner's Tenant) goes with its act.
+      IssuesOps.commentOn(
+        access,
+        acting(AGENT, "admin", OWNER),
+        { number: 1, body: "Only on Safari", mentions: [] },
+        T0 + 2,
       );
       const events = ReplicationSql.selectPending(
         access.context.sql,
@@ -166,6 +186,10 @@ describe("replication: recording", () => {
         facts: events[1],
         feed: events[2],
         review: events[3],
+        agentFeed: events[4],
+        commented: events.findLast(
+          (e) => isObject(e) && e.type === "review/upsert",
+        ),
       };
     });
     expect(out.types).toEqual([
@@ -173,6 +197,8 @@ describe("replication: recording", () => {
       "repo/facts#2",
       "feed/event#3",
       "review/upsert#4",
+      "feed/event#5",
+      "review/upsert#6",
     ]);
     expect(out.facts).toMatchObject({
       type: "repo/facts",
@@ -183,9 +209,16 @@ describe("replication: recording", () => {
     // The feed row names what it's about, with the title as it stands at the event.
     expect(out.feed).toMatchObject({
       type: "feed/event",
+      actorId: OWNER,
+      actorHome: null,
       kind: "issues.opened",
       subject: { kind: "issue", id: "1" },
       title: "Broken",
+    });
+    expect(out.agentFeed).toMatchObject({
+      type: "feed/event",
+      actorId: AGENT,
+      actorHome: OWNER,
     });
     expect(out.review).toMatchObject({
       type: "review/upsert",
@@ -197,6 +230,13 @@ describe("replication: recording", () => {
         title: "Broken",
         authorId: OWNER,
       },
+      // What search finds words in: the body as it was opened (the comment's own update follows).
+      text: "It crashes on start",
+    });
+    // The comment's update carries the body, then the comment.
+    expect(out.commented).toMatchObject({
+      type: "review/upsert",
+      text: "It crashes on start\nOnly on Safari",
     });
   });
 
@@ -235,6 +275,114 @@ describe("replication: recording", () => {
       "repo/facts#4",
       "repo/facts#5",
     ]);
+  });
+
+  it("sends the facts from the ref-write door for every writer, the merge queue's too, and pushed_at only for a push", async () => {
+    const out = await withRepo((access) => {
+      const A = "a".repeat(40);
+      const zero = "0".repeat(40);
+      const by = (reason: Repo.RefReason): Refs.Write => ({
+        act: actOf(OWNER),
+        reason,
+        session: null,
+        chain: [],
+      });
+      const queueRef = "refs/heads/gh-readonly-queue/main/pr-2-" + A;
+      RefsOps.apply(
+        access,
+        [{ name: queueRef, old: zero, new: A, forced: false }],
+        by("queue"),
+        T0 + 1,
+        true,
+      );
+      // A refused write moves nothing, and sends nothing.
+      RefsOps.apply(
+        access,
+        [{ name: queueRef, old: zero, new: A, forced: false }],
+        by("queue"),
+        T0 + 2,
+        true,
+      );
+      RefsOps.apply(
+        access,
+        [{ name: "refs/tags/v1", old: zero, new: A, forced: false }],
+        by("push"),
+        T0 + 3,
+        true,
+      );
+      return {
+        types: pending(access),
+        events: ReplicationSql.selectPending(
+          access.context.sql,
+          DEST,
+          0,
+          parseEvent,
+        ),
+      };
+    });
+    expect(out.types).toEqual(["repo/facts#1", "repo/facts#2"]);
+    expect(out.events[0]).toMatchObject({
+      refs: 1,
+      lastPush: null,
+      pushedAt: null,
+    });
+    expect(out.events[1]).toMatchObject({
+      refs: 2,
+      lastPush: { accountId: OWNER, ref: "refs/tags/v1" },
+      pushedAt: T0 + 3,
+    });
+  });
+
+  it("carries the row's last push and refs, leaving out review refs and writes that aren't pushes", async () => {
+    const out = await withRepo((access) => {
+      const { sql } = access.context;
+      const A = "a".repeat(40);
+      const B = "b".repeat(40);
+      const write = (
+        reason: Repo.RefReason,
+        accountId: number,
+      ): Refs.Write => ({
+        act: actOf(accountId),
+        reason,
+        session: null,
+        chain: [],
+      });
+      const move = (
+        name: string,
+        old: string,
+        to: string,
+        w: Refs.Write,
+      ): void => {
+        RefsSql.apply(
+          sql,
+          [{ name, old, new: to, forced: false }],
+          w,
+          T0,
+          true,
+        );
+      };
+      const seen = [facts(sql, repo)];
+      move("refs/heads/main", "0".repeat(40), A, write("push", OWNER));
+      move("refs/tags/v1", "0".repeat(40), A, write("push", OWNER));
+      move("refs/heads/topic", "0".repeat(40), A, write("push", PERSON));
+      // A pull's revision ref and a merge: neither is counted, nor the last push.
+      move("refs/reviews/2/head", "0".repeat(40), B, write("push", OWNER));
+      move("refs/heads/main", A, B, write("merge", OWNER));
+      seen.push(facts(sql, repo));
+      move("refs/heads/topic", A, "0".repeat(40), write("push", OWNER));
+      seen.push(facts(sql, repo));
+      return seen;
+    });
+    expect(out[0]).toMatchObject({ lastPush: null, refs: 0, openPulls: 0 });
+    expect(out[1]).toMatchObject({
+      lastPush: { accountId: PERSON, ref: "refs/heads/topic" },
+      refs: 3,
+    });
+    // Deleting a branch is a push to it: the count drops and it's the last push.
+    expect(out[2]).toMatchObject({
+      lastPush: { accountId: OWNER, ref: "refs/heads/topic" },
+      refs: 2,
+    });
   });
 
   it("queues one delivery per destination however many events it records", async () => {

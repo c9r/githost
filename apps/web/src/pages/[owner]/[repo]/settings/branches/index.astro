@@ -1,6 +1,7 @@
 ---
 // Repository settings, branches: what's protected. Each pattern opens its rule
 // (branches/[...pattern].astro), where its required checks are set; "Add a rule" opens a new one.
+// The patterns are the Repo object's view (repoPage), read with the viewer's seal.
 import { repoParam } from "../../../../../lib/format";
 import { rulePath } from "../../../../../lib/protection";
 import Button from "../../../../../components/Button.astro";
@@ -8,11 +9,14 @@ import Icon from "../../../../../components/Icon.astro";
 import PageHeader from "../../../../../components/PageHeader.astro";
 import SettingsLayout from "../../../../../layouts/SettingsLayout.astro";
 import { viewerCan } from "../../../../../lib/can";
-import { load } from "../../../../../lib/page";
+import { repoPage } from "../../../../../lib/repo/page";
 
-const name = repoParam(Astro.params);
-const repo = await load(Astro, () => Astro.locals.api.repo(name));
-if (repo instanceof Response) return repo;
+const found = await repoPage(Astro, repoParam(Astro.params));
+if (found instanceof Response) return found;
+const repo = found.detail;
+const name = repo.name;
+// The default branch's short name, as the Repo object holds it.
+const defaultBranch = found.view.empty ? null : found.view.repo.defaultBranch;
 if (!viewerCan(repo, "settings:write")) return Astro.rewrite("/404");
 // "Add a rule": a pattern opens its page, a new rule until it's saved.
 if (Astro.request.method === "POST") {
@@ -20,7 +24,7 @@ if (Astro.request.method === "POST") {
   if (pattern) return Astro.redirect(rulePath(name, pattern), 303);
 }
 ---
-<SettingsLayout title="Branches" repo={{ name, detail: repo }} current="branches">
+<SettingsLayout title="Branches" repo={{ name, detail: repo, openPulls: found.openPulls }} current="branches">
   <PageHeader title="Branch protection" description="A rule sets what a branch asks for before a change lands there: approving reviews, checks that pass, or both. A rule that asks for reviews takes every change by pull request, and refuses direct pushes to everyone, administrators included." />
   <section class="set-sec" aria-labelledby="prot-h">
     <div class="set-head">
@@ -37,7 +41,7 @@ if (Astro.request.method === "POST") {
               <div class="set-who">
                 <span class="set-icon" aria-hidden="true"><Icon name="shield-lock" /></span>
                 <div class="set-row-main">
-                  <p class="set-row-h"><a class="bp-ref" title={p} href={rulePath(name, p.replace(/^refs\/heads\//, ""))}>{p.replace(/^refs\/heads\//, "")}</a>{p === `refs/heads/${repo.defaultBranch}` && <span class="bp-default"> default</span>}</p>
+                  <p class="set-row-h"><a class="bp-ref" title={p} href={rulePath(name, p.replace(/^refs\/heads\//, ""))}>{p.replace(/^refs\/heads\//, "")}</a>{defaultBranch !== null && p === `refs/heads/${defaultBranch}` && <span class="bp-default"> default</span>}</p>
                   {p.startsWith("refs/heads/") && <p class="set-row-d"><span class="mono">{p}</span></p>}
                 </div>
               </div>

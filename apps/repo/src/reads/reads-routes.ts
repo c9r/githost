@@ -53,6 +53,24 @@ const READS_ROUTES: readonly Route[] = [
   {
     aspect: "reads",
     method: "POST",
+    path: "/reads/readable",
+    accepts: [service(FRONTS, "reads")],
+    subrequests: 6,
+    summary:
+      "{names ≤100 owner/name}: those the reader reads, each with its Tenant's entry; a hidden one is absent like a missing one: the directory's batch, an agent owner's person, and each owner's Tenant (≤4), or ≤4 parts past that.",
+  },
+  {
+    aspect: "reads",
+    method: "POST",
+    path: "/reads/readable/part",
+    accepts: [service(["repo"], "readable")],
+    subrequests: 4,
+    summary:
+      "The readable read's child: per Tenant, its by-name read on the reader's seal (≤4), or ≤4 parts past that.",
+  },
+  {
+    aspect: "reads",
+    method: "POST",
     path: "/reads/sources",
     accepts: [service(["repo"], "sources")],
     subrequests: 8,

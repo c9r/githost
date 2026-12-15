@@ -1,5 +1,6 @@
-// Members' logins (reach 0005): what an org's people list orders by. A member's account facts come
-// home to its own Tenant only, so the org copies its members' logins from the directory, in steps
+// People's logins (reach 0005, 0006): what an org's people list and a repository's collaborators
+// order by. A person's account facts come home to its own Tenant only, so the Tenant copies its
+// members' and direct grantees' logins from the directory, in steps
 // of at most LOGINS_STEP ids (one D1 read each), queued behind member_logins_state's mark. A step
 // fills new members first (refreshed_at 0), then the sweep refreshes each login a day after its
 // last read, which is how a rename reaches the order. Display always reads the directory live.
@@ -32,7 +33,7 @@ function arm(context: Tenant.Context, at: number, now: number): void {
   );
 }
 
-/** A member joined: fill its login now. */
+/** A member joined, or someone was granted a repository: fill its login now. */
 function joined(context: Tenant.Context, now: number): void {
   arm(context, now, now);
 }

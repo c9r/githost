@@ -54,15 +54,6 @@ const SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "packs",
     method: "POST",
-    path: "/packs/tmp",
-    accepts: [packs],
-    subrequests: 3,
-    summary:
-      "A tmp object streamed and dropped: its get, then its delete (twice when a cancel races a failing pull).",
-  },
-  {
-    aspect: "packs",
-    method: "POST",
     path: "/packs/delete",
     accepts: [packs],
     subrequests: 1,
@@ -83,6 +74,33 @@ const SERVICE_ROUTES: readonly Route[] = [
     accepts: [packs],
     subrequests: 1,
     summary: "One R2 put of a framed pack of at most MAX_PUT bytes.",
+  },
+  {
+    aspect: "logs",
+    method: "POST",
+    path: "/logs/put",
+    accepts: [packs],
+    subrequests: 1,
+    summary:
+      "One R2 put of a framed CI job log of at most MAX_LOG bytes, at the one key its log grant names.",
+  },
+  {
+    aspect: "logs",
+    method: "POST",
+    path: "/logs/range",
+    accepts: [packs],
+    subrequests: 1,
+    summary:
+      "One ranged R2 get of at most MAX_LOG_RANGE bytes of the log its log grant names.",
+  },
+  {
+    aspect: "logs",
+    method: "POST",
+    path: "/logs/get",
+    accepts: [packs],
+    subrequests: 1,
+    summary:
+      "One R2 get of the whole log its log grant names (at most MAX_LOG bytes), streamed with its length.",
   },
 ];
 
@@ -155,7 +173,9 @@ const RUNNER_ROUTES: readonly Route[] = [
 /** EngineEgress: the Container's calls out, each its own invocation and one R2 call. */
 /**
  * Its paths, `/internal/<space>/<key>[/uploads…]`: a key has slashes of its own (`r1/<id>.pack`), and
- * every request makes one R2 call whatever its path, so one route per method holds them all.
+ * every request makes one R2 call whatever its path, so one route per method holds them all. A
+ * multipart upload's start and completion (POST) and its abort (DELETE) also tell the repository's
+ * EngineDomain, which owns the upload until it ends (uploads.ts): one call more.
  */
 const EGRESS_PATHS: readonly (readonly [Method, string])[] = [
   ["GET", "/internal/*"],
@@ -171,8 +191,11 @@ const EGRESS_ROUTES: readonly Route[] = EGRESS_PATHS.map(
     // The Container's egress token, minted by EngineDomain for the call it serves (egress-auth.ts):
     // no platform caller reaches it.
     accepts: [],
-    subrequests: 1,
-    summary: "One R2 call, under the call's egress token.",
+    subrequests: method === "POST" || method === "DELETE" ? 2 : 1,
+    summary:
+      method === "POST" || method === "DELETE"
+        ? "One R2 call, under the call's egress token, and for a multipart upload's start, completion or abort, one to its owner, EngineDomain."
+        : "One R2 call, under the call's egress token.",
   }),
 );
 

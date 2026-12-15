@@ -32,6 +32,9 @@ const personRepoEntry: Directory.RepoEntry = {
   parentId: null,
   updatedAt: 0,
   pushedAt: null,
+  lastPush: null,
+  refs: 0,
+  openPulls: 0,
   role: null,
 };
 
@@ -308,6 +311,54 @@ const TENANT_FIXTURES = {
     answer: { ids: [ACCOUNTS.person, ACCOUNTS.member], more: false },
     match: ["ids", "more"],
   } satisfies Fixture<null, Reach.AssignableAnswer>,
+  aMemberListsARepositorysPeople: {
+    name: "a member lists the org's repository's people: each by login (ids until the logins fill), with its sources",
+    method: "GET",
+    route: "/reach/people",
+    path:
+      "/reach/people?repoId=" +
+      String(REPOS.orgRepo) +
+      "&affiliation=all&limit=100",
+    object: tenant("org"),
+    caller: { kind: "seal", as: "member" },
+    body: null,
+    status: 200,
+    answer: {
+      people: [
+        {
+          accountId: ACCOUNTS.person,
+          role: "admin",
+          sources: [{ kind: "org", role: "admin" }],
+          refs: null,
+          paths: null,
+          limitedBy: null,
+        },
+        {
+          accountId: ACCOUNTS.member,
+          role: "read",
+          sources: [{ kind: "org", role: "read" }],
+          refs: null,
+          paths: null,
+          limitedBy: null,
+        },
+      ],
+      next: null,
+      trimmed: false,
+    },
+    match: ["people", "next", "trimmed"],
+  } satisfies Fixture<null, Reach.PeopleAnswer>,
+  theOwnerListsThePeopleInItsRepositories: {
+    name: "the org's owner lists the people in its repositories: direct grantees, by login (none yet)",
+    method: "GET",
+    route: "/reach/grantees",
+    path: "/reach/grantees?limit=100",
+    object: tenant("org"),
+    caller: { kind: "seal", as: "person" },
+    body: null,
+    status: 200,
+    answer: { people: [], next: null },
+    match: ["people", "next"],
+  } satisfies Fixture<null, Reach.GranteesAnswer>,
   aMemberPullsTheOrgsRepositories: {
     name: "the merge pulls a member's page of the org's repositories, with their signature",
     method: "GET",
@@ -331,6 +382,9 @@ const TENANT_FIXTURES = {
           parentId: null,
           updatedAt: 0,
           pushedAt: null,
+          lastPush: null,
+          refs: 0,
+          openPulls: 0,
           role: "read",
         },
       ],
@@ -581,6 +635,23 @@ const TENANT_FIXTURES = {
     },
     match: ["members", "owners"],
   } satisfies Fixture<Reach.WhichBody, Reach.WhichAnswer>,
+  accountPagesTheOrgsOwners: {
+    name: "Account pages the org's owners, to deliver its notice",
+    method: "GET",
+    route: "/reach/members",
+    path: "/reach/members?after=0&limit=8&role=owner",
+    object: tenant("org"),
+    caller: { kind: "service", iss: "auth", purpose: "members", for: null },
+    body: null,
+    status: 200,
+    answer: {
+      members: [{ accountId: ACCOUNTS.person, role: "owner", state: "active" }],
+      next: null,
+      cursor: null,
+      total: 1,
+    },
+    match: ["members", "next", "total"],
+  } satisfies Fixture<null, Reach.MembersAnswer>,
   moreIdsThanAPageIs: {
     name: "more ids than a page is refused, not cut",
     method: "POST",
@@ -660,9 +731,49 @@ const TENANT_FIXTURES = {
     caller: { kind: "seal", as: "person" },
     body: null,
     status: 200,
-    answer: { sources: [] },
-    match: ["sources"],
+    answer: { sources: [], total: 0 },
+    match: ["sources", "total"],
   } satisfies Fixture<null, Views.SourcesAnswer>,
+  aPersonListsTheirAgentsRepositories: {
+    name: "a person lists their agent's repositories at its home: theirs, with the role it acts with",
+    method: "GET",
+    route: "/views/repos",
+    path:
+      "/views/repos?accountId=" +
+      String(ACCOUNTS.agent) +
+      "&chain=" +
+      String(ACCOUNTS.person) +
+      "&limit=100",
+    object: tenant("person"),
+    caller: { kind: "seal", as: "person" },
+    body: null,
+    status: 200,
+    answer: {
+      repos: [
+        {
+          repoId: REPOS.personRepo,
+          tenantId: ACCOUNTS.person,
+          role: "admin",
+          effective: true,
+        },
+      ],
+      next: null,
+    },
+    match: ["repos", "next"],
+  } satisfies Fixture<null, Views.AgentReposAnswer>,
+  aPersonReadsTheirAgentsActivity: {
+    name: "a person reads their agent's activity at its home: newest first, from what's kept (none yet)",
+    method: "GET",
+    route: "/views/activity",
+    path: "/views/activity?accountId=" + String(ACCOUNTS.agent) + "&limit=100",
+    object: tenant("person"),
+    caller: { kind: "seal", as: "person" },
+    body: null,
+    status: 200,
+    // retainedSince is the time of the read less 90 days: not matched.
+    answer: { events: [], cursor: null, retainedSince: 0 },
+    match: ["events", "cursor"],
+  } satisfies Fixture<null, Views.ActivityAnswer>,
   theMergeSignsASourceItDoesntHold: {
     name: "the merge can't sign a source the reader doesn't read",
     method: "PUT",
@@ -699,6 +810,8 @@ const TENANT_FIXTURES = {
       repoId: null,
       inviteeId: ACCOUNTS.stranger,
       role: "member",
+      refs: null,
+      paths: null,
     },
     status: 201,
     answer: {
@@ -707,6 +820,8 @@ const TENANT_FIXTURES = {
       repoId: null,
       inviteeId: ACCOUNTS.stranger,
       role: "member",
+      refs: null,
+      paths: null,
       invitedBy: ACCOUNTS.person,
       createdAt: 0,
       expiresAt: 0,

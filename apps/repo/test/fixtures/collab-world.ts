@@ -4,6 +4,8 @@
 // and builds a Context around the repository fixture. Ops take the route's can() answer as
 // Issues.Acting, so no claims or ports are exercised here.
 import { runInDurableObject } from "cloudflare:test";
+import * as ForksSql from "../../src/forks/forks-sql.ts";
+import { unusedForks } from "./forks-port.ts";
 import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
@@ -27,12 +29,15 @@ import * as ProtectionSql from "../../src/protection/protection-sql.ts";
 import * as RefsSql from "../../src/refs/refs-sql.ts";
 import * as ReplicationSql from "../../src/replication/replication-sql.ts";
 import * as RepoSql from "../../src/repo/repo-sql.ts";
+import * as OverlapSql from "../../src/overlap/overlap-sql.ts";
+import * as WatchesSql from "../../src/watches/watches-sql.ts";
 import type { Role } from "../../src/repo/actions.ts";
 import type { RepoDomain } from "../../src/repo/repo-domain.ts";
 import type * as Repo from "../../src/repo/repo.ts";
 import { repo } from "./repo-values.ts";
 import { noEngine } from "./engine-fake.ts";
 import { NO_RUNNER } from "./runner-fake.ts";
+import { NO_BEACON } from "./beacon-fake.ts";
 
 const T0 = Date.UTC(2026, 11, 14, 12);
 const OWNER = 11;
@@ -68,9 +73,12 @@ const onBranches = (
   withAct(acting, { credential: { ...acting.act.credential, refs } });
 
 const ports: Repo.Ports = {
+  beacon: NO_BEACON,
+  forks: unusedForks,
   runner: NO_RUNNER,
   tenant: {
     role: () => Promise.reject(new Error("collab ops never ask the Tenant")),
+    grant: () => Promise.reject(new Error("no grant reads here")),
     reserve: () => Promise.reject(new Error("collab ops never reserve")),
     admitCi: () => Promise.resolve({ ok: true as const }),
     settle: () => Promise.reject(new Error("collab ops never settle")),
@@ -124,6 +132,9 @@ async function withCollab<T>(
         ...ProtectionSql.migrations,
         ...PacksSql.migrations,
         ...RecordSql.migrations,
+        ...WatchesSql.migrations,
+        ...OverlapSql.migrations,
+        ...ForksSql.migrations,
       ]);
       // The repository's row, as construction leaves it: replication reads it when collab records.
       RepoSql.insert(state.storage.sql, repo, repo.createdAt);

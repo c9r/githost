@@ -2,8 +2,10 @@
 // when the gate it reads isn't for the pull's current head and base tip. The engine fails two ways
 // (engine-port.ts): a refusal is an answer, recorded and shown; a transient failure throws, and
 // nothing is recorded.
+import * as Overlap from "../overlap/overlap.ts";
+import * as OverlapOps from "../overlap/overlap-ops.ts";
 import type { CodeActions } from "@githost/engine/contract";
-import { codeGrant } from "../code/code-ops.ts";
+import { codeGrant, grantWith } from "../code/code-ops.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as MergeOps from "./merge-ops.ts";
 import * as MergeOwners from "./merge-owners.ts";
@@ -69,23 +71,36 @@ async function ownersOf(
 
 /**
  * Compute pull `number`'s mergeability now and record it: merge/compute's work, and MergePath's
- * when the gate it reads isn't for the current head and tip. At most 3 subrequests.
+ * when the gate it reads isn't for the current head and tip. At most 4 subrequests: a fork head's
+ * loan (forks/lend), the engine, the directory, the Tenant's teams.
  */
 async function computeNow(
   access: Repo.ContextAccess,
   number: number,
+  borrowed?: readonly string[],
 ): Promise<void> {
   const { context } = access;
   const params = MergeOps.computeParams(access, number);
   if (params === null) return;
   const answer = await context.ports.engine.code<
     CodeActions["mergeability"]["answer"]
-  >(await codeGrant(context, null), "mergeability", {
-    ours: params.tip,
-    theirs: params.head,
-    owners: params.owners,
-    size: true,
-  });
+  >(
+    borrowed === undefined
+      ? await codeGrant(context, null, "code", number)
+      : await grantWith(context, null, "code", borrowed),
+    "mergeability",
+    {
+      ours: params.tip,
+      theirs: params.head,
+      owners: params.owners,
+      size: true,
+      // The pull request's paths against its base, for the overlap index: in this call, +0.
+      paths: Overlap.REF_PATHS,
+      // A fork's head: past the class's object limit the merge would refuse, so this answers its
+      // 422 and the pull records every method refused with the reason.
+      ...(params.fork ? { carry: true } : {}),
+    },
+  );
   if (!answer.ok) {
     MergeOps.recordCheck(
       access,
@@ -120,6 +135,18 @@ async function computeNow(
     },
     value.size ?? null,
   );
+  const paths = value.paths;
+  if (paths !== undefined)
+    context.storage.transactionSync(() => {
+      OverlapOps.measured(
+        access,
+        number,
+        params.head,
+        paths.paths,
+        paths.truncated,
+        Date.now(),
+      );
+    });
 }
 
 export { computeNow };

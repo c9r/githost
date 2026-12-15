@@ -39,7 +39,9 @@ import {
   type ReceiveStarted,
   type Report,
 } from "./git.ts";
-import type { ReceiveAnswer } from "@githost/engine/contract";
+import type { ReceiveAnswer, TipPaths } from "@githost/engine/contract";
+import { CHANGED_MAX } from "../watches/watches.ts";
+import type * as Refs from "../refs/refs.ts";
 import { sessionError, validateSession } from "../provenance/session.ts";
 import { storageKey } from "./git-fetch.ts";
 import { RECEIVE_HEADER } from "./git-receive.ts";
@@ -48,6 +50,9 @@ import {
   parseReceiveHead,
   parseRefsRequest,
 } from "./git-messages.ts";
+
+/** The set-back paths the engine lists per tip at most (overlap.rs Walk::push). */
+const REVERTED_LISTED = 200;
 
 const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -152,18 +157,15 @@ async function postFetch(
       line({ pack: true }),
       built.body,
     ]);
-  const pack = await engine.service.tmp(service, {
-    grant: plan.engine.grant,
-    scope: plan.engine.scope,
-    key: built.key,
-  });
+  // The engine's protocol lines, then its pack as it writes it: the client's first bytes leave
+  // before the pack is finished, and nothing is stored.
   return answer([
     line({
       engine: { bytes: built.lines.byteLength, sideband: built.sideband },
     }),
     built.lines,
     line({ pack: true }),
-    pack,
+    built.pack,
   ]);
 }
 
@@ -285,6 +287,36 @@ function outcomeOf(a: ReceiveAnswer): ReceiveOutcome {
     protect: a.protected ?? [],
     outside: a.paths_outside ?? [],
     forgotten: a.forgotten,
+    changed: (a.paths ?? []).map((t) => ({
+      ref: t.ref,
+      changed: changedOf(t),
+    })),
+    commits: a.commits,
+    sessions: a.sessions ?? [],
+  };
+}
+
+/**
+ * One branch's changed paths as a ref update carries them: what it changes and what it set back
+ * (both differ from the old tip), with their blob ids in that order, at most CHANGED_MAX; past it,
+ * or past the engine's own cap, `truncated` (changed somewhere not listed). Null: unknown.
+ */
+function changedOf(t: TipPaths): Refs.Changed | null {
+  if (t.paths === null) return null;
+  const all = [...t.paths, ...(t.reverted ?? [])];
+  const oids =
+    t.oids !== undefined && t.oids.length === all.length ? t.oids : null;
+  const kept = new Set(all.slice(0, CHANGED_MAX));
+  return {
+    paths: all.slice(0, CHANGED_MAX),
+    reverted: (t.reverted ?? []).filter((p) => kept.has(p)),
+    oids: oids === null ? null : oids.slice(0, CHANGED_MAX),
+    // overlap.rs stops listing set-back paths at REVERTED_LISTED without saying so: at the cap,
+    // some may be missing.
+    truncated:
+      t.truncated === true ||
+      all.length > CHANGED_MAX ||
+      (t.reverted?.length ?? 0) >= REVERTED_LISTED,
   };
 }
 
@@ -378,4 +410,4 @@ async function readJson(request: Request): Promise<unknown> {
   }
 }
 
-export { routeGitService };
+export { routeGitService, changedOf };

@@ -26,8 +26,17 @@ const SIGN_IN: Service.SignInInfo = {
     { id: "google", name: "Google" },
   ],
   claimOpen: true,
-  plans: null,
-  billing: false,
+  // A host with plans and billing, as githost's own is: Settings lists Billing.
+  plans: [
+    {
+      id: "free",
+      label: "Free",
+      price: "Free",
+      description: null,
+      limits: { ciMinutes: 2000, storage: 1e9, repositories: 10, agents: null },
+    },
+  ],
+  billing: true,
 };
 
 const app = join(import.meta.dirname, "..");

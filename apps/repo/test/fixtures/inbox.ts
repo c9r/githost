@@ -83,6 +83,17 @@ const decision: Inbox.DecisionEntry = {
   card: { title: "Ship the kiosk build?" },
 };
 
+/** The owner's copy of a watch, as the stream fixture below puts it and the Inbox lists it. */
+const OWNER_WATCH: Inbox.Watch = {
+  watchId: "w-1",
+  repoId: REPOS.personRepo,
+  ref: "refs/heads/main",
+  paths: ["src/**"],
+  createdAt: 0,
+  updatedAt: 0,
+  lastRangAt: null,
+};
+
 const INBOX_FIXTURES = {
   accountConstructsAPersonsInbox: {
     name: "Account constructs a person's Inbox",
@@ -301,30 +312,39 @@ const INBOX_FIXTURES = {
     answer: null,
     match: [],
   } satisfies Fixture<null, null>,
-  theOwnerWatchesAPath: {
-    name: "the owner watches a path",
-    method: "PUT",
-    route: "/watches/:watchId",
-    path: "/watches/w-1",
+  repoStreamsAWatchPutAndRemoved: {
+    name: "Repo streams the owner's watch, put and then removed",
+    method: "POST",
+    route: "/replication/deliver",
+    path: "/replication/deliver",
     object: inbox("person"),
-    caller: { kind: "seal", as: "person" },
+    caller: { kind: "service", iss: "repo", purpose: "replication", for: null },
     body: {
-      repoId: REPOS.personRepo,
-      ref: "refs/heads/main",
-      paths: ["src/**"],
+      stream,
+      events: [
+        {
+          seq: 1,
+          at: mention.at,
+          type: "inbox/watch-put",
+          watch: {
+            repoId: REPOS.personRepo,
+            watchId: "w-1",
+            ref: "refs/heads/main",
+            paths: ["src/**"],
+          },
+        },
+        {
+          seq: 2,
+          at: mention.at,
+          type: "inbox/watch-delete",
+          watch: { repoId: REPOS.personRepo, watchId: "w-1" },
+        },
+      ],
     },
     status: 200,
-    answer: {
-      watchId: "w-1",
-      repoId: REPOS.personRepo,
-      ref: "refs/heads/main",
-      paths: ["src/**"],
-      createdAt: 0,
-      updatedAt: 0,
-      lastRangAt: null,
-    },
-    match: ["watchId", "repoId", "ref", "paths"],
-  } satisfies Fixture<Inbox.WatchPut, Inbox.Watch>,
+    answer: { acked: 2, refused: [] },
+    match: [],
+  } satisfies Fixture<Stream.Body, Stream.Answer>,
   theOwnerReadsOpenDecisions: {
     name: "the owner reads open decisions",
     method: "GET",
@@ -362,11 +382,12 @@ const INBOX_FIXTURES = {
       kind: "repo",
       label: "mona/kiosk",
       key: "501",
+      target: "501",
       repoId: REPOS.personRepo,
       until: null,
       createdAt: 0,
     },
-    match: ["kind", "key", "until"],
+    match: ["kind", "key", "target", "until"],
   } satisfies Fixture<Inbox.MutePut, Inbox.Mute>,
   theHomeFeedReadsItsMark: {
     name: "the home feed reads where its mark stood, without moving it",
@@ -462,4 +483,4 @@ const INBOX_FIXTURES = {
   } satisfies Fixture<null, Inbox.DeviceTestAnswer>,
 };
 
-export { INBOX_FIXTURES };
+export { INBOX_FIXTURES, OWNER_WATCH };

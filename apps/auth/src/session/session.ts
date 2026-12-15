@@ -187,8 +187,34 @@ interface SessionUndoBody {
 }
 
 /** GET /session/list?before=&limit=. */
+/** What one session used, and is doing. */
+interface SessionUsage {
+  readonly activity: UsageActivity;
+  /** Since when it has been doing that. */
+  readonly activitySince: number;
+  /** Its latest turn's own time. */
+  readonly activityAt: number;
+  readonly models: readonly UsageModelTokens[];
+}
+
+/** The session that renewed another (a fresh start from it). */
+type SessionRenewedBy = {
+  readonly id: string;
+  readonly startedAt: number;
+  readonly startedBy: number;
+};
+
+/**
+ * A session with its usage (null until it reports) and the session that renewed it (null: none):
+ * GET /session/:id, and each in GET /session/list.
+ */
+interface SessionDetail extends SessionView {
+  readonly usage: SessionUsage | null;
+  readonly renewedBy: SessionRenewedBy | null;
+}
+
 interface SessionList {
-  readonly sessions: readonly SessionView[];
+  readonly sessions: readonly SessionDetail[];
   readonly next: number | null;
 }
 
@@ -715,6 +741,10 @@ export type {
   SessionUndoBody as UndoBody,
   SessionReach as Reach,
   SessionList as List,
+  SessionDetail as Detail,
+  SessionRenewedBy as RenewedBy,
+  SessionUsage,
+  SessionDoing as Doing,
   SessionToken as Token,
   SessionMovedBody as MovedBody,
   SessionWakeCheckBody as WakeCheckBody,

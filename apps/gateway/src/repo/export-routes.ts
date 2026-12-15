@@ -17,6 +17,7 @@
 //   PUT    …/restore/<id>/uploads/<upload>/parts/<n>?path= → {partNumber, etag}
 //   POST   …/restore/<id>/uploads/<upload>/complete?path= {parts} → {path, size}
 //   POST   …/restore/<id>/commit                    → {rows}
+import { IMPORT_UPLOAD_MS } from "./uploads";
 import type { R2UploadedPart } from "@cloudflare/workers-types";
 import { type Env, json, type repoStub } from "../env";
 import { PART } from "../packstore";
@@ -239,6 +240,8 @@ export async function restoreRoutes(
     }
     if (what === "uploads" && arg === undefined && m === "POST") {
       const up = await env.packs.createMultipartUpload(key);
+      // The repository owns it until complete; past IMPORT_UPLOAD_MS it's aborted (uploads.ts).
+      await who.stub.ownUpload(key, up.uploadId, Date.now() + IMPORT_UPLOAD_MS);
       return json({ upload: b64url(up.uploadId), partSize: PART }, 201);
     }
     const uploadId = arg === undefined ? undefined : unb64url(arg);
@@ -269,6 +272,7 @@ export async function restoreRoutes(
       )
         return err(400, "body must be {parts: [{partNumber, etag}]}");
       const o = await upload.complete(parts);
+      await who.stub.uploadEnded(uploadId);
       return json({ path, size: o.size });
     }
   }

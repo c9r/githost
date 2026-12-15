@@ -112,12 +112,36 @@ const PAGES: readonly (readonly [
   ["/settings/connections", "Connections"],
   ["/settings/sign-in", "Sign-in methods"],
   ["/settings/profile", "Profile"],
+  ["/settings/repositories", "Repositories"],
+  ["/orgs/acceptance/settings/repositories", "Acceptance"],
   ["/orgs", "Your organizations"],
   ["/orgs/acceptance/people", "Acceptance"],
+  ["/acceptance/atlas/people", "Members"],
   ["/orgs/acceptance/teams", "Acceptance"],
+  ["/acceptance", "Acceptance"],
+  ["/acceptance/atlas/actions", "All workflows"],
+  ["/acceptance/atlas/actions?workflow=1&status=failure", "CI"],
+  ["/acceptance/atlas/actions/runs/11", "CI #4"],
+  ["/acceptance/atlas/actions/runs/12", "CI #5"],
+  ["/acceptance/atlas/actions/runs/13", "CI #6"],
+  ["/acceptance/atlas/actions/jobs/22", "test"],
   ["/settings/runners", "Runners"],
   ["/settings/runners/r1", "laptop"],
   ["/orgs/acceptance/settings/runners", "Acceptance"],
+  ["/orgs/acceptance/agents", "Acceptance"],
+  ["/settings/watching", "Watching"],
+  ["/settings/notifications", "Notifications"],
+  ["/settings/billing", "Billing"],
+  ["/settings/billing?checkout=done", "Billing"],
+  ["/settings/notifications?edit=d1", "Notifications"],
+  ["/settings/notifications?confirm=remove&id=d1", "Notifications"],
+  ["/orgs/acceptance/settings", "Acceptance"],
+  ["/orgs/acceptance/settings?team=core", "Acceptance"],
+  ["/orgs/acceptance/invitation", "Invitation to acceptance"],
+  ["/settings/tokens", "Tokens"],
+  ["/settings/tokens?new=1", "Tokens"],
+  ["/settings/tokens?for=ada/builder-1", "Tokens for ada/builder-1"],
+  ["/orgs/acceptance/agents?new=1", "Acceptance"],
   ["/orgs/acceptance/settings/runners/r2", "Acceptance"],
   ["/settings/agents", "Agents"],
   ["/settings/agents?new=1", "Agents"],
@@ -127,6 +151,7 @@ const PAGES: readonly (readonly [
   ["/repos", "Repositories"],
   ["/orgs", "Your organizations"],
   ["/organizations/new", "Create a new organization"],
+  ["/new", "Create a new repository"],
   ["/pulls", "Pull requests"],
   ["/agents", "Users and agents"],
   ["/agents/builder-1", "builder-1"],
@@ -148,6 +173,9 @@ const PAGES: readonly (readonly [
     `/acceptance/atlas/commit/${"a1".repeat(20)}`,
     "parse: split on commas outside quotes",
   ],
+  // A history pushed in one go (test/mock/repo.ts legacy): it reads old, by each commit's date.
+  ["/acceptance/legacy/commits", "Commits"],
+  [`/acceptance/legacy/commit/${"c3".repeat(20)}`, "Moon phases for November"],
   // A folder is the repository's page, as its front page is: its name is the h1.
   ["/acceptance/atlas/tree?ref=refs/heads/main", "atlas"],
   ["/acceptance/atlas/tree?ref=refs/heads/main&path=src", "atlas"],
@@ -170,6 +198,11 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas/issues", "Issues"],
   ["/acceptance/atlas/issues?state=closed", "Issues"],
   ["/acceptance/atlas/issues/new", "New issue"],
+  ["/acceptance/atlas/queue/main", "Merge queue for main"],
+  ["/acceptance/atlas/decisions/decisions/release.md", "Ship 0.2 this week?"],
+  ["/acceptance/atlas/decisions/decisions/nope.md", "Page not found"],
+  ["/acceptance/atlas/issues/issues/csv/quoting.md", "Quote-aware fields"],
+  ["/acceptance/atlas/issues/issues/csv/nope.md", "Page not found"],
   ["/acceptance/atlas/issues/5", "Empty input crashes parse()"],
   ["/acceptance/empty-repo/issues", "Issues"],
   ["/acceptance/nope", "Page not found"],
@@ -195,8 +228,17 @@ const SIGN_IN: Service.SignInInfo = {
   join: "invite",
   providers: [],
   claimOpen: false,
-  plans: null,
-  billing: false,
+  // A host with plans and billing, as githost's own is: Settings lists Billing.
+  plans: [
+    {
+      id: "free",
+      label: "Free",
+      price: "Free",
+      description: null,
+      limits: { ciMinutes: 2000, storage: 1e9, repositories: 10, agents: null },
+    },
+  ],
+  billing: true,
 };
 // Backstop: however the run ends, its persisted state goes (after() does it in order first).
 process.on("exit", () => {
@@ -307,26 +349,59 @@ async function skipPending(t: TestContext, path: string): Promise<boolean> {
 void describe("server rendering", () => {
   void test("the front page sorts pull requests into ready to merge, open questions and in progress, each with its act", async (t) => {
     if (await skipPending(t, "/")) return;
-    const html = await (
-      await fetch(`${base}/`, {
-        headers: { cookie: `githost_session=${SESSION}` },
-      })
-    ).text();
+    const res = await fetch(`${base}/`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    const html = await res.text();
+    // identify, the unread count; the merged reviews and events, the feed marker, the decisions
+    // asked; their people and repositories; the conflicting pull request's merge box.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "9");
     const section = (id: string) =>
       html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
+    // Approved by the viewer at its current head, clean: theirs to merge, not to review again.
     assert.match(
       section("ready-h"),
-      /Document the parse API[\s\S]*Merge<span class="sr-only"[^>]*> Document the parse API/,
+      /Parse quoted fields[\s\S]*Merge<span class="sr-only"[^>]*> Parse quoted fields/,
+    );
+    assert.doesNotMatch(
+      section("await-h"),
+      /Review<span class="sr-only"[^>]*> on Parse quoted fields/,
+    );
+    // A decision file asked of the viewer, on the Inbox's feed, and a merge held for them, which
+    // links to its pull request and names its asker from the directory.
+    assert.match(
+      section("await-h"),
+      /href="\/acceptance\/atlas\/[^"]*csv-dialect[^"]*"[^>]*>Which CSV dialect do we parse\?<[\s\S]*Asked by[\s\S]*Grace Hopper[\s\S]*parser[\s\S]*RFC 4180 or Excel[\s\S]*recommends RFC 4180/,
     );
     assert.match(
       section("await-h"),
-      /Speed up quoting[\s\S]*Review<span class="sr-only"[^>]*> on Speed up quoting/,
+      /href="\/acceptance\/atlas\/pull\/3"[^>]*>Merge Parse quoted fields</,
+    );
+    // A review and a run held for the viewer link to their pull request and run.
+    assert.match(
+      section("await-h"),
+      /href="\/acceptance\/atlas\/pull\/4"[^>]*>Review Stream large files</,
     );
     assert.match(
-      section("blocked-h"),
-      /Quote-aware CSV parsing[\s\S]*src\/parse\.ts[\s\S]*Ask to rebase/,
+      section("await-h"),
+      /href="\/acceptance\/atlas\/actions\/runs\/11"[^>]*>Approve the CI run on stream</,
     );
-    assert.match(section("since-h"), /builder-1/);
+    // An agent asker reads by its name, for whom it acts (design-head), its login in the title.
+    assert.match(
+      section("await-h"),
+      /Merge Parse quoted fields<[\s\S]*?Asked by[\s\S]*?title="ada\/builder-1"[^>]*>builder-1<[\s\S]{0,300}?for[\s\S]{0,200}?>ada</,
+    );
+    assert.doesNotMatch(section("await-h"), /Showing the/);
+    // A conflict's paths come from its merge box: the first kept, and how many more.
+    assert.match(
+      section("blocked-h"),
+      /Stream large files[\s\S]*src\/read\.ts, src\/stream\.ts and 100 more[\s\S]*Ask to rebase/,
+    );
+    assert.match(
+      section("since-h"),
+      />ada\/builder-1<[\s\S]{0,400}?for[\s\S]{0,300}?>ada</,
+    );
+    assert.match(section("since-h"), /1 push, 1 pull request opened/);
   });
 
   void test("tokens: rotate and revoke only after a confirmation step; a new token is shown once, never in a URL", async (t) => {
@@ -579,6 +654,105 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("code pages date a commit by its committer date; its page says authored, committed and pushed apart", async () => {
+    // Add parse(): authored Dec 6 10:00, committed Dec 8 10:00, pushed Dec 8 11:00 (test/mock/repo.ts).
+    const [authored, committed, pushed] = [
+      "2026-12-06T10:00:00.000Z",
+      "2026-12-08T10:00:00.000Z",
+      "2026-12-08T11:00:00.000Z",
+    ];
+    const get = async (path: string) =>
+      (
+        await fetch(`${base}${path}`, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).text();
+    const history = await get("/acceptance/atlas/commits");
+    assert.match(history, /Commits on Dec 8, 2026/);
+    assert.ok(
+      history.includes(`datetime="${committed}"`),
+      "history dates by the commit",
+    );
+    assert.ok(
+      !history.includes(`datetime="${pushed}"`),
+      "history never dates by the push",
+    );
+    assert.ok(
+      !history.includes(`datetime="${authored}"`),
+      "nor by the author's date",
+    );
+    const page = await get(`/acceptance/atlas/commit/${"a0".repeat(20)}`);
+    assert.match(
+      page,
+      new RegExp(
+        `Authored by[\\s\\S]*?datetime="${authored}"[\\s\\S]*?committed[\\s\\S]*?datetime="${committed}"`,
+      ),
+    );
+    assert.match(
+      page,
+      new RegExp(
+        `Pushed by[\\s\\S]*?builder-1[\\s\\S]*?datetime="${pushed}"[\\s\\S]*?verified`,
+      ),
+    );
+  });
+
+  void test("a history pushed in one go reads old: legacy's pages date each commit by its own committer date", async () => {
+    const get = async (path: string) =>
+      (
+        await fetch(`${base}${path}`, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).text();
+    const pushed = "2026-12-08T10:00:00.000Z";
+    const history = await get("/acceptance/legacy/commits");
+    for (const day of [
+      "Nov 24, 2026",
+      "Nov 10, 2026",
+      "Oct 27, 2026",
+      "Oct 13, 2026",
+      "Oct 6, 2026",
+    ])
+      assert.match(history, new RegExp(`Commits on ${day}`));
+    assert.ok(
+      !history.includes(`datetime="${pushed}"`),
+      "no row dated by the push",
+    );
+    // A row's date sits beside its author, before who pushed it: after the push it read as the push's.
+    assert.match(
+      history,
+      /Rhea Moon[\s\S]*?<time datetime="2026-11-24T11:00:00.000Z"[\s\S]*?pushed by[\s\S]*?builder-1/,
+    );
+    const file = await get(
+      "/acceptance/legacy/blob?ref=refs%2Fheads%2Fmain&path=tides.md",
+    );
+    assert.ok(
+      file.includes('datetime="2026-11-10T16:45:00.000Z"'),
+      "the file's last change, by its commit",
+    );
+    assert.ok(!file.includes(`datetime="${pushed}"`));
+    const blame = await get(
+      "/acceptance/legacy/blame?ref=refs%2Fheads%2Fmain&path=tides.md",
+    );
+    assert.ok(blame.includes('datetime="2026-10-06T09:00:00.000Z"'));
+    const moons = await get(`/acceptance/legacy/commit/${"c3".repeat(20)}`);
+    assert.match(
+      moons,
+      /Authored by[\s\S]*?datetime="2026-10-20T14:00:00.000Z"[\s\S]*?committed[\s\S]*?datetime="2026-10-27T08:15:00.000Z"/,
+    );
+    assert.match(moons, new RegExp(`Pushed by[\\s\\S]*?datetime="${pushed}"`));
+    assert.ok(
+      moons.includes("moons.md") && !moons.includes("No file changes"),
+      "its diff",
+    );
+    // Past a month the day reads as the site writes it, never ISO; blame leads with the author.
+    assert.ok(!history.includes(">2026-1"), "no raw ISO day in history");
+    assert.match(blame, /Written by[\s\S]*?Rhea Moon/);
+    assert.match(
+      blame,
+      /Rhea Moon[\s\S]*?<time[^>]*>[^<]*<\/time>[\s\S]*?pushed by builder-1/,
+    );
+  });
+
   void test("the inbox groups threads by repository, with messages apart, in a fixed number of calls", async () => {
     const res = await fetch(`${base}/notifications?view=all`, {
       headers: { cookie: `githost_session=${SESSION}` },
@@ -678,6 +852,301 @@ void describe("server rendering", () => {
     });
     assert.equal(long.status, 200);
     assert.match(await long.text(), /at most 256 characters/);
+  });
+
+  void test("/pulls lists pull requests across repositories, an agent for its owner", async () => {
+    const res = await fetch(`${base}/pulls`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    assert.match(page, /href="\/acceptance\/atlas\/pull\/3"/);
+    assert.match(page, /Parse quoted fields/);
+    // An agent by its name where its owner follows, its full login in the title.
+    assert.match(
+      page,
+      /title="ada\/builder-1"[^>]*>builder-1<[\s\S]{0,300}?for[\s\S]{0,300}?>ada</,
+    );
+    // A conflicting pull request: its chip, and whose move it is.
+    assert.match(page, /Stream large files[\s\S]{0,2000}?conflicts/);
+    assert.match(page, /needs to update the branch with main/);
+    assert.doesNotMatch(page, /Read headers/);
+    // identify, the unread count, the merged reviews, their people and their repositories.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "5");
+    const closed = await (
+      await fetch(`${base}/pulls?state=closed`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(closed, /Read headers/);
+    assert.doesNotMatch(closed, /Parse quoted fields/);
+  });
+
+  void test("/activity draws the merged feed, an agent's push for its owner, and polls our tail", async () => {
+    const res = await fetch(`${base}/activity`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    assert.match(page, /opened[\s\S]{0,300}?Stream large files/);
+    assert.match(
+      page,
+      /approved[\s\S]{0,300}?href="\/acceptance\/atlas\/pull\/3"/,
+    );
+    assert.match(
+      page,
+      /commented on[\s\S]{0,300}?href="\/acceptance\/atlas\/issues\/5"/,
+    );
+    assert.match(page, />ada\/builder-1<[\s\S]{0,400}?for[\s\S]{0,300}?>ada</);
+    assert.match(page, /stream/);
+    // A label isn't something Activity says.
+    assert.doesNotMatch(page, /labeled/);
+    // The owners the merged reads left out are said, not dropped silently.
+    assert.match(
+      page,
+      /Repositories under 1 more account aren(?:'|&#39;)t included here/,
+    );
+    // identify, the unread count, the merged events, their people and their repositories.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "5");
+    // A cursor the reads didn't give shows the newest page.
+    const odd = await fetch(`${base}/activity?before=c1.bm9wZQ`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(odd.status, 200);
+    assert.match(await odd.text(), /Stream large files/);
+
+    const tail = await fetch(
+      `${base}/-/read/events?after=c1.W1sxLCI5Il1d&wait=0`,
+      {
+        headers: { cookie: `githost_session=${SESSION}` },
+      },
+    );
+    assert.equal(tail.status, 200);
+    assert.deepEqual(await tail.json(), {
+      events: [],
+      cursor: "c1.W1sxLCI5Il1d",
+    });
+    const stale = await fetch(`${base}/-/read/events?after=c1.bm9wZQ&wait=0`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(stale.status, 410);
+    assert.deepEqual(await stale.json(), { cursor: "c1.W1sxLCI5Il1d" });
+    // A tail past the feed's window (410 from the reads) restarts from the head, as does a page.
+    const gone = await fetch(`${base}/-/read/events?after=c1.Z29uZQ&wait=0`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(gone.status, 410);
+    assert.deepEqual(await gone.json(), { cursor: "c1.W1sxLCI5Il1d" });
+    const expired = await fetch(`${base}/activity?before=c1.Z29uZQ`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(expired.status, 200);
+    assert.match(await expired.text(), /Stream large files/);
+    const out = await fetch(`${base}/-/read/events?after=c1.W1sxLCI5Il1d`);
+    assert.equal(out.status, 401);
+  });
+
+  void test("Involving you searches titles across repositories, and says which qualifiers it ignored", async () => {
+    const res = await fetch(
+      `${base}/search?type=issues&q=${encodeURIComponent("quoted is:open label:bug")}`,
+      { headers: { cookie: `githost_session=${SESSION}` } },
+    );
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    assert.match(page, /href="\/acceptance\/atlas\/pull\/3"/);
+    assert.match(page, /href="\/acceptance\/atlas\/issues\/5"/);
+    assert.match(page, /Searched without[\s\S]{0,200}?label:bug/);
+    // identify, the unread count, the merged reviews, their people and their repositories.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "5");
+    // With nothing typed: what's open and involves you.
+    const open = await (
+      await fetch(`${base}/search?type=issues`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(open, /Quoted newlines split rows/);
+    assert.doesNotMatch(open, /Read headers/);
+  });
+
+  void test("a repository's Issues and Pull requests search its titles, the tab deciding which", async () => {
+    const pulls = await (
+      await fetch(`${base}/acceptance/atlas/search?q=quoted&type=pulls`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(pulls, /Parse quoted fields/);
+    assert.doesNotMatch(pulls, /Quoted newlines split rows/);
+    const issues = await (
+      await fetch(`${base}/acceptance/atlas/search?q=quoted&type=issues`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(issues, /Quoted newlines split rows/);
+    assert.doesNotMatch(issues, /Parse quoted fields/);
+  });
+
+  void test("the Actions tab lists repo's runs, a run its jobs by stage, and a job its steps", async () => {
+    const get = (path: string) =>
+      fetch(`${base}${path}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+    const list = await get("/acceptance/atlas/actions");
+    assert.equal(list.status, 200);
+    const runs = await list.text();
+    assert.match(runs, /href="\/acceptance\/atlas\/actions\/runs\/11"/);
+    assert.match(runs, /Waiting for a runner/);
+    assert.match(runs, />ada\/builder-1</);
+    // identify, the unread count, the repository (2), the workflows and runs, their people.
+    assert.equal(list.headers.get("x-githost-web-subrequests"), "7");
+    // A workflow named by its file, as GitHub's workflow URL does.
+    const byFile = await (
+      await get("/acceptance/atlas/actions?workflow=ci.yml")
+    ).text();
+    assert.match(byFile, /\.githost\/workflows\/ci\.yml/);
+    const run = await (await get("/acceptance/atlas/actions/runs/11")).text();
+    assert.match(run, /href="\/acceptance\/atlas\/actions\/jobs\/22"/);
+    assert.match(run, /failed at Run tests/);
+    // An attempt the run never had shows the latest attempt's jobs, not an empty one.
+    assert.match(
+      await (await get("/acceptance/atlas/actions/runs/11?attempt=99")).text(),
+      /failed at Run tests/,
+    );
+    // A writer re-runs a finished run (the failed jobs, or all of them), and cancels a queued one.
+    assert.match(run, /Re-run failed jobs/);
+    assert.match(run, /Re-run all jobs/);
+    assert.match(
+      await (await get("/acceptance/atlas/actions/runs/12")).text(),
+      /Cancel run/,
+    );
+    const post = (runId: number, action: string) =>
+      fetch(`${base}/acceptance/atlas/actions/runs/${String(runId)}`, {
+        method: "POST",
+        redirect: "manual",
+        headers: {
+          cookie: `githost_session=${SESSION}`,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: `action=${action}`,
+      });
+    const rerun = await post(11, "rerun-failed");
+    assert.equal(rerun.status, 303);
+    assert.match(
+      rerun.headers.get("location") ?? "",
+      /done=Re-running\+the\+failed/,
+    );
+    const canceled = await post(12, "cancel");
+    assert.match(canceled.headers.get("location") ?? "", /done=Canceling/);
+    // repo's refusal is the flash: a finished run can't be canceled.
+    const refused = await post(11, "cancel");
+    assert.match(
+      refused.headers.get("location") ?? "",
+      /failed=the\+run\+has\+finished/,
+    );
+    // A fork's run waits for a writer: Approve and run, which starts it; only a held run approves.
+    const held = await (await get("/acceptance/atlas/actions/runs/13")).text();
+    assert.match(held, /not yet approved/);
+    assert.match(held, /Approve and run/);
+    // It waits on someone, so it reads as attention; it hasn't started, so no Took, and no jobs.
+    assert.match(
+      held,
+      /label-attention[^"]*"[^>]*>[\s\S]{0,400}not yet approved/,
+    );
+    assert.match(held, /someone who can write to it approves them/);
+    assert.match(held, /<dt[^>]*>Queued<\/dt>/);
+    assert.doesNotMatch(held, /<dt[^>]*>Took<\/dt>/);
+    assert.match(held, /No jobs until it's approved\./);
+    assert.doesNotMatch(held, /Re-run all jobs/);
+    const approve = await post(13, "approve");
+    assert.match(approve.headers.get("location") ?? "", /done=Approved/);
+    const notHeld = await post(11, "approve");
+    assert.match(
+      notHeld.headers.get("location") ?? "",
+      /failed=the\+run\+isn%27t\+waiting/,
+    );
+    // The job's stored log, step by step; a long one says where the page stops reading it.
+    const job = await (await get("/acceptance/atlas/actions/jobs/22")).text();
+    assert.match(job, /Run tests/);
+    assert.match(job, /parse::quoted_newline \.\.\. FAILED/);
+    assert.match(job, /Process completed with exit code 101/);
+    // The whole log is a link, streamed by web with the viewer's seal; a stranger is refused it.
+    assert.match(
+      job,
+      /href="\/acceptance\/atlas\/actions\/jobs\/22\/logs"[^>]*>View the raw log</,
+    );
+    const raw = await get("/acceptance/atlas/actions/jobs/22/logs");
+    assert.equal(raw.status, 200);
+    assert.equal(raw.headers.get("content-type"), "text/plain; charset=utf-8");
+    assert.equal(raw.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(raw.headers.get("cache-control"), "private, no-store");
+    const rawText = await raw.text();
+    // Its length passes through (a client that takes gzip gets it compressed, without one).
+    const whole = await fetch(`${base}/acceptance/atlas/actions/jobs/22/logs`, {
+      headers: {
+        cookie: `githost_session=${SESSION}`,
+        "accept-encoding": "identity",
+      },
+    });
+    assert.equal(
+      whole.headers.get("content-length"),
+      String(new TextEncoder().encode(rawText).length),
+    );
+    assert.match(rawText, /parse::quoted_newline \.\.\. FAILED/);
+    const stranger = await fetch(
+      `${base}/acceptance/atlas/actions/jobs/22/logs`,
+      { redirect: "manual" },
+    );
+    assert.equal(stranger.status, 404);
+    assert.equal(await stranger.text(), "404: Not Found\n");
+    assert.equal(
+      (await get("/acceptance/atlas/actions/jobs/21/logs")).status,
+      404,
+    );
+    assert.equal(
+      (await get("/acceptance/atlas/actions/jobs/x1/logs")).status,
+      404,
+    );
+    const long = await (await get("/acceptance/atlas/actions/jobs/21")).text();
+    // One range per response, cut after its last whole line; Show more of the log opens the next.
+    assert.match(long, /Compiling part 1</);
+    assert.doesNotMatch(long, /Compiling part 2/);
+    assert.match(long, /Showing the first 34 B of its 5(\.0)? MB log/);
+    assert.match(
+      long,
+      /href="[^"]*jobs\/21\?log=34&(amp;)?log_line=3#log-chunk"[^>]*>Show more of the log</,
+    );
+    // A later range is the only range its response reads: its lines, the next, and the start.
+    const next = await (
+      await get("/acceptance/atlas/actions/jobs/21?log=34&log_line=3")
+    ).text();
+    assert.doesNotMatch(next, /Compiling part (0|1)</);
+    assert.match(
+      next,
+      /id="log-chunk"[\s\S]*id="L3"[\s\S]*Compiling part 2<[\s\S]*Compiling part 3</,
+    );
+    assert.match(next, /log=68&(amp;)?log_line=5#log-chunk/);
+    assert.match(
+      next,
+      /Earlier parts of the log[\s\S]*href="\/acceptance\/atlas\/actions\/jobs\/21#log-h"/,
+    );
+    // A range that isn't there goes back to the start.
+    const past = await fetch(
+      `${base}/acceptance/atlas/actions/jobs/22?log=9999&log_line=2`,
+      { redirect: "manual", headers: { cookie: `githost_session=${SESSION}` } },
+    );
+    assert.equal(past.status, 302);
+    assert.equal(
+      past.headers.get("location"),
+      "/acceptance/atlas/actions/jobs/22",
+    );
+    // A check run that isn't a job's: its commit.
+    const check = await fetch(`${base}/acceptance/atlas/runs/30`, {
+      redirect: "manual",
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(check.status, 302);
+    assert.match(check.headers.get("location") ?? "", /\/commit\/c{40}$/);
+    assert.equal((await get("/acceptance/atlas/actions/runs/99")).status, 404);
   });
 
   void test("a repository's search says what isn't searchable yet", async () => {
@@ -828,6 +1297,269 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("a pull request's commits are compare's, oldest first, from repo's pull", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/pull/3/commits`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    const older = page.indexOf("Add parse()");
+    const newer = page.indexOf("parse: split on commas outside quotes");
+    assert.ok(older > 0 && newer > older);
+    assert.match(page, /Quote-aware CSV parsing/);
+    const none = await fetch(`${base}/acceptance/atlas/pull/99/commits`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(none.status, 404);
+  });
+
+  void test("a pull request's files are compare's, with repo's threads on their lines, and a line comment posts", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/pull/3/files`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(page, /src\/parse\.ts/);
+    assert.match(page, /Quotes inside quotes are doubled/);
+    assert.match(page, /Commas inside quotes stay in their field/);
+    const posted = await fetch(`${base}/acceptance/atlas/pull/3/files`, {
+      method: "POST",
+      body: new URLSearchParams({
+        action: "line-comment",
+        body: "And a trailing comma?",
+        path: "src/parse.ts",
+        line: "3",
+        side: "RIGHT",
+      }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.equal(posted.status, 303);
+    assert.match(posted.headers.get("location")!, /#discussion_r72$/);
+    // A comment read at a head that has since moved isn't posted, and the page says why.
+    const moved = await fetch(`${base}/acceptance/atlas/pull/3/files`, {
+      method: "POST",
+      body: new URLSearchParams({
+        action: "line-comment",
+        body: "And a trailing comma?",
+        path: "src/parse.ts",
+        line: "3",
+        side: "RIGHT",
+        head: "f".repeat(40),
+      }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.match(
+      decodeURIComponent(moved.headers.get("location") ?? "").replace(
+        /\+/g,
+        " ",
+      ),
+      /failed=The branch moved since this diff was drawn/,
+    );
+    // Applying a suggestion isn't served yet: refused, saying so.
+    const applied = await fetch(`${base}/acceptance/atlas/pull/3/files`, {
+      method: "POST",
+      body: new URLSearchParams({ action: "apply", comment: "71" }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.match(
+      applied.headers.get("location")!,
+      /failed=Applying\+a\+suggestion/,
+    );
+  });
+
+  void test("a thread cut at the page read's cap says so, and Files changed reads it whole", async () => {
+    const get = (p: string) =>
+      fetch(`${base}/acceptance/atlas/pull/3${p}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      }).then((r) => r.text());
+    const conversation = await get("");
+    assert.match(conversation, /1 later reply isn(?:'|&#39;)t shown here/);
+    assert.match(
+      conversation,
+      /href="\/acceptance\/atlas\/pull\/3\/files\?replies=1#discussion_r71"/,
+    );
+    assert.doesNotMatch(conversation, /discussion_r73/);
+    // Files changed, as first drawn, has the page read's threads: the cut one links to itself whole.
+    const cut = await get("/files");
+    assert.match(
+      cut,
+      /href="\/acceptance\/atlas\/pull\/3\/files\?replies=1#discussion_r71"[^>]*>Show every reply</,
+    );
+    const files = await get("/files?replies=1");
+    assert.match(files, /id="discussion_r73"/);
+    assert.doesNotMatch(files, /later repl/);
+  });
+
+  void test("the sidebar's verdicts count reviews outside the timeline window, and sentences name the agent by its own name", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/pull/3`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    const side = /id="side-reviewers"[\s\S]*?<\/section>/.exec(page)?.[0] ?? "";
+    // ada approved before the window's comment: the approval stands, not "commented".
+    assert.match(side, /[Aa]pproved/);
+    assert.doesNotMatch(side, /commented/);
+    assert.match(page, /Ask builder-1 to rebase/);
+    // Other work on these files: overlap's group, its branch linked.
+    assert.match(page, /Other branches changing these files/);
+    assert.match(page, /agents\/builder-1\/quote-docs/);
+    assert.match(page, /<span[^>]*>Someone<\/span>/);
+    assert.match(page, /and others/);
+    assert.doesNotMatch(page, /Ask ada\/builder-1 to rebase/);
+  });
+
+  void test("a merge queue is repo's, in line, and a branch without one has no queue page", async () => {
+    const get = (b: string) =>
+      fetch(`${base}/acceptance/atlas/queue/${b}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+    const page = await (await get("main")).text();
+    assert.match(page, /Merges by squash/);
+    assert.match(page, /Pull request #2/);
+    assert.match(page, /queued by/);
+    assert.equal((await get("docs")).status, 404);
+  });
+
+  void test("an issue file is repo's record conversation, and its forms commit against the blob the page showed", async () => {
+    const at = `${base}/acceptance/atlas/issues/issues/csv/quoting.md`;
+    const page = await (
+      await fetch(at, { headers: { cookie: `githost_session=${SESSION}` } })
+    ).text();
+    assert.match(page, /Part of\s*<a[^>]*>CSV 1\.0<\/a>/);
+    assert.match(page, /Backslash escapes/);
+    assert.match(page, /1 of 2 done/);
+    assert.match(page, /Started on the field splitter\./);
+    // The opening's unticked box, in its label, with its Convert to issue form after it.
+    assert.match(
+      page,
+      /Doubled quotes<\/label><form[^>]*class="convert"[\s\S]*?value="Doubled quotes"/,
+    );
+    assert.match(page, new RegExp(`name="base" value="${"c1".repeat(20)}"`));
+    // Repo's history is oldest first; two commits in one second read in the order they were made.
+    assert.match(
+      page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
+      /moved this from Todo to Doing \S+ \S+ ago .{0,40}added the parser label/,
+    );
+    const send = (fields: Record<string, string>) =>
+      fetch(at, {
+        method: "POST",
+        body: new URLSearchParams(fields),
+        headers: {
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+          cookie: `githost_session=${SESSION}`,
+        },
+        redirect: "manual",
+      });
+    const post = (fields: Record<string, string>) =>
+      send(fields).then((r) =>
+        decodeURIComponent(r.headers.get("location") ?? "").replace(/\+/g, " "),
+      );
+    assert.match(await post({ markdown: "Looks right." }), /done=Commented\./);
+    assert.match(
+      await post({ markdown: "Done.", action: "close", base: "c1".repeat(20) }),
+      /done=Closed\./,
+    );
+    assert.match(
+      await post({ action: "reopen", base: "c1".repeat(20) }),
+      /done=Reopened\./,
+    );
+    // A close from a page with no blob is refused, and one from a page read before a change is
+    // too: before its comment is written, with the page drawn again and the words kept.
+    for (const fields of [
+      { action: "close", markdown: "Shipping it." },
+      { action: "close", markdown: "Shipping it.", base: "ab".repeat(20) },
+    ]) {
+      const r = await send(fields);
+      assert.equal(r.status, 409);
+      const again = await r.text();
+      assert.match(
+        again,
+        /This issue changed since you opened it\. Reload, and your words are below\./,
+      );
+      assert.match(
+        again,
+        /<textarea[^>]*name="markdown"[^>]*>Shipping it\.<\/textarea>/,
+      );
+    }
+    // An edit from a stale page too, and only an entry in this issue's folder.
+    assert.equal(
+      (
+        await send({
+          action: "edit-comment",
+          entry: "issues/csv/quoting/1.md",
+          markdown: "x",
+          base: "ab".repeat(20),
+        })
+      ).status,
+      409,
+    );
+    assert.match(
+      await post({
+        action: "delete-comment",
+        entry: "issues/csv/other/1.md",
+        base: "c2".repeat(20),
+      }),
+      /failed=That comment isn(?:'|’)t on this issue\./,
+    );
+    assert.match(
+      await post({
+        action: "edit-comment",
+        entry: "issues/csv/quoting/1.md",
+        markdown: "Started on the splitter.",
+        base: "c2".repeat(20),
+      }),
+      /done=Comment updated\./,
+    );
+    assert.match(
+      await post({
+        action: "promote",
+        item: "Doubled quotes",
+        base: "c1".repeat(20),
+      }),
+      /done=Made an issue: Doubled quotes/,
+    );
+    // A promote from a page with no blob is refused: the issue may have changed since.
+    assert.equal(
+      (await send({ action: "promote", item: "Doubled quotes" })).status,
+      409,
+    );
+  });
+
+  void test("a decision is repo's record file, decidable by an administrator when it asks no one", async () => {
+    const get = (p: string) =>
+      fetch(`${base}/acceptance/atlas/decisions/${p}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+    const page = await (await get("decisions/release.md")).text();
+    assert.match(page, /For the repository(?:'|&#39;)s administrators/);
+    assert.match(page, /name="action" value="decide"/);
+    assert.match(page, /Recommended/);
+    assert.match(page, /Hand to…/);
+    // The repository's tabs count its open pulls here as on every other repository page.
+    assert.match(
+      page,
+      /Pull requests<\/span>\s*<span class="counter"[^>]*><span class="sr-only">, <\/span>[1-9]/,
+    );
+    assert.equal((await get("decisions/nope.md")).status, 404);
+  });
+
   void test("New issue opens one on repo and goes to it", async () => {
     const form = await (
       await fetch(`${base}/acceptance/atlas/issues/new`, {
@@ -960,6 +1692,47 @@ void describe("server rendering", () => {
     assert.equal(missing.status, 404);
   });
 
+  void test("an org's page lists its repositories the viewer reaches, newest push first", async () => {
+    const res = await fetch(`${base}/acceptance`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    assert.match(page, /href="\/acceptance\/atlas"[^>]*>atlas<\/a>/);
+    assert.match(page, /A CSV toolkit written by agents\./);
+    assert.match(page, /empty-repo/);
+    assert.match(page, />Owner</);
+    // A member reads the base role, and the Tenant's count of every repository.
+    assert.match(page, /base role<\/dt>\s*<dd[^>]*>Read</);
+    assert.match(page, /Repositories[\s\S]{0,200}?>2</);
+    // identify, the unread count, the org (3, and a member's base role), its repositories.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "7");
+    // An edited cursor is the first page, not an error.
+    const edited = await fetch(`${base}/acceptance?cursor=nope`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(edited.status, 200);
+    // No account at all is not found; a bare name that's an acceptance repository the viewer
+    // reads goes to it.
+    const nobody = await fetch(`${base}/no-such-login`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(nobody.status, 404);
+    const bare = await fetch(`${base}/atlas`, {
+      redirect: "manual",
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(bare.status, 302);
+    assert.equal(bare.headers.get("location"), "/acceptance/atlas");
+    // Signed out: the org's public face, Overview its only tab, its public repositories only.
+    const stranger = await fetch(`${base}/acceptance`);
+    assert.equal(stranger.status, 200);
+    const face = await stranger.text();
+    assert.match(face, /empty-repo/);
+    assert.doesNotMatch(face, /href="\/acceptance\/atlas"/);
+    assert.doesNotMatch(face, /\/orgs\/acceptance\/people/);
+  });
+
   void test("the runners pages read auth's runners and each runner's queue, and show a new credential once", async () => {
     const cookie = `githost_session=${SESSION}`;
     const get = async (path: string) =>
@@ -1030,6 +1803,23 @@ void describe("server rendering", () => {
     assert.match(mine, /ada\/old-bot/);
     // Paging links land on the list.
     assert.doesNotMatch(mine, /href="[^"]*after=[^"#]*"/);
+    // An org's agents, for its owner: the same panel, on the org's Account.
+    assert.match(await get("/orgs/acceptance/agents"), /acceptance\/scout/);
+    const orgMade = await post("/orgs/acceptance/agents", {
+      action: "create",
+      login: "triage",
+      name: "",
+    });
+    assert.equal(orgMade.status, 200);
+    const orgPage = await orgMade.text();
+    assert.match(orgPage, /acceptance\/triage/);
+    assert.match(orgPage, /ghp_shownonce/);
+    const orgRevoked = await post("/orgs/acceptance/agents", {
+      action: "revoke",
+      login: "acceptance/scout",
+    });
+    assert.equal(orgRevoked.status, 303);
+    assert.match(orgRevoked.headers.get("location") ?? "", /done=/);
     // A post naming another owner's agent acts on none of the viewer's.
     const crafted = await post("/settings/agents", {
       action: "revoke",
@@ -1047,6 +1837,12 @@ void describe("server rendering", () => {
     const page = await made.text();
     assert.match(page, /ada\/deployer/);
     assert.match(page, /ghp_shownonce/);
+    // What it can do, in words; its expiry, and where to change it.
+    assert.match(page, /It can do whatever ada\/deployer is granted\./);
+    assert.match(
+      page,
+      /Expires <time[^>]*>[A-Z][a-z]{2} \d{1,2}(, \d{4})?<\/time> · <a[^>]*>change it in Tokens/,
+    );
     // A name in use is the form's error, as auth refuses it.
     const taken = await post("/settings/agents", {
       action: "create",
@@ -1071,6 +1867,909 @@ void describe("server rendering", () => {
     });
     assert.equal(restored.status, 200);
     assert.match(await restored.text(), /ghp_shownonce/);
+  });
+
+  void test("the tokens page reads and writes auth's tokens, an owned agent's too, and shows a new one once", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = (path: string) =>
+      fetch(`${base}${path}`, { headers: { cookie } });
+    const post = (path: string, form: Record<string, string>) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const mine = await (await get("/settings/tokens")).text();
+    assert.match(mine, /laptop/);
+    // A fine-grained token's repositories, named through the directory.
+    assert.match(mine, /acceptance\/atlas/);
+    // An ended token stays listed, marked.
+    assert.match(mine, /old-laptop/);
+    assert.match(mine, />revoked</);
+    assert.doesNotMatch(mine, /No expiration/);
+    // Every token ends on a date; in its last two weeks the row warns, and says how to replace it.
+    assert.match(mine, /Expires <time[^>]*>Feb 1, 2027<\/time>/);
+    assert.match(mine, /Expires <time[^>]*>in\u00a06\u00a0days<\/time>/);
+    assert.match(mine, /generate its replacement first/);
+    assert.match(
+      await (await get("/settings/tokens?for=ada/builder-1")).text(),
+      /deploy/,
+    );
+    // The org's agent: ada owns the org, so auth lets her manage its tokens.
+    assert.match(
+      await (await get("/settings/tokens?for=acceptance/scout")).text(),
+      /scout-ci/,
+    );
+    // An agent nobody has: the page isn't found.
+    assert.equal(
+      (await get("/settings/tokens?for=acceptance/nobody")).status,
+      404,
+    );
+    // A private repository she can't see is refused exactly as a missing one.
+    const hidden = await post("/settings/tokens", {
+      action: "create",
+      name: "peek",
+      repositories: "selected",
+      repos: "hopper/diary",
+      expires: "30",
+      "perm-contents": "read",
+    });
+    assert.match(await hidden.text(), /No repository named hopper\/diary\./);
+    // A repository since deleted is said, not shown as a number.
+    assert.match(mine, /acceptance\/atlas, a deleted repository/);
+    const made = await post("/settings/tokens", {
+      action: "create",
+      name: "deploy",
+      "perm-contents": "write",
+      repositories: "selected",
+      repos: "acceptance/atlas",
+      expires: "30",
+    });
+    assert.equal(made.status, 200);
+    assert.match(await made.text(), /ghp_tokenonce/);
+    // A repository that isn't there is the form's error, before auth is asked.
+    const missing = await post("/settings/tokens", {
+      action: "create",
+      name: "deploy",
+      "perm-contents": "read",
+      repositories: "selected",
+      repos: "acceptance/nowhere",
+      expires: "30",
+    });
+    assert.match(
+      await missing.text(),
+      /No repository named acceptance\/nowhere/,
+    );
+    const revoked = await post("/settings/tokens", {
+      action: "revoke",
+      id: "t2",
+    });
+    assert.equal(revoked.status, 303);
+    assert.match(
+      revoked.headers.get("location") ?? "",
+      /done=The\+token\+is\+revoked/,
+    );
+  });
+
+  void test("an org's settings read and change its Tenant: base role, members, invitations, teams", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const post = (form: Record<string, string>, q = "") =>
+      fetch(`${base}/orgs/acceptance/settings${q}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const done = async (r: Response, re: RegExp) => {
+      assert.equal(r.status, 303);
+      assert.match(
+        decodeURIComponent(
+          (r.headers.get("location") ?? "").replaceAll("+", " "),
+        ),
+        re,
+      );
+    };
+    const page = await (
+      await fetch(`${base}/orgs/acceptance/settings?team=core`, {
+        headers: { cookie },
+      })
+    ).text();
+    // The base role the Tenant has, its members, hopper's invitation, its teams and core's members.
+    assert.match(page, /<option value="read" selected/);
+    assert.match(page, /acceptance\/scout/);
+    assert.match(page, /hopper/);
+    assert.match(page, /Reviewers/);
+    assert.match(page, /Team Core/);
+    // ada is the only owner: she isn't offered a way to step down.
+    assert.match(page, /The only owner/);
+    await done(
+      await post({ action: "base", role: "write" }),
+      /Members now get write/,
+    );
+    await done(
+      await post({ action: "member", login: "grace", role: "owner" }),
+      /grace is an owner/,
+    );
+    await done(
+      await post({ action: "member", login: "hopper", role: "member" }),
+      /hopper is invited/,
+    );
+    await done(
+      await post({ action: "remove-member", login: "grace" }),
+      /grace is no longer a member/,
+    );
+    await done(
+      await post({ action: "cancel-invite", id: "7", login: "hopper" }),
+      /invitation is canceled/,
+    );
+    await done(
+      await post({ action: "team", name: "Triage" }),
+      /Team Triage created/,
+    );
+    await done(
+      await post({ action: "team-member", login: "grace" }, "?team=core"),
+      /grace joined core/,
+    );
+    await done(
+      await post(
+        { action: "team-repo", repo: "atlas", permission: "push" },
+        "?team=core",
+      ),
+      /core now has Write on acceptance\/atlas/,
+    );
+    await done(
+      await post({ action: "delete-team", team: "core" }),
+      /Team core deleted/,
+    );
+    // Someone the directory doesn't know, and a team the org doesn't have, are refused in words.
+    await done(
+      await post({ action: "member", login: "nobody", role: "member" }),
+      /there's no user or agent nobody/,
+    );
+    // An agent can't be invited: it could never accept.
+    await done(
+      await post({ action: "member", login: "ada/builder-1", role: "member" }),
+      /builder-1 is an agent, and only a person can be a member of an organization/,
+    );
+    await done(
+      await post({ action: "delete-team", team: "nope" }),
+      /there's no team nope/,
+    );
+  });
+
+  void test("billing reads auth's plan and subscription, and sends the browser to Stripe", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (path: string, form: Record<string, string>) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    // ada's own: Free, past 80% of CI minutes, Team to buy; Settings lists Billing.
+    const mine = await get("/settings/billing");
+    assert.match(mine, /Free plan/);
+    assert.match(mine, /85%/);
+    assert.match(mine, /Team/);
+    assert.match(mine, /href="\/settings\/billing"/);
+    const checkout = await post("/settings/billing", {
+      action: "billing-checkout",
+      plan: "team",
+    });
+    assert.equal(checkout.status, 303);
+    assert.equal(
+      checkout.headers.get("location"),
+      "https://checkout.stripe.test/c/1",
+    );
+    // No subscription yet: the portal refuses in words.
+    const portal = await post("/settings/billing", {
+      action: "billing-portal",
+    });
+    assert.match(
+      decodeURIComponent(
+        (portal.headers.get("location") ?? "").replaceAll("+", " "),
+      ),
+      /failed=That didn't work: no billing account yet/,
+    );
+    // The org's: Team, subscribed; a checkout says so in words, as main did.
+    const org = await get("/orgs/acceptance/settings");
+    assert.match(org, /Team plan/);
+    // auth's period end is Stripe's, in seconds.
+    assert.match(org, /It renews on <time[^>]*>[^<]*2027<\/time>/);
+    // A team's page is about the team.
+    assert.doesNotMatch(
+      await get("/orgs/acceptance/settings?team=core"),
+      /Team plan/,
+    );
+    const orgCheckout = await post("/orgs/acceptance/settings", {
+      action: "billing-checkout",
+      plan: "team",
+    });
+    assert.equal(orgCheckout.status, 303);
+    assert.match(
+      decodeURIComponent(
+        (orgCheckout.headers.get("location") ?? "").replaceAll("+", " "),
+      ),
+      /failed=That didn't work: already subscribed/,
+    );
+    // The portal is where its plan changes.
+    const orgPortal = await post("/orgs/acceptance/settings", {
+      action: "billing-portal",
+    });
+    assert.equal(
+      orgPortal.headers.get("location"),
+      "https://billing.stripe.test/p/1",
+    );
+  });
+
+  void test("a new repository is RepoService's create: owners, a name taken, a name held", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const page = await (
+      await fetch(`${base}/new`, { headers: { cookie } })
+    ).text();
+    // ada and the org she owns.
+    assert.match(page, /<option value="ada"/);
+    assert.match(page, /<option value="acceptance"/);
+    const post = (form: Record<string, string>) =>
+      fetch(`${base}/new`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const made = await post({
+      owner: "acceptance",
+      name: "rover",
+      visibility: "private",
+    });
+    assert.equal(made.status, 303);
+    assert.equal(made.headers.get("location"), "/acceptance/rover");
+    const taken = await (
+      await post({ owner: "acceptance", name: "atlas", visibility: "private" })
+    ).text();
+    assert.match(
+      taken,
+      /acceptance\/atlas can(&#39;|')t be created: name already exists/,
+    );
+    const held = await (
+      await post({ owner: "ada", name: "old", visibility: "public" })
+    ).text();
+    assert.match(
+      held,
+      /ada\/old can(&#39;|')t be created: a deleted repository holds this name/,
+    );
+    // An owner she can't create for is refused before any call.
+    const other = await (
+      await post({ owner: "grace", name: "x", visibility: "private" })
+    ).text();
+    assert.match(other, /only for yourself or an organization you own/);
+  });
+
+  void test("a repository's People are its Tenant's, named from the directory, grouped by role", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/people`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    // Admin and Write, each by login; an agent for its owner; a direct grant's ref limit.
+    assert.match(page, /Admin[\s\S]*ada[\s\S]*Write/);
+    assert.match(page, /grace/);
+    assert.match(page, />builder-1<[\s\S]*?for[\s\S]*?ada/);
+    assert.match(page, /acceptance\/scout|scout/);
+    assert.match(page, /limited to/);
+    assert.match(page, /via team/);
+    // ada is an owner of acceptance: admin through the org, said as an owner.
+    assert.match(page, /as an owner of acceptance/);
+    // empty-repo, which ada reads only because it's public: the Tenant refuses the list (403), and
+    // the page shows its owner, as main did.
+    const cut = await (
+      await fetch(`${base}/acceptance/empty-repo/people`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(
+      cut,
+      /Everyone else here is visible only to users and agents with access\./,
+    );
+  });
+
+  void test("Repositories lists the viewer's from repo's merged reads, with recent activity", async () => {
+    const page = await (
+      await fetch(`${base}/repos`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(page, /1 repository<\/span>|1 repository/);
+    assert.match(
+      page,
+      /href="\/acceptance\/atlas"[^>]*>acceptance\/atlas<\/a>/,
+    );
+    assert.match(page, /Your role: <\/span>admin/);
+    assert.match(page, /Pushed <time/);
+    assert.match(page, /Recent activity/);
+    // Sources the reads left out are said beside the rows, not dropped.
+    const cut = await (
+      await fetch(`${base}/repos?after=c1.some`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(
+      cut,
+      /Repositories under 2 more accounts aren.{1,6}t included here\./,
+    );
+    // A later page read by cursor: back to the newer page, never Previous and Next.
+    assert.match(cut, /rel="prev"[^>]*>[\s\S]{0,2000}?Newer/);
+    assert.doesNotMatch(cut, />Previous</);
+    // A later page with nothing left says so, not "No repositories yet", and no hint alone.
+    const end = await (
+      await fetch(`${base}/repos?after=c1.more`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(end, /No more repositories\./);
+    assert.doesNotMatch(end, /No repositories yet/);
+    assert.doesNotMatch(end, /more accounts aren/);
+  });
+
+  void test("notification settings read and change the viewer's Inbox: devices, mutes, watches", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const page = await (
+      await fetch(`${base}/settings/notifications`, { headers: { cookie } })
+    ).text();
+    // The device with its quiet hours; the three mutes, a subject's as people say it; the count
+    // of watches from one page; and push off on this instance.
+    assert.match(page, /Pixel 8/);
+    assert.match(page, /Quiet 22:00–07:00/);
+    assert.match(page, /Flaky checkout test/);
+    assert.match(page, /Issue #12 in/);
+    assert.match(page, /Pull request #3 in/);
+    assert.match(page, /The whole repository/);
+    assert.match(page, /3 watches/);
+    assert.match(page, /aren't set up on this instance/);
+    const post = (form: Record<string, string>) =>
+      fetch(`${base}/settings/notifications`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const done = async (r: Response, re: RegExp) => {
+      assert.equal(r.status, 303);
+      assert.match(
+        decodeURIComponent(
+          (r.headers.get("location") ?? "").replaceAll("+", " "),
+        ),
+        re,
+      );
+    };
+    await done(
+      await post({
+        action: "save",
+        id: "d1",
+        name: "Work phone",
+        quiet: "on",
+        start: "21:00",
+        end: "06:30",
+        zone: "Europe/Berlin",
+      }),
+      /done=Saved Work phone/,
+    );
+    await done(
+      await post({
+        action: "save",
+        id: "d1",
+        name: "Work phone",
+        quiet: "on",
+        start: "9pm",
+        end: "06:30",
+        zone: "Europe/Berlin",
+      }),
+      /failed=That didn't work: quiet_hours.start must be a time/,
+    );
+    await done(
+      await post({ action: "test", id: "d1", name: "Pixel 8" }),
+      /done=Sent a test to Pixel 8/,
+    );
+    await done(
+      await post({ action: "remove", id: "d1", name: "Pixel 8" }),
+      /done=Removed Pixel 8/,
+    );
+    await done(
+      await post({
+        action: "unmute",
+        kind: "subject",
+        target: "7|PullRequest|3",
+        name: "“Add a cache”",
+      }),
+      /done=Unmuted “Add a cache”/,
+    );
+    // Push is off here: subscribing is refused in words.
+    await done(
+      await post({ action: "subscribe", subscription: "{}" }),
+      /failed=That didn't work: push notifications aren't set up/,
+    );
+  });
+
+  void test("a repository's General settings read and change its Repo object: about, visibility, delete", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (path: string, form: Record<string, string>) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const where = (r: Response) =>
+      decodeURIComponent(
+        (r.headers.get("location") ?? "").replaceAll("+", " "),
+      );
+    // atlas is the acceptance org's: editable, never deleted or made public here.
+    const atlas = await get("/acceptance/atlas/settings");
+    assert.match(atlas, /value="A CSV toolkit written by agents\."/);
+    assert.match(atlas, /<option value="main"/);
+    assert.match(atlas, /Acceptance repositories can.{1,6}t be deleted/);
+    assert.doesNotMatch(atlas, /Change visibility/);
+    assert.match(
+      where(
+        await post("/acceptance/atlas/settings", {
+          action: "about",
+          description: "CSV, by agents.",
+          default_branch: "main",
+        }),
+      ),
+      /done=Saved\./,
+    );
+    // A branch atlas doesn't have is refused before the edit.
+    assert.match(
+      where(
+        await post("/acceptance/atlas/settings", {
+          action: "about",
+          description: "",
+          default_branch: "nope",
+        }),
+      ),
+      /failed=nope isn't a branch of acceptance\/atlas: push it first\./,
+    );
+    // Its protected branches, from the Repo object's view: main, the default.
+    const branches = await get("/acceptance/atlas/settings/branches");
+    assert.match(branches, /1 rule/);
+    assert.match(branches, />main<\/a><span[^>]*> default<\/span>/);
+    // ada's own notes: visibility and delete, behind their confirmations.
+    const notes = await get("/ada/notes/settings");
+    assert.match(notes, /Change visibility/);
+    assert.match(
+      notes,
+      /For 90 days it can be restored and its name stays taken; after that it.{1,6}s gone for good\./,
+    );
+    assert.match(
+      where(await post("/ada/notes/settings", { action: "visibility" })),
+      /done=ada\/notes is now public\./,
+    );
+    assert.match(
+      where(
+        await post("/ada/notes/settings", {
+          action: "delete",
+          verify: "ada/note",
+        }),
+      ),
+      /confirm=delete&failed=Type ada\/notes exactly/,
+    );
+    assert.match(
+      where(
+        await post("/ada/notes/settings", {
+          action: "delete",
+          verify: "ada/notes",
+        }),
+      ),
+      /^\/repos\?done=ada\/notes is deleted\. For 90 days it can be restored from Settings › Repositories, and its name stays taken\./,
+    );
+  });
+
+  void test("deleted repositories are listed to their owner and restored on the Repo object", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (path: string, form: Record<string, string>) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const where = (r: Response) =>
+      decodeURIComponent(
+        (r.headers.get("location") ?? "").replaceAll("+", " "),
+      );
+    // ada's own: old-notes, with Restore… behind its confirmation.
+    const mine = await get("/settings/repositories");
+    assert.match(mine, /ada\/old-notes/);
+    assert.match(mine, /restorable until <time/);
+    assert.doesNotMatch(mine, /acceptance\/retired/);
+    assert.match(
+      await get("/settings/repositories?confirm=restore&id=11"),
+      /Restore ada\/old-notes\?/,
+    );
+    const back = await post("/settings/repositories", {
+      action: "restore",
+      id: "11",
+    });
+    assert.equal(where(back), "/settings/repositories?restored=ada/old-notes");
+    // The flash links to the repository.
+    assert.match(
+      await get("/settings/repositories?restored=ada/old-notes"),
+      /<a href="\/ada\/old-notes">ada\/old-notes<\/a> is back as it was/,
+    );
+    // The org's, for its owners; a delete still settling says so, as attention: it's expected.
+    const org = await get("/orgs/acceptance/settings/repositories");
+    assert.match(org, /acceptance\/retired/);
+    const settling = where(
+      await post("/orgs/acceptance/settings/repositories", {
+        action: "restore",
+        id: "12",
+      }),
+    );
+    assert.match(settling, /settling=1/);
+    assert.match(
+      await get(settling.replace(/^https?:\/\/[^/]+/, "")),
+      /flash-attention[\s\S]*It.s still being deleted\. Try again in a minute\./,
+    );
+    assert.match(
+      await get("/orgs/acceptance/settings"),
+      /href="\/orgs\/acceptance\/settings\/repositories"/,
+    );
+  });
+
+  void test("a branch rule reads and writes the Repo object's protection, keeping the rest of the rule", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (path: string, form: [string, string][]) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const where = (r: Response) =>
+      decodeURIComponent(
+        (r.headers.get("location") ?? "").replaceAll("+", " "),
+      );
+    const main = await get("/acceptance/atlas/settings/branches/main");
+    // Its own rule: test required, from githost's runner; build offered as a workflow job, lint
+    // (someone's report) isn't.
+    assert.match(main, /What a change must meet to land/);
+    assert.match(main, /name="check" value="test"/);
+    assert.match(main, /<option value="runner" selected/);
+    assert.match(main, /<option value="build"/);
+    assert.doesNotMatch(main, /<option value="lint"/);
+    // Adding build keeps the rule's reviews and bypass team (the stand-in refuses a rule that
+    // loses them) and starts build as githost's.
+    assert.match(
+      where(
+        await post("/acceptance/atlas/settings/branches/main", [
+          ["check", "test"],
+          ["source:test", "runner"],
+          ["context", "build"],
+          ["action", "add"],
+        ]),
+      ),
+      /done=build is required, and githost runs it/,
+    );
+    // A branch no rule covers: a new rule.
+    const fresh = await get("/acceptance/atlas/settings/branches/release/*");
+    assert.match(fresh, /Not protected yet/);
+    assert.match(
+      where(
+        await post("/acceptance/atlas/settings/branches/release/*", [
+          ["action", "save"],
+        ]),
+      ),
+      /done=release\/\* is protected\./,
+    );
+  });
+
+  void test("a repository's Access settings read and change its owner's Tenant: grants, invitations, teams", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (form: Record<string, string>) =>
+      fetch(`${base}/acceptance/atlas/settings/access`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const where = (r: Response) =>
+      decodeURIComponent(
+        (r.headers.get("location") ?? "").replaceAll("+", " "),
+      );
+    const page = await get("/acceptance/atlas/settings/access");
+    // scout's direct grant, limited to feature branches; builder-1's and hopper's invitations;
+    // the core team; the org's other team offered.
+    assert.match(page, /acceptance\/scout/);
+    assert.match(page, /limited to <span[^>]*>branches under feature\/</);
+    // An agent's grant capped by its owner's own role here (none) says so, naming the owner.
+    assert.match(
+      page,
+      /Limited to what <a href="\/hopper"[^>]*>hopper<\/a> can do: no access here\./,
+    );
+    assert.doesNotMatch(page, /grace<\/a>/);
+    assert.match(page, /2 waiting to accept/);
+    assert.match(page, /hopper/);
+    // The stand-in's invitations are dated past their expiry: said as attention, not "expires".
+    assert.match(page, /label-attention[^>]*>expired <time/);
+    assert.doesNotMatch(page, /, expires <time/);
+    assert.match(page, /set-name"[^>]*>Core<\/span> <span[^>]*>team/);
+    assert.match(page, /Write<\/span> · pushes to any branch/);
+    assert.match(page, /<option value="reviewers"[^>]*>Reviewers/);
+    assert.doesNotMatch(page, /<option value="core"/);
+    // An agent is granted at once; a person is invited, and their limits wait on Change.
+    assert.match(
+      where(
+        await post({
+          action: "add",
+          login: "ada/builder-1",
+          permission: "push",
+          patterns: "",
+        }),
+      ),
+      /done=ada\/builder-1 can now reach the repository as Write\./,
+    );
+    assert.match(
+      where(
+        await post({
+          action: "add",
+          login: "hopper",
+          permission: "push",
+          patterns: "refs/heads/hopper/*",
+        }),
+      ),
+      /done=hopper is invited as Write\. They can reach the repository once they accept\. Limit their pushes with Change… once they have\./,
+    );
+    assert.match(
+      where(await post({ action: "remove", login: "acceptance/scout" })),
+      /done=acceptance\/scout no longer has direct access\./,
+    );
+    assert.match(
+      where(await post({ action: "cancel-invite", id: "11", login: "hopper" })),
+      /done=hopper's invitation is canceled\./,
+    );
+    assert.match(
+      where(
+        await post({
+          action: "add-team",
+          team: "reviewers",
+          permission: "pull",
+        }),
+      ),
+      /done=The reviewers team now has Read\./,
+    );
+    assert.match(
+      where(await post({ action: "remove-team", team: "core" })),
+      /done=The core team no longer has access\./,
+    );
+  });
+
+  void test("a repository's invitation page answers the viewer's agents' invitations on its owner's Tenant", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/invitations`, {
+        headers: { cookie },
+      })
+    ).text();
+    // builder-1's, which ada answers; hopper's isn't hers, and org invitations aren't this page's.
+    assert.match(page, /Invitation to atlas/);
+    assert.match(
+      page,
+      /invited <strong[^>]*>builder-1<\/strong> to write to <strong[^>]*>atlas/,
+    );
+    assert.match(page, /You can accept for <strong[^>]*>builder-1/);
+    assert.match(page, /value="accept"/);
+    assert.doesNotMatch(page, /hopper/);
+    assert.doesNotMatch(page, /scout/);
+    const post = (action: string, id: string) =>
+      fetch(`${base}/acceptance/atlas/invitations`, {
+        method: "POST",
+        body: new URLSearchParams({ action, id, invitee: "ada/builder-1" }),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const where = (r: Response) =>
+      decodeURIComponent(
+        (r.headers.get("location") ?? "").replaceAll("+", " "),
+      );
+    const accepted = await post("accept", "10");
+    assert.equal(accepted.status, 303);
+    assert.match(
+      where(accepted),
+      /^\/acceptance\/atlas\?done=builder-1 is now a collaborator on atlas\./,
+    );
+    const declined = await post("decline", "10");
+    assert.match(
+      where(declined),
+      /^\/notifications\?done=Declined builder-1's invitation to atlas\./,
+    );
+    const expired = await post("accept", "12");
+    assert.match(
+      where(expired),
+      /withdrawn, has expired, or was already answered/,
+    );
+    // A repository the directory doesn't name: nothing to answer.
+    const none = await fetch(`${base}/acceptance/nothing/invitations`, {
+      headers: { cookie },
+    });
+    assert.equal(none.status, 404);
+    assert.match(await none.text(), /No invitation here/);
+  });
+
+  void test("an org's invitation page answers the viewer's own agents' invitations on its Tenant", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const page = await (
+      await fetch(`${base}/orgs/acceptance/invitation`, { headers: { cookie } })
+    ).text();
+    // builder-1 is ada's; scout's invitation and hopper's aren't hers to answer.
+    assert.match(page, /invited <strong[^>]*>builder-1<\/strong> to join/);
+    assert.match(page, /grace/);
+    // An agent can't be a member: its person is told so first, and offered only Decline.
+    assert.match(page, /class="flash flash-attention/);
+    assert.match(page, /builder-1 can't join acceptance: only a person/);
+    assert.doesNotMatch(page, /value="accept"/);
+    assert.doesNotMatch(page, /scout/);
+    assert.doesNotMatch(page, /hopper/);
+    const post = (action: string, id: string) =>
+      fetch(`${base}/orgs/acceptance/invitation`, {
+        method: "POST",
+        body: new URLSearchParams({ action, id, invitee: "ada/builder-1" }),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const where = (r: Response) =>
+      decodeURIComponent(
+        (r.headers.get("location") ?? "").replaceAll("+", " "),
+      );
+    const accepted = await post("accept", "8");
+    assert.equal(accepted.status, 303);
+    assert.match(
+      where(accepted),
+      /builder-1 can't join acceptance: only a person can be a member of an organization\. Ask acceptance's owners to invite you, its person, instead\./,
+    );
+    // The stop reads as attention, not danger.
+    const stop = await (
+      await fetch(new URL(accepted.headers.get("location") ?? "", base), {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(stop, /class="flash flash-attention/);
+    const declined = await post("decline", "8");
+    assert.equal(declined.status, 303);
+    assert.match(
+      where(declined),
+      /^\/notifications\?done=Declined builder-1's invitation to acceptance/,
+    );
+    // One the Tenant no longer has.
+    const gone = await post("accept", "70");
+    assert.match(
+      where(gone),
+      /withdrawn, has expired, or was already answered/,
+    );
+  });
+
+  void test("Watching lists the viewer's Inbox watches by repository, and unwatches one in its repository", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const page = await (
+      await fetch(`${base}/settings/watching`, { headers: { cookie } })
+    ).text();
+    // Named through the directory, linked as a folder on its branch and as the whole repository.
+    assert.match(page, /acceptance\/atlas/);
+    assert.match(page, />src\/</);
+    assert.match(page, />Everything</);
+    assert.match(page, /Last notified/);
+    // A watch whose repository is gone is listed last, unlinked: its Repo can't end it, so
+    // there's no Unwatch to press.
+    assert.match(page, /Deleted repositories[\s\S]*Its repository was deleted/);
+    assert.doesNotMatch(page, /value="w3"/);
+    const gone = await fetch(`${base}/settings/watching`, {
+      method: "POST",
+      body: new URLSearchParams({
+        action: "unwatch",
+        repo: "acceptance/atlas",
+        repoId: "7",
+        id: "w1",
+      }),
+      headers: {
+        cookie,
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      redirect: "manual",
+    });
+    assert.equal(gone.status, 303);
+    assert.match(
+      gone.headers.get("location") ?? "",
+      /done=Unwatched\+in\+acceptance%2Fatlas/,
+    );
+  });
+
+  void test("Watch and Unwatch on a page go to the repository, and back to the page", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const send = (action: string, glob: string) =>
+      fetch(`${base}/acceptance/atlas/watch`, {
+        method: "POST",
+        body: new URLSearchParams({
+          action,
+          glob,
+          ref: "refs/heads/main",
+          base: "main",
+          back: "/acceptance/atlas/tree/main/src",
+        }),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    for (const [action, glob] of [
+      ["watch", "docs/"],
+      // The repository's own list has src/** on main: Unwatch finds it there and deletes it.
+      ["unwatch", "src/"],
+    ] as const) {
+      const r = await send(action, glob);
+      assert.equal(r.status, 303);
+      assert.equal(
+        r.headers.get("location"),
+        "/acceptance/atlas/tree/main/src",
+      );
+    }
   });
 
   void test("the profile reads and writes the viewer's own Account on auth", async () => {
@@ -1556,13 +3255,14 @@ void describe("in a browser", () => {
     await ctx.close();
   });
 
-  void test("the activity island hydrates and polls the events API", async (t) => {
+  void test("the activity island hydrates and polls the merged feed's tail", async (t) => {
     if (await skipPending(t, "/activity")) return;
     if (browser === undefined) return t.skip(browserError);
     const ctx = await signedIn("light");
     const page = await ctx.newPage();
     const polled = page.waitForRequest(
-      (r) => r.url().includes("/api/events?") && r.url().includes("after="),
+      (r) =>
+        r.url().includes("/-/read/events?") && r.url().includes("after=c1."),
     );
     await page.goto(`${base}/activity`);
     await polled;

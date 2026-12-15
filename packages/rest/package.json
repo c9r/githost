@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./releases": "./src/releases.ts",
+    "./forks": "./src/forks.ts",
     "./deps": "./src/deps.ts",
     "./page": "./src/page.ts",
     "./users": "./src/users.ts",
@@ -20,7 +21,9 @@
     "./collaborators": "./src/collaborators.ts",
     "./activity": "./src/activity.ts",
     "./archived": "./src/archived.ts",
+    "./provenance": "./src/provenance.ts",
     "./invitations": "./src/invitations.ts",
+    "./commits": "./src/commits.ts",
     "./record": "./src/record.ts"
   },
   "scripts": {

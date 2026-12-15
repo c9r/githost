@@ -17,6 +17,7 @@ import { readPrivateRing } from "@githost/lib/claims-sign";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import type { EngineEnv } from "./cloudflare.ts";
+import * as Uploads from "./uploads.ts";
 import {
   type EngineSecrets,
   engineInbound,
@@ -156,15 +157,15 @@ function jobOf(raw: unknown, v: Verified): Job {
   const get = (k: string): unknown => Reflect.get(raw, k);
   const kind = get("kind");
   const live = new Set(v.scope.keys);
-  const newKey = (): string => {
-    const key = get("key");
+  const newKey = (field = "key"): string => {
+    const key = get(field);
     if (
       typeof key !== "string" ||
       !validPackKey(key) ||
       !key.startsWith(`${v.claim.repo}/`) ||
       live.has(key)
     )
-      return bad("The job's key isn't a new pack of this repository");
+      return bad(`The job's ${field} isn't a new pack of this repository`);
     return key;
   };
   const roots = (): string[] => {
@@ -191,7 +192,10 @@ function jobOf(raw: unknown, v: Verified): Job {
       const pack = get("pack");
       if (typeof pack !== "string" || !live.has(pack))
         return bad("A rewrite copies a live pack");
-      return { kind, pack, roots: roots(), key: newKey() };
+      const key = newKey();
+      const extra = newKey("extra");
+      if (extra === key) return bad("A rewrite's extra key isn't its key");
+      return { kind, pack, roots: roots(), key, extra };
     }
     default:
       return bad("kind must be repack, scan or rewrite");
@@ -242,6 +246,70 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     } catch (e) {
       return toHttpErrorResponse(e);
     }
+  }
+
+  /**
+   * EngineEgress started a multipart upload under this repository (uploads.ts): the alarm aborts it
+   * at `until` unless uploadEnded comes first.
+   */
+  async ownUpload(key: string, uploadId: string, until: number): Promise<void> {
+    Uploads.ensureUploads(this.ctx.storage.sql);
+    Uploads.ownUpload(this.ctx.storage.sql, key, uploadId, until);
+    await this.armUploads();
+  }
+
+  /** An upload completed or was aborted: nothing left to abort. */
+  uploadEnded(uploadId: string): void {
+    Uploads.ensureUploads(this.ctx.storage.sql);
+    Uploads.forgetUpload(this.ctx.storage.sql, uploadId);
+  }
+
+  /** How many uploads this repository's Container has open (tests). */
+  ownedUploads(): number {
+    Uploads.ensureUploads(this.ctx.storage.sql);
+    return Uploads.ownedUploads(this.ctx.storage.sql);
+  }
+
+  /**
+   * Abort at most UPLOAD_SWEEP uploads past their deadline at `now`, one R2 call each (one already
+   * gone is forgotten too). → when to come back: at once while more are due, else at the next
+   * deadline, else never. The alarm's turn; tests call it with a later `now`.
+   */
+  async sweepUploads(now: number): Promise<number | undefined> {
+    const sql = this.ctx.storage.sql;
+    Uploads.ensureUploads(sql);
+    const due = Uploads.dueUploads(sql, now, Uploads.UPLOAD_SWEEP);
+    for (const u of due) {
+      try {
+        await this.env.packs.resumeMultipartUpload(u.key, u.upload_id).abort();
+      } catch (e) {
+        // Completed or aborted meanwhile, or unknown to R2: nothing left to abort.
+        console.log(`uploads: ${u.key} (${u.upload_id}): ${String(e)}`);
+      }
+      Uploads.forgetUpload(sql, u.upload_id);
+    }
+    if (due.length > 0)
+      console.log(
+        `uploads: ${String(due.length)} abandoned multipart uploads aborted`,
+      );
+    if (due.length === Uploads.UPLOAD_SWEEP) return now;
+    return Uploads.nextUploadDue(sql);
+  }
+
+  /** The Domain's only alarm: the uploads' sweep. */
+  override async alarm(): Promise<void> {
+    const next = await this.sweepUploads(Date.now());
+    if (next !== undefined)
+      await this.ctx.storage.setAlarm(Math.max(next, Date.now()));
+  }
+
+  /** The alarm at the earliest open deadline, unless one is already set sooner. */
+  private async armUploads(): Promise<void> {
+    const next = Uploads.nextUploadDue(this.ctx.storage.sql);
+    if (next === undefined) return;
+    const at = Math.max(next, Date.now());
+    const set = await this.ctx.storage.getAlarm();
+    if (set === null || set > at) await this.ctx.storage.setAlarm(at);
   }
 
   private async route(req: Request): Promise<Response> {
@@ -310,18 +378,47 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     const own: Record<string, unknown> =
       typeof params === "object" && params !== null ? { ...params } : {};
     if (action === "archive") return this.archive(v, own);
-    return this.codeCall(v, action, own);
+    if (action === "merge") return this.merge(v, own);
+    return this.codeCall(v, action, own, null);
   }
 
-  /** The Container's code action, with the packs and the egress grants added. */
+  /**
+   * POST /code/merge: the one code action that writes, the merge's pack under its `key`. Only on a
+   * push grant that writes this repository, for a key under its prefix; the engine checks both
+   * again (code.rs), from the `write` this passes and no other code call carries.
+   */
+  private merge(v: Verified, own: Record<string, unknown>): Promise<Response> {
+    const repo = v.claim.repo;
+    const key = own["key"];
+    if (
+      v.claim.purpose !== "push" ||
+      v.claim.write !== repo ||
+      typeof key !== "string" ||
+      !key.startsWith(`${repo}/`)
+    )
+      throw new HttpError({
+        status: 403,
+        type: "grant-purpose",
+        message:
+          "A merge writes only on a push grant, under its repository's prefix",
+      });
+    return this.codeCall(v, "merge", own, repo);
+  }
+
+  /**
+   * The Container's code action, with the packs and the egress grants added, and the prefix it may
+   * write: a merge's alone, null for every read.
+   */
   private async codeCall(
     v: Verified,
     action: string,
     own: Record<string, unknown>,
+    write: string | null,
   ): Promise<Response> {
-    const egress = await this.egressFor(v);
+    const egress = await this.egressFor(v, write !== null);
     const payload = JSON.stringify({
       ...own,
+      write,
       repo: v.claim.repo,
       packs: v.scope.keys,
       egress_grants: Object.fromEntries(egress.grants),
@@ -352,7 +449,12 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     const commit = params.commit;
     const format = params.format;
     for (const force of [false, true]) {
-      const built = await this.codeCall(v, "archive", { ...params, force });
+      const built = await this.codeCall(
+        v,
+        "archive",
+        { ...params, force },
+        null,
+      );
       if (!built.ok) return built;
       const a: unknown = await built.json();
       const key: unknown =
@@ -413,7 +515,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       typeof r === "object" && r !== null ? Reflect.get(r, "job") : undefined,
       v,
     );
-    const egress = await this.egressFor(v);
+    const egress = await this.egressFor(v, true);
     const headers = new Headers({
       "content-type": "application/json",
       "x-githost-egress": egress.token,
@@ -431,7 +533,13 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         headers.set(name, String(n));
     }
     const { kind, ...rest } = job;
-    const native = JSON.stringify({ ...rest, packs: v.scope.keys });
+    // This object holds its call through the job (runJob), so a rewrite answers when it ends
+    // (reclaim.rs `wait`), not after its first seconds with a 202.
+    const native = JSON.stringify({
+      ...rest,
+      packs: v.scope.keys,
+      ...(kind === "rewrite" ? { wait: true } : {}),
+    });
     this.ctx.waitUntil(this.runJob(v, jobId, kind, headers, native));
     // The forget list is retired when the job runs, after this answer: nothing is confirmed yet.
     return Response.json(
@@ -480,7 +588,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         type: "grant-purpose",
         message: "A push writes only under its repository's prefix",
       });
-    const egress = await this.egressFor(v);
+    const egress = await this.egressFor(v, true);
     const headers = new Headers({
       "x-githost-framed": "1",
       "x-githost-parse": "1",
@@ -515,7 +623,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     const { head, rest } = await readFramed(req.body);
     const v = await this.verified(head, keys, "upload-pack");
     const h = head as UploadPackHead;
-    const egress = await this.egressFor(v);
+    const egress = await this.egressFor(v, false);
     const headers = new Headers({
       "x-githost-framed": "1",
       "x-githost-tags": h.tags.join(","),
@@ -528,14 +636,19 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     return this.forward(v, "/upload-pack", headers, body);
   }
 
-  /** The Container's egress credentials for one verified call. */
+  /**
+   * The Container's egress credentials for one verified call: `writes`, whether it may write the
+   * repository's packs (a push, a job, a merge), or only the tmp/ objects a read builds.
+   */
   private async egressFor(
     v: Verified,
+    writes: boolean,
   ): Promise<{ token: string; grants: Map<string, string> }> {
     const e = await mintEgress(
       engineSecrets(this.env.SERVICE_KEYS),
       v.claim.repo,
       v.scope.read,
+      writes,
     );
     if (e === undefined)
       throw new HttpError({

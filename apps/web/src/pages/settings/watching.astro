@@ -1,22 +1,26 @@
 ---
 import Count from "../../components/Count.astro";
 import Pagination from "../../components/Pagination.astro";
-import { pageParam, withParam, type Paged } from "../../lib/paging";
+import { atLeast, exactly, keyAt, keyLinks } from "../../lib/paging";
 import Button from "../../components/Button.astro";
 import Flash from "../../components/Flash.astro";
 import Icon from "../../components/Icon.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Time from "../../components/Time.astro";
 import SettingsLayout from "../../layouts/SettingsLayout.astro";
-import { ApiError, type Watch } from "../../lib/api";
+import { HttpError } from "@githost/lib/http-error";
+import { myWatches, unwatch, watchKey, type MyWatch } from "../../lib/account/watching";
 import { blobPath, repoPath, settingsPath, treePath } from "../../lib/format";
 import { flash } from "../../lib/page";
+import { gap } from "../../lib/gaps";
 
 // Settings → Watching: every path you watch, in every repository, from a page's Watch button, an
 // agent's MCP call or the API, with the branch it follows and when it last notified you; Unwatch on each.
 // Unwatching asks nothing first: nothing is lost, and Watch on the page makes it again.
+// The viewer's Inbox's copies of their watches, named by the directory; Unwatch goes to the
+// watch's repository (lib/account/watching.ts).
 
-const { api } = Astro.locals;
+const { services } = Astro.locals;
 const here = settingsPath("watching");
 const withQ = (q: Record<string, string>) => `${here}?${new URLSearchParams(q)}`;
 
@@ -24,29 +28,39 @@ if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   const repo = String(form.get("repo") ?? "");
   const id = String(form.get("id") ?? "");
-  if (String(form.get("action") ?? "") === "unwatch" && repo !== "" && id !== "") {
+  const repoId = Number(form.get("repoId") ?? "");
+  if (String(form.get("action") ?? "") === "unwatch" && id !== "" && Number.isSafeInteger(repoId) && repoId > 0) {
     try {
-      await api.unwatch(repo, id);
-      return Astro.redirect(withQ({ done: `Unwatched in ${repo}. Notifications it already sent stay in Notifications.` }), 303);
+      await unwatch(services, repoId, id);
+      return Astro.redirect(withQ({ done: `Unwatched${repo !== "" ? ` in ${repo}` : ""}. Notifications it already sent stay in Notifications.` }), 303);
     } catch (e) {
-      if (!(e instanceof ApiError) || e.status >= 500) throw e;
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
       return Astro.redirect(withQ({ failed: `That didn't work: ${e.message}.` }), 303);
     }
   }
 }
 
-let watchPage: Paged<Watch>;
+const at = keyAt(Astro.url, watchKey);
+let watchPage;
 try {
-  watchPage = await api.myWatches(pageParam(Astro.url));
+  watchPage = await myWatches(services, at.after);
 } catch (e) {
-  if (e instanceof ApiError && (e.status === 403 || e.status === 404)) return Astro.rewrite("/404");
+  if (e instanceof HttpError && (e.status === 403 || e.status === 404)) return Astro.rewrite("/404");
   throw e;
 }
+const links = keyLinks(Astro.url, at, watchPage.next);
 const list = watchPage.items;
+// The Inbox gives no total: the first page counts exactly when it's the only one, else at least
+// what it holds and one more; a later page counts only its own (the trail is the browser's to send).
+const n = watchPage.items.length;
+const total = at.after === null ? (watchPage.next === null ? exactly(n) : atLeast(n + 1)) : atLeast(n);
+const why = at.after === null ? "Counted to this page: the rest are on the pages after it" : "Counted on this page: the ones before it aren't counted again";
 const note = flash(Astro.url);
-// By repository, as the API lists them.
-const repos = [...new Set(list.map((w) => w.repository.full_name))];
-const branchOf = (w: Watch) => (w.ref !== null ? w.ref.replace(/^refs\/heads\//, "") : null);
+// By repository, as the Inbox lists them; watches whose repository is gone last, unlinked, so
+// they can still be ended.
+const named = [...new Set(list.flatMap((w) => (w.repo !== null ? [w.repo] : [])))];
+const repos: (string | null)[] = list.some((w) => w.repo === null) ? [...named, null] : named;
+const branchOf = (w: MyWatch) => (w.ref !== null ? w.ref.replace(/^refs\/heads\//, "") : null);
 // Where a glob points: a folder's tree, a file's page, the repository for everything; on its
 // branch, or with no ref (the pages show the default branch). A pattern points nowhere.
 // A glob that is a whole folder (`dir/**`, no other wildcard) reads and links as the folder.
@@ -63,6 +77,9 @@ const words = (glob: string): string => {
   const dir = folderOf(glob);
   return dir !== null ? `${dir}/` : glob;
 };
+// A deleted repository's watch can't be ended: its Repo answers 404, and nothing ends it when the
+// repository is purged yet. Its row says why instead of offering Unwatch.
+const endable = (repo: string | null): boolean => repo !== null || gap("watch-purge", false);
 ---
 <SettingsLayout title="Watching" current="watching">
   <PageHeader title="Watching">
@@ -74,7 +91,7 @@ const words = (glob: string): string => {
   <div class="stack-lg">
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
 
-    {list.length > 0 && <p class="set-count"><Count n={watchPage.total} one="watch" many="watches" why="Counted to this page: the rest are on the pages after it" /></p>}
+    {list.length > 0 && <p class="set-count"><Count n={total} one="watch" many="watches" why={why} /></p>}
     {list.length === 0 ? (
       <section class="set-sec" aria-label="Watching">
         <div class="set-sheet">
@@ -84,11 +101,11 @@ const words = (glob: string): string => {
     ) : repos.map((repo, i) => (
       <section aria-labelledby={`w-${i}`} class="set-sec">
         <div class="set-head">
-          <h2 id={`w-${i}`}><a href={repoPath(repo)}>{repo}</a></h2>
+          <h2 id={`w-${i}`}>{repo !== null ? <a href={repoPath(repo)}>{repo}</a> : "Deleted repositories"}</h2>
         </div>
         <div class="set-sheet">
           <ul class="set-rows" aria-labelledby={`w-${i}`}>
-            {list.filter((w) => w.repository.full_name === repo).map((w) => {
+            {list.filter((w) => w.repo === repo).map((w) => {
               const ref = branchOf(w);
               return (
                 <li>
@@ -97,22 +114,27 @@ const words = (glob: string): string => {
                       <span class="set-icon" aria-hidden="true"><Icon name="bell" /></span>
                       <div class="set-row-main">
                         <p class="set-row-h watch-paths">{w.paths.map((g, k) => {
-                          const href = linkOf(repo, ref, g);
-                          return <>{k > 0 && ", "}{href !== null ? <a href={href} class="mono">{words(g)}</a> : <span class="mono">{g}</span>}</>;
+                          const href = repo !== null ? linkOf(repo, ref, g) : null;
+                          return <>{k > 0 && ", "}{href !== null ? <a href={href} class="mono">{words(g)}</a> : <span class="mono">{repo !== null ? g : words(g)}</span>}</>;
                         })}</p>
                         <p class="set-row-d">
-                          {ref !== null ? <>On <span class="mono">{ref}</span></> : "On the default branch"} · {w.last_rang_at !== undefined && w.last_rang_at !== null ? <>Last notified <Time at={Date.parse(w.last_rang_at)} /></> : "No notifications yet"}
+                          {ref !== null ? <>On <span class="mono">{ref}</span></> : "On the default branch"} · {w.lastRangAt !== null ? <>Last notified <Time at={w.lastRangAt} /></> : "No notifications yet"}
                         </p>
                       </div>
                     </div>
+                    {!endable(repo) ? (
+                      <div class="set-row-side"><p class="set-row-d">Its repository was deleted</p></div>
+                    ) : (
                     <div class="set-row-side">
                       <form method="post" action={here}>
                         <input type="hidden" name="action" value="unwatch" />
-                        <input type="hidden" name="repo" value={repo} />
+                        <input type="hidden" name="repo" value={repo ?? ""} />
                         <input type="hidden" name="id" value={w.id} />
+                        <input type="hidden" name="repoId" value={String(w.repoId)} />
                         <Button type="submit" size="sm" aria-label={`Unwatch ${w.paths.map(words).join(", ")} in ${repo}`}>Unwatch</Button>
                       </form>
                     </div>
+                    )}
                   </div>
                 </li>
               );
@@ -121,7 +143,7 @@ const words = (glob: string): string => {
         </div>
       </section>
     ))}
-    <Pagination label="Watch pages" page={watchPage.page} last={watchPage.last} next={watchPage.next} href={(n) => withParam(Astro.url, "page", n)} />
+    <Pagination label="Watch pages" previous={links.previous} following={links.next} />
   </div>
 </SettingsLayout>
 <style>

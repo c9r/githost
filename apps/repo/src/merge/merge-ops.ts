@@ -200,6 +200,8 @@ function computeParams(
   readonly head: Repo.Oid;
   readonly tip: Repo.Oid;
   readonly owners: boolean;
+  /** The head is a fork's: the engine counts what a merge would carry (forks.md, "Merge"). */
+  readonly fork: boolean;
 } | null {
   const { sql } = access.context;
   MergeSql.clearCompute(sql, number);
@@ -213,6 +215,7 @@ function computeParams(
     head: pull.headOid,
     tip,
     owners: ruleFor(sql, pull.baseRef)?.rule.reviews?.codeOwners === true,
+    fork: pull.headRepoId !== access.context.entity.repoId,
   };
 }
 

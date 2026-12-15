@@ -5,14 +5,17 @@
 // the production limit.
 
 import type { Consumer, Route } from "@githost/lib/route-table";
-import { CI_ROUTES } from "./ci/ci-routes.ts";
+import { CI_ROUTES, CI_SERVICE_ROUTES } from "./ci/ci-routes.ts";
 import { CODE_OBJECT_ROUTES, CODE_SERVICE_ROUTES } from "./code/code-table.ts";
 import { COMMITS_ROUTES } from "./commits/commits-routes.ts";
 import { GIT_OBJECT_ROUTES, GIT_SERVICE_ROUTES } from "./git/git-table.ts";
 import { ISSUES_ROUTES } from "./issues/issues-routes.ts";
 import { DECISIONS_ROUTES } from "./decisions/decisions-routes.ts";
+import { PROVENANCE_ROUTES } from "./provenance/provenance-routes.ts";
 import { RECORD_ROUTES } from "./record/record-routes.ts";
+import { FORKS_ROUTES, FORKS_SERVICE_ROUTES } from "./forks/forks-routes.ts";
 import { MERGE_ROUTES } from "./merge/merge-routes.ts";
+import { NETWORK_ROUTES } from "./network/network-routes.ts";
 import { PACKS_CONSUMERS, PACKS_OBJECT_ROUTES } from "./packs/jobs-table.ts";
 import { MERGE_QUEUE_ROUTES } from "./merge-queue/merge-queue-routes.ts";
 import { PROTECTION_ROUTES } from "./protection/protection-routes.ts";
@@ -26,6 +29,8 @@ import { REPO_ROUTES, REPO_SERVICE_ROUTES } from "./repo/repo-routes.ts";
 import { INBOX_ROUTES } from "./inbox/inbox-routes.ts";
 import { RUNNER_QUEUE_ROUTES } from "./runner-queue/runner-queue-routes.ts";
 import { TENANT_ROUTES } from "./tenant/tenant-routes.ts";
+import { WATCHES_ROUTES } from "./watches/watches-routes.ts";
+import { OVERLAP_ROUTES } from "./overlap/overlap-routes.ts";
 
 /** Each Domain's object routes, by the class that serves them. */
 const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
@@ -39,15 +44,20 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...MERGE_QUEUE_ROUTES,
     ...DECISIONS_ROUTES,
     ...RECORD_ROUTES,
+    ...PROVENANCE_ROUTES,
     ...CI_ROUTES,
     ...PACKS_OBJECT_ROUTES,
     ...PROTECTION_ROUTES,
     ...COMMITS_ROUTES,
     ...RELEASES_ROUTES,
+    ...WATCHES_ROUTES,
+    ...OVERLAP_ROUTES,
+    ...FORKS_ROUTES,
   ],
   TenantDomain: TENANT_ROUTES,
   InboxDomain: INBOX_ROUTES,
   RunnerQueueDomain: RUNNER_QUEUE_ROUTES,
+  NetworkDomain: NETWORK_ROUTES,
 };
 
 /** The Worker's service-scope routes (no Domain entered). */
@@ -57,6 +67,8 @@ const SERVICE_ROUTES: readonly Route[] = [
   ...RELEASES_SERVICE_ROUTES,
   ...GIT_SERVICE_ROUTES,
   ...CODE_SERVICE_ROUTES,
+  ...CI_SERVICE_ROUTES,
+  ...FORKS_SERVICE_ROUTES,
 ];
 
 /**
@@ -77,6 +89,9 @@ const ALARM_BUDGETS = {
   InboxDomain: 10,
 } as const satisfies Readonly<Record<string, number>>;
 
+/** The Beacon entrypoint's own invocation, on a miss: the directory's name lookup and RepoDomain's read. */
+const BEACON_SUBREQUESTS = 2;
+
 /** The queues the Worker consumes. */
 const CONSUMERS: readonly Consumer[] = [...PACKS_CONSUMERS];
 
@@ -90,11 +105,13 @@ function maxSubrequests(): number {
     ...SERVICE_ROUTES.map((r) => r.subrequests),
     ...CONSUMERS.map((c) => c.maxBatchSize * c.subrequestsPerMessage),
     ...Object.values(ALARM_BUDGETS),
+    BEACON_SUBREQUESTS,
   );
 }
 
 export {
   ALARM_BUDGETS,
+  BEACON_SUBREQUESTS,
   CONSUMERS,
   OBJECT_ROUTES,
   SERVICE_ROUTES,

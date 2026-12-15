@@ -2,8 +2,9 @@
 // Repo call, and what only api adds (401 before any Domain, 201, 204, 405). What each answers is
 // @githost/rest's, tested there.
 import { describe, expect, it } from "vitest";
-import { fakeWorld } from "./fakes.ts";
-import { call } from "./http.ts";
+import { dispatchSeal, fakeWorld } from "./fakes.ts";
+import { handleApiRequest } from "../src/service.ts";
+import { ORIGIN, call } from "./http.ts";
 
 const PIN = "/api/v3/repos/acceptance/pin";
 const SHA = "e".repeat(40);
@@ -86,5 +87,95 @@ describe("REST v3 CI and branch protection", () => {
         })
       ).status,
     ).toBe(405);
+  });
+});
+
+describe("the runner's job log", () => {
+  const path = "/api/runner/ci/dispatches/d-1/jobs/7/log";
+
+  it("streams on to repo's service on the dispatch's claims, for the repository they name", async () => {
+    const w = fakeWorld();
+    const seal = await dispatchSeal(501, "d-1");
+    const r = await call(w, "POST", path, {
+      auth: "Bearer " + seal,
+      headers: { "content-length": "4" },
+      raw: "log\n",
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ id: 7, log: "stored" });
+    expect(
+      w.sent.map((s) => [s.to, s.method, s.path, s.authorization]),
+    ).toEqual([
+      [
+        "repo-service",
+        "POST",
+        "/ci/501/dispatches/d-1/jobs/7/log",
+        "Bearer " + seal,
+      ],
+    ]);
+  });
+
+  it("refuses at api, before any call: no claims, another dispatch's, a person's seal, no length", async () => {
+    const w = fakeWorld();
+    const body = { headers: { "content-length": "1" }, raw: "x" };
+    expect((await call(w, "POST", path, body)).status).toBe(401);
+    const other = await dispatchSeal(501, "d-2");
+    expect(
+      (await call(w, "POST", path, { ...body, auth: "Bearer " + other }))
+        .status,
+    ).toBe(403);
+    expect(
+      (
+        await call(w, "POST", path, {
+          ...body,
+          auth: "Bearer " + w.accounts.person.token,
+        })
+      ).status,
+    ).toBe(401);
+    const seal = await dispatchSeal(501, "d-1");
+    expect(
+      (await call(w, "POST", path, { auth: "Bearer " + seal })).status,
+    ).toBe(411);
+    expect(
+      (await call(w, "GET", path, { auth: "Bearer " + seal })).status,
+    ).toBe(405);
+    expect(w.sent).toEqual([]);
+  });
+});
+
+describe("a job's log download", () => {
+  it("pipes RepoService's bytes with their length, on the caller's seal", async () => {
+    const w = fakeWorld();
+    const r = await handleApiRequest(
+      new Request(ORIGIN + "/api/v3/repos/acceptance/pin/actions/jobs/7/logs", {
+        headers: {
+          authorization: "Bearer " + w.accounts.person.token,
+          "cf-connecting-ip": "203.0.113.7",
+        },
+      }),
+      w.bindings,
+    );
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(r.headers.get("content-length")).toBe("6");
+    expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(r.headers.get("cache-control")).toBe("private, no-store");
+    expect(await r.text()).toBe("job 7\n");
+    const read = w.sent.filter((s) => s.to === "repo-service");
+    expect(read.map((s) => [s.method, s.path])).toEqual([
+      ["GET", "/ci/" + "501" + "/jobs/7/log"],
+    ]);
+    expect(read[0]?.authorization).toMatch(/^Bearer /);
+  });
+
+  it("is 404 for a job id that isn't one, or a repository that isn't, before RepoService", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    for (const path of [
+      "/api/v3/repos/acceptance/pin/actions/jobs/x/logs",
+      "/api/v3/repos/acceptance/nothing/actions/jobs/7/logs",
+    ])
+      expect((await call(w, "GET", path, { auth })).status).toBe(404);
+    expect(w.sent.filter((s) => s.to === "repo-service")).toEqual([]);
   });
 });

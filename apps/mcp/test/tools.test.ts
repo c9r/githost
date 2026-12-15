@@ -29,6 +29,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
   {
     repos: { limit: 30 },
     record: { repo: "mona/kiosk" },
+    project: { repo: "mona/kiosk", path: "web" },
     notifications: { reason: "watch", all: true },
     read_notification: { id: "7" },
     ack_delivery: { id: "d-1" },
@@ -37,6 +38,8 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     whoami: {},
     report_usage: { session: "0123456789abcdef0123", turns: [] },
     watches: {},
+    watch: { repo: "mona/kiosk", id: "agents", paths: ["**/AGENTS.md"] },
+    unwatch: { repo: "mona/kiosk", id: "agents" },
     issues: { repo: "mona/kiosk", assignee: "hubot", labels: ["bug"] },
     issue: { repo: "mona/kiosk", number: 7 },
     open_issue: { repo: "mona/kiosk", title: "Flaky", assignees: ["hubot"] },
@@ -69,6 +72,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     set_goal: { agent: "scout", goal: null },
     stop_agent: { agent: "scout" },
     renew_agent: { agent: "scout" },
+    retire_agent: { agent: "scout" },
     transcript: { agent: "scout" },
     budget: { agent: "scout" },
     fund: { agent: "scout", amount_usd: 2 },
@@ -153,7 +157,9 @@ const PULL: Pulls.Stored = {
   deletions: 1,
   changedFiles: 1,
   reviewComments: 0,
+  revision: 1,
   sessions: null,
+  sessionsTotal: null,
 };
 
 /** What auth's Account answers scout's whoami: its row, a live session on issue 7, its budget. */
@@ -284,6 +290,8 @@ function accountAnswer(s: Sent): Answer {
     return { status: 200, body: { sessions: [SCOUT_SESSION], next: null } };
   if (s.path === "/session" && s.method === "DELETE")
     return { status: 204, body: null };
+  if (s.path === "/retire" && s.method === "POST")
+    return { status: 202, body: null };
   if (s.path === "/session" || s.path === "/session/goal")
     return {
       status: s.method === "POST" ? 201 : 200,
@@ -448,6 +456,36 @@ const RECORD = {
   projectsTotal: 1,
   projectActivity: [],
   activityMore: false,
+  decisions: {
+    open: [
+      {
+        path: "decisions/width.md",
+        project: "",
+        kind: "decision",
+        number: null,
+        id: null,
+        issue: null,
+        title: "Header width",
+        front: { for: "@mona", options: ["wrap", "clip"] },
+        state: null,
+        branch: null,
+        diverged: false,
+        added: {
+          sha: HEAD,
+          at: RECORD_COMMIT.at,
+          author: RECORD_COMMIT.author,
+        },
+        changed: null,
+        edited: false,
+        decision: { oid: null, decided: null, known: true, feedback: null },
+      },
+    ],
+    openTotal: 1,
+    forYou: [],
+    decided: [],
+    decidedMore: false,
+  },
+  issues: { forYou: [], forYouMore: false },
 };
 
 function repoAnswer(s: Sent): Answer {
@@ -552,6 +590,7 @@ function repoAnswer(s: Sent): Answer {
         timeline: {
           total: 1,
           head: [{ kind: "comment", comment: COMMENT }],
+          headNext: null,
           middle: null,
           tailFrom: 1,
           tail: [],
@@ -568,6 +607,23 @@ function repoAnswer(s: Sent): Answer {
   if (s.path === "/issues")
     return { status: 201, body: { ...ISSUE, number: 8 } };
   if (s.path === "/issues/7") return { status: 200, body: ISSUE };
+  if (s.path === "/watches/agents")
+    return s.method === "DELETE"
+      ? { status: 204, body: null }
+      : {
+          status: 201,
+          body: {
+            watch: {
+              accountId: PERSON.id,
+              watchId: "agents",
+              ref: null,
+              paths: at(s.body, "paths"),
+              createdAt: 0,
+              updatedAt: 0,
+            },
+            created: true,
+          },
+        };
   return { status: 404, body: { type: "not-found", message: "Not Found" } };
 }
 
@@ -703,7 +759,7 @@ describe("each tool", () => {
     expect(w.repoCalls()).toHaveLength(1);
   });
 
-  it("notifications reads the caller's own Inbox, 50 a page, filtered by reason", async () => {
+  it("notifications reads the caller's own Inbox, 50 a page, filtered by reason, on by cursor", async () => {
     const w = fakeWorld({ inbox: answerFor });
     const r = await callTool(w, w.accounts.person.token, "notifications", {
       reason: "watch",
@@ -714,13 +770,19 @@ describe("each tool", () => {
     ]);
     expect(at(r.body, "result", "structuredContent")).toEqual({
       threads: [{ threadId: 1, reason: "watch" }],
-      next: true,
+      next: "n",
     });
+    // `next` reads on, a smaller page if asked.
+    await callTool(w, w.accounts.person.token, "notifications", {
+      cursor: "n",
+      limit: 10,
+    });
+    expect(w.repoCalls().at(-1)?.path).toBe("/threads?cursor=n&limit=10");
     const later = await callTool(w, w.accounts.person.token, "notifications", {
       page: 2,
     });
     expect(at(later.body, "result", "isError")).toBe(true);
-    expect(w.repoCalls()).toHaveLength(1);
+    expect(w.repoCalls()).toHaveLength(2);
   });
 
   it("read_notification marks one thread read, and refuses an id that isn't one", async () => {
@@ -860,6 +922,55 @@ describe("the issue tools", () => {
     });
     expect(at(bad.body, "result", "isError")).toBe(true);
     expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
+  });
+});
+
+describe("the watch tools", () => {
+  it("watch puts the caller's watch in the repository's Repo object; unwatch removes it", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "watch", {
+      repo: "mona/kiosk",
+      id: "agents",
+      paths: ["**/AGENTS.md"],
+      ref: "dev",
+    });
+    const sent = w.repoCalls().filter((s) => s.to === "repo");
+    expect(sent.map((s) => [s.method, s.path])).toEqual([
+      ["PUT", "/watches/agents"],
+    ]);
+    expect(sent[0]?.body).toEqual({ ref: "dev", paths: ["**/AGENTS.md"] });
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      id: "agents",
+      paths: ["**/AGENTS.md"],
+      ref: null,
+      branch: null,
+      created: true,
+    });
+    const u = fakeWorld({ repo: repoAnswer });
+    const gone = await callTool(u, u.accounts.agent.token, "unwatch", {
+      repo: "mona/kiosk",
+      id: "agents",
+    });
+    expect(at(gone.body, "result", "structuredContent")).toEqual({
+      removed: "agents",
+    });
+    expect(
+      u
+        .repoCalls()
+        .filter((s) => s.to === "repo")
+        .map((s) => s.method),
+    ).toEqual(["DELETE"]);
+  });
+
+  it("refuses a watch without paths before any call", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "watch", {
+      repo: "mona/kiosk",
+      id: "agents",
+      paths: [],
+    });
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(w.repoCalls()).toEqual([]);
   });
 });
 
@@ -1053,6 +1164,32 @@ describe("the merge tools", () => {
     expect(w.repoCalls().length).toBeLessThanOrEqual(tool?.bound ?? 0);
   });
 
+  it("project reads one project's page without the root's branches, and needs a path", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "project", {
+      repo: "mona/kiosk",
+      path: "/web/",
+    });
+    const page = at(r.body, "result", "structuredContent");
+    expect(page).toMatchObject({ pending: false, activity_more: false });
+    expect(at(page, "branches")).toBeUndefined();
+    expect(
+      w
+        .repoCalls()
+        .filter((c) => c.to === "repo")
+        .map((c) => c.method + " " + c.path),
+    ).toEqual(["GET /record?project=web"]);
+    const root = await callTool(w, w.accounts.agent.token, "project", {
+      repo: "mona/kiosk",
+      path: "",
+    });
+    expect(at(root.body, "result", "isError")).toBeUndefined();
+    const none = await callTool(w, w.accounts.agent.token, "project", {
+      repo: "mona/kiosk",
+    });
+    expect(at(none.body, "result", "isError")).toBe(true);
+  });
+
   it("record reads the page in one Repo call, names its authors, and keeps the top when brief", async () => {
     const w = fakeWorld({ repo: repoAnswer });
     const r = await callTool(w, w.accounts.agent.token, "record", {
@@ -1078,6 +1215,23 @@ describe("the merge tools", () => {
       ],
       activity: [{ sha: HEAD, author: { login: "mona" }, project: "web" }],
       activity_more: false,
+      decisions: {
+        open: [
+          {
+            path: "decisions/width.md",
+            options: ["wrap", "clip"],
+            for: ["@mona"],
+            decided: null,
+            decided_by: null,
+            known: true,
+            asked_by: { login: "mona", name: "Mona", pushed_by: null },
+            feedback: null,
+          },
+        ],
+        open_total: 1,
+        decided_more: false,
+      },
+      issues: { for_you: [], for_you_more: false },
     });
     expect(
       w
@@ -1218,6 +1372,28 @@ describe("the supervisor tools", () => {
     expect(w.repoCalls().filter((c) => c.path === "/session/goal")).toEqual([]);
   });
 
+  it("retire_agent retires the report at its own Account, and names nobody it can't find", async () => {
+    const w = fakeWorld({ account: accountAnswer });
+    const token = w.accounts.person.token;
+    const r = await callTool(w, token, "retire_agent", { agent: "scout" });
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      agent: "mona/scout",
+      retired: true,
+    });
+    expect(
+      w
+        .repoCalls()
+        .filter((c) => c.to === "account")
+        .map((c) => [c.method, c.path, c.body]),
+    ).toEqual([["POST", "/retire", { reason: null }]]);
+    const none = fakeWorld({ account: accountAnswer });
+    const missing = await callTool(none, token, "retire_agent", {
+      agent: "mona/nobody",
+    });
+    expect(at(missing.body, "result", "isError")).toBe(true);
+    expect(none.repoCalls().filter((c) => c.to === "account")).toEqual([]);
+  });
+
   it("transcript reads the newest session's page from the offset", async () => {
     const w = fakeWorld({ account: accountAnswer });
     const r = await callTool(w, w.accounts.person.token, "transcript", {
@@ -1237,7 +1413,7 @@ describe("the supervisor tools", () => {
         .map((c) => c.path),
     ).toEqual([
       "/session/list?limit=1",
-      "/transcripts/" + SCOUT_SESSION.id + "?from=0",
+      "/transcripts/" + SCOUT_SESSION.id + "?from=0&limit=40000",
     ]);
   });
 

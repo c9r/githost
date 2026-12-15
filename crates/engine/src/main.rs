@@ -59,6 +59,8 @@ mod record;
 mod config;
 mod mirror;
 mod reclaim;
+#[cfg(test)]
+mod maintenance_bench;
 
 use gix::ObjectId;
 use gix::objs::{Exists, Find, FindExt, Kind};
@@ -80,8 +82,23 @@ struct Cfg {
     /// This request's read grants (`x-githost-egress-grants`, or a JSON body's `egress_grants`):
     /// one per other storage prefix it may read, sent back on each read as `x-githost-grant`.
     grants: Arc<HashMap<String, String>>,
-    /// Serializes cache fills so two requests don't download the same pack.
-    fill: Arc<Mutex<()>>,
+    /// One lock per pack key being filled into the cache (`fill_lock`): two requests that need the
+    /// same key download it once, and fills of different keys never wait on each other. A
+    /// process-wide lock here made every fetch, push and repack wait behind one rewrite's
+    /// minutes-long fill.
+    fill: Arc<Fills>,
+}
+
+/// The fill locks by marker path; an entry no fill holds is dropped as others are added.
+#[derive(Default)]
+pub(crate) struct Fills(Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>);
+
+/// The fill lock of one repository's pack key.
+pub(crate) fn fill_lock(cfg: &Cfg, repo: &str, key: &str) -> Arc<Mutex<()>> {
+    let mut m = cfg.fill.0.lock().unwrap_or_else(|e| e.into_inner());
+    // Held only by this map: no fill of that key is running or waiting.
+    m.retain(|_, l| Arc::strong_count(l) > 1);
+    m.entry(marker(cfg, repo, key)).or_default().clone()
 }
 
 /// The request's grants with a JSON body's `egress_grants` added (the gateway sends them there when
@@ -326,7 +343,9 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             return respond_json(req, 400, &serde_json::json!({"error": e.to_string()}));
         }
         let cfg = &body_grants(cfg, &body);
-        return respond_api(req, code::handle(cfg, &action, &body));
+        // The class's object limit (EngineDomain's withLimit): what bounds a merge's carried pack.
+        let max_objects = header(&req, "x-githost-max-objects").and_then(|v| v.parse().ok());
+        return respond_api(req, code::handle(cfg, &action, &body, max_objects));
     }
     let (repo, action) = match parts.as_slice() {
         ["repos", repo, action] if valid_repo(repo) => (repo.to_string(), action.to_string()),
@@ -522,7 +541,8 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
         },
         "rewrite" => match reclaim::rewrite(cfg, &repo, &body) {
-            Ok(v) => respond_json(req, 200, &v),
+            Ok(Some(v)) => respond_json(req, 200, &v),
+            Ok(None) => respond_json(req, 202, &serde_json::json!({"running": true})),
             Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
         },
         "repack" => match repack(cfg, &repo, &body) {
@@ -664,21 +684,6 @@ fn index_in(pack_dir: &Path, reader: &mut dyn std::io::BufRead) -> Res<gix_pack:
 fn fetch_and_index(cfg: &Cfg, repo: &str, key: &str) -> Res<gix_pack::bundle::write::Outcome> {
     let resp = internal_get(cfg, &format!("{}/internal/packs/{}", cfg.gateway, key), key).call()?;
     index_into(cfg, repo, &mut BufReader::with_capacity(1 << 20, resp.into_body().into_reader()))
-}
-
-/// Index the pack `write` produces into `pack_dir` as it is written, through a pipe to the
-/// indexer on another thread: no copy of the pack but the one the indexer writes.
-fn index_streamed(pack_dir: &Path, write: impl FnOnce(&mut dyn Write) -> Res<()>) -> Res<gix_pack::bundle::write::Outcome> {
-    let (reader, writer) = std::io::pipe()?;
-    let dir = pack_dir.to_path_buf();
-    let indexer = std::thread::spawn(move || index_in(&dir, &mut BufReader::with_capacity(1 << 20, reader)).map_err(|e| e.to_string()));
-    let mut out = std::io::BufWriter::with_capacity(1 << 20, writer);
-    let wrote = write(&mut out).and_then(|()| Ok(out.flush()?));
-    // Closing the pipe ends the indexer's input: on a failed write it fails on a short pack.
-    drop(out);
-    let indexed = indexer.join().map_err(|_| "repack: the indexer panicked")?;
-    wrote?;
-    Ok(indexed?)
 }
 
 /// Most bytes one request to the gateway carries (a single put, or one multipart part). Must
@@ -1011,12 +1016,37 @@ pub(crate) fn listed_index(cfg: &Cfg, repo: &str, key: &str) -> Res<(String, gix
 /// the swap names it, and its pushed-away objects must not come back into the cache, which serves
 /// every pack on disk. Such a request may then miss an object the rewrite kept, and fails.
 fn ensure_packs(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Using> {
+    ensure_packs_counted(cfg, repo, keys, &mut Filled::default())
+}
+
+/// What one ensure_packs did: time waiting on fill locks, and the packs it fetched from R2 (one
+/// streamed get each), with their time. Repack and rewrite log it beside their own work.
+#[derive(Default)]
+pub(crate) struct Filled {
+    pub(crate) waited: std::time::Duration,
+    pub(crate) fetched: usize,
+    pub(crate) fetching: std::time::Duration,
+}
+
+impl std::fmt::Display for Filled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "fill: {:?} waiting, {} packs fetched in {:?}", self.waited, self.fetched, self.fetching)
+    }
+}
+
+pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], filled: &mut Filled) -> Res<Using> {
     let using = Using::new(cfg, repo);
     if keys.iter().all(|k| marker(cfg, repo, k).exists()) {
         return Ok(using);
     }
-    let _g = cfg.fill.lock().unwrap_or_else(|e| e.into_inner());
     for k in keys {
+        if marker(cfg, repo, k).exists() || reclaim::tombstone(cfg, repo, k).exists() {
+            continue;
+        }
+        let lock = fill_lock(cfg, repo, k);
+        let wait = std::time::Instant::now();
+        let _g = lock.lock().unwrap_or_else(|e| e.into_inner());
+        filled.waited += wait.elapsed();
         if marker(cfg, repo, k).exists() || reclaim::tombstone(cfg, repo, k).exists() {
             continue;
         }
@@ -1024,8 +1054,21 @@ fn ensure_packs(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Using> {
             continue;
         }
         if !forks::link_from_owner(cfg, repo, k)? {
+            let at = std::time::Instant::now();
             let o = fetch_and_index(cfg, repo, k)?;
             record(cfg, repo, k, &o)?;
+            filled.fetched += 1;
+            filled.fetching += at.elapsed();
+        }
+        // A forget that ran while this filled (reclaim.rs) found the key's lock held and left its
+        // copy to this fill: the tombstone it wrote first is seen here, and the copy goes.
+        if reclaim::tombstone(cfg, repo, k).exists() {
+            let m = marker(cfg, repo, k);
+            if let Some(n) = std::fs::read_to_string(&m).ok().map(|n| n.trim().to_owned())
+                && unmark(cfg, repo, &m, &n)
+            {
+                retire_pack(cfg, repo, &n);
+            }
         }
     }
     Ok(using)
@@ -1147,9 +1190,9 @@ struct TooManyCommands {
 impl std::fmt::Display for TooManyCommands {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.commands {
-            write!(f, "too many ref updates: over {MAX_REF_UPDATES} in one push (githost's limit, docs/using/repositories.md); push fewer refs at a time")
+            write!(f, "this host accepts at most {MAX_REF_UPDATES} ref updates in one push")
         } else {
-            write!(f, "command list too long: over {} KiB of ref updates; push fewer refs at a time", MAX_COMMANDS >> 10)
+            write!(f, "this host accepts at most {} KiB of ref update commands in one push", MAX_COMMANDS >> 10)
         }
     }
 }
@@ -2115,7 +2158,8 @@ fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>
         counts.retain(|c| seen.insert(c.id));
     }
 
-    write_counts(db, counts, out)
+    write_counts(db, counts, out, &mut Written::default(), None)?;
+    Ok(())
 }
 
 fn blob_size(db: &gix::odb::Handle, id: &ObjectId) -> Res<u64> {
@@ -2123,8 +2167,21 @@ fn blob_size(db: &gix::odb::Handle, id: &ObjectId) -> Res<u64> {
     Ok(db.try_header(id)?.ok_or("missing object")?.size)
 }
 
+/// How write_counts wrote its entries: copied as stored (whole objects, and deltas on a base in the
+/// pack), and decoded and written whole (a delta whose base isn't in it; a loose object).
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Written {
+    pub(crate) copied: usize,
+    pub(crate) deltas: usize,
+    pub(crate) whole: usize,
+}
+
 /// Write counted objects as a pack: entries and deltas copied from the stored packs, a delta
-/// whose base isn't in the set sent as its base object (never thin).
+/// whose base isn't in the set sent as its base object (never thin). A ref-delta (what git writes
+/// for a peer that didn't ask for ofs-delta: an imported pack or bundle) is copied as a delta too
+/// when its base is written before it; gix copies only ofs-deltas, and repacking each such entry
+/// whole made an imported repository's packs grow by a quarter and its repacks three times
+/// slower.
 ///
 /// One entry at a time, in this thread, each made just before it's written: an entry carries its
 /// object's compressed bytes, so memory holds about the largest object, whatever the pack's size
@@ -2134,8 +2191,14 @@ fn blob_size(db: &gix::odb::Handle, id: &ObjectId) -> Res<u64> {
 /// with finished chunks held in order behind a slow one. A clone of a 1 GiB repository peaked at
 /// 330 MiB of heap single-threaded and over 600 MiB on ten threads, and the process keeps its
 /// high-water mark, so thirty agents fetching at once held 7.2 GB.
-fn write_counts(db: &gix::odb::Handle, mut counts: Vec<gix_pack::data::output::Count>, out: &mut dyn Write) -> Res<()> {
-    use gix_pack::data::output::{Count, Entry, count::PackLocation};
+fn write_counts(
+    db: &gix::odb::Handle,
+    mut counts: Vec<gix_pack::data::output::Count>,
+    out: &mut dyn Write,
+    written: &mut Written,
+    mut index: Option<&mut Vec<Indexed>>,
+) -> Res<ObjectId> {
+    use gix_pack::data::output::{Count, Entry, count::PackLocation, entry::Kind as EntryKind};
     let mut buf = Vec::new();
     for c in &mut counts {
         if let PackLocation::NotLookedUp = c.entry_pack_location {
@@ -2159,7 +2222,9 @@ fn write_counts(db: &gix::odb::Handle, mut counts: Vec<gix_pack::data::output::C
         }
     }
     let num = counts.len() as u32;
-    let entry = |i: usize, buf: &mut Vec<u8>| -> gix::error::Result<Entry> {
+    // Each id's place in the pack, for ref-deltas' bases: made at the first one, never otherwise.
+    let mut index_of: Option<HashMap<ObjectId, usize>> = None;
+    let mut entry = |i: usize, buf: &mut Vec<u8>, written: &mut Written| -> gix::error::Result<Entry> {
         let c = &counts[i];
         if let PackLocation::LookedUp(Some(l)) = &c.entry_pack_location
             && let Some(found) = gix_pack::Find::entry_by_location(db, l)
@@ -2168,22 +2233,133 @@ fn write_counts(db: &gix::odb::Handle, mut counts: Vec<gix_pack::data::output::C
             let range = ranges[at].1.clone();
             let no_thin: Option<fn(u32, u64) -> gix::error::Result<Option<ObjectId>>> = None;
             if let Some(e) = Entry::from_pack_entry(found, c, &counts[range.clone()], range.start, no_thin, gix_pack::data::Version::V2) {
+                match e.as_ref().map(|e| &e.kind) {
+                    Ok(EntryKind::DeltaRef { .. }) => written.deltas += 1,
+                    _ => written.copied += 1,
+                }
                 return e;
             }
+            // A ref-delta: its stored bytes are a delta on `base_id`, whichever pack held that.
+            if let Some(found) = gix_pack::Find::entry_by_location(db, l)
+                && found.version == gix_pack::data::Version::V2
+                && let Ok(header) = gix_pack::data::Entry::from_bytes(&found.data, 0, c.id.kind())
+                && let gix_pack::data::entry::Header::RefDelta { base_id } = header.header
+            {
+                let places = index_of.get_or_insert_with(|| counts.iter().enumerate().map(|(j, c)| (c.id, j)).collect());
+                if let Some(&base) = places.get(&base_id)
+                    && base < i
+                {
+                    written.deltas += 1;
+                    let mut data = found.data;
+                    data.drain(..header.data_offset as usize);
+                    return Ok(Entry {
+                        id: c.id,
+                        kind: EntryKind::DeltaRef { object_index: base },
+                        decompressed_size: header.decompressed_size as usize,
+                        compressed_data: data,
+                    });
+                }
+            }
         }
-        // Not copyable as stored (a loose object, another pack version): decoded and sent whole.
+        // Not copyable as stored (a loose object, another pack version, a delta whose base isn't
+        // written before it): decoded and sent whole.
+        written.whole += 1;
         match gix_pack::Find::try_find(db, &c.id, buf)? {
             Some((obj, _)) => Entry::from_data(c, &obj, gix::zlib::Compression::DEFAULT),
             None => Ok(Entry::invalid()),
         }
     };
-    let entries = (0..counts.len()).map(|i| entry(i, &mut buf).map(|e| vec![e]));
-    let mut writer =
-        gix_pack::data::output::bytes::FromEntriesIter::new(entries, out, num, gix_pack::data::Version::V2, gix::hash::Kind::Sha1);
-    for r in &mut writer {
-        r?;
+    // The pack's bytes, as gix's FromEntriesIter writes them, but here, so that each entry's place
+    // and checksum are known as it goes: the index is written from them (write_idx), not by
+    // decoding the pack again.
+    let mut sha = gix::hash::hasher(gix::hash::Kind::Sha1);
+    let head = gix_pack::data::header::encode(gix_pack::data::Version::V2, num);
+    out.write_all(&head)?;
+    sha.update(&head);
+    let mut at = head.len() as u64;
+    let mut offsets = Vec::with_capacity(counts.len());
+    let mut header_bytes = Vec::with_capacity(32);
+    for i in 0..counts.len() {
+        let e = entry(i, &mut buf, written)?;
+        if e.is_invalid() {
+            return Err(format!("missing object {}", counts[i].id).into());
+        }
+        offsets.push(at);
+        let header = e.to_entry_header(gix_pack::data::Version::V2, |base| at - offsets[base]);
+        header_bytes.clear();
+        header.write_to(e.decompressed_size as u64, &mut header_bytes)?;
+        for part in [&header_bytes[..], &e.compressed_data[..]] {
+            out.write_all(part)?;
+            sha.update(part);
+        }
+        if let Some(index) = index.as_deref_mut() {
+            let mut crc = crc32fast::Hasher::new();
+            crc.update(&header_bytes);
+            crc.update(&e.compressed_data);
+            index.push(Indexed { id: e.id, crc32: crc.finalize(), offset: at });
+        }
+        at += (header_bytes.len() + e.compressed_data.len()) as u64;
     }
-    Ok(())
+    let checksum = sha.try_finalize()?;
+    out.write_all(checksum.as_slice())?;
+    out.flush()?;
+    Ok(checksum)
+}
+
+/// One pack entry as its index lists it.
+pub(crate) struct Indexed {
+    id: ObjectId,
+    crc32: u32,
+    offset: u64,
+}
+
+/// Write a version 2 pack index of `entries` (git's `Documentation/gitformat-pack.txt`): the
+/// fan-out of first bytes, the sorted ids, their CRC32s, their offsets (past 2^31 through the
+/// table of 64-bit ones), then the pack's checksum and the index's own. The same bytes as `git
+/// index-pack` writes for the pack. → the index's checksum.
+fn write_idx(out: &mut dyn Write, entries: &mut [Indexed], pack: &ObjectId) -> Res<ObjectId> {
+    entries.sort_unstable_by_key(|e| e.id);
+    let mut sha = gix::hash::hasher(gix::hash::Kind::Sha1);
+    let mut put = |out: &mut dyn Write, bytes: &[u8]| -> std::io::Result<()> {
+        sha.update(bytes);
+        out.write_all(bytes)
+    };
+    put(out, b"\xfftOc")?;
+    put(out, &2u32.to_be_bytes())?;
+    let mut fanout = [0u32; 256];
+    for e in entries.iter() {
+        fanout[usize::from(e.id.first_byte())] += 1;
+    }
+    let mut total = 0;
+    for n in fanout {
+        total += n;
+        put(out, &total.to_be_bytes())?;
+    }
+    for e in entries.iter() {
+        put(out, e.id.as_slice())?;
+    }
+    for e in entries.iter() {
+        put(out, &e.crc32.to_be_bytes())?;
+    }
+    let mut large = Vec::new();
+    for e in entries.iter() {
+        let small = match u32::try_from(e.offset) {
+            Ok(o) if o < 1 << 31 => o,
+            _ => {
+                large.push(e.offset);
+                u32::try_from(large.len() - 1)? | 1 << 31
+            }
+        };
+        put(out, &small.to_be_bytes())?;
+    }
+    for o in large {
+        put(out, &o.to_be_bytes())?;
+    }
+    put(out, pack.as_slice())?;
+    let checksum = sha.try_finalize()?;
+    out.write_all(checksum.as_slice())?;
+    out.flush()?;
+    Ok(checksum)
 }
 
 /// A plain pack: everything reachable from `wants` that isn't reachable from `common`.
@@ -2285,7 +2461,9 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
         return Err("invalid repack request".into());
     }
     let t = std::time::Instant::now();
-    let _using = ensure_packs(cfg, repo, &r.packs)?;
+    let mut filled = Filled::default();
+    let _using = ensure_packs_counted(cfg, repo, &r.packs, &mut filled)?;
+    let work = std::time::Instant::now();
     let pack_dir = objects_dir(cfg, repo).join("pack");
     // The merge cap (LANDING #124): the gateway's plan never merges more than it, so this
     // refuses only a misconfiguration (the gateway's cap above the engine's), before any work.
@@ -2311,24 +2489,66 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
         drop_merged(cfg, repo, &r, None);
         return Ok(serde_json::json!({"key": r.key, "objects": 0, "bytes": 0}));
     }
+    let selected = work.elapsed();
     let db = odb(cfg, repo)?;
+    let at = std::time::Instant::now();
     let counts = count(&db, ids.into_iter().collect(), AsIs)?;
-    let (o, bytes) = store_counts(cfg, repo, &r.key, &db, counts)?;
+    let counted = at.elapsed();
+    let (o, bytes, stored) = store_counts(cfg, repo, &r.key, &db, counts)?;
     let new_name = o.index.data_hash.to_string();
     let freed = drop_merged(cfg, repo, &r, Some(&new_name));
-    eprintln!("repack {repo}: {} packs into {} objects, {bytes} bytes, in {:?}; {freed} cache bytes freed", r.merge.len(), o.index.num_objects, t.elapsed());
+    eprintln!(
+        "repack {repo}: {} packs into {} objects, {bytes} bytes, in {:?} ({filled}; select {selected:?}, count {counted:?}, {stored}); {freed} cache bytes freed",
+        r.merge.len(),
+        o.index.num_objects,
+        t.elapsed()
+    );
     Ok(serde_json::json!({"key": r.key, "objects": o.index.num_objects, "bytes": bytes}))
 }
 
 /// Write the pack of `counts` into the cache, store it in R2 under `key`, and mark it cached:
 /// a repack's output and a rewritten pack (reclaim.rs) alike.
-/// The pack goes straight into the indexer, which writes the one copy on disk, so writing it
-/// needs room for it once (engine-size.ts sizes each class's disk by that). Stored before its
-/// marker (drop_merged's invariant); when the upload fails, the files are removed unless another
-/// key's marker names the same pack. → the index outcome and the pack's bytes.
-fn store_counts(cfg: &Cfg, repo: &str, key: &str, db: &gix::odb::Handle, counts: Vec<gix_pack::data::output::Count>) -> Res<(gix_pack::bundle::write::Outcome, u64)> {
+/// The pack is written once, into the cache, and its index from the entries as they were written
+/// (write_idx): every object came from an indexed pack or was encoded here from its id, so
+/// decoding the pack again to index it, which took about half a repack's time, would find nothing
+/// new. Writing it needs room for it once (engine-size.ts sizes each class's disk by that). The
+/// pack is in place before its index, so a request that lists the index finds the pack. Stored
+/// before its marker (drop_merged's invariant); when the upload fails, the files are removed
+/// unless another key's marker names the same pack. → the index outcome and the pack's bytes.
+fn store_counts(cfg: &Cfg, repo: &str, key: &str, db: &gix::odb::Handle, counts: Vec<gix_pack::data::output::Count>) -> Res<(gix_pack::bundle::write::Outcome, u64, Stored)> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let pack_dir = objects_dir(cfg, repo).join("pack");
-    let o = index_streamed(&pack_dir, |w| write_counts(db, counts, w))?;
+    std::fs::create_dir_all(&pack_dir)?;
+    let at = std::time::Instant::now();
+    let mut entries = Written::default();
+    let tmp = |ext: &str| pack_dir.join(format!("tmp-{}-{}.{ext}", std::process::id(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let (tmp_pack, tmp_idx) = (RemoveOnDrop(tmp("pack")), RemoveOnDrop(tmp("idx")));
+    let mut index = Vec::with_capacity(counts.len());
+    let mut file = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp_pack.0)?);
+    let data_hash = write_counts(db, counts, &mut file, &mut entries, Some(&mut index))?;
+    drop(file);
+    let mut file = std::io::BufWriter::new(std::fs::File::create(&tmp_idx.0)?);
+    let index_hash = write_idx(&mut file, &mut index, &data_hash)?;
+    drop(file);
+    let name = data_hash.to_string();
+    let (data_path, index_path) = (pack_dir.join(format!("pack-{name}.pack")), pack_dir.join(format!("pack-{name}.idx")));
+    std::fs::rename(&tmp_pack.0, &data_path)?;
+    std::fs::rename(&tmp_idx.0, &index_path)?;
+    let o = gix_pack::bundle::write::Outcome {
+        index: gix_pack::index::write::Outcome {
+            index_version: gix_pack::index::Version::V2,
+            index_hash,
+            data_hash,
+            num_objects: u32::try_from(index.len())?,
+        },
+        pack_version: gix_pack::data::Version::V2,
+        object_hash: gix::hash::Kind::Sha1,
+        index_path: Some(index_path),
+        data_path: Some(data_path),
+        keep_path: None,
+    };
+    let written = at.elapsed();
+    let at = std::time::Instant::now();
     let name = o.index.data_hash.to_string();
     let pack = pack_dir.join(format!("pack-{name}.pack"));
     let bytes = std::fs::metadata(&pack)?.len();
@@ -2341,7 +2561,21 @@ fn store_counts(cfg: &Cfg, repo: &str, key: &str, db: &gix::odb::Handle, counts:
         return Err(e);
     }
     record(cfg, repo, key, &o)?;
-    Ok((o, bytes))
+    Ok((o, bytes, Stored { written, uploaded: at.elapsed(), entries }))
+}
+
+/// A stored pack's time: written and indexed in the cache, then uploaded to R2.
+pub(crate) struct Stored {
+    written: std::time::Duration,
+    uploaded: std::time::Duration,
+    pub(crate) entries: Written,
+}
+
+impl std::fmt::Display for Stored {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let e = self.entries;
+        write!(f, "write and index {:?} ({} copied, {} as deltas, {} whole), upload {:?}", self.written, e.copied, e.deltas, e.whole, self.uploaded)
+    }
 }
 
 /// Drop the merged packs from this repository's cache once the repack output holds their
@@ -2547,31 +2781,53 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, not: Op
         return;
     }
 
-    // The pack goes to R2 (bounded bodies: a pack never crosses the Container boundary in a
-    // response); this response carries the protocol lines before it, and the pack's key and
-    // size in headers. The gateway streams the pack from R2 in side-band and deletes it. The
-    // pack streams to R2 in parts as it is written (`Upload`): no copy of it on disk, so
-    // concurrent clones cost the disk nothing and each holds at most one part in memory.
-    let key = format!("{repo}/fetch-{}.pack", unique_id());
-    let made = (|| -> Res<u64> {
-        let mut up = Upload::new(cfg, &format!("{}/internal/packs/{key}", cfg.gateway), &key);
-        write_pack(&db, &spec, shallow.as_ref(), &mut up)?;
-        up.finish()
-    })();
-    match made {
-        Ok(bytes) => {
-            let h = |n: &str, v: &str| tiny_http::Header::from_bytes(n, v).unwrap();
-            let res = tiny_http::Response::from_data(head)
-                .with_header(ctype)
-                .with_header(h("x-githost-pack-key", &key))
-                .with_header(h("x-githost-pack-bytes", &bytes.to_string()))
-                .with_header(h("x-githost-sideband", &max.to_string()));
-            req.respond(res).ok();
+    // The pack streams back in this response as it is written, after the protocol lines before it
+    // (`x-githost-pack-stream`: their length; the gateway frames the rest in side-band). Writing it
+    // to R2 first and answering only once it was all stored left git with no byte for as long as a
+    // large clone took to build: minutes, and a client that looked hung. The response is written
+    // here, chunk by chunk, so the protocol lines leave at once (tiny_http's own chunking holds
+    // 8 KiB before it sends any) and memory holds one 64 KiB chunk.
+    let head_len = head.len();
+    let mut socket = req.into_writer();
+    let started = write!(
+        socket,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-result\r\nx-githost-pack-stream: {head_len}\r\nx-githost-sideband: {max}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+    );
+    let mut out = std::io::BufWriter::with_capacity(1 << 16, Chunked(socket));
+    let sent = started
+        .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })
+        .and_then(|()| Ok(out.write_all(&head)?))
+        .and_then(|()| Ok(out.flush()?))
+        .and_then(|()| write_pack(&db, &spec, shallow.as_ref(), &mut out))
+        .and_then(|()| Ok(out.flush()?));
+    match sent {
+        // The last chunk: only a pack written whole ends the body, so a failure reads as one.
+        Ok(()) => {
+            if let Ok(mut c) = out.into_inner() {
+                c.0.write_all(b"0\r\n\r\n").and_then(|()| c.0.flush()).ok();
+            }
         }
-        Err(e) => {
-            eprintln!("engine: upload-pack: {e}");
-            fail(req, 500, e.to_string());
+        Err(e) => eprintln!("engine: upload-pack {repo}: {e}"),
+    }
+}
+
+/// HTTP/1.1 chunked transfer, each write one chunk, sent at once.
+struct Chunked<W: Write>(W);
+
+impl<W: Write> Write for Chunked<W> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        if b.is_empty() {
+            return Ok(0);
         }
+        write!(self.0, "{:x}\r\n", b.len())?;
+        self.0.write_all(b)?;
+        self.0.write_all(b"\r\n")?;
+        self.0.flush()?;
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
     }
 }
 
@@ -2636,7 +2892,7 @@ mod read_commands_tests {
         let e = read_commands(&mut &b[..]).unwrap_err();
         let t = e.downcast_ref::<TooManyCommands>().expect("TooManyCommands");
         assert_eq!(t.capabilities, ["report-status", "side-band-64k"]);
-        assert_eq!(e.to_string(), "too many ref updates: over 5000 in one push (githost's limit, docs/using/repositories.md); push fewer refs at a time");
+        assert_eq!(e.to_string(), "this host accepts at most 5000 ref updates in one push");
     }
 
     #[test]
@@ -2644,7 +2900,7 @@ mod read_commands_tests {
         // 4,000 commands with 200-byte names: under the count, over the bytes.
         let b = body(4_000, 200, &[]);
         let e = read_commands(&mut &b[..]).unwrap_err();
-        assert!(e.to_string().starts_with("command list too long: over 1024 KiB"), "{e}");
+        assert_eq!(e.to_string(), "this host accepts at most 1024 KiB of ref update commands in one push");
         assert!(!e.downcast_ref::<TooManyCommands>().unwrap().capabilities.is_empty());
     }
 }
@@ -2662,6 +2918,32 @@ mod drop_merged_tests {
         let m = marker(cfg, repo, key);
         std::fs::create_dir_all(m.parent().unwrap()).unwrap();
         std::fs::write(m, name).unwrap();
+    }
+
+    /// Fills lock one key each, and a forget never waits on a fill: the Repo DO holds every fetch
+    /// and push while its forget runs, and one process-wide fill lock held through a rewrite's
+    /// minutes-long fill stalled them all. Here the fill of `old` is in flight (its lock held, on
+    /// this thread: had anything waited on it, the test would hang).
+    #[test]
+    fn a_forget_never_waits_on_a_fill_and_fills_of_other_keys_never_wait() {
+        let data = std::env::temp_dir().join(format!("fill-locks-{}", std::process::id()));
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        put(&cfg, r, &k("kept"), "aaaa");
+        put(&cfg, r, &k("old"), "bbbb");
+        let filling = fill_lock(&cfg, r, &k("old"));
+        let held = filling.lock().unwrap();
+        assert!(Arc::ptr_eq(&filling, &fill_lock(&cfg, r, &k("old"))), "one lock per key");
+        let other = fill_lock(&cfg, r, &k("kept"));
+        assert!(other.try_lock().is_ok(), "another key's fill doesn't wait");
+        let forget = || reclaim::forget(&cfg, r, br#"{"keys": ["r/old.pack"], "packs": ["r/kept.pack"]}"#).unwrap();
+        assert_eq!(forget()["forgotten"], 0, "the copy being filled is left to its fill");
+        assert!(reclaim::tombstone(&cfg, r, &k("old")).exists(), "no later fill brings it back");
+        assert!(marker(&cfg, r, &k("old")).exists());
+        drop(held);
+        assert_eq!(forget()["forgotten"], 1, "with no fill running, the forget retires it");
+        assert!(!marker(&cfg, r, &k("old")).exists() && marker(&cfg, r, &k("kept")).exists());
+        std::fs::remove_dir_all(data).ok();
     }
 
     #[test]
@@ -3043,5 +3325,110 @@ mod framed_tests {
     fn an_empty_framed_head_names_no_packs() {
         let (h, _) = read_framed(&mut &framed(b"{}", b"")[..]).unwrap();
         assert!(h.packs.is_empty() && h.egress_grants.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod ref_delta_tests {
+    use super::*;
+
+    /// Run git in `dir` with `input` → its trimmed output.
+    fn git(dir: &Path, args: &[&str], input: &str) -> String {
+        let mut c = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t.invalid"])
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(c.stdin.as_mut().unwrap(), input.as_bytes()).unwrap();
+        let out = c.wait_with_output().unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    /// An imported pack holds ref-deltas (git writes them for a peer that didn't ask for ofs-delta),
+    /// and gix copies only ofs-deltas: each was decoded and written whole, so a repack of an
+    /// imported repository grew it by a quarter and took three times as long. Every delta whose
+    /// base is written first is now copied as a delta, from ref- and ofs-delta packs alike.
+    #[test]
+    fn a_repack_copies_ref_deltas_as_deltas_not_whole() {
+        let root = std::env::temp_dir().join(format!("ref-delta-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare"], "");
+        // One file, growing commit by commit: git deltas each version against another.
+        let mut text = String::new();
+        let mut tip = String::new();
+        for i in 0..24 {
+            for j in 0..40 {
+                text.push_str(&format!("line {j} of version {i}: the same words again and again\n"));
+            }
+            let blob = git(&src, &["hash-object", "-w", "--stdin"], &text);
+            let tree = git(&src, &["mktree"], &format!("100644 blob {blob}\tgrowing.txt\n"));
+            let parent: Vec<&str> = if tip.is_empty() { vec![] } else { vec!["-p", &tip] };
+            tip = git(&src, &[&["commit-tree", &tree, "-m", "v"][..], &parent[..]].concat(), "");
+        }
+        let (url, _) = crate::upload_tests::gateway();
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        for (name, flags) in [("ref", &[][..]), ("ofs", &["--delta-base-offset"][..])] {
+            let repo = format!("r-{name}");
+            let out = git(&src, &[&["pack-objects", "-q", "--revs"][..], flags, &["objects/pack/pack"][..]].concat(), &format!("{tip}\n"));
+            let pack = objects_dir(&cfg, &repo).join("pack");
+            std::fs::create_dir_all(&pack).unwrap();
+            for e in ["pack", "idx"] {
+                std::fs::rename(src.join(format!("objects/pack/pack-{out}.{e}")), pack.join(format!("pack-{out}.{e}"))).unwrap();
+            }
+            let key = format!("{repo}/p.pack");
+            let m = marker(&cfg, &repo, &key);
+            std::fs::create_dir_all(m.parent().unwrap()).unwrap();
+            std::fs::write(m, &out).unwrap();
+            let verify = git(&src, &["verify-pack", "-v", pack.join(format!("pack-{out}.idx")).to_str().unwrap()], "");
+            let stored_deltas = verify.lines().filter(|l| l.split_whitespace().count() == 7).count();
+            assert!(stored_deltas > 10, "{name}: git stored deltas ({stored_deltas})");
+            let in_bytes = std::fs::metadata(pack.join(format!("pack-{out}.pack"))).unwrap().len();
+
+            let db = odb(&cfg, &repo).unwrap();
+            let ids: Vec<ObjectId> = verify.lines().filter_map(|l| ObjectId::from_hex(l.split_whitespace().next()?.as_bytes()).ok()).collect();
+            let counts = count(&db, ids.clone(), gix_pack::data::output::count::objects::ObjectExpansion::AsIs).unwrap();
+            let (o, bytes, stored) = store_counts(&cfg, &repo, &format!("{repo}/out.pack"), &db, counts).unwrap();
+            assert_eq!(o.index.num_objects as usize, ids.len());
+            assert_eq!(
+                stored.entries,
+                Written { copied: ids.len() - stored_deltas, deltas: stored_deltas, whole: 0 },
+                "{name}: every delta copied as one"
+            );
+            assert!(bytes <= in_bytes + 64, "{name}: {bytes} bytes from {in_bytes}");
+            // The index written from the entries is git's, byte for byte.
+            let (written_idx, data) = (o.index_path.unwrap(), o.data_path.unwrap());
+            let theirs = root.join(format!("{name}-git.idx"));
+            git(&src, &["index-pack", "-o", theirs.to_str().unwrap(), data.to_str().unwrap()], "");
+            assert!(std::fs::read(&written_idx).unwrap() == std::fs::read(&theirs).unwrap(), "{name}: the index differs from git index-pack's");
+            assert!(!std::fs::read_dir(&pack).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("tmp-")), "{name}: no temporary files left");
+        }
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// Offsets past 2^31 go through the index's table of 64-bit offsets, which only a pack over
+    /// 2 GiB reaches: gix reads back each entry's offset and CRC as written.
+    #[test]
+    fn an_index_holds_offsets_past_two_gibibytes() {
+        let at = |n: u64| ObjectId::from_hex(format!("{n:040x}").as_bytes()).unwrap();
+        let offsets = [12, (1 << 31) - 1, 1 << 31, 5 << 32, 77];
+        let mut entries: Vec<Indexed> = offsets.iter().enumerate().map(|(i, &offset)| Indexed { id: at(9 - i as u64), crc32: i as u32 * 7, offset }).collect();
+        let path = std::env::temp_dir().join(format!("large-offsets-{}.idx", std::process::id()));
+        let _cleanup = RemoveOnDrop(path.clone());
+        let pack = at(0xabc);
+        let checksum = write_idx(&mut std::fs::File::create(&path).unwrap(), &mut entries, &pack).unwrap();
+        let idx = gix_pack::index::File::at(&path, gix::hash::Kind::Sha1).unwrap();
+        assert_eq!((idx.num_objects(), idx.index_checksum(), idx.pack_checksum()), (5, checksum, pack));
+        idx.verify_checksum(&mut gix::progress::Discard, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+        for (i, &offset) in offsets.iter().enumerate() {
+            let e = idx.lookup(at(9 - i as u64)).unwrap();
+            assert_eq!((idx.pack_offset_at_index(e), idx.crc32_at_index(e)), (offset, Some(i as u32 * 7)));
+        }
     }
 }

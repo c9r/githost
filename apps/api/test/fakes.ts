@@ -24,6 +24,7 @@ import {
   TEST_PRINCIPAL_KEYS,
   TEST_PRINCIPAL_PUBLIC_KEYS,
   TEST_SERVICE_PUBLIC_KEYS,
+  testServiceKeys,
 } from "../../../packages/lib/test/fixtures/keys.ts";
 import type { Bindings, Limiter } from "../src/cloudflare.ts";
 
@@ -43,6 +44,8 @@ interface Sent {
 interface Answer {
   readonly status: number;
   readonly body: unknown;
+  /** A raw text answer in place of JSON, with its Content-Length (a streamed read's). */
+  readonly text?: string | undefined;
 }
 
 interface FakeInit {
@@ -60,6 +63,14 @@ function headerOf(headers: unknown, name: string): string | null {
 }
 
 function respond(answer: Answer): Response {
+  if (answer.text !== undefined)
+    return new Response(answer.text, {
+      status: answer.status,
+      headers: {
+        "Content-Type": "text/plain",
+        "Content-Length": String(new TextEncoder().encode(answer.text).length),
+      },
+    });
   return new Response(
     answer.body === null ? null : JSON.stringify(answer.body),
     { status: answer.status, headers: { "Content-Type": "application/json" } },
@@ -223,6 +234,20 @@ function newAccounts(): Readonly<Record<AccountName, FakeAccount>> {
 let sealsSigned = 0;
 
 /** A principal seal as auth signs it, for `aud`. */
+/** A CI dispatch's claims, as repo mints them for its runner (aud api and repo). */
+async function dispatchSeal(repoId: number, dispatch: string): Promise<string> {
+  const key = await importSigningKey(testServiceKeys("repo"), {
+    iss: "repo",
+    ring: "service",
+  });
+  return await signClaims(key, {
+    sub: { kind: "dispatch", repoId, dispatch },
+    aud: ["api", "repo"],
+    exp: Date.now() + 60_000,
+    rid: "test-" + String(++sealsSigned),
+  });
+}
+
 async function sealFor(
   principal: Principal,
   aud: readonly IssuerName[],
@@ -461,6 +486,39 @@ const NEW_REPO_ID = 601;
 
 /** repo's `POST /repos`: S(api, acceptance) for the acceptance org; `taken` 422, `deleted` 409. */
 async function fakeRepoService(s: Sent): Promise<Answer> {
+  // A job's log, on its dispatch's claims as repo opens them: the job, its log stored.
+  const log = /^\/ci\/(\d+)\/dispatches\/([^/]+)\/jobs\/(\d+)\/log$/.exec(
+    s.path,
+  );
+  // A job's whole log, read on the caller's seal (the fake's every job has one).
+  const read = /^\/ci\/(\d+)\/jobs\/(\d+)\/log$/.exec(s.path);
+  if (s.method === "GET" && read !== null)
+    return { status: 200, body: null, text: "job " + String(read[2]) + "\n" };
+  if (s.method === "POST" && log !== null) {
+    const claims = (await openAt(s.authorization, "repo"))?.claims;
+    if (
+      claims?.kind !== "dispatch" ||
+      claims.repoId !== Number(log[1]) ||
+      claims.dispatch !== decodeURIComponent(log[2] ?? "")
+    )
+      return { status: 403, body: { message: "not this dispatch's job" } };
+    return { status: 200, body: { id: Number(log[3]), log: "stored" } };
+  }
+  // A fork, on S(api, create) on the caller's seal: the new repository (the fake's pin).
+  if (s.method === "POST" && s.path === "/forks") {
+    const creating = await claimsOr(s, "repo", CREATE);
+    if (isAnswer(creating)) return creating;
+    return {
+      status: 202,
+      body: {
+        repoId: 501,
+        name: field(s.body, "name"),
+        owner: field(s.body, "owner"),
+        parentId: 501,
+        networkId: 501,
+      },
+    };
+  }
   if (s.method !== "POST" || s.path !== "/repos")
     return { status: 404, body: { message: "Not Found" } };
   // A front's S(api, create) on its caller's seal makes one under the caller (the fake's pin).
@@ -518,6 +576,8 @@ async function fakeTenant(
             repoId: 501,
             inviteeId: 102,
             role: "read",
+            refs: null,
+            paths: null,
             invitedBy: 101,
             createdAt: 1_700_000_000_000,
             expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
@@ -626,6 +686,41 @@ const RECORD_SUMMARY = {
   projectsTotal: 0,
   projectActivity: [],
   activityMore: false,
+  decisions: null,
+  issues: null,
+};
+
+/** The Repo's projects list: the root and one project below it, a page with more past it. */
+const RECORD_PROJECTS = {
+  projects: [
+    {
+      path: "",
+      name: "pin",
+      parent: null,
+      statusPath: "STATUS.md",
+      statusLine: null,
+      plan: null,
+      last: RECORD_COMMIT,
+      authors: [],
+      branch: null,
+      below: 1,
+    },
+    {
+      path: "web",
+      name: "web",
+      parent: "",
+      statusPath: "web/STATUS.md",
+      statusLine: "Shipping the header.",
+      plan: null,
+      last: null,
+      authors: [{ accountId: 101, name: "Mona" }],
+      branch: null,
+      below: 0,
+    },
+  ],
+  next: "web",
+  truncated: false,
+  pending: false,
 };
 
 /** A Repo object: `GET /` (anyone; the seal's as it came) and the acceptance log. */
@@ -642,6 +737,11 @@ async function fakeRepo(
     (s.path === "/record" || s.path.startsWith("/record?"))
   )
     return { status: 200, body: RECORD_SUMMARY };
+  if (
+    s.method === "GET" &&
+    (s.path === "/record/projects" || s.path.startsWith("/record/projects?"))
+  )
+    return { status: 200, body: RECORD_PROJECTS };
   if (s.method === "POST" && s.path === "/pulls")
     return { status: 201, body: COLLAB_FIXTURES.anAgentOpensAPull.answer };
   const pulls = fakePulls(s);
@@ -649,6 +749,33 @@ async function fakeRepo(
   const ci = fakeCi(s);
   if (ci !== undefined) return ci;
   const path = s.path.split("?")[0] ?? "";
+  // A fork's sync: the pin is level with its parent (itself, for the fake).
+  if (s.method === "POST" && path === "/forks/merge-upstream")
+    return {
+      status: 200,
+      body: {
+        mergeType: "none",
+        branch: field(s.body, "branch"),
+        parentId: 501,
+      },
+    };
+  // A parent's forks: one public fork of the caller's (its owner the pin's org), and no more.
+  if (s.method === "GET" && path === "/forks")
+    return {
+      status: 200,
+      body: {
+        forks: [
+          {
+            repoId: 501,
+            ownerId: 1,
+            name: "pin",
+            visibility: "public",
+            createdAt: 1_797_235_200_000,
+          },
+        ],
+        next: null,
+      },
+    };
   // The ref log's pages (acceptance's whole-log format is answered elsewhere).
   if (
     s.method === "GET" &&
@@ -1316,6 +1443,7 @@ export {
   TAKEN_AGENT,
   WRITER_ID,
   claimAt,
+  dispatchSeal,
   fakeWorld,
   newToken,
   update,

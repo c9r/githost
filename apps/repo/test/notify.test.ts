@@ -25,7 +25,7 @@ const agent = acting(AGENT, "write", OWNER);
 
 interface Put {
   readonly dest: string;
-  readonly item: Notify.Item;
+  readonly item: Notify.DeliveryItem;
 }
 
 /** Record every event after `after` into a fake outbox; what was put, by event type. */
@@ -36,7 +36,10 @@ function recordAll(
   return EventsSql.selectAfter(access.context.sql, after, 100).map((event) => {
     const puts: Put[] = [];
     NotifyRecord.record(access.context, event, {
-      put: (dest, item) => puts.push({ dest, item }),
+      put: (dest, item) => {
+        // Deliveries only: a decision card (record-feed) isn't a notification.
+        if (item.type === "inbox/delivery") puts.push({ dest, item });
+      },
     });
     return { type: event.type, puts };
   });

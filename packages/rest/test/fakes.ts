@@ -22,11 +22,15 @@ import type {
 } from "@githost/repo/tenant";
 import type { ReposAnswer } from "@githost/repo/reads";
 import type * as Inbox from "@githost/repo/inbox";
-import { INBOX_FIXTURES } from "../../../apps/repo/test/fixtures/inbox.ts";
+import {
+  INBOX_FIXTURES,
+  OWNER_WATCH,
+} from "../../../apps/repo/test/fixtures/inbox.ts";
 import { COLLAB_FIXTURES } from "../../../apps/repo/test/fixtures/collab.ts";
 import { REPOS as INBOX_REPOS } from "../../../apps/repo/test/fixtures/fixture.ts";
 import { repo as repoFixture } from "../../../apps/repo/test/fixtures/repo-values.ts";
 import { SqliteD1 } from "../../directory/test/sqlite-d1.ts";
+import { codeHandler } from "./code-fake.ts";
 import type { Deps, Viewer } from "../src/deps.ts";
 
 export const ORIGIN = "https://githost.test";
@@ -75,10 +79,11 @@ export interface Counts {
   reads: number;
   repo: number;
   inbox: number;
+  code: number;
 }
 
 export const total = (c: Counts): number =>
-  c.d1 + c.auth + c.tenant + c.reads + c.repo + c.inbox;
+  c.d1 + c.auth + c.tenant + c.reads + c.repo + c.inbox + c.code;
 
 /** Within the function's declared bound, and exactly the calls this case makes. */
 export function within(c: Counts, bound: number, made: number): void {
@@ -289,6 +294,9 @@ const entry = (
   parentId: null,
   updatedAt: Date.UTC(2026, 0, (repoId % 28) + 1),
   pushedAt: null,
+  lastPush: null,
+  refs: 0,
+  openPulls: 0,
   role,
 });
 
@@ -320,6 +328,7 @@ const sources = new Map<number, Views.SourcesAnswer>([
         { sourceId: ACME, sig: "s", epoch: 1, role: "member" },
         { sourceId: ORG, sig: "s", epoch: 1, role: "owner" },
       ],
+      total: 2,
     },
   ],
 ]);
@@ -355,6 +364,8 @@ function tenantHandler(
           repoId: KIOSK,
           inviteeId: STRANGER,
           role: "read",
+          refs: null,
+          paths: null,
           invitedBy: MONA,
           createdAt: 1_700_000_000_000,
           expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
@@ -366,6 +377,8 @@ function tenantHandler(
           repoId: null,
           inviteeId: STRANGER,
           role: "member",
+          refs: null,
+          paths: null,
           invitedBy: MONA,
           createdAt: 1_700_000_000_000,
           expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
@@ -466,8 +479,60 @@ function tenantHandler(
       total: orgTeams.length,
     } satisfies Reach.TeamsAnswer;
   }
+  if (path === "GET /reach/people" && id === MONA) {
+    // mona's kiosk: its owner, a direct grant to stranger, and a grantee the directory no longer
+    // names; a page by login, as the Tenant answers it (its cursor is the Tenant's own).
+    const all: Reach.Person[] = [
+      {
+        accountId: MONA,
+        role: "admin",
+        sources: [{ kind: "owner", role: "admin" }],
+        refs: null,
+        paths: null,
+        limitedBy: null,
+      },
+      {
+        accountId: GONE,
+        role: "read",
+        sources: [{ kind: "direct", role: "read" }],
+        refs: null,
+        paths: null,
+        limitedBy: null,
+      },
+      {
+        accountId: STRANGER,
+        role: "write",
+        sources: [{ kind: "direct", role: "write" }],
+        refs: ["refs/heads/docs/*"],
+        paths: ["docs/**"],
+        limitedBy: null,
+      },
+      // Mona's agent helper, granted maintain, acts with at most what its owner holds: as if
+      // she held write here (the Tenant ranks her; rest only names her).
+      {
+        accountId: AGENT,
+        role: "maintain",
+        sources: [{ kind: "direct", role: "maintain" }],
+        refs: null,
+        paths: null,
+        limitedBy: { accountId: MONA, role: "write" },
+      },
+    ];
+    const after = url.searchParams.get("after");
+    const from = after === null ? 0 : Number(after);
+    const limit = Number(url.searchParams.get("limit"));
+    const page = all.slice(from, from + limit);
+    return {
+      people: page,
+      next: from + limit < all.length ? String(from + limit) : null,
+      trimmed: url.searchParams.get("affiliation") === "direct",
+    } satisfies Reach.PeopleAnswer;
+  }
   if (path === "GET /views/sources")
-    return sources.get(id) ?? ({ sources: [] } satisfies Views.SourcesAnswer);
+    return (
+      sources.get(id) ??
+      ({ sources: [], total: 0 } satisfies Views.SourcesAnswer)
+    );
   throw notFound();
 }
 
@@ -579,13 +644,14 @@ const inboxMutes: readonly Inbox.Mute[] = [
     kind: "subject",
     label: "Your plan",
     key: "0|AccountNotice|plan",
+    target: "0|AccountNotice|plan",
     repoId: null,
     until: null,
     createdAt: 0,
   },
   { ...REPO_MUTE, key: String(GONE), repoId: GONE, label: "hubber/gone" },
 ];
-export const WATCH = INBOX_FIXTURES.theOwnerWatchesAPath.answer;
+export const WATCH = OWNER_WATCH;
 const inboxWatches: readonly Inbox.Watch[] = [
   WATCH,
   { ...WATCH, watchId: "w-2", repoId: GONE },
@@ -652,6 +718,11 @@ function inboxHandler(calls: InboxCall[]): Handler {
       return {
         kind,
         key: p[2],
+        // A thread's subject key, as the Inbox keeps it; a repository's id or a subject's key as is.
+        target:
+          kind === "thread"
+            ? String(THREAD.repo?.repoId ?? 0) + "|Issue|" + p[2]
+            : p[2],
         label: put,
         repoId:
           kind === "repo"
@@ -674,6 +745,16 @@ function inboxHandler(calls: InboxCall[]): Handler {
     throw notFound();
   };
 }
+
+/** The caller's one watch in a repository, as Repo answers it. */
+export const REPO_WATCH = {
+  accountId: MONA,
+  watchId: "agents",
+  ref: null,
+  paths: ["**/AGENTS.md"],
+  createdAt: Date.UTC(2026, 0, 3),
+  updatedAt: Date.UTC(2026, 0, 3),
+};
 
 /** When the fake Inbox says a mute was made. */
 export const MUTED_AT = Date.UTC(2026, 0, 2);
@@ -791,6 +872,57 @@ function collabHandler(calls: CollabCall[]): Handler {
       body,
     });
     const asked = (body ?? {}) as Record<string, unknown>;
+    // The caller's watches: one, `agents`, on the default branch; `none` isn't one.
+    if (url.pathname === "/watches" && method === "GET")
+      return { watches: [REPO_WATCH] };
+    const watch = /^\/watches\/([^/]+)$/.exec(url.pathname);
+    if (watch !== null) {
+      const id = decodeURIComponent(watch[1] ?? "");
+      if (method === "PUT") {
+        const def = body as { ref: string | null; paths: string[] };
+        return {
+          watch: { ...REPO_WATCH, watchId: id, ref: def.ref, paths: def.paths },
+          created: id !== REPO_WATCH.watchId,
+        };
+      }
+      if (id !== REPO_WATCH.watchId) throw notFound();
+      if (method === "GET") return REPO_WATCH;
+      if (method === "DELETE") return null;
+    }
+    // A parent's forks, newest first: Mona's public one, and one whose owner the directory hasn't
+    // (named ghost); the first page says there's more, the page after it doesn't.
+    // A fork's sync: `behind` is fast-forwarded from web's, any other branch is level.
+    if (method === "POST" && url.pathname === "/forks/merge-upstream") {
+      const b = asked.branch;
+      const branch = typeof b === "string" ? b : "";
+      return {
+        mergeType: branch === "behind" ? "fast-forward" : "none",
+        branch,
+        parentId: WEB,
+      };
+    }
+    if (method === "GET" && url.pathname === "/forks")
+      return url.searchParams.get("cursor") === null
+        ? {
+            forks: [
+              {
+                repoId: 4001,
+                ownerId: MONA,
+                name: "web",
+                visibility: "public",
+                createdAt: Date.UTC(2026, 11, 15, 8, 0, 0),
+              },
+              {
+                repoId: 4002,
+                ownerId: 9999,
+                name: "web",
+                visibility: "private",
+                createdAt: Date.UTC(2026, 11, 14, 8, 0, 0),
+              },
+            ],
+            next: "1797235200000.4002",
+          }
+        : { forks: [], next: null };
     // The ref log: Mona's agent makes a branch, then Mona merges into main; a page of 2 has more.
     if (method === "GET" && url.pathname === "/log")
       return {
@@ -850,6 +982,13 @@ function collabHandler(calls: CollabCall[]): Handler {
     const ciAnswer = ci(method, url.pathname, asked);
     if (ciAnswer !== undefined) return ciAnswer;
     const pull = COLLAB_FIXTURES.anAgentOpensAPull.answer;
+    // A repository's refs by prefix: every repository's `patch` branch is at f…f; no other branch.
+    if (method === "GET" && url.pathname === "/refs") {
+      const prefix = url.searchParams.get("prefix") ?? "";
+      return prefix === "refs/heads/patch"
+        ? { items: [{ name: prefix, oid: "f".repeat(40) }], next: null }
+        : { items: [], next: null };
+    }
     if (method === "POST" && url.pathname === "/pulls") return pull;
     if (method === "GET" && url.pathname === "/pulls")
       return {
@@ -1000,6 +1139,7 @@ export function world(viewer?: Viewer, options?: WorldOptions): World {
     reads: 0,
     repo: 0,
     inbox: 0,
+    code: 0,
   };
   const inboxCalls: InboxCall[] = [];
   const collabCalls: CollabCall[] = [];
@@ -1065,6 +1205,13 @@ export function world(viewer?: Viewer, options?: WorldOptions): World {
       },
       token: "seal-repo",
     },
+    code: () =>
+      Promise.resolve({
+        RepoService: stub("code", codeHandler, () => {
+          counts.code++;
+        }),
+        claim: "claims-code",
+      }),
     viewer,
   };
   return { deps, counts, inboxCalls, collabCalls };

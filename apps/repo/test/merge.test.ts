@@ -11,6 +11,7 @@ import * as MergeOps from "../src/merge/merge-ops.ts";
 import * as MergeOwners from "../src/merge/merge-owners.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
 import type * as Merge from "../src/merge/merge.ts";
+import * as Overlap from "../src/overlap/overlap.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
@@ -404,9 +405,13 @@ describe("merge: mergeability", () => {
           {
             ok: true,
             value: {
-              merge: { state: "clean", conflicts: [] },
-              squash: { state: "clean", conflicts: [] },
-              rebase: { state: "conflict", conflicts: ["a.txt"] },
+              merge: { state: "clean", conflicts: [], conflictsTotal: 0 },
+              squash: { state: "clean", conflicts: [], conflictsTotal: 0 },
+              rebase: {
+                state: "conflict",
+                conflicts: ["a.txt"],
+                conflictsTotal: 1,
+              },
               size: { files: 2, additions: 5, deletions: 1 },
             },
           },
@@ -429,7 +434,13 @@ describe("merge: mergeability", () => {
     expect(calls).toEqual([
       {
         action: "mergeability",
-        params: { ours: A, theirs: B, owners: false, size: true },
+        params: {
+          ours: A,
+          theirs: B,
+          owners: false,
+          size: true,
+          paths: Overlap.REF_PATHS,
+        },
       },
     ]);
     expect(out.check?.methods.rebase.state).toBe("conflict");
@@ -595,8 +606,13 @@ describe("merge: the one door for ref writes", () => {
       );
       return queued(access).map((m) => m.type);
     });
-    // The record pass is armed by any branch's move; the merge-queue ref arms nothing.
-    expect(out).toEqual(["record/compute", "merge/base"]);
+    // Every write that moves a ref sends the repository's facts to its Tenant (one delivery); the
+    // record pass is armed by any branch's move; the merge-queue ref arms nothing more.
+    expect(out).toEqual([
+      "replication/deliver",
+      "record/compute",
+      "merge/base",
+    ]);
   });
 });
 

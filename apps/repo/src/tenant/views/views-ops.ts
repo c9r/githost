@@ -9,7 +9,10 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import { mintRepoSeal } from "../../repo/mint.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
-import type * as Reach from "../reach/reach.ts";
+import type * as Feed from "../feed/feed.ts";
+import * as Reach from "../reach/reach.ts";
+import * as RetentionOps from "../retention/retention-ops.ts";
+import * as TenantAuth from "../tenant-auth.ts";
 import * as TenantClient from "../tenant-client.ts";
 import type * as Tenant from "../tenant.ts";
 import * as ViewsSql from "./views-sql.ts";
@@ -33,15 +36,17 @@ const contract = (message: string): never => {
 
 /**
  * An account's home: an agent's is its owner's Tenant, a person's their own. The directory knows an
- * agent this Tenant holds; any other account is taken as a person (an agent's grant outside its
- * owner's org is rare, and a home that isn't there is retried, then dropped).
+ * agent this Tenant holds, and reach the home of another owner's agent it has granted (read from the
+ * directory's id blocks then); any other account is taken as a person (a home that isn't there is
+ * retried, then dropped).
  */
 function homeOf(context: Tenant.Context, accountId: number): number | null {
   const a = DirectorySql.selectAccount(context.sql, accountId);
   if (a?.kind === "Bot" && a.ownerId !== null) return a.ownerId;
-  // An agent this Tenant holds no row for: its home is its owner's, which isn't known here, and
-  // an agent has no Tenant of its own. It reads what it was granted directly.
-  return isAgentId(accountId) ? null : accountId;
+  // An agent has no Tenant of its own: without a recorded home, nothing can be told.
+  if (isAgentId(accountId))
+    return ReachSql.selectAgentHome(context.sql, accountId);
+  return accountId;
 }
 
 /**
@@ -70,6 +75,53 @@ function standingChanged(
   return home;
 }
 
+/**
+ * A direct grant here was written (`role`) or withdrawn (null): tell the grantee's home which
+ * repository and what role, in the caller's transaction, after `standingChanged`'s item for a grant
+ * and before it for a withdrawal, so the home's sources and grants agree in outbox order.
+ */
+function grantChanged(
+  context: Tenant.Context,
+  repoId: number,
+  accountId: number,
+  role: Reach.Role | null,
+  now: number,
+): void {
+  const tenantId = context.entity.tenantId;
+  if (accountId === tenantId) return;
+  const home = homeOf(context, accountId);
+  if (home === null || home === tenantId) return;
+  ViewsSql.append(
+    context.sql,
+    home,
+    role === null
+      ? { kind: "ungranted", accountId, repoId }
+      : { kind: "granted", accountId, repoId, role },
+  );
+  scheduleDelivery(context, home, now, 0);
+}
+
+/**
+ * An agent homed at `home` acted here (`event`, this Tenant's feed row): its home keeps a copy for
+ * its activity, in the caller's (ingest's) transaction. At its own home, the copy is written at
+ * once; elsewhere it goes through the outbox like any item.
+ */
+function acted(
+  context: Tenant.Context,
+  home: number,
+  accountId: number,
+  event: Feed.Item,
+  now: number,
+): void {
+  if (home === context.entity.tenantId) {
+    ViewsSql.putActed(context.sql, accountId, home, event);
+    RetentionOps.written(context, now);
+    return;
+  }
+  ViewsSql.append(context.sql, home, { kind: "acted", accountId, event });
+  scheduleDelivery(context, home, now, 0);
+}
+
 const isInt = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v);
 const MEMBER_ROLES: readonly string[] = ["owner", "member"];
@@ -95,7 +147,11 @@ function invitationOf(v: unknown): Reach.Invitation | null {
   const invitedBy = f("invitedBy");
   const createdAt = f("createdAt");
   const expiresAt = f("expiresAt");
+  const refs = patternsOf(f("refs"));
+  const paths = patternsOf(f("paths"));
   if (
+    refs === undefined ||
+    paths === undefined ||
     !(kind === "org" || kind === "repo") ||
     !(repoId === null || isInt(repoId)) ||
     typeof role !== "string" ||
@@ -109,8 +165,10 @@ function invitationOf(v: unknown): Reach.Invitation | null {
     return null;
   const base = { inviteId, inviteeId, invitedBy, createdAt, expiresAt };
   if (kind === "org")
-    return role === "owner" || role === "member"
-      ? { ...base, kind, repoId: null, role }
+    return (role === "owner" || role === "member") &&
+      refs === null &&
+      paths === null
+      ? { ...base, kind, repoId: null, role, refs, paths }
       : null;
   return repoId !== null &&
     (role === "read" ||
@@ -118,8 +176,64 @@ function invitationOf(v: unknown): Reach.Invitation | null {
       role === "write" ||
       role === "maintain" ||
       role === "admin")
-    ? { ...base, kind, repoId, role }
+    ? { ...base, kind, repoId, role, refs, paths }
     : null;
+}
+
+/** A list of patterns as an item carries it (null: every one); undefined when it isn't one. */
+function patternsOf(v: unknown): readonly string[] | null | undefined {
+  if (v === null) return null;
+  if (!Array.isArray(v)) return undefined;
+  const list: string[] = [];
+  for (const p of v) {
+    if (typeof p !== "string") return undefined;
+    list.push(p);
+  }
+  return list;
+}
+
+/** A feed row as an `acted` item carries it; null when it doesn't read as one. */
+function feedItemOf(v: unknown): Feed.Item | null {
+  if (typeof v !== "object" || v === null) return null;
+  const f = (k: string): unknown => Reflect.get(v, k);
+  const seq = f("seq");
+  const at = f("at");
+  const repoId = f("repoId");
+  const actorId = f("actorId");
+  const kind = f("kind");
+  const payload = f("payload");
+  const subject = f("subject");
+  const title = f("title");
+  if (
+    !isInt(seq) ||
+    !isInt(at) ||
+    !isInt(repoId) ||
+    !(actorId === null || isInt(actorId)) ||
+    typeof kind !== "string" ||
+    typeof payload !== "object" ||
+    payload === null ||
+    Array.isArray(payload) ||
+    !(title === null || typeof title === "string")
+  )
+    return null;
+  let about: Feed.Item["subject"] = null;
+  if (subject !== null) {
+    if (typeof subject !== "object") return null;
+    const sk: unknown = Reflect.get(subject, "kind");
+    const sid: unknown = Reflect.get(subject, "id");
+    if (typeof sk !== "string" || typeof sid !== "string") return null;
+    about = { kind: sk, id: sid };
+  }
+  return {
+    seq,
+    at,
+    repoId,
+    actorId,
+    kind,
+    payload: Object.fromEntries(Object.entries(payload)),
+    subject: about,
+    title,
+  };
 }
 
 /** An outbox item, from the outbox or from a sender's body; null when it doesn't read as one. */
@@ -149,6 +263,21 @@ function parseItem(v: unknown): Views.Item | null {
     case "uninvited": {
       const inviteId: unknown = Reflect.get(v, "inviteId");
       return isInt(inviteId) ? { kind, accountId, inviteId } : null;
+    }
+    case "granted": {
+      const repoId: unknown = Reflect.get(v, "repoId");
+      const role: unknown = Reflect.get(v, "role");
+      return isInt(repoId) && Reach.isRole(role)
+        ? { kind, accountId, repoId, role }
+        : null;
+    }
+    case "ungranted": {
+      const repoId: unknown = Reflect.get(v, "repoId");
+      return isInt(repoId) ? { kind, accountId, repoId } : null;
+    }
+    case "acted": {
+      const event = feedItemOf(Reflect.get(v, "event"));
+      return event === null ? null : { kind, accountId, event };
     }
     default:
       return null;
@@ -197,10 +326,15 @@ function uninvited(
   scheduleDelivery(context, home, now, 0);
 }
 
-/** A repository here is going: each of its invitations' homes is told, before they go with it. */
+/**
+ * A repository here is going: each of its invitations' and direct grants' homes is told, before
+ * they go with it.
+ */
 function repoGone(context: Tenant.Context, repoId: number, now: number): void {
   for (const i of ReachSql.selectRepoInvitations(context.sql, repoId))
     uninvited(context, i.inviteeId, i.inviteId, now);
+  for (const g of ReachSql.repoGrants(context.sql, repoId))
+    grantChanged(context, repoId, g.accountId, null, now);
 }
 
 /** Repo's `views` claim for one call to `home`. */
@@ -339,6 +473,8 @@ function receive(
           break;
         case "unsource":
           ViewsSql.removeSource(sql, item.accountId, body.from);
+          // No reach there at all: no grant there either.
+          ViewsSql.removeGrantsFrom(sql, item.accountId, body.from);
           break;
         case "invited":
           ViewsSql.putReceived(sql, item.accountId, body.from, item.invitation);
@@ -351,6 +487,22 @@ function receive(
             item.inviteId,
           );
           break;
+        case "granted":
+          ViewsSql.putGrant(
+            sql,
+            item.accountId,
+            body.from,
+            item.repoId,
+            item.role,
+          );
+          break;
+        case "ungranted":
+          ViewsSql.removeGrant(sql, item.accountId, body.from, item.repoId);
+          break;
+        case "acted":
+          ViewsSql.putActed(sql, item.accountId, body.from, item.event);
+          RetentionOps.written(context, Date.now());
+          break;
       }
       at = seq;
     });
@@ -359,7 +511,7 @@ function receive(
   });
 }
 
-/** `GET /views/sources`: the account's sources, at most MAX_SOURCES. */
+/** `GET /views/sources`: the account's sources, at most MAX_SOURCES, and how many it has. */
 function sources(
   context: Tenant.Context,
   accountId: number,
@@ -373,6 +525,7 @@ function sources(
         epoch: s.epoch,
       }),
     ),
+    total: ViewsSql.countSources(context.sql, accountId),
   };
 }
 
@@ -412,7 +565,11 @@ function received(
   );
   const last = rows.at(-1);
   return {
-    invitations: rows,
+    invitations: rows.map((row) => ({
+      ...row,
+      refs: ViewsSql.patterns(row.refs),
+      paths: ViewsSql.patterns(row.paths),
+    })),
     cursor:
       rows.length === RECEIVED_PAGE && last !== undefined
         ? String(last.createdAt) +
@@ -424,10 +581,163 @@ function received(
   };
 }
 
+/**
+ * An agent of this Tenant's, read by the agent itself, its person, or an owner of the org whose agent
+ * it is; 404 for anyone else, and for an account that isn't an agent homed here.
+ */
+function requireAgentReader(
+  access: Tenant.ContextAccess,
+  accountId: number,
+): void {
+  const agent = DirectorySql.selectAccount(access.context.sql, accountId);
+  const p = TenantAuth.principalOf(access);
+  if (
+    agent === undefined ||
+    agent.kind !== "Bot" ||
+    agent.ownerId !== access.context.entity.tenantId ||
+    !(p.id === accountId || TenantAuth.isOwner(access, p))
+  )
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "No such agent here",
+    });
+}
+
+/**
+ * `GET /views/activity`: an agent's activity, at its home: every event it acted in, here and at
+ * any other Tenant, newest first, from what's kept (`retainedSince`, the feed's 90 days). Each is
+ * the feed row as its Tenant kept it at the time; the reader re-checks that it still reads the
+ * repositories (POST /reads/readable). For the agent, its person, or an org's owners. No calls.
+ */
+function activity(
+  access: Tenant.ContextAccess,
+  q: Views.ActivityQuery,
+  now: number,
+): Views.ActivityAnswer {
+  requireAgentReader(access, q.accountId);
+  let before: [number, number, number] | null = null;
+  if (q.cursor !== null && q.cursor !== "") {
+    const parts = q.cursor.split(".").map(Number);
+    const [a, b, c] = parts;
+    if (
+      parts.length !== 3 ||
+      a === undefined ||
+      b === undefined ||
+      c === undefined ||
+      !parts.every(Number.isSafeInteger)
+    )
+      return contract("cursor is not one this list gave");
+    before = [a, b, c];
+  }
+  const retainedSince = now - RetentionOps.KEEP_MS;
+  const rows = ViewsSql.selectActed(
+    access.context.sql,
+    q.accountId,
+    retainedSince,
+    before,
+    q.limit + 1,
+  );
+  const page = rows.slice(0, q.limit);
+  const last = page.at(-1);
+  return {
+    events: page.map((r): Views.ActivityEvent => {
+      const payload: unknown = JSON.parse(r.payload);
+      return {
+        tenantId: r.tenantId,
+        seq: r.seq,
+        at: r.at,
+        repoId: r.repoId,
+        actorId: q.accountId,
+        kind: r.kind,
+        payload:
+          typeof payload === "object" &&
+          payload !== null &&
+          !Array.isArray(payload)
+            ? Object.fromEntries(Object.entries(payload))
+            : {},
+        subject:
+          r.subjectKind !== null && r.subjectId !== null
+            ? { kind: r.subjectKind, id: r.subjectId }
+            : null,
+        title: r.title,
+      };
+    }),
+    cursor:
+      rows.length > q.limit && last !== undefined
+        ? String(last.at) + "." + String(last.tenantId) + "." + String(last.seq)
+        : null,
+    retainedSince,
+  };
+}
+
+/** How many of the home's repositories one agent-repositories page looks at, at most. */
+const AGENT_REPOS_WINDOW = 1_000;
+
+/**
+ * `GET /views/repos`: an agent's repositories, at its home, by id: the home's own it ranks on, with
+ * the role it acts with (its chain's cap applied), and its grants elsewhere, with the role as
+ * granted (`effective` false: the cap there isn't known here). For the agent itself, its person,
+ * or the owner of the org whose agent it is; 404 for anyone else, and for an account that isn't an
+ * agent of this Tenant's. One window of AGENT_REPOS_WINDOW of the home's repositories a page, so a
+ * page may be short, even empty, with `next` to follow. No calls.
+ */
+function agentRepos(
+  access: Tenant.ContextAccess,
+  q: Views.AgentReposQuery,
+): Views.AgentReposAnswer {
+  const context = access.context;
+  const { sql } = context;
+  const tenantId = context.entity.tenantId;
+  requireAgentReader(access, q.accountId);
+  if (q.chain.length > Reach.MAX_CHAIN)
+    contract("A chain is at most " + String(Reach.MAX_CHAIN) + " links");
+  const after = q.after === null || q.after === "" ? 0 : Number(q.after);
+  if (!Number.isSafeInteger(after) || after < 0)
+    contract("after is not one this list gave");
+  const through = ReachSql.repoWindowEnd(sql, after, AGENT_REPOS_WINDOW);
+  const home: Views.AgentRepo[] = ReachSql.rankedRepos(
+    sql,
+    q.accountId,
+    q.chain,
+    after,
+    through,
+    q.limit + 1,
+  ).flatMap((r) => {
+    const role = ReachSql.roleAt(r.rank);
+    return role === null
+      ? []
+      : [{ repoId: r.repoId, tenantId, role, effective: true }];
+  });
+  const elsewhere: Views.AgentRepo[] = ViewsSql.selectGrants(
+    sql,
+    q.accountId,
+    after,
+    through,
+    q.limit + 1,
+  ).map((g) => ({ ...g, effective: false }));
+  const merged = [...home, ...elsewhere].sort((a, b) => a.repoId - b.repoId);
+  const page = merged.slice(0, q.limit);
+  const last = page.at(-1);
+  return {
+    repos: page,
+    next:
+      merged.length > q.limit && last !== undefined
+        ? String(last.repoId)
+        : through === null
+          ? null
+          : String(through),
+  };
+}
+
 export {
   MAX_SOURCES,
+  acted,
+  activity,
+  agentRepos,
   deliver,
   deliverQueued,
+  grantChanged,
   invited,
   parseItem,
   receive,

@@ -73,6 +73,87 @@ function runner(): Runner.View {
 const AGENT = 2 ** 40;
 
 /**
+ * The tokens ada and her builder-1 have, from auth's fixtures of listing and making one: her
+ * full "laptop", a fine-grained "ci" on atlas (7), and a revoked one; builder-1's one; and the
+ * answer a create takes its shape from.
+ */
+function tokens(): {
+  readonly lists: Record<string, Credential.TokenList>;
+  readonly created: Credential.TokenCreated;
+} {
+  const full = CREDENTIAL_FIXTURES.theAccountListsItsTokens.answer.tokens[0];
+  const made = CREDENTIAL_FIXTURES.makeAFineGrainedToken.answer;
+  if (full === undefined) throw new Error("auth's list fixture has no token");
+  const at = Date.UTC(2026, 11, 1);
+  return {
+    lists: {
+      a101: {
+        tokens: [
+          {
+            ...full,
+            accountId: 101,
+            tokenId: "t1",
+            name: "laptop",
+            createdAt: at,
+            lastUsedAt: at,
+            expiresAt: Date.UTC(2027, 1, 1),
+          },
+          {
+            ...made.view,
+            accountId: 101,
+            tokenId: "t2",
+            name: "ci",
+            // atlas, and a repository since deleted (the directory no longer names it).
+            repositories: [7, 999],
+            createdAt: at,
+            // In its last two weeks: its row warns.
+            expiresAt: Date.now() + 6 * 86_400_000,
+          },
+          {
+            ...full,
+            accountId: 101,
+            tokenId: "t0",
+            name: "old-laptop",
+            createdAt: at - 86_400_000,
+            revokedAt: at,
+            expiresAt: Date.UTC(2027, 1, 1),
+          },
+        ],
+        more: false,
+      },
+      // The acceptance org's agent: ada reads its tokens as an owner of the org.
+      [`a${String(AGENT + 2)}`]: {
+        tokens: [
+          {
+            ...made.view,
+            accountId: AGENT + 2,
+            tokenId: "t6",
+            name: "scout-ci",
+            createdAt: at,
+            expiresAt: Date.UTC(2027, 1, 1),
+          },
+        ],
+        more: false,
+      },
+      [`a${String(AGENT + 1)}`]: {
+        tokens: [
+          {
+            ...made.view,
+            accountId: AGENT + 1,
+            tokenId: "t5",
+            name: "deploy",
+            createdAt: at,
+            expiresAt: Date.UTC(2027, 1, 1),
+          },
+        ],
+        more: false,
+      },
+    },
+    created: made,
+  };
+}
+
+/**
  * The agents the stand-in's owners have, from auth's fixtures of listing and creating one: ada's
  * builder-1 (live, as the directory has it) and old-bot (revoked), the acceptance org's scout;
  * and the answer a create takes its shape from (its token, shown once).
@@ -132,6 +213,7 @@ export function mockAuth(signIn: Service.SignInInfo): WorkerOptions {
         ACCOUNT: { type: "text", value: JSON.stringify(account()) },
         RUNNER: { type: "text", value: JSON.stringify(runner()) },
         AGENTS: { type: "text", value: JSON.stringify(agents()) },
+        TOKENS: { type: "text", value: JSON.stringify(tokens()) },
         OPENED: {
           type: "text",
           value: JSON.stringify({

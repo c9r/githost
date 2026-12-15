@@ -208,6 +208,8 @@ function swapRepack(
     PacksSql.deletePack(sql, k);
     PacksSql.insertGarbage(sql, k, "repacked", now);
   }
+  // What only the dropped packs held (a rewrite's leftovers) is no longer served: nor cached.
+  if (job.inputs.length > 0) PacksSql.bumpCacheEpoch(sql);
   // Objects kept packs hold were left out, so it overlaps none of them; `merged` names what it
   // holds, so a push the engine checked against the packs it replaced isn't counted as overlapping
   // it (insertPack's `known`).
@@ -298,6 +300,18 @@ function parseResult(v: unknown): JobResult {
               objects: value.objects,
               bytes: value.bytes,
               deduplicated: count(value.deduplicated) ? value.deduplicated : 0,
+              extras: Array.isArray(value.extras)
+                ? value.extras.map((x: unknown) =>
+                    isRecord(x) &&
+                    typeof x.key === "string" &&
+                    count(x.objects) &&
+                    count(x.bytes)
+                      ? { key: x.key, objects: x.objects, bytes: x.bytes }
+                      : bad(
+                          "a rewrite's extras name their key, objects and bytes",
+                        ),
+                  )
+                : bad("a rewrite's report lists its extras"),
             },
           };
     case "scan":

@@ -3,6 +3,7 @@
 import type * as Acts from "../acts/acts.ts";
 import type { Accept, OpenedClaims } from "@githost/lib/claims";
 import type * as Repo from "../repo/repo.ts";
+import type * as Refs from "../refs/refs.ts";
 import { HttpError } from "@githost/lib/http-error";
 import type {
   ConcatRequest,
@@ -110,7 +111,19 @@ type ReceiveOutcome =
       readonly protect: readonly ProtectCheck[];
       readonly outside: readonly PathsOutside[];
       readonly forgotten: readonly string[];
+      /** Per pushed branch, what it changes (the engine's overlap.rs paths, capped): Refs.Command.changed. */
+      readonly changed: readonly PushChanged[];
+      /** Every commit in the pack (provenance's: the push brought them in). */
+      readonly commits: readonly string[];
+      /** The pack's distinct Agent-Session trailer URLs, at most 20 (the engine's), for pulls' provenance. */
+      readonly sessions: readonly string[];
     };
+
+/** One pushed branch's changed paths as the commit step reads them; `changed` null: unknown. */
+interface PushChanged {
+  readonly ref: string;
+  readonly changed: Refs.Changed | null;
+}
 
 /** RepoService → RepoDomain `POST /git/receive/commit`: what the engine answered, for the receive `id`. */
 interface ReceiveCommit {
@@ -161,6 +174,7 @@ export type {
   FetchPlan,
   ReceiveCommit,
   ReceiveOutcome,
+  PushChanged,
   ReceiveStart,
   ReceiveStarted,
   RefReport,

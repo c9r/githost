@@ -28,7 +28,7 @@ import {
   reviewPullRequest,
   updatePullRequest,
 } from "./pull-tools.ts";
-import { record } from "./record-tool.ts";
+import { project, record } from "./record-tool.ts";
 import { repos } from "./repos-tool.ts";
 import { reportUsage, whoami } from "./session-tools.ts";
 import {
@@ -37,12 +37,14 @@ import {
   budget,
   fund,
   renewAgent,
+  retireAgent,
   setGoal,
   startAgent,
   stopAgent,
   transcript,
 } from "./supervisor-tools.ts";
 import type { Tool } from "./tool.ts";
+import { unwatch, watch } from "./watch-tools.ts";
 
 /** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
 const AGENT_TOOLS: readonly Tool[] = [
@@ -55,12 +57,15 @@ const AGENT_TOOLS: readonly Tool[] = [
   deleteComment,
   repos,
   record,
+  project,
   pullRequest,
   openPullRequest,
   updatePullRequest,
   reviewPullRequest,
   mergePullRequest,
   cancelMerge,
+  watch,
+  unwatch,
   watches,
   notifications,
   readNotification,
@@ -71,10 +76,7 @@ const AGENT_TOOLS: readonly Tool[] = [
   reportUsage,
 ];
 
-/**
- * A supervisor's tools, in the gateway's SUPERVISOR_TOOLS order (supervise.ts). retire_agent waits
- * for the Account's POST /retire to take a front's claim.
- */
+/** A supervisor's tools, in the gateway's SUPERVISOR_TOOLS order (supervise.ts). */
 const SUPERVISOR_TOOLS: readonly Tool[] = [
   startAgent,
   agents,
@@ -82,6 +84,7 @@ const SUPERVISOR_TOOLS: readonly Tool[] = [
   setGoal,
   stopAgent,
   renewAgent,
+  retireAgent,
   transcript,
   budget,
   fund,

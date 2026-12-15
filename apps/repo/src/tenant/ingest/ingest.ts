@@ -157,6 +157,12 @@ interface RepoFactsEvent extends StreamEventBase {
   readonly updatedAt: number;
   /** The last push to any ref; null before the first. */
   readonly pushedAt: number | null;
+  /** The latest push to a ref that isn't a review ref; null before the first. */
+  readonly lastPush: Directory.LastPush | null;
+  /** How many refs, leaving out review refs (refs/reviews/*). */
+  readonly refs: number;
+  /** How many pull requests are open. */
+  readonly openPulls: number;
 }
 
 /** The repository left this Tenant (deleted, or transferred to another owner, whose Tenant gets `repo/created`). */
@@ -170,6 +176,11 @@ interface FeedEvent extends StreamEventBase {
   readonly type: "feed/event";
   readonly repoId: number;
   readonly actorId: number | null;
+  /**
+   * The acting agent's home (its owner's Tenant, from Repo's actor): its activity is copied there.
+   * Null for a person, and for an event with no actor.
+   */
+  readonly actorHome: number | null;
   readonly kind: string;
   readonly payload: Readonly<Record<string, unknown>>;
   /** Accounts the event names directly (mentioned, assigned, requested), for notify. */
@@ -189,7 +200,15 @@ interface FeedSubject {
 interface ReviewUpsertEvent extends StreamEventBase {
   readonly type: "review/upsert";
   readonly entry: Reviews.Entry;
+  /**
+   * What search finds words in besides the title: the body, then the comments, oldest first, at
+   * most SEARCH_TEXT characters. Absent from an older sender: the title alone is indexed.
+   */
+  readonly text?: string;
 }
+
+/** The characters of an issue's or pull request's body and comments the Tenant's search indexes. */
+const SEARCH_TEXT = 16_000;
 
 interface ReviewRemovedEvent extends StreamEventBase {
   readonly type: "review/removed";
@@ -255,4 +274,4 @@ export type {
   DeliverBody,
   DeliverAnswer,
 };
-export { MAX_DELIVER_EVENTS };
+export { MAX_DELIVER_EVENTS, SEARCH_TEXT };

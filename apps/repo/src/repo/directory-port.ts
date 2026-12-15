@@ -21,9 +21,10 @@ interface DirectoryCodeOwners {
 interface DirectoryPort {
   /**
    * The row moves from ready to deleted (packages/directory markDeleted): hidden from every read but
-   * its owner's deleted list, its name held until `release` or `restore`.
+   * its owner's deleted list, its name held until `release` or `restore`. `deletedBy`: who deleted
+   * it (the deletion row's), which the restore page names; null for no one.
    */
-  markDeleted(repoId: number): Promise<void>;
+  markDeleted(repoId: number, deletedBy: number | null): Promise<void>;
   /** A restore: deleted back to ready under its name (packages/directory restoreRepo). */
   restore(repoId: number): Promise<void>;
   /** Delete the repository's rows by id, freeing its name. A newer repository under the name is untouched. */

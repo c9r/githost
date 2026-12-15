@@ -3,6 +3,7 @@
 import * as Acts from "../src/acts/acts.ts";
 import { actOf } from "./fixtures/acts.ts";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
@@ -27,11 +28,15 @@ import { CI_RUN_FIXTURES, CI_RUNS_WORLD } from "./fixtures/ci-runs.ts";
 import { PROTECTION_FIXTURES } from "./fixtures/protection.ts";
 import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
 import { COMMITS_FIXTURES } from "./fixtures/commits.ts";
+import { WATCHES_FIXTURES } from "./fixtures/watches.ts";
+import { FORKS_FIXTURES } from "./fixtures/forks.ts";
+import { OVERLAP_FIXTURES } from "./fixtures/overlap.ts";
 import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
+import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 
 const OWNER = 11;
 const OTHER = 22;
@@ -57,6 +62,8 @@ function fakes(
     calls,
     told,
     ports: {
+      beacon: NO_BEACON,
+      forks: unusedForks,
       runner: NO_RUNNER,
       tenant: {
         role: async (_t, q) => {
@@ -72,6 +79,7 @@ function fakes(
             teams: [],
           };
         },
+        grant: () => Promise.reject(new Error("no grant reads here")),
         reserve: async () => ({ ok: true, reservationId: "res-1" }),
         admitCi: () => Promise.resolve({ ok: true as const }),
         settle: async (_t, s) => {
@@ -100,9 +108,10 @@ function fakes(
       inbox: {
         deliver: async (a, b) => {
           for (const e of b.events)
-            told.push(
-              `${String(a)} ${e.delivery.look ? "look" : (e.delivery.reason ?? "look")}`,
-            );
+            if (e.type === "inbox/delivery")
+              told.push(
+                `${String(a)} ${e.delivery.look ? "look" : (e.delivery.reason ?? "look")}`,
+              );
           return { acked: b.events.at(-1)?.seq ?? 0, refused: [] };
         },
       },
@@ -378,6 +387,44 @@ describe("pulls over HTTP", () => {
       },
     );
     expect(own.status).toBe(422);
+    // A draft comment, edited then removed by its id over HTTP.
+    const drafted = await call(
+      stub,
+      MEMBER,
+      "POST",
+      "/pulls/" + String(number) + "/reviews",
+      { comments: [{ path: "a.ts", line: 1, body: "Hmm." }] },
+    );
+    expect(drafted.status).toBe(201);
+    const pending = await call(
+      stub,
+      MEMBER,
+      "GET",
+      "/pulls/" + String(number) + "/reviews/pending",
+    );
+    const draftId = (pending.body as Pulls.PendingReviewVal).comments[0]
+      ?.commentId;
+    const draftPath =
+      "/pulls/" +
+      String(number) +
+      "/reviews/pending/comments/" +
+      String(draftId);
+    const edited = await call(stub, MEMBER, "PATCH", draftPath, {
+      body: "Hmm, why?",
+    });
+    expect(edited.status).toBe(200);
+    expect((edited.body as Pulls.PendingReviewVal).comments).toMatchObject([
+      { commentId: draftId, body: "Hmm, why?" },
+    ]);
+    const removed = await call(stub, MEMBER, "DELETE", draftPath);
+    expect((removed.body as Pulls.PendingReviewVal).comments).toEqual([]);
+    expect((await call(stub, OWNER, "DELETE", draftPath)).status).toBe(404);
+    await call(
+      stub,
+      MEMBER,
+      "DELETE",
+      "/pulls/" + String(number) + "/reviews/pending",
+    );
     const approved = await call(
       stub,
       MEMBER,
@@ -781,6 +828,9 @@ describe("the collab fixtures, replayed against the Domain", () => {
     ...Object.values(CI_RUN_FIXTURES),
     ...Object.values(PROTECTION_FIXTURES),
     ...Object.values(COMMITS_FIXTURES),
+    ...Object.values(WATCHES_FIXTURES),
+    ...Object.values(OVERLAP_FIXTURES),
+    ...Object.values(FORKS_FIXTURES),
   ]) {
     it(f.name, async () => {
       const stub = await world();
@@ -809,6 +859,29 @@ describe("the record over HTTP", () => {
     expect(
       (await call(pub.stub, null, "GET", "/record/files?kind=pulls")).status,
     ).toBe(400);
+    // An anonymous reader gets the list layout: being unable to move cards doesn't refuse it.
+    const list = await call(pub.stub, null, "GET", "/record/board?layout=list");
+    expect(list.status).toBe(200);
+    expect(list.body).toMatchObject({ layout: "list", cards: [], next: null });
+    // A view's new settings past a limit are refused, never cut short; the view as read isn't held to them.
+    const long = "x".repeat(1025);
+    const tooLong = await call(pub.stub, OWNER, "POST", "/record/views", {
+      op: "save",
+      name: "Mine",
+      was: { layout: "board", query: "" },
+      view: { layout: "board", query: long },
+    });
+    expect(tooLong.status).toBe(422);
+    expect(JSON.stringify(tooLong.body)).toContain(
+      "view.query is at most 1024 characters",
+    );
+    const wasLong = await call(pub.stub, OWNER, "POST", "/record/views", {
+      op: "save",
+      name: "Mine",
+      was: { layout: "board", query: long },
+      view: { layout: "board", query: "" },
+    });
+    expect(JSON.stringify(wasLong.body)).not.toContain("at most");
     const priv = await repo("private", fakes());
     expect((await call(priv.stub, null, "GET", "/record")).status).toBe(404);
   });

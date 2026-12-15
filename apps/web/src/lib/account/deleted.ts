@@ -1,0 +1,115 @@
+// An owner's deleted repositories, as Settings › Repositories (a person's own) and an org's
+// Settings › Repositories (its owners') list and restore them. The directory holds them in their
+// restore window, newest deletion first; these names are hidden everywhere else, so the pages show
+// them only to the owner or an org's owners. Restoring is the repository's own (RepoClient.restore,
+// with the viewer's seal), which checks again who may.
+//
+// Bounds, in subrequests: deletedOf 1 (the directory); restoreRepository 1 (the Repo object).
+
+import { deletedRepos, type DeletedCursor } from "@githost/directory/read";
+import { HttpError } from "@githost/lib/http-error";
+import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
+import * as RepoClient from "@githost/repo/repo-client";
+import type { Services } from "../services/request";
+import { gap } from "../gaps";
+
+/** Deleted repositories a page lists. */
+export const DELETED_PAGE = 50;
+
+/** A page key: the deletion's time and the repository's id, `<at>.<id>`. */
+export const deletedKey = (k: string): boolean =>
+  /^\d{1,16}\.\d{1,16}$/.test(k);
+
+/** One deleted repository as the list shows it. */
+export interface DeletedRow {
+  readonly id: number;
+  readonly name: string;
+  readonly deletedAt: number;
+  /** Who deleted it, by login; null until the Directory says (gap deleted-by). */
+  readonly deletedBy: string | null;
+  /** When it's purged, and can't be restored any more. */
+  readonly until: number;
+}
+
+const keyOf = (c: DeletedCursor): string => `${c.at}.${c.id}`;
+const cursorOf = (k: string): DeletedCursor => {
+  const [at, id] = k.split(".");
+  return { at: Number(at), id: Number(id) };
+};
+
+/** A page of `ownerId`'s deleted repositories after the key `after` (null: the newest). */
+export async function deletedOf(
+  s: Services,
+  ownerId: number,
+  after: string | null,
+): Promise<{ items: DeletedRow[]; next: string | null }> {
+  s.budget.spend("directory deleted repos");
+  const page = await deletedRepos(
+    await s.directory(),
+    ownerId,
+    after === null ? undefined : cursorOf(after),
+    DELETED_PAGE,
+  );
+  return {
+    items: page.items.map((r) => ({
+      id: r.id,
+      name: r.name,
+      deletedAt: r.deletedAt,
+      deletedBy: gap("deleted-by", null),
+      until: r.deletedAt + RESTORE_WINDOW_MS,
+    })),
+    next: page.next === undefined ? null : keyOf(page.next),
+  };
+}
+
+/**
+ * Restores the deleted repository `repoId`, answering its name. The Repo object decides who may
+ * (an admin of it) and answers 404 once it's purged, 409 while its delete is still settling, and 403
+ * when the payer's plan has no room.
+ */
+export async function restoreRepository(
+  s: Services,
+  repoId: number,
+): Promise<string> {
+  const e = await s.env();
+  const val = await s.withSeal((on) => {
+    s.budget.spend("repo restore");
+    return RepoClient.restore(
+      { RepoDomain: e.RepoDomain, token: on ?? undefined },
+      repoId,
+    );
+  });
+  return val.name;
+}
+
+/**
+ * A Restore… post on `here` (a deleted list): where to send the browser. Restored, the list again,
+ * its flash linking to the repository (`restored`, its `owner/name`); refused, the reason in words.
+ */
+export async function restorePost(
+  s: Services,
+  owner: string,
+  here: string,
+  form: FormData,
+): Promise<string> {
+  const id = Number(form.get("id") ?? "");
+  const to = (q: Record<string, string>): string =>
+    `${here}?${new URLSearchParams(q)}`;
+  if (form.get("action") !== "restore" || !Number.isSafeInteger(id) || id <= 0)
+    return here;
+  try {
+    const name = await restoreRepository(s, id);
+    return to({ restored: `${owner}/${name}` });
+  } catch (e) {
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
+    // Still settling is an expected state, not a failure: the page says it as attention. The
+    // Directory lists a repository once it's marked, before its Repo has drained, so the list
+    // can't tell a settling one apart.
+    if (e.status === 409) return to({ settling: "1" });
+    const why =
+      e.status === 404
+        ? "It can't be restored: its 90 days are over, and it's gone for good."
+        : `That didn't work: ${e.message}.`;
+    return to({ failed: why });
+  }
+}

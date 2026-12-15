@@ -3,17 +3,24 @@
 // transaction re-reads the kept tip and the ref and moves it with RefsSql.apply. What the restore
 // replaces is kept in turn, so a restore is undone the same way. It records refs.pushed as a push
 // does, so the feed, notify, webhooks and CI see the branch come back.
+import * as ForksOps from "../forks/forks-ops.ts";
+import * as IssuesClosing from "../issues/issues-closing.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as RecordEvent from "../events/record.ts";
 import * as RecordOps from "../record/record-ops.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import { recordedSession } from "../provenance/session.ts";
+import * as ReplicationOps from "../replication/replication-ops.ts";
+import { pusherOf } from "../repo/acting.ts";
+import * as RepoSql from "../repo/repo-sql.ts";
 import { can, decidingClaims } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
 import { isRefName, ZERO_OID } from "./refs.ts";
 import * as RefsSql from "./refs-sql.ts";
+import * as OverlapOps from "../overlap/overlap-ops.ts";
+import * as WatchesOps from "../watches/watches-ops.ts";
 
 const HEADS = "refs/heads/";
 const QUEUE_REFS = "refs/heads/gh-readonly-queue/";
@@ -38,6 +45,12 @@ function applyRefs(
     now,
     atomic,
   );
+  // The repository's row at the payer's Tenant follows every write that moved a ref: pushed_at
+  // first (a push's, which GitHub's `pushed` order reads), then its facts.
+  if (results.some((r) => r.ok)) {
+    if (write.reason === "push") RepoSql.setPushedAt(access.context.sql, now);
+    ReplicationOps.recordFacts(access.context, now);
+  }
   // A branch that moved (or was deleted) recomputes its pulls' mergeability and rebuilds (or, when
   // deleted, clears) its merge queue (MergeQueueOps.baseMoved); the queue's own refs aren't bases.
   const byName = new Map(commands.map((c) => [c.name, c]));
@@ -48,21 +61,63 @@ function applyRefs(
     )
   )
     RecordOps.refsMoved(access, now);
+  const defaultRef = HEADS + access.context.entity.defaultBranch;
+  // And the open pulls it heads follow it (MergeQueueOps.pushedHead): a new revision each, as the
+  // ref's author. Each branch heads at most PullsOps.MAX_TRACKING open pulls.
+  const by = pusherOf(access, write);
   for (const r of results) {
     const c = byName.get(r.name);
+    // A moved branch may ring its watchers (watches/ring, armed here; matching is the step's).
+    if (r.ok && c !== undefined) {
+      WatchesOps.refMoved(access, write, c, now);
+      // A moved branch joins the overlap index (overlap/fold, armed here; a deleted one leaves it).
+      OverlapOps.refMoved(access, write, c, now);
+    }
+    // The default branch moved (not created or deleted): what it gained may close issues.
+    if (
+      r.ok &&
+      c !== undefined &&
+      r.name === defaultRef &&
+      c.old !== ZERO_OID &&
+      c.new !== ZERO_OID
+    )
+      IssuesClosing.armClosing(access, write.by, c.old, c.new, now);
     if (
       r.ok &&
       c !== undefined &&
       r.name.startsWith(HEADS) &&
       !r.name.startsWith(QUEUE_REFS)
-    )
+    ) {
+      const branch = r.name.slice(HEADS.length);
       MergeQueueOps.baseMoved(
         access,
         MergeQueuePath.domainPath,
-        r.name.slice(HEADS.length),
+        branch,
         c.new === ZERO_OID ? null : c.new,
         now,
       );
+      // Bases with pulls from this branch (a fork's) are told (forks/sync-outgoing, armed here).
+      ForksOps.headPushed(
+        access.context.sql,
+        branch,
+        { before: c.old, after: c.new, forced: c.forced !== false },
+        by?.actor ?? null,
+      );
+      if (c.new !== ZERO_OID)
+        MergeQueueOps.pushedHead(
+          access,
+          MergeQueuePath.domainPath,
+          by,
+          {
+            branch,
+            before: c.old,
+            after: c.new,
+            // Unknown counts as a rewrite (protect.rs's check): the outdate then reads both sides.
+            forced: c.forced !== false,
+          },
+          now,
+        );
+    }
   }
   return results;
 }

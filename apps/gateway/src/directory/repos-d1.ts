@@ -366,3 +366,20 @@ export async function unsettledRepos(
   ] as const);
   return [...pending, ...deleting].slice(0, SWEEP_ROWS);
 }
+
+/** The repository whose storage key is `r<id>`: its full name, lowercased (its Repo DO's name). */
+export async function repoOfStorage(
+  env: object,
+  key: string,
+): Promise<string | undefined> {
+  const id = /^r(\d+)$/.exec(key)?.[1];
+  if (id === undefined) return undefined;
+  const [rows] = await primary(env, "accounts", [
+    fullNameQuery(Number(id)),
+  ] as const);
+  return rows[0]?.full_name_lc;
+}
+
+function fullNameQuery(id: number): Query<{ full_name_lc: string }[]> {
+  return { sql: "SELECT full_name_lc FROM repos WHERE id = ?", params: [id] };
+}

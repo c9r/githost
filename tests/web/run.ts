@@ -7710,7 +7710,7 @@ try {
   );
 
   await check(
-    "signed out: a public repository's page comes from the edge cache for a few seconds, still charged; never for a signed-in reader; made private, it stops within the TTL",
+    "signed out: a public repository's page goes to the cache-enabled entrypoint once the beacon says public, still charged; never for a signed-in reader or any cookie; made private, it stops at once",
     async () => {
       const asAda = `Bearer ${ada.token}`;
       await api("POST", "/api/repos", {
@@ -7732,8 +7732,6 @@ try {
         ),
         "main",
       );
-      // apps/web/src/middleware.ts STRANGER_TTL_S (an Astro module: not importable here).
-      const STRANGER_TTL_S = 5;
       let ip = 0;
       const stranger = async () => {
         const r = await fetch(`${BASE}/ada/kiosk`, {
@@ -7748,27 +7746,19 @@ try {
           html,
         };
       };
+      // Workers Caching doesn't run locally: every forward renders, so what's checked is the route
+      // (apps/web/src/lib/stranger-pages.ts). Production keeps the render for STRANGER_TTL_S.
       const first = await stranger();
       expect(
-        first.status === 200 && first.cache === "miss",
+        first.status === 200 &&
+          first.cache === "pages" &&
+          first.html.includes("Open hours."),
         `first: ${first.status} ${first.cache}`,
       );
-      // The miss stores its copy after answering (waitUntil): give it a moment.
-      let second = await stranger();
-      for (let i = 0; i < 10 && second.cache !== "hit"; i++) {
-        await new Promise((r) => setTimeout(r, 50));
-        second = await stranger();
-      }
+      // The default entry's calls: the page-view charge, the beacon, the forward.
       expect(
-        second.status === 200 &&
-          second.cache === "hit" &&
-          second.html.includes("Open hours."),
-        `second: ${second.status} ${second.cache}`,
-      );
-      // A hit is the page-view charge and the cache: no call reaches the gateway's reads.
-      expect(
-        second.subrequests === 2,
-        `a hit made ${second.subrequests} subrequests, not 2`,
+        first.subrequests === 3,
+        `a forward made ${first.subrequests} subrequests, not 3`,
       );
       // A signed-in reader is never served a stranger's copy, nor fills it.
       const own = await fetch(`${BASE}/ada/kiosk`, {
@@ -7790,21 +7780,16 @@ try {
         crumbs.status === 200 && crumbs.headers.get("x-githost-cache") === null,
         `with a cookie: ${crumbs.status} ${crumbs.headers.get("x-githost-cache")}`,
       );
-      // Made private, strangers stop reading it within the TTL.
+      // Made private, strangers stop reading it at once: the beacon no longer says public (purged
+      // in production; locally nothing keeps it), so the page renders here, a 404.
       await api("PATCH", `/api/repos/${encodeURIComponent("ada/kiosk")}`, {
         auth: asAda,
         body: { visibility: "private" },
       });
-      const t0 = Date.now();
-      let gone = await stranger();
-      while (gone.status === 200 && Date.now() - t0 < 15_000) {
-        await new Promise((r) => setTimeout(r, 250));
-        gone = await stranger();
-      }
-      expect(gone.status === 404, `still ${gone.status} after 15 s`);
+      const gone = await stranger();
       expect(
-        Date.now() - t0 <= STRANGER_TTL_S * 1000 + 2000,
-        `private after ${Date.now() - t0} ms (TTL ${STRANGER_TTL_S} s)`,
+        gone.status === 404 && gone.cache === null,
+        `made private: ${gone.status} ${gone.cache}`,
       );
     },
   );

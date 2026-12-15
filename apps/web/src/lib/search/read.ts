@@ -3,12 +3,15 @@
 // renders. One function, so rest's searchRepositories (plat-fetch: relevance, total_count,
 // qualifiers) replaces it in one place when it lands.
 //
-// Bounds, in subrequests: searchRepos 1 (the merged reads' root; its sources are its own).
+// Bounds, in subrequests: searchRepos 1 (the merged reads' root; its sources are its own);
+// searchIssues 3 (the merged reviews, the people they name, their repositories), 1 when none match.
 
 import * as ReadsClient from "@githost/repo/reads";
-import type { SearchPage, SearchRepo } from "../api";
+import type { SearchIssue, SearchPage, SearchRepo } from "../api";
 import { repoPath } from "../format";
 import { gap } from "../gaps";
+import { reviewsPage } from "../reviews/read";
+import type { IssueQuery } from "./issue-query";
 import type { Services } from "../services/request";
 
 /** Results a page lists. */
@@ -60,12 +63,10 @@ export async function searchRepos(
   };
 }
 
-/** How many repositories /reads/repos gives in one read. */
-const RECENT_READ = 100;
-
 /**
- * The viewer's `n` most recently updated repositories (the gateway's order), from the first page of the ones they read
- * (GET /reads/repos): the links that send a code query to a repository's own search. One call.
+ * The viewer's `n` most recently updated repositories, newest first (GET /reads/repos?sort=updated,
+ * merged across every source): the links that send a code query to a repository's own search.
+ * One call.
  */
 export async function recentRepos(
   s: Services,
@@ -74,17 +75,77 @@ export async function recentRepos(
   const page = await s.withSeal(async (on) => {
     const { reads } = await s.rest(on);
     s.budget.spend("repo reads repos");
-    // The first page by id, not the newest: /reads/repos has no sort yet.
     return ReadsClient.repos(reads, {
+      sort: "updated",
       cursor: null,
-      limit: gap("recent-repos", RECENT_READ),
+      limit: n,
     });
   });
-  return [...page.repos]
-    .sort((a, b) => {
-      const newer = b.updatedAt - a.updatedAt;
-      return newer !== 0 ? newer : a.repoId - b.repoId;
-    })
-    .slice(0, n)
-    .map((r) => ({ name: `${r.ownerLogin}/${r.name}` }));
+  return page.repos.map((r) => ({ name: `${r.ownerLogin}/${r.name}` }));
+}
+
+export { issueQuery, type IssueQuery } from "./issue-query";
+
+/** Issues and pull requests matching `q` (lib/search/read.ts issueQuery), newest update first. */
+export async function searchIssues(
+  s: Services,
+  q: IssueQuery,
+  repoId: number | null,
+  cursor: string | null,
+): Promise<{ page: SearchPage<SearchIssue>; next: string | null }> {
+  const found = await reviewsPage(s, {
+    filter: q.filter,
+    state: q.state,
+    kind: q.kind,
+    repoId,
+    q: q.words,
+    cursor,
+    limit: SEARCH_LISTED,
+  });
+  const iso = (ms: number) => new Date(ms).toISOString();
+  // is:merged: repo's state "closed" holds merged and unmerged alike; keep the merged. A page can
+  // come up short, which cursor paging tolerates.
+  const rows = q.merged
+    ? found.rows.filter((r) => r.entry.state === "merged")
+    : found.rows;
+  return {
+    page: {
+      // No count: the merged reviews page by cursor and don't total.
+      total_count: gap("issue-search-body", rows.length),
+      incomplete_results: false,
+      items: rows.map(({ entry: e, repo, author }) => {
+        const [owner = "", name = repo] = repo.split("/");
+        return {
+          number: e.number,
+          title: e.title,
+          state: e.state === "open" ? "open" : "closed",
+          state_reason: null,
+          user: {
+            login: author.name,
+            type: author.kind === "agent" ? "Bot" : "User",
+            agent_owner:
+              author.forWhom === undefined
+                ? null
+                : { login: author.forWhom, type: null },
+          },
+          labels: gap("issue-search-body", []),
+          comments: e.comments,
+          created_at: iso(e.updatedAt),
+          updated_at: iso(e.updatedAt),
+          closed_at: null,
+          draft: e.pull?.draft ?? false,
+          ...(e.kind === "pull"
+            ? {
+                pull_request: {
+                  merged_at: e.state === "merged" ? iso(e.updatedAt) : null,
+                },
+              }
+            : {}),
+          repository: { name, full_name: repo, owner: { login: owner } },
+          score: 1,
+        };
+      }),
+    },
+    next: found.next,
+  };
 }

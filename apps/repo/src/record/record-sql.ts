@@ -3,11 +3,28 @@
 import type * as Acts from "../acts/acts.ts";
 import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
+import type * as Repo from "../repo/repo.ts";
 import migration0001 from "../../migrations/record/0001-record.sql";
+import migration0002 from "../../migrations/record/0002-board.sql";
+import migration0003 from "../../migrations/record/0003-noted.sql";
+import migration0004 from "../../migrations/record/0004-reach.sql";
+import migration0005 from "../../migrations/record/0005-board-index.sql";
+import migration0006 from "../../migrations/record/0006-decision-feed.sql";
+import migration0007 from "../../migrations/record/0007-parent.sql";
+import migration0008 from "../../migrations/record/0008-renames.sql";
+import migration0009 from "../../migrations/record/0009-assigned-by.sql";
 import * as Record_ from "./record.ts";
 
 const migrations: readonly Migration[] = [
   { aspect: "record", version: 1, name: "record", sql: migration0001 },
+  { aspect: "record", version: 2, name: "board", sql: migration0002 },
+  { aspect: "record", version: 3, name: "noted", sql: migration0003 },
+  { aspect: "record", version: 4, name: "reach", sql: migration0004 },
+  { aspect: "record", version: 5, name: "board-index", sql: migration0005 },
+  { aspect: "record", version: 6, name: "decision-feed", sql: migration0006 },
+  { aspect: "record", version: 7, name: "parent", sql: migration0007 },
+  { aspect: "record", version: 8, name: "renames", sql: migration0008 },
+  { aspect: "record", version: 9, name: "assigned-by", sql: migration0009 },
 ];
 
 /** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
@@ -38,6 +55,8 @@ type FileRow = {
   readonly feedback_at: number | null;
   readonly feedback_by: string | null;
   readonly built_from: string;
+  /** An issue's parent, resolved to a path from the root (record-ops.ts parentPathOf); else null. */
+  readonly parent: string | null;
 };
 
 type Table = "record_files" | "record_files_next";
@@ -45,7 +64,7 @@ type Table = "record_files" | "record_files_next";
 const FILE_COLUMNS =
   "path, project, kind, issue, title, front, state, body, body_truncated, branch, diverged, oid, " +
   "added_sha, added_at, added_by, changed_sha, changed_at, changed_by, decided_sha, decided_at, " +
-  "decided_by, known, feedback_sha, feedback_at, feedback_by, built_from";
+  "decided_by, known, feedback_sha, feedback_at, feedback_by, built_from, parent";
 
 // ---- meta ----
 
@@ -61,7 +80,11 @@ type MetaKey =
   | "issues_build_sources"
   /** A page of the running rebuild came back cut short by the engine's budget: don't prune on it. */
   | "issues_build_truncated"
-  | "build_tips";
+  | "build_tips"
+  /** The decision feed's last version (record-feed.ts): each step's is past it. */
+  | "feed_v"
+  /** When the feed's step was queued: one at a time, replaced when it's older than a minute. */
+  | "feed_armed";
 
 function metaGet(sql: SqlStorage, k: MetaKey): string | undefined {
   return sql
@@ -213,6 +236,32 @@ function selectChildren(
   return { items, total };
 }
 
+/** Projects at and below `under` (the root: every one), by path after `after` (null: from the first), at most `limit`. */
+function selectProjects(
+  sql: SqlStorage,
+  under: string,
+  after: string | null,
+  limit: number,
+): Record_.ProjectPage[] {
+  const b = belowRange(under);
+  return sql
+    .exec<ProjectRow & { readonly below: number }>(
+      "SELECT body, doc, activity, " +
+        "(SELECT COUNT(*) FROM record_projects d WHERE CASE WHEN c.path = '' THEN d.path != '' " +
+        "ELSE d.path > c.path || '/' AND d.path < c.path || '0' END) AS below " +
+        "FROM record_projects c WHERE (c.path = ? OR (" +
+        b.where.replaceAll("path", "c.path") +
+        ")) AND (? IS NULL OR c.path > ?) ORDER BY c.path LIMIT ?",
+      under,
+      ...b.args,
+      after,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => ({ ...parseProject(r).project, below: r.below }));
+}
+
 /** How many projects are below `p`, at any depth (at most 500, record.rs MAX_PROJECTS). */
 function countBelow(sql: SqlStorage, p: string): number {
   const b = belowRange(p);
@@ -247,7 +296,7 @@ function putFile(sql: SqlStorage, table: Table, f: FileInput): void {
       table +
       " (" +
       FILE_COLUMNS +
-      ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     f.path,
     f.project,
     f.kind,
@@ -274,6 +323,7 @@ function putFile(sql: SqlStorage, table: Table, f: FileInput): void {
     f.feedback_at,
     f.feedback_by,
     f.built_from,
+    f.parent,
   );
 }
 
@@ -333,16 +383,29 @@ function pruneHistory(sql: SqlStorage): void {
 type ListedRow = FileRow & {
   readonly number: number | null;
   readonly comment_id: number | null;
+  readonly comment_reach: string | null;
 };
 
-const LISTED =
+/** Listed rows from record_files `f`, an index named by `indexedBy` ("" to let SQLite choose). */
+const listedFrom = (indexedBy: string): string =>
   "SELECT " +
   FILE_COLUMNS.split(", ")
     .map((c) => "f." + c)
     .join(", ") +
-  ", n.number AS number, c.id AS comment_id FROM record_files f " +
+  ", n.number AS number, c.id AS comment_id, c.reach AS comment_reach FROM record_files f " +
+  indexedBy +
   "LEFT JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path " +
   "LEFT JOIN record_comment_ids c ON c.path = f.path";
+
+const LISTED = listedFrom("");
+
+/**
+ * The issue files changed last, walked down record_files_changed (forced, and ordered as the index
+ * is, so no sort of every issue before the limit).
+ */
+const RECENT_ISSUES =
+  listedFrom("INDEXED BY record_files_changed ") +
+  " WHERE f.kind = 'issue' ORDER BY f.changed_at DESC, f.path DESC LIMIT ?";
 
 function selectListed(sql: SqlStorage, path: string): ListedRow | undefined {
   return sql
@@ -373,6 +436,244 @@ function selectFiles(sql: SqlStorage, q: Record_.FilesQuery): ListedRow[] {
     .toArray();
 }
 
+/** The `limit` issue files changed last (record_files_changed), newest first. */
+function selectRecentIssues(sql: SqlStorage, limit: number): ListedRow[] {
+  return sql
+    .exec<ListedRow & Record<string, SqlStorageValue>>(RECENT_ISSUES, limit)
+    .toArray();
+}
+
+/** `f.project` is `project` or below it: the clause and its arguments (the root's is everything). */
+function underProject(project: string): {
+  readonly where: string;
+  readonly args: (string | number)[];
+} {
+  const under = project === "" ? "" : project + "/";
+  return {
+    where: "(f.project = ? OR substr(f.project, 1, ?) = ?)",
+    args: [project, under.length, under],
+  };
+}
+
+/** A decision is open while its `decided:` is empty (a list's first item read as its value). */
+const OPEN_DECISION =
+  "TRIM(COALESCE(json_extract(f.front, '$.decided[0]'), json_extract(f.front, '$.decided'), '')) = ''";
+
+/**
+ * Decisions in `project` and below, open or decided: open ones newest first, decided ones most
+ * recently decided first (unknown last). At most `limit`.
+ */
+function selectDecisions(
+  sql: SqlStorage,
+  project: string,
+  open: boolean,
+  limit: number,
+): ListedRow[] {
+  const u = underProject(project);
+  return sql
+    .exec<ListedRow & Record<string, SqlStorageValue>>(
+      LISTED +
+        " WHERE f.kind = 'decision' AND " +
+        u.where +
+        (open
+          ? " AND " +
+            OPEN_DECISION +
+            " ORDER BY f.changed_at IS NULL, f.changed_at DESC, f.path"
+          : " AND NOT " +
+            OPEN_DECISION +
+            " ORDER BY f.decided_at IS NULL, f.decided_at DESC, f.path") +
+        " LIMIT ?",
+      ...u.args,
+      limit,
+    )
+    .toArray();
+}
+
+/** How many decisions in `project` and below are open. */
+function countOpenDecisions(sql: SqlStorage, project: string): number {
+  const u = underProject(project);
+  return sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM record_files f WHERE f.kind = 'decision' AND " +
+        u.where +
+        " AND " +
+        OPEN_DECISION,
+      ...u.args,
+    )
+    .one().n;
+}
+
+/**
+ * Open issues in `project` and below that `assignees:` gives `login` (case aside, an "@" allowed),
+ * `state:` not `closed`: newest first, at most `limit`.
+ */
+function selectAssigned(
+  sql: SqlStorage,
+  project: string,
+  login: string,
+  closed: string,
+  limit: number,
+): ListedRow[] {
+  const u = underProject(project);
+  return sql
+    .exec<ListedRow & Record<string, SqlStorageValue>>(
+      LISTED +
+        " WHERE f.kind = 'issue' AND " +
+        u.where +
+        " AND COALESCE(f.state, '') != ? " +
+        "AND EXISTS (SELECT 1 FROM json_each(f.front, '$.assignees') a WHERE lower(ltrim(a.value, '@')) = ?) " +
+        "ORDER BY f.changed_at IS NULL, f.changed_at DESC, f.path LIMIT ?",
+      ...u.args,
+      closed,
+      login.toLowerCase(),
+      limit,
+    )
+    .toArray();
+}
+
+// ---- renames ----
+
+/** An issue file moved from `oldPath` to `newPath` by the commit the pass applied (`sha`). */
+function insertRename(
+  sql: SqlStorage,
+  oldPath: string,
+  newPath: string,
+  sha: string,
+  at: number,
+): void {
+  sql
+    .exec(
+      "INSERT OR REPLACE INTO record_renames (old_path, new_path, sha, at) VALUES (?, ?, ?, ?) RETURNING old_path",
+      oldPath,
+      newPath,
+      sha,
+      at,
+    )
+    .toArray();
+}
+
+/** A file is at `path` again: a move from it no longer makes links to it stale. */
+function deleteRenamesFrom(sql: SqlStorage, path: string): void {
+  sql
+    .exec(
+      "DELETE FROM record_renames WHERE old_path = ? RETURNING old_path",
+      path,
+    )
+    .toArray();
+}
+
+/** Where the file at `oldPath` moved to, one move on; undefined when no move is recorded. */
+function selectRenamedTo(sql: SqlStorage, oldPath: string): string | undefined {
+  return sql
+    .exec<{ newPath: string }>(
+      "SELECT new_path AS newPath FROM record_renames WHERE old_path = ?",
+      oldPath,
+    )
+    .toArray()[0]?.newPath;
+}
+
+/**
+ * Issue files whose parent is a path `newPath` was moved from: how many (at most `countMax`), and
+ * the first `limit` by path. The paths it was moved from are at most `limit` too.
+ */
+function selectStaleChildren(
+  sql: SqlStorage,
+  newPath: string,
+  limit: number,
+  countMax: number,
+): { readonly count: number; readonly paths: readonly string[] } {
+  const olds = sql
+    .exec<{ oldPath: string }>(
+      "SELECT old_path AS oldPath FROM record_renames WHERE new_path = ? ORDER BY old_path LIMIT ?",
+      newPath,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.oldPath);
+  if (olds.length === 0) return { count: 0, paths: [] };
+  const list = JSON.stringify(olds);
+  const count = sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM record_files WHERE kind = 'issue' AND parent IN " +
+        "(SELECT value FROM json_each(?)) LIMIT ?)",
+      list,
+      countMax,
+    )
+    .one().n;
+  const paths = sql
+    .exec<{ path: string }>(
+      "SELECT path FROM (SELECT path FROM record_files WHERE kind = 'issue' AND parent IN " +
+        "(SELECT value FROM json_each(?)) LIMIT ?) ORDER BY path LIMIT ?",
+      list,
+      countMax,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.path);
+  return { count, paths };
+}
+
+/** Issue files whose parent is `parent`, by path, at most `limit`. */
+function selectChildIssues(
+  sql: SqlStorage,
+  parent: string,
+  limit: number,
+): ListedRow[] {
+  return sql
+    .exec<ListedRow & Record<string, SqlStorageValue>>(
+      LISTED +
+        " WHERE f.parent = ? AND f.kind = 'issue' ORDER BY f.parent, f.path LIMIT ?",
+      parent,
+      limit,
+    )
+    .toArray();
+}
+
+/**
+ * The issues below `root` at any depth (a cycle of parents ends where it meets a path already
+ * walked), each with its front's `stateKey` and `dueKey` values: at most `limit`, by the walk.
+ */
+function selectSubtree(
+  sql: SqlStorage,
+  root: string,
+  stateKey: string,
+  dueKey: string,
+  limit: number,
+): {
+  readonly path: string;
+  readonly parent: string;
+  readonly state: string | null;
+  readonly due: string | null;
+}[] {
+  return sql
+    .exec<{
+      path: string;
+      parent: string;
+      state: string | null;
+      due: string | null;
+    }>(
+      "WITH RECURSIVE sub(path) AS (" +
+        "SELECT path FROM record_files WHERE parent = ?1 AND kind = 'issue' " +
+        "UNION SELECT f.path FROM record_files f JOIN sub s ON f.parent = s.path WHERE f.kind = 'issue' " +
+        "LIMIT ?2) " +
+        // A list given as a value is no state or date: only text is taken.
+        "SELECT r.path, r.parent, " +
+        "CASE WHEN json_type(r.front, ?3) = 'text' THEN json_extract(r.front, ?3) END AS state, " +
+        "CASE WHEN json_type(r.front, ?4) = 'text' THEN json_extract(r.front, ?4) END AS due " +
+        "FROM sub JOIN record_files r ON r.path = sub.path WHERE r.path <> ?1",
+      root,
+      limit,
+      '$."' + stateKey.replace(/"/g, "") + '"',
+      '$."' + dueKey.replace(/"/g, "") + '"',
+    )
+    .toArray()
+    .map((r) => ({
+      ...r,
+      state: typeof r.state === "string" ? r.state : null,
+      due: typeof r.due === "string" ? r.due : null,
+    }));
+}
+
 /** A file's comments, oldest first (then by path), at most `limit`. */
 function selectComments(
   sql: SqlStorage,
@@ -389,7 +690,41 @@ function selectComments(
     .toArray();
 }
 
+/** How many comment files the index holds on `issue` (record_files_issue's range). */
+function countComments(sql: SqlStorage, issue: string): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM record_files WHERE issue = ? AND kind = 'comment'",
+      issue,
+    )
+    .one().n;
+}
+
 /** A comment file's id: given the first time its path is indexed, kept after. Two statements. */
+/** A comment file's judged reach choices (stored JSON), set when githost wrote it. */
+function setCommentReach(
+  sql: SqlStorage,
+  path: string,
+  reach: string | null,
+): void {
+  sql.exec(
+    "UPDATE record_comment_ids SET reach = ? WHERE path = ?",
+    reach,
+    path,
+  );
+}
+
+function selectCommentReach(sql: SqlStorage, path: string): string | null {
+  return (
+    sql
+      .exec<{ reach: string | null }>(
+        "SELECT reach FROM record_comment_ids WHERE path = ?",
+        path,
+      )
+      .toArray()[0]?.reach ?? null
+  );
+}
+
 function commentId(sql: SqlStorage, path: string): number {
   sql.exec(
     "INSERT OR IGNORE INTO record_comment_ids (id, path) " +
@@ -403,6 +738,42 @@ function commentId(sql: SqlStorage, path: string): number {
       path,
     )
     .one().id;
+}
+
+// ---- noted (read-your-writes) ----
+
+/** Keep what `path`'s live row was before githost's own commit replaces it, once per pending pass. */
+function noteWas(sql: SqlStorage, path: string): void {
+  const row = selectFileRow(sql, "record_files", path);
+  sql.exec(
+    "INSERT OR IGNORE INTO record_noted (path, was) VALUES (?, ?)",
+    path,
+    row === undefined ? null : JSON.stringify(row),
+  );
+}
+
+/** What a noted path's row was before githost wrote it: undefined when not noted, null when it had none. */
+function selectNotedWas(
+  sql: SqlStorage,
+  path: string,
+): FileRow | null | undefined {
+  const r = sql
+    .exec<{ was: string | null }>(
+      "SELECT was FROM record_noted WHERE path = ?",
+      path,
+    )
+    .toArray()[0];
+  if (r === undefined) return undefined;
+  return r.was === null ? null : (JSON.parse(r.was) as FileRow);
+}
+
+function clearNoted(sql: SqlStorage, paths: readonly string[] | "all"): void {
+  if (paths === "all") sql.exec("DELETE FROM record_noted");
+  else
+    sql.exec(
+      "DELETE FROM record_noted WHERE path IN (SELECT value FROM json_each(?))",
+      JSON.stringify(paths),
+    );
 }
 
 // ---- history ----
@@ -466,8 +837,203 @@ function selectHistory(
     }));
 }
 
-export type { FileRow, FileInput, ListedRow, Table, StoredProject, MetaKey };
+// ---- the decision feed (record-feed.ts) ----
+
+/** An open decision file as the feed reads it. */
+type FeedRow = {
+  readonly path: string;
+  readonly project: string;
+  readonly title: string;
+  readonly front: string;
+  readonly added_at: number | null;
+  readonly changed_at: number | null;
+  readonly added_by: string | null;
+};
+
+/** Mark decision `path` for the feed's next step. */
+function markFeed(sql: SqlStorage, path: string): void {
+  sql.exec("INSERT OR IGNORE INTO record_feed_pending (path) VALUES (?)", path);
+}
+
+/**
+ * Mark every decision the feed knows of, or might: after a rebuild replaced the index whole, or the
+ * index went (`files` false: only what was told, so it's withdrawn).
+ */
+function markFeedAll(sql: SqlStorage, files: boolean): void {
+  sql.exec(
+    "INSERT OR IGNORE INTO record_feed_pending (path) SELECT DISTINCT path FROM record_feed_told",
+  );
+  if (files)
+    sql.exec(
+      "INSERT OR IGNORE INTO record_feed_pending (path) SELECT path FROM record_files WHERE kind = 'decision'",
+    );
+}
+
+/** The next pending paths, at most `limit`, in path order. */
+function selectFeedPending(sql: SqlStorage, limit: number): string[] {
+  return sql
+    .exec<{ path: string }>(
+      "SELECT path FROM record_feed_pending ORDER BY path LIMIT ?",
+      limit,
+    )
+    .toArray()
+    .map((r) => r.path);
+}
+
+function anyFeedPending(sql: SqlStorage): boolean {
+  return (
+    sql.exec("SELECT 1 FROM record_feed_pending LIMIT 1").toArray().length > 0
+  );
+}
+
+function deleteFeedPending(sql: SqlStorage, path: string): void {
+  sql.exec("DELETE FROM record_feed_pending WHERE path = ?", path);
+}
+
+/** The open decision files among `paths` (≤ the step's page). */
+function selectFeedRows(sql: SqlStorage, paths: readonly string[]): FeedRow[] {
+  return sql
+    .exec<FeedRow & Record<string, SqlStorageValue>>(
+      "SELECT f.path, f.project, f.title, f.front, f.added_at, f.changed_at, f.added_by " +
+        "FROM record_files f WHERE f.kind = 'decision' AND " +
+        OPEN_DECISION +
+        " AND f.path IN (SELECT value FROM json_each(?))",
+      JSON.stringify(paths),
+    )
+    .toArray();
+}
+
+/** What each account was last told of `path`. */
+function selectTold(
+  sql: SqlStorage,
+  path: string,
+): { readonly accountId: number; readonly card: string }[] {
+  return sql
+    .exec<{ accountId: number; card: string }>(
+      "SELECT account_id AS accountId, card FROM record_feed_told WHERE path = ?",
+      path,
+    )
+    .toArray();
+}
+
+function putTold(
+  sql: SqlStorage,
+  path: string,
+  accountId: number,
+  card: string,
+): void {
+  sql.exec(
+    "INSERT INTO record_feed_told (path, account_id, card) VALUES (?, ?, ?) " +
+      "ON CONFLICT (path, account_id) DO UPDATE SET card = excluded.card",
+    path,
+    accountId,
+    card,
+  );
+}
+
+function deleteTold(sql: SqlStorage, path: string, accountId: number): void {
+  sql.exec(
+    "DELETE FROM record_feed_told WHERE path = ? AND account_id = ?",
+    path,
+    accountId,
+  );
+}
+
+export type {
+  FileRow,
+  FileInput,
+  ListedRow,
+  Table,
+  StoredProject,
+  MetaKey,
+  FeedRow,
+};
+
+/** The schema files the index holds for a project (kind issue_schema), whether or not they read. */
+function schemaFilesIn(sql: SqlStorage, project: string): string[] {
+  return sql
+    .exec<{ path: string }>(
+      "SELECT path FROM record_files WHERE kind = 'issue_schema' AND project = ?",
+      project,
+    )
+    .toArray()
+    .map((r) => r.path);
+}
+
+/** Who assigned each of an issue file's assignees, where a diff pass recorded it. */
+function selectAssignedBy(
+  sql: SqlStorage,
+  path: string,
+): Map<string, Repo.AccountId> {
+  return new Map(
+    sql
+      .exec<{ assignee: string; by: number }>(
+        "SELECT assignee, assigned_by AS by FROM record_assigned WHERE path = ?",
+        path,
+      )
+      .toArray()
+      .map((r) => [r.assignee, r.by]),
+  );
+}
+
+/** `assignee` of `path` was assigned by `by` (a name assigned again replaces who did it before). */
+function putAssignedBy(
+  sql: SqlStorage,
+  path: string,
+  assignee: string,
+  by: Repo.AccountId,
+): void {
+  sql.exec(
+    "INSERT OR REPLACE INTO record_assigned (path, assignee, assigned_by) VALUES (?, ?, ?)",
+    path,
+    assignee,
+    by,
+  );
+}
+
+/** Forget who assigned whom `path` no longer names (all of them for a file deleted: `keep` empty). */
+function keepAssignedBy(
+  sql: SqlStorage,
+  path: string,
+  keep: readonly string[],
+): void {
+  sql.exec(
+    "DELETE FROM record_assigned WHERE path = ? AND assignee NOT IN (SELECT value FROM json_each(?))",
+    path,
+    JSON.stringify(keep),
+  );
+}
+
+/** An issue file moved: who assigned its assignees moves with it (replacing any rows at `to`). */
+function moveAssignedBy(sql: SqlStorage, from: string, to: string): void {
+  sql.exec("DELETE FROM record_assigned WHERE path = ?", to);
+  sql.exec("UPDATE record_assigned SET path = ? WHERE path = ?", to, from);
+}
+
+/** After a finished rebuild: who-assigned rows for files no longer in the index. */
+function pruneAssignedBy(sql: SqlStorage): void {
+  sql.exec(
+    "DELETE FROM record_assigned WHERE path NOT IN (SELECT path FROM record_files)",
+  );
+}
+
 export {
+  countComments,
+  selectAssignedBy,
+  putAssignedBy,
+  keepAssignedBy,
+  moveAssignedBy,
+  pruneAssignedBy,
+  markFeed,
+  markFeedAll,
+  selectFeedPending,
+  anyFeedPending,
+  deleteFeedPending,
+  selectFeedRows,
+  selectTold,
+  putTold,
+  deleteTold,
+  schemaFilesIn,
   migrations,
   metaGet,
   metaSet,
@@ -478,6 +1044,7 @@ export {
   replaceProjects,
   selectProject,
   selectChildren,
+  selectProjects,
   countBelow,
   selectActivityBelow,
   putFile,
@@ -489,8 +1056,24 @@ export {
   pruneHistory,
   selectListed,
   selectFiles,
+  selectDecisions,
+  countOpenDecisions,
+  selectAssigned,
+  selectChildIssues,
+  insertRename,
+  deleteRenamesFrom,
+  selectRenamedTo,
+  selectStaleChildren,
+  selectSubtree,
   selectComments,
+  selectRecentIssues,
+  RECENT_ISSUES,
   commentId,
+  setCommentReach,
+  selectCommentReach,
+  noteWas,
+  selectNotedWas,
+  clearNoted,
   insertHistory,
   selectHistory,
 };

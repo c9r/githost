@@ -110,7 +110,7 @@ async function planFetch(
 }
 
 /**
- * A grant over the live packs: the prefixes to read, its live packs (the engine serves from all of
+ * A grant over the live packs, and `borrowed`, a fork pull head's lent keys: the prefixes to read, its live packs (the engine serves from all of
  * them; a concat names its subset beside), and the forget list every grant carries. A fetch or a
  * code read writes nothing; a push (a merge's pack) writes the repository's own prefix, as does a
  * Container job (a repack's output), whose grant lives for the job (JOB_GRANT_MS).
@@ -120,9 +120,12 @@ async function grantFor(
   purpose: "fetch" | "code" | "push" | "job",
   forId: number | null,
   packs: readonly PacksSql.Val[],
+  borrowed: readonly string[] = [],
 ): Promise<{ grant: string; scope: GrantScope }> {
   const repo = storageKey(context.entity.repoId);
-  const keys = packs.map((p) => p.key);
+  const own = packs.map((p) => p.key);
+  // A fork pull's read: the head's live keys after this repository's own (forks.md, fork reads).
+  const keys = [...own, ...borrowed.filter((k) => !own.includes(k))];
   // Only the reclaim list's keys, and never a live one: the engine retires what `forget` names.
   const live = new Set(keys);
   const scope: GrantScope = {

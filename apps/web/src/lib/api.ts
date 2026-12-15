@@ -177,6 +177,9 @@ export type AskedDecision = {
     name: string;
     at: string;
     pushed_by: string | null;
+    /** An agent asker (githost's): "agent", and whom it acts for, so it reads "builder-1 for ada". */
+    kind?: Kind | undefined;
+    owner?: string | undefined;
   } | null;
   recommend: string | null;
   options: string[];
@@ -759,6 +762,11 @@ export interface CiRun {
   approved_by?: { login: string } | null;
   approved_at?: string | null;
   /** Ours: no runner has taken this run yet; githost keeps trying. */
+  /** A finished run's re-run that hasn't reached a runner (githost's): queued, or refused and why. */
+  rerun_waiting?: {
+    state: "pending" | "refused" | "failed";
+    error: string | null;
+  } | null;
   waiting_for_runner?: {
     tries: number;
     next_try_at: string | null;

@@ -46,7 +46,6 @@ import {
   intParam,
   isInt,
   isStr,
-  isStrs,
   limitParam,
   readObject,
   type Json,
@@ -55,7 +54,7 @@ import * as ChainSql from "./chain/chain-sql.ts";
 import * as DecisionsSql from "./decisions/decisions-sql.ts";
 import * as InboxActor from "./inbox-actor.ts";
 import type * as Ctx from "./inbox-context.ts";
-import { deliveryOf, isIdList } from "./inbox-json.ts";
+import { decisionEntryOf, deliveryOf, isIdList } from "./inbox-json.ts";
 import { portsFromEnv } from "./inbox-ports.ts";
 import { INBOX_ROUTES } from "./inbox-routes.ts";
 import * as InboxSql from "./inbox-sql.ts";
@@ -106,8 +105,13 @@ function chainOf(body: Json): Inbox.Chain | string {
 
 /** A page of a list. */
 const PAGE = 100;
-/** A watch's id, as the caller names it. */
-const WATCH_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/** The threads a page holds when the caller names no limit, as GitHub's notifications. */
+const THREADS_PAGE = 50;
+/** `limit` on GET /threads: THREADS_PAGE when absent, at most PAGE. */
+function threadsLimit(url: URL): number {
+  const n = intParam(url, "limit", THREADS_PAGE);
+  return n >= 1 && n <= PAGE ? n : contract("limit must be 1–" + String(PAGE));
+}
 /** A device's id, as the caller names it (web: a hash of the endpoint). */
 const DEVICE_ID = /^[A-Za-z0-9._~-]{1,128}$/;
 /** A read marker's name. */
@@ -214,59 +218,14 @@ function idsParam(url: URL, name: string): readonly number[] {
     : contract(name + " must be at most 100 comma-separated ids");
 }
 
-function watchPutOf(body: Json): Inbox.WatchPut {
-  if (!isInt(body.repoId)) return contract("repoId must be an id");
-  if (body.ref !== null && !isStr(body.ref))
-    return contract("ref must be a full ref or null");
-  if (!isStrs(body.paths) || body.paths.length > 20)
-    return contract("paths must be a list of at most 20 globs");
-  return { repoId: body.repoId, ref: body.ref, paths: body.paths };
-}
-
 function feedOf(body: Json): Inbox.FeedBody {
   const list = body.decisions;
   if (!Array.isArray(list) || list.length > PAGE)
     return contract("decisions must be a list of at most 100");
   return {
     decisions: list.map((e: unknown): Inbox.DecisionEntry => {
-      if (
-        typeof e !== "object" ||
-        e === null ||
-        Array.isArray(e) ||
-        !("repoId" in e) ||
-        !("path" in e) ||
-        !("v" in e) ||
-        !("open" in e) ||
-        !("askedAt" in e) ||
-        !("card" in e)
-      )
-        return contract(
-          "each decision is {repoId, path, v, open, askedAt, card}",
-        );
-      const card = e.card;
-      if (
-        !isInt(e.repoId) ||
-        !isStr(e.path) ||
-        !isInt(e.v) ||
-        typeof e.open !== "boolean" ||
-        !isInt(e.askedAt) ||
-        typeof card !== "object" ||
-        card === null ||
-        Array.isArray(card)
-      )
-        return contract(
-          "each decision is {repoId, path, v, open, askedAt, card}",
-        );
-      const fields: Record<string, unknown> = {};
-      for (const [k, x] of Object.entries(card)) fields[k] = x;
-      return {
-        repoId: e.repoId,
-        path: e.path,
-        v: e.v,
-        open: e.open,
-        askedAt: e.askedAt,
-        card: fields,
-      };
+      const entry = decisionEntryOf(e);
+      return typeof entry === "string" ? contract(entry) : entry;
     }),
   };
 }
@@ -504,7 +463,7 @@ class InboxDomain extends DurableObject<Env> {
         return noContent();
       }
       case "watches":
-        return this.watches(context, key, url, params, request);
+        return this.watches(context, key, url);
       case "involved":
         return this.involved(context, key, url);
       case "mutes":
@@ -598,22 +557,14 @@ class InboxDomain extends DurableObject<Env> {
           before: optionalInt(url, "before"),
           repoId: optionalInt(url, "repoId"),
           cursor: url.searchParams.get("cursor"),
-          limit: limitParam(url, PAGE),
+          limit: threadsLimit(url),
         };
-        const threads = ThreadsSql.list(
+        const answer: Inbox.ThreadsAnswer = ThreadsSql.list(
           sql,
           q,
           threadsCursor(url),
           access.scope,
         );
-        const last = threads.at(-1);
-        const answer: Inbox.ThreadsAnswer = {
-          threads,
-          next:
-            threads.length === q.limit && last !== undefined
-              ? String(last.updatedAt) + "." + String(last.threadId)
-              : null,
-        };
         return json(answer);
       }
       case "GET /threads/count": {
@@ -755,45 +706,28 @@ class InboxDomain extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  async watches(
-    context: Ctx.Context,
-    key: string,
-    url: URL,
-    params: Readonly<Record<string, string>>,
-    request: Request,
-  ): Promise<Response> {
+  watches(context: Ctx.Context, key: string, url: URL): Response {
     const sql = context.sql;
     switch (key) {
       case "GET /watches": {
         const limit = limitParam(url, PAGE);
-        const watches = WatchesSql.list(
-          sql,
-          url.searchParams.get("cursor") ?? "",
-          limit,
-        );
+        const raw = url.searchParams.get("cursor");
+        const after =
+          raw === null || raw === ""
+            ? null
+            : (WatchesSql.cursorOf(raw) ??
+              contract("cursor is not one this list gave"));
+        const watches = WatchesSql.list(sql, after, limit);
         const last = watches.at(-1);
         const answer: Inbox.WatchesAnswer = {
           watches,
           next:
             watches.length === limit && last !== undefined
-              ? last.watchId
+              ? WatchesSql.cursorAfter(last)
               : null,
         };
         return json(answer);
       }
-      case "PUT /watches/:watchId": {
-        const watchId = idParam(params, "watchId", WATCH_ID);
-        const body = watchPutOf(await readObject(request));
-        const now = context.ports.now();
-        return json(
-          context.storage.transactionSync(() =>
-            WatchesSql.put(sql, watchId, body, now),
-          ),
-        );
-      }
-      case "DELETE /watches/:watchId":
-        WatchesSql.delete(sql, idParam(params, "watchId", WATCH_ID));
-        return noContent();
       default:
         return notFound();
     }
@@ -804,16 +738,26 @@ class InboxDomain extends DurableObject<Env> {
     const limit = limitParam(url, PAGE);
     switch (key) {
       case "GET /involved": {
+        // An offset reads past every row before it, so a search reaches InvolvedSql.REACH items.
         const offset = offsetCursor(url);
+        if (offset >= InvolvedSql.REACH)
+          return contract(
+            "a search reaches its first " +
+              String(InvolvedSql.REACH) +
+              " items; narrow it with more words",
+          );
         const items = InvolvedSql.search(
           sql,
           url.searchParams.get("q") ?? "",
           offset,
-          limit,
+          Math.min(limit, InvolvedSql.REACH - offset),
         );
         const answer: Inbox.InvolvedAnswer = {
           items,
-          next: nextOffset(offset, items.length, limit),
+          next:
+            offset + items.length >= InvolvedSql.REACH
+              ? null
+              : nextOffset(offset, items.length, limit),
         };
         return json(answer);
       }

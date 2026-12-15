@@ -25,8 +25,17 @@ export const bodyOf = (message: string) =>
 export function iso(ms: number): string {
   return new Date(ms).toISOString();
 }
-export function absolute(ms: number): string {
-  return new Date(ms).toISOString().replace("T", " ").slice(0, 16) + " UTC";
+/** A moment as people read it, in UTC: "Nov 24, 2026, 11:00 UTC", the year always (it's hover
+ * text, read without the page's context). */
+export function moment(ms: number): string {
+  const d = new Date(ms);
+  const day = d.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  return `${day}, ${d.toISOString().slice(11, 16)} UTC`;
 }
 /** A date written out, in American English: "December 3, 2026" (UTC). The locale is explicit so a
  * runtime's default can't change it. */
@@ -69,7 +78,9 @@ export function relative(ms: number, now = Date.now()): string {
   if (h < 24) return say(h, "h");
   const d = Math.round(h / 24);
   if (d < 30) return say(d, "d");
-  return new Date(ms).toISOString().slice(0, 10);
+  // Past a month, the day in the site's form ("Nov 10", the year when it isn't this one), as day
+  // groups and dates write it (design-head, 2026-12-15), never the raw ISO day.
+  return shortDate(new Date(ms).toISOString().slice(0, 10), now);
 }
 
 /** relative(), in words ("10 days ago", "3 hours ago"): beside a written-out date, where "10 d ago" looks clipped. */
@@ -208,10 +219,11 @@ export const orgAgentsPath = (org: string, q?: Record<string, string>) =>
 export const orgSettingsPath = (org: string, q?: Record<string, string>) =>
   `/orgs/${seg(org)}/settings${q !== undefined ? `?${new URLSearchParams(q)}` : ""}`;
 export const orgPeoplePath = (org: string) => `/orgs/${seg(org)}/people`;
-/** The signed-in person's settings: `/settings[/profile|watching|notifications|sign-in|tokens|connections|agents|runners|plan]`. */
+/** The signed-in person's settings: `/settings[/profile|repositories|watching|notifications|sign-in|tokens|connections|agents|runners|plan]`. */
 export const settingsPath = (
   section?:
     | "profile"
+    | "repositories"
     | "watching"
     | "notifications"
     | "sign-in"
@@ -581,3 +593,12 @@ export const queuePath = (repo: string, branch: string) =>
     .split("/")
     .map((s) => encodeURIComponent(s))
     .join("/")}`;
+
+/**
+ * An agent's name as it reads beside its owner (design-head): "builder-1" where "for ada" follows
+ * or is said, the full "ada/builder-1" anywhere else. `owner` undefined: the full name.
+ */
+export const agentShown = (login: string, owner: string | undefined): string =>
+  owner !== undefined && login.startsWith(`${owner}/`)
+    ? login.slice(owner.length + 1)
+    : login;

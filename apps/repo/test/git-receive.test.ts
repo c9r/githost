@@ -4,6 +4,7 @@
 // apps/engine/test/fixtures do), and has RepoDomain commit what it answered. The Tenant is a fake
 // port, so the reservation and the settle can be watched.
 import { runInDurableObject } from "cloudflare:test";
+import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
@@ -41,6 +42,7 @@ import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
+import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -91,6 +93,8 @@ async function repository(
   const stub = domain(repoId);
   await runInDurableObject(stub, (instance: RepoDomain) => {
     instance.ports = {
+      beacon: NO_BEACON,
+      forks: unusedForks,
       runner: NO_RUNNER,
       tenant: {
         role: async () => ({
@@ -111,6 +115,7 @@ async function repository(
           grant: null,
           teams: [],
         }),
+        grant: () => Promise.reject(new Error("no grant reads here")),
         reserve: async () =>
           tenant.overLimit
             ? {
@@ -294,7 +299,7 @@ function fakeEngine(
           return await answer(head);
         },
       },
-      service: { concat: unused, tmp: unused },
+      service: { concat: unused },
     },
   };
 }
@@ -506,7 +511,8 @@ describe("RepoService POST /git/receive", () => {
           "SELECT pushed_at AS pushedAt FROM repo",
         )
         .one().pushedAt,
-      // What the payer's Tenant is sent for the push: the feed row, then the facts with pushedAt.
+      // What the payer's Tenant is sent for the push: the facts with pushedAt (from the ref write),
+      // then the feed row.
       replicated: s
         .exec<{ event: string }>(
           "SELECT event FROM replication_out WHERE dest LIKE 'tenant:%' ORDER BY seq DESC LIMIT 2",
@@ -534,8 +540,16 @@ describe("RepoService POST /git/receive", () => {
     expect(after.events).toContain("refs.pushed");
     expect(after.pushedAt).toBeGreaterThan(0);
     expect(after.replicated).toMatchObject([
+      {
+        type: "repo/facts",
+        repoId: r.repoId,
+        pushedAt: after.pushedAt,
+        // The row's push and counts, from the rows the triggers keep.
+        lastPush: { accountId: OWNER_ID, ref: "refs/heads/main" },
+        refs: 1,
+        openPulls: 0,
+      },
       { type: "feed/event", kind: "refs.pushed", actorId: OWNER_ID },
-      { type: "repo/facts", repoId: r.repoId, pushedAt: after.pushedAt },
     ]);
     await drain(r.repoId);
     expect(r.tenant.settles.map((x) => [x.reservationId, x.bytes])).toEqual([
@@ -608,6 +622,171 @@ describe("RepoService POST /git/receive", () => {
     expect(recorded.log).toEqual(["https://claude.ai/code/session_01AbCdEf"]);
     expect(recorded.pushed).toMatchObject([
       { session: "https://claude.ai/code/session_01AbCdEf" },
+    ]);
+  });
+
+  it("attributes the pack's commits to the push that moved a ref, first pusher kept, a session written once", async () => {
+    const r = await repository("private");
+    const X = "e".repeat(40);
+    const S1 = "https://claude.ai/code/session_01First";
+    const S2 = "https://claude.ai/code/session_01Second";
+    const first = fakeEngine((h) => stored(h, { commits: [A, X] }));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+      first.engine,
+      false,
+      ["session=" + S1],
+    );
+    // X again in the next pack (a pack can carry commits githost has): it keeps its first session.
+    const second = fakeEngine((h) => stored(h, { commits: [B, X] }));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: A, new: B }],
+      second.engine,
+      false,
+      ["session=" + S2],
+    );
+    // A push that moves nothing (stale) attributes nothing.
+    const stale = fakeEngine((h) => stored(h, { commits: [C] }));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: A, new: C }],
+      stale.engine,
+    );
+    const rows = await sql(r.repoId, (s) =>
+      s
+        .exec<{
+          oid: string;
+          agent_id: number | null;
+          login: string | null;
+          session: string | null;
+          session_via: string | null;
+          seq: number;
+        }>(
+          "SELECT oid, agent_id, kind, session, session_via, seq FROM commit_pushes ORDER BY oid",
+        )
+        .toArray()
+        .map((x) => ({ ...x })),
+    );
+    expect(rows).toEqual([
+      {
+        oid: A,
+        agent_id: OWNER_ID,
+        login: "acme",
+        session: S1,
+        session_via: "push",
+        seq: 1,
+      },
+      {
+        oid: B,
+        agent_id: OWNER_ID,
+        login: "acme",
+        session: S2,
+        session_via: "push",
+        seq: 2,
+      },
+      {
+        oid: X,
+        agent_id: OWNER_ID,
+        login: "acme",
+        session: S1,
+        session_via: "push",
+        seq: 1,
+      },
+    ]);
+  });
+
+  it("attaches a session by API to the pusher's commits once, refusing others' and unknown ones by name", async () => {
+    const r = await repository("private");
+    const S = "https://claude.ai/code/session_01Later";
+    const { engine } = fakeEngine((h) => stored(h, { commits: [A] }));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+      engine,
+    );
+    const attach = async (
+      who: Principal,
+      commits: readonly string[],
+    ): Promise<unknown> => {
+      const res = await domain(r.repoId).fetch(
+        "https://repo/provenance/sessions",
+        {
+          method: "POST",
+          headers: {
+            authorization:
+              "Bearer " +
+              (await testSeal({
+                iss: "auth",
+                key: TEST_KEYS.authPrivate,
+                sub: who,
+              })),
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ commits, session: S }),
+        },
+      );
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    expect(await attach(OWNER, [A, B])).toMatchObject({
+      ok: false,
+      status: 422,
+      commits: [B],
+    });
+    expect(await attach(OTHER, [A])).toMatchObject({
+      ok: false,
+      status: 403,
+      commits: [A],
+    });
+    expect(await attach(OWNER, [A.toUpperCase()])).toEqual({
+      ok: true,
+      session: S,
+      via: "api",
+      commits: [A],
+    });
+    expect(await attach(OWNER, [A])).toMatchObject({
+      ok: false,
+      status: 422,
+      commits: [A],
+    });
+    expect(
+      await sql(r.repoId, (s) =>
+        s
+          .exec<{ session: string | null; session_via: string | null }>(
+            "SELECT session, session_via FROM commit_pushes WHERE oid = ?",
+            A,
+          )
+          .one(),
+      ),
+    ).toMatchObject({ session: S, session_via: "api" });
+    // One event, for the attach that took: who attached which session to which commits.
+    expect(
+      await sql(r.repoId, (s) =>
+        s
+          .exec<{
+            type: string;
+            actor_id: number | null;
+            subject_kind: string;
+            payload: string;
+          }>(
+            "SELECT type, actor_id, subject_kind, payload FROM repo_events WHERE type = 'provenance.session_attached'",
+          )
+          .toArray()
+          .map((e) => ({ ...e, payload: JSON.parse(e.payload) as unknown })),
+      ),
+    ).toEqual([
+      {
+        type: "provenance.session_attached",
+        actor_id: OWNER_ID,
+        subject_kind: "commit",
+        payload: { session: S, commits: [A] },
+      },
     ]);
   });
 

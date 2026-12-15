@@ -277,11 +277,11 @@ void describe("deleted repositories (the restore window)", () => {
   void it("hides a deleted one from every read but its owner's list, holds its name, and restores it", async () => {
     const { w, octo } = await fresh();
     const id = await ready(w, octo, "cat");
-    assert.equal(await markDeleted(w, id, 1000), true);
+    assert.equal(await markDeleted(w, id, 1000, 77), true);
     assert.equal(
-      await markDeleted(w, id, 2000),
+      await markDeleted(w, id, 2000, 78),
       false,
-      "a repeat keeps the first time",
+      "a repeat keeps the first time and deleter",
     );
     assert.equal(await repoByName(w.reads, "octo", "cat"), undefined);
     assert.deepEqual((await ownerRepos(w.reads, octo, "", 10)).items, []);
@@ -303,6 +303,7 @@ void describe("deleted repositories (the restore window)", () => {
         name: "cat",
         createdAt: listed.items[0]?.createdAt,
         deletedAt: 1000,
+        deletedBy: 77,
       },
     ]);
     assert.equal(listed.next, undefined);
@@ -312,6 +313,12 @@ void describe("deleted repositories (the restore window)", () => {
     assert.deepEqual(
       (await deletedRepos(w.reads, octo, undefined, 10)).items,
       [],
+    );
+    // Deleted again, by no one this time: the restore cleared the first deleter.
+    await markDeleted(w, id, 3000);
+    assert.equal(
+      (await deletedRepos(w.reads, octo, undefined, 10)).items[0]?.deletedBy,
+      null,
     );
   });
 

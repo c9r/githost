@@ -28,7 +28,12 @@ import * as TenantClient from "../tenant/tenant-client.ts";
 import * as ReadsClient from "./reads-client.ts";
 import * as Merge from "./reads-merge.ts";
 import type * as Reads from "./reads.ts";
-import { MAX_CHILD_SOURCES, MAX_WAIT_S, PROBE_EVERY_S } from "./reads.ts";
+import {
+  MAX_CHILD_SOURCES,
+  MAX_READABLE,
+  MAX_WAIT_S,
+  PROBE_EVERY_S,
+} from "./reads.ts";
 
 /** The most sources one read merges: the home and its sources, through one child's four grandchildren. */
 const MAX_SOURCES = MAX_CHILD_SOURCES * MAX_CHILD_SOURCES;
@@ -128,11 +133,13 @@ function optionalSearch(url: URL): string | null {
     : contract("q is at most " + String(MAX_QUERY) + " characters");
 }
 
-/** `sort`: name (the default) or updated, newest first. */
-function optionalSort(url: URL): "name" | "updated" {
+/** `sort`: name (the default), or updated or pushed, newest first. */
+function optionalSort(url: URL): "name" | "updated" | "pushed" {
   const v = url.searchParams.get("sort");
   if (v === null || v === "" || v === "name") return "name";
-  return v === "updated" ? v : contract("sort must be name or updated");
+  return v === "updated" || v === "pushed"
+    ? v
+    : contract("sort must be name, updated or pushed");
 }
 
 function optionalReviewKind(url: URL): Reviews.Query["kind"] {
@@ -222,6 +229,20 @@ const REVIEWS_KIND: Kind<Reviews.Listed, Reviews.Listed> = {
   sourceCursor: (p) => p,
 };
 
+const WAITING_KIND: Kind<Reviews.Listed, Reviews.Listed> = {
+  pick: (p) => p.reviews,
+  merge: (pages, before, limit) =>
+    Merge.mergePages(Merge.WAITING, pages, before, limit),
+  sourceCursor: (p) => p,
+};
+
+const PUSHED_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
+  pick: (p) => p.repos,
+  merge: (pages, before, limit) =>
+    Merge.mergePages(Merge.PUSHED, pages, before, limit),
+  sourceCursor: (p) => p,
+};
+
 const SEARCH_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
   pick: (p) => p.repos,
   merge: (pages, before, limit) =>
@@ -256,9 +277,11 @@ async function mergedPage<T, R>(
   readonly cursor: string | null;
   /** Each source's head, when this was a first page and every source answered with one. */
   readonly tail: string | null;
+  /** Sources past MAX_SOURCES, not read. */
+  readonly omitted: number;
 }> {
   const before = Merge.decodeCursor(q.cursor);
-  const { ids, sigs } = await sourcesOf(env, reader);
+  const { ids, omitted, sigs } = await sourcesOf(env, reader);
   const sources: Reads.SourceRef[] = ids
     .filter((id) => before.get(id) !== Merge.END)
     .map((tenantId) => ({
@@ -267,7 +290,8 @@ async function mergedPage<T, R>(
       epoch: sigs.get(tenantId)?.epoch ?? 0,
       cursor: kind.sourceCursor(before.get(tenantId) ?? null),
     }));
-  if (sources.length === 0) return { items: [], cursor: null, tail: null };
+  if (sources.length === 0)
+    return { items: [], cursor: null, tail: null, omitted };
   const answer = await ReadsClient.sources(
     { RepoService: ports.self, token: await onSeal(env, reader, "sources") },
     {
@@ -305,6 +329,7 @@ async function mergedPage<T, R>(
       q.cursor === null && heads.size === ids.length
         ? Merge.encodeCursor(heads)
         : null,
+    omitted,
   };
 }
 
@@ -314,6 +339,8 @@ async function sourcesOf(
   reader: Reader,
 ): Promise<{
   readonly ids: readonly number[];
+  /** Sources past MAX_SOURCES, not read. */
+  readonly omitted: number;
   readonly sigs: ReadonlyMap<
     number,
     { readonly sig: string | null; readonly epoch: number }
@@ -326,14 +353,24 @@ async function sourcesOf(
     },
     { tenantId: reader.home },
   );
+  const all = [
+    reader.home,
+    ...held.sources.map((s) => s.sourceId).filter((id) => id !== reader.home),
+  ];
+  // The home holds the first 16 by id and counts them all: what neither it nor this read reaches
+  // is left out, and the answer says how many.
+  const others =
+    held.total - (held.sources.some((s) => s.sourceId === reader.home) ? 1 : 0);
   return {
-    ids: [
-      reader.home,
-      ...held.sources.map((s) => s.sourceId).filter((id) => id !== reader.home),
-    ].slice(0, MAX_SOURCES),
+    ids: all.slice(0, MAX_SOURCES),
+    omitted: Math.max(0, 1 + others - MAX_SOURCES),
     sigs: new Map(held.sources.map((s) => [s.sourceId, s])),
   };
 }
+
+/** `omitted` for an answer: present only when sources were left out. */
+const omittedOf = (n: number): { readonly omitted?: number } =>
+  n > 0 ? { omitted: n } : {};
 
 /**
  * The tail: what each source added after its position, oldest first. With nothing new and `wait`,
@@ -354,7 +391,7 @@ async function tailRead(
   },
 ): Promise<Reads.EventsAnswer> {
   let positions: Merge.Positions = Merge.decodeCursor(q.after);
-  const { ids, sigs } = await sourcesOf(env, reader);
+  const { ids, omitted, sigs } = await sourcesOf(env, reader);
   const step = Math.min(PROBE_EVERY_S, q.wait / 2) * 1000;
   for (let probe = 1; ; probe++) {
     const sources: Reads.SourceRef[] = ids
@@ -366,7 +403,12 @@ async function tailRead(
         cursor: String(Merge.tailSeq(positions.get(tenantId))),
       }));
     if (sources.length === 0)
-      return { events: [], cursor: null, tail: q.after };
+      return {
+        events: [],
+        cursor: null,
+        tail: q.after,
+        ...omittedOf(omitted),
+      };
     const answer = await ReadsClient.sources(
       { RepoService: ports.self, token: await onSeal(env, reader, "sources") },
       {
@@ -404,6 +446,7 @@ async function tailRead(
         events: merged.items,
         cursor: null,
         tail: Merge.encodeCursor(positions),
+        ...omittedOf(omitted),
       };
     await scheduler.wait(step);
   }
@@ -441,6 +484,175 @@ async function assignablePage(
     assignees: await DirectoryRead.assignable(directory, ids, q.q, q.limit),
     more,
   };
+}
+
+// ---- which names the reader reads ----
+
+/**
+ * The repositories each group's Tenant lists for the reader, by name, on the reader's seal: each
+ * Tenant's by-name read (≤ MAX_CHILD_SOURCES calls), or past that the groups split among at most
+ * MAX_CHILD_SOURCES parts, each doing the same. A Tenant that fails lists nothing: its names read
+ * as unreadable, never as readable.
+ */
+async function readableParts(
+  env: Env,
+  ports: ReadsPorts,
+  reader: Reader,
+  body: Reads.ReadablePartBody,
+): Promise<Reads.ReadablePartAnswer> {
+  if (body.groups.length > MAX_CHILD_SOURCES) {
+    const per = Math.ceil(body.groups.length / MAX_CHILD_SOURCES);
+    const parts: Reads.ReadablePartBody["groups"][] = [];
+    for (let i = 0; i < body.groups.length; i += per)
+      parts.push(body.groups.slice(i, i + per));
+    const answers = await Promise.all(
+      parts.map(async (groups) =>
+        ReadsClient.readablePart(
+          {
+            RepoService: ports.self,
+            token: await onSeal(env, reader, "readable"),
+          },
+          { groups },
+        ),
+      ),
+    );
+    return { repos: answers.flatMap((a) => a.repos) };
+  }
+  const token = await onSeal(env, reader, "resolve");
+  const answers = await Promise.all(
+    body.groups.map(async (g) => {
+      try {
+        return (
+          await TenantClient.reposByName(
+            { TenantDomain: env.TenantDomain, token },
+            { tenantId: g.tenantId },
+            { names: g.names },
+          )
+        ).repos;
+      } catch (error) {
+        console.error("reads: t" + String(g.tenantId) + " failed", error);
+        return [];
+      }
+    }),
+  );
+  return { repos: answers.flat() };
+}
+
+/**
+ * `POST /reads/readable`: which of the names the reader reads. The directory finds each (an old
+ * name too) in one batch; an agent's repository lives in its person's Tenant (one more batch);
+ * then each owner's Tenant ranks its names for the reader. A repository the reader can't see is
+ * left out exactly as a missing one is.
+ */
+async function readable(
+  env: Env,
+  ports: ReadsPorts,
+  reader: Reader,
+  body: Reads.ReadableBody,
+): Promise<Reads.ReadableAnswer> {
+  if (body.names.length > MAX_READABLE)
+    contract("At most " + String(MAX_READABLE) + " names");
+  if (body.names.length === 0) return { found: [] };
+  const directory = reads(env.directory);
+  const rows = await DirectoryRead.reposByNames(directory, body.names);
+  const agentOwners = [
+    ...new Set(
+      rows.flatMap((r) =>
+        r !== undefined && DirectoryRead.isAgentId(r.ownerId)
+          ? [r.ownerId]
+          : [],
+      ),
+    ),
+  ];
+  const persons =
+    agentOwners.length === 0
+      ? new Map<number, number>()
+      : new Map(
+          [
+            ...(await DirectoryRead.namedByIds(directory, agentOwners)).agents,
+          ].map(([id, a]) => [id, a.ownerId]),
+        );
+  const tenantOf = (ownerId: number): number | undefined =>
+    DirectoryRead.isAgentId(ownerId) ? persons.get(ownerId) : ownerId;
+  const groups = new Map<number, Set<string>>();
+  for (const r of rows) {
+    if (r === undefined) continue;
+    const tenantId = tenantOf(r.ownerId);
+    if (tenantId === undefined) continue;
+    const names = groups.get(tenantId) ?? new Set<string>();
+    names.add(r.name);
+    groups.set(tenantId, names);
+  }
+  const { repos } = await readableParts(env, ports, reader, {
+    groups: [...groups].map(([tenantId, names]) => ({
+      tenantId,
+      names: [...names],
+    })),
+  });
+  const byId = new Map(repos.map((r) => [r.repoId, r]));
+  const found: { asked: string; repo: Directory.RepoEntry }[] = [];
+  body.names.forEach((n, i) => {
+    const row = rows[i];
+    const repo = row === undefined ? undefined : byId.get(row.id);
+    if (repo !== undefined) found.push({ asked: n.owner + "/" + n.name, repo });
+  });
+  return { found };
+}
+
+function readableBodyOf(v: unknown): Reads.ReadableBody {
+  const names: unknown =
+    typeof v === "object" && v !== null ? Reflect.get(v, "names") : undefined;
+  if (!Array.isArray(names))
+    return contract("names must be a list of {owner, name}");
+  return {
+    names: names.map((n: unknown) => {
+      const owner: unknown =
+        typeof n === "object" && n !== null
+          ? Reflect.get(n, "owner")
+          : undefined;
+      const name: unknown =
+        typeof n === "object" && n !== null
+          ? Reflect.get(n, "name")
+          : undefined;
+      return typeof owner === "string" &&
+        typeof name === "string" &&
+        owner !== "" &&
+        name !== ""
+        ? { owner, name }
+        : contract("each name is {owner, name}");
+    }),
+  };
+}
+
+function readablePartBodyOf(v: unknown): Reads.ReadablePartBody {
+  const groups: unknown =
+    typeof v === "object" && v !== null ? Reflect.get(v, "groups") : undefined;
+  if (!Array.isArray(groups) || groups.length > MAX_READABLE)
+    return contract("groups must be a list");
+  let total = 0;
+  const out = groups.map((g: unknown) => {
+    const tenantId: unknown =
+      typeof g === "object" && g !== null
+        ? Reflect.get(g, "tenantId")
+        : undefined;
+    const names: unknown =
+      typeof g === "object" && g !== null ? Reflect.get(g, "names") : undefined;
+    if (
+      typeof tenantId !== "number" ||
+      !Number.isSafeInteger(tenantId) ||
+      !Array.isArray(names) ||
+      !names.every((n: unknown) => typeof n === "string")
+    )
+      return contract("each group is {tenantId, names}");
+    total += names.length;
+    const strs: string[] = names.filter(
+      (n: unknown): n is string => typeof n === "string",
+    );
+    return { tenantId, names: strs };
+  });
+  if (total > MAX_READABLE)
+    return contract("At most " + String(MAX_READABLE) + " names");
+  return { groups: out };
 }
 
 // ---- the child ----
@@ -538,11 +750,15 @@ function sourcesBodyOf(v: unknown): Reads.SourcesBody {
   if (
     kind !== "repos" &&
     kind !== "recent" &&
+    kind !== "pushed" &&
     kind !== "reviews" &&
+    kind !== "waiting" &&
     kind !== "events" &&
     kind !== "search"
   )
-    return contract("kind must be repos, recent, reviews, events or search");
+    return contract(
+      "kind must be repos, recent, pushed, reviews, waiting, events or search",
+    );
   const q: unknown = Reflect.get(v, "q");
   if (!(q === null || (typeof q === "string" && q.length <= MAX_QUERY)))
     return contract(
@@ -632,6 +848,18 @@ async function routeReadsService(
   );
   const opened = await getAuthClaims(request, { keys, self: "repo" });
   const method = request.method;
+  if (segment === "readable" && method === "POST") {
+    const [part] = nextPathSegment(nextPathSegment(routing.path)[1]);
+    const body: unknown = await request.json();
+    if (part === "part") {
+      const reader = readerOf(opened, ["repo"], "readable");
+      return json(
+        await readableParts(env, ports, reader, readablePartBodyOf(body)),
+      );
+    }
+    const reader = readerOf(opened, FRONTS, "reads");
+    return json(await readable(env, ports, reader, readableBodyOf(body)));
+  }
   if (segment === "sources" && method === "POST") {
     const reader = readerOf(opened, ["repo"], "sources");
     const body: unknown = await request.json();
@@ -641,13 +869,18 @@ async function routeReadsService(
   switch (segment) {
     case "repos": {
       const reader = readerOf(opened, FRONTS, "reads");
-      const recent = optionalSort(url) === "updated";
+      const sort = optionalSort(url);
       const page = await mergedPage(
         env,
         ports,
         reader,
         {
-          kind: recent ? "recent" : "repos",
+          kind:
+            sort === "updated"
+              ? "recent"
+              : sort === "pushed"
+                ? "pushed"
+                : "repos",
           cursor: url.searchParams.get("cursor"),
           limit: limitOf(url),
           filter: null,
@@ -657,22 +890,28 @@ async function routeReadsService(
           repoId: null,
           actorId: null,
         },
-        recent ? RECENT_KIND : REPOS_KIND,
+        sort === "updated"
+          ? RECENT_KIND
+          : sort === "pushed"
+            ? PUSHED_KIND
+            : REPOS_KIND,
       );
       const answer: Reads.ReposAnswer = {
         repos: page.items,
         cursor: page.cursor,
+        ...omittedOf(page.omitted),
       };
       return json(answer);
     }
     case "reviews": {
       const reader = readerOf(opened, FRONTS, "reads");
+      const waiting = oneOf(url, "sort", ["updated", "waiting"]) === "waiting";
       const page = await mergedPage(
         env,
         ports,
         reader,
         {
-          kind: "reviews",
+          kind: waiting ? "waiting" : "reviews",
           cursor: url.searchParams.get("cursor"),
           limit: limitOf(url),
           filter: oneOf(url, "filter", FILTERS),
@@ -682,11 +921,12 @@ async function routeReadsService(
           repoId: optionalId(url, "repoId"),
           actorId: null,
         },
-        REVIEWS_KIND,
+        waiting ? WAITING_KIND : REVIEWS_KIND,
       );
       const answer: Reads.ReviewsAnswer = {
         reviews: page.items,
         cursor: page.cursor,
+        ...omittedOf(page.omitted),
       };
       return json(answer);
     }
@@ -715,6 +955,7 @@ async function routeReadsService(
       const answer: Reads.SearchAnswer = {
         repos: page.items,
         cursor: page.cursor,
+        ...omittedOf(page.omitted),
       };
       return json(answer);
     }
@@ -767,6 +1008,7 @@ async function routeReadsService(
         events: page.items,
         cursor: page.cursor,
         tail: page.tail,
+        ...omittedOf(page.omitted),
       };
       return json(answer);
     }

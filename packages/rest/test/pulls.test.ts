@@ -15,12 +15,71 @@ import {
   mergePull,
   mergeQueue,
 } from "../src/pulls.ts";
-import { KIOSK, ORIGIN, mona, within, world } from "./fakes.ts";
+import { KIOSK, ORIGIN, WEB, mona, within, world } from "./fakes.ts";
 
 const is422 = (e: unknown): boolean =>
   e instanceof HttpError && e.status === 422;
 
 void describe("createPull", () => {
+  void it("opens a pull from a fork's branch: its repository, then its tip from its own refs", async () => {
+    const { deps, counts, collabCalls } = world(mona);
+    await createPull(deps, "mona", "kiosk", {
+      title: "Patch",
+      head: "hubber:patch",
+      head_repo: "hubber/web",
+      base: "main",
+    });
+    assert.deepEqual(
+      collabCalls.map((c) => [c.object, c.method, c.path, c.search]),
+      [
+        [
+          "r" + String(WEB),
+          "GET",
+          "/refs",
+          "?prefix=refs%2Fheads%2Fpatch&limit=1",
+        ],
+        ["r" + String(KIOSK), "POST", "/pulls", ""],
+      ],
+    );
+    assert.deepEqual(collabCalls.at(1)?.body, {
+      title: "Patch",
+      head: { ref: "patch", repoId: WEB, oid: "f".repeat(40) },
+      base: { ref: "main", repoId: KIOSK },
+    });
+    within(counts, BOUNDS.createPull, 5);
+  });
+
+  void it("refuses a fork head with no such repository or branch, opening nothing (422)", async () => {
+    const { deps, collabCalls } = world(mona);
+    await assert.rejects(
+      createPull(deps, "mona", "kiosk", {
+        title: "t",
+        head: "hubber:patch",
+        base: "main",
+      }),
+      is422,
+    );
+    await assert.rejects(
+      createPull(deps, "mona", "kiosk", {
+        title: "t",
+        head: "hubber:nothing",
+        head_repo: "hubber/web",
+        base: "main",
+      }),
+      is422,
+    );
+    await assert.rejects(
+      createPull(deps, "mona", "kiosk", {
+        title: "t",
+        head: "patch",
+        head_repo: "web",
+        base: "main",
+      }),
+      is422,
+    );
+    assert.equal(collabCalls.filter((c) => c.path === "/pulls").length, 0);
+  });
+
   void it("opens the pull on the Repo object and answers GitHub's pull request", async () => {
     const { deps, counts, collabCalls } = world(mona);
     const p = await createPull(deps, "Mona", "kiosk", {
@@ -107,6 +166,16 @@ void describe("pulls: list, read, edit, merge", () => {
       listPulls(deps, "mona", "kiosk", {}, { cursor: "bm9wZQ" }),
       status(422),
     );
+  });
+
+  void it("filters by a fork's head by the owner named: no such fork, an empty page, asking Repo nothing", async () => {
+    const { deps, counts, collabCalls } = world(mona);
+    assert.deepEqual(
+      await listPulls(deps, "hubber", "web", { head: "nobody:patch" }, {}),
+      { items: [], next: null },
+    );
+    assert.equal(collabCalls.length, 0);
+    within(counts, BOUNDS.listPulls, 2);
   });
 
   void it("reads, edits a body, and refuses a new base", async () => {

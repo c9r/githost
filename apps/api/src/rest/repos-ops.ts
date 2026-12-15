@@ -7,10 +7,12 @@
 // Subrequests: the caller (CALLER_CALLS), then the rest function's own bound, each route's sum in
 // routes.ts.
 import { HttpError } from "@githost/lib/http-error";
+import { createFork } from "@githost/repo/forks-client";
 import { createRepo } from "@githost/repo/repo-service-client";
 import * as Activity from "@githost/rest/activity";
 import * as Archived from "@githost/rest/archived";
 import * as Collaborators from "@githost/rest/collaborators";
+import * as Forks from "@githost/rest/forks";
 import * as Invitations from "@githost/rest/invitations";
 import type { Deps } from "@githost/rest/deps";
 import * as Repos from "@githost/rest/repos";
@@ -67,6 +69,70 @@ async function postUserRepo(call: RestCall): Promise<Response> {
   return json(made.repository, 201, { Location: made.repository.url });
 }
 
+/**
+ * @route POST /api/v3/repos/:owner/:repo/forks
+ *
+ * 202 with the fork, as GitHub answers: its refs past the first page may still be copying.
+ */
+async function postFork(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const caller = await callerOf(call, WRITE_METER);
+  const seal = caller.seal;
+  if (seal === undefined) throw unauthenticated();
+  const body = await bodyOf(call.request);
+  const deps = await depsFor(call, caller);
+  const token = await serviceClaim(
+    call.env.SERVICE_KEYS,
+    {
+      callee: "repo",
+      purpose: "create",
+      acting: { kind: "on", seal },
+      rid: caller.rid,
+    },
+    caller.now,
+  );
+  const made = await Forks.createFork(
+    deps,
+    async (fork) =>
+      await createFork({ RepoService: call.env.RepoService, token }, fork),
+    owner,
+    name,
+    body,
+  );
+  return json(made.repository, 202);
+}
+
+/** @route POST /api/v3/repos/:owner/:repo/merge-upstream */
+async function postMergeUpstream(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await writer(call);
+  const body = await bodyOf(call.request);
+  return json(await Forks.mergeUpstream(deps, owner, name, body));
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/forks */
+async function getForks(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const page = await Forks.listForks(
+    deps,
+    owner,
+    name,
+    call.url.searchParams.get("sort") ?? undefined,
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
 /** @route POST /api/v3/orgs/:org/repos */
 async function postOrgRepo(call: RestCall, org: string): Promise<Response> {
   const caller = await callerOf(call, WRITE_METER);
@@ -92,6 +158,38 @@ async function postOrgRepo(call: RestCall, org: string): Promise<Response> {
     body,
   );
   return json(made.repository, 201, { Location: made.repository.url });
+}
+
+/** `?affiliation=` of the collaborators list: all (absent), direct or outside; 422 otherwise. */
+function affiliationOf(url: URL): Collaborators.Affiliation | undefined {
+  const a = url.searchParams.get("affiliation");
+  if (a === null || a === "") return undefined;
+  if (a === "all" || a === "direct" || a === "outside") return a;
+  throw new HttpError({
+    status: 422,
+    type: "validation",
+    message: "affiliation must be outside, direct or all",
+  });
+}
+
+/**
+ * @route GET /api/v3/repos/:owner/:repo/collaborators
+ * Link-paged; `X-GitHub-Members: trimmed` when the reader is outside the owning org and the list
+ * leaves out roles through the org and its teams (`all` otherwise).
+ */
+async function getCollaborators(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const page = await Collaborators.listCollaborators(deps, owner, name, {
+    ...pageQueryOf(call.url),
+    affiliation: affiliationOf(call.url),
+  });
+  const res = pageResponse(deps.origin, call.url, page);
+  res.headers.set("X-Githost-Members", page.trimmed ? "trimmed" : "all");
+  return res;
 }
 
 /** @route PUT /api/v3/repos/:owner/:repo/collaborators/:username */
@@ -223,8 +321,12 @@ export {
   answerInvitation,
   getActivity,
   getArchivedRefs,
+  getCollaborators,
+  getForks,
   getReceivedInvitations,
   patchUser,
+  postFork,
+  postMergeUpstream,
   postOrgRepo,
   postRestoreArchived,
   postUserRepo,

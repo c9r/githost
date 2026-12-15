@@ -3,7 +3,7 @@
  * A decision's page: /<owner>/<repo>/decisions/<path>, where <path> is the decision file
  * (docs/api/record.md "Decisions"). Phone first: the question, the recommendation, then one button
  * per option for whoever the API says can decide (`viewer.can_decide`); a tap commits `decided`
- * to the file on the default branch as them (POST …/files against the blob the page was drawn
+ * to the file on the default branch as them (repo's POST /commits against the blob the page was drawn
  * from, so a file changed since is refused, not decided), and the page comes back with Undo.
  * Nobody else sees buttons: someone not asked sees the options as a list, and someone asked who
  * can't write here gets one quiet line saying so. The file's text is laid out once: its context
@@ -21,26 +21,47 @@ import Icon from "../../../../components/Icon.astro";
 import Label from "../../../../components/Label.astro";
 import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
+import * as CommitsClient from "@githost/repo/commits-client";
+import * as RecordClient from "@githost/repo/record-client";
+import { HttpError } from "@githost/lib/http-error";
 import { ApiError } from "../../../../lib/api";
 import { blobPath, commitPath, repoParam, short } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
-import { decisionPath, projectsPath, recordPath, type DecisionPage } from "../../../../lib/record";
+import { decisionPath, projectsPath, recordPath } from "../../../../lib/record";
+import { gap } from "../../../../lib/gaps";
+import type { User } from "../../../../lib/collab";
+import { onRepo, people } from "../../../../lib/repo/collab";
+import { decisionPageOf, decisionPeople } from "../../../../lib/repo/decision";
+import { repoPage } from "../../../../lib/repo/page";
 import { withDecided, withFeedback, withFor } from "../../../../lib/record-text/front-matter";
 // The file with its answer, undefined when it isn't a decision file, or UNLISTED when the file
 // (newer than the index) doesn't list the answer.
 const UNLISTED = Symbol("unlisted");
 const decidedText = (r: ReturnType<typeof withDecided>) =>
   "text" in r ? r.text : r.refused === "not an option" ? UNLISTED : undefined;
-import { personOf } from "../../../../lib/people";
 import { consequence, decisionHtml, decisionText } from "../../../../lib/record-text/decision-text";
 
 const name = repoParam(Astro.params);
 const path = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
-const { api } = Astro.locals;
 const here = decisionPath(name, path);
-const data = await load(Astro, () => Promise.all([api.repo(name), api.decision(name, path)]));
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
+const s = Astro.locals.services;
+const code = await s.code();
+// The repository (2), the decision file from repo's record (1), the people it names (1), and its
+// rendered text (1, below); a post adds the file's blob and the commit.
+const data = await load(Astro, async () => {
+  const c = await onRepo(s, "repo record file", (a) => RecordClient.readRecordFile(a, found.repoId, path));
+  const who = await people(s, decisionPeople(c));
+  return decisionPageOf(c, who, { login: Astro.locals.me?.name, admin: repo.permissions?.admin === true, push: repo.permissions?.push === true });
+});
 if (data instanceof Response) return data;
-const [repo, d] = data as [Awaited<ReturnType<typeof api.repo>>, DecisionPage];
+// A file that isn't a decision file has no decision page.
+if (data === null) return Astro.rewrite("/404");
+const d = data;
+// The branch the record is read from, and the one a decision commits to.
+const branch = (repo.defaultBranch ?? "refs/heads/main").replace(/^refs\/heads\//, "");
 
 // What the viewer can do here, each one commit to the file as them against the blob the page showed
 // (the form's `base`: an action takes only what was rendered):
@@ -70,7 +91,7 @@ if (Astro.request.method === "POST") {
     else if (!/^[0-9a-f]{40,64}$/.test(base)) error = "That form is from an older page. Reload to see the decision as it is.";
     else {
       try {
-        const blob = await api.blob(name, { path });
+        const blob = await code.blob(name, { ref: branch, path });
         const text = blob.content;
         const next =
           blob.oid !== base ? null
@@ -87,15 +108,16 @@ if (Astro.request.method === "POST") {
             : act === "hand" ? `Handed to ${to}: ${d.title}`
             : act === "undo" ? (answer === "" ? `Reopened: ${d.title}` : `Decided: ${answer} (undo)`)
             : `Decided: ${answer}`;
-          const done = await api.commitFiles(name, { message, edits: [{ path, content: next, base }] });
+          const done = await onRepo(s, "repo commit", (a) => CommitsClient.commitFiles(a, found.repoId, { branch, message, edits: [{ path, content: next, base }] }));
           // The page that comes back is drawn from this commit, not the index, which catches up within
           // moments: what was decided (or reopened), and the blob its forms act on next.
-          const at = done.files?.[path] ?? "";
+          const at = done.blobs[path] ?? "";
           const q = act === "decide" ? { decided: answer, was } : act === "undo" ? { undone: "1", now: answer } : act === "feedback" ? { sent: "feedback" } : { handed: to };
           return Astro.redirect(`${here}?${new URLSearchParams({ ...q, ...(at !== "" ? { at } : {}) })}`, 303);
         }
       } catch (e) {
-        if (!(e instanceof ApiError)) throw e;
+        // A refusal from repo (HttpError) or from the code read (ApiError) is said on the page.
+        if (!(e instanceof HttpError || e instanceof ApiError) || e.status >= 500) throw e;
         error = e.status === 409 ? CHANGED : e.message;
       }
     }
@@ -123,24 +145,20 @@ const at = params.get("at") ?? "";
 const base = /^[0-9a-f]{40,64}$/.test(at) ? at : d.oid;
 const open = decided === undefined;
 const project = d.project;
-const branch = repo.defaultBranch ?? "main";
 const folder = path.includes("/") ? `${path.slice(0, path.lastIndexOf("/") + 1)}` : path;
 const asked = handed !== undefined ? [handed] : d.for.length > 0 ? d.for : null;
 const by = d.decided_by;
+// Whether repo says who pushed the deciding commit: until it does (decision-pusher), the answer
+// names the commit's author and says nothing of a push.
+const pushersSeen = gap("decision-pusher", false);
 const decider = by ? (by.pusher?.login ?? by.author.login ?? by.author.name) : undefined;
 const deciderKind = by ? (by.pusher ? (by.pusher.kind === "agent" ? "agent" : "user") : by.author.kind === "unknown" ? undefined : by.author.kind) : undefined;
-const isObject = (j: unknown): j is { [key: string]: unknown } => typeof j === "object" && j !== null;
-// The file's text, rendered; and for whoever can decide, who could take it instead (writers: "Hand to…").
-// Past the first 100 people, Hand to… takes a typed login, those writers as suggestions.
-const [doc, { writers, cut: writersCut }] = await Promise.all([
-  d.body.trim() !== "" ? api.readme(name, { path }).catch(() => null) : Promise.resolve(null),
-  d.viewer.can_decide
-    ? api
-        .people(name, { per_page: 100 })
-        .then((r) => ({ cut: r.items.length >= 100, writers: r.items.filter(isObject).map(personOf).flatMap((p) => (p !== undefined && p.role !== "read" && p.role !== "triage" && !d.for.includes(p.login) ? [p] : [])) }))
-        .catch(() => ({ cut: false, writers: [] }))
-    : Promise.resolve({ cut: false, writers: [] }),
-]);
+// For whoever can decide, who could take it instead (writers: "Hand to…"); past the first 100
+// people, Hand to… takes a typed login, those writers as suggestions.
+// Who can take it isn't served yet (assignable): Hand to… takes a typed login meanwhile.
+const { writers, cut: writersCut } = gap("assignable", { writers: new Array<User>(), cut: false });
+// The file's text, rendered.
+const doc = d.body.trim() !== "" ? await code.readme(name, { ref: branch, path }).catch(() => null) : null;
 // Two to four options are all full buttons; past four, the recommended one leads as a full button and
 // the rest follow as compact ones, a line each, every one in view: the choice's shape shows at once.
 const shown = d.options.length <= 4 ? d.options : d.options.filter((o) => o === d.recommend || o === decided);
@@ -158,7 +176,7 @@ const crumbs = [
 ];
 // The trail ends at the project: the page's own title is the h1 right under it.
 ---
-<Layout title={`${d.title} · Decision · ${repo.name}`} repo={{ name, tab: "projects", detail: repo }}>
+<Layout title={`${d.title} · Decision · ${repo.name}`} repo={{ name, tab: "projects", detail: repo, openPulls: found.openPulls }}>
   <article class="decision stack-lg" aria-labelledby="decision-h">
     <header class="stack">
       <Breadcrumbs items={crumbs} />
@@ -166,7 +184,7 @@ const crumbs = [
       <PageHeader title={d.title} id="decision-h">
         <span slot="description" class="dc-state">
         {open ? <Label variant="attention">Open</Label> : <Label variant="done">Decided</Label>}
-        <span class="muted small">{asked ? <>For {asked.map((l, i) => <>{i > 0 && (i === asked.length - 1 ? " and " : ", ")}<Who name={l} size={16} /></>)}</> : "For the repository's administrators"}{d.asked_by !== null && <> · from <Who name={d.asked_by.login ?? d.asked_by.name} link={d.asked_by.login !== null} size={16} /></>} · updated <Time at={Date.parse(d.updated)} />{open && d.feedback !== null && <> · feedback from <Who name={d.feedback.login ?? d.feedback.name} link={d.feedback.login !== null} size={16} /> <Time at={Date.parse(d.feedback.at)} /></>}</span>
+        <span class="muted small">{asked ? <>For {asked.map((l, i) => <>{i > 0 && (i === asked.length - 1 ? " and " : ", ")}<Who name={l} size={16} /></>)}</> : "For the repository's administrators"}{d.asked_by !== null && <> · from <Who name={d.asked_by.login ?? d.asked_by.name} link={d.asked_by.login !== null} size={16} /></>}{d.updated !== null && <> · updated <Time at={Date.parse(d.updated)} /></>}{open && d.feedback !== null && <> · feedback from <Who name={d.feedback.login ?? d.feedback.name} link={d.feedback.login !== null} size={16} /> <Time at={Date.parse(d.feedback.at)} /></>}</span>
         </span>
       </PageHeader>
     </header>
@@ -193,7 +211,7 @@ const crumbs = [
         <p class="dc-answer-h"><Icon name="check" class="dc-ok" /> <strong>{decided}</strong></p>
         <p class="small muted">
           {by && decider !== undefined ? (
-            <>{d.reported ? "Recorded by" : "Decided by"} <Who name={decider} kind={deciderKind} size={16} /> <Time at={Date.parse(by.at)} /> in <a href={commitPath(name, by.sha)} class="mono">{short(by.sha)}</a>{d.reported && <>, as told to them</>}{by.pusher === null && <>; pushed before githost kept a record of who pushed it</>}.</>
+            <>{d.reported ? "Recorded by" : "Decided by"} <Who name={decider} kind={deciderKind} size={16} /> <Time at={Date.parse(by.at)} /> in <a href={commitPath(name, by.sha)} class="mono">{short(by.sha)}</a>{d.reported && <>, as told to them</>}{pushersSeen && by.pusher === null && <>; pushed before githost kept a record of who pushed it</>}.</>
           ) : d.known ? "Decided outside githost's record of who pushed it." : "Who decided and when isn't known yet: the commit that set it is further back than githost has read."}
         </p>
       </section>
