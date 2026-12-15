@@ -123,7 +123,8 @@ interface Fake {
   /** A repository the Tenant says no one reads (every pair on it left out). */
   readable: Map<number, boolean>;
   /** A pair's role, as `<repoId>:<accountId>`; any other pair on a readable repository is read. */
-  roles: Map<string, Role>;
+  /** By "repo:account"; null for none, and "read" when it isn't said. */
+  roles: Map<string, Role | null>;
   readableThrows: boolean;
   readableCalls: number;
   /** Each roles call's body. */
@@ -187,13 +188,14 @@ const ports: Ctx.Ports = {
         roles: body.repos
           .filter((repoId) => fake.readable.get(repoId) ?? true)
           .flatMap((repoId) =>
-            body.accounts.map((accountId) => ({
-              repoId,
-              accountId,
-              role:
-                fake.roles.get(String(repoId) + ":" + String(accountId)) ??
-                ("read" as const),
-            })),
+            body.accounts.flatMap((accountId) => {
+              const role = fake.roles.get(
+                String(repoId) + ":" + String(accountId),
+              );
+              return role === null
+                ? []
+                : [{ repoId, accountId, role: role ?? ("read" as const) }];
+            }),
           ),
       };
     },
@@ -2168,16 +2170,39 @@ describe("who's asking", () => {
       { owner: A.org, chain: [A.agent, A.member], version: 1 },
       "orgAgent",
     );
-    await deliver(
-      name,
-      delivery(1, {
-        event: "p",
-        actor: { accountId: A.member, kind: "User", ownerId: null },
-      }),
-    );
-    await settle(name);
-    const page = await threadsOf(name, "orgAgent");
-    expect(page.threads[0]?.relation).toBe("person");
+    const orgRepo: Inbox.RepoRef = {
+      repoId: 888,
+      tenantId: A.org,
+      visibility: "public",
+    };
+    const from = async (n: number, repo: Inbox.RepoRef) => {
+      await deliver(
+        name,
+        delivery(n, {
+          event: "p" + String(n),
+          repo,
+          actor: { accountId: A.member, kind: "User", ownerId: null },
+        }),
+      );
+      await settle(name);
+      const page = await threadsOf(name, "orgAgent");
+      return page.threads.find((t) => t.subject.number === n)?.relation;
+    };
+    fake.roles.set("888:" + String(A.member), "read");
+    expect(await from(1, orgRepo)).toBe("person");
+    // They left: the chain still names them, and a public repository still lets them comment.
+    fake.roles.set("888:" + String(A.member), null);
+    expect(await from(2, orgRepo)).not.toBe("person");
+    // Asked so that being public isn't a role, or they'd still have one.
+    expect(fake.asked.every((b) => b.granted === true)).toBe(true);
+    // A role in someone else's repository doesn't say they're in the organization.
+    fake.roles.set(String(REPOS.personRepo) + ":" + String(A.member), "write");
+    const elsewhere: Inbox.RepoRef = {
+      repoId: REPOS.personRepo,
+      tenantId: A.person,
+      visibility: "public",
+    };
+    expect(await from(3, elsewhere)).not.toBe("person");
   });
 
   it("tells an agent which message is its person's, even one sent before it ever called", async () => {
