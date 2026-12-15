@@ -19,6 +19,8 @@ interface Props {
   /** The column's heading id: the forms' fields are named from it. */
   id: string;
   value: string;
+  /** The front-matter key its issues set it with (`state`, unless the schema names another). */
+  stateKey: string;
   /** Issues in the column, unfiltered. */
   count: number;
   details: ColumnDetails;
@@ -34,7 +36,7 @@ interface Props {
   /** The board without this column (Hide column). */
   hide?: string | undefined;
 }
-const { id, value, count, details, edit, hide } = Astro.props;
+const { id, value, stateKey, count, details, edit, hide } = Astro.props;
 const name = titleOf(value);
 const open = edit?.open !== undefined && edit.open.from === value && (edit.open.op === "limit" || edit.open.op === "details" || edit.open.op === "delete") ? edit.open : undefined;
 const group = `${id}-menu`;
@@ -70,7 +72,7 @@ const invalid = (op: ColumnForm["op"]) => (open?.op === op ? { "aria-invalid": "
           <input type="hidden" name="from" value={value} />
           <label for={`${id}-name`}>Name</label>
           {edit.rename.can ? (
-            <input type="text" id={`${id}-name`} name="value" value={nameNow} required maxlength={64} autocomplete="off" aria-describedby={count > 0 ? `${id}-name-note` : undefined} {...invalid("details")} />
+            <input type="text" id={`${id}-name`} name="value" value={nameNow} required maxlength={64} autocomplete="off" aria-describedby={`${id}-name-note`} {...invalid("details")} />
           ) : (
             <>
               <input type="hidden" name="value" value={value} />
@@ -78,7 +80,8 @@ const invalid = (op: ColumnForm["op"]) => (open?.op === op ? { "aria-invalid": "
             </>
           )}
           {err("details") !== undefined && <p class="col-edit-err small" id={`${id}-details-err`}>{err("details")}</p>}
-          {(count > 0 || !edit.rename.can) && <p class="small muted" id={`${id}-name-note`}>{edit.rename.can ? `A new name moves its ${plural(count, "issue")} with it, in the same commit.` : edit.rename.said}</p>}
+          {/* The field holds the value the files hold; the board capitalizes it. Say so, so "todo" doesn't read as another name. */}
+          <p class="small muted" id={`${id}-name-note`}>As its issues write it (<code>{stateKey}: {value}</code>); the board shows it as {name}.{edit.rename.can ? (count > 0 ? ` A new name moves its ${plural(count, "issue")} with it, in the same commit.` : "") : ` ${edit.rename.said}`}</p>
           <fieldset class="col-colors">
             <legend>Color</legend>
             <div class="col-swatches">
