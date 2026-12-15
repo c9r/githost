@@ -6,7 +6,6 @@
 
 import type * as Record_ from "@githost/repo/record";
 import type { Decision, DecisionAuthor, DecisionPage, Who } from "../record";
-import { gap } from "../gaps";
 import type { People } from "./collab";
 
 /** The viewer as the rule reads them: their login (undefined signed out), admin, and push. */
@@ -24,15 +23,21 @@ const strings = (v: string | readonly string[] | undefined): string[] =>
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 /** The accounts a decision's page names: who asked, decided and gave feedback. */
-export function decisionPeople(c: Record_.Conversation): number[] {
+export function decisionPeople(
+  c: Pick<Record_.Conversation, "file" | "decision">,
+): number[] {
   const signed = [
     c.file.added,
     c.decision?.decided ?? null,
     c.decision?.feedback ?? null,
   ];
-  return signed.flatMap((s) =>
-    s === null || s.author.accountId === null ? [] : [s.author.accountId],
-  );
+  const pusher = c.decision?.decided?.pushedBy?.accountId;
+  return [
+    ...signed.flatMap((s) =>
+      s === null || s.author.accountId === null ? [] : [s.author.accountId],
+    ),
+    ...(pusher === undefined ? [] : [pusher]),
+  ];
 }
 
 /** A commit's author as a page names them: their login where the email names an account here. */
@@ -69,8 +74,18 @@ function authorOf(
     login: w.login,
     name: w.name,
     at: iso(s.at),
-    pushed_by: gap("decision-pusher", null),
+    // Who pushed an ask or feedback isn't kept: only the deciding commit's pusher is (Decided).
+    pushed_by: null,
   };
+}
+
+/** The deciding commit's pusher as the page names them; when the push was isn't kept (null). */
+function pusherOf(u: ReturnType<People>): {
+  login: string;
+  kind: string;
+  at: string | null;
+} {
+  return { login: u.login, kind: u.type === "Bot" ? "agent" : "user", at: null };
 }
 
 /** A decision file as pages list it: its front matter read, and its facts' people named. */
@@ -100,7 +115,11 @@ export function decisionOf(
             sha: by.sha,
             at: iso(by.at),
             author: whoOf(by, who),
-            pusher: gap("decision-pusher", null),
+            // Who pushed the deciding commit here (its first push); null when none was recorded.
+            pusher:
+              by.pushedBy === null
+                ? null
+                : pusherOf(who(by.pushedBy.accountId)),
           }
         : null,
     known: decided === null || facts.known,
