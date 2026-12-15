@@ -2427,24 +2427,16 @@ try {
         );
       }
       await git(w, "reset", "-q", "--hard", "HEAD~3");
-      await until(
-        () =>
-          api<{ type: string; payload: { ref?: string } }[]>(
-            "GET",
-            "/api/v3/repos/acceptance/atlas/events?per_page=50",
-          ),
-        (f) =>
-          f.filter(
-            (e) =>
-              e.type === "PushEvent" &&
-              e.payload.ref ===
-                "refs/heads/burst/a-rather-long-branch-name-for-truncation",
-          ).length >= 2, // the first push creates the branch: a CreateEvent
-        "feed",
-      );
+      // The creating push counts as one of the three: the page's feed makes every push a row of its
+      // own, where REST's events give the first as a CreateEvent.
+      const textOf = (html: string): string => html.replace(/<!-- -->/g, "");
       for (const path of ["/activity", "/agents/acceptance-agents/builder"]) {
-        const r = await b.get(path);
-        const text = r.html.replace(/<!-- -->/g, "");
+        const r = await until(
+          () => b.get(path),
+          (p) => textOf(p.html).includes("3 times in"),
+          `${path}: the three pushes in one row`,
+        );
+        const text = textOf(r.html);
         expect(r.status === 200, `${path}: status ${r.status}`);
         expect(
           text.includes("3 times in") && text.includes("Each of the 3 updates"),
