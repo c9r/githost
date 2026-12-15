@@ -17,6 +17,12 @@ import * as QueueSql from "./queue-sql.ts";
 /** At most this many messages a drain, whatever their cost: a free message still takes time. */
 const QUEUE_DRAIN_MAX = 50;
 
+/**
+ * How long after a message is claimed the alarm comes back for it, in case its drain died; and how
+ * long an alarm already due is trusted to arrive before it's set again.
+ */
+const ALARM_GRACE_MS = 10_000;
+
 /** What a drain runs messages with. */
 interface QueueDrainParams<C extends Queue.Context, M extends Queue.Message> {
   /** Names the object in logs: `repo:acme/web`. */
@@ -208,6 +214,14 @@ async function drainQueue<C extends Queue.Context, M extends Queue.Message>(
  * the object can hibernate. `also` is another time the object needs its alarm for (today's
  * `_retention` passes, while a class moves onto the queue; undefined when it has none). Called only
  * on a constructed Domain: the skill's fetch tail runs it only when the context exists.
+ *
+ * Two things the runtime does with an alarm that this allows for (workerd's armAlarmHandler; its
+ * delivery shows as "canceled" in the logs, and the handler never runs):
+ * - It retries an alarm whose invocation died only while the stored alarm is still that one. A
+ *   request that comes while a drain runs may set the alarm or delete it, and then nothing retries
+ *   the message the drain had claimed. So a claim keeps an alarm of its own, ALARM_GRACE_MS after it.
+ * - It cancels a delivery when the alarm has moved since. So one that's due already is left as it
+ *   is: moved to now by every request, it would be put off by each.
  */
 async function scheduleNextAlarm(
   context: Queue.Context,
@@ -215,18 +229,20 @@ async function scheduleNextAlarm(
   also?: number,
 ): Promise<void> {
   const queued = QueueSql.nextDue(context.sql, now);
-  const at =
-    queued === null
-      ? also
-      : also === undefined
-        ? queued
-        : Math.min(queued, also);
+  const claimed = QueueSql.oldestClaim(context.sql);
+  const times: number[] = [];
+  if (queued !== null) times.push(queued);
+  if (claimed !== null) times.push(claimed + ALARM_GRACE_MS);
+  if (also !== undefined) times.push(also);
+  const at = times.length === 0 ? undefined : Math.min(...times);
   const set = await context.storage.getAlarm();
   if (at === undefined) {
     if (set !== null) await context.storage.deleteAlarm();
     return;
   }
   const when = Math.max(at, now);
+  const arriving = set !== null && set <= now && now - set < ALARM_GRACE_MS;
+  if (when === now && arriving) return;
   if (set !== when) await context.storage.setAlarm(when);
 }
 
@@ -278,4 +294,5 @@ export {
   maxCost,
   scheduleNextAlarm,
   QUEUE_DRAIN_MAX as DRAIN_MAX,
+  ALARM_GRACE_MS,
 };

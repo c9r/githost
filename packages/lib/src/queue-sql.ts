@@ -195,6 +195,18 @@ function selectNextQueueDue(sql: SqlStorage, now: number): number | null {
     .one().next;
 }
 
+/**
+ * When the oldest claimed message was claimed: one a drain is running now, or one left by a drain
+ * that died. Null when none is.
+ */
+function selectOldestQueueClaim(sql: SqlStorage): number | null {
+  return sql
+    .exec<{ claimed: number | null }>(
+      "SELECT MIN(claimedAt) AS claimed FROM actor_queue WHERE claimedAt IS NOT NULL",
+    )
+    .one().claimed;
+}
+
 export type {
   QueueRow as Row,
   QueueReleaseParams as ReleaseParams,
@@ -209,4 +221,5 @@ export {
   releaseQueueMessage as release,
   selectStaleQueueClaims as staleClaims,
   selectNextQueueDue as nextDue,
+  selectOldestQueueClaim as oldestClaim,
 };
