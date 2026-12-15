@@ -2001,7 +2001,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/retire.ts:136",
       check:
         "Retiring an agent turns off the auto-merge it enabled on open pull requests (handBack, pulls/store.ts:1960: nobody merges on a retired agent's authority).",
-      status: "different",
+      system: null,
       anchor: "MergeSql.selectAutoMergeAct(access.context.sql, number)",
       how: "No turn-off at retire, which would walk the agent's pull requests in every repository (a fan-out the subrequest rule forbids). Instead, every merge/auto attempt judges its enabler as it stands now: enablerOf calls canStill for pulls:merge, a write, which never uses can()'s reach cache (can.test: each write asks the Tenant), and auth tells a retired or revoked agent's home an empty grant (homeGrant). So the next attempt refuses, and the auto-merge turns off with the reason before anything merges. plat-actors.",
       owner: "plat-retire",
