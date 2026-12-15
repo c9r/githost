@@ -42,6 +42,7 @@ import {
 import type { ReceiveAnswer } from "@githost/engine/contract";
 import { sessionError, validateSession } from "../provenance/session.ts";
 import { storageKey } from "./git-fetch.ts";
+import { RECEIVE_HEADER } from "./git-receive.ts";
 import {
   parseFetchHead,
   parseReceiveHead,
@@ -209,6 +210,8 @@ async function postReceive(
       headers: {
         Authorization: request.headers.get("Authorization") ?? "",
         "Content-Type": "application/json",
+        // The commit names its receive, so it may present the start's claim after it expires.
+        ...("id" in body ? { [RECEIVE_HEADER]: body.id } : {}),
       },
       body: JSON.stringify(body),
     });
