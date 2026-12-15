@@ -3,7 +3,8 @@
 // @githost/rest's, tested there.
 import { describe, expect, it } from "vitest";
 import { dispatchSeal, fakeWorld } from "./fakes.ts";
-import { call } from "./http.ts";
+import { handleApiRequest } from "../src/service.ts";
+import { ORIGIN, call } from "./http.ts";
 
 const PIN = "/api/v3/repos/acceptance/pin";
 const SHA = "e".repeat(40);
@@ -139,5 +140,40 @@ describe("the runner's job log", () => {
       (await call(w, "GET", path, { auth: "Bearer " + seal })).status,
     ).toBe(405);
     expect(w.sent).toEqual([]);
+  });
+});
+
+describe("a job's log download", () => {
+  it("pipes RepoService's bytes with their length, on the caller's seal", async () => {
+    const w = fakeWorld();
+    const r = await handleApiRequest(
+      new Request(ORIGIN + "/api/v3/repos/acceptance/pin/actions/jobs/7/logs", {
+        headers: {
+          authorization: "Bearer " + w.accounts.person.token,
+          "cf-connecting-ip": "203.0.113.7",
+        },
+      }),
+      w.bindings,
+    );
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(r.headers.get("content-length")).toBe("6");
+    expect(await r.text()).toBe("job 7\n");
+    const read = w.sent.filter((s) => s.to === "repo-service");
+    expect(read.map((s) => [s.method, s.path])).toEqual([
+      ["GET", "/ci/" + "501" + "/jobs/7/log"],
+    ]);
+    expect(read[0]?.authorization).toMatch(/^Bearer /);
+  });
+
+  it("is 404 for a job id that isn't one, or a repository that isn't, before RepoService", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    for (const path of [
+      "/api/v3/repos/acceptance/pin/actions/jobs/x/logs",
+      "/api/v3/repos/acceptance/nothing/actions/jobs/7/logs",
+    ])
+      expect((await call(w, "GET", path, { auth })).status).toBe(404);
+    expect(w.sent.filter((s) => s.to === "repo-service")).toEqual([]);
   });
 });
