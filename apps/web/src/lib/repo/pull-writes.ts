@@ -34,15 +34,30 @@ function idOf(raw: string, what: string): number {
 const sha40 = (x: string | undefined): string | undefined =>
   x !== undefined && /^[0-9a-f]{40}$/.test(x) ? x : undefined;
 
-// The head the form saw isn't sent with a line comment: repo's ReviewCommentCreate has no commit
-// yet, so it lands at the current head (line-comment-head); the gateway placed it at the form's.
-const lineOf = (c: LineComment): PullsClient.WireLineComment => ({
-  body: c.body,
-  path: c.path,
-  line: c.line,
-  side: c.side,
-  ...gap("line-comment-head", {}),
-});
+// A line comment carries the head the form drew its diff at, so it lands on the line that was read:
+// repo refuses it (409) once the head has moved, and the form says so in the reader's words.
+const lineOf = (c: LineComment): PullsClient.WireLineComment => {
+  const commitOid = sha40(c.head);
+  return {
+    body: c.body,
+    path: c.path,
+    line: c.line,
+    side: c.side,
+    ...(commitOid !== undefined ? { commitOid } : {}),
+  };
+};
+
+/** A line comment refused because the head moved since its diff was read, said for the reader. */
+function headMoved(e: unknown): never {
+  if (e instanceof HttpError && e.status === 409)
+    throw new HttpError({
+      status: 409,
+      type: "conflict",
+      message:
+        "The branch moved since this diff was drawn, so the comment wasn't posted. Reload Files changed and comment on the new diff",
+    });
+  throw e;
+}
 
 /** Pull request `number`'s writes in repository `repoId`, as the viewer. */
 export function repoPullWrites(
@@ -97,7 +112,7 @@ export function repoPullWrites(
           ...(r.body !== undefined ? { body: r.body } : {}),
           ...(commitOid !== undefined ? { commitOid } : {}),
         }),
-      );
+      ).catch(headMoved);
       return { id: out.reviewId };
     },
     // Repo keeps one pending review per reviewer: the form's id names it, and needn't be sent.
@@ -114,7 +129,7 @@ export function repoPullWrites(
       if (draft > 0) {
         await onRepo(s, "repo review comment", (a) =>
           PullsClient.addPendingComment(a, repoId, number, lineOf(c)),
-        );
+        ).catch(headMoved);
         return;
       }
       // None yet: a review with no verdict is a pending one, started with this comment.
@@ -143,7 +158,7 @@ export function repoPullWrites(
     lineComment: async (c) => {
       const out = await onRepo(s, "repo line comment", (a) =>
         PullsClient.commentOnLine(a, repoId, number, lineOf(c)),
-      );
+      ).catch(headMoved);
       return { id: out.commentId };
     },
     // A reply takes its parent's path and line.

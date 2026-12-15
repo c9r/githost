@@ -1121,6 +1121,31 @@ void describe("server rendering", () => {
     });
     assert.equal(posted.status, 303);
     assert.match(posted.headers.get("location")!, /#discussion_r72$/);
+    // A comment read at a head that has since moved isn't posted, and the page says why.
+    const moved = await fetch(`${base}/acceptance/atlas/pull/3/files`, {
+      method: "POST",
+      body: new URLSearchParams({
+        action: "line-comment",
+        body: "And a trailing comma?",
+        path: "src/parse.ts",
+        line: "3",
+        side: "RIGHT",
+        head: "f".repeat(40),
+      }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.match(
+      decodeURIComponent(moved.headers.get("location") ?? "").replace(
+        /\+/g,
+        " ",
+      ),
+      /failed=The branch moved since this diff was drawn/,
+    );
     // Applying a suggestion isn't served yet: refused, saying so.
     const applied = await fetch(`${base}/acceptance/atlas/pull/3/files`, {
       method: "POST",

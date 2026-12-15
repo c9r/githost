@@ -197,21 +197,6 @@ export const GAPS = {
     closes:
       "plat-git (the directory's members of an org, by login, with a login cursor)",
   },
-  "reviewer-verdicts": {
-    missing:
-      "each reviewer's latest verdict on a pull request (the page read holds only its window's reviews)",
-    meanwhile:
-      "the sidebar counts the first 100 reviews and the window's; past them it says earlier ones aren't counted",
-    closes:
-      "collab-port (each reviewer's latest verdict on the page read, kept as a row, capped with a count)",
-  },
-  "line-comment-head": {
-    missing:
-      "a line comment anchored at the head its form was drawn on (repo's ReviewCommentCreate has no commit)",
-    meanwhile:
-      "a line comment lands at the pull's current head, so after a push in between it can sit on a moved line",
-    closes: "collab-port (commitOid on ReviewCommentCreate)",
-  },
   "decision-pusher": {
     missing:
       "who pushed the commit that set a decision file's `decided:` (DecisionFacts carries only its author)",
