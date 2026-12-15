@@ -116,6 +116,11 @@ const PAGES: readonly (readonly [
   ["/orgs/acceptance/people", "Acceptance"],
   ["/orgs/acceptance/teams", "Acceptance"],
   ["/acceptance", "Acceptance"],
+  ["/acceptance/atlas/actions", "All workflows"],
+  ["/acceptance/atlas/actions?workflow=1&status=failure", "CI"],
+  ["/acceptance/atlas/actions/runs/11", "CI #4"],
+  ["/acceptance/atlas/actions/runs/12", "CI #5"],
+  ["/acceptance/atlas/actions/jobs/22", "test"],
   ["/settings/runners", "Runners"],
   ["/settings/runners/r1", "laptop"],
   ["/orgs/acceptance/settings/runners", "Acceptance"],
@@ -332,26 +337,45 @@ async function skipPending(t: TestContext, path: string): Promise<boolean> {
 void describe("server rendering", () => {
   void test("the front page sorts pull requests into ready to merge, open questions and in progress, each with its act", async (t) => {
     if (await skipPending(t, "/")) return;
-    const html = await (
-      await fetch(`${base}/`, {
-        headers: { cookie: `githost_session=${SESSION}` },
-      })
-    ).text();
+    const res = await fetch(`${base}/`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    const html = await res.text();
+    // identify, the unread count; the merged reviews and events, the feed marker, the decisions
+    // asked; their people and repositories; the conflicting pull request's merge box.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "9");
     const section = (id: string) =>
       html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
+    // Approved by the viewer at its current head, clean: theirs to merge, not to review again.
     assert.match(
       section("ready-h"),
-      /Document the parse API[\s\S]*Merge<span class="sr-only"[^>]*> Document the parse API/,
+      /Parse quoted fields[\s\S]*Merge<span class="sr-only"[^>]*> Parse quoted fields/,
+    );
+    assert.doesNotMatch(
+      section("await-h"),
+      /Review<span class="sr-only"[^>]*> on Parse quoted fields/,
+    );
+    // A decision file asked of the viewer, on the Inbox's feed, and a merge held for them, which
+    // links to its pull request and names its asker from the directory.
+    assert.match(
+      section("await-h"),
+      /href="\/acceptance\/atlas\/[^"]*csv-dialect[^"]*"[^>]*>Which CSV dialect do we parse\?<[\s\S]*Asked by[\s\S]*Grace Hopper[\s\S]*parser[\s\S]*RFC 4180 or Excel[\s\S]*recommends RFC 4180/,
     );
     assert.match(
       section("await-h"),
-      /Speed up quoting[\s\S]*Review<span class="sr-only"[^>]*> on Speed up quoting/,
+      /href="\/acceptance\/atlas\/pull\/3"[^>]*>Merge Parse quoted fields<[\s\S]*?Asked by[\s\S]*?ada\/builder-1/,
     );
+    assert.doesNotMatch(section("await-h"), /Showing the/);
+    // A conflict's paths come from its merge box: the first kept, and how many more.
     assert.match(
       section("blocked-h"),
-      /Quote-aware CSV parsing[\s\S]*src\/parse\.ts[\s\S]*Ask to rebase/,
+      /Stream large files[\s\S]*src\/read\.ts, src\/stream\.ts and 100 more[\s\S]*Ask to rebase/,
     );
-    assert.match(section("since-h"), /builder-1/);
+    assert.match(
+      section("since-h"),
+      />ada\/builder-1<[\s\S]{0,400}?for[\s\S]{0,300}?>ada</,
+    );
+    assert.match(section("since-h"), /1 push, 1 pull request opened/);
   });
 
   void test("tokens: rotate and revoke only after a confirmation step; a new token is shown once, never in a URL", async (t) => {
@@ -713,7 +737,11 @@ void describe("server rendering", () => {
     const page = await res.text();
     assert.match(page, /href="\/acceptance\/atlas\/pull\/3"/);
     assert.match(page, /Parse quoted fields/);
-    assert.match(page, />ada\/builder-1<[\s\S]{0,400}?for[\s\S]{0,300}?>ada</);
+    // An agent by its name where its owner follows, its full login in the title.
+    assert.match(
+      page,
+      /title="ada\/builder-1"[^>]*>builder-1<[\s\S]{0,300}?for[\s\S]{0,300}?>ada</,
+    );
     // A conflicting pull request: its chip, and whose move it is.
     assert.match(page, /Stream large files[\s\S]{0,2000}?conflicts/);
     assert.match(page, /needs to update the branch with main/);
@@ -727,6 +755,70 @@ void describe("server rendering", () => {
     ).text();
     assert.match(closed, /Read headers/);
     assert.doesNotMatch(closed, /Parse quoted fields/);
+  });
+
+  void test("/activity draws the merged feed, an agent's push for its owner, and polls our tail", async () => {
+    const res = await fetch(`${base}/activity`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    assert.match(page, /opened[\s\S]{0,300}?Stream large files/);
+    assert.match(
+      page,
+      /approved[\s\S]{0,300}?href="\/acceptance\/atlas\/pull\/3"/,
+    );
+    assert.match(
+      page,
+      /commented on[\s\S]{0,300}?href="\/acceptance\/atlas\/issues\/5"/,
+    );
+    assert.match(page, />ada\/builder-1<[\s\S]{0,400}?for[\s\S]{0,300}?>ada</);
+    assert.match(page, /stream/);
+    // A label isn't something Activity says.
+    assert.doesNotMatch(page, /labeled/);
+    // The owners the merged reads left out are said, not dropped silently.
+    assert.match(
+      page,
+      /Repositories under 1 more account aren(?:'|&#39;)t included here/,
+    );
+    // identify, the unread count, the merged events, their people and their repositories.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "5");
+    // A cursor the reads didn't give shows the newest page.
+    const odd = await fetch(`${base}/activity?before=c1.bm9wZQ`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(odd.status, 200);
+    assert.match(await odd.text(), /Stream large files/);
+
+    const tail = await fetch(
+      `${base}/-/read/events?after=c1.W1sxLCI5Il1d&wait=0`,
+      {
+        headers: { cookie: `githost_session=${SESSION}` },
+      },
+    );
+    assert.equal(tail.status, 200);
+    assert.deepEqual(await tail.json(), {
+      events: [],
+      cursor: "c1.W1sxLCI5Il1d",
+    });
+    const stale = await fetch(`${base}/-/read/events?after=c1.bm9wZQ&wait=0`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(stale.status, 410);
+    assert.deepEqual(await stale.json(), { cursor: "c1.W1sxLCI5Il1d" });
+    // A tail past the feed's window (410 from the reads) restarts from the head, as does a page.
+    const gone = await fetch(`${base}/-/read/events?after=c1.Z29uZQ&wait=0`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(gone.status, 410);
+    assert.deepEqual(await gone.json(), { cursor: "c1.W1sxLCI5Il1d" });
+    const expired = await fetch(`${base}/activity?before=c1.Z29uZQ`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(expired.status, 200);
+    assert.match(await expired.text(), /Stream large files/);
+    const out = await fetch(`${base}/-/read/events?after=c1.W1sxLCI5Il1d`);
+    assert.equal(out.status, 401);
   });
 
   void test("Involving you searches titles across repositories, and says which qualifiers it ignored", async () => {
@@ -766,6 +858,59 @@ void describe("server rendering", () => {
     ).text();
     assert.match(issues, /Quoted newlines split rows/);
     assert.doesNotMatch(issues, /Parse quoted fields/);
+  });
+
+  void test("the Actions tab lists repo's runs, a run its jobs by stage, and a job its steps", async () => {
+    const get = (path: string) =>
+      fetch(`${base}${path}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+    const list = await get("/acceptance/atlas/actions");
+    assert.equal(list.status, 200);
+    const runs = await list.text();
+    assert.match(runs, /href="\/acceptance\/atlas\/actions\/runs\/11"/);
+    assert.match(runs, /Waiting for a runner/);
+    assert.match(runs, />ada\/builder-1</);
+    // identify, the unread count, the repository (2), the workflows and runs, their people.
+    assert.equal(list.headers.get("x-githost-web-subrequests"), "7");
+    // A workflow named by its file, as GitHub's workflow URL does.
+    const byFile = await (
+      await get("/acceptance/atlas/actions?workflow=ci.yml")
+    ).text();
+    assert.match(byFile, /\.githost\/workflows\/ci\.yml/);
+    const run = await (await get("/acceptance/atlas/actions/runs/11")).text();
+    assert.match(run, /href="\/acceptance\/atlas\/actions\/jobs\/22"/);
+    assert.match(run, /failed at Run tests/);
+    // An attempt the run never had shows the latest attempt's jobs, not an empty one.
+    assert.match(
+      await (await get("/acceptance/atlas/actions/runs/11?attempt=99")).text(),
+      /failed at Run tests/,
+    );
+    // No run control is served yet: no buttons, and a post says so.
+    assert.doesNotMatch(run, /Re-run all jobs/);
+    const post = await fetch(`${base}/acceptance/atlas/actions/runs/11`, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        cookie: `githost_session=${SESSION}`,
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: "action=rerun",
+    });
+    assert.equal(post.status, 303);
+    assert.match(post.headers.get("location") ?? "", /failed=/);
+    const job = await (await get("/acceptance/atlas/actions/jobs/22")).text();
+    assert.match(job, /Run tests/);
+    assert.match(job, /not available yet/);
+    // A check run that isn't a job's: its commit.
+    const check = await fetch(`${base}/acceptance/atlas/runs/30`, {
+      redirect: "manual",
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(check.status, 302);
+    assert.match(check.headers.get("location") ?? "", /\/commit\/c{40}$/);
+    assert.equal((await get("/acceptance/atlas/actions/runs/99")).status, 404);
   });
 
   void test("a repository's search says what isn't searchable yet", async () => {
@@ -2175,13 +2320,14 @@ void describe("in a browser", () => {
     await ctx.close();
   });
 
-  void test("the activity island hydrates and polls the events API", async (t) => {
+  void test("the activity island hydrates and polls the merged feed's tail", async (t) => {
     if (await skipPending(t, "/activity")) return;
     if (browser === undefined) return t.skip(browserError);
     const ctx = await signedIn("light");
     const page = await ctx.newPage();
     const polled = page.waitForRequest(
-      (r) => r.url().includes("/api/events?") && r.url().includes("after="),
+      (r) =>
+        r.url().includes("/-/read/events?") && r.url().includes("after=c1."),
     );
     await page.goto(`${base}/activity`);
     await polled;

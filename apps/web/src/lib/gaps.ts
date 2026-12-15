@@ -81,10 +81,10 @@ export const GAPS = {
   },
   "issue-search-body": {
     missing:
-      "issue and pull request search over bodies and comments, its label:, assignee:, mentions: and review-requested: qualifiers, a total, and each result's labels",
+      "issue and pull request search's label:, assignee:, mentions: and review-requested: qualifiers, a total, and each result's labels (words in bodies and comments came with body-search-2)",
     meanwhile:
-      "words match titles only, other qualifiers are ignored and the page says so, results have no count and no labels",
-    closes: "plat-git (body and comment search in the reviews read)",
+      "those qualifiers are ignored and the page says so; results have no count and no labels",
+    closes: "plat-git (qualifiers, a total and labels in the reviews read)",
   },
   "code-search": {
     missing: "code and commit search in one repository",
@@ -122,6 +122,36 @@ export const GAPS = {
       "the Issues list's milestone menu, searched, finds every open milestone but only the first 100 closed ones",
     closes: "collab-port (a state filter on repo's /milestones?q=)",
   },
+  "ci-logs": {
+    missing: "a job's log, stored or live, and its step-by-step output",
+    meanwhile:
+      "a job's page shows its steps and their states, without their log lines, and a run's page offers no log download. The job page doesn't switch until this closes (design-head, 2026-12-15): a failed job's output can't be read from the web at all",
+    closes: "plat-actors (CI log reads on repo's CI client)",
+  },
+  "ci-run-actor": {
+    missing: "runs filtered by who started them",
+    meanwhile:
+      "the Actions tab filters by workflow, status and branch, with no Actor field",
+    closes: "plat-actors (an actor filter on GET /ci/runs)",
+  },
+  "ci-run-count": {
+    missing: "how many runs match, a total repo keeps rather than counts",
+    meanwhile:
+      "the Actions tab's runs, and a run's jobs past 100, have no count, and page by Newest and Older",
+    closes: "plat-actors (run and job totals on GET /ci/runs and a run's jobs)",
+  },
+  "ci-control": {
+    missing: "re-running, canceling and approving a run",
+    meanwhile:
+      "a run's page offers none of them, and a post to it says they aren't available yet. The run page doesn't switch until this closes (design-head, 2026-12-15): losing Re-run and Cancel is a step back from main",
+    closes: "plat-actors (run control on repo's CI client)",
+  },
+  "ci-live": {
+    missing: "a running job's log as it's written",
+    meanwhile:
+      "a running job's page shows its steps as they stand; reload for more",
+    closes: "plat-actors (the live log tail on repo's CI client)",
+  },
   "agent-activity": {
     missing:
       "each agent's repositories count, last push and last activity, in its owner's list",
@@ -156,6 +186,22 @@ export const GAPS = {
       "a repository's Issues and Pull requests search say it isn't available here yet, and link the lists",
     closes:
       "plat-git (a public repository's reviews, read through its own Tenant)",
+  },
+  "feed-depth": {
+    missing:
+      "what happened since the viewer last looked, past the merged reads' 100-event page (a tally since a time, or a deeper page)",
+    meanwhile:
+      'Home reads the newest 100 events, where main read 500 since the marker and 200 without one; past them its counts say "N+"',
+    closes:
+      "plat-git (a deeper events read, or counts since a time, on the merged reads)",
+  },
+  "feed-payloads": {
+    missing:
+      "in the feed's payloads: comment and review bodies, a merge's method and base, and why a ref moved",
+    meanwhile:
+      "Activity shows no excerpt under a comment or review, says a merge was a merge, and shows a merge's branch move as a push",
+    closes:
+      "collab-port (bodies, merge method and base on the events), plat-git (a reason on refs.pushed)",
   },
   "org-description": {
     missing: "an organization's description",

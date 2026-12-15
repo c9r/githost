@@ -113,6 +113,7 @@ const pullTwoStored: Pulls.Stored = {
   reviewComments: 0,
   revision: 1,
   sessions: [],
+  sessionsTotal: 0,
   version: "1.1",
 };
 
@@ -156,7 +157,8 @@ const COLLAB_FIXTURES = {
       timeline: {
         total: 0,
         head: [],
-        middle: { from: 0, items: [] },
+        headNext: null,
+        middle: { from: 0, items: [], next: null },
         tailFrom: 0,
         tail: [],
       },

@@ -7,6 +7,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import { capPerms, type JobPerms } from "@githost/lib/claims";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
+import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import * as CiSql from "./ci-sql.ts";
 
 /** The most index entries one runs page walks when it filters by more than one key. */
@@ -184,7 +185,7 @@ function fromRunRow(repoId: number, r: RunRow): Ci.RunVal {
             by: { accountId: r.approvedById, ownerId: r.approvedByOwnerId },
             at: r.approvedAt,
           },
-    // Dispatch joins with ci_dispatches in its own migration.
+    // A single run's read fills it (selectRun); a list leaves it out.
     dispatch: null,
     pulls: numbers(r.pulls),
     createdAt: r.createdAt,
@@ -268,7 +269,21 @@ function selectRun(
       runId,
     )
     .toArray()[0];
-  return row === undefined ? undefined : fromRunRow(repoId, row);
+  if (row === undefined) return undefined;
+  const run = fromRunRow(repoId, row);
+  // A re-run that hasn't started: waiting for a runner, or refused (the payer's CI minutes).
+  const waiting = CiDispatchSql.rerunWaiting(sql, runId);
+  return waiting === undefined || waiting.state === "cancelled"
+    ? run
+    : {
+        ...run,
+        dispatch: {
+          state: waiting.state,
+          tries: waiting.tries,
+          nextAt: waiting.nextAt,
+          error: waiting.error,
+        },
+      };
 }
 
 /** GET /ci/runs' filters, each optional. `status` is a status or a conclusion, as GitHub's. */
@@ -504,6 +519,47 @@ function updateRunState(
   );
 }
 
+/**
+ * A re-run's start: run `runId` is at `attempt` now, queued again, by `by` (its triggering actor),
+ * its cancel cleared.
+ */
+function startAttempt(
+  sql: SqlStorage,
+  runId: number,
+  attempt: number,
+  {
+    by,
+    act,
+    noSecrets,
+  }: {
+    readonly by: Repo.Actor;
+    readonly act: Acts.Id;
+    readonly noSecrets: Ci.RunVal["noSecrets"];
+  },
+  now: number,
+): void {
+  sql.exec(
+    "UPDATE ci_runs SET attempt = ?, status = 'queued', conclusion = NULL, cancel_requested = 0, " +
+      "triggering_actor_id = ?, triggering_actor_owner_id = ?, version = version + 1, updated_at = ?, " +
+      "started_at = ? WHERE run_id = ?",
+    attempt,
+    by.accountId,
+    by.ownerId,
+    now,
+    now,
+    runId,
+  );
+}
+
+/** Ask run `runId`'s jobs to stop: the runner hears it in its next report's answer. */
+function requestCancel(sql: SqlStorage, runId: number, now: number): void {
+  sql.exec(
+    "UPDATE ci_runs SET cancel_requested = 1, version = version + 1, updated_at = ? WHERE run_id = ?",
+    now,
+    runId,
+  );
+}
+
 export type { WorkflowInsert, RunInsert, RunFilter, JobUpdate, JobState };
 export {
   RUN_WINDOW,
@@ -520,4 +576,6 @@ export {
   selectJobPerms,
   selectJobStates,
   updateRunState,
+  startAttempt,
+  requestCancel,
 };

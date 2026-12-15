@@ -63,6 +63,12 @@ function entry(
     parentId: r.parentId,
     updatedAt: r.updatedAt,
     pushedAt: r.pushedAt === 0 ? null : r.pushedAt,
+    lastPush:
+      r.lastPushRef === null
+        ? null
+        : { accountId: r.lastPushId, ref: r.lastPushRef },
+    refs: r.refs,
+    openPulls: r.openPulls,
     role: reader.kind === "account" ? ReachSql.roleAt(r.rank) : null,
   };
 }
