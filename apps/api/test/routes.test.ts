@@ -907,6 +907,19 @@ const CASES: readonly Case[] = [
     },
   },
   {
+    method: "DELETE",
+    route: "/api/principals/:name/token",
+    name: "a site administrator not yet verified",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "DELETE", "/api/principals/mona/token", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
     method: "POST",
     route: "/api/admin/accounts/:login/identities",
     name: "a caller not yet verified",
@@ -1476,6 +1489,7 @@ describe("each route's subrequest bound", () => {
       "GET /api/admin/repos/:repo/check": 6,
       "PUT /api/admin/repos/:repo/grants/:login": 7,
       "POST /api/admin/accounts/:login/identities": 4,
+      "DELETE /api/principals/:name/token": 6,
       "POST /api/admin/pitr": 7,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,

@@ -13,10 +13,33 @@
 //
 // Subrequests: the caller's (CALLER_CALLS), auth's route (1), which makes three of its own: the
 // administrator check, the person by login, the identity in signin.
+//
+//   DELETE /api/principals/:name/token → 204   (B-24)
+//
+// A site administrator revokes an account and the agents it made (main's revokeTree; backup.ts
+// restores an account that was revoked so). Administrators only, as main: siteAdmin asks auth first,
+// since the Account's own POST /revoke also admits an agent's owner. The name is a person's login or
+// an agent's `owner/name` (one segment, `owner%2Fname`), read from the directory's primary, as
+// backup.ts made it just before; 404 for no such live account. Then the Account's POST /revoke on
+// the caller's seal, where the Account asks the caller's own Account once more and marks the revoke
+// an administrator's, which only an administrator undoes. Subrequests: the caller's
+// (CALLER_CALLS), auth's site-admin (1), the directory (1), the Account (1).
+import { revokeAccount } from "@githost/auth/agents-client";
 import { restoreIdentity } from "@githost/auth/service-client";
+import {
+  accountsByLoginsQuery,
+  agentsByLoginsQuery,
+  primary,
+  reads,
+} from "@githost/directory/read";
 import type { IdentityRestoreBody } from "@githost/auth/service";
 import { HttpError } from "@githost/lib/http-error";
-import { adminAccess, adminCaller, type AdminCall } from "./admin-ops.ts";
+import {
+  adminAccess,
+  adminCaller,
+  siteAdmin,
+  type AdminCall,
+} from "./admin-ops.ts";
 
 /** The sign-in providers an identity may be from: auth's. */
 const PROVIDERS = ["github", "google", "oidc"] as const;
@@ -95,4 +118,40 @@ async function postAccountIdentity(
   });
 }
 
-export { postAccountIdentity };
+/** The longest name asked for: an agent's `owner/name` (main's 100 for each). */
+const MAX_NAME = 201;
+
+const notFound = (): never => {
+  throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+};
+
+/** A live account's id by a person's login or an agent's `owner/name`: one primary read. */
+async function liveAccountId(call: AdminCall, name: string): Promise<number> {
+  if (name === "" || name.length > MAX_NAME) return notFound();
+  const isAgent = name.includes("/");
+  const [accounts, agents] = await primary(reads(call.env.directory), [
+    accountsByLoginsQuery(isAgent ? [] : [name]),
+    agentsByLoginsQuery(isAgent ? [name] : []),
+  ] as const);
+  const account = accounts[0];
+  if (account !== undefined && account.retired_at === null) return account.id;
+  return agents[0]?.id ?? notFound();
+}
+
+/**
+ * @route DELETE /api/principals/:name/token
+ */
+async function deletePrincipalToken(
+  call: AdminCall,
+  name: string,
+): Promise<Response> {
+  const { caller } = await siteAdmin(call);
+  const accountId = await liveAccountId(call, name);
+  await revokeAccount(
+    { AccountDomain: call.env.AccountDomain, token: caller.seal },
+    { accountId },
+  );
+  return new Response(null, { status: 204 });
+}
+
+export { deletePrincipalToken, postAccountIdentity };

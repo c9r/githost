@@ -321,13 +321,12 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/api.ts:1445",
       check:
-        "POST /api/principals/:name/token is for administrators or the principal itself (403), never on a fine-grained token, which may not widen itself.",
-      system: null,
-      status: "missing",
-      how:
-        UNPORTED +
-        "; backup.ts mints each restored agent's token with it, written to the restore's tokens file.",
-      owner: "plat-record",
+        "DELETE /api/principals/:name/token (revoke an account and the agents it made; backup.ts restores a revoked account with it) is for administrators only (403). Main's POST on the same path (rotation: administrators or the principal itself, never a fine-grained token) is no longer called by backup.ts, which restores with `token: false`.",
+      system: "apps/api/src/admin/admin-accounts.ts:148",
+      anchor: "const { caller } = await siteAdmin(call);",
+      status: "different",
+      how: "api's DELETE /api/principals/:name/token (a person's login, or an agent's `owner%2Fname`) asks auth's site-admin first (403), since the Account's own POST /revoke also admits an agent's owner; then the account from the directory's primary (404) and its Account's POST /revoke on the caller's seal, which asks the caller's Account again and marks the revoke an administrator's (only one undoes it) before the saga revokes the agents below. Stronger than main: an agent, a connector or a fine-grained token is refused on sight (adminCaller). One edge is weaker: an administrator who is also the agent's person owner revokes it at the owner's rank, so the owner (themselves) can undo it. Main's POST rotation isn't served here; GitHub's token routes (POST /api/v3/admin/users/:u/authorizations) make a person's token in its place (test/admin.test.ts).",
+      owner: "port-backup-auth",
     },
     // ---- organizations ----
     {
