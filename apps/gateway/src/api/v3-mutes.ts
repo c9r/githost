@@ -4,9 +4,10 @@
 // - GET/PUT/DELETE /notifications/threads/:id/subscription: `ignored: true` mutes the subject.
 // - GET/PUT/DELETE /repos/:o/:r/subscription: `ignored: true` mutes the repository. githost has
 //   no repository-wide watching (it watches paths: /user/watches), so `subscribed` is false.
-// - GET /user/mutes (ours): everything muted, newest first; DELETE /user/mutes?kind=&target= unmutes.
+// - GET /user/mutes (ours): what's muted, newest first, paged with a total (x-total-count);
+//   DELETE /user/mutes?kind=&target= unmutes. A principal keeps at most MAX_MUTES (1,000).
 
-import type { Mute } from "../events/mutes";
+import { MAX_MUTES, type Mute } from "../events/mutes";
 import { tokenScope } from "../auth/can";
 import { inboxStub } from "../events/notify";
 import { iso } from "./shapes";
@@ -15,6 +16,8 @@ import {
   ghFail,
   ghJson,
   noContent,
+  pageResponse,
+  paging,
   routeRepo,
   type Route,
   type V3Ctx,
@@ -25,6 +28,13 @@ function login(c: V3Ctx): string {
     return ghFail(401, "Requires authentication");
   return c.subject.login;
 }
+
+/** A new mute past MAX_MUTES: refused, saying how to make room. */
+const full = (): never =>
+  ghFail(
+    422,
+    `at most ${MAX_MUTES} mutes: unmute one in Settings › Notifications first`,
+  );
 
 const threadId = (c: V3Ctx): number => {
   const n = Number(c.params.thread_id);
@@ -89,6 +99,7 @@ export const routes: Route[] = [
       const id = threadId(c);
       const on = ignoredOf(await ghBody(c.req));
       const r = await inboxStub(c.env, login(c)).setThreadMute(id, on);
+      if (r === "full") return full();
       return r !== undefined
         ? ghJson(threadSub(c, id, r.muted))
         : ghFail(404, "Not Found");
@@ -127,6 +138,7 @@ export const routes: Route[] = [
       const repo = routeRepo(c).full;
       const on = ignoredOf(await ghBody(c.req));
       const m = await inboxStub(c.env, login(c)).setRepoMute(repo, on);
+      if (m === "full") return full();
       return ghJson(repoSub(c, repo, m));
     },
   },
@@ -144,15 +156,17 @@ export const routes: Route[] = [
     pattern: "/user/mutes",
     action: "user",
     handler: async (c) => {
-      // A fine-grained token limited to some repositories lists only their mutes, like every list.
+      // A page (at most 100) and the total (x-total-count). A fine-grained token limited to some
+      // repositories lists only their mutes, like every list: filtered in the Inbox DO's query.
+      const p = paging(c.url);
       const scope = tokenScope(c.subject.token);
-      const ms = await inboxStub(c.env, login(c)).mutes();
-      return ghJson(
-        (scope === undefined
-          ? ms
-          : ms.filter((m) => scope.includes(m.repo.toLowerCase()))
-        ).map(muteOut),
+      const r = await inboxStub(c.env, login(c)).mutes(
+        (p.page - 1) * p.perPage,
+        p.perPage,
+        scope,
       );
+      const more = p.page * p.perPage < r.total;
+      return pageResponse(c, p, r.mutes.map(muteOut), more, r.total);
     },
   },
   {
