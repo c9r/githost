@@ -720,7 +720,9 @@ describe("an event's name", () => {
       await said((on) => {
         on("issues.labelled", () => {});
       }),
-    ).toMatchObject({ error: expect.stringContaining("issues.labeled") });
+    ).toMatchObject({
+      error: expect.stringContaining("issues.labeled") as unknown,
+    });
     expect(
       await said((on) => {
         on("issues.labeled", { paths: ["**"] }, () => {});
@@ -732,6 +734,8 @@ describe("an event's name", () => {
       await said((on) => {
         on("issues.labeled", { from: "everyone" }, () => {});
       }),
-    ).toMatchObject({ error: expect.stringContaining('from: "anyone"') });
+    ).toMatchObject({
+      error: expect.stringContaining('from: "anyone"') as unknown,
+    });
   });
 });
