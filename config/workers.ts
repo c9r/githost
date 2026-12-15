@@ -226,3 +226,17 @@ export function apexOwner(path: string): Role | undefined {
     for (const p of w.apex ?? []) if (patternMatches(p, path)) return w.role;
   return undefined;
 }
+
+/**
+ * Workers that don't declare their subrequest bound yet: each is a placeholder or a port still
+ * filling in its route table. The list may only shrink; check:workers holds every other Worker's
+ * built `limits.subrequests` to what its resources.ts declares.
+ */
+export const UNBOUNDED: ReadonlySet<Role> = new Set<Role>([
+  "web",
+  "api",
+  "mcp",
+  "git",
+  "repo",
+  "engine",
+]);

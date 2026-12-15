@@ -192,8 +192,9 @@ export function workerConfig(
           }),
         ),
       ],
-      // Each Worker's subrequest and CPU limits come from its routes' declared bounds (plat-record).
-      limits: {},
+      // The most subrequests its routes and consumers declare (resources.ts `subrequests`).
+      limits:
+        own.subrequests !== undefined ? { subrequests: own.subrequests } : {},
       ...(production
         ? {
             ...(host !== undefined
