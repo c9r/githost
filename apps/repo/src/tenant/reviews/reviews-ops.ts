@@ -82,11 +82,10 @@ function parsePull(v: unknown): Reviews.Pull | null {
     !isCount(changedFiles)
   )
     return null;
-  // An entry written before verdicts were carried has none.
+  // An entry from before verdicts were carried has none, at revision 0.
+  const revision: unknown = Reflect.get(v, "revision") ?? 0;
   const verdicts: unknown = Reflect.get(v, "verdicts") ?? [];
-  const verdictsMore: unknown = Reflect.get(v, "verdictsMore") ?? false;
-  if (!Array.isArray(verdicts) || typeof verdictsMore !== "boolean")
-    return null;
+  if (!isCount(revision) || !Array.isArray(verdicts)) return null;
   return {
     baseRef,
     draft,
@@ -99,11 +98,11 @@ function parsePull(v: unknown): Reviews.Pull | null {
     additions,
     deletions,
     changedFiles,
+    revision,
     verdicts: verdicts
       .slice(0, Reviews.MAX_VERDICTS)
       .map(verdictOf)
       .filter((x): x is Reviews.Verdict => x !== null),
-    verdictsMore,
   };
 }
 
@@ -112,30 +111,30 @@ function verdictOf(v: unknown): Reviews.Verdict | null {
   if (typeof v !== "object" || v === null) return null;
   const accountId: unknown = Reflect.get(v, "accountId");
   const state: unknown = Reflect.get(v, "state");
-  const current: unknown = Reflect.get(v, "current");
+  const revision: unknown = Reflect.get(v, "revision");
   return typeof accountId === "number" &&
     Number.isSafeInteger(accountId) &&
     (state === "approved" ||
       state === "changes_requested" ||
       state === "dismissed") &&
-    typeof current === "boolean"
-    ? { accountId, state, current }
+    isCount(revision)
+    ? { accountId, state, revision }
     : null;
 }
 
-/** A pull as `self` lists it: their own verdict, not everyone's. */
+/** A pull as its reader lists it: their own verdict (the row's, joined from review_verdicts). */
 function listedPull(
   pull: Reviews.Pull | null,
-  self: number | null,
+  r: ReviewsSql.ReviewRow,
 ): Reviews.ListedPull | null {
   if (pull === null) return null;
-  const { verdicts, ...rest } = pull;
-  const mine =
-    self === null ? undefined : verdicts.find((v) => v.accountId === self);
+  const { verdicts: _carried, ...rest } = pull;
   return {
     ...rest,
     myVerdict:
-      mine === undefined ? null : { state: mine.state, current: mine.current },
+      r.myState === null || r.myRevision === null
+        ? null
+        : { state: r.myState, current: r.myRevision === pull.revision },
   };
 }
 
@@ -156,10 +155,7 @@ function entryOf(
       : [],
     updatedAt: r.updatedAt,
     comments: r.comments,
-    pull: listedPull(
-      pullOf(r.pull),
-      reader.kind === "account" ? (reader.accounts[0] ?? null) : null,
-    ),
+    pull: listedPull(pullOf(r.pull), r),
     role: reader.kind === "account" ? ReachSql.roleAt(r.rank) : null,
   };
 }
@@ -189,6 +185,7 @@ function list(
       kind: q.kind,
       authorId: q.filter === "authored" ? self : null,
       involvedId: q.filter === "involved" ? self : null,
+      self,
       match,
       after,
       rank,

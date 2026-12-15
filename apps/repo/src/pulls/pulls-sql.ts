@@ -914,8 +914,8 @@ function selectStanding(
 }
 
 /**
- * Each reviewer's latest verdict, newest first, at most `limit`: what a review list shows a reader
- * of their own (the Tenant's index), with whether it was given at the pull's current revision.
+ * Each reviewer's latest verdict, the most recently changed first (a dismissal changes it), at
+ * most `limit`: what the Tenant's review list keeps by reviewer, with the revision it was given at.
  */
 function selectLatestVerdicts(
   sql: SqlStorage,
@@ -924,20 +924,30 @@ function selectLatestVerdicts(
 ): {
   readonly authorId: number;
   readonly state: string;
-  readonly current: number;
+  readonly revision: number;
 }[] {
   return sql
-    .exec<{ authorId: number; state: string; current: number }>(
-      "SELECT r.author_id AS authorId, r.state, " +
-        "(r.revision = (SELECT revision FROM pulls WHERE number = ?)) AS current " +
+    .exec<{ authorId: number; state: string; revision: number }>(
+      "SELECT r.author_id AS authorId, r.state, r.revision " +
         "FROM reviews r JOIN (SELECT MAX(review_id) AS id FROM reviews " +
         "WHERE number = ? AND state IN ('APPROVED', 'CHANGES_REQUESTED', 'DISMISSED') GROUP BY author_id) v " +
-        "ON r.review_id = v.id ORDER BY r.review_id DESC LIMIT ?",
-      number,
+        "ON r.review_id = v.id ORDER BY r.updated_at DESC, r.review_id DESC LIMIT ?",
       number,
       limit,
     )
     .toArray();
+}
+
+/** A pull's current revision; 0 when there's no such pull. */
+function selectRevision(sql: SqlStorage, number: number): number {
+  return (
+    sql
+      .exec<{ revision: number }>(
+        "SELECT revision FROM pulls WHERE number = ?",
+        number,
+      )
+      .toArray()[0]?.revision ?? 0
+  );
 }
 
 /** The most reviewers' verdicts the gate weighs; selectVerdicts answers one more to say "past it". */
@@ -1690,6 +1700,7 @@ export type {
 };
 export {
   selectLatestVerdicts,
+  selectRevision,
   pullsMigrations as migrations,
   armSweep,
   setSweepDue,

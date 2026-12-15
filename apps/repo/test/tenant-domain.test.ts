@@ -2144,11 +2144,11 @@ describe("the feed and reviews, as a reader sees them", () => {
       additions: 12,
       deletions: 3,
       changedFiles: 2,
+      revision: 2,
       verdicts: [
-        { accountId: A.member, state: "changes_requested", current: true },
-        { accountId: A.person, state: "approved", current: false },
+        { accountId: A.member, state: "changes_requested", revision: 2 },
+        { accountId: A.person, state: "approved", revision: 1 },
       ],
-      verdictsMore: false,
     };
     await deliver(t, orgStream, [
       review(2, 1, { kind: "issue", comments: 4 }),
@@ -2184,6 +2184,29 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(asStranger.reviews.map((r) => r.pull?.myVerdict ?? null)).toEqual(
       asStranger.reviews.map(() => null),
     );
+    // A later entry carries 30 other reviewers' verdicts and a new revision: member's, given
+    // earlier, is still found, and no longer current.
+    await deliver(t, orgStream, [
+      review(4, 2, {
+        pull: {
+          ...pull,
+          revision: 3,
+          verdicts: Array.from({ length: 30 }, (_, i) => ({
+            accountId: 700_000 + i,
+            state: "approved" as const,
+            revision: 3,
+          })),
+        },
+        comments: 1,
+      }),
+    ]);
+    const later = reviewsOf(
+      await ok(t, "GET", "/reviews?kind=pull", as("member")),
+    );
+    expect(later.reviews[0]?.pull?.myVerdict).toEqual({
+      state: "changes_requested",
+      current: false,
+    });
     const issues = reviewsOf(
       await ok(t, "GET", "/reviews?kind=issue", as("member")),
     );
