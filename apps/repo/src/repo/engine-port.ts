@@ -5,7 +5,13 @@
 // ask `merge`.
 import type { CodeActions } from "@githost/engine/contract";
 
-/** An action's answer, or the engine's refusal as a value (422 a merge base too far, 404 an oid). */
+/**
+ * An action's answer, or the engine's refusal as a value (422 a merge base too far, 404 an oid).
+ * The engine has two failure channels, and MergePath and merge/compute treat them alike: a refusal
+ * is a value the caller records and shows; a transient failure (the engine unreachable, a 5xx,
+ * the 503 stub until EngineDomainClient lands) is a throw, which the queue retries. A throw records
+ * nothing, so a pull's facts stay empty ("checking…") rather than guessed.
+ */
 type EngineAnswer<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly status: number; readonly message: string };
