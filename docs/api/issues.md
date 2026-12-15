@@ -13,6 +13,7 @@ them too ([Pulls, issues and reviews](pulls.md)). Projects are on [Projects API]
 ## Issue files (ours; GitHub's issue routes serve them too)
 
 ### Issue schemas: `GET /api/repos/:repo/issues/schema[?project=<path>]`
+
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
 most). An issue folder's schema says what its issues' front matter holds: which key is the state
 (a board's columns), its values in order, and the other keys. It's a file in the repository,
@@ -96,6 +97,7 @@ and only where no schema file applies: `columns` serve as the state's values and
 kept, to write out). The config warns until it's removed.
 
 ### `GET /api/repos/:repo/board[?project=<path>][&due=<date>]`
+
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
 most). A board is a view over issue files: nothing is stored but the files. [Issues and the
 board](../program/issues.md) is the practice behind it. Every repository has one, empty until
@@ -113,6 +115,7 @@ default branch. A project whose branch exists (`project/{name}`, or what `branch
 both: its issue folder is the union of the branch's and the default branch's, file by file. Each
 file is compared with its version where the two last met (their merge base; a missing file is a
 version too):
+
 - **The same on both sides:** that version, from the branch.
 - **Changed on one side only:** that side's version. An issue filed or moved on the branch shows
   with that push, with no merge needed. One filed on the default branch shows too.
@@ -220,8 +223,7 @@ default, or a file above it), and it then governs the projects below it as any s
 keeps its comments and layout; a JSON file is rewritten with two-space indents. A value starts
 with a letter or digit, then letters, digits, spaces, `_`, `.` or `-`, at most 64 characters; one
 that's already a column is 422, and renaming one that isn't is 404. Every file is
-compare-and-swapped against the blob read: a file changed meanwhile is read again once, then
-409. At most 9 subrequests: `authorize`, then at most 2 rounds of one Repo DO read, one engine
+compare-and-swapped against the blob read: a file changed meanwhile is read again once, then 409. At most 9 subrequests: `authorize`, then at most 2 rounds of one Repo DO read, one engine
 read of the schema file and the issues together, and the commit. The next board read has the
 new columns.
 
@@ -241,6 +243,7 @@ skipped. What it holds is kept whole, empty values included: `assignees: []`, an
 changed its file to the version read, so two issues changed in different pushes keep different
 times. It isn't the time of the push, or of the branch's tip. On a project with a branch, that
 commit may be on either side, and the walk starts from both.
+
 - **A push** dates each file it changed by the walk of the push's commits.
 - **A rebuild** walks history from the default branch's tip and each project branch's, at most
   2,000 commits in all within the index's read budget. A file the walk doesn't reach keeps the time stored for it when its content (title,
@@ -251,6 +254,7 @@ commit may be on either side, and the walk starts from both.
 A decision's `updated` is still the time of the pass that last read it.
 
 ### Value counts: `GET /api/repos/:repo/issues/counts[?project=<path>]`
+
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
 most). What a project's own issues' front matter holds, counted: every key they use, how many use
 it and as what, and its values with their counts. It's for suggestions ("4 issues use `blocked`;
@@ -282,6 +286,7 @@ switch). A rebuild recounts them to the same numbers. 404 when `project` names n
 `issues: []` turns issue files off.
 
 ### Conversations: `GET /api/repos/:repo/record/conversation?path=<issue path>[&cursor=<path>]` (until v0.9.0)
+
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
 most). An issue's comments are files beside it: `issues/<slug>.md` is the issue, and each `*.md`
 directly in `issues/<slug>/` is a comment on it, `issues/<slug>/<date>-<author>.md` by convention.
@@ -356,6 +361,7 @@ Comments ride the issue index: a push that adds one is in that push's diff, with
 its own. A comment is read where its issue is, at its project's branch when it has one.
 
 ### Conversations, one model: `GET /api/repos/:repo/conversations[/<subject>]`
+
 An issue is read the same way wherever it lives: as an issue file (above) or as a database
 issue (GitHub's `/issues`). A subject is `file:<path>` or `issue:<n>`, one URL segment
 percent-encoded (`file%3Aissues%2Fcache-miss.md`); a file subject's raw path, slashes and all,
@@ -404,7 +410,10 @@ type Event = { kind: "closed" | "reopened" | "moved" | "reordered" | "labeled" |
 - `GET …/conversations/<subject>[?cursor=]` answers `{subject: Subject & {front}, entries: Entry[],
   events: Event[], events_earlier, count, next, pending, viewer: {write, comment, triage}}`. `front` is a file's
   front matter, whole: keys beyond state, assignees, labels and rank pass through. `entries` is
-  the opening first (first page only), then up to 50 comments; `next` is opaque. `events` are a
+  the opening first (first page only), then up to 50 comments; each has `markdown` and, as a
+  database comment's `body_html`, `body_html`: the Markdown as HTML through the one renderer,
+  sanitized and with references linked (absent when it couldn't be rendered: show the text).
+  `next` is opaque. `events` are a
   database issue's timeline over this page's span. A file's, on the first page, come from its
   History (above), newest first: each commit's change to the state (`closed` into the closed
   value, `reopened` out of it, `moved` between others), assignees, labels and rank (`reordered`),
@@ -480,18 +489,18 @@ changed with what the index held, and tells the users and agents it concerns. Th
 (`subject.type` `File`, with its `path`; thread `repo|File|<path>`), and the actor is the agent
 that pushed, or `githost` when several did between two passes:
 
-| Who | When | Reason | Facets |
-| --- | --- | --- | --- |
-| An assignee | added to the file's assignees, or removed | `assign` | their own `assigned`, 1 or 0 |
-| The assignees | the body changed, or a comment file was added | `assign`, `comment` | the subject's `body` (a digest) and `comments` (a count) |
-| Each login or `@org/team` the body or a comment file names | named there for the first time (an edit tells only whom it adds) | `mention`, `team_mention` | none |
-| Each assignee's confirmer | the state became the schema's closed value | `goal_closed` | their own `state`, closed |
-| Each assignee's confirmer | the state left it again (reopened) | `state_change` | their own `state`, open |
-| Each login a decision file's `for:` names | named while it's undecided, or no longer (dropped, or decided) | `decision` | their own `asked`, 1 or 0 |
-| Each login `for:` names | the decision's text changed while it asks them | `decision` | the subject's `body` (a digest) |
-| The decision's asker (who pushed the file) | it was decided (`decided:` set), or undecided again | `state_change` | their own `state`, decided or open |
-| The decision's asker | someone else's feedback grew its "## Feedback" | `comment` | their own `feedback` (the commit) |
-| A card's assignees | the card became the top of its column, or stopped being it | `next` | their own `top`, 1 or 0 |
+| Who                                                        | When                                                             | Reason                    | Facets                                                   |
+| ---------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------- | -------------------------------------------------------- |
+| An assignee                                                | added to the file's assignees, or removed                        | `assign`                  | their own `assigned`, 1 or 0                             |
+| The assignees                                              | the body changed, or a comment file was added                    | `assign`, `comment`       | the subject's `body` (a digest) and `comments` (a count) |
+| Each login or `@org/team` the body or a comment file names | named there for the first time (an edit tells only whom it adds) | `mention`, `team_mention` | none                                                     |
+| Each assignee's confirmer                                  | the state became the schema's closed value                       | `goal_closed`             | their own `state`, closed                                |
+| Each assignee's confirmer                                  | the state left it again (reopened)                               | `state_change`            | their own `state`, open                                  |
+| Each login a decision file's `for:` names                  | named while it's undecided, or no longer (dropped, or decided)   | `decision`                | their own `asked`, 1 or 0                                |
+| Each login `for:` names                                    | the decision's text changed while it asks them                   | `decision`                | the subject's `body` (a digest)                          |
+| The decision's asker (who pushed the file)                 | it was decided (`decided:` set), or undecided again              | `state_change`            | their own `state`, decided or open                       |
+| The decision's asker                                       | someone else's feedback grew its "## Feedback"                   | `comment`                 | their own `feedback` (the commit)                        |
+| A card's assignees                                         | the card became the top of its column, or stopped being it       | `next`                    | their own `top`, 1 or 0                                  |
 
 Mentions are a database issue's: a bare `@name` in a repository whose owner has an agent of that
 name is that agent, `@owner/name` names the agent, a person already told for another reason keeps

@@ -8,6 +8,7 @@
 // each, a moved file re-read once). A database subject's write is its GitHub route's (issues/routes.ts).
 // A board's columns: per round (≤ 2), a Repo DO call for the plan, one engine read of the schema
 // file and the issues it moves, and a commit.
+import { bodiesHtml, placeOf } from "../bodies";
 import { cutText } from "../text-cut";
 import { viewing } from "../push/presence";
 import { codeEngine } from "../code/engine";
@@ -649,6 +650,16 @@ export const conversationRoutes: Route[] = [
             ? `no issue at ${id.path}: an issue is a Markdown file in a project's issues/ folder`
             : `no issue ${id.number}`,
         );
+      // Each entry's Markdown as HTML, as a database comment's body_html (../bodies.ts): at most
+      // 3 more subrequests, whatever the page holds. Without the renderer, the text alone.
+      const html = await bodiesHtml(
+        placeOf(c),
+        r.entries.map((e) => e.markdown),
+      ).catch((): (string | undefined)[] => []);
+      r.entries.forEach((e, i) => {
+        const h = html[i];
+        if (h !== undefined) e.body_html = h;
+      });
       return reply({ ...r, viewer: viewerOf(c, id, r.subject.branch) });
     },
   },
