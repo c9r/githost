@@ -455,8 +455,62 @@ function rowOf(
     feedback_at: feedback.at,
     feedback_by: feedback.by,
     built_from: builtFrom,
-    parent: f.kind === "issue" ? parentPathOf(f.path, f.front["parent"]) : null,
+    ...parentColumns(sql, f),
   };
+}
+
+/**
+ * The parent an issue file's value names, as the index will settle it: the link from the file
+ * where an issue is, else the path from the top where one is, else the link. Read before the diff
+ * is applied: the index as it was. At most two indexed reads.
+ */
+function parentIn(sql: SqlStorage, from: string, value: string): string | null {
+  const n = RecordBoard.parentNamed(from, value);
+  return n === null
+    ? null
+    : RecordBoard.pickParent(
+        n,
+        (p) =>
+          RecordSql.selectFileRow(sql, "record_files", p)?.kind === "issue",
+      );
+}
+
+/** Each project's parent key (its schema's), per pass: cleared as applyIssues starts. */
+const parentKeys = new WeakMap<SqlStorage, Map<string, string>>();
+
+/** An issue file's parent columns (RecordBoard.parentNamed), by its project's schema's parent key. */
+function parentColumns(
+  sql: SqlStorage,
+  f: PresentFile,
+): Pick<
+  RecordSql.FileRow,
+  "parent" | "parent_written" | "parent_rel" | "parent_top"
+> {
+  const none = {
+    parent: null,
+    parent_written: null,
+    parent_rel: null,
+    parent_top: null,
+  };
+  if (f.kind !== "issue") return none;
+  let keys = parentKeys.get(sql);
+  if (keys === undefined) parentKeys.set(sql, (keys = new Map()));
+  let key = keys.get(f.project);
+  if (key === undefined) {
+    key = issueKeysOf(sql, f.project, issuesFolderOf(sql)).parent;
+    keys.set(f.project, key);
+  }
+  const v = f.front[key];
+  const value = typeof v === "string" ? v : v?.[0];
+  const n = value === undefined ? null : RecordBoard.parentNamed(f.path, value);
+  return n === null
+    ? none
+    : {
+        parent: n.parent,
+        parent_written: n.written,
+        parent_rel: n.rel,
+        parent_top: n.top,
+      };
 }
 
 /**
@@ -505,30 +559,6 @@ function renamesOf(
     moved.set(to.path, f.path);
   }
   return moved;
-}
-
-/**
- * An issue's `parent:` value as a path from the root, resolved like a Markdown link from `path`:
- * "/x" from the root, else from the file's folder, `.` and `..` taken; a fragment or query left off.
- * Null without a value, or for one that climbs above the root.
- */
-function parentPathOf(
-  path: string,
-  value: string | readonly string[] | undefined,
-): string | null {
-  if (typeof value !== "string") return null;
-  const link = value.trim().replace(/[#?].*$/, "");
-  if (link === "") return null;
-  const from = link.startsWith("/") ? [] : path.split("/").slice(0, -1);
-  const parts = [...from];
-  for (const seg of link.split("/")) {
-    if (seg === "" || seg === ".") continue;
-    if (seg === "..") {
-      if (parts.length === 0) return null;
-      parts.pop();
-    } else parts.push(seg);
-  }
-  return parts.length === 0 ? null : parts.join("/");
 }
 
 /** Write a file's row, numbering an issue file (the repository's one sequence) and a comment file. */
@@ -766,7 +796,7 @@ function namesOf(
         typeof parent === "string" &&
         JSON.stringify(was?.[k.key]) !== JSON.stringify(f.front[k.key])
       ) {
-        const path = RecordBoard.resolveParent(f.path, parent);
+        const path = parentIn(sql, f.path, parent);
         if (path !== null)
           for (const n of assigneesOf(
             frontOf(RecordSql.selectFileRow(sql, "record_files", path)?.front),
@@ -950,7 +980,7 @@ function tellsOf(
       if (was !== undefined && isClosed !== wasClosed) {
         const written = firstOf(f.front[k.parent]);
         const parentPath =
-          written === null ? null : RecordBoard.resolveParent(f.path, written);
+          written === null ? null : parentIn(sql, f.path, written);
         const parentAssignees =
           parentPath === null
             ? []
@@ -1084,6 +1114,8 @@ function applyIssues(
 ): void {
   const { sql } = context;
   const who = people.who;
+  // Schemas may have changed since the last pass: parent keys are read again.
+  parentKeys.delete(sql);
   if (i === null) {
     RecordSql.clearFiles(sql);
     clearIndexMeta(sql);
@@ -1116,6 +1148,7 @@ function applyIssues(
       }
     }
     RecordFeed.marked(sql, decisions, now);
+    RecordSql.settleParents(sql);
     // `next`: each board the diff can move, its tops before and after (one query a board).
     nextTells(
       sql,
@@ -1199,6 +1232,7 @@ function applyIssues(
     return;
   }
   RecordSql.swapNext(sql);
+  RecordSql.settleParents(sql);
   RecordSql.pruneAssignedBy(sql);
   // The index is new whole: the feed compares every decision with what it told.
   RecordFeed.markedAll(sql, true, now);
@@ -1772,8 +1806,9 @@ function familyOf(
     typeof v === "string" && v !== "" ? v : null;
   const openOf = (state: string | null): "open" | "closed" =>
     state === closedState ? "closed" : "open";
-  // The parent the schema's key names (the index's children read `parent:` itself).
-  const parentPath = parentPathOf(r.path, front[keys.parent]);
+  // The parent in use (the link from the file, else the path from the top: settleParents), as
+  // children and subtrees key on it.
+  const parentPath = r.parent;
   const parentRow =
     parentPath === null ? undefined : RecordSql.selectListed(sql, parentPath);
   const parent: Record_.ParentRef | null =
@@ -1781,7 +1816,8 @@ function familyOf(
       ? null
       : parentRow === undefined || parentRow.kind !== "issue"
         ? {
-            path: parentPath,
+            // In neither place: the value as written, never joined onto the file's folder.
+            path: r.parent_written ?? parentPath,
             found: false,
             title: null,
             state: null,
