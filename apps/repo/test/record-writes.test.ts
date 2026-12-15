@@ -166,6 +166,7 @@ function withFake(base: Repo.ContextAccess, fake: Fake): Repo.ContextAccess {
 function owner(): CanAnswer {
   return {
     role: "admin",
+    inside: true,
     subject: {
       accountId: OWNER,
       ownerId: null,

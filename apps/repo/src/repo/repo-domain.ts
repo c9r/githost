@@ -71,6 +71,7 @@ import { portsFromEnv } from "./ports.ts";
 import * as RepoActor from "./repo-actor.ts";
 import * as Messages from "./repo-messages.ts";
 import { REPO_ROUTES } from "./repo-routes.ts";
+import { can } from "./can.ts";
 import * as RepoOps from "./repo-ops.ts";
 import type * as Repo from "./repo.ts";
 import * as ReplicationSql from "../replication/replication-sql.ts";
@@ -455,7 +456,7 @@ class RepoDomain extends DurableObject<Env> {
   ): Promise<Response> {
     if (!isPathEnd(routing.path)) return notFound();
     if (routing.request.method !== "GET") return methodNotAllowed();
-    await RepoOps.viewRepo(access);
+    await can(access, "metadata:read");
     const after = Number(routing.url.searchParams.get("after") ?? "0");
     const limit = Math.min(
       100,

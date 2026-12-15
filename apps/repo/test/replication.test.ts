@@ -103,6 +103,12 @@ async function withRepo<T>(
             admitCi: () => Promise.resolve({ ok: true as const }),
             settle: () => Promise.reject(new Error("unused")),
             unlist: () => Promise.reject(new Error("unused")),
+            usage: () =>
+              Promise.resolve({
+                limits: { unlimited: true as const, plan: "none" },
+                usage: { storageBytes: 0, reservedBytes: 0, repoCount: 0, ciSeconds: 0, period: "", engineSeconds: 0 },
+                warnings: [],
+              }),
             teamIds: () => Promise.reject(new Error("unused")),
             expandTeams: () => Promise.reject(new Error("unused")),
             deliver: async (to, body) => {

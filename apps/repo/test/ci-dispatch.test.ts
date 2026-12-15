@@ -120,6 +120,12 @@ async function world(): Promise<World> {
         deliver: (_t, b) =>
           Promise.resolve({ acked: b.events.at(-1)?.seq ?? 0, refused: [] }),
         unlist: () => Promise.resolve(),
+        usage: () =>
+          Promise.resolve({
+            limits: { unlimited: true as const, plan: "none" },
+            usage: { storageBytes: 0, reservedBytes: 0, repoCount: 0, ciSeconds: 0, period: "", engineSeconds: 0 },
+            warnings: [],
+          }),
         teamIds: () => Promise.resolve([]),
         expandTeams: () => Promise.resolve([]),
       },
@@ -996,6 +1002,7 @@ describe("a job's reports", () => {
 /** can()'s answer for the owner writing: what run control is asked with. */
 const ownerAnswer: CanAnswer = {
   role: "admin",
+  inside: true,
   subject: {
     accountId: OWNER,
     ownerId: null,

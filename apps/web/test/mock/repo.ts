@@ -683,6 +683,9 @@ function legacyRepo(request: Request): Response {
       empty: false,
       protectedRefs: [],
       openPulls: 0,
+      inside: true,
+      record: false,
+      usage: null,
     });
   if (url.pathname === "/refs") {
     const prefix = url.searchParams.get("prefix") ?? "";
@@ -1372,6 +1375,9 @@ function notesRepo(request: Request): Response {
       empty: false,
       protectedRefs: [],
       openPulls: 0,
+      inside: true,
+      record: false,
+      usage: null,
     });
   if (url.pathname === "/" && request.method === "PATCH") return json(row);
   if (url.pathname === "/" && request.method === "DELETE")
@@ -1417,6 +1423,9 @@ function emptyRepo(request: Request): Response {
       empty: true,
       protectedRefs: [],
       openPulls: 0,
+      inside: true,
+      record: false,
+      usage: null,
     });
   if (url.pathname === "/issues" || url.pathname === "/pulls")
     return json({ items: [], next: null, counts: { open: 0, closed: 0 } });
@@ -1898,6 +1907,9 @@ export class RepoDomain {
         empty: false,
         protectedRefs: ["refs/heads/main"],
         openPulls: 2,
+        inside: true,
+        record: false,
+        usage: null,
       });
     // #4's merge box: it conflicts in two of 102 paths kept and counted.
     if (request.method === "GET" && url.pathname === "/pulls/4/merge") {
