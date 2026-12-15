@@ -295,13 +295,14 @@ If a step fails, fix what it names and run the same command again. It picks up w
 pnpm selfhost:check --host staging.example.com --env staging
 ```
 
-It reads `ACCEPTANCE_TOKEN` from `githost-gateway.staging.env`, makes an agent and repositories of its own, and prints pass or fail for each check, with times, subrequest counts and any failure's output, never a secret. `--no-large` skips the 90 MB and 110 MB pushes; `--no-battery` skips the battery. What follows is what it checks, and how to check each by hand. For that, set these first:
+It reads `ACCEPTANCE_TOKEN` from `githost-gateway.staging.env`, makes an agent and repositories of its own, and prints pass or fail for each check, with times, subrequest counts and any failure's output, never a secret. `--no-large` skips the 90 MB and 110 MB pushes; `--no-battery` skips the battery. The bucket and account come from `githost.config.jsonc`; `--bucket` and `--account` name others. What follows is what it checks, and how to check each by hand. For that, set these first:
 
 ```sh
 export HOST=https://staging.example.com ACCEPTANCE_TOKEN=<ACCEPTANCE_TOKEN from githost-gateway.staging.env>
 ```
 
 - **Health:** `curl -sS $HOST/healthz` answers `ok`.
+- **Storage that cleans up after itself:** the packs bucket's lifecycle rules, read with `cf` through the same sign-in the deploy uses: `tmp/` expires after a day, `ci/live/` after 7, and incomplete multipart uploads are aborted after 2. A missing one means temporary objects or unfinished uploads pile up as billed storage; rerun `pnpm selfhost` to put it back. By hand: `pnpm exec cf r2 buckets lifecycle get <prefix>-packs` in `apps/gateway`.
 - **The battery:** githost's stand-in for the acceptance battery, run from the repository against the deployed URL. It honors the 100 MB request cap of a Free or Pro zone, as the host enforces it locally too: the large repository arrives through the import API. `BATTERY_LOCK=0` skips a lock that only githost's own test machines use. It ends with every check passing.
 
   ```sh

@@ -11,8 +11,9 @@
 //        → {results: [{ref, old, new, error}]}. A bundle's own refs are the updates when none
 //        are given. `old` defaults to the ref's current value.
 //
-// Each request makes a fixed number of subrequests. Uploads left incomplete expire under the
-// R2 lifecycle rule for tmp/ (docs/selfhost/deploy.md).
+// Each request makes a fixed number of subrequests. An upload left incomplete is aborted by the
+// R2 lifecycle rule for unfinished uploads (2 days), and a finished one left behind expires under
+// the rule for tmp/ (1 day) (docs/selfhost/deploy.md).
 
 import type { R2UploadedPart } from "@cloudflare/workers-types";
 import { engineFetch } from "./budget";

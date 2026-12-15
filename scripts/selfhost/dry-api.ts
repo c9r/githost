@@ -15,18 +15,8 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { LifecycleRule } from "./lifecycle.ts";
 import type { Lookup } from "./preflight.ts";
-
-/** An R2 lifecycle rule, in the API's shape. */
-export interface LifecycleRule {
-  id: string;
-  enabled: boolean;
-  conditions: { prefix: string };
-  deleteObjectsTransition?: { condition: { type: "Age"; maxAge: number } };
-  abortMultipartUploadsTransition?: {
-    condition: { type: "Age"; maxAge: number };
-  };
-}
 
 /** The pretend account's contents. */
 export interface DryState {
@@ -76,7 +66,7 @@ export interface LogEntry {
 export const DEFAULT_ABORT_RULE: LifecycleRule = {
   id: "Default Multipart Abort Rule",
   enabled: true,
-  conditions: { prefix: "" },
+  conditions: {},
   abortMultipartUploadsTransition: {
     condition: { type: "Age", maxAge: 7 * 86400 },
   },
