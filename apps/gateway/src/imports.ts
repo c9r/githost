@@ -42,6 +42,48 @@ export const PART_URL_SECONDS = 3600;
 
 /** The uploaded object: `tmp/imports/<repo>/<uuid>` in R2. */
 export const importKey = (object: string) => `tmp/imports/${object}`;
+
+/**
+ * How many imports a repository has open at once. An open import holds an R2 upload of up to
+ * 10,000 parts until it completes or its day runs out, so the count is what bounds the storage
+ * one writer can hold unfinished.
+ */
+export const MAX_OPEN_IMPORTS = 4;
+export const TOO_MANY_IMPORTS = `a repository has at most ${String(MAX_OPEN_IMPORTS)} imports open`;
+
+/**
+ * The most bytes complete's body takes: 10,000 parts and 5,000 updates fit well within it. It's
+ * read as it arrives and refused past this, never held whole first.
+ */
+export const MAX_COMPLETE_BYTES = 2 << 20;
+
+/** `body` as text, or undefined once it passes `max` bytes (read no further). */
+async function textAtMost(
+  body: ReadableStream<Uint8Array> | null,
+  max: number,
+): Promise<string | undefined> {
+  if (body === null) return "";
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    all.set(c, at);
+    at += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
 /** `<repo>/<uuid>`, as /internal/imports/<object> takes it. */
 export const validImportObject = (o: string) =>
   /^[^/]+\/[0-9a-f-]{36}$/.test(o);
@@ -150,7 +192,17 @@ export async function importRoutes(
     const key = importKey(`${who.repo}/${uuid}`);
     const up = await env.packs.createMultipartUpload(key);
     // The repository owns it until complete; past IMPORT_UPLOAD_MS it's aborted (repo/uploads.ts).
-    await who.stub.ownUpload(key, up.uploadId, Date.now() + IMPORT_UPLOAD_MS);
+    const owned = await who.stub.ownUploadAtMost(
+      key,
+      up.uploadId,
+      Date.now() + IMPORT_UPLOAD_MS,
+      importKey(`${who.repo}/`),
+      MAX_OPEN_IMPORTS,
+    );
+    if (!owned) {
+      await up.abort().catch(() => {});
+      return err(409, TOO_MANY_IMPORTS);
+    }
     return json(
       {
         id: `${uuid}.${b64url(up.uploadId)}`,
@@ -203,9 +255,19 @@ export async function importRoutes(
   }
 
   if (what === "complete" && n === undefined && req.method === "POST") {
+    const declared = Number(req.headers.get("content-length") ?? 0);
+    const text =
+      declared > MAX_COMPLETE_BYTES
+        ? undefined
+        : await textAtMost(req.body, MAX_COMPLETE_BYTES);
+    if (text === undefined)
+      return err(
+        413,
+        `complete's body is at most ${String(MAX_COMPLETE_BYTES)} bytes`,
+      );
     let body: Json;
     try {
-      body = await req.json<Json>();
+      body = await new Response(text).json<Json>();
     } catch {
       return err(400, "JSON body required");
     }
