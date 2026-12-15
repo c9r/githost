@@ -5,7 +5,9 @@
 // rows themselves.
 import { deepStrictEqual, ok } from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, describe, it } from "node:test";
@@ -23,6 +25,7 @@ const OWNER = "ada";
 const STRANGER = "sam";
 const REVIEWER = "bob";
 const REPO = `/api/v3/repos/${OWNER}/open`;
+const tmp = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "system-words-"));
 /** What's written in each place, so a leak says which. */
 const secret = (place: string): string => `hunter2-${place}`;
 
@@ -43,6 +46,8 @@ void describe("words taken back, as a stranger reads", () => {
   let bob = "";
   let sam = { token: "", session: "" };
   let ready = 0;
+  /** The pull request's head. */
+  let head = "";
 
   async function did(
     credential: string,
@@ -65,7 +70,7 @@ void describe("words taken back, as a stranger reads", () => {
   }
 
   /** The pages (with the stranger's session) and API reads (with their token) that tell what happened. */
-  const PAGES = [`/${OWNER}`, "/activity", `/${OWNER}/open`];
+  const PAGES = [`/${OWNER}`, `/${REVIEWER}`, "/activity", `/${OWNER}/open`];
   const reads = (pull: number, issue: number): readonly string[] => [
     `${REPO}/events`,
     `${REPO}/activity`,
@@ -80,7 +85,11 @@ void describe("words taken back, as a stranger reads", () => {
   ];
 
   /** Every place's secret the stranger finds in any of the reads. */
-  async function found(pull: number, issue: number): Promise<string[]> {
+  async function found(
+    pull: number,
+    issue: number,
+    feedOnly = false,
+  ): Promise<string[]> {
     const seen = new Set<string>();
     const look = (text: string): void => {
       for (const m of text.matchAll(/hunter2-([a-z-]+)/g))
@@ -88,8 +97,12 @@ void describe("words taken back, as a stranger reads", () => {
     };
     for (const path of [
       ...PAGES,
-      `/${OWNER}/open/issues/${String(issue)}`,
-      `/${OWNER}/open/pull/${String(pull)}`,
+      ...(feedOnly
+        ? []
+        : [
+            `/${OWNER}/open/issues/${String(issue)}`,
+            `/${OWNER}/open/pull/${String(pull)}`,
+          ]),
     ]) {
       const res = await fetch(base + path, {
         headers: { cookie: "githost_session=" + sam.session },
@@ -98,7 +111,7 @@ void describe("words taken back, as a stranger reads", () => {
       ok(res.ok, `${path}: ${String(res.status)} ${text.slice(0, 300)}`);
       look(text);
     }
-    for (const path of reads(pull, issue))
+    for (const path of feedOnly ? [] : reads(pull, issue))
       look(JSON.stringify(await did(sam.token, "GET", path)));
     return [...seen].toSorted();
   }
@@ -161,8 +174,39 @@ void describe("words taken back, as a stranger reads", () => {
     await did(ada, "POST", "/api/v3/user/repos", {
       name: "open",
       private: false,
-      auto_init: true,
     });
+    const git = (...args: string[]): string =>
+      execFileSync("git", args, {
+        cwd: tmp,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: "0",
+          GIT_CONFIG_NOSYSTEM: "1",
+          HOME: tmp,
+          GIT_AUTHOR_NAME: "system",
+          GIT_AUTHOR_EMAIL: "system@example.invalid",
+          GIT_COMMITTER_NAME: "system",
+          GIT_COMMITTER_EMAIL: "system@example.invalid",
+        },
+        timeout: 60_000,
+      }).trim();
+    const commit = (file: string): void => {
+      writeFileSync(join(tmp, file), "one\n");
+      git("add", file);
+      git("commit", "-m", file);
+    };
+    git("init", "-b", "main");
+    commit("README.md");
+    git("switch", "-c", "fix");
+    commit("a.txt");
+    head = git("rev-parse", "HEAD");
+    git(
+      "push",
+      `${base.replace("://", `://x:${ada}@`)}/${OWNER}/open.git`,
+      "main",
+      "fix",
+    );
     await did(ada, "PUT", `${REPO}/collaborators/${REVIEWER}`, {
       permission: "push",
     });
@@ -189,25 +233,10 @@ void describe("words taken back, as a stranger reads", () => {
       await exited;
     }
     await idp?.close();
+    rmSync(tmp, { recursive: true, force: true });
   });
 
-  void it("finds each before it's taken back, and none after", async () => {
-    const main = String(
-      field(
-        await did(ada, "GET", `${REPO}/git/ref/heads/main`),
-        "object",
-        "sha",
-      ),
-    );
-    await did(ada, "POST", `${REPO}/git/refs`, {
-      ref: "refs/heads/fix",
-      sha: main,
-    });
-    await did(ada, "PUT", `${REPO}/contents/a.txt`, {
-      message: "fix",
-      content: Buffer.from("one\n").toString("base64"),
-      branch: "fix",
-    });
+  void it("finds each before it's taken back, and none after", async (t) => {
     const pull = Number(
       field(
         await did(ada, "POST", `${REPO}/pulls`, {
@@ -245,11 +274,7 @@ void describe("words taken back, as a stranger reads", () => {
           path: "a.txt",
           line: 1,
           side: "RIGHT",
-          commit_id: field(
-            await did(ada, "GET", `${REPO}/git/ref/heads/fix`),
-            "object",
-            "sha",
-          ),
+          commit_id: head,
         }),
         "id",
       ),
@@ -265,6 +290,10 @@ void describe("words taken back, as a stranger reads", () => {
     );
     const all = ["body", "deleted", "edited", "line", "review"];
     deepStrictEqual(await until(all, pull, issue), all);
+    // The pages drawn from the feed show some of them, so finding none there later says something.
+    const inFeed = await found(pull, issue, true);
+    t.diagnostic("the feed's pages showed: " + inFeed.join(", "));
+    ok(inFeed.length > 0);
 
     await did(ada, "PATCH", `${REPO}/issues/${String(issue)}`, {
       body: "never mind",
