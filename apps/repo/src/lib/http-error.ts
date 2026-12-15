@@ -2,10 +2,13 @@
 // non-2xx outcome throws HttpError({ status, type?, message })"). A Domain's fetch handler turns it
 // into a response (toHttpErrorResponse) and logs what isn't a client error; its clients turn the
 // response back into it (fromHttpErrorResponse), so it round-trips whole. Anything else thrown is a
-// 500 that says nothing more: one error model.
+// 500 that says nothing more: one error model. The server side (toHttpErrorResponse, which builds a
+// Response) is http-error-response.ts, so a client's imports never reach a Response constructor.
 //
 // This is the Domains' error. The v3 API's own HttpError (api/http.ts) answers outside callers in
 // GitHub's shapes and doesn't cross a Domain's edge.
+
+import type { DomainResponse } from "./domain-fetch.ts";
 
 interface HttpErrorInit {
   readonly status: number;
@@ -31,22 +34,10 @@ class HttpError extends Error {
   }
 }
 
-/** An error as a response: an HttpError as itself; anything else a 500 that says nothing more. */
-function toHttpErrorResponse(error: unknown): Response {
-  const body: HttpErrorBody =
-    error instanceof HttpError
-      ? error.type === undefined
-        ? { message: error.message }
-        : { type: error.type, message: error.message }
-      : { message: "Internal error" };
-  return new Response(JSON.stringify(body), {
-    status: error instanceof HttpError ? error.status : 500,
-    headers: { "Content-Type": "application/json" },
-  });
-}
-
 /** The HttpError a non-2xx response stands for (the client side of toHttpErrorResponse). */
-async function fromHttpErrorResponse(response: Response): Promise<HttpError> {
+async function fromHttpErrorResponse(
+  response: DomainResponse,
+): Promise<HttpError> {
   let body: unknown;
   try {
     body = await response.json();
@@ -67,12 +58,9 @@ async function fromHttpErrorResponse(response: Response): Promise<HttpError> {
     });
   return new HttpError({
     status: response.status,
-    message:
-      response.statusText !== ""
-        ? response.statusText
-        : "Status " + String(response.status),
+    message: "Status " + String(response.status),
   });
 }
 
 export type { HttpErrorInit, HttpErrorBody };
-export { HttpError, toHttpErrorResponse, fromHttpErrorResponse };
+export { HttpError, fromHttpErrorResponse };

@@ -6,9 +6,28 @@
 import { isNamed } from "./crossed.ts";
 import { HttpError } from "./http-error.ts";
 
+/**
+ * A response as a client reads it: structural, so a client typechecks in Workers and in a DOM build
+ * (web's) alike, with no ambient types and no casts. Both runtimes' Response satisfy it.
+ */
+interface DomainResponse {
+  readonly ok: boolean;
+  readonly status: number;
+  readonly headers: { get(name: string): string | null };
+  json<T>(): Promise<T>;
+  text(): Promise<string>;
+}
+
+/** What a client sends: a method, headers and a JSON body. */
+interface DomainInit {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+}
+
 /** A Domain's stub, as far as a client uses it. */
 interface DomainStub {
-  fetch(input: string, init?: RequestInit): Promise<Response>;
+  fetch(input: string, init?: DomainInit): Promise<DomainResponse>;
 }
 
 /**
@@ -19,8 +38,8 @@ interface DomainStub {
 async function fetchDomain(
   stub: DomainStub,
   input: string,
-  init: RequestInit,
-): Promise<Response> {
+  init: DomainInit,
+): Promise<DomainResponse> {
   try {
     return await stub.fetch(input, init);
   } catch (error) {
@@ -45,5 +64,5 @@ function formatAuthorization(
   return token === undefined ? {} : { Authorization: "Bearer " + token };
 }
 
-export type { DomainStub };
+export type { DomainInit, DomainResponse, DomainStub };
 export { fetchDomain, formatAuthorization };
