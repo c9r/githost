@@ -10,9 +10,9 @@ import Layout from "../../../../layouts/Layout.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import Icon from "../../../../components/Icon.astro";
 import Blankslate from "../../../../components/Blankslate.astro";
-import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
 import ProjectRow from "../../../../components/record/ProjectRow.astro";
+import StartProject from "../../../../components/record/StartProject.astro";
 import { viewerCan } from "../../../../lib/can";
 import { failure } from "../../../../lib/collab-forms";
 import { blobPath, repoParam } from "../../../../lib/format";
@@ -74,31 +74,19 @@ const statusFile = (path: string) => (path !== "" ? `${path}/STATUS.md` : "STATU
       )}
       {projects.map((p) => <ProjectRow repo={name} base={base} project={p} />)}
     </ul>}
+    {error !== null && projects.length === 0 && <Flash variant="danger" title="Not started." focus>{error}</Flash>}
     {projects.length === 0 && (
       <Blankslate icon="table" title="No projects yet" level={2}>
-        A project is a folder with a <code>STATUS.md</code> that says where its work stands. Write one in any folder, the top one included, and it appears here with who's working in it.
+        A project is a folder with a <code>STATUS.md</code> that says where its work stands. Write one in any folder, the top one included, and it appears here with who's working in it{canStart ? ", or name one here" : ""}.
+        {canStart && <StartProject slot="action" short={short} folders={[]} base={base} values={values} />}
       </Blankslate>
     )}
     {unlisted > 0 && <p class="small muted">and {unlisted} more not listed here</p>}
-    {canStart && (
+    {canStart && projects.length > 0 && (
       <section class="box start" aria-labelledby="start-h">
         <h2 id="start-h" class="start-h">Start a project</h2>
         {error !== null && <Flash variant="danger" title="Not started." focus>{error}</Flash>}
-        <form method="post" class="start-form">
-          <div class="field">
-            <label for="project-name">Name</label>
-            <input id="project-name" name="name" type="text" required maxlength="100" value={values.name} autocomplete="off" />
-          </div>
-          <div class="field">
-            <label for="project-parent">In</label>
-            <select id="project-parent" name="parent">
-              <option value="" selected={values.parent === ""}>the top of {short}</option>
-              {projects.filter((p) => p.path !== "").map((p) => <option value={p.path} selected={values.parent === p.path}>{p.path}/</option>)}
-            </select>
-          </div>
-          <Button type="submit" variant="primary">Start project</Button>
-        </form>
-        <p class="small muted start-hint">A folder named for it, with a <code>STATUS.md</code> that says it's just started, in one commit by you on {base}.</p>
+        <StartProject short={short} folders={projects.map((p) => p.path).filter((f) => f !== "")} base={base} values={values} />
       </section>
     )}
   </div>
@@ -110,7 +98,6 @@ const statusFile = (path: string) => (path !== "" ? `${path}/STATUS.md` : "STATU
   .every p { margin: 0; }
   .start { padding: var(--space-4); display: grid; gap: var(--space-3); }
   .start-h { margin: 0; font-size: var(--text-body); font-weight: var(--fw-semibold); }
-  .start-form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); }
-  .start-form .field { flex: 1 1 14rem; }
-  .start-hint { margin: 0; }
+  /* The empty state's action: as wide as its text. */
+  .stack-lg :global(.blankslate-action) { width: min(100%, 40rem); margin-inline: auto; }
 </style>

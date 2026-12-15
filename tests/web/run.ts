@@ -4327,8 +4327,8 @@ try {
       const page = "/acceptance/starts/projects";
       const form = await wb.get(page);
       expect(
-        form.html.includes("Start a project"),
-        "no Start a project form for a writer",
+        form.html.includes("Start project"),
+        "no Start project form for a writer",
       );
       const r = await wb.post(page, { name: "Field notes", parent: "" });
       expect(
@@ -4352,7 +4352,7 @@ try {
       );
       const blank = await wb.get("/acceptance/blank/projects");
       expect(
-        blank.status === 200 && !blank.html.includes("Start a project"),
+        blank.status === 200 && !blank.html.includes("Start project"),
         "an empty repository offers a form that can't work",
       );
     },
