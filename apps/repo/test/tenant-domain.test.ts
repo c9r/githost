@@ -2664,6 +2664,20 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
   const sources = (): Promise<unknown> =>
     ok(home(), "GET", "/views/sources", as("stranger"));
 
+  it("makes a new org a source at its first owner's home as it's constructed, with no queue to run", async () => {
+    // buildWorld constructed the org with the person as its first owner.
+    const at = await ok(
+      tenantName("person"),
+      "GET",
+      "/views/sources",
+      as("person"),
+    );
+    expect(at).toMatchObject({
+      sources: [{ sourceId: A.org, role: "owner" }],
+      total: 1,
+    });
+  });
+
   it("makes an org a source at its new member's home, with the role, and signs it after a miss", async () => {
     await ok(org(), "POST", "/reach/invitations/1/accept", as("stranger"));
     expect(await sources()).toEqual({ sources: [], total: 0 });
