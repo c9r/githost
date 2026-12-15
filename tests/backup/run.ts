@@ -20,6 +20,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { servePort } from "../port.ts";
+import { claimFirstAdmin, claimIdp } from "../signin/claim.ts";
 import { seed } from "./seed.ts";
 import { humanKinds, snapshot } from "./snapshot.ts";
 import { exportRestoreCheck } from "./round-trip.ts";
@@ -29,6 +30,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
 const work = mkdtempSync(join(tmpdir(), "githost-backup-"));
 const TOKEN = randomBytes(16).toString("hex");
+/** The login each instance's first administrator claims (docs/selfhost/signin.md). */
+const ROOT = "root";
 /** How long the seed waits for CI to settle: a pending dispatch backs off up to 5 min between tries. */
 const SETTLE_MS = 600_000;
 const log = (s: string): void => {
@@ -47,24 +50,40 @@ function killGroup(c: ChildProcess, sig: NodeJS.Signals): void {
   }
 }
 
-/** Serve this code on `state`; resolves to {base, stop} once it prints "ready". */
-async function serve(
-  state: string,
-  label: string,
-): Promise<{ base: string; stop: () => Promise<void> }> {
+/** A served instance: where, its first administrator's token, and how to stop it. */
+interface Served {
+  readonly base: string;
+  readonly admin: string;
+  readonly stop: () => Promise<void>;
+}
+
+/**
+ * Serve this code on `state` and claim it: once it prints "ready", ROOT signs in through a mock
+ * IdP with the setup's claim code and takes a full token, as an operator does.
+ */
+async function serve(state: string, label: string): Promise<Served> {
   const port = await servePort();
+  const base = `http://127.0.0.1:${String(port)}`;
+  const code = randomBytes(32).toString("base64url");
+  const idp = await claimIdp(base, [ROOT]);
   const logPath = join(work, `serve-${label}.log`);
-  const child = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
-    cwd: root,
-    env: {
-      ...process.env,
-      PORT: String(port),
-      ACCEPTANCE_TOKEN: TOKEN,
-      GITHOST_STATE_DIR: state,
+  const child = spawn(
+    process.execPath,
+    [join(root, "scripts/serve-system.ts")],
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        PORT: String(port),
+        ACCEPTANCE_TOKEN: TOKEN,
+        GITHOST_STATE_DIR: state,
+        ADMIN_CLAIM: code,
+        ...idp.env,
+      },
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
     },
-    detached: true,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  );
   serves.add(child);
   const t0 = performance.now();
   await new Promise<void>((ok, fail) => {
@@ -89,8 +108,10 @@ async function serve(
     });
   });
   log(`${label}: serving on ${String(port)} after ${since(t0)}`);
+  const admin = await claimFirstAdmin(base, code, ROOT);
   const stop = (): Promise<void> =>
     new Promise<void>((done) => {
+      void idp.close();
       serves.delete(child);
       if (child.exitCode !== null || child.signalCode !== null) {
         done();
@@ -107,7 +128,7 @@ async function serve(
       });
       killGroup(child, "SIGTERM");
     });
-  return { base: `http://127.0.0.1:${String(port)}`, stop };
+  return { base, admin, stop };
 }
 
 const failures: string[] = [];
@@ -128,7 +149,7 @@ async function main(): Promise<void> {
   try {
     const manifest = await seed({
       base: host.base,
-      admin: TOKEN,
+      admin: host.admin,
       work: join(work, "git"),
     });
     if (manifest.incomplete !== undefined)
@@ -151,7 +172,7 @@ async function main(): Promise<void> {
       humanKinds(
         await snapshot({
           base: host.base,
-          admin: TOKEN,
+          admin: host.admin,
           manifest,
           work: join(work, "snap"),
         }),
@@ -163,7 +184,7 @@ async function main(): Promise<void> {
       "an export restores whole, here and on another instance",
       await exportRestoreCheck({
         base: host.base,
-        admin: TOKEN,
+        admin: host.admin,
         manifest,
         work: join(work, "export"),
         serveEmpty: () => serve(empty, "empty"),
