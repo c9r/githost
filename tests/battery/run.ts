@@ -492,7 +492,7 @@ async function createRepo(
       for (const login of logins)
         await apiOk(
           "PUT",
-          `/api/v3/repos/${full}/collaborators/${login}`,
+          `/api/v3/repos/${full}/collaborators/${encodeURIComponent(login)}`,
           { permission },
           owner.token,
           `${login} on ${full} (${permission})`,
