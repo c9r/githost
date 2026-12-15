@@ -131,6 +131,9 @@ export async function searchIssues(
       draft: q.draft,
       comments: q.comments,
       updated: q.updated,
+      created: q.created,
+      closed: q.closed,
+      mergedAt: q.mergedAt,
       count: cursor === null,
     },
     cursor,
@@ -161,14 +164,14 @@ export async function searchIssues(
           },
           labels: e.labels.map((l) => ({ name: l.name, color: l.color })),
           comments: e.comments,
-          created_at: iso(e.updatedAt),
+          created_at: iso(e.createdAt),
           updated_at: iso(e.updatedAt),
-          closed_at: null,
+          closed_at: e.closedAt === null ? null : iso(e.closedAt),
           draft: e.pull?.draft ?? false,
           ...(e.kind === "pull"
             ? {
                 pull_request: {
-                  merged_at: e.state === "merged" ? iso(e.updatedAt) : null,
+                  merged_at: e.mergedAt === null ? null : iso(e.mergedAt),
                 },
               }
             : {}),

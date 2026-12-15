@@ -93,14 +93,6 @@ export const GAPS = {
       'Branches says "No branches deleted in the last 90 days." and restores none',
     closes: "plat-actors (Repo: read kept tips, restore one, with a client)",
   },
-  "issue-search-body": {
-    missing:
-      "issue and pull request search's created:, closed: and merged: qualifiers, which need dates translate doesn't send yet, and each result's own created and closed times",
-    meanwhile:
-      "those qualifiers are ignored and the page says so; a result's created time shows its last update, and its closed time is empty",
-    closes:
-      "phase 2 of the review qualifiers, piece C (Repo's translate carries the dates)",
-  },
   "code-search": {
     missing: "code and commit search in one repository",
     meanwhile:
