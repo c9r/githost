@@ -770,7 +770,7 @@ impl P {
                         _ => self.err(v.line, format!("jobs.{id}.steps must be a list")),
                     }
                 }
-                "container" | "services" => j.unsupported = Some(format!("jobs.{id}.{key} isn't supported by githost's runner (no containers inside jobs); remove it and install what the job needs in a step")),
+                "container" | "services" => j.unsupported = Some(format!("jobs.{id}.{key}: githost's runner can't start containers for a job yet; remove it and install what the job needs in a step")),
                 "uses" | "with" | "secrets" => j.unsupported = Some(format!("jobs.{id}.{key}: reusable workflows aren't supported by githost's runner yet; inline the called workflow's jobs")),
                 "concurrency" => j.concurrency = self.concurrency(v, &format!("jobs.{id}.concurrency")),
                 "permissions" => j.permissions = self.permissions(v, &format!("jobs.{id}.permissions")),
