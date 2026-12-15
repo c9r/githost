@@ -25,6 +25,7 @@ import { json, linkedResponse, pageQueryOf } from "./rest-http.ts";
 
 /** Each route's subrequests past the caller's. */
 const BOUNDS = {
+  getAssignee: 4,
   getCollaborator: 3,
   getCollaboratorPermission: 3,
   getRepoTeams: 2,
@@ -78,6 +79,8 @@ async function roleOfLogin(
   owner: string,
   name: string,
   login: string,
+  /** Whether a reader may ask of another (GitHub's assignee check); otherwise write access. */
+  readers: boolean = false,
 ): Promise<Found> {
   const { env, request } = call;
   const deps = await depsOf(call);
@@ -145,7 +148,7 @@ async function roleOfLogin(
   const viewerRank = roleOf(viewer);
   if (viewerRank < 0) await deps.repo.get({ repoId: repo.id });
   if (account === undefined) throw notFound();
-  if (account.id !== viewer && viewerRank < rankOf("write"))
+  if (!readers && account.id !== viewer && viewerRank < rankOf("write"))
     throw new HttpError({
       status: 403,
       type: "forbidden",
@@ -157,6 +160,22 @@ async function roleOfLogin(
     role: rank < 0 ? null : (ROLES[rank] ?? null),
     origin: deps.origin,
   };
+}
+
+/**
+ * @route GET /api/v3/repos/:owner/:repo/assignees/:assignee
+ * 204 when the login may be assigned (a role of triage or more, an agent's capped by its chain's),
+ * 404 otherwise; any reader may ask, as on GitHub.
+ */
+async function getAssignee(
+  call: RestCall,
+  owner: string,
+  name: string,
+  login: string,
+): Promise<Response> {
+  const { role } = await roleOfLogin(call, owner, name, login, true);
+  if (rankOf(role ?? undefined) < rankOf("triage")) throw notFound();
+  return new Response(null, { status: 204 });
 }
 
 /** @route GET /api/v3/repos/:owner/:repo/collaborators/:username */
@@ -265,4 +284,10 @@ async function getRepoTeams(
   );
 }
 
-export { BOUNDS, getCollaborator, getCollaboratorPermission, getRepoTeams };
+export {
+  BOUNDS,
+  getAssignee,
+  getCollaborator,
+  getCollaboratorPermission,
+  getRepoTeams,
+};
