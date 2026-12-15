@@ -29,6 +29,8 @@ const READS_FIXTURES = {
           ownerId: ACCOUNTS.org,
           ownerLogin: "kiosk-co",
           visibility: "private",
+          createdAt: 0,
+          role: "read",
         },
       ],
       cursor: null,

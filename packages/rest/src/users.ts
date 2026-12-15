@@ -25,7 +25,6 @@ import {
 import {
   cursorOf,
   emptyPage,
-  idKeyOf,
   keyOf,
   limitOf,
   type Page,
@@ -96,7 +95,7 @@ export async function getUser(deps: Deps, login: string) {
 
 /**
  * `GET /users/:username/repos` (an org's too, as GitHub): the account's repositories the caller
- * reaches, by id. An owned agent owns none. Calls: directory accountByLogin, then Tenant
+ * reaches, by name. An owned agent owns none. Calls: directory accountByLogin, then Tenant
  * listRepos at the owner (2); for an agent, directory accountByLogin and auth resolveAgent (2).
  */
 export async function userRepos(
@@ -105,7 +104,7 @@ export async function userRepos(
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof repoListShape>>> {
   const limit = limitOf(q);
-  const after = idKeyOf(q);
+  const after = keyOf(q, "name");
   if (login.includes("/")) {
     const parts = splitAgentLogin(login);
     if (parts === undefined) throw notFound();
