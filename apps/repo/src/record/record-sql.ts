@@ -221,6 +221,32 @@ function selectChildren(
   return { items, total };
 }
 
+/** Projects at and below `under` (the root: every one), by path after `after` (null: from the first), at most `limit`. */
+function selectProjects(
+  sql: SqlStorage,
+  under: string,
+  after: string | null,
+  limit: number,
+): Record_.ProjectPage[] {
+  const b = belowRange(under);
+  return sql
+    .exec<ProjectRow & { readonly below: number }>(
+      "SELECT body, doc, activity, " +
+        "(SELECT COUNT(*) FROM record_projects d WHERE CASE WHEN c.path = '' THEN d.path != '' " +
+        "ELSE d.path > c.path || '/' AND d.path < c.path || '0' END) AS below " +
+        "FROM record_projects c WHERE (c.path = ? OR (" +
+        b.where.replaceAll("path", "c.path") +
+        ")) AND (? IS NULL OR c.path > ?) ORDER BY c.path LIMIT ?",
+      under,
+      ...b.args,
+      after,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => ({ ...parseProject(r).project, below: r.below }));
+}
+
 /** How many projects are below `p`, at any depth (at most 500, record.rs MAX_PROJECTS). */
 function countBelow(sql: SqlStorage, p: string): number {
   const b = belowRange(p);
@@ -667,6 +693,7 @@ export {
   replaceProjects,
   selectProject,
   selectChildren,
+  selectProjects,
   countBelow,
   selectActivityBelow,
   putFile,
