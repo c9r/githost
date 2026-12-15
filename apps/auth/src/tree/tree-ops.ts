@@ -335,6 +335,131 @@ async function rechain(
   });
 }
 
+/** PUT /creator's body: the adopter's id, which must be the caller's. */
+function parseCreator(body: unknown): Agents.CreatorBody {
+  const creatorId = AccountOps.isRecord(body) ? body["creatorId"] : undefined;
+  if (
+    typeof creatorId !== "number" ||
+    !Number.isSafeInteger(creatorId) ||
+    creatorId <= 0
+  )
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "creatorId: the adopter, who is the caller",
+    });
+  return { creatorId };
+}
+
+/**
+ * PUT /creator: a person takes an agent back as its creator (main's adopt), typically an org's
+ * agent whose creator left the org. Its person owner, or an owner of its organization (its Tenant,
+ * 1), on a full credential; never a retired agent (409). The adopter records the child first (1),
+ * so a revoke there always reaches it; then the agent's creator and chain become the adopter's
+ * here, its home and owner's list hear on its own queue, and the old creator drops it (1, best
+ * effort: once moved, a cascade from the old creator is refused here, since it's no longer the
+ * creator). Its own agents' chains keep the creator they named. Bound 3.
+ */
+async function adopt(
+  access: Account.ContextAccess,
+  body: Agents.CreatorBody,
+  now: number,
+): Promise<Agents.Adopted> {
+  const { context, rid } = access;
+  const agent = context.entity;
+  if (agent.type !== "Bot")
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not an agent",
+    });
+  AccountOps.requireNotSession(access);
+  AccountOps.requireFullCredential(access);
+  const principal = AccountOps.principalOf(access);
+  if (principal === undefined || principal.kind !== "user")
+    throw forbidden(
+      "A person adopts an agent: its owner, or an owner of the org that owns it",
+    );
+  if (body.creatorId !== principal.id)
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "creatorId: an agent is adopted by the caller, for themself",
+    });
+  if (
+    !AccountOps.isPersonOwner(access) &&
+    !(await AccountOps.isOrgOwner(access))
+  )
+    throw forbidden(
+      "Only its owner, or an owner of the org that owns it, adopts an agent",
+    );
+  if (agent.retiredAt !== null)
+    throw new HttpError({
+      status: 409,
+      type: "retired",
+      message:
+        "A retired agent can't be adopted; its agents moved up to its creator",
+    });
+  const tree = AgentsSql.selectTree(context.sql, agent.accountId);
+  if (tree === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not an agent",
+    });
+  const chain = [principal.id];
+  const answer = { accountId: agent.accountId, creatorId: principal.id, chain };
+  if (tree.creatorId === principal.id && tree.chain.length === 1) return answer;
+  await AgentsClient.addChild(
+    {
+      AccountDomain: context.env.AccountDomain,
+      token: await claimFor(context, "tree", "auth", principal.id, rid),
+    },
+    { accountId: principal.id },
+    { childId: agent.accountId },
+  );
+  const was = tree.creatorId;
+  const limited = byAgent
+    ? false
+    : await BudgetMoneyOps.limitedNow(context, rid);
+  context.storage.transactionSync(() => {
+    AgentsSql.rechain(context.sql, agent.accountId, was, {
+      creatorId: principal.id,
+      chain,
+    });
+    if (was === principal.id)
+      BudgetMoneyOps.followChain(context, principal.id, chain, now);
+    else
+      BudgetMoneyOps.moveTo(
+        context,
+        { creatorId: principal.id, retired: false, limited },
+        now,
+      );
+    StreamOps.record(
+      context,
+      { type: "account/chain", accountId: agent.accountId, chain },
+      now,
+    );
+    StreamOps.scheduleDelivery(context, now, 0);
+    TreeSql.markListed(context.sql, now);
+    queueStep(context, now);
+  });
+  if (was !== principal.id)
+    try {
+      await AgentsClient.dropChild(
+        {
+          AccountDomain: context.env.AccountDomain,
+          token: await claimFor(context, "tree", "auth", was, rid),
+        },
+        { accountId: was },
+        String(agent.accountId),
+      );
+    } catch (error) {
+      console.error("adopt: the old creator kept its child record", was, error);
+    }
+  return answer;
+}
+
 /** POST /tree/rechain's body: the new creator, and the chain it heads. */
 function parseRechain(body: unknown): Agents.RechainBody {
   const isId = (v: unknown): v is number =>
@@ -717,6 +842,8 @@ export {
   STEP_COST,
   addChild,
   dropChild,
+  adopt,
+  parseCreator,
   parseRechain,
   rechain,
   recordChild,

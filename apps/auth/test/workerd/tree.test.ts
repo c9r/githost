@@ -238,6 +238,81 @@ describe("revoking and restoring an agent", () => {
     expect(await lastGrant()).toEqual(before);
   });
 
+  it("is adopted by an org's owner when its creator left the org, and by no one else", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    for (const account of ["org", "stranger"] as const)
+      expect((await construct(account)).status).toBe(201);
+    await setMembers("org", ["person", "stranger"], []);
+    const made = await call(stubOf("org"), "stranger", "POST", "/agents", {
+      name: "deployer",
+      displayName: null,
+      budget: null,
+      grant: null,
+    });
+    expect(made.status).toBe(201);
+    const id = field(made.body, "agent", "accountId");
+    if (typeof id !== "number") throw new Error("no agent");
+    // The stranger leaves the org; the agent they made is the org's to take back.
+    await setMembers("org", ["person"], []);
+    const adopt = (as: "person" | "stranger") =>
+      call(agentStub(id), as, "PUT", "/creator", {
+        creatorId: ACCOUNTS[as],
+      });
+    expect((await adopt("stranger")).status).toBe(403);
+    // Not for someone else, and not on a fine-grained token.
+    expect(
+      (
+        await call(agentStub(id), "person", "PUT", "/creator", {
+          creatorId: ACCOUNTS.stranger,
+        })
+      ).status,
+    ).toBe(422);
+    const narrow = await agentStub(id).fetch("https://auth/creator", {
+      method: "PUT",
+      headers: {
+        Authorization:
+          "Bearer " + (await principalSeal("person", "fine-grained")),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ creatorId: ACCOUNTS.person }),
+    });
+    await narrow.body?.cancel();
+    expect(narrow.status).toBe(403);
+    const adopted = await adopt("person");
+    expect(adopted.status).toBe(200);
+    expect(adopted.body).toEqual({
+      accountId: id,
+      creatorId: ACCOUNTS.person,
+      chain: [ACCOUNTS.person],
+    });
+    const children = async (who: "person" | "stranger") =>
+      runInDurableObject(stubOf(who), (_i, state) =>
+        state.storage.sql
+          .exec<{ childId: number }>("SELECT childId FROM TreeChild")
+          .toArray()
+          .map((r) => r.childId),
+      );
+    expect(await children("person")).toContain(id);
+    expect(await children("stranger")).not.toContain(id);
+    // A revoke cascading from the old creator no longer reaches it.
+    const cascade = await agentStub(id).fetch("https://auth/revoke", {
+      method: "POST",
+      headers: {
+        Authorization:
+          "Bearer " +
+          (await serviceSeal("auth", "cascade", { for: ACCOUNTS.stranger })),
+      },
+    });
+    await cascade.body?.cancel();
+    expect(cascade.status).toBe(403);
+    // Retired, it's adopted by no one.
+    expect(
+      (await call(agentStub(id), "person", "POST", "/retire", { reason: null }))
+        .status,
+    ).toBe(202);
+    expect((await adopt("person")).status).toBe(409);
+  });
+
   it("doesn't name an org's agent after one of its teams", async () => {
     await makeWorld(AGENTS_FIXTURES.create);
     expect((await construct("org")).status).toBe(201);
