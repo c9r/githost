@@ -1034,7 +1034,17 @@ export function withMergeBox(
   const viewer = pull.viewer ?? {};
   const reasons = viewer.reasons ?? {};
   const mine = g.blockers.find((b) => b.scope === "you") ?? g.blockers[0];
-  if (!box.canMerge && mine !== undefined)
+  // Write comes first, as main's: a reader is told that, not what blocks the merge for writers.
+  if (
+    !box.canMerge &&
+    !q.mayMerge &&
+    pull.state === "open" &&
+    pull.merged !== true
+  )
+    reasons.can_merge = {
+      reason: `Only people with write access to ${pull.base.ref} can merge.`,
+    };
+  else if (!box.canMerge && mine !== undefined)
     reasons.can_merge = { reason: mine.reason, hint: mine.hint };
   const open = pull.state === "open" && pull.merged !== true;
   const conflict = conflicted !== undefined;
