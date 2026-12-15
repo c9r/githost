@@ -301,7 +301,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "A direct grant (a repository admin). A non-member's grant is an outbox item to their home.",
+      "A direct grant (a repository admin): an agent, an org member, or a change to a person's grant; a person new to it is invited instead (422). A non-member's grant is an outbox item to their home.",
   },
   {
     aspect: "reach",
