@@ -2,11 +2,24 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { HttpError } from "@githost/lib/http-error";
 import { BOUNDS, putCollaborator } from "../src/collaborators.ts";
-import { createUserRepo, type RepoCreate } from "../src/repos.ts";
+import {
+  createOrgRepo,
+  createUserRepo,
+  type RepoCreate,
+} from "../src/repos.ts";
 import { putSiteAdmin, updateViewer } from "../src/users.ts";
 import { BOUNDS as USER_BOUNDS } from "../src/users.ts";
 import { BOUNDS as REPO_BOUNDS } from "../src/repos.ts";
-import { ORIGIN, WEB, admin, mona, stranger, within, world } from "./fakes.ts";
+import {
+  ORG,
+  ORIGIN,
+  WEB,
+  admin,
+  mona,
+  stranger,
+  within,
+  world,
+} from "./fakes.ts";
 
 const status = (n: number) => (e: unknown) =>
   e instanceof HttpError && e.status === n;
@@ -81,6 +94,42 @@ void describe("repositories and profiles", () => {
       createUserRepo(world(undefined).deps, create, { name: "x" }),
       status(401),
     );
+  });
+
+  void it("makes a repository in an org by its login; a person's login isn't an org", async () => {
+    const { deps, counts } = world(mona);
+    const asked: Parameters<RepoCreate>[0][] = [];
+    const create: RepoCreate = (body) => {
+      asked.push(body);
+      return Promise.resolve({ repoId: WEB });
+    };
+    const made = await createOrgRepo(deps, create, "octo-org", {
+      name: "field-guide",
+      visibility: "private",
+    });
+    assert.deepEqual(asked, [
+      {
+        owner: { id: ORG },
+        name: "field-guide",
+        visibility: "private",
+        description: undefined,
+      },
+    ]);
+    assert.equal(made.repository.id, WEB);
+    within(counts, REPO_BOUNDS.createOrgRepo - 1, 3);
+    await assert.rejects(
+      createOrgRepo(deps, create, "mona", { name: "x" }),
+      status(404),
+    );
+    await assert.rejects(
+      createOrgRepo(deps, create, "nobody", { name: "x" }),
+      status(404),
+    );
+    await assert.rejects(
+      createOrgRepo(world(undefined).deps, create, "octo-org", { name: "x" }),
+      status(401),
+    );
+    assert.equal(asked.length, 1);
   });
 
   void it("changes the caller's own name and bio; refuses fields githost doesn't keep", async () => {

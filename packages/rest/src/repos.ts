@@ -12,13 +12,14 @@ import type { View as RepoView } from "@githost/repo/repo";
 import { flag, invalid, oneOf, text, type Body } from "./body.ts";
 import { repoShape } from "@githost/github-shapes/repos";
 import type { Deps } from "./deps.ts";
-import { cloneUrl, notFound, signedIn } from "./names.ts";
+import { cloneUrl, notFound, orgNamed, signedIn } from "./names.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
   getRepo: 2,
   getRepoById: 2,
   createUserRepo: 3,
+  createOrgRepo: 4,
 } as const;
 
 /** The repository, and the version api derives its ETag from. */
@@ -117,6 +118,33 @@ export async function createUserRepo(
   b: Body,
 ): Promise<RepoFound> {
   const viewer = signedIn(deps);
+  return await createUnder(deps, create, viewer.accountId, b);
+}
+
+/**
+ * `POST /orgs/:org/repos {name, private?, visibility?, description?}`: a repository in the org. The
+ * org's Tenant decides whether the caller may create there (an owner or a member, or the org's own
+ * agent) as repo's service reserves the slot, so a refusal is its 403 and no call of rest's.
+ * Calls: directory accountByLogin (1), then as POST /user/repos (3).
+ */
+export async function createOrgRepo(
+  deps: Deps,
+  create: RepoCreate,
+  login: string,
+  b: Body,
+): Promise<RepoFound> {
+  signedIn(deps);
+  const org = await orgNamed(deps, login);
+  return await createUnder(deps, create, org.id, b);
+}
+
+/** A create under `ownerId` from GitHub's body, and the new repository as GitHub answers it. */
+async function createUnder(
+  deps: Deps,
+  create: RepoCreate,
+  ownerId: number,
+  b: Body,
+): Promise<RepoFound> {
   const name = text(b, "name");
   if (name === undefined || name === "") throw invalid("name is required");
   for (const k of [
@@ -131,7 +159,7 @@ export async function createUserRepo(
     oneOf(b, "visibility", ["public", "private"] as const) ??
     (priv === true ? "private" : priv === false ? "public" : "public");
   const created = await create({
-    owner: { id: viewer.accountId },
+    owner: { id: ownerId },
     name,
     visibility,
     description: text(b, "description"),
