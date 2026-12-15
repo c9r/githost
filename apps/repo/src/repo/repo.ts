@@ -253,6 +253,21 @@ interface RepoContextAccess {
   readonly sealHash?: string;
 }
 
+/** `POST /repos`'s body, RepoService's create (parseCreate reads it). */
+interface RepoCreateBody {
+  readonly owner: { readonly id: number };
+  readonly name: string;
+  readonly visibility?: RepoVisibility | undefined;
+  readonly description?: string | null | undefined;
+}
+
+/** What RepoService's create answers: 201. */
+interface RepoCreated {
+  readonly repoId: number;
+  readonly name: string;
+  readonly owner: { readonly id: number };
+}
+
 /** For callers outside: the namespace and the seal the call carries. */
 interface RepoDomainAccess {
   readonly RepoDomain: DurableObjectNamespace;
@@ -286,5 +301,7 @@ export type {
   RepoErrorType as ErrorType,
   RepoError as Error,
   RepoFieldError as FieldError,
+  RepoCreateBody as CreateBody,
+  RepoCreated as Created,
 };
 export { MAX_PAGE };
