@@ -32,6 +32,7 @@ import { updateRefusal } from "../src/git/git-push-checks.ts";
 import {
   MAX_PUSH_BYTES,
   MAX_REF_UPDATES,
+  pushFanout,
   pushReservation,
   pushWindowMs,
   TOO_MANY_UPDATES,
@@ -627,6 +628,59 @@ describe("RepoService POST /git/receive", () => {
         ],
       },
     });
+  });
+
+  it("bounds what one push fans out to: a push of many tags records none for them, and says so", async () => {
+    const r = await repository("private");
+    const { engine } = fakeEngine((h) => stored(h));
+    const claim = await pushClaim(OWNER);
+    const tags = ["v1", "v2", "v3", "v4"].map((t) => ({
+      ref: "refs/tags/" + t,
+      old: ZERO_OID,
+      new: A,
+    }));
+    const pushed = await push(
+      claim,
+      r.name,
+      [{ ref: "refs/heads/main", old: ZERO_OID, new: A }, ...tags],
+      engine,
+    );
+    expect(pushed).toMatchObject({
+      report: {
+        unpack: "ok",
+        messages: [
+          "githost: 4 tags in this push got no events (no webhooks, workflows or feed entries): a push of more than 3 tags creates none for its tags",
+        ],
+      },
+    });
+    expect(
+      await sql(
+        r.repoId,
+        (s) =>
+          s
+            .exec<{ n: number }>(
+              "SELECT count(*) AS n FROM repo_events WHERE type = 'refs.pushed'",
+            )
+            .one().n,
+      ),
+    ).toBe(1);
+    // Past the first 20 refs (the default branch apart), events start no runs.
+    const branches = Array.from(
+      { length: 25 },
+      (_, i) => `refs/heads/b${String(i)}`,
+    );
+    const f = pushFanout(["refs/heads/main", ...branches], "refs/heads/main");
+    expect(f.quiet.size).toBe(0);
+    expect([...f.runless]).toEqual(branches.slice(20));
+    expect(f.lines).toEqual([
+      "githost: 5 refs in this push got events but start no workflow runs: githost starts runs for at most 20 refs a push",
+    ]);
+    expect(
+      pushFanout(
+        ["refs/tags/a", "refs/tags/b", "refs/tags/c"],
+        "refs/heads/main",
+      ).quiet.size,
+    ).toBe(0);
   });
 
   it("refuses a push of more than MAX_REF_UPDATES updates whole, before checking or reserving", async () => {
