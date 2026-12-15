@@ -48,7 +48,7 @@ const base = shortRef(record?.ref ?? repo.defaultBranch ?? "main");
 const projects = record === null ? [] : [...(record.project !== null ? [{ ...record.project, name: record.project.name !== "" ? record.project.name : short }] : []), ...record.projects];
 const unlisted = record === null ? 0 : Math.max(0, record.projects_total - record.projects.length);
 // A project is a commit on the default branch: none until the repository has its first.
-const canStart = viewerCan(repo, "contents:write") && record !== null && record.built_from !== null;
+const canStart = viewerCan(repo, "contents:write") && repo.defaultBranch !== null;
 // Just started (after the redirect): its status file, and whether the list has it yet.
 const made = Astro.url.searchParams.get("made");
 const madeAs = Astro.url.searchParams.get("as") ?? "";
