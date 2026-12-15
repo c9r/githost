@@ -23,6 +23,7 @@ import BoardList from "./BoardList.astro";
 import ProjectPicker from "./ProjectPicker.astro";
 import StartProject from "./StartProject.astro";
 import ViewTabs from "./ViewTabs.astro";
+import QueryBox from "./QueryBox.astro";
 import Unset from "./Unset.astro";
 import { nested } from "../../lib/nest";
 import { titleOf } from "../../lib/board-order";
@@ -59,7 +60,6 @@ const GROUPS: [Group, string][] = [["state", "State"], ["assignee", "Assignee"],
 const SORTS: [Sort, string][] = [["priority", "Priority"], ["due", "Due date"], ["updated", "Last updated"], ["title", "Title"]];
 const title = `${project !== "" ? `${p.projectName} · ` : ""}Projects · ${p.repo.name}`;
 const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "file", ...(project !== "" ? { project } : {}) })}`;
-const keep = (skip: string) => Object.entries({ layout: list ? "table" : "", group: !list && a.lanes !== "none" ? a.lanes : list && a.group !== "state" ? a.group : "", sort: list && a.sort !== "priority" ? a.sort : "" }).filter(([k, v]) => v !== "" && k !== skip);
 ---
 <Layout title={title} repo={{ name, tab: "projects", detail: p.repo }}>
   <div class="projects stack">
@@ -79,13 +79,7 @@ const keep = (skip: string) => Object.entries({ layout: list ? "table" : "", gro
     <div class="pj-bar">
       {board !== null && (
         <div class="pj-tools">
-          <form method="get" class="pj-q" role="search" aria-label="Filter issues">
-            {keep("q").map(([k, v]) => <input type="hidden" name={k} value={v} />)}
-            <label for="pj-q" class="sr-only">Filter</label>
-            <Icon name="search" class="pj-q-icon" />
-            <input id="pj-q" name="q" type="search" value={f.q} placeholder="Filter, like is:open assignee:@me label:bug" autocomplete="off" spellcheck="false" aria-describedby="pj-q-count" />
-            <span id="pj-q-count" class="pj-q-count" aria-live="polite"><span aria-hidden="true">{filtered ? total : totalAll}</span><span class="sr-only">{filtered ? `${issues(total)} match` : `${issues(totalAll)}`}</span></span>
-          </form>
+          <QueryBox query={board.query} keep={p.keep} shown={total} total={totalAll} filtered={filtered} keys={[board.column, board.order, "due", "parent"]} values={{ assignee: people, label: labels, project: projects, state: board.states }} />
           <div class="pj-filters">
           {p.me !== undefined && <a class:list={["btn btn-sm", { "pj-on": mine }]} href={p.href({ filters: { assignee: mine ? null : "@me" } })} aria-pressed={mine ? "true" : "false"} role="button">Mine</a>}
           <Menu label={f.assignee !== null && !mine ? `Assignee: ${f.assignee === "none" ? "No one" : f.assignee.replace(/^@/, "")}` : "Assignee"} caret summaryClass="btn btn-sm">
@@ -223,15 +217,10 @@ const keep = (skip: string) => Object.entries({ layout: list ? "table" : "", gro
   .pj-where { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
   .pj-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
   .pj-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-  .pj-q { position: relative; display: flex; align-items: center; }
-  .pj-q :global(.pj-q-icon) { position: absolute; left: var(--space-2); color: var(--fg-muted); pointer-events: none; }
-  .pj-q-count { position: absolute; right: var(--space-2); color: var(--fg-muted); font-size: var(--text-xs, 12px); font-variant-numeric: tabular-nums; pointer-events: none; }
   .pj-save { display: inline-flex; align-items: center; gap: var(--space-1); }
   .pj-save form { margin: 0; }
   .pj-where { margin-block-end: calc(-1 * var(--space-2)); }
-  .pj-q { flex: 1 1 22rem; min-width: 0; }
   .pj-tools { flex: 1 1 auto; }
-  .pj-q input { width: 100%; padding-right: 3.5rem; min-height: 28px; padding-left: calc(var(--space-2) + 20px); font-size: var(--text-sm); }
   .pj-on { background: var(--bg-neutral-muted, var(--bg-subtle)); border-color: var(--border-control); font-weight: var(--fw-semibold); }
   :global(.pj-check) { visibility: hidden; }
   :global(.pj-display-panel a[aria-current] .pj-check) { visibility: visible; }
@@ -258,8 +247,7 @@ const keep = (skip: string) => Object.entries({ layout: list ? "table" : "", gro
     .pj-where { width: 100%; }
     .pj-where :global(.ppick) { min-width: 0; }
     .pj-tools { width: 100%; }
-    .pj-q { flex: 1 0 100%; }
-    .pj-q input { width: 100%; }
+    .pj-tools :global(.qb) { flex: 1 0 100%; }
     /* One row that scrolls; it fades at the end so a cut-off control reads as "more this way", and
        its end padding lets the last one scroll clear of the fade. */
     .pj-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: calc(-1 * var(--space-4)); padding: 2px var(--space-8, 2.5rem) 2px var(--space-4); width: calc(100% + 2 * var(--space-4)); mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent); }
