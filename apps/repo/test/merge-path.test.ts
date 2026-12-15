@@ -84,7 +84,7 @@ function purposeOf(g: Granted): unknown {
 function world(
   base: Repo.ContextAccess,
   merge: (params: Record<string, unknown>) => Engine.Answer<EngineMerge>,
-  dry: Mergeability = CLEAN,
+  dry: Mergeability | Engine.Answer<Mergeability> = CLEAN,
 ): World {
   const calls: World["calls"] = [];
   const tenant: string[] = [];
@@ -102,7 +102,9 @@ function world(
         action === "merge"
           ? merge(p)
           : action === "mergeability"
-            ? { ok: true as const, value: dry }
+            ? "ok" in dry
+              ? dry
+              : { ok: true as const, value: dry }
             : undefined;
       if (answer === undefined)
         return Promise.reject(new Error("unexpected engine call: " + action));
@@ -287,8 +289,10 @@ describe("MergePath", () => {
             ...w.access.context.ports,
             forks: {
               ...unusedForks,
-              lend: async (head, baseId, network) => {
-                loans.push(`${String(head)} to ${String(baseId)} in ${String(network)}`);
+              lend: async (head, base, network) => {
+                loans.push(
+                  `${String(head)} to ${String(base.repoId)} (${base.visibility}) in ${String(network)}`,
+                );
                 return ["r2002/h.pack"];
               },
             },
@@ -306,13 +310,61 @@ describe("MergePath", () => {
       return { done, loans, calls: w.calls };
     });
     expect(out.done).toMatchObject({ ok: true, oid: C, merged: true });
-    expect(out.loans).toEqual(["2002 to 1001 in 1001"]);
+    expect(out.loans).toEqual(["2002 to 1001 (public) in 1001"]);
     expect(out.calls.map((c) => [c.action, c.purpose, c.keys])).toEqual([
       ["mergeability", "code", ["r1001/b.pack", "r2002/h.pack"]],
       ["merge", "push", ["r1001/b.pack", "r2002/h.pack"]],
     ]);
+    // Both carry: the dry run counts what the merge would bring over, so a refusal shows first.
+    expect(out.calls[0]?.params).toMatchObject({ carry: true });
     expect(out.calls[1]?.params).toMatchObject({ carry: true });
-    expect(out.calls[0]?.params).not.toHaveProperty("carry");
+  });
+
+  it("refuses a fork's pull past the object limit before any merge: mergeability's carry answers 422", async () => {
+    const message = "the pull request's head brings too many objects to carry";
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged(), {
+        ok: false,
+        status: 422,
+        message,
+        detail: { error: message, cap: "objects", objects: 9, limit: 8 },
+      });
+      const access: Repo.ContextAccess = {
+        ...w.access,
+        context: {
+          ...w.access.context,
+          ports: {
+            ...w.access.context.ports,
+            forks: { ...unusedForks, lend: async () => ["r2002/h.pack"] },
+          },
+        },
+      };
+      ForksSql.setNetwork(access.context.sql, 1001);
+      const n = openPull(access, A, 2002);
+      const done = await MergePath.merge(access, asOwner, n, {
+        method: "merge",
+      });
+      const check = MergeSql.selectCheck(access.context.sql, n);
+      return { done, calls: w.calls, check };
+    });
+    expect(out.calls.map((c) => c.action)).toEqual(["mergeability"]);
+    expect(out.calls[0]?.params).toMatchObject({ carry: true });
+    expect(out.done).toMatchObject({ ok: false });
+    expect(out.check?.methods.merge).toMatchObject({
+      state: "unavailable",
+      reason: message,
+    });
+  });
+
+  it("asks a pull from this repository without carry", async () => {
+    const calls = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access, A);
+      await computeNow(w.access, n);
+      return w.calls;
+    });
+    expect(calls.map((c) => c.action)).toEqual(["mergeability"]);
+    expect(calls[0]?.params).not.toHaveProperty("carry");
   });
 
   it("writes a squash's message as GitHub does", async () => {
