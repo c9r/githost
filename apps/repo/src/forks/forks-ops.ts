@@ -167,17 +167,29 @@ function withDefault(
     : { ...page, refs: [...missing, ...page.refs] };
 }
 
-/** GET /forks/refs, in the parent, for one of its forks' copy steps: 404 for a repository it never forked. */
+/**
+ * GET /forks/refs, in the parent, for one of its forks' copy steps: 404 for a repository it never
+ * forked; 403 when the fork (`visibility`) is more widely read than this repository is now, which
+ * a parent made private mid-copy is (rev-git F3): its packs are lent to no wider audience.
+ */
 function refsPage(
   context: Repo.Context,
   forkId: number,
   after: string,
+  visibility: Repo.Visibility,
 ): Forks.RefsPage {
   if (!ForksSql.hasFork(context.sql, forkId))
     throw new HttpError({
       status: 404,
       type: "not-found",
       message: "not a fork of this repository",
+    });
+  const own = context.entity.visibility;
+  if (REACH[visibility] > REACH[own])
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: `this ${own} repository's refs can't be copied to a ${visibility} fork`,
     });
   return refsAfter(context.sql, after);
 }
@@ -393,7 +405,9 @@ async function copyRefsStep(
     parentId,
     context.entity.repoId,
     message.after,
+    context.entity.visibility,
   );
+  // Gone, or made less widely read than this fork: the copy stops with what it has.
   if (page === "gone") return;
   const listed = new Set(PacksSql.select(context.sql).map((p) => p.key));
   const fresh = page.packs.filter((p) => !listed.has(p.key));
@@ -697,7 +711,7 @@ function deleting(context: Repo.Context): void {
 }
 
 /**
- * The packs a base keeps of a deleted head: this repository's listed packs but the base's own, or
+ * The packs a base keeps of a deleted public head: this repository's listed packs but the base's own, or
  * none past MAX_LENT_PACKS (a deleted repository never repacks; its pulls then lose their heads at
  * its purge, as before).
  */
@@ -729,7 +743,13 @@ async function headGoneStep(
   const [base] = ForksSql.selectOutgoingBases(context.sql, message.cursor, 1);
   if (base === undefined) return;
   const networkId = ForksSql.selectNetwork(context.sql);
-  const packs = networkId === undefined ? [] : keptBy(context.sql, base);
+  // Only a public head's packs, which show no one anything they couldn't read: a private one's
+  // hold whatever else it kept (rev-git F2). Its pulls are marked, and lose their heads at its
+  // purge, until the base adopts only what each pull's head reaches beyond it (main's adopt).
+  const packs =
+    networkId === undefined || context.entity.visibility !== "public"
+      ? []
+      : keptBy(context.sql, base);
   const answer = await context.ports.forks.headGone(
     base,
     context.entity.repoId,

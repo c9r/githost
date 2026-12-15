@@ -479,13 +479,17 @@ function forksPort(env: Env): ForksPort.Port {
       rid: crypto.randomUUID(),
     });
   return {
-    async refsPage(parentId, forkId, after) {
-      const query = new URLSearchParams({ fork: String(forkId), after });
+    async refsPage(parentId, forkId, after, visibility) {
+      const query = new URLSearchParams({
+        fork: String(forkId),
+        after,
+        visibility,
+      });
       const res = await env.RepoDomain.getByName(storageKey(parentId)).fetch(
         "https://repo/forks/refs?" + query.toString(),
         { headers: { Authorization: "Bearer " + (await seal("fork")) } },
       );
-      if (res.status === 404) {
+      if (res.status === 404 || res.status === 403) {
         await res.body?.cancel();
         return "gone";
       }
