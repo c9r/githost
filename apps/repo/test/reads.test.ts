@@ -307,6 +307,34 @@ describe("the merged reads", () => {
     expect((await readRepos("person", "")).names).toEqual(["kiosk"]);
   });
 
+  it("says how many sources it left out past 16, and nothing when it read them all", async () => {
+    const answer = async (): Promise<Reads.ReposAnswer> => {
+      const res = await service(
+        "GET",
+        "/reads/repos?limit=30",
+        await readsClaim("member"),
+      );
+      expect(res.status).toBe(200);
+      return res.json<Reads.ReposAnswer>();
+    };
+    expect(await answer()).not.toHaveProperty("omitted");
+    // 16 more Tenants member reads, after the org by id: home, org and 14 of them are read.
+    await runInDurableObject(
+      env.TenantDomain.getByName("t" + String(A.member)),
+      (_: TenantDomain, state: DurableObjectState) => {
+        for (let i = 0; i < 16; i++)
+          state.storage.sql.exec(
+            "INSERT INTO sources (account_id, source_id, role) VALUES (?, ?, 'member')",
+            A.member,
+            950_000 + i,
+          );
+      },
+    );
+    const cut = await answer();
+    expect(cut.omitted).toBe(2);
+    expect(cut.repos.map((r) => r.name)).toEqual(["ledger"]);
+  });
+
   it("answers reviews merged, and refuses a filter it doesn't know", async () => {
     const res = await service(
       "GET",

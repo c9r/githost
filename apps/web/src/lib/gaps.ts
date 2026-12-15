@@ -72,6 +72,13 @@ export const GAPS = {
     closes:
       "plat-git (Tenant's collaborators of a repository; then the directory's assignable)",
   },
+  "kept-tips": {
+    missing:
+      "the deleted branches whose tips repo still keeps, and restoring one (main's restore)",
+    meanwhile:
+      'Branches says "No branches deleted in the last 90 days." and restores none',
+    closes: "plat-actors (Repo: read kept tips, restore one, with a client)",
+  },
   "issue-search": {
     missing:
       "issue and pull request search across the viewer's repositories, and in one repository",
@@ -132,6 +139,13 @@ export const GAPS = {
     meanwhile:
       "an org's agents' invitations aren't listed to its owners; the agent's person owner answers for it",
     closes: "plat-git (the inviting Tenant, from auth's chain on the seal)",
+  },
+  "comment-reach": {
+    missing:
+      "a comment's reach: how each agent it mentions hears it (main's reach line, interrupt or wake)",
+    meanwhile:
+      "the reach line's choice isn't sent with a comment on a ported page, so runner's default applies",
+    closes: "collab-port (reach on repo's comment write) with runner-server",
   },
 } as const satisfies Record<
   string,

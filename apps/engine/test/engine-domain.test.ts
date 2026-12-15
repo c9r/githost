@@ -492,6 +492,53 @@ void describe("engine clients", () => {
     objects2 = v.objects;
   });
 
+  void it("merges under a push grant into a pack under its prefix, and refuses a code grant", async () => {
+    const scope: GrantScope = {
+      read: [REPO],
+      keys: [packKey, second],
+      forget: [],
+    };
+    const key = `${REPO}/1700000000002-0000-merge.pack`;
+    const merge = async (g: string, k: string): Promise<Response> =>
+      domain(
+        "/code/merge",
+        JSON.stringify({
+          grant: g,
+          scope,
+          action: "merge",
+          params: {
+            key: k,
+            ours: tip,
+            theirs: tip2,
+            method: "merge",
+            // A merge commit even where main could fast-forward: something to write.
+            fastForward: false,
+            dryRun: false,
+            message: "Merge",
+            name: "octo",
+            email: "octo@example.com",
+          },
+        }),
+      );
+    assert.equal((await merge(await grant("code", scope), key)).status, 403);
+    // A push grant's write is its own repository, so no key elsewhere.
+    const push = await grant("push", scope, REPO);
+    assert.equal((await merge(push, "r999999/merge.pack")).status, 403);
+    const res = await merge(push, key);
+    assert.equal(res.status, 200, await res.clone().text());
+    const v = record(await res.json());
+    assert.equal(v.method, "merge");
+    assert.deepEqual(v.rewritten, []);
+    assert.equal(record(v.pack).key, key);
+    const r2 = await mf.getR2Bucket("packs", "githost-engine");
+    assert.ok(
+      (await r2.head(`packs/${key}`)) !== null,
+      "the merge's pack is in R2",
+    );
+    // Repo never committed it: gone, as an abandoned merge's pack is, for the listing below.
+    await r2.delete(`packs/${key}`);
+  });
+
   void it("fetches through upload-pack and EngineService tmp, which deletes the built pack", async () => {
     const scope: GrantScope = {
       read: [REPO],

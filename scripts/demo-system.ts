@@ -1,0 +1,63 @@
+// `pnpm demo:system <workdir>`: the split system, seeded, for UI review. tests/signin's mock IdP
+// stands in for the instance's sign-in provider (tests/signin/claim.ts claimIdp); serve:system
+// starts with it and a fresh claim code; scripts/seed-system.ts claims the instance as ines (its
+// first administrator) and seeds the story into <workdir>. Then it serves until stopped (TERM or
+// Ctrl-C). Sign in as ines with Orbit SSO; the story's other people are made by her, with no
+// identity to sign in with.
+//
+// Environment: PORT (default 8787), GITHOST_STATE_DIR (as serve's).
+import { type ChildProcess, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { claimIdp } from "../tests/signin/claim.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const work = process.argv[2];
+if (work === undefined) throw new Error("usage: pnpm demo:system <workdir>");
+const port = Number(process.env.PORT ?? 8787);
+const base = `http://127.0.0.1:${String(port)}`;
+const claim = randomBytes(16).toString("hex");
+const idp = await claimIdp(base, ["ines"]);
+
+const children: ChildProcess[] = [];
+const stop = () => {
+  for (const c of children) c.kill("SIGTERM");
+  void idp.close();
+};
+process.on("SIGTERM", stop);
+process.on("SIGINT", stop);
+
+const serve = spawn(process.execPath, [join(root, "scripts/serve-system.ts")], {
+  cwd: root,
+  env: { ...process.env, PORT: String(port), ADMIN_CLAIM: claim, ...idp.env },
+  stdio: ["ignore", "pipe", "inherit"],
+});
+children.push(serve);
+await new Promise<void>((ready, fail) => {
+  serve.on("exit", (c) => fail(new Error(`serve:system exited ${String(c)}`)));
+  createInterface({ input: serve.stdout }).on("line", (l) => {
+    console.log(l);
+    if (l.includes("ready")) ready();
+  });
+});
+
+const seed = spawn(
+  process.execPath,
+  [join(root, "scripts/seed-system.ts"), work],
+  {
+    cwd: root,
+    env: { ...process.env, BASE: base, ADMIN_CLAIM: claim, SEED_ADMIN: "ines" },
+    stdio: "inherit",
+  },
+);
+children.push(seed);
+const code = await new Promise<number | null>((done) => seed.on("exit", done));
+if (code !== 0) {
+  stop();
+  throw new Error(`seed-system exited ${String(code)}`);
+}
+console.log(
+  `demo: ${base} is seeded (${join(work, "seed.json")}). Sign in with Orbit SSO as ines. TERM to stop.`,
+);

@@ -226,13 +226,26 @@ async function sql<T>(
   );
 }
 
-/** Run the Domain's queue now, its scheduled messages too. */
+/**
+ * Run the Domain's queue now, its scheduled messages too: alarms until nothing is left to claim, as
+ * an alarm stops at the Domain's subrequest budget and the next one carries on. A message that
+ * reschedules itself (ci/dispatch with no runner) is run once.
+ */
 async function drain(repoId: number): Promise<void> {
   await runInDurableObject(
     domain(repoId),
     async (instance: RepoDomain, state: DurableObjectState) => {
       state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
-      await instance.alarm();
+      for (let i = 0; i < 5; i++) {
+        await instance.alarm();
+        const due = state.storage.sql
+          .exec<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM actor_queue WHERE claimedAt IS NULL AND scheduled <= ?",
+            Date.now(),
+          )
+          .one().n;
+        if (due === 0) break;
+      }
     },
   );
 }
@@ -258,7 +271,9 @@ async function pushClaim(who: Principal | null): Promise<string> {
 }
 
 /** The engine's receive-pack, answering `answer` (or what it makes of the call), and its calls. */
-function fakeEngine(answer: (head: EngineReceiveHead) => ReceiveAnswer): {
+function fakeEngine(
+  answer: (head: EngineReceiveHead) => ReceiveAnswer | Promise<ReceiveAnswer>,
+): {
   engine: EnginePort;
   calls: { head: EngineReceiveHead; pack: string }[];
 } {
@@ -276,7 +291,7 @@ function fakeEngine(answer: (head: EngineReceiveHead) => ReceiveAnswer): {
             head,
             pack: pack === null ? "" : await new Response(pack).text(),
           });
-          return answer(head);
+          return await answer(head);
         },
       },
       service: { concat: unused, tmp: unused },
@@ -360,6 +375,70 @@ const OWNER = user(OWNER_ID, "acme");
 const OTHER = user(OTHER_ID, "other");
 
 describe("RepoService POST /git/receive", () => {
+  it("commits a push whose claim expired while its pack uploaded, and only on that claim", async () => {
+    const r = await repository("private");
+    // git's claim lives 1 s here; the pack takes longer than that and the 5 s skew together.
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: OWNER,
+    });
+    const short = await testSeal({
+      iss: "git",
+      key: TEST_KEYS.gitPrivate,
+      sub: { kind: "service", purpose: "push", on: seal },
+      expMs: 1_000,
+    });
+    const other = await testSeal({
+      iss: "git",
+      key: TEST_KEYS.gitPrivate,
+      sub: { kind: "service", purpose: "push", on: seal },
+      expMs: -10_000,
+    });
+    let late: number | undefined;
+    const { engine } = fakeEngine((h) => stored(h));
+    const slow: EnginePort = {
+      ...engine,
+      domain: {
+        ...engine.domain,
+        receivePack: async (access, head, pack) => {
+          await new Promise((resolve) => setTimeout(resolve, 6_500));
+          // Another expired claim, naming this receive, isn't let in late.
+          const [row] = await sql(r.repoId, (q) =>
+            q.exec<{ id: string }>("SELECT id FROM receives").toArray(),
+          );
+          if (row === undefined) throw new Error("no receive");
+          const res = await domain(r.repoId).fetch(
+            "https://repo/git/receive/commit",
+            {
+              method: "POST",
+              headers: {
+                authorization: "Bearer " + other,
+                "content-type": "application/json",
+                "x-githost-receive": row.id,
+              },
+              body: "{}",
+            },
+          );
+          late = res.status;
+          await res.arrayBuffer();
+          return engine.domain.receivePack(access, head, pack);
+        },
+      },
+    };
+    expect(
+      await push(
+        short,
+        r.name,
+        [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+        slow,
+      ),
+    ).toEqual({
+      report: { unpack: "ok", refs: [{ ref: "refs/heads/main", ok: true }] },
+    });
+    expect(late).toBe(401);
+  }, 30_000);
+
   it("creates a branch: the engine is granted the push, the ref and the pack are recorded, and the usage settles", async () => {
     const r = await repository("private");
     const { engine, calls } = fakeEngine((h) => stored(h));
@@ -532,6 +611,148 @@ describe("RepoService POST /git/receive", () => {
     ]);
   });
 
+  it("attributes the pack's commits to the push that moved a ref, first pusher kept, a session written once", async () => {
+    const r = await repository("private");
+    const X = "e".repeat(40);
+    const S1 = "https://claude.ai/code/session_01First";
+    const S2 = "https://claude.ai/code/session_01Second";
+    const first = fakeEngine((h) => stored(h, { commits: [A, X] }));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+      first.engine,
+      false,
+      ["session=" + S1],
+    );
+    // X again in the next pack (a pack can carry commits githost has): it keeps its first session.
+    const second = fakeEngine((h) => stored(h, { commits: [B, X] }));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: A, new: B }],
+      second.engine,
+      false,
+      ["session=" + S2],
+    );
+    // A push that moves nothing (stale) attributes nothing.
+    const stale = fakeEngine((h) => stored(h, { commits: [C] }));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: A, new: C }],
+      stale.engine,
+    );
+    const rows = await sql(r.repoId, (s) =>
+      s
+        .exec<{
+          oid: string;
+          agent_id: number | null;
+          login: string | null;
+          session: string | null;
+          session_via: string | null;
+          seq: number;
+        }>(
+          "SELECT oid, agent_id, kind, session, session_via, seq FROM commit_pushes ORDER BY oid",
+        )
+        .toArray()
+        .map((x) => ({ ...x })),
+    );
+    expect(rows).toEqual([
+      {
+        oid: A,
+        agent_id: OWNER_ID,
+        login: "acme",
+        session: S1,
+        session_via: "push",
+        seq: 1,
+      },
+      {
+        oid: B,
+        agent_id: OWNER_ID,
+        login: "acme",
+        session: S2,
+        session_via: "push",
+        seq: 2,
+      },
+      {
+        oid: X,
+        agent_id: OWNER_ID,
+        login: "acme",
+        session: S1,
+        session_via: "push",
+        seq: 1,
+      },
+    ]);
+  });
+
+  it("attaches a session by API to the pusher's commits once, refusing others' and unknown ones by name", async () => {
+    const r = await repository("private");
+    const S = "https://claude.ai/code/session_01Later";
+    const { engine } = fakeEngine((h) => stored(h, { commits: [A] }));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+      engine,
+    );
+    const attach = async (
+      who: Principal,
+      commits: readonly string[],
+    ): Promise<unknown> => {
+      const res = await domain(r.repoId).fetch(
+        "https://repo/provenance/sessions",
+        {
+          method: "POST",
+          headers: {
+            authorization:
+              "Bearer " +
+              (await testSeal({
+                iss: "auth",
+                key: TEST_KEYS.authPrivate,
+                sub: who,
+              })),
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ commits, session: S }),
+        },
+      );
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    expect(await attach(OWNER, [A, B])).toMatchObject({
+      ok: false,
+      status: 422,
+      commits: [B],
+    });
+    expect(await attach(OTHER, [A])).toMatchObject({
+      ok: false,
+      status: 403,
+      commits: [A],
+    });
+    expect(await attach(OWNER, [A.toUpperCase()])).toEqual({
+      ok: true,
+      session: S,
+      via: "api",
+      commits: [A],
+    });
+    expect(await attach(OWNER, [A])).toMatchObject({
+      ok: false,
+      status: 422,
+      commits: [A],
+    });
+    expect(
+      await sql(r.repoId, (s) =>
+        s
+          .exec<{ session: string | null; session_via: string | null }>(
+            "SELECT session, session_via FROM commit_pushes WHERE oid = ?",
+            A,
+          )
+          .one(),
+      ),
+    ).toMatchObject({ session: S, session_via: "api" });
+  });
+
   it("records no session for a person's push without one", async () => {
     const r = await repository("private");
     const { engine } = fakeEngine((h) => stored(h));
@@ -690,6 +911,62 @@ describe("RepoService POST /git/receive", () => {
         ],
       },
     });
+  });
+
+  it("commits a push whose packs a repack merged while the engine held it", async () => {
+    const r = await repository("private");
+    const old = `r${String(r.repoId)}/1-old.pack`;
+    const repacked = `r${String(r.repoId)}/2-repacked.pack`;
+    await sql(r.repoId, (s) => {
+      PacksSql.insert(
+        s,
+        {
+          key: old,
+          objects: 9,
+          bytes: 900,
+          duplicates: 0,
+          agent: "x",
+          cut: null,
+          merged: null,
+        },
+        null,
+        1,
+      );
+    });
+    // The swap lands while the engine checks the push against `old` (jobs-ops.ts swapRepack).
+    const { engine } = fakeEngine(async (h) => {
+      await sql(r.repoId, (s) => {
+        PacksSql.deletePack(s, old);
+        PacksSql.insert(
+          s,
+          {
+            key: repacked,
+            objects: 9,
+            bytes: 800,
+            duplicates: 0,
+            agent: "githost",
+            cut: null,
+            merged: [old],
+          },
+          null,
+          2,
+        );
+      });
+      return stored(h, { used: [old] });
+    });
+    expect(
+      await push(
+        await pushClaim(OWNER),
+        r.name,
+        [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+        engine,
+      ),
+    ).toEqual({
+      report: { unpack: "ok", refs: [{ ref: "refs/heads/main", ok: true }] },
+    });
+    expect(
+      await sql(r.repoId, (s) => PacksSql.select(s).map((p) => p.key)),
+    ).toEqual([repacked, expect.stringMatching(/\.pack$/)]);
   });
 
   it("refuses a branch at anything but a commit, and refs/for reviews, ref by ref", async () => {

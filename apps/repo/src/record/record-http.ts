@@ -45,10 +45,14 @@ async function routeRecord(
   const { request, url } = routing;
   const { route } = matchRoute(RECORD_ROUTES, request.method, url.pathname);
   requireAccepted(route, openedOf(access));
-  await can(access, "contents:read");
+  const allowed = await can(access, "contents:read");
   switch (route.method + " " + route.path) {
     case "GET /record":
-      return json(RecordOps.summary(access, projectParam(url)));
+      return json(
+        RecordOps.summary(access, projectParam(url), {
+          owner: allowed.role === "admin",
+        }),
+      );
     case "GET /record/files":
       return json(RecordOps.files(access, parseFiles(url)));
     case "GET /record/file": {

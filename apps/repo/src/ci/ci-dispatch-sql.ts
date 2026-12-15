@@ -7,7 +7,8 @@ import type * as Dispatch from "./ci-dispatch.ts";
 const MAX_ERROR = 500;
 
 const COLUMNS =
-  "dispatch_id AS dispatchId, event_id AS eventId, body, actor_id AS actorId, state, tries, " +
+  "dispatch_id AS dispatchId, event_id AS eventId, body, actor_id AS actorId, " +
+  "actor_owner_id AS actorOwnerId, state, tries, " +
   "next_at AS nextAt, sent_at AS sentAt, error, created_at AS createdAt";
 
 function fromDispatchRow(r: Dispatch.Row): Dispatch.Val {
@@ -120,6 +121,54 @@ function markEnded(
   );
 }
 
+/** The run registered for (dispatch, workflow), if one was. */
+function selectRegistration(
+  sql: SqlStorage,
+  ref: Dispatch.Ref,
+  workflowPath: string,
+): number | undefined {
+  return sql
+    .exec<{ runId: number }>(
+      "SELECT run_id AS runId FROM ci_registrations WHERE dispatch_id = ? AND workflow_path = ?",
+      ref.dispatchId,
+      workflowPath,
+    )
+    .toArray()[0]?.runId;
+}
+
+/** Did dispatch `ref` register run `runId`? Its registrations are a PK range, one per workflow. */
+function registeredRun(
+  sql: SqlStorage,
+  ref: Dispatch.Ref,
+  runId: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM ci_registrations WHERE dispatch_id = ? AND run_id = ? LIMIT 1",
+        ref.dispatchId,
+        runId,
+      )
+      .toArray().length > 0
+  );
+}
+
+function insertRegistration(
+  sql: SqlStorage,
+  ref: Dispatch.Ref,
+  workflowPath: string,
+  runId: number,
+  now: number,
+): void {
+  sql.exec(
+    "INSERT INTO ci_registrations (dispatch_id, workflow_path, run_id, created_at) VALUES (?, ?, ?, ?)",
+    ref.dispatchId,
+    workflowPath,
+    runId,
+    now,
+  );
+}
+
 /**
  * Arm the one ci/dispatch for `due` unless one is armed for no later. True when the caller must
  * enqueue it: the mark and the message are written in the same transaction.
@@ -152,4 +201,7 @@ export {
   markEnded,
   arm,
   disarm,
+  selectRegistration,
+  registeredRun,
+  insertRegistration,
 };
