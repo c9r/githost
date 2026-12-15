@@ -410,9 +410,11 @@ function grants(context: Account.Context, now: number): Connector.Grants {
     id: g.id,
     clientId: g.clientId,
     clientName: g.clientName,
+    redirectUri: g.redirectUri,
     scopes: g.scope.split(" ").filter((s) => s !== ""),
     createdAt: g.createdAt,
     lastUsedAt: g.lastUsedAt,
+    endsAt: Math.min(g.endsAt, g.lastUsedAt + IDLE_MS),
   }));
   return { connections };
 }
