@@ -1,0 +1,40 @@
+// The engine Worker's resources (config/resources.ts; system-design.md): the Containers, their
+// egress, and R2, which it declares (packs, archives, CI logs and artifacts). It holds nothing
+// else, and calls nothing in the platform: its pack-job reports go to repo by queue.
+import { NONE, VERIFY_VARS, type ResourcesOf } from "../../config/resources.ts";
+
+export const resources: ResourcesOf = (mode) => ({
+  ...NONE,
+  r2: [{ binding: "packs", name: "githost-packs" }],
+  queues: {
+    producers: [{ binding: "PackJobQueue", queue: "githost-pack-jobs" }],
+    consumers: [],
+  },
+  // Locally the native engine and runner stand in (ENGINE_URL, RUNNER_URL).
+  containers:
+    mode === "production"
+      ? [
+          {
+            name: "githost-engine",
+            className: "EngineDomain",
+            key: "engine",
+            dockerfile: "../../crates/engine/Dockerfile",
+            buildContext: "../..",
+          },
+          {
+            name: "githost-runner",
+            className: "RunnerDomain",
+            key: "runner",
+            dockerfile: "../../crates/runner/Dockerfile",
+            buildContext: "../..",
+          },
+        ]
+      : [],
+  secrets: ["SERVICE_KEYS"],
+  vars: {
+    ...VERIFY_VARS,
+    ENGINE_URL:
+      mode === "production" ? "http://engine" : "http://127.0.0.1:8788",
+    RUNNER_URL: "",
+  },
+});

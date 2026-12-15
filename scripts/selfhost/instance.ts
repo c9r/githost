@@ -11,6 +11,8 @@
 // Node built-ins only, and a type import: the configs load this module in Node, before any build.
 import { readFileSync } from "node:fs";
 import type { GatewayResources } from "../../apps/gateway/resources.ts";
+import type { WorkerInstance } from "../../config/resources.ts";
+import type { Role } from "../../config/workers.ts";
 
 /** The environment variable that names the instance file. */
 export const INSTANCE_ENV = "GITHOST_INSTANCE";
@@ -37,6 +39,11 @@ export interface Instance {
   hooks?: boolean | undefined;
   /** The gateway's resources, resolved for this instance, secrets included (names only). */
   resources: GatewayResources;
+  /**
+   * The split's Workers, by role (config/workers.ts), each as its own config reads it. Absent
+   * until selfhost deploys the split; a role absent here builds as its local self.
+   */
+  workers?: Partial<Record<Role, WorkerInstance>> | undefined;
 }
 
 /** The instance GITHOST_INSTANCE names, or undefined when it's unset or empty (a local build). */
