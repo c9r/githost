@@ -96,7 +96,8 @@ void describe("a session's start on serve:system", () => {
     });
     ok(ready, "serve exited before ready:\n" + log.slice(-4000));
     person = await claimFirstAdmin(base, CLAIM, "ines");
-    const r = await made("/api/v3/user/runners", { name: "box", capacity: 4 });
+    // Room for every test's session: none of them ends, and a full runner is given no job.
+    const r = await made("/api/v3/user/runners", { name: "box", capacity: 20 });
     runner = { id: String(field(r, "id")), token: String(field(r, "token")) };
   });
 
