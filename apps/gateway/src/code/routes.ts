@@ -102,7 +102,9 @@ export async function withPushedBy(
     return {
       ...x,
       pushedBy:
-        r !== undefined ? { agent: r.agent, at: r.at, seq: r.seq } : null,
+        r !== undefined
+          ? { agent: r.agent, at: r.at, seq: r.seq, ref: r.ref }
+          : null,
       provenance: provenanceJson(r, sessions),
     };
   });

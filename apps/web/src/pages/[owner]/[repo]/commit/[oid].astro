@@ -43,6 +43,8 @@ const pusher = prov?.pushed_by?.login ?? c.pushedBy?.agent;
 const pusherKind = prov?.pushed_by ? (prov.pushed_by.kind === "agent" ? "agent" : "user") : undefined;
 const pushedFor = shownOwner(prov?.on_behalf_of?.login);
 const session = prov?.sessions.at(-1)?.url ?? null;
+// The ref that carried it in, short ("main", "v1.2"), where the host knows it; else no "to".
+const pushedTo = c.pushedBy?.ref?.replace(/^refs\/(heads|tags)\//, "") ?? null;
 // The committed line only where it says something the authored one doesn't.
 const otherCommitter = c.committer.name !== c.author.name || c.committer.email !== c.author.email;
 const committedApart = otherCommitter || Math.abs(c.committer.at - c.author.at) >= 60_000;
@@ -62,7 +64,7 @@ const loadDiff = parent === undefined ? undefined : (path: string) => `${compare
           <p class="ch-line"><span class="ch-note">As the commit claims:</span> authored by <Who name={c.author.name} kind={pusher === c.author.name ? pusherKind : undefined} link={pusher === c.author.name} size={16} /> on <Time at={c.author.at} format="moment" />{committedApart && <> · committed{otherCommitter && <> by {c.committer.name}</>} on <Time at={c.committer.at} format="moment" /></>}<span class="ch-mail"> · {c.author.email}</span></p>
           {/* What the host recorded: the push that brought it here. This is what's verified. */}
           {pusher !== undefined && (
-            <p class="ch-line"><span class="ch-note">As the host recorded:</span> pushed by <Who name={pusher} kind={pusherKind} forWhom={pushedFor} size={16} />{c.pushedBy && <> on <Time at={c.pushedBy.at} format="moment" /></>} · <span class="ch-verified" title="Recorded by the host as the push happened"><Icon name="shield-check" size={12} />verified</span>{session && <> · <Session url={session} commit={c.oid} /></>}</p>
+            <p class="ch-line"><span class="ch-note">As the host recorded:</span> pushed by <Who name={pusher} kind={pusherKind} forWhom={pushedFor} size={16} />{pushedTo !== null && <> to {pushedTo}</>}{c.pushedBy && <> on <Time at={c.pushedBy.at} format="moment" /></>} · <span class="ch-verified" title="Recorded by the host as the push happened"><Icon name="shield-check" size={12} />verified</span>{session && <> · <Session url={session} commit={c.oid} /></>}</p>
           )}
         </div>
         <dl class="ch-ids">
