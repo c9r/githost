@@ -5,6 +5,7 @@
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Repo from "../repo/repo.ts";
+import * as ReclaimOps from "../packs/reclaim-ops.ts";
 import * as RefsSql from "./refs-sql.ts";
 
 interface RefsExpireKeptMessage {
@@ -21,7 +22,9 @@ function receiveRefsMessage(
   const { context } = access;
   const now = Date.now();
   context.storage.transactionSync(() => {
-    const due = RefsSql.expireKept(context.sql, now);
+    const { due, expired } = RefsSql.expireKept(context.sql, now);
+    // What only the expired tips reached is unreachable now: reclaim's scan is due.
+    if (expired > 0) ReclaimOps.noteReclaim(context.sql, now);
     if (due !== null)
       QueueSql.enqueue(
         context.sql,

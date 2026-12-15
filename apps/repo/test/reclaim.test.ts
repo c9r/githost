@@ -1,0 +1,596 @@
+// Reclaim in the Workers runtime (packs/reclaim-ops.ts): the scan and the rewrite started as
+// Container jobs on a fake engine, reported to RepoDomain's POST /packs/jobs/:job_id, and swapped by
+// packs/swap. Every aspect's roots reach the job, and a root that moved during a rewrite collects it
+// again under the same key rather than swapping without it.
+import { actOf } from "./fixtures/acts.ts";
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import type { DurableObjectStub, SqlStorage } from "@cloudflare/workers-types";
+import { describe, expect, it } from "vitest";
+import type { Job, JobRequest, PackJobReport } from "@githost/engine/contract";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
+import * as ForksSql from "../src/forks/forks-sql.ts";
+import * as JobsOps from "../src/packs/jobs-ops.ts";
+import * as PacksSql from "../src/packs/packs-sql.ts";
+import { reclaimPick } from "../src/packs/plan.ts";
+import * as ReclaimOps from "../src/packs/reclaim-ops.ts";
+import type { RepoDomain } from "../src/repo/repo-domain.ts";
+import type * as Repo from "../src/repo/repo.ts";
+import { noEngine } from "./fixtures/engine-fake.ts";
+import { TEST_KEYS } from "./keys.ts";
+import { testSeal } from "./seal.ts";
+
+function stub(repoId: number): DurableObjectStub<RepoDomain> {
+  return env.RepoDomain.getByName(
+    "r" + String(repoId),
+  ) as DurableObjectStub<RepoDomain>;
+}
+
+async function inRepo<T>(
+  repoId: number,
+  fn: (context: Repo.Context) => T | Promise<T>,
+): Promise<T> {
+  return runInDurableObject(stub(repoId), async (instance: RepoDomain) => {
+    const context = instance.initContext();
+    if (context === undefined) throw new Error("not constructed");
+    return fn(context);
+  });
+}
+
+/** An object id from a small number: distinct, and sorted as the number is. */
+const oid = (n: number): string => n.toString(16).padStart(40, "0");
+
+/**
+ * A constructed repository with `n` packs and a branch, its engine's startJob recorded; while
+ * `engine.down`, a start fails after it's recorded (the call lost).
+ */
+async function repository(
+  repoId: number,
+  n: number,
+  started: JobRequest[],
+  engine: { down: boolean } = { down: false },
+): Promise<string[]> {
+  await runInDurableObject(stub(repoId), (instance: RepoDomain) => {
+    instance.ports = {
+      ...instance.portsOf(),
+      engine: {
+        ...noEngine,
+        startJob(req) {
+          started.push(req);
+          return engine.down
+            ? Promise.reject(new Error("engine unreachable"))
+            : Promise.resolve({ job_id: req.job_id, forgotten: [] });
+        },
+      },
+    };
+  });
+  const construct = await testSeal({
+    iss: "repo",
+    key: TEST_KEYS.repoPrivate,
+    sub: { kind: "service", purpose: "construct", anonymous: true },
+  });
+  const made = await stub(repoId).fetch("https://repo/", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer " + construct,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      repoId,
+      ownerId: 11,
+      tenantId: 11,
+      name: "reclaim" + String(repoId),
+      visibility: "public",
+    }),
+  });
+  expect(made.status).toBe(201);
+  const keys = Array.from(
+    { length: n },
+    (_, i) =>
+      `r${String(repoId)}/${String(1700000000000 + i)}-p${String(i)}.pack`,
+  );
+  await inRepo(repoId, (context) => {
+    context.storage.transactionSync(() => {
+      for (const key of keys)
+        PacksSql.insert(
+          context.sql,
+          {
+            key,
+            objects: 10,
+            bytes: 1000,
+            duplicates: 0,
+            agent: "acme",
+            cut: null,
+            merged: null,
+          },
+          null,
+          1,
+        );
+      context.sql.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/main', ?, NULL)",
+        oid(1),
+      );
+    });
+  });
+  return keys;
+}
+
+async function post(
+  repoId: number,
+  jobId: string,
+  body: PackJobReport,
+): Promise<Response> {
+  const token = await testSeal({
+    iss: "repo",
+    key: TEST_KEYS.repoPrivate,
+    sub: { kind: "service", purpose: "pack-jobs", anonymous: true },
+  });
+  return stub(repoId).fetch(`https://repo/packs/jobs/${jobId}`, {
+    method: "POST",
+    headers: {
+      authorization: "Bearer " + token,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+/** Report `result` for the job `req` started, and swap it. */
+async function reportAndSwap(
+  repoId: number,
+  req: JobRequest,
+  result: PackJobReport["result"],
+): Promise<void> {
+  const report: PackJobReport = {
+    repo: "r" + String(repoId),
+    job_id: req.job_id,
+    kind: req.job.kind,
+    result,
+  };
+  expect((await post(repoId, req.job_id, report)).status).toBe(200);
+  await inRepo(repoId, (c) => {
+    JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
+  });
+}
+
+/** The rewrite `req` started. */
+function rewriteOf(
+  req: JobRequest | undefined,
+): Extract<Job, { kind: "rewrite" }> {
+  if (req === undefined || req.job.kind !== "rewrite")
+    throw new Error("no rewrite started");
+  return req.job;
+}
+
+const queued = (sql: SqlStorage, type: string): number =>
+  sql.exec("SELECT 1 FROM actor_queue WHERE type = ?", type).toArray().length;
+
+const garbage = (sql: SqlStorage): string[] =>
+  sql
+    .exec<{ key: string }>("SELECT key FROM pack_garbage ORDER BY key")
+    .toArray()
+    .map((r) => r.key);
+
+/** Mark reclaim due now and run its message. */
+async function step(repoId: number): Promise<void> {
+  await inRepo(repoId, async (c) => {
+    c.storage.transactionSync(() => {
+      ReclaimOps.markReclaim(c.sql, Date.now());
+    });
+    await ReclaimOps.reclaim(c);
+  });
+}
+
+describe("reclaim", () => {
+  it("scans, then rewrites the pick in place, lists its extras, and forgets the old pack", async () => {
+    const started: JobRequest[] = [];
+    const keys = await repository(9201, 3, started);
+    const [p0, p1, p2] = keys;
+    if (p0 === undefined || p1 === undefined || p2 === undefined)
+      throw new Error("three packs");
+
+    // A kept tip expiring marks the scan due, once.
+    await inRepo(9201, (c) => {
+      c.storage.transactionSync(() => {
+        ReclaimOps.noteReclaim(c.sql, Date.now());
+        ReclaimOps.noteReclaim(c.sql, Date.now());
+      });
+      expect(queued(c.sql, "packs/reclaim")).toBe(1);
+    });
+    await inRepo(9201, (c) => ReclaimOps.reclaim(c));
+    const scan = started[0];
+    if (scan?.job.kind !== "scan") throw new Error("no scan started");
+    expect(scan.job.roots).toEqual([oid(1)]);
+    expect(scan.scope.keys).toEqual(keys);
+
+    // p1 holds unreachable bytes: the rewrite's pick, and due at once.
+    const live = (key: string, unreachable: number) => ({
+      key,
+      bytes: 1000,
+      live: 1000 - unreachable,
+      unreachable,
+      duplicates: 0,
+    });
+    await reportAndSwap(9201, scan, {
+      ok: true,
+      kind: "scan",
+      value: {
+        packs: [live(p0, 0), live(p1, 400), live(p2, 0)],
+        reachable: 25,
+        missing: 0,
+      },
+    });
+    await inRepo(9201, async (c) => {
+      expect(PacksSql.selectJob(c.sql, scan.job_id)?.state).toBe("swapped");
+      expect(PacksSql.selectLive(c.sql).map((p) => p.unreachable)).toEqual([
+        0, 400, 0,
+      ]);
+      await ReclaimOps.reclaim(c);
+    });
+    const rewrite = rewriteOf(started[1]);
+    expect(rewrite.pack).toBe(p1);
+    expect(rewrite.roots).toEqual([oid(1)]);
+    expect(rewrite.key.startsWith("r9201/")).toBe(true);
+
+    const req = started[1];
+    if (req === undefined) throw new Error("no rewrite");
+    await reportAndSwap(9201, req, {
+      ok: true,
+      kind: "rewrite",
+      value: {
+        key: rewrite.key,
+        objects: 6,
+        bytes: 600,
+        deduplicated: 0,
+        extras: [{ key: rewrite.extra, objects: 1, bytes: 20 }],
+      },
+    });
+    await inRepo(9201, (c) => {
+      const list = PacksSql.select(c.sql);
+      // In place, the extra after the rest: it holds what only the old pack held.
+      expect(list.map((p) => p.key)).toEqual([
+        p0,
+        rewrite.key,
+        p2,
+        rewrite.extra,
+      ]);
+      expect(list[1]).toMatchObject({
+        objects: 6,
+        bytes: 600,
+        duplicates: 0,
+        merged: [p1],
+      });
+      expect(list[3]).toMatchObject({ duplicates: 0, merged: [p1] });
+      expect(garbage(c.sql)).toEqual([p1]);
+      expect(PacksSql.selectForget(c.sql)).toEqual([p1]);
+      expect(PacksSql.selectCacheEpoch(c.sql)).toBe(1);
+      expect(PacksSql.selectCollect(c.sql)).toBe(undefined);
+      expect(PacksSql.selectJob(c.sql, req.job_id)?.state).toBe("swapped");
+    });
+    // The next grant names the old pack in `forget`, so no engine serves it again.
+    await step(9201);
+    const next = started[2];
+    expect(next?.scope.forget).toEqual([p1]);
+    expect(next?.job.kind).toBe("scan");
+  });
+
+  it("collects a rewrite again under the same key when any aspect's root moved", async () => {
+    const started: JobRequest[] = [];
+    const keys = await repository(9202, 2, started);
+    const [, pick] = keys;
+    if (pick === undefined) throw new Error("two packs");
+    // A root of every aspect that owns one.
+    await inRepo(9202, (c) => {
+      c.storage.transactionSync(() => {
+        c.sql.exec(
+          "INSERT INTO refs (name, oid, peeled) VALUES ('refs/tags/v1', ?, ?)",
+          oid(2),
+          oid(3),
+        );
+        c.sql.exec(
+          "INSERT INTO kept_tips (seq, ref, oid, peeled, at) VALUES (1, 'refs/heads/old', ?, ?, 1)",
+          oid(4),
+          oid(5),
+        );
+        c.sql.exec(
+          "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, merged_oid, act) VALUES (1, 'topic', ?, 9202, 'main', ?, ?, 0)",
+          oid(6),
+          oid(7),
+          oid(8),
+        );
+        c.sql.exec(
+          "INSERT INTO merge_queue_entries (number, base, seq, head, state, enqueuer_id, enqueued_at, group_base, group_head, act) VALUES (1, 'main', 1, ?, 'building', 11, 1, ?, ?, 0)",
+          oid(9),
+          oid(10),
+          oid(11),
+        );
+        c.sql.exec(
+          "INSERT INTO decisions (kind, subject, state, asked_by_id, asked_of_id, holder_id, head, created_at, updated_at) VALUES ('merge', 1, 'open', 11, 11, 11, ?, 1, 1)",
+          oid(12),
+        );
+        // Decided: no longer a root.
+        c.sql.exec(
+          "INSERT INTO decisions (kind, subject, state, asked_by_id, asked_of_id, holder_id, head, created_at, updated_at) VALUES ('merge', 2, 'approved', 11, 11, 11, ?, 1, 1)",
+          oid(99),
+        );
+        PacksSql.replaceLive(
+          c.sql,
+          [
+            {
+              key: pick,
+              bytes: 1000,
+              live: 500,
+              unreachable: 500,
+              duplicates: 0,
+            },
+          ],
+          1,
+        );
+      });
+    });
+    await step(9202);
+    const first = rewriteOf(started[0]);
+    expect(first.pack).toBe(pick);
+    expect(first.roots).toEqual(
+      Array.from({ length: 12 }, (_, i) => oid(i + 1)),
+    );
+
+    // Each aspect's root moves in turn while a rewrite runs: no swap, the same key started again
+    // with the roots now, and the extras so far kept for it.
+    const moves: [string, string][] = [
+      ["UPDATE refs SET oid = ? WHERE name = 'refs/heads/main'", oid(21)],
+      ["UPDATE refs SET peeled = ? WHERE name = 'refs/tags/v1'", oid(22)],
+      ["UPDATE kept_tips SET oid = ? WHERE seq = 1", oid(23)],
+      ["UPDATE kept_tips SET peeled = ? WHERE seq = 1", oid(24)],
+      ["UPDATE pulls SET head_oid = ? WHERE number = 1", oid(25)],
+      ["UPDATE pulls SET base_oid = ? WHERE number = 1", oid(26)],
+      ["UPDATE pulls SET merged_oid = ? WHERE number = 1", oid(27)],
+      ["UPDATE merge_queue_entries SET head = ? WHERE number = 1", oid(28)],
+      [
+        "UPDATE merge_queue_entries SET group_base = ? WHERE number = 1",
+        oid(29),
+      ],
+      [
+        "UPDATE merge_queue_entries SET group_head = ? WHERE number = 1",
+        oid(30),
+      ],
+      ["UPDATE decisions SET head = ? WHERE subject = 1", oid(31)],
+    ];
+    for (const [i, [update, moved]] of moves.entries()) {
+      const req = started.at(-1);
+      if (req === undefined) throw new Error("no job");
+      const job = rewriteOf(req);
+      await inRepo(9202, (c) => c.sql.exec(update, moved));
+      await reportAndSwap(9202, req, {
+        ok: true,
+        kind: "rewrite",
+        value: {
+          key: job.key,
+          objects: 4,
+          bytes: 400,
+          deduplicated: 0,
+          extras: [
+            { key: `r9202/extra-${String(i)}.pack`, objects: 1, bytes: 9 },
+          ],
+        },
+      });
+      await inRepo(9202, async (c) => {
+        const ended = PacksSql.selectJob(c.sql, req.job_id);
+        expect(ended?.lastError, update).toMatch(/a root moved/);
+        expect(PacksSql.select(c.sql).map((p) => p.key)).toEqual(keys);
+        expect(garbage(c.sql)).toEqual([]);
+        expect(PacksSql.selectCollect(c.sql)).toEqual({
+          pick,
+          key: first.key,
+          extras: [`r9202/extra-${String(i)}.pack`],
+        });
+        expect(queued(c.sql, "packs/reclaim")).toBeGreaterThan(0);
+        await ReclaimOps.reclaim(c);
+      });
+      const again = rewriteOf(started.at(-1));
+      expect(again.key, update).toBe(first.key);
+      expect(again.roots, update).toContain(moved);
+    }
+
+    // Nothing moved this time: the swap goes ahead.
+    const last = started.at(-1);
+    if (last === undefined) throw new Error("no job");
+    await reportAndSwap(9202, last, {
+      ok: true,
+      kind: "rewrite",
+      value: {
+        key: first.key,
+        objects: 4,
+        bytes: 400,
+        deduplicated: 0,
+        extras: [],
+      },
+    });
+    await inRepo(9202, (c) => {
+      expect(PacksSql.select(c.sql).map((p) => p.key)).toEqual([
+        keys[0],
+        first.key,
+      ]);
+      expect(garbage(c.sql)).toEqual([pick]);
+    });
+  });
+
+  it("drops a rewrite whose pack left the list, and keeps its key through a lost start", async () => {
+    const started: JobRequest[] = [];
+    const engine = { down: false };
+    const keys = await repository(9203, 2, started, engine);
+    const [, pick] = keys;
+    if (pick === undefined) throw new Error("two packs");
+    await inRepo(9203, (c) => {
+      c.storage.transactionSync(() => {
+        PacksSql.replaceLive(
+          c.sql,
+          [
+            {
+              key: pick,
+              bytes: 1000,
+              live: 0,
+              unreachable: 1000,
+              duplicates: 0,
+            },
+          ],
+          1,
+        );
+      });
+    });
+    // A start that fails: refused, the key kept for the next start, which is retried later.
+    engine.down = true;
+    await step(9203);
+    const lost = rewriteOf(started[0]);
+    await inRepo(9203, (c) => {
+      const job = PacksSql.selectJob(c.sql, started[0]?.job_id ?? "");
+      expect(job, JSON.stringify(job)).toMatchObject({
+        state: "refused",
+        lastError: "not started: engine unreachable",
+      });
+      expect(garbage(c.sql)).toEqual([]);
+      expect(PacksSql.selectWork(c.sql, "reclaim")).toBeGreaterThan(
+        Date.now() + ReclaimOps.RECLAIM_RETRY_MS / 2,
+      );
+    });
+    engine.down = false;
+    await step(9203);
+    const retried = rewriteOf(started[1]);
+    expect(retried.key).toBe(lost.key);
+
+    // A repack merged the pack meanwhile: the rewrite's output and extras are garbage.
+    await inRepo(9203, (c) => PacksSql.deletePack(c.sql, pick));
+    const req = started[1];
+    if (req === undefined) throw new Error("no rewrite");
+    await reportAndSwap(9203, req, {
+      ok: true,
+      kind: "rewrite",
+      value: {
+        key: retried.key,
+        objects: 0,
+        bytes: 0,
+        deduplicated: 0,
+        extras: [{ key: "r9203/x.pack", objects: 1, bytes: 9 }],
+      },
+    });
+    await inRepo(9203, (c) => {
+      expect(garbage(c.sql)).toEqual([retried.key, "r9203/x.pack"].sort());
+      expect(PacksSql.selectCollect(c.sql)).toBe(undefined);
+      expect(PacksSql.select(c.sql).map((p) => p.key)).toEqual([keys[0]]);
+    });
+  });
+
+  it("waits for a running job, and leaves a fork network's packs alone", async () => {
+    const started: JobRequest[] = [];
+    await repository(9204, 9, started);
+    // Nine packs: a repack is due, and runs.
+    await inRepo(9204, (c) => {
+      c.storage.transactionSync(() => {
+        JobsOps.noteInsert(c.sql, 1);
+      });
+      return JobsOps.repack(c);
+    });
+    expect(started.map((r) => r.job.kind)).toEqual(["repack"]);
+    await step(9204);
+    expect(started).toHaveLength(1);
+    // Its end sends the reclaim that waited.
+    const repack = started[0];
+    if (repack?.job.kind !== "repack") throw new Error("no repack");
+    await reportAndSwap(9204, repack, {
+      ok: false,
+      error: "disk full",
+    });
+    await inRepo(9204, (c) => ReclaimOps.reclaim(c));
+    expect(started.map((r) => r.job.kind)).toEqual(["repack", "scan"]);
+
+    const forked: JobRequest[] = [];
+    await repository(9205, 2, forked);
+    await inRepo(9205, (c) => {
+      c.storage.transactionSync(() => {
+        ForksSql.setNetwork(c.sql, 7);
+      });
+    });
+    await step(9205);
+    expect(forked).toHaveLength(0);
+  });
+
+  it("scans once kept tips expire", async () => {
+    const started: JobRequest[] = [];
+    await repository(9206, 1, started);
+    await runInDurableObject(stub(9206), async (instance: RepoDomain) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      const { sql } = context;
+      sql.exec(
+        "INSERT INTO kept_tips (seq, ref, oid, peeled, at) VALUES (1, 'refs/heads/gone', ?, NULL, 1)",
+        oid(40),
+      );
+      sql.exec("INSERT OR REPLACE INTO kept_expiry (id, due) VALUES (1, 1)");
+      QueueSql.enqueue(
+        sql,
+        { type: "refs/expire-kept" },
+        { priority: Queue.PRIORITY_BACKGROUND, scheduled: 0 },
+      );
+      await instance.alarm();
+      expect(sql.exec("SELECT 1 FROM kept_tips").toArray()).toEqual([]);
+      // The scan the expiry marked ran in the same drain, or waits for the next.
+      sql.exec("UPDATE actor_queue SET scheduled = 0, heldUntil = NULL");
+      await instance.alarm();
+    });
+    expect(started.map((r) => r.job.kind)).toEqual(["scan"]);
+  });
+});
+
+// The gateway's cases (repack.test.ts), unchanged: the pick is the same function.
+describe("reclaimPick (the rewrite's trigger)", () => {
+  const GiB = 2 ** 30;
+  /** A scanned pack: bytes, live, unreachable (the rest duplicated), duplicated entries. */
+  const l = (
+    key: string,
+    bytes: number,
+    live: number,
+    unreachable = 0,
+    duplicates = bytes - live - unreachable > 0 ? 1 : 0,
+  ) => ({ key, bytes, live, unreachable, duplicates });
+  it("takes nothing from clean packs or small duplication in unfrozen ones", () => {
+    expect(
+      reclaimPick([l("a", GiB, 0.9 * GiB), l("b", 100, 50)], 4 * GiB),
+    ).toBe(undefined);
+    expect(reclaimPick([], 4 * GiB)).toBe(undefined);
+  });
+  it("takes any pack holding unreachable bytes, however few, the most first", () => {
+    expect(reclaimPick([l("a", 4 * GiB, 4 * GiB - 1, 1)], 4 * GiB)).toBe("a");
+    const packs = [
+      l("a", 100, 10, 90),
+      l("b", 3 * GiB, 3 * GiB - 1000, 1000),
+      l("c", 3 * GiB, GiB),
+    ];
+    expect(reclaimPick(packs, 4 * GiB)).toBe("b");
+  });
+  it("then a frozen pack with any duplicates, however few", () => {
+    const packs = [
+      l("a", 3 * GiB, 3 * GiB),
+      l("b", 3 * GiB, 3 * GiB - 10),
+      l("c", GiB, 0.4 * GiB),
+    ];
+    expect(reclaimPick(packs, 4 * GiB)).toBe("b");
+    // A duplicate of nothing but a few bytes still counts: the exact count says it overlaps.
+    expect(reclaimPick([l("a", 3 * GiB, 3 * GiB, 0, 1)], 4 * GiB)).toBe("a");
+    // Frozen and clean: nothing.
+    expect(reclaimPick([l("a", 3 * GiB, 3 * GiB)], 4 * GiB)).toBe(undefined);
+  });
+  it("then a duplicated pack under half live, the most duplicated first", () => {
+    const packs = [l("a", 100, 10), l("b", 3 * GiB, GiB), l("c", GiB, GiB)];
+    expect(reclaimPick(packs, 4 * GiB)).toBe("b");
+  });
+  it("then the most duplicated pack once duplication passes half the cap", () => {
+    const packs = [
+      l("a", 2 * GiB, 1.5 * GiB),
+      l("b", 2 * GiB, 1.4 * GiB),
+      l("c", 2 * GiB, 2 * GiB),
+    ];
+    expect(reclaimPick(packs, 2 * GiB)).toBe("b");
+    expect(reclaimPick(packs, 4 * GiB)).toBe(undefined);
+  });
+});
