@@ -464,6 +464,15 @@ describe("an organization's agent", () => {
     expect((await call(agentStub(id), "person", "GET", "/budget")).status).toBe(
       403,
     );
+    // Nor through a connector acting for them, which carries their id.
+    const connector = await agentStub(id).fetch("https://auth/budget", {
+      headers: {
+        Authorization:
+          "Bearer " + (await principalSeal("person", "session", true)),
+      },
+    });
+    await connector.body?.cancel();
+    expect(connector.status).toBe(403);
     expect(
       field(
         (await call(agentStub(id), "person", "GET", "/tree")).body,

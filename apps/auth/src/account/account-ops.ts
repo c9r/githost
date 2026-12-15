@@ -141,8 +141,9 @@ async function isOrgOwner(access: Account.ContextAccess): Promise<boolean> {
  * Is the caller in this agent's chain (its creator, or one above), and still entitled to it? A
  * person in an organization's agent's chain counts only while they're a member of the
  * organization (its Tenant says, 1): someone removed keeps nothing over the agents they made
- * there. The person owner of a person's agent needs no call, nor does an agent in the chain,
- * whose own revocation or retirement ends what it may do.
+ * there, nor through a connector acting for them, which carries their id. The person owner of a
+ * person's agent needs no call, nor does an agent in the chain, whose own revocation or
+ * retirement ends what it may do.
  */
 async function isChainMember(
   access: Account.ContextAccess,
@@ -157,7 +158,8 @@ async function isChainMember(
     !chain.includes(principal.id)
   )
     return false;
-  if (principal.kind !== "user" || principal.id === entity.ownerId) return true;
+  if (principal.kind === "agent" || principal.id === entity.ownerId)
+    return true;
   const token = await signService({
     keys: context.env.SERVICE_KEYS,
     purpose: "members",
