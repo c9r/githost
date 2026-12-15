@@ -8,6 +8,7 @@ import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import * as Acceptance from "./acceptance/acceptance.ts";
 import * as AcceptanceOps from "./acceptance/acceptance-ops.ts";
+import * as AdminLists from "./admin/admin-lists.ts";
 import * as AdminOps from "./admin/admin-ops.ts";
 import * as PrincipalsOps from "./rest/principals-ops.ts";
 import * as CiOps from "./rest/ci-ops.ts";
@@ -130,6 +131,26 @@ async function routeSignInLinks(routing: ApiRouting): Promise<Response> {
   return method === "DELETE"
     ? await AdminOps.deleteSignInLinkOf(call, login)
     : notAllowed();
+}
+
+/**
+ * @route /api/admin
+ * An administrator's instance-wide routes (admin/): each refuses all but a site administrator.
+ */
+async function routeAdmin(routing: ApiRouting): Promise<Response> {
+  const call: AdminOps.AdminCall = {
+    env: routing.env,
+    request: routing.request,
+  };
+  const s = segmentsOf(routing.path);
+  if (s === undefined) return notFound();
+  const get =
+    routing.request.method === "GET" || routing.request.method === "HEAD";
+  if (s.length === 1 && s[0] === "repos")
+    return get ? await AdminLists.getInstanceRepos(call) : notAllowed();
+  if (s.length === 2 && s[0] === "export" && s[1] === "accounts")
+    return get ? await AdminLists.getAccountsExport(call) : notAllowed();
+  return notFound();
 }
 
 /** A path's segments, decoded; undefined when one doesn't decode or is empty. */
@@ -599,6 +620,7 @@ async function routeApi(routing: ApiRouting): Promise<Response> {
   const [links, path] = nextPathSegment(p2);
   if (admin === "admin" && signin === "signin" && links === "links")
     return await routeSignInLinks({ ...routing, path });
+  if (admin === "admin") return await routeAdmin({ ...routing, path: p1 });
   return notFound();
 }
 

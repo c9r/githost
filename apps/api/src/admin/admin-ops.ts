@@ -12,6 +12,7 @@
 // miss (≤1), auth's route (1).
 import { recordRate, refuseRate } from "../rest/rate-http.ts";
 import {
+  checkSiteAdmin,
   createSignInLink,
   deleteSignInLink,
 } from "@githost/auth/service-client";
@@ -140,6 +141,20 @@ async function adminAccess(
   };
 }
 
+/**
+ * A site administrator's call: who is calling (adminCaller: a person on their own full credential),
+ * then auth's word that they are an administrator (GET /service/site-admin: 403 when not). For an
+ * administrator's route another Worker serves, which takes api's purpose seal on this check's
+ * strength. One auth call, after the caller's own.
+ */
+async function siteAdmin(
+  call: AdminCall,
+): Promise<{ readonly caller: Caller; readonly req: CallerRequest }> {
+  const who = await adminCaller(call);
+  await checkSiteAdmin(await adminAccess(call.env, who.caller, who.req));
+  return who;
+}
+
 function isRecord(v: unknown): v is Readonly<Record<string, unknown>> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
@@ -201,4 +216,4 @@ async function deleteSignInLinkOf(
 }
 
 export type { AdminCall };
-export { deleteSignInLinkOf, postSignInLink };
+export { adminAccess, deleteSignInLinkOf, postSignInLink, siteAdmin };

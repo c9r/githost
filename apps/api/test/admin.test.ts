@@ -191,3 +191,108 @@ describe("DELETE /api/admin/signin/links/<login>", () => {
     expect(w.sent).toHaveLength(0);
   });
 });
+
+describe("an administrator's instance lists (GET /api/admin/repos, /export/accounts)", () => {
+  it("answers a site administrator from the directory's primary, after auth says they are one", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const repos = await call(w, "GET", "/api/admin/repos", { auth });
+    expect(repos.status).toBe(200);
+    expect(repos.body).toEqual([
+      {
+        name: "acceptance/pin",
+        full_name: "acceptance/pin",
+        id: 501,
+        createdAt: 1,
+      },
+    ]);
+    expect(w.sent.map((s) => [s.method, s.path])).toEqual([
+      ["POST", "/service/credentials/verify"],
+      ["GET", "/service/site-admin"],
+      [expect.any(String), expect.any(String)],
+    ]);
+    expect(w.sent[2]?.to).toBe("directory");
+    const site = w.sent[1];
+    if (site === undefined) throw new Error("no call");
+    expect(await claimAt(site, "auth")).toEqual({
+      iss: "api",
+      purpose: "admin",
+      acting: "for",
+    });
+
+    const accounts = await call(w, "GET", "/api/admin/export/accounts", {
+      auth,
+    });
+    expect(accounts.status).toBe(200);
+    expect(accounts.body).toEqual([
+      {
+        name: "acceptance",
+        id: 1,
+        type: "Organization",
+        revoked: false,
+        createdAt: 1,
+      },
+      {
+        name: "acceptance-agents",
+        id: 2,
+        type: "User",
+        revoked: false,
+        createdAt: 1,
+      },
+      { name: "mona", id: 101, type: "User", revoked: false, createdAt: 1 },
+    ]);
+  });
+
+  it("links the next page when one is full, and resumes after it", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const first = await call(w, "GET", "/api/admin/export/accounts?limit=2", {
+      auth,
+    });
+    expect(first.status).toBe(200);
+    expect(first.body).toHaveLength(2);
+    expect(first.headers.get("link")).toBe(
+      '</api/admin/export/accounts?limit=2&after=acceptance-agents>; rel="next"',
+    );
+    const rest = await call(
+      w,
+      "GET",
+      "/api/admin/export/accounts?limit=2&after=acceptance-agents",
+      { auth },
+    );
+    expect(rest.body).toEqual([
+      { name: "mona", id: 101, type: "User", revoked: false, createdAt: 1 },
+    ]);
+    expect(rest.headers.get("link")).toBeNull();
+    const repos = await call(w, "GET", "/api/admin/repos?limit=1", { auth });
+    expect(repos.headers.get("link")).toBeNull();
+    // A page's limit is a whole number, and its cursor the id a link names.
+    expect(
+      (await call(w, "GET", "/api/admin/repos?limit=x", { auth })).status,
+    ).toBe(400);
+    expect(
+      (await call(w, "GET", "/api/admin/repos?after=acme", { auth })).status,
+    ).toBe(400);
+  });
+
+  it("refuses everyone but a site administrator, before reading anything", async () => {
+    const w = fakeWorld();
+    for (const path of ["/api/admin/repos", "/api/admin/export/accounts"]) {
+      expect((await call(w, "GET", path)).status).toBe(401);
+      for (const who of ["person", "agent", "connector"] as const) {
+        const r = await call(w, "GET", path, {
+          auth: "Bearer " + w.accounts[who].token,
+        });
+        expect([who, r.status]).toEqual([who, 403]);
+      }
+    }
+    expect(w.sent.some((s) => s.to === "directory")).toBe(false);
+    expect(
+      (
+        await call(w, "POST", "/api/admin/repos", {
+          auth: "Bearer " + w.accounts.admin.token,
+        })
+      ).status,
+    ).toBe(405);
+  });
+});
