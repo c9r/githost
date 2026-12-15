@@ -15,6 +15,7 @@ import {
   T0,
   acting,
   eventTypes,
+  queued,
   thrown,
   withCollab,
 } from "./fixtures/collab-world.ts";
@@ -302,23 +303,32 @@ describe("issues: every change can be undone", () => {
       );
       const back = IssuesSql.selectComment(sql, 1001, c.commentId)?.body;
       IssuesOps.deleteComment(access, owner, c.commentId, T0 + 4);
-      const early = IssuesOps.purgeTombstones(access, T0 + 5);
+      const armed = queued(access);
+      const early = IssuesOps.sweep(access, T0 + 5);
       const kept = IssuesSql.selectCommentRow(sql, c.commentId) !== undefined;
-      IssuesOps.purgeTombstones(access, T0 + 5 + RESTORE_WINDOW_MS);
+      const late = IssuesOps.sweep(access, T0 + 5 + RESTORE_WINDOW_MS);
       return {
         hidden,
         count,
         back,
+        armed,
         early,
         kept,
+        late,
         gone: IssuesSql.selectCommentRow(sql, c.commentId),
       };
     });
     expect(out.hidden).toBeUndefined();
     expect(out.count).toBe(0);
     expect(out.back).toBe("oops");
-    expect(out.early).toBe(false);
+    // Three kept versions arm one sweep, due when the first expires.
+    expect(out.armed).toEqual([
+      { type: "issues/sweep", scheduled: T0 + 2 + RESTORE_WINDOW_MS },
+    ]);
+    expect(out.early.next).toBe(T0 + 2 + RESTORE_WINDOW_MS);
     expect(out.kept).toBe(true);
+    expect(out.late.bytes).toBeGreaterThan(0);
+    expect(out.late.next).toBeNull();
     expect(out.gone).toBeUndefined();
   });
 

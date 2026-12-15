@@ -4,11 +4,13 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/issues/0001-issues.sql";
+import migration0002 from "../../migrations/issues/0002-sweep.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 
 const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 1, name: "issues", sql: migration0001 },
+  { aspect: "issues", version: 2, name: "sweep", sql: migration0002 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -1382,6 +1384,39 @@ function selectEvents(
   };
 }
 
+// ---- the retention sweep's mark ----
+
+/** Set the sweep's mark to `due` if it's unset; whether it was (the caller then enqueues issues/sweep). */
+function armSweep(sql: SqlStorage, due: number): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE issues_sweep SET due = ? WHERE one = 1 AND due IS NULL RETURNING due",
+        due,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** Set the mark to the next due time, or clear it (null). */
+function setSweepDue(sql: SqlStorage, due: number | null): void {
+  sql
+    .exec("UPDATE issues_sweep SET due = ? WHERE one = 1 RETURNING due", due)
+    .toArray();
+}
+
+/**
+ * When the next kept version expires, or null. Every tombstone has a version of the same time, so
+ * this is when the next tombstone is due too.
+ */
+function selectNextSweepDue(sql: SqlStorage): number | null {
+  return sql
+    .exec<{ due: number | null }>(
+      "SELECT MIN(kept_until) AS due FROM issues_versions",
+    )
+    .one().due;
+}
+
 export type {
   IssueRow,
   IssueInsert as Insert,
@@ -1393,6 +1428,9 @@ export type {
 };
 export {
   issuesMigrations as migrations,
+  armSweep,
+  setSweepDue,
+  selectNextSweepDue,
   VERSIONS_TABLE,
   decodeCursor,
   allocateNumber,

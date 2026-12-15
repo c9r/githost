@@ -9,7 +9,10 @@ import {
   readVersion,
   recordVersion,
   RESTORE_WINDOW_MS,
+  sweepVersions,
 } from "@githost/lib/versions";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Events from "../events/events.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
@@ -21,8 +24,8 @@ import * as PullsSql from "./pulls-sql.ts";
 
 /** Open pulls one branch may head (one per base): a push to it moves each, all in that push. */
 const MAX_TRACKING = 100;
-/** Tombstones purged per alarm step. */
-const PURGE_PAGE = 100;
+/** Rows a sweep step purges per table: a bounded page. */
+const SWEEP_PAGE = 100;
 /** Comments a thread read returns. */
 const THREAD_COMMENTS = 100;
 
@@ -89,6 +92,14 @@ function keep(
     reason,
     at: now,
   });
+  // A kept version (and the tombstone beside it) is due at the window's end: arm the sweep.
+  const due = now + RESTORE_WINDOW_MS;
+  if (PullsSql.armSweep(access.context.sql, due))
+    QueueSql.enqueue(
+      access.context.sql,
+      { type: "pulls/sweep" },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
+    );
 }
 
 /** A timeline event on the pull's issue part, and its Repo event. */
@@ -1624,19 +1635,44 @@ function restoreVersion(
   });
 }
 
-/** One bounded step of the retention alarm: purge review comments past the window. More due? */
-function purgeTombstones(access: Repo.ContextAccess, now: number): boolean {
+/** What one sweep step did: the bytes it freed (off the payer's usage), and when it runs next. */
+interface SweepStep {
+  readonly bytes: number;
+  readonly next: number | null;
+}
+
+/**
+ * pulls/sweep's work: one bounded step of retention, in one transaction. It purges a page of the
+ * tombstones and a page of the versions past the restore window, then sets the sweep's mark to when
+ * it's next due (now, if a page was full) and enqueues itself for then, or clears the mark.
+ */
+function sweep(access: Repo.ContextAccess, now: number): SweepStep {
   const { context } = access;
-  return context.storage.transactionSync(() =>
-    PullsSql.purgeReviewComments(
+  const before = now - RESTORE_WINDOW_MS;
+  return context.storage.transactionSync(() => {
+    const tombstones = PullsSql.purgeReviewComments(
       context.sql,
-      now - RESTORE_WINDOW_MS,
-      PURGE_PAGE,
-    ),
-  );
+      before,
+      SWEEP_PAGE,
+    );
+    const swept = sweepVersions(context.sql, PullsSql.VERSIONS_TABLE, now, {
+      page: SWEEP_PAGE,
+    });
+    const next =
+      tombstones || swept.more ? now : PullsSql.selectNextSweepDue(context.sql);
+    PullsSql.setSweepDue(context.sql, next);
+    if (next !== null)
+      QueueSql.enqueue(
+        context.sql,
+        { type: "pulls/sweep" },
+        { priority: Queue.PRIORITY_BACKGROUND, scheduled: next },
+      );
+    return { bytes: swept.bytes, next };
+  });
 }
 
 export type {
+  SweepStep,
   PullOpen as Open,
   PullEdit as Edit,
   HeadMove,
@@ -1667,5 +1703,5 @@ export {
   resolveThread,
   threads,
   restoreVersion,
-  purgeTombstones,
+  sweep,
 };

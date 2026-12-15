@@ -11,6 +11,7 @@ import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/pulls/0001-pulls.sql";
+import migration0002 from "../../migrations/pulls/0002-sweep.sql";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -18,6 +19,7 @@ import type * as Pulls from "./pulls.ts";
 
 const pullsMigrations: readonly Migration[] = [
   { aspect: "pulls", version: 1, name: "pulls", sql: migration0001 },
+  { aspect: "pulls", version: 2, name: "sweep", sql: migration0002 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -1454,6 +1456,39 @@ function deleteOutgoing(
     .toArray();
 }
 
+// ---- the retention sweep's mark ----
+
+/** Set the sweep's mark to `due` if it's unset; whether it was (the caller then enqueues pulls/sweep). */
+function armSweep(sql: SqlStorage, due: number): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE pulls_sweep SET due = ? WHERE one = 1 AND due IS NULL RETURNING due",
+        due,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** Set the mark to the next due time, or clear it (null). */
+function setSweepDue(sql: SqlStorage, due: number | null): void {
+  sql
+    .exec("UPDATE pulls_sweep SET due = ? WHERE one = 1 RETURNING due", due)
+    .toArray();
+}
+
+/**
+ * When the next kept version expires, or null. Every tombstone has a version of the same time, so
+ * this is when the next tombstone is due too.
+ */
+function selectNextSweepDue(sql: SqlStorage): number | null {
+  return sql
+    .exec<{ due: number | null }>(
+      "SELECT MIN(kept_until) AS due FROM pulls_versions",
+    )
+    .one().due;
+}
+
 export type {
   PullRow,
   ReviewRow,
@@ -1468,6 +1503,9 @@ export type {
 };
 export {
   pullsMigrations as migrations,
+  armSweep,
+  setSweepDue,
+  selectNextSweepDue,
   VERSIONS_TABLE,
   nextId,
   insertPull as insert,
