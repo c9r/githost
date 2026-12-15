@@ -21,6 +21,7 @@ import {
 } from "../src/watches/watches-glob.ts";
 import * as WatchesOps from "../src/watches/watches-ops.ts";
 import * as WatchesSql from "../src/watches/watches-sql.ts";
+import { changedOf } from "../src/git/git-service.ts";
 import {
   AGENT,
   OTHER,
@@ -684,6 +685,47 @@ describe("watches: ringing", () => {
       expect(rings(access, PERSON)[0]?.subject.title).toBe(
         "plans/q1.md and 1 more changed on main",
       );
+    });
+  });
+});
+
+describe("watches: what a push says changed", () => {
+  it("counts 200 or more set-back paths as truncated: the engine stops listing them there", () => {
+    const tip = (n: number) => ({
+      ref: MAIN,
+      paths: ["a.ts"],
+      reverted: Array.from({ length: n }, (_, i) => "r/" + String(i)),
+      truncated: false,
+    });
+    expect(changedOf(tip(199))?.truncated).toBe(false);
+    expect(changedOf(tip(200))?.truncated).toBe(true);
+  });
+
+  it("keeps at most CHANGED_MAX blob ids with the paths of a pending update", async () => {
+    await withCollab(async (access) => {
+      WatchesOps.put(
+        access,
+        reader(PERSON),
+        "w",
+        { ref: null, paths: ["**"] },
+        T0,
+      );
+      const n = Watches.CHANGED_MAX + 5;
+      push(access, OTHER, MAIN, A, B, {
+        paths: Array.from({ length: n }, (_, i) => "f/" + String(i)),
+        oids: Array.from({ length: n }, (): readonly [string, string] => [
+          B,
+          C,
+        ]),
+        truncated: false,
+      });
+      const row = access.context.sql
+        .exec<{ paths: string; oids: string }>(
+          "SELECT paths, oids FROM watch_pending",
+        )
+        .one();
+      expect(JSON.parse(row.paths)).toHaveLength(Watches.CHANGED_MAX);
+      expect(JSON.parse(row.oids)).toHaveLength(Watches.CHANGED_MAX);
     });
   });
 });
