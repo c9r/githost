@@ -1,0 +1,369 @@
+// git's request handling against a fake repo (answering repo's fixtures) and a fake auth: who's
+// asked for credentials, what's charged to an IP, and grant-stale's one retry.
+import { describe, expect, it } from "vitest";
+import type { Fetcher } from "@cloudflare/workers-types";
+import type {
+  FetchHead,
+  GitAccess,
+  PacksClient,
+  ReceiveHead,
+  RefsRequest,
+  RefsResult,
+  Refused,
+} from "@githost/repo/packs";
+import refsReceiveV0 from "@githost/repo/fixtures/packs/refs-receive-v0.json" with { type: "json" };
+import {
+  basicCredential,
+  gitRoute,
+  type GitDeps,
+  MAX_REPLAY,
+  serveGit,
+  type Verified,
+} from "../src/serve.ts";
+import { pkt } from "../src/wire/wire.ts";
+
+const enc = new TextEncoder();
+
+/** The binding git hands the packs client; the fake client never calls it. */
+const NO_FETCHER: Fetcher = {
+  fetch: () =>
+    Promise.reject(new Error("the fake packs client calls no binding")),
+  connect: () => {
+    throw new Error("no sockets here");
+  },
+};
+const OK_REFS: RefsResult = refsReceiveV0.response;
+const STALE: Refused = { refused: "grant-stale", message: "grant changed" };
+
+function basic(user: string, pass: string): string {
+  return `Basic ${btoa(`${user}:${pass}`)}`;
+}
+
+function ndjson(lines: readonly unknown[]): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(c) {
+      for (const l of lines) c.enqueue(enc.encode(`${JSON.stringify(l)}\n`));
+      c.close();
+    },
+  });
+}
+
+/** A fake world: what auth says per credential, what repo answers per call, and what each was asked. */
+function world(o: {
+  verify?: (credential: string, n: number) => Verified;
+  refs?: (claim: string, n: number) => RefsResult | Refused;
+  receive?: (
+    claim: string,
+    head: ReceiveHead,
+    pack: ReadableStream<Uint8Array> | null,
+    n: number,
+  ) => Promise<ReadableStream<Uint8Array>>;
+  admit?: boolean;
+}) {
+  const asked = {
+    verify: [] as string[],
+    ip: 0,
+    claims: [] as string[],
+    refs: [] as RefsRequest[],
+    fetch: [] as FetchHead[],
+    receive: [] as ReceiveHead[],
+  };
+  const seals = new Map<string, string>();
+  const packs: PacksClient = {
+    async refs(a: GitAccess, req: RefsRequest) {
+      asked.refs.push(req);
+      return (o.refs ?? (() => OK_REFS))(a.claim, asked.refs.length);
+    },
+    async fetch(_a: GitAccess, head: FetchHead) {
+      asked.fetch.push(head);
+      return ndjson([{ error: "not in this test" }]);
+    },
+    async receive(
+      a: GitAccess,
+      head: ReceiveHead,
+      pack: ReadableStream<Uint8Array> | null,
+    ) {
+      asked.receive.push(head);
+      return (
+        o.receive ??
+        (async () => ndjson([{ report: { unpack: "ok", refs: [] } }]))
+      )(a.claim, head, pack, asked.receive.length);
+    },
+  };
+  const deps: GitDeps = {
+    repo: NO_FETCHER,
+    packs,
+    async verify(credential) {
+      asked.verify.push(credential);
+      return (
+        o.verify ??
+        (() => ({
+          seal: `seal-${asked.verify.length}`,
+          exp: Date.now() + 60_000,
+        }))
+      )(credential, asked.verify.length);
+    },
+    async claim(purpose, seal) {
+      const c = `${purpose}:${seal ?? "anonymous"}`;
+      asked.claims.push(c);
+      return c;
+    },
+    async admitAnonymous() {
+      asked.ip++;
+      return o.admit ?? true;
+    },
+    async cachedSeal(c) {
+      return seals.get(c);
+    },
+    async cacheSeal(c, s) {
+      seals.set(c, s);
+    },
+    async dropSeal(c) {
+      seals.delete(c);
+    },
+  };
+  return { deps, asked };
+}
+
+const URL_REFS =
+  "https://githost.ai/acme/widgets.git/info/refs?service=git-upload-pack";
+const URL_PUSH_REFS =
+  "https://githost.ai/acme/widgets.git/info/refs?service=git-receive-pack";
+
+describe("routes and credentials", () => {
+  it("reads both repository forms, the acceptance org's `/<name>.git` included", () => {
+    expect(gitRoute(new URL("https://h/acme/widgets.git/info/refs"))).toEqual({
+      repo: { owner: "acme", name: "widgets" },
+      rest: "info/refs",
+    });
+    expect(gitRoute(new URL("https://h/demo.git/git-upload-pack"))).toEqual({
+      repo: { owner: "acceptance", name: "demo" },
+      rest: "git-upload-pack",
+    });
+    expect(gitRoute(new URL("https://h/acme/widgets/pulls"))).toBeNull();
+  });
+
+  it("takes the Basic password, or the username alone", () => {
+    const r = (h: string) =>
+      new Request("https://h/", { headers: { authorization: h } });
+    expect(basicCredential(r(basic("x-access-token", "ghp_abc")))).toBe(
+      "ghp_abc",
+    );
+    expect(basicCredential(r(`Basic ${btoa("ghp_abc")}`))).toBe("ghp_abc");
+    expect(basicCredential(r("Bearer ghp_abc"))).toBeNull();
+    expect(basicCredential(r(basic("", "")))).toBeNull();
+  });
+});
+
+describe("who's asked for credentials", () => {
+  it("a signed-out clone of a repository repo refuses for auth gets git's challenge", async () => {
+    const { deps, asked } = world({
+      refs: () => ({ refused: "auth", message: "authentication required" }),
+    });
+    const res = await serveGit(new Request(URL_REFS), deps, "r");
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toMatch(
+      /^Basic realm="githost"/,
+    );
+    expect(asked.claims).toEqual(["fetch:anonymous"]);
+  });
+
+  it("a signed-out push is challenged before repo is asked", async () => {
+    const { deps, asked } = world({});
+    const res = await serveGit(new Request(URL_PUSH_REFS), deps, "r");
+    expect(res.status).toBe(401);
+    expect(asked.refs).toEqual([]);
+  });
+
+  it("not-found is 404 to a signed-in caller, and forbidden is 403 with repo's words", async () => {
+    const nf = world({ refs: () => ({ refused: "not-found", message: "no" }) });
+    const res = await serveGit(
+      new Request(URL_REFS, {
+        headers: { authorization: basic("u", "ghp_x") },
+      }),
+      nf.deps,
+      "r",
+    );
+    expect(res.status).toBe(404);
+    const fb = world({
+      refs: () => ({
+        refused: "forbidden",
+        message: "forbidden: read-only access",
+      }),
+    });
+    const res2 = await serveGit(
+      new Request(URL_PUSH_REFS, {
+        headers: { authorization: basic("u", "ghp_x") },
+      }),
+      fb.deps,
+      "r",
+    );
+    expect(res2.status).toBe(403);
+    expect(await res2.text()).toBe("forbidden: read-only access\n");
+  });
+
+  it("serves the advertisement on the seal auth gave", async () => {
+    const { deps, asked } = world({});
+    const res = await serveGit(
+      new Request(URL_PUSH_REFS, {
+        headers: { authorization: basic("u", "ghp_x") },
+      }),
+      deps,
+      "r",
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe(
+      "application/x-git-receive-pack-advertisement",
+    );
+    expect(asked.claims).toEqual(["push:seal-1"]);
+  });
+});
+
+describe("shedding (platform-lead: only a credential that verifies earns its own bucket)", () => {
+  it("a fresh random password per request is charged to the IP every time, and shed there", async () => {
+    const { deps, asked } = world({
+      verify: () => ({ refused: "credential" }),
+    });
+    for (let i = 0; i < 3; i++) {
+      const res = await serveGit(
+        new Request(URL_REFS, {
+          headers: { authorization: basic("u", `random-${i}`) },
+        }),
+        deps,
+        "r",
+      );
+      expect(res.status).toBe(401);
+    }
+    expect(asked.ip).toBe(3);
+    const shed = world({ admit: false });
+    const res = await serveGit(
+      new Request(URL_REFS, {
+        headers: { authorization: basic("u", "random") },
+      }),
+      shed.deps,
+      "r",
+    );
+    expect(res.status).toBe(429);
+    expect(shed.asked.verify).toEqual([]);
+  });
+
+  it("a credential that verified isn't charged to the IP again, nor verified again", async () => {
+    const { deps, asked } = world({});
+    for (let i = 0; i < 3; i++)
+      await serveGit(
+        new Request(URL_REFS, {
+          headers: { authorization: basic("u", "ghp_x") },
+        }),
+        deps,
+        "r",
+      );
+    expect(asked.verify).toEqual(["ghp_x"]);
+    expect(asked.ip).toBe(1);
+  });
+});
+
+describe("grant-stale: one retry with a fresh seal, never more", () => {
+  const req = () =>
+    new Request(URL_REFS, {
+      headers: { authorization: basic("u", "gha_agent") },
+    });
+
+  it("retries once and serves", async () => {
+    const { deps, asked } = world({
+      refs: (_c, n) => (n === 1 ? STALE : OK_REFS),
+    });
+    const res = await serveGit(req(), deps, "r");
+    expect(res.status).toBe(200);
+    expect(asked.verify).toEqual(["gha_agent", "gha_agent"]);
+    expect(asked.claims).toEqual(["fetch:seal-1", "fetch:seal-2"]);
+  });
+
+  it("a second grant-stale is a challenge, with no third call", async () => {
+    const { deps, asked } = world({ refs: () => STALE });
+    const res = await serveGit(req(), deps, "r");
+    expect(res.status).toBe(401);
+    expect(asked.refs).toHaveLength(2);
+  });
+
+  it("a stopped agent: auth refuses the fresh seal, a challenge, and repo isn't asked again", async () => {
+    const { deps, asked } = world({
+      refs: () => STALE,
+      verify: (_c, n) =>
+        n === 1
+          ? { seal: "seal-1", exp: Date.now() + 60_000 }
+          : { refused: "credential" },
+    });
+    const res = await serveGit(req(), deps, "r");
+    expect(res.status).toBe(401);
+    expect(asked.refs).toHaveLength(1);
+  });
+
+  const old = "1".repeat(40);
+  const neu = "2".repeat(40);
+  function pushRequest(pack: Uint8Array): Request {
+    return new Request("https://githost.ai/acme/widgets.git/git-receive-pack", {
+      method: "POST",
+      headers: { authorization: basic("u", "gha_agent") },
+      body: new Uint8Array([
+        ...pkt(`${old} ${neu} refs/heads/main\0report-status side-band-64k\n`),
+        ...enc.encode("0000"),
+        ...pack,
+      ]),
+    });
+  }
+
+  /** repo reads `n` bytes of the pack, then answers grant-stale the first time; the second, it reads it all. */
+  function staleAfter(n: number, got: Uint8Array[]) {
+    return async (
+      _c: string,
+      _h: ReceiveHead,
+      pack: ReadableStream<Uint8Array> | null,
+      call: number,
+    ) => {
+      if (pack === null) throw new Error("a push with a pack");
+      const reader = pack.getReader();
+      const chunks: Uint8Array[] = [];
+      let read = 0;
+      for (;;) {
+        if (call === 1 && read >= n) break;
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        read += value.length;
+      }
+      const bytes = new Uint8Array(read);
+      chunks.reduce((at, c) => (bytes.set(c, at), at + c.length), 0);
+      if (call === 1) return ndjson([STALE]);
+      got.push(bytes);
+      return ndjson([
+        {
+          report: {
+            unpack: "ok",
+            refs: [{ ref: "refs/heads/main", ok: true }],
+          },
+        },
+      ]);
+    };
+  }
+
+  it("a push refused before repo read past the replay bound is sent again, whole", async () => {
+    const pack = enc.encode("PACK" + "x".repeat(5000));
+    const got: Uint8Array[] = [];
+    const { deps, asked } = world({ receive: staleAfter(100, got) });
+    const res = await serveGit(pushRequest(pack), deps, "r");
+    expect(res.status).toBe(200);
+    await res.arrayBuffer();
+    expect(asked.receive).toHaveLength(2);
+    expect(got[0]).toEqual(pack);
+  });
+
+  it("a push refused after repo read past the bound is challenged, not resent", async () => {
+    const pack = new Uint8Array(MAX_REPLAY + 200_000).fill(0x61);
+    const { deps, asked } = world({
+      receive: staleAfter(MAX_REPLAY + 100_000, []),
+    });
+    const res = await serveGit(pushRequest(pack), deps, "r");
+    expect(res.status).toBe(401);
+    expect(asked.receive).toHaveLength(1);
+  });
+});

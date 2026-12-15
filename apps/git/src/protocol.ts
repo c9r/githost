@@ -476,6 +476,32 @@ export class Framed {
     }
   }
 
+  /** The next NDJSON line, checked by `is`, left unread: the next `line` returns it again. */
+  async peekLine<T>(is: (v: unknown) => v is T): Promise<T | null> {
+    for (;;) {
+      const nl = this.buf.indexOf(0x0a);
+      if (nl >= 0) {
+        const text = decoder.decode(this.buf.subarray(0, nl + 1)).trim();
+        if (text === "") {
+          this.take(nl + 1);
+          continue;
+        }
+        const v: unknown = JSON.parse(text);
+        if (!is(v))
+          throw new Error(
+            `repo answered an unexpected line: ${text.slice(0, 200)}`,
+          );
+        return v;
+      }
+      if (this.buf.length > MAX_LINE)
+        throw new Error(`repo answered a line over ${MAX_LINE} bytes`);
+      if (!(await this.more())) {
+        if (this.buf.length === 0) return null;
+        throw new Error("repo's answer ended inside a line");
+      }
+    }
+  }
+
   /** Exactly `n` bytes. */
   async bytes(n: number): Promise<Uint8Array> {
     while (this.buf.length < n)
@@ -562,7 +588,8 @@ function isRefused(v: Json): boolean {
   return (
     (v.refused === "auth" ||
       v.refused === "not-found" ||
-      v.refused === "forbidden") &&
+      v.refused === "forbidden" ||
+      v.refused === "grant-stale") &&
     typeof v.message === "string"
   );
 }

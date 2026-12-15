@@ -74,6 +74,10 @@ function pkts(b: Uint8Array, bands = false): string[] {
   return out;
 }
 
+function fail(what: string): never {
+  throw new Error(`fixture: ${what}`);
+}
+
 const PACK = enc.encode("PACK....pretend pack bytes....trailer");
 
 function raw(name: string): Uint8Array {
@@ -255,7 +259,8 @@ describe("fetch", () => {
 });
 
 describe("receive", () => {
-  const [cmd] = receiveOk.request.head.commands;
+  const cmd =
+    receiveOk.request.head.commands[0] ?? fail("receive-ok has a command");
 
   function pushBody(
     caps: string,
