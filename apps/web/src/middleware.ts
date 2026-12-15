@@ -1,5 +1,5 @@
 import { defineMiddleware } from "astro:middleware";
-import { BUDGET, Budget } from "../../gateway/src/budget-count";
+import { BUDGET, Budget } from "./lib/budget";
 import { ApiError, api } from "./lib/api";
 import { BOOKMARK_COOKIE, Bookmarks } from "./lib/bookmark";
 import { movedTo } from "./lib/docs/sections";

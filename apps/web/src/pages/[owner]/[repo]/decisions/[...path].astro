@@ -25,14 +25,14 @@ import { ApiError } from "../../../../lib/api";
 import { blobPath, commitPath, repoParam, short } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 import { decisionPath, projectsPath, recordPath, type DecisionPage } from "../../../../lib/record";
-import { withDecided, withFeedback, withFor } from "../../../../../../gateway/src/repo/front-matter";
+import { withDecided, withFeedback, withFor } from "../../../../lib/record-text/front-matter";
 // The file with its answer, undefined when it isn't a decision file, or UNLISTED when the file
 // (newer than the index) doesn't list the answer.
 const UNLISTED = Symbol("unlisted");
 const decidedText = (r: ReturnType<typeof withDecided>) =>
   "text" in r ? r.text : r.refused === "not an option" ? UNLISTED : undefined;
 import { personOf } from "../../../../lib/people";
-import { consequence, decisionHtml, decisionText } from "../../../../../../gateway/src/repo/decision-text";
+import { consequence, decisionHtml, decisionText } from "../../../../lib/record-text/decision-text";
 
 const name = repoParam(Astro.params);
 const path = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
