@@ -4,7 +4,7 @@
 import AuthSheet from "../../components/AuthSheet.astro";
 import Button from "../../components/Button.astro";
 import Flash from "../../components/Flash.astro";
-import { shownAs } from "../../lib/signin";
+import { JOIN_ERRORS, shownAs } from "../../lib/signin";
 import type { SignInInfo } from "../../lib/api";
 
 const q = Astro.url.searchParams;
@@ -13,13 +13,8 @@ const claim = q.get("claim") === "1";
 const info: SignInInfo = await Astro.locals.api.signInInfo().catch(() => ({ providers: [], claim: false }));
 const via = info.providers.find((p) => p.id === q.get("provider"))?.name ?? "your provider";
 const as = shownAs(q.get("as"));
-const ERRORS: Record<string, string> = {
-  taken: "That username is taken. Choose another.",
-  busy: "Too many sign-ups from here. Wait a minute, then send this form again.",
-  invalid: "Usernames are 1 to 39 letters, digits, dots, hyphens or underscores, starting with a letter or digit, and some words are reserved.",
-};
 const instance = info.name || "githost";
-const error = ERRORS[q.get("error") ?? ""] ?? null;
+const error = JOIN_ERRORS[q.get("error") ?? ""] ?? null;
 ---
 <AuthSheet title={claim ? "Set up your administrator account" : `Welcome to ${instance}`} pageTitle="Choose your username">
   <Fragment slot="sub">You signed in with {via}{as ? <> as <strong class="auth-as">{as}</strong></> : null}.</Fragment>

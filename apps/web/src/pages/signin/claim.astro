@@ -10,7 +10,7 @@ import Button from "../../components/Button.astro";
 import Flash from "../../components/Flash.astro";
 import ProviderButton from "../../components/ProviderButton.astro";
 import type { SignInInfo } from "../../lib/api";
-import { errorText } from "../../lib/signin";
+import { CLAIM_ERRORS, errorText } from "../../lib/signin";
 
 const q = Astro.url.searchParams;
 const err = q.get("error");
@@ -21,13 +21,13 @@ try {
   // no gateway: shown as not claimable
 }
 const claimed = err === "claimed" || !info.claim;
-const error = err === "code" ? "That claim link isn't valid. Use the exact link the setup command printed." : err && err !== "claimed" ? errorText(err) : null;
+const error = err && err !== "claimed" ? (CLAIM_ERRORS[err] ?? errorText(err)) : null;
 if (claimed) Astro.response.status = 410;
 ---
 <AuthSheet title="Claim this instance" sub={claimed ? undefined : "Only follow this link if you ran the setup. It works once."}>
   {claimed ? (
     <>
-      <p>This instance already has its administrator, so this link no longer does anything.</p>
+      <p>{CLAIM_ERRORS.claimed}</p>
       <Button href="/signin" size="lg" block>Sign in</Button>
     </>
   ) : (
