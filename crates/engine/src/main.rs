@@ -186,6 +186,14 @@ fn main() {
     }
 }
 
+/// Read what's left of a request's body, so a refusal reaches a client still sending it. A server
+/// that answers before reading the whole body leaves the client writing into a closed connection:
+/// git then reports a broken pipe or "unexpected disconnect" and never reads the refusal (a push
+/// refused after its pack header, say). The body is bounded upstream (the gateway's request cap).
+fn drain(req: &mut tiny_http::Request) {
+    std::io::copy(&mut req.as_reader(), &mut std::io::sink()).ok();
+}
+
 fn respond_json<T: Serialize>(req: tiny_http::Request, status: u16, body: &T) {
     let body = serde_json::to_vec(body).unwrap_or_default();
     let h = tiny_http::Header::from_bytes("content-type", "application/json").unwrap();
@@ -371,7 +379,10 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         let spec = match header(&req, "x-githost-hooks").map(pushhooks::Spec::parse) {
             None => None,
             Some(Ok(s)) => Some(s),
-            Some(Err(e)) => return respond_json(req, 400, &serde_json::json!({"error": e, "capabilities": null})),
+            Some(Err(e)) => {
+                drain(&mut req);
+                return respond_json(req, 400, &serde_json::json!({"error": e, "capabilities": null}));
+            }
         };
         // x-githost-paths: a path-limited writer's scopes (pathgrant.rs), sent only for one. A bad
         // header is the gateway's bug: refused, never ignored (ignoring it would pass the push).
@@ -379,6 +390,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             None => None,
             Some(Ok(s)) => Some(s),
             Some(Err(e)) => {
+                drain(&mut req);
                 return respond_json(req, 400, &serde_json::json!({"error": e, "capabilities": null}));
             }
         };
@@ -427,11 +439,17 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                 }
                 Err(e) => {
                     let caps = e.downcast_ref::<TooManyCommands>().map(|t| t.capabilities.clone());
+                    drain(&mut req);
                     return respond_json(req, 400, &serde_json::json!({"error": e.to_string(), "capabilities": caps}));
                 }
             }
         }
         let res = receive(cfg, &repo, r, req.as_reader());
+        // A refusal can come before the whole pack was read (past the engine's class, an invalid
+        // pack): read the rest, so git gets to read why.
+        if res.is_err() {
+            drain(&mut req);
+        }
         match res {
             Ok(mut r) => {
                 r.commands = commands;
