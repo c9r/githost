@@ -1021,6 +1021,8 @@ function ciAnswer(url: URL): Response | undefined {
   const log = /^\/ci\/jobs\/(\d+)\/log$/.exec(p);
   if (log !== null) {
     const from = Number(url.searchParams.get("from") ?? "0");
+    if (log[1] === "22" && from >= CI_TEST_LOG.length)
+      return json({ type: "range", message: "past the end of the log" }, 416);
     if (log[1] === "22")
       return json({
         text: CI_TEST_LOG,

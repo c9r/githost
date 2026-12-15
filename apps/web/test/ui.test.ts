@@ -952,24 +952,30 @@ void describe("server rendering", () => {
       long,
       /href="[^"]*jobs\/21\?log=34&(amp;)?log_line=3#log-chunk"[^>]*>Show more of the log</,
     );
+    // A later range is the only range its response reads: its lines, the next, and the start.
     const next = await (
       await get("/acceptance/atlas/actions/jobs/21?log=34&log_line=3")
     ).text();
-    assert.match(next, /Compiling part 0</);
+    assert.doesNotMatch(next, /Compiling part (0|1)</);
     assert.match(
       next,
       /id="log-chunk"[\s\S]*id="L3"[\s\S]*Compiling part 2<[\s\S]*Compiling part 3</,
     );
     assert.match(next, /log=68&(amp;)?log_line=5#log-chunk/);
-    assert.doesNotMatch(next, /Earlier parts of the log/);
-    const later = await (
-      await get("/acceptance/atlas/actions/jobs/21?log=68&log_line=5")
-    ).text();
     assert.match(
-      later,
-      /Earlier parts of the log[\s\S]*log=34&(amp;)?log_line=3/,
+      next,
+      /Earlier parts of the log[\s\S]*href="\/acceptance\/atlas\/actions\/jobs\/21#log-h"/,
     );
-    assert.match(later, /id="L5"[\s\S]*Compiling part 4</);
+    // A range that isn't there goes back to the start.
+    const past = await fetch(
+      `${base}/acceptance/atlas/actions/jobs/22?log=9999&log_line=2`,
+      { redirect: "manual", headers: { cookie: `githost_session=${SESSION}` } },
+    );
+    assert.equal(past.status, 302);
+    assert.equal(
+      past.headers.get("location"),
+      "/acceptance/atlas/actions/jobs/22",
+    );
     // A check run that isn't a job's: its commit.
     const check = await fetch(`${base}/acceptance/atlas/runs/30`, {
       redirect: "manual",
