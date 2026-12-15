@@ -17,6 +17,7 @@ import { readPrivateRing } from "@githost/lib/claims-sign";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import type { EngineEnv } from "./cloudflare.ts";
+import * as Uploads from "./uploads.ts";
 import {
   type EngineSecrets,
   engineInbound,
@@ -242,6 +243,70 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     } catch (e) {
       return toHttpErrorResponse(e);
     }
+  }
+
+  /**
+   * EngineEgress started a multipart upload under this repository (uploads.ts): the alarm aborts it
+   * at `until` unless uploadEnded comes first.
+   */
+  async ownUpload(key: string, uploadId: string, until: number): Promise<void> {
+    Uploads.ensureUploads(this.ctx.storage.sql);
+    Uploads.ownUpload(this.ctx.storage.sql, key, uploadId, until);
+    await this.armUploads();
+  }
+
+  /** An upload completed or was aborted: nothing left to abort. */
+  uploadEnded(uploadId: string): void {
+    Uploads.ensureUploads(this.ctx.storage.sql);
+    Uploads.forgetUpload(this.ctx.storage.sql, uploadId);
+  }
+
+  /** How many uploads this repository's Container has open (tests). */
+  ownedUploads(): number {
+    Uploads.ensureUploads(this.ctx.storage.sql);
+    return Uploads.ownedUploads(this.ctx.storage.sql);
+  }
+
+  /**
+   * Abort at most UPLOAD_SWEEP uploads past their deadline at `now`, one R2 call each (one already
+   * gone is forgotten too). → when to come back: at once while more are due, else at the next
+   * deadline, else never. The alarm's turn; tests call it with a later `now`.
+   */
+  async sweepUploads(now: number): Promise<number | undefined> {
+    const sql = this.ctx.storage.sql;
+    Uploads.ensureUploads(sql);
+    const due = Uploads.dueUploads(sql, now, Uploads.UPLOAD_SWEEP);
+    for (const u of due) {
+      try {
+        await this.env.packs.resumeMultipartUpload(u.key, u.upload_id).abort();
+      } catch (e) {
+        // Completed or aborted meanwhile, or unknown to R2: nothing left to abort.
+        console.log(`uploads: ${u.key} (${u.upload_id}): ${String(e)}`);
+      }
+      Uploads.forgetUpload(sql, u.upload_id);
+    }
+    if (due.length > 0)
+      console.log(
+        `uploads: ${String(due.length)} abandoned multipart uploads aborted`,
+      );
+    if (due.length === Uploads.UPLOAD_SWEEP) return now;
+    return Uploads.nextUploadDue(sql);
+  }
+
+  /** The Domain's only alarm: the uploads' sweep. */
+  override async alarm(): Promise<void> {
+    const next = await this.sweepUploads(Date.now());
+    if (next !== undefined)
+      await this.ctx.storage.setAlarm(Math.max(next, Date.now()));
+  }
+
+  /** The alarm at the earliest open deadline, unless one is already set sooner. */
+  private async armUploads(): Promise<void> {
+    const next = Uploads.nextUploadDue(this.ctx.storage.sql);
+    if (next === undefined) return;
+    const at = Math.max(next, Date.now());
+    const set = await this.ctx.storage.getAlarm();
+    if (set === null || set > at) await this.ctx.storage.setAlarm(at);
   }
 
   private async route(req: Request): Promise<Response> {
