@@ -220,7 +220,10 @@ export default function Transcript(p: Props) {
   const [complete, setComplete] = useState(p.complete);
   const [hydrated, setHydrated] = useState(false);
   const [away, setAway] = useState(false);
-  const [paused, setPaused] = useState(false);
+  /** Why the tail stopped before the session did: failing polls, signed out, or the session gone. */
+  const [paused, setPaused] = useState<
+    "failing" | "signed-out" | "gone" | null
+  >(null);
   const rest = useRef(first.current.rest);
   const line = useRef(first.current.next);
   const next = useRef<number | null>(p.next);
@@ -275,18 +278,26 @@ export default function Transcript(p: Props) {
       // A tool's answer fills its row in place: a new array so the rows render again.
       setRows((prev) => [...prev, ...got.rows]);
     };
+    // Polls in a row that failed; one poll makes several requests and fails once.
     let failures = 0;
+    let failed = false;
+    /** A refusal no retry changes stops the tail at once, and says why. */
+    const refused = (res: Response): boolean => {
+      if (res.status !== 401 && res.status !== 404) return false;
+      stop = true;
+      setPaused(res.status === 401 ? "signed-out" : "gone");
+      return true;
+    };
     const read = async (offset: number) => {
       const res = await fetch(`${p.api}&from=${offset}`, {
         credentials: "same-origin",
         headers: { accept: "application/json" },
       });
       if (!res.ok) {
-        failures++;
+        if (!refused(res)) failed = true;
         return false;
       }
       const pg = (await res.json()) as TranscriptChunk;
-      failures = 0;
       if (pg.text !== "") add(pg.text);
       bytes.current = pg.end;
       next.current = pg.next;
@@ -294,6 +305,7 @@ export default function Transcript(p: Props) {
       return pg;
     };
     const poll = async () => {
+      failed = false;
       try {
         // Catch up a page at a time, then ask from the end for what's new.
         while (!stop && next.current !== null)
@@ -326,7 +338,7 @@ export default function Transcript(p: Props) {
                 const fresh = now.filter((a) => !have.has(a.key));
                 return fresh.length === 0 ? prev : [...prev, ...fresh];
               });
-            } else failures++;
+            } else if (!refused(sr)) failed = true;
           }
         }
         if (ended && next.current === null) {
@@ -336,12 +348,13 @@ export default function Transcript(p: Props) {
         }
       } catch {
         // Offline for a moment: try again, a little later each time.
-        failures++;
+        failed = true;
       }
+      failures = failed ? failures + 1 : 0;
       if (failures >= PAUSE_AFTER) {
         // Said, not retried forever: a reload follows it again.
         stop = true;
-        setPaused(true);
+        setPaused("failing");
       }
       if (!stop)
         timer = setTimeout(
@@ -391,11 +404,15 @@ export default function Transcript(p: Props) {
           ? "The session has ended. Its transcript is complete."
           : "The session has ended."
         : "Transcript complete."
-      : paused
-        ? "Paused: the transcript couldn't be reached. Reload to follow it again."
-        : hydrated
-          ? (STATE_WORDS[state] ?? STATE_WORDS.running)
-          : "Still going. Reload for more of its transcript.";
+      : paused === "signed-out"
+        ? "Paused: you're signed out. Sign in again to follow it."
+        : paused === "gone"
+          ? "Paused: this session can't be read any more."
+          : paused === "failing"
+            ? "Paused: the transcript couldn't be reached. Reload to follow it again."
+            : hydrated
+              ? (STATE_WORDS[state] ?? STATE_WORDS.running)
+              : "Still going. Reload for more of its transcript.";
   let last = -1;
   return (
     <div className="tx" ref={root}>

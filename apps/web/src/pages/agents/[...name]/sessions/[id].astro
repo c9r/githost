@@ -37,8 +37,8 @@ const s = read.session;
 const owner = read.agent.owner;
 const runner = read.runners.find((r) => r.id === s.runner)?.name ?? null;
 const isLive = s.state !== "ended";
-// An agent has one live session: a live one is its current one.
-const isCurrent = isLive;
+// Its current session: live, and not renewed by another (a renewed one may still be stopping).
+const isCurrent = isLive && read.renewedBy === null;
 // The agent's budget is the agent's: it shows on its live session only.
 const budget = read.budget;
 const state = shownState(s, budget);
@@ -74,7 +74,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
             {s.state !== "stopping" && <Button variant="outline-danger" href={sessionsPath(name, { confirm: "stop" })}>Stop…</Button>}
           </Fragment>
         )}
-        <Fragment slot="description"><a href={agentPath(name)}>{name}</a>'s session on {runner ?? <span class="mono">{s.runner.slice(0, 8)}</span>}</Fragment>
+        <Fragment slot="description"><a href={agentPath(name)}>{name.slice(name.indexOf("/") + 1)}</a>'s session on {runner ?? <span class="mono">{s.runner.slice(0, 8)}</span>}</Fragment>
       </PageHeader>
       {state === "unheard" && (
         <Flash variant="danger" title="Unreachable.">

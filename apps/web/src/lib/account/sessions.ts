@@ -2,6 +2,7 @@
 // seal: the agent pages (/agents/<name>, its sessions) and their live tail (/-/read/transcript).
 // auth decides who may read: the agent's owner and those it grants; anyone else gets its 404.
 import type * as Budget from "@githost/auth/budget";
+import * as AgentsClient from "@githost/auth/agents-client";
 import * as BudgetClient from "@githost/auth/budget-client";
 import type * as Session from "@githost/auth/session";
 import * as SessionClient from "@githost/auth/session-client";
@@ -66,6 +67,13 @@ export interface TranscriptChunk {
   readonly end: number;
 }
 
+/**
+ * How many of the agent's latest events a session page asks its home for: the most a read gives,
+ * since only the kinds a page shows are kept, and of those the session's own (main asked for 50
+ * shown ones).
+ */
+const ACTS_ASKED = 100;
+
 const bytesOf = (text: string): number => new TextEncoder().encode(text).length;
 
 /** Transcript `session`'s page from byte `from`, on agent `id`'s Account. */
@@ -84,12 +92,27 @@ export async function transcriptPage(
       { from },
     );
   });
+  // auth cuts a page at a character; a chunk ends at a line, so its next one starts a whole line
+  // (the lines past the last newline come again with it). A page with no newline at all stays whole.
+  const cut = page.next === null ? -1 : page.text.lastIndexOf("\n");
+  if (page.next !== null && cut >= 0) {
+    const dropped = page.text.slice(cut + 1);
+    const next = page.next - bytesOf(dropped);
+    return {
+      from: page.from,
+      text: page.text.slice(0, cut + 1),
+      next,
+      final: page.final,
+      end: next,
+    };
+  }
   return {
     from: page.from,
     text: page.text,
     next: page.next,
     final: page.final,
-    end: page.from + bytesOf(page.text),
+    // Where auth says the next page starts, else what this one holds.
+    end: page.next ?? page.from + bytesOf(page.text),
   };
 }
 
@@ -114,6 +137,12 @@ const onAccount = <T>(
     s.budget.spend(why);
     return f(await accountAccess(s, on));
   });
+
+/** The agent's chain, creator first up to its person, from auth's tree: who may read its home's copy. */
+const chainOf = (s: Services, ref: { accountId: number }): Promise<number[]> =>
+  onAccount(s, "auth tree", (a) => AgentsClient.getTree(a, ref)).then((t) => [
+    ...t.chain,
+  ]);
 
 /** `p`, or undefined for auth's 404 (a session the agent doesn't have). */
 const unlessGone = <T>(p: Promise<T>): Promise<T | undefined> =>
@@ -218,8 +247,8 @@ export interface SessionPage {
  * Agent `login`'s session `id` with what its page shows, its transcript from byte `from`. 404
  * (HttpError) for an agent or session the viewer can't see.
  *
- * Bounds, in subrequests: directory 1, the session 1, the two it follows 2 at most, its budget 1,
- * the transcript 1, names 1, runners 1, the agent's activity 4: 12 at most.
+ * Bounds, in subrequests: directory 1, the session and its tree 2, the two it follows 2 at most,
+ * its budget 1, the transcript 1, names 1, runners 1, the agent's activity 4: 13 at most.
  */
 export async function sessionPage(
   s: Services,
@@ -229,9 +258,12 @@ export async function sessionPage(
 ): Promise<SessionPage> {
   const agent = await agentNamed(s, login);
   const ref = { accountId: agent.id };
-  const d = await onAccount(s, "auth session by id", (a) =>
-    SessionClient.getSessionById(a, ref, id),
-  );
+  const [d, chain] = await Promise.all([
+    onAccount(s, "auth session by id", (a) =>
+      SessionClient.getSessionById(a, ref, id),
+    ),
+    chainOf(s, ref),
+  ]);
   const byId = (other: string | null) =>
     other === null
       ? Promise.resolve(undefined)
@@ -240,7 +272,8 @@ export async function sessionPage(
             SessionClient.getSessionById(a, ref, other),
           ),
         );
-  const live = d.state !== "ended";
+  // Its budget is the agent's, shown on its current session: live and not renewed.
+  const live = d.state !== "ended" && d.renewedBy === null;
   const [older, resumed, budget, transcript, runners, feed] = await Promise.all(
     [
       byId(d.renews),
@@ -259,7 +292,7 @@ export async function sessionPage(
         },
       ),
       // Its acts, wherever it acted, in repositories the viewer reads.
-      agentActivity(s, agent, null, 50),
+      agentActivity(s, agent, chain, null, ACTS_ASKED),
     ],
   );
   const followed = d.resumes === d.renews ? older : resumed;
@@ -315,7 +348,8 @@ export interface SessionTick {
 /**
  * Agent `login`'s session `id`'s state now, and the agent's latest acts (30).
  *
- * Bounds, in subrequests: directory 1, the session 1, its budget 1, the agent's activity 4.
+ * Bounds, in subrequests: directory 1, its tree 1, the session 1, its budget 1, the agent's
+ * activity 4: 8.
  */
 export async function sessionTick(
   s: Services,
@@ -324,6 +358,7 @@ export async function sessionTick(
 ): Promise<SessionTick> {
   const agent = await agentNamed(s, login);
   const ref = { accountId: agent.id };
+  const chain = await chainOf(s, ref);
   const [d, budget, feed] = await Promise.all([
     onAccount(s, "auth session by id", (a) =>
       SessionClient.getSessionById(a, ref, id),
@@ -331,14 +366,17 @@ export async function sessionTick(
     onAccount(s, "auth budget", (a) =>
       BudgetClient.getBudget(a, ref, { before: null, limit: 1 }),
     ),
-    agentActivity(s, agent, null, 30),
+    agentActivity(s, agent, chain, null, ACTS_ASKED),
   ]);
   // Names aren't shown here: the state reads none.
   const session = sessionFrom(d, agent.login, () => "");
   return {
+    // The agent's budget is its live session's: a renewed one that's still stopping isn't it.
     state: shownState(
       session,
-      d.state === "ended" ? null : budgetFrom(budget.state),
+      d.state !== "ended" && d.renewedBy === null
+        ? budgetFrom(budget.state)
+        : null,
     ),
     events: feed.events,
   };
@@ -364,24 +402,19 @@ export interface AgentActivity {
 export async function agentActivity(
   s: Services,
   agent: DirectoryAgent,
+  chain: readonly number[],
   cursor: string | null,
   limit: number,
 ): Promise<AgentActivity> {
-  // Its home shows it to the agent, its person and an org's owners; anyone else (404) sees none.
-  const answer = await s
-    .withSeal(async (on) => {
-      s.budget.spend("tenant agent activity");
-      return Tenant.agentActivity(
-        { TenantDomain: (await s.env()).TenantDomain, token: on ?? undefined },
-        { tenantId: agent.ownerId },
-        { accountId: agent.id, cursor, limit },
-      );
-    })
-    .catch((e: unknown): Tenant.Views.ActivityAnswer => {
-      if (e instanceof HttpError && e.status === 404)
-        return { events: [], cursor: null, retainedSince: Date.now() };
-      throw e;
-    });
+  // Its home shows it to whoever auth shows its sessions (plat-git aligns the readers).
+  const answer = await s.withSeal(async (on) => {
+    s.budget.spend("tenant agent activity");
+    return Tenant.agentActivity(
+      { TenantDomain: (await s.env()).TenantDomain, token: on ?? undefined },
+      { tenantId: agent.ownerId },
+      { accountId: agent.id, chain, cursor, limit },
+    );
+  });
   const asked: EventsAsk = { cursor, after: null, wait: 0, limit };
   const kept = shownEvents(
     { events: answer.events, cursor: answer.cursor, tail: null },
