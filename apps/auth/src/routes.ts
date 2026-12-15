@@ -717,10 +717,10 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "POST",
     path: "/signin/join",
     shed: "address",
-    subrequests: 5,
+    subrequests: 6,
     redirects: ["/join", "/join/refused", "/signin"],
     summary:
-      "web's join page posts the chosen login with the pending-join cookie: the admission again (signin, 1), the directory claim (D1), the identity and invite (one signin batch), the account's POST /, the session. Sets the session cookie and redirects to `next`, or back to /join?error=<code>. A join that stopped after the identity is finished by the next attempt.",
+      "web's join page posts the chosen login with the pending-join cookie: the admission again (signin, 1), the directory claim (D1), the identity and invite (one signin batch), the account's POST /, the session. Sets the session cookie and redirects to `next`, or back to /join?error=<code>. A join that stopped after the identity is finished by the next attempt; one that stopped after the claim is taken over by the same identity's next join (takeJoinClaim, 1).",
   },
   {
     method: "POST",
