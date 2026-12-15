@@ -3258,15 +3258,17 @@ export class RepoDomain {
     if (url.pathname === "/labels")
       return json({ items: [BUG, DOCS], next: null });
     if (url.pathname === "/milestones") {
-      // Searched, repo reads open ones only (a Picker); listed, those of the state asked for.
+      // Those of the state asked for (open by default); searched, as a Picker.
       const q = url.searchParams.get("q");
+      const state = url.searchParams.get("state") ?? "open";
       if (q !== null) {
         const items = milestones.filter(
-          (m) => m.state === "open" && m.title.includes(q),
+          (m) =>
+            (state === "all" || m.state === state) &&
+            m.title.toLowerCase().includes(q.toLowerCase()),
         );
         return json({ items, total: items.length });
       }
-      const state = url.searchParams.get("state") ?? "open";
       return json({
         items: milestones.filter((m) => state === "all" || m.state === state),
         next: null,

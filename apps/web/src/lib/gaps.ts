@@ -50,13 +50,6 @@ export const GAPS = {
       "a release lists only its uploaded assets, so an upload in progress or stuck isn't seen on the page",
     closes: "plat-actors (the release pages: an uploading row for writers)",
   },
-  "milestone-search": {
-    missing:
-      "a search of a repository's closed milestones (repo's /milestones?q= reads open ones only)",
-    meanwhile:
-      "the Issues list's milestone menu, searched, finds every open milestone but only the first 100 closed ones",
-    closes: "collab-port (a state filter on repo's /milestones?q=)",
-  },
   "ci-log-download": {
     missing: "a run's logs as one ZIP (main's \"Download all logs (ZIP)\")",
     meanwhile:
