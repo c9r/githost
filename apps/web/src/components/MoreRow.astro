@@ -38,13 +38,17 @@ interface Props {
   colspan?: number;
   tone?: "sheet" | "rail";
   id?: string;
+  /** What the row says in place of its count ("3.2 MB more of the log"), and its link's word
+   *  in place of Load more or Show ("Show more of the log"). */
+  label?: string | undefined;
+  action?: string | undefined;
 }
-const { list, n, noun = ["item", "items"], href, kind = "next", as: Tag = "li", colspan = 1, tone = "sheet", id } = Astro.props;
+const { list, n, noun = ["item", "items"], href, kind = "next", as: Tag = "li", colspan = 1, tone = "sheet", id, label, action: actionWord } = Astro.props;
 const word = n !== null && n.exact && n.n === 1 ? noun[0] : noun[1];
 const lead = kind === "earlier" ? "earlier " : kind === "folded" ? "" : "more ";
-const seen = n === null ? `More ${noun[1]}` : `${tallyText(n)} ${lead}${word}`;
-const heard = n === null ? `More ${noun[1]}` : `${tallySpoken(n)} ${lead}${word}`;
-const action = kind === "earlier" ? "Show" : kind === "elsewhere" || kind === "folded" ? "Show all" : "Load more";
+const seen = label !== undefined ? label : n === null ? `More ${noun[1]}` : `${tallyText(n)} ${lead}${word}`;
+const heard = label !== undefined ? label : n === null ? `More ${noun[1]}` : `${tallySpoken(n)} ${lead}${word}`;
+const action = actionWord !== undefined ? actionWord : kind === "earlier" ? "Show" : kind === "elsewhere" || kind === "folded" ? "Show all" : "Load more";
 ---
 {Tag === "tr" ? (
   <tr class:list={["more-row", `more-${tone}`]} id={id} data-more-row={kind}><td colspan={colspan}><div class="more-in"><span class="more-count"><span aria-hidden="true">{seen}</span><span class="sr-only">{heard}</span></span>{href !== undefined && <span class="more-dot" aria-hidden="true">·</span>}{href !== undefined && <a class="more-load" href={href} data-more-load={kind === "next" ? list : undefined} rel="nofollow">{action}</a>}</div></td></tr>

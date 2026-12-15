@@ -367,6 +367,22 @@ async function logStored(
   ).json<Ci.CheckVal>();
 }
 
+/** `GET /ci/jobs/:id/log/plan`: RepoService's grant and size for a stored log's download. */
+async function logDownloadPlan(
+  access: CollabAccess,
+  repoId: number,
+  jobId: number,
+): Promise<Ci.LogDownload> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/ci/jobs/" + seg(jobId) + "/log/plan",
+    )
+  ).json<Ci.LogDownload>();
+}
+
 /** `GET /ci/jobs/:id/log`: one range of a job's log, from byte `from`; follow `next` for the rest. */
 async function jobLog(
   access: CollabAccess,
@@ -396,6 +412,7 @@ export type { CheckListParams, JobListParams, RerunWhich };
 export {
   approveRun,
   jobLog,
+  logDownloadPlan,
   logStored,
   logUpload,
   cancelRun,

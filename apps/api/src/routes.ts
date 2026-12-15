@@ -5,6 +5,7 @@
 // claims. config's `limits.subrequests` for api is the most of these (resources.ts).
 import {
   anonymous,
+  dispatch,
   maxSubrequests,
   raw,
   type Route,
@@ -629,11 +630,28 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   },
 ];
 
+/**
+ * The CI runner's calls (runner/runner-ops.ts), on its dispatch's claims: api opens them itself, at
+ * no call, and goes to repo's service. No caller step: the claims are repo's, not a credential.
+ */
+const RUNNER_ROUTES: readonly Route[] = [
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/log",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "A job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log (1), which stores it through the engine and answers the job, its log stored. 413 past the engine's cap, 403 another dispatch's job.",
+  },
+];
+
 const API_ROUTES: readonly Route[] = [
   ...ACCEPTANCE_ROUTES,
   ...ADMIN_ROUTES,
   ...REST_ROUTES,
   ...PRINCIPAL_ROUTES,
+  ...RUNNER_ROUTES,
 ];
 
 /** api's `limits.subrequests`: its worst route. */
@@ -647,5 +665,6 @@ export {
   API_ROUTES,
   PRINCIPAL_ROUTES,
   REST_ROUTES,
+  RUNNER_ROUTES,
   apiMaxSubrequests,
 };

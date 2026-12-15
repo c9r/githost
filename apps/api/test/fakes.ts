@@ -24,6 +24,7 @@ import {
   TEST_PRINCIPAL_KEYS,
   TEST_PRINCIPAL_PUBLIC_KEYS,
   TEST_SERVICE_PUBLIC_KEYS,
+  testServiceKeys,
 } from "../../../packages/lib/test/fixtures/keys.ts";
 import type { Bindings, Limiter } from "../src/cloudflare.ts";
 
@@ -223,6 +224,20 @@ function newAccounts(): Readonly<Record<AccountName, FakeAccount>> {
 let sealsSigned = 0;
 
 /** A principal seal as auth signs it, for `aud`. */
+/** A CI dispatch's claims, as repo mints them for its runner (aud api and repo). */
+async function dispatchSeal(repoId: number, dispatch: string): Promise<string> {
+  const key = await importSigningKey(testServiceKeys("repo"), {
+    iss: "repo",
+    ring: "service",
+  });
+  return await signClaims(key, {
+    sub: { kind: "dispatch", repoId, dispatch },
+    aud: ["api", "repo"],
+    exp: Date.now() + 60_000,
+    rid: "test-" + String(++sealsSigned),
+  });
+}
+
 async function sealFor(
   principal: Principal,
   aud: readonly IssuerName[],
@@ -461,6 +476,20 @@ const NEW_REPO_ID = 601;
 
 /** repo's `POST /repos`: S(api, acceptance) for the acceptance org; `taken` 422, `deleted` 409. */
 async function fakeRepoService(s: Sent): Promise<Answer> {
+  // A job's log, on its dispatch's claims as repo opens them: the job, its log stored.
+  const log = /^\/ci\/(\d+)\/dispatches\/([^/]+)\/jobs\/(\d+)\/log$/.exec(
+    s.path,
+  );
+  if (s.method === "POST" && log !== null) {
+    const claims = (await openAt(s.authorization, "repo"))?.claims;
+    if (
+      claims?.kind !== "dispatch" ||
+      claims.repoId !== Number(log[1]) ||
+      claims.dispatch !== decodeURIComponent(log[2] ?? "")
+    )
+      return { status: 403, body: { message: "not this dispatch's job" } };
+    return { status: 200, body: { id: Number(log[3]), log: "stored" } };
+  }
   if (s.method !== "POST" || s.path !== "/repos")
     return { status: 404, body: { message: "Not Found" } };
   // A front's S(api, create) on its caller's seal makes one under the caller (the fake's pin).
@@ -518,6 +547,8 @@ async function fakeTenant(
             repoId: 501,
             inviteeId: 102,
             role: "read",
+            refs: null,
+            paths: null,
             invitedBy: 101,
             createdAt: 1_700_000_000_000,
             expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
@@ -1356,6 +1387,7 @@ export {
   TAKEN_AGENT,
   WRITER_ID,
   claimAt,
+  dispatchSeal,
   fakeWorld,
   newToken,
   update,

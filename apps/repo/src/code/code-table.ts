@@ -12,9 +12,9 @@ const CODE_SERVICE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/code/:action",
     accepts: CODE,
-    subrequests: 3,
+    subrequests: 5,
     summary:
-      "A code read (CodeReadRequest → CodeAnswered | CodeFailed | Refused; a stream's bytes): the directory D1, then RepoDomain /code/:action, which answers a JSON action itself; a blob's or an archive's bytes come from EngineDomain, piped (an archive's built and read back there).",
+      "A code read (CodeReadRequest → CodeAnswered | CodeFailed | Refused; a stream's bytes): the directory D1, then RepoDomain /code/:action, which answers a JSON action itself; a blob's bytes from the code cache (KV `reads`, 1) or from EngineDomain (1), kept when at most 1 MiB (1); an archive's from EngineDomain, piped (built and read back there).",
   },
 ];
 
@@ -25,9 +25,9 @@ const CODE_OBJECT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/code/:action",
     accepts: CODE,
-    subrequests: 2,
+    subrequests: 4,
     summary:
-      "A code read, read required: refs resolved by name and Repo state filled in; a JSON action's answer from EngineDomain under a code grant, or a stream's engine call for RepoService to make.",
+      "A code read, read required: refs resolved by name and Repo state filled in; a JSON action's answer from the code cache (KV `reads`, 1), else from EngineDomain under a code grant (1) and kept (1), or a stream's engine call for RepoService to make.",
   },
 ];
 

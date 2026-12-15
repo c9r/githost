@@ -12,6 +12,7 @@ import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
 import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { IssuerName, Principal } from "@githost/lib/claims";
+import { blockOf } from "@githost/directory/read";
 import { addAccount } from "./directory.ts";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
 import * as Feed from "../src/tenant/feed/feed.ts";
@@ -1518,6 +1519,7 @@ describe("lists", () => {
           sources: [{ kind: "direct", role: "read" }],
           refs: ["refs/heads/docs/*"],
           paths: null,
+          limitedBy: null,
         },
         {
           accountId: A.member,
@@ -1528,6 +1530,7 @@ describe("lists", () => {
           ],
           refs: null,
           paths: null,
+          limitedBy: null,
         },
         {
           accountId: A.person,
@@ -1535,6 +1538,7 @@ describe("lists", () => {
           sources: [{ kind: "org", role: "admin" }],
           refs: null,
           paths: null,
+          limitedBy: null,
         },
       ],
       next: null,
@@ -1596,6 +1600,173 @@ describe("lists", () => {
     );
     expect(publicOnly.status).toBe(403);
     await publicOnly.text();
+  });
+
+  it("carries a repository invitation's ref and path limits to the invitee's home and to the grant", async () => {
+    const o = tenantName("org");
+    const home = tenantName("stranger");
+    const repo = REPOS.orgRepo;
+    await ok(home, "POST", "/", auth("construct"), {
+      tenantId: A.stranger,
+      kind: "User",
+      firstOwner: null,
+    });
+    const invite = (limits: object) =>
+      call(o, "POST", "/reach/invitations", as("person"), {
+        kind: "repo",
+        repoId: repo,
+        inviteeId: A.stranger,
+        role: "write",
+        ...limits,
+      });
+    // main's limits: a non-empty list of ref patterns; folders or files, no wildcards.
+    for (const bad of [
+      { refs: [] },
+      { refs: ["has space"] },
+      { paths: ["docs/*"] },
+    ]) {
+      const refused = await invite(bad);
+      expect(refused.status).toBe(400);
+      await refused.text();
+    }
+    const made = await invite({ refs: ["docs/*"], paths: ["docs/"] });
+    expect(made.status).toBe(201);
+    const invitation: unknown = await made.json();
+    expect(invitation).toMatchObject({
+      refs: ["refs/heads/docs/*"],
+      paths: ["docs/"],
+    });
+    const drain = async (name: string): Promise<void> => {
+      await runInDurableObject(
+        env.TenantDomain.getByName(name),
+        async (instance: TenantDomain, state: DurableObjectState) => {
+          state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+          await instance.alarm();
+        },
+      );
+    };
+    await drain(o);
+    // The invitee's home holds the limits as sent.
+    const held: unknown = Reflect.get(
+      Object(await ok(home, "GET", "/views/invitations", as("stranger"))),
+      "invitations",
+    );
+    expect(
+      Array.isArray(held)
+        ? held.find((i) => Reflect.get(Object(i), "kind") === "repo")
+        : undefined,
+    ).toMatchObject({
+      repoId: repo,
+      refs: ["refs/heads/docs/*"],
+      paths: ["docs/"],
+    });
+    // Accepted, the grant takes them on.
+    const id = String(Reflect.get(Object(invitation), "inviteId"));
+    await ok(o, "POST", "/reach/invitations/" + id + "/accept", as("stranger"));
+    await addAccount(env.directory, { id: A.stranger, login: "hubot" });
+    await drain(o);
+    const people: unknown = Reflect.get(
+      Object(
+        await ok(
+          o,
+          "GET",
+          "/reach/people?repoId=" + String(repo),
+          as("person"),
+        ),
+      ),
+      "people",
+    );
+    expect(
+      Array.isArray(people)
+        ? people.find((p) => Reflect.get(Object(p), "accountId") === A.stranger)
+        : undefined,
+    ).toMatchObject({
+      role: "write",
+      refs: ["refs/heads/docs/*"],
+      paths: ["docs/"],
+      limitedBy: null,
+    });
+  });
+
+  it("says what an agent's owner takes away, as GET /reach/role caps it, with the owner from the directory", async () => {
+    const o = tenantName("org");
+    const repo = String(REPOS.orgRepo);
+    // person's agent, as the directory has it, but owned by the stranger here: outside the org,
+    // so this Tenant holds no row for it and asks the directory's id blocks.
+    await addAccount(env.directory, { id: A.person, login: "mona" });
+    await addAccount(env.directory, { id: A.stranger, login: "hubot" });
+    await env.directory.batch([
+      env.directory
+        .prepare("INSERT OR REPLACE INTO id_blocks (b, owner_id) VALUES (?, ?)")
+        .bind(blockOf(A.agent), A.stranger),
+      env.directory
+        .prepare(
+          "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'scout', 'scout')",
+        )
+        .bind(A.agent, A.stranger),
+    ]);
+    await ok(
+      o,
+      "PUT",
+      "/reach/access/" + repo + "/" + String(A.agent),
+      as("person"),
+      {
+        role: "write",
+        refs: null,
+        paths: null,
+      },
+    );
+    const agentRow = async (): Promise<unknown> => {
+      await runInDurableObject(
+        env.TenantDomain.getByName(o),
+        async (instance: TenantDomain, state: DurableObjectState) => {
+          state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+          await instance.alarm();
+        },
+      );
+      const answer = await ok(
+        o,
+        "GET",
+        "/reach/people?repoId=" + repo,
+        as("person"),
+      );
+      const people: unknown = Reflect.get(Object(answer), "people");
+      return Array.isArray(people)
+        ? people.find((p) => Reflect.get(Object(p), "accountId") === A.agent)
+        : undefined;
+    };
+    // Its owner holds nothing on the private repository: the agent acts with nothing.
+    expect(await agentRow()).toMatchObject({
+      role: "write",
+      limitedBy: { accountId: A.stranger, role: null },
+    });
+    await ok(
+      o,
+      "PUT",
+      "/reach/access/" + repo + "/" + String(A.stranger),
+      as("person"),
+      {
+        role: "read",
+        refs: null,
+        paths: null,
+      },
+    );
+    expect(await agentRow()).toMatchObject({
+      limitedBy: { accountId: A.stranger, role: "read" },
+    });
+    // Its owner as high as its grant: nothing taken away.
+    await ok(
+      o,
+      "PUT",
+      "/reach/access/" + repo + "/" + String(A.stranger),
+      as("person"),
+      {
+        role: "maintain",
+        refs: null,
+        paths: null,
+      },
+    );
+    expect(await agentRow()).toMatchObject({ limitedBy: null });
   });
 
   it("filters invitations by kind and by repository", async () => {
