@@ -164,6 +164,10 @@ export async function syncForkPulls(
           { repo, logins: due.map((d) => d.info.author) },
         ]);
   const reads = new Set((readers[repo] ?? []).map((l) => l.toLowerCase()));
+  // In order (outgoing_pulls by base, then number), one at a time, after the one readers check.
+  // tests/api/collab.ts "…its author can no longer read…" relies on it: once a later base's pull
+  // has the push, an earlier one's was decided. Split, reorder or queue this per pull, and that
+  // test needs another witness.
   for (const { p, base, info } of due) {
     if (!reads.has(info.author.toLowerCase())) continue;
     const a = await adopt(env, {
