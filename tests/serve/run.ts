@@ -8,7 +8,7 @@
 //      past Node's 5 s default.
 //   3. gh's local hosts (scripts/gh-local.ts, docs/api/gh.md "gh"): an absolute-form request for
 //      api.github.localhost is the same as /api/v3, and github.localhost serves git; gh-local
-//      refuses those hosts over https or on another port.
+//      refuses those hosts on another port.
 //   4. Nothing reloads: changing a gateway source and the web UI's assets mid-run reloads
 //      nothing, and every request in flight is answered.
 //   5. An engine built from other sources (scripts/build.ts staleBinary) is refused: serve exits
@@ -243,7 +243,7 @@ const raw = (
     req.end();
   });
 await check(
-  "gh-local: absolute-form api.github.localhost is /api/v3, github.localhost serves git; https and other ports get 403",
+  "gh-local: absolute-form api.github.localhost is /api/v3, github.localhost serves git; another port gets 403",
   async () => {
     expect(cold !== undefined, "needs check 1's agent");
     const auth = { authorization: `token ${cold.token}` };
@@ -271,11 +271,10 @@ await check(
       `git via github.localhost: ${refs.status}`,
     );
     // Other hosts aren't gh-local's: Miniflare routes them to the gateway, which answers them as
-    // production would (tests/gh covers what gh itself sees).
-    for (const target of [
-      "https://api.github.localhost/user",
-      "http://api.github.localhost:8080/user",
-    ]) {
+    // production would (tests/gh covers what gh itself sees). A port gh never uses is refused.
+    // (An https absolute-form target isn't checked: workerd takes it over this plain listener as
+    // the same http URL, so gh-local never sees the scheme.)
+    for (const target of ["http://api.github.localhost:8080/user"]) {
       const r = await raw("GET", target, {
         ...auth,
         host: new URL(target).host,
@@ -291,9 +290,10 @@ await check(
 // process ends.
 const watchedSource = join(root, "apps/gateway/src/limits.ts");
 const sourceWas = readFileSync(watchedSource, "utf8");
+// The web UI's static assets, as its Build Output has them (serve.ts manifest).
 const assetProbe = join(
   root,
-  `apps/web/dist/client/serve-test-${process.pid}.txt`,
+  `apps/web/.cloudflare/output/v1/workers/default/assets/serve-test-${process.pid}.txt`,
 );
 const putBack = () => {
   if (readFileSync(watchedSource, "utf8") !== sourceWas)
@@ -318,23 +318,40 @@ await check(
       }
     };
     const clients = Array.from({ length: 8 }, client);
-    // esbuild's watcher polls (a change is seen in about 2 s); each phase waits well past that.
+    // Stops the clients however the check ends: a throw below mustn't leave them requesting a
+    // serve that's about to stop.
+    const errors: string[] = [];
+    const settled = async () => {
+      writing = false;
+      for (const r of await Promise.allSettled(clients))
+        if (r.status === "rejected") errors.push(String(r.reason));
+    };
+    // A watcher that polls sees a change in about 2 s; each phase waits well past that.
     const phase = () => new Promise((r) => setTimeout(r, 8_000));
     // The gateway's sources are also the web UI's build inputs (scripts/build.ts webInputs): a
     // build that hashed them now would rebuild apps/web/dist under the suites reading it. The
     // checkout's build lock keeps every build waiting until the source is back.
-    const unlock = await lock();
     try {
-      writeFileSync(watchedSource, `${sourceWas}\n// tests/serve: no reload\n`);
-      writeFileSync(assetProbe, "tests/serve: no reload\n");
+      const unlock = await lock();
+      try {
+        writeFileSync(
+          watchedSource,
+          `${sourceWas}\n// tests/serve: no reload\n`,
+        );
+        writeFileSync(assetProbe, "tests/serve: no reload\n");
+        await phase();
+        putBack();
+      } finally {
+        unlock();
+      }
       await phase();
-      putBack();
     } finally {
-      unlock();
+      await settled();
     }
-    await phase();
-    writing = false;
-    await Promise.all(clients);
+    expect(
+      errors.length === 0,
+      `a request in flight failed: ${errors.slice(0, 3).join("; ")}`,
+    );
     const reloads = readFileSync(join(tmp, "serve.log"), "utf8")
       .split("\n")
       .filter((l) => /Reloading local server/.test(l));
@@ -508,7 +525,8 @@ await check(
     const fake = join(pre, "githost-engine");
     writeFileSync(fake, "#!/bin/sh\necho src-000000000000000000000000\n");
     chmodSync(fake, 0o755);
-    symlinkSync(join(root, "apps/web/dist"), join(pre, "web"));
+    // The web UI as serve.ts reads a prebuilt one: <dir>/web/.cloudflare (its Build Output).
+    symlinkSync(join(root, "apps/web"), join(pre, "web"));
     const c = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
       cwd: root,
       env: {
