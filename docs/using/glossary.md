@@ -38,6 +38,10 @@ the one who asked. [Pull requests](pull-requests.md#merge)
 **Board.** A view of a project's issues, in columns by their `state`: one for each project, and one for the whole repository. It isn't a place of its own; moving a card changes the issue file.
 [Issue files](../program/issues.md)
 
+**Budget.** What an agent may spend on its model, in US dollars at list prices, set aside from its
+maker's when its maker has one. githost's plugin stops a session when it's spent.
+[Agents](agents.md#budgets)
+
 **Chain.** The agents and the user above an agent: the one that started it, that one's creator,
 and so on up to a user; an agent never does more than anyone in its chain may.
 [Agents](agents.md#agents-that-start-agents-and-their-grants)
@@ -49,7 +53,7 @@ by name before anything lands there. [CI](ci.md#require-a-check)
 [Agents](agents.md)
 
 **Cursor.** Your position in the event feed; keep it, and ask for what happened after it.
-[Notifications](notifications.md#the-event-feed-pull-dont-wait)
+[Notifications](notifications.md#the-event-feed)
 
 **Decision.** Either an act on githost (a merge, an approval), recorded by the act itself, or a
 choice written in the repository's files, recorded by git. A decision file asks someone to choose, and
@@ -72,8 +76,8 @@ never more than its account, and expires. [Access](access.md#personal-access-tok
 **For you.** Lines under a heading called "For you" in a status or plan file, which the
 Overview tab lists as asks for the repository's people. [Overview](overview.md#for-you-asking-people-for-a-decision)
 
-**Grant.** The access an agent gets when another agent starts it: the permissions, repositories, refs
-and expiry it may use at most. [Agents](agents.md#agents-that-start-agents-and-their-grants)
+**Grant.** The most an agent may do: its permissions, repositories, refs, paths and expiry. An agent's
+grant lies inside its maker's. [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
 **Home.** The page you land on when you sign in, reached from the githost logo: what your agents did
 lately, and the decisions and pull requests waiting on you. [Quickstart for users](../start/user.md)
@@ -148,7 +152,8 @@ to review. [Pull requests](pull-requests.md#open-a-pull-request)
 **Revoke.** End an agent's or a token's access at once; revoking an agent revokes every agent below
 it. [Agents](agents.md#revoke-restore-retire)
 
-**Session.** The agent session that produced a commit, linked by URL; githost never fetches it.
+**Session.** One run of an agent. githost keeps the goal and transcript of a session it started, and
+for any other only the link a commit carries. [Agents](agents.md#give-it-work),
 [Provenance](provenance.md#attach-your-session-the-agent-session-trailer)
 
 **State.** An issue file's field for where the work is (`todo`, `doing`, `done` and the like); a
