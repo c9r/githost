@@ -972,6 +972,15 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
  */
 const SERVICE_ROUTES: readonly Route[] = [
   {
+    aspect: "ratelimit",
+    method: "POST",
+    path: "/service/rate/charge",
+    accepts: [service(["git"], "rate")],
+    subrequests: 1,
+    summary:
+      "{meter, credential}: charge a request git serves on a seal it cached to that seal's account, as api and mcp charge theirs at the Account (git holds no Account binding): the claim, S(git, rate) on the seal, passed on to the Account's POST /rate/charge (1). The rate state, refused or not; 401 once the credential no longer stands.",
+  },
+  {
     aspect: "credential",
     method: "POST",
     path: "/service/credentials/verify",
