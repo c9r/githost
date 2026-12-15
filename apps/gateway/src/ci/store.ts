@@ -49,7 +49,8 @@ import {
 import type { NotifySpec } from "../events/emit";
 import { ciEventsPrunedThrough, emit } from "./events";
 import { readCheckArchive, retentionDays, setRetentionDays } from "./retention";
-import { alarmBy } from "../retention";
+import { alarmBy, retainBy } from "../retention";
+import * as Uploads from "../repo/uploads";
 import { headChecksChanged } from "../pulls/store";
 import { approveRun, askRunApproval } from "../repo/decisions";
 import { b64, newKeyPair, sealOpen, unb64 } from "./sealed";
@@ -3853,7 +3854,20 @@ async function ciOpRaw(
         s.resolve(String(args.ref)) ??
         err(404, `No commit found for ref ${text(args.ref, "undefined")}`)
       );
+    case "uploadOwn": {
+      // An artifact's or cache entry's multipart upload that just started (repo/uploads.ts): the
+      // alarm aborts it at `until` unless its done or abort forgets it first.
+      const until = Number(args.until);
+      if (typeof args.key !== "string" || typeof args.uploadId !== "string")
+        return err(400, "key and uploadId are required");
+      Uploads.ownUpload(s.sql, args.key, args.uploadId, until);
+      await retainBy(s.storage, "uploads", Math.max(until, Date.now()));
+      return {};
+    }
     default:
+      // done and abort forget the upload they end (`uploadId`), whatever else they do.
+      if (typeof args.uploadId === "string" && /(Done|Abort)$/.test(op))
+        Uploads.forgetUpload(s.sql, args.uploadId);
       return op.startsWith("cache")
         ? cacheOp(s, op, args)
         : artifactOp(s, op, args);

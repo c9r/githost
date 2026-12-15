@@ -1,4 +1,5 @@
 import type { R2UploadedPart } from "@cloudflare/workers-types";
+import { CI_UPLOAD_MS } from "../repo/uploads";
 import type { Json } from "../json";
 // Artifacts (actions/upload-artifact, actions/download-artifact) and job summaries
 // (GITHUB_STEP_SUMMARY): the runner's door, the Repo DO's ops, and GitHub's artifacts API.
@@ -731,6 +732,12 @@ export async function artifactInternal(
     const up = await env.packs.createMultipartUpload(c.key, {
       httpMetadata: { contentType: "application/zip" },
     });
+    // Owned by the repository until done or abort; aborted past CI_UPLOAD_MS (repo/uploads.ts).
+    await ci(
+      "uploadOwn",
+      { key: c.key, uploadId: up.uploadId, until: Date.now() + CI_UPLOAD_MS },
+      { job: jobId },
+    );
     const uploadId = await sealUpload(
       env,
       c.key,
@@ -793,14 +800,20 @@ export async function artifactInternal(
     const upload = env.packs.resumeMultipartUpload(key, up.uploadId);
     if (rest[2] === "abort") {
       await upload.abort().catch(() => {});
-      return out(await ci("artifactAbort", { id, jobId }, { job: jobId }));
+      return out(
+        await ci(
+          "artifactAbort",
+          { id, jobId, uploadId: up.uploadId },
+          { job: jobId },
+        ),
+      );
     }
     if (!partsValid(v.parts))
       return bad(400, "parts must be [{partNumber, etag}]");
     const obj = await upload.complete(v.parts);
     const r = await ci(
       "artifactDone",
-      { id, jobId, size: obj.size },
+      { id, jobId, size: obj.size, uploadId: up.uploadId },
       { job: jobId },
     );
     if (isErr(r)) {
