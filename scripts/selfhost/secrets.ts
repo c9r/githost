@@ -151,11 +151,11 @@ const KNOWN: { match: RegExp; what: string; readBy: string }[] = [
     match: /^githost-auth\.(dev|staging|prod)\.env$/,
     what: "One environment's sign-in providers' client ids and secrets (GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, GOOGLE_…, OIDC_…), from each provider's app registration; a provider is on when both of its keys are here.",
     readBy:
-      "`pnpm selfhost --env <env>` (or `--auth-env <env>`, for another instance's), which sets the providers' pairs as the gateway's AUTH_*_CLIENT_ID and AUTH_*_CLIENT_SECRET secrets. dev: local runs.",
+      "`pnpm selfhost --env <env>`, which sets the providers' pairs as the gateway's AUTH_*_CLIENT_ID and AUTH_*_CLIENT_SECRET secrets. dev: local runs.",
   },
   {
     match: /^githost-gateway\.(dev|staging|prod)\.env$/,
-    what: "The gateway's keys, made by `pnpm selfhost`: INTERNAL_SECRET, AUTH_SECRET, JOB_TOKEN_KEYS, VAPID_KEYS, and ADMIN_CLAIM and ACCEPTANCE_TOKEN when issued. AUTH_SECRET signs every session and VAPID_KEYS is what push subscriptions were made with: lose them and every session or subscription goes too.",
+    what: "The gateway's keys, made by `pnpm selfhost`, and HOST, the hostname this environment belongs to: INTERNAL_SECRET, AUTH_SECRET, JOB_TOKEN_KEYS, VAPID_KEYS, and ADMIN_CLAIM and ACCEPTANCE_TOKEN when issued. AUTH_SECRET signs every session and VAPID_KEYS is what push subscriptions were made with: lose them and every session or subscription goes too.",
     readBy: "`pnpm selfhost`, which uploads them to the gateway Worker.",
   },
   {

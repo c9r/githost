@@ -10,8 +10,6 @@
 //                 [--accept-reserved]  (deploy although accounts hold logins this release reserves)
 //                 [--rate-limit-namespace N]  (the anonymous rate limiter's id, unique in the account)
 //                 [--env prod|staging]  (which of the secrets folder's files: githost-auth.<env>.env, githost-gateway.<env>.env)
-//                 [--auth-env prod|staging]  (whose githost-auth file the sign-in pairs come from; default --env's)
-//                 [--sign-in google[,github,oidc]]  (only these providers, though the auth file has others)
 //                 [--check | --no-check]  (after the deploy, the checks and their summary; on with --acceptance)
 //                 [--secrets-dir DIR]  (where the instance's secret values are kept, outside the checkout;
 //                                       default ~/.config/githost/secrets/<hostname>)
@@ -54,6 +52,7 @@ import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
+  readdirSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -226,12 +225,6 @@ const { values: flags } = parseArgs({
     // Which of the folder's environments this instance's files are: githost-auth.<env>.env and
     // githost-gateway.<env>.env. A staging instance's keys never touch production's.
     env: { type: "string", default: "prod" },
-    // The environment whose auth file the sign-in pairs come from, when not --env's own: a staging
-    // instance can sign in through production's Google client (its callback added there).
-    "auth-env": { type: "string" },
-    // Only these providers (comma-separated), though the auth file has others: a GitHub app's
-    // single callback can't serve a second host.
-    "sign-in": { type: "string" },
     // After the deploy, the checks (scripts/selfhost/check.ts) against the instance, ending in a
     // summary with no secrets. On by default with --acceptance; --no-check skips them.
     check: { type: "boolean" },
@@ -359,17 +352,6 @@ if (flags.check === true && !cfg.acceptance)
   fail(
     "--check needs the acceptance interface (--acceptance): the checks sign in with its token.",
   );
-const authEnvFlag = given(flags["auth-env"]) ?? secretsEnv;
-if (!(SECRETS_ENVS as readonly string[]).includes(authEnvFlag))
-  fail(`--auth-env ${authEnvFlag}: one of ${SECRETS_ENVS.join(", ")}.`);
-const authEnv = authEnvFlag as SecretsEnv;
-const signInOnly = given(flags["sign-in"])
-  ?.split(",")
-  .map((s) => s.trim())
-  .filter((s) => s !== "");
-for (const id of signInOnly ?? [])
-  if (!PROVIDERS.some((p) => p.id === id))
-    fail(`--sign-in ${id}: one of ${PROVIDERS.map((p) => p.id).join(", ")}.`);
 // A provider's client id is a secret: none is committed, or kept in this config.
 for (const id of ["github", "google", "oidc"] as const) {
   const block: object | undefined = cfg.signin?.[id];
@@ -388,7 +370,7 @@ if (!dryRun && inside(secretsDir, root))
   fail(
     `--secrets-dir ${secretsDir} is inside the checkout: secrets are kept outside it, so no commit or copy of the checkout carries them.`,
   );
-const authFile = join(secretsDir, envFileName("auth", authEnv));
+const authFile = join(secretsDir, envFileName("auth", secretsEnv));
 const gatewayFile = join(secretsDir, envFileName("gateway", secretsEnv));
 // GHCR's read:packages token, for private image packages (CI): GITHOST_GHCR_USER and
 // GITHOST_GHCR_TOKEN. Without one, the images are pulled anonymously, or built with Docker
@@ -399,22 +381,23 @@ if (ghcrToken !== undefined && ghcrUser === undefined)
   fail(
     "GITHOST_GHCR_TOKEN is set without GITHOST_GHCR_USER: set it to the GitHub user the token belongs to.",
   );
-const allCreds = providerCredentials(authFile);
-if ("error" in allCreds) fail(allCreds.error);
-const creds = allCreds;
-if (signInOnly !== undefined) {
-  for (const id of signInOnly)
-    if (!creds.on.some((c) => c.keys.id === id))
-      fail(
-        `--sign-in ${id}: ${authFile} has no ${id.toUpperCase()}_CLIENT_ID and ${id.toUpperCase()}_CLIENT_SECRET.`,
-      );
-  const off = creds.on.filter((c) => !signInOnly.includes(c.keys.id));
-  creds.on = creds.on.filter((c) => signInOnly.includes(c.keys.id));
-  if (off.length > 0)
-    say(
-      `  sign-in: only ${signInOnly.join(", ")} (--sign-in); ${off.map((c) => c.keys.id).join(", ")} in ${envFileName("auth", authEnv)} left off`,
+// An environment's files belong to one host, recorded in its gateway file (HOST): OAuth clients
+// are never shared across environments, so a host never reads another environment's.
+for (const f of existsSync(secretsDir) ? readdirSync(secretsDir) : []) {
+  const m = /^githost-gateway\.([a-z]+)\.env$/.exec(f);
+  if (m === null) continue;
+  const recorded = readEnvFile(join(secretsDir, f)).HOST;
+  if (m[1] === secretsEnv && recorded !== undefined && recorded !== cfg.host)
+    fail(
+      `${envFileName("auth", secretsEnv)} and ${f} are ${recorded}'s (HOST in ${f}), not ${cfg.host}'s: each environment has its own OAuth clients. Pass the --env whose files are ${cfg.host}'s, or a new one (it expects githost-auth.<env>.env).`,
+    );
+  if (m[1] !== secretsEnv && recorded === cfg.host)
+    fail(
+      `${cfg.host}'s files are githost-*.${m[1]}.env (HOST in ${f}), but this run's --env ${secretsEnv} expects ${envFileName("auth", secretsEnv)}: pass --env ${m[1]}.`,
     );
 }
+const creds = providerCredentials(authFile);
+if ("error" in creds) fail(creds.error);
 const providersOn = new Set(creds.on.map((c) => c.keys.id));
 if (providersOn.has("oidc") && (cfg.signin?.oidc?.issuer ?? "") === "")
   fail(
@@ -1134,7 +1117,7 @@ try {
     ),
   );
   if (secretsWritable) {
-    writeEnvFile(gatewayFile, keepNow);
+    writeEnvFile(gatewayFile, { HOST: host, ...keepNow });
     refreshReadme(secretsDir);
     say(`  kept in ${dryRun ? relative(root, gatewayFile) : gatewayFile}`);
   } else

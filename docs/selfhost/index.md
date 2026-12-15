@@ -276,20 +276,20 @@ A new account's first deploy is best a staging instance: the same code under its
 
 - cf's `githost` profile is signed in to that account ([Sign in to Cloudflare](#sign-in-to-cloudflare)), or `CLOUDFLARE_API_TOKEN` holds [the API token](#the-api-token), scoped to that account and the `example.com` zone.
 - The images can be pulled without a token, or Docker is running ([Container images](#container-images)).
-- Sign-in: staging can use production's Google client, in `githost-auth.prod.env`, once that client lists `https://staging.example.com/signin/google/callback` as a second redirect URI. A GitHub app has a single callback URL, so staging leaves production's GitHub sign-in off.
+- Sign-in: staging has OAuth apps of its own, never production's: a Google client and a GitHub app registered with `https://staging.example.com/signin/google/callback` and `…/signin/github/callback` ([Sign-in](signin.md)), their pairs in `githost-auth.staging.env`.
 
-The run keeps staging's keys in `githost-gateway.staging.env` (`--env staging`), apart from production's. It saves its settings in a config file of its own, `githost.staging.jsonc` (files named `githost.*.jsonc` are gitignored), so production keeps the default `githost.config.jsonc`. The rate limiter's namespace has to differ from production's (1001 by default) and from every other id in the account, or the two would share counters; 2001 here.
+With `--env staging` the run reads only `githost-auth.staging.env` and keeps staging's keys in `githost-gateway.staging.env`, with its hostname: a run that would use one environment's files for another's host stops and names the file it expected. It saves its settings in a config file of its own, `githost.staging.jsonc` (files named `githost.*.jsonc` are gitignored), so production keeps the default `githost.config.jsonc`. The rate limiter's namespace has to differ from production's (1001 by default) and from every other id in the account, or the two would share counters; 2001 here.
 
 **1. The dry run.** This checks everything short of uploading, against a pretend account, with no Cloudflare login. It prints the names it would create, `githost-staging-gateway`, `githost-staging-web`, `githost-staging-packs`, `githost-staging-accounts` and so on, and ends with "Dry run complete".
 
 ```sh
-pnpm selfhost --dry-run --config githost.staging.jsonc --host staging.example.com --prefix githost-staging --rate-limit-namespace 2001 --acceptance --env staging --auth-env prod --sign-in google
+pnpm selfhost --dry-run --config githost.staging.jsonc --host staging.example.com --prefix githost-staging --rate-limit-namespace 2001 --acceptance --env staging
 ```
 
 **2. The deploy,** the same command without `--dry-run`:
 
 ```sh
-pnpm selfhost --config githost.staging.jsonc --host staging.example.com --prefix githost-staging --rate-limit-namespace 2001 --acceptance --env staging --auth-env prod --sign-in google
+pnpm selfhost --config githost.staging.jsonc --host staging.example.com --prefix githost-staging --rate-limit-namespace 2001 --acceptance --env staging
 ```
 
 It runs these steps in order, each under its own heading:
@@ -354,7 +354,7 @@ export HOST=https://staging.example.com ACCEPTANCE_TOKEN=<ACCEPTANCE_TOKEN from 
 
   The job log's first lines include `Sandbox:`, which says what isolates the job: bubblewrap, or the container itself where bubblewrap can't start ([CI and workflows](../using/ci.md), _Isolation_). With the container as the boundary, the job runs as its own user, so `id -u` prints 20000 or more. In either case `cat /proc/1/environ` and `ls /data` must both fail: a job can read neither the runner's environment nor its data. If either succeeds, CI isn't isolated, so turn it off and report it. If every run fails with "No sandbox on this runner", see [Troubleshooting](../using/troubleshooting.md#running-your-own-instance).
 
-- **Rerun:** the same command again (the config file remembers the host, prefix and namespace; `--env`, `--auth-env` and `--sign-in` are given each time). This creates nothing and replaces only the setup token, which is what every upgrade looks like.
+- **Rerun:** the same command again (the config file remembers the host, prefix and namespace; `--env` is given each time). This creates nothing and replaces only the setup token, which is what every upgrade looks like.
 
 Then work through [After your first deploy](#after-your-first-deploy), and write down what you find.
 
