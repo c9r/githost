@@ -1,14 +1,16 @@
 // A repository's newest ref updates (repo's GET /log?before=&limit=, newest first) as the pages
 // draw them (lib/api.ts LogEntry, the gateway's GET .../log): RepoSide's "Recent activity" and the
-// "Compare & pull request" prompt (lib/propose.ts recentPushes). Repo names who made each update by
-// account id, so a page names them in its one directory batch (logIds, then people()).
+// "Compare & pull request" prompt (lib/propose.ts recentPushes), and the ref log page a page at a
+// time (readLogPage). Repo names who made each update by account id, so a page names them in its
+// one directory batch (logIds, then people()).
 //
-// Bounds, in subrequests: readLog 1.
+// Bounds, in subrequests: readLog 1, readLogPage 1.
 
 import * as RefsClient from "@githost/repo/refs-client";
 import type * as Repo from "@githost/repo/repo";
 import type { LogEntry } from "../api";
 import { onRepo, type People } from "./collab";
+import { keptName } from "../restore";
 import type { Services } from "../services/request";
 
 /** The updates a page reads: Recent activity shows 5, the rest find the viewer's recent pushes. */
@@ -26,6 +28,25 @@ export async function readLog(
     RefsClient.logBefore(a, repoId, { limit: LOG_LISTED }),
   );
   return page.items;
+}
+
+/**
+ * One page of the ref log, newest first: `limit` updates below seq `before` (from the newest when
+ * absent), one ref's with `ref`. `next` is the next page's `before`, or null after the last. One call.
+ */
+export async function readLogPage(
+  s: Services,
+  repoId: number,
+  q: { limit: number; before?: number | undefined; ref?: string | undefined },
+): Promise<{ items: readonly Repo.RefUpdate[]; next: number | null }> {
+  const page = await onRepo(s, "repo ref log", (a) =>
+    RefsClient.logBefore(a, repoId, q),
+  );
+  const next = page.next === null ? NaN : Number(page.next);
+  return {
+    items: page.items,
+    next: Number.isSafeInteger(next) && next > 0 ? next : null,
+  };
 }
 
 /** The account ids the updates name: who made each, and whom an agent acts for. */
@@ -58,6 +79,8 @@ export function logEntryOf(u: Repo.RefUpdate, who: People): LogEntry {
     at: u.at,
     reason: number === undefined ? reasonOf(u.reason) : "pull_request",
     ...(number === undefined ? {} : { pull_request: number }),
+    // The tip a force push or deletion replaced, while repo keeps it (lib/repo/kept.ts).
+    archived: u.kept && u.ref.startsWith("refs/") ? keptName(u) : null,
     on_behalf_of:
       u.by === null || u.by.ownerId === null
         ? null
