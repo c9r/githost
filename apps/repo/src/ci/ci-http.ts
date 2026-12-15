@@ -10,6 +10,7 @@ import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import type * as Ci from "./ci.ts";
+import * as CiConcurrencyOps from "./ci-concurrency-ops.ts";
 import * as CiControlOps from "./ci-control-ops.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
@@ -106,6 +107,15 @@ async function readBody(request: Request): Promise<unknown> {
   } catch {
     return Parse.contract("Body is not JSON");
   }
+}
+
+/** A concurrency ask's group: the body when it names one; `{}` (or none) asks again. */
+function groupOf(body: unknown): unknown {
+  return typeof body === "object" &&
+    body !== null &&
+    Object.keys(body).length > 0
+    ? body
+    : undefined;
 }
 
 /** A 422 for a body GitHub's validation refuses. */
@@ -337,6 +347,22 @@ async function routeCi(
         now,
       );
       return json(registered, made ? 201 : 200);
+    }
+    case "POST /ci/dispatches/:id/runs/:runId(\\d+)/concurrency":
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/concurrency": {
+      const id = liveDispatch(access, params, now);
+      const body = await readBody(request);
+      const run = route.path.includes("/runs/");
+      return json(
+        CiConcurrencyOps.ask(
+          access,
+          { dispatchId: id },
+          run ? "run" : "job",
+          Parse.numberParam(params, run ? "runId" : "jobId"),
+          run ? undefined : CiConcurrencyOps.parseGroup(groupOf(body)),
+          now,
+        ),
+      );
     }
     case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)": {
       const id = liveDispatch(access, params, now);
