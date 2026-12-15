@@ -365,6 +365,8 @@ interface PageQuery {
   readonly after: number;
   /** 1–100. */
   readonly limit: number;
+  /** Items to pass over first; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 /** `GET /reach/members`: a page after an account id; with `role`, only owners or only members. */

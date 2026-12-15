@@ -4,6 +4,7 @@
 import * as CiSql from "../ci/ci-sql.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
+import { skipParam } from "@githost/lib/page-skip";
 import type { Routing } from "@githost/lib/routing";
 import { listVersions } from "@githost/lib/versions";
 import type { Env } from "../cloudflare.ts";
@@ -197,6 +198,7 @@ async function routePulls(
         repoId,
         PullsParse.parsePullQuery(url, repoId),
         Parse.queryLimit(url, DEFAULT_LIMIT),
+        skipParam(url),
       );
       const queued = MergeQueueOps.listedEntries(
         access,
@@ -384,6 +386,7 @@ async function routePulls(
           number(),
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }
@@ -549,6 +552,7 @@ async function routePulls(
           reviewId(),
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }
@@ -593,6 +597,7 @@ async function routePulls(
           number(),
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }
@@ -636,6 +641,7 @@ async function routePulls(
           repoId,
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }

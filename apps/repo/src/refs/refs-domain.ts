@@ -19,6 +19,7 @@
 // /api/admin/repos/:r/kept/expire.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
+import { skipParam } from "@githost/lib/page-skip";
 import type { OpenedClaims } from "@githost/lib/claims";
 import { requireService } from "@githost/lib/claims";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
@@ -127,13 +128,15 @@ function logQuery(url: URL): Refs.LogQuery {
       type: "contract",
       message: `limit must be 1 to ${String(LOG_LIMIT_MAX)}`,
     });
+  const skip = skipParam(url);
   const after = intParam(url, "after", null);
   const ref = url.searchParams.get("ref");
   return after !== null
-    ? { after, limit }
+    ? { after, limit, skip }
     : {
         before: intParam(url, "before", null),
         limit,
+        skip,
         ref: ref === null || ref === "" ? undefined : ref,
       };
 }
@@ -281,6 +284,7 @@ async function routeKept(
         access.context.sql,
         before,
         limit,
+        skipParam(url),
       );
       const page: Repo.Page<Refs.KeptVal> = {
         items: deleted.items,
@@ -293,6 +297,7 @@ async function routeKept(
       ref: ref === null || ref === "" ? null : ref,
       before,
       limit,
+      skip: skipParam(url),
     });
     const last = items.at(-1);
     const page: Repo.Page<Refs.KeptVal> = {
@@ -387,6 +392,7 @@ async function routeRefs(
     prefix: url.searchParams.get("prefix") ?? "",
     after: url.searchParams.get("after") ?? "",
     limit,
+    skip: skipParam(url),
   });
   const last = items.at(-1);
   const page: Repo.Page<Refs.Val> = {

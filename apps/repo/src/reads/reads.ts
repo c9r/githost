@@ -34,6 +34,8 @@ interface ReposQuery {
   readonly cursor: string | null;
   /** 1–100. */
   readonly limit: number;
+  /** Repositories to pass over first, at most MAX_MERGED_SKIP; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 interface ReposAnswer {

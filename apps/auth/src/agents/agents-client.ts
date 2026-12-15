@@ -89,6 +89,8 @@ async function listAgents(
     readonly after: string | null;
     readonly limit: number | null;
     readonly creator: number | null;
+    /** Agents to pass over first. */
+    readonly skip?: number | null;
   },
 ): Promise<Agents.Page> {
   const response = await Client.callAccount(

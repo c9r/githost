@@ -7,7 +7,7 @@ import {
   formatAuthorization,
 } from "@githost/lib/domain-fetch";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
-import { queryString as query } from "../client-url.ts";
+import { queryString as query, skipOf } from "../client-url.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Forks from "./forks.ts";
 
@@ -18,14 +18,23 @@ import type * as Forks from "./forks.ts";
 async function listForks(
   access: CollabAccess,
   repoId: number,
-  page: { readonly perPage: number; readonly cursor: string | null },
+  page: {
+    readonly perPage: number;
+    readonly cursor: string | null;
+    readonly skip?: number | undefined;
+  },
 ): Promise<Forks.List> {
   return (
     await callRepo(
       access,
       repoId,
       "GET",
-      "/forks" + query({ per_page: page.perPage, cursor: page.cursor }),
+      "/forks" +
+        query({
+          per_page: page.perPage,
+          cursor: page.cursor,
+          skip: skipOf(page),
+        }),
     )
   ).json<Forks.List>();
 }

@@ -311,9 +311,10 @@ function listThreads(
         COLUMNS +
         " WHERE " +
         where.join(" AND ") +
-        " ORDER BY t.updated_at DESC, t.thread_id DESC LIMIT ?",
+        " ORDER BY t.updated_at DESC, t.thread_id DESC LIMIT ? OFFSET ?",
       ...args,
       q.limit,
+      q.skip ?? 0,
     )
     .toArray();
   const last = rows.at(-1);

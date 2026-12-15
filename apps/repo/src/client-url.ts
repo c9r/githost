@@ -24,5 +24,23 @@ function queryString(params: Readonly<Record<string, QueryValue>>): string {
   return s === "" ? "" : "?" + s;
 }
 
+/** A page's query: its cursor, its size, and the items a page asked by its number passes over. */
+function pageQuery(q: {
+  readonly cursor?: string | undefined;
+  readonly limit?: number | undefined;
+  readonly skip?: number | undefined;
+}): string {
+  return queryString({
+    cursor: q.cursor ?? null,
+    limit: q.limit ?? null,
+    skip: skipOf(q),
+  });
+}
+
+/** A query's `skip` as the wire carries it: left out when there's nothing to pass over. */
+function skipOf(q: { readonly skip?: number | undefined }): number | null {
+  return q.skip === undefined || q.skip === 0 ? null : q.skip;
+}
+
 export type { QueryValue };
-export { pathSegment, queryString };
+export { pageQuery, pathSegment, queryString, skipOf };

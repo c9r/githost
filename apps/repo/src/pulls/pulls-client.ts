@@ -2,7 +2,12 @@
 // one call to `r<repoId>`, on issues-client.ts's callRepo. A pull's title, body, labels and
 // conversation go through the issues client with its number.
 import type { VersionSummary } from "@githost/lib/versions";
-import { pathSegment as seg, queryString as query } from "../client-url.ts";
+import {
+  pageQuery,
+  pathSegment as seg,
+  queryString as query,
+  skipOf,
+} from "../client-url.ts";
 import {
   callRepo,
   type CollabAccess,
@@ -39,6 +44,7 @@ async function listPulls(
       direction: q.direction ?? null,
       cursor: q.cursor ?? null,
       limit: q.limit ?? null,
+      skip: skipOf(q),
     });
   return (await callRepo(access, repoId, "GET", path)).json<
     Issues.List<Pulls.Listed>
@@ -154,9 +160,7 @@ async function listReviews(
       access,
       repoId,
       "GET",
-      pullPath(number) +
-        "/reviews" +
-        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
+      pullPath(number) + "/reviews" + pageQuery(page),
     )
   ).json<Repo.Page<Pulls.ReviewVal>>();
 }
@@ -364,9 +368,7 @@ async function listLineComments(
       access,
       repoId,
       "GET",
-      pullPath(number) +
-        "/comments" +
-        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
+      pullPath(number) + "/comments" + pageQuery(page),
     )
   ).json<Repo.Page<Pulls.ReviewCommentVal>>();
 }
@@ -401,9 +403,7 @@ async function listThreads(
       access,
       repoId,
       "GET",
-      pullPath(number) +
-        "/threads" +
-        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
+      pullPath(number) + "/threads" + pageQuery(page),
     )
   ).json<Repo.Page<Pulls.ReviewThreadVal>>();
 }
@@ -442,7 +442,7 @@ async function listReviewLineComments(
         "/reviews/" +
         seg(reviewId) +
         "/comments" +
-        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
+        pageQuery(page),
     )
   ).json<Repo.Page<Pulls.ReviewCommentVal>>();
 }
@@ -471,13 +471,7 @@ async function listRepoLineComments(
   page: Repo.PageParams = {},
 ): Promise<Repo.Page<Pulls.ReviewCommentVal>> {
   return (
-    await callRepo(
-      access,
-      repoId,
-      "GET",
-      "/pulls/comments" +
-        query({ cursor: page.cursor ?? null, limit: page.limit ?? null }),
-    )
+    await callRepo(access, repoId, "GET", "/pulls/comments" + pageQuery(page))
   ).json<Repo.Page<Pulls.ReviewCommentVal>>();
 }
 

@@ -8,6 +8,7 @@
 // asks can() for the pulls action instead (reading the row first costs no subrequest).
 import type { OpenedClaims } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import { skipParam } from "@githost/lib/page-skip";
 import { listVersions } from "@githost/lib/versions";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
@@ -230,7 +231,10 @@ async function routeFile(
           access,
           f,
           last === undefined
-            ? { offset: Parse.queryAfter(url), limit: limit() }
+            ? {
+                offset: Parse.queryAfter(url) + skipParam(url),
+                limit: limit(),
+              }
             : { last },
         ),
       );
@@ -360,6 +364,7 @@ async function routeIssues(
             access,
             query,
             Parse.queryLimit(url, DEFAULT_LIMIT),
+            skipParam(url),
           ),
         );
       return json(
@@ -368,6 +373,7 @@ async function routeIssues(
           repoId,
           query,
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }
@@ -567,6 +573,7 @@ async function routeIssues(
           number(),
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }
@@ -615,6 +622,7 @@ async function routeIssues(
           repoId,
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }
@@ -628,6 +636,7 @@ async function routeIssues(
           number(),
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }
@@ -721,6 +730,7 @@ async function routeIssues(
           repoId,
           url.searchParams.get("cursor") ?? undefined,
           limit,
+          skipParam(url),
         ),
       );
     }
@@ -766,6 +776,7 @@ async function routeIssues(
           state,
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }

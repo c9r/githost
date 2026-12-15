@@ -2,6 +2,7 @@
 // rule, a public repository counting as read), or all of them for Account and Repo; and the
 // accounts it holds, for display.
 import { HttpError } from "@githost/lib/http-error";
+import { pastCounting } from "@githost/lib/page-skip";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import * as ViewsOps from "../views/views-ops.ts";
@@ -235,6 +236,8 @@ async function listRepos(
         );
   let last: DirectorySql.ListedRow | undefined;
   let scanned = 0;
+  const skip = q.skip ?? 0;
+  let passed = 0;
   while (repos.length < q.limit && scanned < MAX_SCAN) {
     const rows = DirectorySql.repoPage(context.sql, {
       ownerId: q.ownerId,
@@ -249,8 +252,10 @@ async function listRepos(
     for (const r of rows) {
       last = r;
       scanned++;
-      if (listable(r, granted, open))
-        repos.push(entryWithin(reader, r, granted));
+      if (listable(r, granted, open)) {
+        if (passed < skip) passed++;
+        else repos.push(entryWithin(reader, r, granted));
+      }
       if (repos.length === q.limit) break;
     }
     if (last === undefined) return { repos, next: null, count };
@@ -262,6 +267,7 @@ async function listRepos(
     };
   }
   if (last === undefined) return { repos, next: null, count };
+  if (skip > 0 && repos.length < q.limit) throw pastCounting();
   const next = cursorOf(q.sort, direction, last);
   return {
     repos,

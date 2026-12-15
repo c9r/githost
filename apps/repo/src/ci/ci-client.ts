@@ -1,7 +1,12 @@
 // The ci aspect's typed client (backend-client): one function per route in ci-routes.ts, each one
 // call to the repository's object `r<repoId>`. The caller passes the seal it acts with (a person's,
 // an agent's or a job's, or a front's on one), or none for an anonymous read.
-import { pathSegment as seg, queryString as query } from "../client-url.ts";
+import {
+  pageQuery,
+  pathSegment as seg,
+  queryString as query,
+  skipOf,
+} from "../client-url.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
@@ -11,9 +16,6 @@ import type * as Dispatch from "./ci-dispatch.ts";
 interface CheckListParams extends Repo.PageParams {
   readonly order?: "name" | "state" | undefined;
 }
-
-const pageQuery = (q: Repo.PageParams): string =>
-  query({ cursor: q.cursor ?? null, limit: q.limit ?? null });
 
 /** `POST /ci/checks`: report a check run at a commit; its creator is the caller. */
 async function createCheck(
@@ -58,6 +60,7 @@ async function suiteChecks(
   const params = query({
     cursor: q.cursor ?? null,
     limit: q.limit ?? null,
+    skip: skipOf(q),
     filter: q.filter ?? null,
   });
   return (
@@ -149,6 +152,7 @@ async function listChecks(
   const params = query({
     cursor: q.cursor ?? null,
     limit: q.limit ?? null,
+    skip: skipOf(q),
     order: q.order === "state" ? "state" : null,
   });
   return (
@@ -329,6 +333,7 @@ async function listRuns(
     actor: q.actorId ?? null,
     cursor: q.cursor ?? null,
     limit: q.limit ?? null,
+    skip: skipOf(q),
   });
   const path =
     q.workflowId === undefined

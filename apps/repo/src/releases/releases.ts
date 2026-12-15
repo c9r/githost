@@ -81,6 +81,8 @@ interface ReleaseListQuery {
   /** Releases with a smaller id than this; the first page when absent. */
   readonly before?: number | undefined;
   readonly limit?: number | undefined;
+  /** Releases to pass over first; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 /** `PATCH /releases/assets/:assetId`. */

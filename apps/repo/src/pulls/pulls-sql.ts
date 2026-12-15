@@ -606,6 +606,7 @@ function selectPulls(
   repoId: number,
   query: Pulls.Query,
   limit: number,
+  skip = 0,
 ): Issues.List<Pulls.Stored> {
   const where: string[] = [];
   const values: (string | number)[] = [];
@@ -661,9 +662,10 @@ function selectPulls(
         order +
         ", p.number" +
         order +
-        " LIMIT ?",
+        " LIMIT ? OFFSET ?",
       ...values,
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -1063,15 +1065,17 @@ function selectReviews(
   number: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Repo.Page<Pulls.ReviewVal> {
   const rows = sql
     .exec<ReviewRow>(
       "SELECT " +
         REVIEW_COLUMNS +
-        " FROM reviews WHERE number = ? AND review_id > ? ORDER BY review_id LIMIT ?",
+        " FROM reviews WHERE number = ? AND review_id > ? ORDER BY review_id LIMIT ? OFFSET ?",
       number,
       after,
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -1448,16 +1452,18 @@ function selectReviewComments(
   number: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Repo.Page<Pulls.ReviewCommentVal> {
   const rows = sql
     .exec<ReviewCommentRow>(
       "SELECT " +
         COMMENT_COLUMNS +
         " FROM review_comments WHERE number = ? AND deleted_at IS NULL AND comment_id > ? " +
-        "ORDER BY comment_id LIMIT ?",
+        "ORDER BY comment_id LIMIT ? OFFSET ?",
       number,
       after,
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -1481,6 +1487,7 @@ function selectCommentPage(
   bindings: readonly number[],
   after: number,
   limit: number,
+  skip = 0,
 ): Repo.Page<Pulls.ReviewCommentVal> {
   const rows = sql
     .exec<ReviewCommentRow>(
@@ -1488,10 +1495,11 @@ function selectCommentPage(
         COMMENT_COLUMNS +
         " FROM review_comments WHERE " +
         where +
-        " AND deleted_at IS NULL AND comment_id > ? ORDER BY comment_id LIMIT ?",
+        " AND deleted_at IS NULL AND comment_id > ? ORDER BY comment_id LIMIT ? OFFSET ?",
       ...bindings,
       after,
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -1512,6 +1520,7 @@ function selectReviewCommentsOf(
   reviewId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Repo.Page<Pulls.ReviewCommentVal> {
   return selectCommentPage(
     sql,
@@ -1520,6 +1529,7 @@ function selectReviewCommentsOf(
     [reviewId, number],
     after,
     limit,
+    skip,
   );
 }
 
@@ -1529,8 +1539,9 @@ function selectRepoReviewComments(
   repoId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Repo.Page<Pulls.ReviewCommentVal> {
-  return selectCommentPage(sql, repoId, "1 = 1", [], after, limit);
+  return selectCommentPage(sql, repoId, "1 = 1", [], after, limit, skip);
 }
 
 function updateReviewCommentBody(

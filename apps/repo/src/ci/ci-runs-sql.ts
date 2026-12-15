@@ -5,6 +5,7 @@ import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { capPerms, type JobPerms } from "@githost/lib/claims";
+import { pastCounting } from "@githost/lib/page-skip";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
@@ -92,14 +93,16 @@ function selectWorkflows(
   repoId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Ci.WorkflowVal[] {
   return sql
     .exec<WorkflowRow>(
       "SELECT " +
         WORKFLOW_COLUMNS +
-        " FROM ci_workflows WHERE workflow_id > ? ORDER BY workflow_id LIMIT ?",
+        " FROM ci_workflows WHERE workflow_id > ? ORDER BY workflow_id LIMIT ? OFFSET ?",
       after,
       limit,
+      skip,
     )
     .toArray()
     .map((r) => fromWorkflowRow(repoId, r));
@@ -361,7 +364,9 @@ function runKeys(f: RunFilter): RunKey[] {
  * Runs newest first, before run `before` (a page's cursor), at most `limit`. The first filter walks
  * its index; any others filter a window of at most RUN_WINDOW of its entries. When a window ends
  * before the page fills, the page is short and its `next` continues after the window, so a page never
- * reads more than RUN_WINDOW rows however few of them match.
+ * reads more than RUN_WINDOW rows however few of them match. A page asked by its number (`skip`
+ * runs passed over) counts through the first page's window, so the two agree, and is refused where
+ * that ends before the page fills: GitHub too answers a filtered list's first 1,000 runs only.
  */
 function selectRuns(
   sql: SqlStorage,
@@ -369,20 +374,25 @@ function selectRuns(
   f: RunFilter,
   before: number | null,
   limit: number,
+  skip = 0,
 ): Repo.Page<Ci.RunVal> {
   const [lead, ...rest] = runKeys(f);
   const below = before ?? Number.MAX_SAFE_INTEGER;
-  const window = rest.length === 0 ? limit : RUN_WINDOW;
+  const filtered = rest.length > 0;
+  const window = filtered ? RUN_WINDOW : limit;
+  const leadSkip = filtered ? 0 : skip;
   const leadSql =
     lead === undefined
-      ? "SELECT run_id FROM ci_runs WHERE run_id < ? ORDER BY run_id DESC LIMIT ?"
+      ? "SELECT run_id FROM ci_runs WHERE run_id < ? ORDER BY run_id DESC LIMIT ? OFFSET ?"
       : "SELECT run_id FROM ci_runs INDEXED BY " +
         lead.index +
         " WHERE " +
         lead.column +
-        " = ? AND run_id < ? ORDER BY run_id DESC LIMIT ?";
+        " = ? AND run_id < ? ORDER BY run_id DESC LIMIT ? OFFSET ?";
   const leadArgs: (string | number)[] =
-    lead === undefined ? [below, window] : [lead.value, below, window];
+    lead === undefined
+      ? [below, window, leadSkip]
+      : [lead.value, below, window, leadSkip];
   const restSql = rest.map((k) => " AND r." + k.column + " = ?").join("");
   const rows = sql
     .exec<RunRow>(
@@ -393,10 +403,11 @@ function selectRuns(
         ") x JOIN ci_runs r ON r.run_id = x.run_id JOIN ci_workflows w ON w.workflow_id = r.workflow_id" +
         " WHERE 1 = 1" +
         restSql +
-        " ORDER BY r.run_id DESC LIMIT ?",
+        " ORDER BY r.run_id DESC LIMIT ? OFFSET ?",
       ...leadArgs,
       ...rest.map((k) => k.value),
       limit,
+      filtered ? skip : 0,
     )
     .toArray();
   // A placeholder whose dispatch no runner has taken yet says so (one read for the page).
@@ -412,13 +423,14 @@ function selectRuns(
   const last = items.at(-1);
   if (items.length === limit && last !== undefined)
     return { items, next: String(last.runId) };
-  if (rest.length === 0) return { items, next: null };
+  if (!filtered) return { items, next: null };
   const walked = sql
     .exec<{ n: number; low: number | null }>(
       "SELECT COUNT(*) AS n, MIN(run_id) AS low FROM (" + leadSql + ")",
       ...leadArgs,
     )
     .one();
+  if (skip > 0 && walked.n === window) throw pastCounting();
   return {
     items,
     next:
@@ -476,6 +488,7 @@ function selectJobs(
   attempt: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Ci.CheckVal[] {
   const retention = CiSql.retentionMs(sql);
   return sql
@@ -484,11 +497,12 @@ function selectJobs(
         CiSql.CHECK_COLUMNS +
         " FROM ci_checks c" +
         CiSql.CHECK_RUN_JOIN +
-        " WHERE c.run_id = ? AND c.attempt = ? AND c.check_id > ? ORDER BY c.check_id LIMIT ?",
+        " WHERE c.run_id = ? AND c.attempt = ? AND c.check_id > ? ORDER BY c.check_id LIMIT ? OFFSET ?",
       runId,
       attempt,
       after,
       limit,
+      skip,
     )
     .toArray()
     .map((r) => CiSql.fromCheckRow(repoId, r, retention));

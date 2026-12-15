@@ -26,6 +26,11 @@ import {
   type RankSort,
 } from "@githost/directory/rank";
 import { HttpError } from "@githost/lib/http-error";
+import {
+  MAX_MERGED_SKIP,
+  pastCounting,
+  skipParam,
+} from "@githost/lib/page-skip";
 import { FRONTS } from "@githost/lib/route-table";
 import { nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
@@ -358,6 +363,8 @@ async function mergedPage<T, R>(
   readonly tail: string | null;
   /** Sources past MAX_SOURCES, not read. */
   readonly omitted: number;
+  /** Whether a source didn't answer, so its items aren't here. */
+  readonly missed: boolean;
 }> {
   const before = Merge.decodeCursor(q.cursor);
   const { ids, omitted, sigs } = await sourcesOf(env, reader);
@@ -378,6 +385,7 @@ async function mergedPage<T, R>(
       total: counting ? { count: 0, capped: false } : undefined,
       tail: null,
       omitted,
+      missed: false,
     };
   const answer = await ReadsClient.sources(
     { RepoService: ports.self, token: await onSeal(env, reader, "sources") },
@@ -452,6 +460,7 @@ async function mergedPage<T, R>(
         ? Merge.encodeCursor(heads)
         : null,
     omitted,
+    missed: answer.pages.some((p) => p.page === null),
   };
 }
 
@@ -1076,13 +1085,18 @@ function sourcesBodyOf(v: unknown): Reads.SourcesBody {
     return contract(
       "q must be a string of at most " + String(MAX_QUERY) + " or null",
     );
+  // A numbered page of repositories reads what it passes over as well (numberedRepos).
+  const most =
+    kind === "repos" || kind === "recent" || kind === "pushed"
+      ? PAGE_LIMIT + MAX_MERGED_SKIP
+      : PAGE_LIMIT;
   if (
     typeof limit !== "number" ||
     !Number.isSafeInteger(limit) ||
     limit < 1 ||
-    limit > PAGE_LIMIT
+    limit > most
   )
-    return contract("limit must be 1 to " + String(PAGE_LIMIT));
+    return contract("limit must be 1 to " + String(most));
   if (!(
     filter === null ||
     filter === "all" ||
@@ -1362,6 +1376,12 @@ async function routeReadsService(
     case "repos": {
       const reader = readerOf(opened, FRONTS, "reads");
       const sort = optionalSort(url);
+      const skip = skipParam(url);
+      if (skip > MAX_MERGED_SKIP)
+        return contract("skip must be 0 to " + String(MAX_MERGED_SKIP));
+      const limit = limitOf(url);
+      // A numbered page reads the pages before it too, and leaves them out: which source each of
+      // their items came from is known only once they're merged.
       const page = await mergedPage(
         env,
         ports,
@@ -1374,7 +1394,7 @@ async function routeReadsService(
                 ? "pushed"
                 : "repos",
           cursor: url.searchParams.get("cursor"),
-          limit: limitOf(url),
+          limit: skip + limit,
           filter: null,
           state: null,
           q: null,
@@ -1389,8 +1409,16 @@ async function routeReadsService(
             ? PUSHED_KIND
             : REPOS_KIND,
       );
+      if (skip > 0 && page.missed)
+        throw new HttpError({
+          status: 503,
+          type: "unavailable",
+          message: "not every repository could be counted just now: try again",
+        });
+      if (skip > 0 && page.cursor !== null && page.items.length < skip + limit)
+        throw pastCounting();
       const answer: Reads.ReposAnswer = {
-        repos: page.items,
+        repos: page.items.slice(skip),
         cursor: page.cursor,
         ...omittedOf(page.omitted),
       };

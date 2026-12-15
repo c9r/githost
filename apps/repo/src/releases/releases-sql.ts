@@ -217,6 +217,7 @@ function selectRelease(
 interface ReleasePageQuery {
   readonly before: number | undefined;
   readonly limit: number;
+  readonly skip: number;
   /** Whether drafts and uploading assets are listed (the caller may write). */
   readonly drafts: boolean;
 }
@@ -228,10 +229,11 @@ function listReleases(sql: SqlStorage, q: ReleasePageQuery): Releases.Val[] {
       "SELECT " +
         RELEASE_COLUMNS +
         " FROM releases WHERE release_id < ? AND (? = 1 OR draft = 0) " +
-        "ORDER BY release_id DESC LIMIT ?",
+        "ORDER BY release_id DESC LIMIT ? OFFSET ?",
       q.before ?? Number.MAX_SAFE_INTEGER,
       q.drafts ? 1 : 0,
       q.limit,
+      q.skip,
     )
     .toArray();
   return withAssets(sql, rows, q.drafts);
