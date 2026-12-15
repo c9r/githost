@@ -64,8 +64,8 @@ const done = job.status === "completed";
 const live = !done && gap<boolean>("ci-live", false);
 const emptyNote = read.state === "expired" ? "Its log has expired." : read.state !== "stored" ? (done ? "No log was stored for this job." : "Its log is stored when the job ends.") : undefined;
 const steps = settledSteps(job);
-// The whole log as text, streamed through api (plat-fetch's GET …/actions/jobs/:id/logs).
-const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
+// The whole log as text, streamed by web with the viewer's seal (./[id]/logs.ts).
+const raw = `${Astro.url.pathname.replace(/\/$/, "")}/logs`;
 ---
 <Layout title={`${job.name} · ${run.name} #${run.run_number} · ${name}`} repo={{ name, tab: "actions", detail: found.detail, openPulls: found.openPulls }}>
   <div class="stack-lg">
