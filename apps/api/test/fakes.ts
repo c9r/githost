@@ -649,7 +649,12 @@ async function fakeRepo(
   const ci = fakeCi(s);
   if (ci !== undefined) return ci;
   const path = s.path.split("?")[0] ?? "";
-  if (s.method === "GET" && path === "/log")
+  // The ref log's pages (acceptance's whole-log format is answered elsewhere).
+  if (
+    s.method === "GET" &&
+    path === "/log" &&
+    !s.path.includes("format=acceptance")
+  )
     return {
       status: 200,
       body: {
