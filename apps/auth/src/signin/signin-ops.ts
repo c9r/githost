@@ -1,7 +1,13 @@
 // The signin aspect's rules, over auth's D1 `signin` (signin-d1.ts): the instance's settings and
 // who may join (its policy over the provider's verified emails), linking and unlinking identities
 // (never a person's last working one), the first-administrator claim, and invitations.
-import { batch, query, type Reads } from "@githost/directory/d1";
+import {
+  Conflict,
+  Refused,
+  batch,
+  query,
+  type Reads,
+} from "@githost/directory/d1";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Service from "../service/service.ts";
 import * as SignInD1 from "./signin-d1.ts";
@@ -29,11 +35,25 @@ interface External extends SignInD1.IdentityRef {
 }
 
 /** Why a new person may not join. */
-type Refusal = "email_unverified" | "domain" | "invite" | "email_in_use";
+type Refusal = Service.JoinRefusal;
 
+/**
+ * Whether a new person may join, and with what: the email to record, and the invitation that let
+ * them in (null when the policy did). `linked`: the account the identity is someone's already,
+ * which a join finishes rather than repeats.
+ */
 type Admission =
-  | { readonly ok: true; readonly email: string | null }
-  | { readonly ok: false; readonly reason: Refusal };
+  | {
+      readonly ok: true;
+      readonly email: string | null;
+      readonly invite: string | null;
+      readonly linked: number | undefined;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: Refusal;
+      readonly linked: number | undefined;
+    };
 
 const invalid = (message: string): HttpError =>
   new HttpError({ status: 422, type: "invalid", message });
@@ -237,32 +257,37 @@ async function admit(
   external: External,
   claim: boolean,
 ): Promise<Admission> {
-  const [inUse, settingRows, open] = await batch(reads, [
+  const [identity, inUse, settingRows, open] = await batch(reads, [
+    SignInD1.identityQuery(external),
     SignInD1.emailInUseQuery(external.emails),
     SignInD1.settingsQuery(),
     SignInD1.openInviteQuery(external.emails),
   ]);
-  if (external.emails.length > 0 && inUse.length > 0)
-    return { ok: false, reason: "email_in_use" };
-  if (claim) return { ok: true, email: external.email };
+  const linked = identity[0]?.account_id;
+  const yes = (email: string | null, invite: string | null): Admission => ({
+    ok: true,
+    email,
+    invite,
+    linked,
+  });
+  const no = (reason: Refusal): Admission => ({ ok: false, reason, linked });
+  if (external.emails.length > 0 && inUse.length > 0) return no("email_in_use");
   const s = settingsFrom(settingRows);
-  if (s.join === "open" && !s.verifiedEmail)
-    return { ok: true, email: external.email };
-  if (external.emails.length === 0)
-    return { ok: false, reason: "email_unverified" };
-  if (s.join === "open") return { ok: true, email: external.email };
+  // The claim lets its person past the policy while the instance is still unclaimed.
+  if (claim && s.claimed === null) return yes(external.email, null);
+  if (s.join === "open" && !s.verifiedEmail) return yes(external.email, null);
+  if (external.emails.length === 0) return no("email_unverified");
+  if (s.join === "open") return yes(external.email, null);
   if (s.join === "domains") {
     const hit = external.emails.find((e) =>
       s.domains.includes(e.slice(e.lastIndexOf("@") + 1)),
     );
-    return hit !== undefined
-      ? { ok: true, email: hit }
-      : { ok: false, reason: "domain" };
+    return hit !== undefined ? yes(hit, null) : no("domain");
   }
   const [invitation] = open;
   return invitation !== undefined
-    ? { ok: true, email: invitation.email }
-    : { ok: false, reason: "invite" };
+    ? yes(invitation.email, invitation.email)
+    : no("invite");
 }
 
 /** The person an identity signs in as, recording the sign-in; undefined when it's nobody's. One subrequest. */
@@ -275,6 +300,88 @@ async function lookup(
     SignInD1.touchIdentityQuery(external, external.email, now),
   ]);
   return row?.account_id;
+}
+
+/** Why an identity wasn't linked. */
+type LinkRefusal = "linked" | "linked_other" | "linked_full";
+
+/** Link an identity to a signed-in person. One subrequest. */
+async function link(
+  reads: Reads,
+  accountId: number,
+  external: External,
+  now: number,
+): Promise<LinkRefusal | null> {
+  try {
+    const [, inserted, [owner]] = await SignInD1.write(
+      SignInD1.writer(reads),
+      SignInD1.linkIdentityQuery(identityOf(external, accountId, now)),
+    );
+    if (inserted.length > 0) return null;
+    return owner?.account_id === accountId ? "linked" : "linked_other";
+  } catch (error) {
+    if (error instanceof Refused) return "linked_full";
+    throw error;
+  }
+}
+
+/**
+ * A new person's first identity, and the invitation that let them in used, in one batch. "linked"
+ * when the identity became someone's meanwhile. One subrequest.
+ */
+async function joinIdentity(
+  reads: Reads,
+  accountId: number,
+  external: External,
+  invited: string | null,
+  now: number,
+): Promise<"linked" | null> {
+  try {
+    await SignInD1.write(SignInD1.writer(reads), [
+      ...SignInD1.insertIdentityQuery(identityOf(external, accountId, now)),
+      ...(invited === null
+        ? []
+        : [SignInD1.useInviteQuery(invited, accountId, now)]),
+    ]);
+    return null;
+  } catch (error) {
+    if (error instanceof Conflict) return "linked";
+    throw error;
+  }
+}
+
+function identityOf(
+  external: External,
+  accountId: number,
+  now: number,
+): SignInD1.IdentityVal {
+  return {
+    provider: external.provider,
+    issuer: external.issuer,
+    subject: external.subject,
+    accountId,
+    email: external.email,
+    createdAt: now,
+    lastUsedAt: now,
+  };
+}
+
+/** Claim the instance's first administrator for this person: false when someone else has. One subrequest. */
+async function claim(
+  reads: Reads,
+  accountId: number,
+  now: number,
+): Promise<boolean> {
+  try {
+    await SignInD1.write(
+      SignInD1.writer(reads),
+      SignInD1.claimQuery(accountId, now),
+    );
+    return true;
+  } catch (error) {
+    if (error instanceof Refused) return false;
+    throw error;
+  }
 }
 
 /** The person's linked identities. One subrequest. */
@@ -327,12 +434,15 @@ async function unlink(
   );
 }
 
-export type { Admission, External, Refusal, Settings };
+export type { Admission, External, LinkRefusal, Refusal, Settings };
 export {
   DEFAULT_NAME,
   admit,
+  claim,
   identitiesOf,
   invite,
+  joinIdentity,
+  link,
   lookup,
   normalizeEmail,
   parseInstanceName,

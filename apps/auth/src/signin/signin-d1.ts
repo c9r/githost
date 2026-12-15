@@ -139,6 +139,31 @@ function insertIdentityQuery(
   ];
 }
 
+/**
+ * Link an identity to a signed-in person: refused when the person has MAX_IDENTITIES; an identity
+ * that's someone's already is left as it is. The batch's last result is whose the identity is now.
+ */
+function linkIdentityQuery(
+  identity: IdentityVal,
+): readonly [
+  Query<{ reason: string }[]>,
+  Query<IdentityRow[]>,
+  Query<IdentityRow[]>,
+] {
+  const [admission, insert] = insertIdentityQuery(identity);
+  return [
+    admission,
+    {
+      ...insert,
+      sql: insert.sql.replace(
+        ") RETURNING ",
+        ") ON CONFLICT (provider, issuer, subject) DO NOTHING RETURNING ",
+      ),
+    },
+    identityQuery(identity),
+  ];
+}
+
 /** A sign-in with this identity: when, and the provider's latest verified email if it sent one. */
 function touchIdentityQuery(
   ref: IdentityRef,
@@ -207,15 +232,25 @@ function upsertSettingQuery(
   };
 }
 
-/** The first-administrator claim: refused ("claimed") when someone has it already. */
+/**
+ * The first-administrator claim: refused ("claimed") when someone else has it. The same person's
+ * claim again is no change, so a claim that stopped partway can be finished.
+ */
 function claimQuery(
   accountId: number,
   at: number,
 ): readonly [Query<{ reason: string }[]>, Query<{ key: string }[]>] {
   return [
-    refuse("claimed", "EXISTS (SELECT 1 FROM settings WHERE key = 'claimed')"),
+    refuse(
+      "claimed",
+      "EXISTS (SELECT 1 FROM settings WHERE key = 'claimed' " +
+        "AND json_extract(value, '$.accountId') IS NOT ?)",
+      [accountId],
+    ),
     {
-      sql: "INSERT INTO settings (key, value) VALUES ('claimed', ?) RETURNING key",
+      sql:
+        "INSERT INTO settings (key, value) VALUES ('claimed', ?) " +
+        "ON CONFLICT (key) DO NOTHING RETURNING key",
       params: [JSON.stringify({ accountId, at })],
     },
   ];
@@ -329,6 +364,7 @@ function deleteAdminQuery(accountId: number): Query<{ account_id: number }[]> {
 
 export type { IdentityRef, IdentityRow, IdentityVal, InviteRow };
 export {
+  linkIdentityQuery,
   MAX_IDENTITIES,
   MAX_INVITES,
   SIGNIN_MIGRATIONS,
