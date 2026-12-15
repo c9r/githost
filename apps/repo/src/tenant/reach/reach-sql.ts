@@ -681,8 +681,9 @@ function teamsOf(sql: SqlStorage, accountId: number): number[] {
 }
 
 /**
- * Whether the owner term of the rule can rank any repository here for the account: it owns one,
- * owns an agent that does, or is an agent of an owner here. Bounded by the account's own agents.
+ * Whether the owner term of the rule can rank any repository here for the account: it owns one, or
+ * owns an agent that does. An owner's agent gets nothing from ownership (A-339). Bounded by the
+ * account's own agents.
  */
 function ownsHere(sql: SqlStorage, accountId: number): boolean {
   return (
@@ -692,10 +693,7 @@ function ownsHere(sql: SqlStorage, accountId: number): boolean {
           " OR EXISTS (SELECT 1 FROM accounts bo" +
           " JOIN accounts bu ON bu.account_id = bo.owner_id AND bu.kind = 'User'" +
           " JOIN repos r ON r.owner_id = bo.account_id" +
-          " WHERE bo.owner_id = ? AND bo.kind = 'Bot')" +
-          " OR EXISTS (SELECT 1 FROM accounts ag JOIN repos r ON r.owner_id = ag.owner_id" +
-          " WHERE ag.account_id = ? AND ag.kind = 'Bot')) AS owns",
-        accountId,
+          " WHERE bo.owner_id = ? AND bo.kind = 'Bot')) AS owns",
         accountId,
         accountId,
       )

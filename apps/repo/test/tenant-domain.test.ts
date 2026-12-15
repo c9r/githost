@@ -5473,8 +5473,11 @@ describe("the fed-views pull, and the reader's signature", () => {
       sig: Feed.NO_SIG,
       rows: 1,
     });
-    // The org's own agent: the owner term reads the account itself.
-    expect((await pulled(as("orgAgent"), "kind=repos")).sig).toBe(Feed.NO_SIG);
+    // The org's own agent with no grant: ownership gives it nothing (A-339), so its page is what
+    // any non-member's is, and shared.
+    expect((await pulled(as("orgAgent"), "kind=repos")).sig).not.toBe(
+      Feed.NO_SIG,
+    );
     // The reader's own reviews.
     expect(
       (await pulled(as("member"), "kind=reviews&filter=involved")).sig,
