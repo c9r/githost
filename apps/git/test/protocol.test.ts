@@ -367,4 +367,41 @@ describe("receive", () => {
     );
     expect(lines.slice(1).every((l) => !l.startsWith("2|"))).toBe(true);
   });
+
+  it("writes no control character a path may hold: no fake remote: line, no terminal escape", async () => {
+    const out = await all(
+      renderReceive(
+        new Framed(
+          answer(
+            [
+              {
+                report: {
+                  unpack: "ok",
+                  refs: [{ ref: "refs/heads/geo", ok: true }],
+                  messages: [
+                    "overlap: a\nremote: fake\x1b[31m.ts also changing on maps",
+                  ],
+                  link: {
+                    text: "overlap: see \r x",
+                    path: "/pull/1/files\x7f",
+                  },
+                },
+              },
+            ],
+            raw,
+          ),
+        ),
+        {
+          max: 65515,
+          quiet: false,
+          site: "https://githost.example/acme/kiosk",
+        },
+      ),
+    );
+    const band2 = pkts(out, true).filter((l) => l.startsWith("2|"));
+    expect(band2).toEqual([
+      "2|overlap: a?remote: fake?[31m.ts also changing on maps\n" +
+        "overlap: see ? x: https://githost.example/acme/kiosk/pull/1/files?\n",
+    ]);
+  });
 });

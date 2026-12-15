@@ -369,6 +369,16 @@ export async function readReceive(
   };
 }
 
+/** `s` with each control character (below space, and DEL) as "?": safe on a terminal. */
+function printable(s: string): string {
+  let out = "";
+  for (const ch of s) {
+    const c = ch.charCodeAt(0);
+    out += c < 0x20 || c === 0x7f ? "?" : ch;
+  }
+  return out;
+}
+
 /** /git/receive's answer (NDJSON) as the client reads it: progress on band 2, then report-status. */
 export function renderReceive(
   answer: Framed,
@@ -408,10 +418,15 @@ export function renderReceive(
         // The push's own messages (other work on its paths), on band 2 before the report: shown
         // even to a quiet client, which asked only not to see progress.
         const { link } = line.report;
+        // Each line names other work's paths, which may hold any byte but NUL: a control
+        // character (a newline, an escape) becomes "?", so no line can fake another `remote:`
+        // line or drive the pusher's terminal.
         const messages = [
           ...(line.report.messages ?? []),
-          ...(link === undefined ? [] : [link.text + ": " + call.site + link.path]),
-        ];
+          ...(link === undefined
+            ? []
+            : [link.text + ": " + call.site + link.path]),
+        ].map(printable);
         if (messages.length > 0 && call.max > 0)
           c.enqueue(
             sideband(
