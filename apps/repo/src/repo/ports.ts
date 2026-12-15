@@ -55,6 +55,14 @@ function tenantPort(env: Env): Tenant.Port {
       const ref = { tenantId };
       await TenantClient.settle(await tenantAccess(env, ref, "usage"), ref, s);
     },
+    async deliver(tenantId, body) {
+      const ref = { tenantId };
+      return TenantClient.deliver(
+        await tenantAccess(env, ref, "replication"),
+        ref,
+        body,
+      );
+    },
     async unlist(tenantId, repoId) {
       const ref = { tenantId };
       await TenantClient.unlist(

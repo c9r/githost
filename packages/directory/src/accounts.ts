@@ -20,6 +20,8 @@ export interface AccountDef {
   readonly type: AccountType;
   /** Who made it (a display copy); none for a first account or the instance's own. */
   readonly creatorId?: number | undefined;
+  /** A sign-in join's key for a person's claim (design/directory.md, "Join keys"). */
+  readonly joinKey?: string | undefined;
 }
 
 /** The most accounts one exportAccounts page holds. */
@@ -46,9 +48,16 @@ function insertAccountQuery(
 ): Query<{ id: number }[]> {
   return {
     sql:
-      "INSERT INTO accounts (login, login_lc, type, created_at, creator_id) " +
-      "VALUES (?, ?, ?, ?, ?) RETURNING id",
-    params: [a.login, lc(a.login), a.type, at, a.creatorId ?? null],
+      "INSERT INTO accounts (login, login_lc, type, created_at, creator_id, join_key) " +
+      "VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+    params: [
+      a.login,
+      lc(a.login),
+      a.type,
+      at,
+      a.creatorId ?? null,
+      a.joinKey ?? null,
+    ],
   };
 }
 
@@ -323,4 +332,83 @@ export async function retireAgent(
     }),
   ]);
   return rows.length > 0;
+}
+
+// ---- join keys (design/directory.md, "Join keys") ----
+
+/** A live account's id, type and join key (null once taken over, or never set), by login. */
+export interface JoinKeyRow {
+  id: number;
+  type: AccountType;
+  join_key: string | null;
+}
+
+/**
+ * The live account at `login` (any case) with its join key, for a join that met Conflict on its
+ * own claim. Run it on the primary (`primary`), since the claim may have just been made. Kept off
+ * DirectoryAccount: no front reads it.
+ */
+export function joinKeyByLoginQuery(login: string): Query<JoinKeyRow[]> {
+  return {
+    sql: "SELECT id, type, join_key FROM accounts WHERE login_lc = ? AND retired_at IS NULL",
+    params: [lc(login)],
+  };
+}
+
+/**
+ * Take over the claim at `login` that `key` made: clears its key, so a sweep can no longer free it,
+ * and only if the key still matches, so a sweep that freed it first leaves nothing to take (the
+ * join claims the login afresh). One subrequest. The account, or undefined when there is no such
+ * claim.
+ */
+export async function takeJoinClaim(
+  w: Writer,
+  login: string,
+  key: string,
+): Promise<{ id: number; type: AccountType } | undefined> {
+  const [[row]] = await write(w, [
+    statement<{ id: number; type: AccountType }[]>({
+      sql:
+        "UPDATE accounts SET join_key = NULL " +
+        "WHERE login_lc = ? AND join_key = ? AND retired_at IS NULL RETURNING id, type",
+      params: [lc(login), key],
+    }),
+  ]);
+  return row === undefined ? undefined : { id: row.id, type: row.type };
+}
+
+/** An abandoned claim the sweep may free: still keyed, and nothing hangs from it yet. */
+const RELEASABLE =
+  "join_key IN (SELECT value FROM json_each(?)) AND retired_at IS NULL " +
+  "AND NOT EXISTS (SELECT 1 FROM repos WHERE repos.owner_id = accounts.id) " +
+  "AND NOT EXISTS (SELECT 1 FROM id_blocks WHERE id_blocks.owner_id = accounts.id) " +
+  "AND NOT EXISTS (SELECT 1 FROM accounts c WHERE c.creator_id = accounts.id)";
+
+/**
+ * Free the claims that joins never came back for: each account still carrying one of `keys`, with
+ * what createAccount made with it (its tenant), so its login can be claimed again. A claim that
+ * was taken over (key cleared), or that something already hangs from (a repository, an agent
+ * block, an account it made), is left alone. At most MAX_LOOKUP keys (TooMany above it). One
+ * subrequest, none for an empty list. The ids freed. A redirect the claim ended stays ended.
+ */
+export async function releaseJoinClaims(
+  w: Writer,
+  keys: readonly string[],
+): Promise<number[]> {
+  if (keys.length === 0) return [];
+  if (keys.length > MAX_LOOKUP) throw new TooMany(keys.length);
+  const k = JSON.stringify(keys);
+  const of = "id IN (SELECT id FROM accounts WHERE " + RELEASABLE + ")";
+  const [, , freed] = await write(w, [
+    statement<never[]>({ sql: "DELETE FROM tenants WHERE " + of, params: [k] }),
+    statement<never[]>({
+      sql: "DELETE FROM account_tenants WHERE " + of,
+      params: [k],
+    }),
+    statement<{ id: number }[]>({
+      sql: "DELETE FROM accounts WHERE " + RELEASABLE + " RETURNING id",
+      params: [k],
+    }),
+  ] as const);
+  return freed.map((r) => r.id);
 }

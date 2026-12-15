@@ -58,6 +58,7 @@ void describe("the viewer", () => {
     const calls: [string, (w: ReturnType<typeof world>) => Promise<unknown>][] =
       [
         ["getUser", (w) => getUser(w.deps, "mona")],
+        ["getUser of an agent", (w) => getUser(w.deps, "mona/helper")],
         ["userRepos", (w) => userRepos(w.deps, "mona", {})],
         ["accountRepos", (w) => accountRepos(w.deps, {})],
         ["getOrg", (w) => getOrg(w.deps, "octo-org")],

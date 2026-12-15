@@ -5,7 +5,11 @@
 // again; a batch past the next seq is answered `resendFrom`, and nothing of it is applied.
 import type * as Inbox from "../inbox.ts";
 
-/** Whose stream: a repository's, per epoch (a transfer starts a new one). */
+/**
+ * Whose stream: a repository's, at an epoch (its transfer generation; absent on the wire means 0).
+ * A newer epoch restarts the stream at seq 1; an older one is answered 410 `stream-superseded`,
+ * which the sender takes as "drop this destination" (as the Tenant's ingest does).
+ */
 interface StreamRef {
   readonly kind: "repo";
   readonly id: number;

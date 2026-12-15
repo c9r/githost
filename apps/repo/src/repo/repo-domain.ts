@@ -42,6 +42,7 @@ import * as RepoActor from "./repo-actor.ts";
 import * as Messages from "./repo-messages.ts";
 import * as RepoOps from "./repo-ops.ts";
 import type * as Repo from "./repo.ts";
+import * as ReplicationSql from "../replication/replication-sql.ts";
 import * as RepoSql from "./repo-sql.ts";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
@@ -55,6 +56,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...IssuesSql.migrations,
   ...PullsSql.migrations,
   ...StoredSql.migrations,
+  ...ReplicationSql.migrations,
 ];
 
 /** A contributing aspect's routes: the rest of the path after its segment. */

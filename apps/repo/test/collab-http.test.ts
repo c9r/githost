@@ -50,6 +50,10 @@ function fakes(
         settle: async (_t, s) => {
           calls.push(`settle ${s.id}`);
         },
+        deliver: async (_t, b) => ({
+          acked: b.events.at(-1)?.seq ?? 0,
+          refused: [],
+        }),
         unlist: async (_t, repoId) => {
           calls.push(`unlist ${String(repoId)}`);
         },

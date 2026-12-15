@@ -78,6 +78,18 @@ const JOIN_REFUSALS = [
 ] as const;
 type ServiceJoinRefusal = (typeof JOIN_REFUSALS)[number];
 
+/** POST /service/acceptance/agents: the acceptance interface's new agent (api's POST /acceptance/agents). */
+interface ServiceAcceptanceAgentBody {
+  readonly name: string;
+}
+
+/** The agent made, and its token, shown once. */
+interface ServiceAcceptanceAgent {
+  readonly name: string;
+  readonly accountId: number;
+  readonly token: string;
+}
+
 /** The codes POST /signin/claim puts in `/join/claim?error=<code>`. */
 const CLAIM_ERRORS = [
   /** The claim code is wrong. */
@@ -237,6 +249,8 @@ interface ServiceConnectionList {
 export type {
   ServiceProvider as Provider,
   ServiceJoinMode as JoinMode,
+  ServiceAcceptanceAgent as AcceptanceAgent,
+  ServiceAcceptanceAgentBody as AcceptanceAgentBody,
   ServiceSignInInfo as SignInInfo,
   ServicePublicPlan as PublicPlan,
   ServiceSignInError as SignInError,

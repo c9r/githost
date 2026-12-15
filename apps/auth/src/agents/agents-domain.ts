@@ -40,6 +40,20 @@ async function postAgents(
   return AccountOps.json(await AgentsOps.createAgent(access, body, now), 201);
 }
 
+/** POST /acceptance/agents: at the acceptance org, an agent of the acceptance interface. */
+async function postAcceptanceAgents(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = AgentsOps.parseAcceptanceAgentBody(
+    await AccountOps.readJson(request),
+  );
+  return AccountOps.json(
+    await AgentsOps.createAcceptanceAgent(access, body, Date.now()),
+    201,
+  );
+}
+
 /** GET /agents: a page of the owner's agents. */
 function getAgents(access: Account.ContextAccess, url: URL): Response {
   return AccountOps.json(AgentsOps.listAgents(access, url.searchParams));
@@ -50,4 +64,12 @@ function getAgent(access: Account.ContextAccess, name: string): Response {
   return AccountOps.json(AgentsOps.resolveAgent(access, name));
 }
 
-export { getAgent, getAgents, getGrant, getTree, postAgents, putGrant };
+export {
+  getAgent,
+  getAgents,
+  getGrant,
+  getTree,
+  postAcceptanceAgents,
+  postAgents,
+  putGrant,
+};

@@ -16,6 +16,11 @@ interface StreamRef {
   readonly kind: StreamKind;
   /** The repository's or the account's id. */
   readonly id: number;
+  /**
+   * A repository's transfer generation: a newer one restarts the stream here at seq 1, and an older
+   * one is answered 410 `stream-superseded`. Absent for an account's stream (0).
+   */
+  readonly epoch?: number | undefined;
 }
 
 /** Every event's envelope: its place in its stream, and when it happened (ms). */

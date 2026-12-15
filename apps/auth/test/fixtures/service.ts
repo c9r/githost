@@ -258,7 +258,39 @@ const disconnect = {
   match: ["message"],
 } satisfies Fixture<null, null>;
 
+const acceptanceAgent = {
+  name: "the acceptance interface makes an agent",
+  method: "POST",
+  route: "/service/acceptance/agents",
+  path: "/service/acceptance/agents",
+  account: null,
+  caller: { kind: "service", iss: "api", purpose: "acceptance", for: null },
+  body: { name: "_writer.1" },
+  status: 201,
+  answer: { name: "_writer.1", accountId: 2 ** 40, token: "ghp_…" },
+  match: ["name"],
+} satisfies Fixture<Service.AcceptanceAgentBody, Service.AcceptanceAgent>;
+
+const acceptanceAgentBadName = {
+  name: "the acceptance interface's names keep its rule",
+  method: "POST",
+  route: "/service/acceptance/agents",
+  path: "/service/acceptance/agents",
+  account: null,
+  caller: { kind: "service", iss: "api", purpose: "acceptance", for: null },
+  body: { name: "-dash" },
+  status: 422,
+  answer: {
+    type: "invalid",
+    message:
+      "name: letters, digits, '.', '_' and '-', at most 100, not starting with '.' or '-'",
+  },
+  match: ["type"],
+} satisfies Fixture<Service.AcceptanceAgentBody, null>;
+
 const SERVICE_FIXTURES = {
+  acceptanceAgent,
+  acceptanceAgentBadName,
   info,
   settings,
   settingsRefused,

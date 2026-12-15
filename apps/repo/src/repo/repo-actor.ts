@@ -11,6 +11,7 @@
 // - The wipe (deleteAll) is last, after every external resource is gone (backend-domain).
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as ReplicationOps from "../replication/replication-ops.ts";
 import type * as Repo from "./repo.ts";
 import * as RepoSql from "./repo-sql.ts";
 
@@ -38,16 +39,6 @@ const DRAIN_POLL_MS = 5_000;
 const describe = (e: unknown): string =>
   e instanceof Error ? e.message : String(e);
 
-/** Has the Tenant acked the stream through `seq`? (replication's cursor) */
-function streamAcked(context: Repo.Context, seq: number): boolean {
-  const row = context.sql
-    .exec<{ acked: number }>(
-      "SELECT acked FROM repo_event_cursor WHERE stream = 'tenant'",
-    )
-    .toArray()[0];
-  return row !== undefined && row.acked >= seq;
-}
-
 /**
  * repo/delete: parts 1b to 6 after the request's tombstone. Forward-only: the client was told 204.
  */
@@ -67,7 +58,7 @@ async function receiveRepoDelete(context: Repo.Context): Promise<void> {
       RepoSql.markDeletionPart(context.sql, "marked");
     }
     if (!job.drained) {
-      if (!streamAcked(context, job.lastSeq)) {
+      if (!ReplicationOps.drained(context)) {
         again(DRAIN_POLL_MS);
         return;
       }

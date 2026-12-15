@@ -245,7 +245,6 @@ const personRepo: Inbox.RepoRef = {
   repoId: REPOS.personRepo,
   tenantId: A.person,
   visibility: "public",
-  ownerType: "User",
 };
 
 /** A delivery on issue `n` of `repo`, its state in facets (or none). */
@@ -530,11 +529,34 @@ describe("a Repo's stream of notifications", () => {
     });
   });
 
-  it("keeps a transferred repository's new epoch apart from its old one", async () => {
+  it("restarts at a transfer's newer epoch, and answers an older epoch 410", async () => {
     const name = await fresh("person");
     await send(name, [item(1), item(2)]);
     expect(await send(name, [item(1)], { ...stream, epoch: 1 })).toEqual({
       acked: 1,
+      refused: [],
+    });
+    const old = await call(
+      name,
+      "POST",
+      "/replication/deliver",
+      repoSvc("replication"),
+      {
+        stream,
+        events: [item(3)],
+      },
+    );
+    expect(old.status).toBe(410);
+    expect(await old.json()).toMatchObject({ type: "stream-superseded" });
+  });
+
+  it("takes a stream without an epoch as epoch 0", async () => {
+    const name = await fresh("person");
+    expect(
+      await send(name, [item(1)], { kind: "repo", id: REPOS.personRepo }),
+    ).toEqual({ acked: 1, refused: [] });
+    expect(await send(name, [item(1), item(2)])).toEqual({
+      acked: 2,
       refused: [],
     });
   });
