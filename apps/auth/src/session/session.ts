@@ -127,6 +127,35 @@ interface SessionRoleBody {
   readonly role: { readonly program: string; readonly role: string } | null;
 }
 
+/**
+ * A line the agent hears in its Inbox (the gateway's events/goal.ts and sessions-routes.ts setRole):
+ * its live session's goal or role set anew by someone else. One delivery, reason `goal`, subject the
+ * session; its event id makes a retried send land once.
+ */
+type SessionLine =
+  | {
+      readonly kind: "goal";
+      readonly session: string;
+      /** The goal's version after the change: the event's and the slot state's. */
+      readonly version: number;
+      /** The goal now and before, as goalKey says them ("" for none). */
+      readonly now: string;
+      readonly was: string;
+      readonly by: number;
+      readonly at: number;
+    }
+  | {
+      readonly kind: "role";
+      readonly session: string;
+      /** The role set; null when it was cleared. */
+      readonly role: string | null;
+      /** `role@commit` now ("" for none), and the role before ("" for none). */
+      readonly now: string;
+      readonly was: string;
+      readonly by: number;
+      readonly at: number;
+    };
+
 /** POST /session/undo. */
 interface SessionUndoBody {
   readonly session: string;
@@ -610,6 +639,14 @@ function listedRetryMs(attempt: number): number {
   );
 }
 
+/** A goal as one comparable string: `owner/name#12`, `owner/name:path`, or "" for none (goalKey). */
+const goalKey = (goal: SessionGoal | null): string =>
+  goal === null
+    ? ""
+    : "number" in goal
+      ? goal.repo + "#" + String(goal.number)
+      : goal.repo + ":" + goal.path;
+
 const NO_SESSION: SessionCompact = {
   state: "none",
   since: null,
@@ -631,6 +668,7 @@ export type {
   SessionStartBody as StartBody,
   SessionGoalBody as GoalBody,
   SessionRoleBody as RoleBody,
+  SessionLine as Line,
   SessionUndoBody as UndoBody,
   SessionList as List,
   SessionToken as Token,
@@ -658,6 +696,7 @@ export {
   NO_SESSION,
   compactOfRow,
   fromSessionRow as fromRow,
+  goalKey,
   isCompactState,
   isLive,
   isRecord,
