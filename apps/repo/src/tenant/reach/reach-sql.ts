@@ -883,6 +883,44 @@ function peopleByLogin(
     .toArray();
 }
 
+/**
+ * Who of the logins in (after, through] holds a direct grant on any repository here, by login, at
+ * most `limit`, each with how many: `holds` counts a membership and each grant (0006's triggers),
+ * so the count is read, never scanned.
+ */
+function granteesByLogin(
+  sql: SqlStorage,
+  after: LoginKey | null,
+  through: LoginKey | null,
+  limit: number,
+): (LoginKey & { readonly repos: number })[] {
+  const where = [
+    "EXISTS (SELECT 1 FROM access a WHERE a.account_id = l.account_id)",
+  ];
+  const args: (string | number)[] = [];
+  if (after !== null) {
+    where.push(LOGIN_KEY + " > (?, ?)");
+    args.push(after.login, after.accountId);
+  }
+  if (through !== null) {
+    where.push(LOGIN_KEY + " <= (?, ?)");
+    args.push(through.login, through.accountId);
+  }
+  return sql
+    .exec<LoginKey & { readonly repos: number }>(
+      "SELECT ifnull(l.login_lc, '') AS login, l.account_id AS accountId, " +
+        "l.holds - EXISTS (SELECT 1 FROM members m WHERE m.account_id = l.account_id) AS repos " +
+        "FROM logins l WHERE " +
+        where.join(" AND ") +
+        " ORDER BY " +
+        LOGIN_ORDER +
+        " LIMIT ?",
+      ...args,
+      limit,
+    )
+    .toArray();
+}
+
 /** The teams granting the account a role on the repository, by slug, at most `limit`. */
 function teamSources(
   sql: SqlStorage,
@@ -1171,6 +1209,7 @@ export {
   candidates,
   loginsWindowEnd,
   peopleByLogin,
+  granteesByLogin,
   teamSources,
   repoOwner,
   putInvitation,
