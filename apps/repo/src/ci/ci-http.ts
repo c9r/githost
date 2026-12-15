@@ -123,9 +123,14 @@ function groupOf(body: unknown): unknown {
 }
 
 /** A 422 for a body GitHub's validation refuses. */
+function invalid(message: string): HttpError {
+  return new HttpError({ status: 422, type: "validation", message });
+}
+
 /**
- * Who reads Actions variables: anyone with a role here, as GitHub has it (collaborator access). Sight
- * of a public repository isn't one, nor is a token or an agent's grant that lacks variables:read.
+ * Who reads Actions variables: anyone with a role here, as GitHub has it (collaborator access), or
+ * the owner's agent (can()'s `inside`). Sight of a public repository isn't enough, nor is a token or
+ * an agent's grant that lacks variables:read or leaves this repository out.
  */
 async function readsVariables(access: Repo.ContextAccess): Promise<void> {
   const { inside } = await can(access, "variables:read");
@@ -134,12 +139,8 @@ async function readsVariables(access: Repo.ContextAccess): Promise<void> {
       status: 403,
       type: "forbidden",
       message:
-        "reading Actions variables needs a role in this repository, and variables:read on a fine-grained token",
+        "reading Actions variables needs a role here, or being the owner's agent, and variables:read on a fine-grained token",
     });
-}
-
-function invalid(message: string): HttpError {
-  return new HttpError({ status: 422, type: "validation", message });
 }
 
 /** POST /ci/workflows/dispatches' body: a workflow, a ref, and inputs of strings, numbers or booleans. */
