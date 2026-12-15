@@ -33,18 +33,18 @@ const HEADER = "x-githost-subrequests";
  * plat-accounts' measured counts (apps/gateway/test/accounts-budget.test.ts), listed ahead of #29.
  */
 export const CEILINGS: Record<string, number> = {
-  "DELETE /api/orgs/{org}/members/{u}": 6, // + hideRemoved: the person's home from the directory, and the hide there (src/events/tenant-reads.ts)
+  "DELETE /api/orgs/{org}/members/{u}": 7, // + hideRemoved: the tenants from the directory, the owner's tenant's revoke, and the hide in the person's home when it is another (src/events/tenant-reads.ts)
   "DELETE /api/principals/{n}/token": 3, // + the owner's agents list, for an agent a person or org owns (accounts-budget.test.ts)
   "DELETE /api/repos/{r}": 6,
   "DELETE /api/v3/notifications/threads/{id}": 2,
   "DELETE /api/v3/orgs/{org}/agents/{a}": 6,
-  "DELETE /api/v3/orgs/{org}/members/{u}": 7, // + hideRemoved: the person's home from the directory, and the hide there (src/events/tenant-reads.ts)
-  "DELETE /api/v3/orgs/{org}/memberships/{u}": 7, // + hideRemoved: the person's home from the directory, and the hide there (src/events/tenant-reads.ts)
+  "DELETE /api/v3/orgs/{org}/members/{u}": 8, // + hideRemoved: the tenants from the directory, the owner's tenant's revoke, and the hide in the person's home when it is another (src/events/tenant-reads.ts)
+  "DELETE /api/v3/orgs/{org}/memberships/{u}": 8, // + hideRemoved: the tenants from the directory, the owner's tenant's revoke, and the hide in the person's home when it is another (src/events/tenant-reads.ts)
   "DELETE /api/v3/orgs/{org}/teams/{t}": 4,
   "DELETE /api/v3/orgs/{org}/teams/{t}/memberships/{u}": 4,
   "DELETE /api/v3/orgs/{org}/teams/{t}/repos/{o}/{r}": 5,
   "DELETE /api/v3/repos/{o}/{r}": 5,
-  "DELETE /api/v3/repos/{o}/{r}/collaborators/{u}": 6, // + hideRemoved: the person's home from the directory, and the hide there (src/events/tenant-reads.ts)
+  "DELETE /api/v3/repos/{o}/{r}/collaborators/{u}": 7, // + hideRemoved: the tenants from the directory, the owner's tenant's revoke, and the hide in the person's home when it is another (src/events/tenant-reads.ts)
   // Delegation (api/decisions.ts): authorize ≤3 + 1 Repo DO call. The DO's own Account DO call
   // (≤1, a new principal's id) is reported in x-githost-do-subrequests and held in delegation.ts.
   "GET /api/v3/repos/{o}/{r}/decisions": 4,

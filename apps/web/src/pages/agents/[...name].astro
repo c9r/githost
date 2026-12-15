@@ -18,7 +18,7 @@ import SessionItem from "../../components/sessions/SessionItem.astro";
 import { ApiError } from "../../lib/api";
 import { latest, tally } from "../../lib/feed";
 import { agentPath, loginParam, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
-import { budgetWords, fundAgent, goalInput, listRunners, loadBudget, loadSessions, usd, parseGoal, renewSession, setGoal, startSession, stopSession, wakeSession, type Goal, type Runner } from "../../lib/sessions";
+import { fundAgent, goalInput, listRunners, loadBudget, loadSessions, usd, usdExact, goalWords, parseGoal, renewSession, setGoal, startSession, stopSession, wakeSession, type Goal, type Runner } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
 import { loadAccount } from "../../lib/users";
@@ -138,6 +138,13 @@ const limited = budget !== null && budget.budget !== null;
 const canFund = sess !== null && !isSelf;
 const ledgerRead = tab === "sessions" && sess !== null ? await loadBudget(api, name, 10) : null;
 const ledger = limited ? (ledgerRead?.ledger ?? []) : [];
+// What's over, at the ledger's precision rather than the card's cents.
+const over = budget !== null && budget.budget !== null ? Math.max(0, budget.spent + budget.allotted - budget.budget) : 0;
+// A spend's session by its goal, or by its short id when it had none or isn't in the list.
+const sessionLabel = (id: string) => {
+  const g = sessions.find((x) => x.id === id)?.goal ?? null;
+  return g !== null ? goalWords(g) : `session ${id.slice(0, 7)}`;
+};
 const fundForm = tab === "sessions" && canFund && limited && Astro.url.searchParams.get("fund") !== null;
 const LEDGER: Record<string, string> = { set: "Budget set", spend: "Spent", allot: "Given to", release: "Released by", fund: "Funded", return: "Returned to its creator", returned: "Returned by" };
 const sessionForm = tab === "sessions" && canAct ? (Astro.url.searchParams.get("start") ? "start" : Astro.url.searchParams.get("goal") && live ? "goal" : null) : null;
@@ -398,10 +405,10 @@ const creds = `${tabPath()}#credentials`;
         </form>
       )}
       <dl class="summary panel ledger-sum">
-        <div><dt>Budget</dt><dd>{usd(budget.budget)}</dd></div>
-        <div><dt>Spent</dt><dd>{usd(budget.spent)}<span class="muted">as reported</span></dd></div>
-        {budget.allotted > 0 && <div><dt>Given to its agents</dt><dd>{usd(budget.allotted)}</dd></div>}
-        <div><dt>Left</dt><dd>{usd(Math.max(0, budget.headroom ?? 0))}{budgetWords(budget).over && <span class="out-ink">· {budgetWords(budget).rest}</span>}{budget.exhausted && <span class="out-ink">· out since {budget.exhaustedAt !== null ? <Time at={budget.exhaustedAt} /> : "its last turn"}</span>}</dd></div>
+        <div><dt>Budget</dt><dd>{usdExact(budget.budget)}</dd></div>
+        <div><dt>Spent</dt><dd>{usdExact(budget.spent)}<span class="muted">as reported</span></dd></div>
+        {budget.allotted > 0 && <div><dt>Given to its agents</dt><dd>{usdExact(budget.allotted)}</dd></div>}
+        <div><dt>Left</dt><dd>{usdExact(Math.max(0, budget.headroom ?? 0))}{over > 0 && <span class="out-ink">· {usdExact(over)} over</span>}{budget.exhausted && <span class="out-ink">· out since {budget.exhaustedAt !== null ? <Time at={budget.exhaustedAt} /> : "its last turn"}</span>}</dd></div>
         {budget.unpriced.length > 0 && <div><dt>Priced at the dearest model</dt><dd>{budget.unpriced.join(", ")}</dd></div>}
       </dl>
       {ledger.length > 0 && (
@@ -410,10 +417,10 @@ const creds = `${tabPath()}#credentials`;
             <li class="item-row ledger-row">
               <span class="ledger-what ink-links">
                 {LEDGER[e.kind]}{(e.kind === "allot" || e.kind === "release" || e.kind === "returned") && e.agent !== null && <> <a href={agentPath(e.agent)}>{e.agent}</a></>}
-                {e.kind === "spend" && e.session !== null && <> in <a href={sessionPath(name, e.session)}>a session</a></>}
+                {e.kind === "spend" && e.session !== null && <> in <a href={sessionPath(name, e.session)}>{sessionLabel(e.session)}</a></>}
                 {e.by !== null && e.kind !== "spend" && <span class="muted"> by {e.by}</span>}
               </span>
-              <span class={`ledger-amt${e.kind === "spend" || e.kind === "allot" || e.kind === "return" ? " out" : ""}`}>{e.kind === "spend" || e.kind === "allot" || e.kind === "return" ? "−" : "+"}{usd(e.amount)}</span>
+              <span class={`ledger-amt${e.kind === "spend" || e.kind === "allot" || e.kind === "return" ? " out" : ""}`}>{e.kind === "spend" || e.kind === "allot" || e.kind === "return" ? "−" : "+"}{usdExact(e.amount)}</span>
               <span class="ledger-when muted"><Time at={e.at} /></span>
             </li>
           ))}

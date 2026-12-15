@@ -1,5 +1,6 @@
 // The record summary's scheduling in the Repo DO (src/repo/record.ts): when a compute is armed.
 // The summary itself, computed by the engine, is in tests/api/record.ts.
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
@@ -8,7 +9,9 @@ import { commentSort, frontMatter } from "../src/repo/record";
 
 let k = 0;
 const fresh = async () => {
-  const stub = repoStub(env, `record-unit-${++k}-${Date.now()}`);
+  const stub = await constructed(
+    repoStub(env, `record-unit-${++k}-${Date.now()}`),
+  );
   await stub.state(); // schema
   return stub;
 };

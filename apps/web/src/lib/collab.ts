@@ -223,6 +223,16 @@ export interface IssueEvent {
   /** Retiring an agent: the one whose work this hands back (assigned, unassigned, review_requested, review_request_removed, auto_merge_disabled). */
   handed_from?: User | undefined;
   rename?: { from: string; to?: string };
+  /** An issue file's moved (the column) or reordered (the rank): before and after. */
+  from?: string | null;
+  to?: string | null;
+  /** A run of board moves and reorders drawn as one row (lib/entries.ts fileEntries). */
+  run?: {
+    from: string | null;
+    to: string | null;
+    moves: number;
+    reordered: boolean;
+  };
   milestone?: { number: number; title?: string };
   state_reason?: string | null;
   /** closed by a merged pull request ("Fixes #n"): which one. */

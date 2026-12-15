@@ -24,7 +24,6 @@ import { UNTHROTTLED } from "../api/unthrottle.ts";
 import { servePort } from "../port.ts";
 import { budgetRecorder } from "./budget.ts";
 import { listenPushService } from "../push/service.ts";
-import { serveSlot } from "../../scripts/serve-slots.ts";
 
 /** The environment variable `k`, or `fallback` where it's unset or empty. */
 const envOr = (k: string, fallback: string): string => {
@@ -249,7 +248,6 @@ async function audit(path: string, html: string) {
 async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
   // CI's runner is played by the tests (the Actions pages) through a stand-in at RUNNER_URL.
-  await serveSlot();
   const child = spawn("pnpm", ["acceptance:serve"], {
     cwd: root,
     env: {
@@ -4303,6 +4301,95 @@ try {
   );
 
   await check(
+    "a writer starts a project from the Projects page: one commit, said so; again is refused; an empty repository offers no form",
+    async () => {
+      const { url: surl } = await api<{ url: string }>(
+        "POST",
+        "/acceptance/repos",
+        { body: { name: "starts", writers: ["builder"], readers: [] } },
+      );
+      const sw = join(tmp, "starts");
+      await git(tmp, "init", "-q", "-b", "main", sw);
+      writeFileSync(join(sw, "README.md"), "# starts\n");
+      await git(sw, "add", ".");
+      await git(sw, "commit", "-qm", "Initial commit");
+      await git(
+        sw,
+        "push",
+        "-q",
+        surl.replace("://", `://builder:${encodeURIComponent(builder.token)}@`),
+        "main",
+      );
+      const wb = browser();
+      await wb.post("/signin", { name: "builder", token: builder.token });
+      const page = "/acceptance/starts/projects";
+      const form = await wb.get(page);
+      expect(
+        form.html.includes("Start project"),
+        "no Start project form for a writer",
+      );
+      const r = await wb.post(page, { name: "Field notes", parent: "" });
+      expect(
+        r.status === 303 &&
+          (r.location ?? "").includes("made=field-notes%2FSTATUS.md"),
+        `start: ${r.status} ${r.location}`,
+      );
+      const after = await wb.get(
+        new URL(r.location!, BASE).pathname + new URL(r.location!, BASE).search,
+      );
+      expect(
+        after.html.includes("Started Field notes:") &&
+          after.html.includes("field-notes/STATUS.md") &&
+          !after.html.includes("STATUS.md/STATUS.md"),
+        "the page doesn't say the project was started",
+      );
+      const v = await audit(page, after.html);
+      expect(v.length === 0, v.join("\n    "));
+      const again = await wb.post(page, { name: "Field notes", parent: "" });
+      expect(
+        again.status === 200 &&
+          again.html.includes("Not started.") &&
+          again.html.includes("path=field-notes%2FSTATUS.md"),
+        `again: ${again.status}`,
+      );
+      const blank = await wb.get("/acceptance/blank/projects");
+      expect(
+        blank.status === 200 && !blank.html.includes("Start project"),
+        "an empty repository offers a form that can't work",
+      );
+      // An issue in the new project needs no setup: New issue files it as an issue file, and the
+      // project's issues/ folder comes in the same commit.
+      let listed = false;
+      for (let i = 0; i < 40 && !listed; i++) {
+        listed = (await wb.get(page)).html.includes(
+          'href="/acceptance/starts/projects/field-notes"',
+        );
+        if (!listed) await new Promise((ok) => setTimeout(ok, 250));
+      }
+      expect(listed, "the started project never listed");
+      const fresh = await wb.get(
+        "/acceptance/starts/issues/new?project=field-notes",
+      );
+      expect(
+        fresh.status === 200 && fresh.html.includes("?kind=file"),
+        "New issue doesn't file an issue file in a repository with a project",
+      );
+      const filed = await wb.post("/acceptance/starts/issues/new?kind=file", {
+        title: "Walk the north ridge",
+        project: "field-notes",
+        body: "## Done when\n\n- the ridge is walked",
+      });
+      expect(
+        filed.status === 303 &&
+          (filed.location ?? "").startsWith(
+            "/acceptance/starts/issues/field-notes/issues/",
+          ),
+        `file an issue with no issues folder yet: ${filed.status} ${filed.location}`,
+      );
+    },
+  );
+
+  await check(
     "an issue fixed by a pull request: the issue's timeline says where it was mentioned and that the merge closed it, with links",
     async () => {
       const { url: furl } = await api<{ url: string }>(
@@ -5088,6 +5175,28 @@ try {
             there.html.indexOf(">Doing <"),
         `a move to another column writes its state: ${across.status}`,
       );
+      // The issue's own page tells its history, a run of one person's moves as one row: to the
+      // top, down, up and across, a minute apart at most, are one move from Todo to Doing.
+      // The history is read a moment after the push: read the page until it has the last move.
+      const filePage = "/acceptance/brd/issues/launch/issues/copy.md";
+      const boardRows = (html: string) =>
+        (html.match(/(moved|reordered) this[^<]*/g) ?? []).map((l) => l.trim());
+      let story = await b.get(filePage);
+      for (
+        let i = 0;
+        i < 40 && !boardRows(story.html).some((l) => l.includes("Doing"));
+        i++
+      ) {
+        await new Promise((ok) => setTimeout(ok, 250));
+        story = await b.get(filePage);
+      }
+      expect(
+        story.status === 200 &&
+          boardRows(story.html).length === 1 &&
+          boardRows(story.html)[0] ===
+            "moved this from Todo to Doing, and reordered it",
+        `the issue's history has its run of moves as one row: ${story.status} ${JSON.stringify(boardRows(story.html))}`,
+      );
       const stuck = await b.post(page, {
         path: "launch/issues/old.md",
         to: "down",
@@ -5258,7 +5367,7 @@ try {
       const gv = await audit(issue, g.html);
       expect(gv.length === 0, gv.join("\n    "));
       const closed = await b.post(issue, {
-        markdown: "Landed the start page; timed it twice.",
+        markdown: "Landed the start page; timed it **twice**.",
         action: "close",
       });
       let c = await b.get(closed.location ?? issue);
@@ -5269,6 +5378,8 @@ try {
       expect(
         closed.status === 303 &&
           c.html.includes("Landed the start page") &&
+          // An issue file's comment is Markdown drawn as HTML, as a database comment's is.
+          c.html.includes("<strong>twice</strong>") &&
           /The assignee(&#39;|&#x27;|')s account/.test(c.html) &&
           c.html.includes("githost ran no check named in") &&
           c.html.includes("Reopen with comment"),
@@ -5735,6 +5846,12 @@ try {
           r.html.replace(/\s+/g, " "),
         ) && r.html.includes("Assigned to builder"),
         "a file's labels and assignees show",
+      );
+      expect(
+        /tabs\.md<\/span>\s*<span[^>]*>·<\/span>\s*<span[^>]*>Doing<\/span>/.test(
+          r.html,
+        ),
+        `an open issue file says its board column after its path: ${/tabs\.md<\/span>[\s\S]{0,160}/.exec(r.html)?.[0] ?? "no path"}`,
       );
       const v = await audit(page, r.html);
       expect(v.length === 0, v.join("\n    "));
@@ -6333,6 +6450,7 @@ try {
       const anon = browser();
       for (const [path, status] of [
         ["/signin/claim", 200],
+        ["/signin/link?for=ada", 200],
         ["/signin/username?provider=github&login=ada", 200],
         ["/signin/refused?reason=domain&provider=github&as=a%40b.example", 403],
       ] as [string, number][]) {

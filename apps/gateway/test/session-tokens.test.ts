@@ -2,6 +2,7 @@
 // runner mints it for an hour; it acts as the agent, in that session, on the API and /mcp; it
 // stays valid while the session stops (so the agent can push its work) and is refused (401) once
 // the session has ended or the hour is up. It can't make or rotate tokens: they'd outlive it.
+import { constructed } from "./construct";
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { accountStubByLogin } from "../src/env";
@@ -154,12 +155,15 @@ describe("session tokens", () => {
       200,
     );
     // The hour is up.
-    await runInDurableObject(accountStubByLogin(env, agent), (_, state) => {
-      state.storage.sql.exec(
-        "UPDATE session_tokens SET expires_at = ?",
-        Date.now() - 1,
-      );
-    });
+    await runInDurableObject(
+      await constructed(accountStubByLogin(env, agent)),
+      (_, state) => {
+        state.storage.sql.exec(
+          "UPDATE session_tokens SET expires_at = ?",
+          Date.now() - 1,
+        );
+      },
+    );
     expect((await call("GET", "/api/me", undefined, as(token))).status).toBe(
       401,
     );
@@ -179,12 +183,15 @@ describe("session tokens", () => {
       200,
     );
     // The hour is past (its runner never acked): no token, and the last one is refused.
-    await runInDurableObject(accountStubByLogin(env, agent), (_, state) => {
-      state.storage.sql.exec(
-        "UPDATE account SET retired_at = ?",
-        Date.now() - 3600_000 - 1,
-      );
-    });
+    await runInDurableObject(
+      await constructed(accountStubByLogin(env, agent)),
+      (_, state) => {
+        state.storage.sql.exec(
+          "UPDATE account SET retired_at = ?",
+          Date.now() - 3600_000 - 1,
+        );
+      },
+    );
     expect(await mint(runner, session)).toMatchObject({ status: 409 });
     expect((await call("GET", "/api/me", undefined, as(token))).status).toBe(
       401,
@@ -193,9 +200,12 @@ describe("session tokens", () => {
 
   it("a revoked agent's runner mints nothing", async () => {
     const { agent, runner, session } = await running("st-rev");
-    await runInDurableObject(accountStubByLogin(env, agent), (_, state) => {
-      state.storage.sql.exec("UPDATE account SET revoked_at = ?", Date.now());
-    });
+    await runInDurableObject(
+      await constructed(accountStubByLogin(env, agent)),
+      (_, state) => {
+        state.storage.sql.exec("UPDATE account SET revoked_at = ?", Date.now());
+      },
+    );
     expect(await mint(runner, session)).toMatchObject({ status: 409 });
   });
 

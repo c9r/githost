@@ -1,5 +1,6 @@
 // Retention (src/retention.ts, docs/selfhost/retention.md): what githost keeps only for a while goes in
 // bounded alarm pages, judged by each row's own time.
+import { constructed } from "./construct";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import {
   SELF,
@@ -46,86 +47,97 @@ function put(
 
 describe("outbox prune", () => {
   it("deletes sent events past 7 days a page at a time, never unsent ones, never the newest", async () => {
-    await runInDurableObject(repoStub(env, "ret/outbox"), (_: Repo, state) => {
-      const sql = state.storage.sql;
-      const now = Date.now();
-      const old = now - OUTBOX_KEEP_MS - DAY;
-      put(sql, 3, old, 0); // unsent (the queue refused them): they stay however old
-      put(sql, PRUNE_PAGE + 500, old, 1);
-      put(sql, 2, now - DAY, 1); // inside the window
-      put(sql, 1, old, 1); // late but old: it waits behind the younger ones
-      put(sql, 1, old, 1); // the newest: kept, it carries the seq
-      const top = rows(sql).at(-1)!.seq;
+    await runInDurableObject(
+      await constructed(repoStub(env, "ret/outbox")),
+      (_: Repo, state) => {
+        const sql = state.storage.sql;
+        const now = Date.now();
+        const old = now - OUTBOX_KEEP_MS - DAY;
+        put(sql, 3, old, 0); // unsent (the queue refused them): they stay however old
+        put(sql, PRUNE_PAGE + 500, old, 1);
+        put(sql, 2, now - DAY, 1); // inside the window
+        put(sql, 1, old, 1); // late but old: it waits behind the younger ones
+        put(sql, 1, old, 1); // the newest: kept, it carries the seq
+        const top = rows(sql).at(-1)!.seq;
 
-      expect(pruneOutbox(sql, now)).toBe(now); // a full page: come back
-      expect(rows(sql).filter((r) => r.sent === 1).length).toBe(500 + 4);
-      // The next page stops at the first event still inside the window, and says when it's due.
-      expect(pruneOutbox(sql, now)).toBe(now - DAY + OUTBOX_KEEP_MS);
-      const left = rows(sql);
-      expect(left.filter((r) => r.sent === 0).length).toBe(3);
-      expect(left.filter((r) => r.sent === 1).map((r) => r.at)).toEqual([
-        now - DAY,
-        now - DAY,
-        old,
-        old,
-      ]);
-      expect(left.at(-1)!.seq).toBe(top);
-      expect(prunedThrough(sql)).toBe(left.find((r) => r.sent === 1)!.seq - 1);
+        expect(pruneOutbox(sql, now)).toBe(now); // a full page: come back
+        expect(rows(sql).filter((r) => r.sent === 1).length).toBe(500 + 4);
+        // The next page stops at the first event still inside the window, and says when it's due.
+        expect(pruneOutbox(sql, now)).toBe(now - DAY + OUTBOX_KEEP_MS);
+        const left = rows(sql);
+        expect(left.filter((r) => r.sent === 0).length).toBe(3);
+        expect(left.filter((r) => r.sent === 1).map((r) => r.at)).toEqual([
+          now - DAY,
+          now - DAY,
+          old,
+          old,
+        ]);
+        expect(left.at(-1)!.seq).toBe(top);
+        expect(prunedThrough(sql)).toBe(
+          left.find((r) => r.sent === 1)!.seq - 1,
+        );
 
-      // Eight days on, everything sent goes but the newest; then nothing is due.
-      expect(pruneOutbox(sql, now + 8 * DAY)).toBeUndefined();
-      expect(
-        rows(sql)
-          .filter((r) => r.sent === 1)
-          .map((r) => r.seq),
-      ).toEqual([top]);
-      expect(pruneOutbox(sql, now + 9 * DAY)).toBeUndefined();
-    });
+        // Eight days on, everything sent goes but the newest; then nothing is due.
+        expect(pruneOutbox(sql, now + 8 * DAY)).toBeUndefined();
+        expect(
+          rows(sql)
+            .filter((r) => r.sent === 1)
+            .map((r) => r.seq),
+        ).toEqual([top]);
+        expect(pruneOutbox(sql, now + 9 * DAY)).toBeUndefined();
+      },
+    );
   });
 
   it("a repository keeps its newest REPO_EVENTS_MAX sent events past 7 days, up to 90 (GET /repos/:o/:r/events)", async () => {
-    await runInDurableObject(repoStub(env, "ret/keep"), (_: Repo, state) => {
-      const sql = state.storage.sql;
-      const now = Date.now();
-      put(sql, 4, now - REPO_EVENTS_MS - DAY, 1); // past 90 days: gone, newest or not
-      put(sql, REPO_EVENTS_MAX + 5, now - OUTBOX_KEEP_MS - DAY, 1); // 8 days old: the newest 300 stay
-      const top = rows(sql).at(-1)!.seq;
-      expect(pruneOutbox(sql, now, REPO_EVENTS_MAX)).toBe(
-        now - OUTBOX_KEEP_MS - DAY + REPO_EVENTS_MS,
-      );
-      const left = rows(sql);
-      expect(left.length).toBe(REPO_EVENTS_MAX);
-      expect(left.at(-1)!.seq).toBe(top);
-      expect(prunedThrough(sql)).toBe(top - REPO_EVENTS_MAX);
-    });
+    await runInDurableObject(
+      await constructed(repoStub(env, "ret/keep")),
+      (_: Repo, state) => {
+        const sql = state.storage.sql;
+        const now = Date.now();
+        put(sql, 4, now - REPO_EVENTS_MS - DAY, 1); // past 90 days: gone, newest or not
+        put(sql, REPO_EVENTS_MAX + 5, now - OUTBOX_KEEP_MS - DAY, 1); // 8 days old: the newest 300 stay
+        const top = rows(sql).at(-1)!.seq;
+        expect(pruneOutbox(sql, now, REPO_EVENTS_MAX)).toBe(
+          now - OUTBOX_KEEP_MS - DAY + REPO_EVENTS_MS,
+        );
+        const left = rows(sql);
+        expect(left.length).toBe(REPO_EVENTS_MAX);
+        expect(left.at(-1)!.seq).toBe(top);
+        expect(prunedThrough(sql)).toBe(top - REPO_EVENTS_MAX);
+      },
+    );
   });
 
   it("the REPO_EVENTS_MAX kept are listed events: check runs and markers among them go after 7 days", async () => {
-    await runInDurableObject(repoStub(env, "ret/listed"), (_: Repo, state) => {
-      const sql = state.storage.sql;
-      const now = Date.now();
-      const old = now - OUTBOX_KEEP_MS - DAY;
-      // A busy CI: every push brings check runs, and a marker now and then.
-      for (let i = 0; i < REPO_EVENTS_MAX + 5; i++) {
-        put(sql, 1, old, 1);
-        put(sql, 3, old, 1, "check_run");
-        if (i % 50 === 0) put(sql, 1, old, 1, "githost.marker");
-      }
-      put(sql, 1, old, 1, "check_run"); // the newest: kept, it carries the seq
-      const top = rows(sql).at(-1)!.seq;
-      while (pruneOutbox(sql, now, REPO_EVENTS_MAX) === now);
-      const left = sql
-        .exec<{ seq: number; type: string }>(
-          "SELECT seq, type FROM repo_events ORDER BY seq",
-        )
-        .toArray();
-      expect(left.filter((r) => r.type === "push").length).toBe(
-        REPO_EVENTS_MAX,
-      );
-      expect(left.filter((r) => r.type !== "push").map((r) => r.seq)).toEqual([
-        top,
-      ]);
-    });
+    await runInDurableObject(
+      await constructed(repoStub(env, "ret/listed")),
+      (_: Repo, state) => {
+        const sql = state.storage.sql;
+        const now = Date.now();
+        const old = now - OUTBOX_KEEP_MS - DAY;
+        // A busy CI: every push brings check runs, and a marker now and then.
+        for (let i = 0; i < REPO_EVENTS_MAX + 5; i++) {
+          put(sql, 1, old, 1);
+          put(sql, 3, old, 1, "check_run");
+          if (i % 50 === 0) put(sql, 1, old, 1, "githost.marker");
+        }
+        put(sql, 1, old, 1, "check_run"); // the newest: kept, it carries the seq
+        const top = rows(sql).at(-1)!.seq;
+        while (pruneOutbox(sql, now, REPO_EVENTS_MAX) === now);
+        const left = sql
+          .exec<{ seq: number; type: string }>(
+            "SELECT seq, type FROM repo_events ORDER BY seq",
+          )
+          .toArray();
+        expect(left.filter((r) => r.type === "push").length).toBe(
+          REPO_EVENTS_MAX,
+        );
+        expect(left.filter((r) => r.type !== "push").map((r) => r.seq)).toEqual(
+          [top],
+        );
+      },
+    );
   });
 
   it("GET /repos/:o/:r/events reads the newest REPO_EVENTS_MAX, none past 90 days, newest first", async () => {
@@ -139,7 +151,7 @@ describe("outbox prune", () => {
     });
     expect(made.status).toBeLessThan(300);
     await runInDurableObject(
-      repoStub(env, "acceptance/recent"),
+      await constructed(repoStub(env, "acceptance/recent")),
       (r: Repo, state) => {
         const sql = state.storage.sql;
         const now = Date.now();
@@ -175,7 +187,7 @@ describe("outbox prune", () => {
   });
 
   it("runs from the Repo DO's alarm and keeps the alarm set for the next page", async () => {
-    const stub = repoStub(env, "ret/alarm");
+    const stub = await constructed(repoStub(env, "ret/alarm"));
     const now = Date.now();
     await runInDurableObject(stub, async (_: Repo, state) => {
       const sql = state.storage.sql;
@@ -200,7 +212,7 @@ describe("outbox prune", () => {
   });
 
   it("runs from an organization's Account DO alarm", async () => {
-    const stub = accountStubByLogin(env, "ret-org");
+    const stub = await constructed(accountStubByLogin(env, "ret-org"));
     const now = Date.now();
     await runInDurableObject(stub, async (_: Account, state) => {
       put(state.storage.sql, 5, now - OUTBOX_KEEP_MS - DAY, 1);
@@ -219,7 +231,7 @@ describe("outbox prune", () => {
 
 describe("CI events window", () => {
   it("keeps 90 days, and a cursor older than that gets 410", async () => {
-    const stub = repoStub(env, "ret/ci");
+    const stub = await constructed(repoStub(env, "ret/ci"));
     await runInDurableObject(stub, async (inst: Repo, state) => {
       // CI makes its tables on first use.
       await inst.ci("events", { repo: "ret/ci", after: 0, limit: 100 });
@@ -266,7 +278,7 @@ describe("webhook deliveries", () => {
       getDelivery,
       isCut,
     } = await import("../src/hooks/store");
-    const stub = repoStub(env, "ret/hooks");
+    const stub = await constructed(repoStub(env, "ret/hooks"));
     const now = Date.now();
     const big = JSON.stringify({ x: "y".repeat(100_000) });
     const base = {
@@ -372,7 +384,7 @@ describe("notification threads", () => {
 describe("personal access tokens", () => {
   it("revoked or expired ones go 90 days after they ended; live ones and sessions stay", async () => {
     const { ENDED_TOKEN_KEEP_MS } = await import("../src/accounts/account");
-    const stub = accountStubByLogin(env, "ret-tokens");
+    const stub = await constructed(accountStubByLogin(env, "ret-tokens"));
     const now = Date.now();
     const gone = now - ENDED_TOKEN_KEEP_MS - DAY;
     await runInDurableObject(stub, async (_: Account, state) => {
@@ -451,7 +463,7 @@ describe("CI logs, annotations, artifacts and caches", () => {
   it("delete a log and its annotations 90 days after completed_at, keep the run record, and say so", async () => {
     const { expireCiLogs } = await import("../src/ci/retention");
     const { logKey } = await import("../src/ci/names");
-    const stub = repoStub(env, "ret/cilogs");
+    const stub = await constructed(repoStub(env, "ret/cilogs"));
     const now = Date.now();
     await runInDurableObject(stub, async (inst: Repo, state) => {
       await inst.ci("events", { repo: "ret/cilogs", after: 0, limit: 1 });
@@ -514,7 +526,7 @@ describe("CI logs, annotations, artifacts and caches", () => {
 
   it("a shorter repository setting expires logs sooner, and caps new artifacts' retention", async () => {
     const { expireCiLogs } = await import("../src/ci/retention");
-    const stub = repoStub(env, "ret/cishort");
+    const stub = await constructed(repoStub(env, "ret/cishort"));
     const now = Date.now();
     await runInDurableObject(stub, async (inst: Repo, state) => {
       await inst.ci("events", { repo: "ret/cishort", after: 0, limit: 1 });
@@ -553,7 +565,7 @@ describe("CI logs, annotations, artifacts and caches", () => {
   it("delete expired and deleted artifact rows, and evicted cache rows, 90 days after they ended", async () => {
     const { pruneArtifactRows, pruneCacheRows, GONE_KEEP_MS } =
       await import("../src/ci/retention");
-    const stub = repoStub(env, "ret/ciarts");
+    const stub = await constructed(repoStub(env, "ret/ciarts"));
     const now = Date.now();
     await runInDurableObject(stub, async (inst: Repo, state) => {
       await inst.ci("events", { repo: "ret/ciarts", after: 0, limit: 1 });
@@ -618,7 +630,7 @@ describe("check runs past 90 days", () => {
     const { archiveChecks, ARCHIVE_AFTER_MS } =
       await import("../src/ci/retention");
     const { checkArchiveKey } = await import("../src/ci/names");
-    const stub = repoStub(env, "ret/ciarchive");
+    const stub = await constructed(repoStub(env, "ret/ciarchive"));
     const now = Date.now();
     await runInDurableObject(stub, async (inst: Repo, state) => {
       await inst.ci("events", { repo: "ret/ciarchive", after: 0, limit: 1 });
@@ -742,7 +754,7 @@ describe("storage size warning", () => {
       await import("../src/storagewatch");
     expect(SIZE_WARN_BYTES).toBe(2 * 1024 ** 3);
     await runInDurableObject(
-      repoStub(env, "ret/size"),
+      await constructed(repoStub(env, "ret/size")),
       async (_: Repo, state) => {
         const sql = state.storage.sql;
         // More events than the DO has migration rows (_migrations grows a row per migration).

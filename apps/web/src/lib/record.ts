@@ -230,6 +230,27 @@ export type ColumnChange = {
   moved: number;
   commit: string;
 };
+/** One change an issue file's history records: a commit's change to its state, column, rank,
+ *  assignees, labels or title (docs/api/issues.md "Conversations"). */
+export type FileEvent = {
+  kind:
+    | "closed"
+    | "reopened"
+    | "moved"
+    | "reordered"
+    | "labeled"
+    | "unlabeled"
+    | "assigned"
+    | "unassigned"
+    | "renamed";
+  who: ConversationWho | null;
+  at: string;
+  label?: string;
+  assignee?: string;
+  /** moved: the column before and after; reordered: the rank; renamed: the title; reopened: the state now. */
+  from?: string | null;
+  to?: string | null;
+};
 /** One entry: the issue's own text (the opening, its id the issue file's path), or a comment (its file's path). */
 export type ConversationEntry = {
   id: string;
@@ -240,6 +261,8 @@ export type ConversationEntry = {
   truncated: boolean;
   /** When it last changed, if after it was written; null otherwise. */
   edited: string | null;
+  /** The Markdown as HTML, sanitized with references linked; absent when it wasn't rendered (show the text). */
+  body_html?: string | undefined;
 };
 /** GET /api/repos/:repo/conversations/file:<path>: an issue file, its entries, its parent and children. */
 export type FileConversation = {
@@ -268,6 +291,11 @@ export type FileConversation = {
   };
   /** The opening first (first page only), then comments in order. */
   entries: ConversationEntry[];
+  /** An issue file's history on the first page, newest first: what each commit changed (docs/api/issues.md). */
+  events: FileEvent[];
+  /** Why the history stops short of the opening: older ones fell past the 50 kept, or came before
+   *  the index kept history; null when it reaches back to the opening. */
+  events_earlier: "dropped" | "not_indexed" | null;
   /** The issue it names as its parent; null without one. */
   parent: {
     path: string;

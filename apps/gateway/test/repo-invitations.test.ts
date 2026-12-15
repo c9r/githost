@@ -1,5 +1,6 @@
 // Repository invitations in the Repo DO (threat review H6): an invitation grants nothing until
 // its invitee accepts; one per login; at most INVITATIONS_PER_DAY new ones a day; 7 days to accept.
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
@@ -31,7 +32,7 @@ const who = (login: string, id: number) => ({
 describe("repository invitations", () => {
   it("grant nothing until accepted; repeat invitations keep their id; a collaborator with the role is changed at once", async () => {
     await runInDurableObject(
-      repoStub(env, "acceptance/invitations-a"),
+      await constructed(repoStub(env, "acceptance/invitations-a")),
       async (_: Repo, state) => {
         const sql = state.storage.sql;
         const now = Date.now();
@@ -77,7 +78,7 @@ describe("repository invitations", () => {
   });
 
   it("the Repo DO's accept: only the invitee's, only before it expires; then a collaborator", async () => {
-    const stub = repoStub(env, "acceptance/invitations-b");
+    const stub = await constructed(repoStub(env, "acceptance/invitations-b"));
     await runInDurableObject(stub, async (repo: Repo, state) => {
       const sql = state.storage.sql;
       sql.exec("DELETE FROM access_meta");
@@ -115,7 +116,7 @@ describe("repository invitations", () => {
 
   it("at most INVITATIONS_PER_DAY new invitations a day; changing a pending one doesn't count", async () => {
     await runInDurableObject(
-      repoStub(env, "acceptance/invitations-c"),
+      await constructed(repoStub(env, "acceptance/invitations-c")),
       async (_: Repo, state) => {
         const sql = state.storage.sql;
         const now = Date.now();
@@ -155,7 +156,7 @@ describe("repository invitations", () => {
   });
 
   it("an account holds at most MAX_HELD_INVITATIONS; a renewed one still fits; expired copies are deleted", async () => {
-    const stub = accountStubByLogin(env, "inv-holder");
+    const stub = await constructed(accountStubByLogin(env, "inv-holder"));
     const now = Date.now();
     const h = (i: number, at = now): RepoInvitationHeld => ({
       id: 5000 + i,

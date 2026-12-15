@@ -10,15 +10,15 @@ This is the reference for what a githost deployment consists of, the limits it s
 
 ## What deploys where
 
-| Piece | Runs as | Config |
-|---|---|---|
-| Gateway (`apps/gateway`): git smart HTTP, `/api`, `/acceptance`, `/internal` | Worker `githost-gateway` on the owner's custom domain | `apps/gateway/cloudflare.config.ts`, its resources in `apps/gateway/resources.ts` |
-| Registry, Repo | Durable Objects (SQLite) in the gateway | same, `exports` |
-| Engine (`crates/engine`, native Rust): receive checks, shallow/filter/incremental packs, merges, repacks | Cloudflare Container, one instance per repository, started by the `Engine` Durable Object (`src/container.ts`) | same, `containers`; image `crates/engine/Dockerfile` |
-| Web UI (`apps/web`, Astro) | Worker `githost-web`, reached through the gateway's `WebService` service binding | `apps/web/cloudflare.config.ts` |
-| Packs | R2 bucket `githost-packs`: `packs/<repo>/<id>.pack`, and temporary fetch packs under `tmp/` | lifecycle rule below |
-| CI runner (`crates/runner`, native Rust): checks out, runs workflow jobs, reports back | Cloudflare Container, one instance per dispatch, started by the `Runner` Durable Object (`src/ci/runner.ts`); no internet, egress only to `gateway.internal` (`RunnerEgress`) | `containers`; image `crates/runner/Dockerfile` |
-| CI logs, artifacts, summaries | R2 `githost-packs`, under the repository's storage key: whole logs `ci/r<id>/logs/<job>`, artifacts `ci/r<id>/artifacts/<id>.zip`, summaries `ci/r<id>/summaries/<job>`; live log parts `ci/live/r<id>/<job>/<seq>` | lifecycle rule below for `ci/live/`; a repository's delete sweeps `ci/r<id>/` and `ci/live/r<id>/` |
+| Piece                                                                                                    | Runs as                                                                                                                                                                                                             | Config                                                                                             |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Gateway (`apps/gateway`): git smart HTTP, `/api`, `/acceptance`, `/internal`                             | Worker `githost-gateway` on the owner's custom domain                                                                                                                                                               | `apps/gateway/cloudflare.config.ts`, its resources in `apps/gateway/resources.ts`                  |
+| Registry, Repo                                                                                           | Durable Objects (SQLite) in the gateway                                                                                                                                                                             | same, `exports`                                                                                    |
+| Engine (`crates/engine`, native Rust): receive checks, shallow/filter/incremental packs, merges, repacks | Cloudflare Container, one instance per repository, started by the `Engine` Durable Object (`src/container.ts`)                                                                                                      | same, `containers`; image `crates/engine/Dockerfile`                                               |
+| Web UI (`apps/web`, Astro)                                                                               | Worker `githost-web`, reached through the gateway's `WebService` service binding                                                                                                                                    | `apps/web/cloudflare.config.ts`                                                                    |
+| Packs                                                                                                    | R2 bucket `githost-packs`: `packs/<repo>/<id>.pack`, and temporary fetch packs under `tmp/`                                                                                                                         | lifecycle rule below                                                                               |
+| CI runner (`crates/runner`, native Rust): checks out, runs workflow jobs, reports back                   | Cloudflare Container, one instance per dispatch, started by the `Runner` Durable Object (`src/ci/runner.ts`); no internet, egress only to `gateway.internal` (`RunnerEgress`)                                       | `containers`; image `crates/runner/Dockerfile`                                                     |
+| CI logs, artifacts, summaries                                                                            | R2 `githost-packs`, under the repository's storage key: whole logs `ci/r<id>/logs/<job>`, artifacts `ci/r<id>/artifacts/<id>.zip`, summaries `ci/r<id>/summaries/<job>`; live log parts `ci/live/r<id>/<job>/<seq>` | lifecycle rule below for `ci/live/`; a repository's delete sweeps `ci/r<id>/` and `ci/live/r<id>/` |
 
 The engine container has no internet access (`enableInternet: false`). Its only route out is `http://gateway.internal`, which the runtime hands to the gateway's `EngineEgress` entrypoint. That entrypoint serves the same `/internal/packs` routes as in local development, with the gateway's own R2 binding, one R2 call per request. No R2 API tokens exist anywhere. The container's disk is a cache: it refills from R2 after the container sleeps (2 minutes idle by default, `ENGINE_IDLE_MS`) or moves. A signed-in writer starting a push wakes it while git builds the pack (prewarm on intent, `src/prewarm.ts`), so a push rarely waits on the start. Reading a repository doesn't prewarm: a read that needs the engine starts it itself.
 
@@ -26,13 +26,13 @@ Instance type: chosen per repository at each start, by its object count and pack
 
 **How many containers can be awake at once.** Nothing in githost caps it. Containers under the Durable Object scheduling policy, which both the engine and the runner use, can't set `max_instances`. Cloudflare counts every running instance against the account's limits instead: by default 60 TiB of memory, 15,000 vCPU and 300 TB of disk at once ([Containers limits](https://developers.cloudflare.com/containers/platform/limits/)). Whichever runs out first sets the ceiling:
 
-| Instance | Memory, vCPU, disk | Awake at once if all were this type | What binds |
-|---|---|---|---|
-| `basic` | 1 GiB, 1/4, 4 GB | 60,000 | vCPU (memory alone would allow 61,440) |
-| `standard-1` | 4 GiB, 1/2, 8 GB | 15,360 | memory |
-| `standard-2` | 6 GiB, 1, 12 GB | 10,240 | memory |
-| `standard-3` | 8 GiB, 2, 16 GB | 7,500 | vCPU (memory alone would allow 7,680) |
-| `standard-4` | 12 GiB, 4, 20 GB | 3,750 | vCPU (memory alone would allow 5,120) |
+| Instance     | Memory, vCPU, disk | Awake at once if all were this type | What binds                             |
+| ------------ | ------------------ | ----------------------------------- | -------------------------------------- |
+| `basic`      | 1 GiB, 1/4, 4 GB   | 60,000                              | vCPU (memory alone would allow 61,440) |
+| `standard-1` | 4 GiB, 1/2, 8 GB   | 15,360                              | memory                                 |
+| `standard-2` | 6 GiB, 1, 12 GB    | 10,240                              | memory                                 |
+| `standard-3` | 8 GiB, 2, 16 GB    | 7,500                               | vCPU (memory alone would allow 7,680)  |
+| `standard-4` | 12 GiB, 4, 20 GB   | 3,750                               | vCPU (memory alone would allow 5,120)  |
 
 A real instance mixes types, so add the instances up: each engine awake uses its class, and each CI run's runner is a `standard-2` until `RUNNER_IDLE_MS` after its last job. An engine stays awake `ENGINE_IDLE_MS` (2 minutes) after its last call, so the awake set is the number of distinct repositories called in any 2 minutes. Most repositories wake a `basic` engine (up to 1.6 GB of packs), so a ceiling of 60,000 means 60,000 repositories touched in 2 minutes. Each larger engine awake takes the room of several: a `standard-4` uses 16 `basic` engines' vCPU. Strangers' code reads of a commit already read come from Cloudflare's cache without waking one (ARCHITECTURE.md, "Engine sizing and the awake set").
 
@@ -42,7 +42,7 @@ A real instance mixes types, so add the instances up: each engine awake uses its
 
 Secrets (`pnpm selfhost` generates each one that the Worker doesn't have yet, keeps it in the instance's [secrets folder](index.md#the-secrets-folder), and uploads it with the deploy):
 
-- `INTERNAL_SECRET`: gateway ↔ engine. A random 32 bytes. Neither the engine nor the CI runner gets it. The engine's containers get `GITHOST_ENGINE_SECRET` and `GITHOST_PROXY_KEY`, derived from it, and each call's own token, good for that repository's storage. The runner's get `GITHOST_RUNNER_SECRET`, derived from it, and each dispatch's own token ([CI and workflows](../using/ci.md), *Isolation*). Rotating it rotates them all (`pnpm selfhost --rotate INTERNAL_SECRET`).
+- `INTERNAL_SECRET`: gateway ↔ engine. A random 32 bytes. Neither the engine nor the CI runner gets it. The engine's containers get `GITHOST_ENGINE_SECRET` and `GITHOST_PROXY_KEY`, derived from it, and each call's own token, good for that repository's storage. The runner's get `GITHOST_RUNNER_SECRET`, derived from it, and each dispatch's own token ([CI and workflows](../using/ci.md), _Isolation_). Rotating it rotates them all (`pnpm selfhost --rotate INTERNAL_SECRET`).
 - `ACCEPTANCE_TOKEN`: the administrator token for `/acceptance/*`. Set only with `pnpm selfhost --acceptance`. Without it, those three routes answer 404.
 - `SETUP_TOKEN`: new on every `pnpm selfhost` run, and good for 30 minutes from it (its value starts with its expiry time). It is good only for `/-/setup/*` (`src/setup/migrate.ts`), which the command calls after deploying to migrate every store. Without it, or with a wrong or expired token, that route answers 404.
 - `ADMIN_CLAIM` and `AUTH_SECRET`, plus each sign-in provider's client secret: sign-in ([Sign-in](signin.md)).
@@ -50,7 +50,7 @@ Secrets (`pnpm selfhost` generates each one that the Worker doesn't have yet, ke
 - `VAPID_KEYS`: the Web Push key pair, as JSON `{"publicKey", "privateKey"}` ([Push notifications](push.md)). Made once and kept: a new one unsubscribes every device. Without it, push is off.
 - `JOB_TOKEN_KEYS`: keys that sign CI jobs' `GITHUB_TOKEN`s, as JSON `[{"kid": "k1", "key": "<base64 of 32 random bytes>"}]`. The first key signs and every key verifies, so to rotate: put the new key first, deploy, wait a day (tokens live at most 24 h), then drop the old one. Without it, jobs get no token.
 
-Each Worker's `cloudflare.config.ts` is one config for every mode: local development and the tests build it as it is, and a deploy builds it with `--mode production` and `GITHOST_INSTANCE` naming the instance file `pnpm selfhost` writes (`.cloudflare/selfhost/instance.json`, scripts/selfhost/instance.ts): the instance's hostname, `<prefix>-*` names, D1 ids, digest-pinned images, vars, and the secrets the gateway declares. Without an instance, a production build uses placeholders (`git.example.com`, `githost-*`).
+Each Worker's `cloudflare.config.ts` is one config for every mode: local development and the tests build it as it is, and a deploy builds it with `--mode production` and `GITHOST_INSTANCE` naming the instance file `pnpm selfhost` writes (`.cloudflare/selfhost/<hostname>/instance.json`, one per instance, and `instance-first.json` beside it for a first deploy; scripts/selfhost/instance.ts): the instance's hostname, `<prefix>-*` names, D1 ids, digest-pinned images, vars, and the secrets the gateway declares. Without an instance, a production build uses placeholders (`git.example.com`, `githost-*`).
 
 ### Optional settings
 
@@ -65,17 +65,17 @@ The gateway's optional settings are Worker vars. Put them under `vars` in `githo
 }
 ```
 
-| Var | Default | What it is |
-|---|---|---|
-| `PLANS` | unset: no plans, limits or metering | Plans and their limits, as JSON ("Plans and limits" below). |
-| `STRIPE_PORTAL_CONFIGURATION` | the Stripe account's default | A customer portal configuration id (`bpc_…`), with billing on ("Billing with Stripe" below). |
-| `CI_MAX_INFLIGHT_DISPATCHES` | `20` | At most this many CI dispatches of one repository in flight at once; `0` means no limit. The rest wait, queued ([CI and workflows](../using/ci.md), *Limits*). |
-| `ENGINE_IDLE_MS` | `120000` (2 minutes) | How long the engine container runs after its last request ("Plans and limits" below). |
-| `RUNNER_IDLE_MS` | `300000` (5 minutes) | The CI runner's tail after a dispatch's last job. |
-| `ENGINE_CLASS_OBJECTS`, `ENGINE_CLASS_BYTES` | the limits in "What deploys where" | The engine classes' object and pack-byte limits, `"<basic>,<standard-1>[,…]"`. |
-| `REPACK_MAX_BYTES` | 4 GiB | The largest pack a repack merges into (`src/packstore.ts`). |
-| `HOOK_BACKOFF` | `60,300,1800,7200,21600` | Webhook retry delays in seconds. |
-| `WEBHOOK_PRIVATE_TARGETS` | unset | Unset, webhooks deliver only to public addresses ([Webhooks](../api/v3.md#webhooks-apiv3reposownerrepohooks)): anyone who can create a repository can set a hook's URL, and the delivery log shows the response. Set it to `allow` only where hooks must reach a private network (an internal CI server) and everyone who can create repositories is trusted. |
+| Var                                          | Default                             | What it is                                                                                                                                                                                                                                                                                                                                                    |
+| -------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PLANS`                                      | unset: no plans, limits or metering | Plans and their limits, as JSON ("Plans and limits" below).                                                                                                                                                                                                                                                                                                   |
+| `STRIPE_PORTAL_CONFIGURATION`                | the Stripe account's default        | A customer portal configuration id (`bpc_…`), with billing on ("Billing with Stripe" below).                                                                                                                                                                                                                                                                  |
+| `CI_MAX_INFLIGHT_DISPATCHES`                 | `20`                                | At most this many CI dispatches of one repository in flight at once; `0` means no limit. The rest wait, queued ([CI and workflows](../using/ci.md), _Limits_).                                                                                                                                                                                                |
+| `ENGINE_IDLE_MS`                             | `120000` (2 minutes)                | How long the engine container runs after its last request ("Plans and limits" below).                                                                                                                                                                                                                                                                         |
+| `RUNNER_IDLE_MS`                             | `300000` (5 minutes)                | The CI runner's tail after a dispatch's last job.                                                                                                                                                                                                                                                                                                             |
+| `ENGINE_CLASS_OBJECTS`, `ENGINE_CLASS_BYTES` | the limits in "What deploys where"  | The engine classes' object and pack-byte limits, `"<basic>,<standard-1>[,…]"`.                                                                                                                                                                                                                                                                                |
+| `REPACK_MAX_BYTES`                           | 4 GiB                               | The largest pack a repack merges into (`src/packstore.ts`).                                                                                                                                                                                                                                                                                                   |
+| `HOOK_BACKOFF`                               | `60,300,1800,7200,21600`            | Webhook retry delays in seconds.                                                                                                                                                                                                                                                                                                                              |
+| `WEBHOOK_PRIVATE_TARGETS`                    | unset                               | Unset, webhooks deliver only to public addresses ([Webhooks](../api/v3.md#webhooks-apiv3reposownerrepohooks)): anyone who can create a repository can set a hook's URL, and the delivery log shows the response. Set it to `allow` only where hooks must reach a private network (an internal CI server) and everyone who can create repositories is trusted. |
 
 `pnpm selfhost` refuses a var that is a secret (those go through `wrangler secret put`, as for Stripe below), one it sets itself (`PUBLIC_ORIGIN`, the sign-in vars, `VAPID_SUBJECT`), and the ones only local development and the tests use.
 
@@ -83,10 +83,10 @@ Never set `DEV_CLOCK` in production (only a local build sets it, and `pnpm selfh
 
 The Workers as a production build makes them (`pnpm deploy:dry-run`, cf 1.1.0, 2026-12-14; each Worker's Build Output in `.cloudflare/output/v1/`, source maps and the web UI's static assets left out):
 
-| Worker | Size | gzip | Limit (Workers Paid) |
-|---|---|---|---|
-| githost-gateway | 5.0 MiB (4.0 MiB of it the script, unminified; the rest wasm and SQL) | 1.2 MiB | 64 MiB uncompressed |
-| githost-web | 4.7 MiB | 1.1 MiB | 64 MiB uncompressed |
+| Worker          | Size                                                                  | gzip    | Limit (Workers Paid) |
+| --------------- | --------------------------------------------------------------------- | ------- | -------------------- |
+| githost-gateway | 5.0 MiB (4.0 MiB of it the script, unminified; the rest wasm and SQL) | 1.2 MiB | 64 MiB uncompressed  |
+| githost-web     | 4.7 MiB                                                               | 1.1 MiB | 64 MiB uncompressed  |
 
 `pnpm deploy:dry-run` is `pnpm selfhost --dry-run --host git.example.com`: it builds both Workers for a pretend instance and checks each with `cf deploy --dry-run`, against a stand-in of Cloudflare's API, so it needs no account. The container images in it are references to images copied into a stand-in registry, so it needs no Docker either: `cf` builds an image from a Dockerfile with Docker even in a dry run. `pnpm selfhost` doesn't build them: GitHub Actions does, and the command copies the matching image into the account's registry and pins it by digest ([Container images](index.md#container-images)).
 
@@ -126,6 +126,7 @@ A repository's `.githost/register.ts` (docs/using/hooks.md) runs in a Dynamic Wo
 **What hooks cost.** Dynamic Workers need Workers Paid, and they bill only when used, so a host
 pays nothing for hooks until a repository commits a `register.ts`
 ([Dynamic Workers pricing](https://developers.cloudflare.com/dynamic-workers/pricing/)):
+
 - requests and CPU time at Workers Standard rates, on your Workers bill. A Dynamic Worker bills
   CPU for more than its execution (the pricing page lists what's counted);
 - $0.002 per unique Dynamic Worker per day, past 1,000 a month included. A Dynamic Worker is one
@@ -134,12 +135,13 @@ pays nothing for hooks until a repository commits a `register.ts`
 
 **To turn hooks off**, set `"hooks": false` in your instance's `githost.config.jsonc`. The gateway
 then binds no Worker Loader:
+
 - a push that brings a new `register.ts` is refused, saying that hooks are off on this host and
   how to turn them on;
 - hooks a repository registered earlier are skipped, and each run is recorded with the reason
   ("hooks are off on this instance"). The push goes through, as it would with no hook;
 - the built-ins (keep-comments) judge either way, since githost runs those itself.
-Local development (`pnpm acceptance:serve`) always binds it.
+  Local development (`pnpm acceptance:serve`) always binds it.
 
 **Check on the first deploy with it on.** Cloudflare's Dynamic Workers docs state the CPU
 (`cpuMs`) and subrequest limits per call, which githost sets (50 ms, none), but not a dynamic
@@ -183,7 +185,7 @@ githost is one product. A host with no `PLANS` var has no plans, no limits and n
 - **Pushes are never charged or refused for time,** only for storage. What a push costs the operator in engine time (the engine runs until it has been idle `ENGINE_IDLE_MS`) is recorded per account as **engine minutes**, an operator's figure (pushes only, not the whole engine bill: fetches, merges, repacks and prewarming aren't in it): `GET /api/v3/admin/accounts/<login>/plan` shows it to site administrators, and nobody else sees it. It's how an operator spots the rare repository that keeps an engine up around the clock. The fair-use answer is to talk to that account, not to throttle it. Engine minutes are recorded only with plans on: recording them on every instance would add an Account DO call to every push.
 - **`price`** is free text for people (the Billing page, a pricing page). **`stripePrice`** names the Stripe price that buys the plan (billing's Checkout).
 - **What needs a limit** is only what costs the operator money: CI container time and storage. Repositories and agents cost nothing by themselves.
-- **githost.ai's plans** are the example above: Free, $0, 500 CI minutes and 1 GB; Paid, $10 a month, 3,000 CI minutes and 25 GB.
+- **The plans above are one operator's example** (githost.ai's, as it happens): Free, $0, 500 CI minutes and 1 GB; Paid, $10 a month, 3,000 CI minutes and 25 GB. Nothing in githost assumes them: your plans are whatever your `PLANS` says.
 - **Adding a plan** is a change to `PLANS`, no code. For example, for agent programs that run CI all day: `"program": {"label": "Program", "price": "$500 a month", "stripePrice": "price_…", "limits": {"ciMinutes": 300000, "storage": 100000000000}}`.
 - **Idle times, general operator tools.** `ENGINE_IDLE_MS` (default 120000, 2 minutes) is how long the engine container runs after its last request. Prewarming (`src/prewarm.ts`) starts it when someone begins a push, so most pushes don't wait on the start. A code read or fetch after 2 quiet minutes waits on a cold start: 1–3 s for the container, plus the refill of its packs from R2 (Class B reads, nearly free). Raise it (1800000 is 30 minutes) to trade idle memory for fewer cold starts: each idle minute of an engine is $0.00015 (basic) to $0.0009 (standard-2) of memory. `RUNNER_IDLE_MS` (default 300000, 5 minutes) is the CI runner's tail after a dispatch's last job; it is never charged to the account. A dispatch is one run, so a long tail mostly serves re-runs. On a service, set it to 60000 (1 minute): a tail costs $0.00095 a minute idle, so a 5-minute tail adds about 44% to a 5-minute run's cost and 3.2× to a 1-minute run's, and 1 minute cuts those to about 9% and 1.4×. githost.ai's recommendation is `ENGINE_IDLE_MS=120000` and `RUNNER_IDLE_MS=60000`, to revisit with real figures. Both work with or without plans.
 - **Setting a plan by hand:** `PUT /api/v3/admin/accounts/<login>/plan {"plan": "paid"}` with the administrator token.
@@ -192,46 +194,46 @@ githost is one product. A host with no `PLANS` var has no plans, no limits and n
 
 Prices from Cloudflare's pricing pages (Workers Paid, December 2026):
 
-| Item | Included / month | Then |
-|---|---|---|
-| Workers plan | | $5 / month minimum |
-| Worker requests | 10 M | $0.30 / M |
-| Worker CPU | 30 M CPU-ms | $0.02 / M CPU-ms |
-| DO requests | 1 M | $0.15 / M |
-| DO duration | 400,000 GB-s | $12.50 / M GB-s |
-| DO SQLite rows read / written | 25 B / 50 M | $0.001 / M, $1.00 / M |
-| DO storage | 5 GB-month | $0.20 / GB-month |
-| R2 storage | 10 GB-month | $0.015 / GB-month ($0.0185 for new subscriptions from 2027-01-01) |
-| R2 Class A (put, multipart parts) | 1 M | $4.50 / M |
-| R2 Class B (get, head) | 10 M | $0.36 / M |
-| R2 egress | | free |
-| Container memory | 25 GiB-hours | $0.0000025 / GiB-s ($0.009 / GiB-hour) |
-| Container CPU (active use only) | 375 vCPU-minutes | $0.000020 / vCPU-s ($0.072 / vCPU-hour) |
-| Container disk | 200 GB-hours | $0.00000007 / GB-s |
-| Container egress (NA/EU) | 1 TB | $0.025 / GB |
+| Item                              | Included / month | Then                                                              |
+| --------------------------------- | ---------------- | ----------------------------------------------------------------- |
+| Workers plan                      |                  | $5 / month minimum                                                |
+| Worker requests                   | 10 M             | $0.30 / M                                                         |
+| Worker CPU                        | 30 M CPU-ms      | $0.02 / M CPU-ms                                                  |
+| DO requests                       | 1 M              | $0.15 / M                                                         |
+| DO duration                       | 400,000 GB-s     | $12.50 / M GB-s                                                   |
+| DO SQLite rows read / written     | 25 B / 50 M      | $0.001 / M, $1.00 / M                                             |
+| DO storage                        | 5 GB-month       | $0.20 / GB-month                                                  |
+| R2 storage                        | 10 GB-month      | $0.015 / GB-month ($0.0185 for new subscriptions from 2027-01-01) |
+| R2 Class A (put, multipart parts) | 1 M              | $4.50 / M                                                         |
+| R2 Class B (get, head)            | 10 M             | $0.36 / M                                                         |
+| R2 egress                         |                  | free                                                              |
+| Container memory                  | 25 GiB-hours     | $0.0000025 / GiB-s ($0.009 / GiB-hour)                            |
+| Container CPU (active use only)   | 375 vCPU-minutes | $0.000020 / vCPU-s ($0.072 / vCPU-hour)                           |
+| Container disk                    | 200 GB-hours     | $0.00000007 / GB-s                                                |
+| Container egress (NA/EU)          | 1 TB             | $0.025 / GB                                                       |
 
 Per operation:
 
-| Operation | Worker requests | DO calls | R2 ops | Engine |
-|---|---|---|---|---|
-| Clone | 2 | 3 | ≤ 8 gets (B) | none if streamed |
-| Fetch, shallow or filtered clone | 2 | 3 | 1 put + 1 get + 1 delete (+ a multipart part per 16 MiB over 16 MiB) | 1 request |
-| Push | 2 + 1 per 64 MiB of pack | 4 | 1 put (A) per 64 MiB | 1 receive |
-| Repack (amortised) | 1 per 64 MiB | 1 alarm | 1 put + 1 batched delete | 1 request |
+| Operation                        | Worker requests          | DO calls | R2 ops                                                               | Engine           |
+| -------------------------------- | ------------------------ | -------- | -------------------------------------------------------------------- | ---------------- |
+| Clone                            | 2                        | 3        | ≤ 8 gets (B)                                                         | none if streamed |
+| Fetch, shallow or filtered clone | 2                        | 3        | 1 put + 1 get + 1 delete (+ a multipart part per 16 MiB over 16 MiB) | 1 request        |
+| Push                             | 2 + 1 per 64 MiB of pack | 4        | 1 put (A) per 64 MiB                                                 | 1 receive        |
+| Repack (amortised)               | 1 per 64 MiB             | 1 alarm  | 1 put + 1 batched delete                                             | 1 request        |
 
 The cost driver is container memory. A running instance is billed for its memory whether busy or not: a `standard-2` instance costs about $0.055 an hour for memory, plus CPU while it works. Everything else is small at the scale of an agent program.
 
 Example: 50 agents, 100 repositories, 20,000 pushes and 200,000 fetches or clones a month, 50 GB of packs.
 
-| Item | Estimate |
-|---|---|
-| Workers plan | $5.00 |
-| Worker requests, about 0.6 M | included |
-| DO requests, about 1.4 M | $0.06 |
-| R2 storage, 50 GB | $0.60 |
-| R2 operations, about 0.3 M Class A, 1 M Class B | included |
+| Item                                                                                                           | Estimate                                                   |
+| -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Workers plan                                                                                                   | $5.00                                                      |
+| Worker requests, about 0.6 M                                                                                   | included                                                   |
+| DO requests, about 1.4 M                                                                                       | $0.06                                                      |
+| R2 storage, 50 GB                                                                                              | $0.60                                                      |
+| R2 operations, about 0.3 M Class A, 1 M Class B                                                                | included                                                   |
 | Containers: about 4 instance-hours a day of `standard-2` (engine-path fetches, pushes, repacks), 120 h a month | memory 120 h × 6 GiB ≈ $6.50; CPU, about 30% busy, ≈ $2.10 |
-| **Total** | **≈ $15 / month** |
+| **Total**                                                                                                      | **≈ $15 / month**                                          |
 
 What would move it:
 
@@ -247,10 +249,10 @@ What the command in [Installing](index.md) does, as `cf` commands (run in `apps/
 3. `cf r2 buckets get <p>-packs`, then `cf r2 buckets create --name <p>-packs` if it's absent. Then `cf r2 buckets lifecycle get <p>-packs`, and if a rule is missing, `cf r2 buckets lifecycle replace <p>-packs --rules <json> --force` with every rule it had plus:
    - `expire-fetch-tmp`: `tmp/`, 1 day. Temporary fetch packs a failed response left behind.
    - `expire-ci-live`: `ci/live/`, 7 days. Live CI log parts, which nothing deletes by request (whole logs stay).
-   - an abort-multipart rule (7 days), if the bucket's default one is gone. Artifacts and caches upload in parts, and an upload a killed runner never finished is cleaned up only by that rule ([CI and workflows](../using/ci.md), *Caches*). The API replaces the whole rule set, so the command always sends back the rules it read.
+   - an abort-multipart rule (7 days), if the bucket's default one is gone. Artifacts and caches upload in parts, and an upload a killed runner never finished is cleaned up only by that rule ([CI and workflows](../using/ci.md), _Caches_). The API replaces the whole rule set, so the command always sends back the rules it read.
 4. For every queue the resources name (producers, consumers, dead-letter queues): `cf queues list`, then `cf queues create --queue-name <name>` for each that's absent.
 5. `cf containers registries credentials generate registry.cloudflare.com --expiration-minutes 60 --permissions push --permissions pull`, then copy `ghcr.io/c9r/githost-{engine,runner}:src-<hash>` into `registry.cloudflare.com/<account>/<p>-{engine,runner}` (scripts/selfhost/images.ts).
-6. `cf workers secrets list --worker <p>-gateway` (and `<p>-web`), so it generates only what's missing. What it generates goes to the secrets folder first.
+6. `cf workers secrets list --worker <p>-gateway` (and `<p>-web`), so it generates only what's missing. What it generates goes to the secrets folder's `githost-gateway.prod.env` first, and the sign-in providers' credentials come from its `githost-auth.prod.env`.
 7. `cf build --mode production` of the web UI for the instance, then, on a first run, `cf deploy --mode production` of the gateway without its `WebService` binding (with `--secrets-file`), the web UI (`--prebuilt`), and the gateway again. Afterwards: the gateway, then the web UI. The web UI calls the gateway's `UiApi` entrypoint, so the gateway goes first. A deploy keeps every secret it isn't given, and fails if the config declares one the Worker neither has nor is given.
 8. `POST https://<host>/-/setup/migrate` with `SETUP_TOKEN`, until it answers `"pending": 0`. This is the D1 sync (`src/mirror-sync.ts`) behind a third door: each call wakes every writer DO, which migrates its database and copies one bounded batch of rows. Until it reports `pending: 0`, reads may see an empty or partial D1, so the command doesn't report success before then. A site administrator can make the same call at `POST /api/admin/mirror/sync`. Locally, `scripts/serve.ts` makes it through `/internal/mirror/sync` (loopback only) before it prints "ready".
 
@@ -288,7 +290,7 @@ In Stripe's Dashboard, first in test mode, then the same again in live mode:
 4. **Secrets and plans:**
    `pnpm exec wrangler secret put STRIPE_SECRET_KEY --name <p>-gateway`
    `pnpm exec wrangler secret put STRIPE_WEBHOOK_SECRET --name <p>-gateway`
-   (in `apps/gateway`, after a first `pnpm selfhost`: wrangler asks for each value without showing it, and the next `pnpm selfhost` keeps them; put them in the secrets folder's `gateway.json` too), and `PLANS` under `vars` in `githost.config.jsonc` ("Plans and limits" above). Then run `pnpm selfhost` again.
+   (in `apps/gateway`, after a first `pnpm selfhost`: wrangler asks for each value without showing it, and the next `pnpm selfhost` keeps them; put them in the secrets folder's `githost-gateway.prod.env` too), and `PLANS` under `vars` in `githost.config.jsonc` ("Plans and limits" above). Then run `pnpm selfhost` again.
 
 ### Checking it against Stripe's test mode (one command)
 

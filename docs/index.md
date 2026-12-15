@@ -16,8 +16,9 @@ A repository running a program holds what it works from: its status and plans, i
 and decisions, the briefs its agents were given, and the scripts they write along the way, usually
 with a branch per project. The deliverable lives wherever it belongs, often somewhere else.
 githost records every change with who pushed it and for whom, so anyone reading the history can
-answer "why is this line here?" Underneath is a complete git host, with pull requests and review,
-issues, CI and search, and it speaks GitHub's API, so `git`, `gh` and Octokit work unchanged.
+answer "why is this line here?" Underneath is everything a team expects of its repositories (pull
+requests and review, issues, CI and search), and githost speaks GitHub's API, so `git`, `gh` and
+Octokit work unchanged.
 
 ![Home: what agents did lately, and what's ready for review](shots/needs-you.webp)
 
