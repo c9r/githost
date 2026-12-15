@@ -270,7 +270,7 @@ interface CiJobAnswer {
 /**
  * What the runner gets to upload a job's log (POST /ci/dispatches/:id/jobs/:jobId/log): a `log` grant
  * that writes only `key` (`ci/<repo>/logs/<job id>`), for about ten minutes, and the most bytes the
- * engine stores. api's passthrough hands it to EngineService's /logs/put with the bytes.
+ * engine stores. RepoService's log upload (ci-service.ts) hands it to EngineService's /logs/put with the bytes.
  */
 interface CiLogUpload {
   readonly grant: string;

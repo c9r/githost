@@ -3,11 +3,13 @@
 // routes.ts's SERVICE_ROUTES lists them with what each accepts and its bound.
 import type { MessageBatch } from "@cloudflare/workers-types";
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { engineService } from "@githost/engine/client";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "./cloudflare.ts";
+import { routeCiService, type LogPut } from "./ci/ci-service.ts";
 import { routeCodeService } from "./code/code-service.ts";
 import { routeGitService } from "./git/git-service.ts";
 import { engineFromEnv, type EnginePort } from "./packs/engine-port.ts";
@@ -21,6 +23,8 @@ import type * as Tenant from "./repo/tenant-port.ts";
 interface ServicePorts {
   readonly engine: EnginePort;
   readonly tenant: Tenant.Port;
+  /** The engine's log put, for a job's log (ci-service.ts). */
+  readonly logPut: LogPut;
   /** This Worker's own entrypoint, for the merged reads' child (ctx.exports.RepoService). */
   readonly self: DomainStub;
 }
@@ -31,6 +35,8 @@ async function routeService(
 ): Promise<Response> {
   const [segment, path] = nextPathSegment(routing.path);
   switch (segment) {
+    case "ci":
+      return await routeCiService({ ...routing, path }, ports.logPut);
     case "code":
       return await routeCodeService({ ...routing, path }, ports.engine);
     case "git":
@@ -50,7 +56,7 @@ async function routeService(
 
 /**
  * One request in repo's service scope: errors become responses, and an unread body is drained.
- * `ports`: the engine's clients and the Tenant's, the Worker's own unless a test gives fakes; and
+ * `ports`: the engine's clients (its log put too) and the Tenant's, the Worker's own unless a test gives fakes; and
  * `self`, without which the reads' child runs in this same call (as a test has it).
  */
 async function handleRepoService(
@@ -62,6 +68,9 @@ async function handleRepoService(
   const resolved: ServicePorts = {
     engine: ports.engine ?? engineFromEnv(),
     tenant: ports.tenant ?? portsFromEnv(env).tenant,
+    logPut:
+      ports.logPut ??
+      (async (access, req, log) => engineService.logPut(access, req, log)),
     self: ports.self ?? {
       fetch: async (input, init) =>
         handleRepoService(new Request(input, init), env, resolved),
