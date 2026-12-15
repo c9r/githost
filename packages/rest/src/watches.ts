@@ -2,7 +2,9 @@
 // docs/api/record.md "Watches"), ported from the gateway's api/v3-mutes.ts and api/v3-watches.ts.
 // A repository's subscription is a mute of it (githost watches paths, not repositories); the
 // caller's mutes and watches are their Inbox's lists, with repository names from one directory
-// read. An anonymous caller has none: 401, before any call.
+// read. An anonymous caller has none: 401, before any call. A watch itself lives in its
+// repository's Repo object (docs/api/record.md "Watches"): the per-repository routes call it there,
+// and the caller's Inbox keeps a copy for GET /user/watches.
 
 import {
   muteShape,
@@ -18,8 +20,17 @@ import {
   watches as inboxWatches,
   type MuteKind,
 } from "@githost/repo/inbox";
+import { repoByName, type DirectoryRepo } from "@githost/directory/read";
+import type * as Watches from "@githost/repo/watches";
+import * as WatchesClient from "@githost/repo/watches-client";
 import type { Deps } from "./deps.ts";
-import { cloneUrl, namesOf, readableRepo, signedIn } from "./names.ts";
+import {
+  cloneUrl,
+  namesOf,
+  notFound,
+  readableRepo,
+  signedIn,
+} from "./names.ts";
 import {
   MAX_LIMIT,
   cursorOf,
@@ -36,6 +47,10 @@ export const BOUNDS = {
   listMutes: 2,
   deleteMute: 1,
   listWatches: 2,
+  repoWatches: 2,
+  readRepoWatch: 2,
+  putRepoWatch: 2,
+  deleteRepoWatch: 2,
 } as const;
 
 const MUTE_KINDS: readonly MuteKind[] = ["repo", "thread", "subject"];
@@ -157,18 +172,116 @@ export async function listWatches(
       const d = repos.get(w.repoId);
       if (d === undefined) return [];
       // The Inbox's copy carries no visibility, nor does the directory: the repository's names only.
-      const shaped = repoNamedShape(
-        { repoId: d.id, name: d.name },
-        {
-          origin: deps.origin,
-          owner: { id: d.ownerId, login: d.owner, type: d.ownerType },
-          cloneUrl: cloneUrl(deps.origin, d.owner, d.name),
-        },
-      );
+      const shaped = shapedRepo(deps, d);
       return [
         watchShape(deps.origin, w, { owner: d.owner, name: d.name, shaped }),
       ];
     }),
     next: answer.next === null ? null : cursorOf("watches", answer.next),
   };
+}
+
+/** A repository's names, as a watch's answer shows it. */
+function shapedRepo(deps: Deps, d: DirectoryRepo) {
+  return repoNamedShape(
+    { repoId: d.id, name: d.name },
+    {
+      origin: deps.origin,
+      owner: { id: d.ownerId, login: d.owner, type: d.ownerType },
+      cloneUrl: cloneUrl(deps.origin, d.owner, d.name),
+    },
+  );
+}
+
+/**
+ * A watch in its repository, as the per-repository routes answer it: when it last rang is the
+ * Inbox's (GET /user/watches has it), so it's left out here rather than read.
+ */
+function repoWatchShape(deps: Deps, d: DirectoryRepo, w: Watches.Val) {
+  const { last_rang_at: _rang, ...shaped } = watchShape(
+    deps.origin,
+    { ...w, lastRangAt: null },
+    { owner: d.owner, name: d.name, shaped: shapedRepo(deps, d) },
+  );
+  return shaped;
+}
+
+/** The repository by name, for a signed-in caller; the Repo object decides whether they may read it. */
+async function watchedRepo(
+  deps: Deps,
+  owner: string,
+  name: string,
+): Promise<DirectoryRepo> {
+  signedIn(deps);
+  const d = await repoByName(deps.directory, owner, name);
+  if (d === undefined) throw notFound();
+  return d;
+}
+
+/**
+ * `GET /repos/:owner/:repo/watches` (ours): the caller's watches in this repository, by id.
+ * Calls: directory repoByName, the Repo's GET /watches (2).
+ */
+export async function repoWatches(
+  deps: Deps,
+  owner: string,
+  name: string,
+): Promise<ReturnType<typeof repoWatchShape>[]> {
+  const d = await watchedRepo(deps, owner, name);
+  const page = await WatchesClient.listWatches(deps.collab, d.id);
+  return page.watches.map((w) => repoWatchShape(deps, d, w));
+}
+
+/**
+ * `GET /repos/:owner/:repo/watches/:id` (ours): one of the caller's watches; 404 when there's none.
+ * Calls: directory repoByName, the Repo's GET /watches/:id (2).
+ */
+export async function readRepoWatch(
+  deps: Deps,
+  owner: string,
+  name: string,
+  watchId: string,
+): Promise<ReturnType<typeof repoWatchShape>> {
+  const d = await watchedRepo(deps, owner, name);
+  return repoWatchShape(
+    deps,
+    d,
+    await WatchesClient.readWatch(deps.collab, d.id, watchId),
+  );
+}
+
+/**
+ * `PUT /repos/:owner/:repo/watches/:id` (ours) `{paths, ref?}`: make or replace the caller's watch
+ * (≤10 globs; `ref` a branch or full ref, null or absent the default branch). The Repo judges the
+ * globs (422) and keeps a replaced watch as a version; `created` says which it was, for a 201.
+ * Calls: directory repoByName, the Repo's PUT /watches/:id (2).
+ */
+export async function putRepoWatch(
+  deps: Deps,
+  owner: string,
+  name: string,
+  watchId: string,
+  def: { readonly ref: string | null; readonly paths: readonly string[] },
+): Promise<{
+  readonly watch: ReturnType<typeof repoWatchShape>;
+  readonly created: boolean;
+}> {
+  const d = await watchedRepo(deps, owner, name);
+  const put = await WatchesClient.putWatch(deps.collab, d.id, watchId, def);
+  return { watch: repoWatchShape(deps, d, put.watch), created: put.created };
+}
+
+/**
+ * `DELETE /repos/:owner/:repo/watches/:id` (ours; 204): remove the caller's watch, kept as a
+ * version it can be restored from; 404 when there's none.
+ * Calls: directory repoByName, the Repo's DELETE /watches/:id (2).
+ */
+export async function deleteRepoWatch(
+  deps: Deps,
+  owner: string,
+  name: string,
+  watchId: string,
+): Promise<void> {
+  const d = await watchedRepo(deps, owner, name);
+  await WatchesClient.deleteWatch(deps.collab, d.id, watchId);
 }

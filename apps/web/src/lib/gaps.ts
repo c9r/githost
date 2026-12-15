@@ -37,8 +37,9 @@ export const GAPS = {
   watches: {
     missing: "the viewer's watches in one repository",
     meanwhile:
-      "Watch shows as not watching even where the viewer already watches, and Unwatch finds a watch only among the viewer's first 100",
-    closes: "plat-git (watches filtered by repository)",
+      "Watch shows as not watching on a file page even where the viewer already watches",
+    closes:
+      "web-collab: read the repository's own list (repo's watches-client listWatches, one call) on the file page",
   },
   "tag-releases": {
     missing: "the releases of a page of tags",
