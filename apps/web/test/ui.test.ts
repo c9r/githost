@@ -92,6 +92,9 @@ function findChrome() {
   return candidates.find((p) => p !== undefined && existsSync(p));
 }
 
+/** The notification page's subrequests: identify, the unread count, and two Inbox reads each with the directory's names. */
+const SUBREQUESTS_NOTIFICATIONS = "6";
+
 const PAGES: readonly (readonly [path: string, heading: string])[] = [
   // Signed in, as every page here is visited: the sign-in page says so instead.
   ["/signin", "already signed in"],
@@ -110,6 +113,9 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/agents", "Users and agents"],
   ["/agents/builder-1", "builder-1"],
   ["/activity", "Activity"],
+  ["/notifications", "Notifications"],
+  ["/notifications?view=all", "Notifications"],
+  ["/notifications/42", "Message from grace"],
   ["/agents/builder-1?confirm=rotate", "builder-1"],
   ["/agents/builder-1?confirm=revoke", "builder-1"],
   ["/agents/old-bot", "old-bot"],
@@ -261,7 +267,11 @@ after(async () => {
  * pending page skips, naming it, and runs again once its area is ported.
  */
 async function pendingAt(path: string): Promise<string | undefined> {
-  const res = await fetch(base + path, { redirect: "manual" });
+  // As the pages here are visited: signed in (a stranger at / gets the front page instead).
+  const res = await fetch(base + path, {
+    headers: { cookie: `githost_session=${SESSION}` },
+    redirect: "manual",
+  });
   await res.body?.cancel();
   return res.headers.get("x-githost-pending") ?? undefined;
 }
@@ -471,6 +481,68 @@ void describe("server rendering", () => {
       page,
       /Merged in <a href="\/acceptance\/atlas\/pull\/3"[^>]*>#3<\/a>/,
     );
+  });
+
+  void test("the inbox groups threads by repository, with messages apart, in a fixed number of calls", async () => {
+    const res = await fetch(`${base}/notifications?view=all`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    // The pull's thread opens the pull, under its repository's group.
+    assert.match(page, /<h2 id="g-atlas"[^>]*><a href="\/acceptance\/atlas"/);
+    assert.match(
+      page,
+      /href="\/acceptance\/atlas\/pull\/3"[^>]*>(?:<span class="sr-only"[^>]*>Unread: <\/span>)?Quote-aware CSV parsing/,
+    );
+    // grace's message is read here, and the account notice links where it points.
+    assert.match(
+      page,
+      /href="\/notifications\/42"[^>]*>(?:<span class="sr-only"[^>]*>Unread: <\/span>)?Can you look at the parser\?/,
+    );
+    assert.match(page, /Quoted fields with commas split in two\./);
+    assert.match(page, /href="\/settings\/billing"/);
+    // identify, the unread count, and two reads of the Inbox each with the directory's names.
+    assert.equal(
+      res.headers.get("x-githost-web-subrequests"),
+      SUBREQUESTS_NOTIFICATIONS,
+    );
+  });
+
+  void test("a message thread opens here; any other thread opens its subject", async () => {
+    const message = await fetch(`${base}/notifications/42`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(message.status, 200);
+    assert.match(
+      await message.text(),
+      /Quoted fields with commas split in two\./,
+    );
+    const pull = await fetch(`${base}/notifications/41`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+      redirect: "manual",
+    });
+    assert.equal(pull.status, 303);
+    assert.match(
+      pull.headers.get("location") ?? "",
+      /^\/acceptance\/atlas\/pull\/3$/,
+    );
+    const gone = await fetch(`${base}/notifications/999`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(gone.status, 404);
+  });
+
+  void test("signed out, / is the front page, in the instance's name", async () => {
+    const res = await fetch(`${base}/`);
+    const page = await res.text();
+    assert.equal(res.status, 200);
+    assert.match(
+      page,
+      /<p class="hero-sub"[^>]*>They work together in one git repository/,
+    );
+    // Joining is closed (no provider), so the front offers sign-in only.
+    assert.doesNotMatch(page, /Get started/);
   });
 
   void test("Branches shows the open pull request from each branch", async () => {
