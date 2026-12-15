@@ -819,27 +819,73 @@ async function routeIssues(
   name: string,
   s: readonly string[],
 ): Promise<Response> {
-  const [a, b, c, d] = s;
+  const [a, b, c, d, e] = s;
   const only = async (
     m: string,
     answer: () => Promise<Response>,
   ): Promise<Response> => (method === m ? await answer() : notAllowed());
-  if (s.length === 1 && a === "issues")
+  const among = async (
+    ms: readonly string[],
+    answer: () => Promise<Response>,
+  ): Promise<Response> => (ms.includes(method) ? await answer() : notAllowed());
+  if (s.length === 1 && a === "issues") {
+    if (method === "GET") return await IssuesOps.listIssues(call, owner, name);
     return await only("POST", () => IssuesOps.postIssue(call, owner, name));
-  if (s.length === 1 && a === "labels")
+  }
+  if (s.length === 1 && a === "labels") {
+    if (method === "GET") return await IssuesOps.listLabels(call, owner, name);
     return await only("POST", () => IssuesOps.postLabel(call, owner, name));
-  if (s.length === 1 && a === "milestones")
-    return await only("POST", () => IssuesOps.postMilestone(call, owner, name));
-  if (a !== "issues" || b === undefined) return notFound();
-  if (
-    s.length === 4 &&
-    b === "comments" &&
-    c !== undefined &&
-    d === "reactions"
-  )
-    return await only("POST", () =>
-      IssuesOps.postReaction(call, owner, name, "issue-comment", c),
+  }
+  if (s.length === 2 && a === "labels" && b !== undefined)
+    return await among(["GET", "PATCH", "DELETE"], () =>
+      IssuesOps.labelRoute(call, method, owner, name, b),
     );
+  if (s.length === 1 && a === "milestones") {
+    if (method === "GET")
+      return await IssuesOps.listMilestones(call, owner, name);
+    return await only("POST", () => IssuesOps.postMilestone(call, owner, name));
+  }
+  if (s.length === 2 && a === "milestones" && b !== undefined)
+    return await among(["GET", "PATCH", "DELETE"], () =>
+      IssuesOps.milestoneRoute(call, method, owner, name, b),
+    );
+  if (s.length === 1 && a === "assignees")
+    return await only("GET", () => IssuesOps.listAssignees(call, owner, name));
+  if (s.length === 2 && a === "assignees" && b !== undefined)
+    return await only("GET", () =>
+      CollaboratorOps.getAssignee(call, owner, name, b),
+    );
+  if (a !== "issues" || b === undefined) return notFound();
+  // /issues/comments…: the repository's comments, one by id, and its reactions.
+  if (b === "comments") {
+    if (s.length === 2)
+      return await only("GET", () =>
+        IssuesOps.listRepoComments(call, owner, name),
+      );
+    if (c === undefined) return notFound();
+    if (s.length === 3)
+      return await among(["GET", "PATCH", "DELETE"], () =>
+        IssuesOps.commentRoute(call, method, owner, name, c),
+      );
+    if (s.length === 4 && d === "reactions") {
+      if (method === "GET")
+        return await IssuesOps.listReactions(
+          call,
+          owner,
+          name,
+          "issue-comment",
+          c,
+        );
+      return await only("POST", () =>
+        IssuesOps.postReaction(call, owner, name, "issue-comment", c),
+      );
+    }
+    if (s.length === 5 && d === "reactions" && e !== undefined)
+      return await only("DELETE", () =>
+        IssuesOps.deleteReaction(call, owner, name, "issue-comment", c, e),
+      );
+    return notFound();
+  }
   if (s.length === 2) {
     if (method === "GET") return await IssuesOps.getIssue(call, owner, name, b);
     if (method === "PATCH")
@@ -853,9 +899,36 @@ async function routeIssues(
       return await IssuesOps.postComment(call, owner, name, b);
     return notAllowed();
   }
-  if (s.length === 3 && c === "reactions")
+  if (s.length === 3 && c === "reactions") {
+    if (method === "GET")
+      return await IssuesOps.listReactions(call, owner, name, "issue", b);
     return await only("POST", () =>
       IssuesOps.postReaction(call, owner, name, "issue", b),
+    );
+  }
+  if (s.length === 4 && c === "reactions" && d !== undefined)
+    return await only("DELETE", () =>
+      IssuesOps.deleteReaction(call, owner, name, "issue", b, d),
+    );
+  if (s.length === 3 && c === "labels")
+    return await among(["GET", "POST", "PUT", "DELETE"], () =>
+      IssuesOps.issueLabelsRoute(call, method, owner, name, b),
+    );
+  if (s.length === 4 && c === "labels" && d !== undefined)
+    return await only("DELETE", () =>
+      IssuesOps.deleteIssueLabel(call, owner, name, b, d),
+    );
+  if (s.length === 3 && c === "assignees")
+    return await among(["POST", "DELETE"], () =>
+      IssuesOps.assigneesRoute(call, method, owner, name, b),
+    );
+  if (s.length === 3 && c === "lock")
+    return await among(["PUT", "DELETE"], () =>
+      IssuesOps.lockRoute(call, method, owner, name, b),
+    );
+  if (s.length === 3 && (c === "events" || c === "timeline"))
+    return await only("GET", () =>
+      IssuesOps.listHistory(call, owner, name, b, c),
     );
   return notFound();
 }
