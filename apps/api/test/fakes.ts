@@ -2454,6 +2454,8 @@ interface FakeOptions {
   readonly repos?: readonly FakeRepoRow[] | undefined;
   /** A test's own Repo answers, asked before the shared ones (undefined: not this test's). */
   readonly repo?: ((s: Sent) => Answer | undefined) | undefined;
+  /** A test's own Inbox answers (undefined: the Inbox answers 404, as one never made). */
+  readonly inbox?: ((s: Sent) => Answer | undefined) | undefined;
 }
 
 /** The reach read's answers: scout's live session, whether it's spent, and roles on acceptance/pin. */
@@ -2547,7 +2549,12 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       },
       InboxDomain: {
         getByName: (name: string) =>
-          fakeStub("inbox", name, sent, () => NOT_FOUND),
+          fakeStub(
+            "inbox",
+            name,
+            sent,
+            (st) => options.inbox?.(st) ?? NOT_FOUND,
+          ),
       },
       TenantDomain: {
         getByName: (name: string) =>

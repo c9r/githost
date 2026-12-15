@@ -13,6 +13,7 @@
     "./notifications": "./src/notifications.ts",
     "./watches": "./src/watches.ts",
     "./bodies": "./src/bodies.ts",
+    "./decisions": "./src/decisions.ts",
     "./deleted": "./src/deleted.ts",
     "./pulls": "./src/pulls.ts",
     "./issues": "./src/issues.ts",
