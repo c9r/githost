@@ -8,7 +8,7 @@ import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import type { EngineEnv } from "./cloudflare.ts";
 import { egress } from "./egress.ts";
 import { engineSecrets } from "./engine-domain.ts";
-import { logRangeRoute } from "./logs.ts";
+import { logGetRoute, logRangeRoute } from "./logs.ts";
 import { logPutRoute, packsRoute, putRoute } from "./service.ts";
 
 export { EngineDomain } from "./engine-domain.ts";
@@ -58,6 +58,11 @@ export default class EngineService extends WorkerEntrypoint<EngineEnv> {
             throw new HttpError({ status: 400, message: "No log" });
           return await logPutRoute(req.body, { packs: this.env.packs, keys });
         }
+        if (route === "get")
+          return await logGetRoute(await req.json(), {
+            packs: this.env.packs,
+            keys,
+          });
         if (route === "range")
           return await logRangeRoute(await req.json(), {
             packs: this.env.packs,
