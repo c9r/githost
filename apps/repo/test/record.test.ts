@@ -333,7 +333,8 @@ describe("record: keeping the index", () => {
           [],
         ),
       );
-      const read = () => RecordOps.conversation(access, "issues/wrap.md").file;
+      const read = () =>
+        RecordOps.conversation(access, "issues/wrap.md", "admin").file;
       push(access, ZERO, A, T0);
       await RecordOps.compute(access, T0);
       const added = read();
@@ -483,7 +484,7 @@ describe("record: reading it", () => {
       await RecordOps.compute(access, T0);
       await RecordOps.compute(access, T0 + 1);
       return {
-        talk: RecordOps.conversation(access, "issues/wrap.md"),
+        talk: RecordOps.conversation(access, "issues/wrap.md", "admin"),
         closed: RecordOps.files(access, {
           kind: "issue",
           project: "",
@@ -1669,6 +1670,7 @@ describe("record: the board and decisions under review (plat-actors' review of /
           feedback_at: null,
           feedback_by: null,
           built_from: A,
+          parent: null,
         });
       access.context.storage.transactionSync(() => {
         for (let n = 0; n < Record_.BOARD_SCAN; n += 1) one(n);
@@ -2509,5 +2511,138 @@ describe("record: the decision feed's marks", () => {
     });
     expect(out.pending).toEqual(["record/decisions/width.md"]);
     expect(out.queued).toBe(1);
+  });
+});
+
+describe("record: an issue file's parent and children", () => {
+  it("resolves parent links, lists direct children, counts the subtree through a cycle, and lists the late", async () => {
+    const out = await withCollab(async (plain) => {
+      const files = [
+        issue("issues/epic.md", {
+          title: "Epic",
+          front: { state: "open", due: "2026-12-20" },
+        }),
+        issue("issues/a.md", {
+          title: "A",
+          front: {
+            state: "open",
+            parent: "epic.md",
+            due: "2026-12-24",
+            assignees: ["bob"],
+          },
+        }),
+        issue("issues/b.md", {
+          title: "B",
+          front: {
+            state: "done",
+            parent: "/issues/epic.md#top",
+            due: "2026-12-30",
+          },
+        }),
+        issue("issues/sub/c.md", {
+          title: "C",
+          front: { state: "open", parent: "../a.md" },
+        }),
+        // A cycle below the epic: the walk stops where it meets a path it has.
+        issue("issues/d.md", {
+          title: "D",
+          front: { state: "open", parent: "e.md" },
+        }),
+        issue("issues/e.md", {
+          title: "E",
+          front: { state: "open", parent: "d.md" },
+        }),
+        issue("issues/f.md", {
+          title: "F",
+          front: { state: "open", parent: "sub/c.md" },
+        }),
+        issue("issues/orphan.md", {
+          title: "Orphan",
+          front: { state: "open", parent: "gone.md" },
+        }),
+        issue("issues/climb.md", {
+          title: "Climb",
+          front: { state: "open", parent: "../../../x.md" },
+        }),
+      ];
+      const access = withEngine(
+        plain,
+        scripted([full(A, index(A, files))], []),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      return {
+        epic: RecordOps.conversation(access, "issues/epic.md", "read"),
+        a: RecordOps.conversation(access, "issues/a.md", "write"),
+        c: RecordOps.conversation(access, "issues/sub/c.md", "admin"),
+        orphan: RecordOps.conversation(access, "issues/orphan.md", "admin")
+          .parent,
+        climb: RecordOps.conversation(access, "issues/climb.md", "admin")
+          .parent,
+      };
+    });
+    expect(out.epic.parent).toBeNull();
+    expect(out.epic.viewer).toEqual({
+      write: false,
+      comment: false,
+      triage: false,
+    });
+    expect(out.a.viewer).toEqual({ write: true, comment: true, triage: true });
+    expect(
+      out.epic.children?.items.map((c) => [c.path, c.state, c.column]),
+    ).toEqual([
+      ["issues/a.md", "open", "open"],
+      ["issues/b.md", "closed", "done"],
+    ]);
+    expect(out.epic.children?.items[0]?.assignees).toEqual(["bob"]);
+    // a, b, c (below a) and f (below c): the d–e cycle isn't under the epic.
+    expect(out.epic.children?.total).toBe(4);
+    expect(out.epic.children?.counts).toEqual({ open: 3, done: 1 });
+    expect(out.epic.children?.closed).toBe(1);
+    expect(out.epic.children?.incomplete).toBe(false);
+    // Due after the epic's 2026-12-20 and open: a only (b is done).
+    expect(out.epic.children?.late).toEqual([
+      { path: "issues/a.md", title: "A", due: "2026-12-24" },
+    ]);
+    expect(out.a.parent).toEqual({
+      path: "issues/epic.md",
+      found: true,
+      title: "Epic",
+      state: "open",
+    });
+    expect(out.c.parent?.path).toBe("issues/a.md");
+    expect(out.c.children?.items.map((c) => c.path)).toEqual(["issues/f.md"]);
+    expect(out.orphan).toEqual({
+      path: "issues/gone.md",
+      found: false,
+      title: null,
+      state: null,
+    });
+    expect(out.climb).toBeNull();
+  });
+
+  it("walks a cycle to its end", async () => {
+    const out = await withCollab(async (plain) => {
+      const files = [
+        issue("issues/d.md", {
+          title: "D",
+          front: { state: "open", parent: "e.md" },
+        }),
+        issue("issues/e.md", {
+          title: "E",
+          front: { state: "open", parent: "d.md" },
+        }),
+      ];
+      const access = withEngine(
+        plain,
+        scripted([full(A, index(A, files))], []),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      return RecordOps.conversation(access, "issues/d.md", "admin").children;
+    });
+    // e is below d; d below e is d itself, left out.
+    expect(out?.total).toBe(1);
+    expect(out?.items.map((c) => c.path)).toEqual(["issues/e.md"]);
   });
 });

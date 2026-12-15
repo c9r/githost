@@ -41,6 +41,7 @@ import * as RecordFeed from "./record-feed.ts";
 import * as RecordList from "./record-list.ts";
 import * as RecordPeople from "./record-people.ts";
 import * as RecordSchema from "./record-schema.ts";
+import type { Role } from "../repo/actions.ts";
 import * as RecordSql from "./record-sql.ts";
 import * as Record_ from "./record.ts";
 
@@ -436,7 +437,32 @@ function rowOf(
     feedback_at: feedback.at,
     feedback_by: feedback.by,
     built_from: builtFrom,
+    parent: f.kind === "issue" ? parentPathOf(f.path, f.front["parent"]) : null,
   };
+}
+
+/**
+ * An issue's `parent:` value as a path from the root, resolved like a Markdown link from `path`:
+ * "/x" from the root, else from the file's folder, `.` and `..` taken; a fragment or query left off.
+ * Null without a value, or for one that climbs above the root.
+ */
+function parentPathOf(
+  path: string,
+  value: string | readonly string[] | undefined,
+): string | null {
+  if (typeof value !== "string") return null;
+  const link = value.trim().replace(/[#?].*$/, "");
+  if (link === "") return null;
+  const from = link.startsWith("/") ? [] : path.split("/").slice(0, -1);
+  const parts = [...from];
+  for (const seg of link.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") {
+      if (parts.length === 0) return null;
+      parts.pop();
+    } else parts.push(seg);
+  }
+  return parts.length === 0 ? null : parts.join("/");
 }
 
 /** Write a file's row, numbering an issue file (the repository's one sequence) and a comment file. */
@@ -1474,6 +1500,7 @@ function files(
 function conversation(
   access: Repo.ContextAccess,
   path: string,
+  role: Role,
 ): Record_.Conversation {
   const { sql } = access.context;
   const r = RecordSql.selectListed(sql, path);
@@ -1493,6 +1520,116 @@ function conversation(
     comments: comments.slice(0, Record_.PAGE_COMMENTS).map(fullOf),
     commentsMore: comments.length > Record_.PAGE_COMMENTS,
     history: r.kind === "issue" ? RecordSql.selectHistory(sql, path) : [],
+    ...(r.kind === "issue"
+      ? familyOf(sql, r)
+      : { parent: null, children: null }),
+    viewer: viewerOf(role),
+  };
+}
+
+/** Every record write is a commit on the default branch: contents:write, whichever it is. */
+function viewerOf(role: Role): Record_.ConversationViewer {
+  const write = role === "write" || role === "maintain" || role === "admin";
+  return { write, comment: write, triage: write };
+}
+
+/** An issue file's parent and children (Record_.Children), by its project's schema's keys. */
+function familyOf(
+  sql: SqlStorage,
+  r: RecordSql.ListedRow,
+): Pick<Record_.Conversation, "parent" | "children"> {
+  const folder = issuesFolderOf(sql);
+  const schema =
+    folder === null
+      ? null
+      : RecordSchema.effectiveSchema(sql, r.project, folder);
+  const stateKey = schema?.state.key ?? "state";
+  const closedState = schema?.state.closed ?? Record_.CLOSED_STATE;
+  const dueKey = schema?.due ?? "due";
+  const front = fileOf(r).front;
+  const one = (v: string | readonly string[] | undefined): string | null =>
+    typeof v === "string" && v !== "" ? v : null;
+  const openOf = (state: string | null): "open" | "closed" =>
+    state === closedState ? "closed" : "open";
+  // The parent the schema's key names (the index's children read `parent:` itself).
+  const parentPath = parentPathOf(r.path, front[schema?.parent ?? "parent"]);
+  const parentRow =
+    parentPath === null ? undefined : RecordSql.selectListed(sql, parentPath);
+  const parent: Record_.ParentRef | null =
+    parentPath === null
+      ? null
+      : parentRow === undefined || parentRow.kind !== "issue"
+        ? { path: parentPath, found: false, title: null, state: null }
+        : {
+            path: parentPath,
+            found: true,
+            title: parentRow.title,
+            state: openOf(one(fileOf(parentRow).front[stateKey])),
+          };
+  const direct = RecordSql.selectChildIssues(sql, r.path, Record_.CHILDREN + 1);
+  const subtree = RecordSql.selectSubtree(
+    sql,
+    r.path,
+    stateKey,
+    dueKey,
+    Record_.SUBTREE_ROWS + 1,
+  );
+  const walked = subtree.slice(0, Record_.SUBTREE_ROWS);
+  const counts: Record<string, number> = {};
+  let closed = 0;
+  for (const c of walked) {
+    const k = c.state ?? "";
+    counts[k] = (counts[k] ?? 0) + 1;
+    if (openOf(c.state) === "closed") closed++;
+  }
+  const ownDue = one(front[dueKey]);
+  const late =
+    ownDue === null
+      ? []
+      : walked
+          .filter(
+            (c): c is typeof c & { readonly due: string } =>
+              c.parent === r.path &&
+              openOf(c.state) === "open" &&
+              c.due !== null &&
+              c.due > ownDue,
+          )
+          .sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0));
+  const titles = new Map(direct.map((d) => [d.path, d.title]));
+  return {
+    parent,
+    children: {
+      total: walked.length,
+      incomplete: subtree.length > Record_.SUBTREE_ROWS,
+      counts,
+      closed,
+      items: direct.slice(0, Record_.CHILDREN).map((d) => {
+        const f = fileOf(d).front;
+        const state = one(f[stateKey]);
+        const assignees = f["assignees"];
+        return {
+          path: d.path,
+          number: d.number,
+          title: d.title,
+          state: openOf(state),
+          column: state,
+          assignees:
+            assignees === undefined
+              ? []
+              : typeof assignees === "string"
+                ? [assignees]
+                : assignees,
+          due: one(f[dueKey]),
+        };
+      }),
+      more: direct.length > Record_.CHILDREN,
+      late: late.slice(0, Record_.LATE).map((c) => ({
+        path: c.path,
+        title: titles.get(c.path) ?? c.path,
+        due: c.due,
+      })),
+      lateMore: late.length > Record_.LATE,
+    },
   };
 }
 
