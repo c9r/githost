@@ -33,7 +33,13 @@ const COMPARE_COMMITS: usize = 300_000;
 const INLINE: u64 = 1 << 20;
 /// Largest blob `object` returns (GitHub's git blobs API: 100 MB; past it, 403 `too_large`).
 /// The gateway streams the answer through, so this bounds the engine, not the Worker.
-const MAX_BLOB: u64 = 100 << 20;
+pub(crate) const MAX_BLOB: u64 = 100 << 20;
+/// Largest file blame reads (GitHub's: 1 MB), sized from the object's header before any walk.
+const MAX_BLAME_BYTES: u64 = 1 << 20;
+/// An archive's caps, checked from the tree's object headers before it is built: past either,
+/// 413 and nothing written. The check stops at the first cap, so its own work is bounded too.
+const MAX_ARCHIVE_ENTRIES: usize = 100_000;
+const MAX_ARCHIVE_BYTES: u64 = 1 << 30;
 /// How long a cached archive's marker is trusted. Must stay under the R2 lifecycle rule that
 /// expires `tmp/` (docs/selfhost/deploy.md: 1 day); the gateway rebuilds (`force`) if the object is gone.
 const ARCHIVE_TTL: std::time::Duration = std::time::Duration::from_secs(12 * 3600);
@@ -104,6 +110,8 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
                 None => api::log(&g, o)?,
             },
             "history" => Out::Json(200, history(&g, o)?),
+            // The Code page's file list: each row's last commit, in one bounded walk.
+            "tree-commits" => tree_commits(&g, o)?,
             "commit" => commit(cfg, &g, o)?,
             "contents" => contents(&g, o)?,
             // Several files at one commit in one call (a board column's rename reads its issues).
@@ -121,6 +129,22 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
             // CI's dispatch: a commit's workflow files, read here so the runner fetches nothing
             // for a push without any (LANDING #107).
             "workflows" => Out::Json(200, workflows(&g, o)?),
+            // Repo's reads and its merge, which the gateway sent to /repos/:r/ (api.rs) and the port
+            // sends here, as every other code action (EngineDomain's /code).
+            "tags" => Out::Json(200, super::tags::tags(&g, o)?),
+            "dirs" => super::mirror::dirs(&g, o)?,
+            "mergeability" => api::mergeability(g, o)?,
+            // The one action that writes: only with the `write` EngineDomain passes on a push grant
+            // (and on no read), and a key under it.
+            "merge" => {
+                let write = o.get("write").and_then(Value::as_str);
+                let key = o.get("key").and_then(Value::as_str);
+                if write == Some(repo) && key.is_some_and(|k| super::valid_key(k, repo)) {
+                    api::merge(cfg, repo, g, o)?
+                } else {
+                    Out::Json(403, json!({"error": "a merge writes only under a grant's own repository"}))
+                }
+            }
             _ => Out::Json(404, json!({"error": "unknown action"})),
         })
     })() {
@@ -298,6 +322,158 @@ fn history(g: &gix::Repository, o: &Value) -> Res<Value> {
         Value::String(f.iter().map(|(_, _, id)| id.to_string()).collect::<Vec<_>>().join(","))
     };
     Ok(json!({"commits": out, "next": next, "scanned": scanned, "skipped": skip}))
+}
+
+/// Most commits one tree-commits walk reads.
+const TREE_COMMITS_SCAN: usize = 5_000;
+/// Most rows one tree-commits answers for (a directory listing's page).
+const TREE_COMMITS_NAMES: usize = 1_000;
+/// Directory listings kept while walking, by tree id; past it the cache starts over.
+const TREE_COMMITS_CACHE: usize = 512;
+
+/// The Code page's file list: for each entry of the directory at `path` in `commit`, the last
+/// commit that changed it, in one walk.
+///
+/// `{commit, path?, names?, maxScan?}` → `{entries: {name: oid}, commits: {oid: commit}, complete,
+/// scanned, before}`. `names` limits the rows (a page of a long listing); without it, the first
+/// TREE_COMMITS_NAMES entries. Each name follows git's default history simplification for its own
+/// path (`git log -1 -- <dir>/<name>`): at a commit where its entry matches a parent's, only that
+/// parent is followed, and a commit is its answer when the entry differs from every parent's. A
+/// commit whose directory matches a parent's whole is passed over without reading its entries.
+/// The walk reads commits newest first and stops at `maxScan` (at most TREE_COMMITS_SCAN): then
+/// `complete` is false, the names it didn't reach are absent from `entries`, and `before` is the
+/// newest commit time (ms) left unread, so each missing row's last change is older than it.
+fn tree_commits(g: &gix::Repository, o: &Value) -> Res<Out> {
+    let commit = api::oid(o, "commit")?;
+    let path = api::clean_path(o);
+    let max_scan = u64_of(o, "maxScan").map_or(TREE_COMMITS_SCAN, |n| (n as usize).clamp(1, TREE_COMMITS_SCAN));
+    let Some(tip) = api::tree_at(g, commit, &path)? else { return Ok(api::not_found("directory")) };
+    let listed: Vec<Vec<u8>> = tip.decode()?.entries.iter().map(|e| e.filename.to_vec()).collect();
+    let mut names: Vec<Vec<u8>> = match o.get("names").and_then(Value::as_array) {
+        Some(a) => {
+            let want: HashSet<&[u8]> = a.iter().filter_map(Value::as_str).map(str::as_bytes).collect();
+            listed.into_iter().filter(|n| want.contains(n.as_slice())).collect()
+        }
+        None => listed,
+    };
+    let capped = names.len() > TREE_COMMITS_NAMES;
+    names.truncate(TREE_COMMITS_NAMES);
+    let wanted: HashSet<Vec<u8>> = names.iter().cloned().collect();
+
+    // The directory's tree id at a commit (None: absent), and a listing's entries by name.
+    let dir_at = |c: &gix::Commit<'_>| -> Res<Option<ObjectId>> {
+        let root = c.tree()?;
+        if path.is_empty() {
+            return Ok(Some(root.id));
+        }
+        Ok(root.lookup_entry_by_path(&path)?.filter(|e| e.mode().is_tree()).map(|e| e.object_id()))
+    };
+    let mut listings: HashMap<ObjectId, std::rc::Rc<HashMap<Vec<u8>, EntryId>>> = HashMap::new();
+    let mut listing = |id: Option<ObjectId>| -> Res<std::rc::Rc<HashMap<Vec<u8>, EntryId>>> {
+        let Some(id) = id else { return Ok(Default::default()) };
+        if let Some(l) = listings.get(&id) {
+            return Ok(l.clone());
+        }
+        if listings.len() >= TREE_COMMITS_CACHE {
+            listings.clear();
+        }
+        let t = g.find_tree(id)?;
+        let l: HashMap<Vec<u8>, EntryId> = t
+            .decode()?
+            .entries
+            .iter()
+            .filter(|e| wanted.contains(e.filename.as_bytes()))
+            .map(|e| (e.filename.to_vec(), Some((e.oid.to_owned(), e.mode.value()))))
+            .collect();
+        let l = std::rc::Rc::new(l);
+        listings.insert(id, l.clone());
+        Ok(l)
+    };
+
+    // Each queued commit carries the names whose history passes through it.
+    let mut carried: HashMap<ObjectId, Vec<Vec<u8>>> = HashMap::new();
+    let mut queue: BinaryHeap<(i64, Reverse<u64>, ObjectId)> = BinaryHeap::new();
+    let mut seq = 0u64;
+    let mut dirs: HashMap<ObjectId, Option<ObjectId>> = HashMap::new();
+    let tip_commit = g.find_commit(commit)?;
+    queue.push((commit_time(&tip_commit), Reverse(seq), commit));
+    carried.insert(commit, names.clone());
+    let mut found: HashMap<Vec<u8>, ObjectId> = HashMap::new();
+    let mut commits = serde_json::Map::new();
+    let mut scanned = 0usize;
+    while scanned < max_scan {
+        let Some((_, _, id)) = queue.pop() else { break };
+        let Some(here) = carried.remove(&id) else { continue };
+        scanned += 1;
+        let c = g.find_commit(id)?;
+        let parents: Vec<ObjectId> = c.parent_ids().map(|p| p.detach()).collect();
+        let mine = match dirs.remove(&id) {
+            Some(d) => d,
+            None => dir_at(&c)?,
+        };
+        let mut parent_dirs = Vec::with_capacity(parents.len());
+        for p in &parents {
+            let d = match dirs.get(p) {
+                Some(d) => *d,
+                None => {
+                    let d = dir_at(&g.find_commit(*p)?)?;
+                    dirs.insert(*p, d);
+                    d
+                }
+            };
+            parent_dirs.push(d);
+        }
+        // Where each name goes: a parent it matches, or this commit, which changed it.
+        let mut onward: Vec<(ObjectId, Vec<Vec<u8>>)> = Vec::new();
+        let mut give = |p: ObjectId, n: Vec<u8>| match onward.iter_mut().find(|(q, _)| *q == p) {
+            Some((_, v)) => v.push(n),
+            None => onward.push((p, vec![n])),
+        };
+        let mut changed = Vec::new();
+        if let Some(i) = parent_dirs.iter().position(|d| mine.is_some() && *d == mine) {
+            for n in here {
+                give(parents[i], n);
+            }
+        } else {
+            let at = listing(mine)?;
+            let theirs = parent_dirs.iter().map(|d| listing(*d)).collect::<Res<Vec<_>>>()?;
+            for n in here {
+                let e = at.get(&n).copied().flatten();
+                match theirs.iter().position(|t| t.get(&n).copied().flatten() == e) {
+                    Some(i) if e.is_some() => give(parents[i], n),
+                    _ => changed.push(n),
+                }
+            }
+        }
+        if !changed.is_empty() {
+            commits.insert(id.to_string(), api::commit_json(&c)?);
+            for n in changed {
+                found.insert(n, id);
+            }
+        }
+        for (p, ns) in onward {
+            match carried.get_mut(&p) {
+                Some(v) => {
+                    for n in ns {
+                        if !v.contains(&n) {
+                            v.push(n);
+                        }
+                    }
+                }
+                None => {
+                    carried.insert(p, ns);
+                    let pc = g.find_commit(p)?;
+                    seq += 1;
+                    queue.push((commit_time(&pc), Reverse(seq), p));
+                }
+            }
+        }
+    }
+    let complete = !capped && found.len() == names.len();
+    let before = if complete { Value::Null } else { queue.iter().map(|(t, _, _)| *t).max().map_or(Value::Null, |t| json!(t * 1000)) };
+    let entries: serde_json::Map<String, Value> =
+        names.iter().filter_map(|n| found.get(n).map(|id| (n.to_str_lossy().into_owned(), json!(id.to_string())))).collect();
+    Ok(Out::Json(200, json!({"entries": entries, "commits": commits, "complete": complete, "scanned": scanned, "before": before})))
 }
 
 /// Highlighting for diff lines (`hl` in compare's files[]): blobs over the highlight cap aren't
@@ -771,6 +947,14 @@ fn git_tree_json(api: &str, sha: &gix::oid, entries: &[TreeEntry], truncated: bo
 fn object(g: &gix::Repository, o: &Value) -> Res<Out> {
     let id = api::oid(o, "oid")?;
     let kind = o.get("kind").and_then(Value::as_str).unwrap_or("");
+    // A blob past MAX_BLOB is refused from its header, before it is inflated.
+    if kind == "blob"
+        && let Ok(h) = g.find_header(id)
+        && h.kind() == gix::object::Kind::Blob
+        && h.size() > MAX_BLOB
+    {
+        return Ok(Out::Json(413, json!({"error": "blob too large", "size": h.size()})));
+    }
     let Ok(obj) = g.find_object(id) else { return Ok(api::not_found("object")) };
     match kind {
         "blob" => {
@@ -778,9 +962,6 @@ fn object(g: &gix::Repository, o: &Value) -> Res<Out> {
                 return Ok(api::not_found("blob"));
             }
             let size = obj.data.len();
-            if size as u64 > MAX_BLOB {
-                return Ok(Out::Json(413, json!({"error": "blob too large", "size": size})));
-            }
             let data = match o.get("encoding").and_then(Value::as_str) {
                 Some("base64") => base64(&obj.data).into_bytes(),
                 _ => obj.detach().data,
@@ -948,9 +1129,15 @@ fn blame(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Res<Out> {
         return Ok(Out::Json(200, v));
     }
     let root = g.find_commit(commit)?.tree()?;
-    match root.lookup_entry_by_path(&path)? {
-        Some(e) if e.mode().is_blob() => {}
+    let size = match root.lookup_entry_by_path(&path)? {
+        Some(e) if e.mode().is_blob() => g.find_header(e.object_id())?.size(),
         _ => return Ok(api::not_found("file")),
+    };
+    if size > MAX_BLAME_BYTES {
+        return Ok(Out::Json(422, json!({
+            "error": format!("Too large: {path} is {size} bytes, and blame reads files up to {MAX_BLAME_BYTES} bytes."),
+            "cap": "size", "size": size,
+        })));
     }
     let mut opts = gix::repository::blame_file::Options { rewrites: Some(Default::default()), ..Default::default() };
     if !ranges.is_empty() {
@@ -1126,6 +1313,9 @@ fn archive(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Res<Out> {
     {
         return Ok(Out::Json(200, json!({"key": key, "bytes": bytes, "cached": true})));
     }
+    if let Some(over) = archive_over(g, tree, MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_BYTES)? {
+        return Ok(Out::Json(413, over));
+    }
     // Streamed to R2 in parts as it is written (`Upload`): no copy on disk.
     let bytes = {
         let (stream, _index) = g.worktree_stream(tree)?;
@@ -1141,6 +1331,32 @@ fn archive(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Res<Out> {
     };
     write_atomic(&marker, bytes.to_string().as_bytes())?;
     Ok(Out::Json(200, json!({"key": key, "bytes": bytes, "cached": false})))
+}
+
+/// The 413 body when a tree is past an archive's caps (entries or bytes, from object headers), or
+/// None. Stops at the first cap passed, so it reads at most `max_entries` + 1 entries.
+fn archive_over(g: &gix::Repository, tree: ObjectId, max_entries: usize, max_bytes: u64) -> Res<Option<Value>> {
+    let (mut entries, mut bytes) = (0usize, 0u64);
+    let mut stack = vec![tree];
+    while let Some(tid) = stack.pop() {
+        let t = g.find_tree(tid)?;
+        for e in t.decode()?.entries.iter() {
+            entries += 1;
+            if e.mode.is_tree() {
+                stack.push(e.oid.to_owned());
+            } else if e.mode.is_blob() || e.mode.is_link() {
+                bytes += g.find_header(e.oid)?.size();
+            }
+            if entries > max_entries || bytes > max_bytes {
+                return Ok(Some(json!({
+                    "error": format!("Too large: an archive holds at most {max_entries} entries and {max_bytes} bytes; clone the repository instead."),
+                    "cap": if entries > max_entries { "entries" } else { "bytes" },
+                    "entriesRead": entries,
+                })));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// A writer gix's archive call accepts (it asks for `Seek`, for zip) that only goes forward:
@@ -1191,6 +1407,83 @@ fn base64(data: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    /// `CodeAction` names (apps/engine/src/engine.ts) that code::handle doesn't serve, each with
+    /// why. Adding a name to the union means an arm, or a line here.
+    const NOT_HERE: &[(&str, &str)] = &[
+        ("search", "its own route, /repos/:r/search/:op (main.rs)"),
+        ("suggest", "writes a commit: the same as merge"),
+        ("rawdiff", "no caller in the new system yet: the gateway's /repos/:r/ only"),
+        ("hunks", "no caller in the new system yet: the gateway's /repos/:r/ only"),
+        ("tree-delta", "the mirror's, served by api::handle only"),
+        ("push-hooks", "receive-pack's, served by api::handle only"),
+    ];
+
+    /// A merge writes its pack only with the `write` EngineDomain passes on a push grant, for its
+    /// own repository, and a key under it: a read's body (no `write`) is refused before any work.
+    #[test]
+    fn a_merge_without_its_repositorys_write_is_refused() {
+        let cfg = Cfg {
+            data: std::env::temp_dir().join(format!("code-merge-{}", std::process::id())),
+            gateway: String::new(),
+            inbound: String::new(),
+            egress: String::new(),
+            grants: std::sync::Arc::default(),
+            fill: std::sync::Arc::default(),
+        };
+        let status = |body: Value| match handle(&cfg, "merge", &serde_json::to_vec(&body).unwrap()) {
+            Out::Json(s, _) => s,
+            _ => 0,
+        };
+        let (ours, theirs) = ("1".repeat(40), "2".repeat(40));
+        let at = |write: Value, key: &str| json!({"repo": "m1", "packs": [], "write": write, "key": key, "ours": ours, "theirs": theirs});
+        assert_eq!(status(at(Value::Null, "m1/1-merge.pack")), 403, "a read's body");
+        assert_eq!(status(at(json!("m2"), "m1/1-merge.pack")), 403, "another repository's write");
+        assert_eq!(status(at(json!("m1"), "m2/1-merge.pack")), 403, "a key outside the write");
+        // Past the gate, the merge itself: its commits aren't here (500), but it ran.
+        assert_eq!(status(at(json!("m1"), "m1/1-merge.pack")), 500);
+        std::fs::remove_dir_all(&cfg.data).ok();
+    }
+
+    /// Every name in the `CodeAction` union has an arm in code::handle or a reason in NOT_HERE: a
+    /// missing arm answers 404 "unknown action" to callers whose unit suites see only a fake engine
+    /// (dirs, mergeability and tags once did).
+    #[test]
+    fn every_code_action_has_an_arm_or_a_reason() {
+        let ts = include_str!("../../../apps/engine/src/engine.ts");
+        let start = ts.find("export type CodeAction =").expect("CodeAction in engine.ts");
+        let union = &ts[start + "export type CodeAction =".len()..];
+        let union = &union[..union.find(';').expect("CodeAction's end")];
+        let names: Vec<&str> = union.split('|').map(|s| s.trim().trim_matches('"')).filter(|s| !s.is_empty()).collect();
+        assert!(
+            names.iter().all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_lowercase() || c == '-')),
+            "CodeAction parsed as plain names: {names:?}"
+        );
+        assert!(names.contains(&"tree") && names.contains(&"dirs"), "read the union: {names:?}");
+        for (n, _) in NOT_HERE {
+            assert!(names.contains(n), "NOT_HERE names {n}, which CodeAction doesn't");
+        }
+        let cfg = Cfg {
+            data: std::env::temp_dir().join(format!("code-arms-{}", std::process::id())),
+            gateway: String::new(),
+            inbound: String::new(),
+            egress: String::new(),
+            grants: std::sync::Arc::default(),
+            fill: std::sync::Arc::default(),
+        };
+        // An empty repository and no params: each action may refuse its input, but none may be
+        // unknown.
+        let unknown = |n: &str| match handle(&cfg, n, br#"{"repo":"arms","packs":[]}"#) {
+            Out::Json(404, v) => v["error"] == "unknown action",
+            _ => false,
+        };
+        assert!(unknown("no-such-action"), "the check itself sees an unknown action");
+        let missing: Vec<&&str> = names.iter().filter(|n| !NOT_HERE.iter().any(|(m, _)| m == *n) && unknown(n)).collect();
+        let served: Vec<&&str> = NOT_HERE.iter().map(|(n, _)| n).filter(|n| !unknown(n)).collect();
+        std::fs::remove_dir_all(&cfg.data).ok();
+        assert!(missing.is_empty(), "CodeAction names with no arm in code::handle and no reason: {missing:?}");
+        assert!(served.is_empty(), "NOT_HERE names code::handle serves: {served:?}");
+    }
+
     #[test]
     fn patch_hl_follows_both_sides() {
         let tok = |t: &str| json!([["t-k", t]]);
@@ -1208,6 +1501,85 @@ mod tests {
         // Tokens that don't spell the line are dropped, and a file with none has no hl.
         assert!(patch_hl("@@ -1 +1 @@\n-x\n+y\n", Some(&old), Some(&new)).is_null());
         assert!(patch_hl(patch, None, None).is_null());
+    }
+
+    /// tree-commits' answer for `path` at `commit`: each name's commit, and complete.
+    fn last_commits(g: &gix::Repository, commit: ObjectId, path: &str, max_scan: Option<u64>) -> (HashMap<String, String>, bool, Value) {
+        let mut o = json!({"commit": commit.to_string(), "path": path});
+        if let Some(n) = max_scan {
+            o["maxScan"] = json!(n);
+        }
+        let Out::Json(200, v) = tree_commits(g, &o).unwrap() else { panic!("not a 200") };
+        let entries = v["entries"].as_object().unwrap().iter().map(|(k, x)| (k.clone(), x.as_str().unwrap().to_owned())).collect();
+        for id in v["entries"].as_object().unwrap().values() {
+            assert!(v["commits"][id.as_str().unwrap()].is_object(), "each commit is answered once, in commits");
+        }
+        (entries, v["complete"].as_bool().unwrap(), v["before"].clone())
+    }
+
+    #[test]
+    fn tree_commits_names_each_rows_last_change() {
+        let r = crate::merge::tests::Repo::new("tree-commits");
+        let a = r.commit("a.txt", "1", "a");
+        let b = r.commit("docs/b.md", "1", "b");
+        let c = r.commit("a.txt", "2", "a again");
+        let d = r.commit("docs/c.md", "1", "c");
+        let g = r.open();
+        let (root, complete, before) = last_commits(&g, d, "", None);
+        assert!(complete && before.is_null());
+        assert_eq!(root["a.txt"], c.to_string());
+        assert_eq!(root["docs"], d.to_string(), "a directory's last change is its newest file's");
+        let (docs, complete, _) = last_commits(&g, d, "docs", None);
+        assert!(complete);
+        assert_eq!(docs["b.md"], b.to_string());
+        assert_eq!(docs["c.md"], d.to_string());
+        let _ = a;
+    }
+
+    #[test]
+    fn tree_commits_follows_the_parent_a_merge_kept() {
+        // A side branch changes x.txt later than main does, and the merge keeps main's x.txt: git
+        // log -1 -- x.txt names main's commit, not the side's newer one the merge discarded.
+        let r = crate::merge::tests::Repo::new("tree-commits-merge");
+        r.commit("x.txt", "base", "base");
+        r.git(&["checkout", "-q", "-b", "side"]);
+        r.commit("y.txt", "side", "side y");
+        r.git(&["checkout", "-q", "main"]);
+        let main_x = r.commit("x.txt", "main", "main x");
+        r.git(&["checkout", "-q", "side"]);
+        r.commit("x.txt", "side", "side x, later");
+        r.git(&["checkout", "-q", "main"]);
+        r.git(&["merge", "-q", "-X", "ours", "--no-edit", "side"]);
+        r.commit("z.txt", "after", "after the merge");
+        let tip = r.head();
+        let g = r.open();
+        let (rows, complete, _) = last_commits(&g, tip, "", None);
+        assert!(complete);
+        assert_eq!(rows["x.txt"], main_x.to_string());
+        let logged = r.git(&["log", "-1", "--format=%H", "--", "x.txt"]);
+        assert_eq!(rows["x.txt"], logged.trim());
+        let logged_y = r.git(&["log", "-1", "--format=%H", "--", "y.txt"]);
+        assert_eq!(rows["y.txt"], logged_y.trim());
+    }
+
+    #[test]
+    fn tree_commits_stops_at_its_cap_and_says_what_it_reached() {
+        let r = crate::merge::tests::Repo::new("tree-commits-cap");
+        let old = r.commit("old.txt", "1", "old");
+        for i in 0..5 {
+            r.commit("new.txt", &i.to_string(), "new");
+        }
+        let tip = r.head();
+        let g = r.open();
+        let (rows, complete, before) = last_commits(&g, tip, "", Some(3));
+        assert!(!complete);
+        assert_eq!(rows["new.txt"], tip.to_string());
+        assert!(!rows.contains_key("old.txt"), "a row past the cap is absent, not guessed");
+        let old_ms = g.find_commit(old).unwrap().time().unwrap().seconds * 1000;
+        assert!(before.as_i64().unwrap() >= old_ms, "the missing row is older than `before`");
+        let (rows, complete, _) = last_commits(&g, tip, "", None);
+        assert!(complete);
+        assert_eq!(rows["old.txt"], old.to_string());
     }
 
     #[test]
@@ -1420,6 +1792,32 @@ mod tests {
         assert_eq!((status, v["cap"].as_str()), (422, Some("commits")), "{v}");
         assert!(v["error"].as_str().unwrap().starts_with(&format!("Timeout: finding the merge base of {main} and {side} took too long")), "{v}");
         assert_eq!(merge_base_capped(&g, main, side, std::time::Duration::ZERO, 1000).unwrap_err()["cap"], "time");
+    }
+
+    #[test]
+    fn archives_and_blame_refuse_past_their_caps_before_the_work() {
+        let r = crate::merge::tests::Repo::new("archive-caps");
+        for i in 0..5 {
+            r.write(&format!("d/f{i}.txt"), &format!("{i}\n"));
+        }
+        let c = r.commit("big.txt", &"x".repeat((MAX_BLAME_BYTES + 1) as usize), "files");
+        let g = r.open();
+        let tree = g.find_commit(c).unwrap().tree_id().unwrap().detach();
+        // 7 entries (d, its 5 files, big.txt): within the caps, None.
+        assert_eq!(archive_over(&g, tree, 100, 1 << 30).unwrap(), None);
+        // Past 3 entries it stops at the 4th: what it read is bounded by the cap, not the tree.
+        let v = archive_over(&g, tree, 3, 1 << 30).unwrap().expect("over");
+        assert_eq!((v["cap"].as_str(), v["entriesRead"].as_u64()), (Some("entries"), Some(4)));
+        let v = archive_over(&g, tree, 100, MAX_BLAME_BYTES).unwrap().expect("over");
+        assert_eq!(v["cap"].as_str(), Some("bytes"));
+        // Blame refuses a file past MAX_BLAME_BYTES from its header, with no walk.
+        let cfg = Cfg { data: r.dir.join("data"), ..crate::upload_tests::cfg("http://127.0.0.1:9") };
+        let o = json!({"commit": c.to_string(), "path": "big.txt"});
+        let Out::Json(422, v) = blame(&cfg, "o/r", &g, &o).unwrap() else { panic!("blame of a big file") };
+        assert_eq!((v["cap"].as_str(), v["size"].as_u64()), (Some("size"), Some(MAX_BLAME_BYTES + 1)));
+        assert!(v["error"].as_str().unwrap().starts_with("Too large: big.txt"), "{v}");
+        let o = json!({"commit": c.to_string(), "path": "d/f1.txt"});
+        assert!(matches!(blame(&cfg, "o/r", &g, &o).unwrap(), Out::Json(200, _)));
     }
 
     #[test]

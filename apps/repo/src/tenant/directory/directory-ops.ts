@@ -4,6 +4,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as TenantSql from "../tenant-sql.ts";
+import * as ViewsOps from "../views/views-ops.ts";
 import type * as Tenant from "../tenant.ts";
 import * as DirectorySql from "./directory-sql.ts";
 import type * as Directory from "./directory.ts";
@@ -62,6 +63,12 @@ function entry(
     parentId: r.parentId,
     updatedAt: r.updatedAt,
     pushedAt: r.pushedAt === 0 ? null : r.pushedAt,
+    lastPush:
+      r.lastPushRef === null
+        ? null
+        : { accountId: r.lastPushId, ref: r.lastPushRef },
+    refs: r.refs,
+    openPulls: r.openPulls,
     role: reader.kind === "account" ? ReachSql.roleAt(r.rank) : null,
   };
 }
@@ -135,6 +142,8 @@ function listRepos(
   q: Directory.ListReposQuery,
   now: number,
 ): Directory.ListReposAnswer {
+  const count =
+    q.ownerId === null ? null : repoCount(context, reader, q.ownerId);
   const direction = q.direction ?? DEFAULT_DIRECTION[q.sort];
   const granted = grantedIds(reader, now);
   const rank = rankSql(reader);
@@ -158,9 +167,9 @@ function listRepos(
       if (visible(r, granted)) repos.push(entry(reader, r));
       if (repos.length === q.limit) break;
     }
-    if (last === undefined) return { repos, next: null };
+    if (last === undefined) return { repos, next: null, count };
     if (rows.length < MAX_LIST_REPOS && repos.length < q.limit)
-      return { repos, next: null };
+      return { repos, next: null, count };
     after = {
       key: q.sort === "name" ? last.nameLc : timeKey(q.sort, last),
       repoId: last.repoId,
@@ -169,7 +178,47 @@ function listRepos(
   return {
     repos,
     next: last === undefined ? null : cursorOf(q.sort, direction, last),
+    count,
   };
+}
+
+/**
+ * Whether `accountId` sees every repository here: the Tenant's own account, an org owner, a member
+ * under a base role, or an agent of the Tenant's person.
+ */
+function seesAll(context: Tenant.Context, accountId: number): boolean {
+  const tenantId = context.entity.tenantId;
+  if (accountId === tenantId) return true;
+  const member = ReachSql.selectMember(context.sql, accountId);
+  if (member !== undefined)
+    return member.role === "owner" || ReachSql.selectBase(context.sql) !== null;
+  const account = DirectorySql.selectAccount(context.sql, accountId);
+  return (
+    context.entity.kind === "User" &&
+    account?.kind === "Bot" &&
+    account.ownerId === tenantId
+  );
+}
+
+/**
+ * An owner's repository count as the reader may count it (Directory.RepoCount): two row reads and at
+ * most two per link of the reader's chain, however many repositories the owner has.
+ */
+function repoCount(
+  context: Tenant.Context,
+  reader: Directory.Reader,
+  ownerId: number,
+): Directory.RepoCount {
+  const counts = DirectorySql.selectRepoCounts(context.sql, ownerId);
+  const all =
+    reader.kind === "all" ||
+    (reader.kind === "account" &&
+      reader.grant === null &&
+      reader.tokenRepos === null &&
+      reader.accounts.every((a) => seesAll(context, a)));
+  return all
+    ? { n: counts.total, of: "all" }
+    : { n: counts.public, of: "public" };
 }
 
 /** Rows by a condition, ranked for the reader (≤ `limit`; the caller's condition bounds them). */
@@ -258,6 +307,7 @@ function search(
 /** `DELETE /directory/repos/:repoId` (Repo's delete saga): the repository and its grants go. */
 function unlist(context: Tenant.Context, repoId: number): void {
   context.storage.transactionSync(() => {
+    ViewsOps.repoGone(context, repoId, Date.now());
     if (DirectorySql.removeRepo(context.sql, repoId) !== undefined)
       context.entity = {
         ...context.entity,

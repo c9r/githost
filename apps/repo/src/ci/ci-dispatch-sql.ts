@@ -1,0 +1,252 @@
+// The ci aspect's dispatches (migrations/ci/0003-dispatches.sql). Only this module writes them. Every
+// read is a primary-key lookup or one range of ci_dispatches_due, bounded by its LIMIT.
+import type { SqlStorage } from "@cloudflare/workers-types";
+import type * as Dispatch from "./ci-dispatch.ts";
+
+/** A recorded error's most characters. */
+const MAX_ERROR = 500;
+
+const COLUMNS =
+  "dispatch_id AS dispatchId, event_id AS eventId, body, actor_id AS actorId, " +
+  "actor_owner_id AS actorOwnerId, state, tries, " +
+  "next_at AS nextAt, sent_at AS sentAt, error, created_at AS createdAt";
+
+function fromDispatchRow(r: Dispatch.Row): Dispatch.Val {
+  return { ...r, body: JSON.parse(r.body) as Dispatch.Body };
+}
+
+/**
+ * Insert a pending dispatch, due at `due`. An event recorded twice makes one: the second insert of
+ * an `eventId` writes nothing, and the answer is false.
+ */
+function insertDispatch(
+  sql: SqlStorage,
+  d: Dispatch.Def,
+  due: number,
+  now: number,
+): boolean {
+  return (
+    sql.exec(
+      "INSERT INTO ci_dispatches (dispatch_id, event_id, body, actor_id, actor_owner_id, rerun_of, state, tries, " +
+        "next_at, created_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?) ON CONFLICT (event_id) DO NOTHING",
+      d.dispatchId,
+      d.eventId,
+      JSON.stringify(d.body),
+      d.actorId,
+      d.actorOwnerId,
+      d.body.rerun?.runId ?? null,
+      due,
+      now,
+    ).rowsWritten > 0
+  );
+}
+
+function selectDispatch(
+  sql: SqlStorage,
+  ref: Dispatch.Ref,
+): Dispatch.Val | undefined {
+  const row = sql
+    .exec<Dispatch.Row>(
+      "SELECT " + COLUMNS + " FROM ci_dispatches WHERE dispatch_id = ?",
+      ref.dispatchId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromDispatchRow(row);
+}
+
+/** At most `limit` pending dispatches due by `now`, the longest waiting first. */
+function selectDue(
+  sql: SqlStorage,
+  now: number,
+  limit: number,
+): Dispatch.Val[] {
+  return sql
+    .exec<Dispatch.Row>(
+      "SELECT " +
+        COLUMNS +
+        " FROM ci_dispatches WHERE state = 'pending' AND next_at <= ? ORDER BY next_at LIMIT ?",
+      now,
+      limit,
+    )
+    .toArray()
+    .map(fromDispatchRow);
+}
+
+/** When the next pending dispatch is due, or null when none is pending. */
+function selectNextDue(sql: SqlStorage): number | null {
+  return sql
+    .exec<{ next: number | null }>(
+      "SELECT MIN(next_at) AS next FROM ci_dispatches WHERE state = 'pending'",
+    )
+    .one().next;
+}
+
+/** The Runner took it. Only a pending dispatch moves. */
+function markSent(sql: SqlStorage, ref: Dispatch.Ref, now: number): void {
+  sql.exec(
+    "UPDATE ci_dispatches SET state = 'sent', sent_at = ?, next_at = NULL, error = NULL " +
+      "WHERE dispatch_id = ? AND state = 'pending'",
+    now,
+    ref.dispatchId,
+  );
+}
+
+/** Not taken: try again at `nextAt`, the try counted and why kept. */
+function markRetry(
+  sql: SqlStorage,
+  ref: Dispatch.Ref,
+  nextAt: number,
+  error: string,
+): void {
+  sql.exec(
+    "UPDATE ci_dispatches SET tries = tries + 1, next_at = ?, error = ? " +
+      "WHERE dispatch_id = ? AND state = 'pending'",
+    nextAt,
+    error.slice(0, MAX_ERROR),
+    ref.dispatchId,
+  );
+}
+
+/** It ends without a runner: `refused` (the payer is over its CI limit) or `failed` (no runner took it in time). */
+function markEnded(
+  sql: SqlStorage,
+  ref: Dispatch.Ref,
+  state: "refused" | "failed" | "cancelled",
+  error: string,
+): void {
+  sql.exec(
+    "UPDATE ci_dispatches SET state = ?, next_at = NULL, error = ? " +
+      "WHERE dispatch_id = ? AND state = 'pending'",
+    state,
+    error.slice(0, MAX_ERROR),
+    ref.dispatchId,
+  );
+}
+
+/** The run registered for (dispatch, workflow), if one was. */
+function selectRegistration(
+  sql: SqlStorage,
+  ref: Dispatch.Ref,
+  workflowPath: string,
+): number | undefined {
+  return sql
+    .exec<{ runId: number }>(
+      "SELECT run_id AS runId FROM ci_registrations WHERE dispatch_id = ? AND workflow_path = ?",
+      ref.dispatchId,
+      workflowPath,
+    )
+    .toArray()[0]?.runId;
+}
+
+/** Did dispatch `ref` register run `runId`? Its registrations are a PK range, one per workflow. */
+function registeredRun(
+  sql: SqlStorage,
+  ref: Dispatch.Ref,
+  runId: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM ci_registrations WHERE dispatch_id = ? AND run_id = ? LIMIT 1",
+        ref.dispatchId,
+        runId,
+      )
+      .toArray().length > 0
+  );
+}
+
+function insertRegistration(
+  sql: SqlStorage,
+  ref: Dispatch.Ref,
+  workflowPath: string,
+  runId: number,
+  now: number,
+): void {
+  sql.exec(
+    "INSERT INTO ci_registrations (dispatch_id, workflow_path, run_id, created_at) VALUES (?, ?, ?, ?)",
+    ref.dispatchId,
+    workflowPath,
+    runId,
+    now,
+  );
+}
+
+/** The dispatch that first registered run `runId`: its first registration's. */
+function firstDispatchOf(
+  sql: SqlStorage,
+  runId: number,
+): Dispatch.Val | undefined {
+  const row = sql
+    .exec<Dispatch.Row>(
+      "SELECT " +
+        COLUMNS +
+        " FROM ci_dispatches WHERE dispatch_id = (SELECT dispatch_id FROM ci_registrations " +
+        "WHERE run_id = ? ORDER BY created_at LIMIT 1)",
+      runId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromDispatchRow(row);
+}
+
+/**
+ * Run `runId`'s re-run dispatch that hasn't registered yet, made since the run's last registration
+ * (pending, sent and not yet registered, or ended without registering: refused or failed), or
+ * undefined. Two index seeks.
+ */
+function rerunWaiting(
+  sql: SqlStorage,
+  runId: number,
+): Dispatch.Val | undefined {
+  const row = sql
+    .exec<Dispatch.Row>(
+      "SELECT " +
+        COLUMNS +
+        " FROM ci_dispatches d WHERE rerun_of = ?1 AND state != 'cancelled' AND NOT EXISTS " +
+        "(SELECT 1 FROM ci_registrations g WHERE g.dispatch_id = d.dispatch_id) " +
+        // Only since the run's last registration: an older one that never started is history.
+        "AND created_at >= COALESCE((SELECT MAX(created_at) FROM ci_registrations WHERE run_id = ?1), 0) " +
+        "ORDER BY created_at DESC LIMIT 1",
+      runId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromDispatchRow(row);
+}
+
+/**
+ * Arm the one ci/dispatch for `due` unless one is armed for no later. True when the caller must
+ * enqueue it: the mark and the message are written in the same transaction.
+ */
+function arm(sql: SqlStorage, due: number): boolean {
+  const armed = sql
+    .exec<{ due: number }>("SELECT due FROM ci_dispatch_armed WHERE id = 1")
+    .toArray()[0];
+  if (armed !== undefined && armed.due <= due) return false;
+  sql.exec(
+    "INSERT INTO ci_dispatch_armed (id, due) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET due = excluded.due",
+    due,
+  );
+  return true;
+}
+
+/** The queued ci/dispatch has started: the next one is armed afresh. */
+function disarm(sql: SqlStorage): void {
+  sql.exec("DELETE FROM ci_dispatch_armed WHERE id = 1");
+}
+
+export {
+  MAX_ERROR,
+  insertDispatch as insert,
+  selectDispatch as select,
+  selectDue,
+  selectNextDue,
+  markSent,
+  markRetry,
+  markEnded,
+  arm,
+  disarm,
+  selectRegistration,
+  registeredRun,
+  insertRegistration,
+  firstDispatchOf,
+  rerunWaiting,
+};

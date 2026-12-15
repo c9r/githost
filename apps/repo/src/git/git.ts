@@ -113,6 +113,10 @@ type ReceiveOutcome =
       readonly forgotten: readonly string[];
       /** Per pushed branch, what it changes (the engine's overlap.rs paths, capped): Refs.Command.changed. */
       readonly changed: readonly PushChanged[];
+      /** Every commit in the pack (provenance's: the push brought them in). */
+      readonly commits: readonly string[];
+      /** The pack's distinct Agent-Session trailer URLs, at most 20 (the engine's), for pulls' provenance. */
+      readonly sessions: readonly string[];
     };
 
 /** One pushed branch's changed paths as the commit step reads them; `changed` null: unknown. */
@@ -132,6 +136,8 @@ interface ReceiveCommit {
   readonly bypass: readonly string[];
   readonly scopes: readonly PathScope[];
   readonly outcome: ReceiveOutcome;
+  /** The push's `-o session=`, validated and normalized by RepoService; null without one. */
+  readonly session: string | null;
 }
 
 /**

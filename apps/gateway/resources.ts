@@ -6,7 +6,7 @@
 // instance's own resources come resolved from scripts/selfhost (names prefixed, D1 ids set, images
 // pinned), in the same shape, and the config takes those over these.
 
-/** A D1 database. Its writer Durable Objects apply its migrations (src/d1migrate.ts). */
+/** A D1 database. Its migrations are applied by applyD1 (src/d1-schema.ts): locally by serve and the tests, in production by the post-deploy /-/setup/migrate. */
 export interface D1Resource {
   readonly binding: string;
   readonly name: string;
@@ -96,7 +96,7 @@ const CONSUMERS: readonly (readonly [
   ["githost-notify", 10, 6, 10, DEAD],
   ["githost-notify-deliver", 10, 10, 10, DEAD],
   // Wakes are worth nothing late: no dead letters.
-  ["githost-wake", 3, 3, 3, undefined],
+  ["githost-wake", 2, 2, 3, undefined],
   ["githost-hooks", 5, 5, 10, DEAD],
   ["githost-hook-deliveries", 4, 4, 10, DEAD],
   ["githost-search", 2, 2, 10, undefined],

@@ -13,10 +13,18 @@ import type { GitEnv } from "./env.ts";
 import { serveGit } from "./serve.ts";
 
 export default {
-  fetch: (req, env) =>
-    serveGit(
-      req,
-      gitDeps(env, packsClient),
-      req.headers.get("cf-ray") ?? crypto.randomUUID(),
-    ),
+  async fetch(req, env) {
+    const rid = req.headers.get("cf-ray") ?? crypto.randomUUID();
+    const where = `${req.method} ${new URL(req.url).pathname} (${rid})`;
+    try {
+      const res = await serveGit(req, gitDeps(env, packsClient), rid);
+      // Every 5xx leaves a line: the cause, if one was answered, is in the body.
+      if (res.status >= 500)
+        console.error(`git: ${String(res.status)} for ${where}`);
+      return res;
+    } catch (e) {
+      console.error(`git: 500 for ${where}:`, e);
+      return new Response("internal error\n", { status: 500 });
+    }
+  },
 } satisfies ExportedHandler<GitEnv>;

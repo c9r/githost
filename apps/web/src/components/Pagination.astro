@@ -4,6 +4,9 @@
  *
  * - **Cursor** (`newest`, `newer`, `older`): a list read by cursor, newest first (commits, the ref
  *   log, Activity). No page numbers: a cursor has none. Right-aligned under the list.
+ * - **Keyed** (`previous`, `following`): a list read forward by key, in its own order (an org's
+ *   members and teams; lib/paging.ts keyLinks). Previous and Next, each hidden where there's none.
+ *   Right-aligned under the list.
  * - **Numbered** (`page` and `href`, with `last` when the API says it): Previous, the page numbers
  *   (the first, the last, one either side of the current, "…" between), Next. Centered under the
  *   list; on a phone Previous and Next are their chevrons. Without `last` it shows the pages it
@@ -24,6 +27,9 @@ interface Props {
   newest?: string | undefined;
   newer?: string | undefined;
   older?: string | undefined;
+  /** Keyed mode: the page before, and the page after. */
+  previous?: string | undefined;
+  following?: string | undefined;
   /** Numbered mode: the current page (1-based). */
   page?: number;
   /** Numbered mode: the last page, when known. */
@@ -33,12 +39,13 @@ interface Props {
   /** Numbered mode: the URL of page `n`. */
   href?: (n: number) => string;
 }
-const { label, newest, newer, older, page, last = null, href } = Astro.props;
+const { label, newest, newer, older, previous, following, page, last = null, href } = Astro.props;
 const numbered = page !== undefined && href !== undefined;
 const next = Astro.props.next !== undefined ? Astro.props.next : last !== null && page !== undefined && page < last ? page + 1 : null;
 const end = last ?? (next !== null && page !== undefined ? next : page ?? 1);
 const pages = numbered ? pageWindow(page, last ?? end) : [];
-const show = numbered ? end > 1 : Boolean(newest || newer || older);
+const keyed = previous !== undefined || following !== undefined;
+const show = numbered ? end > 1 : keyed || Boolean(newest || newer || older);
 ---
 {show && (numbered ? (
   <nav class="pagination pages" aria-label={label}>
@@ -53,6 +60,11 @@ const show = numbered ? end > 1 : Boolean(newest || newer || older);
       ))}
     </ol>
     {next !== null ? <a class="btn pg-step" href={href(next)} rel="next"><span class="pg-word" aria-hidden="true">Next</span><span class="sr-only">Next</span><Icon name="chevron-right" /></a> : <span class="btn pg-step" aria-disabled="true"><span class="pg-word" aria-hidden="true">Next</span><span class="sr-only">Next</span><Icon name="chevron-right" /></span>}
+  </nav>
+) : keyed ? (
+  <nav class="pagination pager" aria-label={label}>
+    {previous !== undefined && <a class="btn" href={previous} rel="prev"><Icon name="chevron-left" />Previous</a>}
+    {following !== undefined && <a class="btn" href={following} rel="next">Next<Icon name="chevron-right" /></a>}
   </nav>
 ) : (
   <nav class="pagination pager" aria-label={label}>

@@ -157,6 +157,12 @@ interface RepoFactsEvent extends StreamEventBase {
   readonly updatedAt: number;
   /** The last push to any ref; null before the first. */
   readonly pushedAt: number | null;
+  /** The latest push to a ref that isn't a review ref; null before the first. */
+  readonly lastPush: Directory.LastPush | null;
+  /** How many refs, leaving out review refs (refs/reviews/*). */
+  readonly refs: number;
+  /** How many pull requests are open. */
+  readonly openPulls: number;
 }
 
 /** The repository left this Tenant (deleted, or transferred to another owner, whose Tenant gets `repo/created`). */
@@ -174,12 +180,30 @@ interface FeedEvent extends StreamEventBase {
   readonly payload: Readonly<Record<string, unknown>>;
   /** Accounts the event names directly (mentioned, assigned, requested), for notify. */
   readonly involved: readonly number[];
+  /** What the event is about; null from a Repo that didn't send it. */
+  readonly subject: FeedSubject | null;
+  /** An issue's or a pull request's title at the event; null otherwise. */
+  readonly title: string | null;
+}
+
+/** A feed event's subject: its kind (issue, pull, ref, run…) and its id within the repository. */
+interface FeedSubject {
+  readonly kind: string;
+  readonly id: string;
 }
 
 interface ReviewUpsertEvent extends StreamEventBase {
   readonly type: "review/upsert";
   readonly entry: Reviews.Entry;
+  /**
+   * What search finds words in besides the title: the body, then the comments, oldest first, at
+   * most SEARCH_TEXT characters. Absent from an older sender: the title alone is indexed.
+   */
+  readonly text?: string;
 }
+
+/** The characters of an issue's or pull request's body and comments the Tenant's search indexes. */
+const SEARCH_TEXT = 16_000;
 
 interface ReviewRemovedEvent extends StreamEventBase {
   readonly type: "review/removed";
@@ -239,9 +263,10 @@ export type {
   RepoDeletedEvent,
   RepoRemovedEvent,
   FeedEvent,
+  FeedSubject as Subject,
   ReviewUpsertEvent,
   ReviewRemovedEvent,
   DeliverBody,
   DeliverAnswer,
 };
-export { MAX_DELIVER_EVENTS };
+export { MAX_DELIVER_EVENTS, SEARCH_TEXT };

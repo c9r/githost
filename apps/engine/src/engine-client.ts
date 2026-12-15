@@ -39,6 +39,10 @@ import type {
   HookChanges,
 } from "./engine.ts";
 import { NEEDS_OBJECTS } from "./engine-size.ts";
+import { jsonWithin } from "./json-within.ts";
+
+/** A code action's JSON answer, at most: past it, the caller's Worker would hold it whole (twice, parsed). */
+export const MAX_CODE_JSON_BYTES = 16 * 1024 * 1024;
 
 type Json = Record<string, unknown>;
 const isRecord = (v: unknown): v is Json =>
@@ -265,7 +269,11 @@ export const engineDomain: Pick<
     );
     const type = res.headers.get("content-type") ?? "";
     if (type.startsWith("application/json"))
-      return { kind: "json", status: res.status, value: await res.json() };
+      return {
+        kind: "json",
+        status: res.status,
+        value: await jsonWithin(res, MAX_CODE_JSON_BYTES),
+      };
     if (!res.ok) throw await fromHttpErrorResponse(res);
     const size = res.headers.get("x-githost-size");
     return {

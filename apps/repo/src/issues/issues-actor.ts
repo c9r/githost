@@ -4,6 +4,7 @@
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Repo from "../repo/repo.ts";
+import * as IssuesClosing from "./issues-closing.ts";
 import * as IssuesOps from "./issues-ops.ts";
 
 /** Retry a failed sweep after an hour: nothing is lost meanwhile, versions only wait longer. */
@@ -13,7 +14,7 @@ interface IssuesSweepMessage {
   readonly type: "issues/sweep";
 }
 
-type IssuesMessage = IssuesSweepMessage;
+type IssuesMessage = IssuesSweepMessage | IssuesClosing.ClosesMessage;
 
 /**
  * issues/sweep: one step. It never lets a throw out: a failed step rolls back, and the mark stays set,
@@ -39,13 +40,21 @@ function receiveIssuesSweep(
   }
 }
 
-/** The aspect's one message type so far; a second one turns this into a switch on `type`. */
 function receiveIssuesMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
   message: IssuesMessage,
 ): Promise<void> {
-  receiveIssuesSweep(access.context, message);
-  return Promise.resolve();
+  switch (message.type) {
+    case "issues/sweep":
+      receiveIssuesSweep(access.context, message);
+      return Promise.resolve();
+    case "issues/closes":
+      return IssuesClosing.closesStep(
+        { context: access.context, claims: undefined, iss: undefined },
+        message,
+        Date.now(),
+      );
+  }
 }
 
 const issuesPolicies: Queue.Policies<IssuesMessage> = {
@@ -53,6 +62,11 @@ const issuesPolicies: Queue.Policies<IssuesMessage> = {
     kind: "must-not-be-lost",
     why: "The sweep's mark stays set while a step is queued, so nothing else re-enqueues it: a lost step would keep every later version and tombstone past the window, counted against the payer.",
     cost: 0,
+  },
+  "issues/closes": {
+    kind: "must-not-be-lost",
+    why: "A page of a default-branch move's commits read for closing keywords (issues-closing.ts): ordered after the move, and paged so no step grows with the push. Its range row is its record; a failed read is counted and retried, and a range that keeps failing is dropped, logged. Lost, the issues it names would stay open.",
+    cost: 2,
   },
 };
 

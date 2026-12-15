@@ -382,11 +382,12 @@ const INBOX_FIXTURES = {
       kind: "repo",
       label: "mona/kiosk",
       key: "501",
+      target: "501",
       repoId: REPOS.personRepo,
       until: null,
       createdAt: 0,
     },
-    match: ["kind", "key", "until"],
+    match: ["kind", "key", "target", "until"],
   } satisfies Fixture<Inbox.MutePut, Inbox.Mute>,
   theHomeFeedReadsItsMark: {
     name: "the home feed reads where its mark stood, without moving it",

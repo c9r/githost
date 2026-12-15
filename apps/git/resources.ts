@@ -9,10 +9,13 @@ import {
   type ResourcesOf,
   LOCAL_ORIGIN,
 } from "../../config/resources.ts";
+import { maxSubrequests } from "./src/routes.ts";
 
 export const resources: ResourcesOf = (mode) => ({
   ...NONE,
   ratelimits: [anonLimiter(mode), credentialLimiter(mode)],
   secrets: ["SERVICE_KEYS"],
+  // Its route table's largest bound (src/routes.ts).
+  subrequests: maxSubrequests(),
   vars: { ...VERIFY_VARS, PUBLIC_ORIGIN: LOCAL_ORIGIN },
 });
