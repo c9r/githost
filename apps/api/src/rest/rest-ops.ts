@@ -258,6 +258,7 @@ async function getRepoById(call: RestCall, id: string): Promise<Response> {
 
 export type { RestCall };
 export {
+  depsOf,
   getOrg,
   getOrgMembers,
   getOrgRepos,
