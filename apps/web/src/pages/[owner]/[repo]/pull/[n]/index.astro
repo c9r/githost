@@ -180,7 +180,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
               <MoreRow list="timeline" n={x.more.n} noun={["item", "items"]} href={x.more.href} kind={x.more.kind} tone="rail" />
             ) : ((it, chunk) =>
               it.k === "comment" ? (
-                <li {...chunkAttrs(chunk)}><Comment id={`issuecomment-${it.c.id}`} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} edited={ms(it.c.updated_at) > ms(it.c.created_at) ? it.c.updated_at : null} body={it.c.body} html={it.c.body_html}
+                <li {...chunkAttrs(chunk)}><Comment id={`issuecomment-${it.c.id}`} reach={it.c.reach} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} edited={ms(it.c.updated_at) > ms(it.c.created_at) ? it.c.updated_at : null} body={it.c.body} html={it.c.body_html}
                   actions={mayChange(it.c.user.login) ? { edit: `${here}?edit-comment=${it.c.id}#issuecomment-${it.c.id}`, remove: `${here}?delete-comment=${it.c.id}#issuecomment-${it.c.id}-delete` } : undefined}
                   editing={mayChange(it.c.user.login) && editComment === String(it.c.id) ? { action: here, entry: String(it.c.id), cancel: `${here}#issuecomment-${it.c.id}` } : undefined}
                   deleting={mayChange(it.c.user.login) && deleteComment === String(it.c.id) ? { action: here, entry: String(it.c.id), cancel: `${here}#issuecomment-${it.c.id}`, consequence: "It's gone for everyone, with its reactions." } : undefined}
@@ -215,7 +215,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
           <div class="stack">
             <ReviewForm pull={pull} can={can} me={me?.name} decision={held} pending={pending === null ? null : { id: pending.review.id, comments: pending.comments.length }} approved={mine !== undefined && mine.state === "APPROVED" && mine.commit_id === head ? { at: ms(mine.submitted_at), href: commitPath(name, head) } : undefined} />
             <Locked locked={pull.locked} gutter={false} />
-            {composes && <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} quiet={pull.state === "open" && !pull.merged} />}
+            {composes && <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} quiet={pull.state === "open" && !pull.merged} here={{ kind: "pull", repo: name, number: pull.number }} />}
           </div>
         </div>}
         {!me && <Locked locked={pull.locked} />}

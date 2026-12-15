@@ -116,5 +116,7 @@ export const resources: ResourcesOf = (mode) => ({
     AUTH_GITHUB_API_URL: "",
     AUTH_OIDC_ISSUER: "",
     AUTH_OIDC_NAME: "",
+    // The operator's plans (src/plan/plan-config.ts): off unless set.
+    PLANS: "",
   },
 });

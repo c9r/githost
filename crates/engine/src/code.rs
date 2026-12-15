@@ -104,6 +104,8 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
                 None => api::log(&g, o)?,
             },
             "history" => Out::Json(200, history(&g, o)?),
+            // The Code page's file list: each row's last commit, in one bounded walk.
+            "tree-commits" => tree_commits(&g, o)?,
             "commit" => commit(cfg, &g, o)?,
             "contents" => contents(&g, o)?,
             // Several files at one commit in one call (a board column's rename reads its issues).
@@ -298,6 +300,158 @@ fn history(g: &gix::Repository, o: &Value) -> Res<Value> {
         Value::String(f.iter().map(|(_, _, id)| id.to_string()).collect::<Vec<_>>().join(","))
     };
     Ok(json!({"commits": out, "next": next, "scanned": scanned, "skipped": skip}))
+}
+
+/// Most commits one tree-commits walk reads.
+const TREE_COMMITS_SCAN: usize = 5_000;
+/// Most rows one tree-commits answers for (a directory listing's page).
+const TREE_COMMITS_NAMES: usize = 1_000;
+/// Directory listings kept while walking, by tree id; past it the cache starts over.
+const TREE_COMMITS_CACHE: usize = 512;
+
+/// The Code page's file list: for each entry of the directory at `path` in `commit`, the last
+/// commit that changed it, in one walk.
+///
+/// `{commit, path?, names?, maxScan?}` → `{entries: {name: oid}, commits: {oid: commit}, complete,
+/// scanned, before}`. `names` limits the rows (a page of a long listing); without it, the first
+/// TREE_COMMITS_NAMES entries. Each name follows git's default history simplification for its own
+/// path (`git log -1 -- <dir>/<name>`): at a commit where its entry matches a parent's, only that
+/// parent is followed, and a commit is its answer when the entry differs from every parent's. A
+/// commit whose directory matches a parent's whole is passed over without reading its entries.
+/// The walk reads commits newest first and stops at `maxScan` (at most TREE_COMMITS_SCAN): then
+/// `complete` is false, the names it didn't reach are absent from `entries`, and `before` is the
+/// newest commit time (ms) left unread, so each missing row's last change is older than it.
+fn tree_commits(g: &gix::Repository, o: &Value) -> Res<Out> {
+    let commit = api::oid(o, "commit")?;
+    let path = api::clean_path(o);
+    let max_scan = u64_of(o, "maxScan").map_or(TREE_COMMITS_SCAN, |n| (n as usize).clamp(1, TREE_COMMITS_SCAN));
+    let Some(tip) = api::tree_at(g, commit, &path)? else { return Ok(api::not_found("directory")) };
+    let listed: Vec<Vec<u8>> = tip.decode()?.entries.iter().map(|e| e.filename.to_vec()).collect();
+    let mut names: Vec<Vec<u8>> = match o.get("names").and_then(Value::as_array) {
+        Some(a) => {
+            let want: HashSet<&[u8]> = a.iter().filter_map(Value::as_str).map(str::as_bytes).collect();
+            listed.into_iter().filter(|n| want.contains(n.as_slice())).collect()
+        }
+        None => listed,
+    };
+    let capped = names.len() > TREE_COMMITS_NAMES;
+    names.truncate(TREE_COMMITS_NAMES);
+    let wanted: HashSet<Vec<u8>> = names.iter().cloned().collect();
+
+    // The directory's tree id at a commit (None: absent), and a listing's entries by name.
+    let dir_at = |c: &gix::Commit<'_>| -> Res<Option<ObjectId>> {
+        let root = c.tree()?;
+        if path.is_empty() {
+            return Ok(Some(root.id));
+        }
+        Ok(root.lookup_entry_by_path(&path)?.filter(|e| e.mode().is_tree()).map(|e| e.object_id()))
+    };
+    let mut listings: HashMap<ObjectId, std::rc::Rc<HashMap<Vec<u8>, EntryId>>> = HashMap::new();
+    let mut listing = |id: Option<ObjectId>| -> Res<std::rc::Rc<HashMap<Vec<u8>, EntryId>>> {
+        let Some(id) = id else { return Ok(Default::default()) };
+        if let Some(l) = listings.get(&id) {
+            return Ok(l.clone());
+        }
+        if listings.len() >= TREE_COMMITS_CACHE {
+            listings.clear();
+        }
+        let t = g.find_tree(id)?;
+        let l: HashMap<Vec<u8>, EntryId> = t
+            .decode()?
+            .entries
+            .iter()
+            .filter(|e| wanted.contains(e.filename.as_bytes()))
+            .map(|e| (e.filename.to_vec(), Some((e.oid.to_owned(), e.mode.value()))))
+            .collect();
+        let l = std::rc::Rc::new(l);
+        listings.insert(id, l.clone());
+        Ok(l)
+    };
+
+    // Each queued commit carries the names whose history passes through it.
+    let mut carried: HashMap<ObjectId, Vec<Vec<u8>>> = HashMap::new();
+    let mut queue: BinaryHeap<(i64, Reverse<u64>, ObjectId)> = BinaryHeap::new();
+    let mut seq = 0u64;
+    let mut dirs: HashMap<ObjectId, Option<ObjectId>> = HashMap::new();
+    let tip_commit = g.find_commit(commit)?;
+    queue.push((commit_time(&tip_commit), Reverse(seq), commit));
+    carried.insert(commit, names.clone());
+    let mut found: HashMap<Vec<u8>, ObjectId> = HashMap::new();
+    let mut commits = serde_json::Map::new();
+    let mut scanned = 0usize;
+    while scanned < max_scan {
+        let Some((_, _, id)) = queue.pop() else { break };
+        let Some(here) = carried.remove(&id) else { continue };
+        scanned += 1;
+        let c = g.find_commit(id)?;
+        let parents: Vec<ObjectId> = c.parent_ids().map(|p| p.detach()).collect();
+        let mine = match dirs.remove(&id) {
+            Some(d) => d,
+            None => dir_at(&c)?,
+        };
+        let mut parent_dirs = Vec::with_capacity(parents.len());
+        for p in &parents {
+            let d = match dirs.get(p) {
+                Some(d) => *d,
+                None => {
+                    let d = dir_at(&g.find_commit(*p)?)?;
+                    dirs.insert(*p, d);
+                    d
+                }
+            };
+            parent_dirs.push(d);
+        }
+        // Where each name goes: a parent it matches, or this commit, which changed it.
+        let mut onward: Vec<(ObjectId, Vec<Vec<u8>>)> = Vec::new();
+        let mut give = |p: ObjectId, n: Vec<u8>| match onward.iter_mut().find(|(q, _)| *q == p) {
+            Some((_, v)) => v.push(n),
+            None => onward.push((p, vec![n])),
+        };
+        let mut changed = Vec::new();
+        if let Some(i) = parent_dirs.iter().position(|d| mine.is_some() && *d == mine) {
+            for n in here {
+                give(parents[i], n);
+            }
+        } else {
+            let at = listing(mine)?;
+            let theirs = parent_dirs.iter().map(|d| listing(*d)).collect::<Res<Vec<_>>>()?;
+            for n in here {
+                let e = at.get(&n).copied().flatten();
+                match theirs.iter().position(|t| t.get(&n).copied().flatten() == e) {
+                    Some(i) if e.is_some() => give(parents[i], n),
+                    _ => changed.push(n),
+                }
+            }
+        }
+        if !changed.is_empty() {
+            commits.insert(id.to_string(), api::commit_json(&c)?);
+            for n in changed {
+                found.insert(n, id);
+            }
+        }
+        for (p, ns) in onward {
+            match carried.get_mut(&p) {
+                Some(v) => {
+                    for n in ns {
+                        if !v.contains(&n) {
+                            v.push(n);
+                        }
+                    }
+                }
+                None => {
+                    carried.insert(p, ns);
+                    let pc = g.find_commit(p)?;
+                    seq += 1;
+                    queue.push((commit_time(&pc), Reverse(seq), p));
+                }
+            }
+        }
+    }
+    let complete = !capped && found.len() == names.len();
+    let before = if complete { Value::Null } else { queue.iter().map(|(t, _, _)| *t).max().map_or(Value::Null, |t| json!(t * 1000)) };
+    let entries: serde_json::Map<String, Value> =
+        names.iter().filter_map(|n| found.get(n).map(|id| (n.to_str_lossy().into_owned(), json!(id.to_string())))).collect();
+    Ok(Out::Json(200, json!({"entries": entries, "commits": commits, "complete": complete, "scanned": scanned, "before": before})))
 }
 
 /// Highlighting for diff lines (`hl` in compare's files[]): blobs over the highlight cap aren't
@@ -1208,6 +1362,85 @@ mod tests {
         // Tokens that don't spell the line are dropped, and a file with none has no hl.
         assert!(patch_hl("@@ -1 +1 @@\n-x\n+y\n", Some(&old), Some(&new)).is_null());
         assert!(patch_hl(patch, None, None).is_null());
+    }
+
+    /// tree-commits' answer for `path` at `commit`: each name's commit, and complete.
+    fn last_commits(g: &gix::Repository, commit: ObjectId, path: &str, max_scan: Option<u64>) -> (HashMap<String, String>, bool, Value) {
+        let mut o = json!({"commit": commit.to_string(), "path": path});
+        if let Some(n) = max_scan {
+            o["maxScan"] = json!(n);
+        }
+        let Out::Json(200, v) = tree_commits(g, &o).unwrap() else { panic!("not a 200") };
+        let entries = v["entries"].as_object().unwrap().iter().map(|(k, x)| (k.clone(), x.as_str().unwrap().to_owned())).collect();
+        for id in v["entries"].as_object().unwrap().values() {
+            assert!(v["commits"][id.as_str().unwrap()].is_object(), "each commit is answered once, in commits");
+        }
+        (entries, v["complete"].as_bool().unwrap(), v["before"].clone())
+    }
+
+    #[test]
+    fn tree_commits_names_each_rows_last_change() {
+        let r = crate::merge::tests::Repo::new("tree-commits");
+        let a = r.commit("a.txt", "1", "a");
+        let b = r.commit("docs/b.md", "1", "b");
+        let c = r.commit("a.txt", "2", "a again");
+        let d = r.commit("docs/c.md", "1", "c");
+        let g = r.open();
+        let (root, complete, before) = last_commits(&g, d, "", None);
+        assert!(complete && before.is_null());
+        assert_eq!(root["a.txt"], c.to_string());
+        assert_eq!(root["docs"], d.to_string(), "a directory's last change is its newest file's");
+        let (docs, complete, _) = last_commits(&g, d, "docs", None);
+        assert!(complete);
+        assert_eq!(docs["b.md"], b.to_string());
+        assert_eq!(docs["c.md"], d.to_string());
+        let _ = a;
+    }
+
+    #[test]
+    fn tree_commits_follows_the_parent_a_merge_kept() {
+        // A side branch changes x.txt later than main does, and the merge keeps main's x.txt: git
+        // log -1 -- x.txt names main's commit, not the side's newer one the merge discarded.
+        let r = crate::merge::tests::Repo::new("tree-commits-merge");
+        r.commit("x.txt", "base", "base");
+        r.git(&["checkout", "-q", "-b", "side"]);
+        r.commit("y.txt", "side", "side y");
+        r.git(&["checkout", "-q", "main"]);
+        let main_x = r.commit("x.txt", "main", "main x");
+        r.git(&["checkout", "-q", "side"]);
+        r.commit("x.txt", "side", "side x, later");
+        r.git(&["checkout", "-q", "main"]);
+        r.git(&["merge", "-q", "-X", "ours", "--no-edit", "side"]);
+        r.commit("z.txt", "after", "after the merge");
+        let tip = r.head();
+        let g = r.open();
+        let (rows, complete, _) = last_commits(&g, tip, "", None);
+        assert!(complete);
+        assert_eq!(rows["x.txt"], main_x.to_string());
+        let logged = r.git(&["log", "-1", "--format=%H", "--", "x.txt"]);
+        assert_eq!(rows["x.txt"], logged.trim());
+        let logged_y = r.git(&["log", "-1", "--format=%H", "--", "y.txt"]);
+        assert_eq!(rows["y.txt"], logged_y.trim());
+    }
+
+    #[test]
+    fn tree_commits_stops_at_its_cap_and_says_what_it_reached() {
+        let r = crate::merge::tests::Repo::new("tree-commits-cap");
+        let old = r.commit("old.txt", "1", "old");
+        for i in 0..5 {
+            r.commit("new.txt", &i.to_string(), "new");
+        }
+        let tip = r.head();
+        let g = r.open();
+        let (rows, complete, before) = last_commits(&g, tip, "", Some(3));
+        assert!(!complete);
+        assert_eq!(rows["new.txt"], tip.to_string());
+        assert!(!rows.contains_key("old.txt"), "a row past the cap is absent, not guessed");
+        let old_ms = g.find_commit(old).unwrap().time().unwrap().seconds * 1000;
+        assert!(before.as_i64().unwrap() >= old_ms, "the missing row is older than `before`");
+        let (rows, complete, _) = last_commits(&g, tip, "", None);
+        assert!(complete);
+        assert_eq!(rows["old.txt"], old.to_string());
     }
 
     #[test]

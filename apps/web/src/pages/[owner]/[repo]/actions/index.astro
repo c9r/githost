@@ -150,8 +150,14 @@ const title = wf ? wf.name : "All workflows";
   .wf-file { margin-left: auto; font-size: var(--text-xs); color: var(--fg-muted); }
   .run-search { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: var(--space-2); }
   /* The fields as tall as the Filter button beside them (a small button: 28px). */
-  /* 9rem each, narrower on a phone, so Branch, Actor and Filter stay one row. */
+  /* 9rem each beside the tabs; on a phone, see below. */
   .run-search .input { flex: 1 1 6rem; width: auto; max-width: 9rem; min-width: 0; height: var(--control-sm); min-height: var(--control-sm); padding-block: 0; font-size: var(--text-sm); }
+  /* On a phone, Branch takes a row of its own, so a branch like agents/builder-7/reverse reads whole;
+     Actor, Filter and Clear share the row under it. */
+  @media (max-width: 39.99rem) {
+    .run-search .input { max-width: none; }
+    .run-search #f-branch { flex-basis: 100%; }
+  }
   .took { display: inline-flex; align-items: baseline; gap: var(--space-1); font-size: var(--text-sm); color: var(--fg-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
   .took > :global(svg) { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
   .took :global(svg) { color: var(--fg-subtle); }

@@ -448,14 +448,19 @@ export async function witnessedChecks(t: Helpers) {
             ?.contexts?.[0]?.state === "reported",
         "group check reported",
       );
-      const gc = held.entries.find((y) => y.pull_number === p.number)!.checks!
-        .contexts![0]!;
+      const he = must(
+        held.entries.find((y) => y.pull_number === p.number),
+        `#${p.number}'s entry`,
+      );
+      const gc = he.checks!.contexts![0]!;
       eq(
         [gc.name, gc.app_id, gc.reported_by],
         ["gate", 15368, spoof.name],
         "the group's check: reported, wanted from the runner",
       );
-      await new Promise((r) => setTimeout(r, 1000));
+      // The queue settles a group in the transaction that records its check (queueChecksChanged),
+      // so the read that shows the report also shows the queue's answer to it: still awaiting.
+      eq(he.state, "AWAITING_CHECKS", "a report alone leaves the group held");
       eq(
         await merged(p.number),
         false,

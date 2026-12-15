@@ -92,6 +92,18 @@ export default defineConfig({
           AUTH_GITHUB_API_URL: "",
           AUTH_OIDC_ISSUER: "",
           AUTH_OIDC_NAME: "",
+          // One listed plan, as the sign-in fixture shows it, and the operator's own for an
+          // administrator to set (plan/plan-config.ts).
+          PLANS: JSON.stringify({
+            default: "free",
+            plans: {
+              free: {
+                label: "Free",
+                limits: { ciMinutes: 2000, storage: 1e9, agents: 10 },
+              },
+              team: { label: "Team", listed: false },
+            },
+          }),
         },
       },
     }),

@@ -578,6 +578,56 @@ const REPO_VIEW: Repo.View = {
   openPulls: 0,
 };
 
+/** A record page as the Repo object answers it: one branch listed of two, one project. */
+const RECORD_COMMIT = {
+  sha: "a".repeat(40),
+  subject: "Plan the header",
+  at: Date.UTC(2026, 11, 3),
+  author: { accountId: 101, name: "Mona" },
+};
+const RECORD_SUMMARY = {
+  pending: false,
+  computedAt: Date.UTC(2026, 11, 3),
+  config: {
+    status: ["STATUS.md"],
+    plan: ["PLAN.md"],
+    include: [],
+    exclude: [],
+    branch: "project/{name}",
+    issues: "issues",
+    decisions: "decisions",
+  },
+  ref: "refs/heads/main",
+  builtFrom: "a".repeat(40),
+  configError: null,
+  configWarnings: [],
+  status: null,
+  plan: null,
+  projectsTruncated: false,
+  notes: [],
+  branches: [
+    {
+      name: "refs/heads/wrap",
+      sha: "a".repeat(40),
+      ahead: 1,
+      behind: 0,
+      capped: false,
+      aheadCapped: false,
+      behindCapped: false,
+      last: RECORD_COMMIT,
+    },
+  ],
+  branchesTotal: 2,
+  branchesTruncated: true,
+  activity: [{ ...RECORD_COMMIT, branch: "refs/heads/main", project: "" }],
+  forYou: [],
+  project: null,
+  projects: [],
+  projectsTotal: 0,
+  projectActivity: [],
+  activityMore: false,
+};
+
 /** A Repo object: `GET /` (anyone; the seal's as it came) and the acceptance log. */
 async function fakeRepo(
   s: Sent,
@@ -587,6 +637,11 @@ async function fakeRepo(
     return { status: 200, body: REPO_VIEW };
   if (s.method === "GET" && s.path === "/issues/7")
     return { status: 200, body: { number: 7, title: "Write the plan" } };
+  if (
+    s.method === "GET" &&
+    (s.path === "/record" || s.path.startsWith("/record?"))
+  )
+    return { status: 200, body: RECORD_SUMMARY };
   if (s.method === "POST" && s.path === "/pulls")
     return { status: 201, body: COLLAB_FIXTURES.anAgentOpensAPull.answer };
   const pulls = fakePulls(s);

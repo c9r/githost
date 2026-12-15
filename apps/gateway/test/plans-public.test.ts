@@ -41,4 +41,14 @@ describe("publicPlans", () => {
     expect(out[2]).toMatchObject({ price: null, limits: {} });
     expect(JSON.stringify(out)).not.toContain("price_");
   });
+
+  it("leaves out an unlisted plan: the operator's own, set only by an administrator", () => {
+    const out = publicPlans({
+      PLANS: JSON.stringify({
+        ...PLANS,
+        plans: { ...PLANS.plans, dogfood: { label: "Dogfood", listed: false } },
+      }),
+    })!;
+    expect(out.map((p) => p.id)).toEqual(["free", "paid", "team"]);
+  });
 });
