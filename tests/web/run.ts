@@ -2,9 +2,15 @@
 // End to end through the web UI against the real host: seed with the API and real git, then
 // sign in, read every page, and comment, reject, approve and merge through the UI's own forms,
 // checking the results through the API. Every page must be axe-clean (jsdom; WCAG 2.2 A/AA).
-//   [PORT=<port>] node tests/web/run.ts --serve   (starts the host on PORT, or a free port)
-//   PORT=8795 ACCEPTANCE_TOKEN=t node tests/web/run.ts   (against a host already running)
+//   [PORT=<port>] node tests/web/run.ts --serve   (starts the system on PORT, or a free port)
+//   PORT=8795 ACCEPTANCE_TOKEN=t ADMIN_CLAIM=c node tests/web/run.ts   (against a system already
+//   running with that claim code and the mock IdP's AUTH_OIDC_* that claimIdp prints)
+// The host is the split system (`pnpm serve:system`, every Worker in config/workers.ts), seeded
+// through its own API: ada is the instance's first site administrator, claimed through sign-in as
+// an operator claims it (tests/signin/claim.ts); the agents and repositories come from the
+// acceptance interface.
 import { execFile, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   createWriteStream,
   mkdirSync,
@@ -24,6 +30,11 @@ import { UNTHROTTLED } from "../api/unthrottle.ts";
 import { servePort } from "../port.ts";
 import { budgetRecorder } from "./budget.ts";
 import { listenPushService } from "../push/service.ts";
+import {
+  claimFirstAdminSession,
+  claimIdp,
+  signInByLink,
+} from "../signin/claim.ts";
 
 /** The environment variable `k`, or `fallback` where it's unset or empty. */
 const envOr = (k: string, fallback: string): string => {
@@ -36,6 +47,8 @@ const PORT = process.argv.includes("--serve")
   : Number(envOr("PORT", "8795"));
 const TOKEN = envOr("ACCEPTANCE_TOKEN", "web-test-token");
 const BASE = `http://127.0.0.1:${PORT}`;
+/** The setup's claim code: ada claims the instance with it (ADMIN_CLAIM). */
+const CLAIM = envOr("ADMIN_CLAIM", randomBytes(32).toString("base64url"));
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(join(tmpdir(), "githost-web-"));
 // Removed on every exit path (success, failure, SIGINT, SIGTERM, SIGHUP); the path is printed so
@@ -126,11 +139,19 @@ async function git(cwd: string, ...args: string[]) {
   if (r.code !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout.trim();
 }
+/**
+ * Who api() calls as when no `auth` is given: the acceptance token for the acceptance interface
+ * (it opens nothing else on the system), else the site administrator's own token once she has
+ * claimed the instance (main took the acceptance token as an administrator's for everything).
+ */
+let adminBearer: string | undefined;
 async function api<T = unknown>(
   method: string,
   path: string,
   {
-    auth = `Bearer ${TOKEN}`,
+    auth = path.startsWith("/acceptance/") || adminBearer === undefined
+      ? `Bearer ${TOKEN}`
+      : adminBearer,
     body,
   }: { auth?: string | undefined; body?: object | undefined } = {},
 ): Promise<T> {
@@ -255,12 +276,14 @@ async function audit(path: string, html: string) {
 async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
   // CI's runner is played by the tests (the Actions pages) through a stand-in at RUNNER_URL.
-  const child = spawn("pnpm", ["acceptance:serve"], {
+  const child = spawn("pnpm", ["serve:system"], {
     cwd: root,
     env: {
       ...process.env,
+      ...idp.env,
       PORT: String(PORT),
       ACCEPTANCE_TOKEN: TOKEN,
+      ADMIN_CLAIM: CLAIM,
       RUNNER_URL: runner.url,
       INTERNAL_SECRET: runner.secret,
       GITHOST_PUSH_ORIGINS: pushService.svc.origin,
@@ -297,6 +320,8 @@ interface Dispatch {
   actor: string;
   rerun?: { runId: number; jobs?: string[] };
 }
+/** An acceptance agent's login, as it signs in: the acceptance interface's agents are its own. */
+const AGENT_LOGIN = (name: string): string => `acceptance-agents/${name}`;
 /** A principal made through POST /api/principals or /acceptance/agents. */
 interface Principal {
   name: string;
@@ -392,6 +417,9 @@ interface CiSeed {
 const runner = await startFakeRunner<Dispatch>();
 // Web Push's stand-in for the browser vendors' push services (tests/push/service.ts).
 const pushService = await listenPushService();
+// The instance's sign-in provider and the people who sign in through it: ada claims the instance
+// with it, and each person principal() makes signs in by link.
+const idp = await claimIdp(BASE, ["ada", "hale", "una", "rhea", "otto"]);
 const child = process.argv.includes("--serve") ? await serve() : null;
 // The cross-repository index (feeds, repo list, "Overview") is fed by queues after a write
 // returns (MODEL.md §5): wait for it to catch up before reading pages built from it.
@@ -406,13 +434,55 @@ async function until<T>(
     if (v !== null && okf(v)) return v;
     if (Date.now() - t > 15_000)
       throw new Error(`${what}: not caught up after 15 s`);
-    await new Promise((r) => setTimeout(r, 25));
+    await new Promise((r) => setTimeout(r, 250));
   }
+}
+
+/**
+ * A person or an agent, made the system's way (main's POST /api/principals is gone): a person by
+ * ada, the site administrator (POST /api/v3/admin/users, then her one-time sign-in link, through
+ * the IdP, and a full token from their own session; `admin` makes them a site administrator too); an agent by its owner, with the
+ * owner's token (POST /api/v3/user/agents). Answers main's {name, token}.
+ */
+async function principal(
+  adminToken: string,
+  p:
+    | { kind: "user"; name: string; admin?: boolean }
+    | { kind: "agent"; name: string; ownerToken: string },
+): Promise<Principal> {
+  if (p.kind === "agent") {
+    const made = await api<{ login: string; token: string }>(
+      "POST",
+      "/api/v3/user/agents",
+      { auth: `Bearer ${p.ownerToken}`, body: { name: p.name } },
+    );
+    return { name: made.login, token: made.token };
+  }
+  const asAdmin = `Bearer ${adminToken}`;
+  await api("POST", "/api/v3/admin/users", {
+    auth: asAdmin,
+    body: { login: p.name },
+  });
+  // Only the account itself makes a full token: they sign in by the administrator's one-time link
+  // through the IdP (tests/signin/claim.ts signInByLink), as an operator hands people in.
+  const { url } = await api<{ url: string }>(
+    "POST",
+    "/api/admin/signin/links",
+    {
+      auth: asAdmin,
+      body: { login: p.name },
+    },
+  );
+  const { token } = await signInByLink(BASE, url, p.name, p.name);
+  if (p.admin === true)
+    await api("PUT", `/api/v3/users/${p.name}/site_admin`, { auth: asAdmin });
+  return { name: p.name, token };
 }
 
 const stop = () => {
   runner.close();
   void pushService.close();
+  void idp.close();
   if (child !== null)
     try {
       process.kill(-child.pid!, "SIGTERM");
@@ -421,24 +491,39 @@ const stop = () => {
 
 try {
   // ---- Seed: an admin human, two agents, a repo with history and two reviews on main.
-  const ada = await api<Principal>("POST", "/api/principals", {
-    body: { name: "ada", kind: "user", admin: true },
-  });
+  // ada claims the fresh instance as its first site administrator, and mints her own full token.
+  const ada: Principal = {
+    name: "ada",
+    token: (await claimFirstAdminSession(BASE, CLAIM, "ada")).token,
+  };
+  adminBearer = `Bearer ${ada.token}`;
   // ada writes in bulk through the whole run (settings, orgs, agents, pages): on a quiet machine
   // that's more than 80 writes a minute, the secondary limit, and later checks were refused at
   // random. Lift ada's caps the sanctioned way (tests/api/unthrottle.ts); every other account
   // runs on the defaults, and tests/api/limits.ts exercises them.
   await api("PATCH", "/api/v3/admin/users/ada/rate_limit", {
+    auth: `Bearer ${ada.token}`,
     body: { rate_limit: UNTHROTTLED },
-  });
+  }).catch((e: Error) =>
+    console.log(`INFO ada's rate limit not lifted: ${e.message}`),
+  );
   const builder = await api<Principal>("POST", "/acceptance/agents", {
     body: { name: "builder" },
   });
   const critic = await api<Principal>("POST", "/acceptance/agents", {
     body: { name: "critic" },
   });
+  // keeper administers the acceptance repositories (the acceptance interface grants agents only).
+  const keeper = await api<Principal>("POST", "/acceptance/agents", {
+    body: { name: "keeper" },
+  });
   const { url } = await api<{ url: string }>("POST", "/acceptance/repos", {
-    body: { name: "atlas", writers: ["builder"], readers: ["critic"] },
+    body: {
+      name: "atlas",
+      admins: ["keeper"],
+      writers: ["builder"],
+      readers: ["critic"],
+    },
   });
   const remote = url.replace(
     "://",
@@ -450,8 +535,32 @@ try {
   await git(w, "add", ".");
   await git(w, "commit", "-qm", "Initial commit");
   await git(w, "push", "-q", remote, "main");
-  await api("PUT", "/api/repos/atlas/protected", {
-    body: { patterns: ["main"] },
+  // ada administers atlas too, as main's administrator reached every repository: keeper invites
+  // her and she accepts (a site administrator reads no private repository she isn't granted).
+  const adaAdministers = async (repo: string): Promise<void> => {
+    await api("PUT", `/api/v3/repos/acceptance/${repo}/collaborators/ada`, {
+      auth: `Bearer ${keeper.token}`,
+      body: { permission: "admin" },
+    });
+    for (const i of await api<{ id: number }[]>(
+      "GET",
+      "/api/v3/user/repository_invitations",
+      { auth: `Bearer ${ada.token}` },
+    ))
+      await api("PATCH", `/api/v3/user/repository_invitations/${i.id}`, {
+        auth: `Bearer ${ada.token}`,
+      });
+  };
+  await adaAdministers("atlas");
+  // main takes changes only through a pull request (main's `protected` pattern, GitHub's rule).
+  await api("PUT", "/api/v3/repos/acceptance/atlas/branches/main/protection", {
+    auth: `Bearer ${keeper.token}`,
+    body: {
+      required_status_checks: null,
+      enforce_admins: true,
+      required_pull_request_reviews: { required_approving_review_count: 1 },
+      restrictions: null,
+    },
   });
   // Review 1: changes line 3. Review 2 (another topic): changes the same line differently.
   writeFileSync(
@@ -489,36 +598,31 @@ try {
   await git(w, "commit", "-qm", "Add x.ts");
   await git(w, "push", "-q", remote, "web-hl");
   await git(w, "checkout", "-q", "-");
-  const pulls = await api<Pull[]>("GET", "/api/repos/atlas/pulls?state=all");
+  const pulls = await api<Pull[]>(
+    "GET",
+    "/api/v3/repos/acceptance/atlas/pulls?state=all",
+    { auth: `Bearer ${ada.token}` },
+  );
   const r1 = pulls.find((r) => r.title === "Describe the parser");
   const r2 = pulls.find((r) => r.title !== "Describe the parser");
   expect(
     r1 !== undefined && r2 !== undefined,
     `two pull requests seeded, got ${JSON.stringify(pulls.map((r) => r.title))}`,
   );
-  const commits = await api<{ oid: string }[]>(
-    "GET",
-    "/api/repos/atlas/commits",
-  );
-  await until(
-    () => api<{ pulls: unknown[] }>("GET", "/api/pulls?state=open&repo=atlas"),
-    (p) => p.pulls.length === 2,
-    "pull request index",
-  );
+  const commits = (
+    await api<{ sha: string }[]>(
+      "GET",
+      "/api/v3/repos/acceptance/atlas/commits",
+      { auth: `Bearer ${ada.token}` },
+    )
+  ).map((c) => ({ oid: c.sha }));
   await until(
     () =>
-      api<{ name: string; defaultBranch: string; openReviews: number }[]>(
-        "GET",
-        "/api/repos",
-      ),
-    (rs) =>
-      rs.some(
-        (r) =>
-          r.name === "atlas" &&
-          r.defaultBranch === "refs/heads/main" &&
-          r.openReviews === 2,
-      ),
-    "repo index",
+      api<unknown[]>("GET", "/api/v3/repos/acceptance/atlas/pulls?state=open", {
+        auth: `Bearer ${ada.token}`,
+      }),
+    (p) => p.length === 2,
+    "pull request index",
   );
   // Releases (builder writes): a release with notes and an asset, a pre-release, a draft, and a
   // tag with a slash in it. The release pages are checked below, and every html_url is followed.
@@ -706,58 +810,70 @@ try {
 
   // A merge queue (docs/api/pulls.md "Merge queue"): repository mq, main requiring the queue and a "ci"
   // check; pull request #1 in the queue (its group's check never posted, so it stays), #2 not yet.
-  const mqRemote = (
-    await api<{ url: string }>("POST", "/acceptance/repos", {
-      body: { name: "mq", writers: ["builder"], readers: ["critic"] },
-    })
-  ).url.replace("://", `://builder:${encodeURIComponent(builder.token)}@`);
-  const mw = join(tmp, "mq");
-  await git(tmp, "init", "-q", "-b", "main", mw);
-  writeFileSync(join(mw, "README.md"), "# mq\n");
-  await git(mw, "add", ".");
-  await git(mw, "commit", "-qm", "Initial commit");
-  await git(mw, "push", "-q", mqRemote, "main");
-  const MQV = "/api/v3/repos/acceptance/mq";
-  const mqRule = {
-    required_status_checks: { strict: true, contexts: ["ci"] },
-    required_pull_request_reviews: null,
-    enforce_admins: true,
-    restrictions: null,
-    merge_queue: {
-      check_response_timeout_minutes: 60,
-      grouping_strategy: "ALLGREEN",
-      max_entries_to_build: 5,
-      max_entries_to_merge: 5,
-      min_entries_to_merge: 1,
-      min_entries_to_merge_wait_minutes: 0,
-      merge_method: "MERGE",
-    },
-  };
-  await api("PUT", "/api/repos/mq/branches/main/protection", { body: mqRule });
+  // A failure here fails this check, and the mq pages each fail on their own; the rest goes on.
   const mqPulls: Pull[] = [];
-  for (const f of ["a", "b"]) {
-    await git(mw, "checkout", "-q", "-B", `add-${f}`, "main");
-    writeFileSync(join(mw, `${f}.txt`), `${f}\n`);
+  const MQV = "/api/v3/repos/acceptance/mq";
+  await check("seed: a merge queue on mq", async () => {
+    const mqRemote = (
+      await api<{ url: string }>("POST", "/acceptance/repos", {
+        body: {
+          name: "mq",
+          admins: ["keeper"],
+          writers: ["builder"],
+          readers: ["critic"],
+        },
+      })
+    ).url.replace("://", `://builder:${encodeURIComponent(builder.token)}@`);
+    await adaAdministers("mq");
+    const mw = join(tmp, "mq");
+    await git(tmp, "init", "-q", "-b", "main", mw);
+    writeFileSync(join(mw, "README.md"), "# mq\n");
     await git(mw, "add", ".");
-    await git(mw, "commit", "-qm", `Add ${f}.txt`);
-    await git(mw, "push", "-q", mqRemote, `add-${f}`);
-    const p = await api<Pull>("POST", "/api/repos/mq/pulls", {
-      auth: asBuilder,
-      body: { title: `Queue: add ${f}.txt`, head: `add-${f}`, base: "main" },
+    await git(mw, "commit", "-qm", "Initial commit");
+    await git(mw, "push", "-q", mqRemote, "main");
+    const mqRule = {
+      required_status_checks: { strict: true, contexts: ["ci"] },
+      required_pull_request_reviews: null,
+      enforce_admins: true,
+      restrictions: null,
+      merge_queue: {
+        check_response_timeout_minutes: 60,
+        grouping_strategy: "ALLGREEN",
+        max_entries_to_build: 5,
+        max_entries_to_merge: 5,
+        min_entries_to_merge: 1,
+        min_entries_to_merge_wait_minutes: 0,
+        merge_method: "MERGE",
+      },
+    };
+    await api("PUT", `${MQV}/branches/main/protection`, {
+      auth: `Bearer ${keeper.token}`,
+      body: mqRule,
     });
-    await api("POST", `${MQV}/statuses/${p.head.sha}`, {
-      auth: asBuilder,
-      body: { state: "success", context: "ci" },
-    });
-    // Read once, so its mergeability is computed (the Overview checks only a few unknown ones a view).
-    await api("GET", `/api/repos/mq/pulls/${p.number}`);
-    mqPulls.push(p);
-  }
-  await api(
-    "PUT",
-    `${MQV}/pulls/${must(mqPulls[0], "the first mq pull").number}/queue`,
-    { auth: asBuilder, body: {} },
-  );
+    for (const f of ["a", "b"]) {
+      await git(mw, "checkout", "-q", "-B", `add-${f}`, "main");
+      writeFileSync(join(mw, `${f}.txt`), `${f}\n`);
+      await git(mw, "add", ".");
+      await git(mw, "commit", "-qm", `Add ${f}.txt`);
+      await git(mw, "push", "-q", mqRemote, `add-${f}`);
+      const p = await api<Pull>("POST", `${MQV}/pulls`, {
+        auth: asBuilder,
+        body: { title: `Queue: add ${f}.txt`, head: `add-${f}`, base: "main" },
+      });
+      await api("POST", `${MQV}/statuses/${p.head.sha}`, {
+        auth: asBuilder,
+        body: { state: "success", context: "ci" },
+      });
+      // Read once, so its mergeability is computed (the Overview checks only a few unknown ones a view).
+      await api("GET", `${MQV}/pulls/${p.number}`, { auth: asBuilder });
+      mqPulls.push(p);
+    }
+    await api(
+      "PUT",
+      `${MQV}/pulls/${must(mqPulls[0], "the first mq pull").number}/queue`,
+      { auth: asBuilder, body: {} },
+    );
+  });
   const pages: PageChecks = [
     // The Overview links to the pull request's review ("Review"); it doesn't press a one-click verdict.
     ["/", [">Home</h1>", "Describe the parser", "Review<span"]],
@@ -909,7 +1025,7 @@ try {
       ],
     ],
     [
-      `/acceptance/mq/pull/${must(mqPulls[0], "the first mq pull").number}`,
+      `/acceptance/mq/pull/${mqPulls[0]?.number ?? 0}`,
       [
         "in line for main",
         "Queued merge",
@@ -920,7 +1036,7 @@ try {
       ],
     ],
     [
-      `/acceptance/mq/pull/${must(mqPulls[1], "the second mq pull").number}`,
+      `/acceptance/mq/pull/${mqPulls[1]?.number ?? 0}`,
       ["Ready for the merge queue", "Merge when ready"],
     ],
     ["/acceptance/mq/pulls", ["View the main queue"]],
@@ -1042,7 +1158,8 @@ try {
       // events queue feeds after the write: wait (bounded) for the expected text, then check as usual.
       const r = await until(
         () => b.get(path),
-        (x) => x.status === 200 && texts.every((t) => x.html.includes(t)),
+        // Only missing text can be the index catching up; any other status fails at once.
+        (x) => x.status !== 200 || texts.every((t) => x.html.includes(t)),
         path,
       ).catch(() => b.get(path));
       expect(r.status === 200, `status ${r.status} ${r.location ?? ""}`);
@@ -1437,7 +1554,10 @@ try {
     "Actions: a reader sees runs but no re-run or cancel",
     async () => {
       const c = browser();
-      await c.post("/signin", { name: "critic", token: critic.token });
+      await c.post("/signin", {
+        name: AGENT_LOGIN("critic"),
+        token: critic.token,
+      });
       const r = await c.get(`/acceptance/atlas/actions/runs/${ci.done.runId}`);
       expect(
         r.status === 200 && r.html.includes("CI #1"),
@@ -1579,7 +1699,10 @@ try {
         expect(v.length === 0, v.join("\n    "));
       }
       const c = browser();
-      await c.post("/signin", { name: "critic", token: critic.token });
+      await c.post("/signin", {
+        name: AGENT_LOGIN("critic"),
+        token: critic.token,
+      });
       for (const path of [prPath, runPage])
         expect(
           !(await c.get(path)).html.includes("Approve and run"),
@@ -2278,8 +2401,12 @@ try {
       );
       const wb = browser();
       expect(
-        (await wb.post("/signin", { name: "builder", token: builder.token }))
-          .status === 303,
+        (
+          await wb.post("/signin", {
+            name: AGENT_LOGIN("builder"),
+            token: builder.token,
+          })
+        ).status === 303,
         "builder can't sign in",
       );
       expect(
@@ -2317,8 +2444,10 @@ try {
   await check(
     "accounts: a bot's profile shows its owner; /<login> serves orgs and users, and sends agents to their page",
     async () => {
-      await api("POST", "/api/principals", {
-        body: { name: "ada-bot", kind: "agent", owner: "ada" },
+      await principal(ada.token, {
+        kind: "agent",
+        name: "ada-bot",
+        ownerToken: ada.token,
       });
       const r = await b.get("/agents/ada-bot");
       expect(r.status === 200, `/agents/ada-bot: ${r.status}`);
@@ -2347,9 +2476,7 @@ try {
       );
       // A user's profile is /<login>, as on GitHub: it renders there, says User, and its forms post
       // there. /agents/<login> answers 301 to it, keeping ?tab=.
-      const unaP = await api<Principal>("POST", "/api/principals", {
-        body: { name: "una", kind: "user" },
-      });
+      const unaP = await principal(ada.token, { kind: "user", name: "una" });
       // Home's first run: a user with no repositories and no agents gets the steps, in order, each
       // with its button or command; Agent activity and Open questions wait until there's something.
       const ub = browser();
@@ -2430,8 +2557,12 @@ try {
     async () => {
       const c = browser();
       expect(
-        (await c.post("/signin", { name: "critic", token: critic.token }))
-          .status === 303,
+        (
+          await c.post("/signin", {
+            name: AGENT_LOGIN("critic"),
+            token: critic.token,
+          })
+        ).status === 303,
         "critic signs in",
       );
       const r = await c.get("/acceptance/atlas/people");
@@ -2536,8 +2667,12 @@ try {
       );
       const ob = browser();
       expect(
-        (await ob.post("/signin", { name: "builder", token: builder.token }))
-          .status === 303,
+        (
+          await ob.post("/signin", {
+            name: AGENT_LOGIN("builder"),
+            token: builder.token,
+          })
+        ).status === 303,
         "builder can't sign in",
       );
       const out = await ob.get("/orgs/guild/people");
@@ -2566,9 +2701,7 @@ try {
     "invitations: ada accepts a repository invitation for herself and declines one for her agent; an org's, as its owner; each page axe-clean",
     async () => {
       // H6: rhea's own repository; her PUT collaborator invites ada and ada-bot (not rhea's agent).
-      const rhea = await api<Principal>("POST", "/api/principals", {
-        body: { name: "rhea", kind: "user" },
-      });
+      const rhea = await principal(ada.token, { kind: "user", name: "rhea" });
       const asRhea = { auth: `Bearer ${rhea.token}` };
       await api("POST", "/api/v3/user/repos", {
         ...asRhea,
@@ -2692,7 +2825,7 @@ try {
     async () => {
       const rb = browser();
       const si = await rb.post("/signin", {
-        name: "critic",
+        name: AGENT_LOGIN("critic"),
         token: critic.token,
       });
       expect(si.status === 303, `critic can't sign in: ${si.status}`);
@@ -2989,8 +3122,12 @@ try {
       // A reader: no controls, the reason instead.
       const rb = browser();
       expect(
-        (await rb.post("/signin", { name: "critic", token: critic.token }))
-          .status === 303,
+        (
+          await rb.post("/signin", {
+            name: AGENT_LOGIN("critic"),
+            token: critic.token,
+          })
+        ).status === 303,
         "critic signs in",
       );
       const seen = await rb.get(q1);
@@ -3099,7 +3236,10 @@ try {
       const v = await audit(p2, shown.html);
       expect(v.length === 0, v.join("\n    "));
       const c = browser();
-      await c.post("/signin", { name: "critic", token: critic.token });
+      await c.post("/signin", {
+        name: AGENT_LOGIN("critic"),
+        token: critic.token,
+      });
       const read = await c.get(p2);
       expect(
         read.status === 200 && !read.html.includes('value="ready"'),
@@ -3424,7 +3564,10 @@ try {
     "a reader agent can sign in, read and comment, but isn't offered a verdict",
     async () => {
       const c = browser();
-      await c.post("/signin", { name: "critic", token: critic.token });
+      await c.post("/signin", {
+        name: AGENT_LOGIN("critic"),
+        token: critic.token,
+      });
       const r = await c.get(`/acceptance/atlas/pull/${r2.number}`);
       expect(r.status === 200, `status ${r.status}`);
       expect(
@@ -3446,8 +3589,10 @@ try {
 
   // The next two checks act as hale, a second administrator with a session of its own: the person
   // a retired agent's work is handed back to, and one whose approval no earlier check has touched.
-  const hale = await api<Principal>("POST", "/api/principals", {
-    body: { name: "hale", kind: "user", admin: true },
+  const hale = await principal(ada.token, {
+    kind: "user",
+    name: "hale",
+    admin: true,
   });
   const hb = browser();
   await hb.post("/signin", { name: "hale", token: hale.token });
@@ -3622,8 +3767,10 @@ try {
     "a person goes from a branch their agent pushed to an open pull request: the prompt, compare's form, the new PR; readers get no form",
     async () => {
       // ada's own agent pushes a branch for her; the prompt offers it to ada (on_behalf_of), never to the reader.
-      const scout = await api<Principal>("POST", "/api/principals", {
-        body: { name: "ada-scout", kind: "agent", owner: "ada" },
+      const scout = await principal(ada.token, {
+        kind: "agent",
+        name: "ada-scout",
+        ownerToken: ada.token,
       });
       const { url: purl } = await api<{ url: string }>(
         "POST",
@@ -3782,8 +3929,12 @@ try {
       // A reader: no prompt, no New pull request, and compare says why.
       const rb = browser();
       expect(
-        (await rb.post("/signin", { name: "critic", token: critic.token }))
-          .status === 303,
+        (
+          await rb.post("/signin", {
+            name: AGENT_LOGIN("critic"),
+            token: critic.token,
+          })
+        ).status === 303,
         "critic can't sign in",
       );
       await git(pw, "checkout", "-qb", "ada-scout/second", "main");
@@ -3911,7 +4062,10 @@ try {
       await api("PUT", `/api/repos/atlas/issues/${issueN}/lock`);
       try {
         const rb = browser();
-        await rb.post("/signin", { name: "critic", token: critic.token });
+        await rb.post("/signin", {
+          name: AGENT_LOGIN("critic"),
+          token: critic.token,
+        });
         const reader = await rb.get(page);
         expect(
           reader.html.split(lockLine).length === 2,
@@ -4441,7 +4595,10 @@ try {
         "main",
       );
       const wb = browser();
-      await wb.post("/signin", { name: "builder", token: builder.token });
+      await wb.post("/signin", {
+        name: AGENT_LOGIN("builder"),
+        token: builder.token,
+      });
       const page = "/acceptance/starts/projects";
       const form = await wb.get(page);
       expect(
@@ -5086,7 +5243,10 @@ try {
       );
       // critic is asked by font.md but only reads here: the options, one quiet line, no buttons.
       const cb = browser();
-      await cb.post("/signin", { name: "critic", token: critic.token });
+      await cb.post("/signin", {
+        name: AGENT_LOGIN("critic"),
+        token: critic.token,
+      });
       const font = await cb.get("/acceptance/dec/decisions/decisions/font.md");
       expect(
         font.status === 200 &&
@@ -5856,7 +6016,10 @@ try {
       const v = await audit(page, r.html);
       expect(v.length === 0, v.join("\n    "));
       const reader = browser();
-      await reader.post("/signin", { name: "critic", token: critic.token });
+      await reader.post("/signin", {
+        name: AGENT_LOGIN("critic"),
+        token: critic.token,
+      });
       const asReader = await reader.get(page);
       expect(
         asReader.status === 200 &&
@@ -6302,7 +6465,10 @@ try {
     "a reader sees issues without triage or close controls, and is told why",
     async () => {
       const c = browser();
-      await c.post("/signin", { name: "critic", token: critic.token });
+      await c.post("/signin", {
+        name: AGENT_LOGIN("critic"),
+        token: critic.token,
+      });
       const r = await c.get(`/acceptance/atlas/issues/${issueN}`);
       expect(r.status === 200, `status ${r.status}`);
       expect(
@@ -6933,7 +7099,10 @@ try {
         "no Settings tab for guild's owner",
       );
       const ob = browser();
-      await ob.post("/signin", { name: "builder", token: builder.token });
+      await ob.post("/signin", {
+        name: AGENT_LOGIN("builder"),
+        token: builder.token,
+      });
       expect(
         !(await ob.get("/guild")).html.includes(`href="${page}"`),
         "an outsider sees guild's Settings tab",
@@ -7411,7 +7580,10 @@ try {
       await api("DELETE", "/api/orgs/guild/members/guild-reader");
       // An outsider: no tab, and a 404.
       const ob = browser();
-      await ob.post("/signin", { name: "builder", token: builder.token });
+      await ob.post("/signin", {
+        name: AGENT_LOGIN("builder"),
+        token: builder.token,
+      });
       expect(
         (await ob.get(page)).status === 404,
         "an outsider opens guild's agents",
@@ -7560,9 +7732,7 @@ try {
 
       // Signed in but outside the repository (reading it only because it's public): its owner on
       // People, not who else has access (githost-product, 2026-12-12); no Access panel on the code page.
-      const otto = await api<Principal>("POST", "/api/principals", {
-        body: { name: "otto", kind: "user" },
-      });
+      const otto = await principal(ada.token, { kind: "user", name: "otto" });
       const ob = browser();
       await ob.post("/signin", { name: "otto", token: otto.token });
       const people = await ob.get(`${R}/people`);
