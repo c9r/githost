@@ -305,6 +305,22 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
 ];
 
 const CASES: readonly Case[] = [
+  ...[
+    "/api/repos/acceptance/pin/projects",
+    "/api/repos/acceptance/pin/projects?path=",
+  ].map((path): Case => ({
+    method: "GET",
+    route: "/api/repos/:owner/:repo/projects",
+    name: "a signed-in caller's projects: " + path,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", path, {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  })),
   {
     method: "GET",
     route: "/api/repos/:owner/:repo/record",
@@ -516,6 +532,7 @@ describe("each route's subrequest bound", () => {
       "/api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.getRepo,
       "/api/v3/repositories/:id": 3 + Repos.BOUNDS.getRepoById,
       "/api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
+      "/api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
     });
     const P = "/api/v3/repos/:owner/:repo";
     expect(
@@ -624,6 +641,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
       "GET /api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
+      "GET /api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
     });
     expect(apiMaxSubrequests()).toBe(3 + Users.BOUNDS.getUser);
   });
