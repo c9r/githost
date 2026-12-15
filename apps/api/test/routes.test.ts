@@ -732,22 +732,26 @@ const CASES: readonly Case[] = [
       ["PATCH", "/board/columns", "/doing", { limit: 3 }],
       ["DELETE", "/board/columns", "/todo", undefined],
     ] as const
-  ).map(
-    ([method, path, value, body]): Case => ({
-      method,
-      route: "/api/repos/:owner/:repo/board/columns" + (value === "" ? "" : "/:value"),
-      name: "a signed-in caller changes a board's columns: " + method + " " + path + value,
-      exact: false,
-      async run() {
-        const w = fakeWorld();
-        await call(w, method, "/api/repos/acceptance/pin" + path + value, {
-          auth: "Bearer " + w.accounts.person.token,
-          ...(body === undefined ? {} : { body }),
-        });
-        return w;
-      },
-    }),
-  ),
+  ).map(([method, path, value, body]): Case => ({
+    method,
+    route:
+      "/api/repos/:owner/:repo/board/columns" + (value === "" ? "" : "/:value"),
+    name:
+      "a signed-in caller changes a board's columns: " +
+      method +
+      " " +
+      path +
+      value,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, "/api/repos/acceptance/pin" + path + value, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(body === undefined ? {} : { body }),
+      });
+      return w;
+    },
+  })),
   ...[
     "/api/repos/acceptance/pin/projects",
     "/api/repos/acceptance/pin/projects?path=",
