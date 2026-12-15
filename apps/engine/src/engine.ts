@@ -656,6 +656,18 @@ export interface CodeActions {
     };
   };
   /**
+   * The entries of each directory in `dirs` ("" is the root) at `commit`, as git's tree rows
+   * [name, mode, oid]; null for one that doesn't exist there. Repo's server-side commits read the
+   * directories on their edited paths with it (apps/repo/src/commits/commits-ops.ts). 404 when
+   * `commit` isn't a commit here.
+   */
+  dirs: {
+    params: { commit: string; dirs: string[] };
+    answer: {
+      dirs: Record<string, [name: string, mode: number, oid: string][] | null>;
+    };
+  };
+  /**
    * Merge `theirs` into `ours` by `method`, writing the result's pack to R2 under `key` (a push
    * grant's write prefix). MergePath calls it, then moves the ref in one transaction.
    */
