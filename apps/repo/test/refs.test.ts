@@ -757,6 +757,75 @@ describe("refs", () => {
     ]);
   });
 
+  it("deletes a ref as a push of its deletion would: kept, attributed, refused on the default branch, a missing ref and protection", async () => {
+    const stub = await fresh("refs-delete", "public");
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        const by = pushBy(7, 11);
+        for (const [name, oid] of [
+          ["refs/heads/main", A],
+          ["refs/heads/topic", B],
+          ["refs/heads/guarded", C],
+        ] as const)
+          RefsSql.apply(sql, [{ name, old: ZERO_OID, new: oid }], by, 1, true);
+        ProtectionSql.put(
+          sql,
+          "guarded",
+          { ...MIGRATED, reviews: null },
+          11,
+          1,
+        );
+      },
+    );
+    const remove = async (
+      ref: string,
+      headers: Record<string, string>,
+    ): Promise<Response> =>
+      stub.fetch(`https://repo/refs?ref=${encodeURIComponent(ref)}`, {
+        method: "DELETE",
+        headers,
+      });
+    // Anonymous readers may list, never delete.
+    expect((await remove("refs/heads/topic", {})).status).toBe(401);
+    const gone = await remove("refs/heads/topic", await owner());
+    expect(gone.status).toBe(200);
+    const answer = await gone.json<{
+      ref: string;
+      oid: string;
+      kept: number;
+    }>();
+    expect(answer).toMatchObject({ ref: "refs/heads/topic", oid: B });
+    const missing = await remove("refs/heads/topic", await owner());
+    expect(missing.status).toBe(422);
+    expect(await missing.json()).toMatchObject({
+      message: "Reference does not exist",
+    });
+    expect((await remove("refs/heads/a..b", await owner())).status).toBe(422);
+    expect((await remove("refs/heads/main", await owner())).status).toBe(422);
+    // Protection's allow_deletions off: refused as the push would be.
+    expect((await remove("refs/heads/guarded", await owner())).status).toBe(
+      403,
+    );
+    const log = await (
+      await stub.fetch("https://repo/log?ref=refs/heads/topic&limit=1")
+    ).json<LogPage>();
+    expect(log.items[0]).toMatchObject({
+      old: B,
+      new: ZERO_OID,
+      reason: "push",
+      by: { accountId: 11, ownerId: null },
+      kept: true,
+    });
+    // Kept, so a restore undoes it.
+    const back = await stub.fetch(
+      `https://repo/refs/kept/${String(answer.kept)}/restore`,
+      { method: "POST", headers: await owner(), body: "{}" },
+    );
+    expect(await back.json()).toEqual({ ref: "refs/heads/topic", oid: B });
+  });
+
   it("refuses a restore over a protected branch that doesn't allow force pushes", async () => {
     const stub = await fresh("refs-restore-protected");
     await runInDurableObject(

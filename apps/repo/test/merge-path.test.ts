@@ -274,11 +274,11 @@ describe("MergePath", () => {
         pull: PullsSql.selectRow(w.access.context.sql, n),
         packs: packKeys(w.access),
         settles: settles(w.access),
-        reason: w.access.context.sql
-          .exec<{ reason: string }>(
-            "SELECT reason FROM ref_log ORDER BY seq DESC LIMIT 1",
+        log: w.access.context.sql
+          .exec<{ reason: string; login: string | null }>(
+            "SELECT reason, login FROM ref_log ORDER BY seq DESC LIMIT 1",
           )
-          .one().reason,
+          .one(),
       };
     });
     expect(out.done).toEqual({
@@ -314,7 +314,8 @@ describe("MergePath", () => {
     expect(out.pull?.mergedAt).not.toBeNull();
     expect(out.packs).toEqual([params?.["key"]]);
     expect(out.settles).toEqual([120]);
-    expect(out.reason).toBe("merge");
+    // The base's ref log names the merger, so the acceptance log does too.
+    expect(out.log).toEqual({ reason: "merge", login: "octo" });
   });
 
   it("merges a fork's pull: the head lends its packs once, and the merge carries its objects", async () => {
@@ -549,6 +550,81 @@ describe("MergePath", () => {
         origin: B,
       },
     ]);
+  });
+
+  it("deletes this repository's merged head on delete_branch_on_merge, unless it moved, is protected or the setting is off", async () => {
+    const run = (
+      on: boolean,
+      setup: (access: Repo.ContextAccess) => void = () => undefined,
+    ) =>
+      withCollab(async (base) => {
+        const w = world(base, () => merged());
+        const access: Repo.ContextAccess = {
+          ...w.access,
+          context: {
+            ...w.access.context,
+            entity: {
+              ...w.access.context.entity,
+              settings: {
+                ...w.access.context.entity.settings,
+                deleteBranchOnMerge: on,
+              },
+            },
+          },
+        };
+        const n = openPull(access);
+        access.context.sql.exec(
+          "INSERT INTO refs (name, oid) VALUES ('refs/heads/feature', ?)",
+          B,
+        );
+        setup(access);
+        const done = await MergePath.merge(access, asOwner, n, {
+          method: "merge",
+        });
+        const sql = access.context.sql;
+        return {
+          done,
+          feature: RefsSql.select(sql, "refs/heads/feature")?.oid ?? null,
+          log: sql
+            .exec<{ old: string; new: string; reason: string; login: string }>(
+              "SELECT old, new, reason, login FROM ref_log WHERE ref = 'refs/heads/feature'",
+            )
+            .toArray(),
+          kept: sql
+            .exec<{ oid: string }>(
+              "SELECT oid FROM kept_tips WHERE ref = 'refs/heads/feature'",
+            )
+            .toArray(),
+        };
+      });
+    const deleted = await run(true);
+    expect(deleted.done).toMatchObject({ ok: true, merged: true });
+    expect(deleted.feature).toBeNull();
+    // The merge's own update, by the merger; the tip kept, so it can be restored.
+    expect(deleted.log).toEqual([
+      { old: B, new: "0".repeat(40), reason: "merge", login: "octo" },
+    ]);
+    expect(deleted.kept).toEqual([{ oid: B }]);
+    expect((await run(false)).feature).toBe(B);
+    // A push after the head the merge took: the branch has work the merge didn't, so it stays.
+    const moved = await run(true, (access) => {
+      access.context.sql.exec(
+        "UPDATE refs SET oid = ? WHERE name = 'refs/heads/feature'",
+        "d".repeat(40),
+      );
+    });
+    expect(moved.feature).toBe("d".repeat(40));
+    const protectedHead = await run(true, (access) => {
+      ProtectionSql.put(
+        access.context.sql,
+        "feature",
+        { ...Protection.MIGRATED, reviews: null },
+        OWNER,
+        T0,
+      );
+    });
+    expect(protectedHead.done).toMatchObject({ ok: true, merged: true });
+    expect(protectedHead.feature).toBe(B);
   });
 
   it("refuses a stale sha, a method the repository doesn't allow, and a merged pull, before the engine", async () => {
