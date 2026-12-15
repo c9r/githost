@@ -13,6 +13,7 @@
           "new": "2222222222222222222222222222222222222222"
         }
       ],
+      "declared": 2048,
       "options": {
         "atomic": false,
         "pushOptions": [],

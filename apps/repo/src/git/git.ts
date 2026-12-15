@@ -64,8 +64,8 @@ type RefReport = Report["refs"][number];
 interface ReceiveStart {
   readonly commands: readonly Command[];
   readonly atomic: boolean;
-  /** The most the pack can add, for the Tenant's reservation (the body's length, or the cap). */
-  readonly bytes: number;
+  /** The client's Content-Length, or null for a chunked body: what's reserved, and the window. */
+  readonly declared: number | null;
 }
 
 /**
