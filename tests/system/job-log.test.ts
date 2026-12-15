@@ -180,11 +180,10 @@ void describe("a running job's log on serve:system", () => {
         const bar = page.locator(".job-log-bar");
         await page.getByText("Live: new output appears").waitFor();
         // Lines that weren't there when the page loaded, with no reload.
-        const at = await page.locator(".job-log tr[id^=L]").count();
-        await page.waitForFunction(
-          `document.querySelectorAll(".job-log tr[id^=L]").length > ${String(at)}`,
-          undefined,
-          { timeout: 30_000 },
+        const lines = page.locator(".job-log tr[id^=L]");
+        const at = await lines.count();
+        await until("new line in the open page", 30, async () =>
+          (await lines.count()) > at ? true : undefined,
         );
         await page.getByText("The job finished").waitFor({ timeout: 60_000 });
         // A step closes when it succeeds: its lines are there, folded.
