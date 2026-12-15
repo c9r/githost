@@ -335,19 +335,27 @@ type AckedRow = {
 };
 
 /**
- * The delivery `deliveryId` reached the agent: its slot, still at the token it carried, is
- * delivered, and its lease ends. Whether it was delivered at that token, per slot.
+ * The delivery `deliveryId` reached the agent: each of its slots within the scope, still at the
+ * token it carried, is delivered, and its lease ends. Whether it was delivered at that token, per
+ * slot.
  */
-function ackSlots(sql: SqlStorage, deliveryId: string): AckedRow[] {
+function ackSlots(
+  sql: SqlStorage,
+  deliveryId: string,
+  scope: Inbox.RepoScope,
+): AckedRow[] {
   const prefix = deliveryId + "\t";
+  const scoped = scopeTerm(scope, "repo_id");
   return sql
     .exec<AckedRow>(
       "UPDATE slots SET delivered = CASE WHEN fired = substr(lease, ?) THEN fired ELSE delivered END, " +
-        "lease = NULL, lease_until = NULL WHERE substr(lease, 1, ?) = ? " +
-        "RETURNING key, repo_id AS repoId, CASE WHEN delivered = fired THEN 1 ELSE 0 END AS acked",
+        "lease = NULL, lease_until = NULL WHERE substr(lease, 1, ?) = ? AND " +
+        scoped.sql +
+        " RETURNING key, repo_id AS repoId, CASE WHEN delivered = fired THEN 1 ELSE 0 END AS acked",
       prefix.length + 1,
       prefix.length,
       prefix,
+      ...scoped.args,
     )
     .toArray();
 }

@@ -779,6 +779,8 @@ const inboxThreads: readonly Inbox.Thread[] = [
   GONE_THREAD,
   MESSAGE_THREAD,
 ];
+/** The id of the delivery the fake Inbox gives: every thread it has. */
+export const DELIVERY = "0123456789abcdef";
 /** The next-page cursor the fake Inbox gives a full first page. */
 export const INBOX_NEXT = "1700000000000.1";
 
@@ -849,6 +851,16 @@ function inboxHandler(calls: InboxCall[]): Handler {
       thread(p[1]);
       return null;
     }
+    if (key === "POST /deliveries" && p[1] === "take")
+      return {
+        delivery: {
+          deliveryId: DELIVERY,
+          threads: inboxThreads,
+          more: 3,
+          leaseUntil: 0,
+        },
+      } satisfies Inbox.TakeAnswer;
+    if (key === "POST /deliveries" && p[2] === "ack") return null;
     if (key === "GET /mutes") {
       const page = inboxPage(inboxMutes, url, "3");
       return { mutes: page.items, next: page.next } satisfies Inbox.MutesAnswer;

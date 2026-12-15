@@ -479,16 +479,8 @@ class InboxDomain extends DurableObject<Env> {
         if (key === "POST /deliveries/take")
           return json(SlotsOps.take(context, now, scope));
         const deliveryId = params.deliveryId ?? "";
-        // A narrowed token acks only what it could have taken: the delivery's thread is in scope.
-        if (scope !== null) {
-          const threadId = Number(/^t(\d+)r/.exec(deliveryId)?.[1] ?? "");
-          if (
-            !Number.isSafeInteger(threadId) ||
-            ThreadsSql.get(context.sql, threadId, scope) === undefined
-          )
-            return noContent();
-        }
-        SlotsOps.ack(context, deliveryId, now);
+        // A narrowed token acks only what it could have taken: its repositories' threads.
+        SlotsOps.ack(context, deliveryId, now, scope);
         return noContent();
       }
       case "wake": {

@@ -2,8 +2,8 @@
 // and watches, each one call to the caller's own Inbox (`i<accountId>`) with S(mcp, inbox) on the
 // seal. Descriptions and input schemas are the gateway's (apps/gateway/src/mcp/tools.ts).
 //
-// The answers are the Inbox's values (ids, not v3 shapes) until rest's Inbox area lands, when these
-// call its shared functions instead (design/mcp.md, "Shared REST composition"). Paging: the Inbox
+// take_delivery answers rest's delivery, the shape githost's plugin reads (docs/api/mcp.md,
+// "Deliveries"); the others answer the Inbox's values (ids, not v3 shapes). Paging: the Inbox
 // pages by opaque cursor, so `page` 1 is served and a later page is refused with the reason (the
 // tools say whether there is a `next`).
 import {
@@ -13,6 +13,7 @@ import {
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
+import { namedDelivery } from "@githost/rest/notifications";
 import {
   READ,
   badArguments,
@@ -224,7 +225,7 @@ const takeDelivery: Tool = {
   name: "take_delivery",
   title: "Take a delivery",
   description:
-    "For githost's plugin: what has settled for you and is ready now, as deliveries (each a thread: its subject, why it's yours, what changed), each leased for two minutes until ack_delivery. An empty list when nothing is ready. It answers at once: an agent that waits takes its Inbox's channel.",
+    "For githost's plugin: what has settled for you and is ready now, as one delivery (`id`, and a line for each subject: why it's yours, what changed, a message's whole text), leased for two minutes until ack_delivery. `delivery` is null when nothing is ready. It answers at once.",
   inputSchema: object(
     {
       wait: {
@@ -238,7 +239,8 @@ const takeDelivery: Tool = {
   ),
   annotations: { title: "Take a delivery", ...READ },
   purpose: INBOX_PURPOSE,
-  bound: 1,
+  // The Inbox's take, then the directory batch that names its lines.
+  bound: 2,
   write: false,
   async handler(_a, ctx) {
     const answer = await ctx.call("repo", (token) =>
@@ -247,7 +249,12 @@ const takeDelivery: Tool = {
         inboxOf(ctx),
       ),
     );
-    return toolResult(false, { deliveries: answer.deliveries });
+    return toolResult(false, {
+      ...(await namedDelivery(
+        { directory: ctx.directory, origin: ctx.links },
+        answer,
+      )),
+    });
   },
 };
 

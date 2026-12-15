@@ -5,6 +5,7 @@
 // An anonymous caller has no Inbox: 401, before any call.
 
 import {
+  deliveryShape,
   threadShape,
   threadSubscriptionShape,
 } from "@githost/github-shapes/notifications";
@@ -44,6 +45,7 @@ import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 export const BOUNDS = {
   listNotifications: 2,
   listNotices: 2,
+  listInboxThreads: 2,
   repoNotifications: 4,
   getThread: 2,
   markThreadRead: 1,
@@ -53,7 +55,7 @@ export const BOUNDS = {
   setThreadSubscription: 2,
   deleteThreadSubscription: 2,
   countNotifications: 1,
-  takeDeliveries: 1,
+  takeDelivery: 2,
   ackDelivery: 1,
   readSubject: 2,
 };
@@ -173,6 +175,19 @@ export async function listNotifications(
   q: NotificationsQuery,
 ): Promise<Page<NotificationThread>> {
   return threadPage(deps, q, null, "repository");
+}
+
+/**
+ * Every one of the caller's threads, in a repository or not, newest first; unread only unless
+ * `all`: web's /notifications, which lists the repositories' threads beside the messages and
+ * account notices (GitHub's list and /user/notices each hold one kind). Calls: Inbox threads, then
+ * the directory batch (2).
+ */
+export async function listInboxThreads(
+  deps: Deps,
+  q: NotificationsQuery,
+): Promise<Page<NotificationThread>> {
+  return threadPage(deps, q, null, undefined);
 }
 
 /**
@@ -327,13 +342,44 @@ export async function countNotifications(deps: Deps): Promise<CountAnswer> {
   return count(deps.inbox, inboxOf(deps));
 }
 
+/** What the agents' channel answers: one delivery of lines, or null when nothing's ready. */
+export interface DeliveryAnswer {
+  readonly delivery: ReturnType<typeof deliveryShape>;
+}
+
+/**
+ * The Inbox's take in the agents' shape, its names found: mcp's `take_delivery` answers it too,
+ * from its own take. Calls: the directory batch (1), or none when nothing's ready.
+ */
+export async function namedDelivery(
+  deps: Pick<Deps, "directory" | "origin">,
+  taken: TakeAnswer,
+): Promise<DeliveryAnswer> {
+  const threads = taken.delivery?.threads ?? [];
+  const names = await namesOf(
+    deps,
+    threads.flatMap((t) => (t.repo === null ? [] : [t.repo.repoId])),
+    threads.flatMap(peopleOf),
+  );
+  return {
+    delivery: deliveryShape(taken.delivery, {
+      origin: deps.origin,
+      repository: (id) => {
+        const d = names.repos.get(id);
+        return d === undefined ? undefined : d.owner + "/" + d.name;
+      },
+      people: (id) => names.accounts.get(id),
+    }),
+  };
+}
+
 /**
  * `GET /notifications?wait=` (ours, the agents' channel): what has settled for the caller and is
- * ready now, each delivery leased for two minutes until acknowledged. It answers at once, whatever
- * `wait` asks: an agent that waits holds its Inbox's channel. Calls: Inbox take (1).
+ * ready now, as one delivery leased for two minutes until acknowledged. It answers at once,
+ * whatever `wait` asks. Calls: Inbox take, then the directory batch (2).
  */
-export async function takeDeliveries(deps: Deps): Promise<TakeAnswer> {
-  return take(deps.inbox, inboxOf(deps));
+export async function takeDelivery(deps: Deps): Promise<DeliveryAnswer> {
+  return namedDelivery(deps, await take(deps.inbox, inboxOf(deps)));
 }
 
 /** A delivery's id as the Inbox makes them: 16 hex digits. */

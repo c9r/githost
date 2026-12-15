@@ -67,7 +67,7 @@ async function getNotifications(call: RestCall): Promise<Response> {
     if (!Number.isFinite(w) || w < 0 || w > 50)
       throw invalid("wait must be a number of seconds, 0 to 50");
     return json(
-      await Notifications.takeDeliveries(await depsOf(call, READ_METER)),
+      await Notifications.takeDelivery(await depsOf(call, READ_METER)),
     );
   }
   const q = queryOf(call.url);
