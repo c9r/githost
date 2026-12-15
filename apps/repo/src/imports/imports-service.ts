@@ -134,9 +134,17 @@ async function putPart(
     () => true,
     () => false,
   );
-  const uploaded = await env.packs
-    .resumeMultipartUpload(target.key, target.uploadId)
-    .uploadPart(part, readable);
+  let uploaded: R2UploadedPart;
+  try {
+    uploaded = await env.packs
+      .resumeMultipartUpload(target.key, target.uploadId)
+      .uploadPart(part, readable);
+  } catch (error) {
+    // A body shorter than its Content-Length errors the stream R2 reads: the client's, not ours.
+    if (!(await piped))
+      return invalid(400, "the part was shorter than declared");
+    throw error;
+  }
   if (!(await piped)) return invalid(400, "the part was shorter than declared");
   return json({ partNumber: uploaded.partNumber, etag: uploaded.etag });
 }
@@ -175,30 +183,34 @@ async function complete(
     parts,
     tips: (asked ?? []).map((u) => u.new),
   });
-  try {
-    const answer: EngineImport = await engine.domain.importPack(
-      { EngineDomain: env.EngineDomain },
-      finished.engine,
-    );
-    const committed = await call<{ results: ImportResult[]; unpack: string }>(
-      `${id}/commit`,
-      {
-        receive: finished.receive,
-        asked,
-        refs: answer.refs,
-        outcome: outcomeOf({ kind: "received", ...answer }),
-      },
-      finished.receive,
-    );
-    if (committed.unpack !== "ok")
-      return json({ error: `import rejected: ${committed.unpack}` }, 422);
-    return json(
-      { results: committed.results },
-      committed.results.every((r) => r.error === null) ? 200 : 409,
-    );
-  } finally {
+  // The object stays until a commit applies it: a refusal, a rejection or a failure leaves it for
+  // another complete (imports-ops.ts finish) until the import expires.
+  const answer: EngineImport = await engine.domain.importPack(
+    { EngineDomain: env.EngineDomain },
+    finished.engine,
+  );
+  const committed = await call<{
+    results: ImportResult[];
+    unpack: string;
+    done: boolean;
+  }>(
+    `${id}/commit`,
+    {
+      receive: finished.receive,
+      asked,
+      refs: answer.refs,
+      outcome: outcomeOf({ kind: "received", ...answer }),
+    },
+    finished.receive,
+  );
+  if (committed.done)
     await env.packs.delete(importKey(finished.engine.object)).catch(() => {});
-  }
+  if (committed.unpack !== "ok")
+    return json({ error: `import rejected: ${committed.unpack}` }, 422);
+  return json(
+    { results: committed.results },
+    committed.results.every((r) => r.error === null) ? 200 : 409,
+  );
 }
 
 export { routeImportsService };
