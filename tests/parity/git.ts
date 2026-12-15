@@ -4276,7 +4276,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:938",
     check:
       "GET collaborators/:username (204/404 by every source of role; invalid login 404)",
-    system: "apps/api/src/rest/collaborator-ops.ts:171",
+    system: "apps/api/src/rest/collaborator-ops.ts:178",
     anchor: "status: 204",
     status: "different",
     how: "[G-rest-82] Served: 204 when the login has a role by any grant (team, organization, chain capped), 404 otherwise or for an unknown login. Asking about another account needs push access, as on GitHub; main let any metadata:read caller ask, so a read-only collaborator asking about someone else now gets 403 where main answered.",
@@ -4430,7 +4430,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:724",
     check:
       "GET /repos/:o/:r/teams (metadata:read; org repos only; a team re-made under its slug isn't listed)",
-    system: "apps/api/src/rest/collaborator-ops.ts:236",
+    system: "apps/api/src/rest/collaborator-ops.ts:255",
     anchor: "const page = await TenantClient.repoTeams(",
     status: "different",
     how: "[G-rest-95] Served from the org Tenant's team grants (GET /reach/repos/:id/teams, now paged by team id rather than cut at 100), each team with its grant's permission. Stricter: the Tenant shows them to the repository's maintainers and admins, so a reader or a metadata-only token that main answered gets 403, and anonymous gets 401. A repository no org owns answers [] to a reader, as main did. A team's grant goes with the team (removeTeam deletes its grants), so a team re-made under its slug is a new team with no grant.",
