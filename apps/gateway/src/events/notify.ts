@@ -351,11 +351,21 @@ export async function notifyConsumer(
         login.toLowerCase() +
         (part.watch !== undefined ? `\t${part.watch.id}` : "");
       const d = mine.get(k);
-      if (d !== undefined)
+      if (d !== undefined) {
+        // A second reason in one event (assigned and mentioned) isn't the mention's alone: its
+        // reach no longer speaks for the line, so the default applies.
+        const reach =
+          part.reason !== undefined && d.reason !== undefined
+            ? d.reach === part.reach
+              ? d.reach
+              : undefined
+            : (d.reach ?? part.reach);
         return void Object.assign(d, {
           ...part,
           ...(d.reason !== undefined ? { reason: d.reason } : {}),
+          reach,
         });
+      }
       // A page holds at most PER_EVENT people and TEAM_MEMBERS of each team (the plan's page).
       mine.set(k, { ...base, login, ...part });
     };
@@ -382,6 +392,7 @@ export async function notifyConsumer(
             ...(p.subject !== undefined ? { subject: p.subject } : {}),
             ...(p.watch !== undefined ? { watch: p.watch } : {}),
             ...(heir !== undefined ? { retired_mention: p.login } : {}),
+            ...(p.reach !== undefined ? { reach: p.reach } : {}),
           });
       }
       for (const p of participants)
