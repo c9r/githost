@@ -18,7 +18,7 @@
 //
 // This module has no Env and no I/O: it's bound for @githost/lib, where api and mcp take it too.
 
-import { b64url, unb64url } from "./bytes.ts";
+import { b64url, unb64url } from "@githost/lib/bytes";
 
 /** Where every proxied image lives on the page host. */
 export const PROXY_PREFIX = "/-/img/";

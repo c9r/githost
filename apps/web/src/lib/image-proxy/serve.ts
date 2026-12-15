@@ -16,7 +16,7 @@
 // inside an <img> it never does. Anything refused is a small placeholder image with the status
 // that says why.
 
-import { b64url } from "./bytes.ts";
+import { b64url } from "@githost/lib/bytes";
 import { verifyProxyPath, type ImageProxyRing } from "./sign.ts";
 import { targetRefusal } from "./target.ts";
 
