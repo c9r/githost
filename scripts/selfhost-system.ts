@@ -17,7 +17,8 @@
 //      githost-auth.<env>.env; R2's S3 credentials, a bucket-scoped API token
 //   4. the instance file (scripts/selfhost/instance.ts `workers`): each Worker's name, resources
 //      resolved, vars and host (web: the host and www; api: api.<host>; mcp: mcp.<host>)
-//   5. deploy, leaves first by the production bindings (config/workers.ts), each with its secrets
+//   5. build every Worker, then deploy them, leaves first by the production bindings
+//      (config/workers.ts), each with its secrets
 //
 // --plan does every read and builds every Worker for the instance (`cf build --mode production`),
 // with placeholder ids for what doesn't exist yet, and creates, writes and uploads nothing.
@@ -51,6 +52,7 @@ import {
   type RunOptions,
 } from "./selfhost/cf.ts";
 import { loadConfig, validHost } from "./selfhost/config.ts";
+import { deployInOrder } from "./selfhost/deploy-in-order.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
 import {
@@ -680,20 +682,24 @@ say(`  order: ${order.map(workerName).join(" → ")}`);
 
 // ---- 5. Migrations and deploy ----
 
-step(plan ? "Build every Worker for the instance (plan)" : "D1 migrations");
+// Every Worker is built before anything is uploaded, so one that doesn't build leaves the instance
+// as it was.
+step("Build every Worker for the instance");
+for (const role of order) {
+  const r = await run(["build", "--mode", "production"], {
+    cwd: roleDir(role),
+    env: { [INSTANCE_ENV]: instanceFile },
+  });
+  if (r.code !== 0) fail(`cf build (${role}) failed:\n${said(r)}`);
+  say(`  ${workerName(role)}: built`);
+}
 if (plan) {
-  for (const role of order) {
-    const r = await run(["build", "--mode", "production"], {
-      cwd: roleDir(role),
-      env: { [INSTANCE_ENV]: instanceFile },
-    });
-    if (r.code !== 0) fail(`cf build (${role}) failed:\n${said(r)}`);
-    say(`  ${workerName(role)}: built`);
-  }
   step("Plan complete");
   say("  nothing was created or uploaded");
   process.exit(0);
 }
+
+step("D1 migrations");
 for (const d of d1s) {
   if (!existsSync(d.migrations)) {
     say(`  ${d.name}: no migrations directory`);
@@ -713,30 +719,34 @@ for (const d of d1s) {
 step("Deploy");
 const uploadDir = mkdtempSync(join(tmpdir(), "githost-selfhost-system-"));
 process.on("exit", () => rmSync(uploadDir, { recursive: true, force: true }));
-for (const role of order) {
-  const secretsFile = join(uploadDir, `${role}.json`);
-  writeFileSync(secretsFile, JSON.stringify(secretsByRole.get(role) ?? {}), {
-    mode: 0o600,
-  });
-  say(`  cf deploy ${workerName(role)}`);
-  const r = await cf.deploy({
-    dir: roleDir(role),
-    worker: workerName(role),
-    instance: instanceFile,
-    secretsFile,
-  });
-  const logFile = join(
-    root,
-    ".cloudflare/logs",
-    `${workerName(role)}-${new Date().toISOString().replace(/[:.]/g, "-")}.log`,
-  );
-  mkdirSync(join(logFile, ".."), { recursive: true });
-  writeFileSync(logFile, `${r.stdout}\n---- stderr ----\n${r.stderr}`);
-  if (r.code !== 0)
-    fail(
-      `cf deploy ${workerName(role)} failed; its log: ${relative(root, logFile)}\n${said(r)}`,
-    );
-}
+const logs = join(root, ".cloudflare/logs");
+mkdirSync(logs, { recursive: true });
+const deployed = await deployInOrder(
+  order.map((role) => {
+    const secretsFile = join(uploadDir, `${role}.json`);
+    writeFileSync(secretsFile, JSON.stringify(secretsByRole.get(role) ?? {}), {
+      mode: 0o600,
+    });
+    return {
+      dir: roleDir(role),
+      worker: workerName(role),
+      instance: instanceFile,
+      prebuilt: true,
+      secretsFile,
+    };
+  }),
+  {
+    deploy: (d) => cf.deploy(d),
+    say,
+    keep: (worker, r) => {
+      const at = new Date().toISOString().replace(/[:.]/g, "-");
+      const logFile = join(logs, `${worker}-${at}.log`);
+      writeFileSync(logFile, `${r.stdout}\n---- stderr ----\n${r.stderr}`);
+      return relative(root, logFile);
+    },
+  },
+);
+if (deployed !== null) fail(deployed);
 rmSync(uploadDir, { recursive: true, force: true });
 
 step("Done");
