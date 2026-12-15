@@ -109,6 +109,23 @@ class FakeRepoDomainBase extends DurableObject<Env> {
       const next = from + limit < mine.length ? String(from + limit) : null;
       return Response.json({ repos: page, next });
     }
+    // The payer's usage, as the Tenant answers it: the limits it was last delivered, and the
+    // counters a test stored (`usage`), else none used.
+    if (request.method === "GET" && url.pathname === "/usage") {
+      const usage = (await this.ctx.storage.get<object>("usage")) ?? {
+        storageBytes: 0,
+        reservedBytes: 0,
+        repoCount: 0,
+        ciSeconds: 0,
+        period: new Date().toISOString().slice(0, 7),
+        engineSeconds: 0,
+      };
+      return Response.json({
+        limits: { unlimited: true, plan: "none" },
+        usage,
+        warnings: [],
+      });
+    }
     // A repository's transfer: the row, as Repo answers it (the fake keeps no row).
     if (request.method === "POST" && url.pathname === "/transfer")
       return Response.json(sent.body);
