@@ -1,14 +1,24 @@
 // A session's transcript, read as it goes (the session page; docs/api/runners.md, "Transcripts").
 // The page renders the first page on the server (all of it works without JavaScript); hydrated, this
 // reads the rest a page at a time, then, while the session is live, asks again from where it got to
-// every few seconds, as the job log tails a running job. Each act the session made (a push, a
+// every few seconds, as the job log tails a running job. It holds HOLD_BYTES from where the page
+// starts (`?offset=`), then stops reading and links the page that starts there, so the browser never
+// holds more however long the session runs. Each act the session made (a push, a
 // comment, a review) sits after the line it followed, by githost's clock, and links to what it made;
 // the act's own page links back here (#c-<commit> for a push). Each poll is one request.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ICONS } from "../components/icons";
 import { lookOf } from "../components/states";
 import type { SessionTick, TranscriptChunk } from "../lib/account/sessions";
-import { type Act, anchor, into, parse, type Row } from "../lib/transcript";
+import {
+  type Act,
+  anchor,
+  HOLD_BYTES,
+  holds,
+  into,
+  parse,
+  type Row,
+} from "../lib/transcript";
 import { sessionActs } from "../lib/acts";
 
 type ActRow = Act & { key: string };
@@ -24,7 +34,8 @@ interface Props {
   start: number;
   end: number | null;
   state: string;
-  /** The first page, rendered on the server. */
+  /** The byte the page starts at (`?offset=`), and its first page, rendered on the server. */
+  offset: number;
   text: string;
   next: number | null;
   /** The byte the first page reaches: where the tail asks next once `next` is null. */
@@ -224,6 +235,8 @@ export default function Transcript(p: Props) {
   const [paused, setPaused] = useState<
     "failing" | "signed-out" | "gone" | null
   >(null);
+  /** Where the tail stopped reading, once the page holds HOLD_BYTES; null while it reads on. */
+  const [stoppedAt, setStoppedAt] = useState<number | null>(null);
   const rest = useRef(first.current.rest);
   const line = useRef(first.current.next);
   const next = useRef<number | null>(p.next);
@@ -304,15 +317,22 @@ export default function Transcript(p: Props) {
       if (pg.final && pg.next === null) setComplete(true);
       return pg;
     };
+    /** Whether the page holds all it may: said once, with a link to what's after it. */
+    const full = (): boolean => {
+      const at = next.current ?? bytes.current;
+      if (holds(p.offset, at)) return false;
+      setStoppedAt(at);
+      return true;
+    };
     const poll = async () => {
       failed = false;
       try {
-        // Catch up a page at a time, then ask from the end for what's new.
-        while (!stop && next.current !== null)
+        // Catch up a page at a time, then ask from the end for what's new, up to HOLD_BYTES.
+        while (!stop && next.current !== null && !full())
           if ((await read(next.current)) === false) break;
         let ended = !live;
         if (!stop && live) {
-          await read(bytes.current);
+          if (next.current === null && !full()) await read(bytes.current);
           if (tick++ % STATE_EVERY === 0) {
             // The session's state and the agent's latest acts (pages/-/read/session.ts).
             const q = new URLSearchParams({
@@ -341,9 +361,9 @@ export default function Transcript(p: Props) {
             } else if (!refused(sr)) failed = true;
           }
         }
-        if (ended && next.current === null) {
+        if (ended && (next.current === null || full())) {
           // One more read for the lines written as it ended, then rest.
-          if (live) await read(bytes.current);
+          if (live && !full()) await read(bytes.current);
           stop = true;
         }
       } catch {
@@ -410,12 +430,19 @@ export default function Transcript(p: Props) {
           ? "Paused: this session can't be read any more."
           : paused === "failing"
             ? "Paused: the transcript couldn't be reached. Reload to follow it again."
-            : hydrated
-              ? (STATE_WORDS[state] ?? STATE_WORDS.running)
-              : "Still going. Reload for more of its transcript.";
+            : stoppedAt !== null
+              ? "Still going, past what this page holds."
+              : hydrated
+                ? (STATE_WORDS[state] ?? STATE_WORDS.running)
+                : "Still going. Reload for more of its transcript.";
   let last = -1;
   return (
     <div className="tx" ref={root}>
+      {p.offset > 0 && (
+        <p className="tx-more-page">
+          <a href="?">From the start of the transcript</a>
+        </p>
+      )}
       <p className={status === "" ? "sr-only" : "tx-bar"}>
         {status !== "" && (
           <span className={`tx-dot tx-dot-${look.v}`} aria-hidden="true">
@@ -428,11 +455,15 @@ export default function Transcript(p: Props) {
       </p>
       {rows.length === 0 ? (
         <p className="tx-empty">
-          {p.reported
-            ? "It worked, and no transcript was received."
-            : live
-              ? "Nothing in the transcript yet: the runner sends it at each turn's end."
-              : "This session left no transcript."}
+          {p.offset > 0
+            ? live
+              ? "Nothing after this yet."
+              : "That's the end of the transcript."
+            : p.turns > 0
+              ? `${p.turns} ${p.turns === 1 ? "turn" : "turns"} reported, no transcript received.`
+              : live
+                ? "Nothing in the transcript yet: the runner sends it at each turn's end."
+                : "This session left no transcript."}
         </p>
       ) : (
         <ol className="tx-rows" aria-label="Transcript">
@@ -454,12 +485,18 @@ export default function Transcript(p: Props) {
           })}
         </ol>
       )}
+      {stoppedAt !== null && (
+        <p className="tx-more-page">
+          This page holds {HOLD_BYTES >> 20} MiB of the transcript.{" "}
+          <a href={`?offset=${stoppedAt}`}>Later lines</a>
+        </p>
+      )}
       {next.current !== null && !hydrated && (
         <p className="tx-more-page">
           <a href={`?offset=${next.current}`}>More of the transcript</a>
         </p>
       )}
-      {hydrated && live && away && (
+      {hydrated && live && away && stoppedAt === null && (
         <div className="jump-latest">
           <button type="button" className="btn btn-sm" onClick={jump}>
             Jump to latest

@@ -583,12 +583,6 @@ export function archivePath(
 ): string {
   return `${repoPath(repo)}/archive/${ref.split("/").map(encodeURIComponent).join("/")}.${format}`;
 }
-/** The /api listing of a directory at `ref` (JSON; up to 10,000 entries, docs/API.md). */
-export function treeApiPath(repo: string, ref: string, path = ""): string {
-  const q = new URLSearchParams({ ref });
-  if (path !== "") q.set("path", path);
-  return `/api/repos/${seg(repo)}/tree?${q}`;
-}
 /** The raw bytes of a file at `ref`, next to the repository's pages (pages/[owner]/[repo]/raw.ts). */
 export function rawPath(repo: string, ref: string, path: string): string {
   return `${repoPath(repo)}/raw?${new URLSearchParams({ ref, path })}`;

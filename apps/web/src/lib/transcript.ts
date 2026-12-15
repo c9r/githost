@@ -317,3 +317,13 @@ export function sameSession(url: string, page: string): boolean {
   const p = pathOf(url);
   return p !== "" && p === pathOf(page);
 }
+
+/**
+ * Most of the transcript one page holds, read on from its offset: past it the island stops reading
+ * and links to the page that starts where it stopped, so no page grows with the transcript.
+ */
+export const HOLD_BYTES = 4 << 20;
+
+/** Whether a page from `offset` may read on from byte `at`. */
+export const holds = (offset: number, at: number): boolean =>
+  at - offset < HOLD_BYTES;

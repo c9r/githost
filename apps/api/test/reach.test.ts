@@ -2,7 +2,7 @@
 // judged for the viewer on the comment's repository, within its route's bound. The Account's and
 // the Tenant's halves are tested in auth and repo; here, how api joins them.
 import { describe, expect, it } from "vitest";
-import { judge } from "../src/rest/reach-ops.ts";
+import { judge } from "@githost/rest/reach";
 import { API_ROUTES } from "../src/routes.ts";
 import { SCOUT_ID, fakeWorld, type FakeReach } from "./fakes.ts";
 import { call } from "./http.ts";

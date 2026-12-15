@@ -2725,10 +2725,10 @@ export const area: Area = {
       main: "apps/gateway/src/runners/reach-routes.ts:86",
       check:
         "GET /users/:agent/reach: anonymous 401; the viewer must be able to contents:read ?repo (authorize + can, honoring token/grant narrowing), else 404.",
-      system: "apps/api/src/rest/reach-ops.ts:183",
+      system: "packages/rest/src/reach.ts:152",
       anchor: "if (viewerRank < 0) throw notFound();",
       status: "different",
-      how: "401 without a viewer (reach-ops.ts:118); the viewer's role comes from the Tenant's rolesSeen (apps/repo/src/tenant/reach/reach-ops.ts:227), which uses rankWithin over the viewer's token or grant, and no role is 404. As strong.",
+      how: "401 without a viewer (packages/rest/src/reach.ts); the viewer's role comes from the Tenant's rolesSeen (apps/repo/src/tenant/reach/reach-ops.ts:227), which uses rankWithin over the viewer's token or grant, and no role is 404. As strong.",
       owner: "plat-fetch",
     },
     {
@@ -2737,7 +2737,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/reach-routes.ts:97",
       check:
         "may_now for a non-tree viewer requires the viewer and the agent (authorizeAs: the agent with its chain) both to write in ?repo.",
-      system: "apps/api/src/rest/reach-ops.ts:186",
+      system: "packages/rest/src/reach.ts:155",
       anchor:
         "const agentWrites = [agent.id, ...chain].every((id) => roleOf(id) >= write);",
       status: "same",
@@ -2761,7 +2761,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/reach-routes.ts:114",
       check:
         "Reach names the goal (and reads its title) only when the goal is in ?repo, which the viewer can read; a goal elsewhere isn't named.",
-      system: "apps/api/src/rest/reach-ops.ts:198",
+      system: "packages/rest/src/reach.ts:167",
       anchor: "if (g !== null && lc(g.repo) === lc(full)) {",
       status: "same",
       how: "",

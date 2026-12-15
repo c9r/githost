@@ -446,59 +446,6 @@ export const wakeSession = (api: Api, agent: string, id: string) =>
     `${agentBase(agent)}/${encodeURIComponent(id)}/wake`,
   );
 
-/** The transcript's API path (the island reads it from the browser, same origin). */
-export const transcriptApi = (agent: string, id: string) =>
-  `/api/v3${agentBase(agent)}/${encodeURIComponent(id)}/transcript`;
-
-export interface TranscriptPage {
-  text: string;
-  /** Where the next read starts; null when this page reached the end of what's stored. */
-  next: number | null;
-  /** How long the transcript is so far, in bytes. */
-  bytes: number;
-  /** This read reaches the end of a closed transcript. */
-  complete: boolean;
-}
-
-/** A page of the transcript from byte `offset`; an empty page when there's none yet. */
-export async function readTranscript(
-  api: Api,
-  agent: string,
-  id: string,
-  offset = 0,
-): Promise<TranscriptPage> {
-  try {
-    const { text, headers } = await api.v3text(
-      `${agentBase(agent)}/${encodeURIComponent(id)}/transcript?offset=${offset}`,
-    );
-    return pageOf(text, headers, offset);
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 404)
-      return { text: "", next: null, bytes: 0, complete: false };
-    throw e;
-  }
-}
-
-/** The page's facts from its headers (shared with the island). */
-export function pageOf(
-  text: string,
-  headers: Headers,
-  offset: number,
-): TranscriptPage {
-  const link = headers.get("link") ?? "";
-  const m = /<[^>]*[?&]offset=(\d+)[^>]*>;\s*rel="next"/.exec(link);
-  const bytes = Number(
-    headers.get("x-githost-transcript-bytes") ??
-      offset + new TextEncoder().encode(text).length,
-  );
-  return {
-    text,
-    next: m !== null ? Number(m[1]) : null,
-    bytes,
-    complete: headers.get("x-githost-transcript-complete") === "true",
-  };
-}
-
 /** Runners (the owner's: a person's or an organization's). */
 export interface Runner {
   id: string;

@@ -53,6 +53,7 @@ const KEYS: Partial<Readonly<Record<IssuerName, string>>> = {
   auth: TEST_KEYS.authPrivate,
   repo: TEST_KEYS.repoPrivate,
   api: TEST_KEYS.apiPrivate,
+  web: TEST_KEYS.webPrivate,
 };
 
 /** The grant versions auth seals in the world: person's agent was narrowed to 3. */
@@ -2755,15 +2756,15 @@ describe("roles for an Inbox's settle", () => {
   });
 });
 
-describe("roles for api's reach read", () => {
+describe.each(["api", "web"] as const)("roles for %s's reach read", (iss) => {
   beforeEach(buildWorld);
 
-  /** S(api, reach) on `viewer`'s own seal, as api's reach read signs it. */
+  /** S(iss, reach) on `viewer`'s own seal, as the front's reach read signs it. */
   async function seen(viewer: Principal): Promise<unknown> {
-    const key = KEYS["api"];
-    if (key === undefined) throw new Error("no test key for api");
+    const key = KEYS[iss];
+    if (key === undefined) throw new Error("no test key for " + iss);
     const seal = await testSeal({
-      iss: "api",
+      iss,
       key,
       sub: {
         kind: "service",

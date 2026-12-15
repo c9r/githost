@@ -1706,8 +1706,8 @@ void describe("server rendering", () => {
     assert.match(home, /<h1 aria-level="2">atlas<\/h1>/);
     assert.match(home, /id="activity-h"/);
     // identify, the unread count, the repository (2), refs (2), log, pulls, tree, latest commit,
-    // README, each entry's last commit, the refs' counts, people.
-    assert.equal(root.headers.get("x-githost-web-subrequests"), "14");
+    // README, each entry's last commit, the refs' counts, people, who is added directly.
+    assert.equal(root.headers.get("x-githost-web-subrequests"), "15");
     const folder = await get("?ref=refs/heads/main&path=src");
     assert.equal(folder.status, 200);
     const src = await folder.text();
@@ -3649,6 +3649,33 @@ void describe("server rendering", () => {
       (await get("/-/read/transcript?agent=ada/builder-1&session=s9&from=0"))
         .status,
       404,
+    );
+  });
+
+  void test("a comment box reads what an agent it mentions is doing, through web's own route", async () => {
+    const read = (agent: string, repo = "acceptance/atlas") =>
+      fetch(`${base}/-/read/reach?${new URLSearchParams({ agent, repo })}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+    const r = await read("ada/builder-1");
+    assert.equal(r.status, 200);
+    const got = (await r.json()) as Record<string, unknown>;
+    assert.equal(got.state, "working");
+    assert.equal(got.owner, "ada");
+    assert.equal(got.may_now, true);
+    assert.equal(got.default, "now");
+    assert.equal(got.manage, true);
+    // A person has no reach, a repository that isn't there no answer, and a bare name is no repository.
+    assert.equal((await read("grace")).status, 404);
+    assert.equal((await read("ada/builder-1", "acceptance/none")).status, 404);
+    assert.equal((await read("ada/builder-1", "atlas")).status, 400);
+    assert.equal(
+      (
+        await fetch(
+          `${base}/-/read/reach?agent=ada%2Fbuilder-1&repo=acceptance%2Fatlas`,
+        )
+      ).status,
+      401,
     );
   });
 

@@ -4,9 +4,10 @@
  * about each agent a draft mentions, the mention parser, and the read. Pure, so the server's render,
  * the form's script and the tests share it.
  *
- * The read is runner's `GET /api/v3/users/<agent>/reach?repo=<owner/name>` (one per completed
- * mention, at most a handful a draft). Until runner serves it, it answers 404 and no line shows,
- * which is the same comment a person gets without JavaScript: the server applies the role's default.
+ * The read is web's own `GET /-/read/reach?agent=<owner/name>&repo=<owner/name>` (one per completed
+ * mention, at most a handful a draft), with the session cookie; api has the same read for tokens.
+ * Where it answers 404, no line shows, which is the same comment a person gets without JavaScript:
+ * the server applies the role's default.
  */
 import { agentPath, issuePath, repoPath } from "./format.ts";
 
@@ -59,7 +60,7 @@ export const MAX_READS = 8;
 
 /** The read's URL for an agent, for a repository. */
 export const reachUrl = (login: string, repo: string): string =>
-  `/api/v3/users/${encodeURIComponent(login)}/reach?${new URLSearchParams({ repo: fullName(repo) })}`;
+  `/-/read/reach?${new URLSearchParams({ agent: login, repo: fullName(repo) })}`;
 
 /** The repository's full name, `owner/name`: the page's handle is the bare name for acceptance's. */
 const fullName = (repo: string): string => repoPath(repo).slice(1);
@@ -73,7 +74,7 @@ export const mayChoose = (r: Pick<ReachRead, "may_now" | "state">): boolean =>
   r.may_now && (isWorking(r.state) || r.state === "asleep");
 
 /**
- * Mentions in a draft: `@login` in prose (not in fenced or inline code, not in a quote), and only once
+ * Mentions in a draft: `@login`, or an agent's `@owner/name`, in prose (not in fenced or inline code, not in a quote), and only once
  * something follows the name, so a name still being typed reads nothing. Lowercased, in order, once each.
  */
 export function mentions(draft: string): string[] {
@@ -91,7 +92,7 @@ export function mentions(draft: string): string[] {
     .replace(/`[^`\n]*`/g, "");
   const out: string[] = [];
   for (const m of prose.matchAll(
-    /(?:^|[^\w@/.`-])@([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)(?=[\s.,;:!?)\]])/gim,
+    /(?:^|[^\w@/.`-])@([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9_-])?)?)(?=[\s.,;:!?)\]])/gim,
   )) {
     const login = m[1]!.toLowerCase();
     if (!out.includes(login)) out.push(login);
@@ -242,7 +243,7 @@ export const moreWords = (n: number): string =>
 export function reachChoices(form: FormData): Record<string, Choice> {
   const out: Record<string, Choice> = {};
   for (const [k, v] of form.entries()) {
-    const m = /^reach\[([a-z0-9-]+)\]$/i.exec(k);
+    const m = /^reach\[([a-z0-9-]+(?:\/[a-z0-9._-]+)?)\]$/i.exec(k);
     if (m !== null && (v === "now" || v === "send"))
       out[m[1]!.toLowerCase()] = v;
   }

@@ -270,6 +270,27 @@ const TENANT_FIXTURES = {
     answer: { roles: [] },
     match: ["roles"],
   } satisfies Fixture<Reach.RolesBody, Reach.RolesAnswer>,
+  webReachLearnsNothingForAStranger: {
+    name: "web's reach read, for someone who can't read the repository, learns no one's role",
+    method: "POST",
+    route: "/reach/roles",
+    path: "/reach/roles",
+    object: tenant("org"),
+    caller: {
+      kind: "service",
+      iss: "web",
+      purpose: "reach",
+      for: null,
+      on: "stranger",
+    },
+    body: {
+      repos: [REPOS.orgRepo],
+      accounts: [ACCOUNTS.stranger, ACCOUNTS.member],
+    },
+    status: 200,
+    answer: { roles: [] },
+    match: ["roles"],
+  } satisfies Fixture<Reach.RolesBody, Reach.RolesAnswer>,
   acceptanceGrantsWritersAndReaders: {
     name: "acceptance grants a repository's writers and readers at once",
     method: "POST",

@@ -23,7 +23,7 @@ import * as WatchesClient from "@githost/repo/watches-client";
 import type { Commit, Tree, TreeCommits } from "../../../lib/api";
 import { ApiError } from "../../../lib/api-error";
 import { findWatch, folderGlob, watchable, watchRef } from "../../../lib/watch";
-import { archivePath, blobPath, branchesPath, cloneUrl, refName, repoParam, shortRef, tagsPath, treeApiPath, treePath } from "../../../lib/format";
+import { archivePath, blobPath, branchesPath, cloneUrl, refName, repoParam, shortRef, tagsPath, treePath } from "../../../lib/format";
 import { load } from "../../../lib/page";
 import { onRepo } from "../../../lib/repo/collab";
 import { repoPage } from "../../../lib/repo/page";
@@ -89,8 +89,7 @@ const head = entryCommits === null ? null : Object.values(entryCommits.commits).
       {more > 0 && (
         <Flash variant="attention" title={`Showing the first ${n(tree.entries.length)} of ${n(tree.total!)} entries, by name.`}>
           The other {n(more)} aren't listed here: folders past the cut too, so the folders-first order
-          covers only these. List more with the <a href={treeApiPath(name, ref, path)}>tree API</a>
-          (up to 10,000), v3 <code>git/trees</code> (up to 100,000), or a clone.
+          covers only these. List more with the API's <code>git/trees</code> (up to 100,000), or a clone.
         </Flash>
       )}
       <FileList repo={name} ref={ref} path={path} entries={tree.entries} latest={head} commits={entryCommits} />

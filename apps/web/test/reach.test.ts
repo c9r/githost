@@ -46,6 +46,13 @@ void test("mentions: in prose, complete, once each, in order", () => {
   // Still being typed: nothing follows the name yet.
   assert.deepEqual(mentions("thanks @build"), []);
   assert.deepEqual(mentions("thanks @builder-7 "), ["builder-7"]);
+  // An agent goes by its owner's name and its own, and the whole of it is the name.
+  assert.deepEqual(mentions("@Ada/Builder-1, go. @ada/v1.2."), [
+    "ada/builder-1",
+    "ada/v1.2",
+  ]);
+  assert.deepEqual(mentions("thanks @ada/"), []);
+  assert.deepEqual(mentions("thanks @ada/build"), []);
 });
 
 void test("mentions: never in code, a fence or a quote, nor an email or a path", () => {
@@ -215,7 +222,12 @@ void test("a submitted form: a ticked box wins over its hidden send; nothing els
   f.append("reach[builder-7]", "now");
   f.append("reach[Scout]", "send");
   f.append("reach[x]", "loud");
-  assert.deepEqual(reachChoices(f), { "builder-7": "now", scout: "send" });
+  f.append("reach[Ada/builder-1]", "now");
+  assert.deepEqual(reachChoices(f), {
+    "builder-7": "now",
+    scout: "send",
+    "ada/builder-1": "now",
+  });
 });
 
 void test("the mark: what its author did, the same words for a working or an asleep agent", () => {

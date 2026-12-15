@@ -48,8 +48,15 @@ export interface Services {
   /** The request's id, carried in every claim (lib's `rid`). */
   readonly rid: string;
   readonly budget: Budget;
-  /** web's service claim to `aud` for `purpose`, acting on the viewer's seal (or for a stranger). */
-  claim(aud: "repo" | "auth", purpose: string): Promise<string>;
+  /**
+   * web's service claim to `aud` for `purpose`, acting on the viewer's seal (or for a stranger).
+   * Inside withSeal, pass the seal it gave (`on`), so a retry's claim carries the fresh one.
+   */
+  claim(
+    aud: "repo" | "auth",
+    purpose: string,
+    on?: string | null,
+  ): Promise<string>;
   /** What the sign-in pages and the header show: one call a request, shared. */
   signInInfo(): Promise<Service.SignInInfo>;
   /** Charge the caller's address one refusal on the AnonLimiter: whether it's still under. */
@@ -110,8 +117,11 @@ export function services(init: ServicesInit): Services {
     on: string | null,
   ): Promise<string> =>
     serviceClaim((await env()).SERVICE_KEYS, { aud, purpose, seal: on, rid });
-  const claim = (aud: "repo" | "auth", purpose: string): Promise<string> =>
-    claimOn(aud, purpose, held.seal);
+  const claim = (
+    aud: "repo" | "auth",
+    purpose: string,
+    on: string | null = held.seal,
+  ): Promise<string> => claimOn(aud, purpose, on);
   return {
     env,
     get seal() {

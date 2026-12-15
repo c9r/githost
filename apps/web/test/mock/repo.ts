@@ -3799,6 +3799,14 @@ const TENANTS: Record<
       { accountId: 103, role: "member", state: "pending" },
       { accountId: SCOUT, role: "member", state: "active" },
     ];
+    // A comment box's reach read: ada administers atlas, and her builder-1 writes to it.
+    if (method === "POST" && url.pathname === "/reach/roles")
+      return json({
+        roles: [
+          { repoId: 7, accountId: 101, role: "admin" },
+          { repoId: 7, accountId: 2 ** 40 + 1, role: "write" },
+        ],
+      });
     if (method === "POST" && url.pathname === "/reach/members/which") {
       const ids: unknown[] =
         typeof body === "object" &&

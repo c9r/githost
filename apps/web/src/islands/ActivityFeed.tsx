@@ -33,10 +33,6 @@ import {
   sessionOf,
 } from "../lib/feedrows";
 
-/** The event types this feed asks for (lib/api.ts SHOWN_TYPES, kept here so the island doesn't bundle lib/api). */
-const SHOWN_TYPES =
-  "ref.updated,pull_request,pull_request_review,pull_request_review_comment,issue_comment";
-
 interface Props {
   initial: GitEvent[];
   cursor: string;
@@ -46,7 +42,7 @@ interface Props {
   agent?: string | undefined;
   /** Poll for new events, with the live line and Pause in the sheet's head. */
   live?: boolean | undefined;
-  /** Where to poll instead of the API's feed (Activity: /-/read/events, on the merged reads). */
+  /** Where to poll, one of our own routes (/-/read/…): without it, the feed is as rendered. */
   src?: string | undefined;
   /** The feed's accessible name. */
   label?: string | undefined;
@@ -518,7 +514,7 @@ export default function ActivityFeed({
   }, [live]);
 
   useEffect(() => {
-    if (!live) return;
+    if (!live || src === undefined) return;
     if (paused) {
       setStatus("paused");
       return;
@@ -531,22 +527,11 @@ export default function ActivityFeed({
     let failures = 0;
     void (async () => {
       while (!stopped()) {
-        // Our own route takes the tail and the wait; the API's feed, its limit and types too.
-        const q = new URLSearchParams(
-          src !== undefined
-            ? { wait: "25" }
-            : { wait: "25", limit: "100", types: SHOWN_TYPES },
-        );
+        const q = new URLSearchParams({ wait: "25" });
         if (cursor.current !== "") q.set("after", cursor.current);
         if (repo !== undefined && repo !== "") q.set("repo", repo);
-        const url =
-          src !== undefined
-            ? `${src}?${q}`
-            : agent !== undefined && agent !== ""
-              ? `/api/agents/${encodeURIComponent(agent)}/activity?${q}`
-              : `/api/events?${q}`;
         try {
-          const res = await fetch(url, {
+          const res = await fetch(`${src}?${q}`, {
             signal: ctl.signal,
             credentials: "same-origin",
             headers: { accept: "application/json" },

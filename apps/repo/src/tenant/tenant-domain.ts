@@ -856,8 +856,8 @@ class TenantDomain extends DurableObject<Env> {
           people: body.people === true,
           granted: body.granted === true,
         });
-        // A front's reach read sees only what its viewer may (repo's authorize sees all).
-        if (access.opened?.iss !== "api") return json(answer);
+        // Only repo's own authorize sees all; any front's reach read, what its viewer may.
+        if (access.opened?.iss === "repo") return json(answer);
         return json(
           ReachOps.rolesSeen(access, answer, TenantAuth.principalOf(access)),
         );
