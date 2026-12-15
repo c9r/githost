@@ -307,7 +307,12 @@ function segmentsOf(path: string): string[] | undefined {
 }
 
 /** What an account's path may name past its login (`/users/<login>/<what>/…`). */
-const UNDER_USER = new Set(["sessions", "tokens", "retire"]);
+const UNDER_USER = new Set([
+  "sessions",
+  "tokens",
+  "retire",
+  "repository_invitations",
+]);
 
 /**
  * `/users/<login>/<what>/…` (segments past `/api/v3`): the login, a person's or an agent's
@@ -435,6 +440,22 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         { kind: "login", login },
         rest[0],
       );
+    const id = rest[0];
+    if (
+      what === "repository_invitations" &&
+      rest.length === 1 &&
+      id !== undefined
+    ) {
+      const m = routing.request.method;
+      if (m === "PATCH" || m === "DELETE")
+        return await OrgV3Ops.answerAgentInvitation(
+          call,
+          login,
+          id,
+          m === "PATCH",
+        );
+      return notAllowed();
+    }
     const slash = login.indexOf("/");
     if (what === "retire" && rest.length === 0 && slash > 0)
       return await post(() =>
@@ -488,6 +509,21 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await ReposOps.answerInvitation(call, c, m === "PATCH");
     return notAllowed();
   }
+  if (s.length === 3 && a === "user" && b === "memberships" && c === "orgs")
+    return await get(() => OrgV3Ops.getUserMemberships(call));
+  const org = s[3];
+  if (
+    s.length === 4 &&
+    a === "user" &&
+    b === "memberships" &&
+    c === "orgs" &&
+    org !== undefined
+  ) {
+    const m = routing.request.method;
+    return m === "GET" || m === "PATCH" || m === "DELETE"
+      ? await OrgV3Ops.userMembership(call, org)
+      : notAllowed();
+  }
   if (s.length === 2 && a === "user" && b === "orgs")
     return await get(() => RestOps.getViewerOrgs(call));
   if (a === "orgs" && b !== undefined) {
@@ -496,6 +532,14 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return method === "PATCH"
         ? await OrgV3Ops.patchOrg(call, b)
         : await get(() => RestOps.getOrg(call, b));
+    if (s.length === 3 && c === "invitations")
+      return await get(() => OrgV3Ops.getOrgInvitations(call, b));
+    if (s.length === 4 && c === "invitations" && s[3] !== undefined) {
+      const id = s[3];
+      return method === "DELETE"
+        ? await OrgV3Ops.deleteOrgInvitation(call, b, id)
+        : notAllowed();
+    }
     if (s.length === 3 && c === "plan")
       return await get(() => OrgV3Ops.getOrgPlan(call, b));
     if (s.length === 3 && c === "repos")
@@ -586,6 +630,17 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         c,
         tail,
       );
+    if (tail.length === 1 && tail[0] === "invitations")
+      return await get(() => OrgV3Ops.getRepoInvitations(call, b, c));
+    const invitation = tail[1];
+    if (
+      tail.length === 2 &&
+      tail[0] === "invitations" &&
+      invitation !== undefined
+    )
+      return routing.request.method === "DELETE"
+        ? await OrgV3Ops.deleteRepoInvitation(call, b, c, invitation)
+        : notAllowed();
     if (tail.length === 1 && tail[0] === "merge-upstream")
       return await post(() => ReposOps.postMergeUpstream(call, b, c));
     if (tail.length === 1 && tail[0] === "forks") {

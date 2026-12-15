@@ -1,7 +1,8 @@
 // GitHub's org writes and owner reads (rest/org-v3-ops.ts), as gh and Octokit call them. The fake
 // world's org is `acceptance` (1), with one team `core` (7) granted pin (501), and one agent of its
 // own, `acceptance/deployer`. Each call goes to the Domain that decides on the caller's own seal;
-// these check what api sends there and the GitHub shape it answers with.
+// these check what api sends there and the GitHub shape it answers with. The person calling is
+// hubot (102), whom the fake directory doesn't name: their login reads "ghost", so these match ids.
 import { describe, expect, it } from "vitest";
 import { API_ROUTES } from "../src/routes.ts";
 import { fakeWorld, type FakeWorld } from "./fakes.ts";
@@ -217,6 +218,145 @@ describe("an organization's settings and people at GitHub's paths", () => {
         await asPerson("PATCH", ORG + "/agents/scout", {
           rate_limit: null,
         })
+      ).status,
+    ).toBe(404);
+  });
+});
+
+describe("invitations and the caller's memberships at GitHub's paths", () => {
+  // Wire id 4194316: the acceptance Tenant (1) times 2^22, plus its invitation 12; 4194317 its 13.
+  it("lists an org's invitations in GitHub's shape and withdraws one by its wire id", async () => {
+    const r = await asPerson("GET", ORG + "/invitations");
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject([
+      {
+        id: 4194317,
+        email: null,
+        role: "admin",
+        inviter: { login: "mona" },
+        expires_at: "2023-11-21T22:13:20Z",
+      },
+    ]);
+    expect(domainCalls(r.w)).toEqual([
+      ["tenant", "GET", "/reach/invitations?kind=org", null],
+    ]);
+    const del = await asPerson("DELETE", ORG + "/invitations/4194317");
+    expect(del.status).toBe(204);
+    expect(domainCalls(del.w)).toEqual([
+      ["tenant", "DELETE", "/reach/invitations/13", null],
+    ]);
+    // Another Tenant's invitation isn't this org's.
+    const other = await asPerson("DELETE", ORG + "/invitations/8388621");
+    expect(other.status).toBe(404);
+    expect(domainCalls(other.w)).toEqual([]);
+  });
+
+  it("lists a repository's invitations at its owner's Tenant and withdraws one", async () => {
+    const r = await asPerson("GET", "/api/v3/repos/acceptance/pin/invitations");
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject([
+      {
+        id: 4194316,
+        repository: { full_name: "acceptance/pin" },
+        invitee: { id: 102 },
+        permissions: "read",
+      },
+    ]);
+    expect(domainCalls(r.w)).toEqual([
+      ["tenant", "GET", "/reach/invitations?kind=repo&repoId=501", null],
+    ]);
+    const del = await asPerson(
+      "DELETE",
+      "/api/v3/repos/acceptance/pin/invitations/4194316",
+    );
+    expect(del.status).toBe(204);
+    expect(domainCalls(del.w)).toEqual([
+      ["tenant", "DELETE", "/reach/invitations/12", null],
+    ]);
+  });
+
+  it("lists the caller's pending invitations, then their memberships", async () => {
+    const r = await asPerson("GET", "/api/v3/user/memberships/orgs");
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject([
+      {
+        state: "pending",
+        role: "admin",
+        organization: { login: "acceptance" },
+        user: { id: 102 },
+        inviter: { login: "mona" },
+      },
+      {
+        state: "active",
+        role: "member",
+        organization: { login: "acceptance" },
+      },
+    ]);
+    const pending = await asPerson(
+      "GET",
+      "/api/v3/user/memberships/orgs?state=pending",
+    );
+    expect(Array.isArray(pending.body) ? pending.body.length : -1).toBe(1);
+    expect(
+      (await asPerson("GET", "/api/v3/user/memberships/orgs?state=gone"))
+        .status,
+    ).toBe(422);
+  });
+
+  it("answers one membership: active for a member", async () => {
+    const r = await asPerson("GET", "/api/v3/user/memberships/orgs/acceptance");
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({
+      state: "active",
+      role: "member",
+      user: { id: 102 },
+    });
+  });
+
+  it("accepts with PATCH state active, and declines with DELETE, at the org's Tenant", async () => {
+    const path = "/api/v3/user/memberships/orgs/acceptance";
+    const accept = await asPerson("PATCH", path, { state: "active" });
+    expect(accept.status).toBe(200);
+    expect(accept.body).toMatchObject({ state: "active", role: "admin" });
+    expect(domainCalls(accept.w).at(-1)).toEqual([
+      "tenant",
+      "POST",
+      "/reach/invitations/13/accept",
+      null,
+    ]);
+    expect((await asPerson("PATCH", path, { state: "pending" })).status).toBe(
+      422,
+    );
+    const decline = await asPerson("DELETE", path);
+    expect(decline.status).toBe(204);
+    expect(domainCalls(decline.w).at(-1)).toEqual([
+      "tenant",
+      "DELETE",
+      "/reach/invitations/13",
+      null,
+    ]);
+  });
+
+  it("answers an agent's repository invitation at the inviting Tenant, for a live agent only", async () => {
+    const r = await asPerson(
+      "DELETE",
+      "/api/v3/users/mona%2Fscout/repository_invitations/4194316",
+    );
+    expect(r.status).toBe(204);
+    expect(domainCalls(r.w)).toEqual([
+      ["tenant", "DELETE", "/reach/invitations/12", null],
+    ]);
+    const accept = await asPerson(
+      "PATCH",
+      "/api/v3/users/mona/scout/repository_invitations/4194316",
+    );
+    expect(accept.status).toBe(204);
+    expect(
+      (
+        await asPerson(
+          "PATCH",
+          "/api/v3/users/mona/nobody/repository_invitations/4194316",
+        )
       ).status,
     ).toBe(404);
   });

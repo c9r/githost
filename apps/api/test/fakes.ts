@@ -1660,10 +1660,77 @@ async function fakeTenant(
             createdAt: 1_700_000_000_000,
             expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
           },
+          // An invitation to join the acceptance org (1).
+          {
+            tenantId: 1,
+            inviteId: 13,
+            kind: "org",
+            repoId: null,
+            inviteeId: 102,
+            role: "owner",
+            refs: null,
+            paths: null,
+            invitedBy: 101,
+            createdAt: 1_700_000_000_000,
+            expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
+          },
         ],
         cursor: null,
       },
     };
+  // The orgs the person's home reads from: acceptance, as a member.
+  if (s.method === "GET" && s.path === "/views/sources")
+    return {
+      status: 200,
+      body: { sources: [{ sourceId: 1, role: "member", lastSeq: 0 }] },
+    };
+  // A Tenant's open invitations: the org's to hubot, and pin's (501) to hubot.
+  if (s.method === "GET" && s.path.startsWith("/reach/invitations?")) {
+    const all = [
+      {
+        inviteId: 13,
+        kind: "org",
+        repoId: null,
+        inviteeId: 102,
+        role: "owner",
+        refs: null,
+        paths: null,
+        invitedBy: 101,
+        createdAt: 1_700_000_000_000,
+        expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
+        answerable: false,
+      },
+      {
+        inviteId: 12,
+        kind: "repo",
+        repoId: 501,
+        inviteeId: 102,
+        role: "read",
+        refs: null,
+        paths: null,
+        invitedBy: 101,
+        createdAt: 1_700_000_000_000,
+        expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
+        answerable: false,
+      },
+    ];
+    const kind = new URL("https://t" + s.path).searchParams.get("kind");
+    return {
+      status: 200,
+      body: {
+        invitations: all.filter((i) => kind === null || i.kind === kind),
+        more: false,
+        omitted: false,
+      },
+    };
+  }
+  if (s.method === "POST" && s.path === "/reach/invitations/13/accept")
+    return {
+      status: 200,
+      body: { accountId: 102, role: "owner", state: "active" },
+    };
+  if (s.method === "DELETE" && s.path === "/reach/invitations/13")
+    return { status: 204, body: null };
   if (s.method === "POST" && s.path === "/reach/invitations/12/accept")
     return {
       status: 200,

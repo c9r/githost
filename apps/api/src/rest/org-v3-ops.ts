@@ -23,6 +23,7 @@ import type * as Plan from "@githost/auth/plan";
 import { setRateCaps } from "@githost/auth/ratelimit-client";
 import {
   accountsByLoginsQuery,
+  agentsByLogins,
   agentsByLoginsQuery,
   batch,
 } from "@githost/directory/read";
@@ -35,6 +36,7 @@ import type { Account } from "@githost/github-shapes/users";
 import { HttpError } from "@githost/lib/http-error";
 import type { Deps } from "@githost/rest/deps";
 import { orgNamed } from "@githost/rest/names";
+import * as Invitations from "@githost/rest/invitations";
 import * as Orgs from "@githost/rest/orgs";
 import * as TenantClient from "@githost/repo/tenant";
 import {
@@ -59,6 +61,14 @@ const BOUNDS = {
   teamRepos: Orgs.BOUNDS.orgTeamRepos,
   orgPlan: 2,
   patchOrgAgent: 2,
+  orgInvitations: Invitations.BOUNDS.orgInvitations,
+  cancelOrgInvitation: Invitations.BOUNDS.cancelOrgInvitation,
+  repoInvitations: Invitations.BOUNDS.repoInvitations,
+  cancelRepoInvitation: Invitations.BOUNDS.cancelRepoInvitation,
+  userMemberships: Invitations.BOUNDS.userMemberships,
+  userMembership: Invitations.BOUNDS.userMembership,
+  answerMembership: Invitations.BOUNDS.answerMembership,
+  agentInvitation: 1 + Invitations.BOUNDS.acceptReceivedInvitation,
 } as const;
 
 /** The longest login asked for: an agent's `owner/name` at its longest. */
@@ -434,8 +444,126 @@ async function patchOrgAgent(
   return json({ login: person.login, rate_limit: view.caps });
 }
 
+/** A wire invitation id: digits; anything else names no invitation (0). */
+const wireId = (id: string): number => (/^\d{1,16}$/.test(id) ? Number(id) : 0);
+
+/** @route GET /api/v3/orgs/:org/invitations */
+async function getOrgInvitations(
+  call: RestCall,
+  orgLogin: string,
+): Promise<Response> {
+  const deps = await depsOf(call);
+  const page = await Invitations.orgInvitations(deps, orgLogin);
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/** @route DELETE /api/v3/orgs/:org/invitations/:invitation_id */
+async function deleteOrgInvitation(
+  call: RestCall,
+  orgLogin: string,
+  id: string,
+): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  await Invitations.cancelOrgInvitation(deps, orgLogin, wireId(id));
+  return new Response(null, { status: 204 });
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/invitations */
+async function getRepoInvitations(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call);
+  const page = await Invitations.repoInvitations(deps, owner, name);
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/** @route DELETE /api/v3/repos/:owner/:repo/invitations/:invitation_id */
+async function deleteRepoInvitation(
+  call: RestCall,
+  owner: string,
+  name: string,
+  id: string,
+): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  await Invitations.cancelRepoInvitation(deps, owner, name, wireId(id));
+  return new Response(null, { status: 204 });
+}
+
+/** `?state=active|pending`, or both. */
+function stateOf(url: URL): "active" | "pending" | undefined {
+  const v = url.searchParams.get("state");
+  if (v === null) return undefined;
+  if (v === "active" || v === "pending") return v;
+  return unprocessable("state must be active or pending");
+}
+
+/** @route GET /api/v3/user/memberships/orgs */
+async function getUserMemberships(call: RestCall): Promise<Response> {
+  const state = stateOf(call.url);
+  const deps = await depsOf(call);
+  const page = await Invitations.userMemberships(
+    deps,
+    state,
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/**
+ * @route GET /api/v3/user/memberships/orgs/:org
+ * @route PATCH /api/v3/user/memberships/orgs/:org
+ * @route DELETE /api/v3/user/memberships/orgs/:org
+ */
+async function userMembership(
+  call: RestCall,
+  orgLogin: string,
+): Promise<Response> {
+  const method = call.request.method;
+  if (method === "GET")
+    return json(await Invitations.userMembership(await depsOf(call), orgLogin));
+  const deps = await depsOf(call, WRITE_METER);
+  if (method === "DELETE") {
+    await Invitations.answerMembership(deps, orgLogin, false);
+    return new Response(null, { status: 204 });
+  }
+  const body = await bodyOf(call.request);
+  if (body["state"] !== "active")
+    return unprocessable('state must be "active": accepting is the change');
+  return json(await Invitations.answerMembership(deps, orgLogin, true));
+}
+
+/**
+ * @route PATCH /api/v3/users/:agent/repository_invitations/:invitation_id
+ * @route DELETE /api/v3/users/:agent/repository_invitations/:invitation_id
+ * An agent's, answered by whoever answers for it (its person, its org's owners): the inviting
+ * Tenant decides, as for the caller's own. 404 unless `agent` names a live agent.
+ */
+async function answerAgentInvitation(
+  call: RestCall,
+  agent: string,
+  id: string,
+  accept: boolean,
+): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  if (!agent.includes("/") || agent.length > MAX_LOGIN) return notFound();
+  const found = await agentsByLogins(deps.directory, [agent]);
+  if (!found.has(agent.toLowerCase())) return notFound();
+  if (accept) await Invitations.acceptReceivedInvitation(deps, wireId(id));
+  else await Invitations.declineReceivedInvitation(deps, wireId(id));
+  return new Response(null, { status: 204 });
+}
+
 export {
   BOUNDS,
+  answerAgentInvitation,
+  deleteOrgInvitation,
+  deleteRepoInvitation,
+  getOrgInvitations,
+  getRepoInvitations,
+  getUserMemberships,
+  userMembership,
   deleteMember,
   deleteTeamMembership,
   getOrgPlan,
