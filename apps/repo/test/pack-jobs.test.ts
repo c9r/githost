@@ -316,6 +316,52 @@ describe("pack jobs", () => {
     expect(await late.json()).toEqual({ job_id: id3, state: "refused" });
   });
 
+  it("holds a repack for a rewrite's whole life, and marks it again when a job ends", async () => {
+    const started: JobRequest[] = [];
+    const keys = await repository(9106, 9, started);
+    /** A reclaim job of `kind`, past its deadline: its swap refuses it, as a lost report's would. */
+    const ended = (c: Repo.Context, jobId: string): void => {
+      PacksSql.insertJob(c.sql, {
+        jobId,
+        kind: "scan",
+        inputs: [],
+        outputKey: null,
+        startedAt: 1,
+        deadline: 0,
+      });
+      JobsOps.swap(c, { type: "packs/swap", jobId });
+    };
+    await inRepo(9106, async (c) => {
+      // A rewrite between its starts (a root moved, or its engine failed): no job runs, but its
+      // collect record stands, and a merge would make what it stored stale.
+      PacksSql.setCollect(c.sql, {
+        pick: keys[0] ?? "",
+        key: "r9106/1700000000999-out.pack",
+        extras: [],
+        older: [],
+      });
+      await JobsOps.repack(c);
+      expect(started).toHaveLength(0);
+      expect(PacksSql.selectWork(c.sql, "repack")).toBeUndefined();
+
+      // A reclaim job ends while the rewrite still stands: marked, and held again.
+      ended(c, "scan-1");
+      expect(PacksSql.selectWork(c.sql, "repack")).toBeDefined();
+      await JobsOps.repack(c);
+      expect(started).toHaveLength(0);
+
+      // The rewrite swapped or dropped, the next job's end marks it, and it starts.
+      PacksSql.setCollect(c.sql, undefined);
+      ended(c, "scan-2");
+      expect(PacksSql.selectWork(c.sql, "repack")).toBeDefined();
+      await JobsOps.repack(c);
+    });
+    expect(started).toHaveLength(1);
+    expect(repackOf(started[0]).merge.every((k) => keys.includes(k))).toBe(
+      true,
+    );
+  });
+
   it("takes reports only under repo's pack-jobs claim, for jobs it started", async () => {
     const started: JobRequest[] = [];
     await repository(9103, 9, started);
