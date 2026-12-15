@@ -26,7 +26,7 @@ export interface AgentsNow {
 const READ = 100;
 
 /** A read of `tenantId`'s statuses with the viewer's seal; null where they aren't the viewer's to read. */
-async function onTenant<T>(
+export async function onTenant<T>(
   s: Services,
   what: string,
   call: (access: Tenant.DomainAccess) => Promise<T>,

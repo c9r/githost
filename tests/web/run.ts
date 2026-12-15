@@ -957,7 +957,9 @@ try {
     ["/repos", ["atlas", "builder"]],
     ["/pulls", ["Describe the parser", "Pull requests"]],
     ["/pulls?state=closed", ["Pull requests"]],
-    ["/agents", ["builder", "critic"]],
+    ["/agents", [">Agents</h1>", "Everyone here"]],
+    // Every agent on the instance, for its administrator.
+    ["/agents?all=1", ["builder", "critic"]],
     ["/agents/acceptance-agents/builder", ['opened <a class="fe-title"']],
     ["/activity", ["builder"]],
     [
@@ -2664,11 +2666,11 @@ try {
       // /agents' org switcher (step 4b): none for a viewer in no organization.
       const ag = await wb.get("/agents");
       expect(
-        ag.status === 200 && ag.html.includes("Who works in your repositories"),
+        ag.status === 200 && ag.html.includes(">Agents</h1>"),
         `/agents as builder: ${ag.status}`,
       );
       expect(
-        !ag.html.includes('aria-label="Whose repositories"'),
+        !ag.html.includes('aria-label="Whose agents"'),
         "an org switcher for a viewer in no organization",
       );
     },
@@ -5666,6 +5668,26 @@ try {
       const v = await audit(standing, r.html);
       expect(v.length === 0, v.join("\n    "));
 
+      // Agents: guide is ready for her with its words; builder, an agent of someone else's with
+      // nothing open for her, isn't in that group.
+      const agents = await b.get("/agents");
+      const readyAt = agents.html.indexOf(">Ready for you<");
+      const readyGroup = agents.html.slice(
+        readyAt,
+        agents.html.indexOf(">Everyone else<"),
+      );
+      expect(
+        readyAt >= 0 &&
+          readyGroup.includes("Reading the ferry") &&
+          readyGroup.includes("Ready for your review") &&
+          readyGroup.includes(`href="/acceptance/stand/pull/${pr.number}"`) &&
+          readyGroup.includes(">ferry.md</a>") &&
+          !readyGroup.includes("Drawing the"),
+        `guide, ready for her: ${readyGroup.slice(0, 600)}`,
+      );
+      const agv = await audit("/agents", agents.html);
+      expect(agv.length === 0, agv.join("\n    "));
+
       const pull = `/acceptance/stand/pull/${pr.number}`;
       const open = await b.get(pull);
       const block =
@@ -6967,7 +6989,7 @@ try {
       );
       const list = await b.get("/agents");
       expect(
-        /ada-keys[\s\S]{0,400}revoked/.test(list.html),
+        /ada-keys[\s\S]{0,400}Revoked/.test(list.html),
         "agents page doesn't show revoked",
       );
       const res = await fetch(BASE + "/settings/agents", {

@@ -79,7 +79,7 @@ function openCards(board: Record_.Board | null): Record_.Card[] {
 }
 
 /** Ready for this viewer's review: theirs to review, nothing in the way, and no verdict on it yet. */
-function isReady(e: Listed, viewer: number | null): boolean {
+export function isReady(e: Listed, viewer: number | null): boolean {
   const { pull } = e;
   return (
     pull !== null &&

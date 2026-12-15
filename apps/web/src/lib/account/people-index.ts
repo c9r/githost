@@ -232,7 +232,11 @@ export async function peopleIndex(
     owner,
     sessions,
     ownerOf,
-    await agentStats(s, owner, agents),
+    await agentStats(
+      s,
+      owner,
+      (agents?.agents ?? []).map((a) => a.key.accountId),
+    ),
   );
   const otherRows: Principal[] = [];
   /** Users rows by login, lowered, with the key the Tenant pages by. */
@@ -322,12 +326,11 @@ export async function peopleIndex(
  * named, from the owner's Tenant (GET /feed/agents: its owners and members); empty where it refuses
  * the viewer. One call.
  */
-async function agentStats(
+export async function agentStats(
   s: Services,
   owner: AgentsOwner,
-  agents: Agents.Page | null,
+  ids: readonly number[],
 ): Promise<ReadonlyMap<number, Tenant.Feed.AgentStats>> {
-  const ids = (agents?.agents ?? []).map((a) => a.key.accountId);
   if (ids.length === 0) return new Map();
   const stats = await s.withSeal(async (on) => {
     s.budget.spend("tenant feed agents");
@@ -356,6 +359,7 @@ function ownAgentRows(
     ownerOf.set(a.key.login, owner.login);
     const shared = stats.get(a.key.accountId);
     return {
+      accountId: a.key.accountId,
       name: a.key.login,
       kind: "agent",
       createdAt: a.createdAt,

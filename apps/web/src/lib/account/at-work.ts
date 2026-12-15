@@ -1,0 +1,245 @@
+// What each agent is doing, and what it has open for the viewer, for /agents: every agent's newest
+// words beside what it may touch (./people-index.ts). Whoever has something open for the viewer is in
+// a group of its own, read from the questions asked and the pull requests waiting, so it holds
+// however many agents there are; the rest are in the order they last spoke.
+//
+// Bounds, in subrequests, beside people-index.ts's: the newest words, the decisions asked and the
+// pull requests open (3), the people and the repositories they name (2), and what the agents past the
+// index's first page may touch (1, only when there are any). At most 6.
+import * as Tenant from "@githost/repo/tenant";
+import type { Principal } from "../api";
+import { issuePath, pullPath } from "../format";
+import { decisionHref, readableRepos } from "../home/read";
+import { cardOf, decisionsAsked } from "../inbox/read";
+import { issueFilePath } from "../record";
+import { peopleAndNames } from "../repo/collab";
+import { readReviews, reviewIds } from "../reviews/read";
+import type { Services } from "../services/request";
+import { onTenant } from "../standing/agents";
+import { isReady } from "../standing/read";
+import type { AgentsOwner } from "./agents";
+import { openByAgent, type OpenItem } from "./open-items";
+import { agentStats, INDEX_PAGE, type PeopleIndex } from "./people-index";
+
+/** The open pull requests read to find those ready for the viewer. */
+const PULLS_READ = 30;
+
+/** The newest thing an agent said, and the issue it named where the viewer may read it. */
+export interface Words {
+  readonly text: string;
+  readonly at: number;
+  readonly issue: { readonly href: string; readonly text: string } | null;
+}
+
+export interface WorkRow {
+  readonly agent: Principal;
+  readonly said: Words | null;
+  /** What it has open for the viewer, oldest first. */
+  readonly open: readonly OpenItem[];
+}
+
+export interface AtWork {
+  /** Agents with something open for the viewer, whoever has waited longest first. */
+  readonly ready: readonly WorkRow[];
+  /** The rest of this page: whoever spoke last first, where `byWord`; else by name. */
+  readonly rest: readonly WorkRow[];
+  readonly byWord: boolean;
+  /** The next page's key; null on the last. */
+  readonly next: string | null;
+  /** More is waiting on the viewer than was read, so `ready` may not hold everyone. */
+  readonly moreReady: boolean;
+}
+
+/** The newest words of `owner`'s agents after `after`, whoever spoke last first; null where they aren't the viewer's to read. */
+export const newestWords = (
+  s: Services,
+  owner: AgentsOwner,
+  after: string | null,
+) =>
+  onTenant(s, "tenant statuses latest", (a) =>
+    Tenant.latestStatuses(
+      a,
+      { tenantId: owner.id },
+      { creatorId: null, repoId: null, after, limit: INDEX_PAGE },
+    ),
+  );
+
+/** A page key of newestWords, as `next` writes it. */
+export const wordKey = (k: string): boolean => /^\d{1,15}\.\d{1,15}$/.test(k);
+
+/**
+ * The page of agents after `after`. `index` is the first page by name; `ofOwnerOnly` keeps the ready
+ * group to that owner's agents (an organization's page).
+ */
+export async function agentsAtWork(
+  s: Services,
+  owner: AgentsOwner,
+  after: string | null,
+  index: Promise<PeopleIndex>,
+  opts: { readonly ofOwnerOnly: boolean },
+): Promise<AtWork> {
+  const [people, words, asked, reviews] = await Promise.all([
+    index,
+    newestWords(s, owner, after),
+    decisionsAsked(s),
+    readReviews(s, {
+      filter: "all",
+      state: "open",
+      kind: "pull",
+      repoId: null,
+      q: null,
+      cursor: null,
+      limit: PULLS_READ,
+      sort: "waiting",
+    }),
+  ]);
+  const pulls = reviews.reviews.filter((e) => isReady(e, s.viewerId));
+  const cards = asked.decisions.flatMap((entry) => {
+    const card = cardOf(entry);
+    return card === null ? [] : [{ entry, card }];
+  });
+  const listed = new Map(
+    [...(people.agents?.rows ?? []), ...people.others].map((p) => [p.name, p]),
+  );
+  const held = new Set([...listed.values()].flatMap((p) => p.accountId ?? []));
+  const spoken = words?.agents ?? [];
+  const [{ who, revoked }, repos, stats] = await Promise.all([
+    peopleAndNames(
+      s,
+      [
+        ...spoken.map((a) => a.agentId),
+        ...reviewIds(pulls),
+        ...cards.flatMap(({ card }) => card.askedBy?.accountId ?? []),
+      ],
+      [],
+      "",
+    ),
+    readableRepos(s, [
+      ...new Set([
+        ...cards.map(({ entry }) => entry.repoId),
+        ...pulls.map((e) => e.repoId),
+        ...spoken.flatMap((a) => a.status?.issue?.repoId ?? []),
+      ]),
+    ]),
+    // Past the index's page by name: what those may touch. None for an owner of one page or less.
+    agentStats(
+      s,
+      owner,
+      spoken.map((a) => a.agentId).filter((id) => !held.has(id)),
+    ),
+  ]);
+
+  const mine = (login: string): boolean =>
+    !opts.ofOwnerOnly ||
+    login.toLowerCase().startsWith(`${owner.login.toLowerCase()}/`);
+  const open = openByAgent([
+    ...cards.flatMap(({ entry, card }) => {
+      const repo = repos.get(entry.repoId);
+      const by = card.askedBy;
+      const agent =
+        by?.login ??
+        (by?.accountId == null ? undefined : who(by.accountId).login);
+      return repo === undefined || agent === undefined || !mine(agent)
+        ? []
+        : [
+            {
+              agent,
+              kind: card.kind,
+              title: card.title,
+              href: decisionHref(repo, entry.path, card.subject),
+              at: entry.askedAt,
+            },
+          ];
+    }),
+    ...pulls.flatMap((e) => {
+      const repo = repos.get(e.repoId);
+      const agent = who(e.authorId).login;
+      return repo === undefined || !mine(agent)
+        ? []
+        : [
+            {
+              agent,
+              kind: "review" as const,
+              title: e.title,
+              href: pullPath(repo, e.number),
+              at: e.createdAt,
+            },
+          ];
+    }),
+  ]);
+
+  const saidBy = new Map<string, Words>();
+  for (const { agentId, status } of spoken)
+    if (status !== null && status.removed === null)
+      saidBy.set(who(agentId).login, {
+        text: status.text,
+        at: status.at,
+        issue: issueLink(status.issue, repos),
+      });
+  const rowOf = (agent: Principal): WorkRow => ({
+    agent,
+    said: saidBy.get(agent.name) ?? null,
+    open: open.get(agent.name) ?? [],
+  });
+  /** An agent the index's page doesn't hold: what's known of it by its id. */
+  const found = (id: number): Principal => {
+    const { login } = who(id);
+    const reach = stats.get(id);
+    return (
+      listed.get(login) ?? {
+        accountId: id,
+        name: login,
+        kind: "agent",
+        createdAt: null,
+        revoked: revoked(id),
+        ...(reach === undefined
+          ? {}
+          : {
+              repos: reach.shared.map((r) => ({ name: r.name, role: r.role })),
+              reposMore: reach.sharedMore,
+            }),
+      }
+    );
+  };
+  // The first page has the ready group; a later one shows what's open on each agent's own row.
+  const ready =
+    after === null
+      ? [...open.keys()].map((name) =>
+          rowOf(listed.get(name) ?? { name, kind: "agent", createdAt: null }),
+        )
+      : [];
+  const apart = new Set(ready.map((r) => r.agent.name));
+  const page =
+    words === null
+      ? (people.agents?.rows ?? [])
+      : spoken.map((a) => found(a.agentId));
+  return {
+    ready,
+    rest: [...page, ...(after === null ? people.others : [])]
+      .filter((p) => !apart.has(p.name))
+      // Revoked last, the rest in the order they came (a stable sort).
+      .sort((a, b) => Number(a.revoked === true) - Number(b.revoked === true))
+      .map(rowOf),
+    byWord: words !== null,
+    next: words === null ? (people.agents?.next ?? null) : words.next,
+    moreReady:
+      reviews.cursor !== null ||
+      (reviews.omitted ?? 0) > 0 ||
+      asked.total > asked.decisions.length,
+  };
+}
+
+/** The issue a status names, by its number or its file's name; null where the viewer can't read it. */
+function issueLink(
+  issue: Tenant.Status.Issue | null,
+  repos: ReadonlyMap<number, string>,
+): Words["issue"] {
+  const repo = issue === null ? undefined : repos.get(issue.repoId);
+  if (issue === null || repo === undefined) return null;
+  return "number" in issue
+    ? { href: issuePath(repo, issue.number), text: `#${issue.number}` }
+    : {
+        href: issueFilePath(repo, issue.path),
+        text: issue.path.slice(issue.path.lastIndexOf("/") + 1),
+      };
+}
