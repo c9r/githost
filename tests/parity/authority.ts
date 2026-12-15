@@ -4763,7 +4763,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1243",
       check:
         "PATCH and DELETE /issues/comments/:id on an issue-file comment (id > FILE_COMMENT_BASE): only the comment file's author or a caller with issues:triage, then a conversation commit as the caller.",
-      system: "apps/repo/src/record/record-routes.ts:161",
+      system: "apps/repo/src/record/record-routes.ts:170",
       anchor: 'method: "PATCH",',
       status: "different",
       how: "Issue-file comments are not reachable by REST comment id in the system; they are edited/removed via PATCH/DELETE /record/file, which requires contents:write (write role, ref checks) for everyone, stricter than author-or-triage.",
@@ -4881,7 +4881,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/http.ts:284",
       check:
         "strList: assignees and labels lists in collab bodies (issues, PATCH /conversations/:subject, new issue files) are at most 100 entries of at most 100 characters each, checked before any lookup.",
-      system: "apps/repo/src/record/record-http.ts:211",
+      system: "apps/repo/src/record/record-http.ts:265",
       anchor:
         "return v === null ? null : Parse.names(Parse.optStrs(v, field), field);",
       status: "same",
@@ -5036,7 +5036,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1186",
       check:
         "PATCH /issues/:n on an issue file refuses title/body changes (422): its text changes only by a commit.",
-      system: "apps/repo/src/record/record-routes.ts:161",
+      system: "apps/repo/src/record/record-routes.ts:170",
       anchor: 'method: "PATCH",',
       status: "different",
       how: "System edits issue files only through PATCH /record/file, which is itself a commit (contents:write, base blob, 409 on change), so text never changes outside a commit. As strong.",
@@ -6321,7 +6321,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/http.ts:173",
       check:
         "Conversation, board-column and project-creation routes refuse with 403 unless the caller passes the route's own action (issues:read for /conversations* and /board/columns*, contents:read for POST /projects) before the handler runs.",
-      system: "apps/repo/src/record/record-http.ts:380",
+      system: "apps/repo/src/record/record-http.ts:354",
       anchor: 'const answer = await can(access, "contents:write", {',
       status: "different",
       how: "The system checks a stronger action at entry: every record write calls can(contents:write) on the default branch before it reads the body (record-http.ts:247 for projects, :364 for the rest), and every record read calls can(contents:read) (:255) instead of issues:read. Every caller main let through on the later contents:write check is also refused here, so the system is at least as strong.",
@@ -6333,7 +6333,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:778",
       check:
         "GET board (api.ts:778), legacy record/conversation (:834), decisions/<path> decision file (:849), projects list and page (:871) and legacy record summary (:898) each require contents:read (need()).",
-      system: "apps/repo/src/record/record-http.ts:269",
+      system: "apps/repo/src/record/record-http.ts:323",
       anchor: 'const reader = await can(access, "contents:read");',
       status: "same",
       how: "",
@@ -6356,7 +6356,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:779",
       check:
         "GET /conversations/:subject on a file subject (an issue file's thread) requires contents:read, else 404.",
-      system: "apps/repo/src/record/record-http.ts:269",
+      system: "apps/repo/src/record/record-http.ts:323",
       anchor: 'const reader = await can(access, "contents:read");',
       status: "same",
       how: "",
@@ -6368,7 +6368,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:766",
       check:
         "GET /conversations?similar= (titles of open issue files) answers an empty list unless the caller has contents:read.",
-      system: "apps/repo/src/record/record-http.ts:269",
+      system: "apps/repo/src/record/record-http.ts:323",
       anchor: 'const reader = await can(access, "contents:read");',
       status: "same",
       how: "",
@@ -6380,7 +6380,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:146",
       check:
         "Every file-subject write (POST /conversations new issue files, POST entries comments, PATCH/DELETE entries, PATCH /conversations/:subject state/assignees/labels, POST promote) requires contents:write on the branch the issue file lives on (allowed()).",
-      system: "apps/repo/src/record/record-http.ts:380",
+      system: "apps/repo/src/record/record-http.ts:354",
       anchor: 'const answer = await can(access, "contents:write", {',
       status: "different",
       how: "The system writes record files only to the default branch (record-writes.ts:57 branchOf), and can(contents:write) is checked on that branch, the one the commit lands on. Commits-ops checks the same ref again. Writes to other branches can't happen, so the check covers every write it allows.",
@@ -6428,7 +6428,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:335",
       check:
         "PATCH/DELETE /conversations/:subject/entries/:entry only touches a .md file directly inside the folder named for the issue, so it can't edit or delete arbitrary repository files.",
-      system: "apps/repo/src/record/record-writes.ts:755",
+      system: "apps/repo/src/record/record-writes.ts:815",
       anchor: 'if (row === undefined || row.kind !== "comment")',
       status: "different",
       how: "deleteComment (and editIssue, record-writes.ts:384) act only on a path the record index holds as a comment or issue file. The index holds only comment files in their issue's folder, so an arbitrary path is a 404. That is as strong as main's prefix check.",
@@ -6452,7 +6452,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:221",
       check:
         "A new issue's title (POST /conversations) is at most 256 characters.",
-      system: "apps/repo/src/record/record-http.ts:397",
+      system: "apps/repo/src/record/record-http.ts:451",
       anchor:
         'title: Parse.within(Parse.str(b["title"], "title"), "title", 256),',
       status: "same",
@@ -6500,7 +6500,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:1029",
       check:
         "POST /conversations/:subject/promote: item is 1 to 1,024 characters and title at most 256 (routes.ts:1031).",
-      system: "apps/repo/src/record/record-http.ts:476",
+      system: "apps/repo/src/record/record-http.ts:547",
       anchor: 'if (item === "" || item.length > 1024)',
       status: "same",
       how: "",
@@ -6512,7 +6512,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:767",
       check:
         "GET /conversations?similar= cuts the title it matches on to 256 characters.",
-      system: "apps/repo/src/record/record-http.ts:342",
+      system: "apps/repo/src/record/record-http.ts:396",
       anchor: '(url.searchParams.get("title") ?? "").slice(0, 256),',
       status: "same",
       how: "",
@@ -6537,10 +6537,11 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:452",
       check:
         "PATCH /board/columns/:value details: description at most 200 characters, limit a whole number from 1 to 10,000, color one of COLUMN_COLORS (routes.ts:462).",
-      system: null,
-      status: "missing",
-      how: "Gap, written up (collab-lead's call): its form waits for design-head's column menu. Repo piece to build: PATCH /record/board/columns/:value taking description (at most 200), limit (a whole number 1 to 10,000) and color (one of RecordSchema's COLUMN_COLORS), written into the schema file's x-githost.columns look in one commit (RecordSchema.looksOf already reads and checks them).",
-      owner: "collab-port",
+      system: "apps/repo/src/record/record-http.ts:136",
+      anchor: "limit <= COLUMN_LIMIT",
+      status: "same",
+      how: "Same since rev-git's columns-1: PATCH /record/board/columns (api: PATCH /api/repos/:o/:r/board/columns/:value, and main's older /record/board/columns/:value) takes color (one of RecordSchema's COLUMN_COLORS), description (at most 200 characters) and limit (a whole number from 1 to 10,000), null clearing one, as main's detailsIn did, written into the schema file's x-githost.columns look in one commit by the caller under contents:write on the default branch (record-http.ts columnSet).",
+      owner: "rev-git",
     },
     {
       id: "A-541",
@@ -6548,10 +6549,11 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:547",
       check:
         "DELETE /board/columns/:value never deletes the last (closed) column and only deletes an empty one (routes.ts:553).",
-      system: null,
-      status: "missing",
-      how: "Gap, written up (collab-lead's call): its form waits for design-head's column menu. Repo piece to build: DELETE /record/board/columns/:value refusing the last (closed) value and any column with issue files in it on any branch (columnIssues, with A-542's branch check), else one commit of the schema file without it.",
-      owner: "collab-port",
+      system: "apps/repo/src/record/record-writes.ts:627",
+      anchor: "if (v === values.at(-1))",
+      status: "same",
+      how: "Same since rev-git's columns-1: DELETE /record/board/columns?value= (api: DELETE /api/repos/:o/:r/board/columns/:value) refuses the last (closed) column, and any column holding an issue file the schema governs on any branch or more than the board reads (columnIssues), as main's changeColumns did; else one commit of the schema file without it and its look.",
+      owner: "rev-git",
     },
     {
       id: "A-542",
@@ -6559,7 +6561,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:577",
       check:
         "A column rename is refused (422) when issue files in that column live on other branches, so they aren't left in a column that no longer exists.",
-      system: "apps/repo/src/record/record-writes.ts:645",
+      system: "apps/repo/src/record/record-writes.ts:677",
       anchor: "const elsewhere = moving.filter",
       status: "same",
       how: "changeColumns reads each column issue's branch from the index (columnIssues) and refuses a rename with 422 while any governed issue file in that column is on another branch, naming up to 3 branches in the gateway's words (record-writes.test \"refuses a rename while issue files in the column live on other branches\").",
@@ -6571,7 +6573,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:588",
       check:
         "A column rename is refused when more issues are in the column than one change moves (more than the read's limit of 50).",
-      system: "apps/repo/src/record/record-writes.ts:658",
+      system: "apps/repo/src/record/record-writes.ts:690",
       anchor: "if (moving.length > Record_.COLUMN_MOVES)",
       status: "same",
       how: "",
@@ -6605,7 +6607,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/projects/routes.ts:52",
       check: "POST /projects: name is at most 200 characters.",
-      system: "apps/repo/src/record/record-http.ts:235",
+      system: "apps/repo/src/record/record-http.ts:289",
       anchor:
         'if (typeof name !== "string" || name.trim() === "" || name.length > 200)',
       status: "same",
@@ -6618,7 +6620,7 @@ export const area: Area = {
       main: "apps/gateway/src/projects/routes.ts:36",
       check:
         "POST /projects: parent is at most 1,024 characters and has no empty, '.', '..' or dot-folder segment, so a project can't be created inside .githost/ or outside the tree.",
-      system: "apps/repo/src/record/record-http.ts:239",
+      system: "apps/repo/src/record/record-http.ts:293",
       anchor: 'if (typeof raw !== "string" || raw.length > 1024)',
       status: "same",
       how: "",
@@ -6641,7 +6643,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/projects/routes.ts:71",
       check: "POST /projects requires contents:write on the default branch.",
-      system: "apps/repo/src/record/record-http.ts:261",
+      system: "apps/repo/src/record/record-http.ts:315",
       anchor: 'const answer = await can(access, "contents:write", {',
       status: "same",
       how: "",
@@ -7029,7 +7031,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:251",
       check:
         "The legacy /api/repos/:repo mount first requires metadata:read on the repository (401 anonymous / 404 otherwise) for every collab call.",
-      system: "apps/repo/src/record/record-http.ts:269",
+      system: "apps/repo/src/record/record-http.ts:323",
       anchor: 'const reader = await can(access, "contents:read");',
       status: "different",
       how: "No mount-level gate; each Repo handler's own can() (contents:read and up) implies the repository is visible, and can() answers 404 when the role is null (apps/repo/src/repo/can.ts:671).",
@@ -7496,7 +7498,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:909",
+      system: "apps/api/src/service.ts:919",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7545,7 +7547,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:836",
+      system: "apps/api/src/service.ts:846",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",
