@@ -72,6 +72,136 @@ export const GAPS = {
     closes:
       "plat-git (Tenant's collaborators of a repository; then the directory's assignable)",
   },
+  "kept-tips": {
+    missing:
+      "the deleted branches whose tips repo still keeps, and restoring one (main's restore)",
+    meanwhile:
+      'Branches says "No branches deleted in the last 90 days." and restores none',
+    closes: "plat-actors (Repo: read kept tips, restore one, with a client)",
+  },
+  "issue-search-body": {
+    missing:
+      "issue and pull request search's label:, assignee:, mentions: and review-requested: qualifiers, a total, and each result's labels (words in bodies and comments came with body-search-2)",
+    meanwhile:
+      "those qualifiers are ignored and the page says so; results have no count and no labels",
+    closes: "plat-git (qualifiers, a total and labels in the reviews read)",
+  },
+  "code-search": {
+    missing: "code and commit search in one repository",
+    meanwhile:
+      "a repository's Code and Commits search show no results and say it isn't available yet",
+    closes: "plat-pack (a RepoDomain search route over the engine's index)",
+  },
+  "search-ranking": {
+    missing:
+      "repository search's relevance order, total count, and the in:name, pushed: and org: qualifiers",
+    meanwhile:
+      "results in the merged reads' order with Newest and Older, no count, and a hint and start text that name only names, without qualifiers",
+    closes: "plat-fetch (@githost/rest searchRepositories over /reads/search)",
+  },
+  "pull-checks": {
+    missing:
+      "each listed pull request's failing required checks, across repositories",
+    meanwhile:
+      "a pull request on Pull requests never reads as waiting on its author for a failing check",
+    closes:
+      "plat-actors (checks on the merged reviews, or CI's commit states for a page of heads)",
+  },
+  "cross-repo-titles": {
+    missing:
+      "an issue or pull request in another repository that mentions this one: its name and title, and whether the viewer may read it",
+    meanwhile:
+      "mentions from other repositories are left out, so none names a repository the viewer can't read",
+    closes:
+      "collab-port (Issues.Source with the source's name and title, given only when the viewer may read it)",
+  },
+  "milestone-search": {
+    missing:
+      "a search of a repository's closed milestones (repo's /milestones?q= reads open ones only)",
+    meanwhile:
+      "the Issues list's milestone menu, searched, finds every open milestone but only the first 100 closed ones",
+    closes: "collab-port (a state filter on repo's /milestones?q=)",
+  },
+  "ci-logs": {
+    missing: "a job's log, stored or live, and its step-by-step output",
+    meanwhile:
+      "a job's page shows its steps and their states, without their log lines, and a run's page offers no log download. The job page doesn't switch until this closes (design-head, 2026-12-15): a failed job's output can't be read from the web at all",
+    closes: "plat-actors (CI log reads on repo's CI client)",
+  },
+  "ci-run-actor": {
+    missing: "runs filtered by who started them",
+    meanwhile:
+      "the Actions tab filters by workflow, status and branch, with no Actor field",
+    closes: "plat-actors (an actor filter on GET /ci/runs)",
+  },
+  "ci-run-count": {
+    missing: "how many runs match, a total repo keeps rather than counts",
+    meanwhile:
+      "the Actions tab's runs, and a run's jobs past 100, have no count, and page by Newest and Older",
+    closes: "plat-actors (run and job totals on GET /ci/runs and a run's jobs)",
+  },
+  "ci-control": {
+    missing: "re-running, canceling and approving a run",
+    meanwhile:
+      "a run's page offers none of them, and a post to it says they aren't available yet. The run page doesn't switch until this closes (design-head, 2026-12-15): losing Re-run and Cancel is a step back from main",
+    closes: "plat-actors (run control on repo's CI client)",
+  },
+  "ci-live": {
+    missing: "a running job's log as it's written",
+    meanwhile:
+      "a running job's page shows its steps as they stand; reload for more",
+    closes: "plat-actors (the live log tail on repo's CI client)",
+  },
+  "agent-activity": {
+    missing:
+      "each agent's repositories count, last push and last activity, in its owner's list",
+    meanwhile: "an agent's row says when it was created",
+    closes: "plat-git (the owner's Tenant, for a page of agent ids)",
+  },
+  "members-by-login": {
+    missing:
+      "an org's members paged in login order (the Tenant pages them by account id)",
+    meanwhile: "each page of 50 is sorted by login on its own",
+    closes:
+      "plat-git (the directory's members of an org, by login, with a login cursor)",
+  },
+  "comment-reach": {
+    missing:
+      "a comment's reach: how each agent it mentions hears it (main's reach line, interrupt or wake)",
+    meanwhile:
+      "the reach line's choice isn't sent with a comment on a ported page, so runner's default applies",
+    closes: "collab-port (reach on repo's comment write) with runner-server",
+  },
+  "issue-search-reach": {
+    missing:
+      "a repository's issue and pull request search for a stranger, or for a reader who reaches it only because it's public (the merged reviews read the viewer's own sources)",
+    meanwhile:
+      "a repository's Issues and Pull requests search say it isn't available here yet, and link the lists",
+    closes:
+      "plat-git (a public repository's reviews, read through its own Tenant)",
+  },
+  "feed-depth": {
+    missing:
+      "what happened since the viewer last looked, past the merged reads' 100-event page (a tally since a time, or a deeper page)",
+    meanwhile:
+      'Home reads the newest 100 events, where main read 500 since the marker and 200 without one; past them its counts say "N+"',
+    closes:
+      "plat-git (a deeper events read, or counts since a time, on the merged reads)",
+  },
+  "feed-payloads": {
+    missing:
+      "in the feed's payloads: comment and review bodies, a merge's method and base, and why a ref moved",
+    meanwhile:
+      "Activity shows no excerpt under a comment or review, says a merge was a merge, and shows a merge's branch move as a push",
+    closes:
+      "collab-port (bodies, merge method and base on the events), plat-git (a reason on refs.pushed)",
+  },
+  "org-description": {
+    missing: "an organization's description",
+    meanwhile: "an organization's page has no description under its name",
+    closes:
+      "plat-retire (a description on auth's Account profile, set by org owners)",
+  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }

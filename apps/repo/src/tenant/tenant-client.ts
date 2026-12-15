@@ -283,7 +283,13 @@ async function listTenantMembers(
       ref,
       "GET",
       "/reach/members" +
-        query({ after: q.after, limit: q.limit, role: q.role }),
+        query({
+          after: q.after,
+          limit: q.limit,
+          role: q.role,
+          sort: q.sort === "login" ? q.sort : null,
+          cursor: q.cursor ?? null,
+        }),
     )
   ).json<Reach.MembersAnswer>();
 }
@@ -643,13 +649,19 @@ async function tenantFeedEvents(
   ).json<Feed.EventsAnswer>();
 }
 
-/** `GET /feed/agents` (a principal). */
+/** `GET /feed/agents` (the owner): its agents, or those among `ids` (≤ 100). */
 async function tenantFeedAgents(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
+  ids: readonly number[] | null = null,
 ): Promise<Feed.AgentsAnswer> {
   return (
-    await callTenant(access, ref, "GET", "/feed/agents")
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/feed/agents" + (ids === null ? "" : "?ids=" + ids.join(",")),
+    )
   ).json<Feed.AgentsAnswer>();
 }
 
@@ -672,6 +684,8 @@ async function tenantReviews(
           state: q.state,
           repoId: q.repoId,
           kind: q.kind,
+          q: q.q,
+          sort: q.sort ?? null,
           cursor: q.cursor,
           limit: q.limit,
         }),
@@ -699,6 +713,22 @@ async function hideTenantView(
   body: Views.HideBody,
 ): Promise<void> {
   await callTenant(access, ref, "POST", "/views/hide", body);
+}
+
+/** `GET /views/invitations` (a principal, at its home): what it has received, a page at a time. */
+async function tenantReceivedInvitations(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  cursor: string | null = null,
+): Promise<Views.ReceivedAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/views/invitations" + query({ cursor }),
+    )
+  ).json<Views.ReceivedAnswer>();
 }
 
 /** `GET /views/sources` (a principal). */
@@ -820,6 +850,7 @@ export {
   tenantRole as role,
   tenantRoles as roles,
   bulkTenantAccess as bulkAccess,
+  tenantReceivedInvitations as receivedInvitations,
   tenantViewSources as viewSources,
   unlistTenantRepo as unlist,
 };

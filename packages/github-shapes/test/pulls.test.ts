@@ -77,6 +77,7 @@ const draftPull: PullFacts = {
   queue: null,
   queueRequired: false,
   sessions: [{ sessionId: "s-1", agentId: 44, attachedAt: T0 }],
+  sessionsTotal: 1,
 };
 const mergedPull: PullFacts = {
   ...draftPull,
@@ -87,6 +88,7 @@ const mergedPull: PullFacts = {
   reviewState: "approved",
   waitingOn: { kind: "nobody", accounts: [] },
   sessions: null,
+  sessionsTotal: null,
 };
 /** A pull from a fork whose repository was deleted under it: head.goneAt set, still open. */
 const deletedHeadPull: PullFacts = {
@@ -100,6 +102,7 @@ const deletedHeadPull: PullFacts = {
   waitingOn: { kind: "author", accounts: [22] },
   authorRelation: "first-time",
   sessions: null,
+  sessionsTotal: null,
 };
 const review: ReviewFacts = {
   reviewId: 1,
@@ -211,6 +214,8 @@ void describe("pull requests", () => {
           attached_at: "2026-12-14T12:00:00Z",
         },
       ],
+      total: 1,
+      truncated: false,
     });
     assert.equal(j.commits, 1);
     assert.equal(j.labels.length, 0);

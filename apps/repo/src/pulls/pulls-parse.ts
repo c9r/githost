@@ -2,6 +2,8 @@
 // resolved to oids (the front reads this repository's refs, or a fork's through its own route), and
 // people as account ids.
 import * as Parse from "../issues/issues-parse.ts";
+import * as IssuesReach from "../issues/issues-reach.ts";
+import type * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Pulls from "./pulls.ts";
 
@@ -57,7 +59,7 @@ function parsePullOpen(body: unknown): {
         "maintainerCanModify",
       ),
     },
-    mentions: Parse.optIds(b["mentions"], "mentions") ?? [],
+    mentions: Parse.mentionIds(b["mentions"], "mentions") ?? [],
     teams: Parse.teamSlugs(b),
   };
 }
@@ -80,7 +82,7 @@ function parsePullPatch(body: unknown): {
         "maintainerCanModify",
       ),
     },
-    mentions: Parse.optIds(b["mentions"], "mentions") ?? [],
+    mentions: Parse.mentionIds(b["mentions"], "mentions") ?? [],
   };
 }
 
@@ -98,15 +100,24 @@ function parseReviewers(body: unknown): {
 
 function lineComment(v: unknown, field: string): Pulls.ReviewCommentCreate {
   const c = Parse.record(v);
+  const inReplyTo = Parse.optId(c["inReplyTo"], field + ".inReplyTo");
+  // A reply takes its parent's place (the op reads it), so it may leave path and line out.
+  const reply = inReplyTo !== undefined;
   return {
-    path: Parse.str(c["path"], field + ".path"),
+    path: reply
+      ? (Parse.optStr(c["path"], field + ".path") ?? "")
+      : Parse.str(c["path"], field + ".path"),
     body: Parse.str(c["body"], field + ".body"),
-    line: Parse.id(c["line"], field + ".line"),
+    line: reply
+      ? (Parse.optId(c["line"], field + ".line") ?? 1)
+      : Parse.id(c["line"], field + ".line"),
     side: Parse.optOneOf(SIDES, c["side"], field + ".side"),
     startLine: Parse.optId(c["startLine"], field + ".startLine"),
     startSide: Parse.optOneOf(SIDES, c["startSide"], field + ".startSide"),
     diffHunk: Parse.optStr(c["diffHunk"], field + ".diffHunk"),
-    inReplyTo: Parse.optId(c["inReplyTo"], field + ".inReplyTo"),
+    inReplyTo,
+    mentions: Parse.mentionIds(c["mentions"], field + ".mentions"),
+    reach: IssuesReach.parseReach(c["reach"]),
   };
 }
 
@@ -132,6 +143,8 @@ function parseReview(body: unknown): Pulls.ReviewCreate {
       lineComment(c, "comments[" + String(i) + "]"),
     ),
     teams: Parse.optIds(b["teams"], "teams"),
+    mentions: Parse.mentionIds(b["mentions"], "mentions"),
+    reach: IssuesReach.parseReach(b["reach"]),
   };
 }
 
@@ -139,11 +152,16 @@ function parseReview(body: unknown): Pulls.ReviewCreate {
 function parseSubmit(body: unknown): {
   readonly event: Pulls.ReviewVerdict;
   readonly body: string | undefined;
+  /** What the whole review mentions, and how they hear it: asked at submit, not per draft. */
+  readonly mentions: readonly Repo.AccountId[];
+  readonly reach: Issues.ReachChoices;
 } {
   const b = Parse.record(body);
   return {
     event: Parse.oneOf(VERDICTS, b["event"], "event"),
     body: Parse.optStr(b["body"], "body"),
+    mentions: Parse.mentionIds(b["mentions"], "mentions") ?? [],
+    reach: IssuesReach.parseReach(b["reach"]),
   };
 }
 

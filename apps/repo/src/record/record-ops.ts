@@ -3,8 +3,9 @@
 //
 // A branch update (RefsOps' one door) bumps the ref generation and arms record/compute
 // COMPUTE_DELAY_MS later, coalesced by a mark. A compute makes one engine call (the record pass:
-// the summary and the index's part) and at most one directory batch (authors' logins), and stores
-// both in one transaction: cost 2, whatever the repository's size. The index is a diff from its
+// the summary and the index's part), and at most two directory reads (the owner's login for the
+// status documents' links, then authors' logins), and stores both in one transaction: cost 3,
+// whatever the repository's size. The index is a diff from its
 // last tip, or a rebuild one page per compute (a rebuild tells no one).
 //
 // A repository's first build is taken at the tips of the push that armed it, not at whatever the
@@ -30,9 +31,15 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import { codeGrant } from "../code/code-ops.ts";
 import * as RecordEvent from "../events/record.ts";
 import type * as Inbox from "../inbox/inbox.ts";
+import type * as Issues from "../issues/issues.ts";
+import * as IssuesReach from "../issues/issues-reach.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as RecordBoard from "./record-board.ts";
+import { configOf } from "./record-config.ts";
+import * as RecordList from "./record-list.ts";
 import * as RecordPeople from "./record-people.ts";
+import * as RecordSchema from "./record-schema.ts";
 import * as RecordSql from "./record-sql.ts";
 import * as Record_ from "./record.ts";
 
@@ -90,6 +97,29 @@ function refsMoved(access: Repo.ContextAccess, now: number): void {
   )
     RecordSql.metaSet(sql, "build_tips", JSON.stringify(currentTips(sql)));
   arm(sql, now + Record_.COMPUTE_DELAY_MS, now);
+}
+
+/**
+ * Where a status document's relative links go, as a README's (web's readmeLinks): the blob, tree
+ * and raw pages at `{ref}` (the engine fills it with the document's branch) and `{path}`. Paths
+ * from the site's root, so no origin is stored. The owner's login is read once per pass; a later
+ * rename still resolves (an old name redirects). Null when the owner isn't found: rendered without
+ * links resolved rather than with wrong ones.
+ */
+async function statusLinks(
+  directory: Repo.Ports["directory"],
+  entity: Repo.Val,
+): Promise<{ blob: string; tree: string; raw: string } | null> {
+  const owner = (await directory.logins([entity.ownerId])).get(entity.ownerId);
+  if (owner === undefined) return null;
+  const page =
+    "/" + encodeURIComponent(owner) + "/" + encodeURIComponent(entity.name);
+  const at = "?ref={ref}&path={path}";
+  return {
+    blob: page + "/blob" + at,
+    tree: page + "/tree" + at,
+    raw: page + "/raw" + at,
+  };
 }
 
 /** The places the last pass found, sent back so the engine detects again only when they changed. */
@@ -221,6 +251,7 @@ function shape(
   const top = (p: string | null): string | null => (p === "" ? null : p);
   return {
     body: {
+      config: configOf(parsed),
       ref: raw.ref,
       builtFrom: raw.built_from,
       configError: "error" in parsed ? parsed.error : null,
@@ -240,6 +271,8 @@ function shape(
         ahead: b.ahead,
         behind: b.behind,
         capped: b.capped,
+        aheadCapped: b.ahead_capped,
+        behindCapped: b.behind_capped,
         last: commit(b.last),
       })),
       branchesTotal: raw.branches_total,
@@ -273,6 +306,8 @@ function shape(
                 ahead: p.branch.ahead,
                 behind: p.branch.behind,
                 capped: p.branch.capped,
+                aheadCapped: p.branch.ahead_capped,
+                behindCapped: p.branch.behind_capped,
                 last: commit(p.branch.last),
                 statusLine: p.branch.status_line,
               },
@@ -452,19 +487,200 @@ function assigneesOf(front: Record_.Front | undefined): string[] {
   ].slice(0, MAX_NAMED);
 }
 
+/** Whom a decision file asks: its `for:` names, `@` optional. */
+function forOf(front: Record_.Front | undefined): string[] {
+  const v = front?.["for"];
+  const list = v === undefined ? [] : typeof v === "string" ? v.split(",") : v;
+  return [
+    ...new Set(
+      list
+        .map((n) => n.trim().replace(/^@/, "").toLowerCase())
+        .filter((n) => n !== ""),
+    ),
+  ].slice(0, MAX_NAMED);
+}
+
+/** Whether a decision file says it's decided (`decided: <value>`). */
+function decidedOf(front: Record_.Front | undefined): boolean {
+  const v = front?.["decided"];
+  return typeof v === "string"
+    ? v.trim() !== ""
+    : v !== undefined && v.length > 0;
+}
+
 function frontOf(json: string | undefined): Record_.Front | undefined {
   return json === undefined ? undefined : (JSON.parse(json) as Record_.Front);
 }
 
+/** Projects one pass compares column tops in, for `next`, at most (each one bounded board query). */
+const NEXT_PROJECTS = 20;
+/** Cards per column whose assignees are looked up before a pass: the top and those that may rise. */
+const NEXT_NAMES = 3;
+
+/** The keys of a project's schema a pass reads: state, its closed value, parent, rank and due. */
+interface PassKeys {
+  readonly key: string;
+  readonly closed: string | null;
+  readonly parent: string;
+  readonly rank: string;
+  readonly due: string;
+}
+
+/** A pass's schema reader: the issues folder read once, each project's schema once. */
+function schemasOf(sql: SqlStorage): (project: string) => PassKeys {
+  const folder = issuesFolderOf(sql);
+  const kept = new Map<string, PassKeys>();
+  return (project) => {
+    let s = kept.get(project);
+    if (s === undefined) {
+      const e =
+        folder === null
+          ? null
+          : RecordSchema.effectiveSchema(sql, project, folder);
+      s =
+        e === null
+          ? {
+              key: "state",
+              closed: null,
+              parent: "parent",
+              rank: "rank",
+              due: "due",
+            }
+          : {
+              key: e.state.key,
+              closed: e.state.closed,
+              parent: e.parent,
+              rank: e.rank,
+              due: e.due,
+            };
+      kept.set(project, s);
+    }
+    return s;
+  };
+}
+
+/**
+ * What a file was before this change: githost's own commit put its row in at once (noted), so the
+ * row it replaced is what the change is compared with.
+ */
+function priorOf(sql: SqlStorage, path: string): RecordSql.FileRow | undefined {
+  const noted = RecordSql.selectNotedWas(sql, path);
+  return noted === undefined
+    ? RecordSql.selectFileRow(sql, "record_files", path)
+    : (noted ?? undefined);
+}
+
+/**
+ * The projects whose column tops a diff can move, ≤ NEXT_PROJECTS: an issue added or deleted, or
+ * one whose state, rank or due value changed (what columnTops filters and orders by). A diff that
+ * only edits bodies, labels or comments reads no board.
+ */
+function boardsOf(
+  sql: SqlStorage,
+  files: readonly CodeRecordFile[],
+  schemaOf: (project: string) => PassKeys,
+): string[] {
+  const out = new Set<string>();
+  const same = (a: unknown, b: unknown) =>
+    JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  for (const f of files) {
+    if (out.size >= NEXT_PROJECTS) break;
+    if ("deleted" in f) {
+      const was = RecordSql.selectFileRow(sql, "record_files", f.path);
+      if (was !== undefined && was.kind === "issue") out.add(was.project);
+      continue;
+    }
+    if (f.kind !== "issue" || out.has(f.project)) continue;
+    const was = frontOf(priorOf(sql, f.path)?.front);
+    const k = schemaOf(f.project);
+    if (
+      was === undefined ||
+      !same(was[k.key], f.front[k.key]) ||
+      !same(was[k.rank], f.front[k.rank]) ||
+      !same(was[k.due], f.front[k.due])
+    )
+      out.add(f.project);
+  }
+  return [...out];
+}
+
+/** Column tops keyed `project|value`, each its first cards in board order. */
+type Tops = Map<string, { readonly path: string; readonly front: string }[]>;
+
+/** Each board's column tops (≤ `n` cards each): one bounded query per board. */
+function topsOf(sql: SqlStorage, projects: readonly string[], n: number): Tops {
+  const folder = issuesFolderOf(sql);
+  const out: Tops = new Map();
+  if (folder === null) return out;
+  for (const p of projects)
+    for (const [value, cards] of RecordBoard.columnTops(sql, p, folder, n))
+      out.set(p + "|" + value, cards);
+  return out;
+}
+
+/**
+ * `next`, before a diff: the boards it can move and their tops (≤ NEXT_NAMES cards each, for the
+ * names the pass looks up; the first is the top). Read once, before the directory batch.
+ */
+interface NextBefore {
+  readonly boards: readonly string[];
+  readonly tops: Tops;
+}
+
+function nextBefore(
+  sql: SqlStorage,
+  i: CodeRecordIssues | null,
+  schemaOf: (project: string) => PassKeys,
+): NextBefore {
+  if (i === null || i.mode !== "diff") return { boards: [], tops: new Map() };
+  const boards = boardsOf(sql, i.files, schemaOf);
+  return { boards, tops: topsOf(sql, boards, NEXT_NAMES) };
+}
+
 /** Every name a diff's issue and comment files mention or assign, for the directory batch. */
-function namesOf(sql: SqlStorage, i: CodeRecordIssues | null): string[] {
+function namesOf(
+  sql: SqlStorage,
+  i: CodeRecordIssues | null,
+  next: NextBefore,
+  schemaOf: (project: string) => PassKeys,
+): string[] {
   if (i === null || i.mode !== "diff") return [];
   const out = new Set<string>();
+  // `next`: the assignees of the cards at or near each touched column's top.
+  for (const cards of next.tops.values())
+    for (const c of cards)
+      for (const n of assigneesOf(frontOf(c.front))) out.add(n);
   for (const f of i.files) {
+    if (!("deleted" in f) && f.kind === "decision")
+      for (const n of forOf(f.front)) out.add(n);
     if ("deleted" in f || (f.kind !== "issue" && f.kind !== "comment"))
       continue;
     for (const n of mentionsOf(f.body)) out.add(n);
     for (const n of assigneesOf(f.front)) out.add(n);
+    // A closed or reopened issue may tell its parent's first assignee (its confirmer): a state
+    // changed reads the parent's row, one indexed read.
+    if (f.kind === "issue") {
+      const k = schemaOf(f.project);
+      const was = frontOf(priorOf(sql, f.path)?.front);
+      const written = f.front[k.parent];
+      const parent =
+        typeof written === "string"
+          ? written
+          : Array.isArray(written)
+            ? written[0]
+            : undefined;
+      if (
+        typeof parent === "string" &&
+        JSON.stringify(was?.[k.key]) !== JSON.stringify(f.front[k.key])
+      ) {
+        const path = RecordList.resolveParent(f.path, parent);
+        if (path !== null)
+          for (const n of assigneesOf(
+            frontOf(RecordSql.selectFileRow(sql, "record_files", path)?.front),
+          ))
+            out.add(n);
+      }
+    }
     // A new comment tells its issue's assignees.
     if (f.kind === "comment" && f.issue !== undefined)
       for (const n of assigneesOf(
@@ -478,6 +694,8 @@ function namesOf(sql: SqlStorage, i: CodeRecordIssues | null): string[] {
 interface Told {
   readonly accountId: Repo.AccountId;
   readonly reason: Inbox.Reason;
+  /** How a mentioned agent hears it, when a comment githost wrote chose (issues-reach.ts). */
+  readonly reach?: Issues.ReachChoice;
 }
 
 /** The most accounts one file's event tells (notify reads no more of a `tell`). */
@@ -486,7 +704,10 @@ const TELL_MAX = 20;
 /**
  * Whom a diff tells, by issue file: each @name its body or a comment's names that it didn't before
  * (mention: an edit tells only whom it adds), each assignee added (assign), a new comment's issue's
- * assignees and filer (comment), and a close or reopen's assignees and filer (state_change). The
+ * assignees and filer (comment), and a close or reopen to each assignee's confirmer: whoever filed
+ * the issue, else its parent's first assignee, never that assignee (goal_closed on a close,
+ * state_change on a reopen; the gateway's record-notify rule, assigned_by aside until the record
+ * knows who assigned). Closed is the issue's project's schema's closed value. The
  * first reason given an account is its own; the commit's author (the actor) is never told. Read
  * before the diff is applied: the live rows are what the files were.
  */
@@ -494,19 +715,59 @@ function tellsOf(
   sql: SqlStorage,
   files: readonly CodeRecordFile[],
   people: RecordPeople.People,
+  schemaOf: (project: string) => PassKeys,
 ): Map<string, { actor: Repo.AccountId | null; tell: Told[] }> {
   const out = new Map<
     string,
-    { actor: Repo.AccountId | null; tell: Map<number, Inbox.Reason> }
+    {
+      actor: Repo.AccountId | null;
+      tell: Map<number, Inbox.Reason>;
+      reach: Map<number, Issues.ReachChoice>;
+    }
   >();
   const live = (path: string) =>
     RecordSql.selectFileRow(sql, "record_files", path);
+  const prior = (path: string) => priorOf(sql, path);
   const accounts = (names: readonly string[]) =>
     names.flatMap((n) => {
       const a = people.account(n);
       return a === null ? [] : [a];
     });
+  const firstOf = (v: unknown): string | null =>
+    typeof v === "string"
+      ? v
+      : Array.isArray(v) && typeof v[0] === "string"
+        ? v[0]
+        : null;
   for (const f of files) {
+    if (!("deleted" in f) && f.kind === "decision") {
+      // A decision file: whom `for:` newly names (decision), and its asker when it's decided or
+      // someone else's feedback grew (never the one who did it).
+      const was = prior(f.path);
+      const by = f.changed_by ?? f.asked_by ?? null;
+      const tell = new Map<number, Inbox.Reason>();
+      const had = new Set(forOf(frontOf(was?.front)));
+      for (const id of accounts(forOf(f.front).filter((n) => !had.has(n))))
+        if (!tell.has(id)) tell.set(id, "decision");
+      const asker =
+        (f.asked_by === undefined || f.asked_by === null
+          ? parseWho(was?.added_by ?? null)
+          : people.who(f.asked_by.author)
+        )?.accountId ?? null;
+      if (asker !== null && !tell.has(asker)) {
+        // Decided by the file itself (`decided:`), not by whether the walk found the commit: one
+        // it didn't (known: false) and finds later isn't a new decision.
+        if (decidedOf(f.front) && !decidedOf(frontOf(was?.front)))
+          tell.set(asker, "state_change");
+        else if (f.feedback_added === true) tell.set(asker, "comment");
+      }
+      out.set(f.path, {
+        actor: by === null ? null : people.who(by.author).accountId,
+        tell,
+        reach: new Map(),
+      });
+      continue;
+    }
     if ("deleted" in f || (f.kind !== "issue" && f.kind !== "comment"))
       continue;
     const subject = f.kind === "issue" ? f.path : f.issue;
@@ -517,13 +778,13 @@ function tellsOf(
         : people.who(f.changed_by.author).accountId;
     let entry = out.get(subject);
     if (entry === undefined) {
-      entry = { actor, tell: new Map() };
+      entry = { actor, tell: new Map(), reach: new Map() };
       out.set(subject, entry);
     }
     const tell = (ids: readonly number[], reason: Inbox.Reason) => {
       for (const id of ids) if (!entry.tell.has(id)) entry.tell.set(id, reason);
     };
-    const was = live(f.path);
+    const was = prior(f.path);
     const before = new Set(mentionsOf(was?.body ?? ""));
     tell(accounts(mentionsOf(f.body).filter((n) => !before.has(n))), "mention");
     const issueRow = f.kind === "issue" ? was : live(subject);
@@ -533,11 +794,40 @@ function tellsOf(
     if (f.kind === "issue") {
       const had = new Set(assigneesOf(frontOf(was?.front)));
       tell(accounts(assigneesOf(f.front).filter((n) => !had.has(n))), "assign");
-      const state = f.front["state"];
-      if (was !== undefined && typeof state === "string" && was.state !== state)
-        tell([...holders, ...(filer === null ? [] : [filer])], "state_change");
-    } else if (was === undefined)
+      const k = schemaOf(f.project);
+      const closedOf = (front: Record_.Front | undefined) =>
+        k.closed !== null &&
+        front !== undefined &&
+        firstOf(front[k.key]) === k.closed;
+      const [isClosed, wasClosed] = [
+        closedOf(f.front),
+        closedOf(frontOf(was?.front)),
+      ];
+      if (was !== undefined && isClosed !== wasClosed) {
+        const written = firstOf(f.front[k.parent]);
+        const parentPath =
+          written === null ? null : RecordList.resolveParent(f.path, written);
+        const parentAssignees =
+          parentPath === null
+            ? []
+            : accounts(assigneesOf(frontOf(live(parentPath)?.front)));
+        for (const a of holders) {
+          const confirmer =
+            filer !== null && filer !== a
+              ? filer
+              : parentAssignees.find((p) => p !== a);
+          if (confirmer !== undefined)
+            tell([confirmer], isClosed ? "goal_closed" : "state_change");
+        }
+      }
+    } else if (was === undefined) {
       tell([...holders, ...(filer === null ? [] : [filer])], "comment");
+      // A comment githost wrote: how each agent it mentions hears it, as judged then.
+      for (const [id, c] of IssuesReach.choicesOf(
+        RecordSql.selectCommentReach(sql, f.path),
+      ))
+        entry.reach.set(id, c);
+    }
   }
   const result = new Map<
     string,
@@ -545,12 +835,68 @@ function tellsOf(
   >();
   for (const [path, e] of out) {
     if (e.actor !== null) e.tell.delete(e.actor);
-    const tell = [...e.tell]
-      .slice(0, TELL_MAX)
-      .map(([accountId, reason]) => ({ accountId, reason }));
+    const tell = [...e.tell].slice(0, TELL_MAX).map(([accountId, reason]) => {
+      const reach = e.reach.get(accountId);
+      return reach === undefined
+        ? { accountId, reason }
+        : { accountId, reason, reach };
+    });
     if (tell.length > 0) result.set(path, { actor: e.actor, tell });
   }
   return result;
+}
+
+/**
+ * `next`: a column whose top card changed tells the new top's assignees and the old top's (if it's
+ * still an issue), each under that card's own subject, after whatever else its event tells. The
+ * actor is the diff's first author; never told. Bounded by NEXT_PROJECTS boards.
+ */
+function nextTells(
+  sql: SqlStorage,
+  tells: Map<string, { actor: Repo.AccountId | null; tell: Told[] }>,
+  before: ReadonlyMap<string, readonly { readonly path: string }[]>,
+  after: ReadonlyMap<
+    string,
+    readonly { readonly path: string; readonly front: string }[]
+  >,
+  files: readonly CodeRecordFile[],
+  people: RecordPeople.People,
+): void {
+  let actor: Repo.AccountId | null = null;
+  for (const f of files)
+    if (
+      !("deleted" in f) &&
+      f.changed_by !== undefined &&
+      f.changed_by !== null
+    ) {
+      actor = people.who(f.changed_by.author).accountId;
+      break;
+    }
+  const add = (path: string) => {
+    const row = RecordSql.selectFileRow(sql, "record_files", path);
+    if (row === undefined || row.kind !== "issue") return;
+    const ids = assigneesOf(frontOf(row.front)).flatMap((n) => {
+      const a = people.account(n);
+      return a === null || a === actor ? [] : [a];
+    });
+    if (ids.length === 0) return;
+    const e = tells.get(path) ?? { actor, tell: [] };
+    const had = new Set(e.tell.map((t) => t.accountId));
+    const more = ids
+      .filter((id) => !had.has(id))
+      .map((accountId) => ({ accountId, reason: "next" as const }));
+    tells.set(path, {
+      actor: e.actor,
+      tell: [...e.tell, ...more].slice(0, TELL_MAX),
+    });
+  };
+  for (const key of new Set([...before.keys(), ...after.keys()])) {
+    const was = before.get(key)?.[0]?.path;
+    const is = after.get(key)?.[0]?.path;
+    if (was === is) continue;
+    if (is !== undefined) add(is);
+    if (was !== undefined) add(was);
+  }
 }
 
 function finishIndex(sql: SqlStorage, i: CodeRecordIssues): void {
@@ -572,6 +918,8 @@ function applyIssues(
   i: CodeRecordIssues | null,
   people: RecordPeople.People,
   now: number,
+  /** `next`'s boards and tops as the pass read them before its directory batch; else read here. */
+  before?: NextBefore,
 ): void {
   const { sql } = context;
   const who = people.who;
@@ -581,12 +929,24 @@ function applyIssues(
     return;
   }
   if (i.mode === "diff") {
+    // Read in the transaction: the pass may have just replaced the config (its issues folder).
+    const schemaOf = schemasOf(sql);
+    const next = before ?? nextBefore(sql, i, schemaOf);
     // Who is told, read before the rows change: what each file names that it didn't.
-    const tells = tellsOf(sql, i.files, people);
+    const tells = tellsOf(sql, i.files, people, schemaOf);
     for (const f of i.files) {
       if ("deleted" in f) RecordSql.deleteFile(sql, f.path);
       else put(sql, "record_files", f, i.built_from, who, now);
     }
+    // `next`: each board the diff can move, its tops before and after (one query a board).
+    nextTells(
+      sql,
+      tells,
+      next.tops,
+      topsOf(sql, next.boards, 1),
+      i.files,
+      people,
+    );
     // The engine walks newest first; history is kept in the order it happened.
     for (const e of [...(i.history?.entries ?? [])].reverse())
       RecordSql.insertHistory(sql, e.subject, {
@@ -616,6 +976,7 @@ function applyIssues(
             tell: t.tell.map((x) => ({
               accountId: x.accountId,
               reason: x.reason,
+              ...(x.reach === undefined ? {} : { reach: x.reach }),
             })),
           },
         },
@@ -623,6 +984,10 @@ function applyIssues(
         { act: Acts.NOBODY },
       );
     }
+    RecordSql.clearNoted(
+      sql,
+      i.files.map((f) => f.path),
+    );
     finishIndex(sql, i);
     return;
   }
@@ -658,11 +1023,12 @@ function applyIssues(
   // A rebuild the engine cut short leaves files out that still exist: their history stays.
   if (RecordSql.metaGet(sql, "issues_build_truncated") === undefined)
     RecordSql.pruneHistory(sql);
+  RecordSql.clearNoted(sql, "all");
   finishIndex(sql, i);
 }
 
 /**
- * record/compute: one pass. Engine 1, directory ≤ 1. A refusal (the engine's answer as a value) is
+ * record/compute: one pass. Engine 1, directory ≤ 2. A refusal (the engine's answer as a value) is
  * logged and stored as nothing; a transient failure throws, and the next ref update arms another.
  * Arms the next pass when a rebuild has pages left, the first build finished (its tips may be
  * behind), or the refs moved meanwhile.
@@ -679,6 +1045,11 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
   const ask = issuesAsk(sql, tips, head);
   let raw: CodeRecordAnswer | null = null;
   if (tips.length > 0) {
+    // A rebuild's later pages carry no summary, so no status document to render links for.
+    const links =
+      "cursor" in ask
+        ? null
+        : await statusLinks(context.ports.directory, context.entity);
     const answer = await context.ports.engine.code<
       CodeActions["record"]["answer"]
     >(await codeGrant(context, null), "record", {
@@ -686,7 +1057,7 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
       tips,
       issues: ask,
       places: placesKept(sql),
-      links: null,
+      links,
       ...("cursor" in ask ? { summary: false } : {}),
     } satisfies CodeActions["record"]["params"]);
     if (!answer.ok) {
@@ -717,13 +1088,21 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
     }
     raw = answer.value;
   }
+  // `next`'s tops before the diff, read once: their assignees join the directory batch, and the top
+  // of each is what applyIssues compares with.
+  const schemaOf = schemasOf(sql);
+  const next = nextBefore(
+    sql,
+    raw?.githost === true ? raw.issues : null,
+    schemaOf,
+  );
   const people: RecordPeople.People =
     raw === null
       ? { who: (a) => ({ accountId: null, name: a.name }), account: () => null }
       : await RecordPeople.people(
           context,
           emailsOf(raw),
-          raw.githost === true ? namesOf(sql, raw.issues) : [],
+          raw.githost === true ? namesOf(sql, raw.issues, next, schemaOf) : [],
         );
   const who = people.who;
   context.storage.transactionSync(() => {
@@ -751,7 +1130,15 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
       RecordSql.replaceProjects(sql, projects);
     }
     RecordSql.metaSet(sql, "places", JSON.stringify(raw.places));
-    applyIssues(context, ask, raw.issues, people, now);
+    // A pass that replaced the config may have moved the issues folder: its tops are read anew.
+    applyIssues(
+      context,
+      ask,
+      raw.issues,
+      people,
+      now,
+      "config" in raw ? undefined : next,
+    );
     // Every rebuild reads one set of tips to its last page (pinned), so pushes meanwhile neither
     // restart it nor go untold: the pass after it diffs from the pinned tip to the branch's.
     const building = RecordSql.metaGet(sql, "issues_cursor") !== undefined;
@@ -805,6 +1192,109 @@ function fileOf(r: RecordSql.ListedRow): Record_.File {
       r.added_sha !== null &&
       r.changed_sha !== null &&
       r.added_sha !== r.changed_sha,
+    ...reachOf(r.comment_reach),
+  };
+}
+
+function reachOf(stored: string | null): {
+  readonly reach?: readonly Issues.ReachMark[];
+} {
+  const reach = IssuesReach.marksOf(stored);
+  return reach.length > 0 ? { reach } : {};
+}
+
+/** A decision file's facts, as the summary and the file read both give them. */
+function factsOf(r: RecordSql.ListedRow): Record_.DecisionFacts {
+  return {
+    oid: r.oid,
+    decided: signedOf(r.decided_sha, r.decided_at, r.decided_by),
+    known: r.known !== 0,
+    feedback: signedOf(r.feedback_sha, r.feedback_at, r.feedback_by),
+  };
+}
+
+function decisionOf(r: RecordSql.ListedRow): Record_.Decision {
+  return { ...fileOf(r), decision: factsOf(r) };
+}
+
+/** A front value as a list: a string is one item. */
+function valuesOf(
+  v: string | readonly string[] | undefined,
+): readonly string[] {
+  return v === undefined ? [] : typeof v === "string" ? [v] : v;
+}
+
+/** `login` as `for:` and `assignees:` name it: case aside, an "@" allowed. */
+function namesLogin(name: string, login: string): boolean {
+  return name.replace(/^@/, "").toLowerCase() === login.toLowerCase();
+}
+
+/**
+ * An open decision waits on `viewer` when `for:` names them (or names nobody and they administer
+ * the repository), or they asked it and someone has left feedback since.
+ */
+function waitsOn(d: Record_.Decision, viewer: Record_.Viewer): boolean {
+  const asked = valuesOf(d.front["for"]);
+  const named =
+    asked.length === 0
+      ? viewer.owner
+      : viewer.login !== null &&
+        asked.some(
+          (name) => viewer.login !== null && namesLogin(name, viewer.login),
+        );
+  const asker = d.added?.author.accountId ?? null;
+  return (
+    named ||
+    (d.decision.feedback !== null &&
+      asker !== null &&
+      asker === viewer.accountId)
+  );
+}
+
+/** A page's decisions (Record_.Decisions): two pages of rows and a count, under `project`. */
+function decisionsOf(
+  sql: SqlStorage,
+  project: string,
+  viewer: Record_.Viewer,
+): Record_.Decisions {
+  const open = RecordSql.selectDecisions(
+    sql,
+    project,
+    true,
+    Record_.DECISIONS_OPEN,
+  ).map(decisionOf);
+  const decided = RecordSql.selectDecisions(
+    sql,
+    project,
+    false,
+    Record_.DECISIONS_DECIDED + 1,
+  ).map(decisionOf);
+  return {
+    open,
+    openTotal: RecordSql.countOpenDecisions(sql, project),
+    forYou: open.filter((d) => waitsOn(d, viewer)),
+    decided: decided.slice(0, Record_.DECISIONS_DECIDED),
+    decidedMore: decided.length > Record_.DECISIONS_DECIDED,
+  };
+}
+
+/** The viewer's open issues under `project` (Record_.Issues); none for an anonymous viewer. */
+function assignedOf(
+  sql: SqlStorage,
+  project: string,
+  viewer: Record_.Viewer,
+): Record_.Issues {
+  if (viewer.login === null) return { forYou: [], forYouMore: false };
+  const rows = RecordSql.selectAssigned(
+    sql,
+    project,
+    viewer.login,
+    Record_.CLOSED_STATE,
+    Record_.ASSIGNED + 1,
+  );
+  return {
+    forYou: rows.slice(0, Record_.ASSIGNED).map(fileOf),
+    forYouMore: rows.length > Record_.ASSIGNED,
   };
 }
 
@@ -817,7 +1307,38 @@ function fullOf(r: RecordSql.ListedRow): Record_.FileFull {
 }
 
 /** GET /record (?project=): the root's page or one project's. Fixed reads. */
-function summary(access: Repo.ContextAccess, project: string): Record_.Summary {
+/** Newest first, each commit once (a commit on two projects' branches counts once). */
+function newestOnce(activity: readonly Record_.Activity[]): Record_.Activity[] {
+  const seen = new Set<string>();
+  const out: Record_.Activity[] = [];
+  for (const a of [...activity].sort((x, y) => y.at - x.at)) {
+    if (seen.has(a.sha)) continue;
+    seen.add(a.sha);
+    out.push(a);
+  }
+  return out;
+}
+
+/** What a pass read of `.githost/config` before any pass: nothing yet. */
+const NO_CONFIG: Record_.Config = {
+  status: [],
+  plan: [],
+  include: [],
+  exclude: [],
+  branch: null,
+  issues: null,
+  decisions: null,
+};
+
+/**
+ * GET /record (?project=): the root's page or a project's. The for-you lines are an owner's to read
+ * (a repository admin's, `viewer.owner`); everyone else's page has none.
+ */
+function summary(
+  access: Repo.ContextAccess,
+  project: string,
+  viewer: Record_.Viewer,
+): Record_.Summary {
   const { sql } = access.context;
   const row = RecordSql.selectSummary(sql);
   const stored: Record_.Stored | null =
@@ -837,9 +1358,22 @@ function summary(access: Repo.ContextAccess, project: string): Record_.Summary {
     Record_.PAGE_PROJECTS,
   );
   const root = project === "";
+  const config = stored?.config ?? NO_CONFIG;
+  const within = (p: string | null): boolean =>
+    root || p === project || (p?.startsWith(project + "/") ?? false);
+  const branches = root ? (stored?.branches ?? []) : [];
+  const branchesTotal = root ? (stored?.branchesTotal ?? 0) : 0;
+  // A project page: its own work and its sub-projects', on any branch.
+  const projectActivity = root
+    ? []
+    : newestOnce([
+        ...(here?.activity ?? []),
+        ...RecordSql.selectActivityBelow(sql, project),
+      ]);
   return {
     pending: row === undefined,
     computedAt: row?.computed_at ?? null,
+    config,
     ref: stored?.ref ?? null,
     builtFrom: stored?.builtFrom ?? null,
     configError: stored?.configError ?? null,
@@ -847,25 +1381,59 @@ function summary(access: Repo.ContextAccess, project: string): Record_.Summary {
     status: root ? (stored?.status ?? null) : (here?.doc ?? null),
     plan: root ? (stored?.plan ?? null) : (here?.project.plan ?? null),
     projectsTruncated: stored?.projectsTruncated ?? false,
-    notes: (stored?.notes ?? []).filter(
-      (n) =>
-        root ||
-        n.project === project ||
-        (n.project?.startsWith(project + "/") ?? false),
-    ),
-    branches: root ? (stored?.branches ?? []) : [],
-    branchesTotal: root ? (stored?.branchesTotal ?? 0) : 0,
+    notes: (stored?.notes ?? []).filter((n) => within(n.project)),
+    branches,
+    branchesTotal,
+    branchesTruncated: branchesTotal > branches.length,
     activity: root ? (stored?.activity ?? []) : [],
-    forYou: (stored?.forYou ?? []).filter(
-      (f) =>
-        root ||
-        f.project === project ||
-        (f.project?.startsWith(project + "/") ?? false),
-    ),
-    project: here?.project ?? null,
+    forYou: viewer.owner
+      ? (stored?.forYou ?? []).filter((f) => within(f.project))
+      : [],
+    project:
+      here === undefined
+        ? null
+        : { ...here.project, below: RecordSql.countBelow(sql, project) },
     projects: children.items,
     projectsTotal: children.total,
-    projectActivity: here?.activity ?? [],
+    projectActivity: projectActivity.slice(0, Record_.PAGE_ACTIVITY),
+    activityMore: projectActivity.length > Record_.PAGE_ACTIVITY,
+    decisions:
+      config.decisions === null ? null : decisionsOf(sql, project, viewer),
+    issues: config.issues === null ? null : assignedOf(sql, project, viewer),
+  };
+}
+
+/** GET /record/projects: a page of the projects at and below `under`. 404 for an unknown `under`. */
+function projects(
+  access: Repo.ContextAccess,
+  under: string,
+  after: string | null,
+): Record_.ProjectList {
+  const { sql } = access.context;
+  if (under !== "" && RecordSql.selectProject(sql, under) === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: `no project at ${under}`,
+    });
+  const rows = RecordSql.selectProjects(
+    sql,
+    under,
+    after,
+    Record_.PROJECTS_PAGE + 1,
+  );
+  const items = rows.slice(0, Record_.PROJECTS_PAGE);
+  const row = RecordSql.selectSummary(sql);
+  const stored: Record_.Stored | null =
+    row === undefined || row.githost === 0
+      ? null
+      : (JSON.parse(row.body) as Record_.Stored);
+  return {
+    projects: items,
+    next:
+      rows.length > Record_.PROJECTS_PAGE ? (items.at(-1)?.path ?? null) : null,
+    truncated: stored?.projectsTruncated ?? false,
+    pending: row === undefined,
   };
 }
 
@@ -904,19 +1472,85 @@ function conversation(
       : [];
   return {
     file: fullOf(r),
-    decision:
-      r.kind === "decision"
-        ? {
-            oid: r.oid,
-            decided: signedOf(r.decided_sha, r.decided_at, r.decided_by),
-            known: r.known !== 0,
-            feedback: signedOf(r.feedback_sha, r.feedback_at, r.feedback_by),
-          }
-        : null,
+    decision: r.kind === "decision" ? factsOf(r) : null,
     comments: comments.slice(0, Record_.PAGE_COMMENTS).map(fullOf),
     commentsMore: comments.length > Record_.PAGE_COMMENTS,
     history: r.kind === "issue" ? RecordSql.selectHistory(sql, path) : [],
   };
 }
 
-export { refsMoved, compute, summary, files, conversation, applyIssues };
+/** The stored summary's issue folder; null without a pass or with issues turned off. */
+function issuesFolderOf(sql: SqlStorage): string | null {
+  const row = RecordSql.selectSummary(sql);
+  if (row === undefined || row.githost === 0) return null;
+  return (JSON.parse(row.body) as Record_.Stored).config.issues;
+}
+
+/** GET /record/board: 404 for a project the record doesn't have. */
+function board(
+  access: Repo.ContextAccess,
+  project: string,
+  due: string | null,
+  now: number,
+  /** A view's query, and the viewer's login for `@me`. */
+  view: { readonly q: string; readonly me: string | undefined } | null = null,
+): Record_.Board {
+  const { sql } = access.context;
+  if (project !== "" && RecordSql.selectProject(sql, project) === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: `no project at ${project}`,
+    });
+  return RecordBoard.readBoard(
+    sql,
+    project,
+    due,
+    issuesFolderOf(sql),
+    now,
+    view,
+  );
+}
+
+/** GET /record/board?layout=list: a roadmap's list of the project's cards (record-list.ts). */
+function list(
+  access: Repo.ContextAccess,
+  project: string,
+  now: number,
+  ask: RecordList.ListAsk,
+): Record_.BoardList {
+  const { sql } = access.context;
+  if (project !== "" && RecordSql.selectProject(sql, project) === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: `no project at ${project}`,
+    });
+  return RecordList.readList(sql, project, issuesFolderOf(sql), now, ask);
+}
+
+/** GET /record/similar: open issue files with titles like `title` (closed by the root's schema). */
+function similar(access: Repo.ContextAccess, title: string): Record_.Similar {
+  const { sql } = access.context;
+  const folder = issuesFolderOf(sql);
+  const state =
+    folder === null
+      ? { key: "state", closed: null }
+      : RecordSchema.effectiveSchema(sql, "", folder).state;
+  return { items: RecordBoard.similar(sql, title, state).map(fileOf) };
+}
+
+export {
+  put,
+  issuesFolderOf,
+  board,
+  list,
+  similar,
+  refsMoved,
+  compute,
+  summary,
+  projects,
+  files,
+  conversation,
+  applyIssues,
+};

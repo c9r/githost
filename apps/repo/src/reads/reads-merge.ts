@@ -100,6 +100,24 @@ const REPOS: Order<Directory.RepoEntry> = {
   after: (r) => "name.asc." + String(r.repoId) + "." + r.name.toLowerCase(),
 };
 
+/** Repositories by last update, newest first (each source's `updated.desc.<id>.<updatedAt>`). */
+const RECENT: Order<Directory.RepoEntry> = {
+  desc: true,
+  key: (r) => [r.updatedAt, r.repoId],
+  at(cursor) {
+    const [sort, direction, id, at] = cursor.split(".");
+    const repoId = Number(id);
+    const updatedAt = Number(at);
+    return sort === "updated" &&
+      direction === "desc" &&
+      Number.isSafeInteger(repoId) &&
+      Number.isSafeInteger(updatedAt)
+      ? [updatedAt, repoId]
+      : gone();
+  },
+  after: (r) => "updated.desc." + String(r.repoId) + "." + String(r.updatedAt),
+};
+
 /** Reviews by last update, newest first (each source's keyset: `<updatedAt>.<repoId>.<number>`). */
 const REVIEWS: Order<Reviews.Listed> = {
   desc: true,
@@ -112,6 +130,31 @@ const REVIEWS: Order<Reviews.Listed> = {
   },
   after: (r) =>
     String(r.updatedAt) + "." + String(r.repoId) + "." + String(r.number),
+};
+
+/**
+ * Open pull requests, the longest waiting first (each source's keyset:
+ * `waiting.<waitingSince>.<repoId>.<number>`).
+ */
+const WAITING: Order<Reviews.Listed> = {
+  desc: false,
+  key: (r) => [r.waitingSince ?? 0, r.repoId, r.number],
+  at(cursor) {
+    const [w, ...rest] = cursor.split(".");
+    const parts = rest.map(Number);
+    return w === "waiting" &&
+      parts.length === 3 &&
+      parts.every(Number.isSafeInteger)
+      ? parts
+      : gone();
+  },
+  after: (r) =>
+    "waiting." +
+    String(r.waitingSince ?? 0) +
+    "." +
+    String(r.repoId) +
+    "." +
+    String(r.number),
 };
 
 /** Search matches by repo id (each source's keyset: `<repoId>`): ids are global, so every source agrees. */
@@ -326,6 +369,8 @@ function itemsOf<T>(
 export type { Order, Position, Positions, SourcePage };
 export {
   END,
+  RECENT,
+  WAITING,
   REPOS,
   REVIEWS,
   SEARCH,

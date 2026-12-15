@@ -528,8 +528,11 @@ async function claimAt(
   const { acting } = opened.claims;
   if (
     acting.kind !== "on" ||
-    acting.claims.kind === "runner" ||
-    acting.claims.kind === "job"
+    !(
+      acting.claims.kind === "user" ||
+      acting.claims.kind === "agent" ||
+      acting.claims.kind === "connector"
+    )
   )
     throw new Error("not on a principal's seal");
   return { iss: opened.iss, purpose: opened.claims.purpose, on: acting.claims };

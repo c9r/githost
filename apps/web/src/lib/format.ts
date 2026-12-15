@@ -194,6 +194,8 @@ export const orgPath = (org: string) => `/${seg(org)}`;
 export const teamPath = (org: string, slug?: string) =>
   `/orgs/${seg(org)}/teams${slug !== undefined && slug !== "" ? `/${seg(slug)}` : ""}`;
 /** Create a repository: `/new`, optionally `?owner=<org>`. */
+/** Create an organization. */
+export const newOrgPath = () => "/organizations/new";
 export const newRepoPath = (owner?: string) =>
   `/new${owner !== undefined && owner !== "" ? `?${new URLSearchParams({ owner })}` : ""}`;
 /** The organizations the signed-in account belongs to (GitHub: /settings/organizations). */
@@ -280,6 +282,29 @@ export function commitsPath(
 /** Today's ref log, an addition of ours (target: `/<owner>/<repo>/activity`). */
 export const repoLogPath = (repo: string, before?: number) =>
   `${repoPath(repo)}/log${before !== undefined && before !== 0 ? `?before=${before}` : ""}`;
+/** The ref log filtered to one ref (a branch's history of tips), with any of the page's own query
+ *  (`before`, `confirm=restore&archive=`). */
+export const refLogPath = (
+  repo: string,
+  ref: string | null | undefined,
+  q: {
+    before?: number | undefined;
+    confirm?: string;
+    archive?: string;
+    done?: string;
+  } = {},
+) => {
+  const p = new URLSearchParams();
+  if (ref !== null && ref !== undefined && ref !== "") p.set("ref", ref);
+  if (q.before !== undefined && q.before !== 0)
+    p.set("before", String(q.before));
+  for (const k of ["confirm", "archive", "done"] as const) {
+    const v = q[k];
+    if (v !== undefined && v !== "") p.set(k, v);
+  }
+  const s = p.toString();
+  return `${repoPath(repo)}/log${s !== "" ? `?${s}` : ""}`;
+};
 /** A list's filters as a query string (empty values left out). */
 function query(q: object): string {
   const p = new URLSearchParams();
@@ -295,8 +320,6 @@ export interface ListFilter {
   milestone?: string | undefined;
   author?: string | undefined;
   page?: number | undefined;
-  /** A page past the first, by repo's list cursor. */
-  cursor?: string | undefined;
 }
 /** Target: `/<owner>/<repo>/pulls`. */
 export const repoPullsPath = (repo: string, state?: string | ListFilter) =>

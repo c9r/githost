@@ -9,9 +9,15 @@
 // teammate in `writers`, the `unheard` mark for a running session nothing takes for); at most one author's Account DO is
 // asked for its chain, when the author may be below the agent, or, for a message (`reasons`), its
 // owner: a message wakes it from anyone under the same root; then the runner's queue gets the
-// wake. ≤ 4 subrequests a message, WAKE_BATCH messages: ≤ 12 an invocation. A person's Inbox
-// sends one too: it isn't an agent, and is skipped after its one call.
+// wake. A teammate (`writers`, the authors of "now" lines in `repo`) wakes it once the agent is
+// found to write in `repo` too: its account and its role there first (3), then the judging. ≤ 7
+// subrequests a message at worst (a teammate's repo the agent can't write in, then an author
+// below), WAKE_BATCH messages: ≤ 14 an invocation. A person's Inbox sends one too: it isn't an
+// agent, and is skipped after its one call.
 import type { MessageBatch } from "@cloudflare/workers-types";
+import { parseRepo } from "../accounts/names";
+import { rank } from "../auth/actions";
+import { authorizeAs } from "../auth/authorize";
 import { runnerQueueStub, type Env, accountStubByLogin } from "../env";
 import { WAKE_AUTHORS, type WakeMessage } from "../events/wake";
 
@@ -27,8 +33,8 @@ export type WakeQueueMessage = WakeMessage | TookMessage;
 
 const isTook = (m: WakeQueueMessage): m is TookMessage => "took" in m;
 
-/** Messages a batch takes whole: 4 calls each, inside the queue's 16. */
-export const WAKE_BATCH = 3;
+/** Messages a batch takes whole: ≤ 7 calls each, inside the queue's 16. */
+export const WAKE_BATCH = 2;
 
 export function isWakeMessage(b: unknown): b is WakeQueueMessage {
   if (typeof b !== "object" || b === null) return false;
@@ -45,7 +51,8 @@ export function isWakeMessage(b: unknown): b is WakeQueueMessage {
         o.reasons.every((r) => typeof r === "string"))) &&
     (o.writers === undefined ||
       (Array.isArray(o.writers) &&
-        o.writers.every((w) => typeof w === "string")))
+        o.writers.every((w) => typeof w === "string"))) &&
+    (o.repo === undefined || typeof o.repo === "string")
   );
 }
 
@@ -65,13 +72,17 @@ export async function wakeOne(
     };
   const authors = m.authors.slice(0, WAKE_AUTHORS);
   const agent = accountStubByLogin(env, m.agent);
-  // A teammate (notify judged it: can write where the line is, as the agent can) wakes it as its
-  // tree does: the Account takes it as trusted, so it judges in one call and asks nothing.
+  // A teammate: collab judged the author can write in `repo`; the agent must write there too. Then
+  // it wakes it as its tree does: the Account takes it as trusted and asks nothing more.
   const self = m.agent.toLowerCase();
   const writer = (m.writers ?? []).find((w) => w.toLowerCase() !== self);
+  const trusted =
+    writer !== undefined && (await agentWrites(env, m.agent, m.repo))
+      ? writer
+      : null;
   let d =
-    writer !== undefined
-      ? await agent.wakeCheck([...authors, writer], writer, m.at)
+    trusted !== null
+      ? await agent.wakeCheck([...authors, trusted], trusted, m.at)
       : await agent.wakeCheck(authors, null, m.at);
   if ("ask" in d) {
     // Below the agent, the author's chain has the agent in it. A message (runner-lead, 2026-12-14)
@@ -96,6 +107,20 @@ export async function wakeOne(
   return "id" in q
     ? { woke: d.wake.session, job: q.id }
     : { skipped: `the runner refused: ${q.refused}` };
+}
+
+/** The agent can write in `repo` now: its account, then its role there (3 calls). */
+async function agentWrites(
+  env: Env,
+  login: string,
+  repo: string | undefined,
+): Promise<boolean> {
+  const rn = repo !== undefined ? parseRepo(repo) : undefined;
+  if (rn === undefined) return false;
+  const a = await accountStubByLogin(env, login).profile();
+  if (a === null) return false;
+  const as = await authorizeAs(env, { login: a.login, id: a.id }, rn);
+  return rank(as.role()) >= rank("write");
 }
 
 /**

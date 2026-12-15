@@ -9,7 +9,7 @@ import ReviewForm from "../../../../../components/collab/ReviewForm.astro";
 import FileTree from "../../../../../components/FileTree.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { abilities } from "../../../../../lib/collab";
-import { after, failure, issueAction, pullAction } from "../../../../../lib/collab-forms";
+import { after, failure, gatewayIssueWrites, issueAction, pullAction } from "../../../../../lib/collab-forms";
 import { plural, pullFilesPath, pullPath, repoParam } from "../../../../../lib/format";
 import { flash, load } from "../../../../../lib/page";
 import { threads } from "../../../../../lib/threads";
@@ -24,7 +24,7 @@ const here = pullFilesPath(name, n) + (pageNo > 1 ? `?page=${pageNo}` : "");
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   try {
-    const r = (await pullAction(api, name, n, form)) ?? (await issueAction(api, name, n, form, "pull request"));
+    const r = (await pullAction(api, name, n, form)) ?? (await issueAction(gatewayIssueWrites(api, name, n), form, "pull request"));
     return Astro.redirect(after(here, r ?? { failed: "Unknown action." }), 303);
   } catch (e) {
     return Astro.redirect(after(here, { failed: failure(e) }), 303);

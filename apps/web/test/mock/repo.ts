@@ -6,6 +6,16 @@
 // imports nothing but the runtime.
 
 const H = 3600_000;
+const NO_REACTIONS = {
+  "+1": 0,
+  "-1": 0,
+  laugh: 0,
+  confused: 0,
+  heart: 0,
+  hooray: 0,
+  rocket: 0,
+  eyes: 0,
+};
 const now = Date.UTC(2026, 11, 9, 12, 0, 0);
 const oid = (n: number): string => n.toString(16).padStart(2, "0").repeat(20);
 const sig = (name: string, at: number) => ({
@@ -184,6 +194,15 @@ function code(action: string, p: Record<string, unknown>): Response {
   const ref = typeof p.ref === "string" ? p.ref : "refs/heads/main";
   const path = typeof p.path === "string" ? p.path : "";
   switch (action) {
+    // Markdown bodies: each doc as one escaped paragraph, so a page shows rendered HTML.
+    case "markdown":
+      return answered({
+        html: (Array.isArray(p.docs) ? p.docs : []).map((d) =>
+          String(d) === ""
+            ? ""
+            : `<p>${String(d).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>`,
+        ),
+      });
     case "log":
       return answered(commits);
     case "history":
@@ -311,9 +330,244 @@ function archive(p: Record<string, unknown>): Response {
   });
 }
 
+/** atlas as the merged reads list it (Directory.RepoEntry). */
+const atlasEntry = {
+  repoId: 7,
+  name: "atlas",
+  ownerId: 1,
+  ownerLogin: "acceptance",
+  visibility: "private",
+  createdAt: now - 72 * H,
+  description: "A CSV toolkit written by agents.",
+  defaultBranch: "main",
+  parentId: null,
+  updatedAt: now - 2 * H,
+  pushedAt: now - 2 * H,
+  role: "admin",
+};
+
+/**
+ * atlas's issues and pull requests as the merged reviews list them: builder-1's open #3, ada's
+ * merged #2, and ada's open issue #5.
+ */
+const reviewEntries = [
+  {
+    repoId: 7,
+    number: 4,
+    kind: "pull",
+    state: "open",
+    title: "Stream large files",
+    authorId: 2 ** 40 + 1,
+    involved: [101],
+    updatedAt: now - 4 * H,
+    comments: 0,
+    role: "admin",
+    pull: {
+      baseRef: "refs/heads/main",
+      draft: false,
+      reviewState: "none",
+      mergeable: "conflicting",
+      waitingOn: { kind: "author", accounts: [2 ** 40 + 1] },
+      myVerdict: null,
+      verdictsMore: false,
+      additions: 80,
+      deletions: 12,
+      changedFiles: 3,
+    },
+  },
+  {
+    repoId: 7,
+    number: 5,
+    kind: "issue",
+    state: "open",
+    title: "Quoted newlines split rows",
+    authorId: 101,
+    involved: [101],
+    updatedAt: now - 5 * H,
+    comments: 1,
+    role: "admin",
+    pull: null,
+  },
+  {
+    repoId: 7,
+    number: 3,
+    kind: "pull",
+    state: "open",
+    title: "Parse quoted fields",
+    authorId: 2 ** 40 + 1,
+    involved: [101],
+    updatedAt: now - 3 * H,
+    comments: 2,
+    role: "admin",
+    pull: {
+      baseRef: "refs/heads/main",
+      draft: false,
+      reviewState: "approved",
+      mergeable: "clean",
+      waitingOn: { kind: "merger", accounts: [101] },
+      myVerdict: { state: "approved", current: true },
+      verdictsMore: false,
+      additions: 40,
+      deletions: 3,
+      changedFiles: 2,
+    },
+  },
+  {
+    repoId: 7,
+    number: 2,
+    kind: "pull",
+    state: "merged",
+    title: "Read headers",
+    authorId: 101,
+    involved: [],
+    updatedAt: now - 30 * H,
+    comments: 0,
+    role: "admin",
+    pull: {
+      baseRef: "refs/heads/main",
+      draft: false,
+      reviewState: "none",
+      mergeable: "unknown",
+      waitingOn: { kind: "nobody", accounts: [] },
+      myVerdict: null,
+      verdictsMore: false,
+      additions: 12,
+      deletions: 0,
+      changedFiles: 1,
+    },
+  },
+];
+
+// The feed's tail, as the merged reads encode one (`c1.` and base64url).
+const FEED_TAIL = "c1.W1sxLCI5Il1d";
+const FEED_GONE = "c1.Z29uZQ";
+const feedEvent = (
+  seq: number,
+  actorId: number,
+  kind: string,
+  payload: Record<string, unknown>,
+  subject: { kind: string; id: string },
+  title: string | null,
+) => ({
+  seq,
+  at: Date.UTC(2026, 11, 14, 12, seq),
+  repoId: 7,
+  actorId,
+  kind,
+  payload,
+  subject,
+  title,
+  tenantId: 1,
+});
+// Newest first, as a page answers.
+const feedEvents = [
+  feedEvent(
+    6,
+    101,
+    "issues.comment_created",
+    { issue: 5, isPull: false },
+    { kind: "issue-comment", id: "61" },
+    null,
+  ),
+  feedEvent(
+    5,
+    101,
+    "pulls.review_submitted",
+    { pull: 3, state: "APPROVED", commitOid: "c".repeat(40) },
+    { kind: "review", id: "51" },
+    null,
+  ),
+  feedEvent(
+    4,
+    2 ** 40 + 1,
+    "pulls.opened",
+    { title: "Stream large files", draft: false, head: "stream", base: "main" },
+    { kind: "pull", id: "4" },
+    "Stream large files",
+  ),
+  feedEvent(
+    3,
+    101,
+    "issues.labeled",
+    { label: "bug" },
+    { kind: "issue", id: "5" },
+    "Quoted newlines split rows",
+  ),
+  feedEvent(
+    2,
+    2 ** 40 + 1,
+    "refs.pushed",
+    {
+      ref: "refs/heads/stream",
+      old: "0".repeat(40),
+      new: "b".repeat(40),
+      forced: null,
+      session: null,
+    },
+    { kind: "ref", id: "refs/heads/stream" },
+    null,
+  ),
+];
+
 export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    // The merged reads: atlas is the one repository the viewer reads; search matches its name.
+    if (request.method === "GET" && url.pathname === "/reads/repos")
+      return json({ repos: [atlasEntry], cursor: null });
+    if (request.method === "GET" && url.pathname === "/reads/search") {
+      const q = (url.searchParams.get("q") ?? "").toLowerCase();
+      return json({
+        repos: q !== "" && "atlas".includes(q) ? [atlasEntry] : [],
+        cursor: null,
+      });
+    }
+    if (request.method === "GET" && url.pathname === "/reads/reviews") {
+      const state = url.searchParams.get("state");
+      const kind = url.searchParams.get("kind");
+      const repoId = url.searchParams.get("repoId");
+      const words = (url.searchParams.get("q") ?? "")
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((w) => w !== "");
+      return json({
+        reviews: reviewEntries.filter(
+          (e) =>
+            (kind === null || kind === "" || e.kind === kind) &&
+            (repoId === null || repoId === "" || String(e.repoId) === repoId) &&
+            words.every((w) => e.title.toLowerCase().includes(w)) &&
+            (state === "open"
+              ? e.state === "open"
+              : state === "closed"
+                ? e.state !== "open"
+                : true),
+        ),
+        cursor: null,
+      });
+    }
+    // The merged feed: atlas's five events newest first, and a tail with nothing new since.
+    if (request.method === "GET" && url.pathname === "/reads/events") {
+      const after = url.searchParams.get("after");
+      const before = url.searchParams.get("cursor");
+      // A cursor past the feed's window.
+      if (after === FEED_GONE || before === FEED_GONE)
+        return json(
+          { type: "cursor-gone", message: "cursor is past the window" },
+          410,
+        );
+      if (after !== null && after !== "" && after !== FEED_TAIL)
+        return json(
+          { type: "contract", message: "cursor is not one this read gave" },
+          400,
+        );
+      return json({
+        events: after === null || after === "" ? feedEvents : [],
+        cursor: null,
+        tail: FEED_TAIL,
+        // One owner's feed past the reads' 16 sources.
+        ...(after === null || after === "" ? { omitted: 1 } : {}),
+      });
+    }
     const action = /^\/code\/([a-z]+)$/.exec(url.pathname)?.[1];
     if (request.method !== "POST" || action === undefined)
       return json({ message: "Not Found" }, 404);
@@ -373,7 +627,7 @@ const issue = (
   assignees: o.assignees ?? [],
   milestone: null,
   comments: o.comments ?? 0,
-  reactions: { total: 0, counts: {} },
+  reactions: { total: 0, counts: NO_REACTIONS },
   createdAt: (o.at ?? now) - 24 * H,
   updatedAt: o.at ?? now,
   closedAt: o.closedAt ?? null,
@@ -431,6 +685,7 @@ const pull = (
   changedFiles: 1,
   reviewComments: 0,
   sessions: null,
+  sessionsTotal: null,
 });
 const pulls = [
   pull(3, "Quote-aware CSV parsing", BUILDER, {
@@ -459,7 +714,7 @@ const issues = [
   issue(5, "Empty input crashes parse()", ADA, {
     labels: [BUG],
     assignees: [BUILDER],
-    comments: 2,
+    comments: 1,
     at: now - 2 * H,
   }),
   issue(4, "Header row detection", BUILDER, {
@@ -476,6 +731,20 @@ const milestones = [
     description: null,
     dueOn: null,
     state: "open",
+    creator: { accountId: ADA, ownerId: null },
+    openIssues: 1,
+    closedIssues: 0,
+    createdAt: now - 72 * H,
+    updatedAt: now - 72 * H,
+    closedAt: null,
+  },
+  {
+    repoId: 7,
+    number: 2,
+    title: "v0.9",
+    description: null,
+    dueOn: null,
+    state: "closed",
     creator: { accountId: ADA, ownerId: null },
     openIssues: 1,
     closedIssues: 0,
@@ -535,6 +804,173 @@ function emptyRepo(request: Request): Response {
   return json({ items: [], next: null });
 }
 
+// atlas's CI, in repo's shapes (plat-actors' ci-runs): one workflow, two runs (builder-1's #4,
+// failed in test; ada's #5, waiting for a runner), #4's two jobs, and a check run (30) that isn't
+// a job's.
+const CI_HEAD = "c".repeat(40);
+const ciAgent = { accountId: BUILDER, ownerId: ADA };
+const ciAda = { accountId: ADA, ownerId: null };
+const ciWorkflow = {
+  repoId: 7,
+  workflowId: 1,
+  path: ".githost/workflows/ci.yml",
+  name: "CI",
+  state: "active",
+  createdAt: now - 72 * H,
+  updatedAt: now - 72 * H,
+};
+const ciRun = (runId: number, over: Record<string, unknown>) => ({
+  repoId: 7,
+  runId,
+  version: "1",
+  workflowId: 1,
+  workflowPath: ciWorkflow.path,
+  workflowName: "CI",
+  runNumber: runId - 7,
+  attempt: 1,
+  title: "Parse quoted fields",
+  event: "push",
+  headOid: CI_HEAD,
+  headBranch: "main",
+  actor: ciAgent,
+  triggeringActor: ciAgent,
+  status: "completed",
+  conclusion: "failure",
+  suiteId: runId,
+  cancelRequested: false,
+  approved: null,
+  dispatch: null,
+  pulls: [],
+  createdAt: now - 4 * H,
+  updatedAt: now - 4 * H + 90_000,
+  startedAt: now - 4 * H,
+  ...over,
+});
+const ciRuns = [
+  ciRun(12, {
+    title: "Read headers",
+    actor: ciAda,
+    triggeringActor: ciAda,
+    status: "queued",
+    conclusion: null,
+    dispatch: { state: "pending", tries: 2, nextAt: null, error: "no runner" },
+    createdAt: now - H,
+    updatedAt: now - H,
+    startedAt: now - H,
+  }),
+  ciRun(11, {}),
+];
+const ciCheck = (
+  checkId: number,
+  over: Record<string, unknown>,
+): Record<string, unknown> => ({
+  repoId: 7,
+  checkId,
+  version: "1",
+  kind: "job",
+  runId: 11,
+  attempt: 1,
+  suiteId: 11,
+  key: null,
+  needs: [],
+  headOid: CI_HEAD,
+  headBranch: "main",
+  name: "",
+  status: "completed",
+  conclusion: "success",
+  steps: [],
+  startedAt: now - 4 * H,
+  completedAt: now - 4 * H + 40_000,
+  creator: ciAgent,
+  detailsUrl: null,
+  externalId: null,
+  output: {
+    title: null,
+    summary: null,
+    text: null,
+    annotations: 0,
+    annotationsDropped: 0,
+  },
+  log: "stored",
+  logExpiresAt: null,
+  workflowName: "CI",
+  runEvent: "push",
+  summaryBytes: null,
+  createdAt: now - 4 * H,
+  updatedAt: now - 4 * H,
+  ...over,
+});
+const step = (number: number, name: string, conclusion: string) => ({
+  number,
+  name,
+  status: "completed",
+  conclusion,
+  startedAt: now - 4 * H,
+  completedAt: now - 4 * H + 10_000,
+});
+const ciJobs = [
+  ciCheck(21, {
+    key: "build",
+    name: "build",
+    steps: [step(1, "Check out", "success"), step(2, "Build", "success")],
+  }),
+  ciCheck(22, {
+    key: "test",
+    name: "test",
+    needs: ["build"],
+    conclusion: "failure",
+    steps: [step(1, "Check out", "success"), step(2, "Run tests", "failure")],
+  }),
+];
+
+/** repo's CI routes for atlas, or undefined for a path that isn't one. */
+function ciAnswer(url: URL): Response | undefined {
+  const p = url.pathname;
+  if (p === "/ci/workflows") return json({ items: [ciWorkflow], next: null });
+  if (p === "/ci/runs" || p === "/ci/workflows/1/runs") {
+    const status = url.searchParams.get("status");
+    const branch = url.searchParams.get("branch");
+    return json({
+      items: ciRuns.filter(
+        (r) =>
+          (status === null || r.status === status || r.conclusion === status) &&
+          (branch === null || r.headBranch === branch),
+      ),
+      next: null,
+    });
+  }
+  const run = /^\/ci\/runs\/(\d+)(\/jobs)?$/.exec(p);
+  if (run !== null) {
+    const r = ciRuns.find((x) => x.runId === Number(run[1]));
+    if (r === undefined)
+      return json({ type: "not-found", message: "Not Found" }, 404);
+    return run[2] === undefined
+      ? json(r)
+      : json({
+          // An attempt the run never had has no jobs.
+          items:
+            r.runId === 11 &&
+            Number(url.searchParams.get("attempt") ?? r.attempt) <= r.attempt
+              ? ciJobs
+              : [],
+          next: null,
+        });
+  }
+  const job = /^\/ci\/(jobs|checks)\/(\d+)$/.exec(p);
+  if (job !== null) {
+    const id = Number(job[2]);
+    const found =
+      ciJobs.find((j) => j.checkId === id) ??
+      (job[1] === "checks" && id === 30
+        ? ciCheck(30, { kind: "check", runId: null, name: "lint" })
+        : undefined);
+    return found === undefined
+      ? json({ type: "not-found", message: "Not Found" }, 404)
+      : json(found);
+  }
+  return undefined;
+}
+
 /** The repository's object: its view and its refs, to a caller with a seal. */
 export class RepoDomain {
   /** Which repository this object is: `r7` is atlas, `r8` empty-repo (no refs, no collab). */
@@ -547,6 +983,10 @@ export class RepoDomain {
     if (request.headers.get("authorization") === null)
       return json({ type: "not-found", message: "Not Found" }, 404);
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/ci/")) {
+      const ci = ciAnswer(url);
+      if (ci !== undefined) return ci;
+    }
     if (url.pathname === "/")
       return json({
         repo: {
@@ -582,6 +1022,28 @@ export class RepoDomain {
         protectedRefs: ["refs/heads/main"],
         openPulls: 2,
       });
+    // #4's merge box: it conflicts in two of 102 paths kept and counted.
+    if (request.method === "GET" && url.pathname === "/pulls/4/merge") {
+      const method = (state: string) => ({
+        state,
+        reason: null,
+        conflicts: ["src/read.ts", "src/stream.ts"],
+        conflictCount: 102,
+      });
+      return json({
+        gate: {
+          methods: {
+            merge: method("conflict"),
+            squash: method("conflict"),
+            rebase: method("conflict"),
+          },
+        },
+        allowed: ["merge", "squash", "rebase"],
+        autoMerge: null,
+        canMerge: false,
+        canAutoMerge: false,
+      });
+    }
     // The pull requests a commit landed in: a1… merged as #3.
     const landed = /^\/commits\/([0-9a-f]{40})\/pulls$/.exec(url.pathname)?.[1];
     if (landed !== undefined)
@@ -617,9 +1079,112 @@ export class RepoDomain {
           : [],
       });
     }
+    // An issue's page read: issue 5 with one comment and a label event; a pull's number says isPull.
+    const paged = /^\/issues\/(\d+)\/page$/.exec(url.pathname)?.[1];
+    if (paged !== undefined) {
+      const it =
+        issues.find((i) => i.number === Number(paged)) ??
+        pulls.find((p) => p.number === Number(paged))?.issue;
+      if (it === undefined)
+        return json({ type: "not-found", message: "Not Found" }, 404);
+      const yes = { allowed: true, reason: null, hint: null };
+      const items = [
+        {
+          kind: "event",
+          event: {
+            eventId: 1,
+            issue: it.number,
+            actor: { accountId: ADA, ownerId: null },
+            at: now - 3 * H,
+            data: { event: "labeled", label: { name: "bug", color: "d73a4a" } },
+            source: null,
+          },
+        },
+        {
+          kind: "event",
+          event: {
+            eventId: 2,
+            issue: it.number,
+            actor: { accountId: ADA, ownerId: null },
+            at: now - 2.5 * H,
+            data: { event: "assigned", assignee: BUILDER },
+            source: null,
+          },
+        },
+        {
+          kind: "comment",
+          comment: {
+            repoId: 7,
+            commentId: 51,
+            issue: it.number,
+            author: { accountId: BUILDER, ownerId: ADA },
+            body: "On it: an empty file is zero rows, not an error.",
+            version: "1",
+            authorRelation: "MEMBER",
+            reactions: { total: 0, counts: NO_REACTIONS },
+            createdAt: now - 2 * H,
+            updatedAt: null,
+          },
+        },
+      ];
+      return json({
+        issue: it,
+        viewer: {
+          account: ADA,
+          role: "admin",
+          can: {
+            comment: yes,
+            edit: yes,
+            close: yes,
+            triage: yes,
+            lock: yes,
+            react: yes,
+          },
+          reactions: [],
+        },
+        timeline: {
+          total: items.length,
+          head: items,
+          headNext: null,
+          middle: null,
+          tailFrom: items.length,
+          tail: [],
+        },
+        labels: { items: [BUG, DOCS], total: 2 },
+        milestones: { items: milestones, total: 1 },
+      });
+    }
+    // An issue opened: 201 as #6.
+    if (request.method === "POST" && url.pathname === "/issues")
+      return json(issue(6, "opened", ADA), 201);
+    // A comment posted: 201 with the comment's id.
+    if (
+      request.method === "POST" &&
+      /^\/issues\/\d+\/comments$/.test(url.pathname)
+    )
+      return json(
+        {
+          repoId: 7,
+          commentId: 52,
+          body: "",
+          reactions: { total: 0, counts: NO_REACTIONS },
+        },
+        201,
+      );
     if (url.pathname === "/issues") {
       // Filtered by label and assignee as repo filters them; the rest of the query is ignored here.
       const lbl = url.searchParams.get("labels");
+      // A crowd: 60 issues naming 121 people, past the directory's 100 a lookup.
+      if (lbl === "crowd")
+        return listed(
+          Array.from({ length: 60 }, (_, i) =>
+            issue(100 + i, `Crowd ${i}`, 1000 + i, {
+              assignees: [2000 + i, ADA],
+            }),
+          ),
+          (i) => i.state,
+          url.searchParams.get("state"),
+        );
       const who = url.searchParams.get("assignee");
       const shown = issues.filter(
         (i) =>
@@ -631,8 +1196,21 @@ export class RepoDomain {
     }
     if (url.pathname === "/labels")
       return json({ items: [BUG, DOCS], next: null });
-    if (url.pathname === "/milestones")
-      return json({ items: milestones, next: null });
+    if (url.pathname === "/milestones") {
+      // Searched, repo reads open ones only (a Picker); listed, those of the state asked for.
+      const q = url.searchParams.get("q");
+      if (q !== null) {
+        const items = milestones.filter(
+          (m) => m.state === "open" && m.title.includes(q),
+        );
+        return json({ items, total: items.length });
+      }
+      const state = url.searchParams.get("state") ?? "open";
+      return json({
+        items: milestones.filter((m) => state === "all" || m.state === state),
+        next: null,
+      });
+    }
     if (url.pathname === "/pulls")
       return listed(pulls, (p) => p.issue.state, url.searchParams.get("state"));
     if (url.pathname === "/refs") {
@@ -652,10 +1230,124 @@ export class RepoDomain {
   }
 }
 
-/** The rest of repo's objects web binds: none is read by a page the stand-in serves. */
+/** An agent of the acceptance org (directory id, past AGENT_IDS): acceptance/scout. */
+const SCOUT = 2 ** 40 + 2;
+
+/** A Tenant's answers by its object's name: t1, the acceptance org; t101, ada's home. */
+const TENANTS: Record<
+  string,
+  (method: string, url: URL, body: unknown) => Response | undefined
+> = {
+  t1: (method, url, body) => {
+    // ada owns the org; grace and the agent scout are members; hopper's invitation is pending.
+    const members = [
+      { accountId: 101, role: "owner", state: "active" },
+      { accountId: 102, role: "member", state: "active" },
+      { accountId: 103, role: "member", state: "pending" },
+      { accountId: SCOUT, role: "member", state: "active" },
+    ];
+    if (method === "POST" && url.pathname === "/reach/members/which") {
+      const ids: unknown[] =
+        typeof body === "object" &&
+        body !== null &&
+        "ids" in body &&
+        Array.isArray(body.ids)
+          ? body.ids
+          : [];
+      const active = members.filter((m) => m.state === "active");
+      return json({
+        members: active
+          .filter((m) => ids.includes(m.accountId))
+          .map((m) => m.accountId),
+        owners: active
+          .filter((m) => m.role === "owner" && ids.includes(m.accountId))
+          .map((m) => m.accountId),
+      });
+    }
+    if (method === "GET" && url.pathname === "/reach/members") {
+      const after = Number(url.searchParams.get("after") ?? "0");
+      const page = members.filter((m) => m.accountId > after);
+      return json({ members: page, next: null, total: 3 });
+    }
+    if (method === "GET" && url.pathname === "/reach/teams")
+      return json({
+        teams: [
+          { teamId: 1, slug: "core", name: "Core", members: 2 },
+          { teamId: 2, slug: "reviewers", name: "Reviewers", members: 1 },
+        ],
+        next: null,
+        total: 2,
+      });
+    if (method === "GET" && url.pathname === "/")
+      return json({ tenantId: 1, kind: "Organization", base: "read" });
+    if (method === "GET" && url.pathname === "/directory/repos") {
+      // One page: any cursor is one this Tenant never gave.
+      if (
+        url.searchParams.get("ownerId") !== "1" ||
+        (url.searchParams.get("cursor") ?? "") !== ""
+      )
+        return json({ type: "contract", message: "cursor" }, 400);
+      return json({
+        repos: [
+          atlasEntry,
+          {
+            ...atlasEntry,
+            repoId: 8,
+            name: "empty-repo",
+            description: null,
+            visibility: "public",
+            pushedAt: null,
+          },
+        ],
+        next: null,
+        count: { n: 2, of: "all" },
+      });
+    }
+    return undefined;
+  },
+  t101: (method, url) => {
+    if (method === "GET" && url.pathname === "/views/sources")
+      return json({
+        sources: [{ sourceId: 1, sig: null, epoch: 0, role: "owner" }],
+      });
+    return undefined;
+  },
+};
+
+/**
+ * A Tenant (TENANTS, by the name it's addressed by). A caller with no seal is refused, as a
+ * Tenant refuses a stranger its membership.
+ */
 export class TenantDomain {
-  fetch(): Response {
-    return json({ type: "not-found", message: "Not Found" }, 404);
+  readonly name: string;
+  constructor(state: { id: { name?: string } }) {
+    this.name = state.id.name ?? "";
+  }
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    // A stranger lists an owner's public repositories, and nothing else.
+    if (request.headers.get("authorization") === null) {
+      if (this.name === "t1" && url.pathname === "/directory/repos")
+        return json({
+          repos: [
+            {
+              ...atlasEntry,
+              repoId: 8,
+              name: "empty-repo",
+              description: null,
+              visibility: "public",
+              pushedAt: null,
+            },
+          ],
+          next: null,
+          count: { n: 1, of: "public" },
+        });
+      return json({ type: "not-found", message: "Not Found" }, 404);
+    }
+    const body: unknown =
+      request.method === "POST" ? await request.json() : null;
+    const answer = TENANTS[this.name]?.(request.method, url, body);
+    return answer ?? json({ type: "not-found", message: "Not Found" }, 404);
   }
 }
 /**
@@ -782,6 +1474,45 @@ export class InboxDomain {
         until: null,
       });
     if (path.startsWith("/marks/")) return json({ previous: null });
+    // The decisions asked of ada: a decision file, and a merge the Decisions aspect holds for her.
+    if (request.method === "GET" && path === "/decisions")
+      return json({
+        decisions: [
+          {
+            repoId: 7,
+            path: "decisions/csv-dialect.md",
+            v: 2,
+            open: true,
+            askedAt: now - 5 * 60 * 60 * 1000,
+            card: {
+              kind: "file",
+              title: "Which CSV dialect do we parse?",
+              project: "parser",
+              options: ["RFC 4180", "Excel"],
+              recommend: "RFC 4180",
+              askedBy: { accountId: null, name: "Grace Hopper" },
+              updatedAt: now - 4 * 60 * 60 * 1000,
+            },
+          },
+          {
+            repoId: 7,
+            path: "decision/41",
+            v: 1,
+            open: true,
+            askedAt: now - 60 * 60 * 1000,
+            card: {
+              kind: "merge",
+              title: "Merge Parse quoted fields",
+              question: "Merge it into main?",
+              subject: { kind: "pull", number: 3 },
+              askedBy: { accountId: 2 ** 40 + 1, name: null },
+              handedBy: null,
+              updatedAt: now - 60 * 60 * 1000,
+            },
+          },
+        ],
+        total: 2,
+      });
     if (path === "/messages") return json({ messageId: "m2" });
     if (
       request.method === "POST" &&
@@ -791,4 +1522,78 @@ export class InboxDomain {
     return json({ type: "not-found", message: "Not Found" }, 404);
   }
 }
-export class RunnerQueueDomain extends TenantDomain {}
+/**
+ * A runner's queue: r1 is ada's laptop, r2 the acceptance org's rack. Its view: when it last
+ * reported, its free disk, scout's running session, its folder and two jobs, the older failed.
+ */
+export class RunnerQueueDomain {
+  readonly name: string;
+  constructor(state: { id: { name?: string } }) {
+    this.name = state.id.name ?? "";
+  }
+  fetch(request: Request): Response {
+    const url = new URL(request.url);
+    if (request.headers.get("authorization") === null)
+      return json({ type: "not-found", message: "Not Found" }, 404);
+    const own =
+      this.name === "rr1"
+        ? { runnerId: "r1", ownerId: 101, ownerType: "User", name: "laptop" }
+        : this.name === "rr2"
+          ? {
+              runnerId: "r2",
+              ownerId: 1,
+              ownerType: "Organization",
+              name: "rack",
+            }
+          : null;
+    if (own === null || request.method !== "GET" || url.pathname !== "/")
+      return json({ type: "not-found", message: "Not Found" }, 404);
+    return json({
+      runner: {
+        ...own,
+        kind: "local",
+        capacity: 4,
+        createdAt: now - 900 * H,
+        revokedAt: null,
+        seenAt: now - H,
+        diskFree: 120e9,
+      },
+      sessions: [
+        {
+          id: "s1",
+          agentId: SCOUT,
+          state: "running",
+          nativeId: null,
+          since: now - 2 * H,
+          why: null,
+        },
+      ],
+      folders: [{ agent: "acceptance/scout", bytes: 3 * 2 ** 20, at: now - H }],
+      jobs: [
+        {
+          id: "j2",
+          kind: "start",
+          agentId: SCOUT,
+          session: "s1",
+          state: "done",
+          tries: 1,
+          createdAt: now - 2 * H,
+          doneAt: now - 2 * H,
+          result: { ok: true },
+        },
+        {
+          id: "j1",
+          kind: "start",
+          agentId: SCOUT,
+          session: "s0",
+          state: "done",
+          tries: 2,
+          createdAt: now - 5 * H,
+          doneAt: now - 5 * H,
+          result: { ok: false, error: "claude: not logged in on this machine" },
+        },
+      ],
+      jobsPrunedBefore: null,
+    });
+  }
+}

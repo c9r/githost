@@ -36,7 +36,7 @@ const info = {
         },
       },
     ],
-    billing: false,
+    billing: true,
   },
   match: ["name", "join", "providers", "claimOpen", "plans", "billing"],
 } satisfies Fixture<null, Service.SignInInfo>;
@@ -207,9 +207,9 @@ const createOrg = {
   path: "/service/accounts",
   account: null,
   caller: { kind: "service", iss: "web", purpose: "create", for: "person" },
-  body: { login: "octo-org", type: "Organization", name: "Octo" },
+  body: { login: "octo-labs", type: "Organization", name: "Octo Labs" },
   status: 201,
-  answer: { accountId: 105, login: "octo-org" },
+  answer: { accountId: 105, login: "octo-labs" },
   match: ["login"],
 } satisfies Fixture<Service.AccountCreateBody, Service.AccountCreated>;
 

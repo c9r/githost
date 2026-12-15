@@ -18,6 +18,8 @@ import * as StoredSql from "../stored/stored-sql.ts";
 import type * as Events from "../events/events.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
+import { MENTIONS_MAX } from "../issues/issues-parse.ts";
+import * as IssuesReach from "../issues/issues-reach.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Repo from "../repo/repo.ts";
@@ -493,7 +495,10 @@ interface HeadMove {
   readonly base: Repo.Oid;
   /** The head was rewritten, not fast-forwarded. */
   readonly forced: boolean;
-  /** The files the push changed, from the engine's bounded diff summary: their comments go stale. */
+  /**
+   * Files whose comments go stale now. A push passes none: it can't read the engine in its
+   * transaction, so pulls/outdate reads the pushed paths after it (PullsActor).
+   */
   readonly changedPaths: readonly string[];
   /** The base's protection keeps approvals across pushes (dismiss_stale_reviews off). */
   readonly keepApprovals: boolean;
@@ -723,6 +728,16 @@ function requestReviewers(
       ...change.accounts.map((a) => each("account", a)),
       ...change.teams.map((t) => each("team", t)),
     ];
+    // Refused whole (the transaction rolls back) past the pull's cap, so its reads stay bounded.
+    if (
+      change.mode === "add" &&
+      PullsSql.countReviewers(sql, change.number) > Pulls.MAX_REQUESTED
+    )
+      invalid(
+        "a pull request requests at most " +
+          String(Pulls.MAX_REQUESTED) +
+          " reviewers and teams",
+      );
     if (results.includes(true)) {
       keep(
         access,
@@ -826,6 +841,43 @@ function decide(access: Repo.ContextAccess, number: number): void {
     PullsSql.update(access.context.sql, { number, decision });
 }
 
+/**
+ * Whom one review tells: each account once, at most MENTIONS_MAX across the whole review (so one
+ * request's fan-out is bounded), each at the strongest reach any of its texts asked for it.
+ */
+interface ReviewTell {
+  readonly seen: Set<Repo.AccountId>;
+  readonly choices: ReadonlyMap<Repo.AccountId, Issues.ReachChoice>;
+}
+
+function reviewTell(
+  texts: readonly {
+    readonly mentions?: readonly Repo.AccountId[] | undefined;
+    readonly reach?: Issues.ReachChoices | undefined;
+  }[],
+): ReviewTell {
+  const choices = new Map<Repo.AccountId, Issues.ReachChoice>();
+  for (const t of texts)
+    for (const [id, c] of t.reach ?? [])
+      if (c === "now" || !choices.has(id)) choices.set(id, c);
+  return { seen: new Set(), choices };
+}
+
+/** A text's mentions not yet told by its review, while the review has room. */
+function newlyTold(
+  tell: ReviewTell,
+  mentions: readonly Repo.AccountId[],
+): Repo.AccountId[] {
+  const out: Repo.AccountId[] = [];
+  for (const m of mentions) {
+    if (tell.seen.size >= MENTIONS_MAX) break;
+    if (tell.seen.has(m)) continue;
+    tell.seen.add(m);
+    out.push(m);
+  }
+  return out;
+}
+
 /** Write line comments for a review (submitted at once, or a pending one's), keeping given ids. */
 function writeComments(
   access: Repo.ContextAccess,
@@ -837,10 +889,13 @@ function writeComments(
   comments: readonly Pulls.ReviewCommentCreate[],
   ids: readonly number[],
   now: number,
+  /** Whom this review tells (reviewTell): each account once. */
+  tell: ReviewTell = reviewTell(comments),
 ): void {
   const { sql } = access.context;
   comments.forEach((c, i) => {
     const inReplyTo = c.inReplyTo ?? null;
+    let at = c;
     if (inReplyTo !== null) {
       const parent = PullsSql.selectReviewCommentRow(sql, inReplyTo);
       if (
@@ -849,8 +904,32 @@ function writeComments(
         parent.deletedAt !== null
       )
         invalid("in_reply_to names no comment on this pull request");
+      // A reply sits where the comment it answers does, as GitHub's does: a path or line given
+      // with it is ignored.
+      at = {
+        ...c,
+        path: parent.path,
+        line: parent.line ?? parent.originalLine,
+        side: parent.side === "LEFT" ? "LEFT" : "RIGHT",
+        startLine: parent.startLine ?? undefined,
+        startSide:
+          parent.startSide === null
+            ? undefined
+            : parent.startSide === "LEFT"
+              ? "LEFT"
+              : "RIGHT",
+        diffHunk: parent.diffHunk,
+      };
     }
     const commentId = ids[i] ?? PullsSql.nextId(sql, "review-comment");
+    const mentions = newlyTold(tell, c.mentions ?? []);
+    IssuesSql.insertMentions(sql, number, mentions);
+    // Judged against what it names; `now` stands only from someone who can write here.
+    const reach = IssuesReach.judgeReach(
+      mentions,
+      tell.choices,
+      IssuesOps.atLeast(acting, "write"),
+    );
     PullsSql.insertReviewComment(sql, {
       commentId,
       number,
@@ -858,23 +937,33 @@ function writeComments(
       author: acting.actor,
       authorRelation: acting.relation,
       body: IssuesOps.checkBody(c.body),
-      path: c.path,
-      line: c.line,
-      side: c.side ?? "RIGHT",
-      startLine: c.startLine ?? null,
-      startSide: c.startSide ?? null,
+      path: at.path,
+      line: at.line,
+      side: at.side ?? "RIGHT",
+      startLine: at.startLine ?? null,
+      startSide: at.startSide ?? null,
       commitOid,
-      diffHunk: c.diffHunk ?? "",
+      diffHunk: at.diffHunk ?? "",
       inReplyTo,
       at: now,
+      reach: IssuesReach.storedReach(reach),
     });
+    const told = IssuesReach.payloadReach(reach);
     IssuesOps.emit(
       access,
       acting,
       "pulls.review_comment_created",
       { kind: "review-comment", id: String(commentId) },
-      { pull: number, path: c.path, line: c.line, inReplyTo },
+      {
+        pull: number,
+        path: at.path,
+        line: at.line,
+        inReplyTo,
+        // How each mentioned agent hears it, for notify: {"<account id>": "now" | "send"}.
+        ...(told === undefined ? {} : { reach: told }),
+      },
       now,
+      mentions,
     );
   });
 }
@@ -889,10 +978,25 @@ function settleReview(
   body: string,
   commitOid: Repo.Oid,
   teams: readonly number[],
+  /** Whom its summary mentions, and how the agents among them hear it, as asked. */
+  asked: {
+    readonly mentions: readonly Repo.AccountId[];
+    readonly reach: Issues.ReachChoices;
+    /** Whom its review tells, its comments' told already (reviewTell). */
+    readonly tell?: ReviewTell;
+  },
   now: number,
   delegatedBy: readonly Repo.AccountId[] = [],
 ): void {
   const { sql } = access.context;
+  const tell = asked.tell ?? reviewTell([asked]);
+  const mentions = newlyTold(tell, asked.mentions);
+  IssuesSql.insertMentions(sql, row.number, mentions);
+  const reach = IssuesReach.judgeReach(
+    mentions,
+    tell.choices,
+    IssuesOps.atLeast(acting, "write"),
+  );
   PullsSql.insertReview(sql, {
     reviewId,
     number: row.number,
@@ -907,10 +1011,12 @@ function settleReview(
     chain: acting.chain ?? [],
     delegatedBy,
     at: now,
+    reach: IssuesReach.storedReach(reach),
   });
   // Reviewing answers the request, as on GitHub.
   PullsSql.deleteReviewer(sql, row.number, "account", acting.actor.accountId);
   decide(access, row.number);
+  const told = IssuesReach.payloadReach(reach);
   // The review's place in the timeline: the page reads the review itself by this id.
   IssuesSql.insertEvent(
     sql,
@@ -924,8 +1030,14 @@ function settleReview(
     acting,
     "pulls.review_submitted",
     { kind: "review", id: String(reviewId) },
-    { pull: row.number, state, commitOid },
+    {
+      pull: row.number,
+      state,
+      commitOid,
+      ...(told === undefined ? {} : { reach: told }),
+    },
     now,
+    mentions,
   );
   touch(access, row.number, now);
   refreshWaiting(access, row.number);
@@ -969,6 +1081,16 @@ function submitReview(
         "you have a pending review on this pull request: submit or discard it first",
       );
     if (create.event === undefined) {
+      if (
+        (create.mentions ?? []).length > 0 ||
+        (create.reach?.size ?? 0) > 0 ||
+        comments.some(
+          (c) => (c.mentions ?? []).length > 0 || (c.reach?.size ?? 0) > 0,
+        )
+      )
+        invalid(
+          "a pending review's mentions and reach are given when it's submitted",
+        );
       const reviewId = PullsSql.insertPendingReview(
         sql,
         number,
@@ -989,6 +1111,10 @@ function submitReview(
         "a review that comments or requests changes needs a body or comments",
       );
     const reviewId = PullsSql.nextId(sql, "review");
+    const tell = reviewTell([
+      ...comments,
+      { mentions: create.mentions, reach: create.reach },
+    ]);
     writeComments(
       access,
       acting,
@@ -998,6 +1124,7 @@ function submitReview(
       comments,
       [],
       now,
+      tell,
     );
     settleReview(
       access,
@@ -1008,6 +1135,11 @@ function submitReview(
       body,
       commitOid,
       create.teams ?? [],
+      {
+        mentions: create.mentions ?? [],
+        reach: create.reach ?? new Map(),
+        tell,
+      },
       now,
       delegatedBy,
     );
@@ -1083,6 +1215,10 @@ function addPendingComment(
   comment: Pulls.ReviewCommentCreate,
   now: number,
 ): void {
+  if ((comment.mentions ?? []).length > 0 || (comment.reach?.size ?? 0) > 0)
+    invalid(
+      "a pending review's mentions and reach are given when it's submitted",
+    );
   const { context } = access;
   context.storage.transactionSync(() => {
     const p =
@@ -1111,6 +1247,52 @@ function addPendingComment(
   });
 }
 
+/**
+ * PATCH or DELETE /pulls/:n/reviews/pending/comments/:id: change a draft comment's body, or remove
+ * it (body null). The caller's own pending review only; 404 for a comment that isn't in it.
+ */
+function changePendingComment(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  number: number,
+  commentId: number,
+  text: {
+    readonly body: string;
+    readonly mentions: readonly Repo.AccountId[];
+    readonly reach: Issues.ReachChoices;
+  } | null,
+  now: number,
+): void {
+  // As adding a draft: whom the review tells is asked once, when it's submitted.
+  if (text !== null && (text.mentions.length > 0 || text.reach.size > 0))
+    invalid(
+      "a pending review's mentions and reach are given when it's submitted",
+    );
+  const body = text === null ? null : text.body;
+  const { context } = access;
+  context.storage.transactionSync(() => {
+    const p =
+      PullsSql.selectPendingReview(
+        context.sql,
+        number,
+        acting.actor.accountId,
+      ) ?? notFound("you have no pending review on this pull request");
+    const found =
+      body === null
+        ? PullsSql.deletePendingComment(context.sql, p.reviewId, commentId)
+        : PullsSql.updatePendingComment(
+            context.sql,
+            p.reviewId,
+            commentId,
+            body,
+            now,
+          );
+    if (!found)
+      notFound("no comment " + String(commentId) + " in your pending review");
+    PullsSql.updatePendingBody(context.sql, p.reviewId, p.body, now);
+  });
+}
+
 /** POST /pulls/:n/reviews/:id/events: submit the caller's pending review; ids are kept. */
 function submitPending(
   access: Repo.ContextAccess,
@@ -1119,6 +1301,11 @@ function submitPending(
   event: Pulls.ReviewVerdict,
   body: string | undefined,
   clock: number,
+  /** Whom the review mentions and how they hear it: asked at submit, for the whole review. */
+  asked: {
+    readonly mentions: readonly Repo.AccountId[];
+    readonly reach: Issues.ReachChoices;
+  } = { mentions: [], reach: new Map() },
 ): Pulls.ReviewVal {
   const { context } = access;
   return context.storage.transactionSync(() => {
@@ -1159,6 +1346,7 @@ function submitPending(
       text,
       p.commitOid,
       [],
+      asked,
       now,
     );
     return mustReview(access, number, p.reviewId);
@@ -1535,6 +1723,7 @@ function threads(
     after,
     limit,
     THREAD_COMMENTS,
+    Pulls.MAX_THREAD_BYTES,
   );
 }
 
@@ -1819,7 +2008,9 @@ function restoreVersion(
         const want = (key: string): number[] => {
           const v = fieldOf(prior, key);
           return Array.isArray(v)
-            ? v.filter((x): x is number => typeof x === "number")
+            ? v
+                .filter((x): x is number => typeof x === "number")
+                .slice(0, Pulls.MAX_REQUESTED)
             : [];
         };
         for (const a of before.accounts)
@@ -2009,7 +2200,7 @@ function withDrafts(
     middle:
       timeline.middle === null
         ? null
-        : { from: timeline.middle.from, items: fill(timeline.middle.items) },
+        : { ...timeline.middle, items: fill(timeline.middle.items) },
     tail: fill(timeline.tail),
   };
 }
@@ -2082,6 +2273,7 @@ function readPullPage(
       0,
       Pulls.PAGE_THREADS,
       Pulls.PAGE_THREAD_COMMENTS,
+      Pulls.MAX_THREAD_BYTES,
     ),
     pending: own ?? null,
     labels: page.labels,
@@ -2120,6 +2312,7 @@ export {
   submitReview,
   pendingReview,
   addPendingComment,
+  changePendingComment,
   submitPending,
   discardPending,
   editReview,

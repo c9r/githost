@@ -4,8 +4,10 @@
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
+import { capPerms, type JobPerms } from "@githost/lib/claims";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
+import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import * as CiSql from "./ci-sql.ts";
 
 /** The most index entries one runs page walks when it filters by more than one key. */
@@ -183,7 +185,7 @@ function fromRunRow(repoId: number, r: RunRow): Ci.RunVal {
             by: { accountId: r.approvedById, ownerId: r.approvedByOwnerId },
             at: r.approvedAt,
           },
-    // Dispatch joins with ci_dispatches in its own migration.
+    // A single run's read fills it (selectRun); a list leaves it out.
     dispatch: null,
     pulls: numbers(r.pulls),
     createdAt: r.createdAt,
@@ -267,7 +269,21 @@ function selectRun(
       runId,
     )
     .toArray()[0];
-  return row === undefined ? undefined : fromRunRow(repoId, row);
+  if (row === undefined) return undefined;
+  const run = fromRunRow(repoId, row);
+  // A re-run that hasn't started: waiting for a runner, or refused (the payer's CI minutes).
+  const waiting = CiDispatchSql.rerunWaiting(sql, runId);
+  return waiting === undefined || waiting.state === "cancelled"
+    ? run
+    : {
+        ...run,
+        dispatch: {
+          state: waiting.state,
+          tries: waiting.tries,
+          nextAt: waiting.nextAt,
+          error: waiting.error,
+        },
+      };
 }
 
 /** GET /ci/runs' filters, each optional. `status` is a status or a conclusion, as GitHub's. */
@@ -413,7 +429,138 @@ function selectJob(
   return found?.kind === "job" ? found : undefined;
 }
 
-export type { WorkflowInsert, RunInsert, RunFilter };
+/** What a runner's report sets on a job: its state, its steps, and when it started and ended. */
+interface JobUpdate {
+  readonly status: Ci.Status;
+  readonly conclusion: Ci.Conclusion | null;
+  readonly steps: readonly Ci.Step[];
+  readonly startedAt: number | null;
+  readonly completedAt: number | null;
+}
+
+/** A job's report, with its rank at its head kept, as CiSql.updateCheck keeps a check run's. */
+function updateJob(
+  sql: SqlStorage,
+  repoId: number,
+  before: Ci.CheckVal,
+  u: JobUpdate,
+  now: number,
+): Ci.CheckVal {
+  sql.exec(
+    "UPDATE ci_checks SET status = ?, conclusion = ?, steps = ?, started_at = ?, completed_at = ?, " +
+      "version = version + 1, updated_at = ? WHERE check_id = ? AND kind = 'job'",
+    u.status,
+    u.conclusion,
+    JSON.stringify(u.steps),
+    u.startedAt,
+    u.completedAt,
+    now,
+    before.checkId,
+  );
+  sql.exec(
+    "UPDATE ci_check_latest SET rank = ? WHERE head_oid = ? AND name = ? AND check_id = ?",
+    CiSql.checkRank(u.status, u.conclusion),
+    before.headOid,
+    before.name,
+    before.checkId,
+  );
+  const after = CiSql.selectCheck(sql, repoId, before.checkId);
+  if (after === undefined) throw new Error("job missing after update");
+  return after;
+}
+
+/** A job's claims permissions as registered, null for the default. */
+function selectJobPerms(sql: SqlStorage, jobId: number): JobPerms | null {
+  const row = sql
+    .exec<{ perms: string | null }>(
+      "SELECT perms FROM ci_checks WHERE check_id = ? AND kind = 'job'",
+      jobId,
+    )
+    .toArray()[0];
+  return row?.perms === undefined || row.perms === null
+    ? null
+    : capPerms(JSON.parse(row.perms));
+}
+
+/** Where one job of a run stands, for the run's rollup. */
+interface JobState {
+  readonly status: Ci.Status;
+  readonly conclusion: Ci.Conclusion | null;
+}
+
+/** Every job of a run's attempt, by the run's index: at most a run's 256. */
+function selectJobStates(
+  sql: SqlStorage,
+  runId: number,
+  attempt: number,
+): JobState[] {
+  return sql
+    .exec<{ status: Ci.Status; conclusion: Ci.Conclusion | null }>(
+      "SELECT status, conclusion FROM ci_checks WHERE run_id = ? AND attempt = ? AND kind = 'job'",
+      runId,
+      attempt,
+    )
+    .toArray();
+}
+
+/** A run's status and conclusion, as its jobs settled them. */
+function updateRunState(
+  sql: SqlStorage,
+  runId: number,
+  state: JobState,
+  now: number,
+): void {
+  sql.exec(
+    "UPDATE ci_runs SET status = ?, conclusion = ?, version = version + 1, updated_at = ? WHERE run_id = ?",
+    state.status,
+    state.conclusion,
+    now,
+    runId,
+  );
+}
+
+/**
+ * A re-run's start: run `runId` is at `attempt` now, queued again, by `by` (its triggering actor),
+ * its cancel cleared.
+ */
+function startAttempt(
+  sql: SqlStorage,
+  runId: number,
+  attempt: number,
+  {
+    by,
+    act,
+    noSecrets,
+  }: {
+    readonly by: Repo.Actor;
+    readonly act: Acts.Id;
+    readonly noSecrets: Ci.RunVal["noSecrets"];
+  },
+  now: number,
+): void {
+  sql.exec(
+    "UPDATE ci_runs SET attempt = ?, status = 'queued', conclusion = NULL, cancel_requested = 0, " +
+      "triggering_actor_id = ?, triggering_actor_owner_id = ?, version = version + 1, updated_at = ?, " +
+      "started_at = ? WHERE run_id = ?",
+    attempt,
+    by.accountId,
+    by.ownerId,
+    now,
+    now,
+    runId,
+  );
+}
+
+/** Ask run `runId`'s jobs to stop: the runner hears it in its next report's answer. */
+function requestCancel(sql: SqlStorage, runId: number, now: number): void {
+  sql.exec(
+    "UPDATE ci_runs SET cancel_requested = 1, version = version + 1, updated_at = ? WHERE run_id = ?",
+    now,
+    runId,
+  );
+}
+
+export type { WorkflowInsert, RunInsert, RunFilter, JobUpdate, JobState };
 export {
   RUN_WINDOW,
   MAX_JOBS_PAGE,
@@ -425,4 +572,10 @@ export {
   selectRuns,
   selectJobs,
   selectJob,
+  updateJob,
+  selectJobPerms,
+  selectJobStates,
+  updateRunState,
+  startAttempt,
+  requestCancel,
 };
