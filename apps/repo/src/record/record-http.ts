@@ -2,14 +2,25 @@
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
-import { json, openedOf } from "../issues/issues-http.ts";
+import { json, openedOf, readBody } from "../issues/issues-http.ts";
+import * as IssuesReach from "../issues/issues-reach.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as Record_ from "./record.ts";
 import * as RecordOps from "./record-ops.ts";
+import * as RecordViews from "./record-views.ts";
+import * as ViewsFile from "./record-views-file.ts";
+import * as RecordWrites from "./record-writes.ts";
+import * as RecordProjects from "./record-projects.ts";
 import { RECORD_ROUTES } from "./record-routes.ts";
+
+/** An issue file's path as a body gives it, without a leading slash; null for none. */
+function issuePath(v: string | null | undefined): string | null {
+  const p = (v ?? "").replace(/^\/+/, "");
+  return p === "" ? null : p;
+}
 
 /** A project's path as the index keys it: no leading or trailing slash; "" the root. */
 function projectParam(url: URL): string {
@@ -38,6 +49,184 @@ function parseFiles(url: URL): Record_.FilesQuery {
   };
 }
 
+const OID = /^[0-9a-f]{40}$/;
+
+/** A column's value: a word or a few, on one line, as a front-matter value reads back the same. */
+function columnValue(v: unknown, field: string): string {
+  const s = Parse.str(v, field).trim();
+  if (s.length > 64 || !/^[\p{L}\p{N}][\p{L}\p{N} _.-]*$/u.test(s))
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message:
+        field +
+        " must be at most 64 characters, starting with a letter or digit, then letters, digits, spaces, _ . or -",
+    });
+  return s;
+}
+
+const VIEW_STRS = ["layout", "query", "group", "sort", "zoom"] as const;
+
+/** A view's settings as sent: layout, query, group, sort, fields, hide, zoom. */
+function viewSettings(
+  v: unknown,
+  field: string,
+): Omit<ViewsFile.SavedView, "slug" | "name"> {
+  // A view's settings as asked: one past a limit is refused, never cut short. `was` (a view as the
+  // page read it) isn't held to the limits, so a view edited in git past them can still be saved.
+  const capped = field !== "was";
+  const fit = <T extends string | readonly string[]>(
+    x: T,
+    max: number,
+    name: string,
+  ): T => {
+    if (capped && x.length > max)
+      throw new HttpError({
+        status: 422,
+        type: "validation",
+        message:
+          field +
+          "." +
+          name +
+          " is at most " +
+          String(max) +
+          (typeof x === "string" ? " characters" : " names"),
+      });
+    return x;
+  };
+  const b = Parse.record(v);
+  const layout = Parse.optStr(b["layout"], field + ".layout") ?? "board";
+  if (!(ViewsFile.LAYOUTS as readonly string[]).includes(layout))
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: field + ".layout is board, table or roadmap",
+    });
+  const out: {
+    layout: ViewsFile.Layout;
+    query: string;
+    group?: string;
+    sort?: string;
+    fields?: string[];
+    hide?: string[];
+    zoom?: string;
+  } = {
+    layout: layout as ViewsFile.Layout,
+    query: fit(Parse.optStr(b["query"], field + ".query") ?? "", 1024, "query"),
+  };
+  for (const k of VIEW_STRS) {
+    if (k === "layout" || k === "query") continue;
+    const s = Parse.optStr(b[k], field + "." + k);
+    if (s !== undefined && s !== "") out[k] = fit(s, 64, k);
+  }
+  const fields = Parse.optStrs(b["fields"], field + ".fields");
+  if (fields !== undefined) out.fields = fit(fields, 50, "fields");
+  const hide = Parse.optStrs(b["hide"], field + ".hide");
+  if (hide !== undefined && hide.length > 0) out.hide = fit(hide, 50, "hide");
+  return out;
+}
+
+/** POST /record/views's body: one change to the views file. */
+function parseViewOp(body: unknown): ViewsFile.ViewOp {
+  const b = Parse.record(body);
+  const op = Parse.str(b["op"], "op");
+  switch (op) {
+    case "save":
+      return {
+        op,
+        name: Parse.str(b["name"], "name"),
+        was: viewSettings(b["was"], "was"),
+        view: viewSettings(b["view"], "view"),
+      };
+    case "add":
+      return {
+        op,
+        view: {
+          ...viewSettings(b["view"], "view"),
+          name: Parse.str(Parse.record(b["view"])["name"], "view.name"),
+        },
+        after: Parse.nullableStr(b["after"], "after") ?? null,
+      };
+    case "rename":
+      return {
+        op,
+        name: Parse.str(b["name"], "name"),
+        to: Parse.str(b["to"], "to"),
+      };
+    case "move": {
+      const by = b["by"];
+      if (by !== -1 && by !== 1)
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: "by is -1 or 1",
+        });
+      return { op, name: Parse.str(b["name"], "name"), by };
+    }
+    case "delete":
+      return { op, name: Parse.str(b["name"], "name") };
+  }
+  throw new HttpError({
+    status: 422,
+    type: "validation",
+    message: "op is save, add, rename, move or delete",
+  });
+}
+
+function oid(v: unknown, field: string): string {
+  const s = Parse.str(v, field);
+  if (!OID.test(s))
+    throw new HttpError({
+      status: 400,
+      type: "validation",
+      message: `${field}: a blob id`,
+    });
+  return s;
+}
+
+/** A list of names, or null (removes the key), or absent. */
+function names(v: unknown, field: string): string[] | null | undefined {
+  return v === null ? null : Parse.optStrs(v, field);
+}
+
+function parseIssueEdit(body: unknown): Record_.IssueEdit {
+  const b = Parse.record(body);
+  return {
+    path: Parse.str(b["path"], "path"),
+    base: oid(b["base"], "base"),
+    state: Parse.nullableStr(b["state"], "state"),
+    assignees: names(b["assignees"], "assignees"),
+    labels: names(b["labels"], "labels"),
+    body: Parse.optStr(b["body"], "body"),
+  };
+}
+
+function invalidProject(message: string): HttpError {
+  return new HttpError({ status: 422, type: "validation", message });
+}
+
+/** POST /record/projects's body: `name` (≤200, trimmed) and `parent` (a folder's path, or the root). */
+function parseNewProject(body: unknown): Record_.NewProject {
+  const b = Parse.record(body);
+  const name = b["name"];
+  const raw = b["parent"] ?? "";
+  if (typeof name !== "string" || name.trim() === "" || name.length > 200)
+    throw invalidProject(
+      "name must be a project's name, at most 200 characters",
+    );
+  if (typeof raw !== "string" || raw.length > 1024)
+    throw invalidProject("parent must be a folder's path");
+  const parent = raw.replace(/^\/+|\/+$/g, "");
+  if (
+    parent !== "" &&
+    parent.split("/").some((x) => x === "" || x.startsWith("."))
+  )
+    throw invalidProject(
+      "parent must be a folder's path from the root, such as projects, without . or .. segments or dot-folders",
+    );
+  return { name: name.trim(), parent };
+}
+
 async function routeRecord(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -45,12 +234,97 @@ async function routeRecord(
   const { request, url } = routing;
   const { route } = matchRoute(RECORD_ROUTES, request.method, url.pathname);
   requireAccepted(route, openedOf(access));
-  await can(access, "contents:read");
+  if (route.method === "POST" && route.path === "/record/projects") {
+    // Making a project is a push: can()'s contents:write on the default branch, before the body.
+    const answer = await can(access, "contents:write", {
+      ref: "refs/heads/" + access.context.entity.defaultBranch,
+    });
+    const req = parseNewProject(await readBody(request));
+    return json(await RecordProjects.createProject(access, answer, req), 201);
+  }
+  if (route.method !== "GET")
+    return routeWrite(access, routing, route.method + " " + route.path);
+  const reader = await can(access, "contents:read");
   switch (route.method + " " + route.path) {
     case "GET /record":
-      return json(RecordOps.summary(access, projectParam(url)));
+      return json(
+        RecordOps.summary(access, projectParam(url), {
+          owner: reader.role === "admin",
+          accountId: reader.subject.accountId,
+          login: reader.subject.login,
+        }),
+      );
     case "GET /record/files":
       return json(RecordOps.files(access, parseFiles(url)));
+    case "GET /record/board": {
+      const due = url.searchParams.get("due");
+      if (due !== null && due !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(due))
+        throw new HttpError({
+          status: 400,
+          type: "validation",
+          message: "due: a date, YYYY-MM-DD",
+        });
+      const q = (url.searchParams.get("q") ?? "").slice(0, 1024);
+      // `@me` is the viewer's login, as issue files name assignees: one directory read only when
+      // the query asks for it and the seal doesn't carry it.
+      const id = reader.subject.accountId;
+      const me =
+        reader.subject.login ??
+        (/@me\b/i.test(q) && id !== null
+          ? (await access.context.ports.directory.logins([id])).get(id)
+          : undefined);
+      if (url.searchParams.get("layout") === "list") {
+        // Whether the viewer can move cards: a refusal here only means it can't.
+        const canWrite = await can(access, "contents:write", {
+          ref: "refs/heads/" + access.context.entity.defaultBranch,
+        }).then(
+          () => true,
+          (e: unknown) => {
+            if (e instanceof HttpError) return false;
+            throw e;
+          },
+        );
+        return json(
+          RecordOps.list(access, projectParam(url), Date.now(), {
+            q,
+            me: me ?? undefined,
+            undated: url.searchParams.get("include") === "undated",
+            after: url.searchParams.get("after"),
+            canWrite,
+          }),
+        );
+      }
+      return json(
+        RecordOps.board(
+          access,
+          projectParam(url),
+          due === null || due === "" ? null : due,
+          Date.now(),
+          q.trim() === "" ? null : { q, me: me ?? undefined },
+        ),
+      );
+    }
+    case "GET /record/views":
+      return json(
+        await RecordViews.readViews(access, reader, projectParam(url)),
+      );
+    case "GET /record/similar":
+      return json(
+        RecordOps.similar(
+          access,
+          (url.searchParams.get("title") ?? "").slice(0, 256),
+        ),
+      );
+    case "GET /record/projects": {
+      const q = url.searchParams;
+      return json(
+        RecordOps.projects(
+          access,
+          (q.get("under") ?? "").replace(/^\/+|\/+$/g, ""),
+          q.get("after"),
+        ),
+      );
+    }
     case "GET /record/file": {
       const path = url.searchParams.get("path");
       if (path === null || path === "")
@@ -61,6 +335,155 @@ async function routeRecord(
         });
       return json(RecordOps.conversation(access, path));
     }
+  }
+  throw new HttpError({
+    status: 404,
+    type: "not-found",
+    message: "no such route",
+  });
+}
+
+/** The writes: can()'s contents:write on the default branch, then one commit (record-writes.ts). */
+async function routeWrite(
+  access: Repo.ContextAccess,
+  routing: Routing<Env>,
+  key: string,
+): Promise<Response> {
+  const { request, url } = routing;
+  const answer = await can(access, "contents:write", {
+    ref: "refs/heads/" + access.context.entity.defaultBranch,
+  });
+  const now = Date.now();
+  switch (key) {
+    case "POST /record/issues": {
+      const b = Parse.record(await readBody(request));
+      return json(
+        await RecordWrites.openIssue(
+          access,
+          answer,
+          {
+            project: (Parse.optStr(b["project"], "project") ?? "").replace(
+              /^\/+|\/+$/g,
+              "",
+            ),
+            title: Parse.str(b["title"], "title"),
+            body: Parse.optStr(b["body"], "body") ?? "",
+            state: Parse.nullableStr(b["state"], "state") ?? null,
+            parent: issuePath(Parse.nullableStr(b["parent"], "parent")),
+            assignees: Parse.optStrs(b["assignees"], "assignees") ?? [],
+            labels: Parse.optStrs(b["labels"], "labels") ?? [],
+          },
+          now,
+        ),
+        201,
+      );
+    }
+    case "POST /record/comments": {
+      const b = Parse.record(await readBody(request));
+      return json(
+        await RecordWrites.comment(
+          access,
+          answer,
+          {
+            issue: Parse.str(b["issue"], "issue"),
+            body: Parse.str(b["body"], "body"),
+            mentions: Parse.mentionIds(b["mentions"], "mentions") ?? [],
+            reach: IssuesReach.parseReach(b["reach"]),
+          },
+          now,
+        ),
+        201,
+      );
+    }
+    case "POST /record/views":
+      return json(
+        await RecordViews.changeViews(
+          access,
+          answer,
+          projectParam(url),
+          parseViewOp(await readBody(request)),
+        ),
+        201,
+      );
+    case "POST /record/board/columns": {
+      const b = Parse.record(await readBody(request));
+      const before = Parse.nullableStr(b["before"], "before") ?? null;
+      return json(
+        await RecordWrites.changeColumns(
+          access,
+          answer,
+          projectParam(url),
+          { add: columnValue(b["value"], "value"), before },
+          now,
+        ),
+        201,
+      );
+    }
+    case "PATCH /record/board/columns": {
+      const b = Parse.record(await readBody(request));
+      return json(
+        await RecordWrites.changeColumns(
+          access,
+          answer,
+          projectParam(url),
+          {
+            from: Parse.str(b["from"], "from"),
+            to: columnValue(b["to"], "to"),
+          },
+          now,
+        ),
+      );
+    }
+    case "POST /record/promote": {
+      const b = Parse.record(await readBody(request));
+      const item = Parse.str(b["item"], "item").trim();
+      if (item === "" || item.length > 1024)
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: "item is 1 to 1,024 characters",
+        });
+      const title = (Parse.optStr(b["title"], "title") ?? item).trim();
+      if (title === "" || title.length > 256)
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: "title is 1 to 256 characters",
+        });
+      return json(
+        await RecordWrites.promote(
+          access,
+          answer,
+          {
+            path: Parse.str(b["path"], "path"),
+            item,
+            title,
+            body: Parse.optStr(b["body"], "body") ?? "",
+          },
+          now,
+        ),
+        201,
+      );
+    }
+    case "PATCH /record/file":
+      return json(
+        await RecordWrites.editIssue(
+          access,
+          answer,
+          parseIssueEdit(await readBody(request)),
+          now,
+        ),
+      );
+    case "DELETE /record/file":
+      return json(
+        await RecordWrites.deleteComment(
+          access,
+          answer,
+          url.searchParams.get("path") ?? "",
+          oid(url.searchParams.get("base"), "base"),
+          now,
+        ),
+      );
   }
   throw new HttpError({
     status: 404,

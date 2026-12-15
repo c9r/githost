@@ -293,6 +293,8 @@ function outcome(v: unknown): ReceiveOutcome {
     outside: outsides(v.outside),
     forgotten: strings(v.forgotten, "outcome.forgotten"),
     changed: changes(v.changed),
+    commits: oids(v.commits, "outcome.commits"),
+    sessions: strings(v.sessions, "outcome.sessions"),
   };
 }
 
@@ -306,6 +308,9 @@ function parseReceiveCommit(body: unknown): ReceiveCommit {
     bypass: strings(body.bypass, "bypass"),
     scopes: scopes(body.scopes),
     outcome: outcome(body.outcome),
+    // Absent from an older RepoService: no session named.
+    session:
+      body.session === undefined ? null : nullableStr(body.session, "session"),
   };
 }
 

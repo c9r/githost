@@ -111,7 +111,9 @@ const pullTwoStored: Pulls.Stored = {
   deletions: 0,
   changedFiles: 0,
   reviewComments: 0,
+  revision: 1,
   sessions: [],
+  sessionsTotal: 0,
   version: "1.1",
 };
 
@@ -155,7 +157,8 @@ const COLLAB_FIXTURES = {
       timeline: {
         total: 0,
         head: [],
-        middle: { from: 0, items: [] },
+        headNext: null,
+        middle: { from: 0, items: [], next: null },
         tailFrom: 0,
         tail: [],
       },

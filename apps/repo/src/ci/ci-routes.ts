@@ -1,9 +1,10 @@
 // The ci aspect's routes within the repository's object `r<repoId>`: checks, statuses, and the reads
-// of workflows, runs and jobs (design/repo.md's ci table; run control, the runner's side, logs,
-// artifacts and caches join with their tables).
+// of workflows, runs and jobs, run control (re-run, cancel), and the runner's side (design/repo.md's
+// ci table; logs, artifacts and caches join with their tables).
 // Each: can() once (1), then the aspect's own rows in one transaction.
 import {
   anonymous,
+  dispatch,
   FRONTS,
   job,
   principal,
@@ -17,7 +18,37 @@ const COLLAB = service(FRONTS, "collab");
 const read = [anonymous, principal, job, COLLAB];
 const write = [principal, COLLAB];
 
+/** The runner before its jobs exist: its dispatch claims, or api passing them on (S(api, "ci.runner") on them). */
+const runner = [dispatch, service(["api"], "ci.runner")];
+
 const CI_ROUTES: readonly Route[] = [
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/dispatches/:id/workflows",
+    accepts: runner,
+    subrequests: 1,
+    summary:
+      "The runner's read of a sent dispatch's workflow files at its commit (that dispatch's claims only): the engine's `workflows`, {files: [{path, content}], truncated}. The commit is the dispatch's own, never the caller's.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/dispatches/:id/runs",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "The runner registers the run it made of one of the dispatch's workflows (that dispatch's claims only): {workflowPath, workflowName, jobs: [{key, name, needs?}] (1 to 256), title?}. 201 {runId, runNumber, jobs: [{key, jobId}]}, queued; the same workflow again answers the same run (200).",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)",
+    accepts: runner,
+    subrequests: 1,
+    summary:
+      "The runner reports one of its dispatch's jobs (that dispatch's claims only): {status, conclusion?, startedAt?, completedAt?, steps?}. Settles the job's run. {cancel, token?}: stop when cancel; while the job runs, token is its own claims (its GITHUB_TOKEN).",
+  },
   {
     aspect: "ci",
     method: "POST",
@@ -159,6 +190,42 @@ const CI_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "One workflow job (actions:read): a Ci.CheckVal of kind job; an app's check run is 404 here.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/runs/:id(\\d+)/rerun",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Re-run a finished run, every job (actions:write): a dispatch repeating the run's first, which the runner registers as the run's next attempt. 201 Ci.Rerun {runId, attempt, dispatchId}; 409 while the run is going or a re-run of it waits; 422 a disabled workflow. While it waits, GET /ci/runs/:id shows it in `dispatch` (refused: the payer's CI minutes).",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/runs/:id(\\d+)/rerun-failed-jobs",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Re-run the latest attempt's failed, cancelled and timed-out jobs and the jobs that need them (actions:write); the rest keep their results. As /rerun; 422 when none failed.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/jobs/:id(\\d+)/rerun",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Re-run one job of its run's latest attempt and the jobs that need it (actions:write). As /rerun; 404 for a job of an earlier attempt.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/runs/:id(\\d+)/cancel",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Cancel a run (actions:write): its runner stops at its next job report ({cancel: true}), and a re-run still waiting to start is dropped. 202 Ci.RunVal with cancelRequested; 409 for a finished run.",
   },
 ];
 

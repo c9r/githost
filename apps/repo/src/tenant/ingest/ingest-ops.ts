@@ -14,15 +14,18 @@ import * as RetentionOps from "../retention/retention-ops.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import type * as Tenant from "../tenant.ts";
 import * as UsageOps from "../usage/usage-ops.ts";
+import * as ViewsOps from "../views/views-ops.ts";
 import type * as Directory from "../directory/directory.ts";
 import type * as Reviews from "../reviews/reviews.ts";
 import type * as Usage from "../usage/usage.ts";
 import * as IngestSql from "./ingest-sql.ts";
 import {
   MAX_DELIVER_EVENTS,
+  SEARCH_TEXT,
   type DeliverAnswer,
   type StreamEvent,
   type StreamRef,
+  type Subject,
 } from "./ingest.ts";
 
 // ---- reading a body ----
@@ -34,7 +37,18 @@ const isObject = (v: unknown): v is Json =>
 const isInt = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v);
 const isStr = (v: unknown): v is string => typeof v === "string";
+
+/** A feed event's subject, or null where it's absent or malformed: the event stands without it. */
+function parseSubject(v: unknown): Subject | null {
+  if (typeof v !== "object" || v === null) return null;
+  const kind: unknown = Reflect.get(v, "kind");
+  const id: unknown = Reflect.get(v, "id");
+  return isStr(kind) && isStr(id) ? { kind, id } : null;
+}
 const isIntOrNull = (v: unknown): v is number | null => v === null || isInt(v);
+/** A row's last push: null, or the ref and who pushed it. */
+const isLastPush = (v: unknown): v is Directory.LastPush | null =>
+  v === null || (isObject(v) && isStr(v.ref) && isIntOrNull(v.accountId));
 const isIds = (v: unknown): v is readonly number[] =>
   Array.isArray(v) && v.every(isInt);
 const isVisibility = (v: unknown): v is Directory.Visibility =>
@@ -188,7 +202,10 @@ function parseEvent(v: unknown): StreamEvent | null {
         (v.defaultBranch === null || isStr(v.defaultBranch)) &&
         isIntOrNull(v.parentId) &&
         isInt(v.updatedAt) &&
-        isIntOrNull(v.pushedAt)
+        isIntOrNull(v.pushedAt) &&
+        isLastPush(v.lastPush) &&
+        isInt(v.refs) &&
+        isInt(v.openPulls)
         ? {
             ...base,
             type: v.type,
@@ -198,6 +215,9 @@ function parseEvent(v: unknown): StreamEvent | null {
             parentId: v.parentId,
             updatedAt: v.updatedAt,
             pushedAt: v.pushedAt,
+            lastPush: v.lastPush,
+            refs: v.refs,
+            openPulls: v.openPulls,
           }
         : null;
     case "repo/deleted":
@@ -219,11 +239,22 @@ function parseEvent(v: unknown): StreamEvent | null {
             kind: v.kind,
             payload: v.payload,
             involved: v.involved,
+            subject: parseSubject(v.subject),
+            title: isStr(v.title) ? v.title : null,
           }
         : null;
     case "review/upsert": {
       const entry = parseReview(v.entry);
-      return entry !== null ? { ...base, type: v.type, entry } : null;
+      if (entry === null) return null;
+      // Bounded here too: what a sender sends is never more than the index keeps.
+      return isStr(v.text)
+        ? {
+            ...base,
+            type: v.type,
+            entry,
+            text: v.text.slice(0, SEARCH_TEXT),
+          }
+        : { ...base, type: v.type, entry };
     }
     case "review/removed":
       return isInt(v.repoId) && isInt(v.number)
@@ -367,6 +398,10 @@ function applyEvent(
         parentId: e.parentId,
         updatedAt: e.updatedAt,
         pushedAt: e.pushedAt ?? 0,
+        lastPushRef: e.lastPush?.ref ?? null,
+        lastPushId: e.lastPush?.accountId ?? null,
+        refs: e.refs,
+        openPulls: e.openPulls,
       });
       return true;
     case "repo/deleted":
@@ -375,6 +410,7 @@ function applyEvent(
       TenantSql.bumpEpoch(sql);
       return true;
     case "repo/removed":
+      ViewsOps.repoGone(context, e.repoId, Date.now());
       DirectorySql.removeRepo(sql, e.repoId);
       FeedSql.removeRepoEvents(sql, e.repoId);
       ReviewsSql.removeRepoReviews(sql, e.repoId);
@@ -385,7 +421,7 @@ function applyEvent(
       RetentionOps.written(context, Date.now());
       return true;
     case "review/upsert":
-      ReviewsSql.upsertReview(sql, e.entry);
+      ReviewsSql.upsertReview(sql, e.entry, e.text ?? "", e.at);
       RetentionOps.written(context, Date.now());
       return true;
     case "review/removed":

@@ -91,6 +91,9 @@ interface SessionView {
   readonly goalSetBy: number;
   readonly goalVersion: number;
   readonly endedBy: number | null;
+  /** Who last woke it, and when ("Woken by …"); null until something does. */
+  readonly wokenBy: number | null;
+  readonly wokenAt: number | null;
   readonly kept: readonly Inbound.KeptWork[] | null;
   readonly guide: SessionGuide | null;
 }
@@ -127,6 +130,56 @@ interface SessionRoleBody {
   readonly role: { readonly program: string; readonly role: string } | null;
 }
 
+/**
+ * GET /session/reach, at the agent: what a comment box needs of it, by id (a front resolves
+ * logins, the viewer's and the agent's roles on the comment's repository, and the goal's title).
+ */
+interface SessionReach {
+  readonly ownerId: number;
+  /** The account that made it (a person, an org's member, or an agent); null if unknown. */
+  readonly creatorId: number | null;
+  /** Its chain, creator first. */
+  readonly chain: readonly number[];
+  /** Its live session's state and goal; null when none is live. */
+  readonly session: {
+    readonly state: SessionState;
+    readonly goal: SessionGoal | null;
+  } | null;
+  /** Its budget is spent: nothing reaches it until it's funded. */
+  readonly exhausted: boolean;
+  /** The viewer is its person owner or in its chain: they may start and fund it. */
+  readonly manage: boolean;
+}
+
+/**
+ * A line the agent hears in its Inbox (the gateway's events/goal.ts and sessions-routes.ts setRole):
+ * its live session's goal or role set anew by someone else. One delivery, reason `goal`, subject the
+ * session; its event id makes a retried send land once.
+ */
+type SessionLine =
+  | {
+      readonly kind: "goal";
+      readonly session: string;
+      /** The goal's version after the change: the event's and the slot state's. */
+      readonly version: number;
+      /** The goal now and before, as goalKey says them ("" for none). */
+      readonly now: string;
+      readonly was: string;
+      readonly by: number;
+      readonly at: number;
+    }
+  | {
+      readonly kind: "role";
+      readonly session: string;
+      /** The role set; null when it was cleared. */
+      readonly role: string | null;
+      /** `role@commit` now ("" for none), and the role before ("" for none). */
+      readonly now: string;
+      readonly was: string;
+      readonly by: number;
+      readonly at: number;
+    };
+
 /** POST /session/undo. */
 interface SessionUndoBody {
   readonly session: string;
@@ -152,6 +205,8 @@ interface SessionWakeAsked {
   readonly id: number;
   /** Its chain, creator first, up to the root; empty for a person (no tree). */
   readonly chain: readonly number[];
+  /** Its owner (a person or an organization); null for a person, or an account with no tree. */
+  readonly ownerId: number | null;
 }
 
 /** POST /session/wake-check. */
@@ -210,6 +265,17 @@ interface SessionListedBody {
   readonly compact: SessionCompact;
   /** The runner its live session (starting, running, asleep) is on; null when none is live. */
   readonly runner: string | null;
+  /** Its reported usage and what its live session is doing; null until it has reported. */
+  readonly usage: UsageListed | null;
+  /** Its budget, spend and allotments; null until it has a budget or spends. */
+  readonly budget: Budget.State | null;
+}
+
+/** An agent as its owner's list keeps it (SessionListed): its compact state, usage and budget. */
+interface SessionOwnerListed {
+  readonly session: SessionCompact;
+  readonly usage: UsageListed | null;
+  readonly budget: Budget.State | null;
 }
 
 type UsageActivity = "working" | "idle";
@@ -339,6 +405,8 @@ type SessionRow = {
   readonly goalSetBy: number;
   readonly goalVersion: number;
   readonly endedBy: number | null;
+  readonly wokenBy: number | null;
+  readonly wokenAt: number | null;
   readonly kept: string | null;
   readonly lastMoveSeq: number;
   readonly gRole: string | null;
@@ -506,6 +574,8 @@ function fromSessionRow(row: SessionRow): SessionVal {
     goalSetBy: row.goalSetBy,
     goalVersion: row.goalVersion,
     endedBy: row.endedBy,
+    wokenBy: row.wokenBy,
+    wokenAt: row.wokenAt,
     kept: row.kept === null ? null : decodeKept(row.kept),
     guide: guideOfRow(row),
     lastMoveSeq: row.lastMoveSeq,
@@ -538,6 +608,8 @@ function viewOfSession(session: SessionVal): SessionView {
     goalSetBy: session.goalSetBy,
     goalVersion: session.goalVersion,
     endedBy: session.endedBy,
+    wokenBy: session.wokenBy,
+    wokenAt: session.wokenAt,
     kept: session.kept,
     guide: session.guide,
   };
@@ -610,6 +682,14 @@ function listedRetryMs(attempt: number): number {
   );
 }
 
+/** A goal as one comparable string: `owner/name#12`, `owner/name:path`, or "" for none (goalKey). */
+const goalKey = (goal: SessionGoal | null): string =>
+  goal === null
+    ? ""
+    : "number" in goal
+      ? goal.repo + "#" + String(goal.number)
+      : goal.repo + ":" + goal.path;
+
 const NO_SESSION: SessionCompact = {
   state: "none",
   since: null,
@@ -631,7 +711,9 @@ export type {
   SessionStartBody as StartBody,
   SessionGoalBody as GoalBody,
   SessionRoleBody as RoleBody,
+  SessionLine as Line,
   SessionUndoBody as UndoBody,
+  SessionReach as Reach,
   SessionList as List,
   SessionToken as Token,
   SessionMovedBody as MovedBody,
@@ -639,6 +721,7 @@ export type {
   SessionWakeCheck as WakeCheck,
   SessionHeardBody as HeardBody,
   SessionListedBody as ListedBody,
+  SessionOwnerListed as OwnerListed,
   SessionJobAgent as JobAgent,
   SessionWakeAsked as WakeAsked,
   UsageActivity as Activity,
@@ -658,6 +741,7 @@ export {
   NO_SESSION,
   compactOfRow,
   fromSessionRow as fromRow,
+  goalKey,
   isCompactState,
   isLive,
   isRecord,

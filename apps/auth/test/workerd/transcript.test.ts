@@ -334,6 +334,50 @@ describe("reading", () => {
     );
     expect(none.status).toBe(404);
   });
+
+  it("returns at most `limit` bytes, and never more than PAGE_BYTES, cut before a character", async () => {
+    await world();
+    // One part of 2 MiB: "é" is two bytes, so a cut at an odd byte falls inside one.
+    const big = "é".repeat(1 << 20);
+    await append(0, big, true);
+    const size = 2 << 20;
+    const page = async (from: number, limit?: number) =>
+      (
+        await call(
+          await principalSeal("person", "session"),
+          "GET",
+          "/transcripts/s1?from=" +
+            String(from) +
+            (limit === undefined ? "" : "&limit=" + String(limit)),
+          null,
+        )
+      ).body as { from: number; text: string; next: number | null };
+    const bytes = (s: string) => new TextEncoder().encode(s).length;
+    // No limit: PAGE_BYTES, not the whole part.
+    const first = await page(0);
+    expect(bytes(first.text)).toBe(Transcript.PAGE_BYTES);
+    expect(first.next).toBe(Transcript.PAGE_BYTES);
+    // A limit past PAGE_BYTES is held to it.
+    expect(bytes((await page(0, 99_999_999)).text)).toBe(Transcript.PAGE_BYTES);
+    // An odd limit stops before the character it would split.
+    const odd = await page(0, 40_001);
+    expect(bytes(odd.text)).toBe(40_000);
+    expect(odd.text).toBe("é".repeat(20_000));
+    expect(odd.next).toBe(40_000);
+    // Read on from next to the end: every byte, once, in pages of at most the limit.
+    let from = 0;
+    let read = 0;
+    let reads = 0;
+    for (;;) {
+      const p = await page(from, 300_001);
+      expect(bytes(p.text)).toBeLessThanOrEqual(300_001);
+      read += bytes(p.text);
+      reads++;
+      if (p.next === null) break;
+      from = p.next;
+    }
+    expect([read, reads]).toEqual([size, 7]);
+  });
 });
 
 describe("retention", () => {

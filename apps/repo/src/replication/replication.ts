@@ -13,7 +13,7 @@ type Outgoing = Ingest.RepoEvent extends infer E
   : never;
 
 /** What a destination's rows hold before their seq: the Tenant's events, or an Inbox's notifications. */
-type Body = Outgoing | Notify.Item;
+type Body = Outgoing | Notify.OutboxItem;
 
 type DestKind = "tenant" | "inbox";
 

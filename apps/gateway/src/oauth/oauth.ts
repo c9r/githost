@@ -23,7 +23,7 @@ import {
   accountStubByLogin,
 } from "../env";
 import { authenticate } from "../auth/authorize";
-import { hookTargetRefusal } from "../hooks/target";
+import { targetRefusal } from "../hooks/target";
 import { seal, unseal } from "../signin/seal";
 import { parseToken } from "../accounts/tokens";
 import type { CodeRequest } from "../accounts/connector";
@@ -126,10 +126,7 @@ function clientIdRefusal(env: Env, clientId: string): string | undefined {
     u.pathname.split("/").some((s) => s === "." || s === "..")
   )
     return "client_id must have a path, with no dot segments";
-  const refused = hookTargetRefusal(
-    u,
-    allowLoopback(env) ? { WEBHOOK_PRIVATE_TARGETS: "allow" } : {},
-  );
+  const refused = targetRefusal(u, allowLoopback(env));
   return refused === null ? undefined : `client_id ${refused}`;
 }
 

@@ -230,9 +230,52 @@ async function scheduleNextAlarm(
   if (set !== when) await context.storage.setAlarm(when);
 }
 
+/**
+ * One alarm's drain held to a fixed number of subrequests, `budget`: each message is charged its
+ * type's declared cost as it runs, and the drain stops before a message whose cost no longer fits
+ * (the rest wait for the next alarm). The budget is the alarm's declared bound in its Worker's route
+ * table, so `limits.subrequests` covers it whatever the queue holds. It must cover every type's
+ * cost, or a message of that type would never run: the Worker's tests hold it to that.
+ */
+function drainBudget<C extends Queue.Context, M extends Queue.Message>(
+  budget: number,
+  policies: Queue.Policies<M>,
+  receive: (access: Queue.ReceiveAccess<C>, message: M) => Promise<void>,
+): Pick<QueueDrainParams<C, M>, "receive" | "budgetLeft"> {
+  const costs = new Map<string, number>(
+    Object.entries<Queue.TypePolicy>(policies).map(([type, p]) => [
+      type,
+      p.cost,
+    ]),
+  );
+  let spent = 0;
+  return {
+    budgetLeft: () => budget - spent,
+    receive: async (access, message) => {
+      // The drain runs only types with a policy, so every message here has its cost.
+      spent += costs.get(message.type) ?? 0;
+      await receive(access, message);
+    },
+  };
+}
+
+/** The most any one message type of `policies` declares it costs. */
+function maxCost<M extends Queue.Message>(policies: Queue.Policies<M>): number {
+  return Math.max(
+    0,
+    ...Object.values<Queue.TypePolicy>(policies).map((p) => p.cost),
+  );
+}
+
 export type {
   QueueDrainParams as DrainParams,
   QueueDrained as Drained,
   QueueFailure as Failure,
 };
-export { drainQueue as drain, scheduleNextAlarm, QUEUE_DRAIN_MAX as DRAIN_MAX };
+export {
+  drainQueue as drain,
+  drainBudget,
+  maxCost,
+  scheduleNextAlarm,
+  QUEUE_DRAIN_MAX as DRAIN_MAX,
+};

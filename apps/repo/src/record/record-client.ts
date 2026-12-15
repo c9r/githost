@@ -2,6 +2,8 @@
 // each one call to `r<repoId>`, on issues-client.ts's callRepo.
 import { queryString as query } from "../client-url.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
+import type * as Issues from "../issues/issues.ts";
+import type * as ViewsFile from "./record-views-file.ts";
 import type * as Record_ from "./record.ts";
 
 /** `GET /record`: the root's page, or `project`'s. */
@@ -18,6 +20,34 @@ async function readRecord(
       "/record" + query({ project: project === "" ? null : project }),
     )
   ).json<Record_.Summary>();
+}
+
+/** `GET /record/projects`: the projects at and below `under`, a page after `after`. */
+async function listProjects(
+  access: CollabAccess,
+  repoId: number,
+  under: string,
+  after: string | null,
+): Promise<Record_.ProjectList> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/record/projects" + query({ under: under === "" ? null : under, after }),
+    )
+  ).json<Record_.ProjectList>();
+}
+
+/** `POST /record/projects`: a new project's status file, one commit by the caller. Refusals throw. */
+async function createProject(
+  access: CollabAccess,
+  repoId: number,
+  req: Record_.NewProject,
+): Promise<Record_.ProjectMade> {
+  return (
+    await callRepo(access, repoId, "POST", "/record/projects", req)
+  ).json<Record_.ProjectMade>();
 }
 
 /** `GET /record/files`. */
@@ -60,4 +90,230 @@ async function readRecordFile(
   ).json<Record_.Conversation>();
 }
 
-export { readRecord, listRecordFiles, readRecordFile };
+/** `GET /record/board`. */
+async function readBoard(
+  access: CollabAccess,
+  repoId: number,
+  filter: {
+    readonly project?: string | undefined;
+    readonly due?: string | undefined;
+    /** A view's written query (@githost/lib/view-query). */
+    readonly q?: string | undefined;
+  } = {},
+): Promise<Record_.Board> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/record/board" +
+        query({
+          project: filter.project ?? null,
+          due: filter.due ?? null,
+          q: filter.q ?? null,
+        }),
+    )
+  ).json<Record_.Board>();
+}
+
+/** `GET /record/board?layout=list`: a roadmap's list, a page at a time (`after` a page's `next`). */
+async function readBoardList(
+  access: CollabAccess,
+  repoId: number,
+  filter: {
+    readonly project?: string | undefined;
+    /** A view's written query (@githost/lib/view-query). */
+    readonly q?: string | undefined;
+    /** Add the open cards with neither date, after the dated ones. */
+    readonly undated?: boolean | undefined;
+    readonly after?: string | undefined;
+  } = {},
+): Promise<Record_.BoardList> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/record/board" +
+        query({
+          layout: "list",
+          project: filter.project ?? null,
+          q: filter.q ?? null,
+          include: filter.undated === true ? "undated" : null,
+          after: filter.after ?? null,
+        }),
+    )
+  ).json<Record_.BoardList>();
+}
+
+/** `GET /record/similar?title=`. */
+async function similarIssues(
+  access: CollabAccess,
+  repoId: number,
+  title: string,
+): Promise<Record_.Similar> {
+  return (
+    await callRepo(access, repoId, "GET", "/record/similar" + query({ title }))
+  ).json<Record_.Similar>();
+}
+
+/** A comment's reach as the wire carries it: account id to "now" or "send". */
+type WireReach = { readonly [accountId: string]: Issues.ReachChoice };
+
+/** `POST /record/issues`: state, parent, assignees and labels optional. */
+async function openIssueFile(
+  access: CollabAccess,
+  repoId: number,
+  input: Pick<Record_.NewIssue, "project" | "title"> &
+    Partial<Omit<Record_.NewIssue, "project" | "title">>,
+): Promise<Record_.Written> {
+  return (
+    await callRepo(access, repoId, "POST", "/record/issues", input)
+  ).json<Record_.Written>();
+}
+
+/** `POST /record/comments`: `mentions` the accounts its text names, `reach` how they hear it. */
+async function commentOnFile(
+  access: CollabAccess,
+  repoId: number,
+  input: {
+    readonly issue: string;
+    readonly body: string;
+    readonly mentions?: readonly number[];
+    readonly reach?: WireReach;
+  },
+): Promise<Record_.Written> {
+  return (
+    await callRepo(access, repoId, "POST", "/record/comments", input)
+  ).json<Record_.Written>();
+}
+
+/** `POST /record/board/columns?project=`: a column added, before `before` or the closing one. */
+async function addBoardColumn(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+  input: { readonly value: string; readonly before?: string | null },
+): Promise<Record_.ColumnsWritten> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      "/record/board/columns?project=" + encodeURIComponent(project),
+      input,
+    )
+  ).json<Record_.ColumnsWritten>();
+}
+
+/** `PATCH /record/board/columns?project=`: a column renamed, its issues moved with it. */
+async function renameBoardColumn(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+  input: { readonly from: string; readonly to: string },
+): Promise<Record_.ColumnsWritten> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "PATCH",
+      "/record/board/columns?project=" + encodeURIComponent(project),
+      input,
+    )
+  ).json<Record_.ColumnsWritten>();
+}
+
+/** `GET /record/views?project=`: the views the project's page shows. */
+async function readViews(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+): Promise<Record_.Views> {
+  return (
+    await callRepo(access, repoId, "GET", "/record/views" + query({ project }))
+  ).json<Record_.Views>();
+}
+
+/** `POST /record/views?project=`: one change to the project's views, one commit. */
+async function changeViews(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+  change: ViewsFile.ViewOp,
+): Promise<Record_.ViewsWritten> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      "/record/views" + query({ project }),
+      change,
+    )
+  ).json<Record_.ViewsWritten>();
+}
+
+/** `POST /record/promote`: a checklist item made a child issue; `title` defaults to the item. */
+async function promoteItem(
+  access: CollabAccess,
+  repoId: number,
+  input: {
+    readonly path: string;
+    readonly item: string;
+    readonly title?: string;
+    readonly body?: string;
+  },
+): Promise<Record_.Written> {
+  return (
+    await callRepo(access, repoId, "POST", "/record/promote", input)
+  ).json<Record_.Written>();
+}
+
+/** `PATCH /record/file`: `base` the blob read; null removes a key. */
+async function editIssueFile(
+  access: CollabAccess,
+  repoId: number,
+  input: Record_.IssueEdit,
+): Promise<Record_.Written> {
+  return (
+    await callRepo(access, repoId, "PATCH", "/record/file", input)
+  ).json<Record_.Written>();
+}
+
+/** `DELETE /record/file`: a comment file, `base` the blob read. */
+async function deleteCommentFile(
+  access: CollabAccess,
+  repoId: number,
+  path: string,
+  base: string,
+): Promise<Record_.Written> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "DELETE",
+      "/record/file" + query({ path, base }),
+    )
+  ).json<Record_.Written>();
+}
+
+export type { WireReach };
+export {
+  readRecord,
+  listProjects,
+  createProject,
+  listRecordFiles,
+  readRecordFile,
+  openIssueFile,
+  commentOnFile,
+  editIssueFile,
+  promoteItem,
+  readViews,
+  changeViews,
+  addBoardColumn,
+  renameBoardColumn,
+  deleteCommentFile,
+  readBoard,
+  readBoardList,
+  similarIssues,
+};

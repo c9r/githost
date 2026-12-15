@@ -11,6 +11,7 @@ import type {
 } from "@cloudflare/workers-types";
 import type { D1Like } from "@githost/directory/read";
 import type { DomainStub } from "@githost/lib/domain-fetch";
+import type { DomainStreamStub } from "@githost/lib/domain-fetch-stream";
 import type { StreamAccess } from "@githost/repo/refs-client";
 
 interface ApiEnv {
@@ -62,7 +63,8 @@ interface ApiLimiter {
 interface ApiBindings {
   readonly AuthService: DomainStub;
   readonly AccountDomain: { getByName(name: string): DomainStub };
-  readonly RepoService: DomainStub;
+  /** A real Response from it: the code reads go through fetchDomainStream (SurfaceAccess). */
+  readonly RepoService: DomainStreamStub;
   readonly InboxDomain: { getByName(name: string): DomainStub };
   /** A real Response from its stubs: the acceptance log's body is piped through (StreamAccess). */
   readonly RepoDomain: StreamAccess["RepoDomain"];

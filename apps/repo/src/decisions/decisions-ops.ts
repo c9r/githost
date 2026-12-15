@@ -32,6 +32,7 @@ import type * as Repo from "../repo/repo.ts";
 import * as StoredSql from "../stored/stored-sql.ts";
 import * as Decisions from "./decisions.ts";
 import * as DecisionsRules from "./decisions-rules.ts";
+import * as DecisionsFeed from "./decisions-feed.ts";
 import * as DecisionsSql from "./decisions-sql.ts";
 
 function fail(status: number, type: string, message: string): never {
@@ -126,8 +127,8 @@ const EVENT_OF: Readonly<Record<Action, Events.Type>> = {
 type Decider = Pick<Issues.Acting, "actor" | "act">;
 
 /**
- * A decision moved: its Repo event (whom it tells, by name) and, for one on an issue or pull
- * request, its timeline item. A run's decision has no timeline: its run is the place it shows.
+ * A decision moved: its Repo event (whom it tells, by name), its holder's Inbox card
+ * (decisions-feed.ts) and, for one on an issue or pull request, its timeline item. A run's decision has no timeline: its run is the place it shows.
  */
 function said(
   access: Repo.ContextAccess,
@@ -144,10 +145,10 @@ function said(
   const isRun = d.kind === "run_approval";
   const isPull =
     !isRun && (IssuesSql.selectRow(sql, d.subject)?.isPull ?? 0) !== 0;
-  const subject: Events.Subject = {
-    kind: isRun ? "run" : isPull ? "pull" : "issue",
-    id: String(d.subject),
-  };
+  const kind = isRun ? "run" : isPull ? "pull" : "issue";
+  const subject: Events.Subject = { kind, id: String(d.subject) };
+  // Home's decisions asked of you: the holder's Inbox follows the move.
+  DecisionsFeed.moved(access.context, d, kind, now);
   RecordEvent.event(
     access.context,
     {

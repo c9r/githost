@@ -36,7 +36,11 @@ type EventSubjectKind =
   | "status"
   | "webhook"
   /** A branch protection rule, by its normalized pattern. */
-  | "protection";
+  | "protection"
+  /** A commit (provenance's session attached by API): its full sha. */
+  | "commit"
+  /** A budget an agent here spends from, by the id of the agent whose it is. */
+  | "budget";
 
 /**
  * The event types of plat-actors' aspects. collab's aspects (issues, pulls, merge, record) add theirs
@@ -164,7 +168,9 @@ type CollabEventType =
   | "decisions.withdrawn"
   | "decisions.restored"
   // The record (record-ops.ts): a diff changed an issue file or its comments; tells whom it names.
-  | "record.file_changed";
+  | "record.file_changed"
+  // Provenance (provenance-http.ts): a session attached to commits by API, its own audit trail.
+  | "provenance.session_attached";
 
 type EventType = ShellEventType | CollabEventType;
 
