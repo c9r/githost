@@ -3,10 +3,12 @@
 // directory batch, then maps repo's values onto the GitHub-shaped CiRun and CiJob it already
 // draws. What repo doesn't answer yet is a gap (lib/gaps.ts), rendered absent.
 //
-// Bounds, in subrequests: runsPage 3 (the workflows, a page of runs, the people they name);
+// Bounds, in subrequests: runsPage 3 (the workflows, a page of runs, the people they name), 4 with
+// an actor (its login looked up first);
 // runPage 3 (the run, a page of its jobs, the people); jobPage 3 (the job, its run, the people).
 // Each carries the viewer's seal (lib/repo/collab.ts onRepo).
 
+import { accountByLogin, agentsByLogins } from "@githost/directory/read";
 import type * as Ci from "@githost/repo/ci";
 import { HttpError } from "@githost/lib/http-error";
 import * as CiClient from "@githost/repo/ci-client";
@@ -137,8 +139,23 @@ export interface RunsAsk {
   readonly workflow: string;
   readonly status: Ci.Status | Ci.Conclusion | undefined;
   readonly branch: string | undefined;
+  /** Who started the runs: a person's login, or an agent's `owner/name`. */
+  readonly actor: string | undefined;
   readonly cursor: string | undefined;
   readonly limit: number;
+}
+
+/**
+ * An actor filter's account id: a person by login, or an agent by `owner/name` (one directory
+ * read). Null when nobody goes by that name, so the filter matches no run.
+ */
+async function actorIdOf(s: Services, login: string): Promise<number | null> {
+  const dir = await s.directory();
+  s.budget.spend("directory actor by login");
+  const id = login.includes("/")
+    ? (await agentsByLogins(dir, [login])).get(login.toLowerCase())?.id
+    : (await accountByLogin(dir, login))?.id;
+  return id ?? null;
 }
 
 /** How many workflows the Actions nav lists a page. */
@@ -159,19 +176,27 @@ export async function runsPage(
   workflow: CiWorkflow | undefined;
   runs: CiRun[];
   next: string | null;
+  /** How many runs match, when repo keeps that total (one filter at most); null otherwise. */
+  total: number | null;
 }> {
   const byId = /^\d+$/.test(ask.workflow) ? Number(ask.workflow) : undefined;
+  // Who started them, by login (1 more, only when asked): nobody by that name started none.
+  const actorId =
+    ask.actor === undefined ? undefined : await actorIdOf(s, ask.actor);
   const byFile = ask.workflow !== "" && byId === undefined;
-  const runs = (workflowId: number | undefined) =>
-    onRepo(s, "repo ci runs", (a) =>
-      CiClient.listRuns(a, repoId, {
-        workflowId,
-        status: ask.status,
-        branch: ask.branch,
-        cursor: ask.cursor,
-        limit: ask.limit,
-      }),
-    );
+  const runs = (workflowId: number | undefined): Promise<Ci.RunsPage> =>
+    actorId === null
+      ? Promise.resolve({ items: [], next: null, total: 0 })
+      : onRepo(s, "repo ci runs", (a) =>
+          CiClient.listRuns(a, repoId, {
+            workflowId,
+            status: ask.status,
+            branch: ask.branch,
+            actorId: actorId ?? undefined,
+            cursor: ask.cursor,
+            limit: ask.limit,
+          }),
+        );
   const [wfs, unnamed] = await Promise.all([
     onRepo(s, "repo ci workflows", (a) =>
       CiClient.listWorkflows(a, repoId, {
@@ -204,7 +229,7 @@ export async function runsPage(
   const page =
     unnamed ??
     (workflow === undefined
-      ? { items: [], next: null }
+      ? { items: [], next: null, total: 0 }
       : await runs(workflow.id));
   const who = await people(s, page.items.flatMap(runIds));
   return {
@@ -213,6 +238,7 @@ export async function runsPage(
     workflow,
     runs: page.items.map((r) => runOf(r, who)),
     next: page.next,
+    total: page.total,
   };
 }
 
@@ -226,7 +252,7 @@ export async function runPage(
   runId: number,
   attempt: number | undefined,
   cursor: string | undefined,
-): Promise<{ run: CiRun; jobs: CiJob[]; next: string | null }> {
+): Promise<{ run: CiRun; jobs: CiJob[]; next: string | null; total: number }> {
   const run = await onRepo(s, "repo ci run", (a) =>
     CiClient.getRun(a, repoId, runId),
   );
@@ -249,6 +275,7 @@ export async function runPage(
     run: runOf(run, who),
     jobs: jobs.items.map(jobOf),
     next: jobs.next,
+    total: jobs.total,
   };
 }
 

@@ -193,7 +193,7 @@ const CI_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "Workflow runs, newest first (actions:read), filtered by `workflow`, `branch`, `event`, `head` and `status` (a status or a conclusion). " +
+      "Workflow runs, newest first (actions:read), filtered by `workflow`, `branch`, `event`, `head`, `actor` (an account id) and `status` (a status or a conclusion), with `total` kept by triggers (null with two filters or more). " +
       "Paged by `cursor`: a page walks at most 1000 runs, so with two filters or more it may come back short with a `next`.",
   },
   {
@@ -211,7 +211,7 @@ const CI_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "A run's jobs at its latest attempt, in the order they were made (actions:read): Ci.CheckVal of kind job, paged by `cursor` (at most 100).",
+      "A run's jobs at its latest attempt, in the order they were made (actions:read): Ci.CheckVal of kind job, paged by `cursor` (at most 100), with `total` (at most 256).",
   },
   {
     aspect: "ci",

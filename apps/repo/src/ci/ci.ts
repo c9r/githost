@@ -187,6 +187,10 @@ interface CombinedStatus extends Repo.Versioned {
 interface CommitState {
   readonly oid: Repo.Oid;
   readonly state: StatusState | null;
+  /** How many contexts reported (newest check run per name, newest status per context). */
+  readonly total: number;
+  readonly failing: number;
+  readonly pending: number;
 }
 
 interface ArtifactVal extends Repo.Ref {
@@ -247,6 +251,18 @@ interface RunQuery extends Repo.PageParams {
   readonly event?: string | undefined;
   readonly status?: CiStatus | CiConclusion | undefined;
   readonly headOid?: Repo.Oid | undefined;
+  /** The account that started the run (GitHub's `actor`, by id here; the fronts resolve a login). */
+  readonly actorId?: number | undefined;
+}
+
+/** A page of runs, and how many match: null with two filters or more, which no total is kept for. */
+interface CiRunsPage extends Repo.Page<RunVal> {
+  readonly total: number | null;
+}
+
+/** A page of a run's jobs at one attempt, and how many it has (at most 256). */
+interface CiJobsPage extends Repo.Page<CheckVal> {
+  readonly total: number;
 }
 
 /** What the runner reports of one job. Times are milliseconds since the epoch. */
@@ -339,6 +355,8 @@ export type {
   CheckWrite,
   StatusCreate,
   RunQuery,
+  CiRunsPage as RunsPage,
+  CiJobsPage as JobsPage,
   CiJobReport as JobReport,
   CiJobAnswer as JobAnswer,
   CiLogUpload as LogUpload,

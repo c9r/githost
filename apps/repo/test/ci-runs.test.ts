@@ -190,6 +190,61 @@ describe("ci workflows, runs and jobs", () => {
     expect((await get(stub, "/ci/runs?head=abc")).status).toBe(422);
   });
 
+  it("filters by actor, and answers totals kept as runs are made and settle (none past one filter)", async () => {
+    const stub = await fresh("ci-runs-totals");
+    const agent: Repo.Actor = { accountId: 2_000_001, ownerId: 11 };
+    await seed(stub, (sql) => {
+      const ci = CiRunsSql.registerWorkflow(
+        sql,
+        1,
+        { path: ".githost/workflows/ci.yml", name: "CI" },
+        AT,
+      );
+      const a = CiRunsSql.insertRun(sql, 1, run(ci.workflowId), AT);
+      CiRunsSql.insertRun(
+        sql,
+        1,
+        run(ci.workflowId, { actor: agent, headBranch: "wrap" }),
+        AT,
+      );
+      CiRunsSql.insertRun(sql, 1, run(ci.workflowId, { actor: agent }), AT);
+      // Settled through the writer the runner's reports use, then re-run: the triggers follow
+      // status and conclusion both ways.
+      CiRunsSql.updateRunState(
+        sql,
+        a.runId,
+        { status: "completed", conclusion: "failure" },
+        AT + 1,
+      );
+    });
+    type Page = { items: { runId: number }[]; total: number | null };
+    const page = async (q: string) =>
+      (await get<Page>(stub, "/ci/runs" + q)).body;
+    const ids = async (q: string) => (await page(q)).items.map((r) => r.runId);
+    expect(await ids("?actor=2000001")).toEqual([3, 2]);
+    expect(await ids("?actor=11")).toEqual([1]);
+    expect(await ids("?actor=99")).toEqual([]);
+    expect((await page("")).total).toBe(3);
+    expect((await page("?actor=2000001")).total).toBe(2);
+    expect((await page("?actor=99")).total).toBe(0);
+    expect((await page("?workflow=1")).total).toBe(3);
+    expect((await page("?branch=wrap")).total).toBe(1);
+    expect((await page("?status=queued")).total).toBe(2);
+    expect((await page("?status=failure")).total).toBe(1);
+    expect((await page("?limit=1")).total).toBe(3);
+    // Two filters: no total is kept for the pair.
+    expect((await page("?actor=2000001&branch=wrap")).total).toBeNull();
+    expect(await ids("?actor=2000001&branch=wrap")).toEqual([2]);
+
+    await seed(stub, (sql) => {
+      CiRunsSql.startAttempt(sql, 1, 2, person, AT + 2);
+    });
+    expect((await page("?status=queued")).total).toBe(3);
+    expect((await page("?status=failure")).total).toBe(0);
+    expect((await page("?status=completed")).total).toBe(0);
+    expect((await page("")).total).toBe(3);
+  });
+
   it("a page filtered by two keys walks at most RUN_WINDOW runs, coming back short with a next", async () => {
     const stub = await fresh("ci-runs-window");
     await seed(stub, (sql) => {
@@ -274,7 +329,9 @@ describe("ci workflows, runs and jobs", () => {
         AT,
       );
     });
-    const jobs = await get<Repo.Page<Ci.CheckVal>>(stub, "/ci/runs/1/jobs");
+    const jobs = await get<Ci.JobsPage>(stub, "/ci/runs/1/jobs");
+    // Two jobs; the check run on the same head isn't one.
+    expect(jobs.body.total).toBe(2);
     expect(
       jobs.body.items.map((j) => [
         j.checkId,
@@ -293,6 +350,7 @@ describe("ci workflows, runs and jobs", () => {
       "/ci/runs/1/attempts/1/jobs?limit=1&cursor=1",
     );
     expect(paged.body.items.map((j) => j.checkId)).toEqual([2]);
+    expect((paged.body as Ci.JobsPage).total).toBe(2);
     expect((await get(stub, "/ci/runs/1/attempts/2/jobs")).status).toBe(404);
     expect((await get(stub, "/ci/runs/9/jobs")).status).toBe(404);
     expect((await get<Ci.CheckVal>(stub, "/ci/jobs/2")).body).toMatchObject({

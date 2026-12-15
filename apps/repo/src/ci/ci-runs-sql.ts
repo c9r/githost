@@ -293,6 +293,8 @@ interface RunFilter {
   readonly branch?: string | undefined;
   readonly event?: string | undefined;
   readonly status?: Ci.Status | Ci.Conclusion | undefined;
+  /** The account that started the run (its `actor`). */
+  readonly actorId?: number | undefined;
 }
 
 /** One filter's column, its index, and its value. */
@@ -321,6 +323,8 @@ function runKeys(f: RunFilter): RunKey[] {
     });
   if (f.event !== undefined)
     keys.push({ column: "event", index: "ci_runs_event", value: f.event });
+  if (f.actorId !== undefined)
+    keys.push({ column: "actor_id", index: "ci_runs_actor", value: f.actorId });
   if (f.status !== undefined)
     keys.push(
       STATUSES.includes(f.status)
@@ -392,6 +396,48 @@ function selectRuns(
     next:
       walked.n === window && walked.low !== null ? String(walked.low) : null,
   };
+}
+
+/** Each filter key's dimension in ci_run_counts (migrations/ci/0008-run-counts.sql). */
+const COUNT_DIMS: Readonly<Record<string, string>> = {
+  workflow_id: "workflow",
+  head_oid: "head",
+  head_branch: "branch",
+  event: "event",
+  actor_id: "actor",
+  status: "status",
+  conclusion: "conclusion",
+};
+
+/**
+ * How many runs match `f`, from the totals the triggers keep: one row, never a count. Null with two
+ * filters or more, which no row keeps (GET /ci/runs' `total`).
+ */
+function runTotal(sql: SqlStorage, f: RunFilter): number | null {
+  const keys = runKeys(f);
+  if (keys.length > 1) return null;
+  const key = keys[0];
+  const dim = key === undefined ? "" : (COUNT_DIMS[key.column] ?? null);
+  if (dim === null) return null;
+  const row = sql
+    .exec<{ n: number }>(
+      "SELECT n FROM ci_run_counts WHERE dim = ? AND value = ?",
+      dim,
+      key === undefined ? "" : String(key.value),
+    )
+    .toArray()[0];
+  return row?.n ?? 0;
+}
+
+/** How many jobs run `runId` has at `attempt`: at most MAX_JOBS (256), one index range. */
+function countJobs(sql: SqlStorage, runId: number, attempt: number): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM ci_checks WHERE run_id = ? AND attempt = ? AND kind = 'job'",
+      runId,
+      attempt,
+    )
+    .one().n;
 }
 
 /** A run's jobs at `attempt`, in the order they were made, after job `after`, at most `limit`. */
@@ -605,7 +651,9 @@ export {
   insertRun,
   selectRun,
   selectRuns,
+  runTotal,
   selectJobs,
+  countJobs,
   selectJob,
   updateJob,
   selectJobPerms,

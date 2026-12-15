@@ -1,7 +1,8 @@
 ---
 // The Actions tab: workflow runs, newest first, filtered by workflow, status, branch and actor.
 // Every filter is a URL. On repo's CI client (lib/ci/read.ts): the repository (2), the workflows
-// and a page of runs (2), and the people they name (1): 5 subrequests. It reads as the pull
+// and a page of runs (2), and the people they name (1): 5 subrequests, 6 with an actor (its login
+// looked up). It reads as the pull
 // request and issue lists do (ListSheet, ListRow): the workflows down the left, as on GitHub; each
 // run is its state, its name and number, then what started it, where, on which commit and who;
 // what holds it (a waiting runner, an approval) where a list says whose move it is; how long it took
@@ -23,7 +24,6 @@ import Layout from "../../../../layouts/Layout.astro";
 import { actionsPath, ciState, ciWord, runTitle, commitPath, ms, runPath, took as tookOf, DIDNT_START, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 import { viewerCan } from "../../../../lib/can";
-import { gap } from "../../../../lib/gaps";
 import { withParam } from "../../../../lib/paging";
 import { runsPage, type RunsAsk } from "../../../../lib/ci/read";
 import { repoPage } from "../../../../lib/repo/page";
@@ -35,8 +35,7 @@ const filter = {
   workflow: q.get("workflow") ?? "",
   status: q.get("status") ?? "",
   branch: q.get("branch") ?? "",
-  // repo's runs can't be filtered by who started them yet.
-  actor: gap("ci-run-actor", ""),
+  actor: (q.get("actor") ?? "").trim(),
 };
 const cursor = q.get("cursor") ?? undefined;
 const wfCursor = q.get("wf_cursor") ?? undefined;
@@ -46,7 +45,7 @@ const repo = found.detail;
 const STATUSES: readonly NonNullable<RunsAsk["status"]>[] = ["in_progress", "queued", "success", "failure", "cancelled"];
 const status = STATUSES.find((v) => v === filter.status);
 const data = await load(Astro, () =>
-  runsPage(Astro.locals.services, found.repoId, { workflow: filter.workflow, status, branch: filter.branch !== "" ? filter.branch : undefined, cursor, limit: PER_PAGE }, wfCursor),
+  runsPage(Astro.locals.services, found.repoId, { workflow: filter.workflow, status, branch: filter.branch !== "" ? filter.branch : undefined, actor: filter.actor !== "" ? filter.actor : undefined, cursor, limit: PER_PAGE }, wfCursor),
 );
 if (data instanceof Response) return data;
 const { workflows, runs } = data;
@@ -66,6 +65,8 @@ const statuses = [
   { v: "cancelled", label: "Canceled" },
 ];
 const title = wf ? wf.name : "All workflows";
+// The count repo keeps (one filter at most): "3 runs of CI"; past that, the list says "Runs".
+const counted = data.total === null ? "Runs" : `${data.total.toLocaleString("en-US")} ${data.total === 1 ? "run" : "runs"}`;
 ---
 <Layout title={`Actions · ${name}`} repo={{ name, tab: "actions", detail: repo, openPulls: found.openPulls }}>
   {/* No workflow has ever run: the empty state alone. A workflows list holding only "All workflows",
@@ -92,12 +93,13 @@ const title = wf ? wf.name : "All workflows";
       <PageHeader title={title}>
         {wf && <Fragment slot="description"><span class="mono">{wf.path}</span></Fragment>}
       </PageHeader>
-      <ListSheet caption={`${gap("ci-run-count", "Runs")}${wf ? ` of ${wf.name}` : ""}, newest first`} empty={runs.length === 0}>
+      <ListSheet caption={`${counted}${wf ? ` of ${wf.name}` : ""}, newest first`} empty={runs.length === 0}>
         <ListState slot="tabs" label="Filter runs by status" items={statuses.map((s) => ({ label: s.label, href: at({ status: s.v }), current: filter.status === s.v }))} />
-        <form slot="filters" method="get" action={actionsPath(name)} class="run-search" role="search" aria-label={gap("ci-run-actor", "Filter runs by branch")}>
+        <form slot="filters" method="get" action={actionsPath(name)} class="run-search" role="search" aria-label="Filter runs by branch and actor">
           {filter.workflow && <input type="hidden" name="workflow" value={filter.workflow} />}
           {filter.status && <input type="hidden" name="status" value={filter.status} />}
           <label for="f-branch" class="sr-only">Branch</label><input id="f-branch" type="text" name="branch" value={filter.branch} class="input" placeholder="Branch" autocomplete="off" spellcheck="false" />
+          <label for="f-actor" class="sr-only">Actor</label><input id="f-actor" type="text" name="actor" value={filter.actor} class="input" placeholder="Actor" autocomplete="off" spellcheck="false" />
           <Button type="submit" size="sm" icon="filter">Filter</Button>{narrowed && <Button size="sm" variant="invisible" href={at({ branch: "", actor: "" })}>Clear</Button>}
         </form>
         <Blankslate slot="empty" level={2} icon="play" title={filter.status || narrowed || filter.workflow ? "No runs match" : "No workflow runs yet"}>

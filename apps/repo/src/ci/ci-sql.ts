@@ -11,6 +11,7 @@ import migration0004 from "../../migrations/ci/0004-registrations.sql";
 import migration0005 from "../../migrations/ci/0005-job-perms.sql";
 import migration0006 from "../../migrations/ci/0006-reruns.sql";
 import migration0007 from "../../migrations/ci/0007-logs.sql";
+import migration0008 from "../../migrations/ci/0008-run-counts.sql";
 import type * as Merge from "../merge/merge.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
@@ -23,6 +24,7 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 5, name: "job-perms", sql: migration0005 },
   { aspect: "ci", version: 6, name: "reruns", sql: migration0006 },
   { aspect: "ci", version: 7, name: "logs", sql: migration0007 },
+  { aspect: "ci", version: 8, name: "run-counts", sql: migration0008 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
@@ -425,31 +427,39 @@ function selectChecksByState(
 }
 
 /**
- * Each of `oids`' rolled-up state (at most MAX_COMBINED commits): the lowest rank over its newest
- * check runs and statuses, two index seeks per commit (the `_rank` indexes lead with the commit).
+ * Each of `oids`' rolled-up state (at most MAX_COMBINED commits) and its counts by rank, over its
+ * newest check runs and statuses: two index ranges per commit (the `_rank` indexes lead with it).
  */
 function commitStates(
   sql: SqlStorage,
   oids: readonly Repo.Oid[],
 ): Ci.CommitState[] {
   return oids.slice(0, MAX_COMBINED).map((oid) => {
-    const worst = sql
-      .exec<{ rank: number | null }>(
-        "SELECT MIN(rank) AS rank FROM (" +
-          "SELECT MIN(rank) AS rank FROM ci_check_latest WHERE head_oid = ?1 " +
-          "UNION ALL SELECT MIN(rank) AS rank FROM ci_status_latest WHERE oid = ?1)",
-        oid,
-      )
-      .one().rank;
+    // Per rank (0 failing, 1 pending, 2 passing): counts over the two `_rank` index ranges.
+    const byRank = new Map(
+      sql
+        .exec<{ rank: number; n: number }>(
+          "SELECT rank, SUM(n) AS n FROM (" +
+            "SELECT rank, COUNT(*) AS n FROM ci_check_latest WHERE head_oid = ?1 GROUP BY rank " +
+            "UNION ALL SELECT rank, COUNT(*) AS n FROM ci_status_latest WHERE oid = ?1 GROUP BY rank" +
+            ") GROUP BY rank",
+          oid,
+        )
+        .toArray()
+        .map((r) => [r.rank, r.n] as const),
+    );
+    const failing = byRank.get(0) ?? 0;
+    const pending = byRank.get(1) ?? 0;
+    const total = failing + pending + (byRank.get(2) ?? 0);
     const state: Ci.StatusState | null =
-      worst === null
+      total === 0
         ? null
-        : worst === 0
+        : failing > 0
           ? "failure"
-          : worst === 2
-            ? "success"
-            : "pending";
-    return { oid, state };
+          : pending > 0
+            ? "pending"
+            : "success";
+    return { oid, state, total, failing, pending };
   });
 }
 

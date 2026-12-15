@@ -117,18 +117,6 @@ export const GAPS = {
     closes:
       "plat-actors (an engine-side job that assembles a run's logs as one ZIP, streamed through api)",
   },
-  "ci-run-actor": {
-    missing: "runs filtered by who started them",
-    meanwhile:
-      "the Actions tab filters by workflow, status and branch, with no Actor field",
-    closes: "plat-actors (an actor filter on GET /ci/runs)",
-  },
-  "ci-run-count": {
-    missing: "how many runs match, a total repo keeps rather than counts",
-    meanwhile:
-      "the Actions tab's runs, and a run's jobs past 100, have no count, and page by Newest and Older",
-    closes: "plat-actors (run and job totals on GET /ci/runs and a run's jobs)",
-  },
   "ci-live": {
     missing: "a running job's log as it's written",
     meanwhile:
