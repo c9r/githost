@@ -1,5 +1,12 @@
-// Copied as is from the gateway (apps/gateway/src/patterns.ts).
+// From the gateway (apps/gateway/src/patterns.ts), its byte bound included.
 // Ref patterns for writer scoping and protected refs (docs/api/repositories.md, "Ref patterns").
+import { utf8Length } from "./utf8.ts";
+
+/**
+ * A pattern's length as written, in UTF-8 bytes, at most: bytes, because a token carries its ref
+ * patterns in every claims seal, whose bound is in bytes.
+ */
+export const MAX_PATTERN = 256;
 
 /** `main` → `refs/heads/main`; patterns starting with `refs/` are kept. */
 export function normalizePattern(p: string): string {
@@ -10,7 +17,7 @@ export function validPattern(p: unknown): p is string {
   return (
     typeof p === "string" &&
     p.length > 0 &&
-    p.length <= 256 &&
+    utf8Length(p) <= MAX_PATTERN &&
     !/[\s\\\0]/.test(p)
   );
 }
