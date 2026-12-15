@@ -367,6 +367,16 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return routing.request.method === "POST"
         ? await ProvenanceOps.postSessions(call, b, c)
         : await get(() => CodeOps.getProvenance(call, b, c, "sessions"));
+    // A ref's check runs: …/commits/:ref/check-runs, the ref's slashes kept (`feature/x`). A branch
+    // whose last segment is `check-runs` reads as this route, as on GitHub.
+    if (
+      tail.length >= 3 &&
+      tail[0] === "commits" &&
+      tail.at(-1) === "check-runs"
+    ) {
+      const ref = tail.slice(1, -1).join("/");
+      return await get(() => CiOps.getCheckRuns(call, b, c, ref));
+    }
     // A ref may hold slashes (a branch `feature/x`): the rest of the path is the ref.
     if (
       tail.length >= 2 &&
@@ -543,8 +553,13 @@ async function routePulls(
     return await only("PUT", () => PullsOps.putMerge(call, owner, name, n));
   if (s.length === 3 && c === "queue")
     return await only("PUT", () => PullsOps.putQueue(call, owner, name, n));
-  if (s.length === 3 && c === "reviews")
-    return await only("POST", () => PullsOps.postReview(call, owner, name, n));
+  if (s.length === 3 && c === "reviews") {
+    if (method === "GET")
+      return await PullsOps.listReviews(call, owner, name, n);
+    if (method === "POST")
+      return await PullsOps.postReview(call, owner, name, n);
+    return notAllowed();
+  }
   if (s.length === 3 && c === "comments") {
     if (method === "GET")
       return await PullsOps.listComments(call, owner, name, n);
@@ -653,10 +668,13 @@ async function routeIssues(
       return await IssuesOps.patchIssue(call, owner, name, b);
     return notAllowed();
   }
-  if (s.length === 3 && c === "comments")
-    return await only("POST", () =>
-      IssuesOps.postComment(call, owner, name, b),
-    );
+  if (s.length === 3 && c === "comments") {
+    if (method === "GET")
+      return await IssuesOps.listComments(call, owner, name, b);
+    if (method === "POST")
+      return await IssuesOps.postComment(call, owner, name, b);
+    return notAllowed();
+  }
   if (s.length === 3 && c === "reactions")
     return await only("POST", () =>
       IssuesOps.postReaction(call, owner, name, "issue", b),

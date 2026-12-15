@@ -326,6 +326,8 @@ async function bodyOf(
 ): Promise<Record<string, unknown>> {
   const text = await boundedText(request, max);
   if (text === undefined) throw bodyTooLarge(max);
+  // No body at all is an empty object, as GitHub reads it (gh's POST forks sends none).
+  if (text.trim() === "") return {};
   let value: unknown;
   try {
     value = JSON.parse(text);

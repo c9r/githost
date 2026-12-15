@@ -519,3 +519,46 @@ describe("a collaborator's role", () => {
     expect((await call(w, "GET", PIN + "mona/scout")).status).toBe(401);
   });
 });
+
+describe("the lists gh reads", () => {
+  const AT = "/api/v3/repos/acceptance/pin/";
+
+  it("answers an issue's comments and a pull's reviews as GitHub's arrays", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const comments = await call(w, "GET", AT + "issues/1/comments", { auth });
+    expect(comments.status, JSON.stringify(comments.body)).toBe(200);
+    expect(comments.body).toEqual([
+      expect.objectContaining({ body: expect.any(String) }),
+    ]);
+    const reviews = await call(w, "GET", AT + "pulls/5/reviews", { auth });
+    expect(reviews.status, JSON.stringify(reviews.body)).toBe(200);
+    expect(reviews.body).toEqual([
+      expect.objectContaining({ state: "APPROVED" }),
+    ]);
+  });
+
+  it("answers a commit's check runs in GitHub's envelope, the next page linked", async () => {
+    const w = fakeWorld();
+    const sha = "a".repeat(40);
+    const r = await call(w, "GET", AT + "commits/" + sha + "/check-runs", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({
+      total_count: 1,
+      check_runs: [{ head_sha: sha, name: "test" }],
+    });
+    expect(r.headers.get("link") ?? "").toContain('rel="next"');
+    const asked = w.sent.find((s) => s.path.startsWith("/ci/commits/"));
+    expect(asked?.path).toContain("/ci/commits/" + sha + "/checks");
+    // A filter not kept is refused rather than ignored.
+    const filtered = await call(
+      w,
+      "GET",
+      AT + "commits/" + sha + "/check-runs?check_name=test",
+      { auth: "Bearer " + w.accounts.person.token },
+    );
+    expect(filtered.status).toBe(422);
+  });
+});

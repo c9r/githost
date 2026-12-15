@@ -614,6 +614,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/commits/:ref/check-runs",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "The newest check run of each name at a sha or a branch's tip, {total_count, check_runs}: rest listCheckRuns (≤4). Link rel=next; 422 for an unknown ref or a filter not kept (check_name, status, app_id, filter=all).",
+  },
+  {
+    aspect: "rest",
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/check-runs",
     accepts: [raw],
@@ -798,6 +807,15 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "{merge_method?, sha?, commit_title?, commit_message?}: a merge on the caller's seal: rest mergePull (≤2). {sha, merged, message}; 405 not mergeable, 409 the head moved.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A page of submitted reviews, oldest first: rest listReviews (≤3). Link rel=next.",
   },
   {
     aspect: "rest",
@@ -1284,6 +1302,15 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "{title?, body?, state?, state_reason?, assignees?, labels?, milestone?}: an issue edited on the caller's seal: rest editIssue (≤3). 401 for anonymous; 422 invalid.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/comments",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A page of an issue's or pull request's comments, oldest first: rest listComments (≤3). Link rel=next.",
   },
   {
     aspect: "rest",

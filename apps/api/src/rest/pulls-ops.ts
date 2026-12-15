@@ -120,6 +120,25 @@ async function postReview(
   return json(await Pulls.createReview(deps, owner, name, n, body));
 }
 
+/** @route GET /api/v3/repos/:owner/:repo/pulls/:number/reviews */
+async function listReviews(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+): Promise<Response> {
+  const n = numberOf(number);
+  const deps = await depsOf(call, READ_METER);
+  const page = await Pulls.listReviews(
+    deps,
+    owner,
+    name,
+    n,
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
 /** @route GET /api/v3/repos/:owner/:repo/pulls/:number/comments */
 async function listComments(
   call: RestCall,
@@ -200,6 +219,7 @@ export {
   getPull,
   listComments,
   listPulls,
+  listReviews,
   patchPull,
   postComment,
   postReply,

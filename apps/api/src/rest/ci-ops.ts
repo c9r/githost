@@ -16,7 +16,7 @@ import {
 import * as Ci from "@githost/rest/ci";
 import type { Deps } from "@githost/rest/deps";
 import * as Protection from "@githost/rest/protection";
-import { json, pageQueryOf, pageResponse } from "./rest-http.ts";
+import { json, linkedResponse, pageQueryOf, pageResponse } from "./rest-http.ts";
 import {
   READ_METER,
   WRITE_METER,
@@ -48,6 +48,31 @@ async function postCheckRun(
   const { deps, body } = await writing(call);
   const c = await Ci.createCheckRun(deps, owner, name, body);
   return json(c, 201, { Location: c.url });
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/commits/:ref/check-runs */
+async function getCheckRuns(
+  call: RestCall,
+  owner: string,
+  name: string,
+  ref: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const p = call.url.searchParams;
+  const page = await Ci.listCheckRuns(
+    deps,
+    owner,
+    name,
+    ref,
+    {
+      check_name: p.get("check_name") ?? undefined,
+      status: p.get("status") ?? undefined,
+      app_id: p.get("app_id") ?? undefined,
+      filter: p.get("filter") ?? undefined,
+    },
+    pageQueryOf(call.url),
+  );
+  return linkedResponse(deps.origin, call.url, page.body, page.next);
 }
 
 /** @route GET /api/v3/repos/:owner/:repo/check-runs/:check_run_id/annotations */
@@ -294,6 +319,7 @@ export {
   getRunLogs,
   getJobLogs,
   deleteProtection,
+  getCheckRuns,
   getProtection,
   getCheckRunAnnotations,
   postCheckRun,

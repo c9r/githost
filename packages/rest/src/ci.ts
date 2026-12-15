@@ -18,7 +18,9 @@ import {
   createCheck,
   createStatus,
   listCheckAnnotations,
+  listChecks,
 } from "@githost/repo/ci-client";
+import { branchTip } from "@githost/repo/refs-client";
 import type * as Ci from "@githost/repo/ci";
 import {
   count,
@@ -34,6 +36,7 @@ import { namesOf, notFound } from "./names.ts";
 import {
   cursorOf,
   idKeyOf,
+  keyOf,
   limitOf,
   type Page,
   type PageQuery,
@@ -44,6 +47,7 @@ export const BOUNDS = {
   createCheckRun: 3,
   createStatus: 3,
   listCheckRunAnnotations: 2,
+  listCheckRuns: 4,
 } as const;
 
 export type { Body } from "./body.ts";
@@ -190,6 +194,59 @@ export async function createCheckRun(
   const d = await repoNamed(deps, owner, name);
   const c = await createCheck(deps.collab, d.id, write);
   return checkRunShape(await shapingFor(deps, d, c.creator), c);
+}
+
+/** GitHub's filters on a ref's check runs that aren't kept: refused rather than ignored. */
+const UNKEPT_FILTERS = ["check_name", "status", "app_id"] as const;
+
+/**
+ * `GET /repos/:owner/:repo/commits/:ref/check-runs`: the newest check run of each name at a commit
+ * (GitHub's `filter=latest`, its default), named by sha or by branch. A page of them in GitHub's
+ * envelope; `total_count` counts this page's runs, and a next page is the Link header's. 4 calls:
+ * the repository, a branch's tip, the runs, their creators' names.
+ */
+export async function listCheckRuns(
+  deps: Deps,
+  owner: string,
+  name: string,
+  ref: string,
+  filters: Readonly<Record<string, string | undefined>>,
+  q: PageQuery,
+) {
+  for (const f of UNKEPT_FILTERS)
+    if (filters[f] !== undefined) throw invalid(f + " isn't supported yet");
+  if (filters["filter"] !== undefined && filters["filter"] !== "latest")
+    throw invalid("only filter=latest is supported");
+  const limit = limitOf(q);
+  const cursor = keyOf(q, "id");
+  const d = await repoNamed(deps, owner, name);
+  const oid = /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(ref)
+    ? ref
+    : await branchTip(deps.collab, d.id, ref);
+  if (oid === undefined) throw invalid("No commit found for SHA: " + ref);
+  const page = await listChecks(deps.collab, d.id, oid, { cursor, limit });
+  const names = await namesOf(
+    deps,
+    [],
+    page.items.flatMap((c) =>
+      c.creator.ownerId === null
+        ? [c.creator.accountId]
+        : [c.creator.accountId, c.creator.ownerId],
+    ),
+  );
+  const s: Shaping = {
+    origin: deps.origin,
+    repo: { id: d.id, owner: d.owner, name: d.name },
+    people: (id: number): Account =>
+      names.accounts.get(id) ?? { id, login: "ghost", type: "User" },
+  };
+  return {
+    body: {
+      total_count: page.items.length,
+      check_runs: page.items.map((c) => checkRunShape(s, c)),
+    },
+    next: page.next === null ? null : cursorOf("id", page.next),
+  };
 }
 
 /**
