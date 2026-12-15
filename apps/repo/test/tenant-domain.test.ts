@@ -2510,6 +2510,84 @@ describe("the feed and reviews, as a reader sees them", () => {
     });
   });
 
+  it("filters an agent's activity by kind, each kind from its own range, newest first across them", async () => {
+    const home = tenantName("person");
+    const now = Date.now();
+    const kinds = ["issues.opened", "pulls.closed", "push"];
+    await deliver(
+      home,
+      { kind: "repo", id: REPOS.personRepo },
+      kinds.map((kind, i): Ingest.StreamEvent => ({
+        type: "feed/event",
+        seq: i + 2,
+        // The later in the list, the newer.
+        at: now - (3 - i) * 60_000,
+        repoId: REPOS.personRepo,
+        actorId: A.agent,
+        actorHome: A.person,
+        kind,
+        payload: {},
+        involved: [],
+        subject: null,
+        title: null,
+      })),
+    );
+    const page = async (
+      q: string,
+    ): Promise<{ kinds: unknown[]; cursor: unknown }> => {
+      const answer = await ok(
+        home,
+        "GET",
+        "/views/activity?accountId=" + String(A.agent) + q,
+        as("person"),
+      );
+      const events: unknown = Reflect.get(Object(answer), "events");
+      return {
+        kinds: Array.isArray(events)
+          ? events.map((e: unknown): unknown => Reflect.get(Object(e), "kind"))
+          : [],
+        cursor: Reflect.get(Object(answer), "cursor"),
+      };
+    };
+    expect(await page("")).toEqual({
+      kinds: [...kinds].reverse(),
+      cursor: null,
+    });
+    expect(await page("&kinds=pulls.closed")).toEqual({
+      kinds: ["pulls.closed"],
+      cursor: null,
+    });
+    // Two kinds, a page at a time: the newest of either first, and the cursor carries on.
+    const first = await page("&kinds=issues.opened,push&limit=1");
+    expect(first.kinds).toEqual(["push"]);
+    expect(typeof first.cursor).toBe("string");
+    expect(
+      await page(
+        "&kinds=issues.opened,push&limit=1&cursor=" +
+          encodeURIComponent(String(first.cursor)),
+      ),
+    ).toEqual({ kinds: ["issues.opened"], cursor: null });
+    expect(await page("&kinds=release.published")).toEqual({
+      kinds: [],
+      cursor: null,
+    });
+    // A kind off its shape, or more kinds than one page reads, is refused.
+    for (const q of [
+      "&kinds=" + encodeURIComponent("issues opened"),
+      "&kinds=" +
+        Array.from({ length: 21 }, (_, i) => "k" + String(i)).join(","),
+    ]) {
+      const refused = await call(
+        home,
+        "GET",
+        "/views/activity?accountId=" + String(A.agent) + q,
+        as("person"),
+      );
+      expect(refused.status).toBe(400);
+      await refused.text();
+    }
+  });
+
   it("keeps an agent's activity at its home, wherever it acted, newest first and for 90 days", async () => {
     const home = tenantName("person");
     const now = Date.now();
