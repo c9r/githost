@@ -129,14 +129,22 @@ interface ForkSynchronized {
 /** The most readers one POST /forks/readers asks about (the Tenant's MAX_ROLES_ACCOUNTS). */
 const MAX_READERS = 64;
 
-/** POST /forks/readers's body: the accounts a base asks whether they read the head here. */
+/**
+ * POST /forks/readers's body: the accounts a base asks whether they read the head here, and
+ * `branch`, the branch (its name under refs/heads/) whose push the base follows.
+ */
 interface ForkReadersBody {
   readonly readers: readonly Repo.Actor[];
+  readonly branch?: string;
 }
 
-/** Its answer: those of them who read it here now. */
+/**
+ * Its answer: those of them who read it here now, and `branch`'s tip now (null when it's gone), so a
+ * base never follows a push the branch has since moved past (main's syncForkPulls).
+ */
 interface ForkReadersAnswer {
   readonly readers: readonly Repo.AccountId[];
+  readonly tip?: Repo.Oid | null;
 }
 
 /** Its answer: how many of the base's open pulls the branch heads (0: the head forgets the base). */
