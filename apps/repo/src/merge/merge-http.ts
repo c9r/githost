@@ -135,7 +135,10 @@ async function routeMerge(
     }
     case "DELETE /pulls/:number(\\d+)/auto-merge": {
       const acting = await writer(access, "pulls:write");
-      MergeOps.disableAutoMerge(access, acting, number, null, now);
+      // Not theirs to turn off: they must be able to merge into the base (can() refuses, 403).
+      const mayMerge = !MergeOps.autoMergeIsTheirs(access, acting, number);
+      if (mayMerge) await can(access, "pulls:merge", { ref });
+      MergeOps.disableAutoMerge(access, acting, number, null, now, mayMerge);
       return noContent();
     }
     default:

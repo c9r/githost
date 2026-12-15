@@ -1172,6 +1172,17 @@ function submitReview(
     const state = stateOfVerdict(create.event);
     if (state !== "COMMENTED" && acting.actor.accountId === issue.authorId)
       invalid("you can't approve or request changes on your own pull request");
+    // The gate weighs at most MAX_VERDICTS reviewers: a new one past them comments instead, as
+    // main refused it, rather than leave the pull blocked (merge-gate's verdictsCut).
+    if (
+      state !== "COMMENTED" &&
+      PullsSql.verdictsFull(sql, number, acting.actor.accountId)
+    )
+      invalid(
+        "at most " +
+          String(PullsSql.MAX_VERDICTS) +
+          " people approve or request changes on one pull request; comment instead",
+      );
     if (state !== "APPROVED" && body.trim() === "" && comments.length === 0)
       invalid(
         "a review that comments or requests changes needs a body or comments",
@@ -1396,6 +1407,17 @@ function submitPending(
     const comments = PullsSql.selectPendingComments(sql, p.reviewId);
     if (state !== "COMMENTED" && acting.actor.accountId === issue.authorId)
       invalid("you can't approve or request changes on your own pull request");
+    // The gate weighs at most MAX_VERDICTS reviewers: a new one past them comments instead, as
+    // main refused it, rather than leave the pull blocked (merge-gate's verdictsCut).
+    if (
+      state !== "COMMENTED" &&
+      PullsSql.verdictsFull(sql, number, acting.actor.accountId)
+    )
+      invalid(
+        "at most " +
+          String(PullsSql.MAX_VERDICTS) +
+          " people approve or request changes on one pull request; comment instead",
+      );
     if (state !== "APPROVED" && text.trim() === "" && comments.length === 0)
       invalid(
         "a review that comments or requests changes needs a body or comments",

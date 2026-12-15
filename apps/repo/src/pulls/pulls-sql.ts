@@ -1080,6 +1080,26 @@ function selectRevision(sql: SqlStorage, number: number): number {
 const MAX_VERDICTS = 1000;
 
 /**
+ * Whether one more reviewer's verdict would put pull `number` past MAX_VERDICTS reviewers the gate
+ * weighs: `authorId` has none there yet, and MAX_VERDICTS others have (one bounded count).
+ */
+function verdictsFull(
+  sql: SqlStorage,
+  number: number,
+  authorId: number,
+): boolean {
+  const row = sql
+    .exec<{ n: number; mine: number }>(
+      "SELECT count(DISTINCT author_id) AS n, count(CASE WHEN author_id = ? THEN 1 END) AS mine " +
+        "FROM reviews WHERE number = ? AND state IN ('APPROVED', 'CHANGES_REQUESTED', 'DISMISSED')",
+      authorId,
+      number,
+    )
+    .one();
+  return row.mine === 0 && row.n >= MAX_VERDICTS;
+}
+
+/**
  * Each reviewer's latest verdict (approve, request changes, or a dismissal of either), at any
  * revision: the gate's input. At most one row per reviewer, and reviewers per pull are bounded by
  * submitReview, so this is bounded work.
@@ -1992,6 +2012,7 @@ export {
   selectReview,
   selectDraft,
   MAX_VERDICTS,
+  verdictsFull,
   selectVerdicts,
   selectPusher,
   countUnresolvedThreads,
