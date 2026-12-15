@@ -68,6 +68,8 @@ const READS_FIXTURES = {
       mode: "page",
       kind: "repos",
       limit: 30,
+      filter: null,
+      state: null,
       sources: [
         { tenantId: ACCOUNTS.org, sig: null, epoch: 0, cursor: null },
         { tenantId: ACCOUNTS.person, sig: "s1", epoch: 3, cursor: null },
@@ -88,7 +90,8 @@ const READS_FIXTURES = {
         },
       ],
     },
-    match: ["pages"],
+    // Signatures are the sources' own hashes: by shape only.
+    match: [],
   } satisfies Fixture<Reads.SourcesBody, Reads.SourcesAnswer>,
 };
 

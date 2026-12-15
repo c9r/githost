@@ -405,7 +405,7 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "feed",
     method: "GET",
     path: "/feed/pull",
-    accepts: [principal],
+    accepts: [principal, service(["repo"], "reads")],
     subrequests: 1,
     summary:
       "One page ranked for the reader (?kind=&cursor=&limit=), scanning ≤2,000 rows, with the reader's (sig, epoch).",
@@ -476,7 +476,7 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "views",
     method: "GET",
     path: "/views/sources",
-    accepts: [principal],
+    accepts: [principal, service(["repo"], "reads")],
     subrequests: 1,
     summary:
       "The orgs the home reads, with their (sig, epoch) and the home account's role in each.",
@@ -485,7 +485,7 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "views",
     method: "PUT",
     path: "/views/sources/:sourceId",
-    accepts: [principal],
+    accepts: [principal, service(["repo"], "reads")],
     subrequests: 1,
     summary: "Record the (sig, epoch) a source answered, after a miss.",
   },

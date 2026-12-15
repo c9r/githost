@@ -2,6 +2,7 @@
 // addressed by the path. Each aspect's service routes are dispatched by their first segment;
 // routes.ts's SERVICE_ROUTES lists them with what each accepts and its bound.
 import { WorkerEntrypoint } from "cloudflare:workers";
+import type { DomainStub } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { nextPathSegment, type Routing } from "@githost/lib/routing";
@@ -9,6 +10,7 @@ import type { Env } from "./cloudflare.ts";
 import { routeCodeService } from "./code/code-service.ts";
 import { routeGitService } from "./git/git-service.ts";
 import { engineFromEnv, type EnginePort } from "./packs/engine-port.ts";
+import { routeReadsService } from "./reads/reads-service.ts";
 import { portsFromEnv } from "./repo/ports.ts";
 import { routeReposService } from "./repo/repo-service.ts";
 import type * as Tenant from "./repo/tenant-port.ts";
@@ -17,6 +19,8 @@ import type * as Tenant from "./repo/tenant-port.ts";
 interface ServicePorts {
   readonly engine: EnginePort;
   readonly tenant: Tenant.Port;
+  /** This Worker's own entrypoint, for the merged reads' child (ctx.exports.RepoService). */
+  readonly self: DomainStub;
 }
 
 async function routeService(
@@ -29,6 +33,8 @@ async function routeService(
       return await routeCodeService({ ...routing, path }, ports.engine);
     case "git":
       return await routeGitService({ ...routing, path }, ports.engine);
+    case "reads":
+      return await routeReadsService({ ...routing, path }, ports);
     case "repos":
       return await routeReposService({ ...routing, path }, ports.tenant);
     default:
@@ -42,7 +48,8 @@ async function routeService(
 
 /**
  * One request in repo's service scope: errors become responses, and an unread body is drained.
- * `ports`: the engine's clients and the Tenant's, the Worker's own unless a test gives fakes.
+ * `ports`: the engine's clients and the Tenant's, the Worker's own unless a test gives fakes; and
+ * `self`, without which the reads' child runs in this same call (as a test has it).
  */
 async function handleRepoService(
   request: Request,
@@ -50,13 +57,18 @@ async function handleRepoService(
   ports: Partial<ServicePorts> = {},
 ): Promise<Response> {
   const url = new URL(request.url);
+  const resolved: ServicePorts = {
+    engine: ports.engine ?? engineFromEnv(),
+    tenant: ports.tenant ?? portsFromEnv(env).tenant,
+    self: ports.self ?? {
+      fetch: async (input, init) =>
+        handleRepoService(new Request(input, init), env, resolved),
+    },
+  };
   try {
     return await routeService(
       { env, url, path: url.pathname, request },
-      {
-        engine: ports.engine ?? engineFromEnv(),
-        tenant: ports.tenant ?? portsFromEnv(env).tenant,
-      },
+      resolved,
     );
   } catch (error) {
     if (!(error instanceof HttpError) || error.status === 500)
@@ -69,8 +81,32 @@ async function handleRepoService(
 
 class RepoService extends WorkerEntrypoint<Env> {
   override async fetch(request: Request): Promise<Response> {
-    return await handleRepoService(request, this.env);
+    return await handleRepoService(request, this.env, {
+      self: selfOf(this.ctx.exports),
+    });
   }
+}
+
+function isFetcher(v: unknown): v is DomainStub {
+  return (
+    (typeof v === "object" || typeof v === "function") &&
+    v !== null &&
+    typeof Reflect.get(v, "fetch") === "function"
+  );
+}
+
+/**
+ * ctx.exports' RepoService, read with a check (as the gateway's loopback.ts): without GlobalProps,
+ * workers-types types ctx.exports as {}. A call through it is a subrequest of its own, so the
+ * reads' child gets its own budget.
+ */
+function selfOf(exports: object): DomainStub {
+  const v: unknown = Reflect.get(exports, "RepoService");
+  const f: unknown =
+    typeof v === "function" ? Reflect.apply(v, undefined, [{ props: {} }]) : v;
+  if (!isFetcher(f))
+    throw new Error("RepoService: no RepoService in ctx.exports");
+  return f;
 }
 
 export type { ServicePorts };
