@@ -1294,6 +1294,10 @@ void describe("server rendering", () => {
     const run = await (await get("/acceptance/atlas/actions/runs/11")).text();
     assert.match(run, /href="\/acceptance\/atlas\/actions\/jobs\/22"/);
     assert.match(run, /failed at Run tests/);
+    // Its artifacts: a kept one downloads, an expired one is only named.
+    assert.match(run, /actions\/runs\/11\/artifacts\/2"[^>]*>report</);
+    assert.match(run, />trace</);
+    assert.doesNotMatch(run, /artifacts\/1"/);
     assert.match(
       run,
       /Triggered by[\s\S]{0,8000}?title="ada\/builder-1"[^>]*>builder-1<[\s\S]{0,300}?for/,
