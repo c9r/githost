@@ -1642,6 +1642,30 @@ function fakeCi(s: Sent): Answer | undefined {
         updatedAt: 0,
       },
     };
+  // Suite 5 at commit a…a, by the person: one failing check of two.
+  const suite = {
+    repoId: 501,
+    suiteId: 5,
+    headOid: "a".repeat(40),
+    headBranch: "main",
+    creator,
+    runId: null,
+    status: "completed",
+    conclusion: "failure",
+    checks: 2,
+    createdAt: 1000,
+    updatedAt: 2000,
+  };
+  if (s.method === "GET" && s.path === "/ci/suites/5")
+    return { status: 200, body: suite };
+  if (
+    s.method === "GET" &&
+    /^\/ci\/commits\/[0-9a-f]{40}\/suites$/.test(s.path)
+  )
+    return {
+      status: 200,
+      body: s.path.includes("a".repeat(40)) ? [suite] : [],
+    };
   // Job 7, running, its log live in three parts; any other id is a check run, not a job.
   if (s.method === "GET" && /^\/ci\/jobs\/\d+$/.test(s.path))
     return {
