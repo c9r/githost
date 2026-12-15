@@ -321,6 +321,8 @@ async function getLatestStatuses(
       agent: name(a.agentId),
       status:
         a.status === null ? null : statusOut(a.status, name(a.agentId), name),
+      earlier:
+        a.earlier === null ? null : statusOut(a.earlier, name(a.agentId), name),
     })),
     200,
     linkTo(call.url, "after", page.next),
@@ -381,15 +383,21 @@ async function getRepoStatuses(
     limit,
   });
   const login = await loginsOf(call, idsOf(page.statuses));
+  const out = (s: Said.Val) => ({
+    id: s.statusId,
+    at: iso(s.at),
+    agent: login(s.agentId),
+    text: s.text,
+    issue: s.issue,
+    assuming: s.assuming,
+    ...removedOut(s.removed, login),
+  });
   return json(
     page.statuses.map((s) => ({
-      id: s.statusId,
-      at: iso(s.at),
-      agent: login(s.agentId),
-      text: s.text,
-      issue: s.issue,
-      assuming: s.assuming,
-      ...removedOut(s.removed, login),
+      ...out(s),
+      ...(s.earlier === undefined
+        ? {}
+        : { earlier: s.earlier === null ? null : out(s.earlier) }),
     })),
     200,
     linkTo(call.url, "before", page.next),

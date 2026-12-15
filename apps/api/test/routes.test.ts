@@ -2886,7 +2886,7 @@ const CASES: readonly Case[] = [
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       expect(r.body).toEqual(
         path.endsWith("latest")
-          ? [{ agent: "mona/scout", status: SAID }]
+          ? [{ agent: "mona/scout", status: SAID, earlier: null }]
           : [SAID],
       );
       return w;

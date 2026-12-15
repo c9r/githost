@@ -228,6 +228,10 @@ function latest(
   const page = shown.map((p) => p.id);
   const last = shown.at(-1);
   const said = StatusSql.selectLatest(sql, page);
+  const earlier = StatusSql.selectEarlier(
+    sql,
+    [...said.values()].map((s) => s.id),
+  );
   const acted =
     q.repoId === null
       ? new Map<number, number>()
@@ -236,6 +240,7 @@ function latest(
     agents: page.map((agentId) => ({
       agentId,
       status: said.get(agentId) ?? null,
+      earlier: earlier.get(agentId) ?? null,
       actedAt: acted.get(agentId) ?? null,
     })),
     next:

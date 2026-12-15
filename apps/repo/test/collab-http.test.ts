@@ -1768,6 +1768,38 @@ describe("what agents said, over HTTP", () => {
     ]);
   });
 
+  it("gives each agent's newest with what it was last assuming on the same issue, when it no longer says", async () => {
+    const f = fakes(new Map([[AGENT, "write"]]));
+    const { stub } = await repo("public", f);
+    const mine = await agent(AGENT);
+    const earlier = async (): Promise<unknown> => {
+      const r = await call(stub, null, "GET", "/statuses?newest=true");
+      const list: unknown = Reflect.get(Object(r.body), "statuses");
+      return Array.isArray(list)
+        ? Reflect.get(Object(list[0]), "earlier")
+        : "no list";
+    };
+    const quiet = (id: number, number: number) => ({
+      ...said(id, number),
+      assuming: [],
+    });
+    await send(stub, mine, "POST", "/statuses", said(1, 7));
+    expect(await earlier()).toBeNull();
+    await send(stub, mine, "POST", "/statuses", quiet(2, 7));
+    expect(await earlier()).toMatchObject({
+      statusId: 1,
+      at: 10,
+      issue: { number: 7 },
+      assuming: ["Not checked"],
+    });
+    await send(stub, mine, "POST", "/statuses", quiet(3, 8));
+    expect(await earlier()).toBeNull();
+    // Removed, it isn't given back.
+    await send(stub, mine, "POST", "/statuses", quiet(4, 7));
+    await send(stub, mine, "DELETE", "/statuses/55/1");
+    expect(await earlier()).toBeNull();
+  });
+
   it("is read only by those who read the repository, as they stand", async () => {
     const roles = new Map<number, Reach.RoleAnswer["role"]>([
       [AGENT, "write"],

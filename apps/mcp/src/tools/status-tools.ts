@@ -270,7 +270,13 @@ type Shown = Pick<
   TenantClient.Status.Val,
   "id" | "at" | "agentId" | "text" | "issue" | "assuming" | "removed"
 > &
-  Partial<Pick<TenantClient.Status.Val, "session">>;
+  Partial<Pick<TenantClient.Status.Val, "session">> & {
+    /** What it was last assuming on the same issue, when it no longer says. */
+    readonly earlier?: {
+      readonly at: number;
+      readonly assuming: readonly string[];
+    } | null;
+  };
 
 /** A page with its agents named (1 read). */
 async function answerOf(
@@ -291,6 +297,11 @@ async function answerOf(
       text: s.text,
       issue: s.issue === null ? null : Status.formatIssue(s.issue),
       assuming: s.assuming,
+      ...(s.earlier == null
+        ? {}
+        : {
+            earlier: { at: iso(s.earlier.at), assuming: s.earlier.assuming },
+          }),
       ...(s.session === undefined ? {} : { session: s.session }),
       ...(s.removed === null
         ? {}
