@@ -599,16 +599,56 @@ function combinedStatus(
  * contexts. One primary-key probe per required context and two index walks: bounded by the rule's
  * contexts, never by how many reported.
  */
+/**
+ * A context the rule wants githost's runner to produce: only a workflow job's check run of that
+ * name counts, at its run's current attempt (the witnessed kind the runner made). A status or a
+ * check run posted through the API doesn't: with only such a report, the context is "reported".
+ * Two indexed reads.
+ */
+function runnerState(
+  sql: SqlStorage,
+  head: Repo.Oid,
+  context: string,
+): Merge.CheckState["state"] {
+  const job = sql
+    .exec<{ status: Ci.Status; conclusion: Ci.Conclusion | null }>(
+      "SELECT c.status, c.conclusion FROM ci_checks c JOIN ci_runs r " +
+        "ON r.run_id = c.run_id AND r.attempt = c.attempt " +
+        "WHERE c.head_oid = ?1 AND c.name = ?2 AND c.kind = 'job' " +
+        "ORDER BY c.check_id DESC LIMIT 1",
+      head,
+      context,
+    )
+    .toArray()[0];
+  if (job !== undefined)
+    return STATE_OF[checkRank(job.status, job.conclusion)] ?? "pending";
+  const report = sql
+    .exec<{ one: number }>(
+      "SELECT 1 AS one FROM ci_check_latest WHERE head_oid = ?1 AND name = ?2 " +
+        "UNION ALL SELECT 1 FROM ci_status_latest WHERE oid = ?1 AND context = ?2 LIMIT 1",
+      head,
+      context,
+    )
+    .toArray();
+  return report.length > 0 ? "reported" : "pending";
+}
+
 function checkStates(
   sql: SqlStorage,
   head: Repo.Oid,
   required: readonly string[],
+  runner: readonly string[],
 ): Merge.CheckState[] {
   const out: Merge.CheckState[] = [];
   const seen = new Set<string>();
+  const byRunner = new Set(runner);
   for (const context of required) {
     if (seen.has(context)) continue;
     seen.add(context);
+    if (byRunner.has(context)) {
+      out.push({ context, state: runnerState(sql, head, context) });
+      continue;
+    }
     const ranks = sql
       .exec<{ rank: number }>(
         "SELECT rank FROM ci_check_latest WHERE head_oid = ?1 AND name = ?2 " +
