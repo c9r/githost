@@ -335,7 +335,7 @@ export HOST=https://staging.example.com ACCEPTANCE_TOKEN=<ACCEPTANCE_TOKEN from 
   curl -sS -o /dev/null -D - -u <agent>:<token> "$HOST/<owner>/<repo>.git/info/refs?service=git-upload-pack" | grep -i x-githost-subrequests
   ```
 
-  It should be a small number on every request, and it shouldn't grow with the repository's size or history. The gateway holds itself to a budget of 16, well under Cloudflare's limit (`src/budget.ts`). Also run `pnpm exec wrangler tail githost-staging-gateway` in `apps/gateway` during the battery. A "subrequest budget exceeded" line, or Cloudflare's own "Too many subrequests", is a bug, so report it.
+  It should be a small number on every request, and it shouldn't grow with the repository's size or history. The gateway holds itself to a budget of 16, well under Cloudflare's limit (`src/budget.ts`). Also run `pnpm exec cf observability tail --worker githost-staging-gateway` in `apps/gateway` during the battery. A "subrequest budget exceeded" line, or Cloudflare's own "Too many subrequests", is a bug, so report it.
 
 - **CI isolation:** claim the instance (the claim link), create a repository, and push a workflow with one job and one step:
 
