@@ -88,6 +88,19 @@ import { onRepo, people } from "./repo/collab";
 import { repoPage, type FoundRepo } from "./repo/page";
 import { projectOf, projectPeople } from "./repo/record-summary";
 
+/** Waits (ms) before each retry of a column write the repo refused while catching up: four tries in
+ * about two seconds, a fixed number of subrequests however long the lag. */
+const CATCH_UP_WAITS = [250, 600, 1200] as const;
+
+/** The repo's 409 while its record hasn't indexed the branch's tip yet (record-writes' changeColumns). */
+function catchingUp(e: unknown): boolean {
+  return (
+    (e instanceof ApiError || e instanceof HttpError) &&
+    e.status === 409 &&
+    e.message.includes("hasn't caught up")
+  );
+}
+
 export type View = "board" | "list" | "roadmap";
 export type Lanes = "none" | "assignee" | "project" | "parent";
 export type Group = "state" | "assignee" | "project" | "parent" | "none";
@@ -811,9 +824,30 @@ export async function boardPage(
   }
   let columnForm: ColumnForm | undefined;
   let start: StartForm | undefined;
+  // A column write commits over the schema the repo reads at the time, not the one this page drew,
+  // so a 409 is never this person's own earlier edit standing in the way. The repo refuses while its
+  // record is still indexing the branch's tip, most often the commit this person made a moment ago:
+  // that's the host catching up, so the write waits for it, a fixed few times, and goes through.
+  // Any other 409 is the branch moving between the repo's read and its commit: someone else's push.
+  const columnWrite = async <T>(
+    label: string,
+    write: (a: Parameters<Parameters<typeof onRepo>[2]>[0]) => Promise<T>,
+  ): Promise<T> => {
+    for (const wait of CATCH_UP_WAITS) {
+      try {
+        return await onRepo(s, label, write);
+      } catch (e) {
+        if (!catchingUp(e)) throw e;
+        await new Promise((done) => setTimeout(done, wait));
+      }
+    }
+    return onRepo(s, label, write);
+  };
   const columnSaid = (e: ApiError | HttpError): string => {
+    if (catchingUp(e))
+      return "The board is still catching up with the latest commit. Try again in a moment.";
     if (e.status === 409)
-      return "Someone changed the schema since the board loaded. Try again.";
+      return "Someone changed the schema just now. Try again.";
     const m = e.message.replace(/^value must/, "A column's name must");
     return `${m.charAt(0).toUpperCase()}${m.slice(1)}${/[.!?]$/.test(m) ? "" : "."}`;
   };
@@ -876,13 +910,13 @@ export async function boardPage(
         try {
           const done =
             op === "add"
-              ? await onRepo(s, "repo add column", (a) =>
+              ? await columnWrite("repo add column", (a) =>
                   RecordClient.addBoardColumn(a, repoId, project, {
                     value,
                     before: null,
                   }),
                 )
-              : await onRepo(s, "repo rename column", (a) =>
+              : await columnWrite("repo rename column", (a) =>
                   RecordClient.renameBoardColumn(a, repoId, project, {
                     from,
                     to: value,
@@ -927,13 +961,13 @@ export async function boardPage(
       else {
         try {
           if (op === "delete") {
-            await onRepo(s, "repo delete column", (a) =>
+            await columnWrite("repo delete column", (a) =>
               RecordClient.deleteBoardColumn(a, repoId, project, from),
             );
             return Astro.redirect(back([["deleted", from]]), 303);
           }
           if (op === "limit") {
-            await onRepo(s, "repo column limit", (a) =>
+            await columnWrite("repo column limit", (a) =>
               RecordClient.editBoardColumn(a, repoId, project, { from, limit }),
             );
             return Astro.redirect(
@@ -946,7 +980,7 @@ export async function boardPage(
           }
           const hue: ColumnColor | null =
             COLUMN_COLORS.find((k) => k === color) ?? null;
-          const done = await onRepo(s, "repo edit column", (a) =>
+          const done = await columnWrite("repo edit column", (a) =>
             RecordClient.editBoardColumn(a, repoId, project, {
               from,
               ...(value !== from ? { to: value } : {}),
