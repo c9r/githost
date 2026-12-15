@@ -4,6 +4,7 @@
 // contract test holds it under the production limit.
 
 import type { Consumer, Route } from "./route-types.ts";
+import { READS_ROUTES } from "./reads/reads-routes.ts";
 import { INBOX_ROUTES } from "./inbox/inbox-routes.ts";
 import { RUNNER_QUEUE_ROUTES } from "./runner-queue/runner-queue-routes.ts";
 import { TENANT_ROUTES } from "./tenant/tenant-routes.ts";
@@ -16,7 +17,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
 };
 
 /** The Worker's service-scope routes (no Domain entered). */
-const SERVICE_ROUTES: readonly Route[] = [];
+const SERVICE_ROUTES: readonly Route[] = [...READS_ROUTES];
 
 /** The queues the Worker consumes. */
 const CONSUMERS: readonly Consumer[] = [];
