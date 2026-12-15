@@ -58,7 +58,7 @@ function fakes(
   teams: ReadonlyMap<string, readonly number[]> = new Map(),
   /** An account's collaborator grant's ref patterns, when it has one. */
   scoped: ReadonlyMap<number, readonly string[]> = new Map(),
-  /** Those the Tenant says can't be assigned here (everyone else can). */
+  /** Those the Tenant says can't be assigned or asked here (everyone else can). */
   unassignable: ReadonlySet<number> = new Set(),
 ): Fakes {
   const calls: string[] = [];
@@ -72,10 +72,13 @@ function fakes(
       forks: unusedForks,
       runner: NO_RUNNER,
       tenant: {
-        // Only repo's check of whom a write assigns asks it (assignable).
+        // Only repo's check of whom a write names asks it (assignable, or people for a decision).
         roles: async (_t, body) => {
-          if (body.assignable !== true) throw new Error("no roles batch here");
-          calls.push(`assignable ${body.accounts.join(",")}`);
+          if (body.assignable !== true && body.people !== true)
+            throw new Error("no roles batch here");
+          calls.push(
+            `${body.assignable === true ? "assignable" : "people"} ${body.accounts.join(",")}`,
+          );
           return {
             roles: body.repos.flatMap((repoId) =>
               body.accounts
@@ -779,6 +782,42 @@ describe("requested reviewers' bound", () => {
 });
 
 describe("decisions over HTTP", () => {
+  it("asks and hands on only to a person or agent who reads here, as main did", async () => {
+    const f = fakes(new Map([[MEMBER, "write"]]), new Map(), new Map(), new Set([OTHER]));
+    const { stub, repoId } = await repo("public", f);
+    const opened = await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    const subject = (opened.body as Pulls.Stored).issue.number;
+    const ask = (askedOf: number) =>
+      call(stub, OWNER, "POST", "/decisions", {
+        kind: "ask",
+        subject,
+        askedOf,
+        question: "Ship it?",
+      });
+    const refused = await ask(OTHER);
+    expect(refused.status).toBe(422);
+    expect(JSON.stringify(refused.body)).toContain(
+      "askedOf: account 22 isn't a person or agent who reads this repository",
+    );
+    const asked = await ask(MEMBER);
+    expect(asked.status).toBe(201);
+    const id = String((asked.body as { id: number }).id);
+    const handed = await call(stub, MEMBER, "POST", "/decisions/" + id, {
+      action: "delegate",
+      to: OTHER,
+    });
+    expect(handed.status).toBe(422);
+    expect(f.calls.filter((c) => c.startsWith("people"))).toEqual([
+      "people 22",
+      "people 33",
+      "people 22",
+    ]);
+  });
+
   it("asks a requested reviewer, lists it for them, takes their approval as the review, and reads it anonymously", async () => {
     const { stub, repoId } = await repo(
       "public",
