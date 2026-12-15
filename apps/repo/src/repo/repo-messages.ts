@@ -4,12 +4,13 @@
 // body this deploy can't read is a 400 contract error, never a guess.
 import { HttpError } from "@githost/lib/http-error";
 import type * as Queue from "@githost/lib/queue";
+import * as StoredActor from "../stored/stored-actor.ts";
 import * as RepoActor from "./repo-actor.ts";
 import type * as Repo from "./repo.ts";
 import type * as RepoSql from "./repo-sql.ts";
 
 /** Every aspect's messages. Aspects add theirs to the union and to `receive` and `policies`. */
-type RepoDomainMessage = RepoActor.Message;
+type RepoDomainMessage = RepoActor.Message | StoredActor.Message;
 
 async function receiveRepoDomainMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
@@ -19,7 +20,9 @@ async function receiveRepoDomainMessage(
   const aspect = slash === -1 ? undefined : message.type.slice(0, slash);
   switch (aspect) {
     case "repo":
-      return RepoActor.receive(access, message);
+      return RepoActor.receive(access, message as RepoActor.Message);
+    case "stored":
+      return StoredActor.receive(access, message as StoredActor.Message);
     default:
       throw new Error("Unknown actor-queue prefix: " + message.type);
   }
@@ -27,6 +30,7 @@ async function receiveRepoDomainMessage(
 
 const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...RepoActor.policies,
+  ...StoredActor.policies,
 };
 
 const contract = (message: string): never => {

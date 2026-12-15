@@ -20,6 +20,7 @@ import * as EventsSql from "../events/events-sql.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsDomain from "../refs/refs-domain.ts";
+import * as StoredSql from "../stored/stored-sql.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import {
@@ -51,6 +52,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...ProtectionSql.migrations,
   ...IssuesSql.migrations,
   ...PullsSql.migrations,
+  ...StoredSql.migrations,
 ];
 
 /** A contributing aspect's routes: the rest of the path after its segment. */
