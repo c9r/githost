@@ -17,6 +17,7 @@ import * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
+import * as CiConcurrencyOps from "./ci-concurrency-ops.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
@@ -431,6 +432,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 function parseRegister(body: unknown): Dispatch.RegisterBody {
   if (!isRecord(body)) return contract("Body must be an object");
   const { workflowPath, workflowName, jobs, title } = body;
+  const concurrency = CiConcurrencyOps.parseGroup(body.concurrency);
   if (
     typeof workflowPath !== "string" ||
     workflowPath.length > MAX_PATH ||
@@ -494,6 +496,7 @@ function parseRegister(body: unknown): Dispatch.RegisterBody {
     workflowName: workflowName as string,
     jobs: parsed,
     ...(title === undefined ? {} : { title: title as string }),
+    ...(concurrency === undefined ? {} : { concurrency }),
   };
 }
 
@@ -518,120 +521,137 @@ function registerRun(
   hold: boolean,
   now: number,
 ): { readonly made: boolean; readonly registered: Dispatch.Registered } {
+  return access.context.storage.transactionSync(() => {
+    const r = registerInTransaction(access, ref, reg, hold, now);
+    const g = reg.concurrency;
+    if (g === undefined || r.registered.cancelled === true) return r;
+    const concurrency = r.made
+      ? CiConcurrencyOps.acquireForRun(access, r.registered.runId, g, now)
+      : CiConcurrencyOps.registeredAgain(access, r.registered.runId, now);
+    return { made: r.made, registered: { ...r.registered, concurrency } };
+  });
+}
+
+/** registerRun's writes, in its transaction (its group taken after, in the same one). */
+function registerInTransaction(
+  access: Repo.ContextAccess,
+  ref: Dispatch.Ref,
+  reg: Dispatch.RegisterBody,
+  hold: boolean,
+  now: number,
+): { readonly made: boolean; readonly registered: Dispatch.Registered } {
   const { context } = access;
   const { sql } = context;
   const repoId = context.entity.repoId;
-  return context.storage.transactionSync(() => {
-    const d = CiDispatchSql.select(sql, ref);
-    if (d === undefined || d.state !== "sent" || d.actorId === null)
-      throw new HttpError({
-        status: 404,
-        type: "not-found",
-        message: "no dispatch " + ref.dispatchId + " in flight",
-      });
-    const known = CiDispatchSql.selectRegistration(sql, ref, reg.workflowPath);
-    if (known !== undefined) {
-      const run = CiRunsSql.selectRun(sql, repoId, known);
-      if (run === undefined) throw new Error("registration without its run");
-      const jobs = CiRunsSql.selectJobs(
-        sql,
-        repoId,
-        known,
-        run.attempt,
-        0,
-        MAX_JOBS,
-      );
-      const held = awaitsApproval(run, jobs);
-      return {
-        made: false,
-        registered: {
-          runId: known,
-          runNumber: run.runNumber,
-          attempt: run.attempt,
-          jobs: held
-            ? []
-            : jobs.map((j) => ({ key: j.key ?? "", jobId: j.checkId })),
-          ...(held ? { cancelled: true } : {}),
-        },
-      };
-    }
-    const actor: Repo.Actor = { accountId: d.actorId, ownerId: d.actorOwnerId };
-    if (d.body.rerun !== undefined)
-      return registerRerun(context, ref, d.body.rerun, reg, actor, now);
-    const headBranch = headBranchOf(d.body);
-    const workflow = CiRunsSql.registerWorkflow(
+  const d = CiDispatchSql.select(sql, ref);
+  if (d === undefined || d.state !== "sent" || d.actorId === null)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "no dispatch " + ref.dispatchId + " in flight",
+    });
+  const known = CiDispatchSql.selectRegistration(sql, ref, reg.workflowPath);
+  if (known !== undefined) {
+    const run = CiRunsSql.selectRun(sql, repoId, known);
+    if (run === undefined) throw new Error("registration without its run");
+    const jobs = CiRunsSql.selectJobs(
       sql,
       repoId,
-      { path: reg.workflowPath, name: reg.workflowName },
-      now,
+      known,
+      run.attempt,
+      0,
+      MAX_JOBS,
     );
-    const run = CiRunsSql.insertRun(
+    const held = awaitsApproval(run, jobs);
+    return {
+      made: false,
+      registered: {
+        runId: known,
+        runNumber: run.runNumber,
+        attempt: run.attempt,
+        jobs: held
+          ? []
+          : jobs.map((j) => ({ key: j.key ?? "", jobId: j.checkId })),
+        ...(held ? { cancelled: true } : {}),
+      },
+    };
+  }
+  const actor: Repo.Actor = { accountId: d.actorId, ownerId: d.actorOwnerId };
+  if (d.body.rerun !== undefined)
+    return registerRerun(context, ref, d.body.rerun, reg, actor, now);
+  const headBranch = headBranchOf(d.body);
+  const workflow = CiRunsSql.registerWorkflow(
+    sql,
+    repoId,
+    { path: reg.workflowPath, name: reg.workflowName },
+    now,
+  );
+  const run = CiRunsSql.insertRun(
+    sql,
+    repoId,
+    {
+      workflowId: workflow.workflowId,
+      title: d.body.pr?.title ?? reg.title ?? null,
+      event: d.body.event,
+      headOid: d.body.sha,
+      headBranch,
+      actor,
+      triggeringActor: actor,
+      status: "queued",
+      pulls: d.body.pr === undefined ? [] : [d.body.pr.number],
+    },
+    now,
+  );
+  if (hold && d.body.pr !== undefined)
+    return holdRun(access, ref, reg.workflowPath, run, d.body.pr, now);
+  const fork = d.body.pr?.fork === true;
+  const jobs = reg.jobs.map((j) => {
+    const job = CiSql.insertCheck(
       sql,
       repoId,
       {
-        workflowId: workflow.workflowId,
-        title: d.body.pr?.title ?? reg.title ?? null,
-        event: d.body.event,
+        kind: "job",
         headOid: d.body.sha,
         headBranch,
-        actor,
-        triggeringActor: actor,
+        name: j.name,
+        creator: actor,
         status: "queued",
-        pulls: d.body.pr === undefined ? [] : [d.body.pr.number],
-      },
-      now,
-    );
-    if (hold && d.body.pr !== undefined)
-      return holdRun(access, ref, reg.workflowPath, run, d.body.pr, now);
-    const fork = d.body.pr?.fork === true;
-    const jobs = reg.jobs.map((j) => {
-      const job = CiSql.insertCheck(
-        sql,
-        repoId,
-        {
-          kind: "job",
-          headOid: d.body.sha,
-          headBranch,
-          name: j.name,
-          creator: actor,
-          status: "queued",
-          conclusion: null,
-          detailsUrl: null,
-          externalId: null,
-          startedAt: null,
-          completedAt: null,
-          output: null,
-          job: {
-            runId: run.runId,
-            suiteId: run.suiteId,
-            attempt: 1,
-            key: j.key,
-            needs: j.needs,
-            perms: fork ? readOnly(j.perms) : j.perms,
-          },
+        conclusion: null,
+        detailsUrl: null,
+        externalId: null,
+        startedAt: null,
+        completedAt: null,
+        output: null,
+        job: {
+          runId: run.runId,
+          suiteId: run.suiteId,
+          attempt: 1,
+          key: j.key,
+          needs: j.needs,
+          perms: fork ? readOnly(j.perms) : j.perms,
         },
-        now,
-      );
-      return { key: j.key, jobId: job.checkId };
-    });
-    CiDispatchSql.insertRegistration(
-      sql,
-      ref,
-      reg.workflowPath,
-      run.runId,
-      1,
+      },
       now,
     );
-    return {
-      made: true,
-      registered: {
-        runId: run.runId,
-        runNumber: run.runNumber,
-        attempt: 1,
-        jobs,
-      },
-    };
+    return { key: j.key, jobId: job.checkId };
   });
+  CiDispatchSql.insertRegistration(
+    sql,
+    ref,
+    reg.workflowPath,
+    run.runId,
+    1,
+    now,
+  );
+  return {
+    made: true,
+    registered: {
+      runId: run.runId,
+      runNumber: run.runNumber,
+      attempt: 1,
+      jobs,
+    },
+  };
 }
 
 /**

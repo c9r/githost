@@ -130,6 +130,11 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   // A check run's annotations: history, keyed by its check run here; no account ids.
   ci_annotations: {},
   ci_statuses: { creator_id: "account", creator_owner_id: "account" },
+  // Workflow run artifacts and step summaries: history; their bytes travel as R2 objects at
+  // ci/<repo>/artifacts/<id> and ci/<repo>/summaries/<job>. No account ids.
+  // ? An uploading row's upload_id and reservation_id are the source's: restore should mark it failed.
+  ci_artifacts: {},
+  ci_summaries: {},
 
   // Releases and their assets (the bytes travel as R2 objects at releases/<repo id>/<asset id>).
   releases: {
@@ -229,6 +234,13 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
 
   // Search: derived.
   code_index: "code search manifest: its segments are rebuilt from git",
+  commit_index: "commit search: rebuilt from git by the history walk",
+  commit_walk: "commit search's walk state: a restored repository walks its history afresh",
+  commits_fts: "commit search's FTS index over commit_index: rebuilt with it",
+  commits_fts_config: "FTS5's own table for commits_fts",
+  commits_fts_data: "FTS5's own table for commits_fts",
+  commits_fts_docsize: "FTS5's own table for commits_fts",
+  commits_fts_idx: "FTS5's own table for commits_fts",
 
   // Issues: marks, work in flight, derived counts.
   issues_sweep:
@@ -273,6 +285,7 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   ci_dispatch_armed: "CI work in flight: the dispatcher's mark",
   ci_dispatches: "CI work in flight: a restore must not start runs",
   ci_registrations: "CI work in flight",
+  ci_concurrency: "CI work in flight: who holds and who waits on a concurrency group",
 
   // Overlap: derived from pushes (its migration: nothing here is exported).
   branch_paths: "derived: rebuilt from the next push of each branch",

@@ -1180,6 +1180,7 @@ async function registerAs(
   w: World,
   id: string,
   jobs: readonly { key: string; name: string; needs?: string[] }[],
+  extra: { readonly concurrency?: unknown } = {},
 ): Promise<Dispatch.Registered> {
   const seal = await testSeal({
     iss: "repo",
@@ -1195,6 +1196,7 @@ async function registerAs(
         workflowPath: ".github/workflows/ci.yml",
         workflowName: "CI",
         jobs,
+        ...extra,
       }),
     },
   );
@@ -1226,6 +1228,185 @@ const jobsOf = (w: World, runId: number) =>
   });
 
 describe("run control", () => {
+  it("holds a concurrency group: one running, one pending, a newer pending replacing it, cancel-in-progress", async () => {
+    const w = await world();
+    for (const [ref, at] of [
+      ["refs/heads/a", A],
+      ["refs/heads/b", B],
+      ["refs/heads/c", "c".repeat(40)],
+      ["refs/heads/d", "d".repeat(40)],
+    ] as const)
+      await pushed(w, ref, ZERO, at);
+    await step(w);
+    const ids = await withAccess(w, (a) =>
+      a.context.sql
+        .exec<{ id: string }>(
+          "SELECT dispatch_id AS id FROM ci_dispatches ORDER BY created_at, rowid",
+        )
+        .toArray()
+        .map((r) => r.id),
+    );
+    expect(ids).toHaveLength(4);
+    const [ia, ib, ic, id] = ids as [string, string, string, string];
+    const group = (g: string, cancelInProgress = false) => ({
+      concurrency: { group: g, cancelInProgress },
+    });
+    const ra = await registerAs(w, ia, JOBS, group("deploy"));
+    expect(ra.concurrency).toBe("running");
+    // The same group, written otherwise: it waits.
+    const rb = await registerAs(w, ib, JOBS, group(" Deploy "));
+    expect(rb.concurrency).toBe("pending");
+    // A newer one waits instead; the older pending ends cancelled, nothing of it run.
+    const rc = await registerAs(w, ic, JOBS, group("deploy"));
+    expect(rc.concurrency).toBe("pending");
+    expect(await runState(w, rb.runId)).toMatchObject({
+      status: "completed",
+      conclusion: "cancelled",
+    });
+    const sealOf = (dispatch: string) =>
+      testSeal({
+        iss: "repo",
+        key: TEST_KEYS.repoPrivate,
+        sub: { kind: "dispatch", repoId: w.repoId, dispatch },
+      });
+    const askRun = async (dispatch: string, runId: number) => {
+      const r = await w.stub.fetch(
+        "https://repo/ci/dispatches/" +
+          dispatch +
+          "/runs/" +
+          String(runId) +
+          "/concurrency",
+        {
+          method: "POST",
+          headers: { authorization: "Bearer " + (await sealOf(dispatch)) },
+          body: "{}",
+        },
+      );
+      return r.status === 200
+        ? (await r.json<{ state: string }>()).state
+        : r.status;
+    };
+    expect(await askRun(ib, rb.runId)).toBe("cancelled");
+    expect(await askRun(ic, rc.runId)).toBe("pending");
+    // Another dispatch's run: 404.
+    expect(await askRun(ia, rc.runId)).toBe(404);
+    // A job in the group its own run holds would wait forever: cancelled at once.
+    const build = ra.jobs.find((j) => j.key === "build")?.jobId ?? -1;
+    const self = await w.stub.fetch(
+      "https://repo/ci/dispatches/" +
+        ia +
+        "/jobs/" +
+        String(build) +
+        "/concurrency",
+      {
+        method: "POST",
+        headers: { authorization: "Bearer " + (await sealOf(ia)) },
+        body: JSON.stringify({ group: "DEPLOY" }),
+      },
+    );
+    expect(await self.json()).toEqual({ state: "cancelled" });
+    // The holder finishes: the waiting one runs at its next ask.
+    const seal = await sealOf(ia);
+    for (const j of ra.jobs)
+      await report(
+        w,
+        ia,
+        j.jobId,
+        { status: "completed", conclusion: "success" },
+        seal,
+      );
+    expect(await askRun(ic, rc.runId)).toBe("running");
+    // Cancel-in-progress: the holder is asked to cancel, the newcomer waits for it.
+    const rd = await registerAs(w, id, JOBS, group("deploy", true));
+    expect(rd.concurrency).toBe("pending");
+    expect((await runState(w, rc.runId))?.cancelRequested).toBe(true);
+    // A malformed group is a 400.
+    const bad = await w.stub.fetch(
+      "https://repo/ci/dispatches/" +
+        id +
+        "/jobs/" +
+        String(rd.jobs[0]?.jobId ?? -1) +
+        "/concurrency",
+      {
+        method: "POST",
+        headers: { authorization: "Bearer " + (await sealOf(id)) },
+        body: JSON.stringify({ group: "x".repeat(401) }),
+      },
+    );
+    expect(bad.status).toBe(400);
+  });
+
+  it("takes a workflow_dispatch at a branch or a tag, never a sha, and sends it like any", async () => {
+    const w = await world();
+    const T = "c".repeat(40);
+    await withAccess(w, (a) => {
+      a.context.sql.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/main', ?, NULL), ('refs/tags/v1', ?, ?)",
+        A,
+        "d".repeat(40),
+        T,
+      );
+    });
+    const ask = (
+      workflow: string,
+      ref: string,
+      inputs: { readonly [key: string]: string | number | boolean } = {},
+    ) =>
+      withAccess(w, (a) =>
+        statusOf(() =>
+          CiControlOps.workflowDispatch(
+            a,
+            ownerAnswer,
+            { workflow, ref, inputs },
+            Date.now(),
+          ),
+        ),
+      );
+    // A sha, a ref that names nothing, a ref outside branches and tags: 422. No such workflow: 404.
+    expect(await ask("ci.yml", A)).toBe(422);
+    expect(await ask("ci.yml", "nope")).toBe(422);
+    expect(await ask("ci.yml", "refs/pull/1/head")).toBe(422);
+    expect(await ask("ci.txt", "main")).toBe(404);
+    expect(await ask("12345", "main")).toBe(404);
+    const many = Object.fromEntries(
+      Array.from({ length: 26 }, (_, i) => ["i" + String(i), "x"]),
+    );
+    expect(await ask("ci.yml", "main", many)).toBe(422);
+    expect(await ask("ci.yml", "main", { big: "x".repeat(65_536) })).toBe(422);
+    const taken = await withAccess(w, (a) =>
+      CiControlOps.workflowDispatch(
+        a,
+        ownerAnswer,
+        { workflow: "ci.yml", ref: "main", inputs: { who: "ann", loud: true } },
+        Date.now(),
+      ),
+    );
+    expect(taken).toMatchObject({
+      workflow: ".github/workflows/ci.yml",
+      ref: "refs/heads/main",
+      sha: A,
+    });
+    // A tag by its short name: its peeled commit.
+    const tag = await withAccess(w, (a) =>
+      CiControlOps.workflowDispatch(
+        a,
+        ownerAnswer,
+        { workflow: ".github/workflows/release.yaml", ref: "v1", inputs: {} },
+        Date.now(),
+      ),
+    );
+    expect(tag).toMatchObject({ ref: "refs/tags/v1", sha: T });
+    await step(w);
+    const sent = w.sent.find((d) => d.dispatchId === taken.dispatchId);
+    expect(sent).toMatchObject({
+      event: "workflow_dispatch",
+      sha: A,
+      ref: "refs/heads/main",
+      workflow: ".github/workflows/ci.yml",
+      inputs: { who: "ann", loud: true },
+    });
+  });
+
   it("re-runs a finished run's failed jobs as its next attempt, through a dispatch, the rest carried over", async () => {
     const w = await world();
     await pushed(w, "refs/heads/main", ZERO, A);
