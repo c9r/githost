@@ -433,6 +433,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/provenance/sessions",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{commits (≤100 full SHAs), session}: attaches a session to commits whose push the Repo object recorded, all or nothing, once per commit; the caller must be each commit's pusher, its owner or a repository admin: rest attachSessions (≤2). 201 {session, via, commits}; 401 for anonymous; 403 or 422 naming the commits at fault.",
+  },
+  {
+    aspect: "rest",
     method: "GET",
     path: "/api/repos/:owner/:repo/record",
     accepts: [raw, anonymous],

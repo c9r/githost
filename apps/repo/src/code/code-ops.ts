@@ -18,6 +18,7 @@ import { grantFor } from "../git/git-fetch.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import type { CodeFailed, RepoName } from "../packs/packs.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Engine from "../repo/engine-port.ts";
 import { matchesAny } from "../repo/patterns.ts";
@@ -190,37 +191,103 @@ function linksParam(p: Params): Record<string, string> | undefined {
 
 // --- Who pushed each commit ---
 
-/** A commit's provenance with no push record: its Agent-Session trailers, claimed by the commit. */
-function provenanceOf(sessions: readonly string[] | undefined): CodeProvenance {
+/**
+ * A commit's provenance: who first pushed it and for whom (its commit_pushes row, when githost saw
+ * the push), the session stored with it, then its Agent-Session trailers (claimed by the commit),
+ * each URL once. The chain is kept by id: it answers null with `chain_ids` for a front to name.
+ */
+function provenanceOf(
+  sessions: readonly string[] | undefined,
+  row: ProvenanceSql.CommitPush | undefined,
+): CodeProvenance {
+  const stored =
+    row?.session != null && row.sessionVia !== null
+      ? [{ url: row.session, via: row.sessionVia }]
+      : [];
+  const seen = new Set(stored.map((s) => s.url));
+  const trailers = (sessions ?? [])
+    .filter((url) => !seen.has(url))
+    .map((url) => ({ url, via: "trailer" as const }));
+  const login = row?.act.login ?? null;
+  const kind = row === undefined ? null : Acts.kindOf(row.act);
+  const owner =
+    kind === "agent" &&
+    row !== undefined &&
+    row.ownerId !== null &&
+    login !== null
+      ? { login: login.split("/")[0] ?? login, id: row.ownerId }
+      : null;
   return {
-    pushed_by: null,
-    on_behalf_of: null,
-    chain: [],
-    sessions: (sessions ?? []).map((url) => ({ url, via: "trailer" })),
+    pushed_by:
+      row === undefined || login === null
+        ? null
+        : {
+            login,
+            id: row.agentId,
+            type: kind === "agent" ? "Bot" : "User",
+            kind: Acts.kindOf(row.act),
+          },
+    on_behalf_of: owner,
+    // The chain's ids only: a front names them (GET …/provenance/{ref}), never a shorter list.
+    chain: row !== undefined && row.act.chain.length > 0 ? null : [],
+    chain_ids: row === undefined ? [] : [...row.act.chain],
+    sessions: [...stored, ...trailers],
+    ...(row?.origin != null ? { origin: row.origin } : {}),
   };
 }
 
 /** The engine's commit on the /code path: `tree` and `sessions` dropped, who pushed it joined. */
 function joinCommit<T extends CodeEngineCommit>(
   c: T,
+  rows: ReadonlyMap<string, ProvenanceSql.CommitPush>,
 ): Omit<T, "tree" | "sessions"> & CodeCommit {
   const { tree: _tree, sessions, ...rest } = c;
-  return { ...rest, pushedBy: null, provenance: provenanceOf(sessions) };
+  const row = rows.get(c.oid);
+  return {
+    ...rest,
+    pushedBy:
+      row === undefined || row.act.login === null
+        ? null
+        : { agent: row.login, at: row.at, seq: row.seq },
+    provenance: provenanceOf(sessions, row),
+  };
+}
+
+/** Commits with who pushed each: one local read over their rows. */
+function joinCommits<T extends CodeEngineCommit>(
+  call: CodeCall,
+  commits: readonly T[],
+): (Omit<T, "tree" | "sessions"> & CodeCommit)[] {
+  const rows = ProvenanceSql.selectCommitPushes(
+    call.context.sql,
+    commits.slice(0, MAX_JOIN).map((c) => c.oid),
+  );
+  return commits.map((c) => joinCommit(c, rows));
 }
 
 type BlameCommits = CodeActions["blame"]["answer"]["commits"];
 
 /** Blame's commits: provenance for the first MAX_JOIN, and no raw `sessions` on any. */
-function joinBlame(commits: Readonly<Record<string, CodeEngineCommit>>): {
+function joinBlame(
+  call: CodeCall,
+  commits: Readonly<Record<string, CodeEngineCommit>>,
+): {
   commits: BlameCommits;
   truncated: boolean;
 } {
+  const entries = Object.entries(commits);
+  const rows = ProvenanceSql.selectCommitPushes(
+    call.context.sql,
+    entries.slice(0, MAX_JOIN).map(([oid]) => oid),
+  );
   const out: BlameCommits = {};
   let n = 0;
-  for (const [oid, c] of Object.entries(commits)) {
+  for (const [oid, c] of entries) {
     const { tree: _tree, sessions, ...rest } = c;
     out[oid] =
-      n < MAX_JOIN ? { ...rest, provenance: provenanceOf(sessions) } : rest;
+      n < MAX_JOIN
+        ? { ...rest, provenance: provenanceOf(sessions, rows.get(oid)) }
+        : rest;
     n++;
   }
   return { commits: out, truncated: n > MAX_JOIN };
@@ -355,7 +422,7 @@ async function log(call: CodeCall, p: Params): Answer<"log"> {
     limit: intParam(p, "limit", 50, 500),
     after: optString(p, "after") ?? null,
   });
-  return commits.map(joinCommit);
+  return joinCommits(call, commits);
 }
 
 /** A path's history, a page at a time; `next` is the engine's cursor. */
@@ -375,7 +442,7 @@ async function history(call: CodeCall, p: Params): Answer<"history"> {
     limit: intParam(p, "limit", 50, 500),
     ...(cursor !== undefined ? { cursor } : {}),
   });
-  return { ...h, commits: h.commits.map(joinCommit) };
+  return { ...h, commits: joinCommits(call, h.commits) };
 }
 
 /** A commit against its first parent; `hl` adds highlighting tokens to its files. */
@@ -386,7 +453,7 @@ async function commit(call: CodeCall, p: Params): Answer<"commit"> {
     Omit<CodeActions["commit"]["answer"], "pushedBy" | "provenance"> &
       CodeEngineCommit
   >(call, "commit", { oid, hl: optBool(p, "hl") });
-  return joinCommit(c);
+  return joinCommits(call, [c])[0] ?? fail(404, "unknown commit");
 }
 
 async function compare(call: CodeCall, p: Params): Answer<"compare"> {
@@ -415,7 +482,7 @@ async function compare(call: CodeCall, p: Params): Answer<"compare"> {
     ...cmp,
     baseRef: base.ref,
     headRef: head.ref,
-    commits: cmp.commits.map(joinCommit),
+    commits: joinCommits(call, cmp.commits),
   };
 }
 
@@ -451,7 +518,7 @@ async function blame(call: CodeCall, p: Params): Answer<"blame"> {
       commits: Record<string, CodeEngineCommit>;
     }
   >(call, "blame", { commit: oid, path, ranges: rangesParam(p) });
-  const joined = joinBlame(out.commits);
+  const joined = joinBlame(call, out.commits);
   return {
     ...out,
     ref,
