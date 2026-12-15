@@ -2487,6 +2487,18 @@ fn write_pack_between(db: &gix::odb::Handle, wants: &[ObjectId], common: &[Objec
     write_pack(db, &spec, None, out)
 }
 
+/// Longest bundle header line read: a SHA-256 id, a space, and a ref name well past git's own.
+const MAX_BUNDLE_LINE: u64 = 8 << 10;
+
+/// One bundle header line into `line`, at most MAX_BUNDLE_LINE bytes; 0 at the end of the body.
+fn read_header_line(reader: &mut impl BufRead, line: &mut String) -> Res<usize> {
+    let n = reader.by_ref().take(MAX_BUNDLE_LINE).read_line(line)?;
+    if n as u64 == MAX_BUNDLE_LINE && !line.ends_with('\n') {
+        return Err(format!("bundle header line over {MAX_BUNDLE_LINE} bytes").into());
+    }
+    Ok(n)
+}
+
 #[derive(serde::Deserialize)]
 struct ImportReq {
     /// The uploaded object, `<repo>/<id>`, read through GET /internal/imports/<object>.
@@ -2513,14 +2525,16 @@ fn import(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     let mut refs = Vec::new();
     let mut tips = r.tips.clone();
     if reader.fill_buf()?.starts_with(b"# v") {
+        // Each header line is bounded (an id, a space and a ref name), and so is their count: a
+        // bundle names at most MAX_REF_UPDATES refs, as a push updates at most that many.
         let mut line = String::new();
-        reader.read_line(&mut line)?;
+        read_header_line(&mut reader, &mut line)?;
         if line != "# v2 git bundle\n" && line != "# v3 git bundle\n" {
             return Err(format!("unsupported bundle: {}", line.trim()).into());
         }
         loop {
             line.clear();
-            if reader.read_line(&mut line)? == 0 {
+            if read_header_line(&mut reader, &mut line)? == 0 {
                 return Err("truncated bundle header".into());
             }
             let l = line.trim_end_matches('\n');
@@ -2533,6 +2547,9 @@ fn import(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
             let (oid, name) = l.split_once(' ').ok_or("bad bundle ref line")?;
             ObjectId::from_hex(oid.as_bytes())?;
             if name != "HEAD" {
+                if refs.len() == MAX_REF_UPDATES {
+                    return Err(format!("this host accepts at most {MAX_REF_UPDATES} ref updates in one import").into());
+                }
                 tips.push(oid.to_owned());
                 refs.push(serde_json::json!({"ref": name, "oid": oid}));
             }
@@ -3743,5 +3760,24 @@ mod keepalive_tests {
             c.write_all(b"GET /health HTTP/1.1\r\nHost: e\r\n\r\n").unwrap();
             assert_eq!(response(&mut r), 200, "the request after a chunked body answered early");
         }
+    }
+}
+
+#[cfg(test)]
+mod import_header_tests {
+    use super::{read_header_line, MAX_BUNDLE_LINE};
+    use std::io::BufReader;
+
+    #[test]
+    fn reads_bounded_header_lines_and_refuses_a_longer_one() {
+        let mut ok = BufReader::new(&b"# v2 git bundle\nrest"[..]);
+        let mut line = String::new();
+        assert_eq!(read_header_line(&mut ok, &mut line).unwrap(), 16);
+        assert_eq!(line, "# v2 git bundle\n");
+        let long = vec![b'a'; MAX_BUNDLE_LINE as usize + 10];
+        let mut over = BufReader::new(&long[..]);
+        line.clear();
+        let e = read_header_line(&mut over, &mut line).unwrap_err();
+        assert!(e.to_string().contains("bundle header line over"));
     }
 }
