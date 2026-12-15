@@ -1807,8 +1807,16 @@ void describe("server rendering", () => {
     assert.match(open, /v1\.0/);
     assert.match(open, /v0\.9/);
     assert.match(open, /label=docs/);
-    // Searched, the milestone menu still finds a closed one.
+    // Searched, the milestone menu still finds a closed one, in the one search repo makes of both
+    // states: no more calls than the menu unsearched.
     assert.match(await get("?milestones_q=0.9"), /v0\.9/);
+    const calls = async (q: string) =>
+      (
+        await fetch(`${base}/acceptance/atlas/issues${q}`, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).headers.get("x-githost-web-subrequests");
+    assert.equal(await calls("?milestones_q=0.9"), await calls(""));
     const closed = await get("?state=closed");
     assert.match(closed, /href="\/acceptance\/atlas\/issues\/4"/);
     const byAgent = await get("?assignee=ada%2Fbuilder-1");
