@@ -6,8 +6,12 @@
 // pack key is held as a receive under the payer's reservation, and one transaction moves the ref,
 // records the pack and settles.
 //
-// Subrequests, a fixed bound: can() 1, the parent's loan 1, the ledger's borrow ≤1, the Tenant's
-// reserve 1, the engine's merge 1. ≤5.
+// It holds what a push of the result would (rev-git F4): a path-limited writer's change stays in
+// its grants (the engine's dry run of the change's paths, as a pull's merge checks), and a branch
+// that requires linear history takes no merge commit.
+//
+// Subrequests, a fixed bound: can() ≤2, the parent's loan 1, the ledger's borrow ≤1, the paths'
+// dry run ≤1, the Tenant's reserve 1, the engine's merge 1. ≤7.
 import type { CodeActions } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
@@ -15,6 +19,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import { grantWith } from "../code/code-ops.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import { identityOf, noreplyHost } from "../merge/merge-path.ts";
+import * as MergeOps from "../merge/merge-ops.ts";
 import * as JobsOps from "../packs/jobs-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
@@ -33,6 +38,9 @@ import * as ForksSql from "./forks-sql.ts";
 const HEADS = "refs/heads/";
 
 type EngineMerge = CodeActions["merge"]["answer"];
+
+/** The most paths one dry run lists for the path check (merge-path.ts's PATHS_CHECKED). */
+const PATHS_CHECKED = 10_000;
 
 const invalid = (field: string, message: string): never => {
   throw new HttpError({
@@ -64,7 +72,8 @@ async function mergeUpstream(
   now: number,
 ): Promise<Forks.MergedUpstream> {
   const ref = HEADS + branch;
-  const { subject } = await can(access, "contents:write", { ref });
+  const allowed = await can(access, "contents:write", { ref });
+  const { subject } = allowed;
   const { context } = access;
   // The parent is read for the caller, who must read it there now (a fork outlives its owner's access).
   if (subject.accountId === null)
@@ -124,6 +133,35 @@ async function mergeUpstream(
     );
   }
 
+  // A path-limited writer, or the hooks rule on the default branch: the change's paths, checked as
+  // a push's would be (the parent's packs are listed here now, so the grant reads them).
+  if (allowed.paths.needed(ref)) {
+    const dry = await context.ports.engine.code<
+      CodeActions["mergeability"]["answer"]
+    >(await grantWith(context, null, "code", []), "mergeability", {
+      ours,
+      theirs,
+      methods: [],
+      paths: PATHS_CHECKED,
+    });
+    if (!dry.ok)
+      throw new HttpError({
+        status: dry.status === 422 ? 422 : 503,
+        type: "unavailable",
+        message: dry.message,
+      });
+    const changed = dry.value.paths;
+    const ok = allowed.paths.check(
+      ref,
+      changed?.paths ?? [],
+      changed !== undefined && !changed.truncated,
+    );
+    if (!ok.ok)
+      throw new HttpError({ status: 403, type: "paths", message: ok.reason });
+  }
+  const linear =
+    MergeOps.ruleFor(context.sql, ref)?.rule.linearHistory === true;
+
   const receive = await hold(context);
   const login = subject.login ?? "githost";
   const identity = identityOf(
@@ -156,7 +194,7 @@ async function mergeUpstream(
     login: subject.login,
   };
   const outcome = context.storage.transactionSync(() =>
-    land(access, receive, r, ref, ours, write),
+    land(access, receive, r, ref, ours, write, linear),
   );
   if (typeof outcome === "string") return conflict(outcome);
   return done(outcome.mergeType);
@@ -216,6 +254,7 @@ function land(
   ref: string,
   ours: Repo.Oid,
   write: Refs.Write,
+  linear: boolean,
 ): { readonly mergeType: Forks.MergedUpstream["mergeType"] } | string {
   const { context } = access;
   const { sql } = context;
@@ -243,6 +282,12 @@ function land(
     );
   if (RefsSql.select(sql, ref)?.oid !== ours)
     return end("the branch moved meanwhile: try again", "branch moved");
+  // A push of a merge commit here is refused (required_linear_history holds for everyone).
+  if (linear && out.method === "merge")
+    return end(
+      "protected: merge commits are not allowed (required_linear_history); rebase this branch onto its parent's instead",
+      "linear history",
+    );
   if (out.method !== "up-to-date") {
     const [moved] = RefsOps.apply(
       access,

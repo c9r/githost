@@ -27,6 +27,8 @@ import { portsFromEnv } from "../src/repo/ports.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
+import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Protection from "../src/protection/protection.ts";
 import type * as Tenant from "../src/repo/tenant-port.ts";
 import { handleRepoService } from "../src/service.ts";
 import { addAccount, applyDirectory } from "./directory.ts";
@@ -427,6 +429,37 @@ describe("forks", () => {
       oid: joined,
       pack: { key: "ignored", objects: 2, bytes: 300 },
     };
+    // F4: a branch that requires linear history takes no merge commit, as a push of it wouldn't.
+    const linearRule = (on: boolean) =>
+      runInDurableObject(
+        domain(forkId),
+        (_: RepoDomain, state: DurableObjectState) =>
+          on
+            ? ProtectionSql.put(
+                state.storage.sql,
+                "refs/heads/main",
+                { ...Protection.MIGRATED, reviews: null, linearHistory: true },
+                null,
+                Date.now(),
+              )
+            : ProtectionSql.remove(state.storage.sql, "refs/heads/main"),
+      );
+    await linearRule(true);
+    const linear = await sync();
+    expect(linear.status).toBe(409);
+    expect(await linear.json()).toMatchObject({
+      message:
+        "protected: merge commits are not allowed (required_linear_history); rebase this branch onto its parent's instead",
+    });
+    expect(
+      await runInDurableObject(
+        domain(forkId),
+        (_: RepoDomain, state: DurableObjectState) =>
+          RefsSql.select(state.storage.sql, "refs/heads/main")?.oid,
+      ),
+    ).toBe(mine);
+    await linearRule(false);
+
     const diverged = await sync();
     expect(diverged.status).toBe(200);
     expect(await diverged.json()).toEqual({
@@ -693,6 +726,53 @@ describe("forks", () => {
     expect(await asParent(readers)).toEqual([4302]);
     // The owner reads it whatever the Tenant answers.
     expect(await asParent(loan(4302))).toBe(true);
+
+    // F3: the parent copies its refs to no fork more widely read than it is now.
+    expect(
+      await asParent(
+        async ({ context }) =>
+          ForksOps.refsPage(context, forkId, "", "private").refs.length >= 0,
+      ),
+    ).toBe(true);
+    expect(
+      await asParent(async ({ context }) =>
+        ForksOps.refsPage(context, forkId, "", "public"),
+      ),
+    ).toBe("this private repository's refs can't be copied to a public fork");
+
+    // F2: a private head's deletion hands none of its packs to a base it heads a pull in.
+    const told: unknown[] = [];
+    await runInDurableObject(domain(forkId), async (instance: RepoDomain) => {
+      const real = instance.portsOf();
+      instance.ports = {
+        ...real,
+        forks: {
+          ...real.forks,
+          headGone: async (base, head, packs) => {
+            told.push({ base, head, packs });
+            return { marked: 1, more: false };
+          },
+          borrow: async (_n, holder, keys) => {
+            told.push({ borrow: holder, keys });
+          },
+        },
+      };
+      instance.context = undefined;
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("the fork isn't live");
+      context.storage.transactionSync(() => {
+        ForksSql.trackOutgoing(context.sql, "refs/heads/main", parentId);
+        addPack(context.sql, `r${String(forkId)}/private.pack`);
+      });
+      expect(PacksSql.select(context.sql).length).toBeGreaterThan(0);
+      await ForksOps.headGoneStep(context, {
+        type: "forks/head-gone",
+        cursor: 0,
+      });
+      instance.ports = real;
+      instance.context = undefined;
+    });
+    expect(told).toEqual([{ base: parentId, head: forkId, packs: [] }]);
   });
 
   it("the ledger keeps a borrowed pack past its owner's release, and gives it up with the last borrow", async () => {

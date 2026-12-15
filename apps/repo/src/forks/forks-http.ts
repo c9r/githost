@@ -165,12 +165,15 @@ async function routeForks(
     }
     case "/forks/refs": {
       const fork = Parse.queryInt(url, "fork");
-      if (fork === undefined) return Parse.contract("fork is required");
+      const visibility = url.searchParams.get("visibility");
+      if (fork === undefined || !isVisibility(visibility))
+        return Parse.contract("fork and visibility are required");
       return json(
         ForksOps.refsPage(
           access.context,
           fork,
           url.searchParams.get("after") ?? "",
+          visibility,
         ),
       );
     }
