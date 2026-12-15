@@ -2,7 +2,6 @@
 // RESTORE_WINDOW_DAYS, and anyone who may push the branch can put it back. The ref log (a branch's
 // history of tips) and the branches page (its deleted branches) offer the restore; this is what
 // they share: the window, the post, and each refusal as a sentence with the next step.
-import type { Api } from "./api.ts";
 import { formText } from "./form.ts";
 import { longDate, refName, short } from "./format.ts";
 
@@ -50,7 +49,16 @@ export type RestoreResult = { redirect: string } | { refusal: Refusal };
  * helps someone who may push one).
  */
 /** The two calls a restore makes, so a test can stand in for them without the whole client. */
-export type RestoreApi = Pick<Api, "restoreArchived" | "branchExists">;
+// Declared here rather than picked from api.ts's Api, so this module (and its node test) doesn't
+// pull the Worker client, which needs the app's workers types, into a project without them. The
+// real client satisfies it.
+export interface RestoreApi {
+  restoreArchived(
+    r: string,
+    body: { archive: string; ref?: string },
+  ): Promise<{ ref: string; sha: string }>;
+  branchExists(r: string, branch: string): Promise<boolean>;
+}
 
 export async function restoreAction(
   api: RestoreApi,
@@ -170,7 +178,7 @@ export async function restoreAction(
  * when that's the one taken, the typed name with a suffix. One call checks it; null if it's taken too.
  */
 async function freeName(
-  api: Pick<Api, "branchExists">,
+  api: Pick<RestoreApi, "branchExists">,
   repo: string,
   typed: string,
   usual: string,
