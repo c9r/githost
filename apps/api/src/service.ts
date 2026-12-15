@@ -11,6 +11,7 @@ import * as AcceptanceOps from "./acceptance/acceptance-ops.ts";
 import * as AdminAccounts from "./admin/admin-accounts.ts";
 import * as AdminGrants from "./admin/admin-grants.ts";
 import * as AdminPitr from "./admin/admin-pitr.ts";
+import * as AdminAccountBackup from "./admin/admin-account-backup.ts";
 import * as AdminLists from "./admin/admin-lists.ts";
 import * as AdminSignIn from "./admin/admin-signin.ts";
 import * as AdminRepos from "./admin/admin-repos.ts";
@@ -31,8 +32,11 @@ import * as DecisionsOps from "./rest/decisions-ops.ts";
 import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as PushHooksOps from "./rest/pushhooks-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
+import * as OrgPeopleOps from "./rest/org-people-ops.ts";
+import * as RepoTeamGrantOps from "./rest/repo-team-grant-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
+import * as RunnersOps from "./rest/runners-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
 import {
   RateRefused,
@@ -42,6 +46,7 @@ import {
 } from "./rest/rate-http.ts";
 import { answerStranger } from "./rest/strangers.ts";
 import * as RunnerOps from "./runner/runner-ops.ts";
+import { runnerProtocol } from "./runner/runner-protocol.ts";
 import { postGraphql } from "./graphql/graphql-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
 import { Budget, budgeted } from "@githost/lib/subrequest-budget";
@@ -191,6 +196,11 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
     routing.request.method === "GET" || routing.request.method === "HEAD";
   if (s.length === 1 && s[0] === "repos")
     return get ? await AdminLists.getInstanceRepos(call) : notAllowed();
+  // One account as a backup carries it (an agent's `owner/name` as one segment, `owner%2Fname`).
+  if (s.length === 2 && s[0] === "accounts" && s[1] !== undefined)
+    return get
+      ? await AdminAccountBackup.getAdminAccount(call, s[1])
+      : notAllowed();
   if (s.length === 2 && s[0] === "export" && s[1] === "accounts")
     return get ? await AdminLists.getAccountsExport(call) : notAllowed();
   if (s.length === 1 && s[0] === "pitr")
@@ -224,6 +234,17 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
   )
     return routing.request.method === "POST"
       ? await AdminRepos.postKeptExpire(call, repo)
+      : notAllowed();
+  const [, org, members, member] = s;
+  if (
+    s.length === 4 &&
+    area === "orgs" &&
+    org !== undefined &&
+    members === "members" &&
+    member !== undefined
+  )
+    return routing.request.method === "PUT"
+      ? await OrgPeopleOps.putRestoredMember(call, org, member)
       : notAllowed();
   // An account by login (backup.ts's restore of its pieces).
   const [, account, piece] = s;
@@ -298,6 +319,31 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await post(() => PrincipalsOps.postImpersonationToken(call, c));
   if (s.length === 2 && a === "admin" && b === "organizations")
     return await post(() => PrincipalsOps.postAdminOrganization(call));
+  // An administrator's plan and rate caps for one account (admin/admin-account-backup.ts).
+  if (
+    s.length === 4 &&
+    a === "admin" &&
+    b === "accounts" &&
+    c !== undefined &&
+    s[3] === "plan"
+  ) {
+    const m = routing.request.method;
+    return m === "GET"
+      ? await AdminAccountBackup.getAdminPlan(adminCall(routing), c)
+      : m === "PUT"
+        ? await AdminAccountBackup.putAdminPlan(adminCall(routing), c)
+        : notAllowed();
+  }
+  if (
+    s.length === 4 &&
+    a === "admin" &&
+    b === "users" &&
+    c !== undefined &&
+    s[3] === "rate_limit"
+  )
+    return routing.request.method === "PATCH"
+      ? await AdminAccountBackup.patchRateLimit(adminCall(routing), c)
+      : notAllowed();
   if (s.length === 2 && a === "user" && b === "agents")
     return await post(() => PrincipalsOps.postAgent(call, undefined));
   if (s.length === 3 && a === "orgs" && b !== undefined && c === "agents")
@@ -326,6 +372,16 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await get(() => ReachOps.getReach(call, b + "/" + c));
   if (s.length === 3 && a === "users" && b !== undefined && c === "repos")
     return await get(() => RestOps.getUserRepos(call, b));
+  // Runners (runners-ops.ts): a person's own, or an organization's.
+  if (a === "user" && b === "runners" && (s.length === 2 || s.length === 3))
+    return await RunnersOps.runnersRoute(call, { kind: "user" }, c);
+  if (
+    a === "orgs" &&
+    b !== undefined &&
+    c === "runners" &&
+    (s.length === 3 || s.length === 4)
+  )
+    return await RunnersOps.runnersRoute(call, { kind: "org", login: b }, s[3]);
   if (s.length === 2 && a === "user" && b === "repos") {
     if (routing.request.method === "POST")
       return await ReposOps.postUserRepo(call);
@@ -386,11 +442,25 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       if (s.length === 6 && e === "memberships" && f !== undefined)
         return await get(() => RestOps.getOrgTeamMembership(call, b, d, f));
     }
+    const [, , , slug, repos, o, r] = s;
+    if (
+      s.length === 7 &&
+      c === "teams" &&
+      slug !== undefined &&
+      repos === "repos" &&
+      o !== undefined &&
+      r !== undefined
+    )
+      return await CollaboratorOps.teamRepo(call, b, slug, o, r);
   }
   if (s.length === 2 && a === "search" && b === "code")
     return await get(() => CodeOps.searchCode(call));
   if (s.length === 2 && a === "search" && b === "commits")
     return await get(() => CodeOps.searchCommits(call));
+  if (s.length === 2 && a === "search" && b === "issues")
+    return await get(() => CodeOps.searchIssues(call));
+  if (s.length === 2 && a === "search" && b === "repositories")
+    return await get(() => CodeOps.searchRepositories(call));
   if (s.length === 1 && a === "rate_limit")
     return await get(() => RestOps.getRateLimit(call));
   if (s.length === 2 && a === "repositories" && b !== undefined)
@@ -526,6 +596,37 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
           : CodeOps.getProvenance(call, b, c, ref),
       );
     }
+    // Tags: the list, the git refs under refs/tags/ three ways, and a tag object (tags.ts).
+    if (tail.length === 1 && tail[0] === "tags")
+      return await get(() => CodeOps.listTags(call, b, c));
+    if (
+      tail.length >= 3 &&
+      tail[0] === "git" &&
+      (tail[1] === "refs" ||
+        tail[1] === "matching-refs" ||
+        (tail[1] === "ref" && tail.length >= 4)) &&
+      tail[2] === "tags" &&
+      routing.request.method === "GET"
+    ) {
+      const mode =
+        tail[1] === "refs" ? "refs" : tail[1] === "ref" ? "ref" : "matching";
+      return await CodeOps.getGitTagRefs(
+        call,
+        b,
+        c,
+        mode,
+        tail.slice(3).join("/"),
+      );
+    }
+    if (
+      tail.length === 3 &&
+      tail[0] === "git" &&
+      tail[1] === "tags" &&
+      tail[2] !== undefined
+    ) {
+      const sha = tail[2];
+      return await get(() => CodeOps.getGitTag(call, b, c, sha));
+    }
     // GitHub's git refs: a delete (gh pr merge --delete-branch); the ref is the rest of the path.
     if (tail.length >= 3 && tail[0] === "git" && tail[1] === "refs") {
       if (routing.request.method !== "DELETE") return notAllowed();
@@ -628,6 +729,16 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       const runId = tail[2];
       const attempt = tail.length === 6 ? (tail[4] ?? "") : undefined;
       return await get(() => CiOps.getRunLogs(call, b, c, runId, attempt));
+    }
+    if (
+      tail.length === 4 &&
+      tail[0] === "actions" &&
+      tail[1] === "workflows" &&
+      tail[2] !== undefined &&
+      tail[3] === "dispatches"
+    ) {
+      if (routing.request.method !== "POST") return notAllowed();
+      return await CiOps.postWorkflowDispatch(call, b, c, tail[2]);
     }
     if (
       tail.length === 3 &&
@@ -1011,6 +1122,21 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
     return await exportRoute(call, full[0] ?? "", full[1] ?? "", s.slice(2));
   if (owner !== undefined && name !== undefined && area === "export")
     return await exportRoute(call, owner, name, s.slice(3));
+  // A team's grant, as backup.ts's regrant restores it: /api/repos/:owner%2Fname/teams/:slug.
+  if (
+    full.length === 2 &&
+    name === "teams" &&
+    s.length === 3 &&
+    s[2] !== undefined
+  )
+    return routing.request.method === "PUT"
+      ? await RepoTeamGrantOps.putRepoTeamGrant(
+          call,
+          full[0] ?? "",
+          full[1] ?? "",
+          s[2],
+        )
+      : notAllowed();
   if (full.length === 2 && name === "restore")
     return await restoreRoute(call, full[0] ?? "", full[1] ?? "", s.slice(2));
   if (owner !== undefined && name !== undefined && area === "restore")
@@ -1038,6 +1164,43 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
       ? await RecordOps.getRecord(call, owner, name)
       : await RecordOps.getProjects(call, owner, name);
   }
+  return notFound();
+}
+
+/**
+ * @route /api/orgs
+ * An organization's people and teams at main's paths (scripts/backup.ts's accounts half).
+ */
+async function routeOrgs(routing: ApiRouting): Promise<Response> {
+  const s = segmentsOf(routing.path);
+  if (s === undefined) return notFound();
+  const call: RestOps.RestCall = {
+    env: routing.env,
+    request: routing.request,
+    url: routing.url,
+  };
+  const method = routing.request.method;
+  const [org, area, slug, members, login] = s;
+  if (org === undefined || area === undefined) return notFound();
+  if (s.length === 2 && area === "members")
+    return method === "GET"
+      ? await OrgPeopleOps.getMembers(call, org)
+      : notAllowed();
+  if (s.length === 2 && area === "teams") {
+    if (method === "GET") return await OrgPeopleOps.getTeams(call, org);
+    if (method === "POST") return await OrgPeopleOps.postTeam(call, org);
+    return notAllowed();
+  }
+  if (area !== "teams" || slug === undefined || members !== "members")
+    return notFound();
+  if (s.length === 4)
+    return method === "GET"
+      ? await OrgPeopleOps.getTeamMembers(call, org, slug)
+      : notAllowed();
+  if (s.length === 5 && login !== undefined)
+    return method === "PUT"
+      ? await OrgPeopleOps.putTeamMember(call, org, slug, login)
+      : notAllowed();
   return notFound();
 }
 
@@ -1074,7 +1237,12 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
     return routing.request.method === "POST"
       ? await RunnerOps.postJobLog(routing, id, jobId)
       : notAllowed();
-  return notFound();
+  // The runner protocol: a registered runner's own calls, on its credential (runner-protocol.ts).
+  if (ci === "ci") return notFound();
+  return await runnerProtocol(
+    { env: routing.env, request: routing.request, url: routing.url },
+    s,
+  );
 }
 
 async function routeApi(routing: ApiRouting): Promise<Response> {
@@ -1098,6 +1266,7 @@ async function routeApi(routing: ApiRouting): Promise<Response> {
     }
   }
   if (v3 === "runner") return await routeRunner({ ...routing, path: rest });
+  if (v3 === "orgs") return await routeOrgs({ ...routing, path: rest });
   if (v3 === "repos") return await routeRepos({ ...routing, path: rest });
   if (v3 === "graphql" && isPathEnd(rest))
     return await postGraphql({

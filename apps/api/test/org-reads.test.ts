@@ -42,20 +42,20 @@ describe("an organization's member and team reads", () => {
     it(
       route + ": anonymous 401, a non-member 404, a member " + String(status),
       async () => {
-        const anon = fakeWorld();
+        const anon = fakeWorld({ orgReads: true });
         const a = await call(anon, "GET", path);
         expect(a.status).toBe(401);
         expect(a.body).toMatchObject({ message: "Requires authentication" });
         expect(routeCalls(anon)).toBe(0);
 
-        const outside = fakeWorld();
+        const outside = fakeWorld({ orgReads: true });
         const o = await call(outside, "GET", path, {
           auth: "Bearer " + outside.accounts.person.token,
         });
         expect(o.status).toBe(404);
         expect(outside.subrequests()).toBeLessThanOrEqual(boundOf(route));
 
-        const inside = fakeWorld();
+        const inside = fakeWorld({ orgReads: true });
         const m = await call(inside, "GET", path, {
           auth: "Bearer " + inside.accounts.admin.token,
         });
@@ -68,7 +68,7 @@ describe("an organization's member and team reads", () => {
   }
 
   it("answers GitHub's shapes", async () => {
-    const w = fakeWorld();
+    const w = fakeWorld({ orgReads: true });
     const auth = "Bearer " + w.accounts.admin.token;
     expect(
       (await call(w, "GET", O + "/memberships/mona", { auth })).body,
@@ -94,7 +94,7 @@ describe("an organization's member and team reads", () => {
   });
 
   it("404s a member asking about someone outside, an unknown team, and a person's account", async () => {
-    const w = fakeWorld();
+    const w = fakeWorld({ orgReads: true });
     const auth = "Bearer " + w.accounts.admin.token;
     for (const path of [
       O + "/members/acceptance-agents",
@@ -112,7 +112,7 @@ describe("an organization's member and team reads", () => {
   });
 
   it("refuses a bad credential 401, and writes 405", async () => {
-    const w = fakeWorld();
+    const w = fakeWorld({ orgReads: true });
     expect(
       (await call(w, "GET", O + "/members/mona", { auth: "Bearer nope" }))
         .status,

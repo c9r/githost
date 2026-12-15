@@ -172,7 +172,6 @@ describe("the orphan sweep", () => {
             segments: [
               { key: "search/r9311/1-manifest.seg", docs: 1, bytes: 100 },
             ],
-            drop: [],
             stats: {},
           },
           now,
