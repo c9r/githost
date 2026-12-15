@@ -1,11 +1,13 @@
 // The commits aspect's handler: POST /commits, matched in its own table. can() once at the route
 // (contents:write on the branch); CommitsOps does the rest.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { json, openedOf, readBody } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import { can } from "../repo/can.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as CommitsOps from "./commits-ops.ts";
@@ -14,6 +16,17 @@ import type * as Commits from "./commits.ts";
 
 const OID = /^[0-9a-f]{40}$/;
 const enc = new TextEncoder();
+
+/**
+ * HEAD's branch as a short name (RefsSql.selectHead), for a commit that names none: the
+ * repository's default branch when it has no branches yet.
+ */
+function headBranch(sql: SqlStorage, defaultBranch: string): string {
+  return (
+    RefsSql.selectHead(sql, defaultBranch)?.slice("refs/heads/".length) ??
+    defaultBranch
+  );
+}
 
 function invalid(message: string): never {
   throw new HttpError({ status: 422, type: "validation", message });
@@ -70,12 +83,13 @@ function parseEdit(v: unknown, i: number): Commits.Edit {
   };
 }
 
-/** POST /commits's body. */
-function parseCommit(body: unknown): Commits.Request {
+/** POST /commits's body; `head` names the branch when the body leaves it out (HEAD's branch). */
+function parseCommit(body: unknown, head: () => string): Commits.Request {
   const b = Parse.record(body);
-  const branch = b["branch"];
-  if (typeof branch !== "string" || branch === "")
+  const given = b["branch"];
+  if (given !== undefined && (typeof given !== "string" || given === ""))
     invalid("branch must be a branch name");
+  const branch = typeof given === "string" ? given : head();
   const list = b["edits"];
   if (!Array.isArray(list)) invalid("edits must be a list");
   const edits = list.map((e: unknown, i) => parseEdit(e, i));
@@ -104,7 +118,10 @@ async function routeCommits(
   const { request, url } = routing;
   const { route } = matchRoute(COMMITS_ROUTES, request.method, url.pathname);
   requireAccepted(route, openedOf(access));
-  const req = parseCommit(await readBody(request));
+  const { context } = access;
+  const req = parseCommit(await readBody(request), () =>
+    headBranch(context.sql, context.entity.defaultBranch),
+  );
   const answer = await can(access, "contents:write", {
     ref: "refs/heads/" + req.branch,
   });

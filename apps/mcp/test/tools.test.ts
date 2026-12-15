@@ -82,6 +82,11 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     compare: { repo: "mona/kiosk", base: "main", head: "fix" },
     search: { repo: "mona/kiosk", query: "kiosk" },
     pull_files: { repo: "mona/kiosk", number: 7 },
+    commit_files: {
+      repo: "mona/kiosk",
+      message: "Note",
+      edits: [{ path: "NOTES.md", content: "hi", base: null }],
+    },
   };
 
 const SCOUT = DIRECTORY.agents[0].id;
@@ -495,6 +500,16 @@ const RECORD = {
 };
 
 function repoAnswer(s: Sent): Answer {
+  if (s.path === "/commits" && s.method === "POST")
+    return {
+      status: 201,
+      body: {
+        commit: "c".repeat(40),
+        tree: "d".repeat(40),
+        old: HEAD,
+        blobs: { "NOTES.md": "e".repeat(40) },
+      },
+    };
   if (s.path === "/pulls/7/merge" && s.method === "PUT")
     return at(s.body, "sha") === BLOCKED
       ? {
@@ -1795,6 +1810,67 @@ describe("the code tools", () => {
 });
 
 /** `v` as an array; [] when it isn't one. */
+
+describe("commit_files", () => {
+  it("commits as the caller on the Repo, its edits as sent, and links the commit", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "commit_files", {
+      repo: "mona/kiosk",
+      branch: "notes",
+      message: "Note",
+      edits: [
+        { path: "a.md", content: "hi", base: HEAD },
+        {
+          path: "b.bin",
+          content_base64: btoa("\u0000\u0001"),
+          mode: "100755",
+          base: null,
+        },
+        { path: "c.md", delete: true, base: HEAD },
+      ],
+    });
+    const sent = w.repoCalls().filter((s) => s.to === "repo");
+    expect(sent.map((s) => [s.name, s.method, s.path])).toEqual([
+      ["r501", "POST", "/commits"],
+    ]);
+    expect(sent[0]?.body).toEqual({
+      branch: "notes",
+      message: "Note",
+      edits: [
+        { path: "a.md", content: "hi", base: HEAD },
+        {
+          path: "b.bin",
+          contentBase64: btoa("\u0000\u0001"),
+          base: null,
+          mode: 0o100755,
+        },
+        { path: "c.md", delete: true, base: HEAD },
+      ],
+    });
+    const out = at(r.body, "result", "structuredContent");
+    expect(at(out, "commit")).toBe("c".repeat(40));
+    expect(at(out, "page")).toMatch(/\/mona\/kiosk\/commit\/c{40}$/);
+  });
+
+  it("refuses before sending: no expect and an edit without its base, two contents, a bad base", async () => {
+    for (const edits of [
+      [{ path: "a.md", content: "hi" }],
+      [{ path: "a.md", content: "hi", delete: true, base: null }],
+      [{ path: "a.md", content: "hi", base: "nope" }],
+      [{ path: "a.md", content_base64: "%%%", base: null }],
+    ]) {
+      const w = fakeWorld({ repo: repoAnswer });
+      const r = await callTool(w, w.accounts.agent.token, "commit_files", {
+        repo: "mona/kiosk",
+        message: "Note",
+        edits,
+      });
+      expect(at(r.body, "result", "isError"), JSON.stringify(edits)).toBe(true);
+      expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
+    }
+  });
+});
+
 function arrayAt(v: unknown): unknown[] {
   return Array.isArray(v) ? v : [];
 }
