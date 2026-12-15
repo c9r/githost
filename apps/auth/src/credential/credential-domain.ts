@@ -2,6 +2,7 @@
 // checked each caller against its row; these check the rest against the Account's own rows.
 import { HttpError } from "@githost/lib/http-error";
 import type * as Account from "../account/account.ts";
+import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as CredentialOps from "./credential-ops.ts";
 import * as CredentialSql from "./credential-sql.ts";
@@ -124,8 +125,14 @@ async function deleteToken(
   tokenId: string,
 ): Promise<Response> {
   await AccountOps.requireSelfOwnerOrAdmin(access);
-  CredentialOps.revokeToken(access.context, tokenId, Date.now());
+  if (CredentialOps.revokeToken(access.context, tokenId, Date.now()))
+    await AgentsOps.deliverGrantChange(access, "The token is revoked");
   return new Response(null, { status: 204 });
+}
+
+/** A rotation's grant change that its home didn't take: queued already; logged, not answered. */
+function logUndelivered(error: unknown): void {
+  console.error("token rotated; its grant change is queued", error);
 }
 
 /** POST /tokens/:tokenId/rotate: a new token in a live one's place. */
@@ -134,10 +141,17 @@ async function postTokenRotate(
   tokenId: string,
 ): Promise<Response> {
   await AccountOps.requireSelfOwnerOrAdmin(access);
-  return AccountOps.json(
-    await CredentialOps.rotateToken(access.context, tokenId, Date.now()),
-    201,
+  const { rotated, bumped } = await CredentialOps.rotateToken(
+    access.context,
+    tokenId,
+    Date.now(),
   );
+  // The new token is shown either way: a 503 here would lose it, and the old one is already over.
+  if (bumped)
+    await AgentsOps.deliverGrantChange(access, "The token is rotated").catch(
+      logUndelivered,
+    );
+  return AccountOps.json(rotated, 201);
 }
 
 export {

@@ -144,7 +144,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "Rotate a token: a new one in its place, shown once, and the old one and every session it opened end. An agent's: its grant version reaches its home Tenant (1) first.",
+      "Rotate a token: a new one in its place, shown once, and the old one and every session it opened end. An agent's: its grant version goes up and is delivered to its home Tenant (1); the new token is answered even if that delivery is queued, and the agent waits (grant-pending) until it lands.",
   },
   {
     aspect: "ratelimit",

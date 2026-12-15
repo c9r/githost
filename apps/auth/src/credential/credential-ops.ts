@@ -457,7 +457,7 @@ function revokeToken(
   context: Account.Context,
   tokenId: string,
   now: number,
-): void {
+): boolean {
   const ref = { accountId: context.entity.accountId, tokenId };
   const token = CredentialSql.select(context.sql, ref);
   if (
@@ -469,14 +469,18 @@ function revokeToken(
   CredentialSql.revoke(context.sql, ref, now);
   CredentialSql.deleteSessionsOpenedBy(context.sql, ref);
   scheduleRetentionAfterChange(context);
+  return AgentsOps.bumpGrantVersion(context, now);
 }
 
-/** A new personal token in a live one's place, with its limits and its expiry's length; the old one ends. */
+/**
+ * A new personal token in a live one's place, with its limits and its expiry's length; the old one
+ * ends. `bumped`: an agent's grant version went up with it, for the route to deliver.
+ */
 async function rotateToken(
   context: Account.Context,
   tokenId: string,
   now: number,
-): Promise<Credential.TokenRotated> {
+): Promise<{ rotated: Credential.TokenRotated; bumped: boolean }> {
   const ref = { accountId: context.entity.accountId, tokenId };
   const old = CredentialSql.select(context.sql, ref);
   if (old === undefined || old.kind !== "p" || !Credential.isLive(old, now))
@@ -501,10 +505,14 @@ async function rotateToken(
   CredentialSql.revoke(context.sql, ref, now);
   const sessions = CredentialSql.deleteSessionsOpenedBy(context.sql, ref);
   scheduleRetentionAfterChange(context);
+  const bumped = AgentsOps.bumpGrantVersion(context, now);
   return {
-    token: minted.token,
-    view: viewOf(minted.val),
-    ended: { tokenId, sessions },
+    rotated: {
+      token: minted.token,
+      view: viewOf(minted.val),
+      ended: { tokenId, sessions },
+    },
+    bumped,
   };
 }
 
