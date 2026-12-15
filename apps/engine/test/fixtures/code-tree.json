@@ -1,0 +1,42 @@
+{
+  "route": "POST /code/tree",
+  "request": {
+    "grant": "v2.fixture.code",
+    "scope": {
+      "read": [
+        "acme/9f2c"
+      ],
+      "keys": [
+        "acme/9f2c/1700000000000-a1.pack",
+        "acme/9f2c/1700000100000-b2.pack"
+      ],
+      "forget": []
+    },
+    "action": "tree",
+    "params": {
+      "commit": "2222222222222222222222222222222222222222",
+      "path": "",
+      "limit": 10000
+    }
+  },
+  "response": {
+    "kind": "json",
+    "status": 200,
+    "value": {
+      "commit": "2222222222222222222222222222222222222222",
+      "path": "",
+      "entries": [
+        {
+          "name": "README.md",
+          "path": "README.md",
+          "type": "blob",
+          "mode": "100644",
+          "oid": "4444444444444444444444444444444444444444",
+          "size": 12
+        }
+      ],
+      "truncated": false,
+      "total": 1
+    }
+  }
+}

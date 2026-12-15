@@ -1,0 +1,270 @@
+// The jobs aspect's ops (design/runner-queue.md; the gateway's runner-queue-sql.ts, rekeyed to
+// account ids): enqueue, take, and the answer to a job, with what each does to its sessions. Each
+// runs inside the caller's transaction and makes no subrequest.
+import { HttpError } from "../../lib/http-error.ts";
+import type * as Ctx from "../runner-queue-context.ts";
+import type * as RunnerQueue from "../runner-queue.ts";
+import * as SessionsOps from "../sessions/sessions-ops.ts";
+import * as SessionsSql from "../sessions/sessions-sql.ts";
+import * as JobsSql from "./jobs-sql.ts";
+
+function refuse(type: RunnerQueue.EnqueueRefusal, message: string): never {
+  throw new HttpError({ status: 409, type, message });
+}
+
+/**
+ * A cap reached: refused by name, and logged, so a runner at its cap shows in the logs before its
+ * owner asks. The caps are one runner's, one machine's, not a plan's: an
+ * owner with more work registers more runners.
+ */
+function full(
+  runner: RunnerQueue.Val,
+  type: "jobs-full" | "sessions-full",
+  message: string,
+): never {
+  console.warn(
+    JSON.stringify({ event: "runner-queue/" + type, runner: runner.runnerId }),
+  );
+  return refuse(type, message);
+}
+
+/**
+ * `POST /jobs`: queue a job, and move the sessions it's about: a start opens its session
+ * (starting), a stop or retire has its session stopping, a fresh both. A runner runs only its own
+ * owner's agents. A wake already waiting is the wake.
+ */
+function enqueue(
+  context: Ctx.Context,
+  body: RunnerQueue.EnqueueBody,
+  now: number,
+): RunnerQueue.EnqueueAnswer {
+  const sql = context.sql;
+  const r = context.entity;
+  const spec = body.spec;
+  if (r.revokedAt !== null) return refuse("revoked", "This runner was removed");
+  if (r.ownerId !== body.ownerId)
+    return refuse("wrong-owner", "A runner runs only its owner's agents");
+  if (JobsSql.countOpen(sql) >= JobsSql.MAX_OPEN_JOBS)
+    return full(
+      r,
+      "jobs-full",
+      "This runner has " +
+        String(JobsSql.MAX_OPEN_JOBS) +
+        " jobs waiting, its most: let it catch up, or register another runner",
+    );
+  const opens =
+    spec.kind === "start" || spec.kind === "fresh" || spec.kind === "resume";
+  const starts = spec.kind === "start" || spec.kind === "resume";
+  if (opens) {
+    if (SessionsSql.selectSession(sql, spec.session) !== undefined)
+      return refuse("session-exists", "That session exists already");
+    const live = SessionsSql.selectLive(sql);
+    // One live session per agent (its Account holds the same rule for the agent as a whole).
+    const mine = live.find((s) => s.agentId === body.agentId);
+    if (starts && mine !== undefined)
+      return refuse("busy", "The agent has a live session here");
+    if (spec.kind === "fresh" && (mine === undefined || mine.id !== spec.ends))
+      return refuse("no-session", "A fresh session ends the agent's live one");
+    if (starts && live.length >= SessionsSql.MAX_LIVE_SESSIONS)
+      return full(
+        r,
+        "sessions-full",
+        "This runner keeps " +
+          String(SessionsSql.MAX_LIVE_SESSIONS) +
+          " sessions, its most: retire one, or register another runner",
+      );
+  } else {
+    // A retire for a session this queue has forgotten still deletes the agent's folder: the
+    // session is noted again, ended, for the job to name.
+    if (
+      spec.kind === "retire" &&
+      SessionsSql.selectSession(sql, spec.session) === undefined
+    )
+      SessionsSql.insertSession(sql, {
+        id: spec.session,
+        agentId: body.agentId,
+        agentLogin: spec.agent.login.toLowerCase(),
+        state: "ended",
+        since: now,
+        why: "forgotten",
+      });
+    const s = SessionsSql.selectSession(sql, spec.session);
+    if (s === undefined || s.agentId !== body.agentId)
+      return refuse("no-session", "No such session for that agent here");
+    if (s.state === "ended" && spec.kind !== "retire")
+      return refuse("ended", "That session has ended");
+    if (spec.kind === "wake") {
+      const waiting = JobsSql.selectOpenWake(sql, spec.session);
+      if (waiting !== undefined) return { jobId: waiting };
+    }
+  }
+  const id = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+  JobsSql.insertJob(sql, { id, agentId: body.agentId, spec }, now);
+  if (opens)
+    SessionsSql.insertSession(sql, {
+      id: spec.session,
+      agentId: body.agentId,
+      agentLogin: spec.agent.login.toLowerCase(),
+      state: "starting",
+      since: now,
+      why: null,
+    });
+  if (spec.kind === "fresh" && spec.ends !== undefined)
+    SessionsOps.moveSession(context, spec.ends, "stopping", now, {
+      quiet: true,
+    });
+  if (spec.kind === "stop" || spec.kind === "retire")
+    SessionsOps.moveSession(context, spec.session, "stopping", now, {
+      quiet: true,
+    });
+  return { jobId: id };
+}
+
+/**
+ * `POST /jobs/take`: the next job, leased until now + LEASE_MS, or null. A lease lapsed
+ * MAX_TRIES times fails first, as the runner's answer would; a start or wake waits while the
+ * running sessions fill the capacity, without holding up other jobs.
+ */
+function take(context: Ctx.Context, now: number): RunnerQueue.TakeAnswer {
+  const sql = context.sql;
+  if (context.entity.revokedAt !== null) return { job: null };
+  for (const dead of JobsSql.selectDead(sql, now))
+    finish(
+      context,
+      dead,
+      {
+        ok: false,
+        error:
+          "not acknowledged after " + String(JobsSql.MAX_TRIES) + " leases",
+      },
+      now,
+    );
+  const room = context.entity.capacity - JobsSql.busy(sql);
+  const next = JobsSql.selectNext(sql, now, room);
+  if (next === undefined) return { job: null };
+  const leased = JobsSql.lease(sql, next.seq, now + JobsSql.LEASE_MS);
+  // A wake takes its place now: the runner is starting it.
+  if (
+    leased.kind === "wake" &&
+    SessionsSql.selectSession(sql, leased.session)?.state === "asleep"
+  )
+    SessionsOps.moveSession(context, leased.session, "running", now);
+  const spec = JobsSql.stored(leased).spec;
+  return {
+    job: { ...spec, id: leased.id, lease_until: now + JobsSql.LEASE_MS },
+  };
+}
+
+const failed = (result: RunnerQueue.JobResult): string =>
+  "failed: " + (result.error ?? "the runner couldn't start it");
+
+/** What a job's answer does to its sessions. */
+function finish(
+  context: Ctx.Context,
+  j: JobsSql.JobRow,
+  result: RunnerQueue.JobResult,
+  now: number,
+): RunnerQueue.QueueSession[] {
+  const sql = context.sql;
+  JobsSql.markDone(sql, j.id, result, now);
+  const spec = JobsSql.stored(j).spec;
+  const move = SessionsOps.moveSession;
+  const opts = { nativeId: result.native_id, workdir: result.workdir };
+  const moved: (RunnerQueue.QueueSession | undefined)[] = [];
+  switch (j.kind) {
+    case "resume":
+      // Running either way: resumed, or fresh in its folder; the agent's record hears which.
+      moved.push(
+        result.ok
+          ? move(context, j.session, "running", now, {
+              ...opts,
+              why:
+                result.resumed === true
+                  ? "resumed"
+                  : "fresh: " + (result.why ?? "the runner started it fresh"),
+            })
+          : move(context, j.session, "ended", now, { why: failed(result) }),
+      );
+      break;
+    case "start":
+      moved.push(
+        result.ok
+          ? move(context, j.session, "running", now, opts)
+          : move(context, j.session, "ended", now, { why: failed(result) }),
+      );
+      break;
+    case "wake":
+      // A wake that failed leaves the session asleep, to be woken again.
+      moved.push(
+        move(context, j.session, result.ok ? "running" : "asleep", now, opts),
+      );
+      break;
+    case "fresh":
+      if (spec.ends !== undefined)
+        moved.push(
+          move(context, spec.ends, "ended", now, {
+            why: "renewed",
+            kept: result.kept,
+          }),
+        );
+      moved.push(
+        result.ok
+          ? move(context, j.session, "running", now, opts)
+          : move(context, j.session, "ended", now, { why: failed(result) }),
+      );
+      break;
+    case "stop":
+      moved.push(
+        move(context, j.session, "ended", now, {
+          why: "stopped",
+          kept: result.kept,
+        }),
+      );
+      break;
+    case "retire":
+      moved.push(
+        move(context, j.session, "ended", now, {
+          kept: result.kept,
+          why: result.ok
+            ? "retired"
+            : "retired; its folder was kept: " +
+              (result.error ?? "the runner couldn't keep its work"),
+        }),
+      );
+      if (result.ok) SessionsSql.removeFolder(sql, j.agentLogin);
+      break;
+  }
+  JobsSql.pruneDone(sql);
+  SessionsSql.pruneEnded(sql, now);
+  return moved.filter((m): m is RunnerQueue.QueueSession => m !== undefined);
+}
+
+/**
+ * `POST /jobs/:id/ack`: the runner's answer. 404 when the job isn't this runner's; an answer to a
+ * job already done changes nothing (a retried ack).
+ */
+function ack(
+  context: Ctx.Context,
+  id: string,
+  result: RunnerQueue.JobResult,
+  now: number,
+): RunnerQueue.AckAnswer {
+  const j = JobsSql.selectJob(context.sql, id);
+  if (j === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "No such job here",
+    });
+  if (j.state !== "done") finish(context, j, result, now);
+  const after = JobsSql.selectJob(context.sql, id);
+  if (after === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "No such job here",
+    });
+  return { job: JobsSql.stored(after) };
+}
+
+export { ack, enqueue, take };

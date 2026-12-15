@@ -1,0 +1,13 @@
+{
+  "now": 1800000000000,
+  "description": "A fresh service claim on a principal seal past its exp",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImdpdCIsImtpZCI6ImsxIiwicmlkIjoiZml4dHVyZS0xIiwic3ViIjp7ImtpbmQiOiJzZXJ2aWNlIiwib24iOiJ2Mi5leUpoZFdRaU9sc2ljbVZ3YnlKZExDSmxlSEFpT2pFM09UazVPVGs1TkRBd01EQXNJbWx6Y3lJNkltRjFkR2dpTENKcmFXUWlPaUpyTWlJc0luSnBaQ0k2SW1acGVIUjFjbVV0TVNJc0luTjFZaUk2ZXlKamFHRnBiaUk2VzEwc0ltbGtJam94TENKcmFXNWtJam9pZFhObGNpSXNJbXh2WjJsdUlqb2ljbTl2ZENJc0ltOTNibVZ5SWpwdWRXeHNMQ0p6WlhOemFXOXVJanB1ZFd4c0xDSjBiMnRsYmlJNmJuVnNiSDBzSW5ZaU9qSjkuOS1Pa1MtZ2lUOUxxWW81Y3BUeHhXcS1Tc3dEUklWTUFfZTg4ejF1d1VkNHY1TnZwdzRaU0UtNHdmaUozUEpvVkx3NU9zUGlMS1FSd3FRcEk4cW1qQ2ciLCJwdXJwb3NlIjoiZmV0Y2gifSwidiI6Mn0.XYR8601M0CA1REIaakn8-0Lr7blpg9PisYj31kv6Z0eUdRnvY9fTP-3k0BAb6dnCTHQC7RC3xvpb1wOsyfeCCA"
+  },
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "claims-expired"
+  }
+}

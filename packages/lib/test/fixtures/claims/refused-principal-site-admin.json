@@ -1,0 +1,13 @@
+{
+  "now": 1800000000000,
+  "description": "A principal carrying siteAdmin, signed by auth's own key: no authority rides in a seal",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImlkIjoxLCJraW5kIjoidXNlciIsImxvZ2luIjoicm9vdCIsIm93bmVyIjpudWxsLCJzZXNzaW9uIjpudWxsLCJzaXRlQWRtaW4iOnRydWUsInRva2VuIjpudWxsfSwidiI6Mn0.gVC4m_KRzQ3jz6Y4CLK0rEELLlkRoeJ-L7e2SzromFzL8VJ2P5zadxmoYQXVDrqpqQCIr0IN7BjHP9pFyiK7CA"
+  },
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "claims-invalid"
+  }
+}

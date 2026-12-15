@@ -1,0 +1,59 @@
+// The RunnerQueue's ports as the Worker wires them: the session-moved queue, and the two Tenant
+// reads an owner check may need (an agent's grant version at its home; an org's owners). Each is
+// one subrequest; a route makes at most one (runner-queue-routes.ts).
+import type { Env } from "../cloudflare.ts";
+import { HttpError } from "../lib/http-error.ts";
+import { mintRepoSeal } from "../repo/mint.ts";
+import * as TenantClient from "../tenant/tenant-client.ts";
+import { objectName } from "../tenant/tenant.ts";
+import type * as Ctx from "./runner-queue-context.ts";
+
+async function tenantAccess(
+  env: Env,
+  tenantId: number,
+  purpose: string,
+  forId: number | null,
+): Promise<{
+  readonly TenantDomain: Env["TenantDomain"];
+  readonly token: string;
+}> {
+  const token = await mintRepoSeal(env.SERVICE_KEYS, {
+    sub: { kind: "service", purpose, for: forId },
+    aud: [objectName({ tenantId })],
+    rid: crypto.randomUUID(),
+  });
+  return { TenantDomain: env.TenantDomain, token };
+}
+
+function portsFromEnv(env: Env): Ctx.Ports {
+  return {
+    async sendMoves(messages) {
+      await env.SessionMovedQueue.sendBatch(messages.map((body) => ({ body })));
+    },
+    async grantVersion(agentId, homeId) {
+      try {
+        return (
+          await TenantClient.grantVersion(
+            await tenantAccess(env, homeId, "authorize", agentId),
+            { tenantId: homeId },
+            agentId,
+          )
+        ).version;
+      } catch (error) {
+        if (error instanceof HttpError && error.status === 404) return 0;
+        throw error;
+      }
+    },
+    async orgOwners(orgId, ids) {
+      return (
+        await TenantClient.membersWhich(
+          await tenantAccess(env, orgId, "members", null),
+          { tenantId: orgId },
+          { ids },
+        )
+      ).owners;
+    },
+  };
+}
+
+export { portsFromEnv };

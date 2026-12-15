@@ -1,0 +1,146 @@
+// The Repo Domain's message union and its parsers. Every aspect's `<aspect>/<action>` messages join
+// the union here, with its receiver and policies: a type without a policy doesn't compile
+// (Queue.Policies). And the request bodies the composing routes read, parsed once at the edge: a
+// body this deploy can't read is a 400 contract error, never a guess.
+import { HttpError } from "../lib/http-error.ts";
+import type * as Queue from "../lib/queue.ts";
+import * as RepoActor from "./repo-actor.ts";
+import type * as Repo from "./repo.ts";
+import type * as RepoSql from "./repo-sql.ts";
+
+/** Every aspect's messages. Aspects add theirs to the union and to `receive` and `policies`. */
+type RepoDomainMessage = RepoActor.Message;
+
+async function receiveRepoDomainMessage(
+  access: Queue.ReceiveAccess<Repo.Context>,
+  message: RepoDomainMessage,
+): Promise<void> {
+  const slash = message.type.indexOf("/");
+  const aspect = slash === -1 ? undefined : message.type.slice(0, slash);
+  switch (aspect) {
+    case "repo":
+      return RepoActor.receive(access, message);
+    default:
+      throw new Error("Unknown actor-queue prefix: " + message.type);
+  }
+}
+
+const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
+  ...RepoActor.policies,
+};
+
+const contract = (message: string): never => {
+  throw new HttpError({ status: 400, type: "contract", message });
+};
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+const VISIBILITIES: readonly Repo.Visibility[] = [
+  "public",
+  "private",
+  "internal",
+];
+
+const isVisibility = (v: unknown): v is Repo.Visibility =>
+  typeof v === "string" && (VISIBILITIES as readonly string[]).includes(v);
+
+const int = (v: unknown, field: string): number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0
+    ? v
+    : contract(field + " must be a positive integer");
+
+const str = (v: unknown, field: string): string =>
+  typeof v === "string" ? v : contract(field + " must be a string");
+
+const optStr = (v: unknown, field: string): string | undefined =>
+  v === undefined ? undefined : str(v, field);
+
+const nullableStr = (v: unknown, field: string): string | null | undefined =>
+  v === undefined ? undefined : v === null ? null : str(v, field);
+
+/** POST /'s body: the repository's defining fields. */
+function parseConstruct(body: unknown): RepoSql.Insert {
+  if (!isRecord(body)) return contract("Body must be an object");
+  const visibility = body["visibility"];
+  if (!isVisibility(visibility))
+    return contract("visibility must be public, private or internal");
+  return {
+    repoId: int(body["repoId"], "repoId"),
+    ownerId: int(body["ownerId"], "ownerId"),
+    tenantId: int(body["tenantId"], "tenantId"),
+    name: str(body["name"], "name"),
+    visibility,
+    defaultBranch: optStr(body["defaultBranch"], "defaultBranch"),
+    description: nullableStr(body["description"], "description"),
+    parentId:
+      body["parentId"] === undefined || body["parentId"] === null
+        ? null
+        : int(body["parentId"], "parentId"),
+  };
+}
+
+const SETTINGS: readonly (keyof Repo.Settings)[] = [
+  "hasIssues",
+  "hasProjects",
+  "hasWiki",
+  "archived",
+  "allowMergeCommit",
+  "allowSquashMerge",
+  "allowRebaseMerge",
+  "allowAutoMerge",
+  "deleteBranchOnMerge",
+];
+
+/** PATCH /'s body. Unknown fields are ignored (tolerant readers). */
+function parseEdit(body: unknown): Repo.Edit {
+  if (!isRecord(body)) return contract("Body must be an object");
+  const visibility = body["visibility"];
+  if (visibility !== undefined && !isVisibility(visibility))
+    return contract("visibility must be public, private or internal");
+  let settings: Partial<Record<keyof Repo.Settings, boolean>> | undefined;
+  const raw = body["settings"];
+  if (raw !== undefined) {
+    if (!isRecord(raw)) return contract("settings must be an object");
+    settings = {};
+    for (const key of SETTINGS) {
+      const v = raw[key];
+      if (v === undefined) continue;
+      if (typeof v !== "boolean")
+        return contract(`settings.${key} must be a boolean`);
+      settings[key] = v;
+    }
+  }
+  return {
+    name: optStr(body["name"], "name"),
+    description: nullableStr(body["description"], "description"),
+    homepage: nullableStr(body["homepage"], "homepage"),
+    defaultBranch: optStr(body["defaultBranch"], "defaultBranch"),
+    visibility,
+    settings,
+  };
+}
+
+/** POST /transfer's body. */
+function parseTransfer(body: unknown): Repo.Transfer {
+  if (!isRecord(body)) return contract("Body must be an object");
+  const reason = body["reason"];
+  if (reason !== "user" && reason !== "retire")
+    return contract("reason must be user or retire");
+  return {
+    from: int(body["from"], "from"),
+    to: int(body["to"], "to"),
+    toTenant: int(body["toTenant"], "toTenant"),
+    generation: int(body["generation"], "generation"),
+    reason,
+  };
+}
+
+export type { RepoDomainMessage as Message };
+export {
+  receiveRepoDomainMessage as receive,
+  repoDomainPolicies as policies,
+  parseConstruct,
+  parseEdit,
+  parseTransfer,
+};

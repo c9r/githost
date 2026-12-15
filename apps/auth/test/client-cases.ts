@@ -1,0 +1,464 @@
+// Generated from the fixtures: each one's client call. A fixture without a case here, or one whose
+// body its route's client doesn't take, is a compile error.
+
+import { CALLS } from "./client-calls.ts";
+import type { AnyFixture, Sent } from "./client-replay.ts";
+import { ACCOUNT_FIXTURES as AccountF } from "./fixtures/account.ts";
+import { CREDENTIAL_FIXTURES as CredentialF } from "./fixtures/credential.ts";
+import { RATELIMIT_FIXTURES as RatelimitF } from "./fixtures/ratelimit.ts";
+import { SERVICE_FIXTURES as ServiceF } from "./fixtures/service.ts";
+import { AGENTS_FIXTURES as AgentsF } from "./fixtures/agents.ts";
+import { SESSION_FIXTURES as SessionF } from "./fixtures/session.ts";
+
+interface Case {
+  readonly f: AnyFixture;
+  readonly call: (sent: Sent[]) => Promise<unknown>;
+}
+
+const ACCOUNT_CASES: Readonly<Record<keyof typeof AccountF, Case>> = {
+  constructAPerson: {
+    f: AccountF.constructAPerson,
+    call: (sent) => CALLS["POST /"](AccountF.constructAPerson, sent),
+  },
+  constructAnAgentWithItsOwner: {
+    f: AccountF.constructAnAgentWithItsOwner,
+    call: (sent) =>
+      CALLS["POST /"](AccountF.constructAnAgentWithItsOwner, sent),
+  },
+  constructAnOrganizationWithItsFirstOwner: {
+    f: AccountF.constructAnOrganizationWithItsFirstOwner,
+    call: (sent) =>
+      CALLS["POST /"](AccountF.constructAnOrganizationWithItsFirstOwner, sent),
+  },
+  aSecondConstructionIsRefused: {
+    f: AccountF.aSecondConstructionIsRefused,
+    call: (sent) =>
+      CALLS["POST /"](AccountF.aSecondConstructionIsRefused, sent),
+  },
+  constructionFromAFrontIsRefused: {
+    f: AccountF.constructionFromAFrontIsRefused,
+    call: (sent) =>
+      CALLS["POST /"](AccountF.constructionFromAFrontIsRefused, sent),
+  },
+  anyoneSeesThePublicProfile: {
+    f: AccountF.anyoneSeesThePublicProfile,
+    call: (sent) => CALLS["GET /"](AccountF.anyoneSeesThePublicProfile, sent),
+  },
+  theAccountItselfSeesEverything: {
+    f: AccountF.theAccountItselfSeesEverything,
+    call: (sent) =>
+      CALLS["GET /"](AccountF.theAccountItselfSeesEverything, sent),
+  },
+  aNeverMadeAccountIs404TheSameForEveryone: {
+    f: AccountF.aNeverMadeAccountIs404TheSameForEveryone,
+    call: (sent) =>
+      CALLS["GET /"](AccountF.aNeverMadeAccountIs404TheSameForEveryone, sent),
+  },
+  theAccountChangesItsOwnProfile: {
+    f: AccountF.theAccountChangesItsOwnProfile,
+    call: (sent) =>
+      CALLS["PATCH /"](AccountF.theAccountChangesItsOwnProfile, sent),
+  },
+  aStrangerCanTChangeIt: {
+    f: AccountF.aStrangerCanTChangeIt,
+    call: (sent) => CALLS["PATCH /"](AccountF.aStrangerCanTChangeIt, sent),
+  },
+  anAdministratorMakesAnother: {
+    f: AccountF.anAdministratorMakesAnother,
+    call: (sent) =>
+      CALLS["PUT /site-admin"](AccountF.anAdministratorMakesAnother, sent),
+  },
+  anAdministratorOnAFineGrainedTokenCanT: {
+    f: AccountF.anAdministratorOnAFineGrainedTokenCanT,
+    call: (sent) =>
+      CALLS["PUT /site-admin"](
+        AccountF.anAdministratorOnAFineGrainedTokenCanT,
+        sent,
+      ),
+  },
+};
+
+const CREDENTIAL_CASES: Readonly<Record<keyof typeof CredentialF, Case>> = {
+  gitVerifiesAPersonalTokenThroughAuthService: {
+    f: CredentialF.gitVerifiesAPersonalTokenThroughAuthService,
+    call: (sent) =>
+      CALLS["POST /service/credentials/verify"](
+        CredentialF.gitVerifiesAPersonalTokenThroughAuthService,
+        sent,
+      ),
+  },
+  aRevokedTokenThroughAuthServiceIsBadCredentials: {
+    f: CredentialF.aRevokedTokenThroughAuthServiceIsBadCredentials,
+    call: (sent) =>
+      CALLS["POST /service/credentials/verify"](
+        CredentialF.aRevokedTokenThroughAuthServiceIsBadCredentials,
+        sent,
+      ),
+  },
+  verifyAPersonalTokenASealForTheNamedObjectsCharged: {
+    f: CredentialF.verifyAPersonalTokenASealForTheNamedObjectsCharged,
+    call: (sent) =>
+      CALLS["POST /verify"](
+        CredentialF.verifyAPersonalTokenASealForTheNamedObjectsCharged,
+        sent,
+      ),
+  },
+  verifyASessionNoTokenLimits: {
+    f: CredentialF.verifyASessionNoTokenLimits,
+    call: (sent) =>
+      CALLS["POST /verify"](CredentialF.verifyASessionNoTokenLimits, sent),
+  },
+  anAdministratorSWebSessionTheViewerHintShowsItForDisplayOnly: {
+    f: CredentialF.anAdministratorSWebSessionTheViewerHintShowsItForDisplayOnly,
+    call: (sent) =>
+      CALLS["POST /verify"](
+        CredentialF.anAdministratorSWebSessionTheViewerHintShowsItForDisplayOnly,
+        sent,
+      ),
+  },
+  anAgentWhoseGrantHasExpiredIsRefusedAtVerifyNeverSealedWithoutOne: {
+    f: CredentialF.anAgentWhoseGrantHasExpiredIsRefusedAtVerifyNeverSealedWithoutOne,
+    call: (sent) =>
+      CALLS["POST /verify"](
+        CredentialF.anAgentWhoseGrantHasExpiredIsRefusedAtVerifyNeverSealedWithoutOne,
+        sent,
+      ),
+  },
+  gitVerifiesATokenForRepoTheSealNamesTheWorkerNotAnObject: {
+    f: CredentialF.gitVerifiesATokenForRepoTheSealNamesTheWorkerNotAnObject,
+    call: (sent) =>
+      CALLS["POST /verify"](
+        CredentialF.gitVerifiesATokenForRepoTheSealNamesTheWorkerNotAnObject,
+        sent,
+      ),
+  },
+  aTokenWhoseTailWasChangedToAnotherAccountSIdIsRefusedThere: {
+    f: CredentialF.aTokenWhoseTailWasChangedToAnotherAccountSIdIsRefusedThere,
+    call: (sent) =>
+      CALLS["POST /verify"](
+        CredentialF.aTokenWhoseTailWasChangedToAnotherAccountSIdIsRefusedThere,
+        sent,
+      ),
+  },
+  aRevokedTokenIsTheOne401: {
+    f: CredentialF.aRevokedTokenIsTheOne401,
+    call: (sent) =>
+      CALLS["POST /verify"](CredentialF.aRevokedTokenIsTheOne401, sent),
+  },
+  aSealAsTheBearerIsRefusedVerifyTakesRawTokensOnly: {
+    f: CredentialF.aSealAsTheBearerIsRefusedVerifyTakesRawTokensOnly,
+    call: (sent) =>
+      CALLS["POST /verify"](
+        CredentialF.aSealAsTheBearerIsRefusedVerifyTakesRawTokensOnly,
+        sent,
+      ),
+  },
+  anAudThatIsnT1To5WorkersIsTheCallerSError: {
+    f: CredentialF.anAudThatIsnT1To5WorkersIsTheCallerSError,
+    call: (sent) =>
+      CALLS["POST /verify"](
+        CredentialF.anAudThatIsnT1To5WorkersIsTheCallerSError,
+        sent,
+      ),
+  },
+  signInWithAFullPersonalToken: {
+    f: CredentialF.signInWithAFullPersonalToken,
+    call: (sent) =>
+      CALLS["POST /sessions"](CredentialF.signInWithAFullPersonalToken, sent),
+  },
+  aFineGrainedTokenCanTSignIn: {
+    f: CredentialF.aFineGrainedTokenCanTSignIn,
+    call: (sent) =>
+      CALLS["POST /sessions"](CredentialF.aFineGrainedTokenCanTSignIn, sent),
+  },
+  authSSignInOpensASessionForTheAccountItResolved: {
+    f: CredentialF.authSSignInOpensASessionForTheAccountItResolved,
+    call: (sent) =>
+      CALLS["POST /sessions/oidc"](
+        CredentialF.authSSignInOpensASessionForTheAccountItResolved,
+        sent,
+      ),
+  },
+  signOutWithTheSessionSOwnToken: {
+    f: CredentialF.signOutWithTheSessionSOwnToken,
+    call: (sent) =>
+      CALLS["DELETE /sessions/current"](
+        CredentialF.signOutWithTheSessionSOwnToken,
+        sent,
+      ),
+  },
+  theAccountListsItsTokens: {
+    f: CredentialF.theAccountListsItsTokens,
+    call: (sent) =>
+      CALLS["GET /tokens"](CredentialF.theAccountListsItsTokens, sent),
+  },
+  aStrangerCanTListThem: {
+    f: CredentialF.aStrangerCanTListThem,
+    call: (sent) =>
+      CALLS["GET /tokens"](CredentialF.aStrangerCanTListThem, sent),
+  },
+  makeAFineGrainedToken: {
+    f: CredentialF.makeAFineGrainedToken,
+    call: (sent) =>
+      CALLS["POST /tokens"](CredentialF.makeAFineGrainedToken, sent),
+  },
+  anAgentSPersonOwnerRevokesTheAgentSToken: {
+    f: CredentialF.anAgentSPersonOwnerRevokesTheAgentSToken,
+    call: (sent) =>
+      CALLS["DELETE /tokens/:tokenId"](
+        CredentialF.anAgentSPersonOwnerRevokesTheAgentSToken,
+        sent,
+      ),
+  },
+};
+
+const RATELIMIT_CASES: Readonly<Record<keyof typeof RatelimitF, Case>> = {
+  aFrontChargesAConditionalRequestThatAnswered200: {
+    f: RatelimitF.aFrontChargesAConditionalRequestThatAnswered200,
+    call: (sent) =>
+      CALLS["POST /rate/late"](
+        RatelimitF.aFrontChargesAConditionalRequestThatAnswered200,
+        sent,
+      ),
+  },
+  aLateChargeForAnotherAccountIsRefused: {
+    f: RatelimitF.aLateChargeForAnotherAccountIsRefused,
+    call: (sent) =>
+      CALLS["POST /rate/late"](
+        RatelimitF.aLateChargeForAnotherAccountIsRefused,
+        sent,
+      ),
+  },
+  anAdministratorReadsTheBuckets: {
+    f: RatelimitF.anAdministratorReadsTheBuckets,
+    call: (sent) =>
+      CALLS["GET /rate"](RatelimitF.anAdministratorReadsTheBuckets, sent),
+  },
+  anAgentSPersonOwnerCapsCore: {
+    f: RatelimitF.anAgentSPersonOwnerCapsCore,
+    call: (sent) =>
+      CALLS["PUT /rate"](RatelimitF.anAgentSPersonOwnerCapsCore, sent),
+  },
+  anOwnerCanTSetTheSecondaryLimit: {
+    f: RatelimitF.anOwnerCanTSetTheSecondaryLimit,
+    call: (sent) =>
+      CALLS["PUT /rate"](RatelimitF.anOwnerCanTSetTheSecondaryLimit, sent),
+  },
+  aFrontResolvesOwnerNameAtTheOwner: {
+    f: RatelimitF.aFrontResolvesOwnerNameAtTheOwner,
+    call: (sent) =>
+      CALLS["GET /agents/:name"](
+        RatelimitF.aFrontResolvesOwnerNameAtTheOwner,
+        sent,
+      ),
+  },
+  aMadeUpNameIsTheSame404AsAHiddenOne: {
+    f: RatelimitF.aMadeUpNameIsTheSame404AsAHiddenOne,
+    call: (sent) =>
+      CALLS["GET /agents/:name"](
+        RatelimitF.aMadeUpNameIsTheSame404AsAHiddenOne,
+        sent,
+      ),
+  },
+};
+
+const SERVICE_CASES: Readonly<Record<keyof typeof ServiceF, Case>> = {
+  info: {
+    f: ServiceF.info,
+    call: (sent) => CALLS["GET /service/signin/info"](ServiceF.info, sent),
+  },
+  settings: {
+    f: ServiceF.settings,
+    call: (sent) =>
+      CALLS["GET /service/signin/settings"](ServiceF.settings, sent),
+  },
+  settingsRefused: {
+    f: ServiceF.settingsRefused,
+    call: (sent) =>
+      CALLS["GET /service/signin/settings"](ServiceF.settingsRefused, sent),
+  },
+  policy: {
+    f: ServiceF.policy,
+    call: (sent) =>
+      CALLS["PUT /service/signin/settings"](ServiceF.policy, sent),
+  },
+  instance: {
+    f: ServiceF.instance,
+    call: (sent) =>
+      CALLS["PUT /service/signin/instance"](ServiceF.instance, sent),
+  },
+  invite: {
+    f: ServiceF.invite,
+    call: (sent) =>
+      CALLS["POST /service/signin/invites"](ServiceF.invite, sent),
+  },
+  uninvite: {
+    f: ServiceF.uninvite,
+    call: (sent) =>
+      CALLS["DELETE /service/signin/invites/:email"](ServiceF.uninvite, sent),
+  },
+  identities: {
+    f: ServiceF.identities,
+    call: (sent) =>
+      CALLS["GET /service/signin/identities"](ServiceF.identities, sent),
+  },
+  unlinkLast: {
+    f: ServiceF.unlinkLast,
+    call: (sent) =>
+      CALLS["DELETE /service/signin/identities/:provider/:subject"](
+        ServiceF.unlinkLast,
+        sent,
+      ),
+  },
+  createOrg: {
+    f: ServiceF.createOrg,
+    call: (sent) => CALLS["POST /service/accounts"](ServiceF.createOrg, sent),
+  },
+  createTaken: {
+    f: ServiceF.createTaken,
+    call: (sent) => CALLS["POST /service/accounts"](ServiceF.createTaken, sent),
+  },
+  createPersonRefused: {
+    f: ServiceF.createPersonRefused,
+    call: (sent) =>
+      CALLS["POST /service/accounts"](ServiceF.createPersonRefused, sent),
+  },
+  consent: {
+    f: ServiceF.consent,
+    call: (sent) =>
+      CALLS["POST /service/oauth/consent"](ServiceF.consent, sent),
+  },
+  connections: {
+    f: ServiceF.connections,
+    call: (sent) =>
+      CALLS["GET /service/connections"](ServiceF.connections, sent),
+  },
+  disconnect: {
+    f: ServiceF.disconnect,
+    call: (sent) =>
+      CALLS["DELETE /service/connections/:id"](ServiceF.disconnect, sent),
+  },
+};
+
+const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
+  narrowGrant: {
+    f: AgentsF.narrowGrant,
+    call: (sent) => CALLS["PUT /grant"](AgentsF.narrowGrant, sent),
+  },
+  widenGrant: {
+    f: AgentsF.widenGrant,
+    call: (sent) => CALLS["PUT /grant"](AgentsF.widenGrant, sent),
+  },
+  create: {
+    f: AgentsF.create,
+    call: (sent) => CALLS["POST /agents"](AgentsF.create, sent),
+  },
+  createTaken: {
+    f: AgentsF.createTaken,
+    call: (sent) => CALLS["POST /agents"](AgentsF.createTaken, sent),
+  },
+  createElsewhere: {
+    f: AgentsF.createElsewhere,
+    call: (sent) => CALLS["POST /agents"](AgentsF.createElsewhere, sent),
+  },
+  list: {
+    f: AgentsF.list,
+    call: (sent) => CALLS["GET /agents"](AgentsF.list, sent),
+  },
+  retire: {
+    f: AgentsF.retire,
+    call: (sent) => CALLS["POST /retire"](AgentsF.retire, sent),
+  },
+  child: {
+    f: AgentsF.child,
+    call: (sent) => CALLS["POST /tree/children"](AgentsF.child, sent),
+  },
+  register: {
+    f: AgentsF.register,
+    call: (sent) => CALLS["POST /runners"](AgentsF.register, sent),
+  },
+  capacity: {
+    f: AgentsF.capacity,
+    call: (sent) => CALLS["PUT /runners/:id/capacity"](AgentsF.capacity, sent),
+  },
+  verifyRunner: {
+    f: AgentsF.verifyRunner,
+    call: (sent) => CALLS["POST /runner/verify"](AgentsF.verifyRunner, sent),
+  },
+  pick: {
+    f: AgentsF.pick,
+    call: (sent) => CALLS["POST /runners/pick"](AgentsF.pick, sent),
+  },
+  code: {
+    f: AgentsF.code,
+    call: (sent) => CALLS["POST /connector/codes"](AgentsF.code, sent),
+  },
+};
+
+const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
+  start: {
+    f: SessionF.start,
+    call: (sent) => CALLS["POST /session"](SessionF.start, sent),
+  },
+  startStranger: {
+    f: SessionF.startStranger,
+    call: (sent) => CALLS["POST /session"](SessionF.startStranger, sent),
+  },
+  moved: {
+    f: SessionF.moved,
+    call: (sent) => CALLS["POST /session/moved"](SessionF.moved, sent),
+  },
+  wakeCheck: {
+    f: SessionF.wakeCheck,
+    call: (sent) => CALLS["POST /session/wake-check"](SessionF.wakeCheck, sent),
+  },
+  sessionToken: {
+    f: SessionF.sessionToken,
+    call: (sent) => CALLS["GET /session/token"](SessionF.sessionToken, sent),
+  },
+  usage: {
+    f: SessionF.usage,
+    call: (sent) => CALLS["POST /session/usage"](SessionF.usage, sent),
+  },
+  transcriptCheck: {
+    f: SessionF.transcriptCheck,
+    call: (sent) =>
+      CALLS["PUT /transcripts/:session"](SessionF.transcriptCheck, sent),
+  },
+  fund: {
+    f: SessionF.fund,
+    call: (sent) => CALLS["POST /budget/fund"](SessionF.fund, sent),
+  },
+  budgetView: {
+    f: SessionF.budgetView,
+    call: (sent) => CALLS["GET /budget"](SessionF.budgetView, sent),
+  },
+  setPlan: {
+    f: SessionF.setPlan,
+    call: (sent) => CALLS["PUT /plan"](SessionF.setPlan, sent),
+  },
+  setPlanRefused: {
+    f: SessionF.setPlanRefused,
+    call: (sent) => CALLS["PUT /plan"](SessionF.setPlanRefused, sent),
+  },
+  checkout: {
+    f: SessionF.checkout,
+    call: (sent) => CALLS["POST /billing/checkout"](SessionF.checkout, sent),
+  },
+  notice: {
+    f: SessionF.notice,
+    call: (sent) => CALLS["GET /notice"](SessionF.notice, sent),
+  },
+};
+
+const CASES: readonly Case[] = [
+  ...Object.values(ACCOUNT_CASES),
+  ...Object.values(CREDENTIAL_CASES),
+  ...Object.values(RATELIMIT_CASES),
+  ...Object.values(SERVICE_CASES),
+  ...Object.values(AGENTS_CASES),
+  ...Object.values(SESSION_CASES),
+];
+
+export type { Case };
+export { CASES };

@@ -1,0 +1,247 @@
+// auth's service scope: the routes its Worker serves itself, with no Domain entered (backend-service).
+// Two kinds:
+// - **Public:** the credential endpoints a browser, a provider, an OAuth client or Stripe reaches,
+//   on the apex by Cloudflare route (routes.ts PUBLIC_PATTERNS and PUBLIC_ROUTES). auth renders no
+//   HTML: each answers a redirect or JSON, and sets or clears the session cookie itself.
+// - **Typed:** JSON routes under /service, which no public pattern takes, called by the fronts
+//   through auth's client with service claims naming the issuer, the purpose and the principal.
+//
+// This file holds the typed routes' wire types and the error codes the public ones redirect with.
+
+/** The sign-in providers auth may be configured with. */
+type ServiceProvider = "github" | "google" | "oidc";
+
+/** Who may join: anyone, people at the listed email domains, or only the invited. */
+type ServiceJoinMode = "open" | "domains" | "invite";
+
+/**
+ * The codes auth's sign-in endpoints put in `/signin?error=<code>`. web says each as a sentence a
+ * person can act on, and its test fails on a code it has no sentence for.
+ */
+const SIGNIN_ERRORS = [
+  /** The flow state expired, or the sign-in didn't start in this browser. */
+  "state",
+  /** The person canceled at the provider. */
+  "denied",
+  /** The provider couldn't be reached, or answered unexpectedly. */
+  "provider",
+  /** The provider refused the code (used already, perhaps). */
+  "code",
+  /** The provider's ID token didn't verify. */
+  "token",
+  /** The ID token's nonce wasn't this sign-in's. */
+  "nonce",
+  /** The sign-in took too long. */
+  "expired",
+  /** That provider isn't configured on this instance. */
+  "disabled",
+  /** The sign-in didn't start on this site. */
+  "cross_site",
+  /** The account can't sign in (revoked or retired). */
+  "account",
+  /** The identity is already linked to this account. */
+  "linked",
+  /** The session changed while linking. */
+  "session",
+  /** The identity is linked to another account. */
+  "linked_other",
+  /** The account has as many identities as it may. */
+  "linked_full",
+  /** Shed: too many attempts from this address. */
+  "busy",
+] as const;
+type ServiceSignInError = (typeof SIGNIN_ERRORS)[number];
+
+/** The codes POST /signin/join puts in `/join?error=<code>`. */
+const JOIN_ERRORS = [
+  /** The login is taken. */
+  "taken",
+  /** The login isn't a valid one, or is reserved. */
+  "invalid",
+  /** The pending sign-in expired: start again. */
+  "state",
+  /** Shed. */
+  "busy",
+] as const;
+type ServiceJoinError = (typeof JOIN_ERRORS)[number];
+
+/** The codes POST /signin/claim puts in `/join/claim?error=<code>`. */
+const CLAIM_ERRORS = [
+  /** The claim code is wrong. */
+  "code",
+  /** Someone has claimed the instance already. */
+  "claimed",
+  /** Not signed in. */
+  "session",
+  /** Shed. */
+  "busy",
+] as const;
+type ServiceClaimError = (typeof CLAIM_ERRORS)[number];
+
+/** A plan as anyone may see it: never its Stripe ids. No subrequest: plans are configuration. */
+interface ServicePublicPlan {
+  readonly id: string;
+  readonly label: string;
+  /** What the operator wrote, e.g. "$10 a month"; "Free" for a plan with nothing to buy. */
+  readonly price: string | null;
+  readonly description: string | null;
+  /** The limits the plan sets; a missing one is unlimited. */
+  readonly limits: {
+    readonly ciMinutes: number | null;
+    readonly storage: number | null;
+    readonly repositories: number | null;
+    readonly agents: number | null;
+  };
+}
+
+/** GET /signin/info: what the sign-in page shows, to anyone. */
+interface ServiceSignInInfo {
+  readonly name: string;
+  readonly join: ServiceJoinMode;
+  readonly providers: readonly {
+    readonly id: ServiceProvider;
+    readonly name: string;
+  }[];
+  /** Whether the first-administrator claim is still open. */
+  readonly claimOpen: boolean;
+  /** The instance's plans as a signed-out visitor sees them; null when it has none. */
+  readonly plans: readonly ServicePublicPlan[] | null;
+  /** Whether billing (Stripe) is configured. */
+  readonly billing: boolean;
+}
+
+/** GET /signin/settings and PUT's body: the join policy (administrators only). */
+interface ServiceSignInPolicy {
+  readonly join: ServiceJoinMode;
+  /** Allowed email domains (mode "domains"), lowercased, without "@". */
+  readonly domains: readonly string[];
+  /** Mode "open": only people whose provider verified an email address. */
+  readonly verifiedEmail: boolean;
+}
+
+/** GET /signin/settings: the policy, the instance's name, its invites and who claimed it. */
+interface ServiceSignInSettings extends ServiceSignInPolicy {
+  readonly name: string;
+  readonly claimed: { readonly accountId: number; readonly at: number } | null;
+  readonly invites: readonly ServiceInvite[];
+  readonly providers: readonly {
+    readonly id: ServiceProvider;
+    readonly name: string;
+  }[];
+}
+
+/** An invitation to join, by email. */
+interface ServiceInvite {
+  /** Lowercased. */
+  readonly email: string;
+  readonly invitedBy: number;
+  readonly createdAt: number;
+  readonly usedBy: number | null;
+  readonly usedAt: number | null;
+}
+
+/** POST /signin/invites. */
+interface ServiceInviteBody {
+  readonly email: string;
+}
+
+/** PUT /signin/instance. */
+interface ServiceInstanceName {
+  readonly name: string;
+}
+
+/** A person's linked external identity. */
+interface ServiceIdentity {
+  readonly provider: ServiceProvider;
+  /** The OIDC issuer, or GitHub's web origin: a subject is unique only per issuer. */
+  readonly issuer: string;
+  readonly subject: string;
+  readonly email: string | null;
+  readonly createdAt: number;
+  readonly lastUsedAt: number | null;
+}
+
+/** GET /signin/identities: the signed-in person's linked identities. */
+interface ServiceIdentityList {
+  readonly identities: readonly ServiceIdentity[];
+}
+
+/**
+ * POST /accounts: a new person or organization (an owned agent is made at its owner, POST /agents).
+ * auth claims the login and id in the directory, then constructs the Account, which constructs its
+ * Tenant. For an organization, `for` (the creator, from the claims) becomes its first owner.
+ */
+interface ServiceAccountCreateBody {
+  readonly login: string;
+  readonly type: "User" | "Organization";
+  readonly name: string;
+}
+
+/** POST /accounts' answer. */
+interface ServiceAccountCreated {
+  readonly accountId: number;
+  readonly login: string;
+}
+
+/** GET /oauth/request: what the consent page shows for an authorization request web holds. */
+interface ServiceOAuthRequest {
+  readonly clientId: string;
+  /** The client's name, as its metadata document gives it, shortened for display. */
+  readonly clientName: string;
+  readonly redirectUri: string;
+  readonly scopes: readonly string[];
+  /** The resource the token will be for (the MCP endpoint). */
+  readonly resource: string;
+}
+
+/** POST /oauth/consent: the signed-in person approves or denies a request. */
+interface ServiceOAuthConsent {
+  /** The request, as /oauth/authorize handed it to the consent page. */
+  readonly request: string;
+  readonly approve: boolean;
+}
+
+/** POST /oauth/consent's answer: where to send the browser (the client's redirect, with a code or an error). */
+interface ServiceOAuthRedirect {
+  readonly location: string;
+}
+
+/** A client the person has authorized (GET /connections). */
+interface ServiceConnection {
+  readonly id: string;
+  readonly clientId: string;
+  readonly clientName: string;
+  readonly scopes: readonly string[];
+  readonly createdAt: number;
+  readonly lastUsedAt: number | null;
+}
+
+/** GET /connections. */
+interface ServiceConnectionList {
+  readonly connections: readonly ServiceConnection[];
+}
+
+export type {
+  ServiceProvider as Provider,
+  ServiceJoinMode as JoinMode,
+  ServiceSignInInfo as SignInInfo,
+  ServicePublicPlan as PublicPlan,
+  ServiceSignInError as SignInError,
+  ServiceJoinError as JoinError,
+  ServiceClaimError as ClaimError,
+  ServiceSignInPolicy as SignInPolicy,
+  ServiceSignInSettings as SignInSettings,
+  ServiceInvite as Invite,
+  ServiceInviteBody as InviteBody,
+  ServiceInstanceName as InstanceName,
+  ServiceIdentity as Identity,
+  ServiceIdentityList as IdentityList,
+  ServiceAccountCreateBody as AccountCreateBody,
+  ServiceAccountCreated as AccountCreated,
+  ServiceOAuthRequest as OAuthRequest,
+  ServiceOAuthConsent as OAuthConsent,
+  ServiceOAuthRedirect as OAuthRedirect,
+  ServiceConnection as Connection,
+  ServiceConnectionList as ConnectionList,
+};
+export { CLAIM_ERRORS, JOIN_ERRORS, SIGNIN_ERRORS };

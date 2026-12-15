@@ -68,6 +68,50 @@ export interface Use {
   readonly binding: string;
 }
 
+/** Secrets set together or not at all: a provider's client id and secret. */
+export interface SecretSet {
+  /** What turns on when the set is complete ("github"). */
+  readonly name: string;
+  readonly secrets: readonly string[];
+}
+
+/** Of `sets`, at least one complete, and none half-set. */
+export interface SecretChoice {
+  /** What needs one ("sign-in"), for the refusal's words. */
+  readonly purpose: string;
+  readonly sets: readonly SecretSet[];
+}
+
+/**
+ * Why `present` (the secrets an instance sets) won't do for a Worker: a required one missing, a set
+ * half-set, or a choice with no set complete. Empty when it will.
+ */
+export function secretProblems(
+  r: WorkerResources,
+  present: ReadonlySet<string>,
+): string[] {
+  const out: string[] = [];
+  for (const s of r.required) if (!present.has(s)) out.push(`${s} is required`);
+  for (const c of r.choices) {
+    let complete = 0;
+    for (const set of c.sets) {
+      const have = set.secrets.filter((s) => present.has(s));
+      if (have.length === set.secrets.length) complete++;
+      else if (have.length > 0)
+        out.push(
+          `${c.purpose}: ${set.name} is half set (${have.join(", ")} without ${set.secrets
+            .filter((s) => !present.has(s))
+            .join(", ")})`,
+        );
+    }
+    if (complete === 0)
+      out.push(
+        `${c.purpose} needs one of: ${c.sets.map((set) => `${set.name} (${set.secrets.join(", ")})`).join("; ")}`,
+      );
+  }
+  return out;
+}
+
 export interface WorkerResources {
   readonly d1: readonly D1Resource[];
   readonly r2: readonly R2Resource[];
@@ -82,6 +126,23 @@ export interface WorkerResources {
   readonly uses: readonly Use[];
   /** Secret names, each `bindings.secret()` in production; locally a var serve fills in. */
   readonly secrets: readonly string[];
+  /**
+   * The secrets a deploy can't go without: selfhost refuses an instance missing one. Each is also
+   * in `secrets`.
+   */
+  readonly required: readonly string[];
+  /**
+   * Secrets that come in sets, of which a deploy needs at least one complete and none half-set:
+   * sign-in's providers, each a client id and secret, on when its pair is set. selfhost refuses an
+   * instance that breaks one (secretProblems). Each name is also in `secrets`.
+   */
+  readonly choices: readonly SecretChoice[];
+  /**
+   * The most subrequests one invocation makes, from the Worker's own route and consumer table:
+   * its `limits.subrequests`, so a request that would make more is refused in production rather
+   * than billed. Absent until the Worker's port declares it (config/workers.ts UNBOUNDED).
+   */
+  readonly subrequests?: number | undefined;
   /**
    * Plain vars with their local values: valid for serve and tests as they are (a local origin, an
    * empty key the code refuses at use). An instance's own values replace them in production.
@@ -102,6 +163,8 @@ export const NONE: WorkerResources = {
   ratelimits: [],
   uses: [],
   secrets: [],
+  required: [],
+  choices: [],
   vars: {},
 };
 
@@ -143,15 +206,55 @@ export function consumer(
 }
 
 /**
- * The shed every public Worker puts in front of the Durable Objects (program
- * rate-limit-binding.md): anonymous callers per IP, and each presented credential, far above any
- * rate GitHub's limits allow, so only a runaway loop meets it. One namespace each, so every
- * Worker's count is the same count.
+ * A rate limiter's namespace: a fixed one locally, where Miniflare emulates it, and in production
+ * none here. Namespace ids are per account, so an instance's come from its own config, chosen by
+ * selfhost for each instance (two instances in one account mustn't share counters); a production
+ * build without them is refused (config/worker-config.ts).
  */
-export const SHED: readonly RateLimitResource[] = [
-  { binding: "AnonLimiter", namespaceId: "1001", limit: 60, period: 60 },
-  { binding: "CredentialLimiter", namespaceId: "1002", limit: 50, period: 10 },
-];
+function localNamespace(mode: Mode, local: string): string {
+  return mode === "local" ? local : "";
+}
+
+/**
+ * The local origin: the one serve's, which the dev OAuth clients are registered for. Every
+ * Worker's local PUBLIC_ORIGIN is this; an instance sets its own.
+ */
+export const LOCAL_ORIGIN = "http://localhost:7800";
+
+/**
+ * Anonymous callers per IP (an IPv6 client is its /64): GitHub's anonymous limit, counted where
+ * the request is served (web's page views, git's anonymous fetches, api's and mcp's calls). One
+ * namespace, so every Worker's count is the same count.
+ */
+export function anonLimiter(mode: Mode): RateLimitResource {
+  return {
+    binding: "AnonLimiter",
+    namespaceId: localNamespace(mode, "1001"),
+    limit: 60,
+    period: 60,
+  };
+}
+
+/**
+ * Each presented credential, shed in front of the Durable Objects (program
+ * rate-limit-binding.md): far above any rate GitHub's limits allow, so only a runaway loop meets
+ * it. Shed once per request, by the public Worker it arrives at (the router for githost.ai's host,
+ * api and mcp on theirs), never again behind it, or a request would count twice.
+ *
+ * It keys the credential as presented, before anyone verifies it, so a client sending a fresh
+ * random credential each time gets a fresh bucket each time and is never shed here. So the
+ * fronts (web, git, api, mcp) also charge every request whose credential hasn't verified to
+ * AnonLimiter, by IP: only a credential that verifies earns its own bucket, and one auth refuses
+ * is charged to its IP. Each front's shed tests include the random-credential case.
+ */
+export function credentialLimiter(mode: Mode): RateLimitResource {
+  return {
+    binding: "CredentialLimiter",
+    namespaceId: localNamespace(mode, "1002"),
+    limit: 50,
+    period: 10,
+  };
+}
 
 /**
  * The claims every Worker verifies with (program design/secrets.md): public keys only, as vars.

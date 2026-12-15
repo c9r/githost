@@ -1,0 +1,259 @@
+// The pack aspect's contracts (program projects/platform/notebooks/design/repo-packs.md): what git
+// sends repo to serve the git protocol, and what repo answers. git owns the protocol (pkt-lines, v0
+// and v2 advertisement, negotiation, side-band, report-status); repo sees structured data and pack
+// bytes (settled with plat-d1, 2026-12-14). git calls RepoService only; RepoService resolves the
+// repository in D1 and forwards to its RepoDomain (system-design.md's paths table). The surfaces'
+// code reads (web, api, mcp) take the same path: RepoService authorizes in the Repo DO and calls
+// the engine, so no surface holds a pack grant. Types only, until the bodies land; each call's
+// request and answer are in test/fixtures/packs/, which callers' tests replay.
+
+import type { Fetcher, ReadableStream } from "@cloudflare/workers-types";
+import type {
+  CodeActions,
+  CodeResult,
+  CodeStreams,
+} from "@githost/engine/contract";
+
+/**
+ * What git holds to call repo: RepoService alone (config/workers.ts: git binds no Domain and no
+ * D1). RepoService resolves the repository's name in D1 and forwards to its RepoDomain.
+ */
+export interface GitAccess {
+  RepoService: Fetcher;
+  /**
+   * git's service claim (lib's claims v2, iss git), stating whom the call serves: the principal
+   * git authenticated, or anonymous. Never the client's own credential or a raw seal it sent.
+   */
+  claim: string;
+}
+
+/** The repository as git has it, from the URL; RepoService resolves it. */
+export interface RepoName {
+  owner: string;
+  name: string;
+}
+
+/**
+ * A refusal, which git turns into its status: `auth` → 401 with WWW-Authenticate (an anonymous
+ * request for a private or missing repository: git clients send credentials only after one);
+ * `not-found` → 404, the same for a missing repository and one the principal can't read;
+ * `forbidden` → 403 (a reader pushing). `grant-stale`: the claim's principal seal is older than
+ * the principal's current state (auth's), so the caller gets a fresh seal from auth and makes the
+ * call once more; a second one is the client's 401. Any call can answer it, since access can change
+ * between the advertisement and the fetch or push; in a stream, only as the first line.
+ */
+export interface Refused {
+  refused: "auth" | "not-found" | "forbidden" | "grant-stale";
+  message: string;
+}
+
+// --- RepoService POST /git/refs ---
+
+export interface RefsRequest {
+  repo: RepoName;
+  service: "upload-pack" | "receive-pack";
+  protocol: 0 | 2;
+  /** ls-refs' ref-prefix arguments; absent: all. */
+  refPrefixes?: string[] | undefined;
+  /** ls-refs' symrefs, peel and unborn arguments (v0 always has symrefs and peeled tags). */
+  symrefs: boolean;
+  peel: boolean;
+  unborn: boolean;
+}
+
+export interface Ref {
+  name: string;
+  oid: string;
+  /** A tag's peeled target, when asked (peel). */
+  peeled?: string | undefined;
+  /** A symbolic ref's target, when asked (symrefs). */
+  symref?: string | undefined;
+}
+
+export interface RefsResult {
+  /** HEAD: its target ref, and that ref's oid, or null when unborn. */
+  head: { target: string; oid: string | null };
+  refs: Ref[];
+  /** Capabilities repo decides for this repository (push-options, atomic); git adds its own. */
+  capabilities: string[];
+}
+
+// --- RepoService POST /git/fetch: the whole fetch, piped back (system-design.md's clone table) ---
+
+/**
+ * The request's JSON head (framed: a 4-byte big-endian length, the head, then the client's
+ * upload-pack request bytes untouched, which the engine needs when it answers).
+ */
+export interface FetchHead {
+  repo: RepoName;
+  protocol: 0 | 2;
+  wants: string[];
+  haves: string[];
+  shallow: string[];
+  /** deepen <n>; null: none. */
+  deepen: number | null;
+  /** deepen-since, seconds since the epoch; null: none. */
+  deepenSince: number | null;
+  /** deepen-not refs, as the client named them. */
+  deepenNot: string[];
+  filter: string | null;
+  /** v0 `done`, or v2's `done` argument. */
+  done: boolean;
+  /** The client's capabilities (v0) or arguments that change the answer (v2: include-tag, ofs-delta, thin-pack, no-progress, sideband-all). */
+  caps: string[];
+}
+
+/**
+ * The answer: NDJSON head lines, then, after `{pack: true}`, the raw pack. git renders each:
+ * `error` as ERR, `stream`'s negotiation itself, `engine`'s `bytes` of git-encoded lines verbatim,
+ * progress on band 2, and the pack on band 1 (or the band `engine` names).
+ */
+export type FetchLine =
+  /** Only as the first line. */
+  | Refused
+  | { error: string }
+  | {
+      stream: {
+        /** The haves repo found common, in order; ACK lines are git's to write. */
+        acks: string[];
+        ready: boolean;
+        /** shallow / unshallow lines' oids. */
+        shallowInfo: { shallow: string[]; unshallow: string[] };
+      };
+    }
+  /** The engine's own protocol lines follow: `bytes` of them, then `{pack}` or the end. */
+  | { engine: { bytes: number; sideband: 0 | 1 | 2 } }
+  | { progress: string }
+  | { pack: true };
+
+// --- RepoService POST /git/receive ---
+
+/** One ref update, as git parsed it from the command list. */
+export interface Command {
+  ref: string;
+  old: string;
+  new: string;
+}
+
+/**
+ * The request's JSON head (framed: a 4-byte big-endian length, the head, then the raw pack bytes;
+ * git refuses a head over 1 MB). RepoService checks the claim, its seal's version included, and
+ * resolves the repository before it reads a byte past the head, so a refusal (`grant-stale` too)
+ * comes before the pack is consumed and git can replay what it buffered.
+ */
+export interface ReceiveHead {
+  repo: RepoName;
+  commands: Command[];
+  options: {
+    atomic: boolean;
+    pushOptions: string[];
+    quiet: boolean;
+    /** The client's agent capability, for the log. */
+    agent: string | null;
+  };
+}
+
+/**
+ * The answer: NDJSON, streamed. `progress` lines (indexing, push hooks' output) become band 2
+ * (`remote:`), and the last line is the report, which git encodes as report-status on band 1.
+ */
+export type ReceiveLine =
+  /** Only as the first line. */
+  | Refused
+  | { progress: string }
+  | {
+      report: {
+        /** "ok", or why unpacking failed. */
+        unpack: string;
+        refs: ({ ref: string; ok: true } | { ref: string; error: string })[];
+      };
+    };
+
+// --- The typed client (packs-client.ts implements it once lib lands; git calls it) ---
+
+export interface PacksClient {
+  /** RepoService POST /git/refs. */
+  refs(access: GitAccess, req: RefsRequest): Promise<RefsResult | Refused>;
+  /** RepoService POST /git/fetch: the head lines and the pack, as they come. */
+  fetch(
+    access: GitAccess,
+    head: FetchHead,
+    request: ReadableStream<Uint8Array>,
+  ): Promise<ReadableStream<Uint8Array>>;
+  /** RepoService POST /git/receive: NDJSON ReceiveLine, as it comes. */
+  receive(
+    access: GitAccess,
+    head: ReceiveHead,
+    pack: ReadableStream<Uint8Array> | null,
+  ): Promise<ReadableStream<Uint8Array>>;
+}
+
+// --- RepoService POST /code/:action: the surfaces' code reads ---
+
+/** What web, api and mcp hold to read code: RepoService, and their service claim (as GitAccess). */
+export interface SurfaceAccess {
+  RepoService: Fetcher;
+  /** The surface's service claim (lib's claims v2, iss web, api or mcp) for whom it serves. */
+  claim: string;
+}
+
+/**
+ * A code read: RepoService resolves the repository, the Repo DO authorizes the claim's principal to
+ * read it, resolves refs named in `params` and fills in what is Repo state (branch and tag tips,
+ * the default branch, protection, an archive's prefix), and EngineDomain answers; for commits, log,
+ * history and blame the Repo DO joins who pushed each commit. Calls in RepoService: 2 for those
+ * joined actions (D1, then the DO, which calls the engine itself), 3 for every other action and
+ * every stream (D1, the DO, EngineDomain); 1 in the surface. Each action's params and answer are the engine's contract's (CodeActions, CodeStreams).
+ */
+export interface CodeReadRequest<
+  A extends keyof CodeActions = keyof CodeActions,
+> {
+  repo: RepoName;
+  action: A;
+  params: CodeActions[A]["params"];
+}
+
+/** A streamed read (blob, archive): its params are the engine contract's CodeStreams. */
+export interface CodeStreamRequest<
+  A extends keyof CodeStreams = keyof CodeStreams,
+> {
+  repo: RepoName;
+  action: A;
+  params: CodeStreams[A];
+}
+
+/** A JSON action's answer. */
+export interface CodeAnswered<T> {
+  ok: true;
+  value: T;
+}
+
+/** A streamed action's answer: the bytes, and the blob's or commit's oid, size and resolved ref. */
+export type CodeStreamed = { ok: true } & Omit<
+  Extract<CodeResult, { kind: "stream" }>,
+  "kind"
+>;
+
+/**
+ * A read the repository could answer but the action couldn't: the engine's `{error}` (404
+ * "directory not found", 422 a timeout) or the Repo DO's `{message}` (404 "unknown ref X").
+ */
+export interface CodeFailed {
+  ok: false;
+  status: number;
+  /** The engine's (a timeout's 422 adds its cap and counts), or the Repo DO's. */
+  value: { error: string; [k: string]: unknown } | { message: string };
+}
+
+export interface CodeClient {
+  /** RepoService POST /code/:action for a JSON action: its answer, a failure, or a refusal (not-found for missing and unreadable alike). */
+  read<A extends keyof CodeActions>(
+    access: SurfaceAccess,
+    req: CodeReadRequest<A>,
+  ): Promise<CodeAnswered<CodeActions[A]["answer"]> | CodeFailed | Refused>;
+  /** RepoService POST /code/:action for a streamed action (blob, archive). */
+  stream<A extends keyof CodeStreams>(
+    access: SurfaceAccess,
+    req: CodeStreamRequest<A>,
+  ): Promise<CodeStreamed | CodeFailed | Refused>;
+}

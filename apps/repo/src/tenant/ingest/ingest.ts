@@ -1,0 +1,200 @@
+// The ingest aspect's contract: the ordered streams a Tenant is delivered (program
+// projects/architecture/events.md, step 2). A sender (a Repo, or an Account) posts its events in
+// seq order with `POST /replication/deliver`. The Tenant applies a batch in one transaction and
+// answers how far it has applied, or where to resend from when the batch doesn't follow on. The
+// sender's retention never prunes an event the Tenant hasn't acked.
+
+import type * as Directory from "../directory/directory.ts";
+import type * as Reviews from "../reviews/reviews.ts";
+import type * as Usage from "../usage/usage.ts";
+
+/** Whose stream: a repository's, or an account's (a person, an org, or an agent the owner owns). */
+type StreamKind = "repo" | "account";
+
+interface StreamRef {
+  readonly kind: StreamKind;
+  /** The repository's or the account's id. */
+  readonly id: number;
+}
+
+/** Every event's envelope: its place in its stream, and when it happened (ms). */
+interface StreamEventBase {
+  readonly seq: number;
+  readonly at: number;
+}
+
+// Account's facts (design/account.md and system-design.md's stream: created, renamed, profile,
+// deleted, plan, revoked, retired, grant; keyed by id).
+
+interface AccountCreatedEvent extends StreamEventBase {
+  readonly type: "account/created";
+  readonly accountId: number;
+  readonly login: string;
+  readonly kind: Directory.AccountKind;
+  /** An agent's owner (a person or an org); null for a person or an org. */
+  readonly ownerId: number | null;
+  readonly name: string;
+}
+
+interface AccountRenamedEvent extends StreamEventBase {
+  readonly type: "account/renamed";
+  readonly accountId: number;
+  readonly login: string;
+}
+
+interface AccountProfileEvent extends StreamEventBase {
+  readonly type: "account/profile";
+  readonly accountId: number;
+  readonly name: string;
+}
+
+interface AccountDeletedEvent extends StreamEventBase {
+  readonly type: "account/deleted";
+  readonly accountId: number;
+}
+
+/** The payer's plan limits. Account delivers it synchronously, so a change is in force when its request returns. */
+interface AccountPlanEvent extends StreamEventBase {
+  readonly type: "account/plan";
+  readonly accountId: number;
+  readonly limits: Usage.Limits;
+}
+
+/** An agent's credentials revoked. Applied as a no-op for now, never refused. */
+interface AccountRevokedEvent extends StreamEventBase {
+  readonly type: "account/revoked";
+  readonly accountId: number;
+}
+
+/** An agent retired (retire's hand-back follows). Applied as a no-op for now, never refused. */
+interface AccountRetiredEvent extends StreamEventBase {
+  readonly type: "account/retired";
+  readonly accountId: number;
+}
+
+/**
+ * An agent's grant or token narrowed or revoked (system-design.md, claims): its new version,
+ * delivered to the agent's home Tenant on the same call, so a seal with an older version is refused
+ * on the next request (401 grant-stale).
+ */
+interface AccountGrantEvent extends StreamEventBase {
+  readonly type: "account/grant";
+  /** The agent. */
+  readonly accountId: number;
+  readonly version: number;
+}
+
+type AccountEvent =
+  | AccountCreatedEvent
+  | AccountRenamedEvent
+  | AccountProfileEvent
+  | AccountDeletedEvent
+  | AccountPlanEvent
+  | AccountRevokedEvent
+  | AccountRetiredEvent
+  | AccountGrantEvent;
+
+// A repository's facts (plat-actors' Repo stream; the types Tenant applies).
+
+interface RepoCreatedEvent extends StreamEventBase {
+  readonly type: "repo/created";
+  readonly repoId: number;
+  readonly name: string;
+  readonly ownerId: number;
+  readonly visibility: Directory.Visibility;
+}
+
+interface RepoRenamedEvent extends StreamEventBase {
+  readonly type: "repo/renamed";
+  readonly repoId: number;
+  readonly name: string;
+}
+
+interface RepoVisibilityEvent extends StreamEventBase {
+  readonly type: "repo/visibility";
+  readonly repoId: number;
+  readonly visibility: Directory.Visibility;
+}
+
+/** The repository left this Tenant (deleted, or transferred to another owner, whose Tenant gets `repo/created`). */
+interface RepoRemovedEvent extends StreamEventBase {
+  readonly type: "repo/removed";
+  readonly repoId: number;
+}
+
+/** Something that happened in a repository, for the feed: its kind and payload are the Repo's. */
+interface FeedEvent extends StreamEventBase {
+  readonly type: "feed/event";
+  readonly repoId: number;
+  readonly actorId: number | null;
+  readonly kind: string;
+  readonly payload: Readonly<Record<string, unknown>>;
+  /** Accounts the event names directly (mentioned, assigned, requested), for notify. */
+  readonly involved: readonly number[];
+}
+
+interface ReviewUpsertEvent extends StreamEventBase {
+  readonly type: "review/upsert";
+  readonly entry: Reviews.Entry;
+}
+
+interface ReviewRemovedEvent extends StreamEventBase {
+  readonly type: "review/removed";
+  readonly repoId: number;
+  readonly number: number;
+}
+
+type RepoEvent =
+  | RepoCreatedEvent
+  | RepoRenamedEvent
+  | RepoVisibilityEvent
+  | RepoRemovedEvent
+  | FeedEvent
+  | ReviewUpsertEvent
+  | ReviewRemovedEvent;
+
+type StreamEvent = AccountEvent | RepoEvent;
+
+/** At most this many events in one delivery (and under DO SQL's 100 KB statement limit, applied per event). */
+const MAX_DELIVER_EVENTS = 100;
+
+interface DeliverBody {
+  readonly stream: StreamRef;
+  /** In seq order, contiguous. The first follows the Tenant's last ack, or the batch isn't applied. */
+  readonly events: readonly StreamEvent[];
+}
+
+/**
+ * `acked`: every event up to it is applied, and the sender may prune them. `resendFrom`: the batch
+ * didn't follow on; nothing of it was applied, and the sender resends from that seq. An event
+ * the Tenant refuses (a contract bug between versions) is recorded and acked past, never retried.
+ */
+type DeliverAnswer =
+  | { readonly acked: number; readonly refused: readonly number[] }
+  | { readonly resendFrom: number };
+
+export type {
+  StreamKind,
+  StreamRef,
+  StreamEvent,
+  AccountEvent,
+  AccountCreatedEvent,
+  AccountRenamedEvent,
+  AccountProfileEvent,
+  AccountDeletedEvent,
+  AccountPlanEvent,
+  AccountRevokedEvent,
+  AccountRetiredEvent,
+  AccountGrantEvent,
+  RepoEvent,
+  RepoCreatedEvent,
+  RepoRenamedEvent,
+  RepoVisibilityEvent,
+  RepoRemovedEvent,
+  FeedEvent,
+  ReviewUpsertEvent,
+  ReviewRemovedEvent,
+  DeliverBody,
+  DeliverAnswer,
+};
+export { MAX_DELIVER_EVENTS };

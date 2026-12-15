@@ -1,0 +1,533 @@
+// Generated with the clients: each route's client call, as the replay makes it from a fixture.
+// A route with a body takes the fixture typed by it, so a fixture whose body isn't the client's
+// parameter fails to compile where its case is written (client.test.ts).
+
+import type * as Account from "../src/account/account.ts";
+import * as AccountClient from "../src/account/account-client.ts";
+import type * as Agents from "../src/agents/agents.ts";
+import * as AgentsClient from "../src/agents/agents-client.ts";
+import type * as Budget from "../src/budget/budget.ts";
+import * as BudgetClient from "../src/budget/budget-client.ts";
+import type * as Connector from "../src/connector/connector.ts";
+import * as ConnectorClient from "../src/connector/connector-client.ts";
+import type * as Credential from "../src/credential/credential.ts";
+import * as CredentialClient from "../src/credential/credential-client.ts";
+import type * as Plan from "../src/plan/plan.ts";
+import * as PlanClient from "../src/plan/plan-client.ts";
+import type * as Rate from "@githost/lib/ratelimit";
+import * as RateClient from "../src/ratelimit/ratelimit-client.ts";
+import type * as Runner from "../src/runner/runner.ts";
+import * as RunnerClient from "../src/runner/runner-client.ts";
+import type * as Service from "../src/service/service.ts";
+import * as ServiceClient from "../src/service/service-client.ts";
+import type * as Session from "../src/session/session.ts";
+import * as SessionClient from "../src/session/session-client.ts";
+import {
+  account,
+  arg,
+  num,
+  num1,
+  paramsOf,
+  refOf,
+  service,
+  str,
+  str1,
+  type AnyFixture,
+  type Sent,
+} from "./client-replay.ts";
+import type { Fixture } from "./fixtures/fixture.ts";
+
+const CALLS = {
+  "POST /": (f: Fixture<Account.CreateBody, unknown>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AccountClient.createAccount(access, ref, f.body);
+  },
+  "GET /": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AccountClient.getAccount(access, ref);
+  },
+  "PATCH /": (f: Fixture<Account.ProfileChange, unknown>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AccountClient.updateProfile(access, ref, f.body);
+  },
+  "PUT /site-admin": (
+    f: Fixture<{ readonly siteAdmin: boolean }, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AccountClient.setSiteAdmin(access, ref, f.body);
+  },
+  "POST /verify": (
+    f: Fixture<Credential.VerifyBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.verifyCredential(access, ref, f.body);
+  },
+  "POST /sessions": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.openSession(access, ref);
+  },
+  "POST /sessions/oidc": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.openOidcSession(access, ref);
+  },
+  "DELETE /sessions/current": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.endSession(access, ref);
+  },
+  "GET /tokens": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.listTokens(access, ref);
+  },
+  "POST /tokens": (
+    f: Fixture<Credential.TokenCreateBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.createToken(access, ref, f.body);
+  },
+  "DELETE /tokens/:tokenId": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.revokeToken(access, ref, arg(f, 0));
+  },
+  "POST /tokens/:tokenId/rotate": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.rotateToken(access, ref, arg(f, 0));
+  },
+  "POST /connector/codes": (
+    f: Fixture<Connector.CodeBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return ConnectorClient.createConnectorCode(access, ref, f.body);
+  },
+  "POST /connector/token": (
+    f: Fixture<Connector.TokenBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return ConnectorClient.exchangeConnectorToken(access, ref, f.body);
+  },
+  "GET /connector/grants": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return ConnectorClient.listConnectorGrants(access, ref);
+  },
+  "DELETE /connector/grants/:id": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return ConnectorClient.revokeConnectorGrant(access, ref, arg(f, 0));
+  },
+  "POST /rate/late": (f: Fixture<Rate.LateCharge, unknown>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return RateClient.chargeLate(access, ref, f.body);
+  },
+  "GET /rate": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return RateClient.getRate(access, ref);
+  },
+  "PUT /rate": (f: Fixture<Rate.CapsChange, unknown>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return RateClient.setRateCaps(access, ref, f.body);
+  },
+  "GET /agents/:name": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.resolveAgent(access, ref, arg(f, 0));
+  },
+  "GET /grant": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.getGrant(access, ref);
+  },
+  "PUT /grant": (f: Fixture<Agents.GrantBody, unknown>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.setGrant(access, ref, f.body);
+  },
+  "POST /agents": (f: Fixture<Agents.CreateBody, unknown>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.createAgent(access, ref, f.body);
+  },
+  "GET /agents": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    const params = paramsOf(f);
+    return AgentsClient.listAgents(access, ref, {
+      after: str(params, "after"),
+      limit: num(params, "limit"),
+      creator: num(params, "creator"),
+    });
+  },
+  "POST /revoke": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.revokeAccount(access, ref);
+  },
+  "POST /restore": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.restoreAgent(access, ref);
+  },
+  "POST /retire": (f: Fixture<Agents.RetireBody, unknown>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.retireAgent(access, ref, f.body);
+  },
+  "PUT /creator": (f: Fixture<Agents.CreatorBody, unknown>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.setCreator(access, ref, f.body);
+  },
+  "POST /tree/children": (
+    f: Fixture<Agents.ChildBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.addChild(access, ref, f.body);
+  },
+  "DELETE /tree/children/:id": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.dropChild(access, ref, arg(f, 0));
+  },
+  "POST /runners": (f: Fixture<Runner.CreateBody, unknown>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return RunnerClient.registerRunner(access, ref, f.body);
+  },
+  "GET /runners": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return RunnerClient.listRunners(access, ref);
+  },
+  "GET /runners/:id": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return RunnerClient.getRunner(access, ref, arg(f, 0));
+  },
+  "PUT /runners/:id/capacity": (
+    f: Fixture<Runner.Capacity, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return RunnerClient.setRunnerCapacity(access, ref, arg(f, 0), f.body);
+  },
+  "DELETE /runners/:id": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return RunnerClient.removeRunner(access, ref, arg(f, 0));
+  },
+  "POST /runner/verify": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return RunnerClient.verifyRunner(access, ref);
+  },
+  "POST /runners/pick": (
+    f: Fixture<Runner.PickBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return RunnerClient.pickRunner(access, ref, f.body);
+  },
+  "POST /session": (f: Fixture<Session.StartBody, unknown>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.startSession(access, ref, f.body);
+  },
+  "DELETE /session": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.stopSession(access, ref);
+  },
+  "PUT /session/goal": (
+    f: Fixture<Session.GoalBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.setSessionGoal(access, ref, f.body);
+  },
+  "PUT /session/role": (
+    f: Fixture<Session.RoleBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.setSessionRole(access, ref, f.body);
+  },
+  "POST /session/wake": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.wakeSession(access, ref);
+  },
+  "POST /session/undo": (
+    f: Fixture<Session.UndoBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.undoSessionStart(access, ref, f.body);
+  },
+  "GET /session": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.getSession(access, ref);
+  },
+  "GET /session/list": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    const params = paramsOf(f);
+    return SessionClient.listSessions(access, ref, {
+      before: num(params, "before"),
+      limit: num(params, "limit"),
+    });
+  },
+  "GET /session/token": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    const params = paramsOf(f);
+    return SessionClient.getSessionToken(access, ref, {
+      session: str1(params, "session"),
+    });
+  },
+  "POST /session/moved": (
+    f: Fixture<Session.MovedBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.sessionMoved(access, ref, f.body);
+  },
+  "POST /session/wake-check": (
+    f: Fixture<Session.WakeCheckBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.wakeCheck(access, ref, f.body);
+  },
+  "POST /session/heard": (
+    f: Fixture<Session.HeardBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.sessionHeard(access, ref, f.body);
+  },
+  "POST /session/usage": (
+    f: Fixture<Session.UsageBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.reportUsage(access, ref, f.body);
+  },
+  "GET /transcripts/:session": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    const params = paramsOf(f);
+    return SessionClient.getTranscript(access, ref, arg(f, 0), {
+      from: num1(params, "from"),
+    });
+  },
+  "PUT /transcripts/:session": (
+    f: Fixture<Session.TranscriptCheckBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.checkTranscript(access, ref, arg(f, 0), f.body);
+  },
+  "POST /transcripts/:session": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    const params = paramsOf(f);
+    return SessionClient.appendTranscript(
+      access,
+      ref,
+      arg(f, 0),
+      new Uint8Array(),
+      { start: num1(params, "start"), final: params.get("final") === "true" },
+    );
+  },
+  "GET /budget": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    const params = paramsOf(f);
+    return BudgetClient.getBudget(access, ref, {
+      before: num(params, "before"),
+      limit: num(params, "limit"),
+    });
+  },
+  "PUT /budget/children/:id": (
+    f: Fixture<Budget.AllotBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return BudgetClient.allotBudget(access, ref, arg(f, 0), f.body);
+  },
+  "POST /budget/fund": (f: Fixture<Budget.FundBody, unknown>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return BudgetClient.fundBudget(access, ref, f.body);
+  },
+  "GET /plan/usage": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return PlanClient.getPlanUsage(access, ref);
+  },
+  "PUT /plan": (f: Fixture<Plan.Change, unknown>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return PlanClient.setPlan(access, ref, f.body);
+  },
+  "GET /billing": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return PlanClient.getBilling(access, ref);
+  },
+  "POST /billing/checkout": (
+    f: Fixture<Plan.BillingCheckoutBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return PlanClient.startCheckout(access, ref, f.body);
+  },
+  "POST /billing/portal": (
+    f: Fixture<Plan.BillingPortalBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return PlanClient.openBillingPortal(access, ref, f.body);
+  },
+  "POST /billing/stripe": (
+    f: Fixture<Plan.BillingEventPointer, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return PlanClient.acceptStripeEvent(access, ref, f.body);
+  },
+  "GET /notice": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return PlanClient.getNotice(access, ref);
+  },
+  "GET /notices": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    const params = paramsOf(f);
+    return PlanClient.listNotices(access, ref, {
+      before: num(params, "before"),
+      limit: num(params, "limit"),
+    });
+  },
+  "POST /service/credentials/verify": (
+    f: Fixture<Credential.ServiceVerifyBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.verifyCredential(access, f.body);
+  },
+  "GET /service/signin/info": (f: AnyFixture, sent: Sent[]) => {
+    const access = service(f, sent);
+    return ServiceClient.getSignInInfo(access);
+  },
+  "GET /service/signin/settings": (f: AnyFixture, sent: Sent[]) => {
+    const access = service(f, sent);
+    return ServiceClient.getSignInSettings(access);
+  },
+  "PUT /service/signin/settings": (
+    f: Fixture<Service.SignInPolicy, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.setSignInPolicy(access, f.body);
+  },
+  "PUT /service/signin/instance": (
+    f: Fixture<Service.InstanceName, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.setInstanceName(access, f.body);
+  },
+  "POST /service/signin/invites": (
+    f: Fixture<Service.InviteBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.createInvite(access, f.body);
+  },
+  "DELETE /service/signin/invites/:email": (f: AnyFixture, sent: Sent[]) => {
+    const access = service(f, sent);
+    return ServiceClient.deleteInvite(access, arg(f, 0));
+  },
+  "GET /service/signin/identities": (f: AnyFixture, sent: Sent[]) => {
+    const access = service(f, sent);
+    return ServiceClient.listIdentities(access);
+  },
+  "DELETE /service/signin/identities/:provider/:subject": (
+    f: AnyFixture,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.unlinkIdentity(access, arg(f, 0), arg(f, 1));
+  },
+  "POST /service/accounts": (
+    f: Fixture<Service.AccountCreateBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.registerAccount(access, f.body);
+  },
+  "GET /service/oauth/request": (f: AnyFixture, sent: Sent[]) => {
+    const access = service(f, sent);
+    const params = paramsOf(f);
+    return ServiceClient.getOAuthRequest(access, { req: str1(params, "req") });
+  },
+  "POST /service/oauth/consent": (
+    f: Fixture<Service.OAuthConsent, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.consentOAuth(access, f.body);
+  },
+  "GET /service/connections": (f: AnyFixture, sent: Sent[]) => {
+    const access = service(f, sent);
+    return ServiceClient.listConnections(access);
+  },
+  "DELETE /service/connections/:id": (f: AnyFixture, sent: Sent[]) => {
+    const access = service(f, sent);
+    return ServiceClient.disconnect(access, arg(f, 0));
+  },
+} satisfies Readonly<
+  Record<string, (f: never, sent: Sent[]) => Promise<unknown>>
+>;
+
+export { CALLS };

@@ -1,0 +1,300 @@
+// Every route the Inbox Domain serves (program design/inbox.md, "Routes"). Paths are within the
+// Inbox's object, `i<accountId>`. "Principal" is the owner: principal claims whose account is this
+// Inbox's (the edge checks it). Request routes make no outside call but the device test: all
+// outside work runs on the queue, behind marks.
+
+//
+// A route a principal calls may be acting for an agent, so its bound counts one read of the agent's
+// grant version at its home Tenant (`GET /reach/grants/:accountId`, system-design.md's claims; 401
+// grant-stale on an older seal). A Tenant that is the agent's home reads its own row instead.
+import { principal, service, type Route } from "../route-types.ts";
+
+const INBOX_ROUTES: readonly Route[] = [
+  {
+    aspect: "inbox",
+    method: "POST",
+    path: "/",
+    accepts: [service(["auth"], "construct")],
+    subrequests: 0,
+    summary: "Construct (Account's create). 201, or 409 once constructed.",
+  },
+  {
+    aspect: "inbox",
+    method: "GET",
+    path: "/",
+    accepts: [principal, service(["auth"], "inbox")],
+    subrequests: 1,
+    summary: "The entity.",
+  },
+  {
+    aspect: "inbox",
+    method: "DELETE",
+    path: "/",
+    accepts: [service(["auth"], "delete")],
+    subrequests: 0,
+    summary:
+      "Delete (Account's deletion): deleteAll, which also ends the alarm. Idempotent.",
+  },
+  {
+    aspect: "threads",
+    method: "POST",
+    path: "/deliver",
+    accepts: [service(["repo", "auth"], "deliver")],
+    subrequests: 0,
+    summary:
+      "A notification arriving (the notify-deliver consumer, invitations, messages; auth's account notices). Idempotent by event; sets marks, and settling runs on the queue.",
+  },
+  {
+    aspect: "decisions",
+    method: "POST",
+    path: "/feed",
+    accepts: [service(["repo"], "feed")],
+    subrequests: 0,
+    summary: "Open decisions asked of the principal, applied by version.",
+  },
+  {
+    aspect: "threads",
+    method: "GET",
+    path: "/threads",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "The thread list (?all=&participating=&since=&before=&repoId=&cursor=&limit=).",
+  },
+  {
+    aspect: "threads",
+    method: "GET",
+    path: "/threads/count",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "The unread count.",
+  },
+  {
+    aspect: "threads",
+    method: "GET",
+    path: "/threads/:threadId",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "One thread.",
+  },
+  {
+    aspect: "threads",
+    method: "POST",
+    path: "/threads/read",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Mark read up to a time, optionally in one repository.",
+  },
+  {
+    aspect: "threads",
+    method: "POST",
+    path: "/threads/:threadId/read",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Mark one thread read.",
+  },
+  {
+    aspect: "threads",
+    method: "POST",
+    path: "/threads/:threadId/done",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Mark one thread done.",
+  },
+  {
+    aspect: "threads",
+    method: "POST",
+    path: "/subjects/read",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Mark subjects read (a page the principal looked at).",
+  },
+  {
+    aspect: "threads",
+    method: "POST",
+    path: "/messages",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "A message from the principal to this Inbox's owner, as a Message thread. Mutes apply.",
+  },
+  {
+    aspect: "channel",
+    method: "GET",
+    path: "/channel",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "The agent's take channel: a Hibernatable WebSocket upgrade. 'ready' frames carry takeable deliveries; taking stays leased in slots.",
+  },
+  {
+    aspect: "threads",
+    method: "POST",
+    path: "/marks/:thing",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Move a read marker (the home feed, a project's record) unless it's later already, answering where it stood; at 0 only reads.",
+  },
+  {
+    aspect: "slots",
+    method: "POST",
+    path: "/deliveries/:deliveryId/ack",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Ack a taken delivery. Idempotent.",
+  },
+  {
+    aspect: "wake",
+    method: "POST",
+    path: "/asleep",
+    accepts: [service(["auth"], "asleep")],
+    subrequests: 0,
+    summary:
+      "The agent's session went asleep (from the session/moved consumer in auth).",
+  },
+  {
+    aspect: "watches",
+    method: "GET",
+    path: "/watches",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "The principal's watches, paged.",
+  },
+  {
+    aspect: "watches",
+    method: "PUT",
+    path: "/watches/:watchId",
+    accepts: [principal, service(["repo"], "watch")],
+    subrequests: 1,
+    summary: "Create or change a watch.",
+  },
+  {
+    aspect: "watches",
+    method: "DELETE",
+    path: "/watches/:watchId",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Remove a watch.",
+  },
+  {
+    aspect: "decisions",
+    method: "GET",
+    path: "/decisions",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Open decisions asked of the principal (?repoIds=&cursor=&limit=), oldest first.",
+  },
+  {
+    aspect: "decisions",
+    method: "GET",
+    path: "/decisions/repos",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "The repositories holding open decisions for the principal (≤ limit, and more).",
+  },
+  {
+    aspect: "involved",
+    method: "GET",
+    path: "/involved",
+    accepts: [principal, service(["auth"], "involved")],
+    subrequests: 1,
+    summary: "Involvement search (?q=&cursor=&limit=).",
+  },
+  {
+    aspect: "involved",
+    method: "GET",
+    path: "/open-work",
+    accepts: [principal, service(["auth"], "involved")],
+    subrequests: 1,
+    summary:
+      "Open work the principal is involved in (Account's retire reads it).",
+  },
+  {
+    aspect: "mutes",
+    method: "GET",
+    path: "/mutes",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Mutes, paged (100).",
+  },
+  {
+    aspect: "mutes",
+    method: "PUT",
+    path: "/mutes/:kind/:key",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Mute a repository, thread or subject, optionally until a time.",
+  },
+  {
+    aspect: "mutes",
+    method: "DELETE",
+    path: "/mutes/:kind/:key",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Unmute.",
+  },
+  {
+    aspect: "push",
+    method: "GET",
+    path: "/devices",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Push devices.",
+  },
+  {
+    aspect: "push",
+    method: "PUT",
+    path: "/devices/:deviceId",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Register a push device, or renew one (renews names the old deviceId, and keeps its name and quiet hours). 422 full past MAX_DEVICES; 422 push-service for an endpoint not at a known push service.",
+  },
+  {
+    aspect: "push",
+    method: "PATCH",
+    path: "/devices/:deviceId",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Rename a device, or set or clear its quiet hours.",
+  },
+  {
+    aspect: "push",
+    method: "DELETE",
+    path: "/devices/:deviceId",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Remove a device.",
+  },
+  {
+    aspect: "push",
+    method: "POST",
+    path: "/devices/:deviceId/test",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Send a test push (the one request route with an outside call): {result} sent, gone, retry or refused.",
+  },
+  {
+    aspect: "push",
+    method: "POST",
+    path: "/viewing",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Presence: the principal is looking at a thread, so a push can wait.",
+  },
+  {
+    aspect: "push",
+    method: "GET",
+    path: "/stats",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Hourly counters.",
+  },
+];
+
+export { INBOX_ROUTES };

@@ -1,0 +1,19 @@
+{
+  "call": "RepoService POST /code/blob",
+  "claim": "api's service claim for a principal who can't read the repository",
+  "request": {
+    "repo": {
+      "owner": "acme",
+      "name": "secret"
+    },
+    "action": "blob",
+    "params": {
+      "oid": "4444444444444444444444444444444444444444",
+      "path": "README.md"
+    }
+  },
+  "response": {
+    "refused": "not-found",
+    "message": "repository not found"
+  }
+}

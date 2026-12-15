@@ -1,0 +1,21 @@
+{
+  "now": 1800000000000,
+  "description": "A registered runner, verified by auth, from the principal ring",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJraW5kIjoicnVubmVyIiwib3duZXIiOjUsInF1ZXVlcyI6WyJkZWZhdWx0IiwiZ3B1Il0sInJ1bm5lciI6IjAxMjM0NTY3ODlhYmNkZWYifSwidiI6Mn0.qXwrmajqBNlxS_bIlbTrMOND2_lHRKT6ROjtryDvp086Cq22BUBfpF3-0LVOmqKBgpEsytq2UOl-LQsc2XCmCg"
+  },
+  "expect": {
+    "outcome": "opened",
+    "iss": "auth",
+    "claims": {
+      "kind": "runner",
+      "runner": "0123456789abcdef",
+      "owner": 5,
+      "queues": [
+        "default",
+        "gpu"
+      ]
+    }
+  }
+}

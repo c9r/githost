@@ -1,0 +1,251 @@
+// Who a page is for (src/lib/services/identity.ts): a session cookie through auth's verify, and the
+// shed for cookies that don't verify. The random-cookie case is platform-lead's: a client that sends
+// a fresh cookie each time must never earn a bucket of its own, and once its address is over, must
+// stop costing auth a verify.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { mint } from "@githost/auth/credential";
+import { CREDENTIAL_FIXTURES } from "@githost/auth/fixtures/credential";
+import type { Credential } from "../src/lib/services/auth-contract.ts";
+import type { DomainNamespace } from "../src/lib/services/domain.ts";
+import { answered } from "./fake-domain.ts";
+import {
+  ANON_PERIOD_S,
+  addressKey,
+  identify,
+  pageMeter,
+  type AnonLimiter,
+  type IdentityDeps,
+} from "../src/lib/services/identity.ts";
+
+const NOW = Date.UTC(2026, 11, 15, 12, 0, 0);
+
+/** The verify answer auth's fixtures give for a session, with the seal a stand-in's. */
+function sessionAnswer(siteAdmin: boolean): Credential.Verified {
+  const f = Object.values(CREDENTIAL_FIXTURES).find(
+    (x) =>
+      x.route === "/verify" &&
+      x.caller.kind === "raw" &&
+      x.caller.token === "session",
+  );
+  assert.ok(f !== undefined && f.answer !== null && "principal" in f.answer);
+  return { ...f.answer, seal: "v2.seal", viewer: { siteAdmin } };
+}
+
+interface World {
+  deps: IdentityDeps;
+  verifies: { object: string; bearer: string | null; body: unknown }[];
+  charged: string[];
+  spent: string[];
+}
+
+/** An Account namespace answering verify by `answer`, a limiter that allows `allow` per key. */
+function world(answer: (bearer: string) => Response, allow = 60): World {
+  const verifies: World["verifies"] = [];
+  const charged: string[] = [];
+  const spent: string[] = [];
+  const counts = new Map<string, number>();
+  const AccountDomain: DomainNamespace = {
+    getByName: (object) => ({
+      async fetch(_url, init) {
+        const bearer =
+          new Headers(init?.headers)
+            .get("authorization")
+            ?.replace(/^Bearer /, "") ?? null;
+        verifies.push({
+          object,
+          bearer,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+        });
+        return answered(answer(bearer ?? ""));
+      },
+    }),
+  };
+  const AnonLimiter: AnonLimiter = {
+    async limit({ key }) {
+      charged.push(key);
+      const n = (counts.get(key) ?? 0) + 1;
+      counts.set(key, n);
+      return { success: n <= allow };
+    },
+  };
+  return {
+    deps: {
+      AccountDomain,
+      AnonLimiter,
+      spend: (w) => spent.push(w),
+      now: NOW,
+      over: new Map(),
+    },
+    verifies,
+    charged,
+    spent,
+  };
+}
+
+const page = (cookie: string | null, ip = "203.0.113.7", method = "GET") => ({
+  cookie,
+  ip,
+  method,
+  rid: "rid-1",
+});
+const refuse = () =>
+  Response.json(
+    { type: "bad_credentials", message: "Bad credentials" },
+    { status: 401 },
+  );
+
+void test("no cookie: anonymous, and nothing is asked or charged", async () => {
+  const w = world(refuse);
+  assert.deepEqual(await identify(page(null), w.deps), {
+    kind: "anonymous",
+    dropCookie: false,
+  });
+  assert.deepEqual([w.verifies, w.charged, w.spent], [[], [], []]);
+});
+
+void test("a session: one verify at its account, for repo and auth, charging a page view", async () => {
+  const session = mint("s", 101);
+  const w = world(() => Response.json(sessionAnswer(false)));
+  const id = await identify(page(session), w.deps);
+  assert.deepEqual(id, {
+    kind: "viewer",
+    seal: "v2.seal",
+    viewer: { name: "mona", kind: "user", admin: false, accountId: 101 },
+  });
+  assert.equal(w.verifies.length, 1);
+  assert.deepEqual(w.verifies[0], {
+    object: "a101",
+    bearer: session,
+    body: { aud: ["repo", "auth"], rid: "rid-1", meter: pageMeter("GET") },
+  });
+  assert.deepEqual(w.charged, []);
+  assert.deepEqual(w.spent, ["auth verify"]);
+  // A form's POST charges no page view.
+  const post = world(() => Response.json(sessionAnswer(false)));
+  await identify(page(session, undefined, "POST"), post.deps);
+  assert.equal((post.verifies[0]!.body as { meter: unknown }).meter, null);
+});
+
+void test("the administrator hint shows; an agent is an agent", async () => {
+  const admin = await identify(
+    page(mint("s", 103)),
+    world(() => Response.json(sessionAnswer(true))).deps,
+  );
+  assert.ok(admin.kind === "viewer" && admin.viewer.admin);
+  const bot = sessionAnswer(false);
+  const agent = await identify(
+    page(mint("s", 2 ** 40 + 1)),
+    world(() =>
+      Response.json({
+        ...bot,
+        principal: { ...bot.principal, type: "Bot", ownerId: 101 },
+      }),
+    ).deps,
+  );
+  assert.ok(agent.kind === "viewer" && agent.viewer.kind === "agent");
+});
+
+void test("a cookie holding a token that isn't a session is dropped", async () => {
+  const w = world(() =>
+    Response.json({ ...sessionAnswer(false), kind: "p", viewer: null }),
+  );
+  assert.deepEqual(await identify(page(mint("p", 101)), w.deps), {
+    kind: "anonymous",
+    dropCookie: true,
+  });
+});
+
+void test("over the account's own limit: a 429 with verify's Retry-After", async () => {
+  const limited: Credential.Verified = {
+    ...sessionAnswer(false),
+    seal: null,
+    rate: {
+      core: { limit: 5000, used: 0, remaining: 5000, reset: 0 },
+      graphql: { limit: 5000, used: 0, remaining: 5000, reset: 0 },
+      web: { limit: 2000, used: 2000, remaining: 0, reset: 0 },
+      resource: "web",
+      refused: "secondary",
+      retryAfter: 17,
+    },
+  };
+  const w = world(() => Response.json(limited));
+  assert.deepEqual(await identify(page(mint("s", 101)), w.deps), {
+    kind: "limited",
+    retryAfter: 17,
+  });
+});
+
+void test("a refused cookie is charged to the address and dropped", async () => {
+  const w = world(refuse);
+  assert.deepEqual(await identify(page(mint("s", 101)), w.deps), {
+    kind: "anonymous",
+    dropCookie: true,
+  });
+  assert.deepEqual(w.charged, ["anon:203.0.113.7"]);
+  // One that names no account never reaches auth, and is charged the same.
+  const g = world(refuse);
+  assert.deepEqual(await identify(page("not-a-token"), g.deps), {
+    kind: "anonymous",
+    dropCookie: true,
+  });
+  assert.deepEqual([g.verifies.length, g.charged], [0, ["anon:203.0.113.7"]]);
+});
+
+void test("random cookies: never a bucket of their own, and once over, no more verifies", async () => {
+  const allow = 5;
+  const w = world(refuse, allow);
+  const outcomes: string[] = [];
+  for (let i = 0; i < 40; i++) {
+    // A fresh, well-formed session cookie each time, for a different account each time.
+    const id = await identify(page(mint("s", 1000 + i)), w.deps);
+    outcomes.push(id.kind);
+  }
+  // Every refusal went to the one address bucket, never a per-cookie one.
+  assert.ok(w.charged.every((k) => k === "anon:203.0.113.7"));
+  // Under the limit, each costs one verify; the one that goes over is the last to.
+  assert.equal(w.verifies.length, allow + 1);
+  assert.deepEqual(
+    outcomes.slice(0, allow),
+    Array<string>(allow).fill("anonymous"),
+  );
+  assert.ok(outcomes.slice(allow).every((k) => k === "limited"));
+  // Another address isn't held back by it.
+  const other = await identify(page(mint("s", 9999), "198.51.100.1"), w.deps);
+  assert.equal(other.kind, "anonymous");
+  // After the period, the address is asked about again.
+  const later = { ...w.deps, now: NOW + ANON_PERIOD_S * 1000 + 1 };
+  await identify(page(mint("s", 5000)), later);
+  assert.equal(w.verifies.length, allow + 3);
+});
+
+void test("from an address that went over, even a real session waits out the period", async () => {
+  // The address went over on random cookies; this isolate remembers it. A real session from the same
+  // address (a shared NAT) is held back for the period too: the cost of not asking auth.
+  const w = world(refuse, 0);
+  await identify(page(mint("s", 1)), w.deps);
+  const id = await identify(page(mint("s", 101)), w.deps);
+  assert.deepEqual(id, { kind: "limited", retryAfter: ANON_PERIOD_S });
+});
+
+void test("a limiter that's missing or fails lets the request through", async () => {
+  const w = world(refuse);
+  const none = await identify(page(mint("s", 101)), {
+    ...w.deps,
+    AnonLimiter: undefined,
+  });
+  assert.deepEqual(none, { kind: "anonymous", dropCookie: true });
+  const failing = await identify(page(mint("s", 101)), {
+    ...w.deps,
+    AnonLimiter: { limit: () => Promise.reject(new Error("down")) },
+  });
+  assert.deepEqual(failing, { kind: "anonymous", dropCookie: true });
+});
+
+void test("an address's key: IPv4 whole, IPv6 by its /64", () => {
+  assert.equal(addressKey("203.0.113.7"), "anon:203.0.113.7");
+  assert.equal(addressKey("2001:db8:1:2:3:4:5:6"), "anon:2001:db8:1:2::/64");
+  assert.equal(addressKey("2001:DB8:0001:0002::9"), "anon:2001:db8:1:2::/64");
+  assert.equal(addressKey("2001:db8::1"), "anon:2001:db8:0:0::/64");
+  assert.equal(addressKey(null), "anon:unknown");
+});

@@ -1,0 +1,1339 @@
+// The claims credential: how a callee learns who is asking without a call (program
+// projects/platform/notebooks/system-design.md, "Claims on a call", which wins; design/lib.md;
+// design/secrets.md for the keys). One header carries everything a callee checks:
+//
+//   Authorization: Bearer v2.<b64url(JSON payload)>.<b64url(Ed25519 signature over "v2." + b64url(payload))>
+//   payload = { v: 2, iss, kid, sub, aud, exp, rid }
+//
+// Two kinds of key sign. auth's principal ring (PRINCIPAL_KEYS) signs the principal seal, auth's
+// statement of who a credential is, and a runner's. Each Worker's own service ring (SERVICE_KEYS)
+// signs its service claims, and repo's also signs job claims and pack grants. A verifier holds
+// public keys only: PRINCIPAL_PUBLIC_KEYS and SERVICE_PUBLIC_KEYS. Which kind comes from which ring
+// and which issuers is one table here (KIND_KEYS), read on every open and every signing, so a seal
+// can't pass for a service claim nor a service claim for a seal: they're under different keys.
+//
+// A service claim nests the principal: its `on` is the principal seal, verbatim, and the verifier
+// opens both, so a seal lifted from one call can't be replayed by another Worker or for another
+// purpose. Or it says `anonymous` (a signed-out caller), or `for` a principal's id (background work,
+// whose authority the callee checks now).
+//
+// `aud` names Workers by role, never objects (system-design.md): a front can't know an object's id
+// before it resolves a name, and authority comes from the callee's own rows anyway.
+//
+// A seal says who, never what they may do. Authority (site admin, membership, roles, grants,
+// visibility) is read from the callee's rows on every call, so a principal claim has a fixed key set
+// and the parser refuses any other key: no authority can ride in one.
+//
+// This module verifies and formats; it holds no key and signs nothing. Signing is claims-sign.ts, a
+// subpath of its own so each Worker's lint can confine who imports it to its sender modules.
+//
+// Wire fields use null for "none" (`owner`, `token`, `session`, `for`, `write`): the payload is
+// JSON, where an undefined member vanishes, and a fixed shape makes "none" a stated fact.
+import { b64url, unb64url, utf8Length } from "./bytes.ts";
+import { HttpError } from "./http-error.ts";
+
+// ---- What a token may name: the caps, kept here so signing and the bound share them ----
+
+/** The longest login of any kind: an owned agent's, an acceptance-length owner, `/`, a name. */
+const MAX_LOGIN = 100 + 1 + 39;
+/** At most this many repositories in a grant (a token's limit). */
+const MAX_GRANT_REPOS = 100;
+/** At most this many ref patterns in a grant. */
+const MAX_GRANT_REFS = 20;
+/** Entries in one grant's `paths`, at most (the engine takes as many: pathgrant.rs ENTRIES). */
+const MAX_GRANT_PATHS = 64;
+/**
+ * A path entry's length in UTF-8 bytes, at most: bytes, not characters, because a token carries its
+ * paths in every seal and the seal's bound (MAX_SEAL_BYTES) is in bytes.
+ */
+const MAX_PATH = 400;
+/** A ref pattern's length as written, in UTF-8 bytes, at most (bytes, as MAX_PATH). */
+const MAX_PATTERN = 256;
+/** What a pattern's normalization may put in front of it. */
+const PATTERN_SHORT_PREFIX = "refs/heads/";
+/**
+ * A pattern's length once normalized, in UTF-8 bytes, at most: what a token's `refs` stores and its
+ * seal carries. The prefix is ASCII, a byte a character.
+ */
+const MAX_NORMALIZED_PATTERN = PATTERN_SHORT_PREFIX.length + MAX_PATTERN;
+/** Fine-grained permission names a token may carry (GitHub's names). */
+const TOKEN_PERMISSIONS = [
+  "contents",
+  "issues",
+  "pull_requests",
+  "checks",
+  "actions",
+  "secrets",
+  "repository_hooks",
+  "administration",
+  "metadata",
+] as const;
+/** What a job token may carry: write at most; never secrets, repository_hooks, administration. */
+const JOB_PERMISSIONS = [
+  "contents",
+  "issues",
+  "pull_requests",
+  "checks",
+  "actions",
+  "metadata",
+] as const;
+type JobPerm = (typeof JOB_PERMISSIONS)[number];
+type JobPerms = Partial<Record<JobPerm, "read" | "write">>;
+
+/** Keep only what a job token may carry. */
+function capPerms(p: unknown): JobPerms {
+  const out: JobPerms = {};
+  if (p === null || typeof p !== "object" || Array.isArray(p)) return out;
+  const given = new Map<string, unknown>(Object.entries(p));
+  for (const k of JOB_PERMISSIONS) {
+    const v = given.get(k);
+    if (v === "read" || v === "write") out[k] = v;
+  }
+  return out;
+}
+
+// ---- Workers, rings, kinds and lifetimes ----
+
+/**
+ * The Workers that hold a key, by role (system-design.md; the router and hooks hold none). An issuer
+ * is a Worker, and so is an audience: `aud` names the Workers a claim may be presented at, and
+ * `self` is the callee's own role.
+ */
+const ISSUER_NAMES = [
+  "auth",
+  "repo",
+  "api",
+  "mcp",
+  "web",
+  "git",
+  "engine",
+] as const;
+type IssuerName = (typeof ISSUER_NAMES)[number];
+
+/** The two kinds of ring: auth's principal ring, and each Worker's own service ring. */
+type ClaimsRing = "principal" | "service";
+
+/** Claims kinds by who may state them: the three principal kinds are one row. */
+type ClaimsKindRow = "principal" | "runner" | "job" | "packs" | "service";
+
+/** What may sign a kind of claims: which ring, held by which issuers. */
+interface ClaimsKindKeys {
+  readonly ring: ClaimsRing;
+  readonly iss: readonly IssuerName[];
+  /** How long it may live, ms. */
+  readonly lifetime: number;
+}
+
+/** A seal's life: the request that signed it, and no longer. Principal, runner and service claims. */
+const CLAIMS_MS = 60_000;
+/**
+ * A job's claims live for the job, not a request: at most as long as job tokens live today (the
+ * gateway's MAX_JOB_TOKEN_MS, which every job's GITHUB_TOKEN is minted for, whatever its timeout).
+ * plat-d1 sets the job's own timeout with the move of job tokens to repo's key.
+ */
+const MAX_JOB_CLAIMS_MS = 24 * 3600_000;
+/**
+ * A pack grant lives for a Container job at most (repo-packs.md); the engine itself refuses a
+ * non-job purpose expiring more than 10 minutes out.
+ */
+const MAX_PACKS_CLAIMS_MS = 6 * 3600_000;
+/** Clock skew allowed between the isolate that signed a seal and the callee that opens it. */
+const CLAIMS_SKEW_MS = 5_000;
+
+/**
+ * Which ring and issuers may state which claims (system-design.md, "Who may issue which kind"): a
+ * principal or a runner only auth's principal ring; a job or a pack grant only repo's service ring;
+ * a service claim any Worker's own service ring. The one table: opening and signing both read it.
+ * (The engine's pack-job report goes unsigned by queue, so it has no kind here: repo-packs.md.)
+ */
+const KIND_KEYS: Readonly<Record<ClaimsKindRow, ClaimsKindKeys>> = {
+  principal: { ring: "principal", iss: ["auth"], lifetime: CLAIMS_MS },
+  runner: { ring: "principal", iss: ["auth"], lifetime: CLAIMS_MS },
+  job: { ring: "service", iss: ["repo"], lifetime: MAX_JOB_CLAIMS_MS },
+  packs: { ring: "service", iss: ["repo"], lifetime: MAX_PACKS_CLAIMS_MS },
+  service: { ring: "service", iss: ISSUER_NAMES, lifetime: CLAIMS_MS },
+};
+
+/** The one audience a pack grant may have: the engine, whose Domain and egress check it. */
+const PACKS_AUD: readonly IssuerName[] = ["engine"];
+
+/** The most links of an agent's chain a seal names. */
+const MAX_CLAIMS_CHAIN = 8;
+/** The most queues a runner's seal names (its registration's, capped at verify). */
+const MAX_CLAIMS_QUEUES = 16;
+/** The most Workers one claim is addressed to: each role once. */
+const MAX_SEAL_AUD = ISSUER_NAMES.length;
+/**
+ * A token's own caps, as its grant takes them: the most repositories, ref patterns and paths a
+ * seal's token names. Over one is refused, never cut: a cut list would name a different token.
+ */
+const MAX_TOKEN_REPOS = MAX_GRANT_REPOS;
+const MAX_TOKEN_REFS = MAX_GRANT_REFS;
+const MAX_TOKEN_PATHS = MAX_GRANT_PATHS;
+/** The permission names a token's scopes may hold, so at most this many. */
+const TOKEN_SCOPES: readonly string[] = TOKEN_PERMISSIONS;
+/**
+ * A token's ref pattern, normalized, and a token's path entry, at most, in UTF-8 bytes
+ * (bytes.ts utf8Length): creation, signing and this bound count the same way.
+ */
+const MAX_TOKEN_REF_BYTES = MAX_NORMALIZED_PATTERN;
+const MAX_TOKEN_PATH_BYTES = MAX_PATH;
+/** A seal's free-form names (a token's id, an agent's session, the signing request's rid), at most. */
+const MAX_CLAIMS_NAME = 128;
+/**
+ * A pack grant's storage key and write prefix, at most, in UTF-8 bytes: R2's own cap on a key. A
+ * grant rides in a JSON body, never a header, so MAX_SEAL_BYTES doesn't count it.
+ */
+const MAX_PACKS_KEY_BYTES = 1024;
+/** A key's id within its ring, at most, in characters of CLAIMS_KID. */
+const MAX_CLAIMS_KID = 64;
+/**
+ * What a kid may be: config names it (secrets.md starts every ring at `k1`), and ASCII without JSON
+ * escapes keeps its share of MAX_SEAL_BYTES a byte a character. Every import refuses another.
+ */
+const CLAIMS_KID = /^[A-Za-z0-9._-]{1,64}$/;
+/**
+ * What a service claim's purpose may be: a stable name (`deliver`, `inbox/wake`), ASCII without
+ * escapes so the bound counts it a byte a character.
+ */
+const CLAIMS_PURPOSE = /^[a-z][a-z0-9/._-]{0,63}$/;
+/** A purpose's length, at most. */
+const MAX_CLAIMS_PURPOSE = 64;
+/** A pack grant's digest: b64url of a SHA-256, 32 bytes, unpadded. */
+const PACKS_DIGEST = /^[A-Za-z0-9_-]{43}$/;
+/** The purposes a pack grant may have (repo-packs.md). */
+const PACKS_PURPOSES = ["fetch", "push", "code", "job"] as const;
+type PacksPurpose = (typeof PACKS_PURPOSES)[number];
+/** The longest issuer name, which is also the longest audience name. */
+const MAX_ISSUER_NAME = Math.max(...ISSUER_NAMES.map((name) => name.length));
+
+/** The wire version this code signs and opens. Another is refused (claims-version), never guessed. */
+const SEAL_VERSION = 2;
+/**
+ * What starts every seal of this version. Every seal starts `v<digits>.`, and no raw githost token
+ * can: tokens are `gh<k>_…` (ghp_, gho_, ghu_, ghr_, ghc_, gha_, a job's ghs_, a runner's ghn_), all
+ * `gh`. So an edge tells a seal from a raw token by its first bytes.
+ */
+const SEAL_PREFIX = "v2.";
+/** Any version's prefix: what makes a token a seal at all. */
+const ANY_SEAL_PREFIX = /^v[0-9]+\./;
+/** An Ed25519 signature's bytes. */
+const SIGNATURE_BYTES = 64;
+
+/**
+ * JSON bytes per UTF-16 unit of a name (login, token id, session, rid), at most: a BMP character is
+ * 3 bytes of UTF-8 (a pair is 4 for 2 units), `"` and `\` are 2. JSON's 6-byte `\uXXXX` escapes go
+ * only to control characters and half surrogate pairs, which signing refuses (claims-sign.ts).
+ */
+const JSON_UNIT = 3;
+/**
+ * JSON bytes per UTF-8 byte of a token's ref or path, at most: a multi-byte character's bytes are
+ * as many bytes of JSON, and `"` and `\` are written with a backslash, 2 for 1.
+ */
+const JSON_PER_BYTE = 2;
+/** A string list item's quotes and comma. */
+const JSON_ITEM = 3;
+/** A positive safe integer's digits, at most (Number.MAX_SAFE_INTEGER), with its comma. */
+const JSON_ID = 16 + 1;
+/** JSON bytes of a list of `count` strings of `units` UTF-16 units each, at most. */
+const jsonStrings = (count: number, units: number): number =>
+  count * (units * JSON_UNIT + JSON_ITEM);
+/** JSON bytes of a list of `count` strings of `bytes` UTF-8 bytes each, at most. */
+const jsonByteStrings = (count: number, bytes: number): number =>
+  count * (bytes * JSON_PER_BYTE + JSON_ITEM);
+/** JSON bytes of `count` ASCII strings without escapes of `chars` characters each. */
+const jsonAscii = (count: number, chars: number): number =>
+  count * (chars + JSON_ITEM);
+/** A seal of a payload of `json` bytes: base64url's 4 characters per 3 bytes, unpadded, the prefix, `.` and the signature. */
+const sealBytesOf = (json: number): number =>
+  SEAL_PREFIX.length +
+  Math.ceil((json * 4) / 3) +
+  ".".length +
+  Math.ceil((SIGNATURE_BYTES * 4) / 3);
+
+/** What every payload has beside its sub: iss, kid, aud at every role, exp and rid. */
+const PAYLOAD_JSON =
+  jsonAscii(1, MAX_ISSUER_NAME) +
+  jsonAscii(1, MAX_CLAIMS_KID) +
+  jsonAscii(MAX_SEAL_AUD, MAX_ISSUER_NAME) +
+  JSON_ID +
+  jsonStrings(1, MAX_CLAIMS_NAME) +
+  // Its keys, braces, brackets and colons, and `v`.
+  64;
+
+/** The longest principal seal's JSON payload: a principal with a token at every cap. */
+const MAX_PRINCIPAL_JSON =
+  PAYLOAD_JSON +
+  // token.paths: every path at its longest, in bytes.
+  jsonByteStrings(MAX_TOKEN_PATHS, MAX_TOKEN_PATH_BYTES) +
+  // token.refs: every ref pattern at its longest, normalized, in bytes.
+  jsonByteStrings(MAX_TOKEN_REFS, MAX_TOKEN_REF_BYTES) +
+  // token.repos: every repository id at its longest.
+  MAX_TOKEN_REPOS * JSON_ID +
+  // token.scopes: every permission, each `"name":"write",`.
+  TOKEN_SCOPES.reduce(
+    (sum, name) => sum + name.length + '"":"write",'.length,
+    0,
+  ) +
+  // chain: every link at its longest.
+  MAX_CLAIMS_CHAIN * JSON_ID +
+  // login: the longest of any kind.
+  jsonStrings(1, MAX_LOGIN) +
+  // token.id and session.
+  jsonStrings(2, MAX_CLAIMS_NAME) +
+  // id and owner.
+  2 * JSON_ID +
+  // Every key, brace, bracket and colon of sub and token, and the kind's name: about 150 bytes.
+  192;
+
+/**
+ * The longest principal seal signed or opened: a principal at every cap. Every list and string in a
+ * seal is capped, so a good seal never reaches it. Lists always ride inline, never as a token id to
+ * look up, so the bound has to cover them. Runner seals name a few short names and fall far below it.
+ */
+const MAX_PRINCIPAL_SEAL_BYTES = sealBytesOf(MAX_PRINCIPAL_JSON);
+
+/**
+ * The longest service claim's JSON payload: one `on` the longest principal seal (base64url and
+ * dots, so no escapes), with its purpose. A job claim or an anonymous or `for` service claim is far
+ * smaller.
+ */
+const MAX_SERVICE_JSON =
+  PAYLOAD_JSON +
+  jsonAscii(1, MAX_PRINCIPAL_SEAL_BYTES) +
+  jsonAscii(1, MAX_CLAIMS_PURPOSE) +
+  // Its keys, braces and colons, and the kind's name.
+  64;
+
+/**
+ * The longest claims an Authorization header carries: a service claim on the longest principal seal.
+ * Cloudflare caps a request's headers at 128 KiB: test/claims.test.ts holds this under it, with room
+ * for the request's other headers. It bounds the header (getAuthClaims), not a pack grant in a JSON
+ * body, whose route's own body cap bounds it.
+ */
+const MAX_SEAL_BYTES = sealBytesOf(MAX_SERVICE_JSON);
+
+// ---- The claims ----
+
+/**
+ * A fine-grained token's limits, as a principal's seal carries them: every narrowing its row holds
+ * (permissions, repositories, refs, paths), each required, so a forgotten one is a seal that doesn't
+ * open rather than a wider token. null is "no narrowing", stated.
+ */
+interface ClaimsToken {
+  /** The token row's id. */
+  readonly id: string;
+  /** Permissions by GitHub name (TOKEN_SCOPES): `{contents: "write", issues: "read"}`. */
+  readonly scopes: Readonly<Record<string, "read" | "write">>;
+  /** Repository ids (at most MAX_TOKEN_REPOS), or every repository the principal reaches. */
+  readonly repos: readonly number[] | "all";
+  /** Ref patterns narrowing writes (at most MAX_TOKEN_REFS); null: every ref. */
+  readonly refs: readonly string[] | null;
+  /** Folders and files narrowing writes (at most MAX_TOKEN_PATHS); null: every path. */
+  readonly paths: readonly string[] | null;
+}
+
+/** The kinds of principal with an account: a person, an agent, or a connector acting for its owner. */
+type ClaimsPrincipalKind = "user" | "agent" | "connector";
+
+/**
+ * A principal with an account: who, and the credential's own ceiling, never what they may do. No
+ * authority field (site admin, a role, membership, a grant): the callee reads those from its rows
+ * on every call, and the parser refuses a principal with any key not listed here.
+ */
+interface ClaimsPrincipal {
+  readonly kind: ClaimsPrincipalKind;
+  /** Authority goes by this id. */
+  readonly id: number;
+  /**
+   * True at signing only: some policy is keyed by login until it moves to ids, and it holds for the
+   * seal's minute (a rename after that is a new seal).
+   */
+  readonly login: string;
+  /** An agent's owner account id; null for a person. */
+  readonly owner: number | null;
+  /** An agent's chain of account ids, its creator first (at most MAX_CLAIMS_CHAIN). */
+  readonly chain: readonly number[];
+  /**
+   * The token's limits; null for exactly the full credentials, a session or a full-access token. A
+   * fine-grained token is never null, however wide its limits.
+   */
+  readonly token: ClaimsToken | null;
+  /** An agent's session (a session token, kind `a`) when it acts in one; else null. */
+  readonly session: string | null;
+}
+
+/** A CI job's GITHUB_TOKEN: its repository, run and capped permissions. repo's to state. */
+interface ClaimsJob {
+  readonly kind: "job";
+  /** The repository's id. */
+  readonly repoId: number;
+  readonly run: number;
+  readonly job: number;
+  readonly attempt: number;
+  readonly perms: JobPerms;
+}
+
+/**
+ * A registered runner (its raw `ghn_` token verified by auth). The rows decide and the claim only
+ * narrows: take and finish check `runner` and `owner` against their own rows and refuse a queue not
+ * in `queues`.
+ */
+interface ClaimsRunner {
+  readonly kind: "runner";
+  /** The registration id: its RunnerQueue's address. */
+  readonly runner: string;
+  /** The owning account's id. */
+  readonly owner: number;
+  /** The queues it may take from, from the registration row at verify (at most MAX_CLAIMS_QUEUES). */
+  readonly queues: readonly string[];
+}
+
+/**
+ * A pack grant (repo-packs.md): repo's word that the engine may serve one call or job on one
+ * repository's storage. The read, keep and forget lists travel in the body; `digest` binds them.
+ */
+interface ClaimsPacks {
+  readonly kind: "packs";
+  readonly purpose: PacksPurpose;
+  /** The principal the call serves; null for repo's own work. */
+  readonly for: number | null;
+  /** The repository's storage key. */
+  readonly repo: string;
+  /** The one prefix it may write; null for none. */
+  readonly write: string | null;
+  /** b64url SHA-256 of the body's lists. */
+  readonly digest: string;
+}
+
+/** What the principal seals of the principal ring state. */
+type ClaimsSealed = ClaimsPrincipal | ClaimsRunner;
+
+/** A service claim acting on a principal's seal, as signed: the seal, verbatim. */
+interface ClaimsServiceOnSub {
+  readonly kind: "service";
+  readonly purpose: string;
+  readonly on: string;
+}
+
+/** A service claim for a signed-out caller, as signed. */
+interface ClaimsServiceAnonymousSub {
+  readonly kind: "service";
+  readonly purpose: string;
+  readonly anonymous: true;
+}
+
+/** A service claim for a principal by id (background work), as signed. */
+interface ClaimsServiceForSub {
+  readonly kind: "service";
+  readonly purpose: string;
+  readonly for: number;
+}
+
+/** A service claim as signed: exactly one of `on`, `anonymous` or `for`. */
+type ClaimsServiceSub =
+  | ClaimsServiceOnSub
+  | ClaimsServiceAnonymousSub
+  | ClaimsServiceForSub;
+
+/** Who a service claim acts for, opened: a principal by its verified seal, no one, or an id. */
+type ClaimsActing =
+  | {
+      readonly kind: "on";
+      /** The inner seal's claims, verified against the principal ring. */
+      readonly claims: ClaimsSealed;
+      /** The seal, verbatim, so the callee can pass it on in its own service claims. */
+      readonly seal: string;
+    }
+  | { readonly kind: "anonymous" }
+  | {
+      readonly kind: "for";
+      /** The principal's id: the callee checks that principal's authority now. */
+      readonly id: number;
+    };
+
+/** A service claim, opened: the calling Worker's purpose, and who it acts for. */
+interface ClaimsService {
+  readonly kind: "service";
+  readonly purpose: string;
+  readonly acting: ClaimsActing;
+}
+
+/** What a payload's `sub` says, as signed. */
+type ClaimsSub =
+  | ClaimsPrincipal
+  | ClaimsJob
+  | ClaimsRunner
+  | ClaimsPacks
+  | ClaimsServiceSub;
+
+/** What a claim says, opened: as signed, but a service claim's principal opened too. */
+type Claims =
+  | ClaimsPrincipal
+  | ClaimsJob
+  | ClaimsRunner
+  | ClaimsPacks
+  | ClaimsService;
+
+/** A seal's signed payload. */
+interface ClaimsSealPayload {
+  readonly v: typeof SEAL_VERSION;
+  /** The Worker that signed it. */
+  readonly iss: IssuerName;
+  /** Which key of its ring. */
+  readonly kid: string;
+  readonly sub: ClaimsSub;
+  /** The Workers it may be presented at, by role; 1 to MAX_SEAL_AUD. */
+  readonly aud: readonly IssuerName[];
+  /** Expiry, ms since the epoch: the signing isolate's clock plus at most the kind's lifetime. */
+  readonly exp: number;
+  /** The signing request's id, for logs. */
+  readonly rid: string;
+}
+
+/** A seal opened: its claims, and the issuer that stated them, so an endpoint can check it. */
+interface ClaimsOpened {
+  readonly iss: IssuerName;
+  readonly claims: Claims;
+}
+
+/**
+ * A WebCrypto key as this runtime's crypto.subtle makes it. workerd and Node name the class alike,
+ * but only the Workers types declare it as a global type, so it's named from the function that
+ * makes it, and the library checks under either (test/tsconfig.json).
+ */
+type ClaimsKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>;
+
+/** One ring's public keys, by kid. */
+type ClaimsRingKeys = ReadonlyMap<string, ClaimsKey>;
+
+/**
+ * Every public key a verifier holds: auth's principal ring (PRINCIPAL_PUBLIC_KEYS) and each
+ * issuer's service ring (SERVICE_PUBLIC_KEYS).
+ */
+interface ClaimsIssuerKeys {
+  readonly principal: ClaimsRingKeys;
+  readonly service: ReadonlyMap<IssuerName, ClaimsRingKeys>;
+}
+
+/** What opening a claim takes: the keys, the Worker it's presented at, and the time. */
+interface ClaimsOpenParams {
+  readonly keys: ClaimsIssuerKeys;
+  /** The callee Worker's own role. */
+  readonly self: IssuerName;
+  /** ms since the epoch. */
+  readonly now: number;
+}
+
+/** What getAuthClaims takes: as opening, with the clock read at the call when `now` is undefined. */
+interface ClaimsAuthParams {
+  readonly keys: ClaimsIssuerKeys;
+  readonly self: IssuerName;
+  readonly now?: number | undefined;
+}
+
+/**
+ * What a route that takes service claims accepts: from which issuers, for which purpose. Each
+ * Worker's exported route table declares it beside the route's subrequest bound (route-table.ts),
+ * and the handler passes the same value to requireService.
+ */
+interface ClaimsAccept {
+  readonly iss: readonly IssuerName[];
+  readonly purpose: string;
+}
+
+/** A seal's signing input, formatted: the encoded payload, and the bytes the signature covers. */
+interface ClaimsSigningInput {
+  /** `v2.<b64url(payload)>`. */
+  readonly encoded: string;
+  readonly bytes: Uint8Array;
+}
+
+// ---- Format ----
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+/** JSON with each object's keys sorted: one byte string per value, whoever built the object. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value))
+    return "[" + value.map((item) => canonicalJson(item)).join(",") + "]";
+  if (typeof value === "object" && value !== null) {
+    const entries: [string, unknown][] = Object.entries(value);
+    return (
+      "{" +
+      entries
+        .filter(([, item]) => item !== undefined)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([key, item]) => JSON.stringify(key) + ":" + canonicalJson(item))
+        .join(",") +
+      "}"
+    );
+  }
+  return JSON.stringify(value);
+}
+
+/** What a seal of `payload` signs: format only, no key. */
+function sealSigningInput(payload: ClaimsSealPayload): ClaimsSigningInput {
+  const encoded = SEAL_PREFIX + b64url(encoder.encode(canonicalJson(payload)));
+  return { encoded, bytes: encoder.encode(encoded) };
+}
+
+/** The seal: the encoded payload and its signature. Format only. */
+function formatSeal(encoded: string, signature: Uint8Array): string {
+  return encoded + "." + b64url(signature);
+}
+
+/** The row of KIND_KEYS a kind falls under. */
+function kindRow(kind: (ClaimsSub | Claims)["kind"]): ClaimsKindRow {
+  switch (kind) {
+    case "user":
+    case "agent":
+    case "connector":
+      return "principal";
+    case "job":
+    case "runner":
+    case "packs":
+    case "service":
+      return kind;
+  }
+}
+
+/** Who may sign claims of `kind`: its ring, issuers and lifetime (KIND_KEYS). */
+function keysOf(kind: (ClaimsSub | Claims)["kind"]): ClaimsKindKeys {
+  return KIND_KEYS[kindRow(kind)];
+}
+
+/** Whether `iss`, signing with its `ring`, may state claims of `kind` (KIND_KEYS). */
+function mayState(
+  iss: IssuerName,
+  ring: ClaimsRing,
+  kind: (ClaimsSub | Claims)["kind"],
+): boolean {
+  const row = keysOf(kind);
+  return row.ring === ring && row.iss.includes(iss);
+}
+
+/** How long claims of `kind` may live, ms. */
+function lifetimeOf(kind: (ClaimsSub | Claims)["kind"]): number {
+  return keysOf(kind).lifetime;
+}
+
+function isIssuerName(value: unknown): value is IssuerName {
+  return ISSUER_NAMES.some((name) => name === value);
+}
+
+// ---- Parsing ----
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Whether `value` has no key outside `keys`: a claim's shape is fixed, so an unknown key refuses it. */
+function hasOnly(
+  value: Record<string, unknown>,
+  keys: readonly string[],
+): boolean {
+  return Object.keys(value).every((key) => keys.includes(key));
+}
+
+function isId(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function isIds(value: unknown): value is number[] {
+  return Array.isArray(value) && value.every((item) => isId(item));
+}
+
+function isStrings(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) && value.every((item) => typeof item === "string")
+  );
+}
+
+function isName(value: unknown): value is string {
+  return typeof value === "string" && value !== "";
+}
+
+function isPacksPurpose(value: unknown): value is PacksPurpose {
+  return PACKS_PURPOSES.some((purpose) => purpose === value);
+}
+
+function isAudience(value: unknown): value is IssuerName[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= MAX_SEAL_AUD &&
+    value.every((name) => isIssuerName(name)) &&
+    new Set(value).size === value.length
+  );
+}
+
+function parseScopes(
+  value: unknown,
+): Record<string, "read" | "write"> | undefined {
+  if (!isRecord(value)) return undefined;
+  const scopes: Record<string, "read" | "write"> = {};
+  for (const [name, level] of Object.entries(value)) {
+    if (!TOKEN_SCOPES.includes(name)) return undefined;
+    if (level !== "read" && level !== "write") return undefined;
+    scopes[name] = level;
+  }
+  return scopes;
+}
+
+/** A narrowing list: null (none) or at most `cap` strings; undefined for anything else, absent included. */
+function parseNarrowing(
+  value: unknown,
+  cap: number,
+): string[] | null | undefined {
+  if (value === null) return null;
+  return isStrings(value) && value.length <= cap ? value : undefined;
+}
+
+/** The keys of each wire shape: a claim with any other is refused. */
+const TOKEN_KEYS = ["id", "scopes", "repos", "refs", "paths"] as const;
+const PRINCIPAL_KEYS = [
+  "kind",
+  "id",
+  "login",
+  "owner",
+  "chain",
+  "token",
+  "session",
+] as const;
+const JOB_KEYS = ["kind", "repoId", "run", "job", "attempt", "perms"] as const;
+const RUNNER_KEYS = ["kind", "runner", "owner", "queues"] as const;
+const PACKS_KEYS = [
+  "kind",
+  "purpose",
+  "for",
+  "repo",
+  "write",
+  "digest",
+] as const;
+const SERVICE_ACTING_KEYS = ["on", "anonymous", "for"] as const;
+const SERVICE_KEYS = ["kind", "purpose", ...SERVICE_ACTING_KEYS] as const;
+const PAYLOAD_KEYS = ["v", "iss", "kid", "sub", "aud", "exp", "rid"] as const;
+
+/** A token's limits, every field present: one missing is a seal that doesn't open, not a wider token. */
+function parseToken(value: unknown): ClaimsToken | undefined {
+  if (!isRecord(value) || !hasOnly(value, TOKEN_KEYS) || !isName(value.id))
+    return undefined;
+  const scopes = parseScopes(value.scopes);
+  const repos =
+    value.repos === "all" ||
+    (isIds(value.repos) && value.repos.length <= MAX_TOKEN_REPOS)
+      ? value.repos
+      : undefined;
+  const refs = parseNarrowing(value.refs, MAX_TOKEN_REFS);
+  const paths = parseNarrowing(value.paths, MAX_TOKEN_PATHS);
+  if (
+    scopes === undefined ||
+    repos === undefined ||
+    refs === undefined ||
+    paths === undefined
+  )
+    return undefined;
+  return { id: value.id, scopes, repos, refs, paths };
+}
+
+function parsePrincipal(
+  value: Record<string, unknown>,
+  kind: ClaimsPrincipalKind,
+): ClaimsPrincipal | undefined {
+  const token = value.token === null ? null : parseToken(value.token);
+  if (
+    !hasOnly(value, PRINCIPAL_KEYS) ||
+    !isId(value.id) ||
+    !isName(value.login) ||
+    !(value.owner === null || isId(value.owner)) ||
+    !isIds(value.chain) ||
+    value.chain.length > MAX_CLAIMS_CHAIN ||
+    token === undefined ||
+    !(value.session === null || isName(value.session))
+  )
+    return undefined;
+  return {
+    kind,
+    id: value.id,
+    login: value.login,
+    owner: value.owner,
+    chain: value.chain,
+    token,
+    session: value.session,
+  };
+}
+
+function parseJob(value: Record<string, unknown>): ClaimsJob | undefined {
+  if (
+    !hasOnly(value, JOB_KEYS) ||
+    !isId(value.repoId) ||
+    !isId(value.run) ||
+    !isId(value.job) ||
+    !isId(value.attempt) ||
+    !isRecord(value.perms)
+  )
+    return undefined;
+  return {
+    kind: "job",
+    repoId: value.repoId,
+    run: value.run,
+    job: value.job,
+    attempt: value.attempt,
+    perms: capPerms(value.perms),
+  };
+}
+
+function parseRunner(value: Record<string, unknown>): ClaimsRunner | undefined {
+  if (
+    !hasOnly(value, RUNNER_KEYS) ||
+    !isName(value.runner) ||
+    !isId(value.owner) ||
+    !isStrings(value.queues) ||
+    value.queues.length > MAX_CLAIMS_QUEUES
+  )
+    return undefined;
+  return {
+    kind: "runner",
+    runner: value.runner,
+    owner: value.owner,
+    queues: value.queues,
+  };
+}
+
+function parsePacks(value: Record<string, unknown>): ClaimsPacks | undefined {
+  if (
+    !hasOnly(value, PACKS_KEYS) ||
+    !isPacksPurpose(value.purpose) ||
+    !(value.for === null || isId(value.for)) ||
+    !isName(value.repo) ||
+    utf8Length(value.repo) > MAX_PACKS_KEY_BYTES ||
+    !(
+      value.write === null ||
+      (isName(value.write) && utf8Length(value.write) <= MAX_PACKS_KEY_BYTES)
+    ) ||
+    typeof value.digest !== "string" ||
+    !PACKS_DIGEST.test(value.digest)
+  )
+    return undefined;
+  return {
+    kind: "packs",
+    purpose: value.purpose,
+    for: value.for,
+    repo: value.repo,
+    write: value.write,
+    digest: value.digest,
+  };
+}
+
+/** A service claim as signed: its purpose and exactly one of `on`, `anonymous` or `for`. */
+function parseService(
+  value: Record<string, unknown>,
+): ClaimsServiceSub | undefined {
+  const { purpose } = value;
+  if (
+    !hasOnly(value, SERVICE_KEYS) ||
+    typeof purpose !== "string" ||
+    !CLAIMS_PURPOSE.test(purpose) ||
+    SERVICE_ACTING_KEYS.filter((key) => key in value).length !== 1
+  )
+    return undefined;
+  if (
+    typeof value.on === "string" &&
+    isSeal(value.on) &&
+    value.on.length <= MAX_PRINCIPAL_SEAL_BYTES
+  )
+    return { kind: "service", purpose, on: value.on };
+  if (value.anonymous === true)
+    return { kind: "service", purpose, anonymous: true };
+  if (isId(value.for)) return { kind: "service", purpose, for: value.for };
+  return undefined;
+}
+
+/** A signed payload's sub, if it has a kind's shape. */
+function parseSub(value: unknown): ClaimsSub | undefined {
+  if (!isRecord(value)) return undefined;
+  switch (value.kind) {
+    case "user":
+    case "agent":
+    case "connector":
+      return parsePrincipal(value, value.kind);
+    case "job":
+      return parseJob(value);
+    case "runner":
+      return parseRunner(value);
+    case "packs":
+      return parsePacks(value);
+    case "service":
+      return parseService(value);
+    default:
+      return undefined;
+  }
+}
+
+/** A verified payload as a seal's, if it is one (its `v`, `iss` and `kid` already checked). */
+function parsePayload(
+  value: Record<string, unknown>,
+  iss: IssuerName,
+  kid: string,
+): ClaimsSealPayload | undefined {
+  if (
+    !hasOnly(value, PAYLOAD_KEYS) ||
+    typeof value.exp !== "number" ||
+    !Number.isSafeInteger(value.exp) ||
+    typeof value.rid !== "string" ||
+    !isAudience(value.aud)
+  )
+    return undefined;
+  const sub = parseSub(value.sub);
+  if (sub === undefined) return undefined;
+  if (sub.kind === "packs" && canonicalJson(value.aud) !== '["engine"]')
+    return undefined;
+  return {
+    v: SEAL_VERSION,
+    iss,
+    kid,
+    sub,
+    aud: value.aud,
+    exp: value.exp,
+    rid: value.rid,
+  };
+}
+
+// ---- Opening ----
+
+/** A refused claim: 401 with `type` saying why, so the caller's log does. */
+function refused(type: string, message: string): HttpError {
+  return new HttpError({ status: 401, type, message });
+}
+
+/** Whether `token` is a seal of any version rather than a raw token (SEAL_PREFIX). */
+function isSeal(token: string): boolean {
+  return ANY_SEAL_PREFIX.test(token);
+}
+
+/** A seal taken apart, nothing in it trusted yet. */
+interface ClaimsUnverified {
+  /** The payload's base64url, as signed. */
+  readonly encoded: string;
+  readonly signature: Uint8Array<ArrayBuffer>;
+  readonly payload: Record<string, unknown>;
+}
+
+/** `token`'s payload, decoded but not verified: what picks the key, and nothing else. */
+function readUnverified(token: string): ClaimsUnverified {
+  if (!isSeal(token)) throw refused("claims-invalid", "The token isn't a seal");
+  if (!token.startsWith(SEAL_PREFIX))
+    throw refused(
+      "claims-version",
+      "The seal's version isn't " + String(SEAL_VERSION),
+    );
+  const parts = token.split(".");
+  const encoded = parts[1] ?? "";
+  const body = parts.length === 3 ? unb64url(encoded) : undefined;
+  const signature = parts.length === 3 ? unb64url(parts[2] ?? "") : undefined;
+  if (
+    body === undefined ||
+    signature === undefined ||
+    signature.length !== SIGNATURE_BYTES
+  )
+    throw refused("claims-invalid", "The seal isn't one");
+  let payload: unknown;
+  try {
+    payload = JSON.parse(decoder.decode(body));
+  } catch {
+    throw refused("claims-invalid", "The seal's payload isn't JSON");
+  }
+  if (!isRecord(payload))
+    throw refused("claims-invalid", "The seal's payload isn't one");
+  if (payload.v !== SEAL_VERSION)
+    throw refused(
+      "claims-version",
+      "The seal's version isn't " + String(SEAL_VERSION),
+    );
+  return { encoded, signature, payload };
+}
+
+/** The kind a payload's sub names, before anything is verified: it picks the ring. */
+function unverifiedKind(
+  payload: Record<string, unknown>,
+): (ClaimsSub | Claims)["kind"] | undefined {
+  const sub = payload.sub;
+  if (!isRecord(sub)) return undefined;
+  switch (sub.kind) {
+    case "user":
+    case "agent":
+    case "connector":
+    case "job":
+    case "runner":
+    case "packs":
+    case "service":
+      return sub.kind;
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * `token` verified: its signature against the key its kind's ring and its `iss` and `kid` name,
+ * its shape, lifetime, expiry and audience; a service claim's `on` not yet opened. `ring` limits
+ * the kinds taken to one ring's (an inner seal must be the principal ring's).
+ */
+async function verifySeal(
+  token: string,
+  params: ClaimsOpenParams,
+  ring: ClaimsRing | undefined,
+): Promise<ClaimsSealPayload> {
+  const { encoded, signature, payload } = readUnverified(token);
+  const { iss, kid } = payload;
+  const kind = unverifiedKind(payload);
+  if (kind === undefined)
+    throw refused("claims-invalid", "The seal's claims have no kind");
+  const row = keysOf(kind);
+  if (!isIssuerName(iss) || typeof kid !== "string")
+    throw refused("claims-issuer", "The seal names no issuer or key");
+  // Which ring and issuer may state this kind decides which key is looked for: a principal is
+  // never checked against a service ring, so one signed with any service key fails here or at the
+  // signature, whatever its kid.
+  if ((ring !== undefined && row.ring !== ring) || !row.iss.includes(iss))
+    throw refused("claims-issuer", iss + " may not state " + kind + " claims");
+  const key =
+    row.ring === "principal"
+      ? params.keys.principal.get(kid)
+      : params.keys.service.get(iss)?.get(kid);
+  if (key === undefined)
+    throw refused(
+      "claims-issuer",
+      "The seal's key isn't one this Worker lists for " + iss,
+    );
+  if (
+    !(await crypto.subtle.verify(
+      "Ed25519",
+      key,
+      signature,
+      encoder.encode(SEAL_PREFIX + encoded),
+    ))
+  )
+    throw refused("claims-invalid", "The seal's signature doesn't verify");
+  const opened = parsePayload(payload, iss, kid);
+  if (opened === undefined)
+    throw refused("claims-invalid", "The seal's payload isn't one");
+  if (params.now > opened.exp + CLAIMS_SKEW_MS)
+    throw refused("claims-expired", "The seal has expired");
+  if (opened.exp - lifetimeOf(kind) > params.now + CLAIMS_SKEW_MS)
+    throw refused("claims-invalid", "The seal lives longer than its kind may");
+  if (!opened.aud.includes(params.self))
+    throw refused(
+      "claims-audience",
+      "The seal isn't addressed to " + params.self,
+    );
+  return opened;
+}
+
+/** The principal ring's claims, if `sub` is one (verifySeal's `ring` already held it so). */
+function sealedOf(sub: ClaimsSub): ClaimsSealed {
+  switch (sub.kind) {
+    case "user":
+    case "agent":
+    case "connector":
+    case "runner":
+      return sub;
+    default:
+      throw refused("claims-issuer", "A service claim's seal isn't auth's");
+  }
+}
+
+/**
+ * `token` opened against `keys` at the Worker `self` at `now`: its issuer and claims, or an
+ * HttpError 401 thrown, its `type` saying why:
+ * - `claims-version`: a seal of another version (its prefix, or its payload's `v`);
+ * - `claims-invalid`: not a seal, malformed, a key outside its kind's shape (an authority field on a
+ *   principal, two of a service claim's `on`, `anonymous` and `for`), a signature that doesn't
+ *   verify, or an `exp` further ahead than its kind's lifetime;
+ * - `claims-issuer`: a kind its issuer or ring may not state (KIND_KEYS), or a key this Worker
+ *   doesn't list;
+ * - `claims-expired`: past its `exp` and the skew;
+ * - `claims-audience`: not addressed to `self`.
+ * A service claim's `on` is opened the same way against the principal ring, so it too must be
+ * unexpired and addressed to `self`, and its refusal is the claim's. It assumes nothing of where
+ * the token came from: a header (getAuthClaims) or a JSON body (a pack grant), whose route bounds
+ * its size. Pure: no calls and no state, so what interleaves at its crypto awaits can't change its
+ * answer.
+ */
+async function openClaims(
+  token: string,
+  params: ClaimsOpenParams,
+): Promise<ClaimsOpened> {
+  const opened = await verifySeal(token, params, undefined);
+  const { iss, sub } = opened;
+  if (sub.kind !== "service") return { iss, claims: sub };
+  const base = { kind: "service", purpose: sub.purpose } as const;
+  if ("on" in sub) {
+    const inner = await verifySeal(sub.on, params, "principal");
+    return {
+      iss,
+      claims: {
+        ...base,
+        acting: { kind: "on", claims: sealedOf(inner.sub), seal: sub.on },
+      },
+    };
+  }
+  if ("anonymous" in sub)
+    return { iss, claims: { ...base, acting: { kind: "anonymous" } } };
+  return { iss, claims: { ...base, acting: { kind: "for", id: sub.for } } };
+}
+
+/**
+ * The claims of `request`, for the Worker `params.self`. No Authorization: undefined, a caller with
+ * no claims (a route that takes none, or one that refuses with requireService). A Bearer seal: its
+ * issuer and claims, or an HttpError 401 (openClaims; one over MAX_SEAL_BYTES is `claims-invalid`,
+ * unopened). Anything else, a raw token or another scheme: HttpError 401 `raw-token`, since only
+ * auth reads raw tokens, and an edge reading one as no claims would turn a forgotten seal into a
+ * signed-out read.
+ */
+async function getAuthClaims(
+  request: Request,
+  params: ClaimsAuthParams,
+): Promise<ClaimsOpened | undefined> {
+  const header = request.headers.get("Authorization");
+  if (header === null) return undefined;
+  const token = /^Bearer (.+)$/i.exec(header)?.[1]?.trim() ?? "";
+  if (!isSeal(token))
+    throw refused(
+      "raw-token",
+      "This edge takes a seal, never a raw token (auth verifies those)",
+    );
+  if (token.length > MAX_SEAL_BYTES)
+    throw refused("claims-invalid", "The seal is over its size");
+  return await openClaims(token, {
+    keys: params.keys,
+    self: params.self,
+    now: params.now ?? Date.now(),
+  });
+}
+
+/**
+ * `opened`'s service claims, if an issuer in `accept.iss` stated them for `accept.purpose`. No
+ * claims at all: HttpError 401 `claims-missing`. Other claims, issuer or purpose: 403
+ * `service-refused`. The endpoint still checks who the claim acts for against its own rows.
+ */
+function requireService(
+  opened: ClaimsOpened | undefined,
+  accept: ClaimsAccept,
+): ClaimsService {
+  if (opened === undefined)
+    throw refused("claims-missing", "This endpoint takes service claims");
+  const { claims } = opened;
+  if (
+    claims.kind !== "service" ||
+    !accept.iss.includes(opened.iss) ||
+    claims.purpose !== accept.purpose
+  )
+    throw new HttpError({
+      status: 403,
+      type: "service-refused",
+      message:
+        "This endpoint takes service claims for " +
+        accept.purpose +
+        " from " +
+        accept.iss.join(", "),
+    });
+  return claims;
+}
+
+/**
+ * A seal's `exp`, read without verifying it: for a front caching the seal auth just answered with
+ * (claims-cache.ts), which trusts auth's answer and verifies nothing. Undefined for a token that
+ * isn't a v2 seal.
+ */
+function sealExpiry(token: string): number | undefined {
+  try {
+    const { payload } = readUnverified(token);
+    return typeof payload.exp === "number" && Number.isSafeInteger(payload.exp)
+      ? payload.exp
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// ---- Keys ----
+
+/** A configuration that can't be read: every call fails closed with a 500 that names it. */
+function badConfig(message: string): HttpError {
+  return new HttpError({ status: 500, type: "claims-config", message });
+}
+
+/** A public JWK's x, if it is an Ed25519 one (`{kty: "OKP", crv: "Ed25519", x}`). */
+function publicX(jwk: unknown): string | undefined {
+  return isRecord(jwk) &&
+    jwk.kty === "OKP" &&
+    jwk.crv === "Ed25519" &&
+    isName(jwk.x) &&
+    jwk.d === undefined
+    ? jwk.x
+    : undefined;
+}
+
+/** One ring's public keys from `{kid: publicJwk}`, `name` saying where in config it is. */
+async function importPublicRing(
+  name: string,
+  ring: unknown,
+): Promise<ClaimsRingKeys> {
+  if (!isRecord(ring)) throw badConfig(name + " isn't an object of kids");
+  const keys = new Map<string, ClaimsKey>();
+  for (const [kid, jwk] of Object.entries(ring)) {
+    const x = publicX(jwk);
+    if (!CLAIMS_KID.test(kid) || x === undefined)
+      throw badConfig(name + "." + kid + " isn't an Ed25519 public JWK");
+    keys.set(
+      kid,
+      await crypto.subtle.importKey(
+        "jwk",
+        { kty: "OKP", crv: "Ed25519", x },
+        { name: "Ed25519" },
+        false,
+        ["verify"],
+      ),
+    );
+  }
+  return keys;
+}
+
+function parseConfig(name: string, json: string): unknown {
+  try {
+    return JSON.parse(json);
+  } catch {
+    throw badConfig(name + " isn't JSON");
+  }
+}
+
+const imported = new Map<string, Promise<ClaimsIssuerKeys>>();
+
+/**
+ * Every public key a verifier holds, from its two vars (secrets.md): `principal`, the
+ * PRINCIPAL_PUBLIC_KEYS var, `{kid: publicJwk}`; `service`, the SERVICE_PUBLIC_KEYS var, `{issuer:
+ * {kid: publicJwk}}`, keyed by role. publicJwk is `{kty: "OKP", crv: "Ed25519", x}`; a private one
+ * (with `d`) is refused, since a var is readable. An issuer not listed verifies nothing. Cached per
+ * pair of strings, set before the first await so concurrent first calls share one import; a failure
+ * (HttpError 500 `claims-config`) isn't kept.
+ */
+function importIssuerKeys(
+  principal: string,
+  service: string,
+): Promise<ClaimsIssuerKeys> {
+  const cacheKey = JSON.stringify([principal, service]);
+  const cached = imported.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const promise = (async () => {
+    const principalRing = await importPublicRing(
+      "PRINCIPAL_PUBLIC_KEYS",
+      parseConfig("PRINCIPAL_PUBLIC_KEYS", principal),
+    );
+    const services = parseConfig("SERVICE_PUBLIC_KEYS", service);
+    if (!isRecord(services))
+      throw badConfig("SERVICE_PUBLIC_KEYS isn't an object of issuers");
+    const serviceRings = new Map<IssuerName, ClaimsRingKeys>();
+    for (const [iss, ring] of Object.entries(services)) {
+      if (!isIssuerName(iss))
+        throw badConfig("SERVICE_PUBLIC_KEYS names no issuer " + iss);
+      serviceRings.set(
+        iss,
+        await importPublicRing("SERVICE_PUBLIC_KEYS." + iss, ring),
+      );
+    }
+    return { principal: principalRing, service: serviceRings };
+  })();
+  imported.set(cacheKey, promise);
+  void promise.catch(() => imported.delete(cacheKey));
+  return promise;
+}
+
+export type {
+  Claims,
+  ClaimsAccept as Accept,
+  ClaimsActing as Acting,
+  ClaimsAuthParams as AuthParams,
+  ClaimsIssuerKeys as IssuerKeys,
+  ClaimsJob as Job,
+  ClaimsKey as Key,
+  ClaimsKindKeys as KindKeys,
+  ClaimsKindRow as KindRow,
+  ClaimsOpened as OpenedClaims,
+  ClaimsOpenParams as OpenParams,
+  ClaimsPacks as Packs,
+  ClaimsPrincipal as Principal,
+  ClaimsPrincipalKind as PrincipalKind,
+  ClaimsRing as Ring,
+  ClaimsRingKeys as RingKeys,
+  ClaimsRunner as Runner,
+  ClaimsSealed as Sealed,
+  ClaimsSealPayload as SealPayload,
+  ClaimsService as Service,
+  ClaimsServiceAnonymousSub as ServiceAnonymousSub,
+  ClaimsServiceForSub as ServiceForSub,
+  ClaimsServiceOnSub as ServiceOnSub,
+  ClaimsServiceSub as ServiceSub,
+  ClaimsSigningInput as SigningInput,
+  ClaimsSub as Sub,
+  ClaimsToken as Token,
+  IssuerName,
+  JobPerm,
+  JobPerms,
+  PacksPurpose,
+};
+export {
+  CLAIMS_KID,
+  CLAIMS_MS,
+  CLAIMS_PURPOSE,
+  CLAIMS_SKEW_MS,
+  ISSUER_NAMES,
+  JOB_PERMISSIONS,
+  KIND_KEYS,
+  MAX_CLAIMS_CHAIN,
+  MAX_CLAIMS_KID,
+  MAX_CLAIMS_NAME,
+  MAX_CLAIMS_PURPOSE,
+  MAX_CLAIMS_QUEUES,
+  MAX_GRANT_PATHS,
+  MAX_GRANT_REFS,
+  MAX_GRANT_REPOS,
+  MAX_JOB_CLAIMS_MS,
+  MAX_LOGIN,
+  MAX_NORMALIZED_PATTERN,
+  MAX_PACKS_CLAIMS_MS,
+  MAX_PACKS_KEY_BYTES,
+  MAX_PATH,
+  MAX_PATTERN,
+  MAX_PRINCIPAL_SEAL_BYTES,
+  MAX_SEAL_AUD,
+  MAX_SEAL_BYTES,
+  MAX_TOKEN_PATH_BYTES,
+  MAX_TOKEN_PATHS,
+  MAX_TOKEN_REF_BYTES,
+  MAX_TOKEN_REFS,
+  MAX_TOKEN_REPOS,
+  PACKS_AUD,
+  PACKS_DIGEST,
+  PACKS_PURPOSES,
+  PATTERN_SHORT_PREFIX,
+  PRINCIPAL_KEYS as PRINCIPAL_CLAIM_KEYS,
+  SEAL_PREFIX,
+  SEAL_VERSION,
+  TOKEN_PERMISSIONS,
+  TOKEN_SCOPES,
+  canonicalJson,
+  capPerms,
+  formatSeal,
+  getAuthClaims,
+  importIssuerKeys,
+  isIssuerName,
+  isSeal,
+  lifetimeOf,
+  mayState,
+  openClaims,
+  requireService,
+  sealExpiry,
+  sealSigningInput,
+};

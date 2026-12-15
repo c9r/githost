@@ -1,0 +1,251 @@
+// The session aspect's typed client (backend-client).
+// One function per route in routes.ts, each one subrequest. The caller passes the credential the
+// route accepts as `access.token`: a seal it minted, or a raw credential on the exchange routes.
+
+import * as Client from "../client.ts";
+import { query, segment } from "../client.ts";
+import type * as Account from "../account/account.ts";
+import type * as Session from "./session.ts";
+
+/** `POST /session`: start the agent's session. */
+async function startSession(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Session.StartBody,
+): Promise<Session.View> {
+  const response = await Client.callAccount(access, ref, "POST", "/session", {
+    json: body,
+  });
+  return response.json<Session.View>();
+}
+
+/** `DELETE /session`: stop it; answers once its home Tenant has the new grant version. */
+async function stopSession(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<void> {
+  await Client.callAccount(access, ref, "DELETE", "/session", null);
+}
+
+/** `PUT /session/goal`: set or clear its goal. */
+async function setSessionGoal(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Session.GoalBody,
+): Promise<Session.View> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "PUT",
+    "/session/goal",
+    { json: body },
+  );
+  return response.json<Session.View>();
+}
+
+/** `PUT /session/role`: set or clear its guide. */
+async function setSessionRole(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Session.RoleBody,
+): Promise<Session.View> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "PUT",
+    "/session/role",
+    { json: body },
+  );
+  return response.json<Session.View>();
+}
+
+/** `POST /session/wake`: wake its asleep session now. */
+async function wakeSession(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/session/wake", null);
+}
+
+/** `POST /session/undo`: undo a start whose enqueue failed (auth `session`). */
+async function undoSessionStart(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Session.UndoBody,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/session/undo", {
+    json: body,
+  });
+}
+
+/** `GET /session`: the agent's current session. */
+async function getSession(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Session.View> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/session",
+    null,
+  );
+  return response.json<Session.View>();
+}
+
+/** `GET /session/list`: a page of the agent's sessions, newest first. */
+async function listSessions(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  q: { readonly before: number | null; readonly limit: number | null },
+): Promise<Session.List> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/session/list" + query(q),
+    null,
+  );
+  return response.json<Session.List>();
+}
+
+/** `GET /session/token`: the live session's token, for its runner. */
+async function getSessionToken(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  q: { readonly session: string },
+): Promise<Session.Token> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/session/token" + query(q),
+    null,
+  );
+  return response.json<Session.Token>();
+}
+
+/** `POST /session/moved`: a runner moved the session (auth `runner-queue/moved`). */
+async function sessionMoved(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Session.MovedBody,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/session/moved", {
+    json: body,
+  });
+}
+
+/** `POST /session/wake-check`: whether these authors may wake the agent (auth `inbox/wake`). */
+async function wakeCheck(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Session.WakeCheckBody,
+): Promise<Session.WakeCheck> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/session/wake-check",
+    { json: body },
+  );
+  return response.json<Session.WakeCheck>();
+}
+
+/** `POST /session/heard`: the agent took its inbox (auth `inbox/wake`). */
+async function sessionHeard(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Session.HeardBody,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/session/heard", {
+    json: body,
+  });
+}
+
+/** `POST /session/usage`: the agent reports its turns' usage. */
+async function reportUsage(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Session.UsageBody,
+): Promise<Session.UsageRecorded> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/session/usage",
+    { json: body },
+  );
+  return response.json<Session.UsageRecorded>();
+}
+
+/** `GET /transcripts/:session`: a page of a session's transcript. */
+async function getTranscript(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  session: string,
+  q: { readonly from: number },
+): Promise<Session.TranscriptPage> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/transcripts/" + segment(session) + query(q),
+    null,
+  );
+  return response.json<Session.TranscriptPage>();
+}
+
+/** `PUT /transcripts/:session`: where a transcript part starts (its runner). */
+async function checkTranscript(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  session: string,
+  body: Session.TranscriptCheckBody,
+): Promise<Session.TranscriptCheck> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "PUT",
+    "/transcripts/" + segment(session),
+    { json: body },
+  );
+  return response.json<Session.TranscriptCheck>();
+}
+
+/** `POST /transcripts/:session`: append a transcript part, its bytes the body (its runner). */
+async function appendTranscript(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  session: string,
+  bytes: Uint8Array,
+  q: { readonly start: number; readonly final: boolean },
+): Promise<Session.TranscriptAppended> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/transcripts/" + segment(session) + query(q),
+    { bytes },
+  );
+  return response.json<Session.TranscriptAppended>();
+}
+
+export {
+  startSession,
+  stopSession,
+  setSessionGoal,
+  setSessionRole,
+  wakeSession,
+  undoSessionStart,
+  getSession,
+  listSessions,
+  getSessionToken,
+  sessionMoved,
+  wakeCheck,
+  sessionHeard,
+  reportUsage,
+  getTranscript,
+  checkTranscript,
+  appendTranscript,
+};

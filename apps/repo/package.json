@@ -2,13 +2,26 @@
   "name": "@githost/repo",
   "private": true,
   "type": "module",
+  "exports": {
+    "./inbox": "./src/inbox/index.ts",
+    "./packs": "./src/packs/packs.ts",
+    "./reads": "./src/reads/index.ts",
+    "./runner-queue": "./src/runner-queue/index.ts",
+    "./tenant": "./src/tenant/index.ts"
+  },
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "devDependencies": {
+    "@cloudflare/vitest-plugin": "catalog:",
     "@cloudflare/workers-types": "catalog:",
     "cf": "catalog:",
     "typescript": "catalog:",
+    "vitest": "catalog:",
     "wrangler": "catalog:"
+  },
+  "dependencies": {
+    "@githost/engine": "workspace:*"
   }
 }

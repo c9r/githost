@@ -1,0 +1,933 @@
+// Every route the auth Worker serves: its Account Domain's and its service scope's. Each row says
+// what the route accepts and how many subrequests it makes at most: a fixed number, never one that
+// grows with anything (the charter). worker-config.md's `limits.subrequests` is taken from this
+// table, and each route's bound test reads it, so the two can't drift apart.
+//
+// Claims (design/account.md, "Routes"): a principal seal minted by auth; service claims from a named
+// issuer for a purpose; runner claims; a raw credential (the exchange routes only); or anonymous.
+
+/** The Workers that hold a signing key (design/lib.md). */
+type AuthIssuer = "auth" | "repo" | "api" | "mcp" | "web" | "git" | "engine";
+
+/** What a route accepts. A route lists every caller it serves; anything else is refused. */
+type AuthAccepts =
+  | { readonly kind: "anonymous" }
+  | { readonly kind: "principal" }
+  | { readonly kind: "raw" }
+  | { readonly kind: "runner" }
+  | {
+      readonly kind: "service";
+      readonly iss: readonly AuthIssuer[];
+      readonly purpose: string;
+    };
+
+type AuthMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+interface AuthRoute {
+  /** The aspect that serves it. */
+  readonly aspect: string;
+  readonly method: AuthMethod;
+  /** The path within the Account object, or the Worker's for a service route; `:name` is a segment parameter. */
+  readonly path: string;
+  readonly accepts: readonly AuthAccepts[];
+  /** Subrequests the route makes at most: outgoing fetches, DO calls, D1, R2 and Queue sends. */
+  readonly subrequests: number;
+  readonly summary: string;
+}
+
+const anonymous: AuthAccepts = { kind: "anonymous" };
+const principal: AuthAccepts = { kind: "principal" };
+const raw: AuthAccepts = { kind: "raw" };
+const runner: AuthAccepts = { kind: "runner" };
+const service = (iss: readonly AuthIssuer[], purpose: string): AuthAccepts => ({
+  kind: "service",
+  iss,
+  purpose,
+});
+
+/** The fronts: the Workers that turn an outside request into calls. */
+const FRONTS: readonly AuthIssuer[] = ["api", "mcp", "web", "git"];
+
+/** The Account Domain's routes. */
+const ACCOUNT_ROUTES: readonly AuthRoute[] = [
+  {
+    aspect: "account",
+    method: "POST",
+    path: "/",
+    accepts: [service(["auth"], "create")],
+    subrequests: 2,
+    summary:
+      "Construct the account (auth's create, after the directory claim). External resources go first: the Tenant's POST / (people and organizations; an agent's home is its owner's Tenant), then its Inbox's POST /, both S(auth, \"construct\").",
+  },
+  {
+    aspect: "account",
+    method: "GET",
+    path: "/",
+    accepts: [anonymous, principal, service(FRONTS, "profile")],
+    subrequests: 0,
+    summary:
+      "The profile: everything to the account itself, its person owner or an administrator; the public view to anyone else.",
+  },
+  {
+    aspect: "account",
+    method: "PATCH",
+    path: "/",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Change the profile (the account itself). Its `account/profile` fact goes to the Tenant.",
+  },
+  {
+    aspect: "account",
+    method: "PUT",
+    path: "/site-admin",
+    accepts: [principal, service(["auth"], "site-admin")],
+    subrequests: 1,
+    summary:
+      "Make or unmake a site administrator: an administrator's grant, or auth's first-administrator claim. The row first, then signin.admins (D1).",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
+    path: "/verify",
+    accepts: [raw],
+    subrequests: 0,
+    summary:
+      "A raw token (the bearer) to a principal seal for `aud`, charging the request's meter.",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
+    path: "/sessions",
+    accepts: [raw],
+    subrequests: 0,
+    summary: "Sign in with a full personal token: a web session.",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
+    path: "/sessions/oidc",
+    accepts: [service(["auth"], "sign-in")],
+    subrequests: 0,
+    summary:
+      "A web session for an account auth's sign-in resolved (GitHub, Google, OIDC).",
+  },
+  {
+    aspect: "credential",
+    method: "DELETE",
+    path: "/sessions/current",
+    accepts: [raw],
+    subrequests: 0,
+    summary: "Sign out: the session's own token ends it.",
+  },
+  {
+    aspect: "credential",
+    method: "GET",
+    path: "/tokens",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "The account's live tokens: the account itself, its person owner or an administrator.",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
+    path: "/tokens",
+    accepts: [principal, service(["auth"], "issue")],
+    subrequests: 0,
+    summary:
+      "Make a token: the account itself, its person owner, an administrator, or auth's own issue (an agent's first token).",
+  },
+  {
+    aspect: "credential",
+    method: "DELETE",
+    path: "/tokens/:tokenId",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Revoke a token. An agent's: its grant version goes up and reaches its home Tenant (1) before this answers.",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
+    path: "/tokens/:tokenId/rotate",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Rotate a token: a new one in its place, shown once, and the old one and every session it opened end. An agent's: its grant version reaches its home Tenant (1) first.",
+  },
+  {
+    aspect: "ratelimit",
+    method: "POST",
+    path: "/rate/late",
+    accepts: [service(FRONTS, "rate")],
+    subrequests: 0,
+    summary:
+      "Charge a request whose cost was known only at its end. `for` must be this account.",
+  },
+  {
+    aspect: "ratelimit",
+    method: "GET",
+    path: "/rate",
+    accepts: [principal],
+    subrequests: 0,
+    summary: "The caps and buckets: an administrator.",
+  },
+  {
+    aspect: "ratelimit",
+    method: "PUT",
+    path: "/rate",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "Set the caps: an administrator any; an agent's person owner core and graphql, up to the defaults.",
+  },
+  {
+    aspect: "agents",
+    method: "GET",
+    path: "/agents/:name",
+    accepts: [principal, service(FRONTS, "resolve")],
+    subrequests: 0,
+    summary:
+      "`owner/name` to the agent's id, at the owner's object. A name that isn't one answers the same 404 as one the caller may not see.",
+  },
+  {
+    aspect: "connector",
+    method: "POST",
+    path: "/connector/codes",
+    accepts: [principal, service(["auth"], "consent")],
+    subrequests: 0,
+    summary:
+      "A signed-in person approves a client: a one-use code bound to the client, its redirect and its PKCE challenge.",
+  },
+  {
+    aspect: "connector",
+    method: "POST",
+    path: "/connector/token",
+    accepts: [raw],
+    subrequests: 0,
+    summary:
+      "A code or refresh token (the bearer) to an access token and a new refresh token.",
+  },
+  {
+    aspect: "connector",
+    method: "GET",
+    path: "/connector/grants",
+    accepts: [principal, service(["auth"], "connections")],
+    subrequests: 0,
+    summary: "The clients this person has authorized.",
+  },
+  {
+    aspect: "connector",
+    method: "DELETE",
+    path: "/connector/grants/:id",
+    accepts: [principal, service(["auth"], "connections")],
+    subrequests: 0,
+    summary: "Revoke a grant and every token it issued.",
+  },
+  {
+    aspect: "tree",
+    method: "POST",
+    path: "/revoke",
+    accepts: [principal, service(["auth"], "cascade")],
+    subrequests: 1,
+    summary:
+      "Revoke this account and the agents it made: an agent's grant version reaches its home Tenant (1) before this answers; the `tree/revoke` saga carries the cascade, one child per run.",
+  },
+  {
+    aspect: "tree",
+    method: "POST",
+    path: "/restore",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, its creator's chain or an administrator.",
+  },
+  {
+    aspect: "tree",
+    method: "POST",
+    path: "/retire",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Retire an agent: its creator, a chain member, its person owner or an administrator; an org owner (whichMembers). The `tree/retire` saga hands its repositories back. Its grant version reaches its home Tenant (1) first.",
+  },
+  {
+    aspect: "tree",
+    method: "PUT",
+    path: "/creator",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Adopt an agent: its owner, or an org owner (whichMembers).",
+  },
+  {
+    aspect: "tree",
+    method: "POST",
+    path: "/tree/children",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 0,
+    summary: "A creator records a child (a saga's step).",
+  },
+  {
+    aspect: "tree",
+    method: "DELETE",
+    path: "/tree/children/:id",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 0,
+    summary: "A creator drops a child (a saga's step).",
+  },
+  {
+    aspect: "agents",
+    method: "GET",
+    path: "/grant",
+    accepts: [principal, service(FRONTS, "agents")],
+    subrequests: 0,
+    summary:
+      "The agent's grant and its version: the agent itself, its chain, its person owner or an administrator.",
+  },
+  {
+    aspect: "agents",
+    method: "PUT",
+    path: "/grant",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Narrow the agent's grant: its creator, a chain member, its person owner or an administrator; an org owner (whichMembers, 1). The new version reaches its home Tenant (1) before this answers.",
+  },
+  {
+    aspect: "agents",
+    method: "POST",
+    path: "/agents",
+    accepts: [principal],
+    subrequests: 4,
+    summary:
+      "Create an owned agent: its POST /, its first token, the creator's child record; and D1's takeIdBlock once per 1,024 agents.",
+  },
+  {
+    aspect: "agents",
+    method: "GET",
+    path: "/agents",
+    accepts: [principal, service(FRONTS, "agents")],
+    subrequests: 1,
+    summary:
+      "A page of the owner's agents with their session, usage and budget; for an org, whichMembers marks creators who left.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/runners",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Register a runner: the person itself, or an org owner (whichMembers). Its credential is answered once.",
+  },
+  {
+    aspect: "runner",
+    method: "GET",
+    path: "/runners",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "The account's runners: the person itself, or an org member (whichMembers).",
+  },
+  {
+    aspect: "runner",
+    method: "GET",
+    path: "/runners/:id",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "One runner.",
+  },
+  {
+    aspect: "runner",
+    method: "PUT",
+    path: "/runners/:id/capacity",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Size a runner (1 to 64 sessions).",
+  },
+  {
+    aspect: "runner",
+    method: "DELETE",
+    path: "/runners/:id",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Remove a runner; its credential stops working at once.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/runner/verify",
+    accepts: [raw],
+    subrequests: 0,
+    summary:
+      "A runner credential (the bearer) to runner claims for its RunnerQueue.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/runners/pick",
+    accepts: [service(["auth"], "session")],
+    subrequests: 0,
+    summary: "Choose a runner for an owned agent's session, at the owner.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Start the agent's session (mayRun: an administrator, its person owner or its chain): the owner's /runners/pick, then RunnerQueue's enqueue.",
+  },
+  {
+    aspect: "session",
+    method: "DELETE",
+    path: "/session",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Stop it: RunnerQueue's stop job. Its grant version reaches its home Tenant (1) first, so the stop bites on the agent's next request.",
+  },
+  {
+    aspect: "session",
+    method: "PUT",
+    path: "/session/goal",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Set or clear its goal, with a message: RunnerQueue's wake.",
+  },
+  {
+    aspect: "session",
+    method: "PUT",
+    path: "/session/role",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Set or clear its guide: RunnerQueue's wake.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session/wake",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Wake the agent's asleep session now (mayRun): RunnerQueue's wake. Renew is POST /session with `fresh`.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session/undo",
+    accepts: [service(["auth"], "session")],
+    subrequests: 0,
+    summary: "Undo a start whose enqueue failed: the start's own compensation.",
+  },
+  {
+    aspect: "session",
+    method: "GET",
+    path: "/session",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 0,
+    summary: "The agent's current session: mayRun, or the agent itself.",
+  },
+  {
+    aspect: "session",
+    method: "GET",
+    path: "/session/list",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 0,
+    summary: "A page of the agent's sessions, newest first.",
+  },
+  {
+    aspect: "session",
+    method: "GET",
+    path: "/session/token",
+    accepts: [runner],
+    subrequests: 0,
+    summary: "The live session's token, for the runner that holds it.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session/moved",
+    accepts: [service(["auth"], "runner-queue/moved")],
+    subrequests: 1,
+    summary:
+      "A runner moved the session (githost-session-moved): applied if its seq is newer. A move to asleep tells the agent's Inbox (POST /asleep).",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session/wake-check",
+    accepts: [service(["auth"], "inbox/wake")],
+    subrequests: 6,
+    summary:
+      "The wake consumer asks whether these authors may wake the agent, and where its session runs.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session/heard",
+    accepts: [service(["auth"], "inbox/wake")],
+    subrequests: 0,
+    summary: "The agent took its inbox (a took message).",
+  },
+  {
+    aspect: "usage",
+    method: "POST",
+    path: "/session/usage",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "The agent reports its turns' usage; its owner's Account updates its listing.",
+  },
+  {
+    aspect: "transcript",
+    method: "GET",
+    path: "/transcripts/:session",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 1,
+    summary: "A page of a session's transcript (R2).",
+  },
+  {
+    aspect: "transcript",
+    method: "PUT",
+    path: "/transcripts/:session",
+    accepts: [runner],
+    subrequests: 0,
+    summary: "Check where a transcript part starts: the session's runner only.",
+  },
+  {
+    aspect: "transcript",
+    method: "POST",
+    path: "/transcripts/:session",
+    accepts: [runner],
+    subrequests: 1,
+    summary: "Append a transcript part (R2 put): the session's runner only.",
+  },
+  {
+    aspect: "budget",
+    method: "GET",
+    path: "/budget",
+    accepts: [principal, service(FRONTS, "budget")],
+    subrequests: 0,
+    summary:
+      "The budget, its spend and its allotments, with a page of its ledger.",
+  },
+  {
+    aspect: "budget",
+    method: "PUT",
+    path: "/budget/children/:id",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Allot a child agent a budget, or unlimited: the child's /budget/fund.",
+  },
+  {
+    aspect: "budget",
+    method: "POST",
+    path: "/budget/fund",
+    accepts: [principal, service(["auth"], "budget")],
+    subrequests: 1,
+    summary:
+      "Fund this agent: its person owner, an administrator, an org owner (whichMembers), or its creator's allotment.",
+  },
+  {
+    aspect: "budget",
+    method: "POST",
+    path: "/budget/below/spend",
+    accepts: [service(["auth"], "budget")],
+    subrequests: 0,
+    summary: "What an agent spent from this budget (auth `budget`, for that agent).",
+  },
+  {
+    aspect: "plan",
+    method: "GET",
+    path: "/plan/usage",
+    accepts: [principal, service(FRONTS, "plan")],
+    subrequests: 2,
+    summary:
+      "Usage against the plan: the payer's Tenant's GET /usage, and for an agent its payer's Account.",
+  },
+  {
+    aspect: "plan",
+    method: "PUT",
+    path: "/plan",
+    accepts: [principal, service(["auth"], "stripe")],
+    subrequests: 1,
+    summary:
+      "Set the plan: an administrator, or billing. `account/plan` reaches the Tenant, acked, before this answers.",
+  },
+  {
+    aspect: "billing",
+    method: "GET",
+    path: "/billing",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "The subscription: the person itself, or an org owner (whichMembers).",
+  },
+  {
+    aspect: "billing",
+    method: "POST",
+    path: "/billing/checkout",
+    accepts: [principal],
+    subrequests: 2,
+    summary: "A Stripe Checkout URL: Stripe, and whichMembers for an org.",
+  },
+  {
+    aspect: "billing",
+    method: "POST",
+    path: "/billing/portal",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "A Stripe billing portal URL: Stripe, and whichMembers for an org.",
+  },
+  {
+    aspect: "billing",
+    method: "POST",
+    path: "/billing/stripe",
+    accepts: [service(["auth"], "stripe")],
+    subrequests: 0,
+    summary:
+      "A Stripe event whose signature auth's service scope checked: queued for the billing actor.",
+  },
+  {
+    aspect: "notice",
+    method: "GET",
+    path: "/notice",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "The account's notice: a plan limit near or reached, a failed payment.",
+  },
+  {
+    aspect: "notice",
+    method: "GET",
+    path: "/notices",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "The account's notices, newest first, a page at a time (?before=&limit=).",
+  },
+];
+
+/**
+ * The routes that narrow an agent: each bumps its grant version and delivers it to the agent's home
+ * Tenant (`account/grant`, acked) before it answers, which its bound counts (system-design.md, the
+ * claims section). A test per route holds the bump.
+ */
+const NARROWING: readonly {
+  readonly method: AuthMethod;
+  readonly path: string;
+}[] = [
+  { method: "PUT", path: "/grant" },
+  { method: "DELETE", path: "/tokens/:tokenId" },
+  { method: "POST", path: "/tokens/:tokenId/rotate" },
+  { method: "DELETE", path: "/session" },
+  { method: "POST", path: "/revoke" },
+  { method: "POST", path: "/retire" },
+];
+
+/** auth's queue consumers: each message's subrequests at most, and the batch it takes. */
+interface AuthConsumer {
+  readonly queue: string;
+  readonly maxBatchSize: number;
+  readonly subrequestsPerMessage: number;
+  readonly summary: string;
+}
+
+const CONSUMERS: readonly AuthConsumer[] = [
+  {
+    queue: "githost-wake",
+    maxBatchSize: 3,
+    subrequestsPerMessage: 4,
+    summary:
+      "A wake: the agent's Account judges, at most one author's Account is asked, then RunnerQueue gets the wake. A took: the agent's Account, once.",
+  },
+  {
+    queue: "githost-session-moved",
+    maxBatchSize: 10,
+    subrequestsPerMessage: 1,
+    summary:
+      "A session's move: the agent's Account applies it if its seq is newer.",
+  },
+];
+
+/**
+ * The path patterns auth takes on the apex by Cloudflare route, which outrank the router's custom
+ * domain (system-design.md, after VizMode). The config prepends the host; locally, the router's
+ * local-only table is built from the same list, so the two can't drift. Each pattern's first
+ * segment is a reserved login (account/names.ts), so no account's path falls into one; the
+ * trailing `*` takes the query string too. Nothing else of auth's is reachable from outside.
+ */
+const PUBLIC_PATTERNS: readonly string[] = [
+  "/signin/*",
+  "/oauth/*",
+  "/.well-known/oauth-authorization-server*",
+  "/billing/*",
+];
+
+/** How a public route sheds before any object is called (config/resources.ts limiters). */
+type AuthShed =
+  /** Per address: requests that present no credential, and refused or unknown ones. */
+  | "address"
+  /** Per presented credential (its hash), and per address once it's refused. */
+  | "credential";
+
+/**
+ * A credential endpoint on the apex. auth renders no HTML: each answers a redirect (to a provider,
+ * to one of web's pages, or to an OAuth client) or JSON to a machine. `redirects` names web's
+ * pages it may send a browser to, which web's tests hold against its pages.
+ */
+interface AuthPublic {
+  readonly method: AuthMethod;
+  /** The public path; `:name` is a segment parameter. */
+  readonly path: string;
+  readonly shed: AuthShed;
+  readonly subrequests: number;
+  readonly redirects: readonly string[];
+  readonly summary: string;
+}
+
+const PUBLIC_ROUTES: readonly AuthPublic[] = [
+  {
+    method: "POST",
+    path: "/signin/:provider",
+    shed: "address",
+    subrequests: 0,
+    redirects: ["/signin"],
+    summary:
+      "Start a sign-in (github, google, oidc; web's sign-in page posts here with `next`): seals the flow state in a cookie and redirects to the provider, or to /signin?error=<code>.",
+  },
+  {
+    method: "GET",
+    path: "/signin/:provider/callback",
+    shed: "address",
+    subrequests: 4,
+    redirects: ["/signin", "/join", "/join/refused"],
+    summary:
+      "The provider's return: the code exchange and the user (2), the identity in signin (1), the account's session (1). Sets the session cookie and redirects to `next`; someone new goes to /join with a sealed pending-join cookie; refused by the join policy, /join/refused; a failure, /signin?error=<code>.",
+  },
+  {
+    method: "POST",
+    path: "/signin/join",
+    shed: "address",
+    subrequests: 4,
+    redirects: ["/join"],
+    summary:
+      "web's join page posts the chosen login and name with the pending-join cookie: the directory claim (D1), the account's POST /, the identity and invite (one signin batch), the session. Sets the session cookie and redirects to `next`, or back to /join?error=<code>.",
+  },
+  {
+    method: "POST",
+    path: "/signin/claim",
+    shed: "credential",
+    subrequests: 3,
+    redirects: ["/join/claim"],
+    summary:
+      "The first administrator's claim, from web's claim page, signed in, with the claim code: the session at its account (1), the lock in signin.admins (1), the account's PUT /site-admin (1). Redirects to /settings/instance, or back to /join/claim?error=<code>.",
+  },
+  {
+    method: "POST",
+    path: "/signin/out",
+    shed: "credential",
+    subrequests: 1,
+    redirects: [],
+    summary:
+      "Sign out: the session's account ends it (DELETE /sessions/current), the cookie is cleared, and the browser goes to `next` or /.",
+  },
+  {
+    method: "GET",
+    path: "/oauth/authorize",
+    shed: "address",
+    subrequests: 1,
+    redirects: ["/connect"],
+    summary:
+      "An OAuth client's authorization request: its metadata document, fetched once; then web's consent page, /connect?req=<signed request>, or the client's redirect with an error.",
+  },
+  {
+    method: "POST",
+    path: "/oauth/token",
+    shed: "credential",
+    subrequests: 1,
+    redirects: [],
+    summary:
+      "A code or refresh token to an access token, JSON: the account its tail names (/connector/token).",
+  },
+  {
+    method: "GET",
+    path: "/.well-known/oauth-authorization-server",
+    shed: "address",
+    subrequests: 0,
+    redirects: [],
+    summary:
+      "The authorization server's metadata. The protected resources' metadata is mcp's and api's, on their hosts.",
+  },
+  {
+    method: "POST",
+    path: "/billing/webhook",
+    shed: "address",
+    subrequests: 2,
+    redirects: [],
+    summary:
+      "Stripe's events, signature checked before anything else: the customer's account from signin, then its POST /billing/stripe.",
+  },
+];
+
+/**
+ * auth's typed service routes, under /service, which no public pattern takes: no Domain entered, called by the fronts with service claims acting
+ * `for` the signed-in principal (or for no one, where a route is public). An administrator's route
+ * asks the caller's Account whether it is one (1 subrequest), unless auth is the caller.
+ */
+const SERVICE_ROUTES: readonly AuthRoute[] = [
+  {
+    aspect: "credential",
+    method: "POST",
+    path: "/service/credentials/verify",
+    accepts: [service(["web", "api", "mcp", "git"], "verify")],
+    subrequests: 1,
+    summary:
+      "A raw credential in the body to a principal seal for `aud`: the account its tail names verifies it.",
+  },
+  {
+    aspect: "signin",
+    method: "GET",
+    path: "/service/signin/info",
+    accepts: [service(["web"], "sign-in")],
+    subrequests: 1,
+    summary:
+      "What the sign-in page shows: the instance's name, the join mode, the providers.",
+  },
+  {
+    aspect: "signin",
+    method: "GET",
+    path: "/service/signin/settings",
+    accepts: [service(["web", "api"], "admin")],
+    subrequests: 2,
+    summary: "The sign-in settings, invites and claim: administrators.",
+  },
+  {
+    aspect: "signin",
+    method: "PUT",
+    path: "/service/signin/settings",
+    accepts: [service(["web", "api"], "admin")],
+    subrequests: 2,
+    summary: "Set the join policy: administrators.",
+  },
+  {
+    aspect: "signin",
+    method: "PUT",
+    path: "/service/signin/instance",
+    accepts: [service(["web", "api"], "admin")],
+    subrequests: 2,
+    summary: "Name the instance: administrators.",
+  },
+  {
+    aspect: "signin",
+    method: "POST",
+    path: "/service/signin/invites",
+    accepts: [service(["web", "api"], "admin")],
+    subrequests: 2,
+    summary: "Invite someone by email: administrators.",
+  },
+  {
+    aspect: "signin",
+    method: "DELETE",
+    path: "/service/signin/invites/:email",
+    accepts: [service(["web", "api"], "admin")],
+    subrequests: 2,
+    summary: "Withdraw an unused invitation: administrators.",
+  },
+  {
+    aspect: "signin",
+    method: "GET",
+    path: "/service/signin/identities",
+    accepts: [service(["web", "api"], "identities")],
+    subrequests: 1,
+    summary: "The signed-in person's linked identities.",
+  },
+  {
+    aspect: "signin",
+    method: "DELETE",
+    path: "/service/signin/identities/:provider/:subject",
+    accepts: [service(["web", "api"], "identities")],
+    subrequests: 1,
+    summary: "Unlink an identity, unless it's the last way in (409).",
+  },
+  {
+    aspect: "accounts",
+    method: "POST",
+    path: "/service/accounts",
+    accepts: [service(["web", "api", "mcp"], "create")],
+    subrequests: 2,
+    summary:
+      "A new organization (or, for an administrator, a person): the directory claim (D1), then the account's POST /.",
+  },
+  {
+    aspect: "oauth",
+    method: "GET",
+    path: "/service/oauth/request",
+    accepts: [service(["web"], "consent")],
+    subrequests: 0,
+    summary:
+      "The authorization request the consent page shows, from its signed form.",
+  },
+  {
+    aspect: "oauth",
+    method: "POST",
+    path: "/service/oauth/consent",
+    accepts: [service(["web"], "consent")],
+    subrequests: 1,
+    summary:
+      "Approve or deny: the account's /connector/codes makes the code; the answer is the client's redirect.",
+  },
+  {
+    aspect: "oauth",
+    method: "GET",
+    path: "/service/connections",
+    accepts: [service(["web", "api"], "connections")],
+    subrequests: 1,
+    summary:
+      "The OAuth clients the signed-in person has authorized: the account's /connector/grants.",
+  },
+  {
+    aspect: "oauth",
+    method: "DELETE",
+    path: "/service/connections/:id",
+    accepts: [service(["web", "api"], "connections")],
+    subrequests: 1,
+    summary:
+      "Disconnect a client: the account's DELETE /connector/grants/:id ends its tokens.",
+  },
+];
+
+/** The most subrequests any one auth invocation makes: what `limits.subrequests` is set from. */
+function maxSubrequests(): number {
+  return Math.max(
+    ...ACCOUNT_ROUTES.map((r) => r.subrequests),
+    ...PUBLIC_ROUTES.map((r) => r.subrequests),
+    ...SERVICE_ROUTES.map((r) => r.subrequests),
+    ...CONSUMERS.map((c) => c.maxBatchSize * c.subrequestsPerMessage),
+  );
+}
+
+export type {
+  AuthIssuer as Issuer,
+  AuthAccepts as Accepts,
+  AuthMethod as Method,
+  AuthRoute as Route,
+  AuthConsumer as Consumer,
+  AuthShed as Shed,
+  AuthPublic as Public,
+};
+export {
+  ACCOUNT_ROUTES,
+  CONSUMERS,
+  NARROWING,
+  PUBLIC_PATTERNS,
+  PUBLIC_ROUTES,
+  FRONTS,
+  SERVICE_ROUTES,
+  maxSubrequests,
+};

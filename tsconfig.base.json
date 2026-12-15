@@ -1,6 +1,8 @@
 {
   // The strictness every githost project shares: the owner's standard flags. Each project
   // extends this beside its own module and environment settings (Node, Workers, Astro).
+  // Relative imports carry their .ts extension (the backend skills' convention), so Node runs
+  // them as written and every bundler resolves them alike; every project here is noEmit.
   "compilerOptions": {
     "strict": true,
     "exactOptionalPropertyTypes": true,
@@ -11,6 +13,7 @@
     "noFallthroughCasesInSwitch": true,
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true
   }
 }

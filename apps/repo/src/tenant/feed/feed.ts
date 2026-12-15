@@ -1,0 +1,82 @@
+// The feed aspect's contract: the Tenant's events, and the fed-views pull (program
+// org-views-design.md). A reader's Worker merges its home's answer with at most four sources'
+// pulls; each source ranks the page for that reader with the one rule, and answers the reader's
+// role signature and the Tenant's epoch, which key the merge's page cache.
+
+import type * as Directory from "../directory/directory.ts";
+import type * as Reviews from "../reviews/reviews.ts";
+
+/** An event as a feed shows it. */
+interface FeedItem {
+  readonly seq: number;
+  readonly at: number;
+  readonly repoId: number;
+  readonly actorId: number | null;
+  readonly kind: string;
+  readonly payload: Readonly<Record<string, unknown>>;
+}
+
+type PullKind = "repos" | "reviews" | "events";
+
+interface PullQuery {
+  readonly kind: PullKind;
+  /** This source's position, opaque to the reader (the merge's compound cursor holds one per source). */
+  readonly cursor: string | null;
+  readonly limit: number;
+}
+
+/** A source scans at most this many rows per page, so a reader who sees few gets a short page and a cursor. */
+const MAX_PULL_SCAN = 2000;
+
+interface PullAnswer {
+  readonly repos?: readonly Directory.RepoEntry[] | undefined;
+  readonly reviews?: readonly Reviews.Entry[] | undefined;
+  readonly events?: readonly FeedItem[] | undefined;
+  readonly cursor: string | null;
+  /** The reader's role signature in this Tenant, as the rule computed it now. */
+  readonly sig: string;
+  readonly epoch: number;
+}
+
+/** The feed's head: what the merge's 2 s head cache holds. */
+interface Head {
+  readonly seq: number;
+  readonly at: number;
+  readonly epoch: number;
+}
+
+/** `GET /feed/events`: the Tenant's own feed for its owner, paged; 410 `cursor-gone` outside the window. */
+interface EventsQuery {
+  readonly cursor: string | null;
+  readonly limit: number;
+  /** One actor's events (an agent's page); null: all. */
+  readonly actorId: number | null;
+}
+
+interface EventsAnswer {
+  readonly events: readonly FeedItem[];
+  readonly cursor: string;
+}
+
+interface AgentStats {
+  readonly agentId: number;
+  readonly events: number;
+  readonly lastAt: number | null;
+}
+
+interface AgentsAnswer {
+  readonly agents: readonly AgentStats[];
+}
+
+export type {
+  AgentsAnswer,
+  FeedItem as Item,
+  PullKind,
+  PullQuery,
+  PullAnswer,
+  Head,
+  EventsQuery,
+  EventsAnswer,
+  AgentStats,
+};
+export { MAX_PULL_SCAN };

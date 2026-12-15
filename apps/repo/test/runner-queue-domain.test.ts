@@ -1,0 +1,735 @@
+// The RunnerQueue Domain itself: every contract fixture replayed against it, and what the queue
+// promises: jobs in order one at a time per agent, the capacity, a wake asked for many times queued
+// once, leases that lapse and fail, sessions moved by answers and reconciles, every move the runner
+// made reaching the outbox and sent in seq order (and kept when the send fails), the channel's
+// ready frame, and who may call what.
+//
+// The ports are fakes, so each send and each Tenant read is visible. The world is built through the
+// routes, except the fixtures' running session and queued wake, which only a runner's answers and a
+// generated id could make: those two rows are written directly.
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import type { DurableObjectState } from "@cloudflare/workers-types";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { Claims } from "../src/lib/claims.ts";
+import * as JobsSql from "../src/runner-queue/jobs/jobs-sql.ts";
+import type * as Ctx from "../src/runner-queue/runner-queue-context.ts";
+import type { RunnerQueueDomain } from "../src/runner-queue/runner-queue-domain.ts";
+import type * as RunnerQueue from "../src/runner-queue/runner-queue.ts";
+import * as SessionsSql from "../src/runner-queue/sessions/sessions-sql.ts";
+import { expectFixtureAnswer } from "./domain-replay.ts";
+import { ACCOUNTS, type Caller } from "./fixtures/fixture.ts";
+import { RUNNER_QUEUE_FIXTURES } from "./fixtures/runner-queue.ts";
+import { TEST_KEYS } from "./keys.ts";
+import { testSeal } from "./seal.ts";
+
+const A = ACCOUNTS;
+
+interface Fakes {
+  readonly sent: RunnerQueue.SessionMovedMessage[];
+  readonly reads: string[];
+  failSends: boolean;
+  grantVersions: Map<number, number>;
+  orgOwners: Map<number, readonly number[]>;
+}
+
+function fakes(): Fakes & { readonly ports: Ctx.Ports } {
+  const f: Fakes = {
+    sent: [],
+    reads: [],
+    failSends: false,
+    grantVersions: new Map(),
+    orgOwners: new Map(),
+  };
+  return {
+    ...f,
+    get failSends() {
+      return f.failSends;
+    },
+    set failSends(v: boolean) {
+      f.failSends = v;
+    },
+    ports: {
+      async sendMoves(messages) {
+        if (f.failSends) throw new Error("queue unavailable");
+        f.sent.push(...messages);
+      },
+      async grantVersion(agentId, homeId) {
+        f.reads.push("grant " + String(agentId) + "@" + String(homeId));
+        return f.grantVersions.get(agentId) ?? 0;
+      },
+      async orgOwners(orgId, ids) {
+        f.reads.push("owners " + String(orgId));
+        const owners = f.orgOwners.get(orgId) ?? [];
+        return ids.filter((id) => owners.includes(id));
+      },
+    },
+  };
+}
+
+const user = (id: number): Claims => ({
+  kind: "user",
+  id,
+  login: "u" + String(id),
+  owner: null,
+  chain: [],
+  token: null,
+  siteAdmin: false,
+  grant: null,
+  grantVersion: null,
+});
+
+const agentClaims = (
+  id: number,
+  owner: number,
+  grantVersion: number,
+): Sealed => ({
+  kind: "claims",
+  claims: {
+    kind: "agent",
+    id,
+    login: "a" + String(id),
+    owner,
+    chain: [],
+    token: null,
+    siteAdmin: false,
+    grant: null,
+    grantVersion,
+  },
+});
+
+/** Claims a test seals as they are, for what the fixture callers don't name. */
+interface Sealed {
+  readonly kind: "claims";
+  readonly claims: Claims;
+}
+
+async function sealOf(
+  caller: Caller | Sealed,
+  object: string,
+): Promise<string | null> {
+  if ("claims" in caller)
+    return testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: caller.claims,
+      aud: [object],
+    });
+  switch (caller.kind) {
+    case "anonymous":
+      return null;
+    case "seal":
+      return testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: user(A[caller.as]),
+        aud: [object],
+      });
+    case "runner":
+      return testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          kind: "runner",
+          runner: caller.runner,
+          owner: A[caller.owner],
+          queues: [],
+        },
+        aud: [object],
+      });
+    case "service":
+      return testSeal({
+        iss: caller.iss,
+        key:
+          caller.iss === "repo" ? TEST_KEYS.repoPrivate : TEST_KEYS.authPrivate,
+        sub: {
+          kind: "service",
+          purpose: caller.purpose,
+          for: caller.for === null ? null : A[caller.for],
+        },
+        aud: [object],
+      });
+    default:
+      return null;
+  }
+}
+
+async function call(
+  object: string,
+  method: string,
+  path: string,
+  caller: Caller | Sealed,
+  body: unknown = null,
+  headers: Record<string, string> = {},
+): Promise<Response> {
+  const seal = await sealOf(caller, object);
+  return env.RunnerQueueDomain.getByName(object).fetch(
+    "https://queue.local" + path,
+    {
+      method,
+      headers: {
+        ...headers,
+        ...(seal === null ? {} : { Authorization: "Bearer " + seal }),
+        ...(body === null ? {} : { "Content-Type": "application/json" }),
+      },
+      ...(body === null ? {} : { body: JSON.stringify(body) }),
+    },
+  );
+}
+
+async function ok(
+  object: string,
+  method: string,
+  path: string,
+  caller: Caller | Sealed,
+  body: unknown = null,
+): Promise<unknown> {
+  const res = await call(object, method, path, caller, body);
+  const text = await res.text();
+  if (res.status >= 300)
+    throw new Error(
+      method + " " + path + " → " + String(res.status) + " " + text,
+    );
+  return text === "" ? null : JSON.parse(text);
+}
+
+const runnerSeal: Caller = { kind: "runner", runner: "rn1", owner: "person" };
+const person: Caller = { kind: "seal", as: "person" };
+const session = (purpose: string): Caller => ({
+  kind: "service",
+  iss: "auth",
+  purpose,
+  for: null,
+});
+const RN1 = "rrn1";
+
+const agent: RunnerQueue.JobAgent = {
+  login: "mona-agent",
+  name: "mona-agent",
+  email: "mona-agent@agents.githost.test",
+};
+
+/** Wipe a queue and give it fresh fakes, before anything else touches it. */
+async function fresh(name: string): Promise<ReturnType<typeof fakes>> {
+  const f = fakes();
+  const stub = env.RunnerQueueDomain.getByName(name);
+  await runInDurableObject(
+    stub,
+    async (instance: RunnerQueueDomain, state: DurableObjectState) => {
+      await state.storage.deleteAll();
+      instance.context = undefined;
+      instance.ports = f.ports;
+    },
+  );
+  return f;
+}
+
+async function register(name: string, capacity: number): Promise<void> {
+  await ok(name, "POST", "/", person, {
+    runnerId: name.slice(1),
+    ownerId: A.person,
+    ownerType: "User",
+    name: "studio",
+    kind: "local",
+    capacity,
+  });
+}
+
+/** The fixtures' world: rn1 (capacity 2), s-1 running for person's agent, and the wake j-1 queued. */
+async function buildWorld(): Promise<ReturnType<typeof fakes>> {
+  await fresh("rrn2");
+  const f = await fresh(RN1);
+  await register(RN1, 2);
+  await runInDurableObject(
+    env.RunnerQueueDomain.getByName(RN1),
+    (_instance: RunnerQueueDomain, state: DurableObjectState) => {
+      const sql = state.storage.sql;
+      SessionsSql.insertSession(sql, {
+        id: "s-1",
+        agentId: A.agent,
+        agentLogin: "mona-agent",
+        state: "running",
+        since: 0,
+        why: null,
+      });
+      SessionsSql.setNativeId(sql, "s-1", "n-1");
+      JobsSql.insertJob(
+        sql,
+        {
+          id: "j-1",
+          agentId: A.agent,
+          spec: { kind: "wake", agent, session: "s-1" },
+        },
+        0,
+      );
+    },
+  );
+  return f;
+}
+
+describe("the RunnerQueue against its contract fixtures", () => {
+  beforeEach(async () => {
+    await buildWorld();
+  });
+  for (const [key, f] of Object.entries(RUNNER_QUEUE_FIXTURES))
+    it(key + ": " + f.name, async () => {
+      await expectFixtureAnswer(
+        f,
+        await call(f.object.name, f.method, f.path, f.caller, f.body),
+      );
+    });
+});
+
+const start = (
+  sessionId: string,
+  agentId: number,
+  login: string,
+): RunnerQueue.EnqueueBody => ({
+  spec: {
+    kind: "start",
+    agent: { login, name: login, email: login + "@x.test" },
+    session: sessionId,
+  },
+  agentId,
+  ownerId: A.person,
+});
+
+async function take(): Promise<RunnerQueue.Job | null> {
+  const answer = await ok(RN1, "POST", "/jobs/take", runnerSeal);
+  const job: unknown = Reflect.get(Object(answer), "job");
+  if (job === null) return null;
+  const id: unknown = Reflect.get(Object(job), "id");
+  const kind: unknown = Reflect.get(Object(job), "kind");
+  const sessionId: unknown = Reflect.get(Object(job), "session");
+  if (
+    typeof id !== "string" ||
+    typeof kind !== "string" ||
+    typeof sessionId !== "string"
+  )
+    throw new Error("not a job: " + JSON.stringify(job));
+  return {
+    id,
+    kind: kind === "start" ? "start" : kind === "stop" ? "stop" : "wake",
+    agent,
+    session: sessionId,
+    lease_until: 0,
+  };
+}
+
+/** Run the queue's alarm now (the outbox's send). */
+async function drain(): Promise<void> {
+  await runInDurableObject(
+    env.RunnerQueueDomain.getByName(RN1),
+    async (instance: RunnerQueueDomain) => {
+      await instance.alarm();
+    },
+  );
+}
+
+describe("jobs", () => {
+  it("runs an agent's jobs one at a time, and starts only while there's room", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 1);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("b-1", 902, "bob"),
+    );
+    const first = await take();
+    expect(first?.session).toBe("a-1");
+    // capacity 1, a start leased: bob's start waits.
+    expect(await take()).toBeNull();
+    await ok(RN1, "POST", "/jobs/" + (first?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-a",
+    });
+    // a-1 running fills the place.
+    expect(await take()).toBeNull();
+    // Queuing ann's stop has a-1 stopping, which frees its place: bob's start, queued earlier, goes
+    // first, and the stop (which needs no room) after it.
+    await ok(RN1, "POST", "/jobs", session("session"), {
+      spec: {
+        kind: "stop",
+        agent: { login: "ann", name: "ann", email: "ann@x.test" },
+        session: "a-1",
+      },
+      agentId: 901,
+      ownerId: A.person,
+    });
+    expect((await take())?.session).toBe("b-1");
+    const stop = await take();
+    expect(stop?.kind).toBe("stop");
+    await ok(RN1, "POST", "/jobs/" + (stop?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+    });
+    expect(await take()).toBeNull();
+    await drain();
+    expect(f.sent.map((m) => [m.session, m.state])).toEqual([
+      ["a-1", "running"],
+      ["a-1", "ended"],
+    ]);
+    expect(f.sent.map((m) => m.seq)).toEqual(
+      [...f.sent.map((m) => m.seq)].toSorted((x, y) => x - y),
+    );
+  });
+
+  it("queues a wake asked for many times once", async () => {
+    await buildWorld();
+    const wake = {
+      spec: { kind: "wake", agent, session: "s-1" },
+      agentId: A.agent,
+      ownerId: A.person,
+    };
+    const one = await ok(RN1, "POST", "/jobs", session("wake"), wake);
+    const two = await ok(RN1, "POST", "/jobs", session("wake"), wake);
+    expect(one).toEqual({ jobId: "j-1" });
+    expect(two).toEqual({ jobId: "j-1" });
+  });
+
+  it("refuses a second live session for an agent, and a job for another owner's agent", async () => {
+    await fresh(RN1);
+    await register(RN1, 2);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    const busy = await call(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-2", 901, "ann"),
+    );
+    expect(busy.status).toBe(409);
+    expect(await busy.json()).toMatchObject({ type: "busy" });
+    const other = await call(RN1, "POST", "/jobs", session("session"), {
+      ...start("c-1", 903, "cy"),
+      ownerId: A.stranger,
+    });
+    expect(await other.json()).toMatchObject({ type: "wrong-owner" });
+  });
+
+  it("refuses by name, naming the cap, a start past MAX_LIVE_SESSIONS and a job past MAX_OPEN_JOBS", async () => {
+    await fresh(RN1);
+    await register(RN1, 2);
+    const seed = (sessions: number, jobs: number): Promise<void> =>
+      runInDurableObject(
+        env.RunnerQueueDomain.getByName(RN1),
+        (_instance: RunnerQueueDomain, state: DurableObjectState) => {
+          const sql = state.storage.sql;
+          for (let i = 0; i < sessions; i++)
+            SessionsSql.insertSession(sql, {
+              id: "seed-" + String(i),
+              agentId: 10_000 + i,
+              agentLogin: "seed-" + String(i),
+              state: "asleep",
+              since: i,
+              why: null,
+            });
+          for (let i = 0; i < jobs; i++)
+            JobsSql.insertJob(
+              sql,
+              {
+                id: "seed-job-" + String(i),
+                agentId: 10_000 + i,
+                spec: { kind: "wake", agent, session: "seed-" + String(i) },
+              },
+              i,
+            );
+        },
+      );
+    await seed(SessionsSql.MAX_LIVE_SESSIONS, 0);
+    const sessions = await call(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    expect(sessions.status).toBe(409);
+    const sessionsBody: unknown = await sessions.json();
+    expect(sessionsBody).toMatchObject({ type: "sessions-full" });
+    expect(String(Reflect.get(Object(sessionsBody), "message"))).toContain(
+      String(SessionsSql.MAX_LIVE_SESSIONS) + " sessions",
+    );
+    await seed(0, JobsSql.MAX_OPEN_JOBS);
+    const jobs = await call(RN1, "POST", "/jobs", session("session"), {
+      spec: { kind: "wake", agent, session: "seed-0" },
+      agentId: 10_000,
+      ownerId: A.person,
+    });
+    expect(jobs.status).toBe(409);
+    const jobsBody: unknown = await jobs.json();
+    expect(jobsBody).toMatchObject({ type: "jobs-full" });
+    expect(String(Reflect.get(Object(jobsBody), "message"))).toContain(
+      String(JobsSql.MAX_OPEN_JOBS) + " jobs waiting",
+    );
+  });
+
+  it("fails a job whose lease lapsed MAX_TRIES times, and ends its session", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (_i: RunnerQueueDomain, state: DurableObjectState) => {
+        state.storage.sql
+          .exec(
+            "UPDATE jobs SET state = 'leased', lease_until = 1, tries = ? RETURNING seq",
+            JobsSql.MAX_TRIES,
+          )
+          .toArray();
+      },
+    );
+    expect(await take()).toBeNull();
+    await drain();
+    expect(f.sent).toMatchObject([{ session: "a-1", state: "ended" }]);
+    expect(f.sent[0]?.why).toContain("not acknowledged");
+  });
+
+  it("answers a retried ack as the first, and 404 for a job that isn't this runner's", async () => {
+    await buildWorld();
+    await take();
+    const first = await ok(RN1, "POST", "/jobs/j-1/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-2",
+    });
+    const again = await ok(RN1, "POST", "/jobs/j-1/ack", runnerSeal, {
+      ok: false,
+      error: "late",
+    });
+    expect(again).toEqual(first);
+    expect(first).toMatchObject({
+      job: { id: "j-1", state: "done", tries: 1, result: { ok: true } },
+    });
+    const none = await call(RN1, "POST", "/jobs/nope/ack", runnerSeal, {
+      ok: true,
+    });
+    expect(none.status).toBe(404);
+  });
+});
+
+describe("the outbox", () => {
+  it("keeps the moves when a send fails, and sends them in order once it works", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    const job = await take();
+    await ok(RN1, "POST", "/jobs/" + (job?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-a",
+    });
+    await ok(RN1, "PUT", "/sessions/a-1/state", runnerSeal, {
+      state: "asleep",
+    });
+    f.failSends = true;
+    await drain();
+    expect(f.sent).toEqual([]);
+    f.failSends = false;
+    // The failed send queued its successor at backoff; run it as the alarm would, later.
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (_i: RunnerQueueDomain, state: DurableObjectState) => {
+        state.storage.sql
+          .exec("UPDATE actor_queue SET scheduled = 0 RETURNING messageId")
+          .toArray();
+      },
+    );
+    await drain();
+    expect(
+      f.sent.map((m) => [m.session, m.state, m.runner, m.agentId]),
+    ).toEqual([
+      ["a-1", "running", "rn1", 901],
+      ["a-1", "asleep", "rn1", 901],
+    ]);
+    await drain();
+    expect(f.sent).toHaveLength(2);
+  });
+});
+
+describe("sessions", () => {
+  it("reconciles: unknown reported back, ended told to stop, a running one left out is asleep", async () => {
+    const f = await buildWorld();
+    await take();
+    await ok(RN1, "POST", "/jobs/j-1/ack", runnerSeal, { ok: true });
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (_i: RunnerQueueDomain, state: DurableObjectState) => {
+        SessionsSql.insertSession(state.storage.sql, {
+          id: "s-old",
+          agentId: 902,
+          agentLogin: "bob",
+          state: "ended",
+          since: Date.now(),
+          why: "stopped",
+        });
+      },
+    );
+    const answer = await ok(RN1, "POST", "/report", runnerSeal, {
+      sessions: [
+        { session: "s-old", agent: "bob", state: "running" },
+        { session: "s-new", agent: "cy", state: "running" },
+      ],
+      folders: [{ agent: "Mona-Agent", bytes: 10 }],
+      disk_free: 5,
+    });
+    expect(answer).toEqual({ stop: ["s-old"], unknown: ["s-new"] });
+    const view = await ok(RN1, "GET", "/", runnerSeal);
+    expect(view).toMatchObject({
+      sessions: [{ id: "s-1", state: "asleep" }],
+      folders: [{ agent: "mona-agent", bytes: 10 }],
+      runner: { diskFree: 5 },
+    });
+    await drain();
+    expect(f.sent.map((m) => m.state)).toEqual(["asleep"]);
+  });
+
+  it("refuses a report past its caps", async () => {
+    await buildWorld();
+    const res = await call(RN1, "POST", "/report", runnerSeal, {
+      sessions: [],
+      folders: Array.from({ length: 501 }, (_, i) => ({
+        agent: "a" + String(i),
+        bytes: 1,
+      })),
+    });
+    expect(res.status).toBe(413);
+  });
+});
+
+describe("who may call", () => {
+  it("takes the runner's seal only for this runner and its owner, and nothing but the view once revoked", async () => {
+    await buildWorld();
+    const other = await call(RN1, "POST", "/jobs/take", {
+      kind: "runner",
+      runner: "rn9",
+      owner: "person",
+    });
+    expect(other.status).toBe(401);
+    const wrongOwner = await call(RN1, "POST", "/jobs/take", {
+      kind: "runner",
+      runner: "rn1",
+      owner: "stranger",
+    });
+    expect(wrongOwner.status).toBe(401);
+    await ok(RN1, "POST", "/revoke", person);
+    const taken = await call(RN1, "POST", "/jobs/take", runnerSeal);
+    expect(taken.status).toBe(403);
+    const view = await call(RN1, "GET", "/", runnerSeal);
+    expect(view.status).toBe(200);
+  });
+
+  it("lets the owner, an owner of the owning org, and the owner's agent with a current grant in", async () => {
+    const f = await fresh(RN1);
+    const stranger = await call(
+      RN1,
+      "POST",
+      "/",
+      { kind: "seal", as: "stranger" },
+      {
+        runnerId: "rn1",
+        ownerId: A.org,
+        ownerType: "Organization",
+        name: "ci",
+        kind: "local",
+        capacity: 1,
+      },
+    );
+    expect(stranger.status).toBe(404);
+    f.orgOwners.set(A.org, [A.person]);
+    await ok(RN1, "POST", "/", person, {
+      runnerId: "rn1",
+      ownerId: A.org,
+      ownerType: "Organization",
+      name: "ci",
+      kind: "local",
+      capacity: 1,
+    });
+    expect(f.reads).toEqual([
+      "owners " + String(A.org),
+      "owners " + String(A.org),
+    ]);
+    f.grantVersions.set(A.orgAgent, 2);
+    const stale = await call(
+      RN1,
+      "PUT",
+      "/capacity",
+      agentClaims(A.orgAgent, A.org, 1),
+      { capacity: 2 },
+    );
+    expect(stale.status).toBe(401);
+    expect(await stale.json()).toMatchObject({ type: "grant-stale" });
+    const current = await call(
+      RN1,
+      "PUT",
+      "/capacity",
+      agentClaims(A.orgAgent, A.org, 2),
+      { capacity: 2 },
+    );
+    expect(current.status).toBe(200);
+    const elsewhere = await call(
+      RN1,
+      "PUT",
+      "/capacity",
+      agentClaims(A.agent, A.person, 0),
+      { capacity: 3 },
+    );
+    expect(elsewhere.status).toBe(404);
+  });
+});
+
+describe("the channel", () => {
+  it("says at once what's ready, and again when a job is queued", async () => {
+    await buildWorld();
+    const res = await call(RN1, "GET", "/channel", runnerSeal, null, {
+      Upgrade: "websocket",
+    });
+    expect(res.status).toBe(101);
+    const ws = res.webSocket;
+    if (ws === null) throw new Error("no socket");
+    const frames: string[] = [];
+    ws.addEventListener("message", (e) => {
+      frames.push(typeof e.data === "string" ? e.data : "");
+    });
+    ws.accept();
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    expect(frames.map((t): unknown => JSON.parse(t))).toEqual([
+      { kind: "ready", queued: 1 },
+      { kind: "ready", queued: 2 },
+    ]);
+    ws.close();
+    const plain = await call(RN1, "GET", "/channel", runnerSeal);
+    expect(plain.status).toBe(426);
+  });
+});

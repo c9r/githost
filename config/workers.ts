@@ -4,7 +4,9 @@
 // every config and checks what they produced against this list; `pnpm selfhost` provisions and
 // deploys from it, leaves first. A ninth Worker is one entry.
 //
-// Node loads this module directly (configs, selfhost, the check), so it holds data and types only.
+// Node loads this module directly (configs, selfhost, the check), and the router bundles it, so it
+// holds data and types only, and imports only data (auth's route patterns).
+import { PUBLIC_PATTERNS } from "../apps/auth/src/routes.ts";
 
 /** A Worker, by the part it plays. Its deployed name is `githost-<role>`, or an instance's. */
 export type Role =
@@ -40,6 +42,16 @@ export interface WorkerSpec {
   /** The Durable Object classes this Worker defines: each has exactly one definer. */
   readonly defines: readonly string[];
   readonly binds: readonly Edge[];
+  /**
+   * Path patterns this Worker takes on the instance's own host by Cloudflare route, ahead of the
+   * router's custom domain (system-design.md: auth's credential paths, as VizMode routes them).
+   * Each becomes the route `<host><pattern>`; a trailing `*` takes the rest, query string included.
+   * Locally the router sends the same paths here. A pattern's first segment is a reserved login,
+   * or a route could swallow a user's pages (auth's routes test holds it to RESERVED).
+   */
+  readonly apex?: readonly string[] | undefined;
+  /** It also answers `www.<host>`, redirecting to the host in its own code (the router). */
+  readonly www?: boolean | undefined;
 }
 
 /** repo's Domains, as the Workers that call them directly bind them. */
@@ -60,18 +72,22 @@ const edge = (
  * The DAG (system-design.md): router → {web, git}; {web, api, mcp, git} → {auth, repo};
  * auth → repo; repo → {hooks, engine}; hooks and engine → nothing in the platform. api and mcp
  * also bind web for the page cache's purge. Locally, acceptance:serve has one host and port, so
- * the router also binds api and mcp; in production they have their own hostnames.
+ * the router also binds api and mcp, which have their own hostnames in production, and auth,
+ * whose apex paths are its own routes there.
  */
 export const WORKERS: readonly WorkerSpec[] = [
   {
     role: "router",
     dir: "apps/router",
     defines: [],
+    // The apex's custom domain is the router's, so www's is too (VizMode does it in auth).
+    www: true,
     binds: [
       edge("web"),
       edge("git"),
       edge("api", [], "local"),
       edge("mcp", [], "local"),
+      edge("auth", [], "local"),
     ],
   },
   {
@@ -112,6 +128,8 @@ export const WORKERS: readonly WorkerSpec[] = [
     role: "auth",
     dir: "apps/auth",
     defines: ["AccountDomain"],
+    // Its credential endpoints (sign-in, the OAuth server, Stripe's webhook): auth's own list.
+    apex: PUBLIC_PATTERNS,
     binds: [edge("repo", REPO_DOMAINS)],
   },
   {
@@ -182,3 +200,43 @@ export const QUEUES: Readonly<
   "githost-wake": { consumer: "auth", producers: ["repo"] },
   "githost-session-moved": { consumer: "auth", producers: ["repo"] },
 };
+
+/**
+ * Workers whose package doesn't build through config/worker-config.ts yet, each with what moves it
+ * there: the check reads them from the data alone, and the system serve leaves them out. The list
+ * may only shrink.
+ */
+export const PENDING: ReadonlyMap<Role, string> = new Map([
+  ["web", "the web port moves apps/web's Astro config onto workerConfig"],
+]);
+
+/** Pages that stay web's whatever else routes on the host (VizMode keeps them off auth too). */
+export const WEB_ONLY: readonly string[] = ["/privacy", "/terms"];
+
+/** Whether a route pattern's path part matches `path`: exactly, or as a prefix before its `*`. */
+export function patternMatches(pattern: string, path: string): boolean {
+  return pattern.endsWith("*")
+    ? path.startsWith(pattern.slice(0, -1))
+    : path === pattern;
+}
+
+/** The Worker that takes `path` by an apex route, if any. */
+export function apexOwner(path: string): Role | undefined {
+  for (const w of WORKERS)
+    for (const p of w.apex ?? []) if (patternMatches(p, path)) return w.role;
+  return undefined;
+}
+
+/**
+ * Workers that don't declare their subrequest bound yet: each is a placeholder or a port still
+ * filling in its route table. The list may only shrink; check:workers holds every other Worker's
+ * built `limits.subrequests` to what its resources.ts declares.
+ */
+export const UNBOUNDED: ReadonlySet<Role> = new Set<Role>([
+  "web",
+  "api",
+  "mcp",
+  "git",
+  "repo",
+  "engine",
+]);

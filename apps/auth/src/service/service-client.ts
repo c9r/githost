@@ -1,0 +1,215 @@
+// auth's service scope's typed client: the /service routes, through the AuthService binding (backend-client).
+// One function per route in routes.ts, each one subrequest. The caller passes the credential the
+// route accepts as `access.token`: a seal it minted, or a raw credential on the exchange routes.
+
+import * as Client from "../client.ts";
+import { query, segment } from "../client.ts";
+import type * as Credential from "../credential/credential.ts";
+import type * as Service from "./service.ts";
+
+/** `POST /service/credentials/verify`: a raw credential (a token, a session cookie's token, an OAuth bearer) to a principal seal for `aud`: the front's one call for who is asking. */
+async function verifyCredential(
+  access: Client.ServiceAccess,
+  body: Credential.ServiceVerifyBody,
+): Promise<Credential.Verified> {
+  const response = await Client.callService(
+    access,
+    "POST",
+    "/service/credentials/verify",
+    { json: body },
+  );
+  return response.json<Credential.Verified>();
+}
+
+/** `GET /service/signin/info`: what the sign-in page shows. */
+async function getSignInInfo(
+  access: Client.ServiceAccess,
+): Promise<Service.SignInInfo> {
+  const response = await Client.callService(
+    access,
+    "GET",
+    "/service/signin/info",
+    null,
+  );
+  return response.json<Service.SignInInfo>();
+}
+
+/** `GET /service/signin/settings`: the sign-in settings: administrators. */
+async function getSignInSettings(
+  access: Client.ServiceAccess,
+): Promise<Service.SignInSettings> {
+  const response = await Client.callService(
+    access,
+    "GET",
+    "/service/signin/settings",
+    null,
+  );
+  return response.json<Service.SignInSettings>();
+}
+
+/** `PUT /service/signin/settings`: set the join policy: administrators. */
+async function setSignInPolicy(
+  access: Client.ServiceAccess,
+  body: Service.SignInPolicy,
+): Promise<Service.SignInPolicy> {
+  const response = await Client.callService(
+    access,
+    "PUT",
+    "/service/signin/settings",
+    { json: body },
+  );
+  return response.json<Service.SignInPolicy>();
+}
+
+/** `PUT /service/signin/instance`: name the instance: administrators. */
+async function setInstanceName(
+  access: Client.ServiceAccess,
+  body: Service.InstanceName,
+): Promise<Service.InstanceName> {
+  const response = await Client.callService(
+    access,
+    "PUT",
+    "/service/signin/instance",
+    { json: body },
+  );
+  return response.json<Service.InstanceName>();
+}
+
+/** `POST /service/signin/invites`: invite someone by email: administrators. */
+async function createInvite(
+  access: Client.ServiceAccess,
+  body: Service.InviteBody,
+): Promise<Service.Invite> {
+  const response = await Client.callService(
+    access,
+    "POST",
+    "/service/signin/invites",
+    { json: body },
+  );
+  return response.json<Service.Invite>();
+}
+
+/** `DELETE /service/signin/invites/:email`: withdraw an unused invitation: administrators. */
+async function deleteInvite(
+  access: Client.ServiceAccess,
+  email: string,
+): Promise<void> {
+  await Client.callService(
+    access,
+    "DELETE",
+    "/service/signin/invites/" + segment(email),
+    null,
+  );
+}
+
+/** `GET /service/signin/identities`: the signed-in person's linked identities. */
+async function listIdentities(
+  access: Client.ServiceAccess,
+): Promise<Service.IdentityList> {
+  const response = await Client.callService(
+    access,
+    "GET",
+    "/service/signin/identities",
+    null,
+  );
+  return response.json<Service.IdentityList>();
+}
+
+/** `DELETE /service/signin/identities/:provider/:subject`: unlink an identity, unless it's the last way in. */
+async function unlinkIdentity(
+  access: Client.ServiceAccess,
+  provider: string,
+  subject: string,
+): Promise<void> {
+  await Client.callService(
+    access,
+    "DELETE",
+    "/service/signin/identities/" + segment(provider) + "/" + segment(subject),
+    null,
+  );
+}
+
+/** `POST /service/accounts`: a new organization, or for an administrator a person. */
+async function registerAccount(
+  access: Client.ServiceAccess,
+  body: Service.AccountCreateBody,
+): Promise<Service.AccountCreated> {
+  const response = await Client.callService(
+    access,
+    "POST",
+    "/service/accounts",
+    { json: body },
+  );
+  return response.json<Service.AccountCreated>();
+}
+
+/** `GET /service/oauth/request`: the authorization request the consent page shows. */
+async function getOAuthRequest(
+  access: Client.ServiceAccess,
+  q: { readonly req: string },
+): Promise<Service.OAuthRequest> {
+  const response = await Client.callService(
+    access,
+    "GET",
+    "/service/oauth/request" + query(q),
+    null,
+  );
+  return response.json<Service.OAuthRequest>();
+}
+
+/** `POST /service/oauth/consent`: approve or deny; the answer is where to send the browser. */
+async function consentOAuth(
+  access: Client.ServiceAccess,
+  body: Service.OAuthConsent,
+): Promise<Service.OAuthRedirect> {
+  const response = await Client.callService(
+    access,
+    "POST",
+    "/service/oauth/consent",
+    { json: body },
+  );
+  return response.json<Service.OAuthRedirect>();
+}
+
+/** `GET /service/connections`: the OAuth clients the person has authorized. */
+async function listConnections(
+  access: Client.ServiceAccess,
+): Promise<Service.ConnectionList> {
+  const response = await Client.callService(
+    access,
+    "GET",
+    "/service/connections",
+    null,
+  );
+  return response.json<Service.ConnectionList>();
+}
+
+/** `DELETE /service/connections/:id`: disconnect a client. */
+async function disconnect(
+  access: Client.ServiceAccess,
+  id: string,
+): Promise<void> {
+  await Client.callService(
+    access,
+    "DELETE",
+    "/service/connections/" + segment(id),
+    null,
+  );
+}
+
+export {
+  verifyCredential,
+  getSignInInfo,
+  getSignInSettings,
+  setSignInPolicy,
+  setInstanceName,
+  createInvite,
+  deleteInvite,
+  listIdentities,
+  unlinkIdentity,
+  registerAccount,
+  getOAuthRequest,
+  consentOAuth,
+  listConnections,
+  disconnect,
+};

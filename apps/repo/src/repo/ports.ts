@@ -1,0 +1,107 @@
+// The Repo Domain's ports as the Worker wires them: the payer's Tenant through plat-git's
+// tenant-client, and the D1 directory through repo's write module (interim until plat-fetch's
+// directory/repos-d1 moves into this Worker; the Port interface stays as it is).
+import type { Env } from "../cloudflare.ts";
+import { HttpError } from "../lib/http-error.ts";
+import * as TenantClient from "../tenant/tenant-client.ts";
+import type * as TenantTypes from "../tenant/tenant.ts";
+import { objectName } from "../tenant/tenant.ts";
+import type * as Directory from "./directory-port.ts";
+import { mintRepoSeal } from "./mint.ts";
+import type * as Repo from "./repo.ts";
+import type * as Tenant from "./tenant-port.ts";
+
+/** The access for one Tenant route: repo's seal for `purpose`, addressed to that Tenant only. */
+async function tenantAccess(
+  env: Env,
+  ref: TenantTypes.Ref,
+  purpose: string,
+): Promise<TenantTypes.DomainAccess> {
+  const token = await mintRepoSeal(env.SERVICE_KEYS, {
+    sub: { kind: "service", purpose, for: null },
+    aud: [objectName(ref)],
+    rid: crypto.randomUUID(),
+  });
+  return { TenantDomain: env.TenantDomain, token };
+}
+
+function tenantPort(env: Env): Tenant.Port {
+  return {
+    async role(tenantId, q) {
+      const ref = { tenantId };
+      return TenantClient.role(
+        await tenantAccess(env, ref, "authorize"),
+        ref,
+        q,
+      );
+    },
+    async reserve(tenantId, r) {
+      const ref = { tenantId };
+      try {
+        const held = await TenantClient.reserve(
+          await tenantAccess(env, ref, "admit"),
+          ref,
+          r,
+        );
+        return { ok: true, reservationId: held.reservationId };
+      } catch (error) {
+        if (error instanceof HttpError && error.type === "over-limit")
+          return { ok: false, reason: "over-limit", message: error.message };
+        throw error;
+      }
+    },
+    async settle(tenantId, s) {
+      const ref = { tenantId };
+      await TenantClient.settle(await tenantAccess(env, ref, "usage"), ref, s);
+    },
+    async unlist(tenantId, repoId) {
+      const ref = { tenantId };
+      await TenantClient.unlist(
+        await tenantAccess(env, ref, "unlist"),
+        ref,
+        repoId,
+      );
+    },
+  };
+}
+
+/** directory.repos (design/directory.md): repo is its single writer. Each statement is idempotent. */
+function directoryPort(env: Env): Directory.Port {
+  return {
+    async markDeleting(repoId) {
+      await env.directory
+        .prepare(
+          "UPDATE repos SET state = 'deleting', at = ? WHERE id = ? AND state != 'deleting'",
+        )
+        .bind(Date.now(), repoId)
+        .run();
+    },
+    async release(repoId) {
+      await env.directory.batch([
+        env.directory
+          .prepare("DELETE FROM repo_redirects WHERE repo_id = ?")
+          .bind(repoId),
+        env.directory
+          .prepare("DELETE FROM repo_tenants WHERE id = ?")
+          .bind(repoId),
+        env.directory.prepare("DELETE FROM repos WHERE id = ?").bind(repoId),
+      ]);
+    },
+    async move(repoId, ownerId, tenantId) {
+      await env.directory.batch([
+        env.directory
+          .prepare("UPDATE repos SET owner_id = ?, at = ? WHERE id = ?")
+          .bind(ownerId, Date.now(), repoId),
+        env.directory
+          .prepare("UPDATE repo_tenants SET tenant = ? WHERE id = ?")
+          .bind(tenantId, repoId),
+      ]);
+    },
+  };
+}
+
+function portsFromEnv(env: Env): Repo.Ports {
+  return { tenant: tenantPort(env), directory: directoryPort(env) };
+}
+
+export { portsFromEnv };

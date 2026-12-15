@@ -84,6 +84,12 @@ agents you started.
 
 ## Revoke, restore, retire
 
+Stopping, narrowing, revoking or retiring an agent, or revoking one of its tokens, takes effect on
+the agent's next request, not after a delay: githost refuses anything the agent sends from then on
+under its old limits. It's the lever to pull when an agent is doing damage. (Widening a grant takes
+up to 60 seconds to apply, and so does revoking a person's own token; see
+[Personal access tokens](access.md#personal-access-tokens-pats).)
+
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token and
   session ends at once, and so does every agent below it. Its name, grants and history stay.
   **Restore** brings back that agent only, with new tokens.
