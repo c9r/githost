@@ -6,6 +6,7 @@
 // internal; each act's event is the pull_request family's, from record(). (The old `review.*`
 // events were removed in v0.3.0; repo_events rows from before keep them, and every reader leaves
 // them out.)
+import { turnAt } from "./turns";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { emitActorStep, retargeted } from "./mergeable";
 import { actorOf } from "../events/emit";
@@ -889,7 +890,7 @@ export function newRevision(
     head,
     baseOrNull,
     a.name,
-    now,
+    turnAt(db.sql, n, now),
   );
   // Stale approvals are dismissed unless the base's protection rule keeps them.
   const keep = ruleFor(db.sql, r.target)?.rule.reviews?.dismissStale === false;
@@ -1366,7 +1367,7 @@ export function submitReview(
     verdict,
     p.body,
     on.revision,
-    now,
+    turnAt(db.sql, n, now),
     state,
     on.commit,
     // Every team: CODEOWNERS' team owners are matched against them (pulls/owners.ts).
@@ -1573,7 +1574,7 @@ export function lineComment(
     path,
     line,
     revision,
-    now,
+    turnAt(db.sql, r.id, now),
     side,
     startLine,
     startLine === null ? null : (startSide ?? side),
