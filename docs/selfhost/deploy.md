@@ -118,10 +118,10 @@ What plays this part in production, per Cloudflare's documentation (read 2026-12
 - **Check after deploying:** 61 anonymous `curl https://<route>/api/v3/users/acceptance` within a minute from one IP gives a 403 on the 61st, with `X-RateLimit-Remaining: 0`.
 - **The web UI's pages** call the gateway through its `UiApi` entrypoint (apps/web/cloudflare.config.ts's service binding names it), which isn't metered at all. So browsing counts against no API limit. Signed-out pages of public repositories count against `AnonLimiter` per client, under their own key (60 a minute), with no setting of their own. Deploy the gateway first, so the entrypoint exists when the web Worker binds to it (`pnpm selfhost` does, as below).
 
-## Push hooks run in the Worker Loader (on by default)
+## Push hooks run in the Worker Loader
 
 A repository's `.githost/register.ts` (docs/using/hooks.md) runs in a Dynamic Worker, through a
-`worker_loaders` binding named `HookLoader`, which the gateway binds by default.
+`worker_loaders` binding named `HookLoader`, which every instance binds: hooks are always on.
 
 **What hooks cost.** Dynamic Workers need Workers Paid, and they bill only when used, so a host
 pays nothing for hooks until a repository commits a `register.ts`
@@ -133,17 +133,9 @@ pays nothing for hooks until a repository commits a `register.ts`
   repository's `register.ts` at one version, counted once a day however often it runs, and a
   repository registers at most 100 a day (docs/using/hooks.md, "Limits").
 
-**To turn hooks off**, set `"hooks": false` in your instance's `githost.config.jsonc`. The gateway
-then binds no Worker Loader:
+The built-ins (keep-comments) don't use it: githost runs those itself.
 
-- a push that brings a new `register.ts` is refused, saying that hooks are off on this host and
-  how to turn them on;
-- hooks a repository registered earlier are skipped, and each run is recorded with the reason
-  ("hooks are off on this instance"). The push goes through, as it would with no hook;
-- the built-ins (keep-comments) judge either way, since githost runs those itself.
-  Local development (`pnpm acceptance:serve`) always binds it.
-
-**Check on the first deploy with it on.** Cloudflare's Dynamic Workers docs state the CPU
+**Check on the first deploy.** Cloudflare's Dynamic Workers docs state the CPU
 (`cpuMs`) and subrequest limits per call, which githost sets (50 ms, none), but not a dynamic
 isolate's memory, nor whether its startup counts toward `cpuMs`. Locally neither is enforced.
 Before strangers' repositories run hooks, push two hostile `register.ts` to a test repository and
@@ -155,9 +147,9 @@ read the results in `GET …/push-hooks` and the Workers dashboard:
   first call rather than at startup, so its top level should run under `cpuMs`: expected, the
   push is refused within the 50 ms limit, not after seconds, and the dashboard shows no
   invocation's CPU above it. If instead the CPU shows the full 2 s (startup outside `cpuMs`),
-  each cold isolate can cost up to the platform's startup limit. In that case, keep hooks off for
-  strangers until githost's runtime refuses a `register.ts` with top-level code (only
-  declarations and `export function register` outside functions), and say so in
+  each cold isolate can cost up to the platform's startup limit. In that case, githost's runtime
+  has to refuse a `register.ts` with top-level code (only declarations and `export function
+  register` outside functions) before strangers' repositories run hooks; say so in
   docs/using/hooks.md.
 - **Cost:** each new `register.ts` is a new Dynamic Worker for the day (billed past 1,000 a month),
   and a repository registers at most 100 a day (docs/using/hooks.md, "Limits"). Hook runs aren't
