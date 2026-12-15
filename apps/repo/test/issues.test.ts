@@ -898,7 +898,8 @@ describe("issues: a comment's reach", () => {
       const plain = IssuesOps.commentOn(
         access,
         owner,
-        { number: n, body: "no one", mentions: [] },
+        // Over the excerpt's 280 code points, in characters two UTF-16 units wide.
+        { number: n, body: "  " + "🙂".repeat(281), mentions: [] },
         T0 + 3,
       );
       const stored = (id: number) =>
@@ -921,6 +922,12 @@ describe("issues: a comment's reach", () => {
           )
           .toArray()
           .map((r) => (JSON.parse(r.payload) as { reach?: unknown }).reach),
+        excerpts: sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM repo_events WHERE type = 'issues.comment_created' ORDER BY seq",
+          )
+          .toArray()
+          .map((r) => (JSON.parse(r.payload) as { excerpt?: unknown }).excerpt),
         refused: [
           thrown(() => IssuesReach.parseReach({ "21": "later" })).status,
           thrown(() => IssuesReach.parseReach({ bob: "now" })).status,
@@ -939,6 +946,12 @@ describe("issues: a comment's reach", () => {
       { "21": "now", "22": "send" },
       { "21": "send", "22": "send" },
       undefined,
+    ]);
+    // The feed's excerpt: the trimmed body, cut at 280 code points and marked when cut.
+    expect(out.excerpts).toEqual([
+      { text: "@a @b look", truncated: false },
+      { text: "@a @b look", truncated: false },
+      { text: "🙂".repeat(280), truncated: true },
     ]);
     expect(out.refused).toEqual([422, 422, 422]);
   });
