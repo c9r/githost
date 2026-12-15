@@ -60,13 +60,13 @@ export const resources: ResourcesOf = (mode) => {
         binding: "directory",
         name: "githost-directory",
         id: local ? "local-directory" : undefined,
-        migrationsDir: "migrations/d1-directory",
+        migrationsDir: "../../packages/directory/migrations/directory",
       },
       {
         binding: "facts",
         name: "githost-facts",
         id: local ? "local-facts" : undefined,
-        migrationsDir: "migrations/d1-facts",
+        migrationsDir: "../../packages/directory/migrations/facts",
       },
     ],
     kv: [

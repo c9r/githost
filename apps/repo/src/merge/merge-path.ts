@@ -16,9 +16,11 @@
 //
 // Not here yet, each plainly: push hooks (Repo has no hook registration yet; git-receive.ts skips them
 // the same way), and a rebase's rewritten commits for provenance.
+import type { CodeActions } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import { codeGrant } from "../code/code-ops.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
@@ -142,11 +144,14 @@ async function pathsRefusal(
   let paths: readonly string[] = [];
   let complete = false;
   if (pre.tip !== null) {
-    const r = await access.context.ports.engine.code(
-      "mergeability",
-      { ours: pre.tip, theirs: pre.head, methods: [], paths: PATHS_CHECKED },
-      "code",
-    );
+    const r = await access.context.ports.engine.code<
+      CodeActions["mergeability"]["answer"]
+    >(await codeGrant(access.context, null), "mergeability", {
+      ours: pre.tip,
+      theirs: pre.head,
+      methods: [],
+      paths: PATHS_CHECKED,
+    });
     if (!r.ok)
       return refused(r.status === 422 ? 422 : 503, "unavailable", r.message);
     if (r.value.paths !== undefined) {
@@ -293,7 +298,8 @@ async function engineMerge(
   const mergerLogin = logins.get(merger) ?? "githost";
   const committer = identityOf(mergerLogin, merger, host);
   const authorLogin = logins.get(author);
-  const r = await context.ports.engine.code(
+  const r = await context.ports.engine.code<CodeActions["merge"]["answer"]>(
+    await codeGrant(context, merger, "push"),
     "merge",
     {
       key,
@@ -311,7 +317,6 @@ async function engineMerge(
       // The host's clock (the ref log's and events'), not the engine machine's.
       now: Math.floor(Date.now() / 1000),
     },
-    "push",
   );
   if (!r.ok)
     return refused(

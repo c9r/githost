@@ -8,7 +8,7 @@ import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import type { EngineEnv } from "./cloudflare.ts";
 import { egress } from "./egress.ts";
 import { engineSecrets } from "./engine-domain.ts";
-import { packsRoute } from "./service.ts";
+import { packsRoute, putRoute } from "./service.ts";
 
 export { EngineDomain } from "./engine-domain.ts";
 
@@ -38,7 +38,7 @@ export class EngineEgress extends WorkerEntrypoint<EngineEnv, EgressProps> {
   }
 }
 
-/** EngineService: streams and storage for repo (service.ts: concat, tmp, delete, list; imports to come). */
+/** EngineService: streams and storage for repo (service.ts: concat, tmp, delete, list, put; imports to come). */
 export default class EngineService extends WorkerEntrypoint<EngineEnv> {
   override async fetch(req: Request): Promise<Response> {
     try {
@@ -51,6 +51,11 @@ export default class EngineService extends WorkerEntrypoint<EngineEnv> {
         this.env.PRINCIPAL_PUBLIC_KEYS,
         this.env.SERVICE_PUBLIC_KEYS,
       );
+      if (route === "put") {
+        if (req.body === null)
+          throw new HttpError({ status: 400, message: "No pack" });
+        return await putRoute(req.body, { packs: this.env.packs, keys });
+      }
       return await packsRoute(route, await req.json(), {
         packs: this.env.packs,
         keys,

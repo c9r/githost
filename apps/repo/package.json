@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./code-client": "./src/code/code-client.ts",
     "./inbox": "./src/inbox/index.ts",
     "./issues": "./src/issues/issues.ts",
     "./issues-client": "./src/issues/issues-client.ts",
@@ -14,6 +15,7 @@
     "./refs": "./src/refs/refs.ts",
     "./refs-client": "./src/refs/refs-client.ts",
     "./repo": "./src/repo/repo.ts",
+    "./repo-client": "./src/repo/repo-client.ts",
     "./repo-service-client": "./src/repo/repo-service-client.ts",
     "./runner-queue": "./src/runner-queue/index.ts",
     "./tenant": "./src/tenant/index.ts",
