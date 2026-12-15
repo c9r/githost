@@ -718,18 +718,25 @@ function invitations(
   now: number,
 ): readonly Invitation[] {
   const p = TenantAuth.principalOf(access);
+  const sql = access.context.sql;
   if (TenantAuth.isOwner(access, p))
-    return ReachSql.listInvitations(access.context.sql, null, now).map(
-      toInvitation,
-    );
-  return ReachSql.listInvitations(access.context.sql, null, now)
+    return ReachSql.listInvitations(sql, null, now).map(toInvitation);
+  // The invitee sees its own here, and a person their agents' (they answer for them); a
+  // repository admin sees the repository's.
+  const mine = (inviteeId: number): boolean => {
+    if (inviteeId === p.id) return true;
+    const a = DirectorySql.selectAccount(sql, inviteeId);
+    return a?.kind === "Bot" && a.ownerId === p.id;
+  };
+  return ReachSql.listInvitations(sql, null, now)
     .filter(
       (r) =>
-        r.repoId !== null &&
-        ReachSql.rankOn(access.context.sql, r.repoId, p.id, {
-          public: false,
-          direct: true,
-        }) >= 5,
+        mine(r.inviteeId) ||
+        (r.repoId !== null &&
+          ReachSql.rankOn(sql, r.repoId, p.id, {
+            public: false,
+            direct: true,
+          }) >= 5),
     )
     .map(toInvitation);
 }

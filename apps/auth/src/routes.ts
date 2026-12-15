@@ -124,36 +124,36 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/tokens",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "The account's live tokens: the account itself, its person owner or an administrator.",
+      "The account's live tokens: the account itself, its person owner or an administrator (the caller's Account says it is one, 1).",
   },
   {
     aspect: "credential",
     method: "POST",
     path: "/tokens",
     accepts: [principal, service(["auth"], "issue")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "Make a token: the account itself, its person owner, an administrator, or auth's own issue (an agent's first token).",
+      "Make a token, shown once: the account itself, its person owner, an administrator (the caller's Account says it is one, 1; GitHub Enterprise's impersonation token, for a person), or auth's own issue (an agent's first token). An organization holds none (422).",
   },
   {
     aspect: "credential",
     method: "DELETE",
     path: "/tokens/:tokenId",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Revoke a token. An agent's: its grant version goes up and reaches its home Tenant (1) before this answers.",
+      "Revoke a token: the account itself, its person owner or an administrator (1). An agent's: its grant version goes up and reaches its home Tenant (1) before this answers.",
   },
   {
     aspect: "credential",
     method: "POST",
     path: "/tokens/:tokenId/rotate",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Rotate a token: a new one in its place, shown once, and the old one and every session it opened end. An agent's: its grant version goes up and is delivered to its home Tenant (1); the new token is answered even if that delivery is queued, and the agent waits (grant-pending) until it lands.",
+      "Rotate a token (the account itself, its person owner or an administrator, 1): a new one in its place, shown once, and the old one and every session it opened end. An agent's: its grant version goes up and is delivered to its home Tenant (1); the new token is answered even if that delivery is queued, and the agent waits (grant-pending) until it lands.",
   },
   {
     aspect: "ratelimit",
@@ -230,27 +230,36 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/revoke",
     accepts: [principal, service(["auth"], "cascade")],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "Revoke this account and the agents it made: an agent's person owner or a site administrator (whose own Account says so, 1), or auth's cascade for the agent's creator. Its credentials end at once; an agent's grant version reaches its home Tenant (1) before this answers. The `tree/step` saga tells the listing (the owner's, or the directory's for a person) and revokes the children, 8 a run.",
+      "Revoke this account and the agents it made: an agent's person owner, an owner of its organization (its Tenant says so, 1) or a site administrator (whose own Account says so, 1), or auth's cascade for the agent's creator. Its credentials end at once; an agent's grant version reaches its home Tenant (1) before this answers. The `tree/step` saga tells the listing (the owner's, or the directory's for a person) and revokes the children, 8 a run.",
   },
   {
     aspect: "tree",
     method: "POST",
     path: "/restore",
     accepts: [principal],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, its chain or a site administrator (1). Its grant version reaches its home Tenant (1) before this answers; the `tree/step` saga tells its owner's list.",
+      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, its chain, an owner of its organization (1) or a site administrator (1). Its grant version reaches its home Tenant (1) before this answers; the `tree/step` saga tells its owner's list.",
   },
   {
     aspect: "tree",
     method: "POST",
     path: "/retire",
     accepts: [principal],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "Retire an agent: its creator, a chain member, its person owner or an administrator; an org owner (whichMembers). The `tree/retire` saga hands its repositories back. Its grant version reaches its home Tenant (1) first.",
+      "Retire an agent (202): its person owner, its chain (its creator first), an owner of its organization (1) or an administrator (1). Its credentials end and its grant version reaches its home Tenant (1) first; the `tree/step` saga frees its name, moves its children up to its creator and hands its repositories to its owner.",
+  },
+  {
+    aspect: "tree",
+    method: "POST",
+    path: "/tree/rechain",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 6,
+    summary:
+      "At a child whose creator retired (auth acting for that creator): it moves up to {to, chain}, while its creator is still the caller; a repeat once moved is a no-op (204). Its owner's list hears from its own `tree/step`.",
   },
   {
     aspect: "tree",
@@ -263,11 +272,11 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "agents",
     method: "PUT",
-    path: "/agents/revoked",
+    path: "/agents/listed",
     accepts: [service(["auth"], "tree")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "At the owner: the agent auth acts for marks itself revoked or live in the owner's list, as of its own clock; an older mark changes nothing (the agent's `tree/step` saga).",
+      "At the owner: the agent auth acts for marks its row in the owner's list (revoked or live, retired, its creator) as of its own clock; an older mark changes nothing (the agent's `tree/step` saga). A retirement frees the name, and the directory's (1) first.",
   },
   {
     aspect: "tree",
@@ -330,9 +339,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/agents",
     accepts: [principal, service(FRONTS, "agents")],
-    subrequests: 5,
+    subrequests: 6,
     summary:
-      "Create an owned agent: its POST /, its name in the directory's display index (D1), its first token, the creator's child record; and D1's takeIdBlock once per 1,024 agents.",
+      "Create an owned agent: a person's own, or an organization's by one of its owners (its Tenant says, 1), who is its creator. Its POST /, its name in the directory's display index (D1), its first token, the child record at a creator who isn't the owner; and D1's takeIdBlock once per 1,024 agents.",
   },
   {
     aspect: "agents",

@@ -2,6 +2,11 @@
 // records (design/account.md, "tree"; ported from the gateway's accounts/cascade.ts and Account's
 // revokeAll, revokeTree and restore).
 //
+// A retirement (POST /retire, an agent only) ends its credentials for good and runs the same saga:
+// its listing (the owner frees the name, after the directory's mark), then its children move up to
+// its creator a page at a time (each recorded at the creator, then rechained), then the
+// repositories it owns go to its owner, a Tenant page at a time (design/account.md, Q3).
+//
 // A revoke ends the account's credentials at once (AccountOps.endAccount) and, for an agent, its
 // grant version goes up and reaches its home Tenant (1) before the answer. What it owes the rest is
 // the `tree/step` saga on this object's queue: the listing first (the owner's, for an agent; the
@@ -21,6 +26,8 @@ import * as AccountSql from "../account/account-sql.ts";
 import * as AgentsClient from "../agents/agents-client.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
+import * as RepoClient from "@githost/repo/repo-client";
+import * as TenantClient from "@githost/repo/tenant";
 import type * as Agents from "../agents/agents.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
 import type * as Credential from "../credential/credential.ts";
@@ -29,8 +36,15 @@ import * as TreeSql from "./tree-sql.ts";
 
 /** Children revoked per tree/step: with the listing's call, its cost fits any invocation's budget. */
 const CASCADE_PAGE = 8;
-/** What one tree/step may call: the listing (1) and a page of children. */
-const STEP_COST = 1 + CASCADE_PAGE;
+/** Children moved up per tree/step: each is two calls (recorded at the creator, then rechained). */
+const MOVE_PAGE = 4;
+/** Repositories handed back per tree/step, after the Tenant's page (1). */
+const HAND_PAGE = 7;
+/**
+ * What one tree/step may call: the listing (1) and one page of work, whichever runs: a revoke's
+ * children (CASCADE_PAGE), a retirement's children (2 × MOVE_PAGE) or its repositories (1 + HAND_PAGE).
+ */
+const STEP_COST = 1 + Math.max(CASCADE_PAGE, 2 * MOVE_PAGE, 1 + HAND_PAGE);
 /** A failed step tries again after this, doubling up to the cap. */
 const RETRY_BASE_MS = 2_000;
 const RETRY_CAP_MS = 5 * 60_000;
@@ -78,8 +92,9 @@ function isChainMember(access: Account.ContextAccess): boolean {
 }
 
 /**
- * Who may revoke this account: an agent's person owner, or a site administrator (asked of their own
- * Account, 1, only when the owner check doesn't settle it); or, in a cascade, auth acting for the
+ * Who may revoke this account: an agent's person owner, an owner of its organization (its Tenant,
+ * 1), or a site administrator (asked of their own Account, 1), each asked only when nothing nearer
+ * settles it; or, in a cascade, auth acting for the
  * agent's creator. Never a session's principal: a revoke outlasts it.
  */
 async function requireRevoker(access: Account.ContextAccess): Promise<void> {
@@ -92,6 +107,7 @@ async function requireRevoker(access: Account.ContextAccess): Promise<void> {
   }
   AccountOps.requireNotSession(access);
   if (AccountOps.isPersonOwner(access)) return;
+  if (await AccountOps.isOrgOwner(access)) return;
   if (await AccountOps.isSiteAdmin(access)) return;
   throw forbidden(
     "Only an agent's owner or a site administrator revokes an account",
@@ -140,12 +156,14 @@ async function revoke(
 }
 
 /**
- * Who may restore an agent: its person owner, an account in its chain, or a site administrator
- * (asked of their own Account, 1, only when nothing nearer settles it). Never a session's principal.
+ * Who may restore an agent: its person owner, an account in its chain, an owner of its organization
+ * (its Tenant, 1) or a site administrator (their own Account, 1), each asked only when nothing
+ * nearer settles it. Never a session's principal.
  */
 async function requireRestorer(access: Account.ContextAccess): Promise<void> {
   AccountOps.requireNotSession(access);
   if (AccountOps.isPersonOwner(access) || isChainMember(access)) return;
+  if (await AccountOps.isOrgOwner(access)) return;
   if (await AccountOps.isSiteAdmin(access)) return;
   throw forbidden(
     "Only an agent's owner, its chain or a site administrator restores it",
@@ -208,6 +226,108 @@ async function restore(
   };
 }
 
+/**
+ * Who may retire an agent: its person owner, an account in its chain (its creator first), an owner
+ * of its organization (its Tenant, 1) or a site administrator (their own Account, 1), each asked
+ * only when nothing nearer settles it. A session's
+ * principal may: retiring ends things and mints nothing that outlasts the session, and an agent
+ * retiring the helpers it made is the usual case.
+ */
+async function requireRetirer(access: Account.ContextAccess): Promise<void> {
+  if (AccountOps.isPersonOwner(access) || isChainMember(access)) return;
+  if (await AccountOps.isOrgOwner(access)) return;
+  if (await AccountOps.isSiteAdmin(access)) return;
+  throw forbidden(
+    "Only an agent's owner, its chain or a site administrator retires it",
+  );
+}
+
+/**
+ * POST /retire: the agent ends for good. Its credentials end at once and its grant version goes up,
+ * reaching its home Tenant (1) before the answer; the tree/step saga then frees its name, moves its
+ * children up to its creator and hands its repositories to its owner. Repeating it changes nothing
+ * but makes sure the saga runs.
+ */
+async function retire(
+  access: Account.ContextAccess,
+  now: number,
+): Promise<void> {
+  const { context } = access;
+  if (context.entity.type !== "Bot")
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "Only an agent is retired",
+    });
+  await requireRetirer(access);
+  const already = context.entity.retiredAt;
+  const retiredAt = already ?? now;
+  const bumped = context.storage.transactionSync(() => {
+    let bumped = false;
+    if (already === null) {
+      AccountOps.endAccountIn(context, { retiredAt }, now);
+      bumped = AgentsOps.bumpGrantVersion(context, now);
+      TreeSql.markListed(context.sql, now);
+    }
+    TreeSql.startRetire(context.sql);
+    queueStep(context, now);
+    return bumped;
+  });
+  if (bumped)
+    await AgentsOps.deliverGrantChange(access, "The agent is retired");
+}
+
+/**
+ * POST /tree/rechain, at a child: its creator (auth acting for it) retired, and the child moves up to
+ * `to` with `chain`. Applied only while its creator is still the caller; a repeat, once it's moved,
+ * changes nothing. Its owner's list learns the new creator from the child's own saga.
+ */
+async function rechain(
+  access: Account.ContextAccess,
+  body: Agents.RechainBody,
+  now: number,
+): Promise<void> {
+  const { context } = access;
+  const from = actingFor(access, "tree");
+  const tree = AgentsSql.selectTree(context.sql, context.entity.accountId);
+  if (from === undefined || tree === undefined)
+    throw forbidden("Only auth moves an agent up its tree");
+  if (tree.creatorId === body.to) return;
+  if (tree.creatorId !== from)
+    throw forbidden("Only the agent's creator moves it up");
+  context.storage.transactionSync(() => {
+    AgentsSql.rechain(context.sql, context.entity.accountId, from, {
+      creatorId: body.to,
+      chain: body.chain,
+    });
+    TreeSql.markListed(context.sql, now);
+    queueStep(context, now);
+  });
+}
+
+/** POST /tree/rechain's body: the new creator, and the chain it heads. */
+function parseRechain(body: unknown): Agents.RechainBody {
+  const isId = (v: unknown): v is number =>
+    typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+  const to = AccountOps.isRecord(body) ? body["to"] : undefined;
+  const chain = AccountOps.isRecord(body) ? body["chain"] : undefined;
+  const list: readonly unknown[] = Array.isArray(chain) ? chain : [];
+  const ids = list.filter(isId);
+  if (
+    !isId(to) ||
+    !Array.isArray(chain) ||
+    ids.length === 0 ||
+    ids.length !== list.length ||
+    ids[0] !== to
+  )
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "to: the new creator; chain: its ids, the new creator first",
+    });
+  return { to, chain: ids };
+}
+
 /** The creator is auth acting for this account, for the tree. 403 otherwise. */
 function requireTreeService(access: Account.ContextAccess): void {
   if (actingFor(access, "tree") !== access.context.entity.accountId)
@@ -235,6 +355,11 @@ function recordChild(
 ): void {
   context.storage.transactionSync(() => {
     TreeSql.insertChild(context.sql, childId, now);
+    // A child that arrives at a retired account (its own creator retired meanwhile) moves on up.
+    if (context.entity.retiredAt !== null) {
+      TreeSql.rewindRetire(context.sql, childId);
+      queueStep(context, now);
+    }
     if (context.entity.revokedAt === null) return;
     TreeSql.startCascade(context.sql, now);
     TreeSql.rewindCascade(context.sql, childId);
@@ -265,10 +390,12 @@ async function tellListing(
   at: number,
   rid: string,
 ): Promise<boolean> {
-  const { entity, env } = context;
+  const { entity, env, sql } = context;
   const revoked = entity.revokedAt !== null;
   try {
     if (entity.type === "Bot") {
+      const tree = AgentsSql.selectTree(sql, entity.accountId);
+      if (tree === undefined) throw new Error("an agent without a tree row");
       const token = await signService({
         keys: env.SERVICE_KEYS,
         purpose: "tree",
@@ -276,10 +403,15 @@ async function tellListing(
         acting: { for: entity.accountId },
         rid,
       });
-      await AgentsClient.markAgentRevoked(
+      await AgentsClient.markAgentListed(
         { AccountDomain: env.AccountDomain, token },
         { accountId: entity.ownerId },
-        { revoked, at },
+        {
+          revoked,
+          retired: entity.retiredAt !== null,
+          creatorId: tree.creatorId,
+          at,
+        },
       );
     } else
       await setRevoked(
@@ -322,10 +454,179 @@ async function revokeChild(
   }
 }
 
+/** auth's claim acting for `id`, for `purpose`, to another Account or to repo. */
+async function claimFor(
+  context: Account.Context,
+  purpose: string,
+  aud: "auth" | "repo",
+  id: number,
+  rid: string,
+): Promise<string> {
+  return signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose,
+    aud: [aud],
+    acting: { for: id },
+    rid,
+  });
+}
+
 /**
- * The tree/step message (must not be lost; never throws): the listing if it's owed (1), then a page
- * of the cascade (CASCADE_PAGE), its cursor stopping before the first child that failed. What's left
- * queues the next step: at once after progress, with backoff after a failure.
+ * Move one child up to this agent's creator (2): recorded there first, so it's never without a
+ * parent that cascades to it, then rechained. True when done, or refused for good.
+ */
+async function moveChild(
+  context: Account.Context,
+  tree: AgentsSql.Tree,
+  childId: number,
+  rid: string,
+): Promise<boolean> {
+  const { env } = context;
+  try {
+    await AgentsClient.addChild(
+      {
+        AccountDomain: env.AccountDomain,
+        token: await claimFor(context, "tree", "auth", tree.creatorId, rid),
+      },
+      { accountId: tree.creatorId },
+      { childId },
+    );
+    await AgentsClient.rechainAgent(
+      {
+        AccountDomain: env.AccountDomain,
+        token: await claimFor(
+          context,
+          "tree",
+          "auth",
+          context.entity.accountId,
+          rid,
+        ),
+      },
+      { accountId: childId },
+      { to: tree.creatorId, chain: tree.chain },
+    );
+    return true;
+  } catch (error) {
+    console.error("tree/step: moving child", childId, error);
+    return isFinal(error);
+  }
+}
+
+/**
+ * Hand one page of this agent's repositories to its owner (1 + up to HAND_PAGE): its owner's Tenant
+ * lists them, and each Repo's transfer is guarded (still this agent's; the retirement's time as the
+ * generation), so a repeat is a no-op. The next cursor when every one is done; undefined after a
+ * failure, so the page is read again.
+ */
+async function handPage(
+  context: Account.Context,
+  ownerId: number,
+  cursor: string | null,
+  retiredAt: number,
+  rid: string,
+): Promise<
+  { readonly next: string | null; readonly handed: number } | undefined
+> {
+  const { env, entity } = context;
+  try {
+    const page = await TenantClient.listRepos(
+      {
+        TenantDomain: env.TenantDomain,
+        token: await claimFor(context, "list", "repo", entity.accountId, rid),
+      },
+      { tenantId: ownerId },
+      {
+        ownerId: entity.accountId,
+        sort: "created",
+        direction: "asc",
+        cursor,
+        limit: HAND_PAGE,
+      },
+    );
+    const token = await claimFor(context, "retire", "repo", ownerId, rid);
+    const done = await Promise.all(
+      page.repos.map(async (r) => {
+        try {
+          await RepoClient.transfer(
+            { RepoDomain: env.RepoDomain, token },
+            r.repoId,
+            {
+              from: entity.accountId,
+              to: ownerId,
+              toTenant: ownerId,
+              generation: retiredAt,
+              reason: "retire",
+            },
+          );
+          return true;
+        } catch (error) {
+          console.error("tree/step: handing back repo", r.repoId, error);
+          return isFinal(error);
+        }
+      }),
+    );
+    if (done.some((d) => !d)) return undefined;
+    return { next: page.next, handed: page.repos.length };
+  } catch (error) {
+    console.error("tree/step: listing repos for", entity.accountId, error);
+    return undefined;
+  }
+}
+
+/**
+ * One page of a retirement's hand-back: children first, then repositories. True after a failure.
+ */
+async function retirePage(
+  context: Account.Context,
+  rid: string,
+): Promise<boolean> {
+  const { sql, entity } = context;
+  const state = TreeSql.selectState(sql);
+  if (entity.type !== "Bot" || entity.retiredAt === null) return false;
+  if (state.retirePhase === "children") {
+    const tree = AgentsSql.selectTree(sql, entity.accountId);
+    if (tree === undefined) return false;
+    const children = TreeSql.pageChildren(sql, state.retireAfter, MOVE_PAGE);
+    const done = await Promise.all(
+      children.map((id) => moveChild(context, tree, id, rid)),
+    );
+    let after = state.retireAfter;
+    let moved = 0;
+    let failed = false;
+    for (const [i, id] of children.entries()) {
+      if (done[i] !== true) {
+        failed = true;
+        break;
+      }
+      after = id;
+      moved++;
+    }
+    TreeSql.advanceRetireChildren(sql, {
+      from: state.retireAfter,
+      after,
+      moved,
+    });
+    return failed;
+  }
+  if (state.retirePhase === "repos") {
+    const page = await handPage(
+      context,
+      entity.ownerId,
+      state.reposCursor,
+      entity.retiredAt,
+      rid,
+    );
+    if (page === undefined) return true;
+    TreeSql.advanceRetireRepos(sql, page);
+  }
+  return false;
+}
+
+/**
+ * The tree/step message (must not be lost; never throws): the listing if it's owed (1), then one
+ * page of work, its cursor stopping before the first that failed: a revoke's cascade (CASCADE_PAGE)
+ * first, else a retirement's hand-back (retirePage). What's left queues the next step: at once
+ * after progress, with backoff after a failure.
  */
 async function step(context: Account.Context): Promise<void> {
   const { sql } = context;
@@ -337,7 +638,9 @@ async function step(context: Account.Context): Promise<void> {
       TreeSql.clearListed(sql, state.markAt);
     else failed = true;
   }
-  if (!failed && state.cascadeAt !== null) {
+  if (!failed && state.cascadeAt === null && state.retirePhase !== null)
+    failed = await retirePage(context, rid);
+  else if (!failed && state.cascadeAt !== null) {
     const page = TreeSql.selectState(sql);
     const children = TreeSql.pageChildren(sql, page.after, CASCADE_PAGE);
     const done = await Promise.all(
@@ -358,7 +661,8 @@ async function step(context: Account.Context): Promise<void> {
   const now = Date.now();
   context.storage.transactionSync(() => {
     const next = TreeSql.selectState(sql);
-    const owed = next.listedDirty || next.cascadeAt !== null;
+    const owed =
+      next.listedDirty || next.cascadeAt !== null || next.retirePhase !== null;
     const attempt = failed ? next.attempt + 1 : 0;
     TreeSql.setQueued(sql, owed, attempt);
     if (!owed) return;
@@ -380,8 +684,11 @@ export {
   STEP_COST,
   addChild,
   dropChild,
+  parseRechain,
+  rechain,
   recordChild,
   restore,
+  retire,
   revoke,
   step,
 };

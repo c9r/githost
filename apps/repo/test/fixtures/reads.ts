@@ -119,6 +119,9 @@ const READS_FIXTURES = {
       filter: null,
       state: null,
       q: null,
+      reviewKind: null,
+      repoId: null,
+      actorId: null,
       sources: [
         { tenantId: ACCOUNTS.org, sig: null, epoch: 0, cursor: null },
         { tenantId: ACCOUNTS.person, sig: "s1", epoch: 3, cursor: null },

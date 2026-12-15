@@ -369,7 +369,72 @@ async function fakeAuth(
     return await fakeAcceptanceAgent(s);
   if (s.path.startsWith("/service/signin/links"))
     return await fakeSignInLinks(s);
+  if (s.method === "POST" && s.path === "/service/accounts") {
+    const opened = await claimsOr(s, "auth", {
+      iss: ["api"],
+      purpose: "create",
+    });
+    if (isAnswer(opened)) return opened;
+    return {
+      status: 201,
+      body: { accountId: MADE_ACCOUNT_ID, login: field(s.body, "login") },
+    };
+  }
   return { status: 404, body: { message: "Not Found" } };
+}
+
+/** The account auth's fake makes. */
+const MADE_ACCOUNT_ID = 701;
+
+/** An agent as the Account fake knows it: `name` under `owner`. */
+const agentKey = (owner: string, ownerId: number, name: string) => ({
+  accountId: 2 ** 40 + 77,
+  ownerId,
+  name,
+  login: owner + "/" + name,
+  revoked: false,
+});
+
+/**
+ * An Account object, on whatever seal it's given: `POST /agents` makes the agent, `GET
+ * /agents/:name` names it, and the agent's own `POST /revoke` and `POST /restore`.
+ */
+function fakeAccount(s: Sent): Answer {
+  const token = { token: "ghp_agentnew", view: {} };
+  if (s.method === "POST" && s.path === "/agents")
+    return {
+      status: 201,
+      body: {
+        agent: agentKey("owner", 0, String(field(s.body, "name"))),
+        token,
+      },
+    };
+  const m = /^\/agents\/([^/]+)$/.exec(s.path);
+  if (s.method === "GET" && m?.[1] !== undefined)
+    return { status: 200, body: agentKey("acceptance", 1, m[1]) };
+  if (s.method === "POST" && s.path === "/tokens")
+    return {
+      status: 201,
+      body: {
+        token: "ghp_impersonated1",
+        view: {
+          accountId: 0,
+          tokenId: "t1",
+          kind: "pat",
+          name: String(field(s.body, "name")),
+          full: true,
+          createdAt: 1_700_000_000_000,
+        },
+      },
+    };
+  if (s.method === "POST" && s.path === "/revoke")
+    return { status: 200, body: { started: true } };
+  if (s.method === "POST" && s.path === "/restore")
+    return {
+      status: 200,
+      body: { agent: agentKey("acceptance", 1, "w"), token },
+    };
+  return NOT_FOUND;
 }
 
 /** What a fake answers for a route it doesn't have. */
@@ -461,7 +526,69 @@ async function fakeRepo(
     return { status: 200, body: { number: 7, title: "Write the plan" } };
   if (s.method === "POST" && s.path === "/pulls")
     return { status: 201, body: COLLAB_FIXTURES.anAgentOpensAPull.answer };
+  const issues = fakeIssues(s);
+  if (issues !== undefined) return issues;
   return await fakeLog(s, log);
+}
+
+/** A Repo's issues, comments, reactions, labels and milestones, as the collab fixtures answer. */
+function fakeIssues(s: Sent): Answer | undefined {
+  const issue = COLLAB_FIXTURES.aPersonOpensAnIssue.answer;
+  const body = (s.body ?? {}) as Record<string, unknown>;
+  if (s.method === "POST" && s.path === "/issues")
+    return { status: 201, body: issue };
+  if (/^\/issues\/\d+$/.test(s.path))
+    return {
+      status: 200,
+      body:
+        s.method === "GET"
+          ? issue
+          : { ...issue, state: body["state"] ?? issue.state },
+    };
+  if (s.method === "POST" && /^\/issues\/\d+\/comments$/.test(s.path))
+    return { status: 201, body: COLLAB_FIXTURES.anAgentComments.answer };
+  if (s.method === "POST" && s.path.endsWith("/reactions"))
+    return {
+      status: 201,
+      body: {
+        subject: s.path.includes("/comments/") ? "issue-comment" : "issue",
+        subjectId: 1,
+        account: 101,
+        content: body["content"],
+        at: 1_700_000_000_000,
+      },
+    };
+  if (s.method === "PUT" && s.path.startsWith("/labels/"))
+    return {
+      status: 200,
+      body: {
+        repoId: 501,
+        labelId: 9,
+        name: decodeURIComponent(s.path.slice("/labels/".length)),
+        color: "ededed",
+        description: null,
+        isDefault: false,
+      },
+    };
+  if (s.method === "POST" && s.path === "/milestones")
+    return {
+      status: 201,
+      body: {
+        repoId: 501,
+        number: 1,
+        title: body["title"],
+        description: null,
+        dueOn: null,
+        state: "open",
+        creator: { accountId: 101, ownerId: null },
+        openIssues: 0,
+        closedIssues: 0,
+        createdAt: 0,
+        updatedAt: 0,
+        closedAt: null,
+      },
+    };
+  return undefined;
 }
 
 /** A Repo's `GET /log?format=acceptance` over `log`, already named: S(api, acceptance). */
@@ -596,6 +723,12 @@ function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
           : [];
       });
     });
+  if (sql.startsWith("WITH asked (lc)")) {
+    const asked = jsonParam(params).map(lc);
+    return DIRECTORY.accounts
+      .filter((a) => asked.includes(a.login))
+      .map((a) => ({ ...accountRow(a), asked: a.login }));
+  }
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
     const ids = jsonParam(params);
     return DIRECTORY.accounts.filter((a) => ids.includes(a.id)).map(accountRow);
@@ -759,7 +892,9 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       AccountDomain: {
         getByName: (name: string) =>
           fakeStub("account", name, sent, (st) =>
-            fakeAccountReach(st, options.reach ?? REACH_DEFAULT),
+            st.path === "/session/reach"
+              ? fakeAccountReach(st, options.reach ?? REACH_DEFAULT)
+              : fakeAccount(st),
           ),
       },
       InboxDomain: {
@@ -834,6 +969,7 @@ export type { AccountName, Answer, FakeReach, FakeWorld, Sent };
 export {
   ADMIN,
   DIRECTORY,
+  MADE_ACCOUNT_ID,
   NEW_REPO_ID,
   REPO_VIEW,
   READER_ID,

@@ -15,7 +15,10 @@ import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
+import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
+import * as CiSql from "../src/ci/ci-sql.ts";
 import { CI_FIXTURES } from "./fixtures/ci.ts";
+import { CI_RUN_FIXTURES, CI_RUNS_WORLD } from "./fixtures/ci-runs.ts";
 import { PROTECTION_FIXTURES } from "./fixtures/protection.ts";
 import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
 import { COMMITS_FIXTURES } from "./fixtures/commits.ts";
@@ -107,7 +110,8 @@ function fakes(
         },
         codeOwners: async () => ({ owner: null, ids: new Map() }),
         logins: async () => new Map(),
-        move: async () => {},
+        move: async () => "moved" as const,
+        takenNames: async () => new Set<string>(),
         rename: () => Promise.resolve("renamed" as const),
       },
     },
@@ -659,18 +663,80 @@ describe("the collab fixtures, replayed against the Domain", () => {
     return stub;
   }
 
+  /** CI_RUNS_WORLD, made as the trigger will make it, once, after CI_FIXTURES (no route makes a run). */
+  let runsSeeded: Promise<void> | undefined;
+  const seedRuns = (stub: DurableObjectStub<RepoDomain>): Promise<void> =>
+    (runsSeeded ??= runInDurableObject(stub, (_i: RepoDomain, state) => {
+      const { workflow, run, jobs } = CI_RUNS_WORLD;
+      state.storage.transactionSync(() => {
+        const sql = state.storage.sql;
+        const wf = CiRunsSql.registerWorkflow(
+          sql,
+          run.repoId,
+          workflow,
+          run.createdAt,
+        );
+        const made = CiRunsSql.insertRun(
+          sql,
+          run.repoId,
+          { ...run, workflowId: wf.workflowId },
+          run.createdAt,
+        );
+        for (const j of jobs)
+          CiSql.insertCheck(
+            sql,
+            run.repoId,
+            {
+              ...j,
+              output: null,
+              job: {
+                runId: made.runId,
+                suiteId: made.suiteId,
+                attempt: made.attempt,
+                key: j.name,
+                needs: j.needs,
+              },
+            },
+            j.createdAt,
+          );
+      });
+    }));
+
   for (const f of [
     ...Object.values(COLLAB_FIXTURES),
     ...Object.values(CI_FIXTURES),
+    ...Object.values(CI_RUN_FIXTURES),
     ...Object.values(PROTECTION_FIXTURES),
     ...Object.values(COMMITS_FIXTURES),
   ]) {
     it(f.name, async () => {
       const stub = await world();
+      if (Object.values(CI_RUN_FIXTURES).some((r) => r.name === f.name))
+        await seedRuns(stub);
       await expectFixtureAnswer(
         f,
         await send(stub, f.caller, f.method, f.path, f.body),
       );
     });
   }
+});
+
+describe("the record over HTTP", () => {
+  it("reads as pending before the first pass; a missing file is 404, a bad kind 400, a private record refused to outsiders", async () => {
+    const pub = await repo("public", fakes());
+    const page = await call(pub.stub, null, "GET", "/record");
+    expect(page.status).toBe(200);
+    expect(page.body).toMatchObject({ pending: true, projects: [] });
+    const files = await call(pub.stub, null, "GET", "/record/files");
+    expect(files.body).toEqual({ items: [], next: null });
+    expect(
+      (await call(pub.stub, null, "GET", "/record/file?path=issues%2Fx.md"))
+        .status,
+    ).toBe(404);
+    expect(
+      (await call(pub.stub, null, "GET", "/record/files?kind=pulls")).status,
+    ).toBe(400);
+    const priv = await repo("private", fakes());
+    expect((await call(priv.stub, null, "GET", "/record")).status).toBe(404);
+  });
 });

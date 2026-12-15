@@ -605,6 +605,9 @@ async function pullTenantFeed(
           state: q.state,
           after: q.after,
           q: q.q,
+          reviewKind: q.reviewKind,
+          repoId: q.repoId,
+          actorId: q.actorId,
         }),
     )
   ).json<Feed.PullAnswer>();
@@ -630,18 +633,29 @@ async function tenantFeedEvents(
       ref,
       "GET",
       "/feed/events" +
-        query({ cursor: q.cursor, limit: q.limit, actorId: q.actorId }),
+        query({
+          cursor: q.cursor,
+          limit: q.limit,
+          actorId: q.actorId,
+          repoId: q.repoId,
+        }),
     )
   ).json<Feed.EventsAnswer>();
 }
 
-/** `GET /feed/agents` (a principal). */
+/** `GET /feed/agents` (the owner): its agents, or those among `ids` (≤ 100). */
 async function tenantFeedAgents(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
+  ids: readonly number[] | null = null,
 ): Promise<Feed.AgentsAnswer> {
   return (
-    await callTenant(access, ref, "GET", "/feed/agents")
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/feed/agents" + (ids === null ? "" : "?ids=" + ids.join(",")),
+    )
   ).json<Feed.AgentsAnswer>();
 }
 
@@ -663,6 +677,7 @@ async function tenantReviews(
           filter: q.filter,
           state: q.state,
           repoId: q.repoId,
+          kind: q.kind,
           cursor: q.cursor,
           limit: q.limit,
         }),
@@ -759,21 +774,10 @@ async function listTenantRepoTeams(
   ).json<Reach.RepoTeamsAnswer>();
 }
 
-/** `GET /views/invitations` (the home's principal): invitations received. */
-async function tenantReceivedInvitations(
-  access: Tenant.DomainAccess,
-  ref: Tenant.Ref,
-): Promise<Reach.InvitationsAnswer> {
-  return (
-    await callTenant(access, ref, "GET", "/views/invitations")
-  ).json<Reach.InvitationsAnswer>();
-}
-
 export {
   createTenantTeam as createTeam,
   listTenantTeamMembers as teamMembers,
   listTenantRepoTeams as repoTeams,
-  tenantReceivedInvitations as receivedInvitations,
   acceptTenantInvitation as acceptInvitation,
   admitTenantCi as admitCi,
   chargeTenantCi as chargeCi,
