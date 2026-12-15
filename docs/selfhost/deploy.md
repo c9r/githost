@@ -190,6 +190,8 @@ githost is one product. A host with no `PLANS` var has no plans, no limits and n
 - **Idle times, general operator tools.** `ENGINE_IDLE_MS` (default 120000, 2 minutes) is how long the engine container runs after its last request. Prewarming (`src/prewarm.ts`) starts it when someone begins a push, so most pushes don't wait on the start. A code read or fetch after 2 quiet minutes waits on a cold start: 1–3 s for the container, plus the refill of its packs from R2 (Class B reads, nearly free). Raise it (1800000 is 30 minutes) to trade idle memory for fewer cold starts: each idle minute of an engine is $0.00015 (basic) to $0.0009 (standard-2) of memory. `RUNNER_IDLE_MS` (default 300000, 5 minutes) is the CI runner's tail after a dispatch's last job; it is never charged to the account. A dispatch is one run, so a long tail mostly serves re-runs. On a service, set it to 60000 (1 minute): a tail costs $0.00095 a minute idle, so a 5-minute tail adds about 44% to a 5-minute run's cost and 3.2× to a 1-minute run's, and 1 minute cuts those to about 9% and 1.4×. githost.ai's recommendation is `ENGINE_IDLE_MS=120000` and `RUNNER_IDLE_MS=60000`, to revisit with real figures. Both work with or without plans.
 - **Setting a plan by hand:** `PUT /api/v3/admin/accounts/<login>/plan {"plan": "paid"}` with the administrator token.
 
+A plan with `"listed": false` is the operator's own, for its own organization or dogfood: pricing and the billing page never show or offer it, and an administrator puts an account on it (`PUT /api/v3/admin/accounts/<login>/plan` with `{"plan"}`). Give it no limits to exempt that account. The default plan must be listed.
+
 ## Cost
 
 Prices from Cloudflare's pricing pages (Workers Paid, December 2026):
