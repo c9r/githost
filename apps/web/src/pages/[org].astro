@@ -6,12 +6,23 @@
 import AccountRepos from "../components/AccountRepos.astro";
 import Time from "../components/Time.astro";
 import ProfileLayout from "../layouts/ProfileLayout.astro";
-import { agentPath, loginParam, profilePath } from "../lib/format";
+import { ApiError } from "../lib/api";
+import { agentPath, loginParam, profilePath, repoPath } from "../lib/format";
 import { orgTabs } from "../lib/nav";
 import { loadOrg } from "../lib/orgs";
 import { loadAccount, loadAccountRepos } from "../lib/users";
 import { pageParam } from "../lib/paging";
 
+/** Whether the viewer may read the bare repository `name` (one call). */
+async function readable(name: string): Promise<boolean> {
+  try {
+    await api.repo(name);
+    return true;
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 404 || e.status === 401 || e.status === 403)) return false;
+    throw e;
+  }
+}
 const login = loginParam(Astro.params.org);
 const { api } = Astro.locals;
 const [o, repoPage] = await Promise.all([loadOrg(api, login), loadAccountRepos(api, login, "Organization", pageParam(Astro.url))]);
@@ -27,6 +38,10 @@ if (!o) {
     return Astro.rewrite(`${agentPath(account.login)}${Astro.url.search}`);
   }
   if (account?.type === "Bot") return Astro.redirect(`${agentPath(account.login)}${Astro.url.search}`, 302);
+  // No account by that name: an acceptance repository's bare name (its git URL is /<name>.git), and
+  // its page for whoever may read it. The API answers a repository the viewer can't read exactly as
+  // one that doesn't exist, so both are the same not-found page here, signed in or out.
+  if (account === null && (await readable(login))) return Astro.redirect(`${repoPath(login)}${Astro.url.search}`, 302);
   return Astro.rewrite("/404");
 }
 // Someone outside the organization who can see none of its repositories gets the not-found page,
