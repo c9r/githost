@@ -13,7 +13,6 @@ import {
   accountByLogin,
   agentsByLogins,
   isAgentId,
-  MAX_LOOKUP,
   namedByIds,
   repoByName,
   type Named,
@@ -205,14 +204,9 @@ export async function settingsPeople(
       ? Promise.resolve(null)
       : teamMemberIds(s, org, q.teamId, q.teamAfter),
   ]);
-  // Members first, then the team's, then the invitations': the directory names at most
-  // MAX_LOOKUP people and MAX_LOOKUP agents in one call, so past that an invitation goes unnamed.
-  const all = [
-    ...new Set([...memberIds(m), ...(t?.accountIds ?? []), ...inviteIds(i)]),
-  ];
+  // At most 50 members, 50 of the team's and 200 for the invitations: well within MAX_NAMED.
   const ids = [
-    ...all.filter((id) => !isAgentId(id)).slice(0, MAX_LOOKUP),
-    ...all.filter(isAgentId).slice(0, MAX_LOOKUP),
+    ...new Set([...memberIds(m), ...(t?.accountIds ?? []), ...inviteIds(i)]),
   ];
   s.budget.spend("directory names by id");
   const n = await namedByIds(await s.directory(), ids);

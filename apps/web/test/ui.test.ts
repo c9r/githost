@@ -142,6 +142,7 @@ const PAGES: readonly (readonly [
   ["/repos", "Repositories"],
   ["/orgs", "Your organizations"],
   ["/organizations/new", "Create a new organization"],
+  ["/new", "Create a new repository"],
   ["/pulls", "Pull requests"],
   ["/agents", "Users and agents"],
   ["/agents/builder-1", "builder-1"],
@@ -1430,6 +1431,53 @@ void describe("server rendering", () => {
       orgCheckout.headers.get("location"),
       "https://billing.stripe.test/p/1",
     );
+  });
+
+  void test("a new repository is RepoService's create: owners, a name taken, a name held", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const page = await (
+      await fetch(`${base}/new`, { headers: { cookie } })
+    ).text();
+    // ada and the org she owns.
+    assert.match(page, /<option value="ada"/);
+    assert.match(page, /<option value="acceptance"/);
+    const post = (form: Record<string, string>) =>
+      fetch(`${base}/new`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const made = await post({
+      owner: "acceptance",
+      name: "rover",
+      visibility: "private",
+    });
+    assert.equal(made.status, 303);
+    assert.equal(made.headers.get("location"), "/acceptance/rover");
+    const taken = await (
+      await post({ owner: "acceptance", name: "atlas", visibility: "private" })
+    ).text();
+    assert.match(
+      taken,
+      /acceptance\/atlas can(&#39;|')t be created: name already exists/,
+    );
+    const held = await (
+      await post({ owner: "ada", name: "old", visibility: "public" })
+    ).text();
+    assert.match(
+      held,
+      /ada\/old can(&#39;|')t be created: a deleted repository holds this name/,
+    );
+    // An owner she can't create for is refused before any call.
+    const other = await (
+      await post({ owner: "grace", name: "x", visibility: "private" })
+    ).text();
+    assert.match(other, /only for yourself or an organization you own/);
   });
 
   void test("notification settings read and change the viewer's Inbox: devices, mutes, watches", async () => {
