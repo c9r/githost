@@ -143,6 +143,9 @@ export const CEILINGS: Record<string, number> = {
   // owner not in its chain's ownerView and the agent again, and the release when refused.
   "GET /api/v3/users/{u}/budget": 2,
   "POST /api/v3/users/{u}/budget": 6,
+  // The reach read (runners/reach-routes.ts): the viewer's authorize on ?repo= (≤ 3), the agent, its own
+  // role there (authorizeAs: its profile, the Repo), the goal's title. Measured 6 (test/reach.test.ts).
+  "GET /api/v3/users/{u}/reach": 7,
   "POST /api/v3/users/{u}/messages": 3, // verify, the recipient's Account (its root), its Inbox (events/messages.ts)
   "GET /api/v3/users/{u}/sessions": 2, // verify, the agent
   // A goal: verify, the agent, its Inbox (the goal line, events/goal.ts), an asleep one's runner
