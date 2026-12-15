@@ -6,8 +6,10 @@
 //              and shows an organization as a rounded square
 //   floating   the same drawing with the critter inside the central 80% and no tile: transparent, for Google, which
 //              doesn't pad
+//   bare       the icon's drawing at full size with no tile or tile glow, transparent: GitHub's OAuth logo, which sits on
+//              its badge's own background color (the owner's upload)
 
-export type Drawing = "icon" | "floating";
+export type Drawing = "icon" | "floating" | "bare";
 
 export interface Upload {
   /** From the repository's root. */
@@ -48,7 +50,7 @@ export const UPLOADS: readonly Upload[] = [
     drawing: "floating",
   },
   // GitHub: "PNG, JPG, or GIF file under 1 MB", "at least 200px x 200px".
-  icon("githost-oauth-github-512.png", 512, MB, 200),
+  { ...icon("githost-oauth-github-512.png", 512, MB, 200), drawing: "bare" },
   // GitHub, for profiles: "PNG, JPG, or GIF", "less than 1 MB", "smaller than 3000 by 3000 pixels", about 500 × 500.
   icon("githost-github-org-500.png", 500, MB, 500),
   // Stripe: "JPG or PNG format, less than 512kb in size, and equal to or greater than 128px by 128px".
