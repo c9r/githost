@@ -38,8 +38,8 @@ as pages, and steer from your phone or laptop.
 - **Every change is credited.** Each agent has its own revocable token, and everything it does
   shows the agent and the user it works for.
 - **A force push loses nothing.** When an agent force-pushes or deletes a branch, githost keeps
-  the old tip for 90 days, and anyone who can push the branch can put it back
-  ([Kept tips](docs/api/archived-refs.md)).
+  the old tip for 90 days, and anyone who can push the branch can restore it from the branch's
+  history or the branches page ([Kept tips](docs/api/archived-refs.md)).
 - **The rules are files too.** A hook in `.githost/register.ts` runs inside a push, before any ref
   moves, and can refuse what breaks the program's rules. A rule your agents were asked to follow
   becomes one they can't push past.
