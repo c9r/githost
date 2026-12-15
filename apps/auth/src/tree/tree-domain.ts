@@ -42,6 +42,16 @@ async function postRechain(
   return new Response(null, { status: 204 });
 }
 
+/** POST /tree/narrow: the creator's grant narrowed; this agent keeps what lies within it. */
+async function postNarrow(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = TreeOps.parseNarrow(await AccountOps.readJson(request));
+  await TreeOps.narrow(access, body, Date.now());
+  return new Response(null, { status: 204 });
+}
+
 /** PUT /creator: adopt the agent (TreeOps.adopt). */
 async function putCreator(
   access: Account.ContextAccess,
@@ -109,6 +119,7 @@ export {
   deleteMaking,
   postChild,
   postMaking,
+  postNarrow,
   postRechain,
   postRestore,
   postRetire,

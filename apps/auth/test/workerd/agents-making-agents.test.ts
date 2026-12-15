@@ -11,7 +11,9 @@ import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import type * as Agents from "../../src/agents/agents.ts";
-import * as BudgetOps from "../../src/budget/budget-ops.ts";
+import * as BudgetMoneyOps from "../../src/budget/budget-money-ops.ts";
+import * as Ledger from "../../src/budget/ledger.ts";
+import * as LedgerSql from "../../src/budget/ledger-sql.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
 import * as TreeSql from "../../src/tree/tree-sql.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
@@ -21,6 +23,7 @@ import {
   makeWorld,
   principalSeal,
   runnerSeal,
+  serviceSeal,
   stubOf,
 } from "./replay.ts";
 
@@ -307,6 +310,83 @@ describe("an agent makes an agent", () => {
   });
 });
 
+describe("narrowing an agent that made agents", () => {
+  const NARROW: Agents.Grant = {
+    ...GRANT,
+    scopes: { contents: "read" },
+    repos: [502],
+  };
+  const grantOf = (id: number) =>
+    within(id, (c) => AgentsSql.selectGrant(c.sql, id));
+  const narrowTo = async (id: number, grant: Agents.Grant) =>
+    await send(id, await principalSeal("person", "session"), "PUT", "/grant", {
+      grant,
+    });
+
+  it("reaches its child and grandchild, each keeping only what lies within it", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", GRANT)));
+    const helper = madeOf(await makes(worker, body("helper", READ)));
+    expect((await narrowTo(maker.id, NARROW)).status).toBe(200);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect(await grantOf(worker.id)).toEqual({ version: 1, grant: NARROW });
+    await runDurableObjectAlarm(stub(worker.id));
+    // The helper had 501 alone, which its lead no longer reaches.
+    expect(await grantOf(helper.id)).toEqual({
+      version: 1,
+      grant: { ...READ, repos: [] },
+    });
+    // Nothing is left to do: the same grant again leaves them as they are.
+    expect((await narrowTo(maker.id, NARROW)).status).toBe(200);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect((await grantOf(worker.id))?.version).toBe(1);
+  });
+
+  it("leaves no access, never every path, when no path is left", async () => {
+    await world();
+    const both = { ...GRANT, paths: ["src/", "docs/"] };
+    const maker = await lead(both);
+    const worker = madeOf(
+      await makes(maker, body("worker", { ...GRANT, paths: ["src/"] })),
+    );
+    expect(
+      (await narrowTo(maker.id, { ...GRANT, paths: ["docs/"] })).status,
+    ).toBe(200);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect((await grantOf(worker.id))?.grant).toMatchObject({
+      scopes: {},
+      repos: [],
+    });
+  });
+
+  it("reaches a child whose grant was checked before the narrowing and arrived after", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", GRANT)));
+    // As if the narrowing ran, and found no account, while the worker was being made.
+    await within(maker.id, (c) =>
+      AgentsSql.upsertGrant(c.sql, maker.id, { version: 1, grant: NARROW }),
+    );
+    const told = async (grantVersion: number) =>
+      (
+        await send(
+          maker.id,
+          await serviceSeal("auth", "tree", { for: maker.id }),
+          "POST",
+          "/tree/children",
+          { childId: worker.id, grantVersion },
+        )
+      ).status;
+    expect(await told(1)).toBe(204);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect((await grantOf(worker.id))?.grant).toEqual(GRANT);
+    expect(await told(0)).toBe(204);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect((await grantOf(worker.id))?.grant).toEqual(NARROW);
+  });
+});
+
 describe("the budget an agent is made with", () => {
   it("a person gives one from the start; an agent's comes out of its own", async () => {
     await world();
@@ -375,7 +455,20 @@ describe("the budget an agent is made with", () => {
     const worker = madeOf(await makes(maker, body("worker", READ, 3_000_000)));
     const helper = madeOf(await makes(worker, body("helper", READ, 1_000_000)));
     await within(worker.id, (c) => {
-      BudgetOps.spend(c, 500_000, [], "s1", Date.now());
+      c.storage.transactionSync(() =>
+        LedgerSql.append(c, {
+          ...Ledger.moneyEntry({
+            id: "call:1",
+            kind: "open",
+            at: Date.now(),
+            microUsd: -500_000,
+            agentId: worker.id,
+          }),
+          kind: "spend",
+          session: "s1",
+          model: "claude-opus-5-5",
+        }),
+      );
     });
     const retires = async (agent: Agent) => {
       const answer = await send(
@@ -390,20 +483,21 @@ describe("the budget an agent is made with", () => {
         if (!(await runDurableObjectAlarm(stub(agent.id)))) break;
     };
     await retires(worker);
-    // $1.50 came back, $0.50 was spent, and the helper, the lead's now, holds its dollar.
-    expect(await within(maker.id, BudgetOps.stateOf)).toMatchObject({
+    // $1.50 came back, and the helper, the lead's now, has its dollar.
+    expect(await stateOf(maker.id)).toMatchObject({
       budget: 5_000_000,
-      spent: 500_000,
-      allotted: 1_000_000,
+      spent: 1_500_000,
+      allotted: 0,
     });
     expect(
       await within(helper.id, (c) => ({
         creatorId: AgentsSql.selectTree(c.sql, helper.id)?.creatorId,
-        budget: BudgetOps.stateOf(c).budget,
+        budget: Ledger.stateOf(LedgerSql.booksOf(c)).budget,
       })),
     ).toEqual({ creatorId: maker.id, budget: 1_000_000 });
     await retires(helper);
-    expect(await within(maker.id, BudgetOps.stateOf)).toMatchObject({
+    // The helper's dollar comes back to the lead's budget, where it began.
+    expect(await stateOf(maker.id)).toMatchObject({
       budget: 5_000_000,
       spent: 500_000,
       allotted: 0,
@@ -411,6 +505,10 @@ describe("the budget an agent is made with", () => {
     expect(
       await within(
         maker.id,
+        (c) =>
+          Ledger.linesOf(LedgerSql.booksOf(c)).filter(
+            (e) => e.kind === "returned",
+          ).length,
       ),
     ).toBe(2);
   });

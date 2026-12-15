@@ -261,6 +261,8 @@ class AccountDomain extends DurableObject<Env> {
         return await TreeDomain.postChild(access, request);
       case "DELETE /tree/children/:id":
         return TreeDomain.deleteChild(access, params["id"] ?? "");
+      case "POST /tree/narrow":
+        return await TreeDomain.postNarrow(access, request);
       case "POST /tree/making":
         return await TreeDomain.postMaking(access, request);
       case "DELETE /tree/making/:id":

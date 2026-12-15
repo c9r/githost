@@ -132,6 +132,30 @@ const child = {
   match: [],
 } satisfies Fixture<Agents.ChildBody, null>;
 
+const narrow = {
+  name: "only an agent's own creator narrows it with its grant",
+  method: "POST",
+  route: "/tree/narrow",
+  path: "/tree/narrow",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "tree", for: "stranger" },
+  body: {
+    grant: {
+      scopes: {},
+      repos: [],
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    },
+  },
+  status: 403,
+  answer: {
+    type: "forbidden",
+    message: "Only the agent's creator narrows it with its own grant",
+  },
+  match: [],
+} satisfies Fixture<Agents.NarrowBody, unknown>;
+
 const making = {
   name: "only an agent makes a child at its own object",
   method: "POST",
@@ -379,6 +403,7 @@ const AGENTS_FIXTURES = {
   retire,
   child,
   making,
+  narrow,
   rechain,
   markListed,
   code,

@@ -545,6 +545,10 @@ const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
     f: AgentsF.child,
     call: (sent) => CALLS["POST /tree/children"](AgentsF.child, sent),
   },
+  narrow: {
+    f: AgentsF.narrow,
+    call: (sent) => CALLS["POST /tree/narrow"](AgentsF.narrow, sent),
+  },
   making: {
     f: AgentsF.making,
     call: (sent) => CALLS["POST /tree/making"](AgentsF.making, sent),
