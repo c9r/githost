@@ -5,17 +5,19 @@ import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/tree/0001-initial.sql";
 import migration0002 from "../../migrations/tree/0002-retire.sql";
 import migration0003 from "../../migrations/tree/0003-revoked-by-admin.sql";
+import migration0004 from "../../migrations/tree/0004-rechain.sql";
 
 /** The tree aspect's migrations, spread into the Domain's list. Append only. */
 const treeMigrations: readonly Migration[] = [
   { aspect: "tree", version: 1, name: "initial", sql: migration0001 },
   { aspect: "tree", version: 2, name: "retire", sql: migration0002 },
   { aspect: "tree", version: 3, name: "revoked-by-admin", sql: migration0003 },
+  { aspect: "tree", version: 4, name: "rechain", sql: migration0004 },
 ];
 
 const STATE_COLUMNS =
   "listedDirty, markAt, cascadeAt, after, gen, reached, queued, attempt, " +
-  "retirePhase, retireAfter, reposCursor, moved, handed, revokedByAdmin";
+  "retirePhase, retireAfter, reposCursor, moved, handed, revokedByAdmin, rechainAfter, rechainGen";
 
 /** Where a retirement's hand-back stands. */
 type RetirePhase = "children" | "repos";
@@ -36,6 +38,8 @@ type StateRow = {
   moved: number;
   handed: number;
   revokedByAdmin: number;
+  rechainAfter: number | null;
+  rechainGen: number;
 };
 
 /** What a revocation still owes, here. */
@@ -60,6 +64,9 @@ interface TreeState {
   readonly handed: number;
   /** A site administrator revoked this account (or a cascade from one): only one restores it. */
   readonly revokedByAdmin: boolean;
+  /** Children past this are still to hear this agent's new chain; null when none are. */
+  readonly rechainAfter: number | null;
+  readonly rechainGen: number;
 }
 
 function fromRow(row: StateRow): TreeState {
@@ -78,6 +85,8 @@ function fromRow(row: StateRow): TreeState {
     moved: row.moved,
     handed: row.handed,
     revokedByAdmin: row.revokedByAdmin === 1,
+    rechainAfter: row.rechainAfter,
+    rechainGen: row.rechainGen,
   };
 }
 
@@ -120,6 +129,33 @@ function setRevokedByAdmin(sql: SqlStorage, admin: boolean): void {
     .exec(
       "UPDATE TreeState SET revokedByAdmin = ? WHERE id = 1 RETURNING id",
       admin ? 1 : 0,
+    )
+    .toArray();
+}
+
+/** This agent's chain changed: its children hear it from the first, whatever was told before. */
+function startRechain(sql: SqlStorage): void {
+  sql
+    .exec(
+      "UPDATE TreeState SET rechainAfter = 0, rechainGen = rechainGen + 1 WHERE id = 1 RETURNING id",
+    )
+    .toArray();
+}
+
+/**
+ * A page of children told the chain of generation `gen`: the cursor at `after`, done when no child
+ * is past it. A newer chain meanwhile (gen moved) keeps its own cursor.
+ */
+function advanceRechain(sql: SqlStorage, gen: number, after: number): void {
+  const more =
+    sql
+      .exec("SELECT childId FROM TreeChild WHERE childId > ? LIMIT 1", after)
+      .toArray().length > 0;
+  sql
+    .exec(
+      "UPDATE TreeState SET rechainAfter = ? WHERE id = 1 AND rechainGen = ? RETURNING id",
+      more ? after : null,
+      gen,
     )
     .toArray();
 }
@@ -304,6 +340,7 @@ export type { RetirePhase, TreeState as State };
 export {
   treeMigrations as migrations,
   advanceCascade,
+  advanceRechain,
   advanceRetireChildren,
   advanceRetireRepos,
   clearListed,
@@ -316,6 +353,7 @@ export {
   selectState,
   setQueued,
   setRevokedByAdmin,
+  startRechain,
   startCascade,
   startRetire,
 };

@@ -453,6 +453,10 @@ const SERVICE_CASES: Readonly<Record<keyof typeof ServiceF, Case>> = {
 };
 
 const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
+  adopt: {
+    f: AgentsF.adopt,
+    call: (sent) => CALLS["PUT /creator"](AgentsF.adopt, sent),
+  },
   memberLeft: {
     f: AgentsF.memberLeft,
     call: (sent) => CALLS["POST /agents/member-left"](AgentsF.memberLeft, sent),

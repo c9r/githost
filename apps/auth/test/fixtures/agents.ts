@@ -276,6 +276,23 @@ const treeFar = {
   match: ["accountId", "creatorId", "chain", "ownerId", "grant", "narrowed"],
 } satisfies Fixture<null, Agents.Tree>;
 
+const adopt = {
+  name: "its owner adopts an agent: its creator and the chain it heads",
+  method: "PUT",
+  route: "/creator",
+  path: "/creator",
+  account: "agent",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: { creatorId: ACCOUNTS.person },
+  status: 200,
+  answer: {
+    accountId: ACCOUNTS.agent,
+    creatorId: ACCOUNTS.person,
+    chain: [ACCOUNTS.person],
+  },
+  match: ["accountId", "creatorId", "chain"],
+} satisfies Fixture<Agents.CreatorBody, Agents.Adopted>;
+
 const memberLeft = {
   name: "a member left the organization: its walk of their tokens starts",
   method: "POST",
@@ -295,6 +312,7 @@ const memberLeft = {
 } satisfies Fixture<Agents.MemberLeftBody, null>;
 
 const AGENTS_FIXTURES = {
+  adopt,
   memberLeft,
   treeNear,
   treeFar,
