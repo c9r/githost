@@ -11,6 +11,7 @@
 // - The wipe (deleteAll) is last, after every external resource is gone (backend-domain).
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as ImportsOps from "../imports/imports-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import { BEACON_MAX_AGE_S } from "./beacon-port.ts";
@@ -117,11 +118,14 @@ async function receiveRepoDelete(context: Repo.Context): Promise<void> {
       await context.ports.tenant.unlist(repo.tenantId, job.repoId);
       RepoSql.markDeletionPart(context.sql, "unlisted");
     }
-    // Part 5: the name, then the packs.
+    // Part 5: the name, the open imports, then the packs.
     if (!job.released) {
       await context.ports.directory.release(job.repoId);
       RepoSql.markDeletionPart(context.sql, "released");
     }
+    // Open imports (≤ MAX_OPEN_IMPORTS): their uploads aborted, their objects deleted. Idempotent:
+    // each ends with its row, so a retried step ends only what's left.
+    await ImportsOps.purgeAll(context);
     // The packs (the packs aspect's): every object under the repository's prefix deleted once no
     // fetch can still be reading it, a page per step. Only after the purge began: a restorable
     // repository keeps its packs through its window.

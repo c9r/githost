@@ -440,4 +440,15 @@ async function expire(context: Repo.Context, id: string): Promise<void> {
   }
 }
 
-export { commit, expire, finish, partTarget, partUrl, start };
+/**
+ * A purge's part: every open import ended as its expiry would end it (its upload aborted, or its
+ * object deleted), since the Domain's wipe takes their imports/expire messages with it and their
+ * objects live outside the packs the purge deletes (tmp/imports/). The open-import cap bounds them,
+ * so this is at most MAX_OPEN_IMPORTS R2 calls.
+ */
+async function purgeAll(context: Repo.Context): Promise<void> {
+  for (const id of ImportsSql.selectIds(context.sql, MAX_OPEN_IMPORTS))
+    await expire(context, id);
+}
+
+export { commit, expire, finish, partTarget, partUrl, purgeAll, start };

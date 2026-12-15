@@ -93,6 +93,17 @@ function countOpen(sql: SqlStorage): number {
 }
 
 /** The import, taken: applied, or expired. Undefined when it wasn't there. */
+/** Every open import's id, at most `limit` (the open-import cap bounds them). */
+function selectIds(sql: SqlStorage, limit: number): string[] {
+  return sql
+    .exec<{ id: string }>(
+      "SELECT import_id AS id FROM imports ORDER BY import_id LIMIT ?",
+      limit,
+    )
+    .toArray()
+    .map((r) => r.id);
+}
+
 function takeImport(sql: SqlStorage, importId: string): ImportRow | undefined {
   return sql
     .exec<{
@@ -115,5 +126,6 @@ export {
   setReceive,
   insertImport as insert,
   selectImport as select,
+  selectIds,
   takeImport as take,
 };

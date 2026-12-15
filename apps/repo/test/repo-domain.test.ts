@@ -716,6 +716,53 @@ describe("Repo shell", () => {
     expect(f.stored.size).toBe(6);
   });
 
+  it("ends a purged repository's open imports: an upload aborted, a completed object deleted", async () => {
+    const f = fakes();
+    const { stub, repoId } = await repo("private", f);
+    const prefix = `tmp/imports/r${String(repoId)}/`;
+    const open = await env.packs.createMultipartUpload(prefix + "open");
+    await env.packs.put(prefix + "done", "PACK");
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "INSERT INTO imports (import_id, upload_id, object_key, until, size) VALUES (?, ?, ?, ?, NULL), (?, ?, ?, ?, 4)",
+          "open",
+          open.uploadId,
+          prefix + "open",
+          Date.now() + 86_400_000,
+          "done",
+          "unused",
+          prefix + "done",
+          Date.now() + 86_400_000,
+        );
+      },
+    );
+    await stub.fetch("https://repo/", {
+      method: "DELETE",
+      headers: await as(OWNER),
+    });
+    await drain(stub);
+    expect(
+      (
+        await stub.fetch("https://repo/purge", {
+          method: "POST",
+          headers: await as(OWNER),
+        })
+      ).status,
+    ).toBe(202);
+    await drain(stub);
+    expect(await env.packs.head(prefix + "done")).toBeNull();
+    const aborted = await env.packs
+      .resumeMultipartUpload(prefix + "open", open.uploadId)
+      .uploadPart(1, "x")
+      .then(
+        () => false,
+        () => true,
+      );
+    expect(aborted).toBe(true);
+  });
+
   it("purges by an admin, or at the window's end, freeing the name and wiping the object", async () => {
     for (const how of ["admin", "window", "site"] as const) {
       const f = fakes();
