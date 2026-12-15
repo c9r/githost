@@ -406,6 +406,32 @@ describe("releases", () => {
     expect(tags(rest)).toEqual(["v1"]);
   });
 
+  it("answers a tags page's published releases in one read, never a draft, and at most 100 tags", async () => {
+    const f = fakes(new Map([[MEMBER, "write"]]));
+    const stub = await repo(nextRepo++, f);
+    await as(stub, OWNER, "POST", "/releases", { tag: "v1", name: "One" });
+    await as(stub, OWNER, "POST", "/releases", { tag: "v2", prerelease: true });
+    await as(stub, OWNER, "POST", "/releases", { tag: "v3", draft: true });
+    const ofTags = async (who: number, tags: readonly string[]) => {
+      const q = new URLSearchParams(tags.map((t) => ["tag", t]));
+      return as(stub, who, "GET", "/releases/tags?" + q.toString());
+    };
+    const answer = await ofTags(MEMBER, ["v1", "v2", "v3", "nope", "v1/rc"]);
+    expect(answer.status).toBe(200);
+    const items = [...(answer.body as { items: Releases.OfTag[] }).items].sort(
+      (a, b) => a.tag.localeCompare(b.tag),
+    );
+    // The draft is left out even for a writer: a tags page shows published releases.
+    expect(items).toEqual([
+      { tag: "v1", releaseId: 1, name: "One", prerelease: false },
+      { tag: "v2", releaseId: 2, name: null, prerelease: true },
+    ]);
+    expect((await ofTags(MEMBER, [])).body).toEqual({ items: [] });
+    const many = Array.from({ length: 101 }, (_, i) => "t" + String(i));
+    expect((await ofTags(MEMBER, many)).status).toBe(422);
+    expect((await ofTags(MEMBER, many.slice(1))).status).toBe(200);
+  });
+
   it("uploads an asset through RepoService to R2, completes it, and downloads it", async () => {
     const f = fakes();
     const repoId = nextRepo++;

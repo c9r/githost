@@ -70,8 +70,9 @@ export interface CodeJoins {
       draft: boolean;
     }[]
   >;
-  /** The releases of these tags (by short name). */
+  /** The published releases of these tags of `repo` (by short name). */
   releasesForTags(
+    repo: string,
     tags: string[],
   ): Promise<
     { tag: string; id: number; name: string | null; prerelease: boolean }[]
@@ -520,7 +521,7 @@ export function codeReads(d: CodeReadDeps) {
         x.name.replace(/^refs\/tags\//, "");
       const rel = new Map(
         out.branches.length > 0
-          ? (await d.joins.releasesForTags(out.branches.map(tagOf))).map(
+          ? (await d.joins.releasesForTags(r, out.branches.map(tagOf))).map(
               (x) => [x.tag, x],
             )
           : [],

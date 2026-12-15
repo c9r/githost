@@ -131,6 +131,17 @@ type ReleaseWhich =
   | { readonly kind: "tag"; readonly tag: string }
   | { readonly kind: "latest" };
 
+/** `GET /releases/tags?tag=…`: a tag's published release, as a tags page names it. */
+interface ReleaseOfTag {
+  readonly tag: string;
+  readonly releaseId: number;
+  readonly name: string | null;
+  readonly prerelease: boolean;
+}
+
+/** The most tags one `GET /releases/tags` asks about: a tags page's most. */
+const MAX_TAGS_ASKED = 100;
+
 /** The R2 key of an asset's bytes. */
 function assetKey(repoId: number, assetId: number): string {
   return "releases/" + String(repoId) + "/" + String(assetId);
@@ -152,9 +163,11 @@ export type {
   AssetDownload,
   AssetUploadMeta,
   ReleaseWhich as Which,
+  ReleaseOfTag as OfTag,
 };
 export {
   MAX_ASSETS,
+  MAX_TAGS_ASKED,
   LISTED_ASSETS,
   MAX_ASSET_BYTES,
   MAX_RELEASES_PAGE,

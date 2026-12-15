@@ -51,6 +51,15 @@ const RELEASES_ROUTES: readonly Route[] = [
   {
     aspect: "releases",
     method: "GET",
+    path: "/releases/tags",
+    accepts: callers,
+    subrequests: 1,
+    summary:
+      "The published releases of up to 100 tags, ?tag= repeated (contents:read): {items: OfTag[]}, drafts never. 422 past 100.",
+  },
+  {
+    aspect: "releases",
+    method: "GET",
     path: "/releases/tags/:tag",
     accepts: callers,
     subrequests: 1,

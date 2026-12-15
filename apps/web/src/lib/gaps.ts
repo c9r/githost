@@ -29,11 +29,6 @@ export const GAPS = {
       "a folder's rows, and Code's front page's, show each file's size instead of its last commit and when; the folder's latest commit still heads the list",
     closes: "plat-pack (repo's /code serving the engine's tree-commits)",
   },
-  "tag-releases": {
-    missing: "the releases of a page of tags",
-    meanwhile: "no release labels on Tags",
-    closes: "plat-actors (releases by tag)",
-  },
   "pull-revision": {
     missing:
       "the revision a review was of (ReviewVal), and a head push's revision in the feed's synchronize events",
