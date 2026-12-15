@@ -1,0 +1,57 @@
+---
+/**
+ * An owner's deleted repositories, newest deletion first (Settings › Repositories, a person's or
+ * an org's): each with when it was deleted and until when it can be restored, and Restore… behind
+ * the Confirm pattern (`?confirm=restore&id=`). Shown only to who may restore them: the owner, or
+ * an org's owners. Neutral, since a restore brings it back as it was and can be deleted again.
+ *
+ * @example <DeletedRepos owner="ada" rows={rows} here="/settings/repositories" confirming={null} />
+ */
+import Button from "./Button.astro";
+import Confirm from "./Confirm.astro";
+import Icon from "./Icon.astro";
+import Time from "./Time.astro";
+import type { DeletedRow } from "../lib/account/deleted";
+
+interface Props {
+  /** Whose: a login. */
+  owner: string;
+  rows: readonly DeletedRow[];
+  /** The page's own path, where Restore… links and posts. */
+  here: string;
+  /** The id being confirmed, or null. */
+  confirming: number | null;
+}
+const { owner, rows, here, confirming } = Astro.props;
+---
+<section class="set-sec" aria-labelledby="deleted-h">
+  <h2 id="deleted-h">Deleted repositories</h2>
+  <div class="set-sheet">
+    {rows.length === 0 ? (
+      <p class="set-empty"><Icon name="repo" /> No deleted repositories. A deleted repository stays here for 90 days, where it can be restored.</p>
+    ) : (
+      <ul class="set-rows" aria-labelledby="deleted-h">
+        {rows.map((r) => (
+          <li>
+            <div class="set-row">
+              <div class="set-who">
+                <span class="set-icon" aria-hidden="true"><Icon name="repo" /></span>
+                <div class="set-row-main">
+                  <p class="set-row-h"><span class="set-name">{owner}/{r.name}</span></p>
+                  <p class="set-row-d">Deleted <Time at={r.deletedAt} /> · restorable until <Time at={r.until} format="date" /></p>
+                </div>
+              </div>
+              {confirming !== r.id && <div class="set-row-side"><Button size="sm" href={`${here}?${new URLSearchParams({ confirm: "restore", id: String(r.id) })}#restore`} aria-label={`Restore ${owner}/${r.name}`}>Restore…</Button></div>}
+            </div>
+            {confirming === r.id && (
+              <Confirm id="restore" title={`Restore ${owner}/${r.name}?`} action={here} value="restore" confirm="Restore it" cancel={here} neutral>
+                It comes back as it was when it was deleted: its branches, tags, pull requests, issues and runs, and who could reach it.
+                <input slot="fields" type="hidden" name="id" value={String(r.id)} />
+              </Confirm>
+            )}
+          </li>
+        ))}
+      </ul>
+    )}
+  </div>
+</section>

@@ -61,7 +61,7 @@ const accountRoute = (key: string): boolean =>
 
 /** A route of the CI and protection area. */
 const ciRoute = (path: string): boolean =>
-  /\/repos\/:owner\/:repo\/(check-runs|statuses|branches)/.test(path);
+  /\/repos\/:owner\/:repo\/(check-runs|statuses|branches|actions)/.test(path);
 
 const SHA_ = "e".repeat(40);
 
@@ -137,6 +137,12 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
 
 /** The CI and protection area's routes, each called by a person. */
 const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
+  [
+    "GET",
+    R_ + "/actions/jobs/:job_id/logs",
+    PIN_ + "/actions/jobs/7/logs",
+    undefined,
+  ],
   [
     "POST",
     R_ + "/check-runs",
@@ -609,6 +615,7 @@ describe("each route's subrequest bound", () => {
         ]),
       ),
     ).toEqual({
+      "GET /actions/jobs/:job_id/logs": 3 + 2,
       "POST /check-runs": 3 + Ci.BOUNDS.createCheckRun,
       "POST /statuses/:sha": 3 + Ci.BOUNDS.createStatus,
       "PUT /branches/:branch/protection": 3 + Protection.BOUNDS.putProtection,

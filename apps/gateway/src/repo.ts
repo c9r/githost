@@ -634,8 +634,26 @@ function keepsTips(ref: string): boolean {
 const RECLAIM_EVERY_MS = 24 * 3600_000;
 /** The pause before the swap's forget is tried a second time (reclaim). */
 const FORGET_RETRY_PAUSE_MS = 500;
-/** A rewrite refused because a root moved, or failed, is tried again after this. */
+/** A scan or a rewrite that failed is tried again after this. */
 const RECLAIM_RETRY_MS = 10 * 60_000;
+/** A rewrite under way (the engine answered 202, or the call was lost) is collected this often. */
+const RECLAIM_POLL_MS = 30_000;
+
+/** The rewrite under way (meta reclaim_job): collected by `key` until it swaps or its pack goes. */
+interface ReclaimJob {
+  pick: string;
+  key: string;
+  /** Extra packs its answers named (engine reclaim.rs `collect`): garbage if the job is dropped. */
+  extras: string[];
+}
+
+/** The engine's answer to a finished rewrite (reclaim.rs). */
+interface RewriteOut {
+  objects: number;
+  bytes: number;
+  deduplicated: number;
+  extras: { key: string; objects: number; bytes: number }[];
+}
 /** The restore window, in ms: the expiry pass deletes a kept tip this long after it was archived. */
 const RESTORE_WINDOW_MS = RESTORE_WINDOW_DAYS * 86_400_000;
 /** Archive refs the expiry pass reads in one alarm turn (archiveExpiryPage): local SQL only. */
@@ -3318,6 +3336,7 @@ export class Repo extends CountedDurableObject<Env> {
 
   /** When a rewrite or a scan is next due (reclaimNext without the forget step). */
   private reclaimOther(retry: number): number | null {
+    if (this.reclaimJob() !== undefined) return retry;
     if (reclaimPick(this.packLive(), repackMax(this.env)) !== undefined)
       return retry;
     // A frozen pack that may overlap earlier ones, not scanned since it came: the scan's exact
@@ -3342,15 +3361,178 @@ export class Repo extends CountedDurableObject<Env> {
     if (next !== null) await this.alarmBy(Math.max(next, Date.now()));
   }
 
+  /** The rewrite under way (reclaim_job): its pack, its output's key, and the extras it reported. */
+  private reclaimJob(): ReclaimJob | undefined {
+    const j = this.meta("reclaim_job");
+    return j === undefined || j === ""
+      ? undefined
+      : (JSON.parse(j) as ReclaimJob);
+  }
+
   /**
-   * One reclaim step, at most two engine calls: retry a forget step that failed (reclaimForget),
-   * else rewrite the pack the last scan picked (reclaimPick), else scan if one is due. The
-   * rewrite's output replaces its pack in place (same position in the list), and only if every
-   * root now was a root the engine walked from: a push that landed meanwhile could need an object
-   * the copy dropped. The swap is followed at once by the forget step, before any request reads
-   * the new list. The old pack goes to pack_garbage and leaves R2 with the merged packs
-   * (collectPacks). A failure is logged and retried after RECLAIM_RETRY_MS, so a repository that
-   * can't be scanned costs one call then.
+   * Start or collect the rewrite of `job.pick` (engine reclaim.rs): one call, then the forget
+   * step's one or two. The engine runs the job on its own and answers 202 until it ends, so no
+   * call is held open through a rewrite's minutes and a lost connection loses nothing: the job
+   * stays in reclaim_job and the next turn collects it by key (RECLAIM_POLL_MS on). Its answer
+   * covers the roots this call sent, roots that moved since the job began included (the engine
+   * walks them only beyond what it reached, and copies what they reach that only the old pack
+   * holds into `extras`). The output replaces its pack in place (same position in the list), its
+   * extras are listed after the rest, and the forget step follows at once, before any request
+   * reads the new list. A root that moved during this call is collected again on the next turn,
+   * at once, never by rewriting again. The old pack goes to pack_garbage and leaves R2 with the
+   * merged packs (collectPacks). Only a job whose pack left the list meanwhile is dropped.
+   */
+  private async rewriteStep(
+    job: ReclaimJob,
+    roots: string[],
+    keys: string[],
+    call: (action: string, body: unknown) => Promise<Response>,
+    repo: string,
+    now: number,
+  ): Promise<void> {
+    if (!keys.includes(job.pick)) return this.dropJob(job, now, repo);
+    this.setMeta("reclaim_job", JSON.stringify(job));
+    const res = await call("rewrite", {
+      packs: keys,
+      pack: job.pick,
+      roots,
+      key: job.key,
+      extra: `${repo}/${now}-${crypto.randomUUID()}.pack`,
+    });
+    if (res.status === 202) {
+      this.setMeta("reclaim_retry", String(now + RECLAIM_POLL_MS));
+      return;
+    }
+    if (!res.ok)
+      throw new Error(`rewrite: engine ${res.status}: ${await res.text()}`);
+    const out = await res.json<RewriteOut>();
+    const pick = job.pick;
+    const extras = out.extras.map((x) => x.key);
+    this.setMeta(
+      "reclaim_job",
+      JSON.stringify({
+        ...job,
+        extras: [...new Set([...job.extras, ...extras])],
+      }),
+    );
+    const sent = new Set(roots);
+    const swapped = this.ctx.storage.transactionSync(() => {
+      if (!this.packList().some((p) => p.key === pick)) return "gone";
+      if (!this.reclaimRoots().every((r) => sent.has(r))) return "moved";
+      if (out.objects > 0)
+        // In place: the rewritten pack keeps its position, and holds nothing an older one does.
+        // Its cut (fetch/plan.ts) stays true when only unreachable objects left: what's kept
+        // links only to what's kept or to the bottom's history. Duplicates left to older packs
+        // can break that, so then it has none. `merged` gains the old pack: the copy holds only its
+        // objects, so a push checked against it doesn't overlap the copy (insertPack).
+        this.sql.exec(
+          `UPDATE packs SET key = ?, objects = ?, bytes = ?, duplicates = 0, merged = CASE WHEN merged IS NULL THEN ? ELSE merged || ',' || ? END${out.deduplicated > 0 ? ", bottom = NULL, heads = NULL" : ""} WHERE key = ?`,
+          job.key,
+          out.objects,
+          out.bytes,
+          pick,
+          pick,
+          pick,
+        );
+      else this.sql.exec("DELETE FROM packs WHERE key = ?", pick);
+      // Objects only the old pack held, reached by roots that moved: held by no other pack, so
+      // none overlaps; no cut. `merged` names the old pack, as the output's does.
+      for (const x of out.extras)
+        this.insertPack(
+          x.key,
+          x.objects,
+          x.bytes,
+          0,
+          "githost",
+          undefined,
+          undefined,
+          [pick],
+        );
+      this.sql.exec("DELETE FROM pack_live WHERE key = ?", pick);
+      this.setMeta(
+        "reclaim_gone",
+        JSON.stringify([...this.reclaimed(), pick].slice(-32)),
+      );
+      this.setMeta(
+        "reclaim_forget",
+        JSON.stringify([
+          ...(JSON.parse(this.meta("reclaim_forget") ?? "[]") as string[]),
+          pick,
+        ]),
+      );
+      this.sql.exec(
+        "INSERT OR REPLACE INTO pack_garbage (key, at) VALUES (?, ?)",
+        pick,
+        now,
+      );
+      if (out.objects === 0)
+        this.sql.exec(
+          "INSERT OR REPLACE INTO pack_garbage (key, at) VALUES (?, ?)",
+          job.key,
+          now,
+        );
+      this.deleteMeta("reclaim_job");
+      return "swapped";
+    });
+    console.log(
+      `reclaim ${repo}: ${pick} → ${out.objects > 0 ? job.key : "nothing"} (${out.bytes} bytes)${extras.length > 0 ? `, and ${extras.length} extra packs of what moved roots reach` : ""}${swapped === "moved" ? ", a root moved meanwhile: collecting again" : ""}`,
+    );
+    if (swapped === "gone") return this.dropJob(job, now, repo);
+    if (swapped === "moved") {
+      // Collected again at once: the engine walks only the roots that moved since this call.
+      this.setMeta("reclaim_retry", String(now));
+      return;
+    }
+    // The engine serves every pack on its disk, and a read that raced the swap, still naming
+    // the old pack, may have fetched it back from R2. Its copy goes, and the engine never
+    // fetches it again, before any request here reads the new list. A transient failure is
+    // tried once more after FORGET_RETRY_PAUSE_MS, in the same block (≤ 2 engine calls); a
+    // second one is left in reclaim_forget for the next alarm turn, a minute on (the target
+    // closes even that window: the engine is told of pending forgets on every call,
+    // design/repo-packs.md). blockConcurrencyWhile resets the object if its callback
+    // throws, so failures are caught.
+    const failed = await this.ctx.blockConcurrencyWhile(async () => {
+      let last: string | undefined;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (attempt > 0)
+          await new Promise((r) => setTimeout(r, FORGET_RETRY_PAUSE_MS));
+        try {
+          await this.forgetReplaced([pick], call);
+          return undefined;
+        } catch (e) {
+          last = (e as Error).message;
+        }
+      }
+      return last;
+    });
+    if (failed !== undefined) {
+      console.error(`reclaim ${repo}: ${failed}`);
+      await this.alarmBy(Date.now() + RETRY_FIRST_MS);
+    }
+    await this.alarmBy(now + PACK_GRACE_MS);
+  }
+
+  /** A job whose pack left the list (a repack merged it): what it stored in R2 goes. */
+  private dropJob(job: ReclaimJob, now: number, repo: string): void {
+    this.ctx.storage.transactionSync(() => {
+      for (const k of [job.key, ...job.extras])
+        this.sql.exec(
+          "INSERT OR REPLACE INTO pack_garbage (key, at) VALUES (?, ?)",
+          k,
+          now,
+        );
+      this.deleteMeta("reclaim_job");
+    });
+    console.log(
+      `reclaim ${repo}: ${job.pick} left the list during its rewrite; ${job.key} dropped`,
+    );
+  }
+
+  /**
+   * One reclaim step, at most three engine calls: retry a forget step that failed (reclaimForget),
+   * else start or collect the rewrite under way or of the pack the last scan picked (rewriteStep),
+   * else scan if one is due. A failure is logged and retried after RECLAIM_RETRY_MS (a rewrite's
+   * after RECLAIM_POLL_MS), so a repository that can't be scanned costs one call then.
    */
   private async reclaim(): Promise<boolean> {
     const repo = this.meta("key");
@@ -3378,11 +3560,15 @@ export class Repo extends CountedDurableObject<Env> {
     const pending = this.reclaimForget();
     const forget =
       pending !== undefined && pending.due <= now ? pending : undefined;
+    // A rewrite under way is collected before another starts (its output is never thrown away).
+    const target =
+      this.reclaimJob() ??
+      (pick !== undefined ? { pick, key, extras: [] } : undefined);
     try {
       const roots = this.reclaimRoots();
       if (forget !== undefined) {
         await this.forgetReplaced(forget.keys, call);
-      } else if (pick === undefined) {
+      } else if (target === undefined) {
         // A deletion or forced update while the scan runs sets it due again.
         this.setMeta("reclaim_due", "");
         const res = await call("scan", { packs: keys, roots });
@@ -3412,111 +3598,22 @@ export class Repo extends CountedDurableObject<Env> {
           this.setMeta("reclaim_at", String(now));
         });
       } else {
-        const res = await call("rewrite", {
-          packs: keys,
-          pack: pick,
-          roots,
-          key,
-        });
-        if (!res.ok)
-          throw new Error(`rewrite: engine ${res.status}: ${await res.text()}`);
-        const out = await res.json<{
-          objects: number;
-          bytes: number;
-          deduplicated: number;
-        }>();
-        const walked = new Set(roots);
-        const swapped = this.ctx.storage.transactionSync(() => {
-          const live = this.packList().some((p) => p.key === pick);
-          if (!live || !this.reclaimRoots().every((r) => walked.has(r)))
-            return false;
-          if (out.objects > 0)
-            // In place: the rewritten pack keeps its position, and holds nothing an older one does.
-            // Its cut (fetch/plan.ts) stays true when only unreachable objects left: what's kept
-            // links only to what's kept or to the bottom's history. Duplicates left to older packs
-            // can break that, so then it has none. `merged` gains the old pack: the copy holds only its
-            // objects, so a push checked against it doesn't overlap the copy (insertPack).
-            this.sql.exec(
-              `UPDATE packs SET key = ?, objects = ?, bytes = ?, duplicates = 0, merged = CASE WHEN merged IS NULL THEN ? ELSE merged || ',' || ? END${out.deduplicated > 0 ? ", bottom = NULL, heads = NULL" : ""} WHERE key = ?`,
-              key,
-              out.objects,
-              out.bytes,
-              pick,
-              pick,
-              pick,
-            );
-          else this.sql.exec("DELETE FROM packs WHERE key = ?", pick);
-          this.sql.exec("DELETE FROM pack_live WHERE key = ?", pick);
-          this.setMeta(
-            "reclaim_gone",
-            JSON.stringify([...this.reclaimed(), pick].slice(-32)),
-          );
-          this.setMeta(
-            "reclaim_forget",
-            JSON.stringify([
-              ...(JSON.parse(this.meta("reclaim_forget") ?? "[]") as string[]),
-              pick,
-            ]),
-          );
-          this.sql.exec(
-            "INSERT OR REPLACE INTO pack_garbage (key, at) VALUES (?, ?)",
-            pick,
-            now,
-          );
-          return true;
-        });
-        if (!swapped || out.objects === 0)
-          this.sql.exec(
-            "INSERT OR REPLACE INTO pack_garbage (key, at) VALUES (?, ?)",
-            key,
-            now,
-          );
-        if (!swapped)
-          this.setMeta("reclaim_retry", String(now + RECLAIM_RETRY_MS));
-        else {
-          // The engine serves every pack on its disk, and a read that raced the swap, still naming
-          // the old pack, may have fetched it back from R2. Its copy goes, and the engine never
-          // fetches it again, before any request here reads the new list. A transient failure is
-          // tried once more after FORGET_RETRY_PAUSE_MS, in the same block (≤ 2 engine calls); a
-          // second one is left in reclaim_forget for the next alarm turn, a minute on (the target
-          // closes even that window: the engine is told of pending forgets on every call,
-          // design/repo-packs.md). blockConcurrencyWhile resets the object if its callback
-          // throws, so failures are caught.
-          const failed = await this.ctx.blockConcurrencyWhile(async () => {
-            let last: string | undefined;
-            for (let attempt = 0; attempt < 2; attempt++) {
-              if (attempt > 0)
-                await new Promise((r) => setTimeout(r, FORGET_RETRY_PAUSE_MS));
-              try {
-                await this.forgetReplaced([pick], call);
-                return undefined;
-              } catch (e) {
-                last = (e as Error).message;
-              }
-            }
-            return last;
-          });
-          if (failed !== undefined) {
-            console.error(`reclaim ${repo}: ${failed}`);
-            await this.alarmBy(Date.now() + RETRY_FIRST_MS);
-          }
-        }
-        console.log(
-          `reclaim ${repo}: ${pick} → ${out.objects > 0 ? key : "nothing"} (${out.bytes} bytes)${swapped ? "" : ", refused: a root moved"}`,
-        );
-        await this.alarmBy(now + PACK_GRACE_MS);
+        await this.rewriteStep(target, roots, keys, call, repo, now);
       }
     } catch (e) {
-      if (forget === undefined && pick === undefined)
+      if (forget === undefined && target === undefined)
         this.setMeta("reclaim_due", "1");
-      // The output may have reached R2 before the failure.
-      else if (forget === undefined)
-        this.sql.exec(
-          "INSERT OR REPLACE INTO pack_garbage (key, at) VALUES (?, ?)",
-          key,
-          now,
-        );
-      this.setMeta("reclaim_retry", String(now + RECLAIM_RETRY_MS));
+      // A rewrite's job stays (reclaim_job): the engine keeps running it whether or not this call
+      // came back, and the next call collects it by key.
+      this.setMeta(
+        "reclaim_retry",
+        String(
+          now +
+            (this.reclaimJob() !== undefined
+              ? RECLAIM_POLL_MS
+              : RECLAIM_RETRY_MS),
+        ),
+      );
       console.error(`reclaim ${repo}: ${(e as Error).message}`);
     }
     await this.scheduleReclaim();
@@ -3584,11 +3681,14 @@ export class Repo extends CountedDurableObject<Env> {
           k,
         )
         .toArray().length > 0;
+    // A rewrite under way stores its output (and extras) before any row names them.
+    const j = this.reclaimJob();
+    const job = new Set(j === undefined ? [] : [j.key, ...j.extras]);
     const old = now - this.orphanAge();
     const orphans = page.objects
       .filter((o) => o.uploaded.getTime() < old)
       .map((o) => o.key.slice("packs/".length))
-      .filter((k) => validPackKey(k) && !named(k));
+      .filter((k) => validPackKey(k) && !named(k) && !job.has(k));
     this.ctx.storage.transactionSync(() => {
       // Already past the grace: nothing has read it for a day, so this turn's collection takes it.
       for (const k of orphans)

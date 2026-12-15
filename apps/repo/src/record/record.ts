@@ -277,10 +277,19 @@ interface RecordFileFull extends RecordFile {
   readonly bodyTruncated: boolean;
 }
 
+/**
+ * The commit that set a decision's `decided:`, and who pushed it here (provenance's commit_pushes,
+ * the first push of it): null when no push of it is recorded, as for a commit from before, and
+ * when one is recorded without the pusher's account.
+ */
+interface Decided extends Signed {
+  readonly pushedBy: Repo.Actor | null;
+}
+
 /** A decision file's own facts: who decided (the commit that set `decided:`), asked, gave feedback. */
 interface DecisionFacts {
   readonly oid: string | null;
-  readonly decided: Signed | null;
+  readonly decided: Decided | null;
   readonly known: boolean;
   readonly feedback: Signed | null;
 }
@@ -702,6 +711,7 @@ interface ViewsWritten {
 export type {
   ForYouIssue,
   IssueKeys,
+  Decided,
   ParentRef,
   ChildItem,
   Children,
