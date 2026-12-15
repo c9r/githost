@@ -165,7 +165,7 @@ export async function exportRestoreCheck({
   ).repos.upa;
   const dir = join(work, "export-upa");
   const t0 = Date.now();
-  const contents = await exportRepo(c, "upa", dir);
+  const contents = await exportRepo(c, "acceptance/upa", dir);
   const rows = Object.values(contents.tables).reduce((a, t) => a + t.rows, 0);
   process.stderr.write(
     `[export] upa: ${rows} rows in ${Object.keys(contents.tables).length} tables, ${contents.objects.length} objects, ${((Date.now() - t0) / 1000).toFixed(1)}s\n`,
@@ -305,7 +305,7 @@ export async function exportRestoreCheck({
   const b = await backupAll(c, all);
   for (const f of b.failed)
     problems.push(`backup: ${f.repo} failed: ${f.error}`);
-  for (const name of ["upa", "uporg/svc", "upa-copy"]) {
+  for (const name of ["acceptance/upa", "uporg/svc", "acceptance/upa-copy"]) {
     if (!b.done.includes(name))
       problems.push(
         `backup: ${name} not backed up (done: ${b.done.join(", ")})`,

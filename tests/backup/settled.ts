@@ -36,7 +36,7 @@ export function unsettledCi(state: string): string[] {
       if (has("ci_dispatches"))
         for (const r of db
           .prepare(
-            "SELECT id, tries FROM ci_dispatches WHERE state = 'pending'",
+            "SELECT dispatch_id AS id, tries FROM ci_dispatches WHERE state = 'pending'",
           )
           .all())
           out.push(
@@ -44,7 +44,9 @@ export function unsettledCi(state: string): string[] {
           );
       if (has("ci_runs"))
         for (const r of db
-          .prepare("SELECT id, status FROM ci_runs WHERE status != 'completed'")
+          .prepare(
+            "SELECT run_id AS id, status FROM ci_runs WHERE status != 'completed'",
+          )
           .all())
           out.push(`run ${String(r.id)} ${String(r.status)}`);
     } finally {

@@ -176,6 +176,35 @@ export async function seed({
       );
     return r.json as T;
   }
+  /**
+   * A write nothing later in the seed depends on: where this code serves no such route (api's own
+   * 404 or 405), the seed says so in the manifest's notes and goes on, so one run names every miss.
+   */
+  async function soft<T = unknown>(
+    method: string,
+    path: string,
+    body?: unknown,
+    token = admin,
+    headers?: Record<string, string>,
+  ): Promise<T | undefined> {
+    const r = await call(method, path, body, token, headers);
+    const unrouted =
+      r.status === 405 ||
+      (r.status === 404 &&
+        JSON.stringify(r.json) ===
+          '{"type":"not-found","message":"Not Found"}');
+    if (unrouted) {
+      const note = `unserved: ${method} ${path} -> ${String(r.status)}`;
+      m.notes.push(note);
+      log(note);
+      return undefined;
+    }
+    if (r.status >= 300)
+      throw new Error(
+        `seed: ${method} ${path} -> ${r.status} ${JSON.stringify(r.json)}`,
+      );
+    return r.json as T;
+  }
 
   const env = {
     ...process.env,
@@ -496,13 +525,13 @@ export async function seed({
     { body: "Thanks!" },
     hal.token,
   );
-  await api(
+  await soft(
     "POST",
     `${R}/issues/${i1.number}/reactions`,
     { content: "+1" },
     botB.token,
   );
-  await api(
+  await soft(
     "POST",
     `${R}/issues/comments/${ic1.id}/reactions`,
     { content: "rocket" },
@@ -574,14 +603,14 @@ export async function seed({
     },
     botB.token,
   );
-  await api(
+  await soft(
     "POST",
     `${R}/pulls/${pr2.number}/requested_reviewers`,
     { reviewers: [botA.name] },
     ada.token,
   );
   // Branch protection on main: one approval; set after the pushes to main.
-  await api(
+  await soft(
     "PUT",
     `${upa.v3}/branches/main/protection`,
     {
@@ -615,7 +644,7 @@ export async function seed({
       ada.token,
     )
   ).find((c) => c.pull_request_review_id === rv1.id)!;
-  const reply = await api<Id>(
+  const reply = await soft<Id>(
     "POST",
     `${R}/pulls/${pr1.number}/comments/${root.id}/replies`,
     { body: "Yes, line 9." },
@@ -635,7 +664,9 @@ export async function seed({
   );
   m.pulls = { upa: { merged: pr1.number, open: pr2.number } };
   m.reviews = { upa: { approve: rv1.id, changes: rv2.id } };
-  m.reviewComments = { upa: [root.id, reply.id] };
+  m.reviewComments = {
+    upa: reply === undefined ? [root.id] : [root.id, reply.id],
+  };
   upa.mergeSha = merged.sha;
   m.protection = { upa: ["main"] };
   // The fixing issue closes on merge, by collab's queue (about a second): wait so the snapshot is stable.
