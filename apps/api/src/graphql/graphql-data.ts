@@ -595,6 +595,106 @@ class GraphqlData {
   }
 
   /**
+   * `updatePullRequest`: each part only when its fields are given, then one names batch (at most
+   * 4). A `base` is checked against the pull's own (Repo GET /pulls/:n): changing it isn't
+   * supported (as REST's editPull), so a different one is refused before any write. The issue part
+   * (title, body, labels, assignees, milestone) is the issues PATCH; state and maintainerCanModify
+   * the pulls PATCH, last, so its answer carries both. With nothing to write, the pull as read.
+   */
+  async updatePull(
+    r: GraphqlRepo,
+    number: number,
+    u: {
+      readonly base: string | undefined;
+      readonly issue: Issues.Patch | undefined;
+      readonly pull: Pulls.Patch | undefined;
+    },
+  ): Promise<Named<Pulls.Stored> | Named<Issues.Val>> {
+    const short = (ref: string): string => ref.replace(/^refs\/heads\//, "");
+    const read =
+      u.base !== undefined || (u.issue === undefined && u.pull === undefined)
+        ? await failing(PullsClient.get(this.deps.collab, r.dir.id, number))
+        : undefined;
+    if (
+      read !== undefined &&
+      u.base !== undefined &&
+      short(read.base.ref) !== short(u.base)
+    )
+      throw new GqlFail(
+        "UNPROCESSABLE",
+        "changing a pull request's base isn't supported yet",
+      );
+    const issue =
+      u.issue === undefined
+        ? undefined
+        : await failing(
+            IssuesClient.edit(this.deps.collab, r.dir.id, number, u.issue),
+          );
+    const stored =
+      u.pull === undefined
+        ? read
+        : await failing(
+            PullsClient.edit(this.deps.collab, r.dir.id, number, u.pull),
+          );
+    if (stored !== undefined && (issue === undefined || u.pull !== undefined))
+      return await failing(
+        this.named(stored, forkIdsOf(r.dir.id, stored), pullIds(stored)),
+      );
+    if (issue === undefined)
+      throw new Error("graphql: updatePull wrote nothing and read nothing");
+    return await failing(this.named(issue, [], issueIds(issue)));
+  }
+
+  /**
+   * `requestReviewsByLogin`: with `union`, the reviewers added (Repo POST
+   * /pulls/:n/requested_reviewers); without it, the requested set replaced: the pull read (GET
+   * /pulls/:n), then what goes withdrawn (DELETE) and what's new requested (POST). Then names.
+   * At most 4 (the logins' directory batch is the resolver's).
+   */
+  async requestReviews(
+    r: GraphqlRepo,
+    number: number,
+    reviewers: readonly number[],
+    union: boolean,
+  ): Promise<Named<Pulls.Stored>> {
+    const c = this.deps.collab;
+    const now =
+      union && reviewers.length > 0
+        ? undefined
+        : await failing(PullsClient.get(c, r.dir.id, number));
+    const have = new Set(now?.requestedReviewers ?? []);
+    const want = new Set(reviewers);
+    const gone = union ? [] : [...have].filter((id) => !want.has(id));
+    const added = reviewers.filter((id) => !have.has(id));
+    let last: Pulls.Stored | undefined = now;
+    if (gone.length > 0)
+      last = await failing(
+        PullsClient.requestReviewers(
+          c,
+          r.dir.id,
+          number,
+          { reviewers: gone },
+          "remove",
+        ),
+      );
+    if (added.length > 0)
+      last = await failing(
+        PullsClient.requestReviewers(
+          c,
+          r.dir.id,
+          number,
+          { reviewers: added },
+          "add",
+        ),
+      );
+    if (last === undefined)
+      throw new Error("graphql: requestReviews wrote nothing and read nothing");
+    return await failing(
+      this.named(last, forkIdsOf(r.dir.id, last), pullIds(last)),
+    );
+  }
+
+  /**
    * `createPullRequest`: REST's openStoredPull (@githost/rest, its BOUNDS: 4 at most), which reads
    * a fork's head on the caller's seal itself, so a fork's repository is never opened here. The
    * answer's fields read the pull back through its view (the plan charges that).

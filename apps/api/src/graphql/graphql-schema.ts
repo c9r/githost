@@ -36,6 +36,11 @@ type Mutation {
   addLabelsToLabelable(input: AddLabelsToLabelableInput!): AddLabelsToLabelablePayload
   removeLabelsFromLabelable(input: RemoveLabelsFromLabelableInput!): RemoveLabelsFromLabelablePayload
   replaceActorsForAssignable(input: ReplaceActorsForAssignableInput!): ReplaceActorsForAssignablePayload
+  reopenPullRequest(input: ReopenPullRequestInput!): ReopenPullRequestPayload
+  convertPullRequestToDraft(input: ConvertPullRequestToDraftInput!): ConvertPullRequestToDraftPayload
+  markPullRequestReadyForReview(input: MarkPullRequestReadyForReviewInput!): MarkPullRequestReadyForReviewPayload
+  updatePullRequest(input: UpdatePullRequestInput!): UpdatePullRequestPayload
+  requestReviewsByLogin(input: RequestReviewsByLoginInput!): RequestReviewsByLoginPayload
 }
 
 interface Node { id: ID! }
@@ -484,6 +489,36 @@ input RemoveLabelsFromLabelableInput { labelableId: ID!, labelIds: [ID!]!, clien
 type RemoveLabelsFromLabelablePayload { clientMutationId: String, labelable: Labelable }
 input ReplaceActorsForAssignableInput { assignableId: ID!, actorIds: [ID!], actorLogins: [String!], clientMutationId: String }
 type ReplaceActorsForAssignablePayload { clientMutationId: String, assignable: Assignable }
+input ReopenPullRequestInput { pullRequestId: ID!, clientMutationId: String }
+type ReopenPullRequestPayload { clientMutationId: String, pullRequest: PullRequest }
+input ConvertPullRequestToDraftInput { pullRequestId: ID!, clientMutationId: String }
+type ConvertPullRequestToDraftPayload { clientMutationId: String, pullRequest: PullRequest }
+input MarkPullRequestReadyForReviewInput { pullRequestId: ID!, clientMutationId: String }
+type MarkPullRequestReadyForReviewPayload { clientMutationId: String, pullRequest: PullRequest }
+enum PullRequestUpdateState { OPEN CLOSED }
+input UpdatePullRequestInput {
+  pullRequestId: ID!
+  baseRefName: String
+  title: String
+  body: String
+  state: PullRequestUpdateState
+  maintainerCanModify: Boolean
+  assigneeIds: [ID!]
+  milestoneId: ID
+  labelIds: [ID!]
+  projectIds: [ID!]
+  clientMutationId: String
+}
+type UpdatePullRequestPayload { clientMutationId: String, pullRequest: PullRequest }
+input RequestReviewsByLoginInput {
+  pullRequestId: ID!
+  userLogins: [String!]
+  botLogins: [String!]
+  teamSlugs: [String!]
+  union: Boolean
+  clientMutationId: String
+}
+type RequestReviewsByLoginPayload { clientMutationId: String, pullRequest: PullRequest }
 
 input ClosePullRequestInput { pullRequestId: ID!, clientMutationId: String }
 type ClosePullRequestPayload { clientMutationId: String, pullRequest: PullRequest }
