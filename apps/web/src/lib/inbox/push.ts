@@ -6,6 +6,7 @@
 
 import * as Inbox from "@githost/repo/inbox";
 import { b64url, unb64url } from "@githost/lib/bytes";
+import { HttpError } from "@githost/lib/http-error";
 import { ApiError } from "../api-error.ts";
 
 /** Longest device name. */
@@ -140,11 +141,16 @@ function subscriptionOf(v: unknown): Inbox.Subscription {
   return { endpoint, keys: { p256dh: strip(p256dh), auth: strip(auth) } };
 }
 
-/** repo's HttpError as the pages read errors. */
+/** repo's HttpError as the pages read errors; a grant refusal stays itself, for withGrant (grant.ts). */
 async function inbox<T>(call: () => Promise<T>): Promise<T> {
   try {
     return await call();
   } catch (e) {
+    if (
+      e instanceof HttpError &&
+      (e.type === "grant-stale" || e.type === "grant-pending")
+    )
+      throw e;
     if (e instanceof Error && "status" in e && typeof e.status === "number")
       throw new ApiError(e.status, e.message);
     throw e;
