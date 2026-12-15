@@ -5084,7 +5084,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-pushhooks.ts:69",
     check: "GET /repos/:o/:r/push-hooks needs contents:read.",
     system: "apps/repo/src/pushhooks/pushhooks-http.ts:41",
-    anchor: "await can(access, \"contents:read\")",
+    anchor: 'await can(access, "contents:read")',
     status: "same",
     how: "",
     owner: "plat-actors",
@@ -5644,7 +5644,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:498",
+    system: "apps/api/src/service.ts:523",
     anchor: 'if (tail.length === 1 && tail[0] === "collaborators")',
     status: "different",
     how: "[G-rest-201] Stricter: the branch is one path segment, so PUT /branches/release/v1/protection gets 404 unless the client encodes `/`; a slash pattern can't be protected, read or unprotected by a client that doesn't. Fails closed.",
