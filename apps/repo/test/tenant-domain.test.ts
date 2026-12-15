@@ -879,6 +879,54 @@ describe("membership", () => {
     expect(res.status).toBe(422);
   });
 
+  it("lets the person who owns an invited agent accept for it, as the directory names its owner", async () => {
+    // The agent as the directory has it: person's.
+    await addAccount(env.directory, { id: A.person, login: "mona" });
+    await env.directory
+      .prepare(
+        "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'scout', 'scout')",
+      )
+      .bind(A.agent, A.person)
+      .run();
+    const made: unknown = await ok(
+      t(),
+      "POST",
+      "/reach/invitations",
+      as("person"),
+      {
+        kind: "repo",
+        repoId: REPOS.orgRepo,
+        inviteeId: A.agent,
+        role: "write",
+      },
+    );
+    const id = Number(Reflect.get(Object(made), "inviteId"));
+    const path = "/reach/invitations/" + String(id);
+    const stranger = await call(t(), "POST", path + "/accept", as("stranger"));
+    expect(stranger.status).toBe(403);
+    await stranger.text();
+    // Declining is for the invitee, its owner or an admin: to a stranger the private repository's
+    // invitation isn't there.
+    const declined = await call(t(), "DELETE", path, as("stranger"));
+    expect(declined.status).toBe(404);
+    await declined.text();
+    const accepted = await call(t(), "POST", path + "/accept", as("person"));
+    expect(accepted.status).toBe(204);
+    // The grant is the agent's, not the person's who answered.
+    expect(
+      await ok(
+        t(),
+        "GET",
+        "/reach/role?repoId=" +
+          String(REPOS.orgRepo) +
+          "&accountId=" +
+          String(A.agent) +
+          "&chain=",
+        repoSvc("authorize"),
+      ),
+    ).toMatchObject({ role: "write" });
+  });
+
   it("checks the route's callers before anything else", async () => {
     const anon = await call(t(), "GET", "/reach/members", {
       kind: "anonymous",
@@ -1667,10 +1715,11 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
 
   it("makes an org a source at its new member's home, with the role, and signs it after a miss", async () => {
     await ok(org(), "POST", "/reach/invitations/1/accept", as("stranger"));
-    expect(await sources()).toEqual({ sources: [] });
+    expect(await sources()).toEqual({ sources: [], total: 0 });
     await drainOrg();
     expect(await sources()).toEqual({
       sources: [{ sourceId: A.org, role: "member", sig: null, epoch: 0 }],
+      total: 1,
     });
     await ok(home(), "PUT", "/views/sources/" + String(A.org), as("stranger"), {
       sig: "s1",
@@ -1678,6 +1727,7 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     });
     expect(await sources()).toEqual({
       sources: [{ sourceId: A.org, role: "member", sig: "s1", epoch: 4 }],
+      total: 1,
     });
     // A role change clears what it signed: the next read asks the org again.
     await ok(
@@ -1690,6 +1740,7 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     // No drain: the role change delivered it before it answered.
     expect(await sources()).toEqual({
       sources: [{ sourceId: A.org, role: "owner", sig: null, epoch: 0 }],
+      total: 1,
     });
     expect(
       (
@@ -1711,7 +1762,7 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
       as("person"),
     );
     // No drain: the removal delivered it itself.
-    expect(await sources()).toEqual({ sources: [] });
+    expect(await sources()).toEqual({ sources: [], total: 0 });
   });
 
   it("makes a direct grant a source with no role, until the last grant goes", async () => {
@@ -1721,10 +1772,11 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     await drainOrg();
     expect(await sources()).toEqual({
       sources: [{ sourceId: A.org, role: null, sig: null, epoch: 0 }],
+      total: 1,
     });
     await ok(org(), "DELETE", access, as("person"));
     await drainOrg();
-    expect(await sources()).toEqual({ sources: [] });
+    expect(await sources()).toEqual({ sources: [], total: 0 });
   });
 
   it("applies a sender's items once each, in order, and asks for what it missed", async () => {
@@ -1757,6 +1809,7 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     ).toEqual({ applied: 2 });
     expect(await sources()).toEqual({
       sources: [{ sourceId: 77, role: "owner", sig: null, epoch: 0 }],
+      total: 1,
     });
     // Only repo's views claim delivers.
     expect(
@@ -2190,6 +2243,49 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toEqual([2]);
   });
 
+  it("searches bodies and comments too, as each update carries them, up to 16,000 characters", async () => {
+    const t = tenantName("org");
+    const withText = (
+      seq: number,
+      number: number,
+      text: string,
+      over: Partial<Reviews.Entry> = {},
+    ): Ingest.StreamEvent => {
+      const e = review(seq, number, over);
+      if (e.type !== "review/upsert") throw new Error("not a review");
+      return { ...e, text };
+    };
+    await deliver(t, orgStream, [
+      withText(2, 1, "The token expires\nSeen on staging too", {
+        kind: "issue",
+        title: "Login fails",
+      }),
+      withText(3, 2, "x ".repeat(8_000) + "zeppelin"),
+      // An older sender sends no text: its title alone is found.
+      review(4, 3, { title: "Quiet one" }),
+    ]);
+    const found = async (q: string): Promise<number[]> =>
+      reviewsOf(
+        await ok(
+          t,
+          "GET",
+          "/reviews?filter=all&state=all&q=" + encodeURIComponent(q),
+          as("member"),
+        ),
+      ).reviews.map((r) => r.number);
+    expect(await found("token")).toEqual([1]);
+    expect(await found("staging login")).toEqual([1]);
+    expect(await found("quiet")).toEqual([3]);
+    // Past 16,000 characters the text isn't kept.
+    expect(await found("zeppelin")).toEqual([]);
+    // A new comment arrives as the item's next update: its words replace the old text's.
+    await deliver(t, orgStream, [
+      withText(5, 1, "The token expires\nFixed by rotating keys"),
+    ]);
+    expect(await found("rotating")).toEqual([1]);
+    expect(await found("staging")).toEqual([]);
+  });
+
   it("lists an invitee's own pending invitations at the org, and no one else's", async () => {
     const t = tenantName("org");
     const mine = await ok(t, "GET", "/reach/invitations", as("stranger"));
@@ -2202,10 +2298,111 @@ describe("the feed and reviews, as a reader sees them", () => {
           invitedBy: A.person,
         }),
       ],
+      more: false,
     });
     expect(await ok(t, "GET", "/reach/invitations", as("member"))).toEqual({
       invitations: [],
+      more: false,
     });
+  });
+
+  it("ranks at most 2,000 assignable candidates, and says more only when some are left", async () => {
+    const t = tenantName("org");
+    // Read-only collaborators: candidates the scan ranks, none of them assignable.
+    const readers = async (from: number, to: number): Promise<void> => {
+      await runInDurableObject(
+        env.TenantDomain.getByName(t),
+        (_: TenantDomain, state: DurableObjectState) => {
+          for (let i = from; i < to; i++)
+            state.storage.sql.exec(
+              "INSERT INTO access (repo_id, account_id, role, refs, paths) VALUES (?, ?, 'read', NULL, NULL)",
+              REPOS.orgRepo,
+              800_000 + i,
+            );
+        },
+      );
+    };
+    const assignable = async (): Promise<unknown> =>
+      ok(
+        t,
+        "GET",
+        "/reach/assignable?repoId=" + String(REPOS.orgRepo),
+        as("member"),
+      );
+    await readers(0, 1_900);
+    expect(await assignable()).toEqual({
+      ids: [A.person, A.member],
+      more: false,
+    });
+    await readers(1_900, 2_050);
+    expect(await assignable()).toEqual({
+      ids: [A.person, A.member],
+      more: true,
+    });
+  });
+
+  it("finds a viewer's own invitation past 100 others; an owner reads 100 and more; the 1,001st is refused", async () => {
+    const t = tenantName("org");
+    const far = Date.now() + 86_400_000;
+    // 150 invitations to others, ahead of the stranger's (made in the world, id 1, now moved last).
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_: TenantDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        sql.exec(
+          "UPDATE invitations SET invite_id = 10000 WHERE invite_id = 1",
+        );
+        for (let i = 0; i < 150; i++)
+          sql.exec(
+            "INSERT INTO invitations (invite_id, kind, repo_id, invitee_id, role, invited_by, created_at, expires_at) " +
+              "VALUES (?, 'org', NULL, ?, 'member', ?, 0, ?)",
+            i + 2,
+            900_000 + i,
+            A.person,
+            far,
+          );
+      },
+    );
+    const mine = await ok(t, "GET", "/reach/invitations", as("stranger"));
+    expect(mine).toEqual({
+      invitations: [
+        expect.objectContaining({ inviteId: 10000, inviteeId: A.stranger }),
+      ],
+      more: false,
+    });
+    const all: unknown = await ok(t, "GET", "/reach/invitations", as("person"));
+    expect(Reflect.get(Object(all), "more")).toBe(true);
+    expect(Reflect.get(Object(all), "invitations")).toHaveLength(100);
+    // Up to the cap: 151 live now, 849 more fill it; the next is refused, a replacement isn't.
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_: TenantDomain, state: DurableObjectState) => {
+        for (let i = 150; i < 999; i++)
+          state.storage.sql.exec(
+            "INSERT INTO invitations (invite_id, kind, repo_id, invitee_id, role, invited_by, created_at, expires_at) " +
+              "VALUES (?, 'org', NULL, ?, 'member', ?, 0, ?)",
+            i + 2,
+            900_000 + i,
+            A.person,
+            far,
+          );
+      },
+    );
+    const full = await call(t, "POST", "/reach/invitations", as("person"), {
+      kind: "org",
+      repoId: null,
+      inviteeId: 990_000,
+      role: "member",
+    });
+    expect(full.status).toBe(422);
+    expect(await full.json()).toMatchObject({ type: "too-many-invitations" });
+    const again = await call(t, "POST", "/reach/invitations", as("person"), {
+      kind: "org",
+      repoId: null,
+      inviteeId: A.stranger,
+      role: "member",
+    });
+    expect(again.status).toBe(201);
   });
 
   it("tells the invitee's home what it received, and that it's gone once declined", async () => {

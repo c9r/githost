@@ -11,6 +11,7 @@ import { COMMITS_ROUTES } from "./commits/commits-routes.ts";
 import { GIT_OBJECT_ROUTES, GIT_SERVICE_ROUTES } from "./git/git-table.ts";
 import { ISSUES_ROUTES } from "./issues/issues-routes.ts";
 import { DECISIONS_ROUTES } from "./decisions/decisions-routes.ts";
+import { PROVENANCE_ROUTES } from "./provenance/provenance-routes.ts";
 import { RECORD_ROUTES } from "./record/record-routes.ts";
 import { MERGE_ROUTES } from "./merge/merge-routes.ts";
 import { PACKS_CONSUMERS, PACKS_OBJECT_ROUTES } from "./packs/jobs-table.ts";
@@ -35,6 +36,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...MERGE_QUEUE_ROUTES,
     ...DECISIONS_ROUTES,
     ...RECORD_ROUTES,
+    ...PROVENANCE_ROUTES,
     ...CI_ROUTES,
     ...PACKS_OBJECT_ROUTES,
     ...PROTECTION_ROUTES,

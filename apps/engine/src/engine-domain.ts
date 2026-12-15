@@ -310,18 +310,47 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     const own: Record<string, unknown> =
       typeof params === "object" && params !== null ? { ...params } : {};
     if (action === "archive") return this.archive(v, own);
-    return this.codeCall(v, action, own);
+    if (action === "merge") return this.merge(v, own);
+    return this.codeCall(v, action, own, null);
   }
 
-  /** The Container's code action, with the packs and the egress grants added. */
+  /**
+   * POST /code/merge: the one code action that writes, the merge's pack under its `key`. Only on a
+   * push grant that writes this repository, for a key under its prefix; the engine checks both
+   * again (code.rs), from the `write` this passes and no other code call carries.
+   */
+  private merge(v: Verified, own: Record<string, unknown>): Promise<Response> {
+    const repo = v.claim.repo;
+    const key = own["key"];
+    if (
+      v.claim.purpose !== "push" ||
+      v.claim.write !== repo ||
+      typeof key !== "string" ||
+      !key.startsWith(`${repo}/`)
+    )
+      throw new HttpError({
+        status: 403,
+        type: "grant-purpose",
+        message:
+          "A merge writes only on a push grant, under its repository's prefix",
+      });
+    return this.codeCall(v, "merge", own, repo);
+  }
+
+  /**
+   * The Container's code action, with the packs and the egress grants added, and the prefix it may
+   * write: a merge's alone, null for every read.
+   */
   private async codeCall(
     v: Verified,
     action: string,
     own: Record<string, unknown>,
+    write: string | null,
   ): Promise<Response> {
-    const egress = await this.egressFor(v);
+    const egress = await this.egressFor(v, write !== null);
     const payload = JSON.stringify({
       ...own,
+      write,
       repo: v.claim.repo,
       packs: v.scope.keys,
       egress_grants: Object.fromEntries(egress.grants),
@@ -352,7 +381,12 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     const commit = params.commit;
     const format = params.format;
     for (const force of [false, true]) {
-      const built = await this.codeCall(v, "archive", { ...params, force });
+      const built = await this.codeCall(
+        v,
+        "archive",
+        { ...params, force },
+        null,
+      );
       if (!built.ok) return built;
       const a: unknown = await built.json();
       const key: unknown =
@@ -413,7 +447,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       typeof r === "object" && r !== null ? Reflect.get(r, "job") : undefined,
       v,
     );
-    const egress = await this.egressFor(v);
+    const egress = await this.egressFor(v, true);
     const headers = new Headers({
       "content-type": "application/json",
       "x-githost-egress": egress.token,
@@ -480,7 +514,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         type: "grant-purpose",
         message: "A push writes only under its repository's prefix",
       });
-    const egress = await this.egressFor(v);
+    const egress = await this.egressFor(v, true);
     const headers = new Headers({
       "x-githost-framed": "1",
       "x-githost-parse": "1",
@@ -515,7 +549,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     const { head, rest } = await readFramed(req.body);
     const v = await this.verified(head, keys, "upload-pack");
     const h = head as UploadPackHead;
-    const egress = await this.egressFor(v);
+    const egress = await this.egressFor(v, false);
     const headers = new Headers({
       "x-githost-framed": "1",
       "x-githost-tags": h.tags.join(","),
@@ -528,14 +562,19 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     return this.forward(v, "/upload-pack", headers, body);
   }
 
-  /** The Container's egress credentials for one verified call. */
+  /**
+   * The Container's egress credentials for one verified call: `writes`, whether it may write the
+   * repository's packs (a push, a job, a merge), or only the tmp/ objects a read builds.
+   */
   private async egressFor(
     v: Verified,
+    writes: boolean,
   ): Promise<{ token: string; grants: Map<string, string> }> {
     const e = await mintEgress(
       engineSecrets(this.env.SERVICE_KEYS),
       v.claim.repo,
       v.scope.read,
+      writes,
     );
     if (e === undefined)
       throw new HttpError({

@@ -494,7 +494,7 @@ pub(crate) fn diff_with(cfg: &Cfg, g: &gix::Repository, o: &Value, merge_base: &
 /// stored in R2 under `key`. `method` in: "merge" (default), "squash", "rebase" (see `merge.rs`).
 /// `method` out: "up-to-date" (theirs already in ours), "fast-forward", the method asked for, or
 /// "conflict" (with the paths, and for rebase the head-side commit that conflicted).
-fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
+pub(crate) fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
     use super::merge::{Method, Opts, Outcome, Who, run};
     let ours = oid(o, "ours")?;
     let theirs = oid(o, "theirs")?;
@@ -522,27 +522,27 @@ fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
     };
     let (method, commit, commits, rewritten) = match outcome {
         Outcome::UpToDate => {
-            return Ok(Out::Json(200, json!({"method": "up-to-date", "oid": ours.to_string(), "conflicts": [], "commit": described(ours)?, "rewritten": []})));
+            return Ok(Out::Json(200, json!({"method": "up-to-date", "oid": ours.to_string(), "conflicts": [], "conflictsTotal": 0, "commit": described(ours)?, "rewritten": []})));
         }
         Outcome::FastForward(t) => {
-            let mut v = json!({"method": "fast-forward", "oid": t.to_string(), "conflicts": [], "commit": described(t)?, "rewritten": []});
+            let mut v = json!({"method": "fast-forward", "oid": t.to_string(), "conflicts": [], "conflictsTotal": 0, "commit": described(t)?, "rewritten": []});
             merge_hooks(&g, o, ours, t, &mut v);
             return Ok(Out::Json(200, v));
         }
-        Outcome::Conflict { paths, commit } => {
+        Outcome::Conflict { paths, total, commit } => {
             return Ok(Out::Json(
                 200,
-                json!({"method": "conflict", "oid": null, "conflicts": paths, "conflictCommit": commit.map(|c| c.to_string()), "rewritten": []}),
+                json!({"method": "conflict", "oid": null, "conflicts": paths, "conflictsTotal": total, "conflictCommit": commit.map(|c| c.to_string()), "rewritten": []}),
             ));
         }
         Outcome::Created { method, oid, commits, rewritten } => match oid {
-            None => return Ok(Out::Json(200, json!({"method": method.as_str(), "oid": null, "conflicts": [], "commits": commits, "rewritten": []}))),
+            None => return Ok(Out::Json(200, json!({"method": method.as_str(), "oid": null, "conflicts": [], "conflictsTotal": 0, "commits": commits, "rewritten": []}))),
             Some(c) => (method, c, commits, rewritten),
         },
     };
     let pack = store_pack(cfg, repo, o, commit, &[ours, theirs])?;
     let mut v = json!({
-        "method": method.as_str(), "oid": commit.to_string(), "conflicts": [], "commits": commits, "pack": pack,
+        "method": method.as_str(), "oid": commit.to_string(), "conflicts": [], "conflictsTotal": 0, "commits": commits, "pack": pack,
         "commit": described(commit)?,
         // Provenance: rebase's [old, new] pairs, so the gateway copies each original's session.
         "rewritten": rewritten.iter().map(|(a, b)| [a.to_string(), b.to_string()]).collect::<Vec<_>>(),
@@ -669,11 +669,11 @@ pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
         sessions: Vec::new(),
     };
     let state = |out: Outcome| match out {
-        Outcome::UpToDate => json!({"state": "up-to-date", "conflicts": []}),
-        Outcome::FastForward(_) => json!({"state": "fast-forward", "conflicts": []}),
-        Outcome::Created { .. } => json!({"state": "clean", "conflicts": []}),
-        Outcome::Conflict { paths, commit } => {
-            json!({"state": "conflict", "conflicts": paths, "conflictCommit": commit.map(|c| c.to_string())})
+        Outcome::UpToDate => json!({"state": "up-to-date", "conflicts": [], "conflictsTotal": 0}),
+        Outcome::FastForward(_) => json!({"state": "fast-forward", "conflicts": [], "conflictsTotal": 0}),
+        Outcome::Created { .. } => json!({"state": "clean", "conflicts": [], "conflictsTotal": 0}),
+        Outcome::Conflict { paths, total, commit } => {
+            json!({"state": "conflict", "conflicts": paths, "conflictsTotal": total, "conflictCommit": commit.map(|c| c.to_string())})
         }
     };
     let mut res = serde_json::Map::new();
@@ -693,13 +693,13 @@ pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
                     }
                 };
                 // A squash never fast-forwards: it makes a commit with the head's tree.
-                if m == Method::Squash && v["state"] == "fast-forward" { json!({"state": "clean", "conflicts": []}) } else { v }
+                if m == Method::Squash && v["state"] == "fast-forward" { json!({"state": "clean", "conflicts": [], "conflictsTotal": 0}) } else { v }
             }
             // Past REBASE_LIMIT only the rebase is unavailable; merge and squash still answer.
             Method::Rebase => match run(&g, ours, theirs, &opts(Method::Rebase)) {
                 Ok(out) => state(out),
                 Err(e) if e.downcast_ref::<super::merge::TooManyToRebase>().is_some() => {
-                    json!({"state": "unavailable", "conflicts": [], "reason": e.to_string()})
+                    json!({"state": "unavailable", "conflicts": [], "conflictsTotal": 0, "reason": e.to_string()})
                 }
                 Err(e) => return too_far(e),
             },

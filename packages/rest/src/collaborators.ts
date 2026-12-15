@@ -81,6 +81,6 @@ export async function putCollaborator(
       inviter: person(viewer.accountId),
       now: invitation.createdAt,
     },
-    invitation,
+    { ...invitation, tenantId: d.ownerId },
   );
 }
