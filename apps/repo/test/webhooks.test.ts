@@ -1083,12 +1083,13 @@ describe("the delivery log's caps (G-510, G-514)", () => {
 
 const OID = { old: "a".repeat(40), new: "b".repeat(40), tip: "c".repeat(40) };
 
-const acting = (accountId: number): Issues.Acting => ({
-  actor: { accountId, ownerId: null },
-  role: "admin",
-  relation: "collaborator",
-  countsAs: null,
-});
+const acting = (accountId: number): Issues.Acting =>
+  recorded({
+    actor: { accountId, ownerId: null },
+    role: "admin",
+    relation: "collaborator",
+    act: actOf(accountId, null, { role: "admin" }),
+  });
 
 /** An engine commit. */
 const commit = (oid: string, message: string) => ({

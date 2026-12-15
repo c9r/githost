@@ -5,7 +5,6 @@
 // issue_events, issues_versions (migrations/issues).
 import type * as Repo from "../repo/repo.ts";
 import type { Role } from "../repo/actions.ts";
-import type * as Reach from "../tenant/reach/reach.ts";
 
 const REACTIONS = [
   "+1",
@@ -86,6 +85,11 @@ interface IssueActingFacts {
   readonly pushes?: boolean | undefined;
   /** can()'s `countsAs`: whom a required review counts the caller as; null, itself. */
   readonly countsAs: Reach.CountsAs | null;
+  /**
+   * can()'s `refs`: the pattern lists that hold the caller to some branches, [] for any. Null where
+   * no can() answered (a ref write's author): they give no verdict.
+   */
+  readonly refs: readonly (readonly string[])[] | null;
 }
 
 interface IssueRef extends Repo.Ref {

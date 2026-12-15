@@ -523,6 +523,7 @@ function applyEffect(
         relation: "none",
         // A comment is nothing a review counts.
         countsAs: null,
+        refs: null,
       },
       {
         number: n,

@@ -92,6 +92,11 @@ interface CanAnswer {
   /** Whom a required review counts the caller as, where that isn't itself (Reach.RoleAnswer). */
   readonly countsAs: Reach.CountsAs | null;
   /**
+   * The ref pattern lists that hold the caller to some branches (its token's, its agent grant's, its
+   * grants here): a ref must match every list; [] is any branch.
+   */
+  readonly refs: readonly (readonly string[])[];
+  /**
    * Set when the caller's credential doesn't give this read and it was answered as the anonymous
    * visitor's (the repository is public): `subject` is no one, and nothing is done as the caller.
    */
@@ -1044,6 +1049,7 @@ async function canAs(
     bypass,
     pushes,
     countsAs: f.reach?.countsAs ?? null,
+    refs: refScopes(f, false),
     paths: pathGate(
       pathScopes(f),
       role,

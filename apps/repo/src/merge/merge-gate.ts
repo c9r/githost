@@ -217,7 +217,7 @@ function evaluate(input: GateInput): Merge.Gate {
   const pusher =
     reviews?.lastPush !== true || input.pusher === null
       ? null
-      : // A fork's push doesn't say whom it counts as here; the author's own is the author's.
+      : // The author's own push is the author's side, whatever role it was given since it opened this.
         input.pusher.accountId === pull.author
         ? author
         : Reach.countedAs(input.pusher.accountId, input.pusher.countsAs);

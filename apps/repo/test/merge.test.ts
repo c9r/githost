@@ -250,7 +250,7 @@ describe("merge: the gate", () => {
       expect(hint(g)).toContain(
         "1 approval counts as ines/lead's, and so does its last push",
       );
-      // A fork's push by the author doesn't say whom it counts as here: it's the author's.
+      // The author's own push is the author's side, even where it counts as itself by then.
       expect(
         gate(WORKER, lead, [approved(OWNER)], {
           ...pushed,

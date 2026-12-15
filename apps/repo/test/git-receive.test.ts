@@ -1909,7 +1909,7 @@ describe("RepoService POST /git/receive", () => {
       sql(r.repoId, (s) => ({
         pushers: [1, 2].map((n) => PullsSql.selectPusher(s, 1, n)?.countsAs),
       }));
-    const claim = await pushClaim(OWNER);
+    const claim = await pushClaim(OTHER);
     r.tenant.countsAs = lead;
     await push(
       claim,

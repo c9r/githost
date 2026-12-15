@@ -707,13 +707,7 @@ async function followStep(
       MergeQueuePath.domainPath,
       actor === null
         ? null
-        : {
-            actor: m.by,
-            role: null,
-            relation: "contributor",
-            chain: [],
-            countsAs,
-          },
+        : recorded({ actor, act, role: null, relation: "contributor" }),
       {
         branch: m.ref,
         before: m.before,
