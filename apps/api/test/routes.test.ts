@@ -44,10 +44,10 @@ const CASES: readonly Case[] = [
   {
     method: "POST",
     route: "/acceptance/repos",
-    name: "a repository with writers and readers",
+    name: "a repository with writers and readers, its grants tried twice",
     exact: true,
     async run() {
-      const w = fakeWorld();
+      const w = fakeWorld({ grantFailures: 1 });
       await call(w, "POST", "/acceptance/repos", {
         auth: ADMIN_AUTH,
         body: { name: "acc-bound", writers: ["w"], readers: ["r"] },
@@ -127,14 +127,14 @@ describe("each route's subrequest bound", () => {
       expect(covered.has(r.method + " " + r.path), r.path).toBe(true);
   });
 
-  it("the bounds: agents 1, repos 3, log 7, sign-in links 4; api's limit is the most", () => {
+  it("the bounds: agents 1, repos 4, log 7, sign-in links 4; api's limit is the most", () => {
     expect(
       Object.fromEntries(
         API_ROUTES.map((r) => [r.method + " " + r.path, r.subrequests]),
       ),
     ).toEqual({
       "POST /acceptance/agents": 1,
-      "POST /acceptance/repos": 3,
+      "POST /acceptance/repos": 4,
       "GET /acceptance/repos/:name/log": 7,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,

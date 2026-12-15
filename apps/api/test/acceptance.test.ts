@@ -171,6 +171,32 @@ describe("POST /acceptance/repos", () => {
       });
   });
 
+  it("tries the grants once more when the first fails, and answers 201", async () => {
+    const w = fakeWorld({ grantFailures: 1 });
+    const r = await call(w, "POST", "/acceptance/repos", {
+      auth: ADMIN_AUTH,
+      body: { name: "acc-retry", writers: ["w"], readers: [] },
+    });
+    expect([r.status, r.body]).toEqual([
+      201,
+      { url: ORIGIN + "/acc-retry.git" },
+    ]);
+    expect(w.sent.filter((s) => s.to === "tenant")).toHaveLength(2);
+    expect(w.subrequests()).toBeLessThanOrEqual(4);
+  });
+
+  it("never answers 2xx when the grants fail twice: 502, the repository named", async () => {
+    const w = fakeWorld({ grantFailures: 2 });
+    const r = await call(w, "POST", "/acceptance/repos", {
+      auth: ADMIN_AUTH,
+      body: { name: "acc-ungranted", writers: ["w"], readers: [] },
+    });
+    expect(r.status).toBe(502);
+    expect(JSON.stringify(r.body)).toContain("acc-ungranted");
+    expect(w.sent.filter((s) => s.to === "tenant")).toHaveLength(2);
+    expect(w.subrequests()).toBeLessThanOrEqual(4);
+  });
+
   it("makes a repository with no writers or readers in one call", async () => {
     const w = fakeWorld();
     const r = await call(w, "POST", "/acceptance/repos", {

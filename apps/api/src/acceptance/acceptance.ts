@@ -12,8 +12,9 @@
 const ACCEPTANCE_ORG_ID = 1;
 const ACCEPTANCE_OWNER = "acceptance";
 
-/** The most pages of the ref log one request reads (each repo's LOG_LIMIT_MAX, 1,000, updates). */
-const LOG_PAGES = 5;
+// LOG_PAGES lives in routes.ts, beside the bound it sets: config reads that table, and must not
+// reach this module's runtime code (crypto.subtle.timingSafeEqual is a Workers extension).
+import { LOG_PAGES } from "../routes.ts";
 
 /** The most writers and readers one repository is made with: one Tenant call's grants. */
 const MAX_GRANTS = 100;
