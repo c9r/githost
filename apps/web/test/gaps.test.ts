@@ -13,7 +13,6 @@ const CEILING: readonly string[] = [
   "repo-record",
   "plan-warnings",
   "commit-checks",
-  "commit-pulls",
   "watches",
   "branch-pulls",
   "tag-releases",

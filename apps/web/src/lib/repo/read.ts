@@ -7,6 +7,7 @@
 
 import { repoByName } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
+import * as PullsClient from "@githost/repo/pulls-client";
 import * as RefsClient from "@githost/repo/refs-client";
 import * as RepoClient from "@githost/repo/repo-client";
 import type * as Repo from "@githost/repo/repo";
@@ -68,6 +69,37 @@ function split(handle: string): { owner: string; name: string } {
   return i < 0
     ? { owner: "acceptance", name: handle }
     : { owner: handle.slice(0, i), name: handle.slice(i + 1) };
+}
+
+/**
+ * The pull requests a commit landed in (repo's GET /commits/:oid/pulls), by the repository's name:
+ * the directory's lookup, then the Repo object (2 subrequests). [] when either fails: the commit
+ * page shows the commit without the link.
+ */
+export async function commitPulls(
+  s: Services,
+  handle: string,
+  oid: string,
+): Promise<{ number: number; merged: boolean }[]> {
+  try {
+    const { owner, name } = split(handle);
+    const [e, dir] = await Promise.all([s.env(), s.directory()]);
+    s.budget.spend("directory repo by name");
+    const d = await repoByName(dir, owner, name);
+    if (d === undefined) return [];
+    s.budget.spend("repo commit pulls");
+    const page = await PullsClient.commitPulls(
+      { RepoDomain: e.RepoDomain, token: s.seal ?? undefined },
+      d.id,
+      oid,
+    );
+    return page.items.map((p) => ({
+      number: p.number,
+      merged: p.merged !== null,
+    }));
+  } catch {
+    return [];
+  }
 }
 
 /** The repository `handle` names, as the viewer may see it; 404 (HttpError) when they may not. */
