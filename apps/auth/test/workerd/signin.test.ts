@@ -91,6 +91,28 @@ describe("unlinking an identity", () => {
     expect((await send(forPerson)).status).toBe(200);
   });
 
+  it("unlinks only from a signed-in browser: api's claim, which a token reaches, is refused", async () => {
+    await link("github", "https://github.com", "1");
+    const viaApi: AnyFixture = {
+      ...unlinkLast,
+      path: "/service/signin/identities/github/1",
+      caller: {
+        kind: "service",
+        iss: "api",
+        purpose: "identities",
+        for: "person",
+      },
+      status: 403,
+    };
+    expect((await send(viaApi)).status).toBe(403);
+    const listed = await send(identities);
+    expect(listed.body).toEqual({
+      identities: expect.arrayContaining([
+        expect.objectContaining({ subject: "1" }),
+      ]),
+    });
+  });
+
   it("answers 404 for an identity that isn't the person's", async () => {
     const missing = await send({
       ...unlinkLast,

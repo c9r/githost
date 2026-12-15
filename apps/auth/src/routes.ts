@@ -1095,9 +1095,12 @@ const SERVICE_ROUTES: readonly Route[] = [
     aspect: "signin",
     method: "DELETE",
     path: "/service/signin/identities/:provider/:subject",
-    accepts: [service(["web", "api"], "identities")],
+    // web's only: web's claims act on a signed-in browser's seal, so a leaked token, which reaches
+    // api, can't strip someone's ways in. (A seal can't tell a session from a full token.)
+    accepts: [service(["web"], "identities")],
     subrequests: 1,
-    summary: "Unlink an identity, unless it's the last way in (409).",
+    summary:
+      "Unlink an identity, unless it's the last way in (409): from a signed-in browser (web) only.",
   },
   {
     aspect: "agents",
