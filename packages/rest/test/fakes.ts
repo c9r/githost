@@ -27,6 +27,7 @@ import { COLLAB_FIXTURES } from "../../../apps/repo/test/fixtures/collab.ts";
 import { REPOS as INBOX_REPOS } from "../../../apps/repo/test/fixtures/fixture.ts";
 import { repo as repoFixture } from "../../../apps/repo/test/fixtures/repo-values.ts";
 import { SqliteD1 } from "../../directory/test/sqlite-d1.ts";
+import { codeHandler } from "./code-fake.ts";
 import type { Deps, Viewer } from "../src/deps.ts";
 
 export const ORIGIN = "https://githost.test";
@@ -75,10 +76,11 @@ export interface Counts {
   reads: number;
   repo: number;
   inbox: number;
+  code: number;
 }
 
 export const total = (c: Counts): number =>
-  c.d1 + c.auth + c.tenant + c.reads + c.repo + c.inbox;
+  c.d1 + c.auth + c.tenant + c.reads + c.repo + c.inbox + c.code;
 
 /** Within the function's declared bound, and exactly the calls this case makes. */
 export function within(c: Counts, bound: number, made: number): void {
@@ -1010,6 +1012,7 @@ export function world(viewer?: Viewer, options?: WorldOptions): World {
     reads: 0,
     repo: 0,
     inbox: 0,
+    code: 0,
   };
   const inboxCalls: InboxCall[] = [];
   const collabCalls: CollabCall[] = [];
@@ -1075,6 +1078,13 @@ export function world(viewer?: Viewer, options?: WorldOptions): World {
       },
       token: "seal-repo",
     },
+    code: () =>
+      Promise.resolve({
+        RepoService: stub("code", codeHandler, () => {
+          counts.code++;
+        }),
+        claim: "claims-code",
+      }),
     viewer,
   };
   return { deps, counts, inboxCalls, collabCalls };
