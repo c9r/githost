@@ -217,8 +217,8 @@ interface PullOpen {
 }
 
 /**
- * A branch's tip as POST /pulls names it: the oid given, or this repository's ref read now. A
- * fork's head must carry its oid (it lives in the fork's object).
+ * A branch's tip as POST /pulls names it: this repository's ref read now (409 when a given oid
+ * no longer matches it), or a fork's head, which must carry its oid (it lives in the fork's object).
  */
 function tipOf(
   sql: SqlStorage,
@@ -226,14 +226,23 @@ function tipOf(
   asked: Pulls.BranchAsked,
   side: "head" | "base",
 ): Pulls.Branch {
-  if (asked.oid !== undefined)
-    return { ref: asked.ref, oid: asked.oid, repoId: asked.repoId };
-  if (asked.repoId !== here)
-    invalid(side + ".oid is required for a branch of another repository");
-  const tip = RefsSql.select(sql, "refs/heads/" + asked.ref);
-  if (tip === undefined)
-    invalid(side + " branch " + asked.ref + " doesn't exist");
-  return { ref: asked.ref, oid: tip.oid, repoId: here };
+  const tip =
+    asked.repoId === here
+      ? RefsSql.select(sql, "refs/heads/" + asked.ref)
+      : undefined;
+  if (asked.oid === undefined) {
+    if (asked.repoId !== here)
+      invalid(side + ".oid is required for a branch of another repository");
+    if (tip === undefined)
+      invalid(side + " branch " + asked.ref + " doesn't exist");
+    return { ref: asked.ref, oid: tip.oid, repoId: here };
+  }
+  // An oid given for a branch here is what the caller saw: if a push moved it since, say so
+  // rather than open the pull on a stale tip. (A given oid with no ref here is taken as given,
+  // as before refs shared the object; the push path is what moves it.)
+  if (tip !== undefined && tip.oid !== asked.oid)
+    conflict(side + " " + asked.ref + " moved: it's at " + tip.oid + " now");
+  return { ref: asked.ref, oid: asked.oid, repoId: asked.repoId };
 }
 
 /** POST /pulls: the issue part (its number from the one sequence), the pull, its first revision. */
