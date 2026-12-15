@@ -31,7 +31,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   const param = (name: string): string => params[name] ?? "";
   switch (route.method + " " + route.path) {
     case "POST /service/credentials/verify":
-      return await CredentialService.postServiceVerify(env, request);
+      return await CredentialService.postServiceVerify(env, request, caller);
     case "GET /service/oauth/request":
       return await OAuthService.getRequest(signin, request);
     case "POST /service/oauth/consent":

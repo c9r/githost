@@ -26,6 +26,11 @@ const personRepoEntry: Directory.RepoEntry = {
   ownerLogin: "mona",
   visibility: "public",
   createdAt: 0,
+  description: null,
+  defaultBranch: null,
+  parentId: null,
+  updatedAt: 0,
+  pushedAt: null,
   role: null,
 };
 
@@ -258,6 +263,11 @@ const TENANT_FIXTURES = {
           ownerLogin: "octo-org",
           visibility: "private",
           createdAt: 0,
+          description: null,
+          defaultBranch: null,
+          parentId: null,
+          updatedAt: 0,
+          pushedAt: null,
           role: "read",
         },
       ],

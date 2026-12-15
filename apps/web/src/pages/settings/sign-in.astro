@@ -1,7 +1,12 @@
 ---
 // Your sign-in methods: the identities (GitHub, Google, your organization's OIDC) linked to your
-// account. Link another (the gateway's flow, intent "link"), or unlink one (never the last:
-// the API refuses, so nobody locks themselves out).
+// account, from auth's GET /service/signin/identities on web's "identities" claim. Link another
+// (auth's /signin/<provider> flow, intent "link", which comes back here with ?linked= or ?error=),
+// or unlink one (DELETE /service/signin/identities/…; never the last: auth refuses with 409, so
+// nobody locks themselves out).
+import * as ServiceClient from "@githost/auth/service-client";
+import type * as Service from "@githost/auth/service";
+import { HttpError } from "@githost/lib/http-error";
 import Button from "../../components/Button.astro";
 import Confirm from "../../components/Confirm.astro";
 import Flash from "../../components/Flash.astro";
@@ -10,36 +15,56 @@ import ProviderMark from "../../components/ProviderMark.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Time from "../../components/Time.astro";
 import SettingsLayout from "../../layouts/SettingsLayout.astro";
-import { ApiError, type LinkedIdentity, type SignInInfo } from "../../lib/api";
 import { settingsPath } from "../../lib/format";
 import { flash } from "../../lib/page";
-import { errorText } from "../../lib/signin";
+import { errorText, noSignInInfo } from "../../lib/signin";
 
-const { api, me } = Astro.locals;
+const { services, me } = Astro.locals;
 if (me?.kind !== "user") return Astro.rewrite("/404");
 const here = settingsPath("sign-in");
+/** auth's identities routes, acting for the signed-in person. */
+const access = async () => ({
+  AuthService: (await services.env()).AuthService,
+  token: await services.claim("auth", "identities"),
+});
 
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   const provider = String(form.get("provider") ?? "");
   const subject = String(form.get("subject") ?? "");
   try {
-    await api.unlinkIdentity(provider, subject);
+    services.budget.spend("auth unlink identity");
+    await ServiceClient.unlinkIdentity(await access(), provider, subject);
     return Astro.redirect(`${here}?${new URLSearchParams({ done: "Unlinked. That sign-in method no longer reaches your account." })}`, 303);
   } catch (e) {
-    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
     return Astro.redirect(`${here}?${new URLSearchParams({ failed: e.status === 409 ? "That's your only sign-in method. Link another before removing it." : `That didn't work: ${e.message}.` })}`, 303);
   }
 }
 
-const [identities, info] = await Promise.all([api.identities(), api.signInInfo().catch((): SignInInfo => ({ providers: [], claim: false }))]);
+services.budget.spend("auth identities");
+const [list, info] = await Promise.all([
+  ServiceClient.listIdentities(await access()),
+  services.signInInfo().catch(() => noSignInInfo),
+]);
+/** Each identity as the page shows it: its provider's name here, and whether it's still enabled. */
+interface Linked extends Service.Identity {
+  providerName: string;
+  enabled: boolean;
+}
+/** A provider's name when this instance no longer offers it (auth's providers are github, google, oidc). */
+const FORMER: Record<string, string> = { github: "GitHub", google: "Google", oidc: "Single sign-on" };
+const identities: Linked[] = list.identities.map((i) => {
+  const offered = info.providers.find((p) => p.id === i.provider);
+  return { ...i, providerName: offered?.name ?? FORMER[i.provider] ?? i.provider, enabled: offered !== undefined };
+});
 const q = Astro.url.searchParams;
 const note = flash(Astro.url);
 const linked = q.get("linked");
 const linkedName = info.providers.find((p) => p.id === linked)?.name ?? linked;
 const err = errorText(q.get("error"));
 const confirm = q.get("confirm") === "unlink" ? identities.find((i) => i.provider === q.get("provider") && i.subject === q.get("subject")) : undefined;
-const describe = (i: LinkedIdentity) => i.email ?? `${i.providerName} account ${i.subject}`;
+const describe = (i: Linked) => i.email ?? `${i.providerName} account ${i.subject}`;
 ---
 <SettingsLayout title="Sign-in methods" current="sign-in">
   <PageHeader title="Sign-in methods">
