@@ -2451,6 +2451,8 @@ export type Card = {
   children: { total: number; closed: number; late: number } | null;
   /** The date it's needed by (its schema's due key, YYYY-MM-DD); null without one, or when it isn't a date. */
   due: string | null;
+  /** When the work starts (front matter `start`, YYYY-MM-DD); null without one. Prototype (roadmap-ux): read beside `due`, not yet renamable. */
+  start?: string | null;
   /** Open, and its date has passed (UTC, by the host's clock). */
   past_due: boolean;
   /**
@@ -2692,12 +2694,13 @@ export function readBoard(
     front: Record<string, unknown>,
     o: CardSchema | undefined,
     state: string | null,
-  ): Pick<Card, "due" | "past_due"> => {
+  ): Pick<Card, "due" | "past_due" | "start"> => {
     const d = dueOf(front[o?.due ?? dueKey]);
     const closed =
       o !== undefined ? (o.states.at(-1) ?? null) : schema.state.closed;
     return {
       due: d,
+      start: dueOf(front["start"]),
       past_due: pastDue(d, closed === null || state !== closed),
     };
   };

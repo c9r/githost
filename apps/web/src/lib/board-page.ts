@@ -29,6 +29,7 @@ import {
   type Written,
 } from "./board-order";
 import { viewerCan } from "./can";
+import { isDate, ZOOMS, type Zoom } from "./roadmap";
 import { failure } from "./collab-forms";
 import { withKeys } from "../../../gateway/src/repo/front-matter";
 import {
@@ -80,7 +81,7 @@ import {
   type RecordProject,
 } from "./record";
 
-export type View = "board" | "list";
+export type View = "board" | "list" | "roadmap";
 export type Lanes = "none" | "assignee" | "project" | "parent";
 export type Group = "state" | "assignee" | "project" | "parent" | "none";
 /** What a board card shows, each on unless the view hides it (`cardhide=`). */
@@ -100,6 +101,8 @@ export const CARD_FIELDS: readonly [CardField, string][] = [
   ["assignees", "Assignees"],
 ];
 export type { SortBy as Sort } from "./table-fields";
+/** The roadmap's order within a group: by start, by due, or the board's own. */
+export type RoadmapOrder = "start" | "due" | "priority";
 /** The filters: the filter box's written query (apps/gateway/src/repo/view-query.ts). */
 export type Filters = { q: string };
 
@@ -120,6 +123,10 @@ export type Arrangement = {
   cardHide: CardField[];
   filters: Filters;
   hide: string[];
+  /** The roadmap's: order within a group, zoom, and the day the window opens on (never saved). */
+  order: RoadmapOrder;
+  zoom: Zoom;
+  at: string | undefined;
 };
 
 const pick = <T extends string>(v: string | null, all: readonly T[], d: T): T =>
@@ -143,7 +150,8 @@ export function arrangementOf(
 ): Arrangement {
   const layout =
     params.get("layout") ?? (params.get("view") === "list" ? "table" : null);
-  const view: View = layout === "table" ? "list" : "board";
+  const view: View =
+    layout === "table" ? "list" : layout === "roadmap" ? "roadmap" : "board";
   const g = params.get("group");
   const lanes: Lanes =
     view === "board" && g !== null
@@ -155,10 +163,13 @@ export function arrangementOf(
             ["none", "assignee", "project", "parent"],
             "none",
           );
+  // The table groups by state unless told otherwise, the roadmap by goal.
   const group: Group =
     view === "list"
       ? pick(g, ["state", "assignee", "project", "parent", "none"], "state")
-      : "state";
+      : view === "roadmap"
+        ? pick(g, ["state", "assignee", "project", "parent", "none"], "parent")
+        : "state";
   let q = (params.get("q") ?? "").trim().slice(0, QUERY_MAX);
   const who = params.get("assignee");
   if (who !== null && /^@?[\w.-]{1,60}$/.test(who))
@@ -180,7 +191,7 @@ export function arrangementOf(
     view,
     lanes,
     group,
-    sort: sortOf(params.get("sort")),
+    sort: sortOf(view === "list" ? params.get("sort") : null),
     fields:
       fields !== null && !sameFields(fields, defaultFields(group))
         ? fields
@@ -195,6 +206,12 @@ export function arrangementOf(
     ].slice(0, 50),
     cardHide: cardHideOf(params.get("cardhide")),
     filters: { q },
+    order:
+      view === "roadmap"
+        ? pick(params.get("sort"), ["start", "due", "priority"], "start")
+        : "start",
+    zoom: pick(params.get("zoom"), ZOOMS, "month"),
+    at: isDate(params.get("at")) ? (params.get("at") ?? undefined) : undefined,
   };
 }
 
@@ -215,7 +232,8 @@ const dropToken = (q: string, token: string) =>
 /** The arrangement as query pairs, each only where it isn't the default. */
 export function arrangementParams(a: Arrangement): [string, string][] {
   const q: [string, string][] = [];
-  if (a.view !== "board") q.push(["layout", "table"]);
+  if (a.view !== "board")
+    q.push(["layout", a.view === "list" ? "table" : "roadmap"]);
   if (a.view === "board" && a.lanes !== "none") q.push(["group", a.lanes]);
   if (a.view === "board" && a.cardHide.length > 0)
     q.push(["cardhide", a.cardHide.join(",")]);
@@ -224,6 +242,10 @@ export function arrangementParams(a: Arrangement): [string, string][] {
   if (a.view === "list" && sort !== null) q.push(["sort", sort]);
   if (a.view === "list" && a.fields !== null)
     q.push(["fields", a.fields.join(",")]);
+  if (a.view === "roadmap" && a.group !== "parent") q.push(["group", a.group]);
+  if (a.view === "roadmap" && a.order !== "start") q.push(["sort", a.order]);
+  if (a.view === "roadmap" && a.zoom !== "month") q.push(["zoom", a.zoom]);
+  if (a.view === "roadmap" && a.at !== undefined) q.push(["at", a.at]);
   if (a.hide.length > 0) q.push(["hide", a.hide.join(",")]);
   if (a.filters.q !== "") q.push(["q", a.filters.q]);
   return q;
@@ -445,6 +467,9 @@ export type BoardPage = {
   deleted: string | null;
   start: StartForm | undefined;
   started: { path: string; as: string } | null;
+  /** Dates just written (`moved=<path>&ds=&dd=`), ahead of the index. */
+  dated: { path: string; start: string | null; due: string | null } | undefined;
+  today: string;
   /** This page with another arrangement (filters kept unless replaced). */
   href: (
     change: Partial<Omit<Arrangement, "filters">> & { filters?: Edit },
@@ -550,8 +575,14 @@ export async function boardPage(
     const s = new URLSearchParams(q).toString();
     return s !== "" ? `${here}?${s}` : here;
   };
+  // Where the roadmap's window opens (`at`) is never part of a view, so it rides beside it.
+  const atOf = (a: Arrangement): [string, string][] =>
+    a.view === "roadmap" && a.at !== undefined ? [["at", a.at]] : [];
   const viewHref = (next: Arrangement) =>
-    withQuery(viewQuery(cur, curIndex === 0, savedArrangement, next));
+    withQuery([
+      ...viewQuery(cur, curIndex === 0, savedArrangement, next),
+      ...atOf(next),
+    ]);
   const href: BoardPage["href"] = (change) => {
     const { filters: e, ...rest } = change;
     const next: Arrangement = {
@@ -571,6 +602,7 @@ export async function boardPage(
   const back = (q: [string, string][]) =>
     withQuery([
       ...viewQuery(cur, curIndex === 0, savedArrangement, arrangement),
+      ...atOf(arrangement),
       ...q,
     ]);
 
@@ -883,10 +915,85 @@ export async function boardPage(
         description,
         limit: limitText,
       };
+    } else if (op === "dates") {
+      const outcome = await dates(text);
+      if (outcome instanceof Response) return outcome;
+      error = outcome;
     } else {
       const outcome = await steer({ form: text, drawn, read, canSteer });
       if (outcome instanceof Response) return outcome;
       error = outcome;
+    }
+  }
+
+  /**
+   * New dates for an issue: `start` and `due` (either may be empty, which removes it; `clear`
+   * removes both), one commit to its front matter on its branch, conflict-checked against the
+   * blob read now.
+   */
+  async function dates(
+    form: (k: string) => string,
+  ): Promise<Response | BoardPage["error"]> {
+    const path = form("path");
+    const card = drawn?.columns
+      .flatMap((c) => c.cards)
+      .find((k) => k.path === path);
+    if (read === null || drawn === null || !canSteer)
+      return { text: "You can't change dates on this board.", kind: "danger" };
+    if (card === undefined)
+      return {
+        text: "That issue isn't on this board now. Here it is as it stands.",
+        kind: "attention",
+      };
+    const clear = form("clear") === "1";
+    let start = clear ? "" : form("start").trim();
+    let due = clear ? "" : form("due").trim();
+    if ((start !== "" && !isDate(start)) || (due !== "" && !isDate(due)))
+      return { text: "Dates are written YYYY-MM-DD.", kind: "danger" };
+    if (start !== "" && due !== "" && due < start) [start, due] = [due, start];
+    const dueKey = card.schema?.due ?? "due";
+    const branch = card.branch !== null ? shortRef(card.branch) : base;
+    const said =
+      start === "" && due === ""
+        ? "Dates cleared"
+        : `Dates: ${start !== "" && due !== "" ? `${start} to ${due}` : start !== "" ? `from ${start}` : `due ${due}`}`;
+    try {
+      const blob = await api.blob(name, { ref: branch, path });
+      const content =
+        blob.content !== null
+          ? withKeys(blob.content, {
+              start: start !== "" ? start : null,
+              [dueKey]: due !== "" ? due : null,
+            })
+          : undefined;
+      if (content === undefined)
+        return {
+          text: `${path} has no front matter, so there's nowhere to write its dates.`,
+          kind: "danger",
+        };
+      await api.commitFiles(name, {
+        message: `${said}: ${card.title}`,
+        ...(card.branch !== null ? { branch } : {}),
+        edits: [{ path, content, base: blob.oid }],
+      });
+      return Astro.redirect(
+        back([
+          ["moved", path],
+          ["said", said],
+          ["ds", start],
+          ["dd", due],
+          ...carry([]),
+        ]),
+        303,
+      );
+    } catch (e) {
+      if (!(e instanceof ApiError)) throw e;
+      return e.status === 409
+        ? {
+            text: `Someone changed “${card.title}” since you looked, so its dates are as they stand. Here they are.`,
+            kind: "attention",
+          }
+        : { text: e.message, kind: "danger" };
     }
   }
 
@@ -1120,7 +1227,7 @@ export async function boardPage(
   const movedPath = params.get("moved") ?? undefined;
   const saidRaw = params.get("said") ?? "";
   const said =
-    /^(Moved (up|down|to the top|to the bottom|to [^<>]{1,60})|Reassigned to [\w.@-]{1,60})$/.test(
+    /^(Moved (up|down|to the top|to the bottom|to [^<>]{1,60})|Reassigned to [\w.@-]{1,60}|Dates cleared|Dates: (\d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}|from \d{4}-\d{2}-\d{2}|due \d{4}-\d{2}-\d{2}))$/.test(
       saidRaw,
     )
       ? saidRaw
@@ -1207,6 +1314,15 @@ export async function boardPage(
     deleted: colName(params.get("deleted")),
     start,
     started: made !== null ? { path: made, as: params.get("as") ?? "" } : null,
+    dated:
+      movedCard !== undefined && said.startsWith("Dates") && error === undefined
+        ? {
+            path: movedCard.path,
+            start: isDate(params.get("ds")) ? params.get("ds") : null,
+            due: isDate(params.get("dd")) ? params.get("dd") : null,
+          }
+        : undefined,
+    today: new Date().toISOString().slice(0, 10),
     href,
     scopeHref,
     keep: viewQuery(cur, curIndex === 0, savedArrangement, arrangement).filter(
