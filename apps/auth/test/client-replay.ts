@@ -21,9 +21,6 @@ const TOKEN = "fixture-credential";
 
 type AnyFixture = Fixture<unknown, unknown>;
 
-/** A client call made from a fixture, recording into `sent`. */
-type Call = (f: AnyFixture, sent: Sent[]) => Promise<unknown>;
-
 function stub(f: AnyFixture, sent: Sent[], name: string | null) {
   return {
     async fetch(input: string, init?: RequestInit): Promise<Response> {
@@ -72,12 +69,6 @@ function arg(f: AnyFixture, index: number): string {
   return decodeURIComponent(value);
 }
 
-function body(f: AnyFixture): never {
-  // The fixture's body is the request the client is given: typed by its Fixture<Body, …>, and
-  // passed on as it is. The client's own parameter type is checked where each fixture is declared.
-  return f.body as never;
-}
-
 function paramsOf(f: AnyFixture): URLSearchParams {
   return new URLSearchParams(f.path.split("?")[1] ?? "");
 }
@@ -88,17 +79,5 @@ const num1 = (p: URLSearchParams, k: string): number => Number(p.get(k));
 const str = (p: URLSearchParams, k: string): string | null => p.get(k);
 const str1 = (p: URLSearchParams, k: string): string => p.get(k) ?? "";
 
-export type { Call, Sent };
-export {
-  TOKEN,
-  account,
-  arg,
-  body,
-  num,
-  num1,
-  paramsOf,
-  refOf,
-  service,
-  str,
-  str1,
-};
+export type { AnyFixture, Sent };
+export { TOKEN, account, arg, num, num1, paramsOf, refOf, service, str, str1 };

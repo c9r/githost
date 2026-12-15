@@ -8,23 +8,9 @@ import { HttpError } from "@githost/lib/http-error";
 import * as Account from "../src/account/account.ts";
 import * as Routes from "../src/routes.ts";
 import { CALLS } from "./client-calls.ts";
+import { CASES } from "./client-cases.ts";
 import { TOKEN, type Sent } from "./client-replay.ts";
-import { ACCOUNT_FIXTURES } from "./fixtures/account.ts";
-import { AGENTS_FIXTURES } from "./fixtures/agents.ts";
-import { CREDENTIAL_FIXTURES } from "./fixtures/credential.ts";
 import { ACCOUNTS } from "./fixtures/fixture.ts";
-import { RATELIMIT_FIXTURES } from "./fixtures/ratelimit.ts";
-import { SERVICE_FIXTURES } from "./fixtures/service.ts";
-import { SESSION_FIXTURES } from "./fixtures/session.ts";
-
-const FIXTURES = [
-  ...ACCOUNT_FIXTURES,
-  ...CREDENTIAL_FIXTURES,
-  ...RATELIMIT_FIXTURES,
-  ...SERVICE_FIXTURES,
-  ...AGENTS_FIXTURES,
-  ...SESSION_FIXTURES,
-];
 
 const key = (r: { readonly method: string; readonly path: string }): string =>
   r.method + " " + r.path;
@@ -37,15 +23,13 @@ void describe("auth's clients", () => {
     assert.deepEqual([...Object.keys(CALLS)].sort(), [...routes].sort());
   });
 
-  for (const f of FIXTURES)
+  for (const { f, call } of CASES)
     void it(f.name, async () => {
-      const call = CALLS[f.method + " " + f.route];
-      assert.ok(call !== undefined, f.method + " " + f.route);
       const sent: Sent[] = [];
       let answer: unknown;
       let error: unknown;
       try {
-        answer = await call(f, sent);
+        answer = await call(sent);
       } catch (e) {
         error = e;
       }

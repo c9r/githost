@@ -8,7 +8,7 @@ const providers: Service.SignInInfo["providers"] = [
   { id: "github", name: "GitHub" },
 ];
 
-const info: Fixture<null, Service.SignInInfo> = {
+const info = {
   name: "the sign-in page's info, to anyone",
   method: "GET",
   route: "/service/signin/info",
@@ -39,9 +39,9 @@ const info: Fixture<null, Service.SignInInfo> = {
     billing: false,
   },
   match: ["name", "join", "providers", "claimOpen", "plans", "billing"],
-};
+} satisfies Fixture<null, Service.SignInInfo>;
 
-const settings: Fixture<null, Service.SignInSettings> = {
+const settings = {
   name: "an administrator reads the sign-in settings",
   method: "GET",
   route: "/service/signin/settings",
@@ -60,9 +60,9 @@ const settings: Fixture<null, Service.SignInSettings> = {
     providers,
   },
   match: ["name", "join", "domains", "verifiedEmail", "invites", "providers"],
-};
+} satisfies Fixture<null, Service.SignInSettings>;
 
-const settingsRefused: Fixture<null, Service.SignInSettings> = {
+const settingsRefused = {
   name: "someone not an administrator is refused the settings",
   method: "GET",
   route: "/service/signin/settings",
@@ -73,9 +73,9 @@ const settingsRefused: Fixture<null, Service.SignInSettings> = {
   status: 403,
   answer: { message: "Must be a site administrator" },
   match: ["message"],
-};
+} satisfies Fixture<null, Service.SignInSettings>;
 
-const policy: Fixture<Service.SignInPolicy, Service.SignInPolicy> = {
+const policy = {
   name: "an administrator opens joining to a domain",
   method: "PUT",
   route: "/service/signin/settings",
@@ -86,9 +86,9 @@ const policy: Fixture<Service.SignInPolicy, Service.SignInPolicy> = {
   status: 200,
   answer: { join: "domains", domains: ["example.com"], verifiedEmail: true },
   match: ["join", "domains", "verifiedEmail"],
-};
+} satisfies Fixture<Service.SignInPolicy, Service.SignInPolicy>;
 
-const instance: Fixture<Service.InstanceName, Service.InstanceName> = {
+const instance = {
   name: "an administrator names the instance",
   method: "PUT",
   route: "/service/signin/instance",
@@ -99,9 +99,9 @@ const instance: Fixture<Service.InstanceName, Service.InstanceName> = {
   status: 200,
   answer: { name: "Example's githost" },
   match: ["name"],
-};
+} satisfies Fixture<Service.InstanceName, Service.InstanceName>;
 
-const invite: Fixture<Service.InviteBody, Service.Invite> = {
+const invite = {
   name: "an administrator invites someone",
   method: "POST",
   route: "/service/signin/invites",
@@ -118,9 +118,9 @@ const invite: Fixture<Service.InviteBody, Service.Invite> = {
     usedAt: null,
   },
   match: ["email", "invitedBy", "usedBy", "usedAt"],
-};
+} satisfies Fixture<Service.InviteBody, Service.Invite>;
 
-const uninvite: Fixture<null, null> = {
+const uninvite = {
   name: "an administrator withdraws an invitation",
   method: "DELETE",
   route: "/service/signin/invites/:email",
@@ -131,9 +131,9 @@ const uninvite: Fixture<null, null> = {
   status: 204,
   answer: null,
   match: [],
-};
+} satisfies Fixture<null, null>;
 
-const identities: Fixture<null, Service.IdentityList> = {
+const identities = {
   name: "a person lists their identities",
   method: "GET",
   route: "/service/signin/identities",
@@ -155,9 +155,9 @@ const identities: Fixture<null, Service.IdentityList> = {
     ],
   },
   match: ["identities"],
-};
+} satisfies Fixture<null, Service.IdentityList>;
 
-const unlinkLast: Fixture<null, null> = {
+const unlinkLast = {
   name: "unlinking the last way in is refused",
   method: "DELETE",
   route: "/service/signin/identities/:provider/:subject",
@@ -168,9 +168,9 @@ const unlinkLast: Fixture<null, null> = {
   status: 409,
   answer: { message: "This is the only way to sign in to this account" },
   match: ["message"],
-};
+} satisfies Fixture<null, null>;
 
-const createOrg: Fixture<Service.AccountCreateBody, Service.AccountCreated> = {
+const createOrg = {
   name: "a person creates an organization",
   method: "POST",
   route: "/service/accounts",
@@ -181,26 +181,22 @@ const createOrg: Fixture<Service.AccountCreateBody, Service.AccountCreated> = {
   status: 201,
   answer: { accountId: 105, login: "octo-org" },
   match: ["login"],
-};
+} satisfies Fixture<Service.AccountCreateBody, Service.AccountCreated>;
 
-const createTaken: Fixture<Service.AccountCreateBody, Service.AccountCreated> =
-  {
-    name: "a login already claimed is refused",
-    method: "POST",
-    route: "/service/accounts",
-    path: "/service/accounts",
-    account: null,
-    caller: { kind: "service", iss: "api", purpose: "create", for: "person" },
-    body: { login: "mona", type: "Organization", name: "Mona's" },
-    status: 422,
-    answer: { type: "already_exists", message: "Login is taken" },
-    match: ["type"],
-  };
+const createTaken = {
+  name: "a login already claimed is refused",
+  method: "POST",
+  route: "/service/accounts",
+  path: "/service/accounts",
+  account: null,
+  caller: { kind: "service", iss: "api", purpose: "create", for: "person" },
+  body: { login: "mona", type: "Organization", name: "Mona's" },
+  status: 422,
+  answer: { type: "already_exists", message: "Login is taken" },
+  match: ["type"],
+} satisfies Fixture<Service.AccountCreateBody, Service.AccountCreated>;
 
-const createPersonRefused: Fixture<
-  Service.AccountCreateBody,
-  Service.AccountCreated
-> = {
+const createPersonRefused = {
   name: "only an administrator creates a person directly",
   method: "POST",
   route: "/service/accounts",
@@ -211,9 +207,9 @@ const createPersonRefused: Fixture<
   status: 403,
   answer: { message: "Must be a site administrator" },
   match: ["message"],
-};
+} satisfies Fixture<Service.AccountCreateBody, Service.AccountCreated>;
 
-const consent: Fixture<Service.OAuthConsent, Service.OAuthRedirect> = {
+const consent = {
   name: "a person approves an OAuth client",
   method: "POST",
   route: "/service/oauth/consent",
@@ -224,9 +220,9 @@ const consent: Fixture<Service.OAuthConsent, Service.OAuthRedirect> = {
   status: 200,
   answer: { location: "http://127.0.0.1:33418/callback?code=c&state=s" },
   match: [],
-};
+} satisfies Fixture<Service.OAuthConsent, Service.OAuthRedirect>;
 
-const connections: Fixture<null, Service.ConnectionList> = {
+const connections = {
   name: "a person lists their connections",
   method: "GET",
   route: "/service/connections",
@@ -242,9 +238,9 @@ const connections: Fixture<null, Service.ConnectionList> = {
   status: 200,
   answer: { connections: [] },
   match: ["connections"],
-};
+} satisfies Fixture<null, Service.ConnectionList>;
 
-const disconnect: Fixture<null, null> = {
+const disconnect = {
   name: "disconnecting a client someone else authorized is not found",
   method: "DELETE",
   route: "/service/connections/:id",
@@ -260,9 +256,9 @@ const disconnect: Fixture<null, null> = {
   status: 404,
   answer: { message: "Not Found" },
   match: ["message"],
-};
+} satisfies Fixture<null, null>;
 
-const SERVICE_FIXTURES = [
+const SERVICE_FIXTURES = {
   info,
   settings,
   settingsRefused,
@@ -278,6 +274,6 @@ const SERVICE_FIXTURES = [
   consent,
   connections,
   disconnect,
-] as const;
+};
 
 export { SERVICE_FIXTURES };

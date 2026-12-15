@@ -22,7 +22,7 @@ const NOW = Date.UTC(2026, 11, 15, 12, 0, 0);
 
 /** The verify answer auth's fixtures give for a session, with the seal a stand-in's. */
 function sessionAnswer(siteAdmin: boolean): Credential.Verified {
-  const f = CREDENTIAL_FIXTURES.find(
+  const f = Object.values(CREDENTIAL_FIXTURES).find(
     (x) =>
       x.route === "/verify" &&
       x.caller.kind === "raw" &&
