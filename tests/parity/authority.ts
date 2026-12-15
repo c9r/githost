@@ -3892,7 +3892,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:669",
       check:
         "PUT collaborators/:u (and /api/repos/:repo/grants/:login): the invitee must be an existing user or agent, never an organization (404).",
-      system: "packages/rest/src/names.ts:196",
+      system: "packages/rest/src/names.ts:201",
       anchor: 'throw invalid("no such account: " + first);',
       status: "different",
       how: "writeNames refuses unknown logins (422); an organization login resolves to an id and gets an invitation, but only a principal seal carrying that id accepts and an org never signs, so it can never become a collaborator; putAccess to an org id is refused 422 (no grant, not a member). As strong.",
@@ -3917,7 +3917,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:386",
       check:
         "GET /repos/:o/:r/collaborators: 401 for anonymous callers; route requires metadata:read (repo covered by token/grant).",
-      system: "packages/rest/src/collaborators.ts:179",
+      system: "packages/rest/src/collaborators.ts:186",
       anchor: "signedIn(deps);",
       status: "same",
       how: "",

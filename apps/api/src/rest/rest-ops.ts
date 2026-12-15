@@ -23,6 +23,9 @@ import { chargeAddress } from "@githost/lib/shed";
 import { serviceClaim } from "../claims/service-claims.ts";
 import type { Bindings } from "../cloudflare.ts";
 import {
+  MAX_BODY_BYTES,
+  bodyTooLarge,
+  boundedText,
   etagOf,
   json,
   movedResponse,
@@ -307,11 +310,16 @@ async function getRepo(
   return json(found.repository, 200, { ETag: etag });
 }
 
-/** The request's JSON object body: 400 for anything else. */
+/**
+ * The request's JSON object body: 413 past MAX_BODY_BYTES (read as it streams, never held whole),
+ * 400 for anything but an object.
+ */
 async function bodyOf(request: Request): Promise<Record<string, unknown>> {
+  const text = await boundedText(request, MAX_BODY_BYTES);
+  if (text === undefined) throw bodyTooLarge();
   let value: unknown;
   try {
-    value = await request.json();
+    value = JSON.parse(text);
   } catch {
     value = undefined;
   }

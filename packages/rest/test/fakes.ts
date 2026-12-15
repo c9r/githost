@@ -342,9 +342,17 @@ function tenantHandler(
 ): unknown {
   const id = Number(object.slice(1));
   const path = method + " " + url.pathname;
-  // A grant, and an invitation, as the owner's Tenant makes them.
-  if (method === "PUT" && url.pathname.startsWith("/reach/access/"))
+  // A grant, and an invitation, as the owner's Tenant makes them: a person new to the repository
+  // (stranger, who holds no grant on it) is to be invited, which the Tenant answers 422 invite-them.
+  if (method === "PUT" && url.pathname.startsWith("/reach/access/")) {
+    if (url.pathname.endsWith("/" + String(STRANGER)))
+      throw new HttpError({
+        status: 422,
+        type: "invite-them",
+        message: "invite them",
+      });
     return null;
+  }
   if (path === "POST /reach/invitations")
     return {
       ...(body as object),
@@ -578,6 +586,20 @@ const repoViews = new Map<number, Repo.View>([
     BLANK,
     {
       repo: { ...repoFixture, repoId: BLANK, name: "blank" },
+      permission: "admin",
+      empty: true,
+      protectedRefs: [],
+      openPulls: 0,
+      inside: true,
+      record: false,
+      usage: null,
+    },
+  ],
+  // Mona's kiosk, read to its owner (a refusal about a login reads it first).
+  [
+    KIOSK,
+    {
+      repo: { ...repoFixture, repoId: KIOSK, name: "kiosk" },
       permission: "admin",
       empty: true,
       protectedRefs: [],
