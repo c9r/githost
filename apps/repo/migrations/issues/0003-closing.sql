@@ -19,3 +19,7 @@ CREATE TABLE issue_closing (
   attempts INTEGER NOT NULL DEFAULT 0,
   failing_since INTEGER
 );
+
+-- A commit's close, found by its issue and commit (closedByCommit) without reading every event.
+CREATE INDEX issue_events_closed_by ON issue_events (number, json_extract(data, '$.commitOid'))
+  WHERE event = 'closed';
