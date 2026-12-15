@@ -14,7 +14,10 @@
 //   POST   /internal/packs/<key>/uploads/<id>/complete   [{partNumber, etag}] → 201
 //   DELETE /internal/packs/<key>/uploads/<id>            abort
 // Search index segments use the same five routes at /internal/search/<repo>/<name>.seg; the R2 key
-// is the path after /internal/.
+// is the path after /internal/. CI keys too, at /internal/ci/<repo>/…, each opened by its own key
+// grant (egress-auth.ts mintKeyGrants), which EngineDomain gives only for the keys a `log` grant
+// names (logs.ts zipOf): a job's log (`logs/<job>`) is only read, and a run attempt's logs ZIP
+// (`logs-zip/<run>/<attempt>`) only written, by a single put or a multipart upload (logzip.rs).
 //
 // Every request carries the egress token EngineDomain minted for the call it serves
 // (egress-auth.ts): writes only under that call's repository, and its lasting objects (packs/,
@@ -33,6 +36,7 @@ import {
   prefixOf,
   verifyEgressToken,
   verifyGrant,
+  verifyKeyGrant,
 } from "./egress-auth.ts";
 import {
   PART,
@@ -50,6 +54,13 @@ const importKey = (object: string): string => `tmp/imports/${object}`;
 /** `<repo>/<uuid>`, as /internal/imports/<object> takes it. */
 const validImportObject = (o: string): boolean =>
   /^[^/]+\/[0-9a-f-]{36}$/.test(o);
+
+/**
+ * A CI key's path after /internal/ci/: the repository, then a job's log (`logs/<job>`) or a run
+ * attempt's logs ZIP (`logs-zip/<run>/<attempt>`), then a multipart upload's path, if any.
+ */
+const CI_PATH =
+  /^\/internal\/ci\/([^/]+)\/(logs\/[1-9][0-9]{0,15}|logs-zip\/[1-9][0-9]{0,15}\/[1-9][0-9]{0,5})(\/uploads(?:\/([^/]+)(?:\/(\d+|complete))?)?)?$/;
 
 /** An R2 object as a response, its body re-sliced. */
 const objectResponse = (obj: R2ObjectBody): Response =>
@@ -107,9 +118,11 @@ export async function egress(
   if (
     scope === undefined ||
     (c.repo !== undefined && scope.w !== c.repo) ||
-    !/^\/internal\/(packs|search|imports)\//.test(url.pathname)
+    !/^\/internal\/(packs|search|imports|ci)\//.test(url.pathname)
   )
     return forbidden();
+  if (url.pathname.startsWith("/internal/ci/"))
+    return ciEgress(req, url, scope, c);
   /**
    * Writes only under the call's own repository's prefix, lasting ones only with `p`; reads there,
    * or under a granted prefix.
@@ -158,6 +171,39 @@ export async function egress(
         ? "tmp"
         : "write";
   if (!(await allowed(key, access))) return forbidden();
+  return objectCall(req, c, scope, {
+    key: packKey(key),
+    upload: isUpload,
+    uploadId,
+    part,
+    contentType: undefined,
+  });
+}
+
+/** Where one request lands: its R2 key, and the multipart upload's id and part, if it's one's. */
+interface ObjectAt {
+  readonly key: string;
+  /** Under `/uploads`: a multipart upload's start, part, completion or abort. */
+  readonly upload: boolean;
+  readonly uploadId: string | undefined;
+  /** A part's number, or `complete`. */
+  readonly part: string | undefined;
+  /** The object's Content-Type in R2, set when it's written; undefined: none. */
+  readonly contentType: string | undefined;
+}
+
+/** The one R2 call a request makes, once its access is checked. */
+async function objectCall(
+  req: Request,
+  c: EgressContext,
+  scope: EgressClaims,
+  at: ObjectAt,
+): Promise<Response> {
+  const { key, upload: isUpload, uploadId, part } = at;
+  const meta =
+    at.contentType === undefined
+      ? {}
+      : { httpMetadata: { contentType: at.contentType } };
   const sized = (): number | Response => {
     const len = Number(req.headers.get("content-length"));
     return req.body !== null && len > 0 && len <= PART
@@ -167,28 +213,28 @@ export async function egress(
         });
   };
   if (!isUpload && req.method === "GET") {
-    const obj = await c.packs.get(packKey(key));
+    const obj = await c.packs.get(key);
     if (obj === null) return notFound();
     return objectResponse(obj);
   }
   if (!isUpload && req.method === "PUT") {
     const len = sized();
     if (len instanceof Response) return len;
-    await c.packs.put(packKey(key), req.body);
+    await c.packs.put(key, req.body, meta);
     return new Response(null, { status: 201 });
   }
   if (!isUpload && req.method === "DELETE") {
-    await c.packs.delete(packKey(key));
+    await c.packs.delete(key);
     return new Response(null, { status: 204 });
   }
   if (isUpload && uploadId === undefined && req.method === "POST") {
-    const up = await c.packs.createMultipartUpload(packKey(key));
+    const up = await c.packs.createMultipartUpload(key, meta);
     // Owned until it ends, at most as long as the token that can finish it.
-    await c.uploads.own(scope.w, packKey(key), up.uploadId, scope.exp);
+    await c.uploads.own(scope.w, key, up.uploadId, scope.exp);
     return json({ uploadId: up.uploadId }, 201);
   }
   if (uploadId !== undefined) {
-    const up = c.packs.resumeMultipartUpload(packKey(key), uploadId);
+    const up = c.packs.resumeMultipartUpload(key, uploadId);
     if (part !== undefined && part !== "complete" && req.method === "PUT") {
       const len = sized();
       if (len instanceof Response) return len;
@@ -209,4 +255,46 @@ export async function egress(
     }
   }
   return notFound();
+}
+
+/**
+ * /internal/ci/<repo>/…: a CI key, opened only by its own key grant (`x-githost-grant`), under the
+ * call's own repository. A job's log is read (GET); a run attempt's logs ZIP is written (a put, or
+ * a multipart upload's start, parts, completion or abort), and only by a call that writes (`p`).
+ * Anything else, a read of the ZIP or a write of a log among it, is refused.
+ */
+async function ciEgress(
+  req: Request,
+  url: URL,
+  scope: EgressClaims,
+  c: EgressContext,
+): Promise<Response> {
+  const m = CI_PATH.exec(url.pathname);
+  if (m === null) return notFound();
+  const [, repo, rest, uploads, uploadId, part] = m;
+  if (repo === undefined || rest === undefined) return notFound();
+  const key = `ci/${repo}/${rest}`;
+  if (
+    repo !== scope.w ||
+    !(await verifyKeyGrant(
+      c.secrets,
+      scope,
+      key,
+      req.headers.get("x-githost-grant") ?? "",
+    ))
+  )
+    return forbidden();
+  const isUpload = uploads !== undefined;
+  const zip = rest.startsWith("logs-zip/");
+  const allowed = zip
+    ? scope.p && (isUpload ? req.method !== "GET" : req.method === "PUT")
+    : !isUpload && req.method === "GET";
+  if (!allowed) return forbidden();
+  return objectCall(req, c, scope, {
+    key,
+    upload: isUpload,
+    uploadId,
+    part,
+    contentType: zip ? "application/zip" : undefined,
+  });
 }

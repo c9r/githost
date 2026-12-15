@@ -1,31 +1,51 @@
-// The ci aspect's service route (RepoService): a job's log, uploaded whole by the runner when the job
-// ends, under its dispatch's claims (program design/ci.md, "Logs"). api passes the request on as it
-// came; repo's Worker is the one that binds the engine (config/workers.ts's DAG).
+// The ci aspect's service routes (RepoService): a job's log, uploaded whole by the runner when the
+// job ends, under its dispatch's claims (program design/ci.md, "Logs"), and read back; and a run
+// attempt's logs as one ZIP. api passes the request on as it came; repo's Worker is the one that
+// binds the engine (config/workers.ts's DAG) and the engine's bucket.
 //
 //   POST /ci/:repoId/dispatches/:id/jobs/:jobId/log   (raw bytes, Content-Length required)
 //   GET  /ci/:repoId/jobs/:jobId/log                   (the whole log, raw, with its length: 2)
+//   GET  /ci/:repoId/runs/:runId[/attempts/:n]/logs    (the attempt's logs ZIP: at most 4)
+//
+// A run's logs ZIP: the Repo's claim (1), and for the download that takes the attempt's mark,
+// EngineDomain's build (1) and the Repo's built or release (1); then a 302 to a presigned R2 GET
+// (local crypto, no call), or the ZIP streamed from one R2 get (1). The Container reads the jobs'
+// logs, one egress invocation each, so no count here grows with the jobs.
 //
 // Bound: 3 subrequests. The Repo's grant for the job's log key (its route checks the claims and the
 // job), the engine's put, then the Repo recording the size the engine answered, not the runner's
 // word. A body with no Content-Length is refused (411), and one past LOG_MAX_BYTES too (413), before
 // any call: the engine's put is fixed-length.
 import { HttpError } from "@githost/lib/http-error";
+import { directR2, presignGet } from "@githost/lib/presign";
 import type { Routing } from "@githost/lib/routing";
-import type { EngineServiceClient } from "@githost/engine/contract";
+import type {
+  EngineDomainClient,
+  EngineServiceClient,
+} from "@githost/engine/contract";
 import type { Env } from "../cloudflare.ts";
+import type * as Ci from "./ci.ts";
+import type { CollabAccess } from "../issues/issues-client.ts";
 import * as CiClient from "./ci-client.ts";
 import { LOG_MAX_BYTES } from "./ci-logs-ops.ts";
+import { runLogsFilename } from "./ci-service-client.ts";
 
 /** The engine's log put, as RepoService calls it (a test gives a fake). */
 type LogPut = EngineServiceClient["logPut"];
 /** The engine's whole-log get, as RepoService calls it (a test gives a fake). */
 type LogGet = EngineServiceClient["logGet"];
+/** EngineDomain's logs ZIP build, as RepoService calls it (a test gives a fake). */
+type LogsZip = EngineDomainClient["logsZip"];
 
 /** The engine's log calls RepoService makes. */
 interface LogPorts {
   readonly logPut: LogPut;
   readonly logGet: LogGet;
+  readonly logsZip: LogsZip;
 }
+
+/** How long a run's logs ZIP's presigned GET holds, in seconds (GitHub's download URL: a minute). */
+const RUN_LOGS_URL_S = 60;
 
 const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -161,12 +181,172 @@ async function downloadLog(
   });
 }
 
+/** `:repoId/runs/:runId[/attempts/:attempt]/logs` below `/ci`: the ids, or undefined. */
+function runLogsPath(path: string):
+  | {
+      readonly repoId: number;
+      readonly runId: number;
+      readonly attempt: number | undefined;
+    }
+  | undefined {
+  const m =
+    /^\/([1-9]\d{0,15})\/runs\/([1-9]\d{0,15})(?:\/attempts\/([1-9]\d{0,5}))?\/logs$/.exec(
+      path,
+    );
+  if (m === null) return undefined;
+  return {
+    repoId: Number(m[1]),
+    runId: Number(m[2]),
+    attempt: m[3] === undefined ? undefined : Number(m[3]),
+  };
+}
+
+/** The caller's bearer token, passed on as it came; undefined: an anonymous read. */
+function readerToken(request: Request): string | undefined {
+  const header = request.headers.get("authorization");
+  return header === null ? undefined : /^Bearer (\S+)$/i.exec(header)?.[1];
+}
+
+/**
+ * GET /ci/:repoId/runs/:runId[/attempts/:attempt]/logs: a run attempt's logs as one ZIP, under
+ * the caller's own claims. The Repo's claim decides who reads it and where it stands (1). Built:
+ * served. Building for another download: 202 with Retry-After. Else this download took the mark
+ * and builds it: EngineDomain's /logs/zip (1), then the Repo's built (1), or on a failure its
+ * release (1), so the next download builds at once rather than after the mark's timeout. Served
+ * as a 302 to a presigned GET valid RUN_LOGS_URL_S where R2's S3 credentials are set (no call),
+ * else streamed from one R2 get (1), never held. At most 4 subrequests.
+ */
+async function downloadRunLogs(
+  routing: Routing<Env>,
+  at: {
+    readonly repoId: number;
+    readonly runId: number;
+    readonly attempt: number | undefined;
+  },
+  logsZip: LogsZip,
+): Promise<Response> {
+  const { env, request } = routing;
+  const access = {
+    RepoDomain: env.RepoDomain,
+    token: readerToken(request),
+  };
+  const claimed = await CiClient.claimRunLogs(
+    access,
+    at.repoId,
+    at.runId,
+    at.attempt,
+  );
+  if (claimed.state === "building")
+    return new Response(
+      JSON.stringify({
+        message: "The run's logs are being prepared; try again shortly",
+      }),
+      {
+        status: 202,
+        headers: {
+          "Content-Type": "application/json",
+          "Retry-After": String(claimed.retryAfter),
+        },
+      },
+    );
+  const built =
+    claimed.state === "built"
+      ? claimed
+      : await buildRunLogs(env, access, at.repoId, claimed, logsZip);
+  return serveRunLogs(env, built);
+}
+
+/** The claim's build: EngineDomain's, then the mark settled built, or let go if it failed. */
+async function buildRunLogs(
+  env: Env,
+  access: CollabAccess,
+  repoId: number,
+  claim: Ci.RunLogsBuild,
+  logsZip: LogsZip,
+): Promise<Ci.RunLogsBuilt> {
+  let bytes: number;
+  try {
+    ({ bytes } = await logsZip(
+      { EngineDomain: env.EngineDomain },
+      {
+        grant: claim.grant,
+        scope: claim.scope,
+        key: claim.key,
+        jobs: [...claim.jobs],
+      },
+    ));
+  } catch (e) {
+    // The build failed: its mark let go. A release that fails too leaves the mark to its timeout.
+    await CiClient.releaseRunLogs(
+      access,
+      repoId,
+      claim.runId,
+      claim.attempt,
+      claim.token,
+    ).catch((r: unknown) => {
+      console.error(r);
+    });
+    throw e;
+  }
+  return CiClient.runLogsBuilt(access, repoId, claim.runId, claim.attempt, {
+    token: claim.token,
+    bytes,
+  });
+}
+
+/** A built ZIP to its downloader: a 302 to a presigned GET, or its bytes from one R2 get. */
+async function serveRunLogs(
+  env: Env,
+  built: Ci.RunLogsBuilt,
+): Promise<Response> {
+  const filename = runLogsFilename(built.runId);
+  const disposition = "attachment; filename=" + filename;
+  const r2 = directR2(env);
+  if (r2 !== undefined)
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: await presignGet(r2, built.key, new Date(), RUN_LOGS_URL_S, {
+          contentType: "application/zip",
+          contentDisposition: disposition,
+        }),
+        "Cache-Control": "no-store",
+      },
+    });
+  const obj = await env.packs.get(built.key);
+  if (obj === null)
+    throw new HttpError({
+      status: 410,
+      type: "expired",
+      message: "the logs of workflow run " + String(built.runId) + " are gone",
+    });
+  return new Response(obj.body, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/zip",
+      "Content-Length": String(obj.size),
+      "Content-Disposition": disposition,
+      "Cache-Control": "private, no-store",
+    },
+  });
+}
+
 /** `/ci` in repo's service scope. */
 async function routeCiService(
   routing: Routing<Env>,
   ports: LogPorts,
 ): Promise<Response> {
   const { env, request } = routing;
+  const runLogs = runLogsPath(routing.path);
+  if (runLogs !== undefined) {
+    if (request.method !== "GET")
+      throw new HttpError({
+        status: 405,
+        type: "method",
+        message: "Method not allowed",
+      });
+    return downloadRunLogs(routing, runLogs, ports.logsZip);
+  }
   const download = downloadPath(routing.path);
   if (download !== undefined) {
     if (request.method !== "GET")
@@ -212,5 +392,5 @@ async function routeCiService(
   });
 }
 
-export type { LogGet, LogPorts, LogPut };
+export type { LogGet, LogPorts, LogPut, LogsZip };
 export { routeCiService };

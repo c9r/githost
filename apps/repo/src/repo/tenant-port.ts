@@ -57,6 +57,11 @@ interface TenantPort {
     body: Usage.CiAdmitBody,
   ): Promise<TenantAdmitted>;
   /**
+   * `POST /usage/ci/charge`: a finished run attempt's CI seconds, applied once by its key. The
+   * Tenant records the 80% and 100% notices when the charge crosses them.
+   */
+  chargeCi(tenantId: Repo.AccountId, body: Usage.CiChargeBody): Promise<void>;
+  /**
    * `GET /usage`: the payer's limits, counters and warnings. Repo's view reads it for an
    * administrator only, so the header can say the owner is near or past a plan's limit.
    */

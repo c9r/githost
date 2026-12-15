@@ -11,8 +11,10 @@ import type { GrantScope, Purpose } from "../src/engine.ts";
 import { CALL_GRANT_MS, scopeDigest, verifyGranted } from "../src/grants.ts";
 import {
   mintEgress,
+  mintKeyGrants,
   verifyEgressToken,
   verifyGrant,
+  verifyKeyGrant,
 } from "../src/egress-auth.ts";
 
 const keys = makeKeys();
@@ -181,6 +183,38 @@ void describe("egress tokens", () => {
       await verifyGrant(ring, claims, "r9", e.grants.get("r3") ?? ""),
       false,
     );
+  });
+
+  void it("grants whole CI keys one by one, for the call its token is, never as a prefix", async () => {
+    const e = await mintEgress(ring, "r7", [], true, NOW);
+    assert.ok(e !== undefined);
+    const log = "ci/r7/logs/42";
+    const zip = "ci/r7/logs-zip/5/1";
+    const g = await mintKeyGrants(ring, e.token, [log, zip, "r3"], NOW);
+    // A prefix (no slash) gets no key grant.
+    assert.deepEqual([...g.keys()], [log, zip]);
+    const claims = await verifyEgressToken(ring, e.token, NOW);
+    assert.ok(claims !== undefined);
+    assert.equal(
+      await verifyKeyGrant(ring, claims, log, g.get(log) ?? ""),
+      true,
+    );
+    assert.equal(
+      await verifyKeyGrant(ring, claims, zip, g.get(log) ?? ""),
+      false,
+    );
+    assert.equal(await verifyKeyGrant(ring, claims, log, ""), false);
+    // Another call's token: its grants open nothing of this one's.
+    const other = await mintEgress(ring, "r7", [], true, NOW);
+    assert.ok(other !== undefined);
+    const otherClaims = await verifyEgressToken(ring, other.token, NOW);
+    assert.ok(otherClaims !== undefined);
+    assert.equal(
+      await verifyKeyGrant(ring, otherClaims, log, g.get(log) ?? ""),
+      false,
+    );
+    // A token that doesn't verify gets no grants.
+    assert.equal((await mintKeyGrants(ring, "gee_x.y", [log], NOW)).size, 0);
   });
 
   void it("still opens after a rotation puts a new key first, and not past its expiry", async () => {

@@ -155,6 +155,7 @@ async function repository(
               }
             : { ok: true, reservationId: "res-" + String(repoId) };
         },
+        chargeCi: () => Promise.resolve(),
         admitCi: () => Promise.resolve({ ok: true as const }),
         settle: async (_t, s) => {
           tenant.settles.push({

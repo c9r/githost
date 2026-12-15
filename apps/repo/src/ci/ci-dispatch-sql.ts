@@ -72,6 +72,29 @@ function selectDue(
     .map(fromDispatchRow);
 }
 
+/**
+ * How much CI this repository has in flight, at most `cap`: its runs not yet completed (the kept
+ * counts, ci_run_counts: one row read), and the dispatches sent since `since` that no run registered
+ * yet (a runner took them and hasn't said what they run: ci_dispatches_sent, at most `cap` rows).
+ */
+function countInFlight(sql: SqlStorage, since: number, cap: number): number {
+  const runs = sql
+    .exec<{ n: number }>(
+      "SELECT COALESCE(SUM(n), 0) AS n FROM ci_run_counts WHERE dim = 'status' AND value != 'completed'",
+    )
+    .one().n;
+  if (runs >= cap) return cap;
+  const unregistered = sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM ci_dispatches d WHERE d.state = 'sent' AND d.sent_at > ? " +
+        "AND NOT EXISTS (SELECT 1 FROM ci_registrations r WHERE r.dispatch_id = d.dispatch_id) LIMIT ?)",
+      since,
+      cap - runs,
+    )
+    .one().n;
+  return runs + unregistered;
+}
+
 /** When the next pending dispatch is due, or null when none is pending. */
 function selectNextDue(sql: SqlStorage): number | null {
   return sql
@@ -138,18 +161,24 @@ function selectRegistration(
     .toArray()[0]?.runId;
 }
 
-/** Did dispatch `ref` register run `runId`? Its registrations are a PK range, one per workflow. */
+/**
+ * Did dispatch `ref` register attempt `attempt` of run `runId`? A re-run's dispatch registers the
+ * run for its next attempt, so an earlier attempt's dispatch reaches none of the next one's jobs.
+ * Its registrations are a PK range, one per workflow.
+ */
 function registeredRun(
   sql: SqlStorage,
   ref: Dispatch.Ref,
   runId: number,
+  attempt: number,
 ): boolean {
   return (
     sql
       .exec(
-        "SELECT 1 FROM ci_registrations WHERE dispatch_id = ? AND run_id = ? LIMIT 1",
+        "SELECT 1 FROM ci_registrations WHERE dispatch_id = ? AND run_id = ? AND attempt = ? LIMIT 1",
         ref.dispatchId,
         runId,
+        attempt,
       )
       .toArray().length > 0
   );
@@ -160,13 +189,15 @@ function insertRegistration(
   ref: Dispatch.Ref,
   workflowPath: string,
   runId: number,
+  attempt: number,
   now: number,
 ): void {
   sql.exec(
-    "INSERT INTO ci_registrations (dispatch_id, workflow_path, run_id, created_at) VALUES (?, ?, ?, ?)",
+    "INSERT INTO ci_registrations (dispatch_id, workflow_path, run_id, attempt, created_at) VALUES (?, ?, ?, ?, ?)",
     ref.dispatchId,
     workflowPath,
     runId,
+    attempt,
     now,
   );
 }
@@ -246,6 +277,7 @@ export {
   disarm,
   selectRegistration,
   registeredRun,
+  countInFlight,
   insertRegistration,
   firstDispatchOf,
   rerunWaiting,

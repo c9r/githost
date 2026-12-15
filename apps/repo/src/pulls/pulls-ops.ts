@@ -384,6 +384,7 @@ function openPull(
       base,
       draft,
       maintainerCanModify: create.maintainerCanModify ?? false,
+      authorChain: acting.chain ?? [],
       waitingOn: draft
         ? { kind: "author", accounts: [acting.actor.accountId] }
         : { kind: "reviewers", accounts: [] },

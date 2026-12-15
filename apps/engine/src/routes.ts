@@ -134,6 +134,15 @@ const DOMAIN_ROUTES: readonly Route[] = [
       "Built, then once more forced if its tmp object is gone: each pass a FORWARD and an R2 head; then the get it streams.",
   },
   {
+    aspect: "logs",
+    method: "POST",
+    path: "/logs/zip",
+    accepts: [packs],
+    subrequests: FORWARD,
+    summary:
+      "A run attempt's logs as one ZIP, built by the Container (FORWARD): it reads each job's log and uploads the ZIP's parts through EngineEgress, one invocation per request, so the job count never reaches this one.",
+  },
+  {
     aspect: "jobs",
     method: "POST",
     path: "/jobs",

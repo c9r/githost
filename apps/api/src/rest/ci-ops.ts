@@ -6,7 +6,11 @@
 // route's sum in routes.ts.
 import { repoByName } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
-import { downloadJobLog } from "@githost/repo/ci-service-client";
+import {
+  downloadJobLog,
+  downloadRunLogs,
+  runLogsFilename,
+} from "@githost/repo/ci-service-client";
 import * as Ci from "@githost/rest/ci";
 import type { Deps } from "@githost/rest/deps";
 import * as Protection from "@githost/rest/protection";
@@ -100,6 +104,66 @@ async function getJobLogs(
   });
 }
 
+/**
+ * @route GET /api/v3/repos/:owner/:repo/actions/runs/:run_id/logs
+ * @route GET /api/v3/repos/:owner/:repo/actions/runs/:run_id/attempts/:attempt_number/logs
+ *
+ * A run attempt's logs as one ZIP (`attempt` undefined: the latest's), as GitHub answers it: a
+ * 302 to a download URL valid a minute where RepoService presigns one, else the ZIP itself, piped
+ * with its length and never buffered, which a client that follows the redirect reads the same. A
+ * 202 with Retry-After while another download builds it, the first download's wait. The
+ * directory's row (1), then RepoService (1), whose Repo decides who reads it (actions:read): 404
+ * no such repository, run or attempt, or one not complete; 410 expired.
+ */
+async function getRunLogs(
+  call: RestCall,
+  owner: string,
+  name: string,
+  runId: string,
+  attempt: string | undefined,
+): Promise<Response> {
+  const deps = await depsOf(call);
+  const notFound = () =>
+    new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+  if (
+    !/^[1-9]\d{0,15}$/.test(runId) ||
+    (attempt !== undefined && !/^[1-9]\d{0,5}$/.test(attempt))
+  )
+    throw notFound();
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const logs = await downloadRunLogs(
+    { RepoService: call.env.RepoService, token: deps.collab.token },
+    repo.id,
+    Number(runId),
+    attempt === undefined ? undefined : Number(attempt),
+  );
+  switch (logs.kind) {
+    case "redirect":
+      return new Response(null, {
+        status: 302,
+        headers: { Location: logs.url, "Cache-Control": "no-store" },
+      });
+    case "building":
+      return json(
+        { message: "The run's logs are being prepared; try again shortly" },
+        202,
+        { "Retry-After": String(logs.retryAfter) },
+      );
+    case "zip":
+      return new Response(logs.body, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/zip",
+          "Content-Length": String(logs.size),
+          "Content-Disposition":
+            "attachment; filename=" + runLogsFilename(Number(runId)),
+          "Cache-Control": "private, no-store",
+        },
+      });
+  }
+}
+
 /** @route PUT /api/v3/repos/:owner/:repo/branches/:branch/protection */
 async function putProtection(
   call: RestCall,
@@ -147,6 +211,7 @@ async function deleteProtection(
 }
 
 export {
+  getRunLogs,
   getJobLogs,
   deleteProtection,
   getProtection,

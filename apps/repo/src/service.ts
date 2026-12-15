@@ -3,13 +3,18 @@
 // routes.ts's SERVICE_ROUTES lists them with what each accepts and its bound.
 import type { MessageBatch } from "@cloudflare/workers-types";
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { engineService } from "@githost/engine/client";
+import { engineDomain, engineService } from "@githost/engine/client";
 import type { DomainResponse, DomainStub } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "./cloudflare.ts";
-import { routeCiService, type LogGet, type LogPut } from "./ci/ci-service.ts";
+import {
+  routeCiService,
+  type LogGet,
+  type LogPut,
+  type LogsZip,
+} from "./ci/ci-service.ts";
 import { routeCodeService } from "./code/code-service.ts";
 import { routeGitService } from "./git/git-service.ts";
 import { engineFromEnv, type EnginePort } from "./packs/engine-port.ts";
@@ -32,6 +37,8 @@ interface ServicePorts {
   readonly logPut: LogPut;
   /** The engine's whole-log get, for a job's log download (ci-service.ts). */
   readonly logGet: LogGet;
+  /** EngineDomain's logs ZIP build, for a run's logs download (ci-service.ts). */
+  readonly logsZip: LogsZip;
   /** This Worker's own entrypoint, for the merged reads' child (ctx.exports.RepoService). */
   readonly self: DomainStub;
   /** The network's ledger, for a fork's borrow (forks-service.ts). */
@@ -114,6 +121,9 @@ async function handleRepoService(
     logGet:
       ports.logGet ??
       (async (access, req) => engineService.logGet(access, req)),
+    logsZip:
+      ports.logsZip ??
+      (async (access, req) => engineDomain.logsZip(access, req)),
     beacon: ports.beacon ?? {
       fetch: async (input, init) =>
         answerBeacon(new Request(input, init), {
