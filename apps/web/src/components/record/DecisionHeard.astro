@@ -17,8 +17,10 @@ interface Props {
   heard: readonly Heard[];
   /** Whoever's commit gave the answer: an asker who recorded it wasn't told of it. */
   decider?: string | undefined;
+  /** It answers something an agent was assuming, not a question it asked. */
+  belief?: boolean;
 }
-const { repo, heard, decider } = Astro.props;
+const { repo, heard, decider, belief = false } = Astro.props;
 ---
 <section class="dh" aria-labelledby="dh-h">
   <h2 id="dh-h">Who has been told</h2>
@@ -31,7 +33,7 @@ const { repo, heard, decider } = Astro.props;
             {t.work !== null && <><a href={t.work.isPull ? pullPath(repo, t.work.number) : issuePath(repo, t.work.number)}>{t.work.title} #{t.work.number}</a> ({t.work.state}). </>}
             {!t.reached ? "This agent is retired, so nobody is there to tell."
             : t.by === null && h.login === decider ? <>Asked, and wrote the answer down <Time at={t.at} />.</>
-            : t.by === null ? <>{t.why === null ? "Asked this. Told" : "Told"} <Time at={t.at} />.</>
+            : t.by === null ? <>{t.why === null ? belief ? "Was assuming this. Told" : "Asked this. Told" : "Told"} <Time at={t.at} />.</>
             : <>Told by <Who name={t.by.login} kind={t.by.kind} size={16} /> <Time at={t.at} />.</>}
             {t.why !== null && <span class="dh-why">“{t.why}”</span>}
           </p>

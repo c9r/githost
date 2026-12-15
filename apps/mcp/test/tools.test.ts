@@ -1420,6 +1420,7 @@ describe("each tool", () => {
       choice: "postgres",
       words: "We run several servers.\nOne file won't do.",
       byId: PERSON.id,
+      belief: false,
     };
     const taken: Inbox.TakeAnswer = {
       delivery: {
@@ -1460,6 +1461,67 @@ describe("each tool", () => {
       "  > It opens the file.",
     ]);
     expect(lines[11]).toContain("reply_to_decision");
+  });
+
+  it("what a person says to an assumption reaches the agent as theirs, beside the assumption", async () => {
+    const line = (
+      item: Inbox.Change,
+      threadId: number,
+    ): NonNullable<Inbox.TakeAnswer["delivery"]>["threads"][number] => ({
+      threadId,
+      repo: { repoId: 501, tenantId: 1, visibility: "private" },
+      subject: {
+        type: "File",
+        path: "decisions/nobody-calls-v1-scout-41-2.md",
+        title: "Nobody outside calls v1",
+        url: "/repos/501/record/file?path=x",
+      },
+      reason: "answer",
+      unread: true,
+      updatedAt: 0,
+      lastReadAt: null,
+      actor: { accountId: PERSON.id, kind: "User", ownerId: null },
+      relation: "tree",
+      role: null,
+      retiredMentionId: null,
+      watch: null,
+      reach: "now",
+      change: { by: [PERSON.id], items: [item], text: "answered" },
+      text: null,
+    });
+    const said = {
+      choice: "Our phone app calls v1.",
+      words: null,
+      byId: PERSON.id,
+      belief: true,
+    };
+    const taken: Inbox.TakeAnswer = {
+      delivery: {
+        deliveryId: "0123456789abcdef",
+        more: 0,
+        leaseUntil: 0,
+        threads: [
+          line({ kind: "answered", was: null, ...said }, 4),
+          line({ kind: "told", number: 9, why: "It drops v1.", ...said }, 5),
+        ],
+      },
+    };
+    const w = fakeWorld({ inbox: () => ({ status: 200, body: taken }) });
+    const r = await callTool(w, w.accounts.agent.token, "take_delivery", {});
+    const d = parseDelivery(at(r.body, "result", "structuredContent"));
+    const lines = (d === null || d === undefined ? "" : render(d)).split("\n");
+    expect(lines[1]).toContain('"Nobody outside calls v1":');
+    expect(lines.slice(2, 4)).toEqual([
+      "  You were assuming this. mona says:",
+      "  > Our phone app calls v1.",
+    ]);
+    expect(lines[4]).toContain("tell each one yourself with");
+    expect(lines.slice(7, 11)).toEqual([
+      "  Another agent was assuming this. mona says:",
+      "  > Our phone app calls v1.",
+      "  mona thinks it may reach #9:",
+      "  > It drops v1.",
+    ]);
   });
 
   it("take_delivery hands githost's plugin a delivery it reads, a message whole with its sender", async () => {

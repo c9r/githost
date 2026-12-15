@@ -98,6 +98,8 @@ export interface Answer {
   was: string | undefined;
   words: string | undefined;
   by: string;
+  /** It answers something an agent was assuming (the subject's title), not a question it asked. */
+  toAssumption: boolean;
   passedOn: { by: string; number: number | undefined; why: string } | undefined;
 }
 
@@ -179,6 +181,7 @@ function parseAnswer(x: unknown): Answer | undefined {
     was: str(x, "was"),
     words: str(x, "words"),
     by: str(x, "by") ?? "someone",
+    toAssumption: str(x, "to") === "assumption",
     passedOn:
       isObj(p) && reason !== undefined
         ? {
@@ -340,6 +343,16 @@ const MAX_WORDS = 2000;
 function renderAnswer(a: Answer): string[] {
   const by = flat(a.by, 80);
   const choice = flat(a.answer ?? "", MAX_WORDS);
+  if (a.toAssumption && a.answer !== undefined) {
+    const says = `${a.by} ${a.was === undefined ? "says" : "now says"}:`;
+    return [
+      a.passedOn === undefined
+        ? `  You were assuming this. ${says}`
+        : `  Another agent was assuming this. ${says}`,
+      `  > ${choice}`,
+      ...renderWhy(a),
+    ];
+  }
   const said =
     a.answer === undefined
       ? `${by} took the answer back.`
@@ -348,17 +361,22 @@ function renderAnswer(a: Answer): string[] {
         : a.was === a.answer
           ? `${by} answered ${choice}, as before, and now says why:`
           : `${by} changed the answer from ${flat(a.was, MAX_WORDS)} to ${choice}`;
-  const p = a.passedOn;
   return [
     `  ${said}`,
     ...(a.words === undefined ? [] : [`  > ${flat(a.words, MAX_WORDS)}`]),
-    ...(p === undefined
-      ? []
-      : [
-          `  ${flat(p.by, 80)} thinks it may reach ${p.number === undefined ? "your work" : `#${p.number}`}:`,
-          `  > ${flat(p.why, MAX_WORDS)}`,
-        ]),
+    ...renderWhy(a),
   ];
+}
+
+/** Why whoever passed it on thinks it reaches here, apart from the person's words. */
+function renderWhy(a: Answer): string[] {
+  const p = a.passedOn;
+  return p === undefined
+    ? []
+    : [
+        `  ${flat(p.by, 80)} thinks it may reach ${p.number === undefined ? "your work" : `#${p.number}`}:`,
+        `  > ${flat(p.why, MAX_WORDS)}`,
+      ];
 }
 
 export function renderLine(l: Line): string {

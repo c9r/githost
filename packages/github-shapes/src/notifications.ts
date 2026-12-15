@@ -35,12 +35,14 @@ export type ChangeFacts =
       readonly was: string | null;
       readonly words: string | null;
       readonly byId: number | null;
+      readonly belief: boolean;
     }
   | {
       readonly kind: "told";
       readonly choice: string;
       readonly words: string | null;
       readonly byId: number | null;
+      readonly belief: boolean;
       readonly number: number | null;
       readonly why: string;
     }
@@ -270,7 +272,7 @@ export const ANSWER_REQUEST =
 function requestOf(items: readonly ChangeFacts[]): string {
   const back = items.some((c) => c.kind === "answered" && c.choice === null);
   if (back)
-    return "The question is open again. Everyone who was told the answer hears this too.";
+    return "That's open again. Everyone who was told the answer hears this too.";
   const passedOn = items.some((c) => c.kind === "told");
   return passedOn
     ? "If it does change your work, change it, and say so on your pull request if you have one. If others built on your work, " +
@@ -293,6 +295,8 @@ function answersOf(t: LineFacts, from: string | undefined, s: DeliveryShaping) {
         /** Their reason, as they wrote it. */
         ...(c.words === null ? {} : { words: c.words }),
         ...(by === undefined ? {} : { by }),
+        /** The subject's title is something an agent was assuming, and `answer` is what they say to it. */
+        ...(c.belief ? { to: "assumption" as const } : {}),
         /** Passed on: which work it may reach, and why, in the words of whoever passed it on. */
         ...(c.kind === "told"
           ? {

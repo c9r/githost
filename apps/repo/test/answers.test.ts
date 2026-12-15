@@ -3,6 +3,7 @@
 // answer that replaces another.
 import { describe, expect, it } from "vitest";
 import * as AnswersOps from "../src/answers/answers-ops.ts";
+import * as AnswersSql from "../src/answers/answers-sql.ts";
 import type * as Answers from "../src/answers/answers.ts";
 import * as EventsSql from "../src/events/events-sql.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
@@ -29,6 +30,7 @@ const WORDS = "We run several servers, so one file won't do.";
 function decide(
   access: Repo.ContextAccess,
   front: Readonly<Record<string, string>>,
+  title = "Where do results live?",
 ): void {
   const { sql } = access.context;
   const who = (accountId: number, name: string): string =>
@@ -38,7 +40,7 @@ function decide(
     project: "api",
     kind: "decision",
     issue: null,
-    title: "Where do results live?",
+    title,
     front: JSON.stringify(front),
     state: null,
     body: "",
@@ -72,6 +74,7 @@ function decide(
       path: PATH,
       given: AnswersOps.givenIn(front),
       byId: PERSON,
+      belief: AnswersOps.beliefIn(front),
       askerId: AGENT,
       toldIds: new Set([AGENT, OTHER]),
     },
@@ -293,5 +296,68 @@ describe("answers: what's said back", () => {
       };
     });
     expect(out).toEqual({ told: [AGENT, OTHER], replies: [], open: null });
+  });
+});
+
+describe("answers: something an agent was assuming", () => {
+  const said = {
+    assumed_by: "Acme/Asker",
+    status: "41.2",
+    decided: "Our phone app calls v1.",
+  };
+  const belief = "acme/asker#41.2";
+
+  it("finds what was said to a belief, with how many heard and replied", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const about = () =>
+        AnswersSql.selectAbout(sql, [belief, "acme/asker#41.1"]);
+      const before = about();
+      decide(access, said, "Nobody outside calls v1");
+      pass(access, { number: null, accountId: OTHER });
+      AnswersOps.reply(access, asker, { path: PATH, text: "Looked." }, T0 + 2);
+      AnswersOps.reply(access, asker, { path: PATH, text: "Again." }, T0 + 3);
+      const after = about();
+      decide(access, { ...said, decided: "" });
+      return { before, after, takenBack: about() };
+    });
+    expect(out).toEqual({
+      before: [],
+      after: [
+        {
+          belief,
+          path: PATH,
+          said: "Our phone app calls v1.",
+          byId: PERSON,
+          at: T0,
+          told: 2,
+          replied: 1,
+        },
+      ],
+      takenBack: [],
+    });
+  });
+
+  it("tells the work's author it's an assumption, and says so on the work", async () => {
+    const out = await withCollab((access) => {
+      decide(access, said, "Nobody outside calls v1");
+      openWork(access);
+      const after = EventsSql.lastSeq(access.context.sql);
+      pass(access);
+      return {
+        heard: heard(access, after).map((h) =>
+          JSON.stringify(h.delivery.state),
+        ),
+        comment: access.context.sql
+          .exec<{ body: string }>("SELECT body FROM issue_comments")
+          .one().body,
+      };
+    });
+    expect(out.heard).toHaveLength(1);
+    expect(out.heard[0]).toContain('belief\\":true');
+    expect(out.comment).toBe(
+      "On [something an agent was assuming](https://githost.test/acme/app/decisions/api/decisions/where.md), “Nobody outside calls v1”, dave says:\n\n" +
+        "> Our phone app calls v1.\n\nThis may reach here: It opens the SQLite file directly.",
+    );
   });
 });

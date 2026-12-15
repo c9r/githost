@@ -46,6 +46,23 @@ function givenIn(front: Front | undefined): Answers.Given | undefined {
   return { choice, words: oneValue(front, "because") ?? null };
 }
 
+/**
+ * The agent whose belief a decision file answers (`assumed_by:`), lower-case: the file is the
+ * person's, and that agent hears it as whoever asked a question does. Null for a question.
+ */
+function assumerIn(front: Front | undefined): string | null {
+  if (front === undefined) return null;
+  const name = oneValue(front, "assumed_by")?.replace(/^@/, "").toLowerCase();
+  return name ?? null;
+}
+
+/** Which belief: `status: 41.2` is the second thing status 41 took for granted. Null for a question. */
+function beliefIn(front: Front | undefined): string | null {
+  const agent = assumerIn(front);
+  const status = front === undefined ? undefined : oneValue(front, "status");
+  return agent === null || status === undefined ? null : agent + "#" + status;
+}
+
 const sameAnswer = (
   a: Answers.Given | undefined,
   b: Answers.Given | undefined,
@@ -55,7 +72,9 @@ const sameAnswer = (
 const answerFacet = (
   given: Answers.Given | undefined,
   byId: Repo.AccountId | null,
-): string => (given === undefined ? "" : JSON.stringify({ ...given, byId }));
+  belief: boolean,
+): string =>
+  given === undefined ? "" : JSON.stringify({ ...given, byId, belief });
 
 /** A decision's answer changed, as the record pass found it. */
 interface Answered extends Answers.Ref {
@@ -64,6 +83,8 @@ interface Answered extends Answers.Ref {
   readonly byId: Repo.AccountId | null;
   /** Whoever asked the question, or went ahead on the belief it corrects. */
   readonly askerId: Repo.AccountId | null;
+  /** The belief it answers; null for a question (beliefIn). */
+  readonly belief: string | null;
   /** The accounts the pass's event tells, the asker aside. */
   readonly toldIds: ReadonlySet<Repo.AccountId>;
 }
@@ -84,6 +105,7 @@ function answered(sql: SqlStorage, a: Answered, now: number): void {
     words: a.given?.words ?? null,
     byId: a.byId,
     at: now,
+    belief: a.belief,
   });
   if (a.given === undefined) return;
   const tell = (
@@ -148,7 +170,8 @@ function mustBeDecided(sql: SqlStorage, ref: Answers.Ref): Decided {
   const row = RecordSql.selectFileRow(sql, "record_files", ref.path);
   if (row === undefined || row.kind !== "decision")
     refuse(404, "not-found", "no decision file at " + ref.path);
-  const given = givenIn(JSON.parse(row.front) as Front);
+  const front = JSON.parse(row.front) as Front;
+  const given = givenIn(front);
   if (given === undefined)
     refuse(409, "conflict", ref.path + " has no answer yet");
   const kept = AnswersSql.select(sql, ref);
@@ -163,6 +186,7 @@ function mustBeDecided(sql: SqlStorage, ref: Answers.Ref): Decided {
           words: given.words,
           byId: whoIn(row.decided_by)?.accountId ?? null,
           at: row.decided_at ?? row.changed_at ?? Date.now(),
+          belief: beliefIn(front),
         });
   const asked = AnswersSql.selectTold(sql, answer, 1)[0];
   return {
@@ -237,7 +261,27 @@ function commentText(d: Decided, why: string, names: Naming): string {
     d.row.path.split("/").map(encodeURIComponent).join("/");
   const title = d.row.title.replace(/([\\[\]])/g, "\\$1");
   return [
-    by + " answered [" + title + "](" + page + "): **" + d.answer.choice + "**",
+    ...(d.answer.belief === null
+      ? [
+          by +
+            " answered [" +
+            title +
+            "](" +
+            page +
+            "): **" +
+            d.answer.choice +
+            "**",
+        ]
+      : [
+          "On [something an agent was assuming](" +
+            page +
+            "), “" +
+            title +
+            "”, " +
+            by +
+            " says:",
+          "> " + d.answer.choice,
+        ]),
     ...(d.answer.words === null ? [] : ["> " + d.answer.words]),
     "This may reach here: " + why,
   ].join("\n\n");
@@ -338,6 +382,7 @@ function tell(
                   choice: d.answer.choice,
                   words: d.answer.words,
                   byId: d.answer.byId,
+                  belief: d.answer.belief !== null,
                   number: input.number,
                   why: input.why,
                 }),
@@ -381,6 +426,8 @@ function reply(
 
 export type { Answered, Naming };
 export {
+  assumerIn,
+  beliefIn,
   after,
   answerFacet,
   answered,

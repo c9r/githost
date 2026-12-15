@@ -138,6 +138,8 @@ type Change =
       readonly was: string | null;
       readonly words: string | null;
       readonly byId: number | null;
+      /** It answers something the agent was assuming, not a question it asked. */
+      readonly belief: boolean;
     }
   // An answer that may reach your work: the same, and why, in the words of whoever passed it on.
   | {
@@ -145,6 +147,7 @@ type Change =
       readonly choice: string;
       readonly words: string | null;
       readonly byId: number | null;
+      readonly belief: boolean;
       readonly number: number | null;
       readonly why: string;
     }

@@ -195,6 +195,7 @@ export function decisionPageOf(
     body: f.body,
     body_truncated: f.bodyTruncated,
     built_from: null,
+    assumed_by: first(f.front["assumed_by"])?.replace(/^@/, "") ?? null,
     because: d.decided === null ? null : (first(f.front["because"]) ?? null),
     heard: d.decided === null ? [] : heardOf(c.after, who),
     viewer: {

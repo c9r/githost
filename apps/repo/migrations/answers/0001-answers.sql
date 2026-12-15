@@ -10,8 +10,12 @@ CREATE TABLE answers (
   choice TEXT,
   words TEXT,
   by_id INTEGER,
-  at INTEGER NOT NULL
+  at INTEGER NOT NULL,
+  -- Set when the file isn't an agent's question but a person's answer to something it was assuming:
+  -- which belief, as "owner/agent#<status id>.<which of the status's beliefs, from 1>".
+  belief TEXT
 ) WITHOUT ROWID;
+CREATE INDEX answers_belief ON answers (belief) WHERE belief IS NOT NULL;
 
 -- Who was told of an answer. by_id NULL: githost told them (whoever asked, and everyone who had been
 -- told the answer it replaces); else the agent or person who passed it on, with why in their words.

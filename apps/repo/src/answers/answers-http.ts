@@ -11,6 +11,7 @@ import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as Answers from "./answers.ts";
 import * as AnswersOps from "./answers-ops.ts";
+import * as AnswersSql from "./answers-sql.ts";
 import { ANSWERS_ROUTES } from "./answers-routes.ts";
 
 /** A text someone must write: trimmed, 1 to `max` characters. */
@@ -84,6 +85,29 @@ async function postTell(
 }
 
 /**
+ * @route GET /answers/beliefs
+ */
+async function getBeliefs(
+  access: Repo.ContextAccess,
+  url: URL,
+): Promise<Response> {
+  await can(access, "contents:read");
+  const beliefs = url.searchParams.getAll("belief");
+  if (beliefs.length > Answers.BELIEFS_MAX)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: "at most " + String(Answers.BELIEFS_MAX) + " beliefs",
+    });
+  return json(
+    AnswersSql.selectAbout(
+      access.context.sql,
+      beliefs.map((b) => b.toLowerCase()),
+    ),
+  );
+}
+
+/**
  * @route POST /answers/reply
  */
 async function postReply(
@@ -119,6 +143,8 @@ async function routeAnswers(
   requireAccepted(route, openedOf(access));
   const now = Date.now();
   switch (route.path) {
+    case "/answers/beliefs":
+      return getBeliefs(access, url);
     case "/answers/tell":
       return postTell(access, request, now);
     case "/answers/reply":

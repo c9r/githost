@@ -18,9 +18,11 @@ type AnswerRow = {
   readonly words: string | null;
   readonly byId: number | null;
   readonly at: number;
+  readonly belief: string | null;
 };
 
-const ANSWER_COLUMNS = "path, version, choice, words, by_id AS byId, at";
+const ANSWER_COLUMNS =
+  "path, version, choice, words, by_id AS byId, at, belief";
 
 function selectAnswer(
   sql: SqlStorage,
@@ -41,9 +43,9 @@ function putAnswer(
 ): Answers.Val {
   return sql
     .exec<AnswerRow>(
-      "INSERT INTO answers (path, version, choice, words, by_id, at) VALUES (?, 1, ?, ?, ?, ?) " +
+      "INSERT INTO answers (path, version, choice, words, by_id, at, belief) VALUES (?, 1, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (path) DO UPDATE SET version = version + 1, choice = excluded.choice, " +
-        "words = excluded.words, by_id = excluded.by_id, at = excluded.at " +
+        "words = excluded.words, by_id = excluded.by_id, at = excluded.at, belief = excluded.belief " +
         "RETURNING " +
         ANSWER_COLUMNS,
       answer.path,
@@ -51,8 +53,29 @@ function putAnswer(
       answer.words,
       answer.byId,
       answer.at,
+      answer.belief,
     )
     .one();
+}
+
+/** What was said to each of `beliefs` (at most BELIEFS_MAX), with how many heard it and replied. */
+function selectAbout(
+  sql: SqlStorage,
+  beliefs: readonly string[],
+): Answers.About[] {
+  return sql
+    .exec<{ [K in keyof Answers.About]: Answers.About[K] }>(
+      "SELECT a.belief, a.path, a.choice AS said, a.by_id AS byId, a.at, " +
+        "(SELECT count(DISTINCT t.account_id) FROM answer_told t WHERE t.path = a.path " +
+        "AND t.version = a.version AND t.reached = 1) AS told, " +
+        "(SELECT count(DISTINCT t.account_id) FROM answer_told t JOIN answer_replies r " +
+        "ON r.path = t.path AND r.version = t.version AND r.account_id = t.account_id " +
+        "WHERE t.path = a.path AND t.version = a.version AND t.reached = 1) AS replied " +
+        "FROM answers a WHERE a.belief IN (SELECT value FROM json_each(?)) AND a.choice IS NOT NULL " +
+        "ORDER BY a.at, a.path",
+      JSON.stringify(beliefs),
+    )
+    .toArray();
 }
 
 type ToldRow = {
@@ -230,6 +253,7 @@ function insertReply(
 }
 
 export {
+  selectAbout,
   selectOpenPulls,
   answersMigrations as migrations,
   countReplies,

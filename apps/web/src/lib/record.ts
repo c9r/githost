@@ -382,6 +382,8 @@ export type DecisionPage = Decision & {
   body: string;
   body_truncated: boolean;
   built_from: string | null;
+  /** The agent whose assumption this answers (`owner/name`); null for a question someone asked. */
+  assumed_by: string | null;
   /** Why, in the words of whoever decided; null when they gave none, or it's open. */
   because: string | null;
   /** Everyone the answer has reached, and what they said back; empty while it's open. */

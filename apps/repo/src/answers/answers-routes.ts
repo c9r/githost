@@ -2,15 +2,26 @@
 // question is answered. Each is can() and a fixed number of lookups, then one transaction. Passing an
 // answer on is one request for each piece of work, so no request grows with how many there are.
 import {
+  anonymous,
   FRONTS,
   principal,
   type Route,
   service,
 } from "@githost/lib/route-table";
 
+const read = [anonymous, principal, service(FRONTS, "collab")];
 const write = [principal, service(FRONTS, "collab")];
 
 const ANSWERS_ROUTES: readonly Route[] = [
+  {
+    aspect: "answers",
+    method: "GET",
+    path: "/answers/beliefs",
+    accepts: read,
+    subrequests: 0,
+    summary:
+      "What was said here to things agents were assuming (contents:read): ?belief=owner/agent#<status id>.<n>, repeated, at most 50. Answers.About[], none for a belief nobody has answered.",
+  },
   {
     aspect: "answers",
     method: "POST",

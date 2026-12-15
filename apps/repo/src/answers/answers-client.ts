@@ -25,4 +25,16 @@ async function replyToAnswer(
   ).json<Answers.ReplyVal>();
 }
 
-export { replyToAnswer as reply, tellOfAnswer as tell };
+/** `GET /answers/beliefs`: what was said here to each of `beliefs`, at most BELIEFS_MAX. */
+async function answersAbout(
+  access: CollabAccess,
+  repoId: number,
+  beliefs: readonly string[],
+): Promise<readonly Answers.About[]> {
+  const q = new URLSearchParams(beliefs.map((b) => ["belief", b]));
+  return (
+    await callRepo(access, repoId, "GET", "/answers/beliefs?" + String(q))
+  ).json<readonly Answers.About[]>();
+}
+
+export { answersAbout as about, replyToAnswer as reply, tellOfAnswer as tell };

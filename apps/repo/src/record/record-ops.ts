@@ -671,16 +671,6 @@ function forOf(front: Record_.Front | undefined): string[] {
   ].slice(0, MAX_NAMED);
 }
 
-/**
- * The agent whose belief a decision file corrects (`assumed_by:`): the file is the person's, and the
- * agent is who hears it, as whoever asked a question hears its answer.
- */
-function assumerOf(front: Record_.Front | undefined): string | null {
-  const v = front?.["assumed_by"];
-  const name = (typeof v === "string" ? v : v?.[0])?.trim().replace(/^@/, "");
-  return name === undefined || name === "" ? null : name.toLowerCase();
-}
-
 /** Whether a decision file says it's decided (`decided: <value>`). */
 function decidedOf(front: Record_.Front | undefined): boolean {
   const v = front?.["decided"];
@@ -866,7 +856,9 @@ function namesOf(
         ...forOf(f.front),
         // And whom it asked before, who may be asked no longer.
         ...forOf(frontOf(priorOf(sql, f.path)?.front)),
-        ...[assumerOf(f.front)].flatMap((n) => (n === null ? [] : [n])),
+        ...[AnswersOps.assumerIn(f.front)].flatMap((n) =>
+          n === null ? [] : [n],
+        ),
       ])
         out.add(n);
     if ("deleted" in f) {
@@ -1075,7 +1067,7 @@ function tellsOf(
         decidedOf(f.front),
         decidedOf(frontOf(was?.front)),
       ];
-      const assumer = assumerOf(f.front);
+      const assumer = AnswersOps.assumerIn(f.front);
       const asker =
         assumer !== null
           ? people.account(assumer)
@@ -1090,14 +1082,16 @@ function tellsOf(
       if (!AnswersOps.sameAnswer(given, before)) {
         const who = f.decided_by ?? by;
         const byId = who === null ? null : people.who(who.author).accountId;
-        entry.answer = { given, byId, askerId: asker };
+        const belief = AnswersOps.beliefIn(f.front);
+        entry.answer = { given, byId, askerId: asker, belief };
         const change = NotifyState.facet(
           "answer",
           AnswersOps.answerFacet(
             before,
             parseWho(was?.decided_by ?? null)?.accountId ?? null,
+            belief !== null,
           ),
-          AnswersOps.answerFacet(given, byId),
+          AnswersOps.answerFacet(given, byId, belief !== null),
         );
         for (const id of [
           ...(asker === null ? [] : [asker]),

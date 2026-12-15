@@ -684,6 +684,7 @@ function changeFor(
             was: choiceIn(from),
             words: null,
             byId: null,
+            belief: false,
           }
         : answerChange("answered", to, choiceIn(from));
     case "head":
@@ -752,10 +753,14 @@ function say(c: Inbox.Change): string {
     case "answered":
       return c.choice === null
         ? "the answer was taken back"
-        : "answered " + quoted(c.choice, c.words);
+        : c.belief
+          ? "on what you were assuming: " + quoted(c.choice, c.words)
+          : "answered " + quoted(c.choice, c.words);
     case "told":
       return (
-        "an answer that may reach " +
+        (c.belief
+          ? "something an agent was assuming may reach "
+          : "an answer that may reach ") +
         (c.number === null ? "your work" : "#" + String(c.number)) +
         ", " +
         quoted(c.choice, c.words)

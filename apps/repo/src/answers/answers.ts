@@ -25,6 +25,21 @@ interface AnswerVal extends AnswerRef {
   readonly words: string | null;
   readonly byId: Repo.AccountId | null;
   readonly at: Repo.Millis;
+  /** The belief it answers (`beliefIn`); null for a question someone asked. */
+  readonly belief: string | null;
+}
+
+/** What someone said to a belief an agent stated, for the page that shows the belief. */
+interface AnswerAbout {
+  readonly belief: string;
+  readonly path: string;
+  /** Their sentence. */
+  readonly said: string;
+  readonly byId: Repo.AccountId | null;
+  readonly at: Repo.Millis;
+  /** Accounts told, the agent whose belief it was among them, and how many of those have replied. */
+  readonly told: number;
+  readonly replied: number;
 }
 
 /** One account told of an answer, about one piece of work. */
@@ -87,12 +102,15 @@ interface AnswerReply extends AnswerRef {
 
 /** A sentence passed on, or said back: enough to say what and why, and short enough to be read. */
 const WHY_MAX = 500;
+/** Beliefs one read asks about. */
+const BELIEFS_MAX = 50;
 const REPLY_MAX = 2000;
 /** Accounts told, and replies kept, for one answer: past them a write is refused, never dropped. */
 const TOLD_MAX = 100;
 const REPLIES_MAX = 200;
 
 export type {
+  AnswerAbout as About,
   AnswerGiven as Given,
   AnswerRef as Ref,
   AnswerVal as Val,
@@ -105,4 +123,4 @@ export type {
   ToldVal,
   ReplyVal,
 };
-export { REPLIES_MAX, REPLY_MAX, TOLD_MAX, WHY_MAX };
+export { BELIEFS_MAX, REPLIES_MAX, REPLY_MAX, TOLD_MAX, WHY_MAX };
