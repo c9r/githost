@@ -18,7 +18,8 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
 import type * as Merge from "../merge/merge.ts";
 import type * as Protection from "../protection/protection.ts";
-import type * as PullsOps from "../pulls/pulls-ops.ts";
+import * as PullsActor from "../pulls/pulls-actor.ts";
+import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -963,7 +964,7 @@ function ruleChanged(
 }
 
 /**
- * The push path's head move (plat-d1's refs/for code calls this): the pull's new revision, its
+ * The push path's head move (pushedHead, from RefsOps.apply): the pull's new revision, its
  * compute and auto-merge (MergeOps.headMoved), and it leaves the queue, which merges only the head
  * it entered with (auto-merge, if it stays on, enters it again).
  */
@@ -990,6 +991,56 @@ function headMoved(
       },
       now,
     );
+  });
+}
+
+/**
+ * A ref write moved branch `branch` (RefsOps.apply, in its transaction): each open pull headed there
+ * follows it (headMoved), at most PullsOps.MAX_TRACKING, the most a branch may head. The comments
+ * the push outdates wait for the engine's paths, one pulls/outdate message for them all. A deleted
+ * branch moves no head: its pulls keep their last one. Synchronous, no subrequest.
+ */
+function pushedHead(
+  access: Repo.ContextAccess,
+  path: Path.Path,
+  by: Issues.Acting | null,
+  push: MergeQueue.HeadPush,
+  now: number,
+): void {
+  const { sql } = access.context;
+  const moved: number[] = [];
+  for (const number of PullsSql.selectOpenPullsWithHead(
+    sql,
+    access.context.entity.repoId,
+    push.branch,
+    PullsOps.MAX_TRACKING,
+  )) {
+    const row = PullsSql.selectRow(sql, number);
+    if (row === undefined || row.headOid === push.after) continue;
+    headMoved(
+      access,
+      path,
+      by,
+      {
+        number,
+        head: push.after,
+        base: row.baseOid,
+        forced: push.forced,
+        changedPaths: [],
+        keepApprovals:
+          MergeOps.ruleFor(sql, row.baseRef)?.rule.reviews?.dismissStale !==
+          true,
+      },
+      now,
+    );
+    moved.push(number);
+  }
+  PullsActor.enqueueOutdate(access.context, {
+    numbers: moved,
+    before: push.before,
+    after: push.after,
+    forced: push.forced,
+    at: now,
   });
 }
 
@@ -1064,6 +1115,7 @@ export {
   computed,
   ruleChanged,
   headMoved,
+  pushedHead,
   pullEdited,
   pullVal,
 };
