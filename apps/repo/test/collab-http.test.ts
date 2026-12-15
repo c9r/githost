@@ -474,6 +474,22 @@ describe("triage and branch reads over HTTP", () => {
       items: [{ title: "Spring release" }],
       total: 1,
     });
+    // A state widens or narrows the search, open first.
+    await call(stub, OWNER, "POST", "/milestones", {
+      title: "Spring cleaning",
+    });
+    const shut = await call(stub, OWNER, "PATCH", "/milestones/3", {
+      state: "closed",
+    });
+    expect(shut.status).toBe(200);
+    const titles = async (state: string) =>
+      (
+        (await call(stub, null, "GET", "/milestones?q=spr&state=" + state))
+          .body as { items: { title: string }[] }
+      ).items.map((m) => m.title);
+    expect(await titles("all")).toEqual(["Spring release", "Spring cleaning"]);
+    expect(await titles("closed")).toEqual(["Spring cleaning"]);
+    expect(await titles("open")).toEqual(["Spring release"]);
     for (const ref of ["wrap", "trim"])
       await call(stub, OWNER, "POST", "/pulls", {
         title: "Change " + ref,

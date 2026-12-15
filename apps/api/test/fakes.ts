@@ -156,6 +156,7 @@ function actsAnonymously(opened: OpenedClaims): boolean {
 }
 
 const ACCEPTANCE: Accept = { iss: ["api"], purpose: "acceptance" };
+const CREATE: Accept = { iss: ["api"], purpose: "create" };
 
 // ---- the accounts ----
 
@@ -412,6 +413,19 @@ function fakeAccount(s: Sent): Answer {
   const m = /^\/agents\/([^/]+)$/.exec(s.path);
   if (s.method === "GET" && m?.[1] !== undefined)
     return { status: 200, body: agentKey("acceptance", 1, m[1]) };
+  // The account itself, changed: a profile, and a site administrator's flag.
+  if ((s.method === "PATCH" && s.path === "/") || s.path === "/site-admin")
+    return {
+      status: 200,
+      body: {
+        accountId: 101,
+        login: "mona",
+        name: field(s.body, "name") ?? "",
+        bio: field(s.body, "bio") ?? "",
+        siteAdmin: field(s.body, "siteAdmin") === true,
+        createdAt: 0,
+      },
+    };
   if (s.method === "POST" && s.path === "/tokens")
     return {
       status: 201,
@@ -449,6 +463,13 @@ const NEW_REPO_ID = 601;
 async function fakeRepoService(s: Sent): Promise<Answer> {
   if (s.method !== "POST" || s.path !== "/repos")
     return { status: 404, body: { message: "Not Found" } };
+  // A front's S(api, create) on its caller's seal makes one under the caller (the fake's pin).
+  const creating = await claimsOr(s, "repo", CREATE);
+  if (!isAnswer(creating))
+    return {
+      status: 201,
+      body: { repoId: 501, name: field(s.body, "name"), owner: { id: 1 } },
+    };
   const opened = await claimsOr(s, "repo", ACCEPTANCE);
   if (isAnswer(opened)) return opened;
   const name = field(s.body, "name");
@@ -470,6 +491,20 @@ async function fakeTenant(
   s: Sent,
   failures: { left: number },
 ): Promise<Answer> {
+  // A grant and an invitation on the caller's seal, as the owner's Tenant makes them.
+  if (s.method === "PUT" && s.path.startsWith("/reach/access/"))
+    return { status: 204, body: null };
+  if (s.method === "POST" && s.path === "/reach/invitations")
+    return {
+      status: 201,
+      body: {
+        ...(s.body as object),
+        inviteId: 12,
+        invitedBy: 101,
+        createdAt: 1_700_000_000_000,
+        expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
+      },
+    };
   const opened = await claimsOr(s, "repo", ACCEPTANCE);
   if (isAnswer(opened)) return opened;
   if (failures.left > 0) {

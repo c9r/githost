@@ -24,19 +24,32 @@ import SideParticipants from "../../../../components/collab/SideParticipants.ast
 import Layout from "../../../../layouts/Layout.astro";
 import { abilities, kindOf, ms, names, ownersOf, type IssueEvent } from "../../../../lib/collab";
 import { after, failure, issueAction } from "../../../../lib/collab-forms";
+import { gap } from "../../../../lib/gaps";
+import type { User } from "../../../../lib/collab";
+import { bodies, issueIds, issueOf, labelOf, milestoneOf, onRepo, people as named, timelineIds, windowOf } from "../../../../lib/repo/collab";
+import { repoIssueWrites } from "../../../../lib/repo/collab-writes";
+import { repoPage } from "../../../../lib/repo/page";
+import * as IssuesClient from "@githost/repo/issues-client";
 import { issuePath, newIssuePath, plural, pullPath, repoParam } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
 import { linkedPulls } from "../../../../lib/linked";
 
 const name = repoParam(Astro.params);
 const n = Astro.params.n!;
-const { api, me } = Astro.locals;
+const s = Astro.locals.services;
+const { me } = Astro.locals;
 const here = issuePath(name, n);
+const num = /^\d{1,9}$/.test(n) ? Number(n) : 0;
+if (num === 0) return Astro.rewrite("/404");
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
+const place = { repoId: found.repoId, full: repo.name };
 
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   try {
-    const r = await issueAction(api, name, n, form, "issue");
+    const r = await issueAction(repoIssueWrites(s, place, num), form, "issue");
     if (!r) return Astro.redirect(after(here, { failed: "Unknown action." }), 303);
     return Astro.redirect(after(here, r), 303);
   } catch (e) {
@@ -46,13 +59,41 @@ if (Astro.request.method === "POST") {
 
 const menuQ = menuQuery(Astro.url);
 const timelineFrom = intParam(Astro.url, TIMELINE_FROM);
-const data = await load(Astro, () =>
-  // The repository, the conversation (…/issues/:n/page) and the sidebar's menus (…/issues/:n/lists).
-  Promise.all([api.repo(name), api.issuePage(name, n, { from: timelineFrom }), api.triageLists(name, n, menuQ)]),
-);
+// The repository (2); the conversation in one read, with the first 100 labels and milestones
+// (…/issues/:n/page, 1); each menu narrowed by what was typed in its filter (…/issues/:n/lists, 1
+// each, only then); then, in parallel, the people it names (1) and its bodies as HTML (at most 3).
+// At most 9.
+const data = await load(Astro, async () => {
+  const page = await onRepo(s, "repo issue page", (a) => IssuesClient.page(a, found.repoId, num, timelineFrom === null ? {} : { timelineFrom }));
+  if (page.issue.isPull) return null;
+  const narrowed = (q: string) => (q === "" ? null : onRepo(s, "repo triage lists", (a) => IssuesClient.readLists(a, found.repoId, num, q, 100)));
+  // One read answers both menus for one query: a second only when they're narrowed differently.
+  const [byLabel, byOther] = await Promise.all([narrowed(menuQ.labels), menuQ.milestones === menuQ.labels ? null : narrowed(menuQ.milestones)]);
+  const byMilestone = menuQ.milestones === menuQ.labels ? byLabel : byOther;
+  const comments = [...page.timeline.head, ...(page.timeline.middle?.items ?? []), ...page.timeline.tail].flatMap((t) => (t.kind === "comment" ? [t.comment] : []));
+  const [who, html] = await Promise.all([
+    named(s, [...issueIds(page.issue), ...timelineIds(page.timeline)]),
+    bodies(s, place, [page.issue.body, ...comments.map((c) => c.body)]),
+  ]);
+  return {
+    page,
+    labels: byLabel?.labels ?? page.labels,
+    milestones: byMilestone?.milestones ?? page.milestones,
+    who,
+    html: new Map(comments.map((c, i): [number, string | undefined] => [c.commentId, html[i + 1]])),
+    issueHtml: html[0],
+  };
+});
 if (data instanceof Response) return data;
-const [repo, { issue, timeline: win }, { labels, milestones, assignees: people }] = data;
-if (issue.pull_request) return Astro.redirect(pullPath(name, issue.number), 301);
+if (data === null) return Astro.redirect(pullPath(name, num), 301);
+const issue = issueOf(data.page.issue, data.who, data.page.viewer, data.issueHtml);
+const win = windowOf(data.page.timeline, data.who, { origin: Astro.url.origin, here: place }, data.html);
+// The menus as the Sidebar reads them: one page each, with repo's totals.
+const menuList = <T,>(items: T[], total: number) => ({ items, page: 1, next: total > items.length ? 2 : null, last: 1, total });
+const labels = menuList(data.labels.items.map(labelOf), data.labels.total);
+const milestones = menuList(data.milestones.items.map(milestoneOf), data.milestones.total);
+// Who can be assigned: a repository's collaborators, from Tenant, named by the directory.
+const people = gap("assignable", menuList<User>([], 0));
 const can = abilities(me, repo, issue);
 const note = flash(Astro.url);
 const isAuthor = (login: string) => login === issue.user.login;
@@ -88,7 +129,7 @@ const assigned = issue.assignees.map((a) => a.login);
 const isMine = !!meName && assigned.includes(meName);
 const open = issue.state === "open";
 ---
-<Layout title={`${issue.title} · Issue #${issue.number} · ${name}`} repo={{ name, tab: "issues", detail: repo }}>
+<Layout title={`${issue.title} · Issue #${issue.number} · ${name}`} repo={{ name, tab: "issues", detail: repo, openPulls: found.openPulls }}>
   <div class="stack-lg">
     <header class="issue-header stack">
       {editing ? (

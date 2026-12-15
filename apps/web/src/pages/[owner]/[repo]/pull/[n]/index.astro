@@ -29,7 +29,7 @@ import Icon from "../../../../../components/Icon.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { abilities, checksFailing, kindOf, ms, ownersOf, type IssueEvent, type PullReview } from "../../../../../lib/collab";
 import Session from "../../../../../components/Session.astro";
-import { after, failure, issueAction, mergeFailure, pullAction } from "../../../../../lib/collab-forms";
+import { after, failure, gatewayIssueWrites, issueAction, mergeFailure, pullAction } from "../../../../../lib/collab-forms";
 import { commitPath, pullCommitsPath, pullFilesPath, pullPath, short, repoParam } from "../../../../../lib/format";
 import { flash, load } from "../../../../../lib/page";
 import { threads } from "../../../../../lib/threads";
@@ -48,7 +48,7 @@ if (Astro.request.method === "POST") {
   const named = (s: string) => (back === here ? s : s.startsWith("Merged ") ? s.replace(/^Merged /, `Merged ${label} `) : `${label}: ${s}`);
   const action = String(form.get("action") ?? "");
   try {
-    const r = (await pullAction(api, name, n, form)) ?? (await issueAction(api, name, n, form, "pull request"));
+    const r = (await pullAction(api, name, n, form)) ?? (await issueAction(gatewayIssueWrites(api, name, n), form, "pull request"));
     if (!r) return Astro.redirect(after(back, { failed: named("Unknown action.") }), 303);
     return Astro.redirect(after(back, { ...r, done: named(r.done), anchor: back === here ? r.anchor : undefined }), 303);
   } catch (e) {

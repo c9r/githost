@@ -12,6 +12,7 @@ import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
 import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { IssuerName, Principal } from "@githost/lib/claims";
+import { addAccount } from "./directory.ts";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
 import * as Feed from "../src/tenant/feed/feed.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
@@ -1298,7 +1299,11 @@ describe("lists", () => {
       grantEvent(4, A.agent, 5, { ...AGENT_GRANT, expiresAt: 1 }),
     ]);
     const expired = await listSealed(principal("agent", 5), "limit=100");
-    expect(await expired.json()).toEqual({ repos: [], next: null });
+    expect(await expired.json()).toEqual({
+      repos: [],
+      next: null,
+      count: null,
+    });
   });
 
   it("answers an org's base role with its entity, and null for a person's", async () => {
@@ -1349,6 +1354,72 @@ describe("lists", () => {
       await ok(o, "GET", "/reach/members?role=member", as("member")),
     ).toMatchObject({ members: [{ accountId: A.member, role: "member" }] });
     const bad = await call(o, "GET", "/reach/members?role=admin", as("member"));
+    expect(bad.status).toBe(400);
+    await bad.text();
+  });
+
+  it("pages members by login across the whole list, with a login cursor, from logins the directory gives", async () => {
+    const o = tenantName("org");
+    await addAccount(env.directory, { id: A.person, login: "mona" });
+    await addAccount(env.directory, { id: A.member, login: "Lisa" });
+    // reach/logins fills each member's login in a queued step: run what's queued.
+    await runInDurableObject(
+      env.TenantDomain.getByName(o),
+      async (instance: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+        await instance.alarm();
+      },
+    );
+    const page = async (
+      q: string,
+    ): Promise<{ ids: number[]; cursor: unknown }> => {
+      const v: unknown = await ok(
+        o,
+        "GET",
+        "/reach/members?sort=login&" + q,
+        as("member"),
+      );
+      const members: unknown = Reflect.get(Object(v), "members");
+      if (!Array.isArray(members)) throw new Error("not a members answer");
+      return {
+        ids: members.map((m): number =>
+          Number(Reflect.get(Object(m), "accountId")),
+        ),
+        cursor: Reflect.get(Object(v), "cursor"),
+      };
+    };
+    // Lisa before mona, whatever their ids or case.
+    expect((await page("limit=10")).ids).toEqual([A.member, A.person]);
+    const first = await page("limit=1");
+    expect(first.ids).toEqual([A.member]);
+    expect(typeof first.cursor).toBe("string");
+    const second = await page(
+      "limit=1&cursor=" + encodeURIComponent(String(first.cursor)),
+    );
+    expect(second.ids).toEqual([A.person]);
+    const end = await page(
+      "limit=1&cursor=" + encodeURIComponent(String(second.cursor)),
+    );
+    expect(end).toEqual({ ids: [], cursor: null });
+    expect((await page("role=owner")).ids).toEqual([A.person]);
+    // The step left the next sweep a day on, not a busy loop.
+    const due = await runInDurableObject(
+      env.TenantDomain.getByName(o),
+      (_i: unknown, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ n: number }>(
+            "SELECT count(*) AS n FROM actor_queue WHERE type = 'reach/logins' AND scheduled > ?",
+            Date.now() + 3600_000,
+          )
+          .one().n,
+    );
+    expect(due).toBe(1);
+    const bad = await call(
+      o,
+      "GET",
+      "/reach/members?sort=login&cursor=nope",
+      as("member"),
+    );
     expect(bad.status).toBe(400);
     await bad.text();
   });
@@ -2011,6 +2082,60 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toBe(400);
   });
 
+  it("searches titles: every word, as the index follows each write, with FTS syntax only text", async () => {
+    const t = tenantName("org");
+    await deliver(t, orgStream, [
+      review(2, 1, { kind: "issue", title: "Login fails on Safari" }),
+      review(3, 2, { title: "Fix login redirect" }),
+      review(4, 3, { title: "Faster merges", state: "closed" }),
+    ]);
+    const found = async (q: string, state = "all"): Promise<number[]> =>
+      reviewsOf(
+        await ok(
+          t,
+          "GET",
+          "/reviews?filter=all&state=" + state + "&q=" + encodeURIComponent(q),
+          as("member"),
+        ),
+      ).reviews.map((r) => r.number);
+    expect(await found("login")).toEqual([2, 1]);
+    expect(await found("LOGIN safari")).toEqual([1]);
+    expect(await found("login", "open")).toEqual([2, 1]);
+    expect(await found("merges", "open")).toEqual([]);
+    expect(await found('"( login* OR')).toEqual([]);
+    // Blank searches nothing: the list as it is.
+    expect(await found("   ")).toEqual([3, 2, 1]);
+    // A retitle moves the entry's index entry with it; an older delivery leaves both alone.
+    await deliver(t, orgStream, [
+      review(5, 2, { title: "Redirect after sign-in" }),
+      review(6, 1, { title: "Stale", updatedAt: T0 }),
+    ]);
+    expect(await found("login")).toEqual([1]);
+    expect(await found("redirect")).toEqual([2]);
+    expect(await found("stale")).toEqual([]);
+    await deliver(t, orgStream, [
+      {
+        type: "review/removed",
+        seq: 7,
+        at: T0 + 7,
+        repoId: REPOS.orgRepo,
+        number: 1,
+      },
+    ]);
+    expect(await found("login")).toEqual([]);
+    // The merge's pull searches the same way.
+    expect(
+      reviewsOf(
+        await ok(
+          t,
+          "GET",
+          "/feed/pull?kind=reviews&filter=all&state=all&q=redirect",
+          as("member"),
+        ),
+      ).reviews.map((r) => r.number),
+    ).toEqual([2]);
+  });
+
   it("lists an invitee's own pending invitations at the org, and no one else's", async () => {
     const t = tenantName("org");
     const mine = await ok(t, "GET", "/reach/invitations", as("stranger"));
@@ -2237,6 +2362,11 @@ describe("retention", () => {
         .exec<{ title: string }>("SELECT title FROM reviews")
         .toArray()
         .map((r) => r.title),
+      // The search index lets go of what was pruned.
+      indexed: sql
+        .exec<{ title: string }>("SELECT title FROM reviews_fts")
+        .toArray()
+        .map((r) => r.title),
       queued: sql
         .exec<{ type: string }>(
           "SELECT type FROM actor_queue WHERE type LIKE 'retention/%'",
@@ -2247,6 +2377,7 @@ describe("retention", () => {
     expect(left).toEqual({
       events: ["issues.closed"],
       reviews: ["old and open"],
+      indexed: ["old and open"],
       // Something's still held: the next prune is a day away.
       queued: ["retention/prune"],
     });
@@ -2608,6 +2739,68 @@ describe("repository facts, and the updated and pushed orders", () => {
       first: repos[0],
     };
   }
+
+  it("counts an org's repositories as they come and go: all for who sees them all, public for anyone else", async () => {
+    const counted = async (who: keyof typeof A): Promise<unknown> =>
+      Reflect.get(
+        Object(
+          await ok(
+            t(),
+            "GET",
+            "/directory/repos?limit=1&ownerId=" + String(A.org),
+            as(who),
+          ),
+        ),
+        "count",
+      );
+    const all0 = await counted("person");
+    const public0 = await counted("stranger");
+    if (
+      !(typeof all0 === "object" && all0 !== null) ||
+      !(typeof public0 === "object" && public0 !== null)
+    )
+      throw new Error("no count");
+    const n = (v: object): number => Number(Reflect.get(v, "n"));
+    expect(all0).toMatchObject({ of: "all" });
+    expect(public0).toMatchObject({ of: "public" });
+    const stream = { kind: "repo" as const, id: OTHER };
+    await deliver(t(), stream, [
+      {
+        type: "repo/created",
+        seq: 1,
+        at: 5,
+        repoId: OTHER,
+        name: "atlas",
+        ownerId: A.org,
+        visibility: "public",
+      },
+    ]);
+    expect(await counted("person")).toEqual({ n: n(all0) + 1, of: "all" });
+    // A member under the org's base role sees them all.
+    expect(await counted("member")).toEqual({ n: n(all0) + 1, of: "all" });
+    expect(await counted("stranger")).toEqual({
+      n: n(public0) + 1,
+      of: "public",
+    });
+    await deliver(t(), stream, [
+      {
+        type: "repo/visibility",
+        seq: 2,
+        at: 6,
+        repoId: OTHER,
+        visibility: "private",
+      },
+    ]);
+    expect(await counted("stranger")).toEqual({ n: n(public0), of: "public" });
+    expect(await counted("person")).toEqual({ n: n(all0) + 1, of: "all" });
+    // Without a base role a member counts only what anyone may.
+    await ok(t(), "PUT", "/reach/base", as("person"), { base: null });
+    expect(await counted("member")).toEqual({ n: n(public0), of: "public" });
+    await deliver(t(), stream, [
+      { type: "repo/deleted", seq: 3, at: 7, repoId: OTHER },
+    ]);
+    expect(await counted("person")).toEqual({ n: n(all0), of: "all" });
+  });
 
   it("shows Repo's facts, and pages by pushed and updated, newest first", async () => {
     await deliver(t(), { kind: "repo", id: OTHER }, [

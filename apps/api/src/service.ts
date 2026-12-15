@@ -14,6 +14,7 @@ import * as CiOps from "./rest/ci-ops.ts";
 import * as IssuesOps from "./rest/issues-ops.ts";
 import * as PullsOps from "./rest/pulls-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
+import * as ReposOps from "./rest/repos-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
 
@@ -191,8 +192,26 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await get(() => ReachOps.getReach(call, b + "/" + c));
   if (s.length === 3 && a === "users" && b !== undefined && c === "repos")
     return await get(() => RestOps.getUserRepos(call, b));
-  if (s.length === 2 && a === "user" && b === "repos")
+  if (s.length === 2 && a === "user" && b === "repos") {
+    if (routing.request.method === "POST")
+      return await ReposOps.postUserRepo(call);
     return await get(() => RestOps.getViewerRepos(call));
+  }
+  if (s.length === 1 && a === "user")
+    return routing.request.method === "PATCH"
+      ? await ReposOps.patchUser(call)
+      : notAllowed();
+  if (
+    s.length === 3 &&
+    a === "users" &&
+    b !== undefined &&
+    c === "site_admin"
+  ) {
+    const m = routing.request.method;
+    if (m === "PUT" || m === "DELETE")
+      return await ReposOps.putSiteAdmin(call, b, m === "PUT");
+    return notAllowed();
+  }
   if (s.length === 2 && a === "user" && b === "orgs")
     return await get(() => RestOps.getViewerOrgs(call));
   if (a === "orgs" && b !== undefined) {
@@ -212,6 +231,16 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     const tail = s.slice(3);
     if (tail[0] === "pulls" || tail[0] === "merge-queue")
       return await routePulls(call, routing.request.method, b, c, tail);
+    if (
+      tail.length === 2 &&
+      tail[0] === "collaborators" &&
+      tail[1] !== undefined
+    ) {
+      const who = tail[1];
+      return routing.request.method === "PUT"
+        ? await ReposOps.putCollaborator(call, b, c, who)
+        : notAllowed();
+    }
     if (
       tail[0] === "check-runs" ||
       tail[0] === "statuses" ||

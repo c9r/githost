@@ -134,6 +134,7 @@ function list(
   const rank = DirectoryOps.readerRank(reader);
   const granted = DirectoryOps.readerGrants(reader, now);
   let after = q.cursor === null ? null : keysetOf(q.cursor);
+  const match = q.q === null ? null : ReviewsSql.matchOf(q.q);
   const out: Reviews.Listed[] = [];
   let scanned = 0;
   while (out.length < q.limit && scanned < MAX_SCAN) {
@@ -143,6 +144,7 @@ function list(
       kind: q.kind,
       authorId: q.filter === "authored" ? self : null,
       involvedId: q.filter === "involved" ? self : null,
+      match,
       after,
       rank,
       limit: STEP,

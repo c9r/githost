@@ -57,6 +57,7 @@ import {
   type Via,
 } from "./reach/reach.ts";
 import * as RetentionSql from "./retention/retention-sql.ts";
+import * as ReachLoginsOps from "./reach/reach-logins-ops.ts";
 import * as ReviewsOps from "./reviews/reviews-ops.ts";
 import * as ReviewsSql from "./reviews/reviews-sql.ts";
 import * as TenantAuth from "./tenant-auth.ts";
@@ -174,6 +175,30 @@ function agentIdsOf(url: URL): number[] | null {
     contract("ids must be account ids");
   return ids;
 }
+
+/** A members-by-login cursor, `<accountId>:<lowered login>`; null from the start. */
+function loginCursorOf(
+  v: string | null,
+): { readonly login: string; readonly accountId: number } | null {
+  if (v === null || v === "") return null;
+  const colon = v.indexOf(":");
+  const accountId = Number(v.slice(0, colon));
+  return colon > 0 && Number.isSafeInteger(accountId)
+    ? { accountId, login: v.slice(colon + 1) }
+    : contract("cursor is not one this list gave");
+}
+
+/** A search's words (`q`, at most MAX_QUERY characters); null when absent. */
+function optionalQuery(url: URL): string | null {
+  const q = url.searchParams.get("q");
+  if (q === null) return null;
+  return q.length <= MAX_QUERY
+    ? q
+    : contract("q is at most " + String(MAX_QUERY) + " characters");
+}
+
+/** The longest search a list takes. */
+const MAX_QUERY = 256;
 
 /** An optional id in the query; null when absent. */
 function optionalId(url: URL, name: string): number | null {
@@ -459,6 +484,7 @@ class TenantDomain extends DurableObject<Env> {
               state: oneOf(url, "state", ["open", "closed", "all"]),
               repoId: optionalId(url, "repoId"),
               kind: optionalKind(url, "kind"),
+              q: optionalQuery(url),
               cursor: cursorParam(url),
               limit: limitParam(url, PAGE_LIMIT),
             },
@@ -540,7 +566,10 @@ class TenantDomain extends DurableObject<Env> {
         ReachSql.putMember(storage.sql, firstOwner, "owner");
       return entity;
     });
-    this.initContext();
+    const context = this.initContext();
+    // The first owner's login, for the people list's order.
+    if (firstOwner !== null && context !== undefined)
+      ReachLoginsOps.joined(context, Date.now());
     return json(TenantSql.val(made), 201);
   }
 
@@ -662,13 +691,23 @@ class TenantDomain extends DurableObject<Env> {
         const role = url.searchParams.get("role");
         if (role !== null && role !== "" && !isMemberRole(role))
           return contract("role must be owner or member");
-        const rows = ReachSql.listMembers(
-          context.sql,
-          intParam(url, "after", 0),
-          limit,
-          role === null || role === "" ? null : role,
-        );
+        const asked = role === null || role === "" ? null : role;
+        const byLogin = oneOf(url, "sort", ["id", "login"]) === "login";
+        const rows = byLogin
+          ? ReachSql.listMembersByLogin(
+              context.sql,
+              loginCursorOf(url.searchParams.get("cursor")),
+              limit,
+              asked,
+            )
+          : ReachSql.listMembers(
+              context.sql,
+              intParam(url, "after", 0),
+              limit,
+              asked,
+            );
         const last = rows.at(-1);
+        const more = rows.length === limit && last !== undefined;
         const counts = ReachSql.selectCounts(context.sql);
         const answer: MembersAnswer = {
           members: rows.map((r) => ({
@@ -676,8 +715,11 @@ class TenantDomain extends DurableObject<Env> {
             role: r.role,
             state: "active",
           })),
-          next:
-            rows.length === limit && last !== undefined ? last.accountId : null,
+          next: more && !byLogin ? last.accountId : null,
+          cursor:
+            more && byLogin && "loginLc" in last
+              ? String(last.accountId) + ":" + last.loginLc
+              : null,
           total:
             role === "owner"
               ? counts.owner
@@ -942,6 +984,7 @@ class TenantDomain extends DurableObject<Env> {
         const kind = oneOf(url, "kind", [
           "events",
           "repos",
+          "recent",
           "reviews",
           "search",
         ]);
@@ -959,7 +1002,12 @@ class TenantDomain extends DurableObject<Env> {
               filter: reviews ? filter : null,
               state: reviews ? state : null,
               after: kind === "events" ? optionalSeq(url, "after") : null,
-              q: kind === "search" ? (url.searchParams.get("q") ?? "") : null,
+              q:
+                kind === "search"
+                  ? (optionalQuery(url) ?? "")
+                  : reviews
+                    ? optionalQuery(url)
+                    : null,
               reviewKind: reviews ? optionalKind(url, "reviewKind") : null,
               repoId:
                 kind === "events" || reviews ? optionalId(url, "repoId") : null,
