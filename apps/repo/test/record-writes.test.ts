@@ -13,6 +13,7 @@ import type {
   CodeRecordIssues,
   Granted,
 } from "@githost/engine/contract";
+import type { Principal } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
@@ -31,6 +32,7 @@ import * as PushHooksActor from "../src/pushhooks/pushhooks-actor.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import type { HooksService } from "@githost/hooks/client";
 import * as RefsOps from "../src/refs/refs-ops.ts";
+import * as IssuesHttp from "../src/issues/issues-http.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type { Answer as CanAnswer } from "../src/repo/can.ts";
@@ -2159,5 +2161,203 @@ describe("record: noting a landed commit (plat-record's review of /32)", () => {
     });
     expect(out.kept).toBe("e".repeat(40));
     expect(out.lost).toBeUndefined();
+  });
+});
+
+const user = (id: number, login: string): Principal => ({
+  kind: "user",
+  id,
+  login,
+  owner: null,
+  chain: [],
+  token: null,
+  session: null,
+  credential: { kind: "signed-in" },
+  grantVersion: null,
+});
+
+/** A front's request for the owner, through the issues routes: what it answers, and its JSON. */
+async function asked(
+  access: Repo.ContextAccess,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<{ readonly status: number; readonly json: unknown }> {
+  const url = new URL("https://repo" + path);
+  const request = new Request(url, {
+    method,
+    body: body === undefined ? null : JSON.stringify(body),
+  });
+  try {
+    const res = await IssuesHttp.routeIssues(
+      { ...access, claims: user(OWNER, "octo"), iss: "auth" },
+      { env: access.context.env, url, path: url.pathname, request },
+    );
+    const text = await res.text();
+    return { status: res.status, json: text === "" ? null : JSON.parse(text) };
+  } catch (error) {
+    if (error instanceof HttpError)
+      return { status: error.status, json: { message: error.message } };
+    throw error;
+  }
+}
+
+const at = (v: unknown, ...keys: (string | number)[]): unknown =>
+  keys.reduce<unknown>(
+    (o, k) =>
+      typeof o === "object" && o !== null ? Reflect.get(o, k) : undefined,
+    v,
+  );
+const column = (v: unknown, key: string): unknown[] => {
+  const items = at(v, "items");
+  return Array.isArray(items) ? items.map((i: unknown) => at(i, key)) : [];
+};
+
+describe("record: issue files by number", () => {
+  it("reads, lists, comments on, edits and closes an issue file through the issues routes", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const opened = await asked(access, "POST", "/issues", { title: "A row" });
+      const row = Number(at(opened.json, "number"));
+      const input = {
+        project: "",
+        title: "Wrap the header",
+        body: "It overflows.",
+        state: "todo",
+        parent: null,
+        assignees: ["bob", "nobody-here"],
+        labels: ["bug"],
+      };
+      const made = await RecordWrites.openIssue(access, owner(), input, T0);
+      const n = made.number ?? 0;
+      await keep(
+        fake,
+        made.path,
+        RecordText.issueText(input.title, input.body, {
+          state: input.state,
+          assignees: input.assignees,
+          labels: input.labels,
+        }),
+      );
+      expect(n).toBeGreaterThan(row);
+
+      const read = await asked(access, "GET", `/issues/${String(n)}`);
+      expect(read).toMatchObject({
+        status: 200,
+        json: {
+          number: n,
+          title: "Wrap the header",
+          body: "It overflows.",
+          state: "open",
+          isPull: false,
+          author: { accountId: OWNER },
+          // bob's account; the name with none stays as the file writes it.
+          assignees: [9],
+          labels: [{ name: "bug" }],
+          comments: 0,
+          file: { path: made.path, assignees: ["bob", "nobody-here"] },
+        },
+      });
+
+      // The list has both only when asked, as one order under one cursor.
+      const list = (q: string) => asked(access, "GET", "/issues?" + q);
+      expect(column((await list("")).json, "number")).toEqual([row]);
+      const both = await list("files=true");
+      expect(column(both.json, "number")).toEqual([n, row]);
+      expect(at(both.json, "counts")).toEqual({ open: 2, closed: 0 });
+      const page1 = await list("files=true&limit=1");
+      expect(column(page1.json, "number")).toEqual([n]);
+      const page2 = await list(
+        "files=true&limit=1&cursor=" + String(at(page1.json, "next")),
+      );
+      expect(column(page2.json, "number")).toEqual([row]);
+      expect(at(page2.json, "next")).toBeNull();
+      for (const [q, want] of [
+        ["labels=BUG", [n]],
+        ["assignee=9", []],
+        ["assignee=none", [row]],
+        ["milestone=any", []],
+        ["author=" + String(OWNER), [n, row]],
+        ["state=closed", []],
+        ["direction=asc", [row, n]],
+      ] as const)
+        expect([
+          q,
+          column((await list("files=true&" + q)).json, "number"),
+        ]).toEqual([q, want]);
+
+      const said = await asked(
+        access,
+        "POST",
+        `/issues/${String(n)}/comments`,
+        { body: "Seen it on mobile too." },
+      );
+      expect(said).toMatchObject({
+        status: 201,
+        json: { issue: n, body: "Seen it on mobile too." },
+      });
+      const id = Number(at(said.json, "commentId"));
+      const file = String(at(said.json, "file", "path"));
+      await keep(fake, file, RecordText.commentText("Seen it on mobile too."));
+      const comments = await asked(
+        access,
+        "GET",
+        `/issues/${String(n)}/comments`,
+      );
+      expect(column(comments.json, "commentId")).toEqual([id]);
+      const page = await asked(access, "GET", `/issues/${String(n)}/page`);
+      expect(page.json).toMatchObject({
+        issue: { number: n, comments: 1 },
+        viewer: {
+          can: { comment: { allowed: true }, lock: { allowed: false } },
+        },
+        timeline: {
+          total: 1,
+          head: [{ kind: "comment", comment: { commentId: id } }],
+          tail: [],
+        },
+      });
+      const path = `/issues/comments/${String(id)}`;
+      expect(
+        await asked(access, "PATCH", path, { body: "And on iPad." }),
+      ).toMatchObject({ status: 200, json: { body: "And on iPad." } });
+      await keep(fake, file, RecordText.commentText("And on iPad."));
+      expect((await asked(access, "DELETE", path)).status).toBe(204);
+      expect((await asked(access, "GET", path)).status).toBe(404);
+
+      // Its text is a commit's to change; its state and labels are the file's front matter.
+      const refusal = await asked(access, "PATCH", `/issues/${String(n)}`, {
+        title: "Other",
+      });
+      expect(refusal.status).toBe(422);
+      expect(String(at(refusal.json, "message"))).toContain(made.path);
+      expect(
+        (await asked(access, "PUT", `/issues/${String(n)}/lock`, {})).status,
+      ).toBe(422);
+      const closed = await asked(access, "PATCH", `/issues/${String(n)}`, {
+        state: "closed",
+        labels: ["bug", "ui"],
+      });
+      expect(closed).toMatchObject({
+        status: 200,
+        json: { state: "closed", labels: [{ name: "bug" }, { name: "ui" }] },
+      });
+      expect(
+        column((await list("files=true&state=closed")).json, "number"),
+      ).toEqual([n]);
+      expect(
+        (await asked(access, "GET", `/issues/link-facts?numbers=${String(n)}`))
+          .json,
+      ).toEqual({ issues: [{ number: n, pull: false }] });
+      expect((await asked(access, "GET", "/issues/999")).status).toBe(404);
+    });
   });
 });

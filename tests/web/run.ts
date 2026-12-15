@@ -1438,12 +1438,47 @@ try {
           { auth: `Bearer ${ada.token}`, body: { permission: "push" } },
         );
         const assigned = heard("Warm the cache");
-        await api("POST", `/api/v3/repos/${repo.full_name}/issues`, {
+        const issues = `/api/v3/repos/${repo.full_name}/issues`;
+        const asked = Date.now();
+        const warm = await api<{ number: number }>("POST", issues, {
           auth: `Bearer ${ada.token}`,
           body: { title: "Warm the cache", assignees: [agent.login] },
         });
         const line = await assigned;
+        const took = Date.now() - asked;
         expect(line.includes("assigned to you"), `no reason: ${line}`);
+        // An agent with nothing else to do is waiting for this.
+        expect(took < 10_000, `the assignment took ${String(took)} ms`);
+        console.log(
+          `INFO an assignment reached the session in ${String(took)} ms`,
+        );
+        // Acknowledged but never opened (it may read the file with git), then commented on with no
+        // mention: it still hears, and hears how many.
+        const comments = heard("Warm the cache");
+        for (const body of ["Start with the index.", "Then the packs."])
+          await api("POST", `${issues}/${String(warm.number)}/comments`, {
+            auth: `Bearer ${ada.token}`,
+            body: { body },
+          });
+        const talk = await comments;
+        expect(talk.includes("2 comments"), `not what changed: ${talk}`);
+        const after = heard("Warm the cache");
+        await api("POST", `${issues}/${String(warm.number)}/comments`, {
+          auth: `Bearer ${ada.token}`,
+          body: { body: "And log it." },
+        });
+        const more = await after;
+        expect(more.includes("1 comment"), `not only what's new: ${more}`);
+        // Taken back before it settled: never heard of.
+        const mistake = await api<{ number: number }>("POST", issues, {
+          auth: `Bearer ${ada.token}`,
+          body: { title: "Wrong one", assignees: [agent.login] },
+        });
+        await api("PATCH", `${issues}/${String(mistake.number)}`, {
+          auth: `Bearer ${ada.token}`,
+          body: { assignees: [] },
+        });
+        await new Promise((done) => setTimeout(done, 5_000));
         // Acknowledged: nothing is left to offer.
         const left = await s.client.callTool({
           name: "take_delivery",
@@ -5816,7 +5851,7 @@ try {
           .html;
         const line = /Written by[\s\S]{0,8000}?<\/p>/.exec(html)?.[0] ?? "";
         const said =
-          /<a href="\/acceptance\/brd\/projects\/launch">(\d+) cards? changed since<\/a>/.exec(
+          /<a href="\/acceptance\/brd\/projects\/launch"[^>]*>(\d+) cards? changed since<\/a>/.exec(
             line,
           );
         const since = said === null ? 0 : Number(said[1]);
@@ -5888,17 +5923,20 @@ try {
       expect(
         /Part of\s*<a href="\/acceptance\/brd\/issues\/launch\/issues\/goal\.md"[^>]*>Ship the docs<\/a>/.test(
           kid.html,
-        ) &&
-          /launch\/issues\/gone\.md<\/code>\s*<span[^>]*>\(not found\)/.test(
-            stray.html,
-          ),
-        "a child names the issue it's part of; a parent that isn't there reads as its path, not found",
+        ) && />gone\.md<\/code>\s*<span[^>]*>\(not found\)/.test(stray.html),
+        "a child names the issue it's part of; a parent that isn't there reads as written, not found",
       );
       const gv = await audit(issue, g.html);
       expect(gv.length === 0, gv.join("\n    "));
+      // Each write below carries the blob its form on the page shows, as a browser posts it.
+      const baseIn = (html: string, from: string) =>
+        /name="base" value="([0-9a-f]+)"/.exec(
+          html.slice(Math.max(0, html.indexOf(from))),
+        )?.[1] ?? "";
       const closed = await b.post(issue, {
         markdown: "Landed the start page; timed it **twice**.",
         action: "close",
+        base: baseIn(g.html, ">Children</h2>"),
       });
       const c = await b.get(closed.location ?? issue);
       // githost indexes its own commit in the call that makes it (noteCommitted): the page the
@@ -5939,6 +5977,7 @@ try {
       const saved = await b.post(issue, {
         action: "edit-comment",
         entry,
+        base: baseIn(ed.html, 'class="comment-edit"'),
         markdown: "Landed the start page; timed it three times.",
       });
       const afterEdit = await b.get(saved.location ?? issue);
@@ -5958,7 +5997,11 @@ try {
       );
       const dv = await audit(`${issue}?delete-comment`, del.html);
       expect(dv.length === 0, dv.join("\n    "));
-      const gone = await b.post(issue, { action: "delete-comment", entry });
+      const gone = await b.post(issue, {
+        action: "delete-comment",
+        entry,
+        base: baseIn(del.html, "Delete this comment?"),
+      });
       const afterDelete = await b.get(gone.location ?? issue);
       expect(
         gone.status === 303 &&
@@ -5974,7 +6017,7 @@ try {
         "a card on the board opens its issue page",
       );
       // On the board, a card names the goal it's part of under its title, and a goal says how
-      // many of its children are done; a parent that isn't there reads as its path, not found.
+      // many of its children are done; a parent that isn't there reads as written, not found.
       const goalCard = fromBoard.html.slice(
         fromBoard.html.indexOf(">Ship the docs</a>"),
       );
@@ -5983,7 +6026,7 @@ try {
           /1 of 2<span[^>]*> done/.test(
             goalCard.slice(0, goalCard.indexOf("</li>")),
           ) &&
-          /Part of <code[^>]*>launch\/issues\/gone\.md<\/code> \(not found\)/.test(
+          /Part of <code[^>]*>gone\.md<\/code> \(not found\)/.test(
             fromBoard.html,
           ),
         `cards name their parent and a goal its progress: ${/<span class="board-progress[\s\S]*?<\/span><\/span>/.exec(fromBoard.html)?.[0].replace(/<[^>]*>/g, "") ?? "no progress"}`,
@@ -6144,9 +6187,16 @@ try {
         !outsider.html.includes("Convert to issue"),
         "someone signed out gets no Convert to issue",
       );
+      // As the form posts it: with the blob the page showed, which the page refuses to do without.
+      const base =
+        /<form[^>]*class="convert"[^>]*>[\s\S]*?name="base" value="([0-9a-f]+)"/.exec(
+          r.html,
+        )?.[1];
+      expect(base !== undefined, "the form carries the blob the page showed");
       const made = await b.post(page, {
         action: "promote",
         item: "Write the copy",
+        base: base ?? "",
       });
       const back = await b.get(made.location ?? page);
       expect(

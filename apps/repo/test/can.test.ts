@@ -14,7 +14,7 @@ import type {
 import { describe, expect, it } from "vitest";
 import type {
   Claims,
-  Principal,
+  Principal as ClaimsPrincipal,
   Token as ClaimsToken,
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
@@ -57,6 +57,8 @@ interface Case {
   readonly reach?: Partial<Reach.RoleAnswer>;
   readonly rules?: readonly Protection.Rule[];
   readonly patterns?: readonly string[];
+  /** Told can()'s whole answer, for what an outcome leaves out. */
+  readonly tell?: (answer: Answer) => void;
 }
 
 const person = (id: number, token: ClaimsToken | null = null): Claims => ({
@@ -79,8 +81,8 @@ const agent = (
   grant: Reach.AgentGrant | null = null,
   owner: number = AGENT_OWNER,
   grantVersion: number | null = 1,
-): Principal => {
-  const claims: Principal = {
+): ClaimsPrincipal => {
+  const claims: ClaimsPrincipal = {
     kind: "agent",
     id: AGENT,
     login: "builder-7",
@@ -127,7 +129,7 @@ interface Counted {
 async function decideCounted(
   c: Case,
   by: "can" | "allows" | "canStill" | "push" | "guide",
-  visibility: "public" | "private" = "public",
+  visibility: "public" | "private" | "internal" = "public",
   more: readonly Action[] = [],
 ): Promise<Counted> {
   const calls = { role: 0, grants: [] as number[] };
@@ -279,6 +281,7 @@ async function decideCounted(
             return { ok: true, role: "allowed", bypass: null };
           }
           const a = await can(ctx, c.action, c.params);
+          c.tell?.(a);
           return { ok: true, role: a.role, bypass: a.bypass };
         } catch (error) {
           if (!(error instanceof HttpError)) throw error;
@@ -603,7 +606,13 @@ describe("can: an agent's grant", () => {
 
   it("acts as an agent for queued work (canStill) as its grant stands now, within the credential it armed the work with", async () => {
     // A merge queue landing as the agent that enqueued: no seal now, only what its act recorded.
-    const queued = (armed: number | null, g = grant()) =>
+    const queued = (
+      armed: Partial<Acts.Credential>,
+      g = grant({ scopes: { contents: "write", issues: "write" } }),
+      visibility: "public" | "private" = "public",
+      action: Action = "contents:read",
+      params: Params = {},
+    ) =>
       decideCounted(
         {
           claims: agent(g, AGENT_OWNER, 1),
@@ -614,14 +623,14 @@ describe("can: an agent's grant", () => {
           armed,
         },
         "canStill",
+        visibility,
       ).then((d) => d.outcome);
-    expect(await queued(4)).toMatchObject({ ok: true });
-    // Narrowed or revoked since it armed the work: its home's version moved on (A-91).
-    expect(await queued(1)).toEqual(refused(401, "grant-stale"));
-    // Armed with no version (work from before one was stored): refused the same way, closed.
-    expect(await queued(null)).toEqual(refused(401, "grant-stale"));
-    // Its grant, read live, still bounds it.
-    expect(await queued(4, grant({ repos: [2] }))).toEqual(
+    const writes = (armed: Partial<Acts.Credential>, g?: Reach.AgentGrant) =>
+      queued(armed, g, "private", "contents:write", push("topic"));
+    expect(await queued({})).toMatchObject({ ok: true });
+    expect(await writes({})).toMatchObject({ ok: true });
+    // Narrowed since: its grant, read live, bounds it.
+    expect(await queued({}, grant({ repos: [2] }), "private")).toEqual(
       refused(404, "not-found"),
     );
     expect(
@@ -644,13 +653,21 @@ describe("can: an agent's grant", () => {
 
   it("refuses an agent whose owner isn't known, whose grant can't be read, however it arrives", async () => {
     // Its id says what it is; without the owner nothing says where its grant is.
-    const claims: Claims = { ...agent(), id: 2 ** 40 + 1, owner: null };
+    const claims: ClaimsPrincipal = {
+      ...agent(),
+      id: 2 ** 40 + 1,
+      owner: null,
+    };
     const c: Case = {
       claims,
       action: "contents:write",
       params: push("topic"),
       reach: writer,
     };
+    for (const by of ["canStill", "can"] as const)
+      expect((await decideCounted(c, by)).outcome).toEqual(
+        refused(403, "no-grant"),
+      );
   });
 
   it("refuses an unrestricted agent's seal from before its token was revoked, and accepts the fresh one", async () => {
@@ -682,14 +699,17 @@ describe("can: an agent's grant", () => {
     ).toEqual(refused(401, "grant-stale"));
   });
 
-  it("hides a repository outside the grant and refuses a permission it lacks", async () => {
-    expect(
-      await decide({
+  it("hides a private repository outside the grant and refuses a permission it lacks", async () => {
+    const hidden = await decideCounted(
+      {
         claims: agent(grant({ repos: [2] })),
         action: "contents:read",
         reach: { role: "read", grantVersion: 1 },
-      }),
-    ).toEqual(refused(404, "not-found"));
+      },
+      "can",
+      "private",
+    );
+    expect(hidden.outcome).toEqual(refused(404, "not-found"));
     expect(
       await decide({
         claims: agent(grant({ scopes: { contents: "read" } })),
@@ -863,6 +883,160 @@ describe("can: path grants", () => {
   });
 });
 
+describe("can: a credential never sees less than a visitor with none", () => {
+  const token = (over: Partial<ClaimsToken> = {}): ClaimsToken => ({
+    id: "t1",
+    scopes: { contents: "write", issues: "write", administration: "write" },
+    repos: [2],
+    refs: null,
+    paths: null,
+    expiresAt: null,
+    agentsOrg: null,
+    ...over,
+  });
+  const job = (
+    over: Partial<Extract<Claims, { kind: "job" }>> = {},
+  ): Claims => ({
+    kind: "job",
+    repoId: 2,
+    run: 1,
+    job: 1,
+    attempt: 1,
+    perms: { contents: "write" },
+    ...over,
+  });
+  const admin: Partial<Reach.RoleAnswer> = { role: "admin", grantVersion: 1 };
+  /** Every credential that leaves repository 1 out, the owner's own among them. */
+  const outside: readonly (readonly [string, Claims])[] = [
+    ["the owner's token", person(OWNER, token())],
+    ["an admin's token", person(PERSON, token())],
+    ["an agent's grant", agent(grant({ repos: [2] }))],
+    ["another repository's job", job()],
+  ];
+  /** can()'s whole answer, or the refusal. */
+  async function answerOf(
+    claims: Claims | undefined,
+    action: Action,
+    visibility: "public" | "private" | "internal" = "public",
+  ): Promise<Answer | Outcome> {
+    let told: Answer | undefined;
+    const { outcome } = await decideCounted(
+      {
+        claims,
+        action,
+        reach: admin,
+        tell: (a) => {
+          told = a;
+        },
+      },
+      "can",
+      visibility,
+    );
+    return told ?? outcome;
+  }
+  const facts = (a: Answer | Outcome) =>
+    "subject" in a
+      ? {
+          subject: a.subject,
+          role: a.role,
+          inside: a.inside,
+          pushes: a.pushes,
+          bypass: a.bypass,
+        }
+      : a;
+
+  it("reads a public repository it leaves out exactly as a visitor, whoever is behind it", async () => {
+    for (const action of [
+      "metadata:read",
+      "contents:read",
+      "issues:read",
+    ] as const) {
+      const visitor = await answerOf(undefined, action);
+      expect(facts(visitor)).toMatchObject({
+        subject: { accountId: null, kind: "anonymous" },
+        role: "read",
+        inside: false,
+        pushes: false,
+      });
+      for (const [who, claims] of outside) {
+        const a = await answerOf(claims, action);
+        expect(facts(a), who + " " + action).toEqual(facts(visitor));
+        expect(a, who).toMatchObject({ visitor: true });
+      }
+    }
+  });
+
+  it("refuses it every write, and every read a visitor wouldn't get, as forbidden: never a 401", async () => {
+    for (const action of [
+      "contents:write",
+      "issues:write",
+      "pulls:write",
+      "members:admin",
+      "hooks:admin",
+      "secrets:write",
+    ] as const)
+      for (const [who, claims] of outside)
+        expect(await answerOf(claims, action), who + " " + action).toEqual(
+          refused(403, "forbidden"),
+        );
+  });
+
+  it("hides a private or internal repository it leaves out, as before", async () => {
+    for (const visibility of ["private", "internal"] as const)
+      for (const [who, claims] of outside)
+        for (const action of ["contents:read", "contents:write"] as const)
+          expect(
+            await answerOf(claims, action, visibility),
+            [who, visibility, action].join(" "),
+          ).toEqual(refused(404, "not-found"));
+  });
+
+  it("reads as a visitor what a listed public repository's token or grant has no permission for; a private one's is refused", async () => {
+    const listed: readonly (readonly [string, Claims])[] = [
+      [
+        "a token",
+        person(OWNER, token({ repos: [1], scopes: { contents: "read" } })),
+      ],
+      ["a grant", agent(grant({ repos: [1], scopes: { contents: "read" } }))],
+    ];
+    for (const [who, claims] of listed) {
+      expect(facts(await answerOf(claims, "issues:read")), who).toEqual(
+        facts(await answerOf(undefined, "issues:read")),
+      );
+      expect(await answerOf(claims, "issues:write"), who).toEqual(
+        refused(403, "forbidden"),
+      );
+      expect(await answerOf(claims, "issues:read", "private"), who).toEqual(
+        refused(403, "forbidden"),
+      );
+      // What it does have is still the caller's own.
+      const own = await answerOf(claims, "contents:read");
+      expect(own, who).toMatchObject({ role: "admin", inside: true });
+      expect(own, who).not.toHaveProperty("visitor");
+    }
+  });
+
+  it("still refuses a stale, expired or missing grant, and an ended job in its own repository", async () => {
+    const at = async (claims: Claims, reach: Partial<Reach.RoleAnswer>) =>
+      decide({ claims, action: "contents:read", reach });
+    const away = { repos: [2] };
+    expect(await at(agent(grant(away)), { grantVersion: 2 })).toEqual(
+      refused(401, "grant-stale"),
+    );
+    expect(
+      await at(agent(grant({ ...away, expiresAt: 1 })), { grantVersion: 1 }),
+    ).toEqual(refused(401, "grant-expired"));
+    const lost = await decideCounted(
+      { claims: agent(), action: "contents:read" },
+      "allows",
+    );
+    expect(lost.outcome).toEqual(refused(403, "no-grant"));
+    expect(await at(job({ repoId: 1, perms: {} }), {})).toEqual(
+      refused(404, "not-found"),
+    );
+  });
+});
+
 describe("allows(): a public repository's reads don't pass through its owner's Tenant", () => {
   const ok = { ok: true, role: "allowed", bypass: null };
   it("a signed-in stranger's read asks no Tenant; can() still asks the owner's for the role", async () => {
@@ -894,7 +1068,7 @@ describe("allows(): a public repository's reads don't pass through its owner's T
     expect(r).toEqual({ outcome: ok, role: 0, grants: [AGENT_OWNER] });
   });
 
-  it("the agent's grant still bounds it there: stale, missing, outside its repos or scopes", async () => {
+  it("the agent's grant still bounds it there: stale or missing; outside its repos or scopes it reads as a visitor", async () => {
     const stale = await decideCounted(
       {
         claims: agent(grant()),
@@ -917,7 +1091,7 @@ describe("allows(): a public repository's reads don't pass through its owner's T
       },
       "allows",
     );
-    expect(elsewhere.outcome).toEqual(refused(404, "not-found"));
+    expect(elsewhere).toEqual({ outcome: ok, role: 0, grants: [AGENT_OWNER] });
     const unscoped = await decideCounted(
       {
         claims: agent(grant({ scopes: { issues: "read" } })),
@@ -926,7 +1100,7 @@ describe("allows(): a public repository's reads don't pass through its owner's T
       },
       "allows",
     );
-    expect(unscoped.outcome).toEqual(refused(403, "forbidden"));
+    expect(unscoped).toEqual({ outcome: ok, role: 0, grants: [AGENT_OWNER] });
   });
 
   it("what the floor doesn't give still asks the owner's Tenant: a write, and any private read", async () => {

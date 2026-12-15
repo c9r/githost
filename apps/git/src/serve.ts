@@ -3,6 +3,7 @@
 // with repo's fixtures and a fake auth; index.ts builds the real ones from the Worker's env.
 import type {
   FetchHead,
+  FetchLine,
   PacksClient,
   RefsResult,
   Refused,
@@ -577,7 +578,7 @@ async function fetchPack(
     () => true,
   );
   if (isRefusedLine(answer)) return refusedResponse(answer, caller);
-  return result(
+  const served = result(
     "upload-pack",
     renderFetch(answer.rest, {
       v2,
@@ -586,6 +587,19 @@ async function fetchPack(
       max: call.max,
     }),
   );
+  const path = fetchPath(answer.line);
+  if (path !== undefined) served.headers.set(PATH_HEADER, path);
+  return served;
+}
+
+/** Says which way a fetch was served, for whoever reads GIT_TRACE_CURL or a log. */
+const PATH_HEADER = "x-githost-path";
+
+/** `stream`: stored packs, as they are. `engine`: the engine built the answer. */
+function fetchPath(line: FetchLine | null): "stream" | "engine" | undefined {
+  if (line === null) return undefined;
+  if ("stream" in line) return "stream";
+  return "engine" in line || "progress" in line ? "engine" : undefined;
 }
 
 /** An answer's first line, read: a refusal, or the stream with that line put back. */
@@ -593,7 +607,7 @@ async function first<L>(
   stream: ReadableStream<Uint8Array>,
   is: (v: unknown) => v is L,
   slices: Slicer,
-): Promise<Refused | { rest: Framed }> {
+): Promise<Refused | { line: L | null; rest: Framed }> {
   const framed = new Framed(stream, slices);
   const line = await framed.peekLine(is);
   if (
@@ -605,7 +619,7 @@ async function first<L>(
     await framed.cancel("refused");
     return line;
   }
-  return { rest: framed };
+  return { line, rest: framed };
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

@@ -11,6 +11,7 @@ import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as SearchSql from "../src/search/search-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import { listPack } from "./fixtures/packs.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -142,7 +143,7 @@ describe("the orphan sweep", () => {
     await repository(9311, stored);
     await inRepo(9311, async (c) => {
       c.storage.transactionSync(() => {
-        PacksSql.insert(
+        listPack(
           c.sql,
           {
             key: "r9311/1-listed.pack",
@@ -153,7 +154,6 @@ describe("the orphan sweep", () => {
             cut: null,
             merged: null,
           },
-          null,
           now,
         );
         PacksSql.insertGarbage(c.sql, "r9311/2-garbage.pack", "repacked", now);

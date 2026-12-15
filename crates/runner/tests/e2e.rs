@@ -24,6 +24,8 @@ struct State {
     runs: Vec<Value>,
     /// Each dispatch's settled list, as told: (dispatch, workflows kept).
     settled: Vec<(String, Vec<String>)>,
+    /// Each failure reported: (dispatch, its workflow or none for all of it, why).
+    failed: Vec<(String, Option<String>, String)>,
     job_ids: BTreeMap<u64, String>,
     statuses: Vec<(u64, JobStatus)>,
     parts: BTreeMap<u64, Vec<(u32, Vec<u8>)>>,
@@ -166,6 +168,39 @@ fn status_of(v: &Value) -> JobStatus {
     }
 }
 
+/// Why githost refuses registration `v`, or none: ci-dispatch-ops.ts parseRegister's rules, which
+/// tests/system/ci.test.ts holds the real two to.
+fn refused(v: &Value) -> Option<String> {
+    let path = v["workflowPath"].as_str().unwrap_or_default();
+    let file = path.strip_prefix(".github/workflows/").is_some_and(|f| !f.contains('/') && (f.ends_with(".yml") || f.ends_with(".yaml")));
+    if path.len() > 255 || !(file || path == ".github/workflows") {
+        return Some("workflowPath must be .github/workflows/<file>.yml".into());
+    }
+    if v["workflowName"].as_str().is_none_or(str::is_empty) {
+        return Some("workflowName must be a name".into());
+    }
+    let jobs = v["jobs"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if jobs.is_empty() || jobs.len() > 256 {
+        return Some("jobs must be a list of 1 to 256".into());
+    }
+    let mut keys = std::collections::HashSet::new();
+    for j in jobs {
+        let key = j["key"].as_str().unwrap_or_default();
+        if key.is_empty() || key.len() > 1024 || key == "(approval)" || !keys.insert(key) {
+            return Some("each job needs its own key, 1 to 1024 characters".into());
+        }
+        if j["name"].as_str().is_none_or(str::is_empty) {
+            return Some("each job needs a name".into());
+        }
+    }
+    for n in jobs.iter().flat_map(|j| j["needs"].as_array().into_iter().flatten()) {
+        if !n.as_str().is_some_and(|n| keys.contains(n)) {
+            return Some(format!("needs {n}, which isn't another job of this run"));
+        }
+    }
+    None
+}
+
 fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
     let url = req.url().to_string();
     // The dispatch's token, as githost's dispatch claims do, names its repository and commit:
@@ -228,6 +263,11 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
                 req.respond(tiny_http::Response::from_string("null field").with_status_code(400)).ok();
                 return;
             }
+            if let Some(why) = refused(&v) {
+                let body = json!({"message": why, "type": "contract"}).to_string();
+                req.respond(tiny_http::Response::from_string(body).with_status_code(400)).ok();
+                return;
+            }
             // The dispatch, not the registration, names the repository.
             v["repo"] = json!(repo);
             let mut s = st.lock().unwrap();
@@ -275,6 +315,12 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
         ["api", "runner", "ci", "dispatches", _, "jobs", id, "log"] => {
             st.lock().unwrap().whole.insert(id.parse().unwrap(), body);
             json_resp(req, json!({"ok": true}));
+        }
+        ["api", "runner", "ci", "dispatches", dispatch, "failed"] => {
+            let v: Value = serde_json::from_slice(&body).unwrap();
+            let workflow = v.get("workflow").map(|w| w.as_str().unwrap().to_string());
+            st.lock().unwrap().failed.push((dispatch.to_string(), workflow, v["reason"].as_str().unwrap().to_string()));
+            json_resp(req, json!({"failed": 1}));
         }
         ["api", "runner", "ci", "dispatches", dispatch, "settled"] => {
             let v: Value = serde_json::from_slice(&body).unwrap();
@@ -1307,6 +1353,41 @@ jobs:
     assert_eq!(e.message, "bad thing: ***\nsecond line");
     let log = fake.log("build");
     assert!(!log.contains("s3cr3t-value"), "{log}");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// A registration githost refuses is reported with githost's reason: that workflow alone while
+/// others go on, and the dispatch too when none of it did.
+#[test]
+fn a_refused_registration_is_reported() {
+    let root = tmp("refused");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    let ns = (0..150).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
+    let job = |id: &str| format!("  {id}:\n    runs-on: x\n    strategy: {{matrix: {{n: [{ns}]}}}}\n    steps: [{{run: echo x}}]\n");
+    let wide = format!("on: push\njobs:\n{}{}", job("a"), job("b"));
+    let ok = "on: push\njobs:\n  a:\n    runs-on: x\n    steps: [{run: echo fine}]\n";
+    let (wide_path, ok_path) = (".github/workflows/wide.yml", ".github/workflows/ok.yml");
+    let sh = shared(&fake, &root.join("data"));
+    let why = "jobs must be a list of 1 to 256";
+
+    let sha = commit(&repos, "acme/wide", &[(wide_path, &wide), (ok_path, ok)]);
+    dispatch::handle(&sh, push("acme/wide", &sha, None));
+    assert_eq!(fake.conclusion("a"), "success");
+    {
+        let s = fake.state.lock().unwrap();
+        assert_eq!(s.failed.len(), 1, "{:?}", s.failed);
+        assert_eq!(s.failed[0].1.as_deref(), Some(wide_path));
+        assert!(s.failed[0].2.contains(why), "{:?}", s.failed);
+    }
+
+    let sha = commit(&repos, "acme/only", &[(wide_path, &wide)]);
+    dispatch::handle(&sh, push("acme/only", &sha, None));
+    let s = fake.state.lock().unwrap();
+    let told: Vec<Option<&str>> = s.failed[1..].iter().map(|f| f.1.as_deref()).collect();
+    assert_eq!(told, [Some(wide_path), None]);
+    assert!(s.failed[2].2.contains(why), "{:?}", s.failed);
+    drop(s);
     std::fs::remove_dir_all(&root).ok();
 }
 

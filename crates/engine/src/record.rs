@@ -109,7 +109,7 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     // Link templates for rendered status documents (`links`: blob, tree and raw, each with `{ref}`
     // and `{path}`), as the README's: without them, relative links are left as written.
     let links = ["blob", "tree", "raw"].map(|k| o.get("links").and_then(|l| l.get(k)).and_then(Value::as_str).map(str::to_string));
-    let mut r = Rec { g, commits: HashMap::new(), reaches: HashMap::new(), budget: TREE_BUDGET, entry_budget: ENTRY_BUDGET, attributed: HashMap::new(), links };
+    let mut r = Rec { g, commits: HashMap::new(), reaches: HashMap::new(), budget: TREE_BUDGET, entry_budget: ENTRY_BUDGET, attributed: HashMap::new(), shown: HashMap::new(), links };
     // Tips with their commit times; ones that don't read as commits are left out.
     let mut tips: Vec<(String, ObjectId, i64)> = Vec::new();
     for (name, id) in pairs("tips") {
@@ -229,6 +229,25 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     if o.get("summary") == Some(&Value::Bool(false)) {
         return Ok(json!({"githost": true, "places": places_memo, "built_from": head.to_string(), "issues": issues}));
     }
+    let tip_of: HashMap<&str, ObjectId> = tips.iter().map(|t| (t.0.as_str(), t.1)).collect();
+    // A project's branch and its tip, when it has one: where its files are read.
+    let branch_of = |path: &str| -> Option<(String, ObjectId)> {
+        let name = path.rsplit('/').next().unwrap_or("");
+        let b = branch_pattern.as_ref().filter(|_| !path.is_empty())?.replace("{name}", name);
+        tip_of.get(format!("refs/heads/{b}").as_str()).map(|t| (b, *t))
+    };
+    // The status documents the walks look for the makers of.
+    r.limits(TREE_BUDGET, ENTRY_BUDGET);
+    for p in places.projects.iter().filter(|p| !p.is_empty()) {
+        let branch = branch_of(p);
+        let at = branch.as_ref().map_or(head, |b| b.1);
+        if let Some(f) = r.first_file(at, p, &status_names)? {
+            let tree = r.tree_of(at)?;
+            if let Some((_, blob)) = r.entry_path(Some(tree), &f)? {
+                r.shown.insert(f, Shown { blob, on_branch: branch.is_some(), made: None });
+            }
+        }
+    }
     r.limits(WALK_TREES, WALK_ENTRIES);
     let walk = r.default_walk(head, &places)?;
     r.limits(BRANCH_TREES, BRANCH_ENTRIES);
@@ -241,7 +260,6 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
         }
         None => Value::Null,
     };
-    let tip_of: HashMap<&str, ObjectId> = tips.iter().map(|t| (t.0.as_str(), t.1)).collect();
     let mut for_you: Vec<Value> = Vec::new();
     // Every project: its files, and its work: non-merge commits attributed to it (the deepest
     // project holding a changed path), on the default branch and on any other branch.
@@ -283,8 +301,7 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
         // The root's lines date from its status document's last change, not its newest work.
         let root_last = if p.path.is_empty() { walk.status_last.map(|id| r.commit(id)).transpose()? } else { None };
         let mut at = (head, default_name.clone(), root_last.unwrap_or_else(|| last.clone()));
-        let branch_name = branch_pattern.as_ref().filter(|_| !p.path.is_empty()).map(|b| b.replace("{name}", &name));
-        let branch = match branch_name.as_ref().and_then(|b| tip_of.get(format!("refs/heads/{b}").as_str()).map(|t| (b, *t))) {
+        let branch = match branch_of(&p.path) {
             Some((bname, tip)) => {
                 let (ahead, behind, ac, bc) = r.ahead_behind(tip, head)?;
                 let own = r.own_last(tip, head)?.unwrap_or(tip);
@@ -299,10 +316,15 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
             None => Value::Null,
         };
         let (fc, fb, fl) = at;
+        // A project's status is its writer's: the commit that made it, never the project's newest
+        // work (a card moved after it isn't a word of it). Null past the walks' bounds.
+        let status_file = r.first_file(fc, &p.path, &status_names)?;
+        let made = status_file.as_ref().and_then(|f| r.shown.get(f)).and_then(|s| s.made);
+        let made = made.map(|id| r.commit(id)).transpose()?;
         let mut lines = Vec::new();
-        for names in [&status_names, &plan_names] {
-            if let Some(f) = r.first_file(fc, &p.path, names)? {
-                r.for_owner(&mut lines, fc, &f, &fb, Some(p.path.as_str()).filter(|x| !x.is_empty()), &fl)?;
+        for (file, last) in [(status_file.clone(), made.as_ref().unwrap_or(&fl)), (r.first_file(fc, &p.path, &plan_names)?, &fl)] {
+            if let Some(f) = file {
+                r.for_owner(&mut lines, fc, &f, &fb, Some(p.path.as_str()).filter(|x| !x.is_empty()), last)?;
             }
         }
         for l in &lines {
@@ -316,9 +338,9 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
             None => None,
         };
         // Its status document, for its page (the root's is `status`), from where its status is fresh.
-        let document = match r.first_file(fc, &p.path, &status_names)? {
+        let document = match status_file {
             Some(f) if !p.path.is_empty() => {
-                let d = r.document(fc, &f, PROJECT_STATUS_BYTES.min(docs_left), fl.clone(), &fb)?;
+                let d = r.document(fc, &f, PROJECT_STATUS_BYTES.min(docs_left), made.unwrap_or(Value::Null), &fb)?;
                 docs_left -= d["markdown"].as_str().map_or(0, str::len).min(docs_left);
                 d
             }
@@ -538,8 +560,18 @@ struct Rec<'a> {
     /// The deepest project each attributed commit counts toward (`Places::hit`), as the walks find
     /// them: activity rows read their `project` here before diffing again.
     attributed: HashMap<ObjectId, String>,
+    /// Each project's status document, by path: who made the version its page shows.
+    shown: HashMap<String, Shown>,
     /// Link templates for rendered documents: blob, tree, raw.
     links: [Option<String>; 3],
+}
+
+/// A project's status document as its page shows it, and the commit that made that version.
+struct Shown {
+    blob: ObjectId,
+    /// Read from the project's branch: the default branch's walk may never meet its commit.
+    on_branch: bool,
+    made: Option<ObjectId>,
 }
 
 /// What a base reaches (`Rec::reach`): its commits in the order reached, each with its parents.
@@ -861,6 +893,7 @@ impl Rec<'_> {
                     None => None,
                 };
                 let changed = self.diff(tree, parent_tree)?;
+                self.note_made(id, &changed, tree, parent_tree)?;
                 let hit = places.hit(&changed);
                 self.attributed.insert(id, places.holding(&hit));
                 for i in hit {
@@ -917,7 +950,8 @@ impl Rec<'_> {
             if parents.len() > 1 {
                 continue;
             }
-            let done = (out.status_last.is_some() || places.status.is_none()) && note_commits >= NOTE_COMMITS && projects.iter().all(|p| p.hits.len() >= PROJECT_COMMITS);
+            let done = self.shown.values().all(|s| s.made.is_some() || s.on_branch)
+                && (out.status_last.is_some() || places.status.is_none()) && note_commits >= NOTE_COMMITS && projects.iter().all(|p| p.hits.len() >= PROJECT_COMMITS);
             if done || self.budget == 0 {
                 break;
             }
@@ -936,6 +970,7 @@ impl Rec<'_> {
                 out.status_last = Some(id);
             }
             let changed = self.diff(tree, parent_tree)?;
+            self.note_made(id, &changed, tree, parent_tree)?;
             let hit = places.hit(&changed);
             self.attributed.insert(id, places.holding(&hit));
             for i in hit {
@@ -957,6 +992,38 @@ impl Rec<'_> {
         }
         out.projects = projects;
         Ok(out)
+    }
+
+    /// Note `id` as the maker of each status document whose shown version it wrote, unless a newer
+    /// commit already is. A diff cut at DIFF_FILES may have left one out, so those are looked up.
+    fn note_made(&mut self, id: ObjectId, changed: &[Changed], tree: Option<ObjectId>, parent: Option<ObjectId>) -> Res<()> {
+        for (path, new, _) in changed {
+            if let Some(s) = self.shown.get_mut(path)
+                && s.made.is_none()
+                && *new == Some(s.blob)
+            {
+                s.made = Some(id);
+            }
+        }
+        if changed.len() < DIFF_FILES {
+            return Ok(());
+        }
+        let left: Vec<(String, ObjectId)> = self.shown.iter().filter(|(_, s)| s.made.is_none()).map(|(p, s)| (p.clone(), s.blob)).collect();
+        for (path, blob) in left {
+            let now = self.entry_path(tree, &path)?.map(|e| e.1);
+            let before = self.entry_path(parent, &path)?.map(|e| e.1);
+            // A spent budget reads as absent on either side: leave it unknown.
+            if self.budget == 0 || self.entry_budget == 0 {
+                break;
+            }
+            if now == Some(blob)
+                && before != now
+                && let Some(s) = self.shown.get_mut(&path)
+            {
+                s.made = Some(id);
+            }
+        }
+        Ok(())
     }
 
     /// Whether no file named in `markers` came or went between a commit and the tree `now`: a
@@ -1309,6 +1376,33 @@ mod tests {
         assert_eq!((v["for_you"][0]["project"].clone(), v["for_you"][1]["project"].clone()), (Value::Null, json!("projects/web")));
     }
 
+    #[test]
+    fn a_projects_status_is_its_writers_whatever_moved_after_it() {
+        let r = Repo::new("record-status-writer");
+        // The status comes in with more files than a diff lists, sorting after all of them.
+        for i in 0..DIFF_FILES + 5 {
+            r.write(&format!("a/{i}.txt"), "x\n");
+        }
+        r.write("projects/web/STATUS.md", "# Web\n\nPages.\n");
+        r.write("projects/api/issues/a.md", "---\nstate: todo\n---\n# A\n");
+        r.commit("projects/api/STATUS.md", "# API\n\nRoutes.\n\n## For you\n\n- Pick one.\n", "statuses");
+        r.commit("projects/api/issues/a.md", "---\nstate: done\n---\n# A\n", "move a card");
+        let made = |v: &Value, p: &str| project(v, p)["status"]["last"]["subject"].clone();
+        let v = run(&r, "refs/heads/main", &[]);
+        assert_eq!((made(&v, "projects/api"), made(&v, "projects/web")), (json!("statuses"), json!("statuses")));
+        assert_eq!(project(&v, "projects/api")["last"]["subject"], "move a card", "the project's newest work is still that");
+        assert_eq!(v["for_you"][0]["last"]["subject"], "statuses", "an ask dates from the status that makes it");
+        r.commit("projects/api/STATUS.md", "# API\n\nRoutes done.\n", "routes done");
+        assert_eq!(made(&run(&r, "refs/heads/main", &[]), "projects/api"), "routes done");
+        // On the project's branch: its own status, not the branch's newest commit.
+        r.git(&["checkout", "-q", "-b", "project/web"]);
+        r.commit("projects/web/notes.md", "# Notes\n", "notes");
+        assert_eq!(made(&run(&r, "refs/heads/main", &[]), "projects/web"), "statuses", "written before the branch");
+        r.commit("projects/web/STATUS.md", "# Web\n\nShipped.\n", "shipped");
+        r.commit("projects/web/notes.md", "# Notes\n\nMore.\n", "more notes");
+        assert_eq!(made(&run(&r, "refs/heads/main", &[]), "projects/web"), "shipped");
+    }
+
     fn project(v: &Value, path: &str) -> Value {
         v["projects"].as_array().unwrap().iter().find(|p| p["path"] == path).unwrap_or_else(|| panic!("no project {path:?}: {}", v["projects"])).clone()
     }
@@ -1437,7 +1531,7 @@ mod tests {
         r.commit("STATUS.md", "# root\n", "many");
         let g = open(&r);
         let head = g.head_id().unwrap().detach();
-        let mut rec = Rec { g: &g, commits: HashMap::new(), reaches: HashMap::new(), budget: 0, entry_budget: 0, attributed: HashMap::new(), links: [None, None, None] };
+        let mut rec = Rec { g: &g, commits: HashMap::new(), reaches: HashMap::new(), budget: 0, entry_budget: 0, attributed: HashMap::new(), shown: HashMap::new(), links: [None, None, None] };
         let markers = vec!["STATUS.md".to_string()];
         let none = (Vec::new(), Vec::new());
         rec.limits(1_000, 1_000);
@@ -1581,7 +1675,7 @@ mod tests {
             base = commit_at(&r, &format!("e{i}"), &format!("base {i}"), &format!("1999-0{}-01T00:00:00Z", i.min(9)));
         }
         let g = open(&r);
-        let mut rec = Rec { g: &g, commits: HashMap::new(), reaches: HashMap::new(), budget: TREE_BUDGET, entry_budget: ENTRY_BUDGET, attributed: HashMap::new(), links: [None, None, None] };
+        let mut rec = Rec { g: &g, commits: HashMap::new(), reaches: HashMap::new(), budget: TREE_BUDGET, entry_budget: ENTRY_BUDGET, attributed: HashMap::new(), shown: HashMap::new(), links: [None, None, None] };
         assert_eq!(rec.ahead_behind(tip, base).unwrap(), (1, 8, false, false), "one commit ahead, eight behind");
         assert_eq!(rec.own_last(tip, base).unwrap(), Some(tip));
         // The other way round: the branch's clock behind.

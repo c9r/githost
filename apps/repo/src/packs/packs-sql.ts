@@ -47,12 +47,27 @@ interface PackVal {
   readonly merged: readonly string[] | null;
 }
 
+/**
+ * What's known of the objects a new pack shares with the listed ones. `counted`: `duplicates` of them
+ * are in the packs `against`, so it says nothing of a pack not named there. `uncounted`: nobody
+ * looked. A full clone streams packs recorded with no duplicates back to back, and git refuses a
+ * stream holding an object twice, so 0 is only ever recorded on a count.
+ */
+type Overlap =
+  | {
+      readonly kind: "counted";
+      readonly duplicates: number;
+      readonly against: readonly string[];
+    }
+  | { readonly kind: "uncounted" };
+
+const UNCOUNTED: Overlap = { kind: "uncounted" };
+
 /** A pack to record. */
 interface PackDef {
   readonly key: string;
   readonly objects: number;
   readonly bytes: number;
-  readonly duplicates: number;
   /** Who stored it: the pusher's login, or repo's own work. */
   readonly agent: string;
   readonly cut: PackCut | null;
@@ -70,7 +85,7 @@ interface ReceiveVal {
   readonly startedAt: number;
   /** The bytes a push reserved before its size was known; absent or null: sized otherwise. */
   readonly reserved?: number | null;
-  /** The packs listed when it opened (a push's, an import's): insertPack's `known` at its commit. */
+  /** The packs listed when it opened (a push's, an import's): what its count was made against (Overlap). */
   readonly listed?: readonly string[] | undefined;
 }
 
@@ -122,34 +137,32 @@ function selectPacks(sql: SqlStorage): PackVal[] {
 }
 
 /**
- * Record a pack a push stored. `known`: the packs listed when its receive opened (ReceiveVal's
- * `listed`, the gateway's state.packs), not only those its check used. A pack recorded since,
- * other than a repack whose inputs were all checked, may share objects with this one, so it's
- * counted as having duplicates (the gateway's insertPack). A cut is kept only for a pack with none.
+ * Record a stored pack. A count is good only against the packs it was made with: for a push, those
+ * listed when its receive opened (ReceiveVal's `listed`, the gateway's state.packs), not only
+ * those its check used. A listed pack it doesn't name, other than a repack whose inputs it all names,
+ * may share objects with this one, so this one is marked as having duplicates; an uncounted pack is,
+ * beside any other at all. A cut is kept only for a pack with none. A caller follows with
+ * JobsOps.noteInsert, which schedules what clears the mark.
  */
 function insertPack(
   sql: SqlStorage,
   pack: PackDef,
-  known: readonly string[] | null,
+  overlap: Overlap,
   now: number,
 ): void {
-  let duplicates = pack.duplicates;
-  if (known !== null) {
-    const seen = new Set(known);
-    const others = sql
-      .exec<{ key: string; merged: string | null }>(
-        "SELECT key, merged FROM packs",
-      )
-      .toArray();
-    if (
-      others.some(
-        (p) =>
-          !seen.has(p.key) &&
-          (p.merged === null || !split(p.merged).every((k) => seen.has(k))),
-      )
+  const seen = new Set(overlap.kind === "counted" ? overlap.against : []);
+  const others = sql
+    .exec<{ key: string; merged: string | null }>(
+      "SELECT key, merged FROM packs",
     )
-      duplicates = Math.max(duplicates, 1);
-  }
+    .toArray();
+  const unseen = others.some(
+    (p) =>
+      !seen.has(p.key) &&
+      (p.merged === null || !split(p.merged).every((k) => seen.has(k))),
+  );
+  const counted = overlap.kind === "counted" ? overlap.duplicates : 0;
+  const duplicates = unseen ? Math.max(counted, 1) : counted;
   const cut = duplicates === 0 ? pack.cut : null;
   sql.exec(
     "INSERT INTO packs (key, objects, bytes, duplicates, agent, at, bottom, heads, merged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -769,17 +782,41 @@ function selectUnsettled(sql: SqlStorage, frozen: number): boolean {
 /** An object id, in SQL: 40 lowercase hex digits (a branch name in a root column isn't one). */
 const IS_OID = "length(oid) = 40 AND oid NOT GLOB '*[^0-9a-f]*'";
 
-/**
- * The roots a job starts with, into pack_job_roots, replacing the last job's: each of `queries` (a
- * SELECT of `oid`, from the aspect that owns it) inside one INSERT, so no list of them is held here
- * however many there are. → how many, without repeats.
- */
-function fillJobRoots(sql: SqlStorage, queries: readonly string[]): number {
+/** The last job's roots gone: the next job's are copied in from empty (copyRootsPage). */
+function clearJobRoots(sql: SqlStorage): void {
   sql.exec("DELETE FROM pack_job_roots");
-  for (const q of queries)
-    sql.exec(
-      `INSERT OR IGNORE INTO pack_job_roots (oid) SELECT oid FROM (${q}) WHERE ${IS_OID}`,
-    );
+}
+
+/**
+ * One page of a job's roots into pack_job_roots: at most `limit` rows of `query` (a SELECT of `oid`
+ * and its rowid `k`, from the aspect that owns it) after `after`, inside SQL, so no list of them is
+ * held here. → the last row's `k`, where the next page starts, or undefined past the last.
+ */
+function copyRootsPage(
+  sql: SqlStorage,
+  query: string,
+  after: number,
+  limit: number,
+): number | undefined {
+  const [row] = sql
+    .exec<{ k: number | null }>(
+      `SELECT MAX(k) AS k FROM (SELECT k FROM (${query}) WHERE k > ? ORDER BY k LIMIT ?)`,
+      after,
+      limit,
+    )
+    .toArray();
+  const last = row?.k ?? undefined;
+  if (last === undefined) return undefined;
+  sql.exec(
+    `INSERT OR IGNORE INTO pack_job_roots (oid) SELECT oid FROM (${query}) WHERE k > ? AND k <= ? AND ${IS_OID}`,
+    after,
+    last,
+  );
+  return last;
+}
+
+/** How many roots the job has, without repeats. */
+function countJobRoots(sql: SqlStorage): number {
   const [row] = sql
     .exec<{ n: number }>("SELECT COUNT(*) AS n FROM pack_job_roots")
     .toArray();
@@ -1001,6 +1038,7 @@ export type {
   PackJobVal as JobVal,
   PackCut as Cut,
   PackDef as Def,
+  Overlap,
   PackVal as Val,
   ReceiveVal as Receive,
 };
@@ -1019,6 +1057,7 @@ export {
   selectCacheEpoch,
   packsMigrations as migrations,
   selectPacks as select,
+  UNCOUNTED,
   insertPack as insert,
   insertGarbage,
   insertReceive,
@@ -1053,7 +1092,9 @@ export {
   selectLive,
   replaceLive,
   selectUnsettled,
-  fillJobRoots,
+  clearJobRoots,
+  copyRootsPage,
+  countJobRoots,
   selectRootMoved,
   selectRootsPage,
   replaceInPlace,

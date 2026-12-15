@@ -1742,6 +1742,68 @@ describe("lists", () => {
     });
   });
 
+  it("shows a token or grant that leaves a public repository out at least what a visitor sees on an owner's page, and its own list only what it names", async () => {
+    const token = (repos: readonly number[]): Principal => ({
+      ...principal("person"),
+      token: {
+        id: "t-narrow",
+        scopes: { metadata: "read" },
+        repos,
+        refs: null,
+        paths: null,
+        expiresAt: null,
+        agentsOrg: null,
+      },
+    });
+    const listed = async (sub: Principal, query: string): Promise<Listed> => {
+      const answer: unknown = await (await listSealed(sub, query)).json();
+      if (!isListed(answer)) throw new Error("not a list");
+      return answer;
+    };
+    const page = "ownerId=" + String(A.person) + "&limit=100";
+    const visitor = await list({ kind: "anonymous" }, page);
+    expect(names(visitor)).toEqual(["alpha", "kiosk"]);
+    // Bravo is private and named: its own role. The rest are the visitor's entries, no role on them.
+    const owners = await listed(token([601]), page);
+    expect(names(owners)).toEqual(["alpha", "Bravo", "kiosk"]);
+    expect(owners.repos.filter((r) => r["name"] !== "Bravo")).toEqual(
+      visitor.repos,
+    );
+    expect(owners.repos[1]).toMatchObject({ name: "Bravo", role: "admin" });
+    // A private one it doesn't name stays out, and its own list is only what it names.
+    expect(names(await listed(token([602]), page))).toEqual(["alpha", "kiosk"]);
+    expect(names(await listed(token([602]), "limit=100"))).toEqual(["alpha"]);
+    // Paged one at a time, the same list.
+    const seen: unknown[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 4; i++) {
+      const one: Listed = await listed(
+        token([601]),
+        "ownerId=" +
+          String(A.person) +
+          "&limit=1" +
+          (cursor === null ? "" : "&cursor=" + encodeURIComponent(cursor)),
+      );
+      seen.push(...names(one));
+      cursor = one.next;
+      if (cursor === null) break;
+    }
+    expect(seen).toEqual(["alpha", "Bravo", "kiosk"]);
+
+    const t = tenantName("person");
+    await deliver(t, { kind: "account", id: A.agent }, [
+      grantEvent(3, A.agent, 4, { ...AGENT_GRANT, repos: [603] }),
+    ]);
+    expect((await listed(principal("agent", 4), page)).repos).toEqual(
+      visitor.repos,
+    );
+    // An expired grant reaches nothing, as before.
+    await deliver(t, { kind: "account", id: A.agent }, [
+      grantEvent(4, A.agent, 5, { ...AGENT_GRANT, expiresAt: 1 }),
+    ]);
+    expect((await listed(principal("agent", 5), page)).repos).toEqual([]);
+  });
+
   it("answers an org's base role with its entity, and null for a person's", async () => {
     expect(await ok(tenantName("org"), "GET", "/", as("person"))).toMatchObject(
       { kind: "Organization", base: "read" },
@@ -4298,6 +4360,65 @@ describe("the feed and reviews, as a reader sees them", () => {
         "person",
       ),
     ).toEqual([1]);
+  });
+
+  it("reads one public repository's reviews and events as a visitor where the token leaves it out, and neither while it's private", async () => {
+    const t = await fill();
+    const narrow = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...principal("member"),
+        token: {
+          id: "t-narrow",
+          scopes: { metadata: "read" },
+          repos: [999],
+          refs: null,
+          paths: null,
+          expiresAt: null,
+          agentsOrg: null,
+        },
+      },
+    });
+    const read = async (path: string): Promise<unknown> => {
+      const res = await env.TenantDomain.getByName(t).fetch(
+        "https://tenant.local" + path,
+        { headers: { Authorization: "Bearer " + narrow } },
+      );
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    const visitor: Caller = {
+      kind: "service",
+      iss: "repo",
+      purpose: "reads",
+      for: null,
+    };
+    const reviews =
+      "/feed/pull?kind=reviews&state=all&repoId=" + String(REPOS.orgRepo);
+    const events = "/feed/pull?kind=events&repoId=" + String(REPOS.orgRepo);
+    expect(reviewsOf(await read(reviews)).reviews).toEqual([]);
+    expect(eventsOf(await read(events)).events).toEqual([]);
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_i: unknown, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE repos SET visibility = 'public' WHERE repo_id = ?",
+          REPOS.orgRepo,
+        );
+      },
+    );
+    const seen = reviewsOf(await read(reviews)).reviews;
+    expect(seen.map((r) => r.number)).toEqual([3, 2, 1]);
+    expect(seen).toEqual(
+      reviewsOf(await ok(t, "GET", reviews, visitor)).reviews,
+    );
+    const told = eventsOf(await read(events)).events;
+    expect(told.length).toBeGreaterThan(0);
+    expect(told).toEqual(eventsOf(await ok(t, "GET", events, visitor)).events);
+    // The reader's own lists stay what its token names.
+    expect(reviewsOf(await read("/reviews?state=all")).reviews).toEqual([]);
+    expect(eventsOf(await read("/feed/events")).events).toEqual([]);
   });
 
   it("narrows reviews by a search's qualifiers, and counts what the reader sees on a first page", async () => {

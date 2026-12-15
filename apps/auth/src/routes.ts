@@ -898,6 +898,7 @@ interface AuthPublic {
   /** The public path; `:name` is a segment parameter. */
   readonly path: string;
   readonly shed: AuthShed;
+  /** The most one request makes: its shedding's one limiter call, and the calls its summary counts. */
   readonly subrequests: number;
   readonly redirects: readonly string[];
   readonly summary: string;
@@ -908,7 +909,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "POST",
     path: "/signin/:provider",
     shed: "address",
-    subrequests: 2,
+    subrequests: 3,
     redirects: ["/signin", "/settings/sign-in", "/join/claim", "/join/link"],
     summary:
       "Start a sign-in (github, google, oidc; web's sign-in page posts here with `next`), a link (`intent=link`, from /settings/sign-in, signed in: the session at its account, 1), a claim (`intent=claim` with `code`, from /join/claim: a sealed claim cookie lets someone new past the join policy, and the browser comes back to /join/claim), or a sign-in link's (`intent=account`, from /join/link, with its cookie): OIDC discovery when not cached (1), the flow state sealed in a cookie, and the browser to the provider, or to /signin?error=<code>. A browser signed in already (the session, 1, only when it has a cookie) goes to /signin, unless it's linking; one that started at another address of the instance goes to /signin?error=host at the public one. A provider that's off answers 404.",
@@ -917,7 +918,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "GET",
     path: "/signin/:provider/callback",
     shed: "address",
-    subrequests: 7,
+    subrequests: 8,
     redirects: [
       "/signin",
       "/join",
@@ -932,7 +933,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "POST",
     path: "/signin/join",
     shed: "address",
-    subrequests: 7,
+    subrequests: 8,
     redirects: ["/join", "/join/refused", "/signin"],
     summary:
       "web's join page posts the chosen login with the pending-join cookie: a signed-in browser (the session, 1, only when it has a cookie) goes to /signin; else the admission again (signin, 1), the directory claim (D1), the identity and invite (one signin batch), the account's POST /, the session. Sets the session cookie and redirects to `next`, or back to /join?error=<code>. A join that stopped after the identity is finished by the next attempt; one that stopped after the claim is taken over by the same identity's next join (takeJoinClaim, 1).",
@@ -941,7 +942,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "GET",
     path: "/signin/link",
     shed: "address",
-    subrequests: 2,
+    subrequests: 3,
     redirects: ["/join/link"],
     summary:
       "An administrator's one-time sign-in link (`?code=`): the link checked in signin (1) and its person named from the directory (1); the code's hash sealed into a 30-minute cookie, and the browser on to /join/link?for=<login>, or /join/link?error=link.",
@@ -950,7 +951,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "POST",
     path: "/signin/claim",
     shed: "credential",
-    subrequests: 3,
+    subrequests: 4,
     redirects: ["/join/claim", "/settings/instance/sign-in"],
     summary:
       "The first administrator's claim, from web's claim page, signed in, with the claim code typed (`code`) or proven at the start (`intent=claim`'s sealed cookie): the session at its account (1), the claim in signin's settings (1), the account's PUT /site-admin (1). Redirects to /settings/instance/sign-in?claimed=1, or back to /join/claim?error=<code>. The same person's claim again finishes one that stopped.",
@@ -959,7 +960,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "POST",
     path: "/signin/out",
     shed: "credential",
-    subrequests: 1,
+    subrequests: 2,
     redirects: [],
     summary:
       "Sign out: the session's account ends it (DELETE /sessions/current), the cookie is cleared, and the browser goes to `next` or /.",
@@ -968,7 +969,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "GET",
     path: "/oauth/authorize",
     shed: "address",
-    subrequests: 1,
+    subrequests: 2,
     redirects: ["/connect"],
     summary:
       "An OAuth client's authorization request: its metadata document, fetched once (public addresses only, 16 KiB, cached per isolate); then web's consent page, /connect?req=<sealed request>. A client or redirect it can't trust goes to /connect?error=invalid_client or invalid_request; any later error goes back on the client's redirect.",
@@ -977,7 +978,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "POST",
     path: "/oauth/token",
     shed: "credential",
-    subrequests: 1,
+    subrequests: 2,
     redirects: [],
     summary:
       "A code or refresh token to an access token, JSON: the account its tail names (/connector/token).",
@@ -986,7 +987,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "GET",
     path: "/.well-known/oauth-authorization-server",
     shed: "address",
-    subrequests: 0,
+    subrequests: 1,
     redirects: [],
     summary:
       "The authorization server's metadata. The protected resources' metadata is mcp's and api's, on their hosts.",
@@ -995,7 +996,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "POST",
     path: "/billing/webhook",
     shed: "address",
-    subrequests: 1,
+    subrequests: 2,
     redirects: [],
     summary:
       "Stripe's events, signature checked before anything else (404 without Stripe configured): the account by the id githost put in the event's metadata, then its POST /billing/stripe (1), which checks the customer it recorded.",

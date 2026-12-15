@@ -4,8 +4,10 @@
 // it reaches every repository and holds administration: write, since a new repository is outside any
 // list it names.
 
+import { isAgentId } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import type { Token as ClaimsToken } from "@githost/lib/claims";
+import type * as Usage from "../tenant/usage/usage.ts";
 
 /** 403 unless `token` (the seal's limits; null for a full credential) may create a repository. */
 function requireCreateRepository(token: ClaimsToken | null): void {
@@ -22,19 +24,53 @@ function requireCreateRepository(token: ClaimsToken | null): void {
   });
 }
 
-/**
- * Who the owner's Tenant checks as the creator under `ownerId`: no one when the caller creates
- * under its own account, or an owned agent under its owner's (main's rule: an owned agent owns no
- * repositories and creates in its owner's account, users-and-agents-2026-12-13); otherwise the
- * caller, whom the Tenant lets in only where it may (an org's owner).
- */
-function creatorUnder(
-  caller: { readonly id: number; readonly owner: number | null },
-  ownerId: number,
-): number | undefined {
-  return caller.id === ownerId || caller.owner === ownerId
-    ? undefined
-    : caller.id;
+/** Who makes a repository: what the owner's Tenant checks as it reserves the slot, and who holds it after. */
+interface Making {
+  /** Whom the Tenant lets in only where it may create (an org's owner); undefined: no one to check. */
+  readonly creator: number | undefined;
+  /** An owned agent creating under its owner, whose grant and chain the Tenant checks. */
+  readonly agent: Usage.MakingAgent | undefined;
+  /** The agents the new repository's Tenant makes its admins as it lists it: the maker, then its chain's. */
+  readonly makers: readonly number[];
 }
 
-export { creatorUnder, requireCreateRepository };
+/** An acceptance administrator's create, or an owner's own: nothing to check, no one to add. */
+const OWN_MAKING: Making = {
+  creator: undefined,
+  agent: undefined,
+  makers: [],
+};
+
+/**
+ * How `caller` makes a repository under `ownerId`. Under its own account, nothing is checked and no
+ * one added: ownership is the role. An owned agent owns no repositories and creates in its owner's
+ * account (main's rule), where ownership gives an agent nothing, so it's made the repository's
+ * admin. So is each agent of its chain: an agent's role is the lowest over its chain, so without
+ * them an agent started by an agent couldn't read what it made, and each could have made it itself.
+ * Anyone else is the Tenant's to let in.
+ */
+function makingUnder(
+  caller: {
+    readonly id: number;
+    readonly owner: number | null;
+    readonly chain: readonly number[];
+    readonly grantVersion: number | null;
+  },
+  ownerId: number,
+): Making {
+  if (caller.id === ownerId) return OWN_MAKING;
+  if (caller.owner === ownerId)
+    return {
+      creator: undefined,
+      agent: {
+        id: caller.id,
+        grantVersion: caller.grantVersion,
+        chain: caller.chain,
+      },
+      makers: [caller.id, ...caller.chain.filter(isAgentId)],
+    };
+  return { creator: caller.id, agent: undefined, makers: [] };
+}
+
+export type { Making };
+export { OWN_MAKING, makingUnder, requireCreateRepository };

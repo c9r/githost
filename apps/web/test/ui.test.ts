@@ -103,15 +103,20 @@ function findChrome() {
 const SUBREQUESTS_NOTIFICATIONS = "6";
 
 // Pages as ada sees them, signed in; "signed out" pages as a stranger does (/signin's form is
-// only shown signed out: signed in, it says who you are).
+// only shown signed out: signed in, it says who you are); "joining" ones as someone new does,
+// signed out with auth's join cookie, between the provider's answer and their username.
 const PAGES: readonly (readonly [
   path: string,
   heading: string,
-  who?: "signed out",
+  who?: "signed out" | "joining",
 ])[] = [
   ["/signin", "Sign in", "signed out"],
   ["/signin", "already signed in"],
-  ["/join?provider=github&login=grace&as=grace%40example.com", "Welcome to"],
+  [
+    "/join?provider=github&login=grace&as=grace%40example.com",
+    "Welcome to",
+    "joining",
+  ],
   ["/join/claim?code=not-the-code", "Claim this instance"],
   ["/join/link?for=grace", "Sign in as grace"],
   ["/connect?req=r1", "Connect"],
@@ -247,6 +252,17 @@ const PAGES: readonly (readonly [
   ["/docs/search?q=zzqqxx", "Search the docs"],
   ["/docs/API.md", "No docs page at this address"],
 ];
+
+/** The Cookie header each kind of visitor sends. /join reads only that the join cookie is there. */
+const cookiesOf = (who: (typeof PAGES)[number][2]): Record<string, string> =>
+  who === "signed out"
+    ? {}
+    : {
+        cookie:
+          who === "joining"
+            ? "githost_join=pending"
+            : `githost_session=${SESSION}`,
+      };
 
 const chromePath = findChrome();
 let server: Miniflare | undefined;
@@ -725,6 +741,14 @@ void describe("server rendering", () => {
     assert.equal(res.status, 200);
     // The address's page-view limit (AnonLimiter) and auth's sign-in info.
     assert.equal(res.headers.get("x-githost-web-subrequests"), "2");
+  });
+
+  void test("with no provider's answer waiting, /join starts at sign-in", async () => {
+    const res = await fetch(`${base}/join?provider=github&login=grace`, {
+      redirect: "manual",
+    });
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get("location"), "/signin");
   });
 
   void test("a bad token is refused, a good one sets an HttpOnly session cookie", async () => {
@@ -1418,13 +1442,27 @@ void describe("server rendering", () => {
     assert.equal((await get("/acceptance/atlas/actions/runs/99")).status, 404);
   });
 
-  void test("a repository's search says what isn't searchable yet", async () => {
-    const page = await (
-      await fetch(`${base}/acceptance/atlas/search?q=parse&type=commits`, {
-        headers: { cookie: `githost_session=${SESSION}` },
-      })
-    ).text();
-    assert.match(page, /Searching commits isn(?:'|&#39;)t available yet/);
+  void test("a repository's Commits search shows the commits that match, and says why a query can't be read", async () => {
+    const search = async (q: string) => {
+      const res = await fetch(
+        `${base}/acceptance/atlas/search?${new URLSearchParams({ q, type: "commits" })}`,
+        { headers: { cookie: `githost_session=${SESSION}` } },
+      );
+      assert.equal(res.status, 200, q);
+      return res.text();
+    };
+    const page = await search("parse");
+    // The commit's subject, linked to it, and who committed it.
+    assert.match(
+      page,
+      /href="\/acceptance\/atlas\/commit\/[0-9a-f]{40}"[^>]*>Add parse\(\)<\/a>/,
+    );
+    assert.match(page, /Ada Lovelace committed/);
+    assert.doesNotMatch(await search("zzqqxx"), /Add parse\(\)/);
+    assert.match(
+      await search("merge:maybe"),
+      /can(?:'|&#39;)t read merge:maybe as a commit search qualifier/,
+    );
   });
 
   void test("a repository's Code search shows its index's matches, and says why a query can't be read", async () => {
@@ -2687,7 +2725,7 @@ void describe("server rendering", () => {
     assert.equal(filed.status, 303);
     assert.match(
       filed.headers.get("location")!,
-      /^\/acceptance\/atlas\/issues\/issues\/csv\/trailing-commas\.md\?done=Opened\+issues%2Fcsv%2Ftrailing-commas\.md\./,
+      /^\/acceptance\/atlas\/issues\/issues\/csv\/trailing-commas\.md\?done=Opened\+%E2%80%9CTrailing\+commas%E2%80%9D\.$/,
     );
     // A post without ?kind=file still opens a database issue.
     const posted = await fetch(`${base}/acceptance/atlas/issues/new`, {
@@ -4662,8 +4700,7 @@ void describe("axe in jsdom (structure, names, ARIA; no layout, so contrast is c
       // A page web doesn't serve yet: its area isn't ported (src/lib/pending-pages.ts).
       if ((await pendingAt(path)) !== undefined) continue;
       const res = await fetch(base + path, {
-        headers:
-          who === "signed out" ? {} : { cookie: `githost_session=${SESSION}` },
+        headers: cookiesOf(who),
       });
       const html = await res.text();
       const dom = new JSDOM(html, {
@@ -4754,11 +4791,30 @@ void describe("in a browser", () => {
           viewport: { width, height: width < 600 ? 844 : 900 },
         });
         const signedOutPage = await out.newPage();
+        const joining = await browser.newContext({
+          colorScheme: scheme,
+          viewport: { width, height: width < 600 ? 844 : 900 },
+        });
+        await joining.addCookies([
+          {
+            name: "githost_join",
+            value: "pending",
+            domain: new URL(base).hostname,
+            path: "/",
+            httpOnly: true,
+          },
+        ]);
+        const joiningPage = await joining.newPage();
         const failures: string[] = [];
         for (const [path, heading, who] of PAGES) {
           // A page web doesn't serve yet: its area isn't ported (src/lib/pending-pages.ts).
           if ((await pendingAt(path)) !== undefined) continue;
-          const page = who === "signed out" ? signedOutPage : signedInPage;
+          const page =
+            who === "signed out"
+              ? signedOutPage
+              : who === "joining"
+                ? joiningPage
+                : signedInPage;
           // "load", not "networkidle": the activity island long-polls, so the network is never idle.
           await page.goto(base + path, { waitUntil: "load" });
           const h1 = (await page.locator("h1").first().innerText()).trim();
@@ -4818,6 +4874,7 @@ void describe("in a browser", () => {
         }
         await ctx.close();
         await out.close();
+        await joining.close();
         assert.deepEqual(failures, [], `\n${failures.join("\n")}`);
       });
     }

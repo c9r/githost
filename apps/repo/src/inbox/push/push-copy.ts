@@ -95,6 +95,12 @@ function phraseOf(c: Inbox.Change, reason: string): string | undefined {
       return EDITED[c.field];
     case "state":
       return c.to === "open" ? "reopened" : c.to;
+    case "draft":
+      return c.on ? "back to draft" : "ready for review";
+    case "reviewed":
+      return c.verdict === "commented"
+        ? "reviewed"
+        : c.verdict.replace(/_/g, " ");
     case "asked":
       if (c.on && reason === "decision") return undefined;
       return c.on ? "decision asked of you" : "no longer asked of you";

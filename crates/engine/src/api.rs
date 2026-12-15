@@ -783,6 +783,9 @@ fn store_pack(cfg: &Cfg, repo: &str, o: &Value, tips: &[ObjectId], common: &[Obj
     let bytes = std::fs::metadata(&path)?.len();
     super::upload(cfg, key, &path)?;
     let indexed = super::index_into(cfg, repo, &mut std::io::BufReader::new(std::fs::File::open(&path)?))?;
+    if let Some(i) = &indexed.index_path {
+        super::ranged::store_index(cfg, key, i);
+    }
     super::record(cfg, repo, key, &indexed)?;
     Ok(json!({"key": key, "objects": indexed.index.num_objects, "bytes": bytes}))
 }
@@ -1092,7 +1095,7 @@ mod tests {
 /// to move. Body: `{packs, spec?, commands: [[ref, old, new]], head?: [ref, tip]}`, where `spec` is
 /// the `x-githost-hooks` value and `head` the default branch (what a new branch is compared
 /// against, and whose `.githost/` change registers hooks). Answers `pushhooks::Answer`.
-fn push_hooks(g: &gix::Repository, o: &Value) -> Res<Out> {
+pub fn push_hooks(g: &gix::Repository, o: &Value) -> Res<Out> {
     let commands: Vec<(String, String, String)> = serde_json::from_value(o.get("commands").cloned().unwrap_or(Value::Null))?;
     Ok(match hooks_answer(&g.objects, o, &commands) {
         Ok(a) => Out::Json(200, serde_json::to_value(&a)?),
