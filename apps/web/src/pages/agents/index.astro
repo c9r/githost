@@ -65,7 +65,8 @@ function lastAct(e: GitEvent): string {
   }
 }
 // The owner's agents by name, then the other owners' agents granted its repositories.
-const agents = [...(index.agents?.rows ?? []), ...index.others];
+// Revoked last, the rest in that order (a stable sort).
+const agents = [...(index.agents?.rows ?? []), ...index.others].sort((a, b) => Number(a.revoked === true) - Number(b.revoked === true));
 const humans = [...(index.users?.rows ?? [])];
 // Whose an agent is, where the row says so: another owner's, or the org it acted for.
 const forOf = (name: string): string | undefined => index.ownerOf.get(name) ?? owners.get(name);
