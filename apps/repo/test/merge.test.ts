@@ -163,6 +163,51 @@ describe("merge: the gate", () => {
     expect(met.blockers).toEqual([]);
   });
 
+  it("blocks on a failing or missing required check, which a listed bypasser can't skip and an admin skips only when admins aren't enforced", () => {
+    const rule = protectedBy({
+      ...Protection.MIGRATED,
+      reviews: null,
+      checks: { strict: false, contexts: ["ci/test"], runner: [] },
+    });
+    const missing = evaluate({ ...base, protection: rule });
+    expect(missing.blockers.map((b) => b.reason)).toEqual(["checks pending"]);
+    const failing = evaluate({
+      ...base,
+      protection: rule,
+      checks: [{ context: "ci/test", state: "failure" }],
+      who: { acting: acting(OTHER, "write"), bypass: true },
+    });
+    expect(failing.blockers.map((b) => b.reason)).toEqual(["checks failing"]);
+    expect(failing.bypassed).toEqual([]);
+    const enforced = evaluate({
+      ...base,
+      protection: rule,
+      checks: [{ context: "ci/test", state: "failure" }],
+      who: { acting: acting(OWNER, "admin"), bypass: false },
+    });
+    expect(enforced.blockers.map((b) => b.rule)).toEqual([
+      "required_status_checks",
+    ]);
+    const lax = evaluate({
+      ...base,
+      protection: { ...rule, rule: { ...rule.rule, enforceAdmins: false } },
+      checks: [{ context: "ci/test", state: "failure" }],
+      who: { acting: acting(OWNER, "admin"), bypass: false },
+    });
+    expect(lax.blockers).toEqual([]);
+    expect(lax.bypassed.map((b) => b.rule)).toEqual(["required_status_checks"]);
+    const passing = evaluate({
+      ...base,
+      protection: rule,
+      checks: [
+        { context: "ci/test", state: "success" },
+        { context: "lint", state: "failure" },
+      ],
+    });
+    expect(passing.blockers).toEqual([]);
+    expect(passing.mergeableState).toBe("unstable");
+  });
+
   it("lets a listed bypasser skip the reviews but never a conflict", () => {
     const conflict: Merge.MethodState = {
       state: "conflict",
