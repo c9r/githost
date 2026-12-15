@@ -218,6 +218,29 @@
       // The sender itself.
       "files": ["apps/mcp/src/claims/service-claims.ts"],
       "rules": { "no-restricted-imports": "off" }
+    },
+    {
+      // api signs in its sender module only, as mcp does: no other module of its source imports the
+      // signing code.
+      "files": ["apps/api/src/**/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@githost/lib/claims-sign",
+                "message": "api signs in src/claims/service-claims.ts only: call serviceClaim."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      // The sender itself.
+      "files": ["apps/api/src/claims/service-claims.ts"],
+      "rules": { "no-restricted-imports": "off" }
     }
   ],
   "ignorePatterns": ["**/dist/**", "**/.astro/**", "apps/gateway/build/**", "target/**", "**/.wrangler/**"]

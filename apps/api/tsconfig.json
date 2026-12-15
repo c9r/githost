@@ -8,5 +8,5 @@
     "types": ["@githost/lib/runtime", "@githost/lib/runtime-modules"],
     "noEmit": true
   },
-  "include": ["src"]
+  "include": ["src", "../../packages/lib/src/sql.d.ts"]
 }
