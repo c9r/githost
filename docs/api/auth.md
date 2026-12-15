@@ -293,6 +293,20 @@ outside and the grant that refuses it:
 lead-2's grant allows writing projects/geocoding/ only; this changes README.md (and 3 more)
 ```
 
+**Only a push's last commit is judged**, so the commits before it may hold changes its writer couldn't
+make. What has been the tip of a branch or a tag here was judged: whoever put it there could make every
+change in it. So a path-limited writer may put a new branch or tag at any such commit. What they
+push may start from an older commit of the default branch only if that commit was a tip, or
+if it's the same as the latest outside their paths. Otherwise the push is refused:
+
+```
+this starts from 1a2b3c4, a commit in the default branch's history that was never a branch's tip here, and takes .github/workflows/ci.yml from it, which is outside the paths you may change: rebase onto the default branch's latest commit and push again
+```
+
+Imported history is the usual case: the branches as they were imported are tips, and the commits behind
+them aren't. CI decides by the workflow file, and who pushed the commit, whether a run gets secrets
+([CI](../using/ci.md#secrets)).
+
 The other refs in the same push are judged on their own. The check fails closed: past its caps
 (more than 21 branches in one push, 1,000 paths outside the grant before the merge base is read, 20,000
 trees or commits read), the push is refused and asked to be made smaller, never let through.
