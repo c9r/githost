@@ -27,6 +27,7 @@ import { menuQuery, menusOf } from "../../../../lib/paging";
 import { cursorAt, cursorLinks, withCursor } from "../../../../lib/cursor-trail";
 import { gap } from "../../../../lib/gaps";
 import type { User } from "../../../../lib/collab";
+import { assignable } from "../../../../lib/repo/assignable";
 import { accountIds, labelOf, milestoneOf, onRepo, people as named, issueIds, subjectOf } from "../../../../lib/repo/collab";
 import { repoPage } from "../../../../lib/repo/page";
 import * as IssuesClient from "@githost/repo/issues-client";
@@ -103,10 +104,12 @@ const list = { subjects: [...issues, ...gap("issue-files", [])], next: data.list
 const menuList = <T,>(m: { items: readonly T[]; total?: number | undefined }) => ({ items: [...m.items], page: 1, next: m.total === undefined ? 2 : null, last: 1, ...(m.total === undefined ? {} : { total: m.total }) });
 const labels = { items: data.labels.items.map(labelOf) };
 const milestones = { items: data.milestones.items.map(milestoneOf) };
-// Who can be assigned: a repository's collaborators, from Tenant, named by the directory.
-const assignable: { items: User[]; total: number } = gap("assignable", { items: [], total: 0 });
-const people = { items: assignable.items };
-const menus = menusOf({ labels: menuList(data.labels), milestones: menuList(data.milestones), assignees: menuList(assignable) }, menuQ);
+// Who can be assigned (1, lib/repo/assignable.ts): the filter's first 100 by login, or those
+// starting with what was typed in it; none for a stranger, who asks nothing.
+const assigned = await load(Astro, () => assignable(s, Astro.locals.me !== null, repo.full_name ?? name, menuQ.assignees));
+if (assigned instanceof Response) return assigned;
+const people = { items: assigned.items };
+const menus = menusOf({ labels: menuList(data.labels), milestones: menuList(data.milestones), assignees: menuList(assigned.more ? { items: assigned.items } : { items: assigned.items, total: assigned.items.length }) }, menuQ);
 // A menu searches the server once it has more than its first page, or while a search is in force.
 const searched = (k: keyof typeof menus, shown: number) => {
   const m = menus[k];

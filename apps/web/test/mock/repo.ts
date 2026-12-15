@@ -1149,6 +1149,26 @@ export default {
         ...(after === null || after === "" ? { omitted: 1 } : {}),
       });
     }
+    // Who atlas's issues can be assigned to: ada and her builder-1, by login, narrowed by ?q=.
+    if (request.method === "GET" && url.pathname === "/reads/assignable") {
+      const known =
+        url.searchParams.get("owner") === "acceptance" &&
+        url.searchParams.get("name") === "atlas";
+      if (!known)
+        return json({ type: "not-found", message: "No such repository" }, 404);
+      const q = (url.searchParams.get("q") ?? "").toLowerCase();
+      return json({
+        assignees: [
+          { id: 101, login: "ada", type: "User" },
+          { id: 2 ** 40 + 1, login: "ada/builder-1", type: "Bot" },
+        ].filter(
+          (a) =>
+            a.login.startsWith(q) ||
+            (a.login.split("/")[1] ?? "").startsWith(q),
+        ),
+        more: false,
+      });
+    }
     // Which names the reader reads: atlas, of what's asked.
     if (request.method === "POST" && url.pathname === "/reads/readable") {
       const body = (await request.json()) as {

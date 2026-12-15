@@ -42,12 +42,6 @@ export const GAPS = {
     meanwhile: "Issues lists only the database's issues",
     closes: "collab-port (the record aspect's reads, collab-port/9-11)",
   },
-  assignable: {
-    missing: "who can be assigned in a repository (its collaborators)",
-    meanwhile: 'the Assignee filter offers only "Assigned to no one"',
-    closes:
-      "plat-git (Tenant's collaborators of a repository; then the directory's assignable)",
-  },
   "code-search": {
     missing: "code and commit search in one repository",
     meanwhile:
