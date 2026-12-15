@@ -4,10 +4,17 @@
  * (push, pull request, merge: a neutral label) and when. Refs shorten in the middle so the part that
  * differs stays; a creation reads "created at <oid>", not a row of zeros.
  *
+ * A row whose update kept its old tip (a force push or deletion; docs/api/archived-refs.md) says
+ * until when it's kept, links that tip, and, where `restore` gives a link, offers Restore…. The Kept
+ * column shows only when a row on the page has a kept tip. A ref links to its own history
+ * (`refHref`), except a pull request's head, which links to the pull request.
+ *
  * @example <LogTable repo={name} entries={log} caption="Newest updates first" />
  */
 import type { LogEntry } from "../lib/api";
-import { commitPath, describeUpdate, pullPath, reasonLabel } from "../lib/format";
+import { commitPath, describeUpdate, longDate, pullPath, reasonLabel, refName } from "../lib/format";
+import { keptTip } from "../lib/restore";
+import Button from "./Button.astro";
 import DataTable from "./DataTable.astro";
 import Label from "./Label.astro";
 import Oid from "./Oid.astro";
@@ -18,26 +25,49 @@ interface Props {
   repo: string;
   entries: LogEntry[];
   caption: string;
+  /** Where a ref links: its history of tips (the log filtered to it). */
+  refHref?: ((ref: string) => string | undefined) | undefined;
+  /** The Restore… link for a kept tip, or undefined where the viewer can't restore it. */
+  restore?: ((archive: string) => string | undefined) | undefined;
 }
-const { repo, entries, caption } = Astro.props;
+const { repo, entries, caption, refHref, restore } = Astro.props;
+const now = Date.now();
+const keptOf = (l: LogEntry) => {
+  const k = l.archived ? keptTip(l.archived) : null;
+  return k !== null && k.until > now && l.archived ? { name: l.archived, until: k.until } : null;
+};
+const anyKept = entries.some((l) => keptOf(l) !== null);
 ---
 <DataTable caption={caption} class="log-table">
-  <thead><tr><th scope="col" class="num">#</th><th scope="col">Who</th><th scope="col">Ref</th><th scope="col">Change</th><th scope="col">How</th><th scope="col">When</th></tr></thead>
+  <thead><tr><th scope="col" class="num">#</th><th scope="col">Who</th><th scope="col">Ref</th><th scope="col">Change</th><th scope="col">How</th><th scope="col">When</th>{anyKept && <th scope="col">Kept until</th>}</tr></thead>
   <tbody>
     {entries.map((l) => {
       const what = describeUpdate(l.old, l.new);
+      const kept = keptOf(l);
+      const keptHref = kept ? commitPath(repo, l.old) : undefined;
+      const again = kept && restore ? restore(kept.name) : undefined;
       return (
         <tr>
           <td class="num muted">{l.seq}</td>
           <td class="clip"><Who name={l.agent} kind={l.kind} /></td>
-          <td class="refcell"><Ref name={l.ref} href={l.pull_request ? pullPath(repo, l.pull_request) : undefined} /></td>
+          <td class="refcell"><Ref name={l.ref} href={l.pull_request ? pullPath(repo, l.pull_request) : refHref?.(l.ref)} /></td>
           <td class="nowrap">
             {what === "created" && <>created at <Oid oid={l.new} href={commitPath(repo, l.new)} /></>}
-            {what === "deleted" && <>deleted, was <Oid oid={l.old} /></>}
-            {what === "updated" && <><Oid oid={l.old} /> → <Oid oid={l.new} href={commitPath(repo, l.new)} /></>}
+            {what === "deleted" && <>deleted, was <Oid oid={l.old} href={keptHref} /></>}
+            {what === "updated" && <><Oid oid={l.old} href={keptHref} /> → <Oid oid={l.new} href={commitPath(repo, l.new)} /></>}
           </td>
           <td><Label size="sm">{reasonLabel(l.reason)}</Label></td>
           <td class="nowrap muted"><Time at={l.at} /></td>
+          {anyKept && (
+            <td class="kept" data-label="Kept until">
+              {kept ? (
+                <span class="kept-in">
+                  <span class="muted"><time datetime={new Date(kept.until).toISOString()}>{longDate(kept.until)}</time></span>
+                  {again && <Button size="sm" href={again} aria-label={`Restore ${refName(l.ref)} to ${l.old.slice(0, 8)}`}>Restore…</Button>}
+                </span>
+              ) : <span class="muted"><span aria-hidden="true">—</span><span class="sr-only">nothing kept</span></span>}
+            </td>
+          )}
         </tr>
       );
     })}
@@ -45,10 +75,14 @@ const { repo, entries, caption } = Astro.props;
 </DataTable>
 <style>
   .log-table :global(td.refcell) { white-space: nowrap; }
+  /* Until when the replaced tip is kept, then Restore…: one line, the button at the row's end. */
+  .log-table :global(td.kept) { white-space: nowrap; padding-block: 0; vertical-align: middle; }
+  .kept-in { display: inline-flex; align-items: center; gap: var(--space-inline); }
   /* As a phone's card, each update reads in three lines of fixed parts: who, the ref, then the
      change, how and when. Flowed, the ref and change broke wherever they ran out, so one card
      said "push · 3 d ago" on a line of its own and the next didn't. */
   @media (max-width: 40rem) {
     :global(.log-table table.data td.refcell) { flex-basis: 100%; }
+    :global(.log-table table.data td.kept) { flex-basis: 100%; padding-block: var(--space-1); }
   }
 </style>

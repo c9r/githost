@@ -1,20 +1,92 @@
 ---
+/**
+ * Code → Ref log: every ref update, newest first, attributed to the identity that made it. With
+ * `?ref=refs/heads/x` it is that branch's history of tips: each update with who made it and when,
+ * and, where a force push or deletion kept the tip it replaced, until when that tip is kept and
+ * Restore… (`?confirm=restore&archive=`, posting here; lib/restore.ts). Two calls: the repository
+ * (its permissions, and the header's detail) and one page of the log, whose rows name their kept tips.
+ */
+import Flash from "../../../components/Flash.astro";
 import Pagination from "../../../components/Pagination.astro";
 import PageHeader from "../../../components/PageHeader.astro";
 import LogTable from "../../../components/LogTable.astro";
+import RestoreConfirm from "../../../components/RestoreConfirm.astro";
+import Button from "../../../components/Button.astro";
 import Layout from "../../../layouts/Layout.astro";
-import { repoLogPath, repoParam } from "../../../lib/format";
-import { load } from "../../../lib/page";
+import { viewerCan } from "../../../lib/can";
+import { refLogPath, refName, repoParam } from "../../../lib/format";
+import { load, flash } from "../../../lib/page";
+import { keptTip, restoreAction, RESTORE_WINDOW_DAYS, type Refusal } from "../../../lib/restore";
 
 const name = repoParam(Astro.params);
-const before = Number(Astro.url.searchParams.get("before")) || undefined;
+const q = Astro.url.searchParams;
+const before = Number(q.get("before")) || undefined;
+const refParam = q.get("ref");
+const ref = refParam !== null && /^refs\/(heads|tags)\/./.test(refParam) ? refParam : null;
 const PAGE = 50;
-const log = await load(Astro, () => Astro.locals.api.log(name, { limit: PAGE, before }));
+const { api } = Astro.locals;
+
+const repo = await load(Astro, () => api.repo(name));
+if (repo instanceof Response) return repo;
+const canWrite = viewerCan(repo, "contents:write");
+
+let refusal: Refusal | null = null;
+if (Astro.request.method === "POST") {
+  if (!canWrite) return Astro.rewrite("/404");
+  const r = await restoreAction(api, name, await Astro.request.formData(), (to, note) => refLogPath(name, to, { done: note }), canWrite);
+  if ("redirect" in r) return Astro.redirect(r.redirect, 303);
+  refusal = r.refusal;
+}
+
+const log = await load(Astro, () => api.log(name, { limit: PAGE, before, ...(ref ? { ref } : {}) }));
 if (log instanceof Response) return log;
 const oldest = log.length ? Math.min(...log.map((l) => l.seq)) : null;
+const here = refLogPath(name, ref, { before });
+const note = refusal === null ? flash(Astro.url) : null;
+
+// The tip being restored: asked for by the link (?confirm=restore&archive=), or offered again after
+// a refusal (a new branch over a protected one). It is a row of this page, which says who replaced it.
+const asked = refusal?.offer?.archive ?? (refusal === null && q.get("confirm") === "restore" ? q.get("archive") : null);
+const row = asked ? log.find((l) => l.archived === asked) : undefined;
+const kept = asked ? keptTip(asked) : null;
+const confirming = canWrite && row !== undefined && kept !== null && kept.until > Date.now() ? row : undefined;
+const b = ref ? refName(ref) : null;
 ---
-<Layout title={`Ref log · ${name}`} repo={{ name, tab: "code", code: "log" }}>
-  <PageHeader title="Ref log" named><Fragment slot="description">Every ref update, attributed to the identity that made it, whatever its commits claim.</Fragment></PageHeader>
-  {log.length === 0 ? <p class="empty">No ref updates{before ? " before this point" : " yet"}.</p> : <LogTable repo={name} entries={log} caption={before ? `Updates before #${before}` : "Newest updates first"} />}
-  <Pagination label="Ref log pages" newest={before ? repoLogPath(name) : undefined} older={log.length === PAGE && oldest !== null && oldest > 1 ? repoLogPath(name, oldest) : undefined} />
+<Layout title={b ? `Ref log · ${b} · ${name}` : `Ref log · ${name}`} repo={{ name, tab: "code", code: "log", detail: repo }}>
+  <PageHeader title="Ref log" named>
+    <Fragment slot="description">
+      {b
+        ? <>Every update to <span class="ref"><span class="ref-t">{b}</span></span>, newest first. A tip that a force push or deletion replaced is kept for {RESTORE_WINDOW_DAYS} days{canWrite ? ", and can be restored" : ""}.</>
+        : <>Every ref update, attributed to the identity that made it, whatever its commits claim. Tips that force pushes and deletions replaced are kept for {RESTORE_WINDOW_DAYS} days.</>}
+    </Fragment>
+    {b && <Button slot="actions" href={refLogPath(name, null)}>All refs</Button>}
+  </PageHeader>
+  <div class="stack">
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? undefined : "Not restored."} focus>{note.text}</Flash>}
+    {refusal && <Flash variant="danger" title="Not restored." focus={refusal.offer === undefined}>{refusal.text}</Flash>}
+    {confirming && confirming.archived && (
+      <RestoreConfirm
+        repo={name}
+        archive={confirming.archived}
+        sha={confirming.old}
+        who={{ name: confirming.agent, kind: confirming.kind }}
+        deleted={/^0+$/.test(confirming.new)}
+        action={here}
+        cancel={here}
+        newBranch={refusal?.offer?.branch}
+      />
+    )}
+    {log.length === 0 ? (
+      <p class="empty">No updates{b ? <> to {b}</> : ""}{before ? " before this point" : " yet"}.</p>
+    ) : (
+      <LogTable
+        repo={name}
+        entries={log}
+        caption={before ? `Updates before #${before}` : "Newest updates first"}
+        refHref={(r) => (/^refs\/(heads|tags)\//.test(r) && r !== ref ? refLogPath(name, r) : undefined)}
+        restore={canWrite ? (archive) => refLogPath(name, ref, { before, confirm: "restore", archive }) + "#restore" : undefined}
+      />
+    )}
+  </div>
+  <Pagination label="Ref log pages" newest={before ? refLogPath(name, ref) : undefined} older={log.length === PAGE && oldest !== null && oldest > 1 ? refLogPath(name, ref, { before: oldest }) : undefined} />
 </Layout>

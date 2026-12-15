@@ -1,0 +1,65 @@
+---
+/**
+ * Restoring a kept tip (docs/api/archived-refs.md), as a Confirm at `?confirm=restore&archive=`:
+ * what the branch will point at, who replaced that tip and when, and where to put it back: the
+ * branch it was on, or a new branch (offered first when the branch's protection refuses a force
+ * push). Neutral, since a restore keeps whatever it replaces and can be undone the same way.
+ *
+ * @example <RestoreConfirm archive={a} sha={sha} who={{ name, kind }} deleted action={here} cancel={here} />
+ */
+import { commitPath, refName } from "../lib/format";
+import { keptTip, restoredName, RESTORE_WINDOW_DAYS } from "../lib/restore";
+import type { Kind } from "../lib/api";
+import Confirm from "./Confirm.astro";
+import Oid from "./Oid.astro";
+import Time from "./Time.astro";
+import Who from "./Who.astro";
+interface Props {
+  repo: string;
+  /** The kept tip's name (refs/archive/…). */
+  archive: string;
+  sha: string;
+  /** Who replaced the tip, from the update that kept it. */
+  who?: { name: string; kind?: Kind | undefined } | undefined;
+  /** The update deleted the branch (it doesn't exist now). */
+  deleted?: boolean;
+  /** Where the form posts, and Cancel's link. */
+  action: string;
+  cancel: string;
+  /** Offer a new branch first, with this name (after a refusal over a protected branch). */
+  newBranch?: string | undefined;
+  level?: 2 | 3;
+}
+const { repo, archive, sha, who, deleted = false, action, cancel, newBranch, level = 2 } = Astro.props;
+const kept = keptTip(archive);
+const ref = kept?.ref ?? "";
+const b = refName(ref);
+const toNew = newBranch !== undefined;
+---
+<Confirm title={deleted ? `Restore the deleted branch ${b}?` : `Restore ${b} to this tip?`} action={action} value="restore" confirm={toNew ? "Restore to new branch" : "Restore branch"} cancel={cancel} neutral level={level} id="restore">
+  {deleted ? <>{b} will be created again at </> : <>{b} will point at </>}<Oid oid={sha} href={commitPath(repo, sha)} />{deleted ? "" : " again"}{who && kept && <>, as before <Who name={who.name} kind={who.kind} size={16} /> {deleted ? "deleted it" : "replaced it"} <Time at={kept.at} /></>}.
+  {!deleted && <> The tip it has now is kept for {RESTORE_WINDOW_DAYS} days, so this can be undone the same way.</>}
+  <Fragment slot="fields">
+    <input type="hidden" name="archive" value={archive} />
+    <input type="hidden" name="sha" value={sha} />
+    <fieldset class="restore-to">
+      <legend>Restore to</legend>
+      <label class="restore-opt"><input type="radio" name="to" value="here" checked={!toNew} /> <span><span class="ref"><span class="ref-t">{b}</span></span>{deleted ? ", as it was" : ", where it was"}</span></label>
+      <label class="restore-opt"><input type="radio" name="to" value="new" checked={toNew} /> <span>A new branch</span></label>
+      <label class="restore-name"><span class="sr-only">New branch name</span><input class="mono" type="text" name="branch" value={newBranch ?? restoredName(ref, sha)} autocomplete="off" spellcheck="false" aria-describedby="restore-name-hint" /></label>
+      <p id="restore-name-hint" class="restore-hint">Used only for a new branch. Open a pull request from it to bring the work back into {b}.</p>
+    </fieldset>
+  </Fragment>
+</Confirm>
+<style>
+  .restore-to { border: 0; margin: 0; padding: 0; display: grid; gap: var(--space-2); min-inline-size: 0; }
+  .restore-to legend { padding: 0; margin-block-end: var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-medium); }
+  .restore-opt { display: flex; align-items: baseline; gap: var(--space-2); font-size: var(--text-sm); }
+  .restore-opt input { margin: 0; flex: none; }
+  /* The name field belongs to "A new branch": indented under its words, and dimmed while the
+     branch it would replace is the choice. */
+  .restore-name { display: block; padding-inline-start: calc(13px + var(--space-2)); /* spacing: the radio's width plus its gap, so the field starts under the words */ }
+  .restore-name input { inline-size: 100%; max-inline-size: 28rem; }
+  .restore-hint { margin: 0; padding-inline-start: calc(13px + var(--space-2)); /* spacing: as the field */ font-size: var(--text-meta); color: var(--fg-muted); }
+  .restore-to:has(input[value="here"]:checked) .restore-name input { opacity: 0.6; }
+</style>
