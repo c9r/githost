@@ -629,6 +629,7 @@ async function reserveAsset(
     });
     ReleasesSql.bump(context.sql, releaseId);
     ReleasesActor.enqueueDelete(context, replaced, now);
+    ReleasesActor.enqueueExpireUpload(context, asset.assetId, now);
     // Counted while its row exists: the reserve settled as the row goes in.
     ReleasesActor.enqueueSettle(
       context,
@@ -679,6 +680,38 @@ function completeAsset(
 }
 
 /**
+ * `POST /releases/assets/:id/abort` (RepoService, for the uploader): an upload that failed is
+ * removed now, its bytes uncounted and its R2 key deleted by the queue, so the name is free for a
+ * retry at once. An asset already uploaded, or gone, is left as it is.
+ */
+function abortAsset(
+  access: Repo.ContextAccess,
+  assetId: number,
+  uploader: Repo.AccountId,
+  now: number,
+): void {
+  const { context } = access;
+  context.storage.transactionSync(() => {
+    const asset = ReleasesSql.selectAsset(context.sql, assetId);
+    if (asset === undefined || asset.state !== "uploading") return;
+    if (asset.uploader.accountId !== uploader) notFound("Asset");
+    ReleasesSql.deleteAsset(context.sql, assetId);
+    ReleasesActor.enqueueSettle(
+      context,
+      "asset-gone:" + String(assetId),
+      -asset.bytes,
+      undefined,
+      now,
+    );
+    ReleasesActor.enqueueDelete(
+      context,
+      [assetKey(asset.repoId, assetId)],
+      now,
+    );
+  });
+}
+
+/**
  * `POST /releases/assets/:id/download` (RepoService, on the caller's seal): contents:read (a
  * draft's assets, write), one download counted, and where the bytes are.
  */
@@ -716,6 +749,7 @@ export {
   updateAsset,
   deleteAsset,
   reserveAsset,
+  abortAsset,
   completeAsset,
   downloadAsset,
   readerMayWrite,
