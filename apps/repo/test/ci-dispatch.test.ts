@@ -1066,6 +1066,74 @@ describe("a job's reports", () => {
     ]);
   });
 
+  it("keeps a report's annotations on the job's check run, and refuses a report with a bad one whole", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const error = {
+      path: "src/lib.rs",
+      startLine: 3,
+      endLine: 3,
+      startColumn: 5,
+      endColumn: 9,
+      level: "failure",
+      title: "E,1",
+      message: "bad thing",
+    };
+    const ok = await report(
+      w,
+      r.id,
+      r.build,
+      {
+        status: "in_progress",
+        annotations: [
+          {
+            path: ".github",
+            startLine: 1,
+            endLine: 1,
+            level: "warning",
+            message: "no file",
+          },
+          error,
+        ],
+      },
+      r.seal,
+    );
+    expect(ok.status, await ok.clone().text()).toBe(200);
+    const bad = await report(
+      w,
+      r.id,
+      r.build,
+      {
+        status: "completed",
+        conclusion: "success",
+        annotations: [{ ...error, startLine: 0 }],
+      },
+      r.seal,
+    );
+    expect(bad.status).toBe(422);
+    const stored = await runInDurableObject(
+      w.stub,
+      (_i: RepoDomain, state: DurableObjectState) => ({
+        list: CiSql.selectAnnotations(
+          state.storage.sql,
+          w.repoId,
+          r.build,
+          0,
+          10,
+        ),
+        job: CiSql.selectCheck(state.storage.sql, w.repoId, r.build),
+      }),
+    );
+    expect(
+      stored.list.map((a) => [a.path, a.level, a.startColumn, a.title]),
+    ).toEqual([
+      [".github", "warning", null, null],
+      ["src/lib.rs", "failure", 5, "E,1"],
+    ]);
+    // The refused report changed nothing: the job still runs.
+    expect(stored.job?.status).toBe("in_progress");
+  });
+
   it("takes reports of its own dispatch's jobs only, and tells a cancelled run's runner to stop", async () => {
     const w = await world();
     const r = await registered(w);

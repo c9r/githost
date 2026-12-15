@@ -1,10 +1,10 @@
 //! End to end against a fake gateway: real git repositories served by `git upload-pack`, the
-//! `/internal/ci/*` callbacks recorded, whole dispatches run through the library (and one
+//! `/api/runner/ci/dispatches/<id>/*` callbacks recorded, whole dispatches run through the library (and one
 //! through the binary over HTTP).
 
 use githost_runner::dispatch::{self, Shared, Slots};
 use githost_runner::exec::{Limits, Sandbox};
-use githost_runner::gateway::{Dispatch, Http, JobStatus};
+use githost_runner::gateway::{Annotation, Dispatch, Http, JobStatus, StepStatus};
 use githost_runner::job::Config;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -110,7 +110,7 @@ impl Fake {
     fn final_status(&self, job: &str) -> JobStatus {
         let s = self.state.lock().unwrap();
         let id = s.job_ids.iter().find(|(_, k)| k.as_str() == job).map(|(id, _)| *id).unwrap_or_else(|| panic!("no job {job}"));
-        s.statuses.iter().rev().find(|(j, st)| *j == id && st.status == "completed").map(|(_, st)| st.clone()).unwrap_or_else(|| panic!("job {job} never completed"))
+        s.statuses.iter().rev().find(|(j, st)| *j == id && st.status == "completed").map(|(_, st)| st.clone()).unwrap_or_else(|| panic!("job {job} never completed: {:?} {:?}", s.job_ids, s.statuses.iter().map(|(j, st)| (*j, st.status.clone())).collect::<Vec<_>>()))
     }
 
     fn conclusion(&self, job: &str) -> String {
@@ -118,10 +118,61 @@ impl Fake {
     }
 }
 
+/// A job's report as the Repo reads it (times in milliseconds, annotations in its checks API's
+/// form), back in the runner's own shape for the tests to read.
+fn status_of(v: &Value) -> JobStatus {
+    let ms = |t: &Value| -> Option<String> {
+        assert!(t.is_null() || t.is_u64(), "times are milliseconds: {t}");
+        t.as_u64().map(|n| n.to_string())
+    };
+    let s = |t: &Value| t.as_str().map(str::to_string);
+    let n = |t: &Value| t.as_u64().map(|n| n as u32);
+    JobStatus {
+        status: v["status"].as_str().unwrap().into(),
+        conclusion: s(&v["conclusion"]),
+        started_at: ms(&v["startedAt"]),
+        completed_at: ms(&v["completedAt"]),
+        steps: v["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|st| StepStatus {
+                number: n(&st["number"]).unwrap(),
+                name: s(&st["name"]).unwrap(),
+                status: s(&st["status"]).unwrap(),
+                conclusion: s(&st["conclusion"]),
+                started_at: ms(&st["startedAt"]),
+                completed_at: ms(&st["completedAt"]),
+            })
+            .collect(),
+        annotations: v["annotations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| Annotation {
+                path: s(&a["path"]).unwrap(),
+                start_line: n(&a["startLine"]).unwrap(),
+                end_line: n(&a["endLine"]).unwrap(),
+                start_column: n(&a["startColumn"]),
+                end_column: n(&a["endColumn"]),
+                annotation_level: s(&a["level"]).unwrap(),
+                title: s(&a["title"]),
+                message: s(&a["message"]).unwrap(),
+            })
+            .collect(),
+        annotations_dropped: 0,
+    }
+}
+
 fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
     let url = req.url().to_string();
-    let ok = req.headers().iter().any(|h| h.field.equiv("x-githost-secret") && h.value.as_str() == SECRET);
-    if !ok {
+    // The dispatch's token, as githost's dispatch claims do, names its repository and commit:
+    // here `<SECRET> <owner/name> <sha>`.
+    let token = req.headers().iter().find(|h| h.field.equiv("authorization")).and_then(|h| h.value.as_str().strip_prefix("Bearer ").map(str::to_string)).unwrap_or_default();
+    let mut claims = token.splitn(3, ' ');
+    let (secret, repo, sha) = (claims.next().unwrap_or_default().to_string(), claims.next().unwrap_or_default().to_string(), claims.next().unwrap_or_default().to_string());
+    if secret != SECRET {
+        eprintln!("fake: refused {url} with {token:?}");
         st.lock().unwrap().bad_auth += 1;
         req.respond(tiny_http::Response::from_string("forbidden").with_status_code(403)).ok();
         return;
@@ -133,9 +184,10 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
     };
     let parts: Vec<&str> = url.trim_start_matches('/').split('/').collect();
     match parts.as_slice() {
-        ["internal", "ci", "workflows", owner, name, sha] => {
-            // As the engine answers: .github/workflows/*.yml|yaml at the commit, sorted.
-            let dir = repos.join(owner).join(name);
+        ["api", "runner", "ci", "dispatches", _, "workflows"] => {
+            // As the Repo answers: .github/workflows/*.yml|yaml at the dispatch's commit, sorted.
+            let dir = repos.join(&repo);
+            let name = repo.rsplit('/').next().unwrap_or_default();
             let ls = Command::new("git").args(["ls-tree", &format!("{sha}:.github/workflows")]).current_dir(&dir).output().unwrap();
             let mut files = Vec::new();
             for l in String::from_utf8_lossy(&ls.stdout).lines() {
@@ -147,9 +199,10 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
                 }
             }
             // A repository named "toobig" answers as the engine does past its caps.
-            json_resp(req, json!({"files": files, "truncated": *name == "toobig"}));
+            json_resp(req, json!({"files": files, "truncated": name == "toobig"}));
         }
-        ["internal", "ci", "git", owner, name, "git-upload-pack"] => {
+        [owner, name, "git-upload-pack"] => {
+            assert_eq!(format!("{owner}/{name}"), repo, "a dispatch's token fetches its own repository");
             let dir = repos.join(owner).join(name);
             let filter = String::from_utf8_lossy(&body).lines().find_map(|l| l.get(4..).and_then(|l| l.strip_prefix("filter ")).map(str::to_string)).unwrap_or_default();
             st.lock().unwrap().fetches.push(filter);
@@ -166,8 +219,10 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
             child.wait().unwrap();
             req.respond(tiny_http::Response::from_data(out)).ok();
         }
-        ["internal", "ci", "runs"] => {
-            let v: Value = serde_json::from_slice(&body).unwrap();
+        ["api", "runner", "ci", "dispatches", _, "runs"] => {
+            let mut v: Value = serde_json::from_slice(&body).unwrap();
+            // The dispatch, not the registration, names the repository.
+            v["repo"] = json!(repo);
             let mut s = st.lock().unwrap();
             s.runs.push(v.clone());
             let run_id = v["runId"].as_u64().unwrap_or(s.runs.len() as u64);
@@ -187,11 +242,17 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
                 conc_answer(g, 1)
             });
             drop(s);
-            json_resp(req, json!({"runId": run_id, "runNumber": run_id, "attempt": 1, "jobIds": ids, "secrets": secrets, "cancelled": false, "concurrency": conc, "serverUrl": "http://githost.test/"}));
+            let jobs: Vec<Value> = ids.into_iter().map(|(key, id)| json!({"key": key, "jobId": id})).collect();
+            let mut answer = json!({"runId": run_id, "runNumber": run_id, "attempt": 1, "jobs": jobs, "cancelled": false, "concurrency": conc});
+            // As the Repo answers: secrets only when the run has some.
+            if !secrets.is_empty() {
+                answer["secrets"] = json!(secrets);
+            }
+            json_resp(req, answer);
         }
-        ["internal", "ci", "jobs", _, _, id] => {
-            let st2: JobStatus = serde_json::from_slice(&body).unwrap();
-            // Like the gateway: a token for a running job (the fake hands one on every report).
+        ["api", "runner", "ci", "dispatches", _, "jobs", id] => {
+            let st2 = status_of(&serde_json::from_slice(&body).unwrap());
+            // Like the Repo: a token for a running job (the fake hands one on every report).
             let token = (st2.status == "in_progress").then(|| format!("ghs_fake-token-for-{id}"));
             let mut s = st.lock().unwrap();
             s.statuses.push((id.parse().unwrap(), st2));
@@ -199,16 +260,16 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
             drop(s);
             json_resp(req, json!({"cancel": cancel, "token": token}));
         }
-        ["internal", "ci", "logs", _, _, id, seq] => {
+        ["api", "runner", "ci", "dispatches", _, "jobs", id, "log", "parts", seq] => {
             assert!(body.len() <= 1 << 20);
             st.lock().unwrap().parts.entry(id.parse().unwrap()).or_default().push((seq.parse().unwrap(), body));
-            json_resp(req, json!({"cancel": false}));
+            req.respond(tiny_http::Response::empty(204)).ok();
         }
-        ["internal", "ci", "logs", _, _, id] => {
+        ["api", "runner", "ci", "dispatches", _, "jobs", id, "log"] => {
             st.lock().unwrap().whole.insert(id.parse().unwrap(), body);
             json_resp(req, json!({"ok": true}));
         }
-        ["internal", "ci", "concurrency", _, _, kind, id] => {
+        ["api", "runner", "ci", "dispatches", _, kind, id, "concurrency"] => {
             let v: Value = serde_json::from_slice(&body).unwrap();
             let mut s = st.lock().unwrap();
             let key = (kind.to_string(), id.parse::<u64>().unwrap());
@@ -221,12 +282,12 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
             drop(s);
             json_resp(req, json!({"state": conc_answer(&group, asks)}));
         }
-        ["internal", "ci", "summaries", _, _, id] => {
+        ["api", "runner", "ci", "dispatches", _, "jobs", id, "summary"] => {
             assert!(body.len() <= 1 << 20);
             st.lock().unwrap().summaries.insert(id.parse().unwrap(), body);
             json_resp(req, json!({"ok": true}));
         }
-        ["internal", "ci", "caches", _, _, _job, "lookup"] => {
+        ["api", "runner", "ci", "dispatches", _, "jobs", _job, "caches", "lookup"] => {
             let v: Value = serde_json::from_slice(&body).unwrap();
             let keys: Vec<String> = v["keys"].as_array().unwrap().iter().map(|k| k.as_str().unwrap().to_string()).collect();
             let version = v["version"].as_str().unwrap();
@@ -239,14 +300,14 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
             drop(s);
             json_resp(req, json!({"hit": hit.map(|(c, exact)| json!({"id": c.id, "key": c.key, "scope": "refs/heads/main", "size": c.size, "exact": exact}))}));
         }
-        ["internal", "ci", "caches", _, _, _job, id] if req.method() == &tiny_http::Method::Get => {
+        ["api", "runner", "ci", "dispatches", _, "jobs", _job, "caches", id] if req.method() == &tiny_http::Method::Get => {
             let z = st.lock().unwrap().caches.iter().find(|c| c.id.to_string() == *id && c.done).map(|c| c.zip.clone());
             match z {
                 Some(z) => req.respond(tiny_http::Response::from_data(z)).ok(),
                 None => req.respond(tiny_http::Response::from_string("gone").with_status_code(404)).ok(),
             };
         }
-        ["internal", "ci", "caches", _, _, _job] => {
+        ["api", "runner", "ci", "dispatches", _, "jobs", _job, "caches"] => {
             let v: Value = serde_json::from_slice(&body).unwrap();
             let mut s = st.lock().unwrap();
             let (key, version) = (v["key"].as_str().unwrap().to_string(), v["version"].as_str().unwrap().to_string());
@@ -260,7 +321,7 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
             drop(s);
             json_resp(req, json!({"cacheId": id, "scope": "refs/heads/main", "uploadId": format!("cup-{id}"), "partSize": FAKE_PART}));
         }
-        ["internal", "ci", "caches", _, _, _job, id, "parts", n] => {
+        ["api", "runner", "ci", "dispatches", _, "jobs", _job, "caches", id, "parts", n] => {
             let up = req.headers().iter().find(|h| h.field.equiv("x-githost-upload-id")).map(|h| h.value.to_string()).unwrap_or_default();
             assert_eq!(up, format!("cup-{id}"));
             let mut s = st.lock().unwrap();
@@ -268,7 +329,7 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
             drop(s);
             json_resp(req, json!({"partNumber": n.parse::<u32>().unwrap(), "etag": format!("etag-{n}")}));
         }
-        ["internal", "ci", "caches", _, _, _job, id, what] => {
+        ["api", "runner", "ci", "dispatches", _, "jobs", _job, "caches", id, what] => {
             let mut s = st.lock().unwrap();
             let c = s.caches.iter_mut().find(|c| c.id.to_string() == *id).unwrap();
             if *what == "complete" {
@@ -279,14 +340,14 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
             drop(s);
             json_resp(req, json!({"ok": true}));
         }
-        ["internal", "ci", "artifacts", _, _, "runs", run] => {
+        ["api", "runner", "ci", "dispatches", _, "runs", run, "artifacts"] => {
             let s = st.lock().unwrap();
             let run: u64 = run.parse().unwrap();
             let list: Vec<Value> = s.artifacts.iter().rev().filter(|a| a.run == run && a.done).map(|a| json!({"id": a.id, "name": a.name, "size": a.zip.len(), "digest": a.digest})).collect();
             drop(s);
             json_resp(req, json!({"artifacts": list}));
         }
-        ["internal", "ci", "artifacts", _, _, "zip", id] => {
+        ["api", "runner", "ci", "dispatches", _, "artifacts", id, "zip"] => {
             let s = st.lock().unwrap();
             let a = s.artifacts.iter().find(|a| a.id.to_string() == *id && a.done).map(|a| a.zip.clone());
             drop(s);
@@ -295,7 +356,7 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
                 None => req.respond(tiny_http::Response::from_string("gone").with_status_code(404)).ok(),
             };
         }
-        ["internal", "ci", "artifacts", _, _, job] => {
+        ["api", "runner", "ci", "dispatches", _, "jobs", job, "artifacts"] => {
             let v: Value = serde_json::from_slice(&body).unwrap();
             let mut s = st.lock().unwrap();
             let job: u64 = job.parse().unwrap();
@@ -311,7 +372,7 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
             drop(s);
             json_resp(req, json!({"artifactId": id, "uploadId": format!("up-{id}"), "partSize": FAKE_PART, "url": format!("http://example.invalid/artifacts/{id}")}));
         }
-        ["internal", "ci", "artifacts", _, _, _job, id, "parts", n] => {
+        ["api", "runner", "ci", "dispatches", _, "jobs", _job, "artifacts", id, "parts", n] => {
             let up = req.headers().iter().find(|h| h.field.equiv("x-githost-upload-id")).map(|h| h.value.to_string()).unwrap_or_default();
             assert!(body.len() as u64 <= FAKE_PART);
             let mut s = st.lock().unwrap();
@@ -321,7 +382,7 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
             drop(s);
             json_resp(req, json!({"partNumber": n.parse::<u32>().unwrap(), "etag": format!("etag-{n}")}));
         }
-        ["internal", "ci", "artifacts", _, _, _job, id, what] => {
+        ["api", "runner", "ci", "dispatches", _, "jobs", _job, "artifacts", id, what] => {
             let v: Value = serde_json::from_slice(&body).unwrap();
             let mut s = st.lock().unwrap();
             let i = s.artifacts.iter().position(|a| a.id.to_string() == *id).unwrap();
@@ -343,6 +404,7 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
             json_resp(req, json!({"ok": true}));
         }
         _ => {
+            eprintln!("fake: no route for {} {url}", req.method());
             req.respond(tiny_http::Response::from_string("not found").with_status_code(404)).ok();
         }
     }
@@ -410,8 +472,8 @@ fn push(repo: &str, sha: &str, before: Option<&str>) -> Dispatch {
         git_ref: "refs/heads/main".into(),
         before: before.map(str::to_string),
         actor: "agent-1".into(),
-        // The fake gateway takes only this; the runner holds no credential of its own.
-        token: SECRET.into(),
+        // The fake takes only this; the runner holds no credential of its own.
+        token: format!("{SECRET} {repo} {sha}"),
         ..Default::default()
     }
 }
@@ -1063,7 +1125,7 @@ fn binary_serves_the_contract() {
     let forbidden = ureq::post(format!("{base}/dispatch")).send_json(json!({}));
     assert!(matches!(forbidden, Err(ureq::Error::StatusCode(403))));
     // The runner's door takes its own secret; the dispatch's token isn't it.
-    let d = json!({"dispatchId": "bin-1", "repo": "acme/b", "event": "push", "sha": sha, "ref": "refs/heads/main", "actor": "x", "token": SECRET});
+    let d = json!({"dispatchId": "bin-1", "repo": "acme/b", "event": "push", "sha": sha, "ref": "refs/heads/main", "actor": "x", "token": format!("{SECRET} acme/b {sha}")});
     let wrong = ureq::post(format!("{base}/dispatch")).header("x-githost-secret", SECRET).send_json(&d);
     assert!(matches!(wrong, Err(ureq::Error::StatusCode(403))));
     let r = ureq::post(format!("{base}/dispatch")).header("x-githost-secret", RUNNER_SECRET).send_json(&d).unwrap();
@@ -1073,7 +1135,7 @@ fn binary_serves_the_contract() {
     // The merge queue's dispatches come through the same door (its workflow here runs on push
     // only, so it starts nothing); an event the runner doesn't know is still refused.
     let mg = json!({"dispatchId": "bin-2", "repo": "acme/b", "event": "merge_group", "sha": sha, "ref": "refs/heads/gh-readonly-queue/main/pr-1-x",
-        "actor": "x", "token": SECRET, "mergeGroup": {"baseRef": "refs/heads/main", "baseSha": sha}});
+        "actor": "x", "token": format!("{SECRET} acme/b {sha}"), "mergeGroup": {"baseRef": "refs/heads/main", "baseSha": sha}});
     let r = ureq::post(format!("{base}/dispatch")).header("x-githost-secret", RUNNER_SECRET).send_json(&mg).unwrap();
     assert_eq!(r.status(), 202);
     let other = json!({"dispatchId": "bin-3", "repo": "acme/b", "event": "release", "sha": sha, "ref": "refs/heads/main", "actor": "x"});
@@ -1129,7 +1191,8 @@ jobs:
     assert_eq!(fake.conclusion("use"), "success", "{l}");
     assert!(l.contains("t=*** g=***"), "{l}");
     assert!(l.contains("prefix-ok len="), "{l}");
-    assert!(l.contains("api=http://githost.test/api/v3 server=http://githost.test env-token=unset"), "{l}");
+    // githost's own origin, the one the runner speaks to.
+    assert!(l.contains(&format!("api={}/api/v3 server={} env-token=unset", fake.url, fake.url)), "{l}");
     let s = fake.state.lock().unwrap();
     for (id, parts) in &s.parts {
         for (_, p) in parts {
