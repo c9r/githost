@@ -467,8 +467,8 @@ completes, and never past 24 hours). The runner's own door (`POST /dispatch`, `/
 `GITHOST_RUNNER_SECRET`, which opens nothing in githost. So a job that escaped its sandbox would
 find only its own dispatch's reach.
 
-**In production, the container can be the boundary.** Whether Cloudflare Containers allow
-bubblewrap's user namespaces isn't known yet. The runner's image sets
+**In production, the container can be the boundary.** bubblewrap starts in Cloudflare's Containers
+(seen on githost.ai, 2026-12-15), so each job has that sandbox too. The runner's image sets
 `GITHOST_RUNNER_ISOLATION=container`, so where bubblewrap can't start, the runner still runs jobs,
 with the container as their boundary, and each job's log says so. This is never the native
 runner's fallback: it needs the runner to start as root, and refuses jobs otherwise.
@@ -485,10 +485,11 @@ runner's fallback: it needs the runner to start as root, and refuses jobs otherw
   checkout's fetch (`POST /<owner>/<name>/git-upload-pack`). Anything else there gets a 403 that says
   so, another dispatch's path and a push included.
 - **Treat any job as able to read all its repository's secrets,** not only those its workflow names.
-  Jobs are kept apart by user, which doesn't hold against a job that sets out to get past it: the
-  runner is root and writes into directories the job owns, and Cloudflare says that in a deployed
-  container every process has root's capabilities, whatever its user. A job that got past it could
-  read the dispatch's token, and through it the secrets. A pull request from a fork gets none.
+  The runner is root and writes into directories the job owns, following links, so a job that sets
+  out to could have it read or write elsewhere, reach the dispatch's token, and through that the
+  secrets. Where bubblewrap doesn't start there's less still: Cloudflare says that in a deployed
+  container every process has root's capabilities, whatever its user. A pull request from a fork
+  gets no secrets.
 - **Each job is a user of its own,** against accidents. The runner runs as root and starts each job's
   processes as a user of its own (20000 and up), with the job's directory handed to that user and
   closed to others. That's meant to keep the runner's environment, memory and files from it, and
