@@ -76,6 +76,8 @@ async function route(request: Request, env: Env): Promise<Response> {
       return await SignInFlow.callback(access, request, provider());
     case "POST /signin/join":
       return await SignInFlow.join(access, request);
+    case "POST /signin/claim":
+      return await SignInFlow.claim(access, request);
     case "POST /signin/out":
       return await SignInFlow.signOut(access, request);
     default:

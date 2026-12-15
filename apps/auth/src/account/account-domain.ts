@@ -203,6 +203,14 @@ class AccountDomain extends DurableObject<Env> {
         return await AgentsDomain.putGrant(access, request);
       case "GET /site-admin":
         return AccountOps.json({ siteAdmin: context.entity.siteAdmin });
+      case "PUT /site-admin":
+        return AccountOps.json(
+          await AccountOps.putSiteAdmin(
+            access,
+            AccountOps.parseSiteAdminBody(await AccountOps.readJson(request)),
+            Date.now(),
+          ),
+        );
       case "GET /whoami":
         // An agent's session and budget come with their aspects' port.
         if (context.entity.type === "Bot") throw notPorted(route);

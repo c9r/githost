@@ -232,15 +232,25 @@ function upsertSettingQuery(
   };
 }
 
-/** The first-administrator claim: refused ("claimed") when someone has it already. */
+/**
+ * The first-administrator claim: refused ("claimed") when someone else has it. The same person's
+ * claim again is no change, so a claim that stopped partway can be finished.
+ */
 function claimQuery(
   accountId: number,
   at: number,
 ): readonly [Query<{ reason: string }[]>, Query<{ key: string }[]>] {
   return [
-    refuse("claimed", "EXISTS (SELECT 1 FROM settings WHERE key = 'claimed')"),
+    refuse(
+      "claimed",
+      "EXISTS (SELECT 1 FROM settings WHERE key = 'claimed' " +
+        "AND json_extract(value, '$.accountId') IS NOT ?)",
+      [accountId],
+    ),
     {
-      sql: "INSERT INTO settings (key, value) VALUES ('claimed', ?) RETURNING key",
+      sql:
+        "INSERT INTO settings (key, value) VALUES ('claimed', ?) " +
+        "ON CONFLICT (key) DO NOTHING RETURNING key",
       params: [JSON.stringify({ accountId, at })],
     },
   ];

@@ -35,7 +35,7 @@ interface External extends SignInD1.IdentityRef {
 }
 
 /** Why a new person may not join. */
-type Refusal = "email_unverified" | "domain" | "invite" | "email_in_use";
+type Refusal = Service.JoinRefusal;
 
 /**
  * Whether a new person may join, and with what: the email to record, and the invitation that let
@@ -272,8 +272,9 @@ async function admit(
   });
   const no = (reason: Refusal): Admission => ({ ok: false, reason, linked });
   if (external.emails.length > 0 && inUse.length > 0) return no("email_in_use");
-  if (claim) return yes(external.email, null);
   const s = settingsFrom(settingRows);
+  // The claim lets its person past the policy while the instance is still unclaimed.
+  if (claim && s.claimed === null) return yes(external.email, null);
   if (s.join === "open" && !s.verifiedEmail) return yes(external.email, null);
   if (external.emails.length === 0) return no("email_unverified");
   if (s.join === "open") return yes(external.email, null);
@@ -365,6 +366,24 @@ function identityOf(
   };
 }
 
+/** Claim the instance's first administrator for this person: false when someone else has. One subrequest. */
+async function claim(
+  reads: Reads,
+  accountId: number,
+  now: number,
+): Promise<boolean> {
+  try {
+    await SignInD1.write(
+      SignInD1.writer(reads),
+      SignInD1.claimQuery(accountId, now),
+    );
+    return true;
+  } catch (error) {
+    if (error instanceof Refused) return false;
+    throw error;
+  }
+}
+
 /** The person's linked identities. One subrequest. */
 async function identitiesOf(
   reads: Reads,
@@ -419,6 +438,7 @@ export type { Admission, External, LinkRefusal, Refusal, Settings };
 export {
   DEFAULT_NAME,
   admit,
+  claim,
   identitiesOf,
   invite,
   joinIdentity,

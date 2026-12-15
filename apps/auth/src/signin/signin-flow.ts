@@ -9,7 +9,9 @@
 //   POST /signin/join                 a new person's chosen login: the account made, then a session
 //   POST /signin/out                  the session ended, and its cookie
 //
-// Intents: "signin", and "link" (a signed-in person adds an identity, from /settings/sign-in).
+// Intents: "signin"; "link" (a signed-in person adds an identity, from /settings/sign-in); and
+// "claim" (the first administrator, with the setup's code: a sealed claim cookie lets someone new
+// past the join policy, and POST /signin/claim, signed in, takes it).
 // Subrequests are fixed: a start ≤ 2 (OIDC discovery; the session, to link), a callback ≤ 6 (the
 // provider ≤ 4, then the identity in signin and the account's session, or the link's session and
 // identity), a join ≤ 5 (signin's admission, the directory's claim, the identity, the account's
@@ -35,6 +37,9 @@ import * as SignInOps from "./signin-ops.ts";
 const FLOW_COOKIE = "githost_signin";
 const JOIN_COOKIE = "githost_join";
 const SESSION_COOKIE = "githost_session";
+/** A claim in progress: the code's hash, proven at the start, until the claim. */
+const CLAIM_COOKIE = "githost_claim";
+const CLAIM_MS = 30 * 60_000;
 /** A sign-in at the provider must finish within this. */
 const FLOW_MS = 10 * 60_000;
 /** Choosing a login must finish within this. */
@@ -44,7 +49,7 @@ const MAX_FORM = 10_000;
 /** The most a provider's code may be. */
 const MAX_CODE = 2000;
 
-type Intent = "signin" | "link";
+type Intent = "signin" | "link" | "claim";
 
 /** A sign-in between its start and its callback, as sealed. */
 interface Flow {
@@ -269,7 +274,7 @@ function parseFlow(value: Readonly<Record<string, unknown>>): Flow | undefined {
     typeof state !== "string" ||
     typeof nonce !== "string" ||
     typeof verifier !== "string" ||
-    (intent !== "signin" && intent !== "link") ||
+    (intent !== "signin" && intent !== "link" && intent !== "claim") ||
     (accountId !== null && typeof accountId !== "number") ||
     typeof next !== "string"
   )
@@ -365,6 +370,39 @@ function suggestLogin(suggest: string): string {
   return validLogin(login) ? login : "";
 }
 
+/** The shortest ADMIN_CLAIM that claims (setup makes 43 base64url characters). */
+const MIN_CLAIM = 32;
+
+/** Is `hash` the hash of the claim code configured now? Compared in constant time. */
+async function claimHash(env: Env, hash: string): Promise<boolean> {
+  const configured = env.ADMIN_CLAIM ?? "";
+  return (
+    hash !== "" &&
+    configured.length >= MIN_CLAIM &&
+    same(hash, await sha256b64url(configured))
+  );
+}
+
+const claimPage = (code: Service.ClaimError): string =>
+  "/join/claim?error=" + encodeURIComponent(code);
+
+/** The claim cookie's code hash, when it's the code configured now. */
+async function claimInProgress(
+  access: FlowAccess,
+  request: Request,
+): Promise<string | undefined> {
+  const sealed = await unseal(
+    access.env.AUTH_SEAL_KEYS,
+    "claim",
+    readCookie(request, CLAIM_COOKIE, originOf(access.env)),
+    access.now,
+  );
+  const hash = sealed?.["hash"];
+  return typeof hash === "string" && (await claimHash(access.env, hash))
+    ? hash
+    : undefined;
+}
+
 // ---- the routes
 
 /** POST /signin/:provider: start a sign-in, or a link. */
@@ -376,10 +414,25 @@ async function start(
   const { env, now } = access;
   const origin = originOf(env);
   const fields = await form(request);
-  const intent: Intent = fields.get("intent") === "link" ? "link" : "signin";
-  const next = safeNext(fields.get("next"));
+  const asked = fields.get("intent");
+  const intent: Intent =
+    asked === "link" ? "link" : asked === "claim" ? "claim" : "signin";
+  const next = intent === "claim" ? "/join/claim" : safeNext(fields.get("next"));
   if (!sameOrigin(request, origin))
     return redirect(errorPage(intent, "cross_site"));
+  const cookies: string[] = [];
+  if (intent === "claim") {
+    const hash = await sha256b64url((fields.get("code") ?? "").trim());
+    if (!(await claimHash(env, hash))) return redirect(claimPage("code"));
+    cookies.push(
+      setCookie(
+        CLAIM_COOKIE,
+        await seal(env.AUTH_SEAL_KEYS, "claim", { hash }, CLAIM_MS, now),
+        origin,
+        CLAIM_MS / 1000,
+      ),
+    );
+  }
   let accountId: number | null = null;
   if (intent === "link") {
     const person = await sessionPerson(access, request);
@@ -413,6 +466,7 @@ async function start(
     return redirect(errorPage(intent, "provider"));
   }
   return redirect(to, [
+    ...cookies,
     setCookie(
       FLOW_COOKIE,
       await seal(env.AUTH_SEAL_KEYS, "flow", { ...flow }, FLOW_MS, now),
@@ -500,7 +554,8 @@ async function callback(
       return redirect(errorPage("signin", "account"), [done]);
     return redirect(flow.next, [done, sessionCookie(opened, origin, now)]);
   }
-  const admission = await SignInOps.admit(signin, external, false);
+  const claiming = (await claimInProgress(access, request)) !== undefined;
+  const admission = await SignInOps.admit(signin, external, claiming);
   if (!admission.ok)
     return redirect(refusedUrl(admission.reason, external), [done]);
   // Someone new: they choose a login, then join. Only what joining needs, bounded so the cookie
@@ -583,7 +638,8 @@ async function join(access: FlowAccess, request: Request): Promise<Response> {
   };
   const name = external.name.slice(0, 200);
 
-  const admission = await SignInOps.admit(signin, external, false);
+  const claiming = (await claimInProgress(access, request)) !== undefined;
+  const admission = await SignInOps.admit(signin, external, claiming);
   if (admission.linked !== undefined) {
     // A join that got as far as the identity (a double submit, or one that stopped): finish it.
     const accounts = await accountsByIds(directory.reads, [admission.linked]);
@@ -639,6 +695,44 @@ async function signedIn(
   ]);
 }
 
+/**
+ * POST /signin/claim: the first administrator, signed in, with the code the setup printed. The
+ * session at its account (1), the claim in signin (1), then the account's PUT /site-admin (1). The
+ * same person's claim again finishes one that stopped between the last two.
+ */
+async function claim(access: FlowAccess, request: Request): Promise<Response> {
+  const { env, now } = access;
+  if (!sameOrigin(request, originOf(env)))
+    return redirect(claimPage("session"));
+  const fields = await form(request);
+  const person = await sessionPerson(access, request);
+  if (person === undefined) return redirect(claimPage("session"));
+  const typed = (fields.get("code") ?? "").trim();
+  const proven =
+    typed === ""
+      ? await claimInProgress(access, request)
+      : await sha256b64url(typed);
+  if (proven === undefined || !(await claimHash(env, proven)))
+    return redirect(claimPage("code"));
+  if (!(await SignInOps.claim(reads(env.signin), person.accountId, now)))
+    return redirect(claimPage("claimed"));
+  const token = await signService({
+    keys: env.SERVICE_KEYS,
+    purpose: "claim",
+    aud: ["auth"],
+    acting: { for: person.accountId },
+    rid: access.rid,
+  });
+  await AccountClient.setSiteAdmin(
+    { AccountDomain: env.AccountDomain, token },
+    { accountId: person.accountId },
+    { siteAdmin: true },
+  );
+  return redirect("/settings/instance", [
+    clearCookie(CLAIM_COOKIE, originOf(env)),
+  ]);
+}
+
 /** POST /signin/out: end the session at its account, and clear its cookie. */
 async function signOut(
   access: FlowAccess,
@@ -680,7 +774,9 @@ function providerOf(env: Env, segment: string): Providers.Provider {
 
 export type { FlowAccess };
 export {
+  CLAIM_COOKIE,
   FLOW_COOKIE,
+  claim,
   JOIN_COOKIE,
   SESSION_COOKIE,
   callback,
