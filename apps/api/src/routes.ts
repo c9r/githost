@@ -285,9 +285,18 @@ const REST_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/api/v3/repos/:owner/:repo/collaborators/:username",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "{permission?}: a person invited (201, GitHub's repository invitation) or an owned agent granted at once (204), by the owner's Tenant on the caller's seal: rest putCollaborator (≤3).",
+      "{permission?}: a grant changed at once (204: an agent, an org member, or a person who holds one, a demotion included), or a person new to the repository invited (201, GitHub's repository invitation), by the owner's Tenant on the caller's seal: rest putCollaborator (≤4).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/collaborators/:username",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The direct grant withdrawn at once (204) by the owner's Tenant on the caller's seal, a repository admin's: rest deleteCollaborator (≤2).",
   },
   {
     aspect: "rest",
