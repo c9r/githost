@@ -25,6 +25,7 @@ import type { Authorized } from "./auth/authorize";
 import type { repoStub } from "./env";
 import type { Update } from "./repo";
 import { validRefName, ZERO_ID } from "./wire";
+import { IMPORT_UPLOAD_MS } from "./repo/uploads";
 
 /** The uploaded object: `tmp/imports/<repo>/<uuid>` in R2. */
 export const importKey = (object: string) => `tmp/imports/${object}`;
@@ -125,9 +126,10 @@ export async function importRoutes(
   const [id, what, n] = rest.map((x) => (x === "" ? undefined : x));
   if (id === undefined && req.method === "POST") {
     const uuid = crypto.randomUUID();
-    const up = await env.packs.createMultipartUpload(
-      importKey(`${who.repo}/${uuid}`),
-    );
+    const key = importKey(`${who.repo}/${uuid}`);
+    const up = await env.packs.createMultipartUpload(key);
+    // The repository owns it until complete; past IMPORT_UPLOAD_MS it's aborted (repo/uploads.ts).
+    await who.stub.ownUpload(key, up.uploadId, Date.now() + IMPORT_UPLOAD_MS);
     return json({ id: `${uuid}.${b64url(up.uploadId)}`, partSize: PART }, 201);
   }
   const s = id === undefined ? null : parseId(id);
@@ -167,6 +169,7 @@ export async function importRoutes(
         return err(400, "updates must be [{ref, old?, new}] with 40-hex ids");
     }
     await upload.complete(parts);
+    await who.stub.uploadEnded(s.uploadId);
 
     const state = await who.stub.state();
     const packKey = `${who.repo}/${Date.now()}-${crypto.randomUUID()}.pack`;

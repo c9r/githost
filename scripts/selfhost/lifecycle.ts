@@ -42,6 +42,10 @@ export const LIFECYCLE: readonly GithostRule[] = [
     prefix: "",
     days: 2,
   },
+  // CI's objects past the longest retention a repository may set (MAX_RETENTION_DAYS, 90): logs,
+  // artifacts and summaries a missed sweep left behind. A cache entry created longer ago than this
+  // goes too, used or not, and the next restore misses.
+  { name: "expire-ci", action: "expire", prefix: "ci/", days: 90 },
 ];
 
 /** A rule in the API's shape. */

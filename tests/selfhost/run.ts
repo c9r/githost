@@ -228,7 +228,8 @@ await check(
     assert(
       r1.created.includes("R2 lifecycle expire-fetch-tmp") &&
         r1.created.includes("R2 lifecycle expire-ci-live") &&
-        r1.created.includes("R2 lifecycle abort-multipart"),
+        r1.created.includes("R2 lifecycle abort-multipart") &&
+        r1.created.includes("R2 lifecycle expire-ci"),
       "lifecycle rules not added",
     );
     eqSet(
@@ -678,6 +679,7 @@ await check(
       "expire-fetch-tmp: expire tmp/ after 1 days",
       "expire-ci-live: expire ci/live/ after 7 days",
       "abort-multipart: abort uploads * after 2 days",
+      "expire-ci: expire ci/ after 90 days",
     ];
     eqSet(
       rules(),

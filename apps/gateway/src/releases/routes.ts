@@ -605,8 +605,11 @@ async function startMultipart(c: V3Ctx): Promise<Response> {
     size,
     uploadId: up.uploadId,
   });
-  if (typeof again === "string" || "refused" in again)
+  if (typeof again === "string" || "refused" in again) {
+    // Not recorded anywhere: abort it here, or nothing would.
+    await up.abort();
     return ghError(409, "the asset changed; retry");
+  }
   const b = base(c);
   return json(
     {
