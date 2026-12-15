@@ -645,6 +645,8 @@ function sweep(access: Repo.ContextAccess, now: number): number | null {
 /** Lines a push's report carries at most, and characters each. */
 const PUSH_LINES = 5;
 const LINE_CHARS = 200;
+/** Other refs one updated ref of a push examines, newest first: each costs a few indexed reads. */
+const PUSH_REFS = 20;
 
 const cut = (s: string): string =>
   s.length <= LINE_CHARS ? s : s.slice(0, LINE_CHARS - 1) + "…";
@@ -655,7 +657,7 @@ const cut = (s: string): string =>
  * to the newest of them as a person reads it (its pull request's files, else the branch compared
  * with the default), which git completes with the repository's own URL. Not the pusher's own other
  * branches, nor one line of work. ≤ PUSH_LINES lines of ≤ LINE_CHARS with the link; local SQL
- * only, ≤ LOOKUP_ROWS rows per updated ref (≤ PUSH_LINES of them).
+ * only, ≤ LOOKUP_ROWS rows and the newest ≤ PUSH_REFS other refs per updated ref (≤ PUSH_LINES of them).
  */
 function pushLines(
   context: Context,
@@ -682,13 +684,23 @@ function pushLines(
     const byRef = new Map<string, OverlapSql.PathRow[]>();
     for (const r of OverlapSql.selectOthersOn(sql, c.name, paths, LOOKUP_ROWS))
       byRef.set(r.ref, [...(byRef.get(r.ref) ?? []), r]);
-    for (const [other, rows] of byRef) {
-      if (others.has(other) || sameLine(other) || !live(context, other))
-        continue;
+    // The newest PUSH_REFS other refs not already told: a push on hot paths reads a bounded few.
+    const newestFirst = [...byRef]
+      .filter(([other]) => !others.has(other))
+      .map(([other, rows]) => ({
+        other,
+        rows,
+        at: Math.max(...rows.map((r) => r.pushedAt)),
+      }))
+      .toSorted((a, b) =>
+        a.at !== b.at ? b.at - a.at : a.other < b.other ? -1 : 1,
+      )
+      .slice(0, PUSH_REFS);
+    for (const { other, rows, at } of newestFirst) {
+      if (sameLine(other) || !live(context, other)) continue;
       if (actor !== null && rows.every((r) => r.agentId === actor.accountId))
         continue;
       others.add(other);
-      const at = Math.max(...rows.map((r) => r.pushedAt));
       if (newest === null || at > newest.at) newest = { ref: other, at };
       if (lines.length >= PUSH_LINES - 1) continue;
       const names = [...new Set(rows.map((r) => r.path))].toSorted();
