@@ -369,7 +369,57 @@ async function fakeAuth(
     return await fakeAcceptanceAgent(s);
   if (s.path.startsWith("/service/signin/links"))
     return await fakeSignInLinks(s);
+  if (s.method === "POST" && s.path === "/service/accounts") {
+    const opened = await claimsOr(s, "auth", {
+      iss: ["api"],
+      purpose: "create",
+    });
+    if (isAnswer(opened)) return opened;
+    return {
+      status: 201,
+      body: { accountId: MADE_ACCOUNT_ID, login: field(s.body, "login") },
+    };
+  }
   return { status: 404, body: { message: "Not Found" } };
+}
+
+/** The account auth's fake makes. */
+const MADE_ACCOUNT_ID = 701;
+
+/** An agent as the Account fake knows it: `name` under `owner`. */
+const agentKey = (owner: string, ownerId: number, name: string) => ({
+  accountId: 2 ** 40 + 77,
+  ownerId,
+  name,
+  login: owner + "/" + name,
+  revoked: false,
+});
+
+/**
+ * An Account object, on whatever seal it's given: `POST /agents` makes the agent, `GET
+ * /agents/:name` names it, and the agent's own `POST /revoke` and `POST /restore`.
+ */
+function fakeAccount(s: Sent): Answer {
+  const token = { token: "ghp_agentnew", view: {} };
+  if (s.method === "POST" && s.path === "/agents")
+    return {
+      status: 201,
+      body: {
+        agent: agentKey("owner", 0, String(field(s.body, "name"))),
+        token,
+      },
+    };
+  const m = /^\/agents\/([^/]+)$/.exec(s.path);
+  if (s.method === "GET" && m?.[1] !== undefined)
+    return { status: 200, body: agentKey("acceptance", 1, m[1]) };
+  if (s.method === "POST" && s.path === "/revoke")
+    return { status: 200, body: { started: true } };
+  if (s.method === "POST" && s.path === "/restore")
+    return {
+      status: 200,
+      body: { agent: agentKey("acceptance", 1, "w"), token },
+    };
+  return NOT_FOUND;
 }
 
 /** What a fake answers for a route it doesn't have. */
@@ -590,6 +640,12 @@ function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
           : [];
       });
     });
+  if (sql.startsWith("WITH asked (lc)")) {
+    const asked = jsonParam(params).map(lc);
+    return DIRECTORY.accounts
+      .filter((a) => asked.includes(a.login))
+      .map((a) => ({ ...accountRow(a), asked: a.login }));
+  }
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
     const ids = jsonParam(params);
     return DIRECTORY.accounts.filter((a) => ids.includes(a.id)).map(accountRow);
@@ -688,7 +744,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       RepoService: fakeStub("repo-service", "", sent, fakeRepoService),
       AccountDomain: {
         getByName: (name: string) =>
-          fakeStub("account", name, sent, () => NOT_FOUND),
+          fakeStub("account", name, sent, fakeAccount),
       },
       InboxDomain: {
         getByName: (name: string) =>
@@ -758,6 +814,7 @@ export type { AccountName, Answer, FakeWorld, Sent };
 export {
   ADMIN,
   DIRECTORY,
+  MADE_ACCOUNT_ID,
   NEW_REPO_ID,
   REPO_VIEW,
   READER_ID,

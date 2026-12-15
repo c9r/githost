@@ -7,6 +7,7 @@
 // Subrequests: the caller (CALLER_CALLS: the limiter, auth's verify on a miss), then the rest
 // function's own bound (its BOUNDS), each route's sum in routes.ts.
 import { HttpError } from "@githost/lib/http-error";
+import type { Principal } from "@githost/lib/claims";
 import type { Meter } from "@githost/lib/ratelimit";
 import { reads } from "@githost/directory/read";
 import * as RepoClient from "@githost/repo/repo-client";
@@ -68,48 +69,62 @@ function originOf(env: Bindings, url: URL): string {
   return o === "" ? url.origin : o;
 }
 
+/** Who a REST request is: its seal and principal (none for a stranger), its id and clock. */
+interface RestCaller {
+  readonly seal: string | undefined;
+  readonly principal: Principal | undefined;
+  readonly rid: string;
+  readonly now: number;
+}
+
 /**
- * What @githost/rest takes for this caller: auth's and repo's objects on the caller's seal (none
- * for an anonymous caller), repo's merged reads with S(api, reads) on the seal, the directory and
- * the origin. 401 for a refused credential, 429 when shed.
+ * The caller, once: a stranger charged to its address, or a credential authenticated (the seal
+ * cache, auth's verify on a miss) and charged by `meter`. 401 for a refused credential, 429 when
+ * shed.
  */
-async function depsOf(call: RestCall, meter = READ_METER): Promise<Deps> {
-  const { env, request, url } = call;
+async function callerOf(call: RestCall, meter: Meter): Promise<RestCaller> {
+  const { env, request } = call;
   const ip = request.headers.get("cf-connecting-ip");
   const rid = request.headers.get("cf-ray") ?? crypto.randomUUID();
   const now = Date.now();
   const credential = bearerOf(request.headers.get("authorization"));
-  let seal: string | undefined;
-  let viewer: Deps["viewer"];
   if (credential === undefined) {
     if (!(await chargeAddress(env.AnonLimiter, ip)))
       throw limited(ANON_PERIOD_S);
-  } else {
-    const who = await authenticate(env, credential, {
-      ip,
-      rid,
-      meter,
-      now,
-    });
-    if (who.kind === "refused")
-      throw new HttpError({
-        status: 401,
-        type: "bad_credentials",
-        message: "Bad credentials",
-      });
-    if (who.kind === "limited") throw limited(who.retryAfter);
-    seal = who.caller.seal;
-    viewer = { accountId: who.caller.principal.id };
+    return { seal: undefined, principal: undefined, rid, now };
   }
+  const who = await authenticate(env, credential, { ip, rid, meter, now });
+  if (who.kind === "refused")
+    throw new HttpError({
+      status: 401,
+      type: "bad_credentials",
+      message: "Bad credentials",
+    });
+  if (who.kind === "limited") throw limited(who.retryAfter);
+  return {
+    seal: who.caller.seal,
+    principal: who.caller.principal,
+    rid,
+    now,
+  };
+}
+
+/**
+ * What @githost/rest takes for `caller`: auth's and repo's objects on the caller's seal (none for
+ * a stranger), repo's merged reads with S(api, reads) on the seal, the directory and the origin.
+ */
+async function depsFor(call: RestCall, caller: RestCaller): Promise<Deps> {
+  const { env, url } = call;
+  const { seal } = caller;
   const readsToken = await serviceClaim(
     env.SERVICE_KEYS,
     {
       callee: "repo",
       purpose: "reads",
       acting: seal === undefined ? { kind: "anonymous" } : { kind: "on", seal },
-      rid,
+      rid: caller.rid,
     },
-    now,
+    caller.now,
   );
   const repo = { RepoDomain: env.RepoDomain, token: seal };
   return {
@@ -121,8 +136,16 @@ async function depsOf(call: RestCall, meter = READ_METER): Promise<Deps> {
     repo: { get: async (ref) => await RepoClient.get(repo, ref.repoId) },
     collab: repo,
     inbox: { InboxDomain: env.InboxDomain, token: seal },
-    viewer,
+    viewer:
+      caller.principal === undefined
+        ? undefined
+        : { accountId: caller.principal.id },
   };
+}
+
+/** The caller and what @githost/rest takes for it. */
+async function depsOf(call: RestCall, meter = READ_METER): Promise<Deps> {
+  return await depsFor(call, await callerOf(call, meter));
 }
 
 /** `?role=` of an org's members: all, admin or member. */
@@ -256,8 +279,14 @@ async function getRepoById(call: RestCall, id: string): Promise<Response> {
   return json(found.repository, 200, { ETag: etag });
 }
 
-export type { RestCall };
+export type { RestCall, RestCaller };
 export {
+  READ_METER,
+  WRITE_METER,
+  bodyOf,
+  callerOf,
+  depsFor,
+  originOf,
   getOrg,
   getOrgMembers,
   getOrgRepos,
