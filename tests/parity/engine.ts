@@ -1096,7 +1096,7 @@ const ENGINE: readonly Row[] = [
     "size",
     "code/routes.ts:291",
     "A history's limit is at most 500.",
-    "apps/repo/src/code/code-ops.ts:597",
+    "apps/repo/src/code/code-ops.ts:603",
     "same",
     "",
   ),
