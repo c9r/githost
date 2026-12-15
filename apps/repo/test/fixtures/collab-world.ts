@@ -1,5 +1,5 @@
 // A harness for collab's aspects (issues, pulls) over real DO SQL: each case borrows a fresh
-// RepoDomain's storage (never constructed), applies only the queue, events, issues and pulls migrations,
+// RepoDomain's storage (never constructed), applies only the queue, events, issues, pulls and stored migrations,
 // and builds a Context around the repository fixture. Ops take the route's can() answer as
 // Issues.Acting, so no claims or ports are exercised here.
 import { runInDurableObject } from "cloudflare:test";
@@ -14,6 +14,7 @@ import * as EventsSql from "../../src/events/events-sql.ts";
 import type * as Issues from "../../src/issues/issues.ts";
 import * as IssuesSql from "../../src/issues/issues-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
+import * as StoredSql from "../../src/stored/stored-sql.ts";
 import * as PullsSql from "../../src/pulls/pulls-sql.ts";
 import type { Role } from "../../src/repo/actions.ts";
 import type { RepoDomain } from "../../src/repo/repo-domain.ts";
@@ -85,6 +86,7 @@ async function withCollab<T>(
         ...EventsSql.migrations,
         ...IssuesSql.migrations,
         ...PullsSql.migrations,
+        ...StoredSql.migrations,
       ]);
       const context: Repo.Context = {
         env,
