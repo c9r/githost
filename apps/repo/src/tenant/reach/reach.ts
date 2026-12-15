@@ -356,6 +356,29 @@ interface PeopleQuery {
 }
 
 /**
+ * `GET /reach/grantees`: everyone holding a direct grant on any of this Tenant's repositories (its
+ * agents' included), by login: the people in the owner's repositories, a page at a time.
+ */
+interface GranteesQuery {
+  /** The last page's `next`; null from the start. */
+  readonly after: string | null;
+  /** 1–100. */
+  readonly limit: number;
+}
+
+/** Someone holding a direct grant here, and on how many of the Tenant's repositories. */
+interface Grantee {
+  readonly accountId: number;
+  readonly repos: number;
+}
+
+interface GranteesAnswer {
+  readonly people: readonly Grantee[];
+  /** The next page's `after`; null at the end. A page may be short, even empty, with more to follow. */
+  readonly next: string | null;
+}
+
+/**
  * `GET /reach/invitations`'s filters: only an org's (`kind: "org"`) or repositories' (`"repo"`),
  * and only one repository's; absent, every invitation the viewer may see.
  */
@@ -397,6 +420,9 @@ export type {
   MembersAnswer,
   TeamsAnswer,
   PeopleQuery,
+  GranteesQuery,
+  Grantee,
+  GranteesAnswer,
   InvitationsQuery,
   InvitationsAnswer,
   Role,
