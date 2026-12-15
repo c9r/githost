@@ -33,6 +33,8 @@ import { MAX_CHILD_SOURCES, MAX_WAIT_S, PROBE_EVERY_S } from "./reads.ts";
 /** The most sources one read merges: the home and its sources, through one child's four grandchildren. */
 const MAX_SOURCES = MAX_CHILD_SOURCES * MAX_CHILD_SOURCES;
 const PAGE_LIMIT = 100;
+/** The longest search a reader may ask. */
+const MAX_QUERY = 256;
 /** The tail asks its child at most this many times, however long it waits (with the home's read: 4 calls). */
 const MAX_PROBES = 3;
 const FILTERS: readonly [
@@ -170,6 +172,13 @@ const REVIEWS_KIND: Kind<Reviews.Entry, Reviews.Entry> = {
   sourceCursor: (p) => p,
 };
 
+const SEARCH_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
+  pick: (p) => p.repos,
+  merge: (pages, before, limit) =>
+    Merge.mergePages(Merge.SEARCH, pages, before, limit),
+  sourceCursor: (p) => p,
+};
+
 const EVENTS_KIND: Kind<Feed.Item, Reads.MergedEvent> = {
   pick: (p) => p.events,
   merge: Merge.mergeEvents,
@@ -186,6 +195,7 @@ async function mergedPage<T, R>(
     readonly limit: number;
     readonly filter: Reviews.Query["filter"] | null;
     readonly state: Reviews.Query["state"] | null;
+    readonly q: string | null;
   },
   kind: Kind<T, R>,
 ): Promise<{
@@ -213,6 +223,7 @@ async function mergedPage<T, R>(
       limit: q.limit,
       filter: q.filter,
       state: q.state,
+      q: q.q,
       sources,
     },
   );
@@ -302,6 +313,7 @@ async function tailRead(
         limit: q.limit,
         filter: null,
         state: null,
+        q: null,
         sources,
       },
     );
@@ -414,6 +426,7 @@ async function childPages(
                 filter: null,
                 state: null,
                 after: Number(s.cursor),
+                q: null,
               }
             : {
                 kind: body.kind,
@@ -422,6 +435,7 @@ async function childPages(
                 filter: body.filter,
                 state: body.state,
                 after: null,
+                q: body.q,
               },
         );
         const ranked =
@@ -450,8 +464,18 @@ function sourcesBodyOf(v: unknown): Reads.SourcesBody {
   const sources: unknown = Reflect.get(v, "sources");
   if (mode !== "page" && mode !== "probe")
     return contract("mode must be page or probe");
-  if (kind !== "repos" && kind !== "reviews" && kind !== "events")
-    return contract("kind must be repos, reviews or events");
+  if (
+    kind !== "repos" &&
+    kind !== "reviews" &&
+    kind !== "events" &&
+    kind !== "search"
+  )
+    return contract("kind must be repos, reviews, events or search");
+  const q: unknown = Reflect.get(v, "q");
+  if (!(q === null || (typeof q === "string" && q.length <= MAX_QUERY)))
+    return contract(
+      "q must be a string of at most " + String(MAX_QUERY) + " or null",
+    );
   if (
     typeof limit !== "number" ||
     !Number.isSafeInteger(limit) ||
@@ -500,7 +524,7 @@ function sourcesBodyOf(v: unknown): Reads.SourcesBody {
       ))
   )
     return contract("a probe reads events, after each source's seq");
-  return { mode, kind, limit, filter, state, sources: refs };
+  return { mode, kind, limit, filter, state, q, sources: refs };
 }
 
 /** `/reads/*` in repo's service scope. */
@@ -535,6 +559,7 @@ async function routeReadsService(
           limit: limitOf(url),
           filter: null,
           state: null,
+          q: null,
         },
         REPOS_KIND,
       );
@@ -556,11 +581,37 @@ async function routeReadsService(
           limit: limitOf(url),
           filter: oneOf(url, "filter", FILTERS),
           state: oneOf(url, "state", STATES),
+          q: null,
         },
         REVIEWS_KIND,
       );
       const answer: Reads.ReviewsAnswer = {
         reviews: page.items,
+        cursor: page.cursor,
+      };
+      return json(answer);
+    }
+    case "search": {
+      const reader = readerOf(opened, FRONTS, "reads");
+      const q = url.searchParams.get("q") ?? "";
+      if (q.length > MAX_QUERY)
+        return contract("q is at most " + String(MAX_QUERY) + " characters");
+      const page = await mergedPage(
+        env,
+        ports,
+        reader,
+        {
+          kind: "search",
+          cursor: url.searchParams.get("cursor"),
+          limit: limitOf(url),
+          filter: null,
+          state: null,
+          q,
+        },
+        SEARCH_KIND,
+      );
+      const answer: Reads.SearchAnswer = {
+        repos: page.items,
         cursor: page.cursor,
       };
       return json(answer);
@@ -601,6 +652,7 @@ async function routeReadsService(
           limit: limitOf(url),
           filter: null,
           state: null,
+          q: null,
         },
         EVENTS_KIND,
       );

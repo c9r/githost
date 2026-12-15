@@ -16,7 +16,7 @@ interface FeedItem {
   readonly payload: Readonly<Record<string, unknown>>;
 }
 
-type PullKind = "repos" | "reviews" | "events";
+type PullKind = "repos" | "reviews" | "events" | "search";
 
 interface PullQuery {
   readonly kind: PullKind;
@@ -32,6 +32,8 @@ interface PullQuery {
    * page newest first; `cursor` is then unused.
    */
   readonly after: number | null;
+  /** Search only (null otherwise): the words a repository's name contains. */
+  readonly q: string | null;
 }
 
 /**

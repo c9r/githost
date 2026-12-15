@@ -245,6 +245,18 @@ async function pull(
       );
       return { repos: page.repos, cursor: page.next, ...ranked };
     }
+    case "search": {
+      // By repo id: ids are global, so the merge orders every source's matches the same way.
+      const page = DirectoryOps.search(
+        context,
+        reader,
+        q.q ?? "",
+        q.cursor,
+        q.limit,
+        now,
+      );
+      return { repos: page.repos, cursor: page.cursor, ...ranked };
+    }
     case "reviews": {
       const filter = q.filter ?? "all";
       const page = ReviewsOps.list(
