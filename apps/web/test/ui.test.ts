@@ -456,7 +456,8 @@ void describe("server rendering", () => {
       confirm,
       /helper and ledger-bot\. Their tokens and sessions end at once; you can restore them from <a class="nowrap" href="\/settings\/agents"[^>]*>Settings › Agents/,
     );
-    assert.match(confirm, /Yes, revoke it/);
+    // Its button says what it does: builder-1 and the two it made.
+    assert.match(confirm, /Revoke all 3/);
     const revoked = await fetch(`${base}/agents/ada/builder-1`, {
       method: "POST",
       body: new URLSearchParams({ action: "revoke" }),
@@ -2559,6 +2560,21 @@ void describe("server rendering", () => {
     // The org's: Team, subscribed; a checkout says so in words, as main did.
     const org = await get("/orgs/acceptance/settings");
     assert.match(org, /Team plan/);
+    // Its description is its Account's bio: set here by its owners, shown on its page.
+    assert.match(
+      org,
+      /id="org-description"[^>]*value="Where the acceptance tests live\."/,
+    );
+    assert.match(
+      await get("/acceptance"),
+      /<p class="prose">Where the acceptance tests live\.<\/p>/,
+    );
+    const described = await post("/orgs/acceptance/settings", {
+      action: "description",
+      description: "Tests.",
+    });
+    assert.equal(described.status, 303);
+    assert.match(described.headers.get("location") ?? "", /done=/);
     // auth's period end is Stripe's, in seconds.
     assert.match(org, /It renews on <time[^>]*>[^<]*2027<\/time>/);
     // A team's page is about the team.
@@ -2738,12 +2754,15 @@ void describe("server rendering", () => {
   });
 
   void test("Users and agents lists the owner's agents from auth and the people in its repositories from its Tenant", async () => {
-    const get = async (path: string) =>
+    // ada is a site administrator: her own page lists everyone (below). Her agent builder-1 sees
+    // her Tenant's, as main showed an agent its person's.
+    const getAs = async (path: string, session: string) =>
       (
         await fetch(`${base}${path}`, {
-          headers: { cookie: `githost_session=${SESSION}` },
+          headers: { cookie: `githost_session=${session}` },
         })
       ).text();
+    const get = (path: string) => getAs(path, AGENT_SESSION);
     const page = await get("/agents");
     // ada's agents, the revoked one marked; acceptance's scout, granted one of her repositories,
     // by its short name for its owner; grace, granted two, under Users, with no epoch join date.
@@ -2766,7 +2785,7 @@ void describe("server rendering", () => {
       users,
       />hopper<[\s\S]*?administrator[\s\S]*?Can read and change every repository/,
     );
-    // ada finds herself first: a site administrator (design-head: the viewer's own row stays).
+    // ada first: a site administrator.
     assert.match(
       users,
       />ada<[\s\S]*?administrator[\s\S]*?Can read and change every repository/,
@@ -2790,27 +2809,27 @@ void describe("server rendering", () => {
     assert.match(restart, />hopper<[\s\S]*?administrator/);
     // More repositories than one directory read names: the rows say there's more, never a 500.
     assert.match(await get("/agents?uafter=300.overflow"), /Users/);
-    // The org's: its agent scout; grace, a member, by the base role and above it (design-head).
-    const org = await get("/agents?org=acceptance");
+    // The org's, for ada: its agent scout; grace, a member, by the base role and above it.
+    const org = await getAs("/agents?org=acceptance", SESSION);
     assert.match(org, /acceptance\/scout/);
     assert.match(
       org.slice(org.indexOf('id="people-h"')),
       />grace<[\s\S]*?Writes every repository in acceptance · administers <a href="\/acceptance\/atlas"/,
     );
-    // An agent sees its person's, as main showed it.
-    const asAgent = await (
-      await fetch(`${base}/agents`, {
-        headers: { cookie: `githost_session=${AGENT_SESSION}` },
-      })
-    ).text();
+    // A site administrator's own: every person by login, with how many repositories each owns, as
+    // main had it; her own agents above them.
+    const admin = await getAs("/agents", SESSION);
+    const everyone = admin.slice(admin.indexOf('id="people-h"'));
+    assert.match(admin, /href="\/agents\/ada\/builder-1"/);
+    // Each of her agents counted, from her Tenant (/feed/agents); which ones are on its page.
+    assert.match(admin, />builder-1<[\s\S]*?In 2 repositories/);
     assert.match(
-      asAgent,
-      /Users[\s\S]*grace[\s\S]*Writes <a href="\/ada\/notes"/,
+      everyone,
+      />ada<[\s\S]*?>grace<[\s\S]*?In 1 repository[\s\S]*?>hopper<[\s\S]*?administrator/,
     );
-    assert.match(asAgent, /href="\/agents\/ada\/old-bot"/);
-    // It has no orgs of its own: no switcher (ada's page has one).
-    assert.match(page, /Whose repositories/);
-    assert.doesNotMatch(asAgent, /Whose repositories/);
+    // The agent has no orgs of its own: no switcher (ada's page has one).
+    assert.match(admin, /Whose repositories/);
+    assert.doesNotMatch(page, /Whose repositories/);
   });
 
   void test("Repositories lists the viewer's from repo's merged reads, with recent activity", async () => {

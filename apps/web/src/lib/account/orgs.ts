@@ -21,10 +21,29 @@ import {
 } from "@githost/directory/read";
 import * as Tenant from "@githost/repo/tenant";
 import type { Org, OrgMember, OrgTeam } from "../orgs";
-import { gap } from "../gaps";
 import type { Services } from "../services/request";
 
 /** An org as the directory names it. */
+/**
+ * Set the org's description, its Account's bio, as one of its owners (auth refuses anyone else,
+ * and past 160 characters, 422); empty clears it. One call.
+ */
+export async function saveOrgDescription(
+  s: Services,
+  org: OrgRef,
+  description: string,
+): Promise<void> {
+  const e = await s.env();
+  await s.withSeal((on) => {
+    s.budget.spend("auth update profile");
+    return AccountClient.updateProfile(
+      { AccountDomain: e.AccountDomain, token: on ?? undefined },
+      { accountId: org.id },
+      { bio: description },
+    );
+  });
+}
+
 export interface OrgRef {
   readonly id: number;
   readonly login: string;
@@ -160,8 +179,8 @@ async function readOrgOf(
     id: org.id,
     login: org.login,
     name: profile.name !== "" ? profile.name : null,
-    // auth's Account has no description yet.
-    description: gap("org-description", null),
+    // Its description is its Account's bio, as a person's is (auth; at most 160 characters).
+    description: profile.bio !== "" ? profile.bio : null,
     createdAt: profile.createdAt,
     publicRepos: null,
     viewerRole,
