@@ -250,6 +250,16 @@ const CREDENTIAL_CASES: Readonly<Record<keyof typeof CredentialF, Case>> = {
     call: (sent) =>
       CALLS["POST /tokens"](CredentialF.makeAFineGrainedToken, sent),
   },
+  makeAFullTokenFromASession: {
+    f: CredentialF.makeAFullTokenFromASession,
+    call: (sent) =>
+      CALLS["POST /tokens/full"](CredentialF.makeAFullTokenFromASession, sent),
+  },
+  aFullTokenMakesNoFullToken: {
+    f: CredentialF.aFullTokenMakesNoFullToken,
+    call: (sent) =>
+      CALLS["POST /tokens/full"](CredentialF.aFullTokenMakesNoFullToken, sent),
+  },
   anAgentSPersonOwnerRevokesTheAgentSToken: {
     f: CredentialF.anAgentSPersonOwnerRevokesTheAgentSToken,
     call: (sent) =>

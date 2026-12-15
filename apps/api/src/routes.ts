@@ -3611,7 +3611,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "{scopes?, note?}: an impersonation token, a person's full token made at their Account object on the caller's seal (auth admits the person, an owner or a site administrator): the directory (1), Account POST /tokens (1). 201 with the token, once; 404 for no such login, 422 for an organization or an agent.",
+      "{scopes?, note?}: the caller's own full-access token, made at their Account object on their web session's own text (the bearer): the directory (1), Account POST /tokens/full (1). 201 with the token, once, and when it ends; 403 for any token as the bearer or for someone else, 404 for no such login, 422 for an organization or an agent.",
   },
   {
     aspect: "principals",

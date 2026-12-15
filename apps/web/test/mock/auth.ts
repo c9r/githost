@@ -22,6 +22,8 @@ interface Env {
   /** a104's: past its limit, no seal. */
   readonly VERIFIED_LIMITED: string;
   readonly TOKENS: string;
+  /** Ada's web session's text: what makes her a full-access token. */
+  readonly SESSION: string;
   readonly SESSIONS: string;
 }
 
@@ -275,6 +277,24 @@ async function tokenRoutes(
       JSON.stringify({
         token: "ghp_tokenonce",
         view: { ...record(created.view), ...b, tokenId: "t9" },
+      }),
+      { status: 201, headers: { "content-type": "application/json" } },
+    );
+  }
+  // A person's full-access token: only on their session's own text, never a seal or a token.
+  if (method === "POST" && path === "/tokens/full") {
+    if (request.headers.get("authorization") !== `Bearer ${at.env.SESSION}`)
+      return refused(403, "forbidden", "Not a signed-in session");
+    const b = record(await request.json());
+    return new Response(
+      JSON.stringify({
+        token: "ghp_fullonce",
+        view: {
+          ...record(record(fixture.created).view),
+          name: b.name,
+          full: true,
+          tokenId: "t10",
+        },
       }),
       { status: 201, headers: { "content-type": "application/json" } },
     );

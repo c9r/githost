@@ -200,7 +200,8 @@ which end in the same `githost_session` cookie as `POST /api/session`. The API a
 
 Narrow, expiring, revocable credentials (GitHub has no REST API for these; these paths are
 ours, under the GitHub-shaped `/api/v3`, with `{"message"}` errors). Managing tokens needs a
-session or a full-access token.
+session or a full-access token. A full-access token is made only by its person, signed in, under
+**Settings › Tokens**; no token makes one.
 
 - `GET /api/v3/user/tokens` → `[{"id", "name", "full_access", "permissions", "repositories",
   "refs", "paths", "expires_at", "last_used_at", "revoked_at", "created_at"}]` (never the secret).

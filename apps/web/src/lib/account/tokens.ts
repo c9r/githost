@@ -1,5 +1,5 @@
-// Fine-grained tokens as Settings → Tokens reads and writes them, the viewer's own or, with
-// `?for=owner/name`, an agent's they own: auth's credential client at that Account, on the viewer's
+// Tokens as Settings → Tokens reads and writes them, the viewer's own (a full-access one too) or,
+// with `?for=owner/name`, an agent's they own: auth's credential client at that Account, on the viewer's
 // seal (auth decides who may: the account itself, its person owner, an administrator). A token
 // reaches repositories by id; the directory names them for the list, and resolves the names the
 // form takes. The rows are lib/tokens.ts's Token, so the page renders as it did on the gateway.
@@ -7,6 +7,7 @@
 // Bounds, in subrequests: tokensOf 2 (the list, then the directory's names for its repositories)
 // plus 1 for an agent's (its id by login); createToken 1, plus 1 for named repositories (repo's
 // readable read, up to MAX_READABLE of them, as the viewer may see them), and 1 for an agent's;
+// createFullToken 1;
 // revokeToken 1, plus 1 for an agent's.
 
 import * as CredentialClient from "@githost/auth/credential-client";
@@ -198,6 +199,34 @@ export async function createToken(
       expires: { kind: "at", at: Date.now() + form.days * 86_400_000 },
     });
   });
+  return { name: made.view.name, secret: made.token };
+}
+
+/**
+ * Makes the viewer their own full-access token. It takes their session cookie's text, passed on
+ * unread: auth makes one only for a session the person signed in to themselves, which a seal can't
+ * show, and refuses any token and any session a token opened (403, its message for the page).
+ */
+export async function createFullToken(
+  s: Services,
+  session: string | null,
+  form: Pick<TokenForm, "name" | "days">,
+): Promise<{ name: string; secret: string }> {
+  if (s.viewerId === null || session === null)
+    throw new HttpError({
+      status: 401,
+      type: "unauthenticated",
+      message: "Requires authentication",
+    });
+  s.budget.spend("auth create full token");
+  const made = await CredentialClient.createFullToken(
+    await accountAccess(s, session),
+    { accountId: s.viewerId },
+    {
+      name: form.name,
+      expires: { kind: "at", at: Date.now() + form.days * 86_400_000 },
+    },
+  );
   return { name: made.view.name, secret: made.token };
 }
 

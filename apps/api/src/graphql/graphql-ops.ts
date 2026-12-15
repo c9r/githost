@@ -135,7 +135,10 @@ async function postGraphql(call: RestCall): Promise<Response> {
     return json({ message: "Not Found", documentation_url: DOCS }, 404);
   const text = await bodyText(request);
   if (text === undefined)
-    return json({ message: "Query is too large", documentation_url: DOCS }, 413);
+    return json(
+      { message: "Query is too large", documentation_url: DOCS },
+      413,
+    );
   // Any JSON at all: `null` and `3` parse too, and answer as a body with no query.
   let parsed: unknown;
   try {
