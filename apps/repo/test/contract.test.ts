@@ -1,0 +1,69 @@
+// The contract's own checks, before any body exists: every fixture names a route its Domain's table
+// has, with a path its pattern matches and a caller the route accepts; the tables' bounds are fixed
+// numbers, and no invocation passes the production subrequest limit.
+
+import { describe, expect, it } from "vitest";
+import type { Accepts, Route } from "../src/route-types";
+import * as Routes from "../src/routes";
+import type { Caller, Fixture } from "./fixtures/fixture";
+import { TENANT_FIXTURES } from "./fixtures/tenant";
+
+/** Every Domain's fixtures, by the class they call. */
+const OBJECT_FIXTURES: Readonly<Record<string, readonly Fixture<unknown, unknown>[]>> = {
+  TenantDomain: TENANT_FIXTURES,
+};
+
+function pattern(route: string): RegExp {
+  return new RegExp("^" + route.replace(/:[a-zA-Z]+/g, "[^/]+") + "(\\?.*)?$");
+}
+
+function accepts(a: Accepts, c: Caller): boolean {
+  if (a.kind === "anonymous") return c.kind === "anonymous";
+  if (a.kind === "principal") return c.kind === "seal";
+  if (a.kind === "service")
+    return (
+      c.kind === "service" && a.iss.includes(c.iss) && a.purpose === c.purpose
+    );
+  return false;
+}
+
+describe("the route tables", () => {
+  for (const [cls, table] of Object.entries(Routes.OBJECT_ROUTES)) {
+    it(cls + " names each method and path once", () => {
+      const keys = table.map((r) => r.method + " " + r.path);
+      expect(new Set(keys).size).toBe(keys.length);
+    });
+
+    it(cls + " bounds every route by a small fixed number, and says who it accepts", () => {
+      for (const r of table) {
+        expect(Number.isInteger(r.subrequests) && r.subrequests >= 0, r.path).toBe(true);
+        expect(r.accepts.length, r.path).toBeGreaterThan(0);
+      }
+    });
+  }
+
+  it("keeps every invocation within the production subrequest limit", () => {
+    expect(Routes.maxSubrequests()).toBeLessThanOrEqual(Routes.SUBREQUEST_CEILING);
+  });
+});
+
+describe("the fixtures", () => {
+  for (const [cls, fixtures] of Object.entries(OBJECT_FIXTURES)) {
+    const table: readonly Route[] = Routes.OBJECT_ROUTES[cls] ?? [];
+    for (const f of fixtures) {
+      it(cls + ": " + f.name, () => {
+        expect(f.object?.class).toBe(cls);
+        const route = table.find((r) => r.method === f.method && r.path === f.route);
+        expect(route, f.method + " " + f.route).toBeDefined();
+        expect(f.path).toMatch(pattern(f.route));
+        expect(
+          route?.accepts.some((a) => accepts(a, f.caller)),
+          "the route accepts this caller",
+        ).toBe(true);
+        for (const field of f.match) {
+          expect(f.answer, field).toHaveProperty(field);
+        }
+      });
+    }
+  }
+});

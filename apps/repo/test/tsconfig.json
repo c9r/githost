@@ -1,0 +1,13 @@
+{
+  // repo's Node-run contract tests: node types, and the contract's pure modules.
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "target": "es2024",
+    "lib": ["es2024"],
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "noEmit": true
+  },
+  "include": [".", "../vitest.config.ts"]
+}
