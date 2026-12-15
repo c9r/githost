@@ -2322,7 +2322,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/ci/api.ts:832",
     check: "Run jobs/attempt read: attempt id validated.",
-    system: "apps/repo/src/ci/ci-http.ts:1128",
+    system: "apps/repo/src/ci/ci-http.ts:1132",
     anchor: "const attempt =",
     status: "same",
     how: "[G-ci-25] ",
@@ -2404,7 +2404,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1880",
     check:
       "Re-run: actions:write; run must be completed (403); not while awaiting approval (403); failed-only needs a failed job.",
-    system: "apps/repo/src/ci/ci-http.ts:1157",
+    system: "apps/repo/src/ci/ci-http.ts:1161",
     anchor: 'const answer = await can(access, "actions:write");',
     status: "same",
     how: "[G-ci-32] Status codes differ (409/422 vs 403); stricter.",
@@ -2428,7 +2428,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1395",
     check:
       "Approve: actions:write; run must await approval (403); author's side can't approve.",
-    system: "apps/repo/src/ci/ci-http.ts:1186",
+    system: "apps/repo/src/ci/ci-http.ts:1190",
     anchor: 'const acting = await writer(access, "actions:write");',
     status: "same",
     how: "[G-ci-34] ",
