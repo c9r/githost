@@ -18,15 +18,18 @@
 // rewrite aren't thrown away, and what moved roots reach that only the old pack held goes into an
 // extra pack. As the gateway's reclaim did.
 //
-// A repository in a fork network isn't reclaimed: forks read its packs, and their refs aren't among
-// its roots, so a rewrite could drop what only a fork reaches. That waits for the network's ledger to
-// contribute roots.
+// In a fork network (plat-actors' rule, forks.md): each member reclaims over its own roots, and a
+// rewrite picks only packs under its own prefix. A fork's borrowed packs are their owner's to
+// rewrite: rewriting one would copy the owner's objects into the fork's prefix and drop the borrowed
+// key without releasing it. A fork that reaches an object only through the owner's old pack still
+// lists that pack, and collect (collect-ops.ts) deletes the owner's garbage only once the ledger
+// says no member borrows it, so what a fork reaches stays stored. The cost is storage: an old pack
+// lives as long as a fork lists it, as GitHub keeps what any fork in a network reaches.
 import type { Job, RewriteResult, ScanResult } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
-import * as ForksSql from "../forks/forks-sql.ts";
 import { grantFor, storageKey } from "../git/git-fetch.ts";
 import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
@@ -109,6 +112,18 @@ function afterJob(sql: SqlStorage, now: number): void {
     );
 }
 
+/**
+ * The pack the rewrite takes next (reclaimPick), from those under the repository's own prefix: a
+ * borrowed pack is its owner's to rewrite.
+ */
+function pickOf(sql: SqlStorage, repoId: number): string | undefined {
+  const own = storageKey(repoId) + "/";
+  return reclaimPick(
+    PacksSql.selectLive(sql).filter((p) => p.key.startsWith(own)),
+    REPACK_MAX_BYTES,
+  );
+}
+
 /** A pack key under the repository's prefix, new. */
 const newKey = (repoId: number, now: number): string =>
   `${storageKey(repoId)}/${String(now)}-${crypto.randomUUID()}.pack`;
@@ -127,12 +142,6 @@ async function reclaim(context: Repo.Context): Promise<void> {
     if (PacksSql.selectJobRunning(sql)) return undefined;
     PacksSql.clearWork(sql, "reclaim");
     if (context.entity.state !== "live") return undefined;
-    if (ForksSql.selectNetwork(sql) !== undefined) {
-      console.warn(
-        `packs: r${String(context.entity.repoId)} is in a fork network: not reclaimed`,
-      );
-      return undefined;
-    }
     const roots = reclaimRoots(sql);
     if (roots === undefined) {
       console.warn(
@@ -149,8 +158,7 @@ async function reclaim(context: Repo.Context): Promise<void> {
       PacksSql.setCollect(sql, undefined);
       collect = undefined;
     }
-    const pick =
-      collect?.pick ?? reclaimPick(PacksSql.selectLive(sql), REPACK_MAX_BYTES);
+    const pick = collect?.pick ?? pickOf(sql, context.entity.repoId);
     const job: Job =
       pick === undefined
         ? { kind: "scan", roots }
@@ -215,6 +223,7 @@ async function reclaim(context: Repo.Context): Promise<void> {
 /** A scan's swap: pack_live for the packs still listed, and a rewrite due if one is. */
 function swapScan(
   sql: SqlStorage,
+  repoId: number,
   job: PacksSql.JobVal,
   value: ScanResult,
   now: number,
@@ -227,8 +236,7 @@ function swapScan(
   );
   PacksSql.setScannedAt(sql, now);
   PacksSql.endJob(sql, job.jobId, "swapped", null);
-  if (reclaimPick(PacksSql.selectLive(sql), REPACK_MAX_BYTES) !== undefined)
-    markReclaim(sql, now);
+  if (pickOf(sql, repoId) !== undefined) markReclaim(sql, now);
 }
 
 /**
@@ -240,6 +248,7 @@ function swapScan(
  */
 function swapRewrite(
   sql: SqlStorage,
+  repoId: number,
   job: PacksSql.JobVal,
   value: RewriteResult,
   now: number,
@@ -308,8 +317,7 @@ function swapRewrite(
   PacksSql.bumpCacheEpoch(sql);
   PacksSql.setCollect(sql, undefined);
   PacksSql.endJob(sql, job.jobId, "swapped", null);
-  if (reclaimPick(PacksSql.selectLive(sql), REPACK_MAX_BYTES) !== undefined)
-    markReclaim(sql, now);
+  if (pickOf(sql, repoId) !== undefined) markReclaim(sql, now);
   return true;
 }
 
