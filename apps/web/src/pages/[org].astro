@@ -48,7 +48,8 @@ if (!o) {
 // as for a login that doesn't exist: its existence isn't theirs to learn (a private organization's
 // doesn't leak). Judged on the first page, where an empty list means none at all.
 if (o.viewerRole === null && pageParam(Astro.url) === 1 && (repoPage?.total.n ?? 0) === 0) return Astro.rewrite("/404");
-const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "overview" }));
+// A stranger sees the Overview only: the members, teams and agents pages are for those signed in.
+const tabs = orgTabs(o.login, o.viewerRole).filter((t) => Astro.locals.me !== null || t.key === "overview").map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "overview" }));
 const roles = { none: "No access", read: "Read", write: "Write", admin: "Admin" } as const;
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" tabs={tabs}>

@@ -21,7 +21,7 @@ import { agentPath, loginParam, profilePath, repoPath, sessionPath, sessionsPath
 import { fundAgent, goalInput, listRunners, loadBudget, loadSessions, usd, usdExact, goalWords, parseGoal, renewSession, setGoal, startSession, stopSession, wakeSession, type Goal, type Runner } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
-import { loadAccount } from "../../lib/users";
+import { loadAccount, personOf } from "../../lib/users";
 
 const name = loginParam(Astro.params.name);
 const { api, me } = Astro.locals;
@@ -166,7 +166,7 @@ const ROLE: Record<string, string> = { reader: "Reads", writer: "Writes", admin:
 const ROLE_NAME: Record<string, string> = { read: "Read", triage: "Triage", write: "Write", maintain: "Maintain", admin: "Admin" };
 const creds = `${tabPath()}#credentials`;
 ---
-<ProfileLayout login={p.name} kind={account?.type ?? p.kind} name={account?.name ?? null} owner={account?.owner && account.owner !== "acceptance" ? account.owner : null} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
+<ProfileLayout login={p.name} kind={account?.type ?? p.kind} name={account?.name ?? null} owner={account?.owner && account.owner !== "acceptance" ? account.owner : null} person={account ? personOf(account) : null} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
   <Fragment slot="facts">
     <dt>Since</dt><dd><Time at={p.createdAt} /></dd>
     <dt>Repositories</dt><dd>{everywhere ? "all" : (p.repos ?? []).length}</dd>
