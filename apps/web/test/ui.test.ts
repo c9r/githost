@@ -1978,6 +1978,33 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("Users and agents lists the owner's agents from auth and the people in its repositories from its Tenant", async () => {
+    const get = async (path: string) =>
+      (
+        await fetch(`${base}${path}`, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).text();
+    const page = await get("/agents");
+    // ada's agents, the revoked one marked; grace, granted two repositories, under Users; ada's
+    // own agent isn't a user.
+    assert.match(page, /href="\/agents\/ada\/builder-1"/);
+    assert.match(page, /ada\/old-bot[\s\S]*?revoked/);
+    assert.match(page, /Users[\s\S]*grace[\s\S]*In 2 repositories/);
+    assert.doesNotMatch(
+      page.slice(page.indexOf('id="people-h"')),
+      /ada\/builder-1</,
+    );
+    // A short page with more to follow says so, not "No one else yet".
+    const short = await get("/agents?uafter=grace");
+    assert.match(short, /None on this page\./);
+    assert.doesNotMatch(short, /No one else yet/);
+    // The org's: its agent scout; no person holds a direct grant there.
+    const org = await get("/agents?org=acceptance");
+    assert.match(org, /acceptance\/scout/);
+    assert.match(org, /No one else yet/);
+  });
+
   void test("Repositories lists the viewer's from repo's merged reads, with recent activity", async () => {
     const page = await (
       await fetch(`${base}/repos`, {
@@ -2315,11 +2342,13 @@ void describe("server rendering", () => {
     // the core team; the org's other team offered.
     assert.match(page, /acceptance\/scout/);
     assert.match(page, /limited to <span[^>]*>branches under feature\/</);
-    // An agent's grant capped by its owner's own role here (none) says so, naming the owner.
+    // An agent's grant capped to nothing by its owner's own role here leads with that, as
+    // attention, naming the owner.
     assert.match(
       page,
-      /Limited to what <a href="\/hopper"[^>]*>hopper<\/a> can do: no access here\./,
+      /label-attention[^>]*>no access<\/span> <a href="\/hopper"[^>]*>hopper<\/a> has none here/,
     );
+    assert.doesNotMatch(page, /Limited to what/);
     assert.doesNotMatch(page, /grace<\/a>/);
     assert.match(page, /2 waiting to accept/);
     assert.match(page, /hopper/);

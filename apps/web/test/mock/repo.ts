@@ -2069,6 +2069,9 @@ const TENANTS: Record<
     // through a team and the base role, builder-1 through her, and scout added directly on
     // feature branches. `affiliation=direct` keeps the direct grants and the owner (scout).
     // empty-repo is public to ada and nothing more: the Tenant refuses its list (403).
+    // Those granted the org's repositories directly: its agent scout alone (left off Users).
+    if (method === "GET" && url.pathname === "/reach/grantees")
+      return json({ people: [{ accountId: SCOUT, repos: 1 }], next: null });
     if (method === "GET" && url.pathname === "/reach/people")
       return url.searchParams.get("repoId") !== "7"
         ? json(
@@ -2225,6 +2228,20 @@ const TENANTS: Record<
       return json({
         sources: [{ sourceId: 1, sig: null, epoch: 0, role: "owner" }],
       });
+    // The people in ada's repositories: grace on two, and her own agent (left off Users). After
+    // `grace`, a short page with more to follow, as a window of logins may answer.
+    if (method === "GET" && url.pathname === "/reach/grantees") {
+      const after = url.searchParams.get("after");
+      if (after === "grace") return json({ people: [], next: "zz" });
+      if (after === "zz") return json({ people: [], next: null });
+      return json({
+        people: [
+          { accountId: BUILDER, repos: 1 },
+          { accountId: 102, repos: 2 },
+        ],
+        next: null,
+      });
+    }
     return undefined;
   },
 };
