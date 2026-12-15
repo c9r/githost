@@ -3,7 +3,10 @@
 // Each write checks its invariant in the same transaction that writes it (last owner, a member must
 // be a person, a team member must be an org member, only the invitee accepts), and bumps the epoch
 // when it changes a rule input, so every older cached signature misses.
+import type { Principal } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import { reads } from "@githost/directory/d1";
+import { isAgentId, namedByIds } from "@githost/directory/read";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as TenantAuth from "../tenant-auth.ts";
 import * as TenantSql from "../tenant-sql.ts";
@@ -850,15 +853,18 @@ function invitations(
 }
 
 /** `DELETE /reach/invitations/:inviteId`: revoke (who could invite), or decline (the invitee). */
-function removeInvitation(
+async function removeInvitation(
   access: Tenant.ContextAccess,
   inviteId: number,
-): void {
+): Promise<void> {
   const context = access.context;
   const row = ReachSql.selectInvitation(context.sql, inviteId);
   if (row === undefined) return;
   const p = TenantAuth.principalOf(access);
-  if (p.id !== row.inviteeId) {
+  if (
+    p.id !== row.inviteeId &&
+    !(await answersFor(context, p, row.inviteeId))
+  ) {
     if (row.kind === "org") TenantAuth.requireOwner(access);
     else TenantAuth.requireRepoAdmin(access, row.repoId ?? 0);
   }
@@ -869,23 +875,59 @@ function removeInvitation(
 }
 
 /**
- * `POST /reach/invitations/:inviteId/accept`: only the invitee; the invitation goes and the
- * membership or grant is written in one transaction. 410 once expired.
+ * Whether `p` answers for the invitee: a person for an agent they own. This Tenant knows it from
+ * the agent's account row when it holds one, and otherwise asks the directory (one read). An owner
+ * of an org that owns the agent is known only at that org's Tenant, so not here.
  */
-function accept(
+async function answersFor(
+  context: Tenant.Context,
+  p: Principal,
+  inviteeId: number,
+): Promise<boolean> {
+  if (p.kind !== "user" || p.id === inviteeId || !isAgentId(inviteeId))
+    return false;
+  const held = DirectorySql.selectAccount(context.sql, inviteeId);
+  if (held !== undefined) return held.kind === "Bot" && held.ownerId === p.id;
+  const named = await namedByIds(reads(context.env.directory), [inviteeId]);
+  const agent = named.agents.get(inviteeId);
+  return (
+    agent !== undefined &&
+    agent.ownerId === p.id &&
+    agent.retiredAt === undefined
+  );
+}
+
+/**
+ * `POST /reach/invitations/:inviteId/accept`: the invitee, or the person who owns an invited agent
+ * (for it); the invitation goes and the membership or grant is the invitee's, written in one
+ * transaction. 410 once expired.
+ */
+async function accept(
   access: Tenant.ContextAccess,
   inviteId: number,
   now: number,
-): Member | null {
+): Promise<Member | null> {
   const context = access.context;
   const p = TenantAuth.principalOf(access);
+  // Whether the caller answers for the invitee is settled before the transaction (it may read the
+  // directory); the row is read again inside it, so a change between is seen.
+  const before = ReachSql.selectInvitation(context.sql, inviteId);
+  const forAgent =
+    before !== undefined && (await answersFor(context, p, before.inviteeId));
   return context.storage.transactionSync((): Member | null => {
     const row = ReachSql.selectInvitation(context.sql, inviteId);
     if (row === undefined)
       return refuse(404, "not-found", "No such invitation");
-    if (row.inviteeId !== p.id)
-      return refuse(403, "not-the-invitee", "Only the invitee may accept");
-    if (row.kind === "org" && p.kind !== "user")
+    if (
+      row.inviteeId !== p.id &&
+      !(forAgent && row.inviteeId === before.inviteeId)
+    )
+      return refuse(
+        403,
+        "not-the-invitee",
+        "Only the invitee, or the person who owns an invited agent, may accept",
+      );
+    if (row.kind === "org" && (row.inviteeId !== p.id || p.kind !== "user"))
       return refuse(
         422,
         "not-a-user",
@@ -909,12 +951,12 @@ function accept(
       return { accountId: m.accountId, role: m.role, state: "active" };
     }
     if (row.repoId !== null && row.role !== "owner" && row.role !== "member") {
-      ReachSql.putAccess(context.sql, row.repoId, p.id, {
+      ReachSql.putAccess(context.sql, row.repoId, row.inviteeId, {
         role: row.role,
         refs: null,
         paths: null,
       });
-      ViewsOps.standingChanged(context, p.id, now);
+      ViewsOps.standingChanged(context, row.inviteeId, now);
     }
     return null;
   });
