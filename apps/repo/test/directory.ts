@@ -94,7 +94,23 @@ async function addRepo(
         "INSERT INTO repos (id, owner_id, name, name_lc, created_at, state, at) VALUES (?, ?, ?, ?, 1, 'ready', 1)",
       )
       .bind(r.repoId, r.ownerId, r.name, r.name.toLowerCase()),
+    db
+      .prepare("INSERT OR REPLACE INTO repo_tenants (id, tenant) VALUES (?, ?)")
+      .bind(r.repoId, r.ownerId),
   ]);
 }
 
-export { addAccount, addRepo, applyDirectory };
+/** Where a repository lives (its repo_tenants row), as a claim would have written it. */
+async function placeRepo(
+  db: D1Database,
+  repoId: number,
+  tenant: number,
+): Promise<void> {
+  await applyDirectory(db);
+  await db
+    .prepare("INSERT OR REPLACE INTO repo_tenants (id, tenant) VALUES (?, ?)")
+    .bind(repoId, tenant)
+    .run();
+}
+
+export { addAccount, addRepo, applyDirectory, placeRepo };

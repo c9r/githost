@@ -14,7 +14,7 @@ import {
   type OpenedClaims,
 } from "@githost/lib/claims";
 import type { DomainStub } from "@githost/lib/domain-fetch";
-import { reads } from "@githost/directory/d1";
+import { query, reads } from "@githost/directory/d1";
 import * as DirectoryRead from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { FRONTS } from "@githost/lib/route-table";
@@ -102,6 +102,35 @@ function readerOf(
     home: p.kind === "agent" && p.owner !== null ? p.owner : p.id,
     seal: acting.seal,
   };
+}
+
+/**
+ * The reader of a read a stranger may make too: the reader, or null for a front's claim on no seal
+ * (a stranger), whom a Tenant ranks as public.
+ */
+function readerOrStranger(
+  opened: OpenedClaims | undefined,
+  iss: readonly IssuerName[],
+  purpose: string,
+): Reader | null {
+  const claims = requireService(opened, { iss, purpose });
+  return claims.acting.kind === "anonymous"
+    ? null
+    : readerOf(opened, iss, purpose);
+}
+
+/** Repo's claim on the reader's seal, or on no seal for a stranger, for one call. */
+async function sealFor(
+  env: Env,
+  reader: Reader | null,
+  purpose: string,
+): Promise<string> {
+  return reader === null
+    ? mintRepoSeal(env.SERVICE_KEYS, {
+        sub: { kind: "service", purpose, anonymous: true },
+        rid: crypto.randomUUID(),
+      })
+    : onSeal(env, reader, purpose);
 }
 
 /** Repo's claim `on` the reader's seal, for one call. */
@@ -359,6 +388,85 @@ async function mergedPage<T, R>(
         ? Merge.encodeCursor(heads)
         : null,
     omitted,
+  };
+}
+
+/**
+ * One repository's reviews: from its own Tenant (the directory's repo_tenants row, 1 call; then
+ * the Tenant, 1), not the reader's sources, so a reader who reaches it only because it's public,
+ * and a stranger, read what the Tenant ranks for them. The cursor is the merged reads' own, of
+ * one source.
+ */
+async function repoReviewsPage(
+  env: Env,
+  reader: Reader | null,
+  q: {
+    readonly kind: "reviews" | "waiting";
+    readonly cursor: string | null;
+    readonly limit: number;
+    readonly filter: Reviews.Query["filter"] | null;
+    readonly state: Reviews.Query["state"] | null;
+    readonly q: string | null;
+    readonly reviewKind: Reviews.Query["kind"];
+    readonly repoId: number;
+    readonly narrow: Reviews.Narrow | null;
+  },
+  kind: Kind<Reviews.Listed, Reviews.Listed>,
+): Promise<Reads.ReviewsAnswer> {
+  const before = Merge.decodeCursor(q.cursor);
+  const counting = q.narrow?.count === true && q.cursor === null;
+  const none: Reads.ReviewsAnswer = {
+    reviews: [],
+    cursor: null,
+    ...(counting ? { total: { count: 0, capped: false } } : {}),
+  };
+  const [row] = await query(
+    reads(env.directory),
+    DirectoryRead.repoTenantQuery(q.repoId),
+  );
+  if (row === undefined) return none;
+  const tenantId = row.tenant;
+  const at = before.get(tenantId) ?? null;
+  if (at === Merge.END) return none;
+  const page = await TenantClient.pull(
+    {
+      TenantDomain: env.TenantDomain,
+      token: await sealFor(env, reader, "reads"),
+    },
+    { tenantId },
+    {
+      kind: q.kind,
+      cursor: kind.sourceCursor(at),
+      limit: q.limit,
+      filter: q.filter,
+      state: q.state,
+      after: null,
+      q: q.q,
+      reviewKind: q.reviewKind,
+      repoId: q.repoId,
+      actorId: null,
+      narrow: q.narrow,
+    },
+  );
+  const merged = kind.merge(
+    [
+      {
+        tenantId,
+        items: Merge.itemsOf(page, kind.pick),
+        cursor: page.cursor,
+      },
+    ],
+    new Map([[tenantId, at]]),
+    q.limit,
+  );
+  return {
+    reviews: merged.items,
+    cursor: Merge.encodeCursor(merged.positions),
+    ...(counting
+      ? {
+          total: totalOf([{ tenantId, page, ranked: null }]),
+        }
+      : {}),
   };
 }
 
@@ -947,8 +1055,29 @@ async function routeReadsService(
       return json(answer);
     }
     case "reviews": {
-      const reader = readerOf(opened, FRONTS, "reads");
       const waiting = oneOf(url, "sort", ["updated", "waiting"]) === "waiting";
+      const repoId = optionalId(url, "repoId");
+      // One repository's: read where it lives, for whoever reads it (a stranger too).
+      if (repoId !== null)
+        return json(
+          await repoReviewsPage(
+            env,
+            readerOrStranger(opened, FRONTS, "reads"),
+            {
+              kind: waiting ? "waiting" : "reviews",
+              cursor: url.searchParams.get("cursor"),
+              limit: limitOf(url),
+              filter: oneOf(url, "filter", FILTERS),
+              state: oneOf(url, "state", STATES),
+              q: optionalSearch(url),
+              reviewKind: optionalReviewKind(url),
+              repoId,
+              narrow: ReviewsNarrow.narrowOf(url.searchParams),
+            },
+            waiting ? WAITING_KIND : REVIEWS_KIND,
+          ),
+        );
+      const reader = readerOf(opened, FRONTS, "reads");
       const page = await mergedPage(
         env,
         ports,
@@ -961,7 +1090,7 @@ async function routeReadsService(
           state: oneOf(url, "state", STATES),
           q: optionalSearch(url),
           reviewKind: optionalReviewKind(url),
-          repoId: optionalId(url, "repoId"),
+          repoId: null,
           actorId: null,
           narrow: ReviewsNarrow.narrowOf(url.searchParams),
         },
