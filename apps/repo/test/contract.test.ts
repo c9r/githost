@@ -8,6 +8,7 @@ import type { Accepts, Route } from "@githost/lib/route-table";
 import { matchRoute } from "../src/route-guard.ts";
 import * as Routes from "../src/routes.ts";
 import type { Caller, Fixture } from "./fixtures/fixture.ts";
+import { CI_FIXTURES } from "./fixtures/ci.ts";
 import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
 import { INBOX_FIXTURES } from "./fixtures/inbox.ts";
 import { READS_FIXTURES } from "./fixtures/reads.ts";
@@ -22,6 +23,7 @@ const OBJECT_FIXTURES: Readonly<
   RepoDomain: [
     ...Object.values(REPO_FIXTURES),
     ...Object.values(COLLAB_FIXTURES),
+    ...Object.values(CI_FIXTURES),
   ],
   TenantDomain: Object.values(TENANT_FIXTURES),
   InboxDomain: Object.values(INBOX_FIXTURES),

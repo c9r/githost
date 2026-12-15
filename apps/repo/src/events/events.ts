@@ -43,6 +43,10 @@ type ShellEventType =
   | "repo.created"
   | "repo.edited"
   | "repo.deleted"
+  /** A deleted repository restored within its window (repo-ops.ts restoreRepo). */
+  | "repo.restored"
+  /** A deleted repository purged: by an admin, or at the window's end. The last the stream sends. */
+  | "repo.purged"
   | "repo.transferred"
   | "repo.forked"
   /** One per ref an update moved: `old` zero for a create, `new` zero for a delete. */
