@@ -1766,6 +1766,62 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("a repository's invitation page answers the viewer's agents' invitations on its owner's Tenant", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/invitations`, {
+        headers: { cookie },
+      })
+    ).text();
+    // builder-1's, which ada answers; hopper's isn't hers, and org invitations aren't this page's.
+    assert.match(page, /Invitation to atlas/);
+    assert.match(
+      page,
+      /invited <strong[^>]*>builder-1<\/strong> to write to <strong[^>]*>atlas/,
+    );
+    assert.match(page, /You can accept for <strong[^>]*>builder-1/);
+    assert.match(page, /value="accept"/);
+    assert.doesNotMatch(page, /hopper/);
+    assert.doesNotMatch(page, /scout/);
+    const post = (action: string, id: string) =>
+      fetch(`${base}/acceptance/atlas/invitations`, {
+        method: "POST",
+        body: new URLSearchParams({ action, id, invitee: "ada/builder-1" }),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const where = (r: Response) =>
+      decodeURIComponent(
+        (r.headers.get("location") ?? "").replaceAll("+", " "),
+      );
+    const accepted = await post("accept", "10");
+    assert.equal(accepted.status, 303);
+    assert.match(
+      where(accepted),
+      /^\/acceptance\/atlas\?done=builder-1 is now a collaborator on atlas\./,
+    );
+    const declined = await post("decline", "10");
+    assert.match(
+      where(declined),
+      /^\/notifications\?done=Declined builder-1's invitation to atlas\./,
+    );
+    const expired = await post("accept", "12");
+    assert.match(
+      where(expired),
+      /withdrawn, has expired, or was already answered/,
+    );
+    // A repository the directory doesn't name: nothing to answer.
+    const none = await fetch(`${base}/acceptance/nothing/invitations`, {
+      headers: { cookie },
+    });
+    assert.equal(none.status, 404);
+    assert.match(await none.text(), /No invitation here/);
+  });
+
   void test("an org's invitation page answers the viewer's own agents' invitations on its Tenant", async () => {
     const cookie = `githost_session=${SESSION}`;
     const page = await (
