@@ -122,10 +122,12 @@ function world(access: Repo.ContextAccess): void {
 const owner: MergeQueueOps.Enterer = {
   acting: acting(OWNER, "admin"),
   bypass: false,
+  version: null,
 };
 const bypasser: MergeQueueOps.Enterer = {
   acting: acting(OWNER, "admin"),
   bypass: true,
+  version: null,
 };
 /** MergePath's prepare letting the owner land, as can() answered them. */
 const LANDS: Path.LandVerdict = {
@@ -976,6 +978,7 @@ describe("merge queue: judged as things stand", () => {
           commitMessage: null,
           enabledBy: { accountId: OWNER, ownerId: null },
         },
+        actOf(OWNER),
         T0,
       );
       await MergeActor.receive(

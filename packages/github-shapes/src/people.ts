@@ -112,31 +112,3 @@ export function commitPerson(
     return null;
   return simpleUser(origin, a);
 }
-
-/** An account's commit identity: what githost writes for it and reads back as it (EmailNaming above). */
-export interface GitIdentity {
-  readonly name: string;
-  readonly email: string;
-}
-
-/**
- * The identity githost writes for an account under `origin`'s host: the login, and
- * `<id>+<login>@noreply.<host>` with a scoped agent's `/` as `.` (GitHub's form without its
- * `users.`: an agent isn't a user). A malformed origin gives `localhost`, as the gateway did.
- */
-export function gitIdentity(
-  login: string,
-  id: number,
-  origin: string,
-): GitIdentity {
-  let host = "localhost";
-  try {
-    host = new URL(origin).hostname.toLowerCase();
-  } catch {
-    // A malformed origin leaves the local host.
-  }
-  return {
-    name: login,
-    email: String(id) + "+" + login.replace(/\//g, ".") + "@noreply." + host,
-  };
-}

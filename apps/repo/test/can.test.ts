@@ -73,7 +73,7 @@ const homeGrants = new WeakMap<Claims, Reach.AgentGrant>();
 const agent = (
   grant: Reach.AgentGrant | null = null,
   owner: number = AGENT_OWNER,
-  grantVersion = 1,
+  grantVersion: number | null = 1,
 ): Claims => {
   const claims: Claims = {
     kind: "agent",
@@ -594,7 +594,7 @@ describe("can: an agent's grant", () => {
 
   it("acts as an agent for queued work (canStill) as its grant stands now, within the credential it armed the work with", async () => {
     // A merge queue landing as the agent that enqueued: no seal now, only what its act recorded.
-    const queued = (armed: number, g = grant()) =>
+    const queued = (armed: number | null, g = grant()) =>
       decideCounted(
         {
           claims: agent(g, AGENT_OWNER, 1),
@@ -609,6 +609,8 @@ describe("can: an agent's grant", () => {
     expect(await queued(4)).toMatchObject({ ok: true });
     // Narrowed or revoked since it armed the work: its home's version moved on (A-91).
     expect(await queued(1)).toEqual(refused(401, "grant-stale"));
+    // Armed with no version (work from before one was stored): refused the same way, closed.
+    expect(await queued(null)).toEqual(refused(401, "grant-stale"));
     // Its grant, read live, still bounds it.
     expect(await queued(4, grant({ repos: [2] }))).toEqual(
       refused(404, "not-found"),

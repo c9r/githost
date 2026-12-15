@@ -107,7 +107,9 @@ export async function threads(
     if (q.repo === null) {
       s.budget.spend("inbox threads");
       s.budget.spend("directory names");
-      return Notifications.listNotifications(deps, query);
+      // Every thread: the messages and account notices beside the repositories' (GitHub's list
+      // has only the repositories').
+      return Notifications.listInboxThreads(deps, query);
     }
     const { owner, name } = split(q.repo);
     s.budget.spend("directory repo by name");
@@ -174,8 +176,8 @@ export function markAllRead(s: Services, repo: string | null): Promise<void> {
 
 /** Who a message came from, as its thread names them: an agent carries its owner's login. */
 export interface Sender {
+  /** A person's login, or an agent's whole `owner/name`, as a thread's actor names it. */
   readonly login: string;
-  readonly owner?: string | undefined;
 }
 
 /**
@@ -189,12 +191,9 @@ export async function message(
 ): Promise<void> {
   const dir = await s.directory();
   s.budget.spend("directory account by login");
-  const accountId =
-    to.owner === undefined
-      ? (await accountByLogin(dir, to.login))?.id
-      : (await agentsByLogins(dir, [`${to.owner}/${to.login}`])).get(
-          `${to.owner}/${to.login}`.toLowerCase(),
-        )?.id;
+  const accountId = to.login.includes("/")
+    ? (await agentsByLogins(dir, [to.login])).get(to.login.toLowerCase())?.id
+    : (await accountByLogin(dir, to.login))?.id;
   if (accountId === undefined)
     throw new HttpError({
       status: 404,

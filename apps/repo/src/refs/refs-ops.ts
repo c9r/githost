@@ -95,7 +95,6 @@ function applyRefs(
       // A moved branch joins the overlap index (overlap/fold, armed here; a deleted one leaves it).
       OverlapOps.refMoved(access, write, c, now);
       // The registration's `pushed` hooks react to it, off this write (pushhooks/pushed).
-      PushHooksActor.refMoved(access, write, c, now);
     }
     // The default branch moved (not created or deleted): what it gained may close issues.
     if (
@@ -105,7 +104,7 @@ function applyRefs(
       c.old !== ZERO_OID &&
       c.new !== ZERO_OID
     )
-      IssuesClosing.armClosing(access, write.by, c.old, c.new, now);
+      IssuesClosing.armClosing(access, write.act, c.old, c.new, now);
     if (
       r.ok &&
       c !== undefined &&

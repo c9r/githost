@@ -2902,7 +2902,7 @@ describe("each route's subrequest bound", () => {
         ]),
       ),
     ).toEqual({
-      ["GET " + N_]: 3 + Math.max(B.listNotifications, B.takeDeliveries),
+      ["GET " + N_]: 3 + Math.max(B.listNotifications, B.takeDelivery),
       ["PUT " + N_]: 3 + B.markAllRead,
       ["GET " + N_ + "/count"]: 3 + B.countNotifications,
       ["GET " + N_ + "/threads/:thread_id"]: 3 + B.getThread,

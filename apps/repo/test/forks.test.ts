@@ -975,7 +975,7 @@ describe("forks", () => {
               visibility: "public",
               track: null,
               ref: null,
-              reader: { accountId: OWNER, ownerId: null },
+              reader: actOf(OWNER),
               caller: null,
             },
           );
@@ -993,7 +993,9 @@ describe("forks", () => {
     // fork, and answers them as a reader; once removed, neither (merge-upstream, a pull's head).
     const COLLABORATOR = 4399;
     const STAYING = 4398;
-    const granted = new Set([COLLABORATOR, STAYING]);
+    // An agent that opened a pull, its home now at grant version 3.
+    const HELPER = 4397;
+    const granted = new Set([COLLABORATOR, STAYING, HELPER]);
     const asParent = async <T>(
       run: (access: Repo.ContextAccess) => Promise<T>,
     ): Promise<T | string> =>
@@ -1009,7 +1011,7 @@ describe("forks", () => {
               refs: [],
               paths: [],
               hooks: false,
-              grantVersion: null,
+              grantVersion: q.accountId === HELPER ? 3 : null,
               grant: null,
               teams: [],
             }),
@@ -1037,7 +1039,11 @@ describe("forks", () => {
         }
       });
     const loan =
-      (reader: number, caller: Principal | null = null) =>
+      (
+        reader: number,
+        caller: Principal | null = null,
+        by: Acts.Def = actOf(reader),
+      ) =>
       (access: Repo.ContextAccess) =>
         ForksOps.lend(access, {
           base: forkId,
@@ -1045,7 +1051,7 @@ describe("forks", () => {
           visibility: "private",
           track: null,
           ref: "main",
-          reader: { accountId: reader, ownerId: null },
+          reader: by,
           caller,
         }).then((l) => l.keys.length >= 0);
     // G-fork-18: read as the caller, with the claims it presented: a fine-grained token scoped to
@@ -1078,6 +1084,21 @@ describe("forks", () => {
     );
     expect(await asParent(loan(STAYING, withToken([forkId, parentId])))).toBe(
       true,
+    );
+    // An agent's, read later: as it stands now, within the credential it opened the pull with.
+    const byHelper = (scopes: Acts.Credential["scopes"]) => {
+      const opened = actOf(HELPER, STAYING);
+      return asParent(
+        loan(HELPER, null, {
+          ...opened,
+          credential: { ...opened.credential, scopes },
+        }),
+      );
+    };
+    expect(await byHelper(null)).toBe(true);
+    expect(await byHelper({ contents: "read" })).toBe(true);
+    expect(await byHelper({ issues: "read" })).toBe(
+      "the reader can't read this repository",
     );
     expect(await asParent(readers)).toEqual([COLLABORATOR, 4302]);
     granted.delete(COLLABORATOR);

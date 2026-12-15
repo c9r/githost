@@ -1367,22 +1367,18 @@ try {
           sent.location!.startsWith(`/notifications/${id}?done=`),
         `reply: ${sent.status} ${sent.location}`,
       );
-      const heard = await until(
-        () =>
-          api<{
-            delivery: {
-              lines: {
-                reason: string;
-                text?: string;
-                from?: { login: string };
-              }[];
-            } | null;
-          }>("GET", "/api/v3/notifications?wait=0", {
-            auth: `Bearer ${courier.token}`,
-          }),
-        (d) => d.delivery !== null,
-        "courier's delivery",
-      );
+      // One request, held until the reply settles: the agents' channel's wait, not a poll.
+      const heard = await api<{
+        delivery: {
+          lines: {
+            reason: string;
+            text?: string;
+            from?: { login: string };
+          }[];
+        } | null;
+      }>("GET", "/api/v3/notifications?wait=20", {
+        auth: `Bearer ${courier.token}`,
+      });
       const line = heard.delivery?.lines.find((l) => l.reason === "message");
       expect(
         line?.text === "Purge on delete, please." && line.from?.login === "ada",
