@@ -189,8 +189,10 @@ export function rawHeaders(
     // Other sites can't embed a private file through a signed-in viewer's cookie.
     "cross-origin-resource-policy": "same-origin",
     "content-security-policy": RAW_CSP,
-    // What a signed-in viewer reads may be private: no shared cache keeps it.
-    ...(session ? { "cache-control": "private" } : {}),
+    // What a signed-in viewer reads may be private: no shared cache keeps it. A signed-out read
+    // revalidates every time (a 304 by the oid's ETag), so an edge that caches by extension and
+    // ignores Vary never serves a file after its repository turns private or the file is deleted.
+    "cache-control": session ? "private" : "no-cache",
     vary: "Cookie",
     etag: `"${oid}"`,
   };
