@@ -473,13 +473,19 @@ impl Gateway for Http {
 
     fn register(&self, req: &RegisterReq) -> Res<RegisterRes> {
         let url = self.ci("runs");
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "workflowPath": req.workflow_path,
             "workflowName": req.workflow_name,
             "jobs": req.jobs,
-            "title": req.title,
-            "concurrency": req.concurrency,
         });
+        // Optional fields are left out when there's none: githost refuses a null title (a
+        // workflow_dispatch run has no head commit subject).
+        if let Some(t) = &req.title {
+            body["title"] = serde_json::json!(t);
+        }
+        if let Some(c) = &req.concurrency {
+            body["concurrency"] = serde_json::to_value(c).unwrap_or_default();
+        }
         let r: Registered = self.retry("registering the run", || {
             self.agent.post(&url).header("authorization", &self.bearer()).send_json(&body)?.body_mut().read_json::<Registered>()
         })?;
