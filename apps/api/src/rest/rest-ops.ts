@@ -1,0 +1,210 @@
+// REST v3's reads of people, organizations and repositories (docs/api/v3.md), each one
+// @githost/rest function on the caller's seal. The caller is authenticated once (caller-ops.ts);
+// a request without a credential is anonymous, charged to its address. What any account,
+// organization or repository shows the caller is its Domain's decision on the seal: api decides
+// nothing about reach, and adds only GitHub's paging, Link, ETag and 301.
+//
+// Subrequests: the caller (CALLER_CALLS: the limiter, auth's verify on a miss), then the rest
+// function's own bound (its BOUNDS), each route's sum in routes.ts.
+import { HttpError } from "@githost/lib/http-error";
+import type { Meter } from "@githost/lib/ratelimit";
+import { reads } from "@githost/directory/read";
+import * as RepoClient from "@githost/repo/repo-client";
+import type { Deps } from "@githost/rest/deps";
+import * as Orgs from "@githost/rest/orgs";
+import type { MemberRoleFilter } from "@githost/rest/orgs";
+import * as Repos from "@githost/rest/repos";
+import * as Users from "@githost/rest/users";
+import { authenticate } from "../caller/caller-ops.ts";
+import { bearerOf } from "../caller/caller.ts";
+import { ANON_PERIOD_S, chargeAddress } from "../caller/shed.ts";
+import { serviceClaim } from "../claims/service-claims.ts";
+import type { Bindings } from "../cloudflare.ts";
+import {
+  etagOf,
+  json,
+  movedResponse,
+  notModified,
+  notModifiedResponse,
+  pageQueryOf,
+  pageResponse,
+} from "./rest-http.ts";
+
+/** What a REST call needs: the bindings, the request and its URL. */
+interface RestCall {
+  readonly env: Bindings;
+  readonly request: Request;
+  readonly url: URL;
+}
+
+/** A read: one unit of the core bucket. */
+const READ_METER: Meter = {
+  resource: "core",
+  cost: 1,
+  write: false,
+  conditional: false,
+};
+
+const limited = (retryAfter: number): HttpError =>
+  new HttpError({
+    status: 429,
+    type: "rate-limited",
+    message: "API rate limit exceeded",
+    retryAfter,
+  });
+
+/** The public origin without trailing slashes, or the request's own. */
+function originOf(env: Bindings, url: URL): string {
+  const o = env.PUBLIC_ORIGIN.trim().replace(/\/+$/, "");
+  return o === "" ? url.origin : o;
+}
+
+/**
+ * What @githost/rest takes for this caller: auth's and repo's objects on the caller's seal (none
+ * for an anonymous caller), repo's merged reads with S(api, reads) on the seal, the directory and
+ * the origin. 401 for a refused credential, 429 when shed.
+ */
+async function depsOf(call: RestCall): Promise<Deps> {
+  const { env, request, url } = call;
+  const ip = request.headers.get("cf-connecting-ip");
+  const rid = request.headers.get("cf-ray") ?? crypto.randomUUID();
+  const now = Date.now();
+  const credential = bearerOf(request.headers.get("authorization"));
+  let seal: string | undefined;
+  let viewer: Deps["viewer"];
+  if (credential === undefined) {
+    if (!(await chargeAddress(env.AnonLimiter, ip)))
+      throw limited(ANON_PERIOD_S);
+  } else {
+    const who = await authenticate(env, credential, {
+      ip,
+      rid,
+      meter: READ_METER,
+      now,
+    });
+    if (who.kind === "refused")
+      throw new HttpError({
+        status: 401,
+        type: "bad_credentials",
+        message: "Bad credentials",
+      });
+    if (who.kind === "limited") throw limited(who.retryAfter);
+    seal = who.caller.seal;
+    viewer = { accountId: who.caller.principal.id };
+  }
+  const readsToken = await serviceClaim(
+    env.SERVICE_KEYS,
+    {
+      callee: "repo",
+      purpose: "reads",
+      acting: seal === undefined ? { kind: "anonymous" } : { kind: "on", seal },
+      rid,
+    },
+    now,
+  );
+  const repo = { RepoDomain: env.RepoDomain, token: seal };
+  return {
+    origin: originOf(env, url),
+    directory: reads(env.directory),
+    auth: { AccountDomain: env.AccountDomain, token: seal },
+    tenant: { TenantDomain: env.TenantDomain, token: seal },
+    reads: { RepoService: env.RepoService, token: readsToken },
+    repo: { get: async (ref) => await RepoClient.get(repo, ref.repoId) },
+    inbox: { InboxDomain: env.InboxDomain, token: seal },
+    viewer,
+  };
+}
+
+/** `?role=` of an org's members: all, admin or member. */
+function roleOf(url: URL): MemberRoleFilter | undefined {
+  const r = url.searchParams.get("role");
+  if (r === null) return undefined;
+  if (r === "all" || r === "admin" || r === "member") return r;
+  throw new HttpError({
+    status: 422,
+    type: "validation",
+    message: "role must be all, admin or member",
+  });
+}
+
+/** @route GET /api/v3/users/:username */
+async function getUser(call: RestCall, login: string): Promise<Response> {
+  return json(await Users.getUser(await depsOf(call), login));
+}
+
+/** @route GET /api/v3/users/:username/repos */
+async function getUserRepos(call: RestCall, login: string): Promise<Response> {
+  const deps = await depsOf(call);
+  const page = await Users.userRepos(deps, login, pageQueryOf(call.url));
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/** @route GET /api/v3/user/repos */
+async function getViewerRepos(call: RestCall): Promise<Response> {
+  const deps = await depsOf(call);
+  const page = await Users.accountRepos(deps, pageQueryOf(call.url));
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/** @route GET /api/v3/user/orgs */
+async function getViewerOrgs(call: RestCall): Promise<Response> {
+  const deps = await depsOf(call);
+  const page = await Orgs.userOrgs(deps, pageQueryOf(call.url));
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/** @route GET /api/v3/orgs/:org */
+async function getOrg(call: RestCall, login: string): Promise<Response> {
+  return json(await Orgs.getOrg(await depsOf(call), login));
+}
+
+/** @route GET /api/v3/orgs/:org/repos */
+async function getOrgRepos(call: RestCall, login: string): Promise<Response> {
+  const deps = await depsOf(call);
+  const page = await Orgs.orgRepos(deps, login, pageQueryOf(call.url));
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/** @route GET /api/v3/orgs/:org/members */
+async function getOrgMembers(call: RestCall, login: string): Promise<Response> {
+  const role = roleOf(call.url);
+  const deps = await depsOf(call);
+  const page = await Orgs.orgMembers(deps, login, {
+    ...pageQueryOf(call.url),
+    role,
+  });
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/** @route GET /api/v3/orgs/:org/teams */
+async function getOrgTeams(call: RestCall, login: string): Promise<Response> {
+  const deps = await depsOf(call);
+  const page = await Orgs.orgTeams(deps, login, pageQueryOf(call.url));
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/** @route GET /api/v3/repos/:owner/:repo */
+async function getRepo(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const found = await Repos.getRepo(await depsOf(call), owner, name);
+  if (found.redirected) return movedResponse(found.url);
+  const etag = etagOf(found.version);
+  if (notModified(call.request, etag)) return notModifiedResponse(etag);
+  return json(found.repository, 200, { ETag: etag });
+}
+
+export type { RestCall };
+export {
+  getOrg,
+  getOrgMembers,
+  getOrgRepos,
+  getOrgTeams,
+  getRepo,
+  getUser,
+  getUserRepos,
+  getViewerOrgs,
+  getViewerRepos,
+};
