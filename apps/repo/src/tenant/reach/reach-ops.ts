@@ -5,6 +5,7 @@
 // when it changes a rule input, so every older cached signature misses.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Principal } from "@githost/lib/claims";
+import type * as Usage from "../usage/usage.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { reads } from "@githost/directory/d1";
 import {
@@ -321,23 +322,58 @@ function bulkAccess(
     );
   const now = Date.now();
   context.storage.transactionSync(() => {
-    for (const g of grants) {
-      ReachSql.putAccess(context.sql, repoId, g.id, {
-        role: g.role,
-        refs: null,
-        paths: null,
-      });
-      ViewsOps.standingChanged(context, g.id, now);
-      ViewsOps.grantChanged(context, repoId, g.id, g.role, now);
-    }
-    // Their logins, for the people list's order.
-    if (grants.length > 0) ReachLoginsOps.joined(context, now);
-    if (grants.length > 0)
-      context.entity = {
-        ...context.entity,
-        epoch: TenantSql.bumpEpoch(context.sql),
-      };
+    grantWhole(context, repoId, grants, now);
   });
+}
+
+/** Each grant written as an unrestricted direct grant, in the caller's transaction. */
+function grantWhole(
+  context: Tenant.Context,
+  repoId: number,
+  grants: BulkAccessBody["grants"],
+  now: number,
+): void {
+  if (grants.length === 0) return;
+  for (const g of grants) {
+    ReachSql.putAccess(context.sql, repoId, g.id, {
+      role: g.role,
+      refs: null,
+      paths: null,
+    });
+    ViewsOps.standingChanged(context, g.id, now);
+    ViewsOps.grantChanged(context, repoId, g.id, g.role, now);
+  }
+  // Their logins, for the people list's order.
+  ReachLoginsOps.joined(context, now);
+  context.entity = {
+    ...context.entity,
+    epoch: TenantSql.bumpEpoch(context.sql),
+  };
+}
+
+/**
+ * A repository here was just made by an owned agent: the agent and its chain's agents become its
+ * admins, in the transaction that lists it (ingest's `repo/made`, right behind `repo/created`). Only
+ * this account's own agents: ownership gives them no role, so this is the one they hold.
+ */
+function made(
+  context: Tenant.Context,
+  repoId: number,
+  makers: readonly number[],
+  now: number,
+): void {
+  grantWhole(
+    context,
+    repoId,
+    makers
+      .filter(
+        (id) =>
+          DirectorySql.selectAccount(context.sql, id)?.ownerId ===
+          context.entity.tenantId,
+      )
+      .map((id) => ({ id, role: "admin" as const })),
+    now,
+  );
 }
 
 /**
@@ -1331,6 +1367,41 @@ function mayCreate(context: Tenant.Context, accountId: number): boolean {
   return ReachSql.selectMember(context.sql, accountId)?.role === "owner";
 }
 
+/**
+ * Refuse the owner's agent a repository its own grant wouldn't let it use: main's rule for a
+ * fine-grained token, whose shape a grant has. A new repository is in no list a grant names, so one
+ * naming repositories would answer 201 here and 404 on every request after; and making one takes
+ * administration: write. Its grant's version and expiry are judged as every later request's are, so
+ * a create never succeeds where the read after it is refused.
+ */
+function requireMayMake(
+  context: Tenant.Context,
+  agent: Usage.MakingAgent,
+  now: number,
+): void {
+  const { version, grant } = TenantAuth.heldGrant(context, agent.id);
+  if (agent.grantVersion === null || agent.grantVersion < version)
+    throw new HttpError({
+      status: 401,
+      type: "grant-stale",
+      message:
+        "this agent's grant has changed: fetch a fresh seal and retry once",
+    });
+  if (grant === null) return;
+  if (grant.expiresAt !== null && grant.expiresAt <= now)
+    throw new HttpError({
+      status: 401,
+      type: "grant-expired",
+      message: "this agent's grant has expired: its creator makes a new agent",
+    });
+  if (grant.repos !== "all" || grant.scopes.administration !== "write")
+    refuse(
+      403,
+      "forbidden",
+      'outside this agent\'s grant: creating a repository takes repositories "all" and administration: write',
+    );
+}
+
 // ---- invitations ----
 
 function toInvitation(r: ReachSql.InvitationRow): Invitation {
@@ -1745,6 +1816,8 @@ export {
   restoreAccess,
   restoreBase,
   mayCreate,
+  made,
+  requireMayMake,
   removeInvitation,
   removeMember,
   removeTeam,

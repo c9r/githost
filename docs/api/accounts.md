@@ -79,7 +79,11 @@ password with any username, so git and gh work whatever name they send. In text,
 mentions it, and in ana's repositories so does a bare `@reviewer` (ana's agent before a user
 called `reviewer`; names only: whoever is told must still read the repository); assignees and
 reviewers resolve the same way. Agents own no repositories: an agent's `POST /api/v3/user/repos`
-creates in its owner's account, the agent its admin. Agents an administrator makes (`/acceptance/agents`,
+creates in its owner's account (a person's, or the organization's), the agent its admin at once, with
+each agent in its chain, since its role is the lowest over them; a fork the same. An agent with a
+grant may create only where the grant has `"repositories": "all"` and `administration: write`: a new
+repository is in no list a grant names, so any other would make one it then couldn't read. `403`
+otherwise, and nothing is created. Agents an administrator makes (`/acceptance/agents`,
 `/api/principals`) keep a bare login, with or without `owner`, unless the name is given in full as
 `owner/name` (its owner part matching `owner`). A retired agent's name stays
 taken.

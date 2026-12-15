@@ -27,7 +27,7 @@ import {
 import type * as Tenant from "../repo/tenant-port.ts";
 import type * as Forks from "./forks.ts";
 import type * as ForksPort from "./forks-port.ts";
-import { creatorUnder, requireCreateRepository } from "../repo/creator.ts";
+import { makingUnder, requireCreateRepository } from "../repo/creator.ts";
 
 const CREATE = { iss: ["api", "mcp", "web"], purpose: "create" } as const;
 
@@ -114,10 +114,11 @@ async function postForks(
         "name: a repository's name is 1 to 100 letters, digits, '.', '-' or '_'",
     });
 
+  const making = makingUnder(acting.claims, fork.owner.id);
   const claim = await claimAndReserve(env, ports.tenant, {
     ownerId: fork.owner.id,
     name: fork.name,
-    creator: creatorUnder(acting.claims, fork.owner.id),
+    making,
   });
   if (claim instanceof Response) return claim;
   const { repoId, tenantId, reservationId } = claim;
@@ -172,6 +173,7 @@ async function postForks(
     defaultBranch: snapshot.defaultBranch,
     parentId: snapshot.parentId,
     reservationId,
+    makers: making.makers,
     fork: init,
     act: actOfMaker(acting.claims),
   });

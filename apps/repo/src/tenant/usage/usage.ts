@@ -38,6 +38,17 @@ interface ReserveBody {
    * Tenant refuses, 403 `forbidden`, unless they may create here. Absent: the owner's own create.
    */
   readonly creator?: number | undefined;
+  /**
+   * A create by the owner's own agent: refused unless its grant, held here at its home, lets it
+   * make repositories (ReachOps.requireMayMake).
+   */
+  readonly agent?: MakingAgent | undefined;
+}
+
+/** An owner's agent making a repository: its account, and the grant version its seal names. */
+interface MakingAgent {
+  readonly id: number;
+  readonly grantVersion: number | null;
 }
 
 /** 403 `over-limit` refuses, with the readable text (it names the largest repositories). */
@@ -101,6 +112,7 @@ export type {
   Use,
   Warning,
   ReserveBody,
+  MakingAgent,
   ReserveAnswer,
   SettleBody,
   CiAdmitBody,

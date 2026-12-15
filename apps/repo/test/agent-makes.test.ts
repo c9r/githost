@@ -1,0 +1,290 @@
+// An agent that makes a repository is its admin at once, with the real Tenant behind the create: what
+// docs/api/accounts.md promises ("creates in its owner's account, the agent its admin"). Each test
+// creates or forks through RepoService, then asks the new repository itself on the agent's own seal,
+// with nothing drained or waited for between.
+import { env } from "cloudflare:workers";
+import { beforeAll, describe, expect, it } from "vitest";
+import type { Principal } from "@githost/lib/claims";
+import type * as Ingest from "../src/tenant/ingest/ingest.ts";
+import type * as Reach from "../src/tenant/reach/reach.ts";
+import { handleRepoService } from "../src/service.ts";
+import { addAccount, applyDirectory } from "./directory.ts";
+import { TEST_KEYS } from "./keys.ts";
+import { testSeal } from "./seal.ts";
+
+const PERSON = 4401;
+const ORG = 4402;
+const AGENT = 2 ** 40 + 4401;
+const CHILD = 2 ** 40 + 4402;
+const ORG_AGENT = 2 ** 40 + 4403;
+const NARROW = 2 ** 40 + 4404;
+
+const WHOLE: Reach.AgentGrant = {
+  scopes: { contents: "write", administration: "write" },
+  repos: "all",
+  refs: null,
+  paths: null,
+  expiresAt: null,
+};
+
+function agent(
+  id: number,
+  owner: number,
+  chain: readonly number[],
+  grantVersion = 0,
+): Principal {
+  return {
+    kind: "agent",
+    id,
+    login: "a" + String(id),
+    owner,
+    chain,
+    token: null,
+    session: null,
+    grantVersion,
+  };
+}
+
+const person: Principal = {
+  kind: "user",
+  id: PERSON,
+  login: "maker",
+  owner: null,
+  chain: [],
+  token: null,
+  session: null,
+  grantVersion: null,
+};
+const scout = agent(AGENT, PERSON, [PERSON]);
+
+const sealOf = (who: Principal): Promise<string> =>
+  testSeal({ iss: "auth", key: TEST_KEYS.authPrivate, sub: who });
+
+/** auth's call to a Tenant, which must succeed. */
+async function fromAuth(
+  tenantId: number,
+  path: string,
+  purpose: string,
+  body: unknown,
+): Promise<void> {
+  const token = await testSeal({
+    iss: "auth",
+    key: TEST_KEYS.authPrivate,
+    sub: { kind: "service", purpose, anonymous: true },
+  });
+  const res = await env.TenantDomain.getByName("t" + String(tenantId)).fetch(
+    "https://tenant.local" + path,
+    {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    },
+  );
+  const text = await res.text();
+  if (res.status >= 300) throw new Error(path + ": " + text);
+}
+
+/** An agent as auth's Account stream delivers it at its construction: the account, then its grant. */
+function addAgent(
+  id: number,
+  ownerId: number,
+  grant: Reach.AgentGrant | null,
+  version = 0,
+): Promise<void> {
+  const events: Ingest.StreamEvent[] = [
+    {
+      type: "account/created",
+      seq: 1,
+      at: 0,
+      accountId: id,
+      login: "a" + String(id),
+      kind: "Bot",
+      ownerId,
+      name: "",
+    },
+    { type: "account/grant", seq: 2, at: 0, accountId: id, version, grant },
+  ];
+  return fromAuth(ownerId, "/replication/deliver", "replication", {
+    stream: { kind: "account", id },
+    events,
+  });
+}
+
+/** RepoService's `path` on `who`'s create claim, with the Worker's own ports: the real Tenant. */
+async function make(
+  who: Principal,
+  path: "/repos" | "/forks",
+  body: unknown,
+): Promise<{ status: number; type: unknown; repoId: number }> {
+  const claim = await testSeal({
+    iss: "api",
+    key: TEST_KEYS.apiPrivate,
+    sub: { kind: "service", purpose: "create", on: await sealOf(who) },
+  });
+  const res = await handleRepoService(
+    new Request("https://repo" + path, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + claim,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    }),
+    env,
+  );
+  const answer = Object(await res.json());
+  return {
+    status: res.status,
+    type: Reflect.get(answer, "type"),
+    repoId: Number(Reflect.get(answer, "repoId")),
+  };
+}
+
+/** The role `who` holds, as the repository answers it; its status when it refuses. */
+async function roleOn(repoId: number, who: Principal): Promise<unknown> {
+  const res = await env.RepoDomain.getByName("r" + String(repoId)).fetch(
+    "https://repo/",
+    { headers: { Authorization: "Bearer " + (await sealOf(who)) } },
+  );
+  const body = Object(await res.json());
+  return res.status === 200 ? Reflect.get(body, "permission") : res.status;
+}
+
+describe("an agent that makes a repository", () => {
+  beforeAll(async () => {
+    await applyDirectory(env.directory);
+    await addAccount(env.directory, { id: PERSON, login: "maker" });
+    await addAccount(env.directory, { id: ORG, login: "works" });
+    await fromAuth(PERSON, "/", "construct", {
+      tenantId: PERSON,
+      kind: "User",
+      firstOwner: null,
+    });
+    await fromAuth(ORG, "/", "construct", {
+      tenantId: ORG,
+      kind: "Organization",
+      firstOwner: PERSON,
+    });
+    await fromAuth(ORG, "/replication/deliver", "replication", {
+      stream: { kind: "account", id: ORG },
+      events: [
+        {
+          type: "account/created",
+          seq: 1,
+          at: 0,
+          accountId: ORG,
+          login: "works",
+          kind: "Organization",
+          ownerId: null,
+          name: "",
+        },
+      ],
+    });
+    await addAgent(AGENT, PERSON, null);
+    await addAgent(CHILD, PERSON, WHOLE);
+    await addAgent(ORG_AGENT, ORG, null);
+  });
+
+  it.each(["private", "public"])(
+    "is its admin at once, in its owner's account: %s",
+    async (visibility) => {
+      const made = await make(scout, "/repos", {
+        owner: { id: PERSON },
+        name: "made-" + visibility,
+        visibility,
+      });
+      expect(made.status).toBe(201);
+      expect(await roleOn(made.repoId, scout)).toBe("admin");
+      expect(await roleOn(made.repoId, person)).toBe("admin");
+      // Another of the owner's agents holds nothing it wasn't given.
+      expect(await roleOn(made.repoId, agent(CHILD, PERSON, [PERSON]))).toBe(
+        visibility === "public" ? "read" : 404,
+      );
+    },
+  );
+
+  it("is its admin when another agent started it, and so is that agent: a role is the lowest over the chain", async () => {
+    const child = agent(CHILD, PERSON, [AGENT, PERSON]);
+    const made = await make(child, "/repos", {
+      owner: { id: PERSON },
+      name: "by-a-child",
+      visibility: "private",
+    });
+    expect(made.status).toBe(201);
+    expect(await roleOn(made.repoId, child)).toBe("admin");
+    expect(await roleOn(made.repoId, scout)).toBe("admin");
+  });
+
+  it.each(["private", "public"])(
+    "is its admin in its organization: %s",
+    async (visibility) => {
+      const bot = agent(ORG_AGENT, ORG, [PERSON]);
+      const made = await make(bot, "/repos", {
+        owner: { id: ORG },
+        name: "org-" + visibility,
+        visibility,
+      });
+      expect(made.status).toBe(201);
+      expect(await roleOn(made.repoId, bot)).toBe("admin");
+    },
+  );
+
+  it("is the admin of a private repository's fork", async () => {
+    const parent = await make(scout, "/repos", {
+      owner: { id: PERSON },
+      name: "private-parent",
+      visibility: "private",
+    });
+    const fork = await make(scout, "/forks", {
+      parent: { id: parent.repoId },
+      owner: { id: PERSON },
+      name: "private-fork",
+    });
+    expect(fork.status).toBe(202);
+    expect(await roleOn(fork.repoId, scout)).toBe("admin");
+  });
+
+  it("is refused, and the name left free, where its grant wouldn't let it use what it made", async () => {
+    const create = (grantVersion: number) =>
+      make(agent(NARROW, PERSON, [PERSON], grantVersion), "/repos", {
+        owner: { id: PERSON },
+        name: "narrow",
+        visibility: "private",
+      });
+    const grants: [Reach.AgentGrant, number, string][] = [
+      // Repositories by name: the new one is in no list.
+      [{ ...WHOLE, repos: [7] }, 403, "forbidden"],
+      [{ ...WHOLE, scopes: { contents: "write" } }, 403, "forbidden"],
+      [{ ...WHOLE, expiresAt: 1 }, 401, "grant-expired"],
+    ];
+    await addAgent(NARROW, PERSON, WHOLE);
+    for (const [i, [grant, status, type]] of grants.entries()) {
+      await fromAuth(PERSON, "/replication/deliver", "replication", {
+        stream: { kind: "account", id: NARROW },
+        events: [
+          {
+            type: "account/grant",
+            seq: 3 + i,
+            at: 0,
+            accountId: NARROW,
+            version: 1 + i,
+            grant,
+          },
+        ],
+      });
+      expect(await create(1 + i)).toMatchObject({ status, type });
+    }
+    // A seal from before the grant changed.
+    expect(await create(0)).toMatchObject({ status: 401, type: "grant-stale" });
+    // Nothing holds the name: its owner takes it.
+    const theirs = await make(person, "/repos", {
+      owner: { id: PERSON },
+      name: "narrow",
+      visibility: "private",
+    });
+    expect(theirs.status).toBe(201);
+  });
+});

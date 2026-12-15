@@ -218,6 +218,8 @@ interface RepoConstruct {
   readonly fork: Forks.Init | null;
   /** Who made it, for a fork's ref_log rows; Acts.nobody otherwise. */
   readonly act: Acts.Def;
+  /** The agents that made it, whom the payer's Tenant makes its admins (creator.ts); none for a person. */
+  readonly makers: readonly number[];
 }
 
 const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
@@ -294,7 +296,13 @@ function parseConstruct(body: unknown): RepoConstruct {
     reservationId: reservationId ?? null,
     fork: body["fork"] === undefined ? null : parseForkInit(body["fork"]),
     act: parseAct(body["act"]),
+    makers: body["makers"] === undefined ? [] : parseMakers(body["makers"]),
   };
+}
+
+function parseMakers(v: unknown): readonly number[] {
+  if (!Array.isArray(v)) return contract("makers must be account ids");
+  return v.map((id: unknown) => int(id, "makers"));
 }
 
 function parseDef(body: Record<string, unknown>): RepoSql.Insert {
