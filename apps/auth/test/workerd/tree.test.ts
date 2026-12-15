@@ -197,6 +197,29 @@ describe("revoking and restoring an agent", () => {
     ).toBe(200);
   });
 
+  it("is neither revoked nor retired on a fine-grained token, its owner's or an administrator's", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const { id, token } = await makeAgent("kept");
+    for (const as of ["person", "admin"] as const)
+      for (const [path, body] of [
+        ["/revoke", null],
+        ["/retire", { reason: null }],
+      ] as const) {
+        const r = await agentStub(id).fetch("https://auth" + path, {
+          method: "POST",
+          headers: {
+            Authorization:
+              "Bearer " + (await principalSeal(as, "fine-grained")),
+            ...(body === null ? {} : { "Content-Type": "application/json" }),
+          },
+          ...(body === null ? {} : { body: JSON.stringify(body) }),
+        });
+        await r.body?.cancel();
+        expect(r.status, as + " " + path).toBe(403);
+      }
+    expect(await verifies(id, token)).toBe(true);
+  });
+
   it("is never made on a fine-grained token, whose holder would get a full one", async () => {
     await makeWorld(AGENTS_FIXTURES.create);
     const made = await stubOf("person").fetch("https://auth/agents", {

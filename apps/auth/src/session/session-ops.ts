@@ -310,6 +310,9 @@ async function requireMayRun(
   const principal = AccountOps.principalOf(access);
   if (principal === undefined || principal.id === context.entity.accountId)
     throw notFound();
+  // A session started, steered or woken hands the agent's standing to a runner: never on a
+  // fine-grained token, which is narrower (rev-authority A1b).
+  AccountOps.requireFullCredential(access);
   if (AccountOps.isPersonOwner(access)) return principal;
   if (await AccountOps.isChainMember(access, chainOf(context)))
     return principal;

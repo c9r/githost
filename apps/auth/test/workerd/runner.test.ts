@@ -221,6 +221,25 @@ describe("a runner's credential", () => {
       );
   });
 
+  it("is registered, sized and removed by a full credential, never a fine-grained token", async () => {
+    await world();
+    const narrow = await principalSeal("person", "fine-grained");
+    const made = await call("person", narrow, "POST", "/runners", {
+      name: "laptop",
+      kind: "local",
+      capacity: null,
+    });
+    expect(made.status).toBe(403);
+    const { id } = await register("person", "person");
+    for (const [method, path, body] of [
+      ["PUT", "/runners/" + id + "/capacity", { capacity: 2 }],
+      ["DELETE", "/runners/" + id, null],
+    ] as const)
+      expect((await call("person", narrow, method, path, body)).status).toBe(
+        403,
+      );
+  });
+
   it("changes no runner and picks none once its owner retired", async () => {
     await world();
     const { id } = await register("person", "person");
