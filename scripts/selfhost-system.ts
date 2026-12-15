@@ -1,0 +1,605 @@
+#!/usr/bin/env node
+// `pnpm selfhost:system`: provision and deploy the split system (config/workers.ts: eight Workers)
+// on the operator's Cloudflare account, as one instance under one hostname. The switch's deploy:
+// no compatibility with what an instance ran before (no version record, stops, contract check or
+// rollback floor). A new prefix is a new instance; what an older prefix holds is left for the
+// operator to delete.
+//
+//   node scripts/selfhost-system.ts --host githost.ai --prefix gh [--env prod] [--plan]
+//          [--config githost.config.jsonc] [--secrets-dir DIR] [--acceptance] [--namespace 3001]
+//
+// In order:
+//   1. the account: the one holding the host's zone, through cf's `githost` profile
+//   2. resources, from every Worker's resources.ts in production: D1 (and their migrations), R2,
+//      KV, queues (and dead-letter queues), the containers' images (CI's, pinned by digest)
+//   3. secrets: the key set (config/keys.ts) and the instance's own values, kept in the secrets
+//      folder before anything uploads them (githost-system.<env>.env); the sign-in providers from
+//      githost-auth.<env>.env; R2's S3 credentials, a bucket-scoped API token
+//   4. the instance file (scripts/selfhost/instance.ts `workers`): each Worker's name, resources
+//      resolved, vars and host (web: the host and www; api: api.<host>; mcp: mcp.<host>)
+//   5. deploy, leaves first by the production bindings (config/workers.ts), each with its secrets
+//
+// --plan does every read and builds every Worker for the instance (`cf build --mode production`),
+// with placeholder ids for what doesn't exist yet, and creates, writes and uploads nothing.
+// Secret values are never printed. Node built-ins and the repository's own modules only.
+import { createHash, randomBytes } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { RESOURCES } from "../config/all-resources.ts";
+import { keyFor, makeKeys, type KeySet } from "../config/keys.ts";
+import type { WorkerInstance, WorkerResources } from "../config/resources.ts";
+import { edgesIn, WORKERS, type Role } from "../config/workers.ts";
+import {
+  isNotFound,
+  jsonOf,
+  realCf,
+  said,
+  type CfResult,
+  type RunOptions,
+} from "./selfhost/cf.ts";
+import { loadConfig, validHost } from "./selfhost/config.ts";
+import { imageTag, registry, root } from "./selfhost/images.ts";
+import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
+import {
+  defaultSecretsDir,
+  envFileName,
+  inside,
+  providerCredentials,
+  readEnvFile,
+  refreshReadme,
+  writeEnvFile,
+  type SecretsEnv,
+} from "./selfhost/secrets.ts";
+
+const { values: flags } = parseArgs({
+  options: {
+    host: { type: "string" },
+    prefix: { type: "string" },
+    env: { type: "string", default: "prod" },
+    plan: { type: "boolean", default: false },
+    config: { type: "string", default: join(root, "githost.config.jsonc") },
+    "secrets-dir": { type: "string" },
+    acceptance: { type: "boolean", default: false },
+    namespace: { type: "string", default: "3001" },
+  },
+});
+
+const say = (s = "") => process.stdout.write(`${s}\n`);
+const step = (s: string) => say(`\n▸ ${s}`);
+const fail: (msg: string) => never = (msg) => {
+  process.stderr.write(`\n✗ ${msg}\n`);
+  process.exit(1);
+};
+
+const host = (flags.host ?? "").toLowerCase();
+if (!validHost(host)) fail("--host <hostname> names the instance.");
+const prefix = flags.prefix ?? "";
+if (!/^[a-z][a-z0-9-]{0,20}$/.test(prefix))
+  fail("--prefix <name>: lowercase letters, digits and dashes.");
+const env = flags.env as SecretsEnv;
+if (!["prod", "staging"].includes(env)) fail("--env is prod or staging.");
+const plan = flags.plan;
+const cfg = loadConfig(flags.config);
+const nsBase = Number(flags.namespace);
+if (!Number.isInteger(nsBase) || nsBase < 1)
+  fail("--namespace: a positive whole number.");
+
+/** githost's resource names are `githost-<x>`; this instance's are `<prefix>-<x>`. */
+const rn = (name: string): string =>
+  name.startsWith("githost-") ? `${prefix}-${name.slice(8)}` : name;
+const workerName = (role: Role) => `${prefix}-${role}`;
+const HOSTS: Partial<Record<Role, string>> = {
+  web: host,
+  api: `api.${host}`,
+  mcp: `mcp.${host}`,
+};
+
+const secretsDir = resolve(flags["secrets-dir"] ?? defaultSecretsDir());
+if (inside(secretsDir, root))
+  fail(`--secrets-dir ${secretsDir} is inside the checkout.`);
+const keptFile = join(secretsDir, envFileName("system", env));
+const authFile = join(secretsDir, envFileName("auth", env));
+
+// ---- 1. Account ----
+
+step("Cloudflare account");
+const cf = realCf();
+const run = (args: string[], opts?: RunOptions): Promise<CfResult> =>
+  cf.run(args, opts);
+const must = async (args: string[], opts?: RunOptions): Promise<CfResult> => {
+  const r = await run(args, opts);
+  if (r.code !== 0) fail(`cf ${args.join(" ")} failed:\n${said(r)}`);
+  return r;
+};
+const mustJson = async <T>(args: string[]): Promise<T> =>
+  jsonOf<T>(await must(args), `cf ${args.join(" ")}`);
+const zoneName = host.split(".").slice(-2).join(".");
+const zones = await mustJson<{ name: string; account: { id: string } }[]>([
+  "zones",
+  "list",
+  "--name",
+  zoneName,
+]);
+const accountId = zones[0]?.account.id;
+if (accountId === undefined) fail(`cf's profile reaches no zone ${zoneName}.`);
+if (cfg.accountId !== undefined && cfg.accountId !== accountId)
+  fail(
+    `${relative(root, flags.config)} names another account than the one holding ${zoneName}.`,
+  );
+cf.setAccount(accountId);
+say(
+  `  the account holding ${zoneName}; instance ${host}, prefix ${prefix}${plan ? " (plan: nothing is created or uploaded)" : ""}`,
+);
+
+const created: string[] = [];
+const create = async (
+  what: string,
+  args: string[],
+): Promise<CfResult | undefined> => {
+  if (plan) {
+    say(`  would create ${what}`);
+    return undefined;
+  }
+  const r = await must(args);
+  created.push(what);
+  say(`  created ${what}`);
+  return r;
+};
+
+// ---- 2. Resources ----
+
+const prod: Record<Role, WorkerResources> = Object.fromEntries(
+  WORKERS.map((w) => [w.role, RESOURCES[w.role]("production")]),
+) as Record<Role, WorkerResources>;
+const roleDir = (role: Role) =>
+  join(root, WORKERS.find((w) => w.role === role)!.dir);
+
+step("D1 databases");
+const d1Ids: Record<string, string> = {};
+const d1s: { role: Role; name: string; migrations: string }[] = [];
+for (const w of WORKERS)
+  for (const d of prod[w.role].d1)
+    d1s.push({
+      role: w.role,
+      name: rn(d.name),
+      migrations: resolve(roleDir(w.role), d.migrationsDir),
+    });
+for (const d of d1s) {
+  const have = (
+    await mustJson<{ uuid: string; name: string }[]>([
+      "d1",
+      "list",
+      "--name",
+      d.name,
+    ])
+  ).find((x) => x.name === d.name);
+  if (have !== undefined) {
+    d1Ids[d.name] = have.uuid;
+    say(`  ${d.name} (${d.role}): exists`);
+  } else {
+    const r = await create(`D1 ${d.name}`, ["d1", "create", "--name", d.name]);
+    d1Ids[d.name] =
+      r === undefined
+        ? "00000000-0000-0000-0000-000000000000"
+        : jsonOf<{ uuid: string }>(r, "cf d1 create").uuid;
+  }
+}
+
+step("R2 buckets");
+const buckets = [
+  ...new Set(WORKERS.flatMap((w) => prod[w.role].r2.map((b) => rn(b.name)))),
+];
+for (const b of buckets) {
+  const r = await run(["r2", "buckets", "get", b]);
+  if (r.code === 0) say(`  ${b}: exists`);
+  else if (isNotFound(r))
+    await create(`R2 ${b}`, ["r2", "buckets", "create", "--name", b]);
+  else fail(`cf r2 buckets get ${b} failed:\n${said(r)}`);
+}
+
+step("KV namespaces");
+const kvIds: Record<string, string> = {};
+const haveKv = new Map<string, string>();
+for (let page = 1; ; page++) {
+  const batch = await mustJson<{ id: string; title: string }[]>([
+    "kv",
+    "namespaces",
+    "list",
+    "--page",
+    String(page),
+    "--per-page",
+    "100",
+  ]);
+  for (const k of batch) haveKv.set(k.title, k.id);
+  if (batch.length < 100) break;
+}
+for (const w of WORKERS)
+  for (const k of prod[w.role].kv) {
+    const name = rn(k.name);
+    const have = haveKv.get(name);
+    if (have !== undefined) {
+      kvIds[name] = have;
+      say(`  ${name}: exists`);
+      continue;
+    }
+    const r = await create(`KV ${name}`, [
+      "kv",
+      "namespaces",
+      "create",
+      "--title",
+      name,
+    ]);
+    kvIds[name] =
+      r === undefined
+        ? "0".repeat(32)
+        : jsonOf<{ id: string }>(r, "cf kv namespaces create").id;
+  }
+
+step("Queues");
+const queueNames = new Set<string>();
+for (const w of WORKERS) {
+  const q = prod[w.role].queues;
+  for (const p of q.producers) queueNames.add(rn(p.queue));
+  for (const c of q.consumers) {
+    queueNames.add(rn(c.queue));
+    if (c.deadLetterQueue !== undefined) queueNames.add(rn(c.deadLetterQueue));
+  }
+}
+const haveQueues = new Set<string>();
+for (let page = 1; ; page++) {
+  const batch = await mustJson<{ queue_name: string }[]>([
+    "queues",
+    "list",
+    "--page",
+    String(page),
+    "--per-page",
+    "100",
+  ]);
+  for (const q of batch) haveQueues.add(q.queue_name);
+  if (batch.length < 100) break;
+}
+let queuesExisting = 0;
+for (const q of [...queueNames].sort())
+  if (haveQueues.has(q)) queuesExisting++;
+  else await create(`queue ${q}`, ["queues", "create", "--queue-name", q]);
+say(`  ${queueNames.size} queues; ${queuesExisting} existed`);
+
+step("Container images (CI's, pinned by digest)");
+const REG = "registry.cloudflare.com";
+const regCreds = await mustJson<{ username?: string; password: string }>([
+  "containers",
+  "registries",
+  "credentials",
+  "generate",
+  REG,
+  "--expiration-minutes",
+  "30",
+  "--permissions",
+  "pull",
+]);
+const reg = registry(`https://${REG}`, {
+  auth: { basic: `${regCreds.username ?? "v1"}:${regCreds.password}` },
+});
+const images: Record<string, string> = {};
+for (const w of WORKERS)
+  for (const c of prod[w.role].containers) {
+    const dockerfile = relative(root, resolve(roleDir(w.role), c.dockerfile));
+    const tag = imageTag(dockerfile);
+    const repo = `${accountId}/githost-${c.key}`;
+    const m = await reg.manifest(repo, tag);
+    if (m === null && plan) {
+      images[c.key] = `${REG}/${repo}@sha256:${"0".repeat(64)}`;
+      say(
+        `  ${c.key} ${tag}: not in the registry yet (a deploy waits for CI's push)`,
+      );
+      continue;
+    }
+    if (m === null)
+      fail(
+        `${c.key} ${tag} isn't in the account's registry: CI's images workflow pushes each commit's on main. Wait for it, then rerun.`,
+      );
+    images[c.key] = `${REG}/${repo}@${m.digest}`;
+    say(`  ${c.key} ${tag} @${m.digest.slice(0, 19)}…`);
+  }
+
+// ---- 3. Secrets ----
+
+step("Secrets");
+mkdirSync(secretsDir, { recursive: true, mode: 0o700 });
+chmodSync(secretsDir, 0o700);
+const kept = readEnvFile(keptFile);
+if (kept.HOST !== undefined && kept.HOST !== host)
+  fail(`${keptFile} is ${kept.HOST}'s, not ${host}'s.`);
+const keys: KeySet =
+  kept.KEYSET !== undefined ? (JSON.parse(kept.KEYSET) as KeySet) : makeKeys();
+const own: Record<string, string> = {
+  ADMIN_CLAIM: kept.ADMIN_CLAIM ?? randomBytes(24).toString("base64url"),
+  ...(flags.acceptance
+    ? {
+        ACCEPTANCE_TOKEN:
+          kept.ACCEPTANCE_TOKEN ?? randomBytes(32).toString("hex"),
+      }
+    : {}),
+};
+const creds = providerCredentials(authFile);
+if ("error" in creds) fail(creds.error);
+for (const c of creds.on) {
+  own[c.keys.clientId] = c.id;
+  own[c.keys.clientSecret] = c.secret;
+}
+say(
+  `  sign-in: ${creds.on.length > 0 ? creds.on.map((c) => c.keys.id).join(", ") : "no provider"} (from ${envFileName("auth", env)})`,
+);
+
+// R2's S3 credentials for the packs bucket: a bucket-scoped API token, its id and the SHA-256 of
+// its value (R2's S3 secret). Made once and kept; the value never leaves this process.
+const packs = prod.engine.r2.find((b) => b.binding === "packs");
+const packsBucket = packs !== undefined ? rn(packs.name) : undefined;
+if (packsBucket !== undefined) {
+  const tokenName = `${packsBucket}-s3`;
+  const ours = (
+    await mustJson<{ id: string; name: string }[]>([
+      "accounts",
+      "tokens",
+      "list",
+    ])
+  ).filter((t) => t.name === tokenName);
+  if (
+    kept.R2_ACCESS_KEY_ID !== undefined &&
+    kept.R2_SECRET_ACCESS_KEY !== undefined &&
+    ours.some((t) => t.id === kept.R2_ACCESS_KEY_ID)
+  ) {
+    own.R2_ACCESS_KEY_ID = kept.R2_ACCESS_KEY_ID;
+    own.R2_SECRET_ACCESS_KEY = kept.R2_SECRET_ACCESS_KEY;
+    say(`  R2 S3 credentials: the kept token ${tokenName}`);
+  } else if (plan) say(`  would create the API token ${tokenName}`);
+  else {
+    const r = await must([
+      "accounts",
+      "tokens",
+      "create",
+      "--name",
+      tokenName,
+      "--policies",
+      JSON.stringify([
+        {
+          effect: "allow",
+          // Workers R2 Storage Bucket Item Write: read, write and list objects; nothing else.
+          permission_groups: [{ id: "2efd5506f9c8494dacb1fa10a3e7d5b6" }],
+          resources: {
+            [`com.cloudflare.edge.r2.bucket.${accountId}_default_${packsBucket}`]:
+              "*",
+          },
+        },
+      ]),
+    ]);
+    let t: { id?: unknown; value?: unknown } = {};
+    try {
+      t = JSON.parse(r.stdout) as typeof t;
+    } catch {
+      // Reported below, without the output.
+    }
+    if (typeof t.id !== "string" || typeof t.value !== "string")
+      fail(
+        `cf accounts tokens create (${tokenName}) printed no token id and value.`,
+      );
+    own.R2_ACCESS_KEY_ID = t.id;
+    own.R2_SECRET_ACCESS_KEY = createHash("sha256")
+      .update(t.value)
+      .digest("hex");
+    created.push(`API token ${tokenName}`);
+    say(`  created the API token ${tokenName}`);
+  }
+}
+
+if (!plan) {
+  const keepValues: Record<string, string> = {
+    HOST: host,
+    PREFIX: prefix,
+    KEYSET: JSON.stringify(keys),
+  };
+  for (const k of [
+    "ADMIN_CLAIM",
+    "ACCEPTANCE_TOKEN",
+    "R2_ACCESS_KEY_ID",
+    "R2_SECRET_ACCESS_KEY",
+  ])
+    if (own[k] !== undefined) keepValues[k] = own[k];
+  writeEnvFile(keptFile, keepValues);
+  refreshReadme(secretsDir);
+  say(`  kept in ${keptFile}`);
+}
+
+/** A secret's value for `role`, or undefined when this instance has none (left undeclared). */
+const secretFor = (role: Role, name: string): string | undefined =>
+  keyFor(keys, role, name) ?? own[name];
+
+// ---- 4. The instance ----
+
+step("Instance");
+const workers: Partial<Record<Role, WorkerInstance>> = {};
+const secretsByRole = new Map<Role, Record<string, string>>();
+const NS: Record<string, number> = {
+  AnonLimiter: 0,
+  CredentialLimiter: 1,
+  GitLimiter: 2,
+  GitStartLimiter: 3,
+};
+for (const w of WORKERS) {
+  const r = prod[w.role];
+  const secrets: Record<string, string> = {};
+  for (const s of r.secrets) {
+    const v = secretFor(w.role, s);
+    if (v !== undefined && v !== "") secrets[s] = v;
+  }
+  secretsByRole.set(w.role, secrets);
+  const vars: Record<string, string> = {};
+  for (const name of Object.keys(r.vars)) {
+    if (name === "MCP_ORIGIN") continue; // the config derives it from mcp's host
+    const k = keyFor(keys, w.role, name);
+    if (k !== undefined) vars[name] = k;
+    else if (name === "PUBLIC_ORIGIN") vars[name] = `https://${host}`;
+    else if (name === "VAPID_SUBJECT") vars[name] = `https://${host}`;
+    else if (name === "R2_S3_ENDPOINT")
+      vars[name] = `https://${accountId}.r2.cloudflarestorage.com`;
+    else if (name === "R2_BUCKET" && packsBucket !== undefined)
+      vars[name] = packsBucket;
+    else if (cfg.vars?.[name] !== undefined) vars[name] = cfg.vars[name]!;
+  }
+  const resources: WorkerResources = {
+    ...r,
+    d1: r.d1.map((d) => ({ ...d, name: rn(d.name), id: d1Ids[rn(d.name)] })),
+    r2: r.r2.map((b) => ({ ...b, name: rn(b.name) })),
+    kv: r.kv.map((k) => ({ ...k, name: rn(k.name), id: kvIds[rn(k.name)] })),
+    queues: {
+      producers: r.queues.producers.map((p) => ({ ...p, queue: rn(p.queue) })),
+      consumers: r.queues.consumers.map((c) => ({
+        ...c,
+        queue: rn(c.queue),
+        ...(c.deadLetterQueue !== undefined
+          ? { deadLetterQueue: rn(c.deadLetterQueue) }
+          : {}),
+      })),
+    },
+    containers: r.containers.map((c) => ({
+      ...c,
+      name: rn(c.name),
+      image: images[c.key],
+    })),
+    ratelimits: r.ratelimits.map((l) => {
+      const off = NS[l.binding];
+      if (off === undefined)
+        fail(`${w.role}: no namespace offset for rate limiter ${l.binding}`);
+      return { ...l, namespaceId: String(nsBase + off) };
+    }),
+    // Only the secrets this instance gives: cf refuses one declared and neither had nor given.
+    secrets: Object.keys(secrets),
+  };
+  workers[w.role] = {
+    name: workerName(w.role),
+    resources,
+    vars,
+    ...(HOSTS[w.role] !== undefined ? { host: HOSTS[w.role] } : {}),
+  };
+}
+const instance: Instance = {
+  gateway: `${prefix}-gateway`,
+  web: workerName("web"),
+  host,
+  vars: {},
+  withWeb: true,
+  resources: {
+    d1: [],
+    r2: [],
+    queues: { producers: [], consumers: [] },
+    containers: [],
+    services: [],
+    ratelimits: [],
+    secrets: [],
+  },
+  workers,
+};
+const instanceDir = join(
+  root,
+  ".cloudflare",
+  plan ? "selfhost-system-plan" : "selfhost-system",
+  host,
+);
+mkdirSync(instanceDir, { recursive: true });
+const instanceFile = join(instanceDir, "instance.json");
+writeFileSync(instanceFile, JSON.stringify(instance, null, 2) + "\n");
+say(`  ${relative(root, instanceFile)}`);
+for (const w of WORKERS)
+  say(
+    `  ${workerName(w.role)}${HOSTS[w.role] !== undefined ? ` (${HOSTS[w.role]}${w.www === true ? `, www.${HOSTS[w.role]}` : ""})` : ""}: secrets ${Object.keys(secretsByRole.get(w.role) ?? {}).join(", ") || "none"}`,
+  );
+
+// Leaves first: each Worker after every Worker it binds in production.
+const order: Role[] = [];
+const visit = (role: Role, path: Role[]) => {
+  if (order.includes(role)) return;
+  if (path.includes(role))
+    fail(`binding cycle: ${[...path, role].join(" → ")}`);
+  const spec = WORKERS.find((w) => w.role === role)!;
+  for (const e of edgesIn(spec, "production")) visit(e.to, [...path, role]);
+  order.push(role);
+};
+for (const w of WORKERS) visit(w.role, []);
+say(`  order: ${order.map(workerName).join(" → ")}`);
+
+// ---- 5. Migrations and deploy ----
+
+step(plan ? "Build every Worker for the instance (plan)" : "D1 migrations");
+if (plan) {
+  for (const role of order) {
+    const r = await run(["build", "--mode", "production"], {
+      cwd: roleDir(role),
+      env: { [INSTANCE_ENV]: instanceFile },
+    });
+    if (r.code !== 0) fail(`cf build (${role}) failed:\n${said(r)}`);
+    say(`  ${workerName(role)}: built`);
+  }
+  step("Plan complete");
+  say("  nothing was created or uploaded");
+  process.exit(0);
+}
+for (const d of d1s) {
+  if (!existsSync(d.migrations)) {
+    say(`  ${d.name}: no migrations directory`);
+    continue;
+  }
+  const r = await must([
+    "d1",
+    "migrations",
+    "apply",
+    d1Ids[d.name]!,
+    "--dir",
+    d.migrations,
+  ]);
+  say(`  ${d.name}: ${said(r).trim().split("\n").at(-1) ?? "applied"}`);
+}
+
+step("Deploy");
+const uploadDir = mkdtempSync(join(tmpdir(), "githost-selfhost-system-"));
+process.on("exit", () => rmSync(uploadDir, { recursive: true, force: true }));
+for (const role of order) {
+  const secretsFile = join(uploadDir, `${role}.json`);
+  writeFileSync(secretsFile, JSON.stringify(secretsByRole.get(role) ?? {}), {
+    mode: 0o600,
+  });
+  say(`  cf deploy ${workerName(role)}`);
+  const r = await cf.deploy({
+    dir: roleDir(role),
+    worker: workerName(role),
+    instance: instanceFile,
+    secretsFile,
+  });
+  const logFile = join(
+    root,
+    ".cloudflare/logs",
+    `${workerName(role)}-${new Date().toISOString().replace(/[:.]/g, "-")}.log`,
+  );
+  mkdirSync(join(logFile, ".."), { recursive: true });
+  writeFileSync(logFile, `${r.stdout}\n---- stderr ----\n${r.stderr}`);
+  if (r.code !== 0)
+    fail(
+      `cf deploy ${workerName(role)} failed; its log: ${relative(root, logFile)}\n${said(r)}`,
+    );
+}
+rmSync(uploadDir, { recursive: true, force: true });
+
+step("Done");
+say(`  created: ${created.length > 0 ? created.join(", ") : "nothing new"}`);
+say(`  https://${host} (api.${host}, mcp.${host})`);
+say(
+  `\n  Claim the first administrator account (one use; anyone with this link can claim it):\n  https://${host}/join/claim?code=${own.ADMIN_CLAIM}`,
+);
