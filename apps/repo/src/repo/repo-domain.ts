@@ -26,7 +26,8 @@ import {
   requireService,
   type OpenedClaims,
 } from "../lib/claims.ts";
-import { HttpError, toHttpErrorResponse } from "../lib/http-error.ts";
+import { HttpError } from "../lib/http-error.ts";
+import { toHttpErrorResponse } from "../lib/http-error-response.ts";
 import { applyAspectMigrations, type Migration } from "../lib/migrate.ts";
 import * as QueueOps from "../lib/queue-ops.ts";
 import * as QueueSql from "../lib/queue-sql.ts";

@@ -4,7 +4,11 @@
 // The callee's tests replay the same fixtures against the Domain itself.
 
 import { expect } from "vitest";
-import type { DomainStub } from "../src/lib/domain-fetch.ts";
+import type {
+  DomainInit,
+  DomainResponse,
+  DomainStub,
+} from "../src/lib/domain-fetch.ts";
 import type { Fixture } from "./fixtures/fixture.ts";
 
 /** What the fake namespace saw: one entry per call. */
@@ -26,7 +30,7 @@ function fakeNamespace(
   return {
     getByName(name: string): DomainStub {
       return {
-        async fetch(input: string, init?: RequestInit): Promise<Response> {
+        async fetch(input: string, init?: DomainInit): Promise<DomainResponse> {
           const url = new URL(input);
           const headers = new Headers(init?.headers);
           const text = typeof init?.body === "string" ? init.body : null;

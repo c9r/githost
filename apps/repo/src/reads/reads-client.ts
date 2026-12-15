@@ -2,7 +2,11 @@
 // for the root's `sources` child over ctx.exports. One function per route in reads-routes.ts.
 
 import { queryString as query } from "../client-url.ts";
-import { fetchDomain, formatAuthorization } from "../lib/domain-fetch.ts";
+import {
+  fetchDomain,
+  formatAuthorization,
+  type DomainResponse,
+} from "../lib/domain-fetch.ts";
 import { fromHttpErrorResponse } from "../lib/http-error.ts";
 import type * as Reads from "./reads.ts";
 
@@ -11,7 +15,7 @@ async function callReads(
   method: "GET" | "POST",
   path: string,
   body?: unknown,
-): Promise<Response> {
+): Promise<DomainResponse> {
   const response = await fetchDomain(
     access.RepoService,
     "https://repo.local" + path,

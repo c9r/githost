@@ -10,5 +10,10 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": [".", "../src", "../../gateway/src/runtime.d.ts", "../../gateway/src/runtime-modules.d.ts"]
+  "include": [
+    ".",
+    "../src",
+    "../../gateway/src/runtime.d.ts",
+    "../../gateway/src/runtime-modules.d.ts"
+  ]
 }

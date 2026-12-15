@@ -7,9 +7,7 @@
         "name": "widgets"
       },
       "protocol": 0,
-      "wants": [
-        "2222222222222222222222222222222222222222"
-      ],
+      "wants": ["2222222222222222222222222222222222222222"],
       "haves": [],
       "shallow": [],
       "deepen": 1,
@@ -17,12 +15,7 @@
       "deepenNot": [],
       "filter": null,
       "done": true,
-      "caps": [
-        "multi_ack_detailed",
-        "side-band-64k",
-        "ofs-delta",
-        "shallow"
-      ]
+      "caps": ["multi_ack_detailed", "side-band-64k", "ofs-delta", "shallow"]
     },
     "body": "the client's upload-pack request"
   },

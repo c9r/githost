@@ -7,9 +7,7 @@
     },
     "service": "upload-pack",
     "protocol": 2,
-    "refPrefixes": [
-      "refs/heads/"
-    ],
+    "refPrefixes": ["refs/heads/"],
     "symrefs": true,
     "peel": true,
     "unborn": true
