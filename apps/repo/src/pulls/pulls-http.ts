@@ -17,7 +17,7 @@ import {
 import * as Parse from "../issues/issues-parse.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Issues from "../issues/issues.ts";
-import { readerOf } from "../repo/acting.ts";
+import { actingOf, readerOf } from "../repo/acting.ts";
 import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
@@ -61,6 +61,22 @@ function settled(
 }
 
 /** Every route of PULLS_ROUTES: the row, the caller, one op. */
+/**
+ * Who may give a review: `pulls:review`, and for a verdict (approve or request changes) on the
+ * pull's base branch too, so a ref-scoped caller decides nothing outside its refs (main's gate,
+ * pulls/routes.ts). A comment needs no ref.
+ */
+async function reviewer(
+  access: Repo.ContextAccess,
+  number: number,
+  event: Pulls.ReviewVerdict | undefined,
+): Promise<Issues.Acting> {
+  if (event !== "APPROVE" && event !== "REQUEST_CHANGES")
+    return writer(access, "pulls:review");
+  const ref = "refs/heads/" + PullsOps.mustPull(access, number).base.ref;
+  return actingOf(access, await can(access, "pulls:review", { ref }));
+}
+
 async function routePulls(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -238,7 +254,7 @@ async function routePulls(
     }
     case "POST /pulls/:number(\\d+)/reviews": {
       const review = PullsParse.parseReview(await readBody(request));
-      const acting = await writer(access, "pulls:review");
+      const acting = await reviewer(access, number(), review.event);
       return json(
         tx(() => {
           const r = PullsOps.submitReview(
@@ -323,7 +339,7 @@ async function routePulls(
       const { event, body, mentions, reach } = PullsParse.parseSubmit(
         await readBody(request),
       );
-      const acting = await writer(access, "pulls:review");
+      const acting = await reviewer(access, number(), event);
       return json(
         tx(() => {
           const r = PullsOps.submitPending(
