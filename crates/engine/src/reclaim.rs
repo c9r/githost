@@ -14,8 +14,8 @@
 //! - `POST /repos/<repo>/rewrite` `{packs, pack, roots, key, extra}` → 202 while it runs, then
 //!   `{key, objects, bytes, deduplicated, extras: [{key, objects, bytes}]}`: a job, collected by
 //!   key. The first call starts it on a thread of its own and answers 202 unless it ends within
-//!   seconds (START_WAIT), so no call is held open through a long one and a lost connection loses nothing; the Repo DO calls again until it
-//!   answers. The job runs the same pass, then copies `pack`'s reachable entries that no older
+//!   seconds (START_WAIT), so no call is held open through a long one. A lost connection loses
+//!   nothing: the Repo DO calls again until it answers, and that call collects the job. The job runs the same pass, then copies `pack`'s reachable entries that no older
 //!   pack holds into a new pack under `key` (entries and their deltas copied as they are, no delta
 //!   search; a delta whose base isn't kept is written whole, so no unreachable object survives as
 //!   a base), stored in R2 and indexed as a repack's output is, and keeps its reachable set. A
@@ -307,9 +307,9 @@ struct Record {
     extras: Vec<Extra>,
 }
 
-/// `POST /repos/<repo>/rewrite`: None while the job runs (the call that starts it waits
-/// START_WAIT for it first), else its answer as of the roots this call names (`collect`). A failed job's error is answered once, and
-/// the next call starts it again.
+/// `POST /repos/<repo>/rewrite`: None while the job runs (the call that starts it waits START_WAIT
+/// for it first), else its answer as of the roots this call names (`collect`). A failed job's
+/// error is answered once, and the next call starts it again.
 pub(crate) fn rewrite(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Option<serde_json::Value>> {
     let r: RewriteReq = serde_json::from_slice(body)?;
     if !r.packs.contains(&r.pack) {
@@ -417,7 +417,7 @@ fn collect(cfg: &Cfg, repo: &str, r: &RewriteReq, base: &Path) -> Res<serde_json
     let moved: Vec<String> = r.roots.iter().filter(|x| !walked.contains(x.as_str())).cloned().collect();
     if !moved.is_empty() {
         let t = std::time::Instant::now();
-        let mut reach: HashSet<ObjectId> = std::fs::read(with_ext(base, "reach"))?.chunks_exact(20).map(ObjectId::from_bytes_or_panic).collect();
+        let mut reach: HashSet<ObjectId> = std::fs::read(with_ext(base, "reach"))?.as_chunks::<20>().0.iter().map(|c| ObjectId::from_bytes_or_panic(c)).collect();
         let _using = ensure_packs(cfg, repo, &r.packs)?;
         let db = odb(cfg, repo)?;
         let added = beyond(&db, &parse_oids(&moved), &reach)?;
