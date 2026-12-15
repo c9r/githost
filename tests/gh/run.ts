@@ -111,8 +111,8 @@ for (const [sig, code] of [
 
 // Every request the suite's proxy refused (another host, CONNECT): gh or git trying to reach beyond
 // the host, through the proxy it was given (tests/gh/egress.ts). Any is a failure.
-const egress = await startEgress(PORT);
-process.on("exit", () => void egress.close());
+const egress = await startEgress(PORT, join(tmp, "egress-refused.log"));
+process.on("exit", () => egress.close());
 
 // ---- the catalog ----
 const CATALOG = join(here, "catalog.json");
