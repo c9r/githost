@@ -777,6 +777,150 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/secrets",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's {total_count, secrets}: names and dates only, a page by page/per_page with Link: directory repoByName (1), the Repo's GET /ci/secrets, which decides who reads it (secrets:write) (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/caches",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's {total_count, actions_caches}: the repository's ready cache entries (actions:read), filtered by ref and a key prefix, sorted (created_at, last_accessed_at, size_in_bytes; desc by default), paged: directory repoByName (1), the Repo's GET /ci/caches (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/actions/caches",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Delete the cache entries with `key` (required), on `ref` if given (actions:write): directory repoByName (1), the Repo's DELETE /ci/caches (1), which releases their bytes and queues their objects' deletes. 200 with the entries deleted.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/actions/caches/:cache_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Delete one cache entry (actions:write): directory repoByName (1), the Repo's DELETE /ci/caches/:id (1). 204; 404 none.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/cache/usage",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's {full_name, active_caches_size_in_bytes, active_caches_count} (actions:read): directory repoByName (1), the Repo's GET /ci/caches/usage (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/cache/usage-policy",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's {repo_cache_size_limit_in_gb}, the cap past which the oldest entries are evicted (actions:read): directory repoByName (1), the Repo's GET /ci/caches/policy (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo/actions/cache/usage-policy",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Set {repo_cache_size_limit_in_gb} (settings:write; 1 to 10): directory repoByName (1), the Repo's PUT /ci/caches/policy (1). 204.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/secrets/public-key",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's {key_id, key}: the repository's sealed-box public key, made on first use (secrets:write): directory repoByName (1), the Repo's GET /ci/secrets/public-key (1). 503 without DATA_KEYS.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/secrets/:secret_name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One secret's {name, created_at, updated_at}, never its value (secrets:write): directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/actions/secrets/:secret_name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{encrypted_value, key_id} sealed to the public key (as gh secret set sends it), or {value}: kept sealed under DATA_KEYS (secrets:write). 201 new, 204 replaced; 422 for GitHub's name rules, past 48 KB or 100 secrets: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/actions/secrets/:secret_name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Delete a secret (secrets:write). 204; 404 when there's none: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/variables",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's {total_count, variables} with their values, a page by page/per_page with Link (actions:read): directory repoByName (1), the Repo's GET /ci/variables (1).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/actions/variables",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, value}: create a variable (actions:write). 201; 409 when it exists; 422 for GitHub's name rules, past 48 KB, 500 variables or 256 KB in all: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/variables/:name",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One variable {name, value, created_at, updated_at} (actions:read): directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo/actions/variables/:name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name?, value?}: update or rename a variable (actions:write). 204; 404, 409 onto another, 422 as a create's: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/actions/variables/:name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Delete a variable (actions:write). 204; 404 when there's none: directory repoByName (1), the Repo (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/actions/permissions/artifact-and-log-retention",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
@@ -2425,6 +2569,59 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Live part `seq` (0, 1, …) of a running job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log/parts/:seq (1), which counts it at the Repo and stores it through the engine (its own 2). 204; 413 past a MiB, 409 once the whole log is stored, 422 past 1000 parts. No runner sends parts yet: githost's runner uploads the whole log when the job ends.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/lookup",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "The entry a job would restore ({keys, version}: the key, then each restore key as a prefix), passed on to RepoService's lookup (1).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "Reserve a cache entry ({key, version, size}), passed on to RepoService (1), which reserves it at the Repo against the plan, evicting oldest-first past the cap, and starts its multipart upload. 201 {cacheId, scope, uploadId, partSize}.",
+  },
+  {
+    aspect: "runner",
+    method: "GET",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary: "A ready entry's bytes, streamed from RepoService (1).",
+  },
+  {
+    aspect: "runner",
+    method: "PUT",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/parts/:n",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "Part n of an entry's upload (x-githost-upload-id, Content-Length at most 64 MiB), streamed on to RepoService (1). {partNumber, etag}.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/complete",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "Complete an entry's upload ({uploadId, parts}), passed on to RepoService (1).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/abort",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "Abandon an entry's upload ({uploadId}), passed on to RepoService (1). 204.",
   },
   // The runner protocol (runner/runner-protocol.ts), on a registered runner's credential: auth's
   // POST /runner/verify at its owner (1) turns it into the runner's seal, or a refusal charges the

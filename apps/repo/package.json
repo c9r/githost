@@ -69,7 +69,9 @@
     "@githost/github-shapes": "workspace:*",
     "@githost/hooks": "workspace:*",
     "@githost/lib": "workspace:*",
+    "@noble/hashes": "catalog:",
     "sucrase": "catalog:",
+    "tweetnacl": "catalog:",
     "yaml": "catalog:"
   },
   "devDependencies": {
