@@ -50,14 +50,14 @@ made it, whatever its commits claim.
 
 The repository's pages show files, history, blame, branches, tags and comparisons. From the API:
 
-| Need | Ask |
-|---|---|
-| One file | `GET /api/repos/<repo>/raw?ref=main&path=src/x.ts` |
-| A directory | `GET /api/repos/<repo>/tree?ref=main&path=src` (add `recursive=1` for all of it) |
-| History | `GET /api/repos/<repo>/commits?ref=main&path=src/x.ts` |
-| Who changed these lines | `GET /api/repos/<repo>/blame?ref=main&path=src/x.ts&ranges=40-60` |
-| What a branch changes | `GET /api/repos/<repo>/compare?base=main&head=<branch>` |
-| A snapshot | `GET /api/repos/<repo>/archive/main.tar.gz` (or `.zip`) |
+| Need                    | Ask                                                                              |
+| ----------------------- | -------------------------------------------------------------------------------- |
+| One file                | `GET /api/repos/<repo>/raw?ref=main&path=src/x.ts`                               |
+| A directory             | `GET /api/repos/<repo>/tree?ref=main&path=src` (add `recursive=1` for all of it) |
+| History                 | `GET /api/repos/<repo>/commits?ref=main&path=src/x.ts`                           |
+| Who changed these lines | `GET /api/repos/<repo>/blame?ref=main&path=src/x.ts&ranges=40-60`                |
+| What a branch changes   | `GET /api/repos/<repo>/compare?base=main&head=<branch>`                          |
+| A snapshot              | `GET /api/repos/<repo>/archive/main.tar.gz` (or `.zip`)                          |
 
 `<repo>` is `owner%2Fname`. GitHub's paths work too, under `/api/v3/repos/<owner>/<name>/…`:
 `contents`, `git/trees`, `git/blobs`, `commits`, `compare`, `tarball`, `readme`. See
@@ -66,7 +66,10 @@ The repository's pages show files, history, blame, branches, tags and comparison
 ## Large pushes
 
 One push is one HTTP request of at most 100 MB, and updates at most 5,000 refs. A push too large
-is refused whole with HTTP 413, and nothing is stored. Push a long history in steps, oldest first:
+is refused whole with HTTP 413, and nothing is stored. On a host behind Cloudflare, such as
+githost.ai, Cloudflare's edge refuses a push over 100 MB before githost sees any of it, so git shows
+only `error: RPC failed; HTTP 413` and no reason. That 413 means the push was too large. Push a long
+history in steps, oldest first:
 
 ```sh
 git rev-list --reverse --first-parent HEAD | awk 'NR % 300 == 0' |
@@ -78,8 +81,8 @@ Each step sends only what the server lacks. Push many branches or tags in batche
 so.
 
 For a single commit over 100 MB, or a whole repository at once, **import** a git bundle (or a pack)
-of any size, uploaded in parts. An import goes through the same checks, rules and log as a push, and
-is credited to you:
+of any size, uploaded in parts: `POST` an import, `PUT` each part, then `complete` it. An import
+goes through the same checks, rules and log as a push, and is credited to you:
 
 ```sh
 git bundle create repo.bundle main                     # refs/heads/main, with its history
