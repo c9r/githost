@@ -49,6 +49,7 @@ function exportKeys(context: Keys.Context): Keys.ExportedKeys<number> {
           changedAt: key.changedAt,
           sentDespite: despite.get(key.number) ?? null,
           restored: key.sealedAs !== undefined,
+          byAgent: key.saverHome !== null,
           workflows:
             given === undefined
               ? null
@@ -131,6 +132,7 @@ function exportUsed(
  * key here already with a number or name of one restored is refused (409 `keys-here`) unless it was restored
  * itself, from a restore retried: then it's replaced, with its givings and record. One restored before and
  * not saved again (`restored`) is left out: its box opens only under the repository it was first saved in.
+ * So is one an agent saved (`byAgent`), which would otherwise come back as a person's.
  */
 function restoreKeys(
   access: Keys.ContextAccess,
@@ -138,7 +140,9 @@ function restoreKeys(
   now: number,
 ): Keys.RestoredAnswer {
   const { sql } = access.context;
-  const keys = body.keys.filter((k) => !k.restored);
+  // An agent's key isn't brought back: without its home it would come back as a person's, which may give
+  // it to anyone and to workflows (keys-ops.ts). Its saver saves it again.
+  const keys = body.keys.filter((k) => !k.restored && !k.byAgent);
   if (
     new Set(keys.map((k) => k.number)).size !== keys.length ||
     new Set(keys.map((k) => k.name)).size !== keys.length
