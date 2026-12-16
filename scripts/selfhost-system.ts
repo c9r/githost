@@ -11,13 +11,14 @@
 // In order:
 //   1. the account: the one holding the host's zone, through cf's `githost` profile
 //   2. resources, from every Worker's resources.ts in production: D1 (and their migrations), R2,
-//      KV, queues (and dead-letter queues), the containers' images (CI's, pinned by digest)
+//      KV, queues (and dead-letter queues), the containers' images (pinned by digest; one
+//      the account's registry doesn't hold is built here with Docker and pushed)
 //   3. secrets: the key set (config/keys.ts) and the instance's own values, kept in the secrets
 //      folder before anything uploads them (githost-system.<env>.env); the sign-in providers from
 //      githost-auth.<env>.env; R2's S3 credentials, a bucket-scoped API token
 //   4. the instance file (scripts/selfhost/instance.ts `workers`): each Worker's name, resources
 //      resolved, vars and host (web: the host and www; api: api.<host>; mcp: mcp.<host>)
-//   5. build every Worker, then deploy them, leaves first by the production bindings
+//   5. build the wasm and every Worker, then deploy them, leaves first by the production bindings
 //      (config/workers.ts), each with its secrets
 //
 // --plan does every read and builds every Worker for the instance (`cf build --mode production`),
@@ -43,7 +44,10 @@ import {
   type WorkerResources,
 } from "../config/resources.ts";
 import { edgesIn, WORKERS, type Role } from "../config/workers.ts";
+import { buildWasm, lock } from "./build.ts";
+import { buildAndPush } from "./selfhost/build-image.ts";
 import {
+  authProfile,
   isNotFound,
   jsonOf,
   realCf,
@@ -52,9 +56,12 @@ import {
   type RunOptions,
 } from "./selfhost/cf.ts";
 import { loadConfig, validHost } from "./selfhost/config.ts";
+import { takenHosts, type DnsRecord } from "./selfhost/dns.ts";
 import { deployInOrder } from "./selfhost/deploy-in-order.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
+import { takeCheckout } from "./selfhost/one-at-a-time.ts";
+import { zoneOf, type Zone } from "./selfhost/zone.ts";
 import {
   defaultSecretsDir,
   envFileName,
@@ -140,6 +147,36 @@ if (inside(secretsDir, root))
 const keptFile = join(secretsDir, envFileName("system", env));
 const authFile = join(secretsDir, envFileName("auth", env));
 
+const busy = takeCheckout(
+  join(root, ".cloudflare", "selfhost-system.lock"),
+  `the ${plan ? "plan" : "deploy"} of ${host}`,
+);
+if (busy !== null)
+  fail(
+    `this checkout is busy with ${busy}. Two runs would mix their builds: wait for it, or use another checkout.`,
+  );
+
+// Read before anything is created: an instance with no way to sign in can't be claimed.
+const creds = providerCredentials(authFile);
+if ("error" in creds) fail(creds.error);
+if (creds.on.length === 0)
+  fail(
+    `no sign-in provider: put one's client id and secret in ${authFile} (GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, say; docs/selfhost/signin.md), then rerun.`,
+  );
+/** The providers' settings that aren't credentials, as auth's vars (githost.config.jsonc, `signin`). */
+const signinVars: Record<string, string> = {};
+if (cfg.signin?.github?.url !== undefined)
+  signinVars.AUTH_GITHUB_URL = cfg.signin.github.url;
+if (creds.on.some((c) => c.keys.id === "oidc")) {
+  const { issuer = "", name = "" } = cfg.signin?.oidc ?? {};
+  if (issuer === "")
+    fail(
+      `OIDC sign-in needs its issuer: "signin": { "oidc": { "issuer": "https://…", "name": "…" } } in ${flags.config}.`,
+    );
+  signinVars.AUTH_OIDC_ISSUER = issuer;
+  signinVars.AUTH_OIDC_NAME = name;
+}
+
 // ---- 1. Account ----
 
 step("Cloudflare account");
@@ -153,15 +190,15 @@ const must = async (args: string[], opts?: RunOptions): Promise<CfResult> => {
 };
 const mustJson = async <T>(args: string[]): Promise<T> =>
   jsonOf<T>(await must(args), `cf ${args.join(" ")}`);
-const zoneName = host.split(".").slice(-2).join(".");
-const zones = await mustJson<{ name: string; account: { id: string } }[]>([
-  "zones",
-  "list",
-  "--name",
-  zoneName,
-]);
-const accountId = zones[0]?.account.id;
-if (accountId === undefined) fail(`cf's profile reaches no zone ${zoneName}.`);
+const zone = await zoneOf(host, (name) =>
+  mustJson<Zone[]>(["zones", "list", "--name", name]),
+);
+if (zone === undefined)
+  fail(
+    `cf's profile (${authProfile()}) reaches no zone that holds ${host}. Add the domain to your Cloudflare account, or sign the profile in to the account that has it: cf auth create ${authProfile()}`,
+  );
+const zoneName = zone.name;
+const accountId = zone.account.id;
 if (cfg.accountId !== undefined && cfg.accountId !== accountId)
   fail(
     `${relative(root, flags.config)} names another account than the one holding ${zoneName}.`,
@@ -204,6 +241,30 @@ for (const w of WORKERS)
       name: rn(d.name),
       migrations: resolve(roleDir(w.role), d.migrationsDir),
     });
+// The first deploy (no database yet) must not take over a name something else answers at.
+const anyD1 = d1s[0]?.name ?? fail("no Worker declares a database");
+const first = !(
+  await mustJson<{ name: string }[]>(["d1", "list", "--name", anyD1])
+).some((x) => x.name === anyD1);
+if (first) {
+  const taken = await takenHosts(
+    [host, `www.${host}`, `api.${host}`, `mcp.${host}`],
+    (name) =>
+      mustJson<DnsRecord[]>([
+        "dns",
+        "records",
+        "list",
+        "--zone",
+        zoneName,
+        "--name-exact",
+        name,
+      ]),
+  );
+  if (taken.length > 0)
+    fail(
+      `these names already have DNS records, and a deploy would replace them:\n  ${taken.join("\n  ")}\nChoose another --host, or, if nothing needs them, delete them in the Cloudflare dashboard (${zoneName} › DNS › Records) and rerun.`,
+    );
+}
 for (const d of d1s) {
   const have = (
     await mustJson<{ uuid: string; name: string }[]>([
@@ -375,7 +436,7 @@ for (const q of [...queueNames].sort())
   else await create(`queue ${q}`, ["queues", "create", "--queue-name", q]);
 say(`  ${queueNames.size} queues; ${queuesExisting} existed`);
 
-step("Container images (CI's, pinned by digest)");
+step("Container images (pinned by digest)");
 const REG = "registry.cloudflare.com";
 const regCreds = await mustJson<{ username?: string; password: string }>([
   "containers",
@@ -384,9 +445,10 @@ const regCreds = await mustJson<{ username?: string; password: string }>([
   "generate",
   REG,
   "--expiration-minutes",
-  "30",
+  "60",
   "--permissions",
   "pull",
+  ...(plan ? [] : ["--permissions", "push"]),
 ]);
 const reg = registry(`https://${REG}`, {
   auth: { basic: `${regCreds.username ?? "v1"}:${regCreds.password}` },
@@ -397,18 +459,30 @@ for (const w of WORKERS)
     const dockerfile = relative(root, resolve(roleDir(w.role), c.dockerfile));
     const tag = imageTag(dockerfile);
     const repo = `${accountId}/githost-${c.key}`;
-    const m = await reg.manifest(repo, tag);
+    let m = await reg.manifest(repo, tag);
     if (m === null && plan) {
       images[c.key] = `${REG}/${repo}@sha256:${"0".repeat(64)}`;
       say(
-        `  ${c.key} ${tag}: not in the registry yet (a deploy waits for CI's push)`,
+        `  ${c.key} ${tag}: not in the registry: a deploy builds it here with Docker and pushes it`,
       );
       continue;
     }
-    if (m === null)
-      fail(
-        `${c.key} ${tag} isn't in the account's registry: CI's images workflow pushes each commit's on main. Wait for it, then rerun.`,
+    if (m === null) {
+      say(
+        `  ${c.key} ${tag}: not in the registry; building it (linux/amd64; the first build takes a while)`,
       );
+      const problem = buildAndPush({
+        dockerfile,
+        name: `${REG}/${repo}:${tag}`,
+        registry: REG,
+        user: regCreds.username ?? "v1",
+        password: regCreds.password,
+      });
+      if (problem !== null) fail(`${c.key}: ${problem}`);
+      m = await reg.manifest(repo, tag);
+      if (m === null)
+        fail(`${c.key} ${tag} isn't in the registry after its push.`);
+    }
     images[c.key] = `${REG}/${repo}@${m.digest}`;
     say(`  ${c.key} ${tag} @${m.digest.slice(0, 19)}…`);
   }
@@ -446,14 +520,12 @@ const own: Record<string, string> = {
       }
     : {}),
 };
-const creds = providerCredentials(authFile);
-if ("error" in creds) fail(creds.error);
 for (const c of creds.on) {
   own[c.keys.clientId] = c.id;
   own[c.keys.clientSecret] = c.secret;
 }
 say(
-  `  sign-in: ${creds.on.length > 0 ? creds.on.map((c) => c.keys.id).join(", ") : "no provider"} (from ${envFileName("auth", env)})`,
+  `  sign-in: ${creds.on.map((c) => c.keys.id).join(", ")} (from ${envFileName("auth", env)})`,
 );
 
 // R2's S3 credentials for the packs bucket: a bucket-scoped API token, its id and the SHA-256 of
@@ -573,6 +645,7 @@ for (const w of WORKERS) {
       vars[name] = `https://${accountId}.r2.cloudflarestorage.com`;
     else if (name === "R2_BUCKET" && packsBucket !== undefined)
       vars[name] = packsBucket;
+    else if (signinVars[name] !== undefined) vars[name] = signinVars[name]!;
     else if (cfg.vars?.[name] !== undefined) vars[name] = cfg.vars[name]!;
   }
   // A missing value would otherwise deploy and fail only when a request needs it.
@@ -685,6 +758,18 @@ say(`  order: ${order.map(workerName).join(" → ")}`);
 // Every Worker is built before anything is uploaded, so one that doesn't build leaves the instance
 // as it was.
 step("Build every Worker for the instance");
+// The wasm git and repo load is staged output that `cf build` bundles as it finds it: left from an
+// earlier checkout, its answers don't fit this one's TypeScript, and every push is refused.
+const unlock = await lock();
+try {
+  await buildWasm();
+} catch (e) {
+  fail(
+    `the wasm modules didn't build (Rust's stable toolchain with the wasm32-unknown-unknown target builds them): ${(e as Error).message}`,
+  );
+} finally {
+  unlock();
+}
 for (const role of order) {
   const r = await run(["build", "--mode", "production"], {
     cwd: roleDir(role),
@@ -752,6 +837,14 @@ rmSync(uploadDir, { recursive: true, force: true });
 step("Done");
 say(`  created: ${created.length > 0 ? created.join(", ") : "nothing new"}`);
 say(`  https://${host} (api.${host}, mcp.${host})`);
+// Once someone has claimed the instance, the page says so (410) and the link does nothing. A page that
+// can't be reached yet (a new hostname's certificate takes minutes) is a new instance's.
+const claimPage = `https://${host}/join/claim`;
+const claimed = await fetch(claimPage, { signal: AbortSignal.timeout(20_000) })
+  .then((r) => r.status === 410)
+  .catch(() => false);
 say(
-  `\n  Claim the first administrator account (one use; anyone with this link can claim it):\n  https://${host}/join/claim?code=${own.ADMIN_CLAIM}`,
+  claimed
+    ? "  it has its administrator"
+    : `\n  Claim the first administrator account (one use; anyone with this link can claim it). A new hostname\n  can take some minutes to answer, while Cloudflare makes its certificate:\n  ${claimPage}?code=${own.ADMIN_CLAIM}`,
 );

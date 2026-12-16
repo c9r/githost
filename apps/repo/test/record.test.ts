@@ -22,6 +22,7 @@ import * as NotifyRecord from "../src/notify/notify-record.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordConfig from "../src/record/record-config.ts";
+import * as RecordGuide from "../src/record/record-guide.ts";
 import * as RecordCounts from "../src/record/record-counts.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
@@ -243,6 +244,10 @@ describe("record: keeping the index", () => {
       const armed = queued(access).filter((m) => m.type === "record/compute");
       // The issue, committed before the first pass runs.
       push(access, A, B, T0 + 100);
+      // The drain takes the message before its pass, so what's queued after is the next pass's.
+      access.context.sql.exec(
+        "DELETE FROM actor_queue WHERE type = 'record/compute'",
+      );
       await RecordOps.compute(access, T0 + 1_500);
       const rearmed = queued(access).filter(
         (m) => m.type === "record/compute",
@@ -274,7 +279,7 @@ describe("record: keeping the index", () => {
     ]);
     expect(calls[0]?.tips).toEqual([["refs/heads/main", A]]);
     expect(calls[0]?.issues).toEqual({});
-    expect(out.rearmed).toBeGreaterThan(1);
+    expect(out.rearmed).toBe(1);
     expect(calls[1]?.tips).toEqual([["refs/heads/main", B]]);
     expect(calls[1]?.issues).toEqual({ from: A, sig: SIG, sources: {} });
     expect(out.listed.items).toMatchObject([
@@ -292,6 +297,42 @@ describe("record: keeping the index", () => {
       projects: [],
       projectsTotal: 0,
     });
+  });
+
+  it("an agent who worked here is still named once others' commits fill every project's authors", async () => {
+    const SCOUT = 2 ** 40 + 5;
+    const out = await withCollab(async (plain) => {
+      const scouts = full(A, index(A, []));
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            {
+              ...scouts,
+              projects: scouts.projects.map((p) => ({
+                ...p,
+                authors: [
+                  {
+                    name: "scout",
+                    email: `${String(SCOUT)}+ines/scout@noreply.127.0.0.1`,
+                  },
+                ],
+              })),
+            },
+            full(B, index(B, [], "diff")),
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0 + 1_500);
+      push(access, A, B, T0 + 2_000);
+      await RecordOps.compute(access, T0 + 3_500);
+      return RecordOps.projects(access, "", null);
+    });
+    // Alice wrote the last commits, and is a person: only agents are kept.
+    expect(out.projects[0]?.authors).toEqual([{ accountId: 7, name: "Alice" }]);
+    expect(out.workers).toEqual([SCOUT]);
   });
 
   it("edited is a different commit, not a later time: an add and an edit in the same second", async () => {
@@ -1276,8 +1317,12 @@ describe("record: the board, similar issues, and decision files", () => {
             { value: "blocked", count: 1 },
             { value: "doing", count: 1 },
             { value: "done", count: 1 },
-          ].toSorted(
-            (x, y) => y.count - x.count || (x.value < y.value ? -1 : 1),
+          ].toSorted((x, y) =>
+            x.count === y.count
+              ? x.value < y.value
+                ? -1
+                : 1
+              : y.count - x.count,
           ),
           values_complete: true,
         },
@@ -1811,7 +1856,7 @@ describe("record: the board, similar issues, and decision files", () => {
         me: undefined,
         undated: false,
         after: null,
-        canWrite: true,
+        writes: () => null,
       };
       const first = RecordOps.list(access, "", now, ask);
       return {
@@ -1833,7 +1878,7 @@ describe("record: the board, similar issues, and decision files", () => {
         reader: RecordOps.list(access, "", now, {
           ...ask,
           q: "label:none",
-          canWrite: false,
+          writes: null,
         }),
       };
     });
@@ -1983,6 +2028,123 @@ describe("record: the board, similar issues, and decision files", () => {
         { accountId: 7, reason: "state_change" },
       ],
     ]);
+  });
+
+  it("an answer a connected app gave says so to its asker and to the person it answered as, until it's taken back", async () => {
+    const dave = "13+dave@noreply.127.0.0.1";
+    const decision = (
+      front: Record<string, string | string[]>,
+      over: Partial<Extract<CodeRecordFile, { kind: "decision" }>>,
+    ): CodeRecordFile => ({
+      path: "decisions/ship.md",
+      project: "",
+      kind: "decision",
+      title: "Ship it?",
+      front: { for: ["dave"], ...front },
+      oid: "e".repeat(40),
+      body: "Options.",
+      body_truncated: false,
+      asked_by: commit(B, SECOND),
+      decided_by: null,
+      known: true,
+      ...over,
+    });
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(
+              B,
+              index(
+                B,
+                [decision({}, { changed_by: commit(B, SECOND) })],
+                "diff",
+              ),
+            ),
+            full(
+              C,
+              index(
+                C,
+                [
+                  decision(
+                    { decided: "hold" },
+                    {
+                      decided_by: commit(C, SECOND, dave),
+                      changed_by: commit(C, SECOND, dave),
+                    },
+                  ),
+                ],
+                "diff",
+              ),
+            ),
+            full(
+              D,
+              index(
+                D,
+                [decision({}, { changed_by: commit(D, SECOND, dave) })],
+                "diff",
+              ),
+            ),
+          ],
+          [],
+        ),
+        (_owner, names) =>
+          Promise.resolve({
+            owner: { login: "acme", organization: true },
+            ids: new Map(
+              names.flatMap((n): [string, number][] =>
+                n === "dave" ? [[n, 13]] : [],
+              ),
+            ),
+          }),
+      );
+      // C came from dave's connection: what githost recorded of its caller, not what C says.
+      access.context.sql.exec(
+        "INSERT INTO commit_pushes (oid, agent_id, login, seq, at, kind, app) " +
+          "VALUES (?, 13, 'dave', 1, ?, 'user', 'Claude (claude.ai)')",
+        C,
+        T0,
+      );
+      push(access, ZERO, A, T0);
+      const facts: unknown[] = [];
+      for (let i = 0; i < 4; i += 1) {
+        await RecordOps.compute(access, T0 + i);
+        if (i > 0)
+          facts.push(
+            RecordOps.conversation(access, "decisions/ship.md", "read").decision
+              ?.decided?.app,
+          );
+      }
+      const events = access.context.sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
+        )
+        .toArray()
+        .map((r) => JSON.parse(r.payload) as Record<string, unknown>);
+      return { facts, events };
+    });
+    expect(out.facts).toEqual([undefined, "Claude (claude.ai)", undefined]);
+    const [, answered, back] = out.events;
+    // Dave is told of their own answer, since an app gave it; Alice, who asked, as ever.
+    expect(answered?.["tell"]).toEqual([
+      { accountId: 13, reason: "decision", mine: true },
+      { accountId: 7, reason: "state_change" },
+    ]);
+    expect(answered?.["change"]).toMatchObject({
+      now: { state: "decided", through: "Claude (claude.ai)" },
+      was: { state: "open", through: "" },
+    });
+    expect(answered?.["own"]).toMatchObject({
+      13: { now: { answered: "hold" }, was: { answered: "" } },
+    });
+    // Taken back: the asker is told it's open again, and nothing still says the app answered.
+    expect(back?.["tell"]).toEqual([{ accountId: 7, reason: "state_change" }]);
+    expect(back?.["change"]).toMatchObject({
+      now: { state: "open", through: "" },
+    });
+    expect(back?.["own"]).toMatchObject({ 13: { now: { answered: "" } } });
   });
 
   it("a decision an agent asks for is delivered as an agent's, though the commit names no owner", async () => {
@@ -3767,16 +3929,14 @@ describe("record: what web's board reads of a card's family and the page (web-co
           null,
           now,
           null,
-          (p) => p !== "issues/b.md",
+          (p, branch) =>
+            p !== "issues/b.md" && branch === null ? null : "Held: " + p,
+          () => true,
         ),
+        onBranches: RecordOps.board(access, "", null, now, null, () => null),
         reader: RecordOps.board(access, "", null, now),
-        app: RecordOps.board(
-          access,
-          "app",
-          null,
-          now,
-          null,
-          (p) => !p.startsWith("app/"),
+        app: RecordOps.board(access, "app", null, now, null, (p) =>
+          p.startsWith("app/") ? "Out of reach." : null,
         ),
       };
     });
@@ -3789,6 +3949,7 @@ describe("record: what web's board reads of a card's family and the page (web-co
               parent: x.parent,
               children: x.children,
               movable: x.movable,
+              held: x.held,
               schema: x.schema,
             },
           ]),
@@ -3799,24 +3960,28 @@ describe("record: what web's board reads of a card's family and the page (web-co
         parent: null,
         children: { total: 3, closed: 2, late: 1 },
         movable: true,
+        held: null,
         schema: null,
       },
       "issues/a.md": {
         parent: { path: "issues/epic.md", title: "Epic" },
         children: null,
         movable: true,
+        held: null,
         schema: null,
       },
       "issues/b.md": {
         parent: { path: "issues/epic.md", title: "Epic" },
         children: null,
         movable: false,
+        held: "Held: issues/b.md",
         schema: null,
       },
       "app/issues/c.md": {
         parent: { path: "issues/epic.md", title: "Epic" },
         children: null,
         movable: true,
+        held: null,
         schema: {
           project: "app",
           column: "stage",
@@ -3829,13 +3994,15 @@ describe("record: what web's board reads of a card's family and the page (web-co
         parent: { path: "gone.md", title: null },
         children: null,
         movable: true,
+        held: null,
         schema: null,
       },
-      // On a branch: the board can't move it on the default one.
+      // On a branch this viewer can't write.
       "issues/e.md": {
         parent: null,
         children: null,
         movable: false,
+        held: "Held: issues/e.md",
         schema: null,
       },
     });
@@ -3845,6 +4012,8 @@ describe("record: what web's board reads of a card's family and the page (web-co
       truncated: false,
       branch: null,
     });
+    // A card on a branch the viewer can write moves there.
+    expect(cards(out.onBranches)["issues/e.md"]?.movable).toBe(true);
     expect(out.writer.columnsEditable).toBe(true);
     expect(
       out.reader.columns.flatMap((c) => c.cards.map((x) => x.movable)),
@@ -4112,5 +4281,48 @@ describe("how sessions' transcripts are kept (GET /record/transcripts)", () => {
       expect(warned(keys), JSON.stringify(keys)).toBe(1);
     }
     expect(RecordConfig.transcriptDaysOf({ error: "line 1" })).toBeNull();
+  });
+});
+
+describe("a role's guide (GET /record/guide)", () => {
+  it("reads roles: as a plain relative folder, else the convention's", () => {
+    const folder = (roles: unknown): string | null =>
+      RecordConfig.rolesOf({ keys: { roles }, warnings: [] });
+    expect(folder("team")).toBe("team");
+    expect(folder("./team/roles/")).toBe("team/roles");
+    for (const bad of ["../up", "/abs", "a b", "a/../b", ["team"], undefined])
+      expect(folder(bad), String(bad)).toBeNull();
+  });
+
+  it("imports the first few @paths on their own lines: each once, none in a fence, none outside the repository", () => {
+    const paths = RecordGuide.importLines(
+      [
+        "@a.md",
+        "see @b.md",
+        "```",
+        "@c.md",
+        "```",
+        "@../d.md",
+        "@~/e.md",
+        "@./f.md",
+        "@g.md",
+        "@a.md",
+        "@h.md",
+        "@i.md",
+      ].join("\n"),
+    ).flatMap((l) => (l.path === undefined ? [] : [l.path]));
+    expect(paths).toEqual(["a.md", "f.md", "g.md", "h.md"]);
+  });
+
+  it("is cut on a line, never inside a character, with the note saying so", () => {
+    const note = "[cut]";
+    expect(RecordGuide.capped("short\n", 100, note)).toEqual({
+      text: "short\n",
+      cut: false,
+    });
+    const long = RecordGuide.capped("é".repeat(40) + "\nnext", 50, note);
+    expect(long.cut).toBe(true);
+    expect(new TextEncoder().encode(long.text).length).toBeLessThanOrEqual(50);
+    expect(long.text).toMatch(/^é+\n\n\[cut\]$/);
   });
 });

@@ -452,6 +452,7 @@ export async function serveGit(
     renderReceive(answer.rest, {
       max: push.max,
       quiet: push.quiet,
+      shallow: push.shallow,
       site:
         new URL(req.url).origin +
         "/" +

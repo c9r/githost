@@ -85,7 +85,9 @@ type Reason =
   | "decision"
   | "goal"
   | "message"
-  | "budget";
+  | "budget"
+  /** A watch on one thing, answered: the recipient asked to be told (watches-once-ops.ts). */
+  | "watch_done";
 
 /** What a watch's notification covers. */
 interface WatchMatch {
@@ -104,6 +106,18 @@ interface SlotState {
   readonly v: number;
   readonly now: Facets;
   readonly was: Facets;
+}
+
+/**
+ * A watch's answer, which is gone with it: what happened in githost's words, and what its watcher
+ * had asked, in theirs. Carried as JSON in the slot's one facet, `done`.
+ */
+interface DoneFacet {
+  readonly what: string;
+  /** What the line's actor did where it isn't `what` itself ("started" a build); else "". */
+  readonly how: string;
+  readonly askedAt: number;
+  readonly why: string;
 }
 
 type Change =
@@ -128,6 +142,10 @@ type Change =
     }
   | { readonly kind: "asked"; readonly on: boolean }
   | { readonly kind: "feedback" }
+  /** A connected app recorded this answer as you. */
+  | { readonly kind: "answered"; readonly to: string }
+  /** The app it was done through. */
+  | { readonly kind: "through"; readonly app: string }
   | {
       readonly kind: "head";
       readonly from: string;
@@ -143,7 +161,14 @@ type Change =
       readonly globs?: readonly string[] | undefined;
     }
   | { readonly kind: "next"; readonly on: boolean }
-  | { readonly kind: "said"; readonly hook: string; readonly text: string }
+  /** A register.ts's hook; `on`: what set it off ("when ines labeled #12"), null when not said. */
+  | {
+      readonly kind: "said";
+      readonly hook: string;
+      readonly on: string | null;
+      readonly text: string;
+    }
+  | ({ readonly kind: "done" } & DoneFacet)
   | { readonly kind: "event"; readonly reason: string };
 
 /** What changed since the principal last saw a subject, as its slot settled it. */
@@ -160,7 +185,6 @@ interface Involved {
   readonly kind: "issue" | "pull" | "commit" | "file" | "session";
   readonly key: string;
   readonly title: string;
-  readonly body: string;
   readonly authorId: number | null;
   readonly updatedAt: number;
 }
@@ -342,6 +366,13 @@ interface WatchCopyRef {
   readonly watchId: string;
 }
 
+/** What a watch that answers once waits on (`run/41`), why, and when it ends unanswered. */
+interface WatchOnceCopy {
+  readonly thing: string;
+  readonly why: string;
+  readonly expiresAt: number;
+}
+
 /**
  * The principal's copy of a watch, as the repository's stream puts it (`inbox/watch-put`, the
  * Repo's watches-ops.ts): ref null is the default branch; paths are the globs.
@@ -349,6 +380,8 @@ interface WatchCopyRef {
 interface WatchCopy extends WatchCopyRef {
   readonly ref: string | null;
   readonly paths: readonly string[];
+  /** Set on a watch that answers once: what it waits on, in place of paths. */
+  readonly once?: WatchOnceCopy | undefined;
 }
 
 interface Watch extends WatchCopy {
@@ -388,14 +421,7 @@ interface InvolvedQuery {
 }
 
 interface InvolvedAnswer {
-  /**
-   * `body` is an excerpt, its first 1,024 characters, and `truncated` says whether there was more;
-   * search finds words in the whole.
-   */
-  readonly items: readonly (Involved & {
-    readonly repoId: number;
-    readonly truncated: boolean;
-  })[];
+  readonly items: readonly (Involved & { readonly repoId: number })[];
   readonly next: string | null;
 }
 
@@ -634,6 +660,8 @@ export type {
   TakeAnswer,
   AsleepBody,
   WatchCopy,
+  WatchOnceCopy,
+  DoneFacet,
   WatchCopyRef,
   Watch,
   DecisionEntry,

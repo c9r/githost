@@ -326,6 +326,26 @@ async function dispatchSeal(repoId: number, dispatch: string): Promise<string> {
   });
 }
 
+/** The engine's claim for one of its containers' agents, or another issuer's or purpose's like it. */
+async function keyUseSeal(
+  agentId: number,
+  {
+    iss = "engine",
+    purpose = "key",
+  }: { iss?: IssuerName; purpose?: string } = {},
+): Promise<string> {
+  const key = await importSigningKey(testServiceKeys(iss), {
+    iss,
+    ring: "service",
+  });
+  return await signClaims(key, {
+    sub: { kind: "service", purpose, for: agentId },
+    aud: ["api", "repo"],
+    exp: Date.now() + 60_000,
+    rid: "test-" + String(++sealsSigned),
+  });
+}
+
 async function sealFor(
   principal: Principal,
   aud: readonly IssuerName[],
@@ -496,14 +516,19 @@ async function fakeAcceptanceAgent(s: Sent): Promise<Answer> {
   };
 }
 
-/** auth's `/service/signin/links`: S(api, admin) acting `for` a site administrator. */
+/** auth's `/service/signin/links`: S(api, admin): a link is made `on` the administrator's seal, revoked `for` them. */
 async function fakeSignInLinks(s: Sent): Promise<Answer> {
   const opened = await claimsOr(s, "auth", { iss: ["api"], purpose: "admin" });
   if (isAnswer(opened)) return opened;
   const acting = opened.claims.kind === "service" ? opened.claims.acting : null;
-  if (acting?.kind !== "for")
-    return { status: 403, body: { message: "Forbidden" } };
-  if (!SITE_ADMINS.has(acting.id))
+  const by =
+    acting?.kind === "on" && s.method === "POST" && "id" in acting.claims
+      ? acting.claims.id
+      : acting?.kind === "for" && s.method !== "POST"
+        ? acting.id
+        : undefined;
+  if (by === undefined) return { status: 403, body: { message: "Forbidden" } };
+  if (!SITE_ADMINS.has(by))
     return {
       status: 403,
       body: { message: "Must be a site administrator" },
@@ -892,7 +917,10 @@ function fakeAccount(s: Sent): Answer {
   if (pitr !== undefined) return pitr;
   const admin = fakeAdminAccount(s);
   if (admin !== undefined) return admin;
-  const token = { token: "ghp_agentnew", view: {} };
+  const token = {
+    token: "ghp_agentnew",
+    view: { expiresAt: 2_000_000_000_000 },
+  };
   if (s.method === "POST" && s.path === "/agents")
     return {
       status: 201,
@@ -1702,6 +1730,8 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
   // A team's grant on the org's repository pin (501): B-13.
   if (s.method === "PUT" && s.path === "/reach/teams/7/grants/501")
     return { status: 204, body: null };
+  if (s.method === "DELETE" && s.path === "/reach/teams/7")
+    return { status: 204, body: null };
   if (s.method === "DELETE" && /^\/reach\/members\/\d+$/.test(s.path))
     return { status: 204, body: null };
   const member = /^\/reach\/teams\/7\/members\/(\d+)$/.exec(s.path);
@@ -1774,6 +1804,15 @@ async function fakeTenant(
       };
     return { status: 204, body: null };
   }
+  // The agents shut out of a repository, for its export: scout and one the directory doesn't name.
+  if (
+    s.method === "GET" &&
+    /^\/reach\/repos\/\d+\/shut-out(\?.*)?$/.test(s.path)
+  )
+    return {
+      status: 200,
+      body: { accountIds: [SCOUT_ID, 2 ** 40 + 999_999], next: null },
+    };
   // A repository's direct grants for its export: scout and one the directory doesn't name, then mona.
   const direct = /^\/reach\/repos\/\d+\/grants(\?.*)?$/.exec(s.path);
   if (s.method === "GET" && direct !== null)
@@ -2023,6 +2062,7 @@ const REPO_VIEW: Repo.View = {
   openPulls: 0,
   inside: false,
   record: false,
+  issueFiles: false,
   usage: null,
 };
 
@@ -2074,6 +2114,7 @@ const RECORD_SUMMARY = {
   projectsTotal: 0,
   projectActivity: [],
   activityMore: false,
+  workers: [],
   decisions: null,
   issues: null,
 };
@@ -2140,6 +2181,7 @@ const RECORD_PROJECTS = {
   ],
   next: "web",
   truncated: false,
+  workers: [],
   pending: false,
 };
 
@@ -2991,10 +3033,73 @@ function fakePulls(s: Sent): Answer | undefined {
     status: 404,
     body: { type: "not-found", message: "not found" },
   };
-  if (s.method === "GET" && /^\/pulls\/\d+\/reviews\/\d+$/.test(path))
-    return path.endsWith("/reviews/3")
-      ? { status: 200, body: { ...review, reviewId: 3 } }
-      : missing;
+  // The caller's own pending review, 4, with draft 7.
+  const pending = {
+    ...review,
+    reviewId: 4,
+    state: "PENDING",
+    body: "So far.",
+    submittedAt: null,
+  };
+  const drafts = { review: pending, comments: [{ ...line, reviewId: 4 }] };
+  const ok = (body: unknown): Answer => ({ status: 200, body });
+  const thread = {
+    threadId: 7,
+    pull: 5,
+    path: "a",
+    resolved: null,
+    outdated: false,
+    comments: [line],
+    more: false,
+    replies: 0,
+  };
+  if (/^\/pulls\/\d+\/reviews\/pending$/.test(path))
+    return s.method === "GET" ? ok(drafts) : { status: 204, body: null };
+  if (/^\/pulls\/\d+\/reviews\/pending\/comments$/.test(path))
+    return { status: 201, body: drafts };
+  if (/^\/pulls\/\d+\/reviews\/pending\/events$/.test(path))
+    return ok({ ...review, reviewId: 4, body: field(s.body, "body") ?? "" });
+  if (/^\/pulls\/\d+\/reviews\/3\/dismissals$/.test(path))
+    return ok({ ...review, reviewId: 3, state: "DISMISSED" });
+  if (/^\/pulls\/\d+\/reviews\/\d+$/.test(path)) {
+    if (path.endsWith("/reviews/4")) return ok(pending);
+    if (!path.endsWith("/reviews/3")) return missing;
+    return ok({
+      ...review,
+      reviewId: 3,
+      ...(s.method === "PUT" ? { body: field(s.body, "body") } : {}),
+    });
+  }
+  if (/^\/pulls\/\d+\/suggestions$/.test(path))
+    return {
+      status: 201,
+      body: {
+        sha: "f".repeat(40),
+        applied: field(s.body, "comments"),
+        revision: 2,
+      },
+    };
+  if (/^\/pulls\/\d+\/auto-merge$/.test(path))
+    return s.method === "PUT"
+      ? ok({ ...Object(s.body), by: person, at: 0 })
+      : { status: 204, body: null };
+  const reaction = {
+    subject: "review-comment",
+    subjectId: 7,
+    account: 101,
+    content: field(s.body, "content") ?? "heart",
+    at: 1_700_000_000_000,
+  };
+  if (path === "/pulls/comments/7/reactions")
+    return s.method === "GET"
+      ? ok({ items: [reaction], next: null })
+      : { status: 201, body: reaction };
+  if (/^\/pulls\/comments\/7\/(reactions\/[^/]+|resolution)$/.test(path))
+    return { status: 204, body: null };
+  if (s.method === "PATCH" && path === "/pulls/comments/7")
+    return ok({ ...line, body: field(s.body, "body") });
+  if (s.method === "DELETE" && path === "/pulls/comments/7")
+    return { status: 204, body: null };
   if (s.method === "GET" && /^\/pulls\/\d+\/reviews\/\d+\/comments$/.test(path))
     return {
       status: 200,
@@ -3004,22 +3109,10 @@ function fakePulls(s: Sent): Answer | undefined {
     return { status: 200, body: { items: [line], next: null } };
   if (s.method === "GET" && /^\/pulls\/comments\/\d+$/.test(path))
     return path === "/pulls/comments/7" ? { status: 200, body: line } : missing;
+  if (s.method === "GET" && /^\/pulls\/\d+\/threads$/.test(path))
+    return ok({ items: [thread], next: null });
   if (s.method === "GET" && /^\/pulls\/\d+\/threads\/\d+$/.test(path))
-    return path.endsWith("/threads/7")
-      ? {
-          status: 200,
-          body: {
-            threadId: 7,
-            pull: 5,
-            path: "a",
-            resolved: null,
-            outdated: false,
-            comments: [line],
-            more: false,
-            replies: 0,
-          },
-        }
-      : missing;
+    return path.endsWith("/threads/7") ? ok(thread) : missing;
   const entry = {
     number: 5,
     base: "refs/heads/main",
@@ -3152,6 +3245,41 @@ function fakeIssues(s: Sent): Answer | undefined {
         items: [
           { kind: "comment", comment },
           { kind: "event", event },
+          // Mentioned by a pull request here, then by an issue in another repository.
+          ...[501, 900].map((repoId, i) => ({
+            kind: "event",
+            event: {
+              ...event,
+              eventId: 8 + i,
+              data: {
+                event: "cross-referenced",
+                sourceRepoId: repoId,
+                sourceNumber: 4,
+              },
+              source: {
+                repoId,
+                number: 4,
+                title: "Fix it",
+                isPull: i === 0,
+                state: i === 0 ? "closed" : null,
+                draft: null,
+                mergedAt: i === 0 ? 1_700_000_000_000 : null,
+              },
+            },
+          })),
+          {
+            kind: "event",
+            event: {
+              ...event,
+              eventId: 10,
+              data: {
+                event: "closed",
+                stateReason: "completed",
+                commitOid: "c".repeat(40),
+                pull: 4,
+              },
+            },
+          },
         ],
         next: null,
       },
@@ -3511,6 +3639,8 @@ interface FakeOptions {
   readonly account?: ((s: Sent) => Answer | undefined) | undefined;
   /** A RunnerQueue's answers (undefined: 404). */
   readonly runnerQueue?: ((s: Sent) => Answer | undefined) | undefined;
+  /** A repository's keys object's answers (undefined: 404). */
+  readonly keys?: ((s: Sent) => Answer | undefined) | undefined;
 }
 
 /** The reach read's answers: scout's live session, whether it's spent, and roles on acceptance/pin. */
@@ -3689,6 +3819,10 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
             (st) => options.runnerQueue?.(st) ?? NOT_FOUND,
           ),
       },
+      KeysDomain: {
+        getByName: (name: string) =>
+          fakeStub("keys", name, sent, (st) => options.keys?.(st) ?? NOT_FOUND),
+      },
       InboxDomain: {
         getByName: (name: string) =>
           fakeStub(
@@ -3790,6 +3924,7 @@ export {
   dispatchSeal,
   fakeWorld,
   field,
+  keyUseSeal,
   newToken,
   update,
 };

@@ -158,7 +158,14 @@ function fakes(
         },
       },
       // Listed two at a time, so a purge takes more than one page.
-      engine: enginePacks(stored, packCalls, 2),
+      engine: {
+        ...enginePacks(stored, packCalls, 2),
+        // A new default branch's hooks: none, with nothing in `.githost/`.
+        code: async <A>() => ({
+          ok: true as const,
+          value: { refs: [] } as A,
+        }),
+      },
       inbox: {
         deliver: async (_a, b) => ({
           acked: b.events.at(-1)?.seq ?? 0,
@@ -372,7 +379,11 @@ describe("Repo shell", () => {
       return r.json<Repo.View>();
     };
     const owner = await view(await as(OWNER));
-    expect(owner).toMatchObject({ inside: true, record: false });
+    expect(owner).toMatchObject({
+      inside: true,
+      record: false,
+      issueFiles: false,
+    });
     expect(owner.usage?.warnings).toEqual([{ limit: "storage", level: 80 }]);
     // A reader by grant is inside; someone reading only because it's public isn't; neither sees usage.
     expect(await view(await as(MEMBER))).toMatchObject({
@@ -881,14 +892,17 @@ describe("Repo shell", () => {
     };
     const signIn = { status: 403, type: "sign-in-required" };
     expect(
-      await purge({ ...user(OWNER), credential: { kind: "token", id: "t1" } }),
+      await purge({
+        ...user(OWNER),
+        credential: { kind: "token", id: "t1", expiresAt: null },
+      }),
     ).toEqual(signIn);
     // A connected app has no reach here at all.
     expect(
       await purge({
         ...user(OWNER),
         kind: "connector",
-        credential: { kind: "connector" },
+        credential: { kind: "connector", app: "app" },
       }),
     ).toMatchObject({ status: 404 });
     expect(await purge(user(ADMIN))).toEqual({
@@ -904,7 +918,7 @@ describe("Repo shell", () => {
         owner: OWNER,
         chain: [OWNER],
         grantVersion: 0,
-        credential: { kind: "token", id: "t2" },
+        credential: { kind: "token", id: "t2", expiresAt: null },
       }),
     ).toEqual(signIn);
     expect(await purge(user(ORG_OWNER))).toEqual({ status: 202 });

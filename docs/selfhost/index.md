@@ -33,5 +33,5 @@ Some of these still describe githost as it was before the split. Those say so at
 - [Upgrading](upgrading.md): how githost's storage changes from one release to the next.
 - [Backups](backup.md): exporting a repository whole, and restoring it.
 - [Data retention](retention.md): what's kept forever, and what expires.
-- [Deploying](deploy.md): what runs where, the limits it stays within, and what it costs.
+- [Deploying](deploy.md): what an instance runs, what limits it, what it costs, and plans and billing.
 - [Push notifications](push.md): the key they need, and what the push services see.

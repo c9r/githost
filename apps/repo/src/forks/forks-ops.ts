@@ -85,6 +85,7 @@ function lent(sql: SqlStorage): Forks.Pack[] {
     objects: p.objects,
     bytes: p.bytes,
     duplicates: p.duplicates,
+    stray: p.stray !== undefined,
   }));
 }
 
@@ -355,10 +356,18 @@ function addPacks(
   const listed = new Set(PacksSql.select(sql).map((p) => p.key));
   const fresh = packs.filter((p) => !listed.has(p.key));
   const against = packs.map((p) => p.key);
-  for (const { key, objects, bytes, duplicates } of fresh)
+  for (const { key, objects, bytes, duplicates, stray } of fresh)
     PacksSql.insert(
       sql,
-      { key, objects, bytes, agent: "fork", cut: null, merged: null },
+      {
+        key,
+        objects,
+        bytes,
+        agent: "fork",
+        cut: null,
+        merged: null,
+        stray: stray ? [PacksSql.UNKNOWN_TIP] : [],
+      },
       { kind: "counted", duplicates, against },
       now,
     );
@@ -393,9 +402,6 @@ const forkWrite = (act: Acts.Def): Refs.Write => ({
   act,
   reason: "fork",
   session: null,
-  chain: [],
-  // A new fork has no pull requests for it to have pushed.
-  countsAs: null,
 });
 
 /**
@@ -812,6 +818,7 @@ function keptBy(sql: SqlStorage, base: number): Forks.Pack[] {
       objects: p.objects,
       bytes: p.bytes,
       duplicates: p.duplicates,
+      stray: p.stray !== undefined,
     }));
 }
 

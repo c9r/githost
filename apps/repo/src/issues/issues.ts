@@ -148,6 +148,8 @@ interface IssueVal extends IssueDef, Repo.Versioned {
 interface IssueCreate {
   readonly title: string;
   readonly body?: string | undefined;
+  /** Where issues are files, the project whose folder takes it; the repository's own when left out. */
+  readonly project?: string | undefined;
   readonly labels?: readonly string[] | undefined;
   readonly assignees?: readonly Repo.AccountId[] | undefined;
   readonly milestone?: number | null | undefined;
@@ -424,7 +426,6 @@ type IssueEventData =
       readonly holder: Repo.AccountId;
       readonly from: Repo.AccountId | null;
       readonly outcome: "approved" | "feedback" | null;
-      readonly note: string | null;
     }
   | {
       /** A prior version was restored from the history (undo). */

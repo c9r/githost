@@ -309,9 +309,9 @@ function reserve(
           },
         );
     }
-    // A create's slot alone takes no storage; anything else is refused once storage is past where
-    // refusing starts, or when its bytes would take it past.
-    if (body.repo !== true || body.bytes > 0) {
+    // A create's slot alone takes no storage, nor does a push that only deletes refs; anything else
+    // is refused once storage is past where refusing starts, or when its bytes would take it past.
+    if (body.deletes !== true && (body.repo !== true || body.bytes > 0)) {
       const used = before.storageBytes + before.reservedBytes;
       const at = refusedAt(limits.storageBytes, limits.grace);
       const numbers = {

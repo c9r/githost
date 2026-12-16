@@ -637,6 +637,7 @@ describe("forks", () => {
                 content: false,
                 partial: false,
                 catches: false,
+                from: null,
               },
             ],
             builtins: { "keep-comments": null },
@@ -656,7 +657,7 @@ describe("forks", () => {
     const judged = await sync();
     expect(judged.status).toBe(422);
     expect(await judged.json<{ message: string }>()).toMatchObject({
-      message: expect.stringContaining("no syncs on Fridays"),
+      message: expect.stringContaining("no syncs on Fridays") as unknown,
     });
     expect(
       await runInDurableObject(
@@ -1049,6 +1050,7 @@ describe("forks", () => {
         objects: 10,
         bytes: 1000,
         duplicates,
+        stray: false,
       });
       const marks = (): Record<string, number> =>
         Object.fromEntries(
@@ -1069,7 +1071,13 @@ describe("forks", () => {
       ForksOps.addPacks(sql, [pack("r1/a")], 1);
       listPack(
         sql,
-        { ...pack("r2/own"), agent: "x", cut: null, merged: null },
+        {
+          ...pack("r2/own"),
+          agent: "x",
+          cut: null,
+          merged: null,
+          stray: undefined,
+        },
         2,
       );
       ForksOps.addPacks(sql, [pack("r1/a"), pack("r1/b")], 3);
@@ -1818,7 +1826,15 @@ describe("forks", () => {
           ForksOps.headGone(
             access,
             forkId,
-            [{ key: forkPack, objects: 1, bytes: 10, duplicates: 0 }],
+            [
+              {
+                key: forkPack,
+                objects: 1,
+                bytes: 10,
+                duplicates: 0,
+                stray: true,
+              },
+            ],
             false,
             Date.now(),
           ),

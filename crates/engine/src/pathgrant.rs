@@ -1,5 +1,5 @@
 //! Path grants (program project/platform issues/path-grants.md): for a writer whose grant names the
-//! folders and files it may change, the paths each pushed branch *introduces* that lie outside
+//! folders and files it may change, the paths each pushed branch or tag *introduces* that lie outside
 //! them, computed inside the receive-pack call the gateway makes anyway, so a push gains no request.
 //! The gateway sends the scopes (`x-githost-paths`) only for a path-limited writer; everyone else's
 //! push costs what it did.
@@ -28,15 +28,30 @@ pub const REFS: usize = 21;
 pub const CANDIDATES: usize = 1000;
 /// Paths outside the scopes reported per ref (the refusal names the first).
 pub const REPORT: usize = 5;
+/// Tag objects followed from a ref to its commit, at most; past it `unknown`.
+const TAGS: usize = 8;
 /// Scopes, and entries per scope, at most (the gateway refuses a grant past these).
 pub const SCOPES: usize = 16;
 pub const ENTRIES: usize = 64;
 
 /// The scopes, as the gateway sends them (`x-githost-paths`, URI-encoded JSON): each a list of
-/// entries, folders ending in `/` and files; a path must lie inside every scope.
+/// entries, folders ending in `/` and files; a path must lie inside every scope. And `n`, entries the
+/// writer may not change whatever its scopes (a CI job's token and the workflows): a path must lie in
+/// none. Either may be empty, not both.
 #[derive(Deserialize, Debug, Default)]
 pub struct Spec {
     pub s: Vec<Vec<String>>,
+    #[serde(default)]
+    pub n: Vec<String>,
+}
+
+/// Whether the file at `path` is the entry `e`, or lies in it when it's a folder.
+fn inside(path: &[u8], e: &[u8]) -> bool {
+    if e.ends_with(b"/") {
+        path.starts_with(e)
+    } else {
+        path == e
+    }
 }
 
 impl Spec {
@@ -45,15 +60,20 @@ impl Spec {
             .map_err(|e| e.replace("x-githost-hooks", "x-githost-paths"))?;
         let spec: Spec =
             serde_json::from_str(&text).map_err(|e| format!("x-githost-paths: {e}"))?;
-        if spec.s.is_empty() || spec.s.len() > SCOPES || spec.s.iter().any(|s| s.len() > ENTRIES) {
+        if (spec.s.is_empty() && spec.n.is_empty())
+            || spec.s.len() > SCOPES
+            || spec.s.iter().any(|s| s.len() > ENTRIES)
+            || spec.n.len() > ENTRIES
+        {
             return Err(format!(
-                "x-githost-paths: 1 to {SCOPES} scopes of at most {ENTRIES} entries"
+                "x-githost-paths: 1 to {SCOPES} scopes of at most {ENTRIES} entries, or entries not to change"
             ));
         }
         if spec
             .s
             .iter()
             .flatten()
+            .chain(&spec.n)
             .any(|e| e.is_empty() || e.starts_with('/') || e.contains("//"))
         {
             return Err("x-githost-paths: an entry is a folder (`a/b/`) or a file (`a/b`)".into());
@@ -63,20 +83,24 @@ impl Spec {
 
     /// Whether the file (or link, or submodule) at `path` lies inside every scope.
     fn allows(&self, path: &[u8]) -> bool {
-        self.s.iter().all(|scope| {
-            scope.iter().any(|e| {
-                let e = e.as_bytes();
-                if e.ends_with(b"/") {
-                    path.starts_with(e)
-                } else {
-                    path == e
-                }
-            })
-        })
+        self.s
+            .iter()
+            .all(|scope| scope.iter().any(|e| inside(path, e.as_bytes())))
+            && !self.n.iter().any(|e| inside(path, e.as_bytes()))
     }
 
-    /// Whether everything under the folder `dir` lies inside every scope (so it needn't be walked).
+    /// Whether everything under the folder `dir` may change (so it needn't be walked): it lies inside
+    /// every scope, and no entry of `n` holds it or lies under it.
     fn allows_all_under(&self, dir: &[u8]) -> bool {
+        let mut folder = dir.to_vec();
+        folder.push(b'/');
+        if self
+            .n
+            .iter()
+            .any(|e| inside(&folder, e.as_bytes()) || e.as_bytes().starts_with(&folder))
+        {
+            return false;
+        }
         self.s.iter().all(|scope| {
             scope.iter().any(|e| {
                 let e = e.as_bytes();
@@ -98,13 +122,21 @@ pub struct Want {
     pub default: Option<ObjectId>,
 }
 
-/// Which refs are checked: every branch created or updated (`refs/heads/*`, deletions aside).
-/// `refs/for/*` proposals aren't: what a pull request changes is checked when it's merged.
+/// Which refs are checked: every branch or tag created or updated (`refs/heads/*`, `refs/tags/*`,
+/// deletions aside), and every proposal (`refs/for/*`). A tag counts because it can hold commits no branch has, and CI runs what a
+/// pushed tag holds. A tag compares with the default branch, as a branch does.
+/// A proposal is never refused for what it changes (that's checked when it's merged), but CI gives one
+/// that reaches outside the scopes no secrets.
 pub fn wants(commands: &[(String, String, String)], head: Option<(&str, ObjectId)>) -> Vec<Want> {
     let zero = |s: &str| s.bytes().all(|b| b == b'0');
     commands
         .iter()
-        .filter(|(name, _, new)| name.starts_with("refs/heads/") && !zero(new))
+        .filter(|(name, _, new)| {
+            ["refs/heads/", "refs/tags/", "refs/for/"]
+                .iter()
+                .any(|p| name.starts_with(p))
+                && !zero(new)
+        })
         .filter_map(|(name, old, new)| {
             let new = ObjectId::from_hex(new.as_bytes()).ok()?;
             let old = (!zero(old))
@@ -134,6 +166,16 @@ pub struct RefCheck {
     /// Couldn't tell (out of budget, too many paths, an object unreadable): the gateway refuses.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unknown: bool,
+    /// Something outside the scopes didn't count because the merge base has it too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub excused: Option<Excused>,
+}
+
+/// What a check took the merge base's word for: the base, and the first path (sorted).
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Excused {
+    pub base: String,
+    pub path: String,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -158,7 +200,7 @@ pub fn check(db: impl Find + Copy, spec: &Spec, wants: Vec<Want>) -> Vec<RefChec
                 };
             }
             match one(db, spec, &w, &mut trees, &mut commits) {
-                Some(mut paths) => {
+                Some((mut paths, excused)) => {
                     paths.sort();
                     let count = paths.len();
                     paths.truncate(REPORT);
@@ -167,6 +209,7 @@ pub fn check(db: impl Find + Copy, spec: &Spec, wants: Vec<Want>) -> Vec<RefChec
                         outside: paths,
                         count,
                         unknown: false,
+                        excused,
                     }
                 }
                 None => RefCheck {
@@ -179,23 +222,29 @@ pub fn check(db: impl Find + Copy, spec: &Spec, wants: Vec<Want>) -> Vec<RefChec
         .collect()
 }
 
-/// The ref's paths outside the scopes; None: unknown.
+/// The ref's paths outside the scopes, and what its merge base excused of them; None: unknown.
 fn one(
     db: impl Find + Copy,
     spec: &Spec,
     w: &Want,
     trees: &mut usize,
     commits: &mut usize,
-) -> Option<Vec<String>> {
+) -> Option<(Vec<String>, Option<Excused>)> {
     let mut walk = Walk {
         db,
         budget: trees,
         spec,
         out: Vec::new(),
     };
-    let new = walk.root(w.new)?;
+    // An annotated tag names its commit through the tag object; one of anything else is unknown.
+    let tip = peel(db, w.new)?;
+    let new = walk.root(tip)?;
+    let old = match w.old {
+        Some(id) => Some(peel(db, id)?),
+        None => None,
+    };
     let mut against = Vec::new();
-    for c in w.old.iter().chain(w.default.iter()) {
+    for c in old.iter().chain(w.default.iter()) {
         against.push(Some(walk.root(*c)?));
     }
     if against.is_empty() {
@@ -204,26 +253,43 @@ fn one(
     walk.diff(&mut BString::default(), Some(new), against)?;
     let candidates = walk.out;
     if candidates.is_empty() {
-        return Some(candidates);
+        return Some((candidates, None));
     }
     // A branch: what its merge base with the default branch already had isn't the writer's change.
     let Some(default) = w.default else {
-        return Some(candidates);
+        return Some((candidates, None));
     };
-    let Some(base) = merge_base(db, w.new, default, commits)? else {
-        return Some(candidates);
+    let Some(base) = merge_base(db, tip, default, commits)? else {
+        return Some((candidates, None));
     };
     let base_tree = walk_root(db, base)?;
     let new_tree = new;
     let mut out = Vec::new();
+    let mut excused: Option<String> = None;
     for p in candidates {
         let at_new = entry_at(db, new_tree, p.as_bytes(), walk.budget)?;
         let at_base = entry_at(db, base_tree, p.as_bytes(), walk.budget)?;
         if at_new != at_base {
             out.push(p);
+        } else if excused.as_ref().is_none_or(|e| p < *e) {
+            excused = Some(p);
         }
     }
-    Some(out)
+    let base = base.to_string();
+    Some((out, excused.map(|path| Excused { base, path })))
+}
+
+/// The object `id` names once its tags are followed (at most TAGS of them); None: unreadable.
+fn peel(db: impl Find + Copy, mut id: ObjectId) -> Option<ObjectId> {
+    let mut buf = Vec::new();
+    for _ in 0..TAGS {
+        let found = db.try_find(&id, &mut buf).ok()??;
+        if found.kind != gix::objs::Kind::Tag {
+            return Some(id);
+        }
+        id = db.find_tag(&id, &mut buf).ok()?.target();
+    }
+    None
 }
 
 fn walk_root(db: impl Find + Copy, commit: ObjectId) -> Option<ObjectId> {
@@ -409,6 +475,7 @@ mod tests {
                 .iter()
                 .map(|s| s.iter().map(|e| (*e).to_owned()).collect())
                 .collect(),
+            ..Default::default()
         }
     }
     fn run(r: &Repo, s: &Spec, wants: Vec<Want>) -> Vec<RefCheck> {
@@ -486,6 +553,10 @@ mod tests {
             got[0],
             RefCheck {
                 name: "refs/heads/work".into(),
+                excused: Some(Excused {
+                    base: main1.to_string(),
+                    path: "projects/billing/plan.md".into()
+                }),
                 ..Default::default()
             },
             "main merged in (and main moved on since) is never the worker's"
@@ -502,7 +573,7 @@ mod tests {
         assert_eq!(got[0].outside, ["projects/billing/plan.md"]);
         assert_eq!(got[0].count, 1);
         // A new branch from base, inside its scope: nothing outside.
-        let _ = (base, main1);
+        let _ = base;
         let got = run(
             &r,
             &s,
@@ -595,7 +666,143 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            [("refs/heads/main", false), ("refs/heads/work", true)]
+            [
+                ("refs/heads/main", false),
+                ("refs/heads/work", true),
+                ("refs/for/main", true),
+                ("refs/tags/v1", true)
+            ]
+        );
+    }
+
+    #[test]
+    fn entries_not_to_change_are_refused_and_all_else_passes() {
+        let parse = |j: &str| Spec::parse(j);
+        let s = parse(r#"{"s":[],"n":[".github/workflows/"]}"#).unwrap();
+        assert!(parse(r#"{"s":[],"n":[]}"#).is_err() && parse(r#"{"s":[]}"#).is_err());
+        assert!(parse(r#"{"s":[],"n":["/x"]}"#).is_err());
+        assert!(s.allows(b"src/a") && s.allows(b".github/dependabot.yml"));
+        assert!(!s.allows(b".github/workflows/ci.yml"));
+        assert!(s.allows_all_under(b"src") && s.allows_all_under(b".github/workflows-old"));
+        assert!(!s.allows_all_under(b".github"));
+        assert!(!s.allows_all_under(b".github/workflows"));
+        assert!(!s.allows_all_under(b".github/workflows/sub"));
+        // Beside scopes, both hold.
+        let both = parse(r#"{"s":[[".github/"]],"n":[".github/workflows/"]}"#).unwrap();
+        assert!(both.allows(b".github/a") && !both.allows(b"src/a"));
+        assert!(!both.allows(b".github/workflows/ci.yml"));
+
+        let r = Repo::new("pathgrant-not");
+        r.write("src/a", "1");
+        r.write(".github/workflows/ci.yml", "1");
+        c(&r, "base");
+        r.git(&["checkout", "-q", "-b", "work"]);
+        r.write("src/a", "2");
+        c(&r, "work");
+        // main's own change to a workflow, merged in, isn't this writer's.
+        r.git(&["checkout", "-q", "main"]);
+        r.write(".github/workflows/ci.yml", "2");
+        let main = c(&r, "main's");
+        r.git(&["checkout", "-q", "work"]);
+        r.git(&["merge", "-q", "--no-edit", "main"]);
+        let merged = r.head();
+        r.write(".github/workflows/new.yml", "mine");
+        let bad = c(&r, "mine");
+        let got = run(
+            &r,
+            &s,
+            vec![
+                want("refs/heads/work", None, merged, Some(main)),
+                want("refs/heads/work", Some(merged), bad, Some(main)),
+            ],
+        );
+        assert!(got[0].outside.is_empty() && !got[0].unknown, "{got:?}");
+        assert_eq!(got[1].outside, [".github/workflows/new.yml"]);
+    }
+
+    #[test]
+    fn what_only_the_merge_base_excuses_is_said_with_the_base() {
+        let r = Repo::new("pathgrant-excused");
+        r.write("docs/a", "1");
+        let root = c(&r, "root");
+        // One push of two commits: a workflow, then the workflow gone and the docs changed.
+        r.write(".github/workflows/ci.yml", "steal");
+        let middle = c(&r, "adds a workflow");
+        std::fs::remove_file(r.dir.join(".github/workflows/ci.yml")).unwrap();
+        r.write("docs/a", "2");
+        let tip = c(&r, "takes it out again");
+        let s = spec(&[&["docs/"]]);
+        let got = run(
+            &r,
+            &s,
+            vec![
+                want("refs/heads/main", Some(root), tip, None),
+                want("refs/heads/x", None, middle, Some(tip)),
+                want("refs/for/main", None, middle, Some(tip)),
+                want("refs/heads/y", None, root, Some(tip)),
+            ],
+        );
+        assert!(
+            got[0].outside.is_empty() && got[0].excused.is_none(),
+            "{got:?}"
+        );
+        for g in &got[1..3] {
+            assert!(g.outside.is_empty() && !g.unknown, "{got:?}");
+            assert_eq!(
+                g.excused,
+                Some(Excused {
+                    base: middle.to_string(),
+                    path: ".github/workflows/ci.yml".into()
+                })
+            );
+        }
+        assert!(
+            got[3].excused.is_none(),
+            "the same as the tip outside: {got:?}"
+        );
+    }
+
+    #[test]
+    fn a_tag_is_checked_like_a_branch_through_its_tag_object() {
+        let r = Repo::new("pathgrant-tags");
+        r.write("docs/a", "1");
+        r.write(".github/workflows/ci.yml", "1");
+        let old = c(&r, "one");
+        r.write(".github/workflows/ci.yml", "2");
+        let main = c(&r, "two");
+        // A commit no branch has, with a workflow of its own.
+        r.git(&["checkout", "-q", "--detach", "main"]);
+        r.write(".github/workflows/ci.yml", "mine");
+        let bad = c(&r, "mine");
+        r.git(&["tag", "-a", "-m", "x", "bad"]);
+        r.git(&["tag", "-a", "-m", "x", "good", &old.to_string()]);
+        let id =
+            |name: &str| ObjectId::from_hex(r.git(&["rev-parse", name]).trim().as_bytes()).unwrap();
+        let (bad_tag, good_tag) = (id("bad"), id("good"));
+        let blob = id("main:docs/a");
+        assert_ne!(bad_tag, bad, "an annotated tag is an object of its own");
+        let s = spec(&[&["docs/"]]);
+        let got = run(
+            &r,
+            &s,
+            vec![
+                want("refs/tags/light", None, bad, Some(main)),
+                want("refs/tags/bad", None, bad_tag, Some(main)),
+                want("refs/tags/good", None, good_tag, Some(main)),
+                want("refs/tags/moved", Some(good_tag), bad_tag, Some(main)),
+                want("refs/tags/blob", None, blob, Some(main)),
+            ],
+        );
+        for i in [0, 1, 3] {
+            assert_eq!(got[i].outside, [".github/workflows/ci.yml"], "{got:?}");
+        }
+        assert!(
+            got[2].outside.is_empty() && !got[2].unknown,
+            "a tag on the default branch's history introduces nothing: {got:?}"
+        );
+        assert!(
+            got[4].unknown,
+            "a tag of something that isn't a commit: {got:?}"
         );
     }
 }

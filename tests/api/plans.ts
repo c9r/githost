@@ -190,27 +190,37 @@ async function main(system: System): Promise<void> {
     );
   };
   /**
-   * Delete a repository, then delete it for good: deleted, it still counts, since it can be restored;
-   * a token can't finish it, and its owner signed in does, by its id.
+   * Delete a repository, restore it, delete it again, then for good: until the last it counts, once,
+   * since it can be restored; a token can't finish it, and its owner signed in does, by its id.
    */
   const deleteForGood = async (who: Person, name: string): Promise<void> => {
-    const before = await used(who);
-    eq(
-      (await send(who.token, "DELETE", `/repos/${who.login}/${name}`)).status,
-      204,
-      `delete ${name}`,
-    );
+    const before = await settled(who);
+    const remove = async (): Promise<void> =>
+      eq(
+        (await send(who.token, "DELETE", `/repos/${who.login}/${name}`)).status,
+        204,
+        `delete ${name}`,
+      );
     const listed = async () =>
       arr(await ok(who, "GET", "/user/deleted-repos"))
         .map((r) => obj(r))
         .find((r) => r.name === name);
-    const row = must(
-      await until(listed, (r) => r !== undefined),
-      `${name}, in the deleted list`,
-    );
+    const deleted = async () =>
+      must(
+        await until(listed, (r) => r !== undefined),
+        `${name}, in the deleted list`,
+      );
+    await remove();
+    const row = await deleted();
     eq(row.full_name, `${who.login}/${name}`, "its full name");
-    eq(await used(who), before, "deleted, it still counts");
+    eq(await settled(who), before, "deleted, it still counts");
     const path = `/deleted-repos/${String(num(row.id))}`;
+    await ok(who, "POST", `${path}/restore`);
+    eq(await settled(who), before, "restored, it counts once");
+    await until(listed, (r) => r === undefined);
+    await remove();
+    await deleted();
+    eq(await settled(who), before, "deleted again, the same");
     const token = await send(who.token, "DELETE", path);
     eq(token.status, 403, `a token deletes it for good: ${token.text}`);
     const done = await send(who.session, "DELETE", path);
@@ -554,7 +564,11 @@ async function main(system: System): Promise<void> {
         ),
         `the notice: ${JSON.stringify(told[0])}`,
       );
+      const spare = "refs/heads/spare";
+      eq((await push(w, url, `HEAD:${spare}`)).code, 0, "a second branch");
       await setPlan(a.login, "tiny");
+      const gone = await push(w, url, `:${spare}`);
+      eq(gone.code, 0, `past the limit, a branch is deleted: ${gone.stderr}`);
       await commit(w, "tiny.txt", "tiny");
       const tiny = await push(w, url);
       expect(

@@ -39,6 +39,11 @@ interface ReserveBody {
   /** Also take a repository's slot (a create, or a transfer in). */
   readonly repo?: boolean | undefined;
   /**
+   * A push that only deletes refs: never refused for storage, since it adds none and is one way to
+   * free some. Whatever it stores all the same is reserved like any other bytes.
+   */
+  readonly deletes?: boolean | undefined;
+  /**
    * A create by someone other than the owner (an org's member making a repository in it): the
    * Tenant refuses, 403 `forbidden`, unless they may create here. Absent: the owner's own create.
    */

@@ -179,6 +179,15 @@ describe("usage", () => {
           NOW,
         ).reservationId,
       ).toBe("r1");
+      // Deleting branches adds nothing and is a way to free some.
+      expect(
+        UsageOps.reserve(
+          sql,
+          { repoId: 1, bytes: 0, use: "push", deletes: true },
+          [],
+          NOW,
+        ).reservationId,
+      ).toMatch(/^r\d+$/);
     });
   });
 
