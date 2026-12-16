@@ -5,6 +5,8 @@
 // As in issues-ops (see its header for the reason), each op is one transactionSync and takes the
 // route's can() answer as `Issues.Acting`. A pull request's issue part is edited through
 // IssuesOps.applyIssueEdit and IssuesOps.setState inside the same transaction.
+import * as ActsSql from "../acts/acts-sql.ts";
+import * as Acts from "../acts/acts.ts";
 import {
   readVersion,
   recordVersion,
@@ -429,7 +431,7 @@ function insertOpened(
   IssuesSql.insertMentions(sql, number, mentions);
   IssuesXref.outgoing(
     context,
-    acting.actor,
+    acting,
     { number, title, isPull: true },
     body,
     now,
@@ -529,20 +531,13 @@ interface PullEdit {
   readonly number: number;
   readonly patch: Pulls.Patch;
   readonly mentions: readonly Repo.AccountId[];
-  /** The new base's rule keeps approvals when the change moves (dismiss_stale_reviews off). */
-  readonly keepApprovals?: boolean | undefined;
   /** The members of the teams it newly mentions (NotifyTeams.expand). */
   readonly teamMentions?: Notify.TeamMentions | undefined;
 }
 
-/** Whether pattern lists `refs` (can()'s) let their holder act on branch `base`. */
-function reaches(refs: readonly (readonly string[])[], base: string): boolean {
-  return refs.every((list) => matchesAny("refs/heads/" + base, list));
-}
-
 /**
  * Whether `acting` may act on branch `base`, by the branches they're held to: a verdict there, or a
- * push whose auto-merge lands there. Never when that's unknown.
+ * push whose auto-merge lands there.
  */
 function mayJudge(acting: Issues.Acting, base: string): boolean {
   return acting.act.credential.refs.every((list) =>
@@ -575,6 +570,47 @@ function dismissApprovals(
   decide(access, row.number);
 }
 
+/** 422 for a new base the pull couldn't have been opened into (openPull's rules). */
+function mayMoveTo(
+  sql: SqlStorage,
+  here: number,
+  row: PullsSql.PullRow,
+  authorId: Repo.AccountId,
+  base: Pulls.Branch,
+): void {
+  if (row.topic === null && row.headRepoId === here && row.headRef === base.ref)
+    invalid("head and base are the same branch");
+  if (row.headOid === base.oid)
+    invalid("no commits between " + base.ref + " and the pull request's head");
+  if (row.topic !== null) {
+    // A push to refs/for updates its author's newest one with this base and topic: one of two would
+    // take the other's commits.
+    const open = PullsSql.selectOpenProposal(
+      sql,
+      authorId,
+      base.ref,
+      row.topic,
+    );
+    if (open !== undefined)
+      invalid(
+        "#" +
+          String(open) +
+          " is already its author's open proposal into " +
+          base.ref +
+          (row.topic === "" ? "" : " with the topic " + row.topic),
+      );
+    return;
+  }
+  for (const n of PullsSql.selectOpenPullsWithHead(
+    sql,
+    row.headRepoId,
+    row.headRef,
+    Pulls.MAX_TRACKING + 1,
+  ))
+    if (n !== row.number && PullsSql.selectRow(sql, n)?.baseRef === base.ref)
+      invalid("a pull request already exists for " + row.headRef);
+}
+
 /**
  * PATCH /pulls/:n. Title, body and state through the issue part's rules (the author or triage);
  * base, draft and maintainer edits: the author or write. Prior values are kept as versions.
@@ -591,8 +627,14 @@ function editPull(
     const row = mustPullRow(access, edit.number);
     const issue = mustIssueRow(access, edit.number);
     const own = acting.actor.accountId === issue.authorId;
+    const here = context.entity.repoId;
+    // gh sends the base with every edit: the one the pull has already asks for nothing.
+    const asked =
+      patch.base?.repoId === here && patch.base.ref === row.baseRef
+        ? undefined
+        : patch.base;
     if (
-      (patch.base !== undefined ||
+      (asked !== undefined ||
         patch.draft !== undefined ||
         patch.maintainerCanModify !== undefined) &&
       !own &&
@@ -601,27 +643,24 @@ function editPull(
       forbidden("only the author or someone with write access can change this");
     if (
       row.mergedAt !== null &&
-      (patch.base !== undefined || patch.state !== undefined)
+      (asked !== undefined || patch.state !== undefined)
     )
       invalid("this pull request is merged");
     // A closed pull keeps its base and its draft state until it's reopened, as main kept them.
     if (
       issue.state !== "open" &&
-      (patch.base !== undefined || patch.draft !== undefined)
+      (asked !== undefined || patch.draft !== undefined)
     )
       invalid("this pull request is closed: reopen it first");
     // A new base is a branch of this repository, at its tip now (main read it from the refs).
     const base =
-      patch.base === undefined
+      asked === undefined
         ? undefined
-        : patch.base.repoId !== context.entity.repoId
+        : asked.repoId !== here
           ? invalid("base must be a branch of this repository")
-          : tipOf(
-              context.sql,
-              context.entity.repoId,
-              { ref: patch.base.ref, repoId: patch.base.repoId },
-              "base",
-            );
+          : tipOf(context.sql, here, { ref: asked.ref, repoId: here }, "base");
+    if (base !== undefined)
+      mayMoveTo(context.sql, here, row, issue.authorId, base);
     // Reopening's merged and MAX_TRACKING checks are applyIssueEdit's, for every route.
     IssuesOps.applyIssueEdit(
       access,
@@ -634,7 +673,7 @@ function editPull(
       },
       now,
     );
-    if (base !== undefined && base.ref !== row.baseRef) {
+    if (base !== undefined) {
       keep(
         access,
         acting,
@@ -673,12 +712,21 @@ function editPull(
         now,
       );
     }
-    if (patch.maintainerCanModify !== undefined)
+    const maintainers =
+      patch.maintainerCanModify !== undefined &&
+      patch.maintainerCanModify !== (row.maintainerCanModify !== 0);
+    if (maintainers)
       PullsSql.update(context.sql, {
         number: edit.number,
         maintainerCanModify: patch.maintainerCanModify,
       });
-    touch(access, edit.number, now);
+    // The issue part's edits touch it themselves; an edit that changes nothing doesn't.
+    if (
+      base !== undefined ||
+      maintainers ||
+      (patch.draft !== undefined && patch.draft !== (row.draft !== 0))
+    )
+      touch(access, edit.number, now);
     refreshWaiting(access, edit.number);
     return mustPull(access, edit.number);
   });

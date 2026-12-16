@@ -1255,6 +1255,58 @@ describe("merge over HTTP", () => {
     });
   });
 
+  it("takes a pull out of the merge queue for whoever queued it, its author, or someone who may merge: no one else", async () => {
+    const { stub, repoId } = await repo(
+      "public",
+      fakes(new Map([[MEMBER, "read"]])),
+    );
+    await runInDurableObject(stub, (instance: RepoDomain) => {
+      const context = instance.context;
+      if (context === undefined) throw new Error("no context");
+      ProtectionSql.put(
+        context.sql,
+        "main",
+        {
+          ...Protection.MIGRATED,
+          reviews: null,
+          checks: null,
+          mergeQueue: {
+            timeout: 60,
+            grouping: "ALLGREEN",
+            maxBuild: 5,
+            maxMerge: 5,
+            minMerge: 5,
+            minWait: 60,
+            method: "SQUASH",
+          },
+        },
+        OWNER,
+        Date.now(),
+      );
+    });
+    const queued = async (who: number, ref: string): Promise<string> => {
+      const opened = await call(stub, who, "POST", "/pulls", {
+        title: "Wrap " + ref,
+        head: { ref, oid: B, repoId },
+        base: { ref: "main", oid: A, repoId },
+      });
+      expect(opened.status).toBe(201);
+      const path =
+        "/pulls/" +
+        String((opened.body as Pulls.Stored).issue.number) +
+        "/queue";
+      expect((await call(stub, OWNER, "PUT", path, {})).status).toBe(200);
+      return path;
+    };
+    const owners = await queued(OWNER, "wrap");
+    const others = await queued(OTHER, "theirs");
+    const leave = async (who: number, path: string): Promise<number> =>
+      (await call(stub, who, "DELETE", path)).status;
+    expect(await leave(MEMBER, owners)).toBe(403);
+    expect(await leave(OTHER, others)).toBe(204);
+    expect(await leave(OWNER, owners)).toBe(204);
+  });
+
   it("reads the merge box, turns auto-merge on where allowed, shows it on the pull, and closing turns it off", async () => {
     const { stub, repoId } = await repo("public", fakes(new Map()));
     const opened = await call(stub, OWNER, "POST", "/pulls", {

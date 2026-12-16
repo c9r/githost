@@ -816,6 +816,16 @@ describe("the agents a token made or issued a token for", () => {
     expect(seen).not.toContain(five.id);
   });
 
+  it("aren't shown to a session of the account's, though it's the account itself", async () => {
+    expect((await construct("agent")).status).toBe(201);
+    const path = "/tokens/t-any/agents";
+    const agent = ACCOUNTS.agent;
+    const own = await principalSeal("agent", "full");
+    const session = await principalSeal("agent", "session", false, "s1");
+    expect((await call(agent, own, "GET", path)).status).toBe(200);
+    expect((await call(agent, session, "GET", path)).status).toBe(403);
+  });
+
   it("are shown to their person's full credential only, and recorded by auth only", async () => {
     const { seal, tokenId } = await makeToken("person");
     const path = "/tokens/" + tokenId + "/agents";

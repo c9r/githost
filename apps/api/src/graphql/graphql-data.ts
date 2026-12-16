@@ -645,10 +645,10 @@ class GraphqlData {
 
   /**
    * `updatePullRequest`: each part only when its fields are given, then one names batch (at most
-   * 5, a new body's @mentions included). A `base` is checked against the pull's own (Repo GET /pulls/:n): changing it isn't
-   * supported (as REST's editPull), so a different one is refused before any write. The issue part
-   * (title, body, labels, assignees, milestone) is the issues PATCH; state and maintainerCanModify
-   * the pulls PATCH, last, so its answer carries both. With nothing to write, the pull as read.
+   * 4). A new body's @mentions are read before any write; then the base, state and
+   * maintainerCanModify are the pulls PATCH, so a base it refuses leaves nothing written; the issue
+   * part (title, body, labels, assignees, milestone) the issues PATCH. With nothing to write, the
+   * pull as read.
    */
   async updatePull(
     r: GraphqlRepo,
@@ -659,40 +659,37 @@ class GraphqlData {
       readonly pull: Pulls.Patch | undefined;
     },
   ): Promise<Named<Pulls.Stored> | Named<Issues.Val>> {
-    const short = (ref: string): string => ref.replace(/^refs\/heads\//, "");
-    const read =
-      u.base !== undefined || (u.issue === undefined && u.pull === undefined)
-        ? await failing(PullsClient.get(this.deps.collab, r.dir.id, number))
-        : undefined;
-    if (
-      read !== undefined &&
-      u.base !== undefined &&
-      short(read.base.ref) !== short(u.base)
-    )
-      throw new GqlFail(
-        "UNPROCESSABLE",
-        "changing a pull request's base isn't supported yet",
-      );
+    const { collab } = this.deps;
+    const base =
+      u.base === undefined
+        ? {}
+        : {
+            base: {
+              ref: u.base.replace(/^refs\/heads\//, ""),
+              repoId: r.dir.id,
+            },
+          };
+    const patch: Pulls.Patch = { ...u.pull, ...base };
     const mentionsIn = await this.mentioned(r, [u.issue?.body]);
+    const stored =
+      Object.keys(patch).length > 0
+        ? await failing(PullsClient.edit(collab, r.dir.id, number, patch))
+        : u.issue === undefined
+          ? await failing(PullsClient.get(collab, r.dir.id, number))
+          : undefined;
     const issue =
       u.issue === undefined
         ? undefined
         : await failing(
-            IssuesClient.edit(this.deps.collab, r.dir.id, number, {
+            IssuesClient.edit(collab, r.dir.id, number, {
               ...u.issue,
               ...mentionsIn(u.issue.body),
             }),
           );
-    const stored =
-      u.pull === undefined
-        ? read
-        : await failing(
-            PullsClient.edit(this.deps.collab, r.dir.id, number, u.pull),
-          );
-    if (stored !== undefined && (issue === undefined || u.pull !== undefined))
-      return await failing(
-        this.named(stored, forkIdsOf(r.dir.id, stored), pullIds(stored)),
-      );
+    if (stored !== undefined) {
+      const p = issue === undefined ? stored : { ...stored, issue };
+      return await failing(this.named(p, forkIdsOf(r.dir.id, p), pullIds(p)));
+    }
     if (issue === undefined)
       throw new Error("graphql: updatePull wrote nothing and read nothing");
     return await failing(this.named(issue, [], issueIds(issue)));
