@@ -2731,7 +2731,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/runner-api.ts:51",
     check: "runner calls need a `ghn_` runner credential, else 401.",
-    system: "apps/auth/src/runner/runner-ops.ts:334",
+    system: "apps/auth/src/runner/runner-ops.ts:348",
     anchor: "): Promise<Runner.Verified> {",
     status: "different",
     how: "[G-ci-60] The check is the system's (auth's verifyRunner takes only kind `n`, this version, this account), and the runner protocol isn't served yet (api's routeRunner answers 404 except the CI log route), so nothing a bad credential could reach is open. Fails closed; no agent session can run until it's wired.",
@@ -2743,7 +2743,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4098",
     check:
       "verifyRunner: hash matches a runner row that isn't revoked; owner isn't a Bot and isn't revoked.",
-    system: "apps/auth/src/runner/runner-ops.ts:343",
+    system: "apps/auth/src/runner/runner-ops.ts:357",
     anchor: "throw badCredentials();",
     status: "same",
     how: "[G-ci-61] SYSTEM also refuses a retired owner (293).",
@@ -2755,8 +2755,8 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:62",
     check:
       "a runner credential that fails to verify counts against the caller's IP limit (limitIp); 429 past it.",
-    system: "apps/api/src/runner/runner-protocol.ts:94",
-    anchor: "if (!(await chargeVerify(call.env.AnonLimiter, ip)))",
+    system: "apps/api/src/runner/runner-protocol.ts:120",
+    anchor: "return (await chargeVerify(call.env.AnonLimiter, ip))",
     status: "same",
     how: "[G-ci-62] A runner credential that doesn't verify charges the address's verify key on AnonLimiter; past it, 429.",
     owner: "plat-mainfix",
@@ -2767,7 +2767,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runners-routes.ts:192",
     check:
       'only a person registers, lists or changes runners; an agent gets 403 "only people own agents".',
-    system: "apps/auth/src/runner/runner-ops.ts:125",
+    system: "apps/auth/src/runner/runner-ops.ts:131",
     anchor:
       'if (entity.type === "Bot") throw forbidden("An agent holds no runners");',
     status: "same",
@@ -2780,7 +2780,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/api/agents.ts:246",
     check:
       "org runners: a member reads, an owner changes; a site admin bypasses both.",
-    system: "apps/auth/src/runner/runner-ops.ts:149",
+    system: "apps/auth/src/runner/runner-ops.ts:155",
     anchor: 'const among = role === "owner" ? which.owners : which.members;',
     status: "different",
     how: "[G-ci-64] Stricter: no site-administrator bypass, so a site admin's GET or DELETE on an org's runner gets 403 where main allowed it.",
@@ -2791,7 +2791,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/accounts/account.ts:4046",
     check: "addRunner refuses a Bot or revoked owner.",
-    system: "apps/auth/src/runner/runner-ops.ts:155",
+    system: "apps/auth/src/runner/runner-ops.ts:161",
     anchor:
       "function requireLiveOwner(context: Account.Context): Account.Val {",
     status: "same",
@@ -2814,7 +2814,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runners-routes.ts:59",
     check: "capacity is an integer 1..64 (MAX_CAPACITY), default 4.",
-    system: "apps/auth/src/runner/runner-ops.ts:50",
+    system: "apps/auth/src/runner/runner-ops.ts:57",
     anchor: "function isCapacity(value: unknown): value is number {",
     status: "same",
     how: "[G-ci-67] ",
@@ -2825,7 +2825,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runners-routes.ts:75",
     check: "name 1..100 characters, no control characters.",
-    system: "apps/auth/src/runner/runner-ops.ts:62",
+    system: "apps/auth/src/runner/runner-ops.ts:69",
     anchor: "function parseCreateBody(body: unknown): Runner.CreateBody {",
     status: "same",
     how: "[G-ci-68] SYSTEM also refuses DEL.",
@@ -2836,8 +2836,8 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runners-routes.ts:84",
     check: "kind must be one of RUNNER_KINDS (`local`)",
-    system: "apps/auth/src/runner/runner-ops.ts:74",
-    anchor: "if (!Runner.isKind(kind))",
+    system: "apps/auth/src/runner/runner-ops.ts:81",
+    anchor: 'if (kind !== "local")',
     status: "same",
     how: "[G-ci-69] ",
     owner: "plat-md",
@@ -2907,7 +2907,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-queue-sql.ts:389",
     check:
       "session id must be new; one live session per agent; MAX_LIVE_SESSIONS (200)",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:59",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:64",
     anchor: "if (SessionsSql.selectSession(sql, spec.session) !== undefined)",
     status: "same",
     how: "[G-ci-75] ",
@@ -2941,7 +2941,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:246",
     check: "`wait` is 0..WAIT_MAX_S (50 s)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:359",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:417",
     anchor: "const pair = new WebSocketPair();",
     status: "different",
     how: "[G-ci-78] Moot and as strong: the system doesn't long-poll; a take returns at once and the runner waits on a hibernatable WebSocket, so there's no wait to bound.",
@@ -2953,7 +2953,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:217",
     check:
       "a runner reaches only its own queue (the queue named by its verified credential)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:318",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:375",
     anchor:
       "requireRunner(opened: OpenedClaims | undefined, live: boolean): void {",
     status: "same",
@@ -2966,7 +2966,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/api/agents.ts:234",
     check:
       "Main's RunnerQueue methods are reached only from the runners routes (a person, or an org owner) and the sessions routes (mayRun), so an agent can't enqueue, revoke or resize a runner's queue directly.",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:302",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:359",
     anchor: 'if (c?.kind === "user") {',
     status: "same",
     how: "RunnerQueue's owner check admits only a person: the row's owner, or an owner of the org on the row. An agent's seal gets 404 at construct, revoke, capacity and POST /jobs, even its owner's agent, as at auth's runner routes. Stops and starts reach the queue only through auth's session and wake seals, after mayRun there, or through repo's dispatch. Tested in runner-queue-domain.test.ts (\"never an agent\").",
@@ -2978,7 +2978,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:84",
     check:
       "a job result's strings are capped (native_id 200, workdir 1000, error 2000, why 500, kept repo/ref 300, sha 64, notes 3×300, swept command 500); kept and swept are cut to 50.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:238",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:248",
     anchor: 'error: cutStr(body, "error", MAX_ERROR),',
     status: "same",
     how: "[G-ci-81] main's per-field numbers: native_id 200, workdir 1000, repo/ref 300, sha 64, reclaimed path 1000, kept/swept 50; error 2000, why 500, notes 3×300 and command 500 are cut as main kept them. Ours refuses an identifier past its cap (400) where main dropped it: stricter, never storing more.",
@@ -2990,7 +2990,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:158",
     check:
       "report: ≤200 sessions and ≤500 folders (413); session id ≤64, agent ≤100; a folder's bytes ≥ 0.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:291",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:301",
     anchor: "!upTo(MAX_SESSION)(s.session) ||",
     status: "same",
     how: "[G-ci-82] ≤200 sessions and ≤500 folders (413); session id ≤64 and agent ≤100, and a folder's bytes ≥ 0, else refused, as main; a session's why is cut to 500.",
@@ -3013,7 +3013,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:264",
     check: "state is running or asleep, for a session on this runner.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:260",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:270",
     anchor: 'function parseState(body: Json): "running" | "asleep" {',
     status: "same",
     how: "[G-ci-84] ",
@@ -3025,7 +3025,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:1486",
+    system: "apps/auth/src/session/session-ops.ts:1501",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -5699,7 +5699,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:1012",
+    system: "apps/api/src/service.ts:1019",
     anchor: 'if (tail.length === 1 && tail[0] === "collaborators")',
     status: "different",
     how: "[G-rest-201] Stricter: the branch is one path segment, so PUT /branches/release/v1/protection gets 404 unless the client encodes `/`; a slash pattern can't be protected, read or unprotected by a client that doesn't. Fails closed.",
