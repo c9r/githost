@@ -92,7 +92,8 @@ jobs:
         run: |
           [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || echo "::add-mask::$CLOUDFLARE_ACCOUNT_ID"
           src="$(node scripts/selfhost/images.ts tag ${{ matrix.dockerfile }} ${{ matrix.target }})"
-          echo "image=registry.cloudflare.com/${CLOUDFLARE_ACCOUNT_ID:-unpushed}/githost-${{ matrix.key }}:${src}" >> "$GITHUB_OUTPUT"
+          CLOUDFLARE_ACCOUNT_ID="${CLOUDFLARE_ACCOUNT_ID:-unpushed}" # a build by hand pushes nothing
+          echo "image=registry.cloudflare.com/${CLOUDFLARE_ACCOUNT_ID}/githost-${{ matrix.key }}:${src}" >> "$GITHUB_OUTPUT"
 
       # githost's job container has Docker and sudo, and no daemon running: this starts one. A
       # microVM of its own, so no iptables or bridge (builds use the host's network), and overlay2
