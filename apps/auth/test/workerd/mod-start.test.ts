@@ -239,6 +239,36 @@ describe("a mod's start", () => {
     expect((await answers())[2]).toMatchObject({ key: "r977.7", why: null });
   });
 
+  it("tells whoever made the agent, naming the hook and its repository, when the start it was answered can't finish", async () => {
+    await world();
+    await budget(false);
+    // r1's queue refuses the job for good, after auth has answered the repository.
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName("rr1"),
+      async (_instance, state) => {
+        await state.storage.put("refuse", "busy");
+      },
+    );
+    await ModStartQueue.modStartOne(env, message());
+    const [answer] = await answers();
+    expect(answer).toMatchObject({ key: "r977.5", why: null });
+    expect(await jobs()).toHaveLength(1);
+    const ended = await newest();
+    expect(ended).toMatchObject({ state: "ended" });
+    expect(String(Reflect.get(Object(ended), "endedWhy"))).toMatch(/^failed: /);
+    const heard = (await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person)))
+      .filter((s) => s.path === "/deliver")
+      .map((s) =>
+        String(
+          Reflect.get(Object(Reflect.get(Object(s.body), "subject")), "title"),
+        ),
+      );
+    expect(heard).toHaveLength(1);
+    expect(heard[0]).toMatch(
+      /^mona\/scout couldn't start \(hook triage in mona\/site asked\): /,
+    );
+  });
+
   it("starts nothing beside a live session", async () => {
     await world();
     await budget(false);

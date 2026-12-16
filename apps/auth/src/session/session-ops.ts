@@ -1395,7 +1395,7 @@ async function tellPrepare(
     }
     console.error("session/prepare: failed", ref.id, error);
   }
-  failPrepare(context, ref, why, Date.now());
+  await failPrepare(access, ref, why, Date.now());
 }
 
 /** A start's job with what its program gives its agents (its kit), read with the guide. */
@@ -1406,19 +1406,42 @@ function withKit(job: PrepareJob, kit: SessionGuideKit["kit"]): PrepareJob {
 /**
  * A preparation that can't be done: a start's session ends `failed: <why>` (the one it renewed goes
  * back as undoStart puts it), so no start is left starting; a recast is let go, its session keeping
- * the role it had. Its row goes either way.
+ * the role it had. Its row goes either way. Whoever made the agent hears (1), as of a start its
+ * runner refuses: the caller was answered 202 long before, and nobody else is looking.
  */
-function failPrepare(
-  context: Account.Context,
+async function failPrepare(
+  access: RunnerAccess,
   ref: Session.Ref,
   why: string,
   now: number,
-): void {
+): Promise<void> {
+  const { context } = access;
   const { sql } = context;
   const p = SessionSql.selectPrepare(sql, ref);
   const session = SessionSql.select(sql, ref);
   context.storage.transactionSync(() => SessionSql.deletePrepare(sql, ref));
-  if (p?.job === undefined || session?.state !== "starting") return;
+  if (p === undefined || session === undefined) return;
+  const agent = context.entity;
+  if (p.job === undefined || session.state !== "starting") {
+    // A recast let go: the role it was asked for isn't there, or couldn't be read in time.
+    if (
+      p.role !== undefined &&
+      session.state !== "ended" &&
+      agent.type === "Bot"
+    )
+      await tellMaker(
+        access,
+        agent,
+        agent.login +
+          " keeps its role: " +
+          p.role.role +
+          " couldn't be read: " +
+          Session.wordsOf(why),
+        "role-refused",
+        now,
+      );
+    return;
+  }
   const renewed =
     session.renews === null
       ? undefined
@@ -1439,6 +1462,39 @@ function failPrepare(
         },
     now,
   );
+  // Its supervisors' timeline has the failed start, as when its runner refuses it.
+  const moment = endedMoment(session, "failed: " + why);
+  context.storage.transactionSync(() => {
+    SessionSql.markMomentTold(sql, ref, now);
+    StreamOps.record(
+      context,
+      {
+        type: "account/session",
+        accountId: ref.accountId,
+        session: ref.id,
+        ...moment,
+        by: null,
+      },
+      now,
+    );
+  });
+  if (agent.type === "Bot")
+    await tellMaker(
+      access,
+      agent,
+      agent.login +
+        " couldn't start" +
+        (session.cause === null
+          ? ""
+          : " (hook " +
+            session.cause.hook +
+            " in " +
+            session.cause.repo.name +
+            " asked)") +
+        (moment.detail === null ? "" : ": " + moment.detail),
+      "ended",
+      now,
+    );
 }
 
 /**
@@ -2707,7 +2763,7 @@ async function tellWaiting(
 
 /** One delivery to whoever made the agent, about where it stands (1); a failure is logged. */
 async function tellMaker(
-  access: Account.ContextAccess,
+  access: RunnerAccess,
   agent: Account.BotDef,
   title: string,
   kind: string,

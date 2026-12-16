@@ -365,6 +365,36 @@ function endedSession(context: Account.Context, id: string, at: number): void {
   SessionSql.move(context.sql, ref, "ended", at, { why: "stopped" });
 }
 
+/** What the agent's maker has been told about it, by title. */
+async function makerHeard(): Promise<string[]> {
+  return (await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person)))
+    .filter((s) => s.path === "/deliver")
+    .map((s) =>
+      String(
+        Reflect.get(Object(Reflect.get(Object(s.body), "subject")), "title"),
+      ),
+    );
+}
+
+/** The agent's session moments kept for its supervisors, without until. */
+async function startMoments(): Promise<unknown[]> {
+  return await inAccount(AGENT, (context) =>
+    context.sql
+      .exec<{ event: string }>("SELECT event FROM StreamEvent ORDER BY seq")
+      .toArray()
+      .map((r): unknown => JSON.parse(r.event))
+      .filter((e) => Reflect.get(Object(e), "type") === "account/session")
+      .map((e) => {
+        const read = (name: string): unknown => Reflect.get(Object(e), name);
+        return {
+          moment: read("moment"),
+          why: read("why"),
+          detail: read("detail"),
+        };
+      }),
+  );
+}
+
 describe("an agent's own seal at its Account", () => {
   it("is refused once its grant version moved past it, as at its home", async () => {
     await world();
@@ -869,7 +899,7 @@ describe("starting", () => {
     ).toBeUndefined();
   });
 
-  it("no start stays starting: one still failing ten minutes on ends failed, and the next start goes", async () => {
+  it("no start stays starting: one still failing ten minutes on ends failed, its maker hears, and the next start goes", async () => {
     await world();
     await nextEnqueue("down");
     const id = text((await start()).body, "id");
@@ -888,6 +918,13 @@ describe("starting", () => {
       state: "ended",
       endedWhy: "failed: The queue is down",
     });
+    // Its maker hears, and its supervisors' timeline has it, as a start its runner refuses.
+    expect(await makerHeard()).toEqual([
+      "mona/scout couldn't start: The queue is down",
+    ]);
+    expect(await startMoments()).toEqual([
+      { moment: "failed", why: "start", detail: "The queue is down" },
+    ]);
     expect(
       await inAccount(AGENT, (c) => ({
         prepare: SessionSql.selectPrepare(c.sql, { accountId: AGENT, id }),
@@ -2237,6 +2274,12 @@ describe("goal and role", () => {
     await runDurableObjectAlarm(stubOf("agent"));
     expect(await guideText()).toBe("Lead it.");
     expect(await newest()).toMatchObject({ state: "starting" });
+    // Whoever made it hears: the 202 was long ago, and nobody else is looking.
+    const heard = await makerHeard();
+    expect(heard[0]).toMatch(/^mona\/scout couldn't start: role: /);
+    expect(heard.at(-1)).toMatch(
+      /^mona\/scout keeps its role: ghost couldn't be read: /,
+    );
   });
 
   it("a role set at the start is set at its startedAt; each recast is strictly later, even in the same ms", async () => {

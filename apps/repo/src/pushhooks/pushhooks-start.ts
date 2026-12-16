@@ -448,8 +448,13 @@ function answerStart(
   context.storage.transactionSync(() => {
     const start = PushHooksSql.answerStart(sql, answer.key, now);
     if (start === undefined) return;
+    // Accepted, not yet running: its guide is read and its runner's job queued after (auth's 202).
     if (answer.session !== null)
-      PushHooksSql.noteRun(sql, start.run, `started ${start.agent}`);
+      PushHooksSql.noteRun(
+        sql,
+        start.run,
+        `asked githost to start ${start.agent} (session ${answer.session})`,
+      );
     else
       PushHooksSql.headRun(
         sql,

@@ -274,7 +274,10 @@ an issue, `"issues.labeled"` that one.
   Otherwise nothing is started, and the run says why: `didn't start owner/agent: owner/agent is
   already running, and a mod starts only an agent that isn't`, say, first in its message. A refused
   start doesn't fail the run: it keeps its outcome, what the hook logged (after the refusal), and its
-  notices and comments. The run says `started owner/agent` when it was.
+  notices and comments. When it's accepted, the run says `asked githost to start owner/agent
+  (session …)`: the session is starting, and runs once its role's guide is read and its runner takes
+  it. A start that can't finish ends `failed`, and whoever made the agent is told, naming the hook and
+  the repository.
 
   So make the agent without starting it: **New agent** under **Settings › Agents**, or
   `POST /api/v3/user/agents` ([Agents](agents.md#create-an-agent)) with `"budget_usd"` in its
