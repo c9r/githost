@@ -6,6 +6,7 @@ import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import {
   NOT_STARTED_RETRY_S,
   readyOrRefused,
+  resumeContainer,
   StartOnce,
   type StartPlan,
   type Startable,
@@ -70,6 +71,63 @@ function plan(c: FakeContainer, healthy = true): StartPlan<string> {
     waitsMs: Array.from({ length: 20 }, () => 1),
   };
 }
+
+/** A Container running `image` since before its object, which then asks this of it. */
+function outlived(image: string | null, fails = false) {
+  const asked: number[] = [];
+  return {
+    asked,
+    running: image !== null,
+    setInactivityTimeout: async (ms: number) => {
+      if (fails) throw new Error("gone");
+      asked.push(ms);
+      await tick();
+    },
+    inspect: async () => {
+      await tick();
+      return image === null ? null : { image };
+    },
+  };
+}
+
+void describe("a Container taken up again (resumeContainer)", () => {
+  void it("has its timeout set again, which a restarted object doesn't have", async () => {
+    const c = outlived("engine@1");
+    assert.deepEqual(await resumeContainer(c, 1000), { stale: false });
+    assert.deepEqual(c.asked, [1000]);
+  });
+
+  void it("is stale only when it runs another image than this deploy's", async () => {
+    const stale = async (runs: string): Promise<boolean> =>
+      (await resumeContainer(outlived(runs), 1000, "engine@2")).stale;
+    assert.equal(await stale("engine@1"), true);
+    assert.equal(await stale("engine@2"), false);
+    assert.equal(await stale(""), false, "still starting");
+  });
+
+  void it("leaves the object serving when there's none, or it can't be asked", async () => {
+    const none = outlived(null);
+    assert.deepEqual(await resumeContainer(none, 1000, "engine@2"), {
+      stale: false,
+    });
+    assert.deepEqual(none.asked, []);
+    assert.deepEqual(await resumeContainer(undefined, 1000), { stale: false });
+    assert.deepEqual(
+      await resumeContainer(outlived("engine@1", true), 1000, "engine@2"),
+      { stale: false },
+    );
+  });
+
+  void it("leaves the object serving when the Container never answers", async () => {
+    const hangs = {
+      ...outlived("engine@1"),
+      inspect: () => new Promise<never>(() => undefined),
+    };
+    assert.deepEqual(await resumeContainer(hangs, 1000, "engine@2", 10), {
+      stale: false,
+    });
+  });
+});
 
 void describe("a Container's start (container-start.ts)", () => {
   void it("starts with the internet only when its plan says so, its calls out intercepted either way", async () => {

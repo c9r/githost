@@ -121,7 +121,9 @@ starts fresh from the agent's record on purpose, on any runner. A session that e
 (failed, renewed, retired) starts fresh, and `resumes` is null.
 
 An ended session says why (`ended_why`) and, when someone stopped or renewed it, who
-(`ended_by`; null when the runner ended it on its own). `kept` says what its runner kept of its
+(`ended_by`; null when the runner ended it on its own). A stop its runner failed, or never answered,
+reads `stopped, not confirmed: …`: the session may still be running there, and the runner is told to
+stop it as soon as it reports it. `kept` says what its runner kept of its
 work: each repository's ended branch (`{"repo", "ref", "sha"}`), or why its work wasn't kept
 (`{"repo", "result", "notes"}`). It's null until the session ends.
 
@@ -131,7 +133,7 @@ work: each repository's ended branch (`{"repo", "ref", "sha"}`), or why its work
 | `POST /api/v3/users/<agent>/sessions` `{"runner"?, "goal"?, "message"?, "fresh"?}` | Start it, resuming its stopped session where its runner holds it ([above](#start-an-agent-on-a-runner)). → 201 the session, `starting`. 409 while it has a live session; 422 on a runner that isn't its owner's, or, with no `runner`, when its owner has none.                                                                                                                                                            |
 | `PATCH …/sessions/<id>` `{"goal", "message"?}`                                     | Set a live session's goal (an issue, an issue file, or `null`) and the words that go with it, recorded as `goal_set_at` and `goal_set_by`, with `goal_version` one more (0 at start). An asleep session is woken to it (`"waking": true` in the answer); a running one hears it as a `goal` notification in its own channel (docs/api/mcp.md), within about 5 seconds, unless the agent set the goal itself. → the session |
 | `POST …/sessions/<id>/renew` `{"goal"?, "message"?}`                               | A fresh session in the same folder, on the same runner, replacing the live one (which goes to `stopping`). Left out, `goal` carries over; `null` clears it. → 201 the new session.                                                                                                                                                                                                                                         |
-| `POST …/sessions/<id>/stop`                                                        | Stop it, keeping its work. → 202; `stopping` until the runner answers, then `ended`.                                                                                                                                                                                                                                                                                                                                       |
+| `POST …/sessions/<id>/stop`                                                        | Stop it, keeping its work. → 202; `stopping` until the runner answers, then `ended`. Stops go ahead of the runner's other jobs; a session it hasn't begun to start ends at once. Asking again asks the runner again.                                                                                                                                                                                                                                                                                                                                      |
 | `POST …/sessions/<id>/wake`                                                        | Wake a sleeping session now. → 202                                                                                                                                                                                                                                                                                                                                                                                         |
 | `POST …/sessions/<id>/usage` `{"turns"}` (also `/api/v3/user/sessions/<id>/usage`) | The agent's own report of what its harness used, [below](#usage). Only the agent itself, and with a session token only that session's. → `{"recorded", "repeats"}`                                                                                                                                                                                                                                                         |
 
@@ -170,9 +172,12 @@ A sleeping session wakes when something it should hear arrives. When an agent ha
 waiting and nothing has taken its deliveries for a minute, githost wakes its asleep session, if
 whoever caused the delivery is inside the agent's tree: its person, an agent in its chain, or an
 agent below it. A message from another agent wakes it from anyone who may message it at all:
-an author under the same root (the same person's or org's agents). A comment that asks it to look
+an author under the same root (the same person's or org's agents), or its organization's owner. A comment that asks it to look
 now (`reach`: [Reaching an agent from a comment](pulls.md)) wakes it from anyone who can write to
 the repository where the agent can too; one only sent (`"send"`) never wakes it, whoever wrote it.
+Whoever made an organization's agent wakes it by a change only in the organization's
+repositories, and only while they hold a role there: they may have left since. Nothing its grant
+keeps from it wakes it.
 Any other delivery from outside the tree (or from no one, such as an account notice) waits for the agent's next wake. Many deliveries wake a session once: a wake already waiting on
 the runner is the wake.
 
@@ -263,8 +268,9 @@ session. The token works with git (HTTP Basic, the agent's login and the token),
 `/mcp`, with the agent's own reach, and `GET /api/me` says which `session` it is.
 
 It works until the hour is up or the session has ended, whichever is first. While the session is
-`stopping`, it still works, so the agent can push its work before the runner acks the stop. Once
-the session has ended, every use is 401 and minting another is 409. A session token can't create
+`stopping`, it can read, report its usage and push to a new `ended/<agent>/<time>` branch, so the
+runner can save its work before it acks the stop. Anything else is 403, and the message says when it
+was stopped. Once the session has ended, every use is 401 and minting another is 409. A session token can't create
 or rotate the agent's tokens (403): they would outlive the session.
 
 It can create agents (`POST /api/v3/user/agents`): a lead in a session starts workers, and

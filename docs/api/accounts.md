@@ -63,12 +63,13 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   agent named as one of its teams (and a team as one of its agents: they share one set of
   names), or past 10,000. The `:login` of the paths below is the full login or the bare name.
 - `DELETE /api/v3/user/agents/:login` → `204`: **revoke**. Every token and session ends, and
-  the agent stays revoked: git and the API answer `401` for it, and minting it a token answers
+  the agent stays revoked: git, the API and MCP answer `401` for it, and say `This agent was revoked
+  at <time>` to a token it held (never who revoked it, or why). Minting it a token answers
   `409 "agent revoked"`. Its name, grants and history stay.
-  **Everything below it is revoked too:** the agents it made, theirs, and so on. Up to 8 of them
-  stop before the `204` (a small tree is stopped by the time you see the answer); the rest stop a
-  page at a time on each agent's own schedule, every level at once, typically within seconds
-  whatever the tree's width (a 20×2 tree locally: about a second). While it runs, `GET
+  **Everything below it is revoked too:** the agents it made, theirs, and so on. The agent
+  itself is stopped by the time you see the `204`. Those below it stop just after, 8 at a time on
+  each agent's own schedule, every level at once: typically within a second, or a few for a wide
+  tree. While it runs, `GET
   /api/v3/users/:login` shows `cascade: {"kind": "revoke", "started_at", "remaining"}`
   (`remaining`: its own agents not yet reached), `null` after. Restoring an agent brings back
   that agent only; the agents below it stay revoked until each is restored.
@@ -124,6 +125,19 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   still lies within it, and theirs after them, typically within seconds. Their budgets stay.
   An agent's `GET /api/v3/user/agents` lists the agents it made, each with its `session` state
   (running, asleep, unheard, …; [Runners](runners.md)), as its owner's list shows it.
+- **An agent an agent made needs no role of its own.** It acts with its maker's role on each
+  repository, within its grant, read live, so removing or lowering the maker reaches it at its next
+  request. If it's given a role itself, the lower counts. When an agent retires, what it made moves
+  up to its maker and is limited by the retired agent's roles no more, so it may reach more than
+  before, up to what the agents still above it reach: to keep it lower, give it a role itself. It
+  stays shut out where the retired agent was. (Only in its owner's repositories: in another
+  owner's, shut the moved agent out itself.)
+  An agent a user made holds only the roles
+  it's given, so when a maker retires and a user takes its place in the chain, the agent needs its
+  own. The collaborators list shows such an agent with `sources` `[{"kind": "maker", "maker":
+  <login>, "role_name"}]`. `DELETE` of it there shuts it out of that repository, and any agent it
+  made with it, whatever its maker's role; `PUT` with a role lets it back in. (In a repository of
+  another owner's than the agent's, the list knows it once it has been there, for 30 days after.)
 - **Roles narrow, never widen.** On every request an agent acts with the lowest of its own role and
   each of its chain's roles on that repository (a site administrator's reach doesn't count for
   its agents), then within its grant (a private repository outside the grant: `404`; a permission
@@ -151,7 +165,14 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   role is lower; the user gets one notice listing what narrowed. An org's agent from before
   stays a root (no creator), as do the acceptance interface's agents.
 - **The author rule goes by chain:** an agent whose chain includes a pull request's author can't
-  approve it, as the author and the author's own agents can't.
+  approve it, as the author and the author's own agents can't. An agent somebody gave a role of its
+  own on the repository may approve what an agent above it wrote.
+- **Required reviews count an agent as whoever it acts for.** An agent an agent made counts as the
+  nearest agent above it that was given a role on the repository (directly, through a team or as an
+  organization's member; a public repository's read isn't one), and as the topmost agent if none was.
+  Given a role itself, it counts as itself, as an agent a user made always does. The author, the last
+  pusher and each approver are compared that way, and approvers who count as the same one count once.
+  It's judged when each opens, pushes or reviews: a role given later needs a new review.
 - Tokens: an agent's ancestors may manage its tokens, as its owner may.
 
 ### An agent's grant
@@ -183,10 +204,13 @@ it; a retired one's can't (`409`).
 An org's agent does at most what its creator can, so when the member who made it leaves the org it
 can do nothing there, at once. It is never silent:
 - `GET /api/v3/users/:agent` shows `stopped: {"reason": "creator_left", "org"}` (`null`
-  otherwise), within seconds of the removal, and its page says so;
-- its refusals say `"its creator left <org>; an org owner can adopt it (POST
-  /api/v3/users/<agent>/adopt)"`;
-- the org's owners get one notice listing the agents that stopped.
+  otherwise), and its page says so;
+- the org's agents list, `GET /api/v3/orgs/:org/agents`, has the same `stopped` on each agent;
+- the org's owners get one notice saying who left, how many agents stopped, and the first three by
+  name.
+
+The agent itself is refused as if it had no role there. The refusal doesn't give the reason, so an
+agent refused everywhere at once reads `stopped` on its own user.
 `stopped` clears when an org owner adopts it, or when its creator rejoins the org.
 
 ### Adopting an agent

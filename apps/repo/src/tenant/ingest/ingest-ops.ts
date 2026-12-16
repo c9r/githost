@@ -8,6 +8,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as FactsOps from "../facts/facts-ops.ts";
 import * as FeedSql from "../feed/feed-sql.ts";
+import * as MadeOps from "../reach/made-ops.ts";
 import { grantOf } from "../reach/reach-grant.ts";
 import * as ReachOps from "../reach/reach-ops.ts";
 import * as Reach from "../reach/reach.ts";
@@ -455,6 +456,7 @@ function applyEvent(
       return true;
     case "account/deleted":
       DirectorySql.removeAccount(sql, e.accountId);
+      MadeOps.gone(context, e.accountId);
       return true;
     case "account/plan":
       // The payer's limits: only this Tenant's own account pays here.
@@ -462,13 +464,21 @@ function applyEvent(
       UsageOps.setLimits(sql, e.limits);
       return true;
     case "account/revoked":
+      // Applied as a no-op until a listing shows it (plat-retire: never refused).
+      return true;
     case "account/retired":
-      // Applied as no-ops until a listing shows them (plat-retire: never refused).
+      // A repository's collaborators stop listing it as its maker's.
+      MadeOps.gone(context, e.accountId);
       return true;
     case "account/chain":
       // An unreadable chain is kept as none: only the agent and the home's owners read its pages.
       DirectorySql.setChain(
         sql,
+        e.accountId,
+        e.chain === "unreadable" ? null : e.chain,
+      );
+      MadeOps.chained(
+        context,
         e.accountId,
         e.chain === "unreadable" ? null : e.chain,
       );

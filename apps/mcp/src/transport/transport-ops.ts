@@ -18,7 +18,12 @@ import {
   reverify,
   type CallerRequest,
 } from "../caller/caller-ops.ts";
-import { bearerOf, isConnector, type Caller } from "../caller/caller.ts";
+import {
+  bearerOf,
+  isConnector,
+  type Caller,
+  type CallerOutcome,
+} from "../caller/caller.ts";
 import { chargeAddress, ANON_PERIOD_S } from "@githost/lib/shed";
 import { serviceClaim } from "../claims/service-claims.ts";
 import type { Bindings } from "../cloudflare.ts";
@@ -241,11 +246,14 @@ function grantPendingOf(error: unknown): HttpError | undefined {
  */
 const MAX_PENDING_WAIT_S = 5;
 
+/** A re-verify that found no caller. */
+type NotCaller = Exclude<CallerOutcome, { readonly kind: "caller" }>;
+
 /** Thrown when a credential that verified in this request is refused on its re-verify. */
 class Reverified extends Error {
-  readonly outcome: "refused" | "limited";
-  constructor(outcome: "refused" | "limited") {
-    super("re-verify " + outcome);
+  readonly outcome: NotCaller;
+  constructor(outcome: NotCaller) {
+    super("re-verify " + outcome.kind);
     this.name = "Reverified";
     this.outcome = outcome;
   }
@@ -323,7 +331,7 @@ function toolContext(call: McpCall, tool: Tool): ToolContext {
           ...call.req,
           now: Date.now(),
         });
-        if (again.kind !== "caller") throw new Reverified(again.kind);
+        if (again.kind !== "caller") throw new Reverified(again);
         current = again.caller;
         seal = again.caller.seal;
         try {
@@ -364,8 +372,8 @@ async function callTool(call: McpCall): Promise<Response> {
     return ok(call, { ...(await tool.handler(args, toolContext(call, tool))) });
   } catch (error) {
     if (error instanceof Reverified)
-      return error.outcome === "refused"
-        ? unauthorized(call.env, call.url, call.rpc.id, "bad credentials")
+      return error.outcome.kind === "refused"
+        ? unauthorized(call.env, call.url, call.rpc.id, error.outcome.message)
         : limited(call.rpc.id, ANON_PERIOD_S);
     const pending = grantPendingOf(error);
     if (pending !== undefined)
@@ -510,7 +518,7 @@ async function postMcp(
   // The limiter and, on a miss, auth: who is asking, once.
   const who = await authenticate(env, credential, req);
   if (who.kind === "refused")
-    return unauthorized(env, url, rpc.id, "bad credentials");
+    return unauthorized(env, url, rpc.id, who.message);
   if (who.kind === "limited") return limited(rpc.id, who.retryAfter);
   const base = {
     env,
