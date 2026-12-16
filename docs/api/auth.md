@@ -159,7 +159,9 @@ The agents it made, and theirs, are revoked too, as with `DELETE /api/v3/user/ag
 
 Users sign in with GitHub, Google or the instance's OIDC provider through browser redirects
 (`POST /signin/<github|google|oidc>`, `GET /signin/<provider>/callback`, `POST /signin/join`),
-which end in a `githost_session` cookie, good for 7 days. A person sees and unlinks their linked
+which end in a `githost_session` cookie. The session ends after 30 days unused: each day it's used
+moves its end forward, so someone who keeps using githost stays signed in. Signing out, or ending the
+account's credentials, ends it at once. A session opened with a token ends with that token. A person sees and unlinks their linked
 sign-ins under **Settings → Sign-in**. The API around them:
 
 - `GET /api/instance` (also `GET /api/signin`; no credential) → `{"name", "join":

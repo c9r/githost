@@ -980,3 +980,64 @@ describe("an instance_export token (program#375)", () => {
       });
   });
 });
+
+describe("a web session in use", () => {
+  /** The session row `tokenId`'s end, read at the person's Account; `set` first moves it. */
+  const endOf = async (tokenId: string, set?: number): Promise<number> =>
+    await runInDurableObject(stubOf("person"), (_instance, state) => {
+      const { sql } = state.storage;
+      if (set !== undefined)
+        sql.exec(
+          "UPDATE Token SET expiresAt = ? WHERE tokenId = ?",
+          set,
+          tokenId,
+        );
+      return sql
+        .exec<{ expiresAt: number }>(
+          "SELECT expiresAt FROM Token WHERE tokenId = ?",
+          tokenId,
+        )
+        .one().expiresAt;
+    });
+
+  it("a person's own slides its end forward, once a day, and still ends when signed out", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const session = await rawToken("person", "session", "person");
+    // Signed in 29 days ago: a day left.
+    await endOf("t-session", Date.now() + Credential.SLIDE_MS);
+    const before = Date.now();
+    expect((await verify(session, ["auth"])).status).toBe(200);
+    const slid = await endOf("t-session");
+    expect(slid).toBeGreaterThanOrEqual(before + Credential.SESSION_MS);
+    // Used again within the day: its end isn't written again.
+    expect((await verify(session, ["auth"])).status).toBe(200);
+    expect(await endOf("t-session")).toBe(slid);
+    // Past its end, unused, it's refused.
+    await endOf("t-session", Date.now() - 1);
+    expect((await verify(session, ["auth"])).status).toBe(401);
+  });
+
+  it("one a token opened ends with that token's sign-in, never slid", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const token = await rawToken("person", "personal", "person");
+    const opened = await stubOf("person").fetch("https://auth/sessions", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + token },
+    });
+    expect(opened.status).toBe(201);
+    const body = await opened.json<Credential.SessionOpened>();
+    expect(body.slides).toBe(false);
+    const tokenId = await runInDurableObject(
+      stubOf("person"),
+      (_instance, state) =>
+        state.storage.sql
+          .exec<{ tokenId: string }>(
+            "SELECT tokenId FROM Token WHERE kind = 's' AND openedBy IS NOT NULL",
+          )
+          .one().tokenId,
+    );
+    const end = await endOf(tokenId, Date.now() + Credential.SLIDE_MS);
+    expect((await verify(body.session, ["auth"])).status).toBe(200);
+    expect(await endOf(tokenId)).toBe(end);
+  });
+});

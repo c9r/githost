@@ -286,7 +286,20 @@ async function verify(
     entity.type === "Bot"
       ? (AgentsSql.selectTree(context.sql, entity.accountId)?.chain ?? [])
       : [];
+  // A person's own web session slides: in use, its end moves to SESSION_MS from now, once a day.
   if (
+    token.kind === "s" &&
+    token.openedBy === null &&
+    token.expiresAt !== null &&
+    params.now + Credential.SESSION_MS - token.expiresAt > Credential.SLIDE_MS
+  )
+    CredentialSql.slide(
+      context.sql,
+      token,
+      params.now,
+      params.now + Credential.SESSION_MS,
+    );
+  else if (
     token.lastUsedAt === null ||
     params.now - token.lastUsedAt > Credential.TOUCH_MS
   )
@@ -1259,6 +1272,7 @@ async function openSession(
   return {
     session: minted.token,
     expiresAt,
+    slides: opener === null,
     account: AccountOps.publicView(context.entity),
   };
 }
