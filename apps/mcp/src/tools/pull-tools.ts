@@ -549,7 +549,7 @@ const reviewPullRequest: Tool = {
   name: "review_pull_request",
   title: "Review a pull request",
   description:
-    "Reviews a pull request as you: `event` APPROVE, REQUEST_CHANGES or COMMENT, with a `body`, and `comments` on the lines they're about (REQUEST_CHANGES and COMMENT need one or the other). Without `event`, the review stays pending, yours alone to see: call again to add comments, then submit it with its `review` id and an `event`; nobody is told until then. Point at the line wherever you can: whoever fixes it sees your words beside the code. Approving and requesting changes need review rights on the base branch, and the author can't approve their own. `commit_id` is the head you reviewed (pull_request's head.sha): a review of an older head is refused.",
+    "Reviews a pull request as you: `event` APPROVE, REQUEST_CHANGES or COMMENT, with a `body`, and `comments` on the lines they're about (REQUEST_CHANGES and COMMENT need one or the other). Without `event`, the review stays pending, yours alone to see: add comments with its `review` id and no event, then submit it with `review` and an `event`; nobody is told until then. Point at the line wherever you can: whoever fixes it sees your words beside the code. Approving and requesting changes need review rights on the base branch, and the author can't approve their own. `commit_id` is the head you reviewed (pull_request's head.sha): a review of an older head is refused.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -563,7 +563,7 @@ const reviewPullRequest: Tool = {
         type: "integer",
         minimum: 1,
         description:
-          "Your pending review's id, to submit it with `event` (and a `body`, in place of its own).",
+          "Your pending review's id: with `comments` and no event, adds them to it; with `event` (and a `body`, in place of its own), submits it.",
       },
       body: { type: "string" },
       comments: {
@@ -612,7 +612,8 @@ const reviewPullRequest: Tool = {
   annotations: { title: "Review a pull request", ...WRITE_ONCE },
   purpose: COLLAB_PURPOSE,
   // Submitting a pending review: the repository, the draft, the directory batch for its names, the
-  // submission. Otherwise the directory batch and the review.
+  // submission. Adding to one: the repository, the draft, its comments in one write. Otherwise the
+  // directory batch and the review.
   bound: 4,
   write: true,
   async handler(a, ctx) {
@@ -634,11 +635,20 @@ const reviewPullRequest: Tool = {
     if (a.review !== undefined) {
       const reviewId = positive(a, "review");
       if (typeof reviewId === "string") return badArguments(reviewId);
-      if (event === undefined)
-        return badArguments("submitting a pending review needs an event");
-      if (lines.length > 0 || commit !== undefined)
+      if (commit !== undefined)
         return badArguments(
-          "a pending review takes its comments before it's submitted: send them without review and event, then submit",
+          "a pending review stays on the commit it was started on",
+        );
+      if (event === undefined) {
+        if (lines.length === 0 || body !== undefined)
+          return badArguments(
+            "to add to a pending review, give its comments; its body goes with the event that submits it",
+          );
+        return await addToPending(ctx, r, number, reviewId, lines);
+      }
+      if (lines.length > 0)
+        return badArguments(
+          "a pending review's comments are added before it's submitted: send them with review and no event",
         );
       return await submitPendingReview(ctx, r, number, reviewId, {
         event,
@@ -757,6 +767,45 @@ async function keepPending(
     }),
   );
   return reviewed(ctx, names, number, review, draft.lines.length, [], "");
+}
+
+/** Line comments added to the caller's pending review `reviewId`, in one write: all or none. */
+async function addToPending(
+  ctx: ToolContext,
+  r: { readonly owner: string; readonly name: string },
+  number: number,
+  reviewId: number,
+  lines: Exclude<ReturnType<typeof linesAsked>, string>,
+): Promise<ToolResult> {
+  const names = await resolve(ctx, r.owner, r.name, []);
+  if (isResult(names)) return names;
+  const draft = await ctx.call("repo", (token) =>
+    PullsClient.pendingReview(collab(ctx, token), names.repo.id, number),
+  );
+  if (draft.review.reviewId !== reviewId)
+    return badArguments(
+      "review " +
+        String(reviewId) +
+        " isn't your pending review on #" +
+        String(number),
+    );
+  const added = await ctx.call("repo", (token) =>
+    PullsClient.addPendingComments(
+      collab(ctx, token),
+      names.repo.id,
+      number,
+      lines,
+    ),
+  );
+  return reviewed(
+    ctx,
+    names,
+    number,
+    added.review,
+    added.comments.length,
+    [],
+    "",
+  );
 }
 
 /** The caller's pending review submitted, telling whom it and its comments name, as REST does. */

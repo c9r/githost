@@ -2132,6 +2132,20 @@ describe("comments on a pull request's lines", () => {
               ],
             },
           };
+        if (
+          s.method === "POST" &&
+          s.path === "/pulls/7/reviews/pending/comments"
+        )
+          return {
+            status: 201,
+            body: {
+              review: DRAFT,
+              comments: [
+                { path: "src/a.ts", line: 4, side: "RIGHT", body: "x" },
+                { path: "src/b.ts", line: 2, side: "RIGHT", body: "y" },
+              ],
+            },
+          };
         if (s.path === "/pulls/7/reviews/pending/events")
           return {
             status: 200,
@@ -2160,6 +2174,22 @@ describe("comments on a pull request's lines", () => {
         { path: "src/a.ts", line: 4, side: "RIGHT", body: "@mona/scout again" },
       ],
     });
+    // Adding to it: its id, comments and no event, in one write.
+    const more = await call({
+      review: 9,
+      comments: [{ path: "src/b.ts", line: 2, body: "@mona/scout y" }],
+    });
+    expect(at(more.body, "result", "structuredContent", "line_comments")).toBe(
+      2,
+    );
+    expect(
+      w.repoCalls().find((s) => s.path === "/pulls/7/reviews/pending/comments")
+        ?.body,
+    ).toEqual({
+      comments: [
+        { path: "src/b.ts", line: 2, side: "RIGHT", body: "@mona/scout y" },
+      ],
+    });
     // Submitting: the draft's own texts say whom it tells.
     const done = await call({ review: 9, event: "APPROVE" });
     expect(at(done.body, "result", "structuredContent", "state")).toBe(
@@ -2173,6 +2203,12 @@ describe("comments on a pull request's lines", () => {
     for (const args of [
       { review: 8, event: "APPROVE" },
       { review: 9 },
+      { review: 8, comments: [{ path: "src/a.ts", line: 4, body: "x" }] },
+      {
+        review: 9,
+        body: "words",
+        comments: [{ path: "a", line: 1, body: "x" }],
+      },
       {
         review: 9,
         event: "COMMENT",
@@ -2181,8 +2217,14 @@ describe("comments on a pull request's lines", () => {
     ])
       expect(at((await call(args)).body, "result", "isError")).toBe(true);
     expect(
-      w.repoCalls().filter((s) => s.path === "/pulls/7/reviews/pending/events"),
-    ).toHaveLength(1);
+      w
+        .repoCalls()
+        .filter(
+          (s) =>
+            s.path.startsWith("/pulls/7/reviews/pending/") &&
+            s.method === "POST",
+        ),
+    ).toHaveLength(2);
   });
 
   it("review_pull_request finds each text's own people, and says which teams are past the review's ten", async () => {

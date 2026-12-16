@@ -242,6 +242,27 @@ async function addPendingComment(
   ).json<Pulls.PendingReviewVal>();
 }
 
+/** `POST /pulls/:n/reviews/pending/comments {comments}`: several drafts at once, all or none. */
+async function addPendingComments(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  comments: readonly Omit<
+    Pulls.ReviewCommentCreate,
+    "mentions" | "mentionedTeams" | "reach"
+  >[],
+): Promise<Pulls.PendingReviewVal> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      pullPath(number) + "/reviews/pending/comments",
+      { comments },
+    )
+  ).json<Pulls.PendingReviewVal>();
+}
+
 /** `PATCH /pulls/:n/reviews/pending/comments/:id`: a draft comment's new body. */
 async function editPendingComment(
   access: CollabAccess,
@@ -664,6 +685,7 @@ export {
   submitReview,
   pendingReview,
   addPendingComment,
+  addPendingComments,
   applySuggestions,
   editPendingComment,
   deletePendingComment,

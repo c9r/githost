@@ -1598,11 +1598,24 @@ function addPendingComment(
   comment: Pulls.ReviewCommentCreate,
   now: number,
 ): void {
-  if ((comment.mentions ?? []).length > 0 || (comment.reach?.size ?? 0) > 0)
-    invalid(
-      "a pending review's mentions and reach are given when it's submitted",
-    );
-  IssuesOps.checkBody(comment.body);
+  addPendingComments(access, acting, number, [comment], now);
+}
+
+/** Draft comments added to the caller's pending review together: all of them, or none. */
+function addPendingComments(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  number: number,
+  comments: readonly Pulls.ReviewCommentCreate[],
+  now: number,
+): void {
+  for (const comment of comments) {
+    if ((comment.mentions ?? []).length > 0 || (comment.reach?.size ?? 0) > 0)
+      invalid(
+        "a pending review's mentions and reach are given when it's submitted",
+      );
+    IssuesOps.checkBody(comment.body);
+  }
   const { context } = access;
   context.storage.transactionSync(() => {
     const p =
@@ -1611,16 +1624,18 @@ function addPendingComment(
         number,
         acting.actor.accountId,
       ) ?? notFound("you have no pending review on this pull request");
+    for (const comment of comments)
+      if (
+        comment.inReplyTo === undefined &&
+        comment.commitOid !== undefined &&
+        comment.commitOid !== p.commitOid
+      )
+        invalid(
+          "a review's comments are on its own commit: leave commitOid out, or give the review's",
+        );
     if (
-      comment.inReplyTo === undefined &&
-      comment.commitOid !== undefined &&
-      comment.commitOid !== p.commitOid
-    )
-      invalid(
-        "a review's comments are on its own commit: leave commitOid out, or give the review's",
-      );
-    if (
-      PullsSql.selectPendingCommentIds(context.sql, p.reviewId).length >=
+      PullsSql.selectPendingCommentIds(context.sql, p.reviewId).length +
+        comments.length >
       Pulls.MAX_REVIEW_COMMENTS
     )
       invalid(
@@ -1628,13 +1643,14 @@ function addPendingComment(
           String(Pulls.MAX_REVIEW_COMMENTS) +
           " comments",
       );
-    PullsSql.insertPendingComment(
-      context.sql,
-      p.reviewId,
-      comment,
-      p.commitOid,
-      now,
-    );
+    for (const comment of comments)
+      PullsSql.insertPendingComment(
+        context.sql,
+        p.reviewId,
+        comment,
+        p.commitOid,
+        now,
+      );
     PullsSql.updatePendingBody(context.sql, p.reviewId, p.body, now);
   });
 }
@@ -2864,6 +2880,7 @@ export {
   submitReview,
   pendingReview,
   addPendingComment,
+  addPendingComments,
   changePendingComment,
   submitPending,
   discardPending,
