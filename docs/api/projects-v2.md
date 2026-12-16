@@ -72,7 +72,10 @@ Where githost differs:
   `id`, its `project` (as a list shows one) and `fieldValueByName(name: "Status")`. The rest of an item
   there, such as its other values or `content`, is its project's, so ask the project for it. A
   private project shows there to its owner, and to the repository owner's people when the repository
-  owner owns it. A renamed Status option shows its new name at the item's next change.
+  owner owns it. Where githost differs: on GitHub, a member of a third organization also sees that
+  organization's private project there. Here it shows only to the organization itself, because
+  asking every owner would grow with the number of projects. A renamed Status option shows its new
+  name at the item's next change.
 
 ## Who may
 
