@@ -2793,9 +2793,9 @@ export const area: Area = {
       check:
         "A runner credential that doesn't verify charges its IP (limitIp); past the limit 429.",
       system: "apps/api/src/runner/runner-protocol.ts:124",
-      anchor: "return (await chargeVerify(call.env.AnonLimiter, ip))",
+      anchor: "return (await chargeVerify(call.env.VerifyLimiter, ip))",
       status: "same",
-      how: "A credential that doesn't verify (or isn't a runner's) charges the address's verify key on AnonLimiter, as caller-ops.ts does; past it, 429. A verified one charges nothing, as main.",
+      how: "A credential that doesn't verify (or isn't a runner's) charges the address's verify key on VerifyLimiter, as caller-ops.ts does; past it, 429. A verified one charges nothing, as main.",
       owner: "plat-mainfix",
     },
     {
