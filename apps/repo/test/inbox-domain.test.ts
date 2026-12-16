@@ -2957,6 +2957,32 @@ describe("what an agent's line says changed", () => {
     return taken.threads.map((t) => [t.reason, t.change?.text]);
   }
 
+  it("tells an agent its budget was raised within seconds, and every time it is", async () => {
+    const name = await fresh("agent");
+    for (const v of [1, 2, 3]) {
+      await deliver(
+        name,
+        delivery(1, {
+          event: "budget:funded:" + String(v),
+          repo: null,
+          subject: {
+            type: "Session",
+            title: "Budget: funded",
+            url: "/agents/mona/scout#budget",
+          },
+          reason: "budget",
+          state: {
+            v,
+            now: { budget: "funded@" + String(v) },
+            was: { budget: "" },
+          },
+        }),
+      );
+      await settle(name, 3_000);
+      expect(await hear(name)).toEqual([["budget", "budget"]]);
+    }
+  });
+
   it("rings again for what came after an agent acknowledged, though it never opened the issue", async () => {
     const name = await fresh("agent");
     const all = await told((access) => {

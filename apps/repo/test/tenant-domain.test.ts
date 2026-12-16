@@ -549,8 +549,10 @@ describe("the one rule", () => {
               ReachSql.putMember(sql, id, role);
             ReachSql.putBase(sql, m.base);
             for (const [teamId, team] of m.teams) {
+              // Organization 0's range starts at 1, the model's own numbers.
               ReachSql.insertTeam(
                 sql,
+                0,
                 "team-" + String(teamId),
                 "Team " + String(teamId),
               );
@@ -959,6 +961,21 @@ describe("membership", () => {
       expect(r.status).toBe(404);
       await r.text();
     }
+  });
+
+  it("numbers its teams in its own range, so no other org's team has one's id", async () => {
+    const made = async (slug: string): Promise<unknown> =>
+      Reflect.get(
+        Object(
+          await ok(t(), "POST", "/reach/teams", as("person"), {
+            slug,
+            name: slug,
+          }),
+        ),
+        "teamId",
+      );
+    const first = A.org * 1_000_000 + 1;
+    expect([await made("one"), await made("two")]).toEqual([first, first + 1]);
   });
 
   it("keeps a team's members to the org's members, and drops them with the membership", async () => {
@@ -3750,6 +3767,102 @@ describe("a site administrator's grant restored from a backup", () => {
   });
 });
 
+describe("a repository's grants read for its export", () => {
+  beforeEach(buildWorld);
+  const api: Caller = {
+    kind: "service",
+    iss: "api",
+    purpose: "admin",
+    for: "stranger",
+  };
+  const repo = String(REPOS.orgRepo);
+  const grants = "/reach/repos/" + repo + "/grants";
+  const teams = "/reach/repos/" + repo + "/teams";
+
+  it("gives a site administrator with no role here both lists, in pages, with the limits as written", async () => {
+    const t = tenantName("org");
+    const limited = {
+      role: "write",
+      refs: ["refs/heads/bot/**"],
+      paths: ["docs"],
+    };
+    await ok(
+      t,
+      "PUT",
+      "/reach/restore/" + repo + "/" + String(A.stranger),
+      api,
+      limited,
+    );
+    await ok(
+      t,
+      "PUT",
+      "/reach/access/" + repo + "/" + String(A.orgAgent),
+      as("person"),
+      {
+        role: "read",
+        refs: null,
+        paths: null,
+      },
+    );
+    const all = await ok(t, "GET", grants, api);
+    const first = { accountId: A.stranger, ...limited };
+    const second = {
+      accountId: A.orgAgent,
+      role: "read",
+      refs: null,
+      paths: null,
+    };
+    expect(all).toEqual({ grants: [first, second], next: null });
+    expect(await ok(t, "GET", grants + "?limit=1", api)).toEqual({
+      grants: [first],
+      next: A.stranger,
+    });
+    expect(
+      await ok(
+        t,
+        "GET",
+        grants + "?limit=100&after=" + String(A.stranger),
+        api,
+      ),
+    ).toEqual({ grants: [second], next: null });
+    const team = await ok(t, "POST", "/reach/teams", as("person"), {
+      slug: "core",
+      name: "Core",
+    });
+    const teamId = String(Reflect.get(Object(team), "teamId"));
+    await ok(
+      t,
+      "PUT",
+      "/reach/teams/" + teamId + "/grants/" + repo,
+      as("person"),
+      {
+        role: "write",
+      },
+    );
+    expect(await ok(t, "GET", teams, api)).toMatchObject({
+      teams: [{ slug: "core", role: "write" }],
+      next: null,
+    });
+  });
+
+  it("gives them to the repository's admins, and to no one else", async () => {
+    const t = tenantName("org");
+    const status = async (who: Caller): Promise<number> => {
+      const r = await call(t, "GET", grants, who);
+      await r.text();
+      return r.status;
+    };
+    expect(await status(as("person"))).toBe(200);
+    expect(await status(as("member"))).toBe(403);
+    // The same person as the administrator above, on their own seal: being one is no role.
+    expect(await status(as("stranger"))).toBe(404);
+    expect(await status({ ...api, purpose: "acceptance" })).toBe(401);
+    expect(
+      (await call(t, "GET", "/reach/repos/987654/grants", api)).status,
+    ).toBe(404);
+  });
+});
+
 describe("a site administrator's base role restored from a backup", () => {
   beforeEach(buildWorld);
 
@@ -4615,6 +4728,151 @@ describe("the feed and reviews, as a reader sees them", () => {
       expect(
         (await call(t, "GET", "/reviews?state=all" + bad, as("member"))).status,
       ).toBe(400);
+  });
+
+  it("tells a narrowed token or grant of an issue or pull request only by its permission, in the page, the count and the words", async () => {
+    const t = tenantName("org");
+    const pull: Reviews.Pull = {
+      baseRef: "main",
+      draft: false,
+      reviewState: "none",
+      mergeable: "clean",
+      waitingOn: { kind: "reviewers", accounts: [A.member] },
+      failingRequired: [],
+      failingUrls: [],
+      checks: null,
+      additions: 1,
+      deletions: 0,
+      changedFiles: 1,
+      revision: 1,
+      verdicts: [],
+    };
+    const said = (e: Ingest.StreamEvent, text: string): Ingest.StreamEvent =>
+      e.type === "review/upsert" ? { ...e, text } : e;
+    await deliver(t, orgStream, [
+      said(review(2, 1, { kind: "issue", authorId: A.member }), "zanzibar"),
+      said(review(3, 2, { pull, authorId: A.member }), "zanzibar"),
+    ]);
+    type Scopes = Readonly<Record<string, "read" | "write">>;
+    const token = (scopes: Scopes): Principal => ({
+      ...principal("member"),
+      token: {
+        id: "t1",
+        scopes,
+        repos: "all",
+        refs: null,
+        paths: null,
+        expiresAt: null,
+        agentsOrg: null,
+      },
+    });
+    const read = async (by: Principal, path: string) => {
+      const res = await env.TenantDomain.getByName(t).fetch(
+        "https://tenant.local" + path,
+        {
+          headers: {
+            Authorization:
+              "Bearer " +
+              (await testSeal({
+                iss: "auth",
+                key: TEST_KEYS.authPrivate,
+                sub: by,
+              })),
+          },
+        },
+      );
+      expect(res.status).toBe(200);
+      const v: unknown = await res.json();
+      const of = (k: string): unknown =>
+        typeof v === "object" && v !== null ? Reflect.get(v, k) : undefined;
+      return {
+        numbers: reviewsOf(v).reviews.map((r) => r.number),
+        total: of("total"),
+        withheld: of("withheld"),
+      };
+    };
+    const none = {
+      numbers: [],
+      total: { count: 0, capped: false },
+      withheld: ["issues", "pull_requests"],
+    };
+    const bare = token({ metadata: "read" });
+    for (const [base, issue] of [
+      ["/reviews?", "&kind=issue"],
+      ["/feed/pull?kind=reviews&", "&reviewKind=issue"],
+    ] as const) {
+      const all = base + "state=all&count=1";
+      expect(await read(bare, all)).toEqual(none);
+      // A word only in the conversation tells nothing either.
+      expect(await read(bare, all + "&q=zanzibar")).toEqual(none);
+      expect(await read(bare, all + "&filter=authored")).toEqual(none);
+      expect(await read(bare, all + issue)).toEqual({
+        ...none,
+        withheld: ["issues"],
+      });
+      const issues = token({ issues: "read" });
+      expect(await read(issues, all + "&q=zanzibar")).toEqual({
+        numbers: [1],
+        total: { count: 1, capped: false },
+        withheld: ["pull_requests"],
+      });
+      expect(await read(issues, all + issue)).toMatchObject({
+        numbers: [1],
+        withheld: undefined,
+      });
+      expect(
+        (await read(token({ pull_requests: "write" }), all)).numbers,
+      ).toEqual([2]);
+      // The person themselves is narrowed by nothing.
+      expect(await read(principal("member"), all + "&q=zanzibar")).toEqual({
+        numbers: [2, 1],
+        total: { count: 2, capped: false },
+        withheld: undefined,
+      });
+    }
+    expect(
+      await read(token({ issues: "read" }), "/feed/pull?kind=waiting"),
+    ).toMatchObject({ numbers: [], withheld: ["pull_requests"] });
+
+    // An agent's grant narrows as a token does.
+    await ok(
+      t,
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "read", refs: null, paths: null },
+    );
+    const search = "/reviews?state=all&count=1&q=zanzibar";
+    const agent = (version: number): Principal =>
+      principal("orgAgent", version);
+    expect((await read(agent(0), search)).numbers).toEqual([2, 1]);
+    await deliver(t, { kind: "account", id: A.orgAgent }, [
+      grantEvent(3, A.orgAgent, 1, {
+        ...AGENT_GRANT,
+        repos: "all",
+        scopes: { metadata: "read", contents: "write" },
+      }),
+    ]);
+    expect(await read(agent(1), search)).toEqual(none);
+
+    // A public repository's are anyone's, whatever the token holds.
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_i: unknown, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE repos SET visibility = 'public' WHERE repo_id = ?",
+          REPOS.orgRepo,
+        );
+      },
+    );
+    for (const by of [bare, agent(1)])
+      expect(await read(by, search)).toMatchObject({
+        numbers: [2, 1],
+        total: { count: 2, capped: false },
+      });
+    expect(
+      (await read(bare, search + "&repoId=" + String(REPOS.orgRepo))).withheld,
+    ).toBeUndefined();
   });
 
   it("narrows by who an entry involves: assigned, asked to review, mentioned, commented, ever", async () => {

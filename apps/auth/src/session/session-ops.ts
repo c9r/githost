@@ -1307,7 +1307,9 @@ async function sessionToken(
  * POST /session/moved: a runner moved the session (the githost-session-moved consumer, auth
  * `runner-queue/moved` for this agent). Applied when its seq is past the last applied, by the runner
  * the session is on; anything else changes nothing. A move to asleep tells the agent's Inbox (1),
- * which ends its dead take and judges a wake at once.
+ * which ends its dead take and judges a wake at once. But not when it's a wake its runner refused
+ * (its `why`): nothing was taken, and judging at once would wake it again as soon as it was refused,
+ * for as long as the runner refused. Its Inbox already has the next try, at backoff.
  */
 async function sessionMoved(
   access: Account.ContextAccess,
@@ -1343,7 +1345,7 @@ async function sessionMoved(
     if (after?.state === "ended") TranscriptOps.scheduleAfterChange(context);
     return after;
   });
-  if (moved?.state !== "asleep") return;
+  if (moved?.state !== "asleep" || body.why !== null) return;
   // Asleep: whatever take its plugin held is dead. Its Inbox ends it and judges a wake now.
   try {
     const token = await signService({

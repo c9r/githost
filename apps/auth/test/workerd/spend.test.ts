@@ -450,9 +450,23 @@ describe("budget", () => {
     expect(told).toHaveLength(1);
     expect(told[0]).toMatchObject({
       subject: { type: "Session" },
-      state: { now: { budget: "funded" }, was: { budget: "exhausted" } },
       actor: { accountId: ACCOUNTS.person, kind: "User" },
     });
+
+    // Spent and funded again: the agent last saw "funded", and its Inbox drops what's as it saw it.
+    await report([turn("t2", 1, 100)]);
+    await call(ACCOUNTS.agent, await seal("person"), "POST", "/budget/fund", {
+      amount: 5000,
+    });
+    const said = (await deliveries(ACCOUNTS.agent)).map((d) =>
+      ["state", "now", "budget"].reduce<unknown>(
+        (v, key) => Reflect.get(Object(v), key),
+        d,
+      ),
+    );
+    expect(said).toHaveLength(2);
+    expect(said[0]).toMatch(/^funded@/);
+    expect(said[1]).not.toBe(said[0]);
   });
 
   it("is funded from above it: never by itself or a stranger; by an administrator", async () => {

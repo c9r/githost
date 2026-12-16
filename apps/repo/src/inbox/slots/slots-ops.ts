@@ -113,7 +113,9 @@ function kindOf(reason: string): SettleKind {
     reason === "decision" ||
     reason === "goal" ||
     reason === "message" ||
-    reason === "watch_done"
+    reason === "watch_done" ||
+    // An agent stopped or goes on by it.
+    reason === "budget"
   )
     return "ask";
   if (
