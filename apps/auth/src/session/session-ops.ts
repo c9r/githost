@@ -1931,6 +1931,8 @@ async function sessionToken(
  * GET /session/ends: whether the agent should still be running, for a runner of its owner's. The
  * engine asks of a container's agent each minute and ends the container itself, since nothing inside
  * one can be relied on to stop. Its own rows: a revoke reaches each agent below at its own object.
+ * Also auth's own, for its owner (`budget`), which asks before every call a container makes to Claude.
+ * Spent: its own budget, or the one above it that it spends from.
  */
 async function endsOf(access: Account.ContextAccess): Promise<Session.Ends> {
   const { context } = access;
@@ -1961,13 +1963,16 @@ function endedOf(
 ): Pick<Session.Ends, "revokedAt" | "retiredAt" | "stoppedAt"> {
   const { caller, context } = access;
   const agent = context.entity;
-  if (
-    caller.kind !== "claims" ||
-    caller.opened.claims.kind !== "runner" ||
-    agent.type !== "Bot" ||
-    caller.opened.claims.owner !== agent.ownerId
-  )
-    throw notFound();
+  if (agent.type !== "Bot" || caller.kind !== "claims") throw notFound();
+  const { claims } = caller.opened;
+  const runner = claims.kind === "runner" && claims.owner === agent.ownerId;
+  const auth =
+    caller.opened.iss === "auth" &&
+    claims.kind === "service" &&
+    claims.purpose === "budget" &&
+    claims.acting.kind === "for" &&
+    claims.acting.id === agent.ownerId;
+  if (!runner && !auth) throw notFound();
   return {
     revokedAt: agent.revokedAt,
     retiredAt: agent.retiredAt,

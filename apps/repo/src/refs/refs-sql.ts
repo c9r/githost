@@ -2,6 +2,7 @@
 // transactionSync that also lists the pack (or writes the merge), so a ref never names an object the
 // repository doesn't hold. All-or-nothing, as git's atomic push: one stale `old` refuses every
 // command, and nothing moves.
+import { pastCounting } from "@githost/lib/page-skip";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -762,9 +763,17 @@ function askExpireKept(
   return sql.exec<{ n: number }>("SELECT count(*) AS n FROM kept_tips").one().n;
 }
 
-/** Forget one kept tip now. The expiry pass, if armed for it, finds it gone. */
-function deleteKept(sql: SqlStorage, seq: number): void {
-  sql.exec("DELETE FROM kept_tips WHERE seq = ? RETURNING seq", seq).toArray();
+/** How many tips are kept. */
+function countKept(sql: SqlStorage): number {
+  return sql.exec<{ n: number }>("SELECT count(*) AS n FROM kept_tips").one().n;
+}
+
+/** Remove kept tip `seq` for good; the expiry pass, if armed for it, finds it gone. → whether it was there. */
+function deleteKept(sql: SqlStorage, seq: number): boolean {
+  return (
+    sql.exec("DELETE FROM kept_tips WHERE seq = ? RETURNING seq", seq).toArray()
+      .length > 0
+  );
 }
 
 /** Record a removal of kept tips before they expired: who, when and which ref, never the ids. */
@@ -858,23 +867,12 @@ export type {
   KeptRow,
   AcceptanceLogRow,
 };
-/**
- * What the refs keep reachable (reclaim's roots, packs/reclaim-ops.ts): every ref and kept tip, and
- * each one's peeled target. Kept tips count while they're kept, so a restore finds its objects.
- * Each a SELECT of `oid`, and its row's `rowid` as `k` (what the copy pages by), that reclaim runs inside its own SQL (into pack_job_roots, and to check a
- * moved root), so no list of them is ever held: one per column, as a DO's SQLite caps a compound
- * SELECT's terms.
- */
-const ROOTS: readonly string[] = [
-  "SELECT rowid AS k, oid FROM refs",
-  "SELECT rowid AS k, peeled AS oid FROM refs WHERE peeled IS NOT NULL",
-  "SELECT rowid AS k, oid FROM kept_tips",
-  "SELECT rowid AS k, peeled AS oid FROM kept_tips WHERE peeled IS NOT NULL",
-];
+const ROOTS: readonly string[] = [...REF_ROOTS, ...KEPT_ROOTS];
 
 export {
   iterateBranches,
   ROOTS,
+  countKept,
   refsMigrations as migrations,
   selectRef as select,
   selectHead,

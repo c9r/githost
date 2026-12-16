@@ -115,8 +115,9 @@ An agent's page: who it works for, what it did, and its tokens.</td>
 ## Self-host
 
 githost is MIT-licensed, and it's made to run on your own Cloudflare account, so your repositories and
-their history stay with you. [Installing your own isn't ready yet](docs/selfhost/index.md): the deploy
-command is being rebuilt. You can run it on your own machine today, as in [Try it](#try-it).
+their history stay with you. [Installing](docs/selfhost/index.md) says what you need, and
+[Deploying](docs/selfhost/deploy.md) has the steps. You can also run it on your own machine, as in
+[Try it](#try-it).
 
 ## Contributing
 

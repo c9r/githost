@@ -107,7 +107,7 @@ const BOARD_CARDS =
   "CASE WHEN num IS NULL THEN added_at END DESC, path) AS rn, " +
   "COUNT(*) OVER (PARTITION BY place) AS total FROM p" +
   ") SELECT path, project, number, title, front, changed_at, branch, diverged, raw, place, rnk, due, total " +
-  "FROM n WHERE rn <= ? ORDER BY rn";
+  "FROM n WHERE rn > ? AND rn <= ? AND (? = 0 OR place IS ?) ORDER BY rn";
 
 /** What a sum counts as a number: a plain decimal (`-?digits[.digits]`). boardSums keeps the same rule. */
 const DECIMAL = /^-?\d+(\.\d+)?$/;
@@ -218,6 +218,8 @@ function readBoard(
   writes: Writes | null = null,
   /** Whether the viewer may push a path on the default branch, where a board's columns are written. */
   pushes: ((path: string) => boolean) | null = null,
+  /** One column's cards from an offset, instead of every column's first page. */
+  page: Page | null = null,
 ): Record_.Board {
   const pending = RecordSql.metaGet(sql, "issues_cursor") !== undefined;
   const builtFrom = RecordSql.metaGet(sql, "issues_from") ?? null;
@@ -278,7 +280,7 @@ function readBoard(
       .one().n > Record_.BOARD_SCAN;
   const gathered =
     view === null || view.q.trim() === ""
-      ? gatherSql(sql, args, sumKeys)
+      ? gatherSql(sql, args, sumKeys, page)
       : gatherQueried(sql, args.slice(6, 12), {
           column,
           order,
@@ -293,6 +295,7 @@ function readBoard(
           q: view.q,
           me: view.me,
           today: today(now),
+          page,
         });
   const { outsideRows, rows, sums } = gathered;
   // States projects below list in schemas of their own: the board's too, not unlisted (old main's).
@@ -597,10 +600,22 @@ interface Gathered {
 }
 
 /** Without a query: in SQL, three bounded queries over the board's range. */
+/**
+ * One column's cards from `offset`, PAGE_CARDS of them (an agent reading a column past its first
+ * page); the board's whole first page without one.
+ */
+type Page = { readonly column: string | null; readonly offset: number };
+
+/** BOARD_CARDS' last four: the rows after `offset`, `n` of them, in `page.column` when `only`. */
+function pageArgs(page: Page, n: number, only: boolean): SqlStorageValue[] {
+  return [page.offset, page.offset + n, only ? 1 : 0, page.column];
+}
+
 function gatherSql(
   sql: SqlStorage,
   args: readonly SqlStorageValue[],
   sumKeys: readonly string[],
+  page: Page | null,
 ): Gathered {
   // States in use that the schema doesn't list, most used first: columns of their own.
   const outsideRows = sql
@@ -616,7 +631,11 @@ function gatherSql(
       BOARD_CARDS,
       ...args,
       JSON.stringify(outside.map((o) => o.value)),
-      Record_.PAGE_CARDS,
+      ...pageArgs(
+        page ?? { column: null, offset: 0 },
+        Record_.PAGE_CARDS,
+        page !== null,
+      ),
     )
     .toArray();
   // Each column's sums, over every card the board read in it.
@@ -805,6 +824,7 @@ function gatherQueried(
     readonly q: string;
     readonly me: string | undefined;
     readonly today: string;
+    readonly page: Page | null;
   },
 ): Gathered {
   const all = sql
@@ -899,7 +919,9 @@ function gatherQueried(
               ? -1
               : 1,
     );
-    for (const k of list.slice(0, Record_.PAGE_CARDS))
+    if (o.page !== null && place !== o.page.column) continue;
+    const from = o.page?.offset ?? 0;
+    for (const k of list.slice(from, from + Record_.PAGE_CARDS))
       rows.push({
         path: k.r.path,
         project: k.r.project,
@@ -1081,7 +1103,7 @@ function columnTops(
       null,
       null,
       JSON.stringify([]),
-      n,
+      ...pageArgs({ column: null, offset: 0 }, n, false),
     )
     .toArray();
   const out = new Map<string, { path: string; front: string }[]>();
@@ -1094,7 +1116,7 @@ function columnTops(
   return out;
 }
 
-export type { ItemKeys, NamedParent, Writes };
+export type { Page, ItemKeys, NamedParent, Writes };
 export {
   moves,
   columnTops,
