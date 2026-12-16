@@ -29,7 +29,12 @@ import {
   type ReadableAnswer,
 } from "@githost/repo/reads";
 import type { Deps } from "@githost/rest/deps";
-import { namesOf, type Names } from "@githost/rest/names";
+import {
+  mentionsOf,
+  namesOf,
+  type MentionsIn,
+  type Names,
+} from "@githost/rest/names";
 import * as RestPulls from "@githost/rest/pulls";
 import * as RestRepos from "@githost/rest/repos";
 
@@ -530,37 +535,63 @@ class GraphqlData {
 
   // ---- writes: each runs every time it's asked ----
 
-  /** `createIssue`: the Repo's POST /issues (1) and its names (1). */
+  /**
+   * Who a write's texts @mention, as ids, resolved as REST does: the Repo tells only the ids it's
+   * given. 1, or none when they name no one.
+   */
+  private mentioned(
+    r: GraphqlRepo,
+    texts: readonly (string | undefined)[],
+  ): Promise<MentionsIn> {
+    return failing(mentionsOf(this.deps, r.dir.owner, r.dir.name, texts));
+  }
+
+  /** `createIssue`: its @mentions (1), the Repo's POST /issues (1) and its names (1). */
   async createIssue(
     r: GraphqlRepo,
     create: Issues.Create,
   ): Promise<Named<Issues.Val>> {
+    const mentionsIn = await this.mentioned(r, [create.body]);
     const v = await failing(
-      IssuesClient.open(this.deps.collab, r.dir.id, create),
+      IssuesClient.open(this.deps.collab, r.dir.id, {
+        ...create,
+        ...mentionsIn(create.body),
+      }),
     );
     return await failing(this.named(v, [], issueIds(v)));
   }
 
-  /** `addComment`: the Repo's POST /issues/:n/comments (1) and its names (1). */
+  /** `addComment`: its @mentions (1), the Repo's POST /issues/:n/comments (1) and its names (1). */
   async addComment(
     r: GraphqlRepo,
     number: number,
     body: string,
   ): Promise<Named<Issues.CommentVal>> {
+    const mentionsIn = await this.mentioned(r, [body]);
     const c = await failing(
-      IssuesClient.commentOn(this.deps.collab, r.dir.id, number, { body }),
+      IssuesClient.commentOn(this.deps.collab, r.dir.id, number, {
+        body,
+        ...mentionsIn(body),
+      }),
     );
     return await failing(this.named(c, [], actorIds(c.author)));
   }
 
-  /** `closeIssue`, `reopenIssue`, `updateIssue`: the Repo's PATCH /issues/:n (1) and its names (1). */
+  /**
+   * `closeIssue`, `reopenIssue`, `updateIssue`: a new body's @mentions (1), the Repo's PATCH
+   * /issues/:n (1) and its names (1).
+   */
   async editIssue(
     r: GraphqlRepo,
     number: number,
     patch: Issues.Patch,
   ): Promise<Named<Issues.Val>> {
+    const mentionsIn = await this.mentioned(r, [patch.body]);
     const v = await failing(
-      IssuesClient.edit(this.deps.collab, r.dir.id, number, patch),
+      IssuesClient.edit(this.deps.collab, r.dir.id, number, {
+        ...patch,
+        ...mentionsIn(patch.body),
+      }),
     );
     return await failing(this.named(v, [], issueIds(v)));
   }
@@ -577,14 +608,18 @@ class GraphqlData {
     return await failing(this.named(v, [], issueIds(v)));
   }
 
-  /** `updateIssueComment`: the Repo's PATCH /issues/comments/:id (1) and its names (1). */
+  /** `updateIssueComment`: its @mentions (1), the Repo's PATCH /issues/comments/:id (1) and its names (1). */
   async editComment(
     r: GraphqlRepo,
     commentId: number,
     body: string,
   ): Promise<Named<Issues.CommentVal>> {
+    const mentionsIn = await this.mentioned(r, [body]);
     const c = await failing(
-      IssuesClient.editComment(this.deps.collab, r.dir.id, commentId, { body }),
+      IssuesClient.editComment(this.deps.collab, r.dir.id, commentId, {
+        body,
+        ...mentionsIn(body),
+      }),
     );
     return await failing(this.named(c, [], actorIds(c.author)));
   }
@@ -610,7 +645,7 @@ class GraphqlData {
 
   /**
    * `updatePullRequest`: each part only when its fields are given, then one names batch (at most
-   * 4). A `base` is checked against the pull's own (Repo GET /pulls/:n): changing it isn't
+   * 5, a new body's @mentions included). A `base` is checked against the pull's own (Repo GET /pulls/:n): changing it isn't
    * supported (as REST's editPull), so a different one is refused before any write. The issue part
    * (title, body, labels, assignees, milestone) is the issues PATCH; state and maintainerCanModify
    * the pulls PATCH, last, so its answer carries both. With nothing to write, the pull as read.
@@ -638,11 +673,15 @@ class GraphqlData {
         "UNPROCESSABLE",
         "changing a pull request's base isn't supported yet",
       );
+    const mentionsIn = await this.mentioned(r, [u.issue?.body]);
     const issue =
       u.issue === undefined
         ? undefined
         : await failing(
-            IssuesClient.edit(this.deps.collab, r.dir.id, number, u.issue),
+            IssuesClient.edit(this.deps.collab, r.dir.id, number, {
+              ...u.issue,
+              ...mentionsIn(u.issue.body),
+            }),
           );
     const stored =
       u.pull === undefined
@@ -723,14 +762,25 @@ class GraphqlData {
     return stored;
   }
 
-  /** `addPullRequestReview`: the Repo's POST /pulls/:n/reviews (1) and its names (1). */
+  /** `addPullRequestReview`: its and its line comments' @mentions (1), the Repo's POST /pulls/:n/reviews (1) and its names (1). */
   async addReview(
     r: GraphqlRepo,
     number: number,
     review: PullsClient.WireReview,
   ): Promise<Named<Pulls.ReviewVal>> {
+    const mentionsIn = await this.mentioned(r, [
+      review.body,
+      ...(review.comments ?? []).map((c) => c.body),
+    ]);
     const v = await failing(
-      PullsClient.submitReview(this.deps.collab, r.dir.id, number, review),
+      PullsClient.submitReview(this.deps.collab, r.dir.id, number, {
+        ...review,
+        comments: review.comments?.map((c) => ({
+          ...c,
+          ...mentionsIn(c.body),
+        })),
+        ...mentionsIn(review.body),
+      }),
     );
     return await failing(
       this.named(v, [], [...actorIds(v.author), ...v.delegatedBy]),

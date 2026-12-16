@@ -19,6 +19,7 @@ import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Refs from "../refs/refs.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
+import { authorOf } from "../repo/acting.ts";
 import { can, type Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Tenant from "../repo/tenant-port.ts";
@@ -110,17 +111,6 @@ async function writer(
     if (hidden && isWriteRefusal(error)) return notFound(what);
     throw error;
   }
-}
-
-function actorOf(answer: CanAnswer): Repo.Actor {
-  const id = answer.subject.accountId;
-  if (id === null)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "authentication required",
-    });
-  return { accountId: id, ownerId: answer.subject.ownerId };
 }
 
 /** Whether `tag` names a tag git would take: refs/tags/<tag> a valid ref name. */
@@ -221,7 +211,7 @@ function settleTag(
       type: "conflict",
       message: ref + " changed while creating the release; try again",
     });
-  const actor = actorOf(answer);
+  const actor = authorOf(answer);
   const write: Refs.Write = {
     act: answer.act,
     reason: "release",
@@ -365,7 +355,7 @@ async function createRelease(
   const draft = create.draft ?? false;
   const checked = tagToCreate(context.sql, create.tag, draft);
   const answer = await writer(access, false, "Release", checked);
-  const actor = actorOf(answer);
+  const actor = authorOf(answer);
   return context.storage.transactionSync(() => {
     if (ReleasesSql.selectRowByTag(context.sql, create.tag) !== undefined)
       invalid(ALREADY_EXISTS);
@@ -415,7 +405,6 @@ async function updateRelease(
     patch.draft ?? before.draft !== 0,
   );
   const answer = await writer(access, before.draft !== 0, "Release", checked);
-  const actor = actorOf(answer);
   return context.storage.transactionSync(() => {
     const current =
       ReleasesSql.selectRow(context.sql, releaseId) ?? notFound("Release");
@@ -463,9 +452,7 @@ async function deleteRelease(
   const { context } = access;
   const before =
     ReleasesSql.selectRow(context.sql, releaseId) ?? notFound("Release");
-  const actor = actorOf(
-    await writer(access, before.draft !== 0, "Release", undefined),
-  );
+  const answer = await writer(access, before.draft !== 0, "Release", undefined);
   context.storage.transactionSync(() => {
     const gone =
       ReleasesSql.remove(context.sql, releaseId) ?? notFound("Release");
@@ -625,7 +612,7 @@ async function reserveAsset(
     invalid("contentType must be 1 to 255 characters");
   const before =
     ReleasesSql.selectRow(context.sql, releaseId) ?? notFound("Release");
-  const actor = actorOf(
+  const actor = authorOf(
     await writer(access, before.draft !== 0, "Release", undefined),
   );
   // The owner's storage plan, as main's storageRoom: refused past it, before anything is written.

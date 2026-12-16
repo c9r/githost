@@ -120,6 +120,8 @@ interface RefWrite {
   readonly refs?: readonly (readonly string[])[] | null | undefined;
   /** Who, by name as their seal said: the acceptance log's `agent`. Absent: no one by name. */
   readonly login?: string | null | undefined;
+  /** The app a person's connection made it through (CanSubject.app). Absent: none. */
+  readonly app?: string | null | undefined;
   /**
    * The write may choose an empty repository's default branch (RefsOps.mayChoose, asked of its
    * author). Absent: it doesn't, so a write that forgets to say leaves the default as it was.
