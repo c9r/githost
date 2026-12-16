@@ -506,7 +506,7 @@ async function writeGrant(
         type: "account/grant",
         accountId: entity.accountId,
         version: view.version,
-        grant: homeGrant(entity, view.grant),
+        grant: homeGrant(context, view.grant),
         stopped: StopOps.factOf(context),
       },
       now,
@@ -550,14 +550,20 @@ const NO_GRANT: Agents.Grant = {
  * The grant the agent's home is told: nothing while it's revoked or retired, so whatever the home
  * judges without a seal (canStill: an auto-merge's enabler, its merge queue) refuses it too, as main
  * turned a retired agent's auto-merges off. Its own grant is kept, and a restore tells it again.
+ * Retired with a session still stopping, it's told its own grant and that it's stopped (TreeOps.retire
+ * stops it): all that allows is saving its work to ended/, which its runner does last.
  */
 function homeGrant(
-  entity: Account.Val,
+  context: Account.Context,
   grant: Agents.Grant | null,
 ): Agents.Grant | null {
-  return entity.revokedAt !== null || entity.retiredAt !== null
-    ? NO_GRANT
-    : grant;
+  const { entity, sql } = context;
+  if (entity.revokedAt !== null) return NO_GRANT;
+  if (entity.retiredAt === null) return grant;
+  return StopOps.markOf(context) !== undefined &&
+    SessionSql.selectOpen(sql, entity.accountId) !== undefined
+    ? grant
+    : NO_GRANT;
 }
 
 /**
@@ -582,7 +588,7 @@ function bumpGrantVersion(context: Account.Context, now: number): boolean {
       type: "account/grant",
       accountId: entity.accountId,
       version: view.version,
-      grant: homeGrant(entity, view.grant),
+      grant: homeGrant(context, view.grant),
       stopped: StopOps.factOf(context),
     },
     now,
@@ -754,7 +760,9 @@ function parseAgentCreateBody(body: unknown, now: number): Agents.CreateBody {
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
   const { name, displayName, budget, grant } = body;
   if (typeof name !== "string" || !validAgentName(name))
-    throw invalid("name: letters, digits, '.', '_' and '-', at most 39");
+    throw invalid(
+      "name: letters, digits and single hyphens, at most 39, starting and ending with a letter or digit",
+    );
   if (
     displayName !== null &&
     (typeof displayName !== "string" || displayName.length > Account.MAX_NAME)
@@ -1381,7 +1389,9 @@ function parseRestoreBody(body: unknown): Agents.RebuildBody {
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
   const { name, displayName, creator, grant, token } = body;
   if (typeof name !== "string" || !validAgentName(name))
-    throw invalid("name: letters, digits, '.', '_' and '-', at most 39");
+    throw invalid(
+      "name: letters, digits and single hyphens, at most 39, starting and ending with a letter or digit",
+    );
   if (
     displayName !== null &&
     (typeof displayName !== "string" || displayName.length > Account.MAX_NAME)

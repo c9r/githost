@@ -26,6 +26,7 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
 import * as MergeSql from "../merge/merge-sql.ts";
 import type * as Notify from "../notify/notify.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
@@ -733,7 +734,9 @@ function autoMergeHolds(access: Repo.ContextAccess, number: number): boolean {
     d === undefined ||
     d.state !== "approved" ||
     d.decidedBy === null ||
-    d.head !== head
+    d.head === null ||
+    head === undefined ||
+    !ProvenanceSql.sameCode(sql, d.head, head)
   )
     return false;
   return DecisionsRules.canDecide(

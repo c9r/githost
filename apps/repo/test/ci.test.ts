@@ -678,6 +678,55 @@ describe("ci checks and statuses", () => {
         ]);
       },
     );
+    // A comment's commit has the checks of the code under it. A job run there by hand counts as the
+    // newest, and still does once someone posts a check by its name.
+    const said = "5".repeat(40);
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        sql.exec(
+          "INSERT INTO commit_pushes (oid, seq, at, stands_for, stands_since) VALUES (?, 1, 0, ?, 1)",
+          said,
+          HEAD,
+        );
+        expect(CiSql.checkStates(sql, said, ["docs"], [])).toEqual(
+          CiSql.checkStates(sql, HEAD, ["docs"], []),
+        );
+        const job = (runId: number, oid: string, conclusion: string) => {
+          sql.exec(
+            "INSERT INTO ci_runs (run_id, workflow_id, run_number, event, head_oid, actor_id, triggering_actor_id, " +
+              "status, conclusion, suite_id, created_at, updated_at, started_at) " +
+              "VALUES (?1, 1, ?1, 'workflow_dispatch', ?2, 1, 1, 'completed', ?3, 1, 0, 0, 0)",
+            runId,
+            oid,
+            conclusion,
+          );
+          sql.exec(
+            "INSERT INTO ci_checks (kind, run_id, attempt, suite_id, head_oid, name, status, conclusion, creator_id, created_at, updated_at) " +
+              "VALUES ('job', ?, 1, 1, ?, 'e2e', 'completed', ?, 1, 0, 0)",
+            runId,
+            oid,
+            conclusion,
+          );
+        };
+        job(900, HEAD, "success");
+        job(901, said, "failure");
+      },
+    );
+    await post(stub, "/ci/checks", {
+      name: "e2e",
+      headOid: said,
+      conclusion: "success",
+    });
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        expect(
+          CiSql.checkStates(state.storage.sql, said, ["e2e"], ["e2e"])[0],
+        ).toEqual({ context: "e2e", state: "failure" });
+      },
+    );
   });
 });
 

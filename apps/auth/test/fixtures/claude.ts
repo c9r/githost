@@ -12,7 +12,7 @@ const give = {
   caller: { kind: "seal", as: "person", token: "session" },
   body: { key: "sk-ant-api03-a-stand-in" },
   status: 200,
-  answer: { key: { addedBy: ACCOUNTS.person, addedAt: 0 } },
+  answer: { key: { addedBy: ACCOUNTS.person, addedAt: 0 }, containers: true },
   match: [],
 } satisfies Fixture<Claude.KeyBody, Claude.KeyAnswer>;
 
@@ -38,8 +38,8 @@ const none = {
   caller: { kind: "seal", as: "person", token: "session" },
   body: null,
   status: 200,
-  answer: { key: null },
-  match: ["key"],
+  answer: { key: null, containers: true },
+  match: ["key", "containers"],
 } satisfies Fixture<null, Claude.KeyAnswer>;
 
 const remove = {

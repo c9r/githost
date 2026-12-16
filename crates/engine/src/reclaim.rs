@@ -612,11 +612,11 @@ fn drop_jobs(cfg: &Cfg, repo: &str, keys: &[String]) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Run git in `dir` with `input` on stdin → its trimmed output.
-    fn git(dir: &Path, args: &[&str], input: &str) -> String {
+    pub(crate) fn git(dir: &Path, args: &[&str], input: &str) -> String {
         let mut c = std::process::Command::new("git")
             .arg("-C")
             .arg(dir)
@@ -633,7 +633,7 @@ mod tests {
     }
 
     /// A pack of `ids` from `src`, in the cache of `repo` under `key`.
-    fn pack(cfg: &Cfg, repo: &str, src: &Path, key: &str, ids: &[&str]) {
+    pub(crate) fn pack(cfg: &Cfg, repo: &str, src: &Path, key: &str, ids: &[&str]) {
         let name = git(src, &["pack-objects", "-q", "objects/pack/pack"], &format!("{}\n", ids.join("\n")));
         let dir = objects_dir(cfg, repo).join("pack");
         std::fs::create_dir_all(&dir).unwrap();

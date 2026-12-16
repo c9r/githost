@@ -109,3 +109,42 @@ fn maintenance_bench() {
     eprintln!("bench: engine rewrite of the merged pack, {} roots: {out} in {:?}", roots.len(), t.elapsed());
     std::fs::remove_dir_all(data).ok();
 }
+
+/// What removing a commit costs to look into (reaches.rs), at its dearest: the repository's newest
+/// commit, which nearly every root doesn't reach and whose files are nowhere else, so the second walk
+/// goes over every tree. Beside a scan and git's own listing of every object, on the same packs.
+#[test]
+#[ignore = "a benchmark: GITHOST_BENCH_REPO names the repository"]
+fn reaches_bench() {
+    let Some(src) = std::env::var_os("GITHOST_BENCH_REPO").map(PathBuf::from) else {
+        panic!("GITHOST_BENCH_REPO: a bare repository");
+    };
+    let data = std::env::temp_dir().join(format!("reaches-bench-{}", std::process::id()));
+    std::fs::remove_dir_all(&data).ok();
+    let cfg = Cfg { data: data.clone(), ..crate::upload_tests::cfg(&sink()) };
+    let packs = link_packs(&cfg, "r", &src);
+    let roots = refs(&src);
+    let git = |args: &[&str]| {
+        let t = Instant::now();
+        let out = std::process::Command::new("git").arg("-C").arg(&src).args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        (String::from_utf8(out.stdout).unwrap(), t.elapsed())
+    };
+    // Not a merge, which may bring in no file: then the second walk ends at once.
+    let (newest, _) = git(&["rev-list", "--all", "--no-merges", "-1"]);
+    let (objects, listed) = git(&["rev-list", "--all", "--objects", "--count"]);
+    eprintln!("bench: {} roots; git lists {} objects in {listed:?}", roots.len(), objects.trim());
+
+    let body = serde_json::to_vec(&serde_json::json!({"packs": packs, "roots": roots})).unwrap();
+    let t = Instant::now();
+    reclaim::scan(&cfg, "r", &body).unwrap();
+    eprintln!("bench: scan in {:?}", t.elapsed());
+
+    for files in [false, true] {
+        let body = serde_json::to_vec(&serde_json::json!({"packs": packs, "roots": roots, "commit": newest.trim(), "files": files})).unwrap();
+        let t = Instant::now();
+        let out = crate::reaches::reaches(&cfg, "r", &body).unwrap();
+        eprintln!("bench: reaches, files {files}, in {:?}: {} hold it, {} of {} files elsewhere", t.elapsed(), out["holding_total"], out["copies_total"], out["files_total"]);
+    }
+    std::fs::remove_dir_all(&data).ok();
+}
