@@ -292,10 +292,11 @@ function recordCheck(
 
 /**
  * The base already holds every commit of the head (the engine counted none to carry): someone pushed
- * it there themselves (a fast-forward, a merge made elsewhere, land.ts). The pull is merged, as
- * GitHub marks it, by whoever moved the base to the tip the engine read, at that tip. Only while the
- * head and the base are still what was computed, in one transaction; false when they moved, or
- * githost moved the base for nobody (then it stays open, as before).
+ * it there themselves (a fast-forward, a merge made elsewhere, land.ts), or force-pushed the head to a
+ * commit the base has. The pull is merged, as GitHub marks it, by whoever's push made the head
+ * reachable, the later of the base's last move and the head's, at that push's time. Only while the
+ * head and the base are still what was computed, in one transaction. False, and the pull stays open,
+ * when they moved, when that push came before the pull was opened, or when githost made it for nobody.
  */
 function mergedByPush(
   access: Repo.ContextAccess,
@@ -312,11 +313,24 @@ function mergedByPush(
     if (pull.headOid !== check.head || pull.mergedAt !== null) return false;
     const base = fullRef(pull.baseRef);
     if (RefsSql.select(sql, base)?.oid !== check.tip) return false;
-    const by = RefsSql.selectTipPusher(sql, base, check.tip);
+    const baseMove = RefsSql.selectLastMove(sql, base, check.tip);
+    // A fork's head moves in its own repository's log, not this one's.
+    const headMove =
+      pull.headRepoId === context.entity.repoId
+        ? RefsSql.selectLastMove(sql, fullRef(pull.headRef), check.head)
+        : undefined;
+    const move =
+      headMove !== undefined &&
+      (baseMove === undefined || headMove.seq > baseMove.seq)
+        ? headMove
+        : baseMove;
+    // Opened already reachable (no push since made it so), or moved by githost for nobody.
+    if (move === undefined || move.at < issue.createdAt) return false;
+    const by = move.by;
     if (by === undefined) return false;
     const acting: Issues.Acting = recorded({
       actor: by,
-      // It moved the base, so it could write it; what it is here otherwise isn't asked.
+      // It pushed here, so it could write; what it is here otherwise isn't asked.
       role: "write",
       relation:
         by.accountId === context.entity.ownerId ? "owner" : "collaborator",
@@ -326,7 +340,7 @@ function mergedByPush(
       access,
       acting,
       number,
-      { at: check.at, by, oid: check.tip, method: "merge" },
+      { at: move.at, by, oid: check.tip, method: "merge" },
       null,
     );
     merged(access, number);

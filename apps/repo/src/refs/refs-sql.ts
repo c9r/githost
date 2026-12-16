@@ -932,6 +932,7 @@ export type {
   RefLogRow as LogRow,
   KeptRow,
   AcceptanceLogRow,
+  LastMove,
 };
 /**
  * What the refs keep reachable (reclaim's roots, packs/reclaim-ops.ts): every ref and kept tip, and
@@ -970,33 +971,48 @@ function selectPusherLogin(
   );
 }
 
-/**
- * Who moved `ref` to `oid` last, when the ref's latest move is to `oid` (one row, by the ref's log
- * index); undefined when it isn't, or githost moved it for nobody.
- */
-function selectTipPusher(
+/** A ref's last move, when it moved to `oid`: when, its place in the log, and who (undefined for githost). */
+interface LastMove {
+  readonly at: number;
+  readonly seq: number;
+  readonly by: Repo.Actor | undefined;
+  readonly act: Acts.Id;
+}
+
+/** `ref`'s last logged move, if it moved to `oid`; undefined when the log ends elsewhere or is empty. */
+function selectLastMove(
   sql: SqlStorage,
   ref: string,
   oid: string,
-): Repo.Actor | undefined {
+): LastMove | undefined {
   const row = sql
     .exec<{
-      new: string | null;
+      seq: number;
+      new: string;
+      at: number;
       agentId: number | null;
       agentOwnerId: number | null;
+      act: number;
     }>(
-      "SELECT new, agent_id AS agentId, agent_owner_id AS agentOwnerId FROM ref_log WHERE ref = ? " +
-        "ORDER BY seq DESC LIMIT 1",
+      "SELECT seq, new, at, agent_id AS agentId, agent_owner_id AS agentOwnerId, act FROM ref_log " +
+        "WHERE ref = ? ORDER BY seq DESC LIMIT 1",
       ref,
     )
     .toArray()[0];
-  if (row === undefined || row.new !== oid || row.agentId === null)
-    return undefined;
-  return { accountId: row.agentId, ownerId: row.agentOwnerId };
+  if (row === undefined || row.new !== oid) return undefined;
+  return {
+    at: row.at,
+    seq: row.seq,
+    act: row.act,
+    by:
+      row.agentId === null
+        ? undefined
+        : { accountId: row.agentId, ownerId: row.agentOwnerId },
+  };
 }
 
 export {
-  selectTipPusher,
+  selectLastMove,
   selectPusherLogin,
   iterateBranches,
   selectLogSeq,
