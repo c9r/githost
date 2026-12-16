@@ -1299,8 +1299,7 @@ describe("forks", () => {
     ).toBe("this private repository's refs can't be copied to a public fork");
 
     // F2: a private head's deletion lends its packs to no base it heads a pull in: it sends them
-    // unlisted (`lent` false), for the base to adopt only what its pulls' heads reach, and the
-    // ledger holds them for the base until then.
+    // unlisted (`lent` false), for the base to borrow and adopt only what its pulls' heads reach.
     const told: unknown[] = [];
     await runInDurableObject(domain(forkId), async (instance: RepoDomain) => {
       const real = instance.portsOf();
@@ -1335,7 +1334,6 @@ describe("forks", () => {
     const kept = `r${String(forkId)}/private.pack`;
     expect(told).toEqual([
       { base: parentId, head: forkId, keys: [kept], lent: false },
-      { borrow: parentId, keys: [kept] },
     ]);
   });
 
@@ -1750,6 +1748,8 @@ describe("forks", () => {
     // One the base borrows too and lists, and one another deleted head's pull still needs.
     const sharedPack = "r990304/b0.pack";
     const heldPack = "r990304/b2.pack";
+    // And one a merge-upstream comes to list while the release is at the ledger.
+    const racedPack = "r990304/b3.pack";
     const feature = oid(0xfade);
     await runInDurableObject(
       domain(forkId),
@@ -1786,6 +1786,8 @@ describe("forks", () => {
     // The head was private when deleted: the base marks the pull and lists nothing of it.
     const adopted: unknown[] = [];
     const released: unknown[] = [];
+    const borrowed: unknown[] = [];
+    let late = (): void => {};
     const listed = await runInDurableObject(
       domain(parentId),
       async (instance: RepoDomain) => {
@@ -1822,8 +1824,13 @@ describe("forks", () => {
           },
           forks: {
             ...real.forks,
+            borrow: async (_n, holder, keys) => {
+              borrowed.push({ holder, keys });
+            },
             release: async (_n, holder, keys) => {
               released.push({ holder, keys });
+              // A merge-upstream lists one while the ledger answers.
+              if (keys.includes(racedPack)) late();
               return keys;
             },
           },
@@ -1833,18 +1840,21 @@ describe("forks", () => {
         if (context === undefined) throw new Error("no base");
         addPack(context.sql, sharedPack);
         ForksSql.hold(context.sql, 77, [heldPack]);
+        late = () => addPack(context.sql, racedPack);
         const access = { context, claims: undefined, iss: undefined };
         expect(
           ForksOps.headGone(
             access,
             forkId,
-            [forkPack, sharedPack, betweenPack, heldPack].map((key) => ({
-              key,
-              objects: 1,
-              bytes: 10,
-              duplicates: 0,
-              stray: true,
-            })),
+            [forkPack, sharedPack, betweenPack, heldPack, racedPack].map(
+              (key) => ({
+                key,
+                objects: 1,
+                bytes: 10,
+                duplicates: 0,
+                stray: true,
+              }),
+            ),
             false,
             Date.now(),
           ),
@@ -1853,8 +1863,8 @@ describe("forks", () => {
           parentPack,
           sharedPack,
         ]);
-        // The adopt chain: the pull, then a release for each owner.
-        for (let i = 0; i < 4; i++) {
+        // The adopt chain: the pull, then a release for each owner; the borrow before them.
+        for (let i = 0; i < 5; i++) {
           const [row] = context.sql
             .exec<{ id: number; payload: string }>(
               "SELECT messageId AS id, payload FROM actor_queue WHERE type = 'forks/adopt' ORDER BY messageId",
@@ -1881,23 +1891,39 @@ describe("forks", () => {
       {
         source: `r${String(forkId)}`,
         // What the base lists is its own here, and bounds the walk.
-        from: [forkPack, betweenPack, heldPack],
+        from: [forkPack, betweenPack, heldPack, racedPack],
         head: [feature],
         // The pull's base and the default branch's tip: here both main.
         have: [oid(9999)],
-        keys: [parentPack, sharedPack, forkPack, betweenPack, heldPack],
+        keys: [
+          parentPack,
+          sharedPack,
+          forkPack,
+          betweenPack,
+          heldPack,
+          racedPack,
+        ],
       },
     ]);
     // The adopted pack is the base's own; the head's own pack never listed here, and given back.
-    expect(listed).toHaveLength(3);
+    expect(listed).toHaveLength(4);
+    expect(listed[3]).toBe(racedPack);
     expect(listed.slice(0, 2)).toEqual([parentPack, sharedPack]);
     expect(listed[2]?.startsWith(`r${String(parentId)}/`)).toBe(true);
     expect(listed).not.toContain(forkPack);
+    // Borrowed first, all of them; then again, the one it came to need.
+    expect(borrowed).toEqual([
+      {
+        holder: parentId,
+        keys: [forkPack, sharedPack, betweenPack, heldPack, racedPack],
+      },
+      { holder: parentId, keys: [racedPack] },
+    ]);
     // Neither the pack it lists itself, nor the one the other head's pull needs.
     expect(released).toEqual([
       { holder: parentId, keys: [forkPack] },
       { deleted: `r${String(forkId)}`, keys: [forkPack] },
-      { holder: parentId, keys: [betweenPack] },
+      { holder: parentId, keys: [betweenPack, racedPack] },
       { deleted: "r990304", keys: [betweenPack] },
     ]);
     expect(
@@ -2006,6 +2032,7 @@ describe("forks", () => {
             },
             forks: {
               ...real.forks,
+              borrow: async () => {},
               release: async (_n, holder, keys) => {
                 released.push({ holder, keys });
                 return keys;

@@ -1104,6 +1104,27 @@ void describe("engine clients", () => {
     assert.equal(carried.headMissing, false);
     assert.equal(carried.objects, v.objects);
     assert.ok((await bucket.head(`packs/${third}`)) !== null, "r3's pack");
+    // Nothing of the source's but what the target lists: the head is found there, and nothing's new.
+    const listed = await adopt(none, [main], [], "push", undefined, [key]);
+    assert.equal(listed.status, 200, await listed.clone().text());
+    const nothing = record(await listed.json());
+    assert.equal(nothing.headMissing, false);
+    assert.equal(nothing.objects, 0);
+    // And no pack of either's has the head: said so, for repo to keep the source's packs.
+    const gone = await client("adopt", {
+      grant: await grant("push", scope, TARGET, TARGET),
+      scope,
+      objects: 0,
+      bytes: 0,
+      source: REPO,
+      from: [],
+      head: ["e".repeat(40)],
+      have: [],
+      ancestor: null,
+      key: none,
+    });
+    assert.equal(gone.status, 200, await gone.clone().text());
+    assert.equal(record(await gone.json()).headMissing, true);
     // The target's own pack is never the source's.
     const self = await adopt(none, [], [key], "push", undefined, [key]);
     assert.equal(self.status, 403);

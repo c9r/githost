@@ -70,7 +70,10 @@ function dropOutgoing(sql: SqlStorage, ref: string, base: number): void {
   );
 }
 
-/** `keys` are borrowed here for the pulls of deleted head `head`, and listed nowhere. */
+/**
+ * `keys` are borrowed here and listed nowhere: for the pulls of deleted head `head`, or, under this
+ * repository's own id, for a merge-upstream about to list them.
+ */
 function hold(sql: SqlStorage, head: number, keys: readonly string[]): void {
   for (const key of keys)
     sql.exec(
@@ -98,6 +101,10 @@ function letGo(
     );
   });
 }
+
+const isHeld = (sql: SqlStorage, key: string): boolean =>
+  sql.exec("SELECT 1 FROM fork_held WHERE key = ? LIMIT 1", key).toArray()
+    .length > 0;
 
 /** Held keys, at most `limit`, all under the first one's owner: a delete's grant names one. */
 function selectHeld(sql: SqlStorage, limit: number): string[] {
@@ -223,6 +230,7 @@ export {
   hasFork,
   hold,
   insertFork,
+  isHeld,
   letGo,
   parseCursor,
   selectForks,
