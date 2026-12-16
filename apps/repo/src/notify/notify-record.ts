@@ -385,6 +385,8 @@ function recordRun(
     mentions: [],
     participants: [],
     teamMentions: [],
+    // A run has no thread to unsubscribe from: whoever it tells is told.
+    unsubscribed: new Set(),
     named: null,
     told,
   });
