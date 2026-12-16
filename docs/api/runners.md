@@ -571,12 +571,14 @@ or narrow its grant.
   under it spend from its maker's.
 - **No number, no limit.** Where nobody has set a number, spending is recorded and nothing stops it.
 - **Checked before each request to the model.** In a session githost runs with its plugin, every
-  request asks first, subagents' and workflows' too. Near the end, subagents stop and the session is
-  told to save its work with what's left. Then nothing more is sent: the session and its files stay,
-  and it goes on once it's funded. A request's cost isn't known until it ends, so it stops
-  just under the number: before a request that would likely pass it, judged by the dearest it has
-  made. A request dearer than any before it can still pass it, by the difference. The turn that used the budget up tells the agent's
-  creator: a delivery with reason `budget`, which wakes an asleep supervisor.
+  request asks first, subagents' and workflows' too. A request goes while anything is left, and none
+  goes once it's spent: githost doesn't guess what the next request will cost, so the last one, and
+  any already out alongside it, can take it a little over. Whoever wants a margin sets a lower
+  budget. Near the end the session is told, once, to save its work. Then nothing more is sent: the
+  session and its files stay, and it goes on once it's funded. A budget is **spent** (`exhausted`,
+  with `exhausted_at`) exactly when nothing is left: what's spent and handed on has reached it. The
+  turn that used it up tells the agent's creator: a delivery with reason `budget`, which wakes an
+  asleep supervisor.
 - **Not started with nothing left.** Starting, resuming, renewing or waking an agent with no headroom
   is refused with a 422 that says so, whoever asks, and how much it handed on to agents it made. A
   goal or role set meanwhile is kept, and the agent hears it once it's funded.
