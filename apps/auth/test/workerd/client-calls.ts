@@ -525,6 +525,13 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.reportUsage(access, ref, f.body);
   },
+  "GET /usage/days": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.getUsageDays(access, ref, {
+      days: num(paramsOf(f), "days"),
+    });
+  },
   "GET /transcripts/:session": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);

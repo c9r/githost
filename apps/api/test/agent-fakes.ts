@@ -13,6 +13,26 @@ const BUDGET_STATE = {
 /** auth's budget and creator routes at an agent's Account. */
 function agentAccount(s: Sent): Answer | undefined {
   const path = s.path.split("?")[0];
+  if (path === "/usage/days" && s.method === "GET")
+    return {
+      status: 200,
+      body: {
+        days: [
+          {
+            day: "2026-12-14",
+            microUsd: 1_500_000,
+            models: [
+              {
+                model: "claude-opus-5-5",
+                uncached: 40,
+                cached: 40,
+                output: 20,
+              },
+            ],
+          },
+        ],
+      },
+    };
   if (path === "/budget" && s.method === "GET")
     return {
       status: 200,
