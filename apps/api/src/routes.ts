@@ -279,7 +279,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: 2,
     summary:
-      "{name, join, providers, claim, plans}, main's: the instance as a signed-out client sees it, no credential read: the client address's limit (1), then auth's GET /service/signin/info on a stranger's claim (1) (rest/instance-ops.ts).",
+      "{name, join, providers, claim, plans, version}, main's and the commit it was deployed from (VERSION's tag, no call): the instance as a signed-out client sees it, no credential read: the client address's limit (1), then auth's GET /service/signin/info on a stranger's claim (1) (rest/instance-ops.ts).",
   },
   {
     aspect: "admin",
@@ -288,7 +288,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: 2,
     summary:
-      "{name, join, providers, claim, plans}, main's: the instance as a signed-out client sees it, no credential read: the client address's limit (1), then auth's GET /service/signin/info on a stranger's claim (1) (rest/instance-ops.ts).",
+      "{name, join, providers, claim, plans, version}, main's and the commit it was deployed from (VERSION's tag, no call): the instance as a signed-out client sees it, no credential read: the client address's limit (1), then auth's GET /service/signin/info on a stranger's claim (1) (rest/instance-ops.ts).",
   },
   {
     aspect: "admin",
