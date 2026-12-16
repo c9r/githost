@@ -170,10 +170,16 @@ export const CEILINGS: Record<string, number> = {
   "settings/plan.astro": 3, // where Billing was: a 301, past the shell's fixed calls
   "settings/billing.astro": 3, // GET /api/v3/user/plan (plans), plus the shell's fixed calls; without plans a 404 at 2
   "settings/profile.astro": 4,
+  // Agents whose tokens end: the list, and your organizations when one is another owner's (their
+  // seal and sources), plus the shell's; carrying them on is one call, then a redirect.
+  "settings/tokens/ending.astro": 5,
   "settings/tokens.astro": 12, // a form revoking the agents a token made: a call each, at most 10 (AGENTS_PICKED), plus the shell's; making a token: your organizations (2), the repositories named, the token, the list (2), plus the shell's
   // The public front page: one instance read. Signed out it's served at / (counted there); signed in,
   // /-/front adds the shell's 2.
   "-/front.astro": 3,
+  // Pricing: public, one instance read (its name, whether joining is open, its plans). Its header
+  // is the docs' island, counted on its own.
+  "pricing.astro": 1,
   // The docs: public, the same for everyone, and no API call at all. The pages are prerendered
   // (static assets: no Worker invocation, so no header; see PRERENDERED); search runs in the Worker
   // over an index bundled with it, and an address with no page gets the docs 404.

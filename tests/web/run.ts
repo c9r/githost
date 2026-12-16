@@ -821,8 +821,29 @@ try {
     expect(/href="\/signin"/.test(r.html), "no sign-in link");
     // The test host enables no sign-in provider, so nobody can join: no "Get started".
     expect(!/Get started/.test(r.html), "offered joining without a provider");
-    // No PLANS configured: no pricing.
-    expect(!/id="plans-title"/.test(r.html), "showed plans without PLANS");
+    // No PLANS configured: the header still opens /pricing, as "What you get", since there's no price.
+    expect(
+      /href="\/pricing"[^>]*>What you get</.test(r.html) &&
+        !/href="\/pricing"[^>]*>Pricing</.test(r.html),
+      "the header's /pricing link names a price without PLANS",
+    );
+    // Each front line opens its docs page, as on /pricing.
+    const { FEATURES } = await import("../../apps/web/src/lib/features.ts");
+    const frontLines = FEATURES.flatMap((s) => s.lines).filter(
+      (l) => l.front && l.docs !== undefined,
+    ).length;
+    const frontLinks = (r.html.match(/<li[^>]*><a href="\/docs\//g) ?? [])
+      .length;
+    expect(
+      frontLinks === frontLines,
+      `${frontLinks} front lines open docs, want ${frontLines}`,
+    );
+    // What you get: every section, and one link to the whole list.
+    expect(/id="gets-title"/.test(r.html), "no What you get");
+    expect(
+      /href="\/pricing"/.test(r.html),
+      "What you get doesn't link to /pricing",
+    );
     const v = await audit("/", r.html);
     expect(v.length === 0, v.join("\n    "));
     const info = (await (await fetch(`${BASE}/api/instance`)).json()) as {
@@ -830,6 +851,40 @@ try {
     };
     expect(info.plans === null, `instance: ${JSON.stringify(info)}`);
   });
+
+  await check(
+    "signed out, /pricing lists everything you get, each line opening its docs page",
+    async () => {
+      const r = await b.get("/pricing");
+      expect(r.status === 200, `got ${r.status} ${r.location ?? ""}`);
+      // No PLANS here: no price, the list alone.
+      expect(!/class="plan-list"/.test(r.html), "showed plans without PLANS");
+      // Every line is a link into the docs, but what nobody can do yet and has no page.
+      const { FEATURES } = await import("../../apps/web/src/lib/features.ts");
+      const lines = FEATURES.flatMap((s) => s.lines);
+      const linked = lines.filter((l) => l.docs !== undefined).length;
+      const links = r.html.match(/<li[^>]*><a href="\/docs\/[^"]*"/g) ?? [];
+      expect(
+        links.length === linked,
+        `${links.length} lines link to the docs; ${linked} should`,
+      );
+      const soon = (r.html.match(/class="fl-soon[^"]*"[^>]*>Soon</g) ?? [])
+        .length;
+      expect(
+        soon === lines.filter((l) => l.soon).length,
+        `${soon} lines say Soon`,
+      );
+      // Each docs page a line opens is there.
+      for (const href of new Set(
+        links.map((l) => /href="([^"]*)"/.exec(l)?.[1] ?? ""),
+      )) {
+        const d = await b.get(href);
+        expect(d.status === 200, `${href}: ${d.status}`);
+      }
+      const v = await audit("/pricing", r.html);
+      expect(v.length === 0, v.join("\n    "));
+    },
+  );
 
   let docsIsland = "/_server-islands/DocsHeader";
   await check(
@@ -7234,6 +7289,7 @@ try {
         "/settings/profile",
         "/settings/tokens",
         "/settings/tokens?new=1",
+        "/settings/tokens/ending",
       ]) {
         const r = await b.get(path);
         expect(r.status === 200, `${path}: ${r.status}`);

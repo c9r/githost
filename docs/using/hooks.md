@@ -181,10 +181,13 @@ export function register(on) {
 }
 ```
 
-**The two issue hooks above need numbered issues, for now.** In a repository with a `.githost/`
-directory, as yours is once it has a `register.ts`, an issue opened by someone with a role there
-[is a file](../program/issues.md), and issue files set off no `issues` hook yet. Add `issues: []` to
-`.githost/config`, and new issues stay numbered and are heard.
+**Issue files are heard like any issue.** In a repository with a `.githost/` directory, as yours is
+once it has a `register.ts`, an issue opened by someone with a role there [is a file](../program/issues.md). Whatever changes it raises the same `issues` and `issue_comment` events: the page,
+the API, `gh`, MCP, a push or a merge. Each commit raises its own, so a push that opens an issue and
+comments on it is `issues.opened`, then `issue_comment.created`. An issue kept on a project's own branch is heard when that branch moves.
+`e.issue.number` is its number,
+and closing it in its front matter is `issues.closed`, however that line changed. A comment's file
+is its `e.comment`.
 
 ### The events
 
@@ -227,6 +230,12 @@ an issue, `"issues.labeled"` that one.
 - **A build is heard as whoever began it.** One that runs a fork's code is a stranger's, whoever
   approved it or ran it again.
 - **A push to a fork is heard as a stranger's,** whoever pushed it, when it updates a pull request here.
+- **A change to an issue file is heard as whoever brought it here,** not whoever's name is in it:
+  whoever githost saw push its commit, with what they could do then. A comment githost wrote for
+  someone with a role who can't push is theirs, and a stranger's. A commit from a fork is the pull
+  request's opener's, as a stranger's, whoever merged it, and so is the commit a squash of it makes.
+  When githost can't tell (a branch moved in a way it didn't see), it's whoever moved the branch, as no
+  writer. A commit's author line counts for nothing, since anyone can write one.
 - **What githost itself or a CI job does sets no hook off.**
 - **No loops:** nothing a hook does sets any hook off, in this file or through it: its comments, its
   commits to issue files, or the builds those commits start (they start builds as any commit does). A
@@ -426,10 +435,6 @@ What's missing, and meant to come:
 
 - **A mod can't call anywhere outside githost.** Until it can, some people still need a
   webhook.
-- **An issue that's a file in the repository sets off no `issues` or `issue_comment` hook,** and no
-  `push` hook either when githost commits it for you (from the page, the API, `gh` or MCP). With a
-  `.githost/` directory that's every new issue by someone with a role there, unless `.githost/config`
-  says `issues: []`.
 - **What has no one behind it sets off nothing:** what a CI job does with its own token, and a
   repository's transfer.
 - **What they can do is refuse, notify and comment.** Starting an agent, opening or moving an issue,

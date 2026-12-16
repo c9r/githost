@@ -30,7 +30,7 @@ import {
   type Summary as ProtectionSummary,
 } from "../protection/protection.ts";
 import { ROLE_HELD_MS } from "../tenant/reach/reach-askers.ts";
-import { noGrant } from "../tenant/reach/reach-grant.ts";
+import { isCutOff, noGrant } from "../tenant/reach/reach-grant.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
 import {
   ACTIONS,
@@ -244,19 +244,22 @@ async function factsOf(
     stopped: principal?.stopped ?? null,
   };
   // A job's token holds write here while its job runs (its run's current attempt, not completed),
-  // and nothing once it ends or a re-run replaces it (mint.ts promises this check).
-  if (c?.kind === "job")
+  // and nothing once it ends or a re-run replaces it (mint.ts promises this check). One an agent set
+  // going writes only while the agent may (requireSetGoing, 1).
+  if (c?.kind === "job") {
+    const live =
+      c.repoId === repo.repoId
+        ? CiRunsSql.jobLive(access.context.sql, c.run, c.job, c.attempt)
+        : undefined;
+    if (live !== undefined && !read) await requireSetGoing(access, live);
     return {
       ...base,
-      role:
-        c.repoId === repo.repoId &&
-        CiRunsSql.jobLive(access.context.sql, c.run, c.job, c.attempt)
-          ? "write"
-          : null,
+      role: live === undefined ? null : "write",
       reach: null,
       grant: null,
       latest: null,
     };
+  }
   // A CI dispatch's claims read their own repository while the dispatch is in flight (sent, and
   // its runs not long finished: CiDispatchSql.isLive, as its runner routes hold it): the runner's
   // checkout of its commit, as main's /internal/ci/git door allowed. Never more.
@@ -353,6 +356,41 @@ async function factsOf(
 }
 
 /**
+ * A job writes for whoever set its run going. An agent's does only while the agent itself may act:
+ * 403 `agent-stopped` once it's stopped or revoked, and still when it has begun again since it set
+ * the run going, because starting an agent again doesn't bring back what it had going. The run goes
+ * on and reads as before. Retiring an agent says its work is finished, so what it set going before
+ * then finishes too, such as the release its last merge started; nothing it does while it saves its
+ * work sets going a run that writes. A person's run isn't asked about; an agent's home is (1).
+ */
+async function requireSetGoing(
+  access: Repo.ContextAccess,
+  live: CiRunsSql.LiveJob,
+): Promise<void> {
+  const { accountId, ownerId } = live.triggeringActor;
+  if (!isAgentId(accountId)) return;
+  if (ownerId === null) return noGrant();
+  const held = await readHomeGrant(access, ownerId, accountId);
+  const { resumedAt, retiredAt, stopped } = held;
+  const now =
+    retiredAt === null ? isCutOff(held) : live.setGoingAt >= retiredAt;
+  if (!now && (resumedAt === null || live.setGoingAt > resumedAt)) return;
+  throw new HttpError({
+    status: 403,
+    type: "agent-stopped",
+    message:
+      (stopped === null
+        ? now
+          ? "The agent that started this run was revoked or retired"
+          : "The agent that started this run was stopped after it began"
+        : stopped.by +
+          " stopped the agent that started this run at " +
+          new Date(stopped.at).toISOString()) +
+      ". The run can read, and change nothing on githost: to let it write, someone who may write here re-runs it",
+  });
+}
+
+/**
  * How long a read may use the owner's Tenant's answer for one caller; a write always asks. The
  * Tenant counts on it to know who may still hold one (tenant/reach/reach-askers-ops.ts).
  */
@@ -445,12 +483,21 @@ async function homeGrantOf(
   homeId: Repo.AccountId,
   accountId: Repo.AccountId,
 ): Promise<{ grant: Reach.RoleGrant | null; latest: number }> {
+  const a = await readHomeGrant(access, homeId, accountId);
+  return {
+    grant: a.grant === null ? null : { ...a.grant, version: a.version },
+    latest: a.version,
+  };
+}
+
+/** What an agent's home holds for it (1); none there is 403 `no-grant` (closed). */
+async function readHomeGrant(
+  access: Repo.ContextAccess,
+  homeId: Repo.AccountId,
+  accountId: Repo.AccountId,
+): Promise<Reach.GrantAnswer> {
   try {
-    const a = await access.context.ports.tenant.grant(homeId, accountId);
-    return {
-      grant: a.grant === null ? null : { ...a.grant, version: a.version },
-      latest: a.version,
-    };
+    return await access.context.ports.tenant.grant(homeId, accountId);
   } catch (error) {
     if (error instanceof HttpError && error.status === 404) return noGrant();
     throw error;

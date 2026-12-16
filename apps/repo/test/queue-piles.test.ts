@@ -14,19 +14,21 @@ import * as RefsSql from "../src/refs/refs-sql.ts";
 import * as CommitsOps from "../src/search/commits-ops.ts";
 import * as SearchOps from "../src/search/search-ops.ts";
 import { withCollab } from "./fixtures/collab-world.ts";
+import { applyAspectMigrations } from "@githost/lib/migrate";
+import { MIGRATIONS } from "../src/repo/repo-domain.ts";
 
 const HOUR_MS = 3_600_000;
 
-/** Run `fn` on the storage of a Repo of its own, whose first request applied its migrations. */
+/** Run `fn` on the storage of a Repo of its own, its migrations applied (no repository row). */
 async function withSql(
   name: string,
   fn: (sql: SqlStorage) => void,
 ): Promise<void> {
   const stub = env.RepoDomain.getByName(name);
-  await (await stub.fetch("https://repo/")).text();
   await runInDurableObject(
     stub,
     async (_instance, state: DurableObjectState) => {
+      applyAspectMigrations(state.storage, MIGRATIONS);
       fn(state.storage.sql);
       await state.storage.deleteAlarm();
     },

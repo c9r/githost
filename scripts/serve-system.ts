@@ -13,7 +13,9 @@
 // the browser uses, when it isn't http://127.0.0.1:$PORT: docs/selfhost/signin.md, "Locally"),
 // GITHOST_TEST_RECEIVERS=1 (auth fetches a test's client documents on loopback by a public name),
 // GITHOST_COUNT_SUBREQUESTS=1 (record each invocation's subrequests for tests/system/subrequests.ts),
-// ADMIN_CLAIM and AUTH_* (sign-in's providers), GITHOST_PLANS and GITHOST_STRIPE_* (plans and billing).
+// ADMIN_CLAIM and AUTH_* (sign-in's providers), GITHOST_PLANS and GITHOST_STRIPE_* (plans and billing),
+// GITHOST_CLAUDE_API (Claude's API for auth and the engine; by default a stand-in on loopback,
+// scripts/claude-key-stand-in.ts, which takes made-up keys, sk-ant-stand-in-…).
 //
 // The CI runner (crates/runner) stands in for RunnerDomain's Container the same way: a native
 // process on loopback at RUNNER_URL, behind a door secret made fresh each start (RUNNER_SECRET), that
@@ -53,6 +55,7 @@ import {
   systemProjects,
   systemRoles,
 } from "./system.ts";
+import { startClaudeKeyStandIn } from "./claude-key-stand-in.ts";
 import { vapidKeysIn } from "./vapid-keys.ts";
 import { ghLocalWorker, startWorkers, testReceivers } from "./workers.ts";
 
@@ -262,6 +265,11 @@ for (const name of [
   if (v !== undefined) billing[name] = v;
 }
 vars.auth = { ...vars.auth, ...signIn, ...billing };
+// Claude's API: given, or a stand-in on loopback, so a key can be given and checked with no network.
+const claudeApi =
+  env("GITHOST_CLAUDE_API") ?? (await startClaudeKeyStandIn()).origin;
+vars.auth = { ...vars.auth, CLAUDE_API: claudeApi };
+vars.engine = { ...vars.engine, CLAUDE_API: claudeApi };
 // Web Push's VAPID pair (docs/selfhost/push.md): GITHOST_VAPID_KEYS if given, else one kept in the
 // state directory, so a device subscribed before a restart stays subscribed. repo signs with the
 // pair; api and web hand browsers its public half, so push reads as on.

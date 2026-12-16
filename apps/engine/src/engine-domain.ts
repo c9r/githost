@@ -1196,7 +1196,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * POST /adopt: what `head` reaches in another repository of the network (`source`, its live packs
    * `from`) and this one's tips (`have`) don't, stored as one pack at `key` (forks.rs adopt). On a
    * push grant that writes this repository, for a key under its prefix; the grant's scope reads
-   * the source (`from` among its keys, under the source's prefix), so its egress reaches them.
+   * the source's packs (`from` among its keys, none the target's own), so its egress reaches them.
    */
   private async adopt(body: unknown, keys: IssuerKeys): Promise<Response> {
     const v = await this.verified(body, keys, "adopt");
@@ -1213,6 +1213,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     const head = field("head");
     const have = field("have");
     const ancestor = field("ancestor") ?? null;
+    const maxBytes = field("maxBytes");
     if (
       v.claim.write !== repo ||
       typeof key !== "string" ||
@@ -1226,9 +1227,10 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     if (
       typeof source !== "string" ||
       source === repo ||
-      !v.scope.read.includes(source) ||
       !strings(from) ||
-      !from.every((k) => k.startsWith(`${source}/`) && v.scope.keys.includes(k))
+      // The grant's keys decide what's read; `source` only names whose cache to look in first. A
+      // fork of a fork lists packs of every repository above it, and may have none of its own.
+      !from.every((k) => !k.startsWith(`${repo}/`) && v.scope.keys.includes(k))
     )
       throw new HttpError({
         status: 403,
@@ -1239,11 +1241,16 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       !strings(head) ||
       head.length === 0 ||
       !strings(have) ||
-      (ancestor !== null && typeof ancestor !== "string")
+      (ancestor !== null && typeof ancestor !== "string") ||
+      (maxBytes !== undefined &&
+        (typeof maxBytes !== "number" ||
+          !Number.isSafeInteger(maxBytes) ||
+          maxBytes < 0))
     )
       throw new HttpError({
         status: 400,
-        message: "adopt takes {source, from, head, have, ancestor?, key}",
+        message:
+          "adopt takes {source, from, head, have, ancestor?, key, maxBytes?}",
       });
     const egress = await this.egressFor(v, true);
     const headers = new Headers({
@@ -1262,6 +1269,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         have,
         ancestor,
         key,
+        maxBytes,
         egress_grants: Object.fromEntries(egress.grants),
       }),
     );

@@ -31,11 +31,11 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/claude-key
 Anthropic bills you for what your agents use. An organization's owners give its key at
 `/api/v3/orgs/<org>/claude-key`, and its agents run on that one.
 
-| Request                      | What it does                                                                                                              |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Request                      | What it does                                                                                                                                                    |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET …/claude-key`           | Whether there's a key, who gave it and when, never the key; `"key": null` without one. `containers`: whether this githost runs agents in its containers at all. |
-| `PUT …/claude-key` `{"key"}` | Give a key, in place of the last one, once Anthropic takes it (below). 422 for anything but an Anthropic API key. |
-| `DELETE …/claude-key`        | Remove it: your agents' next request to Claude is refused. → 204                                                          |
+| `PUT …/claude-key` `{"key"}` | Give a key, in place of the last one, once Anthropic takes it (below). 422 for anything but an Anthropic API key.                                               |
+| `DELETE …/claude-key`        | Remove it: your agents' next request to Claude is refused. → 204                                                                                                |
 
 - **githost asks Anthropic whether it takes the key as you give it,** and keeps it only if it does. It
   asks for the list of models, which costs nothing. So it proves the key works, not that its account
@@ -60,10 +60,11 @@ Anthropic bills you for what your agents use. An organization's owners give its 
 
 Giving the key in **Settings** is missing: use the API. So is a limit on how many containers an account
 runs at once. When a sleeping agent's container can't start again, the session stays asleep without
-saying why, which is missing too. 
-A githost runs agents in its containers only once its operator turns them on: auth's `AGENT_CONTAINERS`
-set to `on`. Until then `containers` is false, `PUT` answers 501, a start never picks a container, and
-no container may call Claude, on a key given before or the operator's own token.
+saying why, which is missing too.
+
+An operator who'd rather githost ran no agents in its containers sets auth's `AGENT_CONTAINERS` to
+anything but `on`, its default. Then `containers` is false, `PUT` answers 501, a start never picks a
+container, and no container may call Claude, on a key given before or the operator's own token.
 
 ## Register a machine
 
@@ -120,8 +121,11 @@ without the plugin isn't held to its [budget](#budgets).
 
 A computer has somebody's files and logins on it, so it takes agents only from whoever registered it,
 and from those they add by name: people, or agents (`owner/name`). Being able to start an agent
-doesn't put you on the list, and nor does being its maker or above it. So an agent of yours that may
-start others can start them on your laptop only once you've added it. An agent on your computer does
+doesn't put you on the list, and nor does being its maker or above it. One more may start agents
+there: an agent of the computer's owner whose own session is running on it, for helpers it starts beside
+itself. You chose it for that computer, and its helpers live with it. With no runner named, a helper
+starts beside the agent that starts it while that computer has room. So an agent of yours anywhere
+else, in its own container say, can start others on your laptop only once you've added it. An agent on your computer does
 what the agents above it ask, wherever they run, so adding one means trusting all of them.
 
 ```sh
@@ -132,10 +136,10 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/runners/<i
 {"registered_by": "maya", "allowed": [{"login": "maya/planner", "added_by": "maya", "added_at": "2026-12-16T01:00:00Z"}]}
 ```
 
-| Request                                 | What it does                                                                         |
-| --------------------------------------- | ------------------------------------------------------------------------------------ |
-| `GET …/runners/<id>/allowed`            | Whoever registered it, and the others who may start agents on it.                    |
-| `PUT …/runners/<id>/allowed/<login>`    | Add someone. Only whoever registered it may, whatever their role now. At most 100. |
+| Request                                 | What it does                                                                          |
+| --------------------------------------- | ------------------------------------------------------------------------------------- |
+| `GET …/runners/<id>/allowed`            | Whoever registered it, and the others who may start agents on it.                     |
+| `PUT …/runners/<id>/allowed/<login>`    | Add someone. Only whoever registered it may, whatever their role now. At most 100.    |
 | `DELETE …/runners/<id>/allowed/<login>` | Take someone off: whoever registered it, or an owner of the organization whose it is. |
 
 A start, a resume or a renewal there by anyone else is refused with a 422 `not-allowed` saying whose
@@ -419,6 +423,11 @@ whether the session is now `working` or `idle`. githost prices them at Anthropic
 counts them against the agent's [budget](#budgets). They're the harness's own count, which githost
 can't check.
 
+A session reports for itself, and late for one of its agent's sessions that has ended, while githost
+still keeps that session: what an earlier session used and couldn't report before it ended. A
+session's token never reports for another session that's still going. Each turn counts once, under
+the session it was used in.
+
 ```json
 {"turns": [{"turn": "4f1c…", "state": "idle", "at": "2026-12-14T10:01:00Z",
             "usage": [{"model": "claude-opus-5-5", "input_tokens": 1000,
@@ -464,10 +473,16 @@ agent's session waits, and messages don't wake it until it's funded. Its tokens 
 holds one can still push and call the API. To end its access, revoke the token or the agent,
 or narrow its grant.
 
-- **Given with the grant.** `POST /api/v3/user/agents` takes `grant.budget_usd`. A person's agents
-  may have one or not; an agent with a budget gives every agent it makes one, out of its own
-  headroom, as a grant only narrows. Headroom is `budget − spent − allotted`, where `allotted` is
-  what it handed down.
+- **Given with the grant, or not.** `POST /api/v3/user/agents` takes `grant.budget_usd`, and an agent
+  may be made without one. An agent that gives another a budget of its own sets it aside out of the one
+  it spends from. Headroom is `budget − spent − allotted`, where `allotted` is what it handed on.
+- **One budget for the agents below.** An agent made by an agent, with no budget of its own, spends
+  from its maker's. So a budget set on a lead holds everyone below it, agents made before it included,
+  and what each spends is in that budget's ledger under its name (`spends_from` in
+  `GET /api/v3/users/<agent>/budget` says whose an agent spends from). Given a budget of its own, it
+  spends from that from then on, and so do the agents under it. When a budget's agent retires, those
+  under it spend from its maker's.
+- **No number, no limit.** Where nobody has set a number, spending is recorded and nothing stops it.
 - **Checked before each request to the model.** In a session githost runs with its plugin, every
   request asks first, subagents' and workflows' too. Near the end, subagents stop and the session is
   told to save its work with what's left. Then nothing more is sent: the session and its files stay,
@@ -480,12 +495,15 @@ or narrow its grant.
 - **What it doesn't cover.** It holds an honest agent, not one that sets out to get round it. A
   session whose plugin died isn't stopped, and what it spends isn't counted. If githost can't be
   reached, a session a runner started keeps its own count from what githost last said, and waits if
-  githost never said. That count is in the session's memory: if the session dies before githost is
-  back, githost never hears of it.
+  githost never said. What it couldn't report is kept on disk, in the plugin's store, and the next
+  session on that computer sends it, so a session that dies meanwhile loses none of it. githost takes
+  each set only for its own agent, and what it never takes in a week is dropped. A revoked agent
+  can't report, so what it kept is lost: it's counted short, never over.
 - **No plugin, no run.** A runner says in its report whether it can keep a budget (`budgets`): githostd
   can when `plugin_dir` in its `config.json` is an absolute path to githost's `plugins/githost`. An
-  agent with a budget isn't started, renewed or resumed on one that can't: 422 `no-plugin`, and a
-  session being renewed goes on. An agent without a budget runs either way.
+  agent with a budget, or made by another agent (so it may spend from a budget above it), isn't
+  started, renewed or resumed on one that can't: 422 `no-plugin`, and a session being renewed goes on.
+  A person's agent without a budget runs either way.
 - **A session keeps the plugin it started with, or without.** One started before the runner had the
   plugin doesn't get it by being woken. So once its agent has a budget it isn't woken: renew it.
   While it's still running it isn't held to the budget, until it next sleeps.
