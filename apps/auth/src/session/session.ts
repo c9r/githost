@@ -100,7 +100,7 @@ interface SessionGuide {
 
 /** PUT /stop's answer: the stop that stands, and the session it's ending, if the agent has one. */
 interface SessionStopped {
-  readonly stopped: Stop.Fact;
+  readonly stopped: Stop.Said;
   readonly session: {
     readonly id: string;
     readonly state: SessionState;
@@ -500,6 +500,31 @@ interface UsageRecorded {
   readonly budget: Budget.State;
   /** Who last lowered it, and when; null when nobody has. */
   readonly lowered: Budget.Lowered | null;
+}
+
+/** What an agent spent on one goal (goalKey), in micro-dollars: each turn credited when reported. */
+interface UsageGoalSpend {
+  /** `owner/name#12` or `owner/name:path`. */
+  readonly goal: string;
+  readonly microUsd: number;
+  readonly firstAt: number;
+  readonly lastAt: number;
+}
+
+/**
+ * GET /usage/goals?limit=: the agent's spend by what its sessions were set on, the top `limit`, and the
+ * rest summed. A turn counts for the goal its session had when it was reported: one changed mid-turn
+ * counts for the new one. What it spent with no goal is `notSaid`: nobody said what it was for.
+ */
+interface UsageGoals {
+  /** The goals it spent most on, most first. */
+  readonly goals: readonly UsageGoalSpend[];
+  /** What it spent on every goal after those. */
+  readonly others: number;
+  /** What it spent with no goal set. */
+  readonly notSaid: number;
+  /** All it spent, as its turns were priced. */
+  readonly total: number;
 }
 
 /** What an agent used and spent on a day (UTC, `YYYY-MM-DD`). */
@@ -994,6 +1019,8 @@ export type {
   UsageTurn as Turn,
   UsageBody,
   UsageRecorded,
+  UsageGoalSpend as GoalSpend,
+  UsageGoals as Goals,
   UsageListed as Listed,
   TranscriptCheckBody,
   TranscriptRefusal,

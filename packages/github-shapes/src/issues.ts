@@ -84,6 +84,10 @@ export interface IssueFacts {
   readonly updatedAt: number;
   readonly closedAt: number | null;
   readonly closedBy: ActorFacts | null;
+  /** Its parent's number (sub-issues), null for none. */
+  readonly parent: number | null;
+  /** Its sub-issues, counted. */
+  readonly subIssues: { readonly total: number; readonly completed: number };
 }
 
 /** Issues.File, the parts shown. */
@@ -172,6 +176,19 @@ const githostFile = (f: FileFacts | undefined) =>
         },
       };
 
+/** GitHub's sub_issues_summary: the sub-issues, those closed, and the share closed, in whole percent. */
+export function subIssuesSummary(c: {
+  readonly total: number;
+  readonly completed: number;
+}) {
+  return {
+    total: c.total,
+    completed: c.completed,
+    percent_completed:
+      c.total === 0 ? 0 : Math.floor((c.completed * 100) / c.total),
+  };
+}
+
 export function issueShape(
   s: Shaping,
   i: IssueFacts,
@@ -224,6 +241,13 @@ export function issueShape(
     closed_by: i.closedBy === null ? null : actor(s, i.closedBy),
     author_association: "COLLABORATOR",
     reactions: reactionsShape(url, i.reactions),
+    ...(i.isPull
+      ? {}
+      : {
+          sub_issues_summary: subIssuesSummary(i.subIssues),
+          parent_issue_url:
+            i.parent === null ? null : `${api}/issues/${i.parent}`,
+        }),
     ...githostFile(i.file),
   };
 }

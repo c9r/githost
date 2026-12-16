@@ -247,6 +247,8 @@ export interface IssueEvent {
     reordered: boolean;
   };
   milestone?: { number: number; title?: string };
+  /** sub_issue_added and _removed: the sub-issue; parent_issue_added and _removed: the parent. */
+  related?: { number: number };
   state_reason?: string | null;
   /** closed by a merged pull request ("Fixes #n"): which one. */
   pull_request?: { number: number; url: string };

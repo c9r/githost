@@ -45,8 +45,6 @@ import {
 } from "./names.ts";
 import { cursorOf, keyOf, spanOf, type Page, type PageQuery } from "./page.ts";
 
-export { ANSWER_REQUEST } from "@githost/github-shapes/notifications";
-
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
   listNotifications: 2,

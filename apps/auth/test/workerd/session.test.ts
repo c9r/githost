@@ -1475,7 +1475,9 @@ describe("a renewal that fails while its agent is stopped or ended", () => {
             AccountSql.update(c.sql, { accountId: AGENT, retiredAt: now });
           SessionOps.stopEnded(c, by, now);
           if (way === "stopped")
-            acted(c, () => StopOps.putStop(c, { ...by, rank: "person" }, now));
+            acted(c, () =>
+              StopOps.putStop(c, { ...by, rank: "person" }, "", now),
+            );
           if (way === "retired") StopOps.putRetired(c, by, now);
         };
         const queue = c.env.RunnerQueueDomain;
@@ -1599,12 +1601,12 @@ describe("a stopped agent", () => {
     expect(stop.status).toBe(200);
     const by = { by: "mona", at: anyNumber };
     expect(stop.body).toEqual({
-      stopped: by,
+      stopped: { ...by, why: "" },
       session: { id, state: "stopping" },
     });
     expect(await sealedStop(own)).toEqual(by);
     expect(await toldHome()).toEqual(by);
-    expect(await stoppedIn()).toEqual({ reason: "stopped", ...by });
+    expect(await stoppedIn()).toEqual({ reason: "stopped", ...by, why: "" });
     const held = text(
       (
         await call(
@@ -1660,7 +1662,7 @@ describe("a stopped agent", () => {
         login: "hubot",
         rank: "owner",
       };
-      acted(c, () => StopOps.putStop(c, admin, Date.now() + 1));
+      acted(c, () => StopOps.putStop(c, admin, "", Date.now() + 1));
       expect(() => StopOps.requireSameStop(c, before)).toThrow(
         /hubot stopped it while it was starting/,
       );
@@ -1702,7 +1704,7 @@ describe("a stopped agent", () => {
     await inAccount(AGENT, (c) => {
       for (const [by, may] of rows)
         for (const who of [near, far, person, other, owner]) {
-          const mark: Stop.Mark = { at: 1, by };
+          const mark: Stop.Mark = { at: 1, by, why: "" };
           const lift = (): void => {
             StopOps.requireMayLift(c, who, mark);
           };
@@ -1711,12 +1713,12 @@ describe("a stopped agent", () => {
           else expect(lift, name).toThrow(/can start it again/);
         }
       // A stop by someone above takes over; one by anyone else leaves it as it was.
-      expect(acted(c, () => StopOps.putStop(c, far, 1))).toBe(true);
-      expect(acted(c, () => StopOps.putStop(c, near, 2))).toBe(false);
-      expect(acted(c, () => StopOps.putStop(c, person, 3))).toBe(true);
-      expect(acted(c, () => StopOps.putStop(c, other, 4))).toBe(false);
-      expect(acted(c, () => StopOps.putStop(c, far, 5))).toBe(false);
-      expect(acted(c, () => StopOps.putStop(c, owner, 6))).toBe(true);
+      expect(acted(c, () => StopOps.putStop(c, far, "", 1))).toBe(true);
+      expect(acted(c, () => StopOps.putStop(c, near, "", 2))).toBe(false);
+      expect(acted(c, () => StopOps.putStop(c, person, "", 3))).toBe(true);
+      expect(acted(c, () => StopOps.putStop(c, other, "", 4))).toBe(false);
+      expect(acted(c, () => StopOps.putStop(c, far, "", 5))).toBe(false);
+      expect(acted(c, () => StopOps.putStop(c, owner, "", 6))).toBe(true);
       expect(StopOps.factOf(c)).toEqual({ at: 6, by: "olga" });
     });
   });
@@ -3852,7 +3854,7 @@ describe("each route's calls, within its row", () => {
       ],
       [
         "POST /session/wake",
-        (a) => SessionOps.wakeSession(a),
+        (a) => SessionOps.wakeSession(a, Date.now()),
         [home, self, runner],
       ],
       [
@@ -3861,6 +3863,7 @@ describe("each route's calls, within its row", () => {
           await SessionOps.stopAgent(a, {
             now: Date.now(),
             sessionOnly: true,
+            why: "",
           });
         },
         [home, self, home, runner],
@@ -3876,13 +3879,18 @@ describe("each route's calls, within its row", () => {
           await SessionOps.stopAgent(a, {
             now: Date.now(),
             sessionOnly: false,
+            why: "",
           });
         },
         [home, self, home, runner],
       ],
     ];
     const stop = await counted(admin, async (a) => {
-      await SessionOps.stopAgent(a, { now: Date.now(), sessionOnly: false });
+      await SessionOps.stopAgent(a, {
+        now: Date.now(),
+        sessionOnly: false,
+        why: "",
+      });
     });
     // No session yet, so no runner to tell.
     expect(stop).toEqual([home, self, home]);

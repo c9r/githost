@@ -471,14 +471,9 @@ async function restoreKept(
         type: "conflict",
         message: `${target} moved while restoring: it's at ${now2} now`,
       });
-    const by: Repo.Actor | null =
-      subject.accountId === null
-        ? null
-        : { accountId: subject.accountId, ownerId: subject.ownerId };
     const reason = answer.bypass !== null ? "bypass" : "restore";
     const write: Refs.Write = {
-      by,
-      kind: subject.kind === "agent" ? "agent" : "user",
+      act: answer.act,
       reason,
       session,
     };
@@ -520,7 +515,8 @@ async function restoreKept(
       context,
       {
         type: "refs.pushed",
-        actor: by,
+        // An account only, as a push's event (git-receive.ts): a job is none.
+        actor: subject.accountId === null ? null : Acts.actorOf(answer.act),
         subject: { kind: "ref", id: target },
         payload: {
           ref: target,
@@ -672,14 +668,9 @@ async function deleteRef(
         type: "conflict",
         message: `${ref} moved while deleting: it's at ${now2} now`,
       });
-    const by: Repo.Actor | null =
-      subject.accountId === null
-        ? null
-        : { accountId: subject.accountId, ownerId: subject.ownerId };
     const reason = answer.bypass !== null ? "bypass" : "push";
     const write: Refs.Write = {
-      by,
-      kind: subject.kind === "agent" ? "agent" : "user",
+      act: answer.act,
       reason,
       session,
     };
@@ -712,7 +703,8 @@ async function deleteRef(
       context,
       {
         type: "refs.pushed",
-        actor: by,
+        // An account only, as a push's event (git-receive.ts): a job is none.
+        actor: subject.accountId === null ? null : Acts.actorOf(answer.act),
         subject: { kind: "ref", id: ref },
         payload: {
           ref,

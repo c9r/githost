@@ -826,6 +826,10 @@ export async function searchIssues(
           login: agent?.login ?? account?.login ?? "ghost",
           id: e.authorId,
           type: agent !== undefined ? "Bot" : "User",
+          // A Bot's owner, as GET /users/:login shows it (a stranger's answer drops it).
+          ...(agent === undefined
+            ? {}
+            : { agent_owner: { login: agent.owner, type: agent.ownerType } }),
         }),
       ];
     }),
@@ -839,7 +843,14 @@ function issueShape(
   origin: string,
   r: DirectoryRepo,
   e: Listed,
-  user: { readonly login: string; readonly id: number; readonly type: string },
+  user: {
+    readonly login: string;
+    readonly id: number;
+    readonly type: string;
+    readonly agent_owner?:
+      | { readonly login: string; readonly type: string }
+      | undefined;
+  },
 ): Readonly<Record<string, unknown>> {
   const full = r.owner + "/" + r.name;
   const api = origin + "/api/v3/repos/" + full;
@@ -860,7 +871,14 @@ function issueShape(
     ),
     number: e.number,
     title: e.title,
-    user: { login: user.login, id: user.id, type: user.type },
+    user: {
+      login: user.login,
+      id: user.id,
+      type: user.type,
+      ...(user.agent_owner === undefined
+        ? {}
+        : { agent_owner: user.agent_owner }),
+    },
     labels: e.labels.map((l) => ({ name: l.name, color: l.color })),
     state: e.state === "open" ? "open" : "closed",
     locked: false,

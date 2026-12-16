@@ -122,7 +122,7 @@ function containerOf(
 /** A credential that doesn't verify charges its address, as everywhere: past the limit, 429. */
 async function badCredential(call: ProtocolCall): Promise<HttpError> {
   const ip = call.request.headers.get("cf-connecting-ip");
-  return (await chargeVerify(call.env.AnonLimiter, ip))
+  return (await chargeVerify(call.env.VerifyLimiter, ip))
     ? refuse(401, "bad runner credential")
     : refuse(429, "too many bad runner credentials from this address");
 }
