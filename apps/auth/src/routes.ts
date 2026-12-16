@@ -1061,7 +1061,25 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "budget")],
     subrequests: 8,
     summary:
-      "At an agent above: an agent below with no budget of its own spent (auth `budget`, for that agent). Answers whether this agent's budget holds it; if it does, it takes what's new to it, once however often it's sent. The turn that spends it tells this agent's creator (1).",
+      "Fund this agent: its person owner, a person in its chain or an owner of its organization (the organization's Tenant says, 1), or an administrator (the caller's Account says it is one, 1). One with no budget of its own gets one, and whether the one it spent from was spent is asked there first (1, and 1 for each it's passed on to). Never itself: an agent hands on its own (PUT /budget/children/:id). It's told on its own Inbox from its queue (budget/tell), after the answer, so its session goes on. The owner's list hears the change from the agent's queue (session/listed).",
+  },
+  {
+    aspect: "budget",
+    method: "PUT",
+    path: "/budget",
+    accepts: [principal, service(FRONTS, "budget")],
+    subrequests: 8,
+    summary:
+      "Set the budget to a number, from the one the caller saw (`was`; changed since, nothing moves): its person owner, an owner of its organization, a person in its chain or a site administrator (as POST /budget/fund, 2), or the agent that made it, lowering only. Never below what it spent and handed on, which a lower number is set to instead, stopping it. A lowering takes what people gave first, then what agents gave, newest first, each back to the budget it came from, from its queue (budget/land). The agent hears it on its Inbox, from its queue (budget/tell).",
+  },
+  {
+    aspect: "budget",
+    method: "POST",
+    path: "/budget/above",
+    accepts: [service(["auth"], "budget")],
+    subrequests: 1,
+    summary:
+      "At an agent below: the budget it spends from was raised (auth `budget`, for that budget's agent, from its queue's budget/raised). When it's the one this agent spends from, it's told so on its own Inbox (1), which wakes it.",
   },
   {
     aspect: "plan",

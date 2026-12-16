@@ -730,6 +730,65 @@ describe("an agent with nothing left of its budget", () => {
 });
 
 describe("starting", () => {
+  it("takes a goal in words, alone or with an issue, and passes them to the runner", async () => {
+    await world();
+    const words = "Make the login page load in under a second.";
+    const answer = await start({ goal: { text: words } });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+    expect(answer.body).toMatchObject({ goal: { text: words } });
+    const [job] = await jobs();
+    expect(job).toMatchObject({
+      spec: { kind: "start", goal: { text: words } },
+    });
+    // Words alone name no repository, so the runner clones none of its own accord.
+    expect(field(job, "spec", "repos")).toBeUndefined();
+    // Set again: an issue with words.
+    const set = await call(
+      AGENT,
+      await seal("person"),
+      "PUT",
+      "/session/goal",
+      {
+        goal: { repo: "mona/site", number: 8, text: "Only the mobile half." },
+        message: null,
+      },
+    );
+    expect(set).toMatchObject({
+      status: 200,
+      body: {
+        goal: { repo: "mona/site", number: 8, text: "Only the mobile half." },
+      },
+    });
+    // Keys: what an agent's list says it's on.
+    expect(Session.goalKey({ text: "  Make it\n fast " })).toBe(
+      '"Make it fast"',
+    );
+    expect(
+      Session.goalKey({
+        repo: "mona/site",
+        number: 8,
+        text: "Only the mobile half.",
+      }),
+    ).toBe("mona/site#8");
+    // Words that are empty, or past the most, aren't a goal.
+    for (const goal of [
+      { text: "  " },
+      { text: "x".repeat(Session.MAX_GOAL_TEXT + 1) },
+    ]) {
+      const refused = await call(
+        AGENT,
+        await seal("person"),
+        "PUT",
+        "/session/goal",
+        {
+          goal,
+          message: null,
+        },
+      );
+      expect(refused.status).toBe(422);
+    }
+  });
+
   it("starts on the owner's pick, records it starting, and queues the start on that runner", async () => {
     await world();
     const answer = await start();

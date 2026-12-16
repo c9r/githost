@@ -465,15 +465,21 @@ export async function listRepoComments(
   owner: string,
   name: string,
   q: PageQuery,
+  /** GitHub's `since`: only comments changed at or after it (ISO 8601). */
+  sinceAsked: string | null = null,
 ): Promise<Page<ReturnType<typeof commentShape>>> {
   const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
+  const since = sinceAsked === null ? undefined : Date.parse(sinceAsked);
+  if (since !== undefined && Number.isNaN(since))
+    throw invalid("since must be an ISO 8601 time");
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
   const page = await IssuesClient.listRepoComments(collab(deps), repo.id, {
     cursor,
     limit,
     skip,
+    since,
   });
   const s = await shaping(deps, repo, page.items.flatMap(commentIds));
   return {
