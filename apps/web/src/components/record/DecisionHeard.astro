@@ -23,6 +23,8 @@ interface Props {
   belief?: boolean;
 }
 const { repo, heard, decider, belief = false } = Astro.props;
+// Whoever answered reads "asks you"; anyone else, whom it asks.
+const askedOf = decider === undefined ? undefined : decider.toLowerCase() === Astro.locals.me?.name?.toLowerCase() ? "you" : decider;
 const anchor = (login: string) => `dh-${login.replace(/[^\w-]/g, "-")}`;
 const asked = heard.flatMap((h) => h.replies.flatMap((r) => (r.question === null ? [] : [{ h, r, question: r.question }])));
 ---
@@ -32,7 +34,7 @@ const asked = heard.flatMap((h) => h.replies.flatMap((r) => (r.question === null
     <ul class="sheet padded dh-qs">
       {asked.map(({ h, r, question }) => (
         <li class="dh-q">
-          <Who name={h.login} kind={h.kind} saidFor={Astro.locals.me?.name} size={16} /> asks{decider === undefined ? "" : ` ${decider}`}: <q>{question}</q> <a class="small" href={`#${anchor(h.login)}`}>Their reply</a>, <Time at={r.at} />
+          <Who name={h.login} kind={h.kind} saidFor={Astro.locals.me?.name} size={16} /> asks{askedOf === undefined ? "" : ` ${askedOf}`}: <q>{question}</q> <a class="small" href={`#${anchor(h.login)}`}>Their reply</a>, <Time at={r.at} />
         </li>
       ))}
     </ul>

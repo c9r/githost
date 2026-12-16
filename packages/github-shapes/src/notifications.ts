@@ -226,6 +226,7 @@ export function threadShape<R>(t: ThreadFacts, s: ThreadShaping<R>) {
                 }),
                 items: t.change.items,
               },
+              nameOf: (id) => s.people(id)?.login,
             },
             actor?.login,
           ),
@@ -675,6 +676,8 @@ export interface SummaryFacts {
   };
   /** The reader's login, when known. */
   readonly login?: string | undefined;
+  /** A login by account id, for naming who asks in a reply; absent where names aren't at hand. */
+  readonly nameOf?: ((id: number) => string | undefined) | undefined;
 }
 
 /**
@@ -776,24 +779,28 @@ const EDITED: Readonly<
  */
 export function repliesSummary(
   items: readonly ChangeFacts[],
+  nameOf?: (id: number) => string | undefined,
 ): string | undefined {
   const replies = items.filter((c) => c.kind === "replied");
   if (replies.length === 0) return undefined;
   const questions = replies.flatMap((c) =>
-    c.kind === "replied" && c.question !== null ? [c.question] : [],
+    c.kind === "replied" && c.question !== null ? [c] : [],
   );
   const first = questions[0];
   if (first === undefined)
     return replies.length === 1
       ? "1 reply"
       : String(replies.length) + " replies";
-  return (
-    (questions.length === 1
-      ? "1 asks you"
-      : String(questions.length) + " ask you") +
-    ": " +
-    first
-  );
+  // Whoever asks is named with their question, so it isn't taken for another replier's.
+  const who = nameOf?.(first.byId);
+  const asks = who === undefined ? "asks you" : who + " asks you";
+  return questions.length === 1
+    ? (who === undefined ? "1 " + asks : asks) + ": " + String(first.question)
+    : String(questions.length) +
+        " questions for you; " +
+        asks +
+        ": " +
+        String(first.question);
 }
 
 /** One change as a phrase; undefined when the reason already says it. */
@@ -907,7 +914,11 @@ function commonDir(paths: readonly string[]): string {
  */
 export function notificationSummary(s: SummaryFacts, shown?: string): string {
   const parts = [whyOf(s)];
-  const replies = repliesSummary(s.change.items);
+  const replies = repliesSummary(s.change.items, s.nameOf);
+  // A question names its asker itself: a list of everyone who replied after it would blur that.
+  const asked = s.change.items.some(
+    (c) => c.kind === "replied" && c.question !== null,
+  );
   const said = (replies === undefined ? [] : [replies])
     .concat(
       s.change.items
@@ -941,7 +952,7 @@ export function notificationSummary(s: SummaryFacts, shown?: string): string {
     people.length === 1 &&
     people[0]?.toLowerCase() === shown.toLowerCase();
   const from =
-    by.length > 0 && !onlyShown
+    by.length > 0 && !onlyShown && !asked
       ? "from " + by.join(", ") + (people.length > 2 ? " and others" : "")
       : "";
   // "3 new comments from ana, bo"; with nothing else to say, "from planner".
