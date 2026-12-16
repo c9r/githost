@@ -1,4 +1,5 @@
-// Cross-references between repositories (src/issues/issues-xref.ts): what a body names, what a
+// Cross-references (src/issues/issues-xref.ts): what a body's `#n` records here, what it names in
+// other repositories, what a
 // public write enqueues (and a private one doesn't), the resolve step's one directory batch and its
 // per-target sends, and the target's record of each source, once.
 import * as ActsSql from "../src/acts/acts-sql.ts";
@@ -143,6 +144,7 @@ describe("cross-references: out of a public repository", () => {
       );
       const out: IssuesXref.OutMessage = {
         type: "issues/xref-out",
+        by: owner.actor,
         refs: [
           { owner: "acme", name: "api", number: 7 },
           { owner: "acme", name: "missing", number: 2 },
@@ -152,7 +154,8 @@ describe("cross-references: out of a public repository", () => {
       };
       expect(payloads(access, "issues/xref-out")).toEqual([out]);
       await IssuesXref.outStep(access.context, out, T0);
-      // One directory batch for every name; this repository's own name sends nothing.
+      // One directory batch for every name; this repository's own name sends nothing, and an issue
+      // naming itself records nothing.
       expect(fake.asked).toEqual([["acme/api", "acme/missing", "acme/self"]]);
       const send: IssuesXref.SendMessage = {
         type: "issues/xref-send",
@@ -212,6 +215,77 @@ describe("cross-references: out of a public repository", () => {
         queued(access).filter((m) => m.type === "issues/xref-out"),
       ).toHaveLength(2);
     });
+  });
+});
+
+describe("cross-references: within the repository", () => {
+  it("reads #n once each, and not in a word, a URL, an entity, code or another repository's name", () => {
+    expect(
+      IssuesXref.ownRefsOf(
+        "Fixes #3, then (#4) and #3. Not a#5, https://x.test/a/b#6, &#7;, acme/api#8, #0 or `#9`.\n```\n#10\n",
+      ),
+    ).toEqual([3, 4]);
+    const many = Array.from({ length: 30 }, (_, i) => "#" + String(i + 1));
+    expect(IssuesXref.ownRefsOf(many.join(" "))).toHaveLength(20);
+  });
+
+  it("records who mentioned an issue and where, once per source, from a private repository too", async () => {
+    const fake = fakePort({ "acme/self": 1001, "acme/api": 900 });
+    const refs = await withCollab(async (plain) => {
+      const access = withPorts(plain, fake.port, "private");
+      const open = (title: string, body: string) =>
+        IssuesOps.openIssue(
+          access,
+          owner,
+          { create: { title, body }, mentions: [], teamMentions: [] },
+          T0,
+        ).number;
+      const target = open("Target", "I'm #1 myself.");
+      const source = open("Source", `Blocked by #${String(target)}, #999.`);
+      IssuesOps.commentOn(
+        access,
+        owner,
+        { number: source, body: `Still #${String(target)}`, mentions: [] },
+        T0,
+      );
+      const full = open("In full", "");
+      // Its own name in full, once resolved: the same event, crediting who wrote it, and nothing
+      // for a repository that isn't this one.
+      await IssuesXref.outStep(
+        access.context,
+        {
+          type: "issues/xref-out",
+          by: owner.actor,
+          act: ActsSql.put(access.context.sql, owner.act),
+          refs: [
+            { owner: "acme", name: "self", number: target },
+            { owner: "acme", name: "api", number: 7 },
+          ],
+          source: { number: full, title: "In full", isPull: false },
+        },
+        T0,
+      );
+      expect(payloads(access, "issues/xref-send")).toEqual([]);
+      const own = access.context.entity.name;
+      open("Own name", `See octo/${own}#1 and acme/api#7`);
+      expect(payloads(access, "issues/xref-out")).toMatchObject([
+        { refs: [{ owner: "octo", name: own, number: 1 }] },
+      ]);
+      const { context } = access;
+      return IssuesSql.selectEvents(
+        context.sql,
+        context.entity.repoId,
+        target,
+        0,
+        100,
+      )
+        .items.filter((e) => e.data.event === "cross-referenced")
+        .map((e) => [e.actor?.accountId, e.source?.title, e.source?.state]);
+    });
+    expect(refs).toEqual([
+      [OWNER, "Source", "open"],
+      [OWNER, "In full", "open"],
+    ]);
   });
 });
 
