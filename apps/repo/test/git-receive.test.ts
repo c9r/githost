@@ -3530,6 +3530,7 @@ describe("a stopped agent's push", () => {
   it("saves its work to its own ended/ branch, and that starts no workflow and no push hook", async () => {
     const r = await registered();
     const { engine } = fakeEngine((h) => stored(h));
+    const logged = vi.spyOn(console, "log");
     expect(
       await push(
         await pushClaim(stopped),
@@ -3540,6 +3541,26 @@ describe("a stopped agent's push", () => {
     ).toEqual({ report: { unpack: "ok", refs: [{ ref: SAVED, ok: true }] } });
     expect(await sql(r.repoId, (q) => RefsSql.select(q, SAVED))).toBeDefined();
     expect(await started(r.repoId)).toEqual([]);
+    // The save is audited on its own line: what, where, and under whose stop.
+    const audit = logged.mock.calls
+      .map(([line]: unknown[]) => line)
+      .filter(
+        (line): line is string =>
+          typeof line === "string" && line.includes('"stopped-save"'),
+      )
+      .map((line): unknown => JSON.parse(line));
+    logged.mockRestore();
+    expect(audit).toEqual([
+      expect.objectContaining({
+        event: "stopped-save",
+        repoId: r.repoId,
+        ref: SAVED,
+        commit: A,
+        login: "helper",
+        stoppedBy: "mona",
+        stoppedAt: 1_700_000_000_000,
+      }),
+    ]);
   });
 
   it("pushes nowhere else, proposals included; running, it does, and that starts both", async () => {
