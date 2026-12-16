@@ -861,6 +861,37 @@ describe("RepoService /code", () => {
     ]);
   });
 
+  it("answers several files' text at a ref in one engine read, and refuses a list it can't send", async () => {
+    const calls = await repository(3140, "blobs", "private", REFS, () => ({
+      ok: true,
+      value: { files: [{ path: "a.md", oid: "b".repeat(40), text: "hi" }] },
+    }));
+    const a = access(owner, serviceEngine([]));
+    const repo = { owner: "acme", name: "blobs" };
+    const read = (params: { commit: string; paths: string[] }) =>
+      codeClient.read(a, { repo, action: "blobs", params });
+    expect(
+      await read({ commit: "dev", paths: ["a.md", "a.md", "b.md"] }),
+    ).toMatchObject({
+      ok: true,
+      value: { files: [{ path: "a.md", text: "hi" }] },
+    });
+    // Each path once, at the ref's commit.
+    expect(calls.map((c) => [c.action, c.params])).toEqual([
+      ["blobs", { commit: DEV, paths: ["a.md", "b.md"] }],
+    ]);
+    for (const paths of [
+      [],
+      [""],
+      Array.from({ length: 101 }, (_, i) => String(i)),
+    ])
+      expect(await read({ commit: "dev", paths })).toMatchObject({
+        ok: false,
+        status: 400,
+      });
+    expect(calls).toHaveLength(1);
+  });
+
   it("reads HEAD as the default branch wherever a ref is taken, as git and GitHub do", async () => {
     const calls = await repository(3131, "head", "public", REFS, () => ({
       ok: true,

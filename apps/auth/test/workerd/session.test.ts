@@ -683,20 +683,22 @@ describe("starting", () => {
     expect(admin.body).toMatchObject({ startedBy: ACCOUNTS.admin });
   });
 
-  it("is undone when the runner refuses or its queue is down: it ends, and nothing stays live", async () => {
+  it("is undone when the runner refuses or its queue is down: no session is left, and the next start goes", async () => {
     await world();
     await nextEnqueue({ refuse: "busy" });
     const refused = await start();
     expect(refused.status).toBe(409);
     expect(field(refused.body, "type")).toBe("busy");
-    expect(await newest()).toMatchObject({ state: "ended" });
-    expect(text(await newest(), "endedWhy")).toContain("busy");
+    const none = async (): Promise<unknown> =>
+      field(
+        (await call(AGENT, await seal("person"), "GET", "/session/list", null))
+          .body,
+        "sessions",
+      );
+    expect(await none()).toEqual([]);
     await nextEnqueue("down");
     expect((await start()).status).toBe(503);
-    expect(await newest()).toMatchObject({
-      state: "ended",
-      endedWhy: "refused by the runner: unavailable",
-    });
+    expect(await none()).toEqual([]);
     await nextEnqueue({ refuse: "wrong-owner" });
     expect((await start()).status).toBe(422);
     // Nothing live: the next start goes.

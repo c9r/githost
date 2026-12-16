@@ -432,6 +432,11 @@ type ClaimsCredential =
       readonly kind: "token";
       readonly id: string;
       readonly expiresAt: number | null;
+      /**
+       * True when its own person made it in a session they signed in to (auth's madeBy and madeWith): a
+       * credential a person chose to make, which an agent can't. Absent otherwise. Repo's keys take it.
+       */
+      readonly madeSignedIn?: true;
     }
   /** An agent's session token, its runner's (`session` names the session). */
   | { readonly kind: "session" }
@@ -813,6 +818,18 @@ function lifetimeOf(kind: (ClaimsSub | Claims)["kind"]): number {
   return keysOf(kind).lifetime;
 }
 
+/**
+ * The longest any seal `iss` signs with its `ring` may live, ms: how long after it stops signing with
+ * a key its seals can still be presented (a key rotation's wait before the old public key goes).
+ */
+function longestLifetime(iss: IssuerName, ring: ClaimsRing): number {
+  let longest = 0;
+  for (const row of Object.values(KIND_KEYS))
+    if (row.ring === ring && row.iss.includes(iss))
+      longest = Math.max(longest, row.lifetime);
+  return longest;
+}
+
 function isIssuerName(value: unknown): value is IssuerName {
   return ISSUER_NAMES.some((name) => name === value);
 }
@@ -1005,10 +1022,16 @@ function parseCredential(value: unknown): ClaimsCredential | undefined {
         ? { kind: "connector", app: value.app }
         : undefined;
     case "token":
-      return hasOnly(value, ["kind", "id", "expiresAt"]) &&
+      return hasOnly(value, ["kind", "id", "expiresAt", "madeSignedIn"]) &&
         isName(value.id) &&
-        (value.expiresAt === null || isId(value.expiresAt))
-        ? { kind: "token", id: value.id, expiresAt: value.expiresAt }
+        (value.expiresAt === null || isId(value.expiresAt)) &&
+        (value.madeSignedIn === undefined || value.madeSignedIn === true)
+        ? {
+            kind: "token",
+            id: value.id,
+            expiresAt: value.expiresAt,
+            ...(value.madeSignedIn === true ? { madeSignedIn: true } : {}),
+          }
         : undefined;
     default:
       return undefined;
@@ -1904,6 +1927,7 @@ export type {
   PacksPurpose,
 };
 export {
+  longestLifetime,
   CLAIMS_KID,
   CLAIMS_MS,
   CLAIMS_PURPOSE,
