@@ -230,7 +230,8 @@ async function main(system: System): Promise<void> {
   });
 
   await check("a token's refs hold, its owner unlimited", async () => {
-    const r = await send("POST", "/user/tokens", pia.token, {
+    // Signed in: a token can't make another.
+    const r = await send("POST", "/user/tokens", pia.session, {
       name: "one branch",
       permissions: { contents: "write", metadata: "read" },
       repositories: [repo],
