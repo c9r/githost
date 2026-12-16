@@ -33,6 +33,7 @@ import * as RepoClient from "@githost/repo/repo-client";
 import * as TenantClient from "@githost/repo/tenant";
 import * as Agents from "../agents/agents.ts";
 import * as BudgetOps from "../budget/budget-ops.ts";
+import * as BudgetMoneyOps from "../budget/budget-money-ops.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
 import * as CredentialSql from "../credential/credential-sql.ts";
 import type * as Credential from "../credential/credential.ts";
@@ -366,6 +367,7 @@ async function retire(
         now,
       );
       bumped = AgentsOps.bumpGrantVersion(context, now);
+      BudgetMoneyOps.close(context, by?.id ?? null, now);
       TreeSql.markListed(context.sql, now);
     }
     TreeSql.startRetire(context.sql);
@@ -385,7 +387,7 @@ async function rechain(
   access: Account.ContextAccess,
   body: Agents.RechainBody,
   now: number,
-): Promise<void> {
+): void {
   const { context } = access;
   const from = actingFor(access, "tree");
   const tree = AgentsSql.selectTree(context.sql, context.entity.accountId);
@@ -405,6 +407,14 @@ async function rechain(
       creatorId: body.to,
       chain: body.chain,
     });
+    if (from === body.to)
+      BudgetMoneyOps.followChain(context, body.to, body.chain, now);
+    else
+      BudgetMoneyOps.moveTo(
+        context,
+        { creatorId: body.to, retired: move === undefined, limited },
+        now,
+      );
     // Its home's copy of the chain follows (queued: the move answers without waiting on it).
     StreamOps.record(
       context,
@@ -610,12 +620,12 @@ function addChild(
 /** Record a child here (a creator's own act, or POST /tree/children), in one transaction. */
 function recordChild(
   context: Account.Context,
-  { childId, moved }: Agents.ChildBody,
+  childId: number,
   now: number,
 ): void {
   context.storage.transactionSync(() => {
-    // Once: a saga's repeat finds it recorded, and its share already its own.
-    if (TreeSql.insertChild(context.sql, childId, now) && moved !== undefined)
+        childId,
+    TreeSql.insertChild(context.sql, childId, now);
     followChild(context, childId, now);
   });
 }
@@ -646,7 +656,7 @@ function parseChild(body: unknown): Agents.ChildBody {
   const isCount = (v: unknown): v is number =>
     typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
-  const { childId, tokenId, moved, grantVersion, arrived } = body;
+  const { childId, tokenId, grantVersion, arrived } = body;
   if (!isId(childId)) throw invalid("childId: an account id");
   if (tokenId !== null && typeof tokenId !== "string")
     throw invalid("tokenId: the token that made it, or null");
@@ -661,11 +671,17 @@ function parseChild(body: unknown): Agents.ChildBody {
     !isCount(moved.allotted)
   )
     throw invalid("moved: {from: an account id, allotted: micro-dollars}");
+  if (moved.back !== undefined && !isCount(moved.back))
+    throw invalid("moved.back: micro-dollars, or absent");
   return {
     childId,
     tokenId,
     grantVersion,
-    moved: { from: moved.from, allotted: moved.allotted },
+    moved: {
+      from: moved.from,
+      allotted: moved.allotted,
+      back: moved.back ?? 0,
+    },
   };
 }
 
@@ -692,17 +708,17 @@ function parseMaking(body: unknown): Agents.MakingBody {
  * grant hasn't ended, the child's lies within it, the chain has room, and the budget comes out of
  * its headroom, so two creations at once can't spend the same dollar. The child is recorded here,
  * and again once it's constructed (POST /tree/children), for a revoke that ran in between and found
- * no account. A creation tried again finds it recorded: judged again, and allotted nothing more.
+ * no account. A creation tried again finds it recorded: judged again, and given nothing more.
  */
-function startMaking(
+async function startMaking(
   access: Account.ContextAccess,
   body: Agents.MakingBody,
   now: number,
-): Agents.Making {
+): Promise<Agents.Making> {
   requireTreeService(access);
   const { context } = access;
   const { sql, entity } = context;
-  return context.storage.transactionSync(() => {
+  const { making, added } = context.storage.transactionSync(() => {
     const tree = AgentsSql.selectTree(sql, entity.accountId);
     const held = AgentsSql.selectGrant(sql, entity.accountId);
     // Unreadable is refused, never read as "no grant", which bounds nothing.
@@ -724,16 +740,24 @@ function startMaking(
           String(chain.length) +
           ")",
       );
-    else {
-      const given =
-        null;
-      if (given !== body.budget)
-        throw invalid(
-          "budget: this agent is already being made with another budget; give the same one to finish it",
-        );
-    }
-    return { chain, grantVersion: held.version };
+    return {
+      making: { chain, grantVersion: held.version, grant, chosen },
+      added: TreeSql.insertChild(sql, body.childId, now),
+    };
   });
+  try {
+    const budgetId = await BudgetMoneyOps.shareMaking(
+      access,
+      body.childId,
+      { amount: body.budget, again: !added },
+      now,
+    );
+    return { ...making, budgetId };
+  } catch (error) {
+    // Refused, nothing was given: the child this recorded isn't being made.
+    if (added && isFinal(error)) TreeSql.deleteChild(sql, body.childId);
+    throw error;
+  }
 }
 
 /** DELETE /tree/making/:id: the child wasn't made: its record goes, and its budget comes back. */
@@ -746,6 +770,7 @@ function cancelMaking(
   const { context } = access;
   return context.storage.transactionSync(() => {
     if (!TreeSql.deleteChild(context.sql, childId)) return false;
+    BudgetMoneyOps.unshareMaking(context, childId, now);
     return true;
   });
 }
@@ -893,14 +918,8 @@ async function moveChild(
     };
     await AgentsClient.addChild(
       creator,
-      { accountId: tree.creatorId },
-      {
-        childId,
-        tokenId: null,
-        moved: {
-          from: context.entity.accountId,
-        },
-      },
+      { accountId: toId },
+      { childId, tokenId: null },
     );
     await AgentsClient.rechainAgent(
       {
@@ -1002,12 +1021,6 @@ async function retirePage(
   if (state.retirePhase === "children") {
     const tree = AgentsSql.selectTree(sql, entity.accountId);
     if (tree === undefined) return false;
-    // Its budget first: what its children take up with them is the creator's once it's back there.
-    try {
-    } catch (error) {
-      console.error("tree/step: giving the budget back", error);
-      if (!isFinal(error)) return true;
-    }
     const children = TreeSql.pageChildren(sql, state.retireAfter, MOVE_PAGE);
     const done = await Promise.all(
       children.map((id) => moveChild(context, tree, id, rid)),
