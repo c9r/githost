@@ -35,6 +35,7 @@ import {
   GIT_PERIOD_S,
 } from "@githost/lib/shed";
 import { isSeal } from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
 import type { Fetcher } from "@cloudflare/workers-types";
 
 /** RepoService calls per request at most: the first, then grant-pending's waits and grant-stale's one retry. */
@@ -127,6 +128,26 @@ export function challenge(message = "authentication required"): Response {
 
 function text(status: number, body: string): Response {
   return new Response(`${body}\n`, { status, headers: NO_CACHE });
+}
+
+/** Seconds git is told to wait on a 503 that names none. */
+const UNAVAILABLE_RETRY_S = 5;
+
+/**
+ * What git answers for an error a call threw: a 503 (a seal a Worker can't open while a deploy
+ * changes over, at auth or repo) stays a 503 with Retry-After, so the client can try again once
+ * it's over; anything else is a 500.
+ */
+export function failedResponse(e: unknown): Response {
+  if (e instanceof HttpError && e.status === 503)
+    return new Response(`${e.message}\n`, {
+      status: 503,
+      headers: {
+        "retry-after": String(e.retryAfter ?? UNAVAILABLE_RETRY_S),
+        ...NO_CACHE,
+      },
+    });
+  return text(500, "internal error");
 }
 
 /**

@@ -4,14 +4,19 @@
 // that runs in one (program projects/runner/notebooks/hosted.md): nobody registers it, and it speaks
 // the same protocol, signed for by the engine Worker.
 
+import * as Caps from "../caps/caps.ts";
+
 /** What a runner is: a computer someone registered, or the container githost runs an agent in. */
 const RUNNER_KINDS = ["local", "container"] as const;
 type RunnerKind = (typeof RUNNER_KINDS)[number];
 
 /** A runner's name, at most, in characters. */
 const MAX_RUNNER_NAME = 100;
-/** Most runners one account registers. */
-const MAX_RUNNERS = 100;
+/**
+ * Most runners any account can register, at the highest an administrator raises its cap to (its own
+ * is CapsOps.capOf "runners"): what the lists hold.
+ */
+const MAX_RUNNERS = Caps.CEILINGS.runners;
 /** Accounts on one computer's list, besides whoever registered it. */
 const MAX_ALLOWED = 100;
 /** Most sessions a runner runs at once. */
@@ -20,6 +25,8 @@ const MAX_CAPACITY = 64;
 const DEFAULT_CAPACITY = 4;
 /** What a container's runner is called, where a session says where it runs. */
 const CONTAINER_NAME = "githost container";
+/** What a start names to run in githost's own container rather than on a computer. */
+const CONTAINER_RUNNER = "githost";
 /** A runner is online when it called within this long. */
 const ONLINE_MS = 3 * 60_000;
 
@@ -235,6 +242,15 @@ type RunnerPick =
     }
   | { readonly picked: false; readonly why: "none" | "full" | "offline" }
   | {
+      /** `githost` asked for, and its container can't be had: containers off, or no Claude key. */
+      readonly picked: false;
+      readonly why: "no-container";
+      readonly because: "off" | "no-key";
+      /** The owner's login, who can add a key. */
+      readonly owner: string;
+      readonly ownerType: "User" | "Organization";
+    }
+  | {
       readonly picked: false;
       readonly why: "not-allowed";
       /** The computer's name, and the login of the person whose it is; null for an organization's. */
@@ -310,6 +326,7 @@ export {
   MAX_ALLOWED,
   mayStartOn,
   CONTAINER_NAME,
+  CONTAINER_RUNNER,
   DEFAULT_CAPACITY,
   MAX_CAPACITY,
   MAX_RUNNER_NAME,

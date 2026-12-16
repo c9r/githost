@@ -34,7 +34,7 @@ const { short, folders, base, values } = Astro.props;
     </div>
   )}
   <Button type="submit" variant="primary">Start project</Button>
-  <p class="small muted start-hint" id="start-hint">A folder named for it, with a <code>STATUS.md</code> that says it's just started, in one commit by you on {base}.</p>
+  <p class="small muted start-hint" id="start-hint">A folder named for it, with a <code>STATUS.md</code> that says it's just started, in one commit by you on {base}; where {base} takes changes only by pull request, on a branch of its own, with the pull request opened for you.</p>
 </form>
 <style>
   .start-form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); text-align: start; }

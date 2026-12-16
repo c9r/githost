@@ -83,7 +83,9 @@ function runnerWorld(): FakeWorld {
           ? { status: 200, body: { token: "t", expiresAt: 1000 } }
           : s.path.startsWith("/transcripts/")
             ? { status: 200, body: { bytes: 1, final: false } }
-            : undefined,
+            : s.path === "/session/ends"
+              ? { status: 200, body: {} }
+              : undefined,
     runnerQueue: (s) =>
       s.path === "/"
         ? {
@@ -94,8 +96,9 @@ function runnerWorld(): FakeWorld {
                 ownerId: 9,
                 ownerType: "User",
                 name: "box",
-                kind: "local",
-                capacity: 4,
+                kind: "container",
+                agentId: 7,
+                capacity: 1,
               },
               sessions: [],
               folders: [],
@@ -131,7 +134,7 @@ const RUNNER_CALLS: readonly (readonly [
   unknown,
   boolean,
 ])[] = [
-  ["GET", "/api/runner", "/api/runner", undefined, false],
+  ["GET", "/api/runner", "/api/runner", undefined, true],
   // Its worst waits on a channel the fakes don't answer: the bound counts its retries.
   [
     "POST",
@@ -1865,6 +1868,35 @@ const CASES: readonly Case[] = [
       return w;
     },
   })),
+  ...(
+    [
+      ["GET", "", undefined],
+      ["PUT", "", { value: "made-up", where: { hosts: ["api.example.com"] } }],
+      ["DELETE", "", undefined],
+      ["PUT", "/agents/deployer", { until: null }],
+      ["DELETE", "/agents/deployer", undefined],
+    ] as const
+  ).map(([method, below, body]): Case => ({
+    method,
+    route:
+      "/api/repos/:owner/:repo/keys/:name" +
+      (below === "" ? "" : "/agents/:login"),
+    name: "a signed-in caller's key, by name: " + method + below,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        method,
+        "/api/repos/acceptance/pin/keys/SITE_TOKEN" + below,
+        {
+          auth: "Bearer " + w.accounts.person.token,
+          ...(body === undefined ? {} : { body }),
+        },
+      );
+      return w;
+    },
+  })),
   ...[
     "/api/repos/acceptance/pin/projects",
     "/api/repos/acceptance/pin/projects?path=",
@@ -2349,6 +2381,33 @@ const CASES: readonly Case[] = [
       const w = fakeWorld();
       await call(w, "GET", "/api/admin/accounts/mona%2Fscout", {
         auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "GET",
+    route: "/api/v3/admin/accounts/:login/caps",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/v3/admin/accounts/mona/caps", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/v3/admin/accounts/:login/caps",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "PUT", "/api/v3/admin/accounts/mona/caps", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { agents: 2_000, reason: "runs a program" },
       });
       return w;
     },
@@ -2983,7 +3042,10 @@ const CASES: readonly Case[] = [
               ? undefined
               : method === "DELETE"
                 ? { status: 204, body: null }
-                : { status: 200, body: { key: { addedBy: 101, addedAt: 0 } } },
+                : {
+                    status: 200,
+                    body: { key: { kind: "key", addedBy: 101, addedAt: 0 } },
+                  },
         });
         await call(w, method, path, {
           auth: "Bearer " + w.accounts.person.token,
@@ -2993,22 +3055,22 @@ const CASES: readonly Case[] = [
       },
     })),
   ),
-  {
+  ...["/api/runner/claude", "/api/runner/ended"].map((path): Case => ({
     method: "POST",
-    route: "/api/runner/claude",
+    route: path,
     name: "a container's claim that doesn't verify",
     exact: true,
     async run() {
       const w = fakeWorld({
         account: () => ({ status: 401, body: { message: "no" } }),
       });
-      await call(w, "POST", "/api/runner/claude", {
+      await call(w, "POST", path, {
         auth: "Bearer v2.forged.signature",
         headers: { "x-githost-owner": "9" },
       });
       return w;
     },
-  },
+  })),
   ...RUNNER_CALLS.map(([method, route, path, body, exact]): Case => ({
     method,
     route,
@@ -3485,6 +3547,8 @@ describe("each route's subrequest bound", () => {
         3 + RecordRest.BOUNDS.changeColumns,
       "/api/repos/:owner/:repo/board/columns/:value":
         3 + RecordRest.BOUNDS.changeColumns,
+      "/api/repos/:owner/:repo/keys/:name": 3 + 2,
+      "/api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
     });
     const P = "/api/v3/repos/:owner/:repo";
     expect(
@@ -3920,6 +3984,11 @@ describe("each route's subrequest bound", () => {
         3 + RecordRest.BOUNDS.changeColumns,
       "DELETE /api/repos/:owner/:repo/board/columns/:value":
         3 + RecordRest.BOUNDS.changeColumns,
+      "GET /api/repos/:owner/:repo/keys/:name": 3 + 2,
+      "PUT /api/repos/:owner/:repo/keys/:name": 3 + 2,
+      "DELETE /api/repos/:owner/:repo/keys/:name": 3 + 2,
+      "PUT /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
+      "DELETE /api/repos/:owner/:repo/keys/:name/agents/:login": 3 + 3,
       "POST /api/repos/:owner/:repo/conversations":
         3 + RecordRest.BOUNDS.openConversations,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/caches/lookup": 1,
@@ -3937,12 +4006,13 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/ci/dispatches/:id/jobs/:n/concurrency": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq": 1,
-      "GET /api/runner": 3,
+      "GET /api/runner": 4,
       "POST /api/runner/claude": 2,
       "POST /api/runner/jobs/take": 7,
       "POST /api/runner/jobs/:id/ack": 2,
       "POST /api/runner/sessions/:id/state": 2,
       "POST /api/runner/report": 2,
+      "POST /api/runner/ended": 2,
       "GET /api/runner/keys": 10,
       "POST /api/runner/keys/use": 1,
       "POST /api/runner/sessions/:id/token": 3,

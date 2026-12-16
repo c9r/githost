@@ -6,6 +6,7 @@ import type { AnyFixture, Sent } from "./client-replay.ts";
 import { ACCOUNT_FIXTURES as AccountF } from "../fixtures/account.ts";
 import { CREDENTIAL_FIXTURES as CredentialF } from "../fixtures/credential.ts";
 import { RATELIMIT_FIXTURES as RatelimitF } from "../fixtures/ratelimit.ts";
+import { CAPS_FIXTURES as CapsF } from "../fixtures/caps.ts";
 import { SERVICE_FIXTURES as ServiceF } from "../fixtures/service.ts";
 import { AGENTS_FIXTURES as AgentsF } from "../fixtures/agents.ts";
 import { RUNNER_FIXTURES as RunnerF } from "../fixtures/runner.ts";
@@ -799,6 +800,10 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
     f: SessionF.listed,
     call: (sent) => CALLS["PUT /session/listed"](SessionF.listed, sent),
   },
+  ends: {
+    f: SessionF.ends,
+    call: (sent) => CALLS["GET /session/ends"](SessionF.ends, sent),
+  },
   sessionToken: {
     f: SessionF.sessionToken,
     call: (sent) => CALLS["GET /session/token"](SessionF.sessionToken, sent),
@@ -871,10 +876,40 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
   },
 };
 
+const CAPS_CASES: Readonly<Record<keyof typeof CapsF, Case>> = {
+  anAdministratorReadsAPersonSCaps: {
+    f: CapsF.anAdministratorReadsAPersonSCaps,
+    call: (sent) =>
+      CALLS["GET /caps"](CapsF.anAdministratorReadsAPersonSCaps, sent),
+  },
+  aPersonReadsTheirOwnCaps: {
+    f: CapsF.aPersonReadsTheirOwnCaps,
+    call: (sent) => CALLS["GET /caps"](CapsF.aPersonReadsTheirOwnCaps, sent),
+  },
+  aStrangerCanTReadThem: {
+    f: CapsF.aStrangerCanTReadThem,
+    call: (sent) => CALLS["GET /caps"](CapsF.aStrangerCanTReadThem, sent),
+  },
+  anAdministratorSTokenCanTRaiseOne: {
+    f: CapsF.anAdministratorSTokenCanTRaiseOne,
+    call: (sent) =>
+      CALLS["PUT /caps"](CapsF.anAdministratorSTokenCanTRaiseOne, sent),
+  },
+  aPersonCanTRaiseTheirOwn: {
+    f: CapsF.aPersonCanTRaiseTheirOwn,
+    call: (sent) => CALLS["PUT /caps"](CapsF.aPersonCanTRaiseTheirOwn, sent),
+  },
+  anAgentHasNoCapsOfItsOwn: {
+    f: CapsF.anAgentHasNoCapsOfItsOwn,
+    call: (sent) => CALLS["PUT /caps"](CapsF.anAgentHasNoCapsOfItsOwn, sent),
+  },
+};
+
 const CASES: readonly Case[] = [
   ...Object.values(ACCOUNT_CASES),
   ...Object.values(CREDENTIAL_CASES),
   ...Object.values(RATELIMIT_CASES),
+  ...Object.values(CAPS_CASES),
   ...Object.values(SERVICE_CASES),
   ...Object.values(AGENTS_CASES),
   ...Object.values(RUNNER_CASES),

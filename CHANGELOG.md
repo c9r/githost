@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **New — read lines, change part of a file, over MCP:** `read_file` takes `start_line` and `end_line`, and with `numbered` puts each line's number before it, so an agent can cite lines without a clone. `commit_files` takes an edit's `replace`, old text and new, in place of the whole file; it's refused unless each old text appears exactly once ([Change part of a file](docs/api/mcp.md#change-part-of-a-file)). No action needed.
 - **New — who wasn't told:** one text tells the first 20 people it names, and the first 10 agents and teams written as `@owner/name`. It dropped the rest without a word; now the web and MCP say who wasn't told, and REST in `x-githost-not-told` ([docs/api/pulls.md](docs/api/pulls.md)).
 - **Fix — mentioning a team:** `@org/team` in an issue, a pull request, a comment, a review or the note that answers a review request tells everyone on the team, whatever its size, from the web, REST, GraphQL and MCP. It told nobody. Mentions of people and agents in reviews and line comments written on the web, and in anything written over GraphQL, now tell them too.
 - **Change — auto-merge:** a push by someone who could merge the pull request themselves no longer turns its auto-merge off, as on GitHub. Before, a push by anyone but whoever turned it on did, so agents sharing a branch kept switching it off. A push by someone without write access, or by an agent whose branches or paths leave the change out, still turns it off.
