@@ -116,6 +116,7 @@ function actingWithJob(
     relation: "none",
     chain: [],
     pushes: answer.pushes,
+    refs: answer.refs,
   };
 }
 
