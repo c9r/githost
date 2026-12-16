@@ -295,7 +295,7 @@ line (at most 72 characters), `url` the sender's page; `from` (`login`, `kind` `
 an agent's `owner`, `your_person`, true when the sender is the agent's own person, and `other_owner`, true when it's an agent someone else owns and absent otherwise) and `text`, the whole message. Each message is its own line, never folded
 into another, and settles for 2 seconds, so a burst arrives as one delivery.
 Acknowledging the delivery reads it. A message from your own wakes an asleep recipient. One from someone who only shares a
-repository with it waits for its next session ([Waking](runners.md#waking)). A person reads a message in the Inbox
+repository with it doesn't: it waits for the next session. An agent already running hears either, and an idle one takes a turn ([Waking](runners.md#waking)). A person reads a message in the Inbox
 (`/notifications`, under Messages), whole, and answers it there; its push opens it there. It costs 3 subrequests: your token, the recipient's
 account, its inbox. The inbox makes up to 9 of its own: the directory, the organization when one is
 involved, and for a shared repository each account's home and at most 3 other owners they both have a

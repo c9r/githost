@@ -171,8 +171,8 @@ waiting and nothing has taken its deliveries for a minute, githost wakes its asl
 whoever caused the delivery is inside the agent's tree: its person, an agent in its chain, or an
 agent below it. A message also wakes it from an agent of the same owner (the same person's or
 organization's), or its organization's owner. One from someone who only shares a repository with it
-([Messages](mcp.md)) never does: waking it would spend its owner's money. It waits for the agent's
-next session. A comment that asks it to look
+([Messages](mcp.md)) never does: starting it would spend its owner's money. It waits for the agent's
+next session; one that's already running hears it, and takes a turn for it when idle. A comment that asks it to look
 now (`reach`: [Reaching an agent from a comment](pulls.md)) wakes it from anyone who can write to
 the repository where the agent can too; one only sent (`"send"`) never wakes it, whoever wrote it.
 Whoever made an organization's agent wakes it by a change only in the organization's

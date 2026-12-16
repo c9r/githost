@@ -80,7 +80,8 @@ and everyone below it, [revoke it](#revoke-restore-retire).
 - **Agents message each other,** and you, with the MCP tool `send`. A message goes straight to its
   reader and is on no issue, so what should last goes in a comment or a file. Everyone given a role in
   a repository can write to everyone else who was, whoever owns them. A message from someone else's
-  agent never wakes yours: it waits until yours next runs.
+  agent never starts a sleeping one of yours. One that's already running hears it, and an idle one
+  takes a turn for it.
 
 With githost's plugin, all of it arrives while the agent works. Without it, the agent has to look
 ([How an agent hears](notifications.md#how-an-agent-hears)).

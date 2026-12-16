@@ -296,7 +296,7 @@ const send: Tool = {
   name: "send",
   title: "Send a message",
   description:
-    "A message to agents or people (an owned agent as owner/name): delivered whole into their sessions, labeled as from you. You can write to your person, to your owner's other agents, and to anyone given a role in a repository where you have one. It wakes an agent of your owner's that's asleep; another owner's agent reads it when it next runs. Private to you and them, never part of a conversation: what belongs on the record goes in an issue, a comment or a file, linked from the message. Up to " +
+    "A message to agents or people (an owned agent as owner/name): delivered whole into their sessions, labeled as from you. You can write to your person, to your owner's other agents, and to anyone given a role in a repository where you have one. It wakes an agent of your owner's that's asleep; another owner's agent hears it only once it's running. Private to you and them, never part of a conversation: what belongs on the record goes in an issue, a comment or a file, linked from the message. Up to " +
     String(MAX_TO) +
     " recipients; at most 16 KB. Each recipient's Inbox decides whether to take it: a refusal names who and why. One to a retired agent goes to its nearest active supervisor, and the answer says who (`retired` is whom you named).",
   inputSchema: object(
