@@ -745,14 +745,17 @@ fn a_long_checkout_is_heard() {
     let repos = root.join("repos");
     let fake = Fake::start(&repos);
     fake.state.lock().unwrap().slow_git = Duration::from_secs(5);
-    let sha = commit(&repos, "acme/big", &[(".github/workflows/b.yml", "on: push\njobs: {j: {runs-on: ubuntu-latest, steps: [{run: 'echo \"::notice::once\"'}, {uses: actions/checkout@v4}]}}\n")]);
+    let sha = commit(&repos, "acme/big", &[(".github/workflows/b.yml", "on: push\njobs: {short: {timeout-minutes: 0.02, runs-on: ubuntu-latest, steps: [{uses: actions/checkout@v4}]}, j: {runs-on: ubuntu-latest, steps: [{run: 'echo \"::notice::once\"'}, {uses: actions/checkout@v4}]}}\n")]);
     push(&fake, &shared(&fake, &root.join("data")), "acme/big", &sha, json!({}));
     assert_eq!(fake.conclusion("j"), "success", "{}", fake.log("j"));
     let s = fake.state.lock().unwrap();
     let during = s.statuses.iter().filter(|(_, st)| st.steps.get(1).is_some_and(|s| s.status == "in_progress")).count();
     assert!(during >= 3, "heard {during} times during a checkout of 5 s");
     assert_eq!(s.statuses.iter().map(|(_, st)| st.annotations.len()).sum::<usize>(), 1);
-    assert_eq!(s.statuses.last().unwrap().1.status, "completed");
+    // Past the time a job has, nothing speaks for it.
+    let short = *s.job_ids.iter().find(|(_, k)| *k == "short").unwrap().0;
+    let said = s.statuses.iter().filter(|(id, st)| *id == short && st.steps[0].status == "in_progress").count();
+    assert_eq!(said, 1);
     drop(s);
     std::fs::remove_dir_all(&root).ok();
 }
