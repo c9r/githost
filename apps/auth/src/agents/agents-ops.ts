@@ -297,7 +297,7 @@ const grantChanged = (message: string): HttpError =>
  * PUT /grant: an agent's owner sets its grant, wider or narrower. Its person owner, or an owner of
  * its organization (its Tenant says, 1), on a full credential or the token that manages the
  * organization's agents: then the grant it has and the one it's given both fit inside the token, so
- * neither is null. Never the agent itself, a session's token or a connector. When an agent made it,
+ * neither is null. On any token, an end the agent has stays or comes sooner. Never the agent itself, a session's token or a connector. When an agent made it,
  * the grant fits inside that agent's (1). `version` is the one the caller read, 409 once it's
  * changed, so nobody's change is lost under another's. The agent is recorded under the caller's token
  * (their Account, 1) before its grant changes: what a token leaves behind is there to find.
@@ -356,6 +356,8 @@ async function setGrant(
           "): read it again",
       );
     if (within !== undefined) requireInReach(context, within);
+    if (principal.credential.kind === "token")
+      requireEndKept(held.grant, body.grant);
     requireWithinCreator(context, creator, body.grant);
     return held;
   };
@@ -367,6 +369,25 @@ async function setGrant(
   // Judged again after that call, and nothing is awaited from here to the write.
   const current = judge();
   return await writeGrant(access, current.version, body.grant, now);
+}
+
+/** An end set on an agent is put off or lifted by a person signed in, never on a token: 403. */
+function requireEndKept(
+  held: Agents.Grant | null,
+  next: Agents.Grant | null,
+): void {
+  const end = held?.expiresAt ?? null;
+  if (end === null) return;
+  const asked = next?.expiresAt ?? null;
+  if (asked === null || asked > end)
+    throw new HttpError({
+      status: 403,
+      type: "end-kept",
+      message:
+        "This agent ends on " +
+        new Date(end).toISOString() +
+        ", and a token can't put that off: its owner does, signed in",
+    });
 }
 
 /** A grant a token gives fits inside it, whenever either ends: 422 otherwise, naming the excess. */

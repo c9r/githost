@@ -568,6 +568,36 @@ describe("a token with an end", () => {
     ).toBeNull();
   });
 
+  it("puts off no end an agent has: only a person signed in does", async () => {
+    const end = Date.now() + 10 * DAY;
+    const session = await signedIn("person");
+    const { id } = await makeAgent(session, "brief", {
+      ...GRANT,
+      expiresAt: end,
+    });
+    const set = async (seal: string, expiresAt: number | null) => {
+      const now = await call(id, session, "GET", "/grant");
+      return await call(id, seal, "PUT", "/grant", {
+        grant: { ...GRANT, expiresAt },
+        version: field(now.body, "version"),
+      });
+    };
+    const { token } = await fullToken();
+    for (const seal of [
+      (await makeToken("person")).seal,
+      await sealFor(ACCOUNTS.person, token),
+    ]) {
+      for (const later of [null, end + 1])
+        expect(await set(seal, later)).toMatchObject({
+          status: 403,
+          body: { type: "end-kept" },
+        });
+      expect((await set(seal, end - DAY)).status).toBe(200);
+      expect((await set(session, end)).status).toBe(200);
+    }
+    expect((await set(session, null)).status).toBe(200);
+  });
+
   it("opens no web session that outlasts it", async () => {
     const at = Date.now() + 60_000;
     const made = await call(
