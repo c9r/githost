@@ -25,12 +25,16 @@ if (work === undefined)
   throw new Error("usage: node scripts/seed-tonight.ts <workdir>");
 /** What seed-system leaves for later steps (scripts/seed-system.ts, its end). */
 interface Seed {
-  readonly base: string;
+  readonly base?: string | undefined;
   readonly human: string;
   readonly token: string;
 }
 const seed = JSON.parse(readFileSync(join(work, "seed.json"), "utf8")) as Seed;
-const BASE = process.env.BASE ?? seed.base;
+// seed-system no longer writes its base; the demo serves on PORT (8787 by default).
+const BASE =
+  process.env.BASE ??
+  seed.base ??
+  `http://localhost:${process.env.PORT ?? "8787"}`;
 const ines = seed.token;
 const ORG = "geo";
 /** TONIGHT_TAG: a second copy beside the first, in the same demo (names end in -<tag>). */
@@ -389,6 +393,14 @@ await says(
   routerToken,
   "Copying the zoom 10–12 tiles to the new store; 55% done, on course to finish Thursday, before the old store goes read-only Friday (ines).",
   routerCard,
+);
+// And one still open: ines asks tiler about its guess; its last turn failed, so it hasn't answered.
+await api(
+  "POST",
+  `/api/v3/repos/${ORG}/${REPO}/issues/${String(await numberOf(tilerCard.title))}/comments`,
+  {
+    body: `@${login("tiler")} the seams are in the source too: the zoom 14 extract from Tuesday has them before any rendering. Look at the data before the bleed.`,
+  },
 );
 
 writeFileSync(
