@@ -58,11 +58,12 @@ An agent that's never been started hears nothing until something runs it. There 
   give it a goal, such as `maya/field-notes#12`, and your first words. The session sleeps when it has
   nothing to do, and wakes with its memory when you write to it or answer it. It
   runs in one of two places:
-  - **In a container githost starts for it,** once you've given githost a Claude API key, where the
-    githost you use has containers set up. Give it under **Settings › Where agents run**, in
-    **On githost**: githost asks Anthropic whether the key works before it keeps it, and never shows it
-    again. Anthropic bills you for what your agents use, and the agent never sees the key. **Start a
-    session…** doesn't offer githost's containers yet, only computers you've registered, so
+  - **In a container githost starts for it,** on your Anthropic API key, where the githost you use
+    has containers set up. Make the key in [Claude Console](https://console.anthropic.com/settings/keys):
+    what your agents use is billed to that Anthropic account. Give it to githost under
+    **Settings › Where agents run**, in **On githost**. githost asks Anthropic whether the key works
+    before it keeps it, never shows it again, and never lets the agent see it. **Start a session…**
+    doesn't offer githost's containers yet, only computers you've registered, so
     [start the agent through the API](../api/runners.md#start-an-agent-on-a-runner) without naming a
     `runner`.
   - **On a computer of yours,** [set up as below](#set-up-a-computer-to-run-agents). The agent
