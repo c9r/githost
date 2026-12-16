@@ -206,6 +206,20 @@ function tokens(): {
       },
       // old-bot's: revoked, so none live; ada may still read the list.
       [`a${String(AGENT + 3)}`]: { tokens: [], more: false },
+      // x-sync's one token ended yesterday: it's paused.
+      [`a${String(AGENT + 9)}`]: {
+        tokens: [
+          {
+            ...made.view,
+            accountId: AGENT + 9,
+            tokenId: "t9x",
+            name: "x-sync-host",
+            createdAt: at,
+            expiresAt: Date.now() - 86_400_000,
+          },
+        ],
+        more: false,
+      },
     },
     created: made,
   };
