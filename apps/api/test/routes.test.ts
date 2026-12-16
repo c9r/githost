@@ -2358,6 +2358,33 @@ const CASES: readonly Case[] = [
   },
   {
     method: "GET",
+    route: "/api/v3/admin/accounts/:login/caps",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/v3/admin/accounts/mona/caps", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/v3/admin/accounts/:login/caps",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "PUT", "/api/v3/admin/accounts/mona/caps", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { agents: 2_000, reason: "runs a program" },
+      });
+      return w;
+    },
+  },
+  {
+    method: "GET",
     route: "/api/v3/admin/accounts/:login/plan",
     name: "a site administrator",
     exact: false,

@@ -197,6 +197,7 @@ function fakes(
           calls.push(`ended ${ids.join(",")}`);
           return new Set(ids.filter((id) => ended.has(id)));
         },
+        siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
         takenNames: async () => new Set<string>(),
         ids: async () => new Map<string, number>(),
         rename: () => Promise.resolve("renamed" as const),
@@ -290,6 +291,11 @@ async function call(
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
+
+/** Run the object's alarms: what's due, and what that queues. One for later stays set, so not until none is. */
+async function drained(stub: DurableObjectStub<RepoDomain>): Promise<void> {
+  for (let i = 0; i < 10 && (await runDurableObjectAlarm(stub)); i++);
+}
 
 describe("issues over HTTP", () => {
   it("opens, reads a page anonymously, keeps literals out of :number, and refuses a stranger's edit", async () => {
@@ -435,7 +441,7 @@ describe("team mentions over HTTP", () => {
       "expandTeams core,nobody",
       "expandTeams core",
     ]);
-    while (await runDurableObjectAlarm(stub));
+    await drained(stub);
     // Each Inbox's stream drains on its own, so the order across them is the alarm's.
     expect([...f.told].sort()).toEqual(
       [
@@ -644,7 +650,7 @@ describe("team mentions over HTTP", () => {
       mentionedTeams: ["core"],
     });
     expect(opened.status).toBe(201);
-    while (await runDurableObjectAlarm(agents.stub));
+    await drained(agents.stub);
     expect(f.calls.filter((c) => c.startsWith("expandTeams"))).toEqual([]);
   });
 });

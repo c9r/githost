@@ -157,6 +157,10 @@ impl Config {
             // on Opus with a key and on Sonnet with a sign-in token.
             model: Some("claude-opus-5-5".into()),
             effort: Some("medium".into()),
+            // Every container is a new githostd, which takes the session it wakes back from githost
+            // and can't know what it was launched with. It launches each one with the plugin, so
+            // it gives the flags again: otherwise an agent with a budget could never be woken.
+            resume_repeats_flags: true,
             // The disk is the container's own, small, and gone when it sleeps.
             min_free_bytes: 256 << 20,
             tick_secs: secs("GITHOSTD_TICK_SECS", 5)?,
@@ -233,6 +237,13 @@ mod tests {
                 .map(|(_, v)| v.to_string())
         })
         .unwrap()
+    }
+
+    #[test]
+    fn a_container_wakes_its_sessions_with_the_plugin_given_again() {
+        let c = container(&[]);
+        assert!(c.resume_repeats_flags);
+        assert_eq!(c.plugin_dir, Some(PathBuf::from("/opt/githost/plugin")));
     }
 
     #[test]

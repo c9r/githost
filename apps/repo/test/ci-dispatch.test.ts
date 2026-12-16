@@ -109,6 +109,7 @@ const unusedDirectory: Repo.Ports["directory"] = {
   codeOwners: unused,
   logins: unused,
   ended: unused,
+  siteAdmins: unused,
   takenNames: unused,
   ids: unused,
 };
