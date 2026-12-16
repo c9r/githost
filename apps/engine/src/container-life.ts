@@ -173,24 +173,47 @@ class ContainerLife {
         kind: "retry",
         message: "githost didn't hear that the last container ended",
       };
-    let spend: AgentGithost.Spend;
-    let view: LifeView | "refused";
-    try {
-      [spend, view] = await Promise.all([
-        AgentGithost.spendOf(ports.githost, of),
-        this.#view(of),
-      ]);
-    } catch (error) {
-      console.error("container boot: may it run", of.agentId, error);
+    const [asked, seen] = await Promise.allSettled([
+      AgentGithost.spendOf(ports.githost, of),
+      this.#view(of),
+    ]);
+    const view = seen.status === "fulfilled" ? seen.value : undefined;
+    if (view === "refused") {
+      // Kept where a check keeps it, so a closed account is given up on, and a moment's refusal isn't.
+      const refused = (before?.refused ?? 0) + 1;
+      ports.write({
+        of,
+        start: before?.start ?? 0,
+        up: false,
+        at: before?.at ?? 0,
+        idle: 0,
+        stopping: null,
+        refused,
+        failed: before?.failed ?? null,
+      });
+      return refused >= REFUSED_CALLS
+        ? {
+            kind: "refused",
+            message:
+              "githost refused its container: the account it belongs to is closed",
+          }
+        : { kind: "retry", message: "githost refused its container" };
+    }
+    if (asked.status === "rejected" || view === undefined) {
+      console.error(
+        "container boot: may it run",
+        of.agentId,
+        asked.status === "rejected" ? asked.reason : undefined,
+        seen.status === "rejected" ? seen.reason : undefined,
+      );
       return {
         kind: "retry",
         message: "githost couldn't check this agent's Claude key and budget",
       };
     }
+    const spend = asked.value;
     // Nothing it does would work, so it isn't started, and the person is told why.
     if (!spend.may) return { kind: "refused", message: spend.message };
-    if (view === "refused")
-      return { kind: "retry", message: "githost refused its container" };
     // Asked here, where every container starts, because a new one has SPENT_MS of its own: whatever
     // asked for it, such as a job taken and never answered, would otherwise get past the budget. One
     // that's stopping or retiring is started to keep its work, and has FINISH_MS.
@@ -273,7 +296,8 @@ class ContainerLife {
     const ports = this.#ports;
     ports.forget();
     let heard = false;
-    let refused = 0;
+    // No answer leaves the count where it was: only an answer says whether githost still refuses.
+    let refused = ports.read()?.refused ?? 0;
     try {
       // Cut off, its session is woken to go on; not one whose agent shouldn't be running.
       const view =
@@ -296,8 +320,8 @@ class ContainerLife {
               cut ? { cut: how } : {},
             );
       await response?.body?.cancel();
-      if (response === undefined || response.status === 401)
-        refused = (ports.read()?.refused ?? 0) + 1;
+      refused =
+        response === undefined || response.status === 401 ? refused + 1 : 0;
       // Refused for good, there's nobody to tell.
       heard = response?.ok === true || refused >= REFUSED_CALLS;
     } catch (error) {
