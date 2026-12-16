@@ -704,18 +704,10 @@ const REG = "registry.cloudflare.com";
 const images: Record<string, string> = {};
 /** What would stop the deploy this plan stands for, said once the plan has built everything. */
 const planStops: string[] = [];
-if (flags["keep-images"])
-  for (const w of WORKERS)
-    for (const c of prod[w.role].containers) {
-      const ref = liveNow.get(w.role)?.images[c.key];
-      if (ref === undefined)
-        fail(
-          `--keep-images: ${workerName(w.role)} runs no ${c.key} image live, so there's none to keep. Deploy without --keep-images.`,
-        );
-      images[c.key] = ref;
-      say(`  ${c.key}: kept, @${ref.split("@")[1]?.slice(0, 19) ?? ref}…`);
-    }
-else {
+// --keep-images: each image a Worker runs live stays as it is, so only Workers change; an image no
+// Worker runs yet (a Container this commit adds) comes from the registry as built by CI, never here.
+const keepImages = flags["keep-images"];
+{
   const regCreds = await mustJson<{ username?: string; password: string }>([
     "containers",
     "registries",
@@ -726,17 +718,27 @@ else {
     "60",
     "--permissions",
     "pull",
-    ...(plan ? [] : ["--permissions", "push"]),
+    ...(plan || keepImages ? [] : ["--permissions", "push"]),
   ]);
   const reg = registry(`https://${REG}`, {
     auth: { basic: `${regCreds.username ?? "v1"}:${regCreds.password}` },
   });
   for (const w of WORKERS)
     for (const c of prod[w.role].containers) {
+      const live = liveNow.get(w.role)?.images[c.key];
+      if (keepImages && live !== undefined) {
+        images[c.key] = live;
+        say(`  ${c.key}: kept, @${live.split("@")[1]?.slice(0, 19) ?? live}…`);
+        continue;
+      }
       const dockerfile = relative(root, resolve(roleDir(w.role), c.dockerfile));
       const tag = imageTag(dockerfile, root, c.target);
       const repo = `${accountId}/githost-${c.key}`;
       let m = await reg.manifest(repo, tag);
+      if (m === null && keepImages)
+        fail(
+          `--keep-images: ${workerName(w.role)} runs no ${c.key} image live, and the registry has no ${repo}:${tag} (CI's images.yml builds it on main). Deploy without --keep-images from a machine with Docker, or once CI has pushed it.`,
+        );
       if (m === null && plan) {
         images[c.key] = `${REG}/${repo}@sha256:${"0".repeat(64)}`;
         say(
