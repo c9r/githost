@@ -179,6 +179,7 @@ async function postStatus(call: RestCall): Promise<Response> {
     collab(call, caller),
     principal.owner,
     said,
+    principal.chain.length === 1 ? "person" : "agent",
   );
   return json({ ...statusOut(said, principal.login, String), readers }, 201);
 }

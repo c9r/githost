@@ -133,6 +133,8 @@ interface StatusGroup {
  * judged: the front does, and leaves out those it doesn't.
  */
 interface StatusAround {
+  /** As in StatusBeside. */
+  readonly readsIssues: boolean;
   readonly own: StatusVal | null;
   /** As in StatusLatest, for `own`. */
   readonly earlier: StatusVal | null;
@@ -145,6 +147,15 @@ interface StatusAround {
   readonly beside: StatusGroup;
   /** The ones it made. */
   readonly made: StatusGroup;
+}
+
+/** A page of what the agents beside one said, unjudged as StatusAround is. */
+interface StatusBeside extends StatusList {
+  /**
+   * The agent's grant and token read issues. Without it, what was said about an issue is for the
+   * agent only where the repository is public.
+   */
+  readonly readsIssues: boolean;
 }
 
 const ISSUE = /^([^/\s#:]+\/[^/\s#:]+)(?:#([1-9]\d{0,9})|:(\S.{0,499}))$/;
@@ -185,6 +196,7 @@ export type {
   StatusLatestPage as LatestPage,
   StatusGroup as Group,
   StatusAround as Around,
+  StatusBeside as Beside,
 };
 export {
   ISSUE_FORM,

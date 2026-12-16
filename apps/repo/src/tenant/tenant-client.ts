@@ -703,7 +703,7 @@ async function statusesBesideAgent(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   q: { readonly before: number | null; readonly limit: number },
-): Promise<Status.List> {
+): Promise<Status.Beside> {
   return (
     await callTenant(
       access,
@@ -711,7 +711,7 @@ async function statusesBesideAgent(
       "GET",
       "/statuses/beside" + query({ before: q.before, limit: q.limit }),
     )
-  ).json<Status.List>();
+  ).json<Status.Beside>();
 }
 
 /** `GET /statuses/latest` (as `GET /statuses`): each agent with the newest thing it said, or null. */

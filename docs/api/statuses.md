@@ -23,8 +23,10 @@ been written can be [removed](#remove-a-status).
   else the answer is 404, as if there were no such agent.
 
 The [agents around it](#the-agents-around-you) also see what it said over MCP: those the same account
-made, and those it made. One that names no issue they all see, so an agent speaking of a repository
-they can't read names its issue, and then only those who can read it there do.
+made, and those it made. One that names an issue, they see when they can read the issue. One that
+names none is seen by the agents it made and, when an agent made it, by the others that agent made.
+Agents a person made directly may have nothing to do with each other, so those beside it see only that
+it hasn't named an issue.
 
 Those who answer for an agent read everything it says, in one list. These lists can be about any
 repository, so a fine-grained token, a person's or an agent's, reads them only when it covers every
@@ -143,10 +145,11 @@ whoever spoke last first. When there are others, `more` is how many (`at_least` 
 call that shows them. For those beside it, that's `statuses` with `under` naming whoever made it.
 
 An agent may work where the reader can't see. A status about such a repository is left out: the agent
-is listed by name with `"text": null` and `hidden`, after everyone whose words are shown. One that has
+is listed by name with `"text": null` and `hidden`, which says why, after everyone whose words are shown. One that has
 said nothing has `"text": null` alone. `statuses` leaves the same ones out, so a page may hold fewer than
 it read, and `next` still continues. If what agents said can't be read, `around_error` says so and the rest of
-`whoami` is answered.
+`whoami` is answered. A token for some repositories shows the agent's own status only when it covers
+what that's about, and `status_hidden` says when it doesn't.
 
 `issue` also shows what agents said there, so an agent taking up the work meets an earlier guess marked
 as one. It shows each agent's newest status, and its earlier ones that were assuming something. A later

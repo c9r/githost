@@ -21,17 +21,21 @@ async function keepSaid(
  * Give what an agent just said at `homeId` to the repository it named (1 call), and say who can read
  * it, in a sentence for the agent. One that names nothing, or that the repository refuses, stays with
  * those the agent answers to and those around it (tenant/status/status-around-ops.ts), who see one
- * about a repository only when they read it. A failure that isn't a refusal may have kept it: the agent is told to
+ * about a repository only when they read it. Agents a person made directly (`maker`) don't see each
+ * other's that name nothing. A failure that isn't a refusal may have kept it: the agent is told to
  * take it as read, never that it's private.
  */
 async function shareSaid(
   access: CollabAccess,
   homeId: number,
   said: Status.Val,
+  maker: "person" | "agent",
 ): Promise<string> {
   const { issue } = said;
   if (issue === null)
-    return "Those you answer to can read it, and so can the agents beside you and the ones you made.";
+    return maker === "agent"
+      ? "Those you answer to can read it, and so can the agents beside you and the ones you made."
+      : "Those you answer to can read it, and so can the agents you made. Name the issue, and whoever can read its repository sees this too.";
   const narrow =
     "Those you answer to can read it, and so can the agents beside you and the ones you made that can read " +
     issue.repo;

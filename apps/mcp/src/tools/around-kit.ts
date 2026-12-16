@@ -3,6 +3,10 @@
 // its home Tenant (GET /statuses/around), whose statuses may name repositories the agent can't read:
 // they're left out here, by one POST /reads/readable, which judges any owner's. The agent stays, by
 // name, and when it spoke doesn't place it.
+//
+// A status that names no issue may be about anything. Agents one agent made share its work, so they
+// see each other's; agents a person made directly may have nothing to do with each other, so to
+// those beside it such a status is left out the same way. Whoever made an agent sees all it says.
 import type { Named } from "@githost/directory/read";
 import { readable } from "@githost/repo/reads";
 import * as TenantClient from "@githost/repo/tenant";
@@ -21,19 +25,30 @@ const AROUND_PURPOSES: readonly string[] = [STATUS_PURPOSE, READS_PURPOSE];
 
 type Val = TenantClient.Status.Val;
 
+/** The caller's token is for some repositories: what names none isn't known to be about those. */
+const isNarrowed = (ctx: ToolContext): boolean => {
+  const { token } = ctx.principal;
+  return token !== null && token.repos !== "all";
+};
+
+/** A person made the caller directly: its chain, from its maker up to a person, is that one link. */
+const isMadeByPerson = (ctx: ToolContext): boolean =>
+  ctx.principal.chain.length === 1;
+
 /**
  * Which of these statuses the caller may read: one about a repository it reads, or about none, for a
- * credential that isn't narrowed to some repositories. One readable read, when any names one.
+ * credential that isn't narrowed. What's said about an issue takes `issues`, as the repository's own
+ * list does, unless the repository is public. One readable read, when any names one.
  */
 async function readerOf(
   ctx: ToolContext,
+  readsIssues: boolean,
   statuses: readonly (Val | null)[],
 ): Promise<(s: Val) => boolean> {
   const ids = new Set(
     statuses.flatMap((s) => (s?.issue == null ? [] : [s.issue.repoId])),
   );
-  const { token } = ctx.principal;
-  const whole = token === null || token.repos === "all";
+  const whole = !isNarrowed(ctx);
   const found =
     ids.size === 0
       ? []
@@ -48,24 +63,37 @@ async function readerOf(
             READS_PURPOSE,
           )
         ).found;
-  const reads = new Set(found.map((f) => f.repo.repoId));
+  const reads = new Set(
+    found.flatMap(({ repo }) =>
+      readsIssues || repo.visibility === "public" ? [repo.repoId] : [],
+    ),
+  );
   return (s) => (s.issue === null ? whole : reads.has(s.issue.repoId));
 }
 
-/** These without the ones the caller can't read (1 call). */
+/** Whether a status of an agent beside the caller, or the caller's own, is one it may be shown. */
+const besideReader =
+  (ctx: ToolContext, reads: (s: Val) => boolean) =>
+  (s: Val): boolean =>
+    reads(s) &&
+    (s.issue !== null ||
+      s.agentId === ctx.principal.id ||
+      !isMadeByPerson(ctx));
+
+/** What the agents beside the caller said, without what it can't be shown (1 call). */
 async function withoutHidden(
   ctx: ToolContext,
-  statuses: readonly Val[],
+  page: TenantClient.Status.Beside,
 ): Promise<readonly Val[]> {
-  const reads = await readerOf(ctx, statuses);
-  return statuses.filter(reads);
+  const reads = await readerOf(ctx, page.readsIssues, page.statuses);
+  return page.statuses.filter(besideReader(ctx, reads));
 }
 
-/** An agent as another sees it. `hidden`: it spoke of something the reader can't see. */
+/** An agent as another sees it. `hidden`: why what it said isn't shown, when it's left out. */
 interface Seen {
   readonly agentId: number;
   readonly status: Val | null;
-  readonly hidden: boolean;
+  readonly hidden: string | null;
 }
 
 interface SeenGroup {
@@ -75,7 +103,7 @@ interface SeenGroup {
 }
 
 interface Near {
-  readonly own: Val | null;
+  readonly own: Seen;
   readonly earlier: Val | null;
   readonly maker: Seen | null;
   readonly beside: SeenGroup;
@@ -93,7 +121,12 @@ function seen(
   return {
     agentId,
     status: shown ? status : null,
-    hidden: status !== null && !shown,
+    hidden:
+      status === null || shown
+        ? null
+        : status.issue === null
+          ? "it didn't name an issue"
+          : "about a repository or issues you can't read",
   };
 }
 
@@ -135,18 +168,21 @@ async function around(ctx: ToolContext): Promise<Near | null> {
       STATUS_PURPOSE,
     );
     const { maker } = a;
-    const reads = await readerOf(ctx, [
+    const reads = await readerOf(ctx, a.readsIssues, [
+      // Its own words are its own, wherever they're about; a narrowed token reads only its part.
+      ...(isNarrowed(ctx) ? [a.own, a.earlier] : []),
       maker?.status ?? null,
       ...a.beside.agents.map((x) => x.status),
       ...a.made.agents.map((x) => x.status),
     ]);
     const above =
       maker === null ? null : seen(maker.accountId, maker.status, reads);
-    const beside = group(a.beside, reads);
+    const beside = group(a.beside, besideReader(ctx, reads));
+    const readsOwn = isNarrowed(ctx) ? reads : (): boolean => true;
     const made = group(a.made, reads);
     return {
-      own: a.own,
-      earlier: a.earlier,
+      own: seen(p.id, a.own, readsOwn),
+      earlier: a.earlier !== null && readsOwn(a.earlier) ? a.earlier : null,
       maker: above,
       beside,
       made,
@@ -156,7 +192,8 @@ async function around(ctx: ToolContext): Promise<Near | null> {
         ...made.agents.map((x) => x.agentId),
       ],
     };
-  } catch {
+  } catch (error) {
+    console.error("whoami: around " + String(p.id), error);
     return null;
   }
 }
@@ -174,9 +211,11 @@ function seenView(s: Seen, named: Named): Record<string, unknown> {
       issue: issueOf(s.status),
       at: iso(s.status.at),
     };
-  return s.hidden
-    ? { login, text: null, hidden: "about a repository you can't see" }
-    : { login, text: null };
+  return {
+    login,
+    text: null,
+    ...(s.hidden === null ? {} : { hidden: s.hidden }),
+  };
 }
 
 /** A list, and, when there are more, how many and the call that shows them. */
@@ -197,7 +236,8 @@ function groupView(
 function aroundView(near: Near | null, named: Named): Record<string, unknown> {
   if (near === null)
     return { around_error: "what agents said couldn't be read just now" };
-  const { own, earlier, maker } = near;
+  const { earlier, maker } = near;
+  const own = near.own.status;
   const above = maker === null ? null : seenView(maker, named);
   const makerLogin = maker === null ? null : loginOf(named, maker.agentId);
   return {
@@ -219,6 +259,9 @@ function aroundView(near: Near | null, named: Named): Record<string, unknown> {
                   },
                 }),
           },
+    ...(near.own.hidden === null
+      ? {}
+      : { status_hidden: "this token doesn't cover what it's about" }),
     answers_to: above,
     beside: groupView(
       near.beside,
@@ -229,4 +272,4 @@ function aroundView(near: Near | null, named: Named): Record<string, unknown> {
   };
 }
 
-export { AROUND_PURPOSES, around, aroundView, withoutHidden };
+export { AROUND_PURPOSES, around, aroundView, isMadeByPerson, withoutHidden };

@@ -18,6 +18,7 @@ import type * as Issues from "@githost/repo/issues";
 import type * as Pulls from "@githost/repo/pulls";
 import { parseDelivery } from "../../../plugins/githost/hooks/register.ts";
 import {
+  AGENT,
   claimAt,
   DIRECTORY,
   fakeWorld,
@@ -26,6 +27,9 @@ import {
   type Sent,
 } from "./fakes.ts";
 import { at, callTool, rpc } from "./rpc.ts";
+import { reads } from "@githost/directory/read";
+import type { Principal } from "@githost/lib/claims";
+import { around, aroundView } from "../src/tools/around-kit.ts";
 import { matchRoute } from "../../repo/src/route-guard.ts";
 import { OBJECT_ROUTES, SERVICE_ROUTES } from "../../repo/src/routes.ts";
 
@@ -1426,6 +1430,7 @@ describe("each tool", () => {
             },
           ],
           next: 3,
+          readsIssues: true,
         },
       }),
     });
@@ -2696,6 +2701,7 @@ describe("whoami", () => {
       tenant: () => ({
         status: 200,
         body: {
+          readsIssues: true,
           own: status(SCOUT, "Moving the carriers", 900, 9),
           earlier: status(SCOUT, "Starting", 900, 2),
           maker: { accountId: 101, status: null },
@@ -2726,14 +2732,11 @@ describe("whoami", () => {
         issue: "mona/kiosk#7",
         at: "1970-01-01T00:00:00.008Z",
       },
-      {
-        login: "33",
-        text: "Reading",
-        issue: null,
-        at: "1970-01-01T00:00:00.007Z",
-      },
       { login: "51", text: null },
+      { login: "50", text: null },
     ]);
+    // A person made them all: one that named nothing may be on anything.
+    expect(JSON.stringify(out)).not.toContain("Reading");
     expect(JSON.stringify(out)).not.toContain("A secret");
     expect(at(out, "beside", "more")).toBe(5);
     expect(at(out, "beside", "see")).toBe('`statuses` with under: "mona"');
@@ -2743,6 +2746,109 @@ describe("whoami", () => {
     expect(
       at(person.body, "result", "structuredContent", "beside"),
     ).toBeUndefined();
+  });
+});
+
+describe("what an agent sees of those around it", () => {
+  const val = (agentId: number, repoId: number | null) => ({
+    ...SAID,
+    agentId,
+    text: "said by " + String(agentId),
+    issue: repoId === null ? null : { repoId, repo: "mona/kiosk", number: 7 },
+  });
+  const NONE = { agents: [], total: 0, capped: false };
+  const group = (agentId: number, repoId: number | null) => ({
+    agents: [{ agentId, status: val(agentId, repoId) }],
+    total: 1,
+    capped: false,
+  });
+  const look = async (
+    body: Readonly<Record<string, unknown>>,
+    as: Partial<Principal> = {},
+    visibility = "private",
+  ): Promise<unknown> => {
+    const { bindings } = fakeWorld({
+      tenant: () => ({
+        status: 200,
+        body: {
+          readsIssues: true,
+          own: null,
+          earlier: null,
+          maker: null,
+          beside: NONE,
+          made: NONE,
+          ...body,
+        },
+      }),
+      reads: () => ({
+        status: 200,
+        body: {
+          found: [{ asked: "mona/kiosk", repo: { repoId: 501, visibility } }],
+        },
+      }),
+    });
+    const a = await around({
+      bindings,
+      principal: { ...AGENT, ...as },
+      links: "https://git.example.com",
+      session: undefined,
+      directory: reads(bindings.directory),
+      call: (_callee, fn) => fn("t"),
+    });
+    return aroundView(a, { accounts: new Map(), agents: new Map() });
+  };
+  const first = (v: unknown, list: string): unknown => at(v, list, "agents", 0);
+
+  it("shows what names no issue among agents an agent made, and not among a person's", async () => {
+    const body = { beside: group(31, null), made: group(32, null) };
+    const byPerson = await look(body, { chain: [101] });
+    expect(first(byPerson, "beside")).toEqual({
+      login: "31",
+      text: null,
+      hidden: "it didn't name an issue",
+    });
+    expect(first(byPerson, "made")).toMatchObject({ text: "said by 32" });
+    const byAgent = await look(body, { chain: [30, 101] });
+    expect(first(byAgent, "beside")).toMatchObject({ text: "said by 31" });
+    // The agent above speaks to the ones it made.
+    expect(
+      at(
+        await look(
+          { maker: { accountId: 30, status: val(30, null) } },
+          { chain: [30, 101] },
+        ),
+        "answers_to",
+        "text",
+      ),
+    ).toBe("said by 30");
+  });
+
+  it("takes issues to read what was said about one, except in public", async () => {
+    const body = { readsIssues: false, beside: group(31, 501) };
+    expect(first(await look(body), "beside")).toMatchObject({ text: null });
+    expect(first(await look(body, {}, "public"), "beside")).toMatchObject({
+      text: "said by 31",
+    });
+  });
+
+  it("shows a narrowed token the agent's own status only where it reaches", async () => {
+    const token: Principal["token"] = {
+      id: "t1",
+      scopes: { metadata: "read" },
+      repos: [501],
+      refs: null,
+      paths: null,
+      expiresAt: null,
+      agentsOrg: null,
+    };
+    const own = (repoId: number | null) => ({ own: val(AGENT.id, repoId) });
+    for (const repoId of [900, null]) {
+      const v = await look(own(repoId), { token });
+      expect(at(v, "status")).toBeNull();
+      expect(at(v, "status_hidden")).toMatch(/doesn't cover/);
+      expect(at(await look(own(repoId)), "status")).not.toBeNull();
+    }
+    expect(at(await look(own(501), { token }), "status")).not.toBeNull();
   });
 });
 

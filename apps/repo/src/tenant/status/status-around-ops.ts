@@ -19,6 +19,7 @@ import * as StatusSql from "./status-sql.ts";
 function requireSelf(access: Tenant.ContextAccess): {
   readonly id: number;
   readonly makerId: number | null;
+  readonly readsIssues: boolean;
 } {
   const p = TenantAuth.principalOf(access);
   // An expired grant is 401 here, as everywhere the agent acts.
@@ -33,6 +34,9 @@ function requireSelf(access: Tenant.ContextAccess): {
   return {
     id: p.id,
     makerId: DirectorySql.selectChain(sql, p.id)?.[0] ?? null,
+    readsIssues: [access.grant, p.token].every(
+      (limits) => limits === null || limits.scopes["issues"] !== undefined,
+    ),
   };
 }
 
@@ -83,7 +87,7 @@ const NONE: Status.Group = { agents: [], total: 0, capped: false };
 function around(access: Tenant.ContextAccess): Status.Around {
   const { context } = access;
   const { sql, entity } = context;
-  const { id, makerId } = requireSelf(access);
+  const { id, makerId, readsIssues } = requireSelf(access);
   const maker =
     makerId === null ? undefined : DirectorySql.selectAccount(sql, makerId);
   const makerIsHere =
@@ -94,6 +98,7 @@ function around(access: Tenant.ContextAccess): Status.Around {
   );
   const own = spoken(newest.get(id));
   return {
+    readsIssues,
     own,
     earlier:
       own === null
@@ -113,9 +118,9 @@ function beside(
   access: Tenant.ContextAccess,
   before: number | null,
   limit: number,
-): Status.List {
-  const { makerId } = requireSelf(access);
-  if (makerId === null) return { statuses: [], next: null };
+): Status.Beside {
+  const { makerId, readsIssues } = requireSelf(access);
+  if (makerId === null) return { readsIssues, statuses: [], next: null };
   const rows = StatusSql.list(
     access.context.sql,
     { kind: "creator", accountId: makerId },
@@ -124,6 +129,7 @@ function beside(
   );
   const statuses = rows.slice(0, limit);
   return {
+    readsIssues,
     statuses,
     next: rows.length > limit ? (statuses.at(-1)?.id ?? null) : null,
   };

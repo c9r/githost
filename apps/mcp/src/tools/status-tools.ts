@@ -8,8 +8,9 @@ import {
   agentsByLogins,
   namedByIds,
 } from "@githost/directory/read";
+import { HttpError } from "@githost/lib/http-error";
 import { readable } from "@githost/repo/reads";
-import { withoutHidden } from "./around-kit.ts";
+import { isMadeByPerson, withoutHidden } from "./around-kit.ts";
 import * as SaidClient from "@githost/repo/said-client";
 import * as TenantClient from "@githost/repo/tenant";
 import {
@@ -145,7 +146,13 @@ const status: Tool = {
     );
     const readers = await ctx.call(
       "repo",
-      (token) => SaidClient.share(collab(ctx, token), home.tenantId, said),
+      (token) =>
+        SaidClient.share(
+          collab(ctx, token),
+          home.tenantId,
+          said,
+          isMadeByPerson(ctx) ? "person" : "agent",
+        ),
       COLLAB_PURPOSE,
     );
     return toolResult(
@@ -411,18 +418,34 @@ const statuses: Tool = {
         ),
       );
       return answerOf(ctx, {
-        statuses: await withoutHidden(ctx, page.statuses),
+        statuses: await withoutHidden(ctx, page),
         next: page.next,
       });
     }
-    const page = await ctx.call("repo", (token) =>
-      TenantClient.statuses(
-        tenant(ctx, token),
-        { tenantId: asked.tenantId },
-        { of, before: before ?? null, limit: PAGE },
-      ),
-    );
-    return answerOf(ctx, page);
+    try {
+      return await answerOf(
+        ctx,
+        await ctx.call("repo", (token) =>
+          TenantClient.statuses(
+            tenant(ctx, token),
+            { tenantId: asked.tenantId },
+            { of, before: before ?? null, limit: PAGE },
+          ),
+        ),
+      );
+    } catch (error) {
+      if (
+        agent === undefined ||
+        ctx.principal.kind !== "agent" ||
+        !(error instanceof HttpError && error.status === 404)
+      )
+        throw error;
+      return badArguments(
+        "you can't list what " +
+          agent +
+          " said. If it's beside you (`whoami`), `under` with whoever made you shows what those agents said; `repo` shows what's said in a repository",
+      );
+    }
   },
 };
 

@@ -4533,6 +4533,35 @@ describe("the feed and reviews, as a reader sees them", () => {
       assuming: ["One server."],
     });
     await ok(home, "DELETE", "/statuses/" + String(gone), as("person"));
+    const readsIssues = async (): Promise<unknown> =>
+      Reflect.get(Object(await around()), "readsIssues");
+    const limits = (sql: string, ...args: string[]) =>
+      runInDurableObject(
+        env.TenantDomain.getByName(home),
+        (_instance: TenantDomain, state: DurableObjectState) =>
+          state.storage.sql
+            .exec<{ limits: string }>(sql, ...args, A.agent)
+            .one().limits,
+      );
+    // Its grant, as its home keeps it, says whether it reads issues.
+    const was = await limits(
+      "SELECT limits FROM agent_grants WHERE account_id = ?",
+    );
+    const set = (issues: string | undefined): Promise<string> =>
+      limits(
+        "UPDATE agent_grants SET limits = ? WHERE account_id = ? RETURNING limits",
+        JSON.stringify({
+          ...Object(JSON.parse(was)),
+          scopes: {
+            metadata: "read",
+            ...(issues === undefined ? {} : { issues }),
+          },
+        }),
+      );
+    await set(undefined);
+    expect(await readsIssues()).toBe(false);
+    await set("read");
+    expect(await readsIssues()).toBe(true);
     expect(await around()).toMatchObject({
       own: { text: "Moving the carriers", assuming: ["One server."] },
       earlier: null,
