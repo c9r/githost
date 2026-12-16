@@ -174,7 +174,7 @@ function applyRefs(
         access.context.sql,
         branch,
         { before: c.old, after: c.new, forced: c.forced !== false },
-        by?.actor ?? null,
+        by === null ? null : { by: by.actor, chain: write.chain },
       );
       if (c.new !== ZERO_OID)
         MergeQueueOps.pushedHead(
@@ -221,7 +221,7 @@ async function removeKept(
     if (kept === undefined || (name !== undefined && keptName(kept) !== name))
       return notKept();
     RefsSql.deleteKept(sql, seq);
-    ReclaimOps.markReclaim(sql, now);
+    ReclaimOps.askReclaim(sql, now);
   });
 }
 
@@ -328,6 +328,7 @@ async function restoreKept(
         reason,
         session,
         chain: subject.chain,
+        countsAs: answer.countsAs,
         login: subject.login,
       },
       now,
@@ -511,6 +512,7 @@ async function deleteRef(
         reason,
         session,
         chain: subject.chain,
+        countsAs: answer.countsAs,
         login: subject.login,
       },
       now,

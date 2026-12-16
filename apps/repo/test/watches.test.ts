@@ -147,7 +147,6 @@ function push(
         act: actOf(by),
         reason: "push",
         session: null,
-        chain: [],
       },
       T0,
       true,
@@ -336,7 +335,13 @@ describe("watches: a purged repository", () => {
     await withCollab((access) => {
       const { context } = access;
       const put = (who: number, id: string) =>
-        WatchesOps.put(access, reader(who), id, { ref: null, paths: ["docs/"] }, T0);
+        WatchesOps.put(
+          access,
+          reader(who),
+          id,
+          { ref: null, paths: ["docs/"] },
+          T0,
+        );
       put(PERSON, "a");
       put(PERSON, "b");
       put(OTHER, "c");
@@ -355,7 +360,9 @@ describe("watches: a purged repository", () => {
       // Deleted, still restorable: the watches stay, and so do their copies.
       expect(deletes(PERSON)).toEqual([]);
       expect(
-        context.storage.transactionSync(() => RepoOps.beginPurge(context, null, T0 + 2)),
+        context.storage.transactionSync(() =>
+          RepoOps.beginPurge(context, null, T0 + 2),
+        ),
       ).toBe(true);
       expect(deletes(PERSON)).toEqual([
         { repoId: 1001, watchId: "a" },
@@ -736,7 +743,13 @@ describe("watches: reordering is quiet (the gateway's changed_keys)", () => {
     await withCollab(async (access) => {
       const { sql } = access.context;
       const D = "d".repeat(40);
-      WatchesOps.put(access, reader(PERSON), "issues", { ref: null, paths: ["issues/"] }, T0);
+      WatchesOps.put(
+        access,
+        reader(PERSON),
+        "issues",
+        { ref: null, paths: ["issues/"] },
+        T0,
+      );
       // The record's rows as its pass leaves them: x's last change was its rank, y's its title.
       const file = (path: string, keys: string) =>
         sql.exec(
@@ -762,7 +775,9 @@ describe("watches: reordering is quiet (the gateway's changed_keys)", () => {
       push(access, OTHER, MAIN, B, C, paths("issues/x.md", "issues/y.md"));
       expect(await WatchesOps.ringStep(access, T0 + 1)).toBe(false);
       expect(rings(access, PERSON)).toEqual([]);
-      expect(sql.exec("SELECT seq FROM watch_pending").toArray()).toHaveLength(1);
+      expect(sql.exec("SELECT seq FROM watch_pending").toArray()).toHaveLength(
+        1,
+      );
       expect(
         sql
           .exec<{ scheduled: number }>(
@@ -773,15 +788,17 @@ describe("watches: reordering is quiet (the gateway's changed_keys)", () => {
       ).toContain(T0 + 1 + 2_000);
       readTo(C);
       await WatchesOps.ringStep(access, T0 + 2);
-      expect(rings(access, PERSON).map((d) => [d.watch?.after, d.watch?.paths])).toEqual([
-        [C, ["issues/y.md"]],
-      ]);
+      expect(
+        rings(access, PERSON).map((d) => [d.watch?.after, d.watch?.paths]),
+      ).toEqual([[C, ["issues/y.md"]]]);
 
       // Never read: past 30 s it rings as it would without the record.
       push(access, OTHER, MAIN, C, D, paths("issues/x.md"));
       expect(await WatchesOps.ringStep(access, T0 + 29_000)).toBe(false);
       await WatchesOps.ringStep(access, T0 + 30_001);
-      expect(rings(access, PERSON).map((d) => [d.watch?.after, d.watch?.paths])).toEqual([
+      expect(
+        rings(access, PERSON).map((d) => [d.watch?.after, d.watch?.paths]),
+      ).toEqual([
         [C, ["issues/y.md"]],
         [D, ["issues/x.md"]],
       ]);

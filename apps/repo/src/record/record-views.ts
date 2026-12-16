@@ -6,7 +6,7 @@
 // entry, so the page's read only has to match the view it changed.
 //
 // Subrequests: a read, can() 1 and the engine 1. A change, can() 1, the caller's login ≤ 1, the
-// engine 1, commitFiles ≤ 9: ≤ 12.
+// engine 1, commitFiles ≤ 12: ≤ 15.
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RecordOps from "./record-ops.ts";

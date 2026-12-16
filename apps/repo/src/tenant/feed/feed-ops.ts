@@ -7,10 +7,12 @@ import { HttpError } from "@githost/lib/http-error";
 import * as DirectoryOps from "../directory/directory-ops.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import type * as Directory from "../directory/directory.ts";
+import * as MadeOps from "../reach/made-ops.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as ReviewsOps from "../reviews/reviews-ops.ts";
 import type * as Tenant from "../tenant.ts";
 import * as ViewsSql from "../views/views-sql.ts";
+import * as EventPermissions from "../../events/event-permissions.ts";
 import * as FeedSql from "./feed-sql.ts";
 import type * as Feed from "./feed.ts";
 import { NO_SIG, SHARED_LISTED } from "./feed.ts";
@@ -56,6 +58,42 @@ function itemOf(r: FeedSql.EventRow): Feed.Item {
 }
 
 /**
+ * An event as the reader is shown it, or null: its repository is theirs to read, and its kind is
+ * theirs too, by their token's and grant's permissions, unless any visitor reads it.
+ */
+function shown(
+  r: FeedSql.EventRow,
+  granted: readonly number[] | null,
+  lacks: ReadonlySet<EventPermissions.ReadPermission>,
+): Feed.Item | null {
+  if (!DirectoryOps.readerSees(r, granted)) return null;
+  const item = itemOf(r);
+  if (lacks.size === 0 || r.open === 1) return item;
+  return EventPermissions.needed(item.kind, item.payload).some((p) =>
+    lacks.has(p),
+  )
+    ? null
+    : item;
+}
+
+/** The permissions whose events a read leaves out for the reader, as an answer says them once. */
+function withheldFrom(
+  context: Tenant.Context,
+  reader: Directory.Reader,
+  repoId: number | null,
+  now: number,
+): { readonly withheld?: readonly string[] } {
+  const lacks = EventPermissions.missing(
+    DirectoryOps.readerOn(context, reader, repoId, now),
+  );
+  return lacks.size === 0 ||
+    (repoId !== null &&
+      DirectorySql.selectRepo(context.sql, repoId)?.visibility === "public")
+    ? {}
+    : { withheld: [...lacks] };
+}
+
+/**
  * `GET /feed/events`: the events the reader sees, newest first, a page of at most `limit`. The
  * cursor resumes below the last row scanned (null once the feed is done); one from before the
  * window is 410 `cursor-gone`, so a reader knows it missed what was pruned.
@@ -77,6 +115,7 @@ function events(
   const as = DirectoryOps.readerOn(context, reader, q.repoId, now);
   const rank = DirectoryOps.readerRank(as);
   const granted = DirectoryOps.readerGrants(as, now);
+  const lacks = EventPermissions.missing(as);
   const out: Feed.Item[] = [];
   let scanned = 0;
   while (out.length < q.limit && scanned < MAX_SCAN) {
@@ -90,7 +129,8 @@ function events(
     for (const r of rows) {
       scanned++;
       before = r.seq;
-      if (DirectoryOps.readerSees(r, granted)) out.push(itemOf(r));
+      const item = shown(r, granted, lacks);
+      if (item !== null) out.push(item);
       if (out.length === q.limit) break;
     }
     if (rows.length < STEP && out.length < q.limit)
@@ -101,7 +141,9 @@ function events(
 
 /**
  * The tail for the merge: the events after `after` the reader sees, oldest first, at most `limit`,
- * scanning at most MAX_SCAN rows. `head` is the last row scanned (where the next tail resumes);
+ * scanning at most MAX_SCAN rows. `head` is where the next tail resumes: the last row scanned, or
+ * the feed's newest once none is left, so a filter that matches nothing doesn't hold a reader's
+ * position back until the window passes it.
  * `cursor` is non-null only when it stopped with more to read. A position below the window is 410
  * `cursor-gone`: what was pruned in between is lost to this reader.
  */
@@ -126,6 +168,7 @@ function tail(
   const as = DirectoryOps.readerOn(context, reader, q.repoId, now);
   const rank = DirectoryOps.readerRank(as);
   const granted = DirectoryOps.readerGrants(as, now);
+  const lacks = EventPermissions.missing(as);
   const out: Feed.Item[] = [];
   let head = q.after;
   let scanned = 0;
@@ -140,11 +183,17 @@ function tail(
     for (const r of rows) {
       scanned++;
       head = r.seq;
-      if (DirectoryOps.readerSees(r, granted)) out.push(itemOf(r));
+      const item = shown(r, granted, lacks);
+      if (item !== null) out.push(item);
       if (out.length === q.limit)
         return { events: out, cursor: String(head), head };
     }
-    if (rows.length < STEP) return { events: out, cursor: null, head };
+    if (rows.length < STEP)
+      return {
+        events: out,
+        cursor: null,
+        head: Math.max(head, FeedSql.selectHead(context.sql).seq),
+      };
   }
   return { events: out, cursor: String(head), head };
 }
@@ -172,20 +221,48 @@ function agents(
   const granted = DirectoryOps.readerGrants(reader, now);
   const sharedOf = (
     agentId: number,
+    made: MadeOps.Made | undefined,
   ): Pick<Feed.AgentStats, "shared" | "sharedMore"> => {
+    const its = made?.repos ?? null;
     const rows = FeedSql.sharedRepos(
       context.sql,
-      agentId,
+      made?.anchorId ?? agentId,
       rank,
-      granted,
+      its === null
+        ? granted
+        : granted === null
+          ? its
+          : its.filter((id) => granted.includes(id)),
       SHARED_LISTED + 1,
     );
+    // An agent another agent made holds what's above it there, less where it's lowered or shut out.
+    const levelOf = (r: FeedSql.SharedRepoRow): number => {
+      if (made === undefined) return r.level;
+      const held = MadeOps.rankOn(context, r.repoId, agentId, {
+        public: false,
+        direct: true,
+      });
+      return held >= ReachSql.rankOf("admin")
+        ? 3
+        : held >= ReachSql.rankOf("write")
+          ? 2
+          : held > 0
+            ? 1
+            : 0;
+    };
     return {
-      shared: rows.slice(0, SHARED_LISTED).map((r) => ({
-        repoId: r.repoId,
-        name: r.owner + "/" + r.name,
-        role: r.level === 3 ? "admin" : r.level === 2 ? "writer" : "reader",
-      })),
+      shared: rows.slice(0, SHARED_LISTED).flatMap((r) => {
+        const level = levelOf(r);
+        return level === 0
+          ? []
+          : [
+              {
+                repoId: r.repoId,
+                name: r.owner + "/" + r.name,
+                role: level === 3 ? "admin" : level === 2 ? "writer" : "reader",
+              },
+            ];
+      }),
       sharedMore: rows.length > SHARED_LISTED,
     };
   };
@@ -196,14 +273,19 @@ function agents(
           (a) => a.kind === "Bot" && a.ownerId === owner,
         );
   return {
-    agents: rows.map((a) => ({
-      agentId: a.accountId,
-      ...ViewsSql.actedSummary(context.sql, a.accountId, AGENT_EVENTS_CAP),
-      repos:
-        FeedSql.grantedRepos(context.sql, a.accountId) +
-        ViewsSql.countGrants(context.sql, a.accountId, AGENT_EVENTS_CAP),
-      ...sharedOf(a.accountId),
-    })),
+    agents: rows.map((a) => {
+      const made = MadeOps.of(context, a.accountId);
+      const from = made?.anchorId ?? a.accountId;
+      const only = made?.repos ?? null;
+      return {
+        agentId: a.accountId,
+        ...ViewsSql.actedSummary(context.sql, a.accountId, AGENT_EVENTS_CAP),
+        repos:
+          FeedSql.grantedRepos(context.sql, from, only) +
+          ViewsSql.countGrants(context.sql, from, only, AGENT_EVENTS_CAP),
+        ...sharedOf(a.accountId, made),
+      };
+    }),
   };
 }
 
@@ -231,14 +313,21 @@ async function signature(
   }
   const { sql } = context;
   if (reader.grant !== null && reader.grant.expiresAt !== null) return NO_SIG;
-  const links: { readonly m: string | null; readonly t: readonly number[] }[] =
-    [];
-  for (const accountId of reader.accounts) {
+  const links: {
+    readonly maker?: true | undefined;
+    readonly m: string | null;
+    readonly t: readonly number[];
+  }[] = [];
+  for (const [i, accountId] of reader.accounts.entries()) {
     if (ReachSql.ownsHere(sql, accountId) || ReachSql.hasAccess(sql, accountId))
       return NO_SIG;
     const teams = ReachSql.teamsOf(sql, accountId);
     if (teams.length >= SIG_TEAMS) return NO_SIG;
+    const maker = ReachSql.inherits(reader.accounts, i);
+    // Shut out of a repository here: a fact about that one, as a direct grant is.
+    if (maker && ReachSql.isShutOutAnywhere(sql, accountId)) return NO_SIG;
     links.push({
+      ...(maker ? { maker } : {}),
       m: ReachSql.selectMember(sql, accountId)?.role ?? null,
       t: teams,
     });
@@ -256,6 +345,8 @@ async function signature(
           ? "all"
           : sorted(reader.grant.repos),
     token: reader.tokenRepos === null ? null : sorted(reader.tokenRepos),
+    // Which events a narrowed reader is shown; the same for two who lack the same.
+    lacks: [...EventPermissions.missing(reader)],
   });
   const digest = await crypto.subtle.digest(
     "SHA-256",
@@ -356,11 +447,13 @@ async function pull(
         reviews: page.reviews,
         cursor: page.cursor,
         ...(page.total === undefined ? {} : { total: page.total }),
+        ...(page.withheld === undefined ? {} : { withheld: page.withheld }),
         ...ranked,
         sig: filter === "all" ? ranked.sig : NO_SIG,
       };
     }
     case "events": {
+      const withheld = withheldFrom(context, reader, q.repoId, now);
       if (q.after !== null) {
         const t = tail(
           context,
@@ -373,7 +466,7 @@ async function pull(
           },
           now,
         );
-        return { ...t, ...ranked };
+        return { ...t, ...withheld, ...ranked };
       }
       const page = events(
         context,
@@ -390,6 +483,7 @@ async function pull(
         events: page.events,
         cursor: page.cursor,
         head: FeedSql.selectHead(context.sql).seq,
+        ...withheld,
         ...ranked,
       };
     }

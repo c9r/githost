@@ -27,17 +27,16 @@ import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import type { EngineEnv } from "./cloudflare.ts";
 import {
   readyOrRefused,
+  resumeContainer,
   StartOnce,
   type StartPlan,
 } from "./container-start.ts";
 import { HEALTH_WAITS_MS } from "./routes.ts";
 import { RUNNER_EGRESS_HOST } from "./runner-egress.ts";
-import { runnerSecret, runnerStart } from "./runner-start.ts";
+import { RUNNER_IDLE_MS, runnerSecret, runnerStart } from "./runner-start.ts";
 
 /** Where the runner listens inside its Container (crates/runner's Dockerfile: --listen 0.0.0.0:8080). */
 const PORT = 8080;
-/** A runner with nothing to do sleeps after this (main's RUNNER_IDLE_MS default, at least 10 s). */
-const IDLE_MS = 5 * 60_000;
 /**
  * How long a call to the runner may take: it answers a dispatch at once (registers the run, works
  * after). One that accepts and never answers would hold this object's call; past it, repo tries the
@@ -64,6 +63,17 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 
 export class RunnerDomain extends DurableObject<EngineEnv> {
   private readonly starts = new StartOnce();
+
+  constructor(ctx: RunnerDomain["ctx"], env: EngineEnv) {
+    super(ctx, env);
+    // Its image isn't compared: a dispatch ends on the runner it started on.
+    void ctx.blockConcurrencyWhile(async () => {
+      await resumeContainer(ctx.container, RUNNER_IDLE_MS);
+    });
+  }
+
+  /** The runner made a call, so it's working: this request is what keeps its Container (RUNNER_IDLE_MS). */
+  heard(): void {}
 
   override async fetch(req: Request): Promise<Response> {
     try {
@@ -220,7 +230,7 @@ export class RunnerDomain extends DurableObject<EngineEnv> {
           dispatch: this.dispatchId(),
           gateway: this.env.RUNNER_GATEWAY,
         }),
-      idleMs: IDLE_MS,
+      idleMs: RUNNER_IDLE_MS,
       healthy: async () =>
         (await c.getTcpPort(PORT).fetch("http://runner/health")).ok,
       waitsMs: HEALTH_WAITS_MS,

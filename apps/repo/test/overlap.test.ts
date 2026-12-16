@@ -74,7 +74,11 @@ function push(
     RefsOps.apply(
       access,
       [{ name: ref, old, new: next, forced, changed: what }],
-      { by, kind: "user", reason: "push", session: null, chain: [] },
+      {
+        act: actBy(by),
+        reason: "push",
+        session: null,
+      },
       T0,
       true,
     ),
@@ -703,16 +707,31 @@ describe("overlap: the built-in watch (the gateway's WATCHED)", () => {
       push(access, person, "main", B, changed("README.md"));
       await foldAll(access);
       // AGENTS.md and CODEOWNERS, by AGENT: AGENT2 hears, AGENT (the pusher) and people don't.
-      push(access, agent, "main", C, changed("AGENTS.md", "CODEOWNERS", "src/x.ts"));
+      push(
+        access,
+        agent,
+        "main",
+        C,
+        changed("AGENTS.md", "CODEOWNERS", "src/x.ts"),
+      );
       await foldAll(access);
       const told = notices(access, AGENT2).slice(wasAgent2);
-      expect(told.map((d) => [d.subject.title, d.subject.url, d.actor?.accountId])).toEqual([
-        ["AGENTS.md, CODEOWNERS changed on main (" + C.slice(0, 7) + ")", "/repos/1001/commits/" + C, AGENT],
+      expect(
+        told.map((d) => [d.subject.title, d.subject.url, d.actor?.accountId]),
+      ).toEqual([
+        [
+          "AGENTS.md, CODEOWNERS changed on main (" + C.slice(0, 7) + ")",
+          "/repos/1001/commits/" + C,
+          AGENT,
+        ],
       ]);
       expect([before(AGENT), before(OTHER)]).toEqual([wasAgent, wasOther]);
 
       // More agents than a page: each is told once, over steps of at most WATCH_PAGE.
-      const many = Array.from({ length: Overlap.WATCH_PAGE + 5 }, (_, i) => 1000 + i);
+      const many = Array.from(
+        { length: Overlap.WATCH_PAGE + 5 },
+        (_, i) => 1000 + i,
+      );
       access.context.storage.transactionSync(() => {
         for (const id of many)
           sql.exec(
@@ -727,7 +746,9 @@ describe("overlap: the built-in watch (the gateway's WATCHED)", () => {
       let steps = 0;
       while (await OverlapOps.foldStep(access, T0 + 2)) steps += 1;
       expect(steps).toBeGreaterThanOrEqual(1);
-      expect(many.map((id) => notices(access, id).length)).toEqual(many.map(() => 1));
+      expect(many.map((id) => notices(access, id).length)).toEqual(
+        many.map(() => 1),
+      );
       expect(notices(access, AGENT).length - wasAgent).toBe(1);
       expect(sql.exec("SELECT seq FROM overlap_pending").toArray()).toEqual([]);
     });
