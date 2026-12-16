@@ -3686,6 +3686,7 @@ export class RepoDomain {
     if (request.method === "POST" && url.pathname === "/answers/tell") {
       const t = (await request.json()) as {
         number: number | null;
+        repo: string | null;
         accountId: number | null;
         why: string;
       };
@@ -3696,6 +3697,8 @@ export class RepoDomain {
         accountId: t.accountId ?? BUILDER,
         number: t.number,
         open: false,
+        // Work in ada/notes is builder-1's, who (here) can't read atlas: told by the comment there.
+        readsHere: t.repo === null,
       });
     }
     // An issue opened: 201 as #6.

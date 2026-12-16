@@ -2683,6 +2683,7 @@ describe("record: the board, similar issues, and decision files", () => {
             },
             {
               gone: false,
+              readsHere: true,
               names: { by: "dave", repository: "acme/app", origin: "" },
             },
             T0 + i,

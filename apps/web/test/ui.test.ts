@@ -3264,6 +3264,11 @@ void describe("server rendering", () => {
       })
     ).text();
     assert.match(done, /Sent to whoever has ada\/notes#3\./);
+    // Its author can't read atlas: only the sentence went, in the comment on their work.
+    assert.match(
+      done,
+      /They can(?:'|&#39;)t read this repository, so they hear only your sentence/,
+    );
     // Here, by number, already told: said so, nothing more sent.
     const again = await tell({ work: "#9", why });
     assert.match(again.headers.get("location") ?? "", /how=already/);

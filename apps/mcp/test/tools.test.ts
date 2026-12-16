@@ -990,6 +990,7 @@ function repoAnswer(s: Sent): Answer {
         accountId: SCOUT,
         number: at(s.body, "number"),
         open: true,
+        readsHere: true,
       },
     };
   if (s.path === "/answers/reply") return { status: 201, body: {} };
@@ -5416,7 +5417,13 @@ describe("the decision tools", () => {
         s.path === "/answers/tell"
           ? {
               status: 200,
-              body: { how: "told", accountId: SCOUT, number: 7, open: false },
+              body: {
+                how: "told",
+                accountId: SCOUT,
+                number: 7,
+                open: false,
+                readsHere: true,
+              },
             }
           : repoAnswer(s),
     });
@@ -5430,6 +5437,40 @@ describe("the decision tools", () => {
     expect(at(sent(w3)[2]?.body, "body")).toBe(
       "Something this may rest on has been answered: It ships on Friday.",
     );
+    // Its author can't read the decision's repository: nothing was sent from there, so the comment,
+    // naming them, is what tells them, and the answer says so.
+    const w4 = fakeWorld({
+      repo: (s) =>
+        s.path === "/answers/tell"
+          ? {
+              status: 200,
+              body: {
+                how: "told",
+                accountId: SCOUT,
+                number: 7,
+                open: false,
+                readsHere: false,
+              },
+            }
+          : repoAnswer(s),
+    });
+    const r4 = await callTool(
+      w4,
+      w4.accounts.agent.token,
+      "tell_about_decision",
+      {
+        repo: "mona/kiosk",
+        path: "decisions/ship.md",
+        why: "It ships on Friday.",
+        number: 7,
+        in: "hubot/kiosk",
+      },
+    );
+    expect(at(sent(w4)[2]?.body, "body")).toBe(
+      "@mona/scout Something this may rest on has been answered: It ships on Friday.",
+    );
+    expect(at(sent(w4)[2]?.body, "mentions")).toEqual([101]);
+    expect(JSON.stringify(r4.body)).toContain("They can't read mona/kiosk");
     for (const args of [{}, { number: 9, agent: "mona/scout" }])
       expect(at((await tell(args)).body, "result", "isError")).toBe(true);
   });
