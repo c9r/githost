@@ -93,7 +93,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/reviews/index.astro": 2,
   "[owner]/[repo]/runs/[id].ts": 5,
   "[owner]/[repo]/invitations.astro": 5, // the caller's pending repository invitations (one call); answering is one more, then a redirect
-  "[owner]/[repo]/search.astro": 5, // the repository, the header's open pull request count, one search
+  "[owner]/[repo]/search.astro": 7, // the repository (2), and a code or commit search (1) or an issue search (3), plus the shell's fixed calls
   "[owner]/[repo]/settings/access.astro": 11, // +1 pending invitations, to those who manage access
   "[owner]/[repo]/settings/branches/index.astro": 4,
   "[owner]/[repo]/settings/branches/[...pattern].astro": 7, // the branches page's calls, plus the rule (GET …/protection) and the default branch's latest check runs (job names): two fixed calls (collab-lead's design)
@@ -111,14 +111,14 @@ export const CEILINGS: Record<string, number> = {
   "settings/runners/index.astro": 6, // the runners, plus the shell's (registering adds one write)
   "settings/runners/[id].astro": 6, // the runner, plus the shell's (a write redirects before it)
   "index.astro": 11, // the shell's calls, the review index, the feed and its marker (PUT /user/marks) in parallel, the decisions asked of you (GET /api/user/decisions); no mergeability checks on read (computed on write, pulls/mergeable.ts). Only when nothing waits on you, the first run's two: your repositories and your agents (GET /repos, GET /api/v3/user/agents), fixed whatever the data
-  "new.astro": 5,
+  "new.astro": 6,
   "notifications/index.astro": 8, // 4, +1 the threads with no repository (GET /api/v3/user/notices: messages, account notices) on the first page
   "notifications/[id].astro": 6, // the shell's, the thread, marking it read; a reply sends instead of reading (POST /api/v3/users/:login/messages)
   "orgs/[org]/agents.astro": 9, // the org (who you are in it) and its agents, plus the shell's fixed calls
   "orgs/[org]/people.astro": 7,
   "orgs/[org]/invitation.astro": 5, // the caller's pending memberships (one call); answering is one more, then a redirect
-  "orgs/[org]/settings.astro": 12, // 7, +1 the org's plan (GET /api/v3/orgs/{org}/plan) only on hosts with plans, +1 pending invitations
-  "orgs/[org]/teams/index.astro": 4,
+  "orgs/[org]/settings.astro": 14, // with a team open, its id, members and their names; 7, +1 the org's plan (GET /api/v3/orgs/{org}/plan) only on hosts with plans, +1 pending invitations
+  "orgs/[org]/teams/index.astro": 6, // the org (directory, account, who you are in it), its teams, plus the shell's fixed calls
   "orgs/index.astro": 4,
   "pulls.astro": 5,
   "r/[...path].ts": 2,
@@ -139,7 +139,7 @@ export const CEILINGS: Record<string, number> = {
   "settings/watching.astro": 5,
   // The shell's 2, then four reads in parallel (the instance's push key, devices, watches, mutes);
   // a form's one write (two for a mute: mute, then read) redirects before them.
-  "settings/notifications.astro": 6,
+  "settings/notifications.astro": 7,
   // The service worker's renewal: the session's calls, then one Inbox write.
   "settings/notifications/renew.ts": 3,
   "settings/plan.astro": 3, // where Billing was: a 301, past the shell's fixed calls

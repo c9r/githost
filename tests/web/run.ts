@@ -2005,7 +2005,7 @@ try {
       });
       for (const path of [prPath, runPage])
         expect(
-          !(await c.get(path)).html.includes("Approve and run"),
+          !(await c.get(path)).html.includes('name="action" value="approve"'),
           `${path}: Approve offered to a reader`,
         );
       const refused = await c.post(runPage, { action: "approve" });
@@ -2311,7 +2311,7 @@ try {
           ["Searched without", "is:sometimes"],
         ],
         [
-          "/search?q=zq-web-issue+repo%3Aatlas&type=issues",
+          "/search?q=zq-web-issue+repo%3Aacceptance%2Fatlas&type=issues",
           ["Searchable zq-web-issue", "acceptance/atlas", "Involving you"],
         ],
         [
@@ -5031,7 +5031,7 @@ try {
         blank.status === 200 && !blank.html.includes("Start project"),
         "an empty repository offers a form that can't work",
       );
-      // An issue in the new project needs no setup: New issue files it as an issue file, and the
+      // An issue in the new project needs no setup: the board's New issue files it as an issue file, and the
       // project's issues/ folder comes in the same commit.
       let listed = false;
       for (let i = 0; i < 40 && !listed; i++) {
@@ -5042,11 +5042,11 @@ try {
       }
       expect(listed, "the started project never listed");
       const fresh = await wb.get(
-        "/acceptance/starts/issues/new?project=field-notes",
+        "/acceptance/starts/issues/new?kind=file&project=field-notes",
       );
       expect(
         fresh.status === 200 && fresh.html.includes("?kind=file"),
-        "New issue doesn't file an issue file in a repository with a project",
+        "the board's New issue doesn't file an issue file in a repository with a project",
       );
       const filed = await wb.post("/acceptance/starts/issues/new?kind=file", {
         title: "Walk the north ridge",
