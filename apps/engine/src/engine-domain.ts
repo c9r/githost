@@ -84,6 +84,8 @@ import { HEALTH_WAITS_MS } from "./routes.ts";
 const PORT = 8080;
 /** How long a stop (engine-size.ts) waits for calls in flight before it cuts them off. */
 const STOP_WAIT_MS = 60_000;
+/** Seconds a call a stop cut says to wait: the engine's next start. */
+const ENGINE_RESTART_RETRY_S = 10;
 /** The host the Container calls for R2 (its --gateway): EngineEgress. */
 export const EGRESS_HOST = "gateway.internal";
 
@@ -1456,7 +1458,18 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         body: this.pushBody(path, headers, body, c),
       });
     } catch (e) {
+      // A stop that cut this call (STOP_WAIT_MS passed: an outgrown class, or a key a rotation
+      // retired): the engine is starting again, so the caller is told to try again, not a 500.
+      // A response already streaming when it's cut can't change its status, and ends short.
+      const cut = this.stopping !== null;
       this.ended();
+      if (cut)
+        throw new HttpError({
+          status: 503,
+          type: "engine-restarting",
+          message: "The engine restarted during this call; retry shortly",
+          retryAfter: ENGINE_RESTART_RETRY_S,
+        });
       throw e;
     }
     const needs = countOf(res.headers.get(NEEDS_OBJECTS));
