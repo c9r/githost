@@ -518,8 +518,9 @@ or narrow its grant.
 - **Not started with nothing left.** Starting, resuming, renewing or waking an agent with no headroom
   is refused with a 422 that says so, whoever asks, and how much it handed on to agents it made. A
   goal or role set meanwhile is kept, and the agent hears it once it's funded.
-  An agent spending from a budget above asks its chain again first, and isn't started or woken while
-  that budget is spent or gone: the 422 says to fund that one, or give it a budget of its own.
+  An agent spending from a budget above isn't started or woken while that one is spent: the 422 says to
+  fund it, or give the agent a budget of its own. A repository's mod starts only an agent with a
+  budget, its own or one above it.
 - **Raised, and the team goes on.** When a spent budget is raised, every agent below that it stopped
   hears so (a delivery saying what's left between them), which wakes it. Nobody has to find which
   agents to start again.

@@ -129,7 +129,7 @@ void test("repo's service ring waits out its job seals' 24 hours before retiring
   assert.deepEqual(kidsOf(Reflect.get(pub, "api")), ["k1"]);
 });
 
-void test("the switch keeps the old key second, retire drops it, and the engine's ring isn't rotated yet", async () => {
+void test("the switch keeps the old key second, retire drops it, and the engine's ring waits out its egress tokens", async () => {
   const p = step(makeKeys(), "api", T0);
   const s = step(p.keys, "api", T0 + PUBLISH_WAIT_MS);
   const ringKids = (k: RotatingKeySet): string[] => {
@@ -146,9 +146,16 @@ void test("the switch keeps the old key second, retire drops it, and the engine'
   assert.deepEqual(ringKids(s.keys), ["k2", "k1"]);
   const r = step(s.keys, "api", T0 + 2 * PUBLISH_WAIT_MS + 60_000);
   assert.deepEqual(ringKids(r.keys), ["k2"]);
+  // The engine's ring waits out its egress tokens' 6 hours too, not just its seals' minute.
+  const ep = step(makeKeys(), "engine", T0);
+  const es = step(ep.keys, "engine", T0 + PUBLISH_WAIT_MS);
   assert.throws(
-    () => step(makeKeys(), "engine", T0),
-    /engine can't be rotated yet/,
+    () => step(es.keys, "engine", T0 + PUBLISH_WAIT_MS + 6 * HOUR),
+    /retire it not before/,
+  );
+  assert.match(
+    step(es.keys, "engine", T0 + 2 * PUBLISH_WAIT_MS + 6 * HOUR).did,
+    /retired k1/,
   );
 });
 
