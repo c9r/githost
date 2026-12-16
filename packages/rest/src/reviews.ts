@@ -33,7 +33,14 @@ import type { Deps } from "./deps.ts";
 import { count, invalid, oneOf, onlyFields, text, type Body } from "./body.ts";
 import { reactionContent, reactionShape } from "./issues.ts";
 import { namesOf, notFound, reachAsked, repoAndMentions } from "./names.ts";
-import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
+import {
+  cursorOf,
+  keyOf,
+  limitOf,
+  spanOf,
+  type Page,
+  type PageQuery,
+} from "./page.ts";
 import {
   pullNow,
   lineCommentOf,
@@ -107,7 +114,8 @@ async function ownPending(
 /**
  * `POST /repos/:owner/:repo/pulls/:number/reviews/:id/events {event, body?, reach?}`: the caller's pending
  * review sent with its verdict, as GitHub's. Whom its body and its comments mention is resolved here,
- * since nothing was told before; `reach` is ours, one ask for all of it. 5 calls: the repository, the drafts, the names, the write, the author.
+ * since nothing was told before; `reach` is ours, one ask for all of it. With the review, the texts it
+ * told: its summary and every draft. 5 calls: the repository, the drafts, the names, the write, the author.
  */
 export async function submitReview(
   deps: Deps,
@@ -136,6 +144,9 @@ export async function submitReview(
   const { mentionsIn } = await repoAndMentions(deps, owner, name, said);
   const told = said.map((t) => mentionsIn(t, reach));
   const mentions = [...new Set(told.flatMap((m) => m.mentions ?? []))];
+  const mentionedTeams = [
+    ...new Set(told.flatMap((m) => m.mentionedTeams ?? [])),
+  ];
   const asked = Object.fromEntries(
     told.flatMap((m) => Object.entries(m.reach ?? {})),
   );
@@ -143,9 +154,10 @@ export async function submitReview(
     event,
     ...(body === undefined ? {} : { body }),
     ...(mentions.length === 0 ? {} : { mentions }),
+    ...(mentionedTeams.length === 0 ? {} : { mentionedTeams }),
     ...(Object.keys(asked).length === 0 ? {} : { reach: asked }),
   });
-  return await reviewOf(deps, d, v);
+  return { review: await reviewOf(deps, d, v), said };
 }
 
 /**
@@ -271,8 +283,8 @@ export async function deleteReviewComment(
 }
 
 /**
- * `GET /repos/:owner/:repo/pulls/comments/:id/reactions?content=`: the first `per_page`, newest
- * first, as an issue comment's. 3 calls.
+ * `GET /repos/:owner/:repo/pulls/comments/:id/reactions?content=`: a page, oldest first, as
+ * an issue comment's. 3 calls.
  */
 export async function listCommentReactions(
   deps: Deps,
@@ -282,20 +294,26 @@ export async function listCommentReactions(
   content: string | undefined,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof reactionShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const only = oneOf<Reaction>({ content }, "content", REACTIONS);
   const d = await repoNamed(deps, owner, name);
-  const page = await listLineReactions(deps.collab, d.id, commentId, limit);
-  const items = page.items.filter(
-    (r) => only === undefined || r.content === only,
-  );
+  const page = await listLineReactions(deps.collab, d.id, commentId, {
+    cursor: keyOf(q, "reactions"),
+    limit,
+    skip,
+    content: only,
+  });
+  const items = page.items;
   const names = await namesOf(
     deps,
     [],
     items.map((r) => r.account),
   );
   const s = shapingOf(deps, d, names);
-  return { items: items.map((r) => reactionShape(s, r)), next: null };
+  return {
+    items: items.map((r) => reactionShape(s, r)),
+    next: page.next === null ? null : cursorOf("reactions", page.next),
+  };
 }
 
 /** `POST /repos/:owner/:repo/pulls/comments/:id/reactions {content}`. 3 calls. */

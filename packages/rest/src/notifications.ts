@@ -30,7 +30,10 @@ import {
   type Ref as InboxRef,
   type Thread,
   type ThreadPlace,
+  isReason,
+  type Reason,
 } from "@githost/repo/inbox";
+import { invalid } from "./body.ts";
 import type { Deps } from "./deps.ts";
 import {
   cloneUrl,
@@ -40,7 +43,7 @@ import {
   signedIn,
   type Names,
 } from "./names.ts";
-import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
+import { cursorOf, keyOf, spanOf, type Page, type PageQuery } from "./page.ts";
 
 export { ANSWER_REQUEST } from "@githost/github-shapes/notifications";
 
@@ -75,6 +78,8 @@ export interface NotificationsQuery extends PageQuery {
   readonly all?: boolean | undefined;
   /** Only threads the caller takes part in. */
   readonly participating?: boolean | undefined;
+  /** Only threads there for this reason (ours); one the inbox doesn't have is 422. */
+  readonly reason?: string | undefined;
   /** Updated at or after. */
   readonly since?: number | undefined;
   /** Updated before. */
@@ -89,6 +94,13 @@ export type NotificationThread = ReturnType<
 const inboxOf = (deps: Deps): InboxRef => ({
   accountId: signedIn(deps).accountId,
 });
+
+/** `reason` as the inbox has it; 422 for one it doesn't, rather than an empty list. */
+function reasonOf(asked: string | undefined): Reason | undefined {
+  if (asked === undefined || asked === "") return undefined;
+  if (isReason(asked)) return asked;
+  throw invalid("reason isn't one a notification has: " + asked);
+}
 
 /** A thread id as a path names it; 404 for one that can't be (no call made). */
 function threadIdOf(id: number): number {
@@ -106,7 +118,10 @@ function peopleOf(t: Thread): number[] {
   if (t.retiredMentionId !== null) ids.push(t.retiredMentionId);
   // Whoever gave an answer, though it was passed on by someone else.
   for (const c of t.change?.items ?? [])
-    if ((c.kind === "answered" || c.kind === "told") && c.byId !== null)
+    if (
+      (c.kind === "answered" || c.kind === "told" || c.kind === "replied") &&
+      c.byId !== null
+    )
       ids.push(c.byId);
   return ids;
 }
@@ -148,7 +163,10 @@ async function threadPage(
   place: ThreadPlace | undefined,
 ): Promise<Page<NotificationThread>> {
   const ref = inboxOf(deps);
-  const limit = limitOf({ limit: q.limit ?? NOTIFICATIONS_LIMIT });
+  const { limit, skip } = spanOf({
+    ...q,
+    limit: q.limit ?? NOTIFICATIONS_LIMIT,
+  });
   const cursor = keyOf(q, "threads");
   const answer = await inboxThreads(deps.inbox, ref, {
     all: q.all === true,
@@ -157,8 +175,10 @@ async function threadPage(
     before: q.before ?? null,
     repoId,
     place,
+    reason: reasonOf(q.reason),
     cursor: cursor ?? null,
     limit,
+    skip,
   });
   const names = await namesOf(
     deps,

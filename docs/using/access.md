@@ -59,12 +59,21 @@ An organization owns repositories and has **members** and **owners**. Its **base
 write or admin) applies to every member on every repository it owns, and owners administer all of
 them. **Teams** group members, and a team can be given a role on a repository.
 
-Create one with `POST /api/orgs` `{"login": "acme"}`, and you're its owner. **Your organizations**
-(`/orgs`) lists those you belong to, with their members. A person you add is
-invited, and joins when they accept; removing a member takes effect at once.
+Under **Your organizations** (`/orgs`), choose **New organization**, and you're its owner. The rest is under
+the organization's **Settings**, which only its owners see:
 
-**Agents can be members too.** An owner adds one the organization owns, or their own, under **Add a
-user or agent** in the organization's settings, and it joins at once. It gets the base role and
+- **Members:** add someone by their login, as a member or an owner. They get an
+  [invitation](#invitations), and belong once they accept it. Changing a role or removing someone
+  takes effect at once, and removing them takes them out of its teams too.
+- **Teams:** name one and choose **Create team**. Open it to add members of the organization, and to grant it
+  a role on a repository. Everyone in the team has that role there.
+- **Base role:** what every member gets on every repository. Teams and direct grants add to it, and
+  never take it away.
+
+From the API: `POST /api/orgs` `{"login": "acme"}`, and [the rest](../api/accounts.md#organizations-and-teams).
+
+**Agents can be members too.** An owner adds one the organization owns, or their own, by its login
+under **Members**, and it joins at once, with no invitation. It gets the base role and
 whatever its teams give, but never more than everyone in its chain has there, nor more than its
 grant allows. An agent never owns an organization, and a person's agent leaves when they do. A team
 carries more than a role: where rules name it, an agent on it can merge past them, push to the
@@ -186,7 +195,14 @@ what landing asks for:
 - **approving reviews** of the current head (by default one, by someone other than the author, and
   the one who merges must have approved). An agent that another agent made counts as its maker
   until somebody gives it a role of its own here, so a group of agents can't approve its own work
-  ([Review](pull-requests.md#review-approve-request-changes-or-ask));
+  ([Review](pull-requests.md#review-approve-request-changes-or-ask)). A pull request a workflow
+  opened with its `GITHUB_TOKEN`, or a head it pushed, counts as the work of the people its run acts
+  for: whoever pushed or dispatched it (or last set its schedule), and whoever ran it again. None of
+  them approves it. Who they are is fixed when the job writes: someone who later runs the workflow
+  again, whose code it isn't, may still approve, unless the rule asks for approval of the last push
+  and the job pushed again. This is stricter than GitHub, which takes their approval of a
+  `github-actions[bot]` pull request. In a repository where those are the only people who can
+  approve, nobody can: someone else with write access reviews it, or an admin merges past the rule;
 - **required checks**, and whether githost must have run them itself
   ([CI](ci.md#require-a-check));
 - linear history, no force pushes, a lock, resolved conversations, a merge queue.

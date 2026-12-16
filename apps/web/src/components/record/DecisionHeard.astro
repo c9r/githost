@@ -5,7 +5,8 @@
  * times only: someone who hasn't answered is still working, not at fault, so nothing here is colored
  * or counted against anyone. What githost knows is who it told, never who it should have: that's in
  * the asker's own reply, where it says where it looked. Every reader is told the list may not be
- * whole, whether or not anything was left out of theirs.
+ * whole, whether or not anything was left out of theirs. A reply that asks something has its question
+ * listed first, so it isn't lost among the replies that only report.
  *
  * @example <DecisionHeard repo="acme/app" heard={d.heard} decider="dave" />
  */
@@ -22,13 +23,27 @@ interface Props {
   belief?: boolean;
 }
 const { repo, heard, decider, belief = false } = Astro.props;
+const anchor = (login: string) => `dh-${login.replace(/[^\w-]/g, "-")}`;
+const asked = heard.flatMap((h) => h.replies.flatMap((r) => (r.question === null ? [] : [{ h, r, question: r.question }])));
 ---
+{asked.length > 0 && (
+  <section class="dh dh-asked" aria-labelledby="dh-q">
+    <h2 id="dh-q">{asked.length === 1 ? "A question in the replies" : `${asked.length} questions in the replies`}</h2>
+    <ul class="sheet padded dh-qs">
+      {asked.map(({ h, r, question }) => (
+        <li class="dh-q">
+          <Who name={h.login} kind={h.kind} saidFor={Astro.locals.me?.name} size={16} /> asks{decider === undefined ? "" : ` ${decider}`}: <q>{question}</q> <a class="small" href={`#${anchor(h.login)}`}>Their reply</a>, <Time at={r.at} />
+        </li>
+      ))}
+    </ul>
+  </section>
+)}
 <section class="dh" aria-labelledby="dh-h">
   <h2 id="dh-h">Who this was sent to</h2>
   <p class="small muted dh-note">As far as you can see: work in a repository you can't read isn't listed.</p>
-  <ul class="dh-list">
+  <ul class="dh-list sheet-stack">
     {heard.map((h) => (
-      <li class="sheet padded dh-one">
+      <li class="sheet padded dh-one" id={anchor(h.login)}>
         <p class="dh-who"><Who name={h.login} kind={h.kind} saidFor={Astro.locals.me?.name} size={20} /></p>
         {h.told.map((t) => (
           <p class="small muted dh-told">
@@ -41,7 +56,7 @@ const { repo, heard, decider, belief = false } = Astro.props;
             {t.why !== null && <span class="dh-why">“{t.why}”</span>}
           </p>
         ))}
-        {h.replies.map((r) => <blockquote class="dh-reply">{r.text}<footer class="small muted"><Time at={r.at} /></footer></blockquote>)}
+        {h.replies.map((r) => <blockquote class="dh-reply">{r.text}{r.question !== null && <p class="dh-asks"><strong>Asks:</strong> {r.question}</p>}<footer class="small muted"><Time at={r.at} /></footer></blockquote>)}
         {h.replies.length === 0 && h.told.some((t) => t.reached) && <p class="small muted dh-told">Hasn't replied yet.</p>}
       </li>
     ))}
@@ -51,8 +66,13 @@ const { repo, heard, decider, belief = false } = Astro.props;
   .dh > h2 { font-size: var(--text-md); font-weight: var(--fw-semibold); margin: 0 0 var(--space-2); }
   .dh-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); max-inline-size: var(--measure); }
   .dh-one { display: flex; flex-direction: column; gap: var(--space-2); }
-  .dh-note { margin: 0 0 var(--space-2); }
+  /* The head's description, inset with it (ui.md, "Heads over sheets"). */
+  .dh-note { margin: 0 0 var(--space-2); padding-inline: var(--head-inset); }
+  .dh-qs { list-style: none; margin: 0; display: flex; flex-direction: column; gap: var(--space-2); max-inline-size: var(--measure); }
   .dh-who, .dh-told { margin: 0; }
   .dh-why { display: block; overflow-wrap: anywhere; }
+  .dh-asked { margin-block-end: var(--space-3); }
+  .dh-q { overflow-wrap: anywhere; }
+  .dh-asks { margin: var(--space-1) 0 0; }
   .dh-reply { margin: 0; padding: 0; border: 0; white-space: pre-line; overflow-wrap: anywhere; color: var(--fg-default); }
 </style>

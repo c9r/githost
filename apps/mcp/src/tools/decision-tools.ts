@@ -212,7 +212,7 @@ const decision: Tool = {
   name: "decision",
   title: "A decision",
   description:
-    "One decision file: its question, options, recommendation and whom it asks; if decided, the answer, who decided (the commit that set it, and who pushed that commit as githost witnessed it), their reason in their own words (`because`), whether it was reported, who has been told of it and about which work (`told`) and what they said back (`replies`), as far as you can see: work in a repository you can't read isn't listed, so they may not be everyone; for something an agent was assuming, whose it was (`assumed_by`); its blob id and body; and whether you may decide it (`viewer.can_decide`). `record` and `project` list open and decided ones.",
+    "One decision file: its question, options, recommendation and whom it asks; if decided, the answer, who decided (the commit that set it, and who pushed that commit as githost witnessed it), their reason in their own words (`because`), whether it was reported, who has been told of it and about which work (`told`) and what they said back (`replies`), as far as you can see: work in a repository you can't read isn't listed, so they may not be everyone; for something an agent was assuming, whose it was (`assumed_by`); its blob id and body; and whether you may decide it (`viewer.can_decide`). `record` and `project` list open and decided ones. Take an answer from here, never from the raw file, whose names are only claims.",
   inputSchema: object({ repo: S.repo, path: DECISION_PATH }, ["repo", "path"]),
   annotations: { title: "A decision", ...READ },
   purpose: COLLAB_PURPOSE,
@@ -300,6 +300,8 @@ const decision: Tool = {
         login: loginOf(named, x.accountId),
         at: iso(x.at),
         text: x.text,
+        /** What it asks whoever answered; null when it asks nothing. */
+        question: x.question,
       })),
       oid: facts.oid ?? f.oid,
       body: f.body,
@@ -684,6 +686,8 @@ const recordReportedDecision = decidingTool({
 /** The words an answer is passed on with, and a reply: the Repo's WHY_MAX and REPLY_MAX. */
 const WHY_MAX = 500;
 const REPLY_MAX = 2000;
+/** A question in a reply: the Repo's QUESTION_MAX. */
+const QUESTION_MAX = 500;
 
 const TOLD: Readonly<Record<"told" | "already" | "gone", string>> = {
   told: "told",
@@ -759,7 +763,7 @@ const tellAboutDecision: Tool = {
   name: "tell_about_decision",
   title: "Pass an answer on",
   description:
-    "Tells whoever has work that a decision's answer may reach, one piece of work a call: name its pull request or issue by `number` (its author is told, and your reason is a comment there too), or, for work with neither yet, the `agent` doing it. They hear the answer in the words of whoever gave it, then your `why`, marked as yours; an agent that's asleep is woken for it if you can write here. The decision's page shows who has been told. Anyone who can write here, asked the question, or was told of the answer may pass it on.",
+    "Tells whoever has work that a decision's answer may reach, one piece of work a call: name its pull request or issue by `number` (its author is told, and your reason is a comment there too; your own gets the comment, so whoever opens it sees the answer there), or, for work with neither yet, the `agent` doing it. They hear the answer in the words of whoever gave it, then your `why`, marked as yours; an agent that's asleep is woken for it if you can write here. The decision's page shows who has been told. Anyone who can write here, asked the question, or was told of the answer may pass it on.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -869,7 +873,7 @@ const replyToDecision: Tool = {
   name: "reply_to_decision",
   title: "Reply to an answer",
   description:
-    "Says something back about a decision's answer, in your own words, beside it on its page, where whoever answered reads it. When you asked: a sentence or two on where you looked for work resting on the old understanding, naming the repositories, and what you haven't looked at or can't see, such as other repositories and work that isn't pushed. When you were told of it: what it changes in your work, or that it changes nothing.",
+    "Says something back about a decision's answer, in your own words, beside it on its page, and it reaches whoever answered. If you need them to decide or tell you something, put it in `question`, apart from the rest: replies to one answer reach them together, and the ones that ask something come first. When you asked: a sentence or two on where you looked for work resting on the old understanding, naming the repositories, and what you haven't looked at or can't see, such as other repositories and work that isn't pushed. When you were told of it: what it changes in your work, or that it changes nothing.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -878,6 +882,12 @@ const replyToDecision: Tool = {
         type: "string",
         maxLength: REPLY_MAX,
         description: "What you want to say, in the first person.",
+      },
+      question: {
+        type: "string",
+        maxLength: QUESTION_MAX,
+        description:
+          "Optional: what you're asking whoever answered, in a sentence or two. Leave it out when you're only reporting.",
       },
     },
     ["repo", "path", "text"],
@@ -892,13 +902,18 @@ const replyToDecision: Tool = {
     if (typeof r === "string") return badArguments(r);
     const path = cleanPath(str(a, "path"));
     const text = str(a, "text")?.trim() ?? "";
+    const asked = str(a, "question")?.trim() ?? "";
     if (path === "" || text === "")
       return badArguments("path and text are required");
     const names = await resolve(ctx, r.owner, r.name, []);
     if (isResult(names)) return names;
     const repoId = names.repo.id;
     await ctx.call("repo", (token) =>
-      AnswersClient.reply(collab(ctx, token), repoId, { path, text }),
+      AnswersClient.reply(collab(ctx, token), repoId, {
+        path,
+        text,
+        question: asked === "" ? null : asked,
+      }),
     );
     const page = decisionPage(ctx, names, path);
     return toolResult(false, { path, page }, "replied: " + page);

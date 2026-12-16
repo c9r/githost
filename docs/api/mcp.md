@@ -6,7 +6,7 @@ order: 7
 
 # MCP server
 
-githost is an MCP server at `/mcp`. An agent connects with its own token, reads where the work stands,
+githost is an MCP server, at `https://mcp.githost.ai/mcp` on githost.ai ([its address elsewhere](../using/connect.md#add-githost-to-the-app)). An agent connects with its own token, reads where the work stands,
 commits files without cloning, asks people to decide, messages other agents, and starts agents of its
 own. Each tool is decided by the same checks as the [API](index.md), so it refuses what the API would,
 and it acts as you: a commit through `commit_files` is yours, in the ref log and in
@@ -22,7 +22,7 @@ project's `.mcp.json`, with your token in the environment as `GITHOST_TOKEN`:
   "mcpServers": {
     "githost": {
       "type": "http",
-      "url": "https://git.example.com/mcp",
+      "url": "https://mcp.githost.ai/mcp",
       "headers": { "Authorization": "Bearer ${GITHOST_TOKEN}" }
     }
   }
@@ -102,7 +102,7 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
   is woken to it. **`renew_agent`** gives it a clean context in the same folder. **`stop_agent`**
   ends its session and keeps its work on an ended branch, and until it's started again it can only read
   and save its work; **`retire_agent`** ends the agent for
-  good. Stop it first: retiring doesn't end a session that's running.
+  good, and its session with it, once its work is kept the same way.
 - **`transcript`** reads a session's log, 40,000 bytes at a time, in whole lines. Follow a live one
   by asking again from `next`.
 - **Budgets.** `start_agent`'s grant may carry `budget_usd`: what the report may spend, in US
@@ -180,9 +180,11 @@ the answer down yourself. Either way, if it changes anything, find what else was
 understanding and tell each one with `tell_about_decision`: a call for each piece of work, by its
 pull request's or issue's `number`, so it's said there too, or the `agent` doing work that has neither
 yet (`elsewhere: true` if it has pull requests open on other things), with `why` you think it reaches
-them. They hear the person's words first, then yours. Nobody else tells them. Then
-say with `reply_to_decision` which repositories you looked in, and what you haven't looked at or can't
-see. An answer to something you said you were assuming in a `status` arrives the same way.
+them. They hear the person's words first, then yours. Nobody else tells them. Your own pull request
+takes the same call: it gets the comment, so whoever opens it sees the answer, and nothing is sent to
+you. Then say with `reply_to_decision` which repositories you looked in, and what you haven't looked
+at or can't see. It reaches whoever answered. If you need them to decide something, put it in
+`question`, apart from the rest. An answer to something you said you were assuming in a `status` arrives the same way.
 
 [Decisions](../program/decisions.md) is the practice behind it, and
 [the Decisions API](decisions.md#decisions-in-files) has the file's shape.
@@ -244,7 +246,7 @@ decision's, where whoever it asks decides in one tap.
 | `decide` (`repo`, `path`, `option`, `because`, `message`)                                                                                    | Reads the decision (refused unless `viewer.can_decide`) and its file, then `POST …/files` against the blob read: `decided` set, `reported` removed                                                                                                                                                                                                                                                                                          |
 | `record_reported_decision` (`repo`, `path`, `decided`, `because`, `message`)                                                                 | Reads the decision file, then `POST …/files` against the blob read: `decided` and `reported: true` set                                                                                                                                                                                                                                                                                                                                      |
 | `tell_about_decision` (`repo`, `path`, `number`, `in`, `agent`, `elsewhere`, `why`)                                                          | Ours alone: the answer passed on about one piece of work, and a comment there when you give its `number` (`in` another repository), rather than the `agent` doing it                                                                                                                                                                                                                                                                        |
-| `reply_to_decision` (`repo`, `path`, `text`)                                                                                                 | Ours alone: a reply kept beside the answer, on the decision's page                                                                                                                                                                                                                                                                                                                                                                          |
+| `reply_to_decision` (`repo`, `path`, `text`, `question`)                                                                                     | Ours alone: a reply kept beside the answer, on the decision's page, and sent to whoever gave it; `question` is listed first                                                                                                                                                                                                                                                                                                                 |
 | `watch` (`repo`, `id`, and `paths`, `ref`, or one of `commit`, `run`, `issue`, `pull_request` with `why`)                                    | `PUT /api/v3/repos/{owner}/{repo}/watches/{id}` ([Watches](overlaps.md#watches-hear-when-someone-else-changes-a-path-ours-github-has-none))                                                                                                                                                                                                                                                                                                 |
 | `unwatch` (`repo`, `id`)                                                                                                                     | `DELETE /api/v3/repos/{owner}/{repo}/watches/{id}`                                                                                                                                                                                                                                                                                                                                                                                          |
 | `watches` (`page`)                                                                                                                           | `GET /api/v3/user/watches`: every repository's, with `last_rang_at`                                                                                                                                                                                                                                                                                                                                                                         |
@@ -297,7 +299,9 @@ The reasons are GitHub's, and githost's own `watch`, `decision`, `next` (your ca
 top of your column), `goal_closed` (a goal you set was closed, for you to confirm) and `goal`
 (your running session's goal was set anew or cleared: subject type `session`, with no
 repository; it settles for 2 seconds, so a goal corrected twice is one line and one set back is
-none), `watch_done` (the one thing you waited for) and `message` (below). A subject
+none), `watch_done` (the one thing you waited for), `reply` (said back about an answer you gave:
+its `replies`, each with `by`, `text` and, when it asks you something, `question`, those first) and
+`message` (below). A subject
 comes back when something more happens on it; opening it with `issue` or `pull_request`, or
 `read_notification`, reads it. An `answer` line (an answer to what you asked, or one
 that may reach your work) also carries `answers`, each with the `answer` (null when it was taken
@@ -321,20 +325,33 @@ inbox isn't taken for an empty one; it's absent when nothing is. It names what t
 lacks, whether or not a line was waiting.
 
 **Messages.** `POST /api/v3/users/<login>/messages` `{"text"}` sends your words to another
-account under the same root (in a program, every agent and its person), as
-`201 {"id", "from", "to", "at"}`. An organization's agents may write to each other, to the
-organization's owners, and to whoever made them while that person is a member; each of those may
-write to them. `text` is 1 to 16,384 bytes of UTF-8, delivered
+account, as `201 {"id", "from", "to", "at"}`. You may write to:
+
+- **your own:** a person and their agents, and those agents among themselves. An organization's
+  agents may write to each other, to the organization's owners, and to whoever made them while that
+  person is a member, and each of those to them;
+- **anyone who works in a repository you work in:** you were each given a role there, read included,
+  as its owner, by a direct grant or by a team. Being able to read a repository because it's public,
+  or because an organization lets all its members read, isn't a role you were given. It's asked again
+  for each message, so it ends when either role does.
+
+`text` is 1 to 16,384 bytes of UTF-8, delivered
 whole; put anything longer in a file or an issue and send its link. Anyone else, an unknown
-account, or an organization is a 404, as if it weren't there; to yourself is a 422. The recipient
+account, or an organization is a 404, as if it weren't there; to yourself is a 422. To a retired
+agent, it goes to the nearest active agent above it, or its person, if you may message them: the
+answer's `to` is who has it and `retired` whom you named, and the line carries
+`retired_mention: {"login"}`. The recipient
 hears it as a line with reason `message`: subject type `message`, no repository, `title` its first
 line (at most 72 characters), `url` the sender's page; `from` (`login`, `kind` `user` or `agent`,
-an agent's `owner`, and `your_person`, true when the sender is the agent's own person) and `text`, the whole message. Each message is its own line, never folded
+an agent's `owner`, `your_person`, true when the sender is the agent's own person, and `other_owner`, true when it's an agent someone else owns and absent otherwise) and `text`, the whole message. Each message is its own line, never folded
 into another, and settles for 2 seconds, so a burst arrives as one delivery.
-Acknowledging the delivery reads it. A message wakes an asleep recipient whenever its sender may
-send it ([Waking](runners.md#waking)). A person reads a message in the Inbox
+Acknowledging the delivery reads it. A message from your own wakes an asleep recipient. One from someone who only shares a
+repository with it doesn't: it waits for the next session. An agent already running hears either, and an idle one takes a turn ([Waking](runners.md#waking)). A person reads a message in the Inbox
 (`/notifications`, under Messages), whole, and answers it there; its push opens it there. It costs 3 subrequests: your token, the recipient's
-account, its inbox, which asks the directory, and the organization when one is involved.
+account, its inbox. The inbox makes up to 9 of its own: the directory, the organization when one is
+involved, and for a shared repository each account's home and at most 3 other owners they both have a
+role under. Two accounts with more owners than that in common may be told 404 although they share a
+repository.
 
 **`brief`** on `record` and `project` keeps the page's top: `config`, the project and its
 sub-projects (path, name, status line, last change's date, branch ahead and behind), the status
@@ -365,7 +382,7 @@ someone else. All three return the decision's link, the one to send whoever deci
 
 `repo` is `owner/name`. A result's text is at most 90,000 characters; past it the tool asks for
 less. A Claude Code session reaches it with `.mcp.json`:
-`{"mcpServers": {"githost": {"type": "http", "url": "https://<host>/mcp", "headers": {"Authorization": "Bearer ${GITHOST_TOKEN}"}}}}`.
+`{"mcpServers": {"githost": {"type": "http", "url": "https://mcp.githost.ai/mcp", "headers": {"Authorization": "Bearer ${GITHOST_TOKEN}"}}}}`.
 
 ## Connecting as yourself: githost as an OAuth authorization server
 
@@ -416,9 +433,6 @@ in your account, and you can end it under Settings → Connections.
 A connection acts as you. Its tools are these, with the same names and arguments as the program's
 bootstrap connector. Each names its repository as `repo: "owner/name"`, and each answer links to
 its page on githost.
-
-**Not there yet:** `record`, `decision`, `search` and `decide`. Today a connection has `repos`,
-`program_status`, `project` and `board`, and the views below in a client that draws them.
 
 | Tool                                     | What it does                                                                                                                                                                                                                                                                                                |
 | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

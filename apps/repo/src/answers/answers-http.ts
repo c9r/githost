@@ -138,6 +138,10 @@ async function postReply(
       {
         path: Parse.str(b.path, "path"),
         text: words(b.text, "text", Answers.REPLY_MAX),
+        question:
+          b.question === undefined || b.question === null
+            ? null
+            : words(b.question, "question", Answers.QUESTION_MAX),
       },
       now,
     ),

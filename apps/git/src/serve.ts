@@ -436,6 +436,15 @@ export async function serveGit(
     if (counted.over()) return pushTooLarge();
     throw e;
   }
+  // An answer that came before the pack was read (over the plan's storage, a refused session) waits
+  // for the rest of it: git reads nothing until it has sent the whole request, so a reply sent
+  // meanwhile closes the connection on it, and it prints "the remote end hung up", not the reason.
+  // Discovery can't say it sooner: it isn't told what will be pushed, and a deletion is allowed.
+  if (
+    isRefusedLine(answer) ||
+    (answer.line !== null && "report" in answer.line)
+  )
+    await replay.drain();
   if (counted.over()) return pushTooLarge();
   if (isRefusedLine(answer)) return refusedResponse(answer, caller);
   return result(
@@ -782,6 +791,15 @@ class Replay {
 
   replayable(): boolean {
     return !this.over;
+  }
+
+  /** Read the rest and keep none of it. Only once repo has answered: it must not be reading too. */
+  async drain(): Promise<void> {
+    try {
+      while (this.reader !== null && !(await this.reader.read()).done);
+    } catch {
+      // The client went away, or sent more than a push may (countedBody's `over` says so).
+    }
   }
 
   /** The pack from its start: what was kept, then the rest as it comes; null for no pack. */

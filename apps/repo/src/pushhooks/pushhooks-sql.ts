@@ -1,6 +1,6 @@
 // The push hooks' tables (migrations/pushhooks): the registration a push judges by, its runs, and
 // the day's registrations. Synchronous, called inside RepoDomain's transactions. Main's gateway
-// pushhooks/store.ts, for the tables that judging uses; `pushed` reactions' come with them.
+// pushhooks/store.ts, for the tables that judging uses; the reactions' are this one's own.
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -9,6 +9,7 @@ import type { Registration, Run, RunCause } from "@githost/hooks/types";
 import migration0001 from "../../migrations/pushhooks/0001-pushhooks.sql";
 import migration0002 from "../../migrations/pushhooks/0002-pushed.sql";
 import migration0003 from "../../migrations/pushhooks/0003-landings.sql";
+import migration0004 from "../../migrations/pushhooks/0004-spent.sql";
 import {
   REGISTERING_PER_DAY,
   RUNS_MAX,
@@ -23,6 +24,7 @@ const pushhooksMigrations: readonly Migration[] = [
   { aspect: "pushhooks", version: 1, name: "pushhooks", sql: migration0001 },
   { aspect: "pushhooks", version: 2, name: "pushed", sql: migration0002 },
   { aspect: "pushhooks", version: 3, name: "landings", sql: migration0003 },
+  { aspect: "pushhooks", version: 4, name: "spent", sql: migration0004 },
 ];
 
 const DAY_MS = 86_400_000;
@@ -60,10 +62,19 @@ function selectRegistration(sql: SqlStorage): {
   };
 }
 
-/** Who landed the registered register.ts (null until recorded). */
-function selectLanding(sql: SqlStorage): {
-  readonly landing: Landing | null;
-} | null {
+/** The act that landed the registered register.ts (Acts.NOBODY when nothing is registered). */
+function selectLandingAct(sql: SqlStorage): Acts.Id {
+  return (
+    sql
+      .exec<{ act: number }>(
+        "SELECT act FROM push_hook_registration WHERE id = 1",
+      )
+      .toArray()[0]?.act ?? Acts.NOBODY
+  );
+}
+
+/** How the registered register.ts landed, or null when nothing is registered. */
+function selectLanding(sql: SqlStorage): Landing | null {
   const row = sql
     .exec<{ act: number; landing: string }>(
       "SELECT act, landing FROM push_hook_registration WHERE id = 1",
@@ -147,8 +158,8 @@ function insertRuns(
     seqs.push(
       sql
         .exec<{ seq: number }>(
-          `INSERT INTO push_hook_runs (agent, ref, old, new, hook, event, outcome, message, ms, bundle, at, cause)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
+          `INSERT INTO push_hook_runs (agent, ref, old, new, hook, event, outcome, message, ms, bundle, at, cause, draft)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
           agent,
           r.ref,
           r.old,
@@ -161,6 +172,7 @@ function insertRuns(
           r.bundle,
           now,
           r.cause === undefined ? null : JSON.stringify(r.cause),
+          r.draft === true ? 1 : 0,
         )
         .one().seq,
     );
@@ -172,13 +184,13 @@ function insertRuns(
 }
 
 /**
- * A `pushed` run's effect that failed after it was recorded (an issue file's comment, its own
- * message): the run becomes `threw`, its message saying what couldn't be done.
+ * Something a hook asked for couldn't be done, found after its run was recorded (its effects are
+ * their own messages): the run becomes `threw`, its message saying so.
  */
 function failRun(sql: SqlStorage, seq: number, why: string): void {
   sql.exec(
     `UPDATE push_hook_runs SET
-       message = substr(CASE WHEN outcome = 'pass' OR message IS NULL THEN 'couldn''t comment on ' || ?1
+       message = substr(CASE WHEN outcome = 'pass' OR message IS NULL THEN ?1
                              ELSE message || '; ' || ?1 END, 1, 2000),
        outcome = CASE WHEN outcome = 'pass' THEN 'threw' ELSE outcome END
      WHERE seq = ?2`,
@@ -211,12 +223,14 @@ function selectRuns(
   sql: SqlStorage,
   limit: number,
   before: number | null,
+  drafts: boolean,
 ): RunRow[] {
   return sql
     .exec<RunDbRow>(
       `SELECT seq, agent, ref, old, new, hook, event, outcome, message, ms, bundle, at, cause
-       FROM push_hook_runs WHERE seq < ? ORDER BY seq DESC LIMIT ?`,
+       FROM push_hook_runs WHERE seq < ? AND draft <= ? ORDER BY seq DESC LIMIT ?`,
       before ?? Number.MAX_SAFE_INTEGER,
+      drafts ? 1 : 0,
       Math.max(1, Math.min(RUNS_PAGE_MAX, limit)) + 1,
     )
     .toArray()
@@ -258,7 +272,7 @@ function countRegistering(sql: SqlStorage, now: number): void {
 
 const PUSHED_KEPT_MS = 7 * DAY_MS;
 
-/** The hooks whose reaction to update `event` was already applied. */
+/** The hooks whose reaction to `event` was already taken. */
 function selectPushedApplied(sql: SqlStorage, event: string): Set<string> {
   return new Set(
     sql
@@ -299,9 +313,52 @@ function takePushed(
   return true;
 }
 
+/** What has been done about one cause: by a hook, and the commits among it by every hook. */
+interface Spent {
+  readonly effects: number;
+  readonly commits: number;
+  readonly everyCommit: number;
+}
+
+function selectSpent(sql: SqlStorage, cause: string, hook: string): Spent {
+  return sql
+    .exec<{ effects: number; commits: number; everyCommit: number }>(
+      `SELECT coalesce(sum(CASE WHEN hook = ?2 THEN effects END), 0) AS effects,
+              coalesce(sum(CASE WHEN hook = ?2 THEN commits END), 0) AS commits,
+              coalesce(sum(commits), 0) AS everyCommit
+       FROM push_hook_spent WHERE cause = ?1`,
+      cause,
+      hook,
+    )
+    .one();
+}
+
+/** Keep it, in the transaction that does it. Drops what's past a week. */
+function putSpent(
+  sql: SqlStorage,
+  cause: string,
+  hook: string,
+  spent: Pick<Spent, "effects" | "commits">,
+  now: number,
+): void {
+  sql.exec(
+    `INSERT INTO push_hook_spent (cause, hook, effects, commits, at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (cause, hook) DO UPDATE SET effects = excluded.effects, commits = excluded.commits,
+       at = excluded.at`,
+    cause,
+    hook,
+    spent.effects,
+    spent.commits,
+    now,
+  );
+  sql.exec("DELETE FROM push_hook_spent WHERE at < ?", now - PUSHED_KEPT_MS);
+}
+
 export {
   countRegistering,
+  putSpent,
   selectPushedApplied,
+  selectSpent,
   takePushed,
   failRun,
   insertRuns,

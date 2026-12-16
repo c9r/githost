@@ -26,6 +26,7 @@
 // Interleaving (settle): the one await is that call, between reading the due slots and firing them;
 // each slot is fired from its row as re-read in the second transaction.
 import type * as Queue from "@githost/lib/queue";
+import { ADDRESSED } from "../inbox-addressed.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
 import type * as Ctx from "../inbox-context.ts";
 import {
@@ -33,6 +34,7 @@ import {
   doneOf,
   changeOf,
   isIdList,
+  isReason,
   parseText,
   reachOf,
   repoRefOf,
@@ -105,6 +107,11 @@ const ASK_CEILING_MS = 10_000;
 const SETTLE_TURN = 50;
 /** A failed readability check waits this long, doubling per attempt, up to the ceiling. */
 const RETRY_MS = 30_000;
+/** How long a line addressed to someone who can't read it yet is kept for them, and how many are: in all,
+ * and from one repository, so a stranger's own can't take the places of the rest. */
+const HOLD_MS = 7 * 86_400_000;
+const MAX_HELD = 200;
+const MAX_HELD_REPO = 20;
 
 function kindOf(reason: string): SettleKind {
   if (
@@ -125,6 +132,8 @@ function kindOf(reason: string): SettleKind {
     reason === "mention" ||
     reason === "team_mention" ||
     reason === "hook" ||
+    // Replies to an answer gather while they come in: one thread, read together.
+    reason === "reply" ||
     // An overlap, or the repository's guidance changed: the work under way may be wrong already.
     reason === "subscribed"
   )
@@ -168,6 +177,7 @@ const PRIORITY: readonly string[] = [
   "next",
   "mention",
   "team_mention",
+  "reply",
   "comment",
   "hook",
   "watch",
@@ -332,8 +342,8 @@ function deliverSlot(
     ? [...(stored(row.askers, idsOf) ?? [])]
     : [];
   if (
-    // A message's sender may wake whoever they may message.
-    (next === "now" || reason === "message") &&
+    // A message's sender may wake the agent, unless they only share a repository with it.
+    (next === "now" || (reason === "message" && d.wakes !== false)) &&
     d.actor !== null &&
     !askers.includes(d.actor.accountId) &&
     askers.length < 5
@@ -633,6 +643,8 @@ function netChange(
     );
     if (c !== undefined) items.push(c);
   }
+  // A reply that asks something comes before those that only report, so it isn't lost among them.
+  items.sort((a, b) => Number(asks(b)) - Number(asks(a)));
   const words = items.map(say);
   return {
     by,
@@ -651,6 +663,29 @@ function answerChange(
   return typeof v === "object" && v !== null && !Array.isArray(v)
     ? changeOf({ ...v, kind, was })
     : undefined;
+}
+
+/** A reply's facet (AnswersOps.reply) as its change. */
+function repliedChange(facet: string): Inbox.Change | undefined {
+  const v = parseText(facet);
+  return typeof v === "object" && v !== null && !Array.isArray(v)
+    ? changeOf({ ...v, kind: "replied" })
+    : undefined;
+}
+
+/** A reply that asks whoever answered something. */
+const asks = (c: Inbox.Change): boolean =>
+  c.kind === "replied" && c.question !== null;
+
+/** The longest a reply's words run in the plain line: the rest is on the decision's page. */
+const REPLY_SAID = 200;
+
+/** Words on one line, cut to fit the plain line. */
+function flatWords(s: string): string {
+  const one = s.replace(/\s+/g, " ").trim();
+  return one.length <= REPLY_SAID
+    ? '"' + one + '"'
+    : '"' + one.slice(0, REPLY_SAID - 1).trimEnd() + '…"';
 }
 
 /** The choice an answer's facet holds; null for none. */
@@ -742,6 +777,7 @@ function changeFor(
     default:
       if (k.startsWith("said:")) return saidOf(k.slice("said:".length), to);
       if (k.startsWith("told:")) return answerChange("told", to);
+      if (k.startsWith("replied:")) return repliedChange(to);
       // A mention with no state of its own (its event is its facet) says what a mention facet does.
       if (reason === "mention" || reason === "team_mention")
         return { kind: "mentioned" };
@@ -815,6 +851,12 @@ function say(c: Inbox.Change): string {
         ", " +
         quoted(c.choice, c.words)
       );
+    case "replied":
+      return c.question !== null
+        ? "asks you: " + flatWords(c.question)
+        : c.text === null
+          ? "replied; read it on the decision's page"
+          : "replied: " + flatWords(c.text);
     case "recorded":
       return "recorded as your answer: " + c.to;
     case "through":
@@ -872,6 +914,28 @@ interface Turn {
   roles: Map<string, Role> | "failed";
 }
 
+/**
+ * When to ask again about a line the account can't read, or null to give it up. Someone may be
+ * assigned an issue, or mentioned, before they're given the repository, and nothing tells an Inbox
+ * when they are: a grant, a team, a membership, the repository opening up. So a line addressed to
+ * them waits as long again as it has waited, for HOLD_MS, and is heard at most that late. Until then
+ * it's no thread: nothing lists or counts it. What they only followed is dropped, as ever.
+ */
+function heldUntil(r: SlotsSql.DueRow, t: number): number | null {
+  const { reason } = r;
+  const firstAt = r.firstAt ?? 0;
+  const last = firstAt + HOLD_MS;
+  return isReason(reason) && ADDRESSED[reason] && t < last
+    ? Math.min(t + Math.max(RETRY_MS, t - firstAt), last)
+    : null;
+}
+
+/** Whether one more line may be held. */
+function hasRoom(sql: Ctx.Context["sql"], key: string): boolean {
+  const held = SlotsSql.countHeld(sql, key);
+  return held.all < MAX_HELD && held.here < MAX_HELD_REPO;
+}
+
 const pairKey = (repoId: number, accountId: number): string =>
   String(repoId) + ":" + String(accountId);
 
@@ -883,10 +947,11 @@ const pairKey = (repoId: number, accountId: number): string =>
 function whoOf(
   chain: Inbox.Chain | undefined,
   self: number,
-  actorId: number | undefined,
+  actor: Inbox.ActorRef | undefined,
   repo: Inbox.RepoRef | undefined,
   roles: ReadonlyMap<string, Role>,
 ): Who {
+  const actorId = actor?.accountId;
   if (chain === undefined || actorId === undefined) return NO_ONE;
   const role =
     repo === undefined
@@ -901,7 +966,11 @@ function whoOf(
     if (repo === undefined || (repo.tenantId === chain.owner && role !== null))
       return { relation: "person", role };
   }
-  if (repo === undefined) return NO_ONE;
+  // A message: an agent of another owner is told from one of its own.
+  if (repo === undefined)
+    return actor?.ownerId !== null && actor?.ownerId !== chain.owner
+      ? { relation: "reader", role: null }
+      : NO_ONE;
   const teammate =
     writes(role ?? undefined) && writes(roles.get(pairKey(repo.repoId, self)));
   return { relation: teammate ? "teammate" : "reader", role };
@@ -1022,7 +1091,9 @@ async function settle(
           checked(r) !== undefined &&
           !roles.has(pairKey(repo.repoId, self))
         ) {
-          SlotsSql.drop(sql, r.key);
+          const again = heldUntil(r, t);
+          if (again === null || !hasRoom(sql, r.key)) SlotsSql.drop(sql, r.key);
+          else SlotsSql.hold(sql, r.key, again);
           continue;
         }
       }
@@ -1032,7 +1103,7 @@ async function settle(
         SlotsSql.drop(sql, r.key);
         continue;
       }
-      const who = whoOf(chain, self, actorIdOf(r), repo, roles);
+      const who = whoOf(chain, self, stored(r.actor, actorOf), repo, roles);
       // Asked to look now where it isn't known to write itself: only its tree may wake it.
       if (
         r.repo !== null &&
@@ -1046,7 +1117,13 @@ async function settle(
           sql,
           r.key,
           repo !== undefined &&
-            whoOf(chain, self, maker, repo, roles).relation !== "person",
+            whoOf(
+              chain,
+              self,
+              { accountId: maker, kind: "User", ownerId: null },
+              repo,
+              roles,
+            ).relation !== "person",
         );
       const out = fireSlot(context, r.key, t, who);
       if (out !== undefined) fired.push(out);
@@ -1137,7 +1214,7 @@ function lease(
               relation: whoOf(
                 chain,
                 context.entity.accountId,
-                thread.actor?.accountId,
+                thread.actor ?? undefined,
                 undefined,
                 new Map(),
               ).relation,
@@ -1268,6 +1345,7 @@ export {
   SETTLE_MS,
   ack,
   deliverSlot as deliver,
+  differing,
   lookSlot as look,
   offer,
   pending,

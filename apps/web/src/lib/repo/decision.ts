@@ -98,7 +98,11 @@ export function heardOf(
       reached: t.reached,
     });
   for (const r of seen.replies)
-    entry(r.accountId).replies.push({ at: r.at, text: r.text });
+    entry(r.accountId).replies.push({
+      at: r.at,
+      text: r.text,
+      question: r.question,
+    });
   return [...out.values()];
 }
 

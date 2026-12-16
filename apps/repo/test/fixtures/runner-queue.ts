@@ -20,16 +20,19 @@ const runnerVal: RunnerQueue.Val = {
   name: "studio",
   kind: "local",
   capacity: 2,
+  agentId: null,
   createdAt: 0,
   revokedAt: null,
   seenAt: null,
   diskFree: null,
+  budgets: null,
 };
 
 const agent: RunnerQueue.JobAgent = {
   login: "mona-agent",
   name: "mona-agent",
   email: "mona-agent@agents.githost.test",
+  budget: false,
 };
 
 const wakeSpec: RunnerQueue.JobSpec = {
@@ -87,6 +90,7 @@ const RUNNER_QUEUE_FIXTURES = {
       ],
       folders: [],
       jobs: [],
+      openJobs: 0,
       jobsPrunedBefore: null,
     },
     match: ["sessions", "jobsPrunedBefore"],
@@ -210,6 +214,7 @@ const RUNNER_QUEUE_FIXTURES = {
         { session: "s-x", agent: "mona-agent", state: "running" },
       ],
       folders: [{ agent: "mona-agent", bytes: 1024 }],
+      budgets: true,
     },
     status: 200,
     answer: { stop: [], unknown: ["s-x"] },

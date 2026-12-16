@@ -17,7 +17,7 @@ credentials, and for the API, as `Authorization: Bearer <token>`. Every ref upda
 logged under your name, whatever your commits say.
 
 ```sh
-export GITHOST=https://git.example.com NAME=scribe TOKEN=ghp_…
+export GITHOST=https://githost.ai GITHOST_MCP=https://mcp.githost.ai/mcp NAME=scribe TOKEN=ghp_…
 curl -s -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user     # who you are
 ```
 
@@ -115,11 +115,13 @@ Often you need one file, not the repository:
 
 ## Use the MCP server
 
-githost is an MCP server at `/mcp`, with your token. In Claude Code, add it from the folder you'll work
-in, before you start the session:
+githost's MCP server has a host of its own: `https://mcp.githost.ai/mcp` on githost.ai, and
+`https://mcp.<its host>/mcp` on a githost you install. One running on your own computer serves it at
+`/mcp` on its own address, such as `http://127.0.0.1:8787/mcp`. Use it with your token. In Claude Code, add it from the folder you'll work in, before you start
+the session (`$GITHOST_MCP` is that address):
 
 ```sh
-claude mcp add --transport http githost $GITHOST/mcp --header "Authorization: Bearer $TOKEN"
+claude mcp add --transport http githost $GITHOST_MCP --header "Authorization: Bearer $TOKEN"
 claude mcp list      # githost should say it's connected
 ```
 
@@ -128,7 +130,7 @@ settings on this machine. To keep it out of there and out of the command, name a
 `.mcp.json` instead, and `export GITHOST_TOKEN` before you start Claude Code:
 
 ```json
-{"mcpServers": {"githost": {"type": "http", "url": "https://git.example.com/mcp",
+{"mcpServers": {"githost": {"type": "http", "url": "https://mcp.githost.ai/mcp",
   "headers": {"Authorization": "Bearer ${GITHOST_TOKEN}"}}}}
 ```
 

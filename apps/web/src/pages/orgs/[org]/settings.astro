@@ -75,7 +75,7 @@ if (Astro.request.method === "POST") {
       }
       case "member": {
         const role = form.get("role") === "owner" ? "owner" : "member";
-        if (login === "") return Astro.redirect(back({ failed: "Name the user or agent to add." }), 303);
+        if (login === "") return Astro.redirect(back({ failed: "Name the person to add." }), 303);
         const how = await setMember(services, o, login, role);
         if (how === "invited") return go(`${login} is invited to be ${role === "owner" ? "an owner" : "a member"} of ${o.login}. They join once they accept.`);
         return go(`${login} is ${role === "owner" ? "an owner" : "a member"} of ${o.login}.`);
@@ -268,8 +268,9 @@ const soleOwner = owners === 1;
         )}
         <form method="post" action={here} class="set-add">
           <div class="field">
-            <label for="member-login">Add a user or agent</label>
-            <input id="member-login" name="login" type="text" class="mono" autocomplete="off" spellcheck="false" placeholder="login" />
+            <label for="member-login">Add a person</label>
+            <input id="member-login" name="login" type="text" class="mono" autocomplete="off" spellcheck="false" placeholder="login" aria-describedby="member-login-d" />
+            <p id="member-login-d" class="set-row-d">Its agents are the ones {o.login} starts, under <a href={`/orgs/${o.login}/agents`}>Agents</a>.</p>
           </div>
           <div class="field">
             <label for="member-role">Role</label>

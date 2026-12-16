@@ -299,6 +299,10 @@ function listThreads(
     where.push("t.repo_id = ?");
     args.push(q.repoId);
   }
+  if (q.reason !== undefined) {
+    where.push("t.reason = ?");
+    args.push(q.reason);
+  }
   if (q.place === "repository") where.push("t.repo_id IS NOT NULL");
   if (q.place === "account") where.push("t.repo_id IS NULL");
   if (after !== null) {
@@ -311,9 +315,10 @@ function listThreads(
         COLUMNS +
         " WHERE " +
         where.join(" AND ") +
-        " ORDER BY t.updated_at DESC, t.thread_id DESC LIMIT ?",
+        " ORDER BY t.updated_at DESC, t.thread_id DESC LIMIT ? OFFSET ?",
       ...args,
       q.limit,
+      q.skip ?? 0,
     )
     .toArray();
   const last = rows.at(-1);

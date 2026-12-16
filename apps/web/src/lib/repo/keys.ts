@@ -1,0 +1,290 @@
+// A repository's saved keys on its Repo object, with the viewer's seal: the list, one key, and what
+// people do with them. Repo decides who may (secrets:write; a person signed in, to give or change one).
+// Nothing here ever holds a key but the body of the call that saves it.
+//
+// Bounds, in subrequests: keysList 3 (the keys, whether there are workflow secrets, the names);
+// keyPage 2 (the key, the names), and with the agents it can be given to 1 more (the Tenant's people);
+// saveKey, changeKey, removeKey and takeKey 1; giveKey 2 (the directory's agent, then Repo).
+import {
+  agentsByLogins,
+  isAgentId,
+  namedByIds,
+  type Named,
+} from "@githost/directory/read";
+import { HttpError } from "@githost/lib/http-error";
+import * as CiClient from "@githost/repo/ci-client";
+import type * as Keys from "@githost/repo/keys";
+import * as KeysClient from "@githost/repo/keys-repo-client";
+import * as Tenant from "@githost/repo/tenant";
+import type { Services } from "../services/request";
+import type { FoundRepo } from "./page";
+
+type Access = Parameters<typeof KeysClient.list>[0];
+
+async function onRepo<T>(
+  s: Services,
+  what: string,
+  f: (access: Access) => Promise<T>,
+): Promise<T> {
+  const e = await s.env();
+  return s.withSeal((on) => {
+    s.budget.spend(what);
+    return f({ RepoDomain: e.RepoDomain, token: on ?? undefined });
+  });
+}
+
+/** An agent that may use a key, named. */
+export interface KeyUser {
+  readonly agentId: number;
+  /** `owner/name`; undefined when the directory has it no more. */
+  readonly login: string | undefined;
+  /** Who it got the key from: a person, or the agent that passed it on. */
+  readonly from: string | undefined;
+  readonly fromViewer: boolean;
+  /** The last moment it may; null: until it's taken away. */
+  readonly until: number | null;
+  readonly mayPassOn: boolean;
+}
+
+export interface KeyRow {
+  readonly number: number;
+  readonly name: string;
+  readonly about: string;
+  readonly hosts: readonly string[];
+  readonly users: readonly KeyUser[];
+  readonly userCount: number;
+}
+
+export interface KeyList {
+  readonly keys: readonly KeyRow[];
+  /** Whether workflows here have secrets, which these pages don't list. */
+  readonly workflowSecrets: boolean;
+  /** False on an instance that can't keep keys: there's nothing to offer but to say so. */
+  readonly canSave: boolean;
+}
+
+const loginOf = (n: Named, id: number): string | undefined =>
+  isAgentId(id) ? n.agents.get(id)?.login : n.accounts.get(id)?.login;
+
+const userOf = (s: Services, n: Named, u: Keys.UserView): KeyUser => ({
+  agentId: u.agentId,
+  login: loginOf(n, u.agentId),
+  from: loginOf(n, u.fromId ?? u.givenBy),
+  fromViewer: u.fromId === null && u.givenBy === s.viewerId,
+  until: u.until,
+  mayPassOn: u.mayPassOn,
+});
+
+const userIds = (u: Keys.UserView): number[] => [
+  u.agentId,
+  u.fromId ?? u.givenBy,
+];
+
+async function names(s: Services, ids: readonly number[]): Promise<Named> {
+  if (ids.length > 0) s.budget.spend("directory names by id");
+  return namedByIds(await s.directory(), ids);
+}
+
+export async function keysList(s: Services, r: FoundRepo): Promise<KeyList> {
+  const [answer, secrets] = await Promise.all([
+    onRepo(s, "repo keys", (a) => KeysClient.list(a, r.repoId)),
+    onRepo(s, "repo workflow secrets", (a) =>
+      CiClient.listSecrets(a, r.repoId, 1, 0),
+    ),
+  ]);
+  const n = await names(
+    s,
+    answer.keys.flatMap((k) => k.users.flatMap(userIds)),
+  );
+  return {
+    keys: answer.keys.map((k) => ({
+      number: k.number,
+      name: k.name,
+      about: k.about,
+      hosts: k.where.hosts,
+      users: k.users.map((u) => userOf(s, n, u)),
+      userCount: k.userCount,
+    })),
+    workflowSecrets: secrets.totalCount > 0,
+    canSave: answer.canSave,
+  };
+}
+
+/** The number of the key called `name`, for a link to it; undefined when there's none. */
+export async function keyNumbered(
+  s: Services,
+  r: FoundRepo,
+  name: string,
+): Promise<number | undefined> {
+  const a = await onRepo(s, "repo keys", (access) =>
+    KeysClient.list(access, r.repoId),
+  );
+  return a.keys.find((k) => k.name === name.toUpperCase())?.number;
+}
+
+/** Who did something to a key, and when. */
+export interface KeyAct {
+  readonly by: string | undefined;
+  readonly byViewer: boolean;
+  readonly at: number;
+}
+
+export interface KeyPage {
+  readonly number: number;
+  /** What a change names, so one made from an older version isn't saved. */
+  readonly version: number;
+  readonly name: string;
+  readonly about: string;
+  readonly where: Keys.View["where"];
+  readonly saved: KeyAct;
+  readonly changed: KeyAct;
+  readonly users: readonly KeyUser[];
+}
+
+const actOf = (s: Services, n: Named, by: number, at: number): KeyAct => ({
+  by: loginOf(n, by),
+  byViewer: by === s.viewerId,
+  at,
+});
+
+/** One key; undefined when there's none by that number (any more). */
+export async function keyPage(
+  s: Services,
+  r: FoundRepo,
+  number: number,
+): Promise<KeyPage | undefined> {
+  const k = await onRepo(s, "repo key", (a) =>
+    KeysClient.view(a, r.repoId, { number }),
+  ).catch((e: unknown) => {
+    if (e instanceof HttpError && e.status === 404) return undefined;
+    throw e;
+  });
+  if (k === undefined) return undefined;
+  const n = await names(s, [
+    k.savedBy,
+    k.changedBy,
+    ...k.users.flatMap(userIds),
+  ]);
+  return {
+    number: k.number,
+    version: k.version,
+    name: k.name,
+    about: k.about,
+    where: k.where,
+    saved: actOf(s, n, k.savedBy, k.savedAt),
+    changed: actOf(s, n, k.changedBy, k.changedAt),
+    users: k.users.map((u) => userOf(s, n, u)),
+  };
+}
+
+/** The agents with a role here, by login, and whether the Tenant's one page left some out. */
+export async function keyAgents(
+  s: Services,
+  r: FoundRepo,
+): Promise<{ readonly logins: readonly string[]; readonly more: boolean }> {
+  const e = await s.env();
+  const a = await s.withSeal((on) => {
+    s.budget.spend("tenant people");
+    return Tenant.people(
+      { TenantDomain: e.TenantDomain, token: on ?? undefined },
+      { tenantId: r.view.repo.tenantId },
+      { repoId: r.repoId, affiliation: "all", after: null, limit: 100 },
+    );
+  });
+  const agents = a.people.filter(
+    (p) => isAgentId(p.accountId) && p.limitedBy?.role !== null,
+  );
+  const n = await names(
+    s,
+    agents.map((p) => p.accountId),
+  );
+  return {
+    logins: agents
+      .flatMap((p) => {
+        const agent = n.agents.get(p.accountId);
+        return agent === undefined ||
+          agent.retiredAt !== undefined ||
+          agent.revoked
+          ? []
+          : [agent.login];
+      })
+      .toSorted(),
+    more: a.next !== null,
+  };
+}
+
+export const saveKey = (
+  s: Services,
+  r: FoundRepo,
+  body: KeysClient.Save,
+): Promise<Keys.View> =>
+  onRepo(s, "repo save key", (a) => KeysClient.save(a, r.repoId, body));
+
+export const changeKey = (
+  s: Services,
+  r: FoundRepo,
+  number: number,
+  body: KeysClient.Change,
+): Promise<Keys.View> =>
+  onRepo(s, "repo change key", (a) =>
+    KeysClient.change(a, r.repoId, { number }, body),
+  );
+
+/** Lets the agent `login` use the key; a 422 when there's no agent by that name. */
+export async function giveKey(
+  s: Services,
+  r: FoundRepo,
+  number: number,
+  login: string,
+  until: number | null,
+): Promise<number> {
+  s.budget.spend("directory agent by login");
+  const agent = (await agentsByLogins(await s.directory(), [login])).get(
+    login.toLowerCase(),
+  );
+  if (agent === undefined)
+    throw new HttpError({
+      status: 422,
+      type: "no-agent",
+      message: `There's no agent called ${login}`,
+    });
+  await onRepo(s, "repo give key", (a) =>
+    KeysClient.give(a, r.repoId, { number }, agent.id, {
+      ownerId: agent.ownerId,
+      until,
+    }),
+  );
+  return agent.id;
+}
+
+/** `f`, where a 404 is what was asked for already done: the key or the use is gone. */
+async function gone(f: Promise<void>): Promise<void> {
+  try {
+    await f;
+  } catch (e) {
+    if (!(e instanceof HttpError) || e.status !== 404) throw e;
+  }
+}
+
+export const takeKey = (
+  s: Services,
+  r: FoundRepo,
+  number: number,
+  agentId: number,
+): Promise<void> =>
+  gone(
+    onRepo(s, "repo take key", (a) =>
+      KeysClient.takeAway(a, r.repoId, { number }, agentId),
+    ),
+  );
+
+export const removeKey = (
+  s: Services,
+  r: FoundRepo,
+  number: number,
+): Promise<void> =>
+  gone(
+    onRepo(s, "repo remove key", (a) =>
+      KeysClient.remove(a, r.repoId, { number }),
+    ),
+  );

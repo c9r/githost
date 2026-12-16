@@ -653,6 +653,26 @@ void describe("engine clients", () => {
     assert.equal(sr.ok, true, JSON.stringify(sr));
     assert.equal(record(sr.value).missing, 0);
 
+    // What holds a commit, for removing it: the same roots, and the commit in the job.
+    const reaches = (id: string, commit: string): Promise<Response> =>
+      client("startJob", {
+        grant: job,
+        scope,
+        objects: 0,
+        bytes: 0,
+        job_id: id,
+        job: { kind: "reaches", rootsKey, commit, files: true },
+      });
+    const asked = await reaches("reaches-1", tip);
+    assert.equal(asked.status, 200, await asked.clone().text());
+    const held = record((await report("reaches-1")).result);
+    assert.equal(held.ok, true, JSON.stringify(held));
+    assert.equal(held.kind, "reaches");
+    const holds = record(held.value);
+    assert.equal(holds.stored, true);
+    assert.deepEqual(holds.holding, [tip2], JSON.stringify(holds));
+    assert.equal((await reaches("reaches-2", "main")).status, 400);
+
     const merged = `${REPO}/1700000000002-merged.pack`;
     const repack = await client("startJob", {
       grant: job,
@@ -1016,10 +1036,13 @@ void describe("engine clients", () => {
       have: string[],
       from = [source],
       purpose: Purpose = "push",
-    ): Promise<Response> =>
-      client("adopt", {
-        grant: await grant(purpose, scope, TARGET, TARGET),
-        scope,
+      maxBytes?: number,
+      packs: string[] = [],
+    ): Promise<Response> => {
+      const reads: GrantScope = { ...scope, keys: [...scope.keys, ...packs] };
+      return client("adopt", {
+        grant: await grant(purpose, reads, TARGET, TARGET),
+        scope: reads,
         objects: 0,
         bytes: 0,
         source: REPO,
@@ -1028,7 +1051,9 @@ void describe("engine clients", () => {
         have,
         ancestor: null,
         key,
+        maxBytes,
       });
+    };
     const key = `${TARGET}/1700000000005-0000-adopt.pack`;
     const res = await adopt(key, []);
     assert.equal(res.status, 200, await res.clone().text());
@@ -1059,9 +1084,71 @@ void describe("engine clients", () => {
     );
     // What the target holds already: nothing new, nothing stored.
     const none = `${TARGET}/1700000000006-0000-adopt.pack`;
-    const held = record(await (await adopt(none, [main])).json());
+    const held = record(
+      await (
+        await adopt(none, [main], [source], "push", undefined, [key])
+      ).json(),
+    );
     assert.equal(held.objects, 0);
+    assert.equal(held.tooLarge, false);
     assert.equal(await bucket.head(`packs/${none}`), null);
+    // More bytes than the caller allows: said so, and nothing stored.
+    const large = record(
+      await (await adopt(none, [], [source], "push", 100)).json(),
+    );
+    assert.equal(large.tooLarge, true);
+    assert.equal(large.objects, 0);
+    assert.equal(await bucket.head(`packs/${none}`), null);
+    // A fork of a fork that never pushed: the source is r4, which lists only REPO's pack, so the
+    // grant reads that pack's prefix and the target's (repo's readPrefixes), never r4's.
+    const forkOfFork: GrantScope = {
+      read: [REPO, "r3"],
+      keys: [source],
+      forget: [],
+    };
+    const third = `r3/1700000000007-0000-adopt.pack`;
+    const across = await client("adopt", {
+      grant: await grant("push", forkOfFork, "r3", "r3"),
+      scope: forkOfFork,
+      objects: 0,
+      bytes: 0,
+      source: "r4",
+      from: [source],
+      head: [main],
+      have: [],
+      ancestor: null,
+      key: third,
+    });
+    assert.equal(across.status, 200, await across.clone().text());
+    const carried = record(await across.json());
+    assert.equal(carried.headMissing, false);
+    assert.equal(carried.objects, v.objects);
+    assert.ok((await bucket.head(`packs/${third}`)) !== null, "r3's pack");
+    // Nothing of the source's but what the target lists: the head is found there, and nothing's new.
+    const listed = await adopt(none, [main], [], "push", undefined, [key]);
+    assert.equal(listed.status, 200, await listed.clone().text());
+    const nothing = record(await listed.json());
+    assert.equal(nothing.headMissing, false);
+    assert.equal(nothing.objects, 0);
+    // And no pack of either's has the head: said so, for repo to keep the source's packs.
+    const gone = await client("adopt", {
+      grant: await grant("push", scope, TARGET, TARGET),
+      scope,
+      objects: 0,
+      bytes: 0,
+      source: REPO,
+      from: [],
+      head: ["e".repeat(40)],
+      have: [],
+      ancestor: null,
+      key: none,
+    });
+    assert.equal(gone.status, 200, await gone.clone().text());
+    assert.equal(record(await gone.json()).headMissing, true);
+    // The target's own pack is never the source's.
+    const self = await adopt(none, [], [key], "push", undefined, [key]);
+    assert.equal(self.status, 403);
+    await self.body?.cancel();
     // A source pack the grant doesn't name, and a grant that writes nothing, are refused.
     const outside = await adopt(none, [], [`${REPO}/1-unnamed.pack`]);
     assert.equal(outside.status, 403);

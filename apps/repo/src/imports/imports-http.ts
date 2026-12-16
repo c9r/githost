@@ -1,7 +1,7 @@
 // The imports aspect's routes in RepoDomain, under `/imports/` (ASPECT_ROUTES): what RepoService
 // forwards for api's imports, with S(api, imports) on the caller's seal (imports-ops.ts).
 //
-// - `POST /imports/start` → ImportStarted
+// - `POST /imports/start` {size} → ImportStarted
 // - `POST /imports/:id/url` {n} → PartUrl
 // - `POST /imports/:id/part` {n} → PartTarget
 // - `POST /imports/:id/finish` ImportFinish → ImportFinished
@@ -139,8 +139,12 @@ async function routeImports(
     });
   const [segment, rest] = nextPathSegment(routing.path);
   const first = segment ?? "";
-  if (first === "start" && isPathEnd(rest))
-    return json(await ImportsOps.start(access));
+  if (first === "start" && isPathEnd(rest)) {
+    const body = await readJson(routing.request);
+    const size = isRecord(body) ? body.size : undefined;
+    if (typeof size !== "number") return contract("size must be a number");
+    return json(await ImportsOps.start(access, size));
+  }
   const [action, end] = nextPathSegment(rest);
   if (!IMPORT_ID.test(first) || !isPathEnd(end)) return notFound();
   switch (action) {
@@ -149,8 +153,11 @@ async function routeImports(
       const n = partNumber(isRecord(body) ? body.n : undefined);
       return json(await ImportsOps.partUrl(access, first, n));
     }
-    case "part":
-      return json(await ImportsOps.partTarget(access, first));
+    case "part": {
+      const body = await readJson(routing.request);
+      const n = partNumber(isRecord(body) ? body.n : undefined);
+      return json(await ImportsOps.partTarget(access, first, n));
+    }
     case "finish":
       return json(
         await ImportsOps.finish(

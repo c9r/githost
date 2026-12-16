@@ -4,10 +4,10 @@
 // and answer anything at all. The runtime's caps and shapes are a courtesy to honest code; the
 // repo holds them here, and nothing the sandbox answers is trusted further than this file says.
 import {
-  EVENTS,
+  isHookEvent,
   type Effect,
   type Outcome,
-  PUSHED_CAPS,
+  EFFECT_CAPS,
   type RegisteredHook,
   type Registration,
   type Verdict,
@@ -55,7 +55,10 @@ function hookProblem(h: unknown): string | null {
     RESERVED.has(h.name)
   )
     return `a hook's name is 1 to ${NAME_CHARS} characters, and not githost, keep-comments or register.ts`;
-  if (!EVENTS.some((e) => e === h.event))
+  // None since the rename (migration 0004), which stored the old ones as `push`.
+  if (h.event === "pushed")
+    return `${h.name}: a hook that refuses pushes is now on("pre-receive", …), and one that reacts to them is on("push", …)`;
+  if (!isHookEvent(h.event))
     return `${h.name}: githost has no such event for a hook`;
   // Absent from one registered before issues could be reacted to.
   if (h.from !== undefined && h.from !== null && h.from !== "anyone")
@@ -214,7 +217,7 @@ export function checkRef(
   return { verdict, runs, logs };
 }
 
-// ---- `pushed` reactions ----
+// ---- reactions ----
 
 /** A login as githost names accounts and agents (an agent's `owner/name` too). */
 const LOGIN =
@@ -228,29 +231,29 @@ export interface CheckedReaction {
   effects: Effect[];
 }
 
-/** One effect checked against PUSHED_CAPS: the effect, or why not (the hook's run then fails). */
+/** One effect checked against EFFECT_CAPS: the effect, or why not (the hook's run then fails). */
 function effectOf(v: unknown): Effect | string {
   if (!isObject(v)) return "an effect isn't an object";
   if (v.kind === "notify") {
     const to = v.to;
     if (!Array.isArray(to) || to.length === 0)
       return "$.notify: to is a list of logins";
-    if (to.length > PUSHED_CAPS.recipients)
-      return `$.notify: at most ${PUSHED_CAPS.recipients} recipients a notice`;
+    if (to.length > EFFECT_CAPS.recipients)
+      return `$.notify: at most ${EFFECT_CAPS.recipients} recipients a notice`;
     if (!to.every((l) => typeof l === "string" && LOGIN.test(l)))
       return "$.notify: a recipient isn't a login";
     if (
       typeof v.text !== "string" ||
       v.text === "" ||
-      v.text.length > PUSHED_CAPS.textChars
+      v.text.length > EFFECT_CAPS.textChars
     )
-      return `$.notify: the text is 1 to ${PUSHED_CAPS.textChars} characters`;
+      return `$.notify: the text is 1 to ${EFFECT_CAPS.textChars} characters`;
     if (
       typeof v.key !== "string" ||
       v.key === "" ||
-      v.key.length > PUSHED_CAPS.keyChars
+      v.key.length > EFFECT_CAPS.keyChars
     )
-      return `$.notify: key is 1 to ${PUSHED_CAPS.keyChars} characters`;
+      return `$.notify: key is 1 to ${EFFECT_CAPS.keyChars} characters`;
     return {
       kind: "notify",
       to: [...new Set(to as string[])],
@@ -267,9 +270,9 @@ function effectOf(v: unknown): Effect | string {
     if (
       typeof v.body !== "string" ||
       v.body === "" ||
-      v.body.length > PUSHED_CAPS.commentChars
+      v.body.length > EFFECT_CAPS.commentChars
     )
-      return `$.comment: the body is 1 to ${PUSHED_CAPS.commentChars} characters`;
+      return `$.comment: the body is 1 to ${EFFECT_CAPS.commentChars} characters`;
     return {
       kind: "comment",
       on: on.pull !== undefined ? { pull: n } : { issue: n },
@@ -280,11 +283,11 @@ function effectOf(v: unknown): Effect | string {
 }
 
 /**
- * A `pushed` reaction's answer, checked: a run for each of `names` (the hooks that matched, in
+ * The reactions' answer, checked: a run for each of `names` (the hooks that matched, in
  * order), and only for them. A hook whose answer is missing or malformed, or whose effects break
  * a cap, fails ("threw", naming why) and does nothing; nothing is cut.
  */
-export function checkPushed(
+export function checkReactions(
   got: unknown,
   names: readonly string[],
   maxMs: number,
@@ -316,17 +319,17 @@ export function checkPushed(
       return { ...failed(message(x.message) ?? "threw"), ms };
     const list = Array.isArray(x.effects) ? (x.effects as unknown[]) : [];
     const notices = list.filter((e) => isObject(e) && e.kind === "notify");
-    if (notices.length > PUSHED_CAPS.notices)
+    if (notices.length > EFFECT_CAPS.notices)
       return {
         ...failed(
-          `$.notify: at most ${PUSHED_CAPS.notices} notices a reaction`,
+          `$.notify: at most ${EFFECT_CAPS.notices} notices a reaction`,
         ),
         ms,
       };
-    if (list.length - notices.length > PUSHED_CAPS.comments)
+    if (list.length - notices.length > EFFECT_CAPS.comments)
       return {
         ...failed(
-          `$.comment: at most ${PUSHED_CAPS.comments} comments a reaction`,
+          `$.comment: at most ${EFFECT_CAPS.comments} comments a reaction`,
         ),
         ms,
       };

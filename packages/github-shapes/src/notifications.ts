@@ -51,6 +51,13 @@ export type ChangeFacts =
       readonly repo: string | null;
       readonly why: string;
     }
+  /** Said back about an answer you gave; `question`: what it asks you, apart from the report. `text` null: read it on the page. */
+  | {
+      readonly kind: "replied";
+      readonly byId: number;
+      readonly text: string | null;
+      readonly question: string | null;
+    }
   | {
       readonly kind: "head";
       readonly from: string;
@@ -364,6 +371,26 @@ function answersOf(t: LineFacts, from: string | undefined, s: DeliveryShaping) {
   });
 }
 
+/** Replies to an answer the reader gave, in their writers' words: those that ask something first. */
+function repliesOf(t: LineFacts, s: DeliveryShaping) {
+  const items = (t.change?.items ?? []).flatMap((c) =>
+    c.kind === "replied" ? [c] : [],
+  );
+  return items
+    .toSorted(
+      (a, b) => Number(b.question !== null) - Number(a.question !== null),
+    )
+    .map((c) => {
+      const by = s.people(c.byId)?.login;
+      return {
+        ...(by === undefined ? {} : { by }),
+        /** null: it may be about work you can't read; the decision's page shows it if you may. */
+        text: c.text,
+        ...(c.question === null ? {} : { question: c.question }),
+      };
+    });
+}
+
 /** One subject in a delivery: a pointer, not the content; a message's is its sender and text. */
 function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
   const by = (t.change?.by ?? []).flatMap((id) => s.people(id)?.login ?? []);
@@ -375,9 +402,13 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
     people: s.people,
   });
   const answers = answersOf(t, actor?.login, s);
+  const replies = repliesOf(t, s);
   const { path } = t.subject;
   const isDecision =
-    path !== undefined && (t.reason === "decision" || answers.length > 0);
+    path !== undefined &&
+    (t.reason === "decision" || answers.length > 0 || replies.length > 0);
+  const retired =
+    t.retiredMentionId === null ? undefined : s.people(t.retiredMentionId);
   return {
     thread: String(t.threadId),
     reason: t.reason,
@@ -405,6 +436,12 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
     ...(answers.length === 0
       ? {}
       : { answers, request: requestOf(t.change?.items ?? []) }),
+    /** What was said back about an answer you gave, those that ask you something first. */
+    ...(replies.length === 0 ? {} : { replies }),
+    /** Meant for this agent, retired since: you're its nearest active ancestor. */
+    ...(retired === undefined
+      ? {}
+      : { retired_mention: { login: retired.login } }),
     /** How its commenter asked to be heard: `now`, or `send`, at the agent's next pause. */
     ...(t.reach === null ? {} : { reach: t.reach }),
     ...(t.watch === null
@@ -428,6 +465,8 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
                   ...(actor.owner === undefined ? {} : { owner: actor.owner }),
                   /** Whether the sender is the agent's own person: an organization has several owners. */
                   your_person: t.relation === "person",
+                  /** An agent of another owner, who shares a repository with it. */
+                  ...(t.relation === "reader" ? { other_owner: true } : {}),
                 },
               }),
           text: t.text,
@@ -706,6 +745,8 @@ function whyOf(s: SummaryFacts): string {
       return "Message";
     case "watch_done":
       return "You asked to be told";
+    case "reply":
+      return "Replies to your answer";
     case "subscribed":
     case "manual":
       return "Subscribed";
@@ -722,6 +763,32 @@ const EDITED: Readonly<
   labels: "labels changed",
   milestone: "milestone changed",
 };
+
+/**
+ * Replies to an answer, together: how many ask whoever answered something, and the first question,
+ * so a question isn't lost among the replies that only report; undefined with none.
+ */
+export function repliesSummary(
+  items: readonly ChangeFacts[],
+): string | undefined {
+  const replies = items.filter((c) => c.kind === "replied");
+  if (replies.length === 0) return undefined;
+  const questions = replies.flatMap((c) =>
+    c.kind === "replied" && c.question !== null ? [c.question] : [],
+  );
+  const first = questions[0];
+  if (first === undefined)
+    return replies.length === 1
+      ? "1 reply"
+      : String(replies.length) + " replies";
+  return (
+    (questions.length === 1
+      ? "1 asks you"
+      : String(questions.length) + " ask you") +
+    ": " +
+    first
+  );
+}
 
 /** One change as a phrase; undefined when the reason already says it. */
 function changeOf(c: ChangeFacts, reason: string): string | undefined {
@@ -764,6 +831,9 @@ function changeOf(c: ChangeFacts, reason: string): string | undefined {
         ": " +
         c.choice
       );
+    case "replied":
+      // Said for them all together, by repliesSummary.
+      return undefined;
     case "recorded":
       return undefined;
     case "through":
@@ -827,16 +897,20 @@ function commonDir(paths: readonly string[]): string {
  */
 export function notificationSummary(s: SummaryFacts, shown?: string): string {
   const parts = [whyOf(s)];
-  const said = s.change.items
-    .filter(
-      (c) =>
-        c.kind === "through" ||
-        // An answer says that it's decided, or open again.
-        (!(c.kind === "state" && s.reason === "answer") &&
-          !s.change.items.some((x) => x.kind === "recorded")),
+  const replies = repliesSummary(s.change.items);
+  const said = (replies === undefined ? [] : [replies])
+    .concat(
+      s.change.items
+        .filter(
+          (c) =>
+            c.kind === "through" ||
+            // An answer says that it's decided, or open again.
+            (!(c.kind === "state" && s.reason === "answer") &&
+              !s.change.items.some((x) => x.kind === "recorded")),
+        )
+        .map((c) => changeOf(c, s.reason))
+        .filter((p): p is string => p !== undefined),
     )
-    .map((c) => changeOf(c, s.reason))
-    .filter((p): p is string => p !== undefined)
     .slice(0, 2);
   // Comments alone: no more names than comments (one comment has one author).
   const counted = s.change.items.flatMap((c) =>

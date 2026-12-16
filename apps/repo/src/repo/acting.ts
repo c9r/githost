@@ -4,10 +4,12 @@
 // assembles a role by hand.
 import { JOB_ID } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
+import * as Acts from "../acts/acts.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Refs from "../refs/refs.ts";
 import type { Answer as CanAnswer } from "./can.ts";
+import { judged } from "./judged.ts";
 import type * as Repo from "./repo.ts";
 
 /**
@@ -111,11 +113,6 @@ function actingWithJob(
     act: answer.act,
     role: answer.role,
     relation: "none",
-    chain: [],
-    pushes: answer.pushes,
-    // A job approves nothing, so it gives no verdict.
-    refs: null,
-    countsAs: null,
   };
 }
 
@@ -146,10 +143,15 @@ function pusherOf(
       actor.accountId === access.context.entity.ownerId
         ? "owner"
         : "collaborator",
-    chain: write.chain,
-    countsAs: write.countsAs,
-    refs: write.refs ?? null,
   };
 }
 
-export { actingOf, actingWithJob, authorOf, pusherOf, readerOf, relationOf };
+export {
+  recorded,
+  actingOf,
+  actingWithJob,
+  authorOf,
+  pusherOf,
+  readerOf,
+  relationOf,
+};

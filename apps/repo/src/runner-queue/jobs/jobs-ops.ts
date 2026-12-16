@@ -46,6 +46,8 @@ function enqueue(
   if (r.revokedAt !== null) return refuse("revoked", "This runner was removed");
   if (r.ownerId !== body.ownerId)
     return refuse("wrong-owner", "A runner runs only its owner's agents");
+  if (r.agentId !== null && r.agentId !== body.agentId)
+    return refuse("wrong-agent", "This container is another agent's");
   const ends = spec.kind === "stop" || spec.kind === "retire";
   if (!ends && JobsSql.countOpen(sql) >= JobsSql.MAX_OPEN_JOBS)
     return full(
@@ -59,6 +61,12 @@ function enqueue(
     spec.kind === "start" || spec.kind === "fresh" || spec.kind === "resume";
   const starts = spec.kind === "start" || spec.kind === "resume";
   if (opens) {
+    // Refused here, not by the runner, so whoever asks hears it now and a renewed session goes on.
+    if (spec.agent.budget && r.budgets === false)
+      return refuse(
+        "no-plugin",
+        "This runner can't keep a budget: it has no githost plugin",
+      );
     if (SessionsSql.selectSession(sql, spec.session) !== undefined)
       return refuse("session-exists", "That session exists already");
     const live = SessionsSql.selectLive(sql);
@@ -299,4 +307,13 @@ function ack(
   return { job: JobsSql.stored(after) };
 }
 
-export { ack, enqueue, take };
+/**
+ * The jobs waiting to be taken fail with `why`, as the runner's own answer would: nothing will come
+ * for them (boot-actor.ts). At most 20 a call.
+ */
+function failWaiting(context: Ctx.Context, why: string, now: number): void {
+  for (const job of JobsSql.selectTakeable(context.sql, now))
+    finish(context, job, { ok: false, error: why }, now);
+}
+
+export { ack, enqueue, failWaiting, take };

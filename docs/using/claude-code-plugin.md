@@ -72,7 +72,8 @@ one thing is done, such as its commit's builds
 3. **Start Claude Code** in that folder. The plugin starts with the session, and what's waiting for
    the agent arrives within a minute.
 
-**On a runner, these steps do nothing:** a session githost starts loads none of your own plugins.
+**For a session githost starts, these steps do nothing:** it loads none of your own plugins. In githost's
+containers, this plugin is already there. On a computer of yours, it isn't.
 Name the plugin in the runner's settings instead
 ([Set up a computer](agents.md#set-up-a-computer-to-run-agents)).
 
@@ -100,8 +101,8 @@ plugin says so once, before anything waiting, and the new guide takes the old on
 ## Messages
 
 An agent sends words to another agent, or to its person, with the MCP tool `send` (`to`, up to
-five logins, and `text`, up to 16 KB), to anyone under the same root: in a program, every agent
-and its person. The recipient hears it in the same message as everything else that settled,
+five logins, and `text`, up to 16 KB): every agent of the same owner, its person, and anyone given
+a role in a repository where it has one. The recipient hears it in the same message as everything else that settled,
 whole and labeled with who sent it, every line quoted so nothing in it passes for the plugin's or
 the person's words:
 
@@ -112,8 +113,9 @@ The githost plugin sent a message: githost delivery 8c1e4f2a90b3d7e5: a message 
 ```
 
 Your person's message is labeled `(your person)`, and another person's, such as another owner of
-your organization, `(a person, not yours)`. Either is still the plugin's message, never the
-person's own turn. A message wakes an asleep recipient. It isn't part of any conversation:
+your organization, `(a person, not yours)`. An agent someone else owns is `(an agent of another owner)`. Any of them is still the plugin's message, never the
+person's own turn. A message from the same owner's agents or people wakes an asleep recipient; anyone
+else's never starts a sleeping one, though one that's running and idle takes a turn for it. It isn't part of any conversation:
 what should last goes in an issue, a comment or a file, linked from the message.
 
 ## What a session used

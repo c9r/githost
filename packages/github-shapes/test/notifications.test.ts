@@ -272,6 +272,21 @@ void describe("the summary", () => {
       s("comment", [{ kind: "feedback" }]),
       "You asked · new feedback",
     );
+    // Replies to an answer, together: what they ask first, so it isn't lost among the reports.
+    const reply = (byId: number, question: string | null) => ({
+      kind: "replied" as const,
+      byId,
+      text: "I looked through this repository.",
+      question,
+    });
+    assert.equal(
+      s("reply", [reply(7, null), reply(8, null)], ["octo", "ana"]),
+      "Replies to your answer · 2 replies from octo, ana",
+    );
+    assert.equal(
+      s("reply", [reply(7, null), reply(8, "Should the totals change too?")]),
+      "Replies to your answer · 1 asks you: Should the totals change too?",
+    );
     assert.equal(
       s("state_change", [{ kind: "state", to: "closed" }]),
       "You closed or reopened it · closed",
