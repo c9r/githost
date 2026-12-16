@@ -51,6 +51,10 @@ function containersOn(setting: string): boolean {
 /** PUT /claude-key. */
 interface ClaudeKeyBody {
   readonly key: string;
+}
+
+/** PUT /claude-key's body as read: the key, and which kind it is. */
+interface ClaudeKeyGiven extends ClaudeKeyBody {
   readonly kind: ClaudeKeyKind;
 }
 
@@ -93,6 +97,7 @@ type ClaudeSpend =
 export type {
   ClaudeKeyAnswer as KeyAnswer,
   ClaudeKeyBody as KeyBody,
+  ClaudeKeyGiven as KeyGiven,
   ClaudeKeyKind as KeyKind,
   ClaudeKeyRow as KeyRow,
   ClaudeKeyView as KeyView,

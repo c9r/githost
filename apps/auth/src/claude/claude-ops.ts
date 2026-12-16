@@ -26,7 +26,7 @@ const invalid = (message: string): HttpError =>
  * PUT /claude-key's body: an Anthropic API key, or a subscription's token (whose giver putKey
  * checks), trimmed. A refusal never repeats what was sent.
  */
-function parseKeyBody(body: unknown): Claude.KeyBody {
+function parseKeyBody(body: unknown): Claude.KeyGiven {
   const key =
     AccountOps.isRecord(body) && typeof body.key === "string"
       ? body.key.trim()
@@ -120,7 +120,7 @@ const keepsKeys = (env: Account.Context["env"]): boolean =>
 /** PUT /claude-key: keep a key, in place of the one before it. The next call to Claude uses it. */
 async function putKey(
   access: Account.ContextAccess,
-  body: Claude.KeyBody,
+  body: Claude.KeyGiven,
   now: number,
 ): Promise<Claude.KeyAnswer> {
   const { context } = access;
