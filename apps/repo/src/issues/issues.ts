@@ -24,6 +24,13 @@ const MAX_ASSIGNEES = 10;
 /** Longest title (the gateway's 1024) and body (GitHub's 65536), in characters. */
 const MAX_TITLE = 1024;
 const MAX_BODY = 65_536;
+/**
+ * GitHub's sub-issue caps: sub-issues under one parent, and levels of nesting (a parent with no parent
+ * is level 1). The first keeps a reorder, which renumbers the siblings, bounded; the second, the walk
+ * up an issue's parents that refuses a loop.
+ */
+const MAX_SUB_ISSUES = 100;
+const MAX_SUB_DEPTH = 8;
 
 /** Counts per reaction, and the total. */
 interface IssueReactionCounts {
@@ -131,6 +138,44 @@ interface IssueVal extends IssueDef, Repo.Versioned {
   readonly closedBy: Repo.Actor | null;
   /** A pull request's merge time; null for an issue and an unmerged pull request. */
   readonly mergedAt: Repo.Millis | null;
+  /** Its parent's number (GitHub's sub-issues), null for none. */
+  readonly parent: number | null;
+  /** Its sub-issues, counted: GitHub's sub_issues_summary. */
+  readonly subIssues: IssueSubIssues;
+}
+
+/** An issue's sub-issues, counted: all of them, and those closed as done (GitHub's `completed`). */
+interface IssueSubIssues {
+  readonly total: number;
+  readonly completed: number;
+}
+
+/** An issue as a link to it shows it: its number, title and state. */
+interface IssueHead {
+  readonly number: number;
+  readonly title: string;
+  readonly state: IssueState;
+  readonly stateReason: IssueStateReason | null;
+}
+
+/** GET /issues/:n/family: its parent and its sub-issues in their order, as links show them. */
+interface IssueFamily {
+  readonly parent: IssueHead | null;
+  readonly subIssues: readonly IssueHead[];
+}
+
+/** POST /issues/:n/sub_issues: the issue made one of this one's sub-issues, last among them. */
+interface SubIssueAdd {
+  readonly subIssue: number;
+  /** Take it from the parent it has, if any; without it, one that has a parent is a 422. */
+  readonly replaceParent: boolean;
+}
+
+/** PATCH /issues/:n/sub_issues/priority: a sub-issue moved just after or just before a sibling. */
+interface SubIssueMove {
+  readonly subIssue: number;
+  readonly after?: number | undefined;
+  readonly before?: number | undefined;
 }
 
 /**
@@ -452,6 +497,19 @@ type IssueEventData =
       readonly outcome: "approved" | "feedback" | null;
     }
   | {
+      /**
+       * Sub-issues (GitHub's timeline events of the same names): on the parent, `sub_issue_added` or
+       * `_removed` naming the sub-issue; on the sub-issue, `parent_issue_added` or `_removed` naming
+       * the parent.
+       */
+      readonly event:
+        | "sub_issue_added"
+        | "sub_issue_removed"
+        | "parent_issue_added"
+        | "parent_issue_removed";
+      readonly issue: number;
+    }
+  | {
       /** A prior version was restored from the history (undo). */
       readonly event: "restored";
       readonly thing: string;
@@ -694,6 +752,11 @@ export type {
   IssueDef as Def,
   IssueFile as File,
   IssueVal as Val,
+  IssueSubIssues as SubIssues,
+  IssueHead as Head,
+  IssueFamily as Family,
+  SubIssueAdd,
+  SubIssueMove,
   IssueKept as Kept,
   IssueOpened as Opened,
   IssueCreate as Create,
@@ -743,6 +806,8 @@ export {
   MAX_ITEM,
   MAX_LABELS,
   MAX_LINK_NUMBERS,
+  MAX_SUB_DEPTH,
+  MAX_SUB_ISSUES,
   MAX_TITLE,
   REACTIONS,
   TIMELINE_BYTES,
