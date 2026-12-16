@@ -180,8 +180,8 @@ const MODES: { value: Service.JoinMode; label: string; hint: string }[] = [
                 <div class="set-who">
                   <span class="set-icon"><Icon name="mail" /></span>
                   <div class="set-row-main">
-                    <p class="set-row-h"><span class="set-name">{i.email}</span> <span class="set-kind">pending</span></p>
-                    <p class="set-row-d">Invited by {i.invitedBy} <Time at={i.createdAt} format="words" /></p>
+                    <p class="set-row-h"><span class="set-name">{i.email}</span> <Label size="sm">Pending</Label></p>
+                    <dl class="set-facts"><div><dt>Invited</dt><dd><Time at={i.createdAt} format="words" /> by {i.invitedBy}</dd></div></dl>
                   </div>
                 </div>
                 <form method="post" action={here} class="set-row-side">
@@ -196,7 +196,10 @@ const MODES: { value: Service.JoinMode; label: string; hint: string }[] = [
                   <span class="set-icon"><Icon name="check" /></span>
                   <div class="set-row-main">
                     <p class="set-row-h"><span class="set-name">{i.email}</span> <Label size="sm" variant="success">joined as {i.usedBy}</Label></p>
-                    <p class="set-row-d">Invited by {i.invitedBy} <Time at={i.createdAt} format="words" />{i.usedAt ? <> · joined <Time at={i.usedAt} format="words" /></> : null}</p>
+                    <dl class="set-facts">
+                      <div><dt>Invited</dt><dd><Time at={i.createdAt} format="words" /> by {i.invitedBy}</dd></div>
+                      {i.usedAt ? <div><dt>Joined</dt><dd><Time at={i.usedAt} format="words" /></dd></div> : null}
+                    </dl>
                   </div>
                 </div>
               </li>
@@ -251,7 +254,7 @@ const MODES: { value: Service.JoinMode; label: string; hint: string }[] = [
               <li class="set-row">
                 <div class="set-who">
                   <span class="set-icon"><ProviderMark id={p.id} size={16} /></span>
-                  <p class="set-row-h"><span class="set-name">{p.name}</span> <span class="set-kind">enabled</span></p>
+                  <p class="set-row-h"><span class="set-name">{p.name}</span> <Label size="sm" variant="success">Enabled</Label></p>
                 </div>
               </li>
             ))}

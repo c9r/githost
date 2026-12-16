@@ -294,7 +294,15 @@ function settleTag(
   };
   const [result] = RefsOps.apply(
     access,
-    [{ name: ref, old: ZERO_OID, new: oid, forced: false }],
+    [
+      {
+        name: ref,
+        old: ZERO_OID,
+        new: oid,
+        forced: false,
+        skipped: answer.skipped,
+      },
+    ],
     write,
     now,
     true,

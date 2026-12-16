@@ -1905,6 +1905,7 @@ const ownerAnswer: CanAnswer = {
   pushes: true,
   withheld: [],
   bypass: null,
+  skipped: [],
   countsAs: null,
   on: () => null,
   refs: [],

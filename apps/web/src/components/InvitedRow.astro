@@ -50,13 +50,15 @@ const expired = at !== null && at <= Date.now();
       <div class="set-row-main">
         <p class="set-row-h">
           {login && kind ? <a href={profilePath(login)} class="set-name">{login}</a> : <span class="set-name">{who}</span>}
-          {kind && <> <span class="set-kind">{kind === "Bot" ? "agent" : "user"}</span></>}
+          {kind === "Bot" && <> <Label size="sm">Agent</Label></>}
           {owner && <> <Label size="sm">owner</Label></>}
+          {expired && <> <Label variant="attention" size="sm">Expired</Label></>}
         </p>
-        <p class="set-row-d">
-          {role && <><span class="ac-perm">{role}</span>{" · "}</>}
-          {role ? "invited" : "Invited"}{inviter && <> by {inviter}</>} <Time at={created} />{at !== null && (expired ? <> <Label variant="attention" size="sm">expired <Time at={at} format="long" /></Label></> : <>, expires <Time at={at} format="long" /></>)}
-        </p>
+        <dl class="set-facts">
+          {role && <div><dt>Role</dt><dd><span class="ac-perm">{role}</span></dd></div>}
+          <div><dt>Invited</dt><dd><Time at={created} />{inviter && <> by {inviter}</>}</dd></div>
+          {at !== null && <div><dt>{expired ? "Expired" : "Expires"}</dt><dd><Time at={at} format="long" /></dd></div>}
+        </dl>
       </div>
     </div>
     {!confirming && (
