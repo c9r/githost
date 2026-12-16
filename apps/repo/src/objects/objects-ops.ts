@@ -187,6 +187,8 @@ async function make(
                 agent: login,
                 cut: null,
                 merged: null,
+                // Nothing reaches it until a ref lands on it, or on what comes to name it.
+                stray: [oid],
               },
               // The engine left out what any listed pack holds.
               { kind: "counted", duplicates: 0, against: listed },
@@ -194,6 +196,7 @@ async function make(
             );
             JobsOps.noteInsert(sql, at);
           }
+          PacksSql.nameStray(sql, names, oid);
           PacksActor.enqueueSettle(context, taken, pack?.bytes ?? 0);
           ObjectsSql.keep(
             sql,

@@ -235,10 +235,15 @@ describe("POST /objects", () => {
       await make(w, commit(MAIN));
       const kept = rows(w);
       const charged = settled(w);
-      const at = await point(w, "refs/heads/topic", COMMIT);
       const { sql } = w.access.context;
+      const stray = (): unknown[] =>
+        PacksSql.select(sql).flatMap((p) => p.stray ?? []);
+      const unreached = stray();
+      const at = await point(w, "refs/heads/topic", COMMIT);
       return {
         kept,
+        unreached,
+        reached: stray(),
         charged,
         at,
         left: rows(w),
@@ -258,6 +263,9 @@ describe("POST /objects", () => {
       };
     });
     expect(out.kept).toEqual([{ oid: COMMIT, objects: 3, bytes: 300 }]);
+    // Until then no clone streams their packs; the commit's landing clears its tree's and blob's too.
+    expect(out.unreached).toEqual([COMMIT, COMMIT, COMMIT]);
+    expect(out.reached).toEqual([]);
     expect(out.charged).toEqual([100, 100, 100]);
     expect(out.at).toEqual({
       ref: "refs/heads/topic",

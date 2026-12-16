@@ -220,6 +220,28 @@ function reachStray(sql: SqlStorage, oids: readonly string[]): void {
 }
 
 /**
+ * `by` names `oids` (a tree its blobs, a commit its tree): a ref that reaches it reaches them, so in
+ * any pack where one of them was the stray tip, `by` is now. A pack that's still marked is served as
+ * the engine builds it, so one that another object could have cleared only costs that.
+ */
+function nameStray(sql: SqlStorage, oids: readonly string[], by: string): void {
+  const named = new Set(oids);
+  for (const { key, stray } of sql
+    .exec<{ key: string; stray: string }>(
+      "SELECT key, stray FROM packs WHERE stray IS NOT NULL",
+    )
+    .toArray()) {
+    const tips = split(stray);
+    if (tips.some((t) => named.has(t)))
+      sql.exec(
+        "UPDATE packs SET stray = ? WHERE key = ?",
+        [...new Set(tips.map((t) => (named.has(t) ? by : t)))].join(","),
+        key,
+      );
+  }
+}
+
+/**
  * How long a garbage pack stays in R2: a fetch or clone planned from the list just before can still
  * be reading it (the gateway's PACK_GRACE_MS). Engines stop serving a rewritten pack at once
  * (`forget`), so the grace is for readers of R2 alone.
@@ -1153,6 +1175,7 @@ export {
   countJobRoots,
   selectRootMoved,
   selectRootsPage,
+  nameStray,
   reachStray,
   replaceInPlace,
   addForget,
