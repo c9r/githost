@@ -24,7 +24,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/"
+    "test": "node --test 'test/*.test.ts'"
   },
   "dependencies": {
     "@githost/lib": "workspace:*"

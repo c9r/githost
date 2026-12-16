@@ -246,6 +246,7 @@ async function listRepoComments(
     owner,
     name,
     pageQueryOf(call.url),
+    call.url.searchParams.get("since"),
   );
   return pageResponse(deps.origin, call.url, page);
 }

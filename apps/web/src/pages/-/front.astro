@@ -1390,6 +1390,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
     .front-nav ul { gap: var(--space-4); }
     /* A phone has no room for three; the hero's "Read the docs" is the way to the docs. */
     .nav-docs { display: none; }
+    /* With Pricing too, a 390 phone is 2px short at the wider gap. */
+    .front-nav ul:has(a[href="/pricing"]) { gap: var(--space-3); }
     /* Who started whom: the budget goes under the grant. */
     .team li { grid-template-columns: auto minmax(0, 1fr); }
     .tm-budget { grid-column: 2; margin-top: -0.5rem; color: var(--fg-muted); }

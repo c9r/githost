@@ -932,6 +932,48 @@ describe("record: whom a diff tells", () => {
     ]);
   });
 
+  it("doesn't tell an agent of its own edit when it commits as <name>@agents.invalid", async () => {
+    const out = await withCollab(async (plain) => {
+      // Assigned to the owner's agent bob (90) and to Carol; bob edits the body under its bare name.
+      const task = (body: string, sha: string): CodeRecordFile =>
+        issue("issues/task.md", {
+          front: { state: "todo", assignees: ["bob", "carol"] },
+          body,
+          ...(sha === B
+            ? { added_by: commit(B, SECOND, "7+alice@noreply.127.0.0.1") }
+            : {}),
+          changed_by: commit(
+            sha,
+            SECOND,
+            sha === B ? "7+alice@noreply.127.0.0.1" : "bob@agents.invalid",
+          ),
+        });
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(B, index(B, [task("First.", B)], "diff")),
+            full(C, index(C, [task("Second.", C)], "diff")),
+          ],
+          [],
+        ),
+        directory,
+      );
+      push(access, ZERO, A, T0);
+      for (let i = 0; i < 3; i += 1) await RecordOps.compute(access, T0 + i);
+      return access.context.sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
+        )
+        .toArray()
+        .map((r) => (JSON.parse(r.payload) as { tell: unknown }).tell)
+        .at(-1);
+    });
+    // Carol hears of the edit; bob, whose edit it is, doesn't.
+    expect(out).toEqual([{ accountId: 12, reason: "assign" }]);
+  });
+
   it("tells a closed issue's confirmer (its filer, else its parent's first assignee) goal_closed, a reopen state_change, a column change no one", async () => {
     const D = "d".repeat(40);
     const E = "e".repeat(40);
