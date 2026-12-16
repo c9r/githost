@@ -849,22 +849,12 @@ jobs:
         !/href="\/pricing"[^>]*>Pricing</.test(r.html),
       "the header's /pricing link names a price without PLANS",
     );
-    // Each front line opens its docs page, as on /pricing.
-    const { FEATURES } = await import("../../apps/web/src/lib/features.ts");
-    const frontLines = FEATURES.flatMap((s) => s.lines).filter(
-      (l) => l.front && l.docs !== undefined,
-    ).length;
-    const frontLinks = (r.html.match(/<li[^>]*><a href="\/docs\//g) ?? [])
-      .length;
+    // The page shows what githost does with what githost.ai printed (front-dev, 2026-12-16): no
+    // feature list here; the whole list, each line opening its docs, is /pricing's (checked below).
+    // Every printed block is a keyboard-scrollable region with a name.
     expect(
-      frontLinks === frontLines,
-      `${frontLinks} front lines open docs, want ${frontLines}`,
-    );
-    // What you get: every section, and one link to the whole list.
-    expect(/id="gets-title"/.test(r.html), "no What you get");
-    expect(
-      /href="\/pricing"/.test(r.html),
-      "What you get doesn't link to /pricing",
+      /<pre class="term" tabindex="0" aria-label="[^"]+"/.test(r.html),
+      "no printed output, or it can't take focus",
     );
     const v = await audit("/", r.html);
     expect(v.length === 0, v.join("\n    "));
