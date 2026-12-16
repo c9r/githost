@@ -17,7 +17,7 @@
 //!   all), so whether they reach the commit can't be known. Never counted as letting go. A missing
 //!   commit the asked one descends from doesn't count: it can't descend from it in turn.
 //! - `files_unread` and `copies_unread`: trees stored nowhere, of the commit's own and of the roots
-//!   looked through. Above 0, the look for copies was incomplete, and what it found isn't all.
+//!   looked through (and those roots' lost commits). Above 0, the look for copies was incomplete, and what it found isn't all.
 //!
 //! The lists are cut to what a queue message carries, by their size as JSON; the totals aren't.
 //!
@@ -206,8 +206,8 @@ fn brought_in(db: &gix::odb::Handle, tree: ObjectId, parents: Vec<ObjectId>) -> 
     Ok((out, unread))
 }
 
-/// What the copies' walk found: each wanted blob met, with its path and root, and the trees it
-/// couldn't read.
+/// What the copies' walk found: each wanted blob met, with its path and root, and the trees and
+/// commits it couldn't read.
 struct Copies {
     found: Vec<(ObjectId, Vec<u8>, ObjectId)>,
     unread: usize,
@@ -380,6 +380,10 @@ fn copies(db: &gix::odb::Handle, g: &Graph, roots: &[(ObjectId, &Peeled)], mut w
                 break;
             };
             if walked.insert(c) {
+                // A lost commit the asked one descends from: what's below it can't be looked through.
+                if g.missing.contains(&c) {
+                    unread += 1;
+                }
                 stack.extend(g.trees.get(&c).map(|t| (*t, Vec::new())));
                 commits.extend(parents.get(&c).into_iter().flatten());
             }
@@ -485,11 +489,14 @@ mod tests {
         assert_eq!(out["holding"], serde_json::json!([orphan]));
         assert!(of(&leak, &["main"]).is_err(), "a root it can't read is refused, not dropped");
         // A lost commit it descends from can't descend from it, so what's above that one is clear.
-        let late = git(&src, &["hash-object", "-t", "commit", "-w", "--stdin", "--literally"], &format!("tree {t0}\nparent {orphan}\nauthor t <t@t.invalid> 2 +0000\ncommitter t <t@t.invalid> 2 +0000\n\nlate\n"));
+        let late = git(&src, &["hash-object", "-t", "commit", "-w", "--stdin", "--literally"], &format!("tree {clean}\nparent {orphan}\nauthor t <t@t.invalid> 2 +0000\ncommitter t <t@t.invalid> 2 +0000\n\nlate\n"));
         pack(&cfg, "r", &src, "r/late.pack", &[&late]);
         let body = serde_json::json!({"packs": ["r/p.pack", "r/late.pack"], "roots": [orphan, late], "commit": late, "files": false});
         let out = reaches(&cfg, "r", &serde_json::to_vec(&body).unwrap()).unwrap();
         assert_eq!((&out["holding"], out["broken_total"].as_u64()), (&serde_json::json!([late]), Some(0)), "{out}");
+        let body = serde_json::json!({"packs": ["r/p.pack", "r/late.pack"], "roots": [orphan], "commit": late, "files": true});
+        let out = reaches(&cfg, "r", &serde_json::to_vec(&body).unwrap()).unwrap();
+        assert_eq!(["broken_total", "files_total", "copies_total", "copies_unread"].map(|k| out[k].as_u64().unwrap()), [0, 1, 0, 1], "below the lost commit nobody looked: {out}");
         // In the engine's cache still, and in no listed pack: not stored.
         let body = serde_json::json!({"packs": ["r/p.pack"], "roots": [orphan], "commit": late, "files": false});
         let out = reaches(&cfg, "r", &serde_json::to_vec(&body).unwrap()).unwrap();

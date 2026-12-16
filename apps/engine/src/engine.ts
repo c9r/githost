@@ -1447,7 +1447,7 @@ export interface HoldsResult {
   /** Its own trees that aren't stored: above 0, it brought in files nobody could look for. */
   files_unread: number;
   copies_total: number;
-  /** Trees of the other roots that aren't stored: above 0, there may be copies nobody could see. */
+  /** Trees and commits of the other roots that aren't stored: above 0, there may be copies nobody could see. */
   copies_unread: number;
   /** Each copy's blob id, its path, and one root that holds it there without reaching the commit. */
   copies: { id: string; path: string; root: string }[];
