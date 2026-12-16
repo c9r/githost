@@ -22,7 +22,7 @@ import * as SaidClient from "@githost/repo/said-client";
 import * as PullsClient from "@githost/repo/pulls-client";
 import * as RecordClient from "@githost/repo/record-client";
 import { MAX_READABLE, readable } from "@githost/repo/reads";
-import { mentionsAmong, reachAsked } from "@githost/rest/names";
+import { mentionsAmong } from "@githost/rest/names";
 import {
   COLLAB_PURPOSE,
   UNREAD,
@@ -948,7 +948,6 @@ const comment: Tool = {
         description:
           "With in_reply_to: settle the thread too. Without text, only settle it.",
       },
-      reach: S.reach,
     },
     // Text too, unless it only settles a thread.
     ["repo", "number"],
@@ -974,7 +973,6 @@ const comment: Tool = {
       );
     if (body === undefined && a["resolve"] !== true)
       return badArguments("markdown is required");
-    const reach = reachAsked(a.reach);
     const full = r.owner + "/" + r.name;
     const names = await resolve(
       ctx,
@@ -989,13 +987,13 @@ const comment: Tool = {
         inReplyTo,
         resolve: a["resolve"] === true,
         body,
-        ...mentionsAmong(names, body, full, reach),
+        ...mentionsAmong(names, body, full),
       });
     if (body === undefined) return badArguments("markdown is required");
     const made = await ctx.call("repo", (token) =>
       IssuesClient.commentOn(collab(ctx, token), repoId, number, {
         body,
-        ...mentionsAmong(names, body, full, reach),
+        ...mentionsAmong(names, body, full),
       }),
     );
     const gone = retiredIn(names, body, full);
