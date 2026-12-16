@@ -707,6 +707,42 @@ describe("replication: delivery", () => {
   });
 });
 
+describe("replication: the feed", () => {
+  it("leaves out whom an event tells and what each hears, which are notify's", async () => {
+    const out = await withRepo((access) => {
+      RecordEvent.event(access.context, created, T0, byOf(access.context.sql));
+      RecordEvent.event(
+        access.context,
+        {
+          type: "answers.told",
+          actor: { accountId: OWNER, ownerId: null },
+          subject: { kind: "file", id: "decisions/ship.md" },
+          payload: {
+            path: "decisions/ship.md",
+            title: "Ship?",
+            number: null,
+            tell: [{ accountId: AGENT, reason: "answer", reach: "send" }],
+            own: { [String(AGENT)]: { why: "It reads acme/secret#12." } },
+          },
+        },
+        T0 + 1,
+        byOf(access.context.sql),
+      );
+      return ReplicationSql.selectPending(
+        access.context.sql,
+        DEST,
+        0,
+        parseEvent,
+      ).findLast((e) => isObject(e) && e.type === "feed/event");
+    });
+    expect(out).toMatchObject({
+      kind: "answers.told",
+      payload: { path: "decisions/ship.md", title: "Ship?", number: null },
+    });
+    expect(JSON.stringify(out)).not.toMatch(/tell|own|secret/);
+  });
+});
+
 describe("replication: notifications", () => {
   it("puts an issue's notifications on each recipient's Inbox stream, and delivers them there in one call", async () => {
     const out = await withRepo(async (access, sent) => {

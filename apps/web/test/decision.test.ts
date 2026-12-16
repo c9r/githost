@@ -146,7 +146,7 @@ test("heardOf keeps one entry for each account: what each was told about, and wh
   assert.deepEqual(heard[0]?.replies, [{ at: 3, text: "I looked." }]);
 });
 
-test("heardOf names work in another repository only to a viewer who reads it", () => {
+test("heardOf lists work in another repository, and what was said back, only to a viewer who reads it", () => {
   const after = {
     told: [
       {
@@ -157,11 +157,14 @@ test("heardOf names work in another repository only to a viewer who reads it", (
         why: "It reads the file.",
         byId: AUTHOR,
         reached: true,
-        at: 1,
+        at: 2,
         work: null,
       },
     ],
-    replies: [],
+    replies: [
+      { replyId: 1, accountId: AUTHOR, text: "I looked here.", at: 3 },
+      { replyId: 2, accountId: AGENT, text: "It changes my export.", at: 4 },
+    ],
   };
   assert.deepEqual(reposElsewhere(after, 100), ["acme/secret"]);
   const [reader] = heardOf(after, who, new Set(["acme/secret"]));
@@ -169,7 +172,12 @@ test("heardOf names work in another repository only to a viewer who reads it", (
     repo: "Acme/Secret",
     number: 12,
   });
-  const [other] = heardOf(after, who, new Set());
-  assert.equal(other?.told[0]?.unseen, true);
-  assert.doesNotMatch(JSON.stringify(other), /Secret|12|reads the file/);
+  assert.equal(reader?.replies.length, 1);
+  assert.deepEqual(
+    heardOf(after, who, new Set()).map((h) => [h.login, h.replies.length]),
+    [["ines", 1]],
+  );
+  // What they'd said before they were told of it stays.
+  const before = { ...after, replies: [{ ...after.replies[1]!, at: 1 }] };
+  assert.equal(heardOf(before, who, new Set())[0]?.replies.length, 1);
 });

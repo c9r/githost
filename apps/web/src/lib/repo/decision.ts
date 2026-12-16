@@ -4,6 +4,7 @@
 // Who may decide is the gateway's rule, kept here: someone `for:` names (an administrator when it
 // names nobody) who can push.
 
+import * as Answers from "@githost/repo/answers";
 import type * as Record_ from "@githost/repo/record";
 import type {
   Decision,
@@ -65,8 +66,8 @@ export const reposElsewhere = (
 
 /**
  * What followed an answer, an entry for each account: in the order they first heard, or replied.
- * `reads`: of reposElsewhere, those the viewer reads. Of work in any other, the page says only that
- * it's there: its name, and why the answer reaches it, are for its readers.
+ * `reads`: of reposElsewhere, those the viewer reads. Work in any other is left out, with what was
+ * said back about it (Answers.seenBy), and nothing here says so.
  */
 export function heardOf(
   after: Record_.Conversation["after"],
@@ -83,22 +84,20 @@ export function heardOf(
     out.set(id, e);
     return e;
   };
-  for (const t of after?.told ?? []) {
-    const unseen = t.repo !== null && !reads.has(t.repo.toLowerCase());
+  const seen = Answers.seenBy(after, reads);
+  for (const t of seen.told)
     entry(t.accountId).told.push({
       at: t.at,
       work: t.work,
       elsewhere:
-        t.repo === null || t.number === null || unseen
+        t.repo === null || t.number === null
           ? null
           : { repo: t.repo, number: t.number },
       by: t.byId === null ? null : person(t.byId),
-      why: unseen ? null : t.why,
-      unseen,
+      why: t.why,
       reached: t.reached,
     });
-  }
-  for (const r of after?.replies ?? [])
+  for (const r of seen.replies)
     entry(r.accountId).replies.push({ at: r.at, text: r.text });
   return [...out.values()];
 }

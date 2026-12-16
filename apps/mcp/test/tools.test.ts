@@ -3707,7 +3707,7 @@ describe("the decision tools", () => {
     expect(at(out, "asked_by", "login")).toBe("mona");
   });
 
-  it("decision says someone was told about work in a repository you can't read, and nothing of which or why", async () => {
+  it("decision lists who was told about work in the repositories you can read", async () => {
     const told = {
       toldId: 1,
       accountId: SCOUT,
@@ -3731,7 +3731,14 @@ describe("the decision tools", () => {
                     { ...told, repo: "Mona/Kiosk" },
                     { ...told, toldId: 2, repo: "acme/secret" },
                   ],
-                  replies: [],
+                  replies: [
+                    {
+                      replyId: 1,
+                      accountId: SCOUT,
+                      text: "It changes my export.",
+                      at: told.at + 1,
+                    },
+                  ],
                 },
               },
             }
@@ -3746,8 +3753,9 @@ describe("the decision tools", () => {
     const out = at(r.body, "result", "structuredContent");
     expect(at(out, "told")).toMatchObject([
       { repo: "Mona/Kiosk", number: 4, why: told.why },
-      { login: "mona/scout", number: null, why: null, unseen: true },
     ]);
+    expect(at(out, "told")).toHaveLength(1);
+    expect(at(out, "replies")).toEqual([]);
     expect(JSON.stringify(r.body)).not.toContain("acme/secret");
     expect(sent(w).find((c) => c.to === "reads")?.body).toEqual({
       names: [
