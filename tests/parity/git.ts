@@ -2896,10 +2896,10 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/runners/runner-queue-sql.ts:382",
     check: "at most MAX_OPEN_JOBS (1000) open jobs per runner.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:47",
-    anchor: "if (JobsSql.countOpen(sql) >= JobsSql.MAX_OPEN_JOBS)",
-    status: "same",
-    how: "[G-ci-74] ",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:50",
+    anchor: "if (!ends && JobsSql.countOpen(sql) >= JobsSql.MAX_OPEN_JOBS)",
+    status: "different",
+    how: "[G-ci-74] A stop or retire is never refused for a full queue, so a full one can't keep an agent running.",
     owner: "plat-md",
   },
   {
@@ -2920,7 +2920,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-queue-sql.ts:456",
     check:
       "take: a revoked runner gets nothing; start/wake wait for room under capacity.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:142",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:163",
     anchor: "const room = context.entity.capacity - JobsSql.busy(sql);",
     status: "same",
     how: "[G-ci-76] Same: take gives a revoked runner nothing, and starts and wakes wait for room under the capacity. Both are current now that the settings pages write them to the queue (the G-240 and G-241 rows).",
@@ -2931,7 +2931,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/runners/runner-queue-sql.ts:491",
     check: "a job whose lease lapsed MAX_TRIES (10) times fails.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:131",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:152",
     anchor: "for (const dead of JobsSql.selectDead(sql, now))",
     status: "same",
     how: "[G-ci-77] ",
@@ -3003,7 +3003,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:254",
     check:
       "ack: a job id is 16 hex characters, and only this queue's jobs; else 404.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:252",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:278",
     anchor: "const j = JobsSql.selectJob(context.sql, id);",
     status: "same",
     how: "[G-ci-83] ",
@@ -3026,7 +3026,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:1255",
+    system: "apps/auth/src/session/session-ops.ts:1282",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
