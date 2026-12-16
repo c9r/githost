@@ -2020,7 +2020,15 @@ describe("forks", () => {
             ForksOps.headGone(
               access,
               forkId,
-              [{ key: forkPack, objects: 1, bytes: 10, duplicates: 0 }],
+              [
+                {
+                  key: forkPack,
+                  objects: 1,
+                  bytes: 10,
+                  duplicates: 0,
+                  stray: false,
+                },
+              ],
               false,
               Date.now(),
             ),
