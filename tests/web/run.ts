@@ -5793,7 +5793,7 @@ jobs:
         "Reading the ferry",
         ">What the agents are assuming<",
         "I haven't asked the harbor.",
-        ">Ready for you<",
+        ">Open questions and reviews<",
         "Add the ferry times",
       ].map((t) => Math.max(at(t), at(t.replaceAll("'", "&#39;"))));
       expect(
@@ -5810,7 +5810,7 @@ jobs:
       // Agents: guide is ready for her with its words; builder, an agent of someone else's with
       // nothing open for her, isn't in that group.
       const agents = await b.get("/agents");
-      const readyAt = agents.html.indexOf(">Ready for you<");
+      const readyAt = agents.html.indexOf(">With something open<");
       const readyGroup = agents.html.slice(
         readyAt,
         agents.html.indexOf(">Everyone else<"),
@@ -5819,7 +5819,7 @@ jobs:
         readyAt >= 0 &&
           readyGroup.includes("Reading the ferry") &&
           readyGroup.includes("asked the harbor.") &&
-          readyGroup.includes("Ready for your review") &&
+          readyGroup.includes("Review requested") &&
           readyGroup.includes(`href="/acceptance/stand/pull/${pr.number}"`) &&
           readyGroup.includes(">Ferry times</a>") &&
           !readyGroup.includes("Drawing the"),

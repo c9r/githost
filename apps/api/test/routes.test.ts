@@ -86,6 +86,14 @@ const SAID = {
       decision: "decisions/one-server.md",
     },
   ],
+  // Its session waits on a usage limit, until an hour later.
+  session_now: {
+    moment: "waiting",
+    why: "limit",
+    until: "2026-12-03T01:00:00.000Z",
+    at: "2026-12-03T00:00:00.000Z",
+  },
+  agent_now: null,
 };
 
 /** A runner's credential, which runnerWorld's Account verifies as runner rn-1 of account 9. */
@@ -1394,6 +1402,31 @@ const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/issues/1/assignees",
     { assignees: ["mona"] },
   ],
+  [
+    "GET",
+    R_ + "/issues/:number/sub_issues",
+    PIN_ + "/issues/1/sub_issues",
+    undefined,
+  ],
+  [
+    "POST",
+    R_ + "/issues/:number/sub_issues",
+    PIN_ + "/issues/1/sub_issues",
+    { sub_issue_id: 2 },
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/:number/sub_issue",
+    PIN_ + "/issues/1/sub_issue",
+    { sub_issue_id: 2 },
+  ],
+  [
+    "PATCH",
+    R_ + "/issues/:number/sub_issues/priority",
+    PIN_ + "/issues/1/sub_issues/priority",
+    { sub_issue_id: 2, before_id: 3 },
+  ],
+  ["GET", R_ + "/issues/:number/parent", PIN_ + "/issues/2/parent", undefined],
   [
     "PUT",
     R_ + "/issues/:number/lock",
@@ -3232,6 +3265,8 @@ const CASES: readonly Case[] = [
       expect(r.body).toEqual({
         ...SAID,
         readers: "Anyone can read it, because acceptance/pin is public.",
+        // What its last status said and this one doesn't: asked about once.
+        dropped: [{ status: 3, n: 1, belief: "Nobody calls it." }],
       });
       expect(
         w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
@@ -4100,6 +4135,16 @@ describe("each route's subrequest bound", () => {
         3 + Issues.BOUNDS.assignIssue,
       "DELETE /api/v3/repos/:owner/:repo/issues/:number/assignees":
         3 + Issues.BOUNDS.assignIssue,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/sub_issues":
+        3 + Issues.BOUNDS.listSubIssues,
+      "POST /api/v3/repos/:owner/:repo/issues/:number/sub_issues":
+        3 + Issues.BOUNDS.addSubIssue,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/sub_issue":
+        3 + Issues.BOUNDS.removeSubIssue,
+      "PATCH /api/v3/repos/:owner/:repo/issues/:number/sub_issues/priority":
+        3 + Issues.BOUNDS.reprioritizeSubIssue,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/parent":
+        3 + Issues.BOUNDS.getParent,
       "PUT /api/v3/repos/:owner/:repo/issues/:number/lock":
         3 + Issues.BOUNDS.lockIssue,
       "DELETE /api/v3/repos/:owner/:repo/issues/:number/lock":

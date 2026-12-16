@@ -162,7 +162,7 @@ function facetKind(k: string, reason: string): SettleKind {
 
 /**
  * Which reason names a thread when several facets changed, and whether an unread thread rings again:
- * what's asked of you above what's said to you, so an ask never folds silently under a comment.
+ * a request above what's said to you, so a request never folds silently under a comment.
  */
 const PRIORITY: readonly string[] = [
   "goal",
@@ -568,8 +568,8 @@ function fireSlot(
     items: change.items,
     text: change.text,
   };
-  // Until it's read, a thread folds later changes in silently. It rings again only when what's
-  // asked of you rises; a goal never folds (it's the session's instruction now).
+  // Until it's read, a thread folds later changes in silently. It rings again only when
+  // a request rises; a goal never folds (it's the session's instruction now).
   if (open && reason !== "goal" && rank(reason) >= rank(thread.reason)) {
     ThreadsSql.fold(sql, write);
     SlotsSql.settleFold(sql, key, t, JSON.stringify(settled));
@@ -713,6 +713,15 @@ function changeFor(
     }
     case "mention":
       return { kind: "mentioned" };
+    case "referenced": {
+      // Written by notify-state.ts from the cross_referenced event's payload.
+      const v: unknown = JSON.parse(to);
+      const ref =
+        typeof v === "object" && v !== null
+          ? changeOf({ ...v, kind: "referenced" })
+          : undefined;
+      return ref?.kind === "referenced" ? ref : undefined;
+    }
     case "title":
     case "body":
     case "labels":
@@ -826,6 +835,19 @@ function say(c: Inbox.Change): string {
       return c.count === 1 ? "1 comment" : String(c.count) + " comments";
     case "mentioned":
       return "mentioned you";
+    case "referenced":
+      if (c.from === "private")
+        return "mentioned in a private repository (the issue shows where, to those who read it)";
+      return (
+        "mentioned in " +
+        (c.from === "here" ? "" : "another repository's ") +
+        "#" +
+        String(c.number) +
+        ' "' +
+        c.title +
+        '": ' +
+        flatWords(c.words)
+      );
     case "edited":
       return c.field + " edited";
     case "state":

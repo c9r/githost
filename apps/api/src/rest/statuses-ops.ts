@@ -130,7 +130,25 @@ function statusOut(
     assuming: s.assuming,
     answered: answeredOut(s.answered),
     ...removedOut(s.removed, login),
+    session_now: sessionNowOut(s.sessionNow),
+    agent_now:
+      s.agentNow === null
+        ? null
+        : { session: s.agentNow.session, ...sessionNowOut(s.agentNow) },
   };
+}
+
+/** Where the session a status was said in stands now: live, waiting until a time, failed or ended. */
+function sessionNowOut(now: TenantClient.Status.SessionNow | null) {
+  return now === null
+    ? null
+    : {
+        moment: now.moment,
+        why: now.why,
+        until: now.until === null ? null : iso(now.until),
+        detail: now.detail,
+        at: iso(now.at),
+      };
 }
 
 /** The body's issue, its repository found as the agent reads it (1 call, only when it has one). */
@@ -191,7 +209,18 @@ async function postStatus(call: RestCall): Promise<Response> {
     said,
     principal.chain.length === 1 ? "person" : "agent",
   );
-  return json({ ...statusOut(said, principal.login, String), readers }, 201);
+  return json(
+    {
+      ...statusOut(said, principal.login, String),
+      readers,
+      dropped: said.dropped.map((d) => ({
+        status: d.status,
+        n: d.n,
+        belief: d.belief,
+      })),
+    },
+    201,
+  );
 }
 
 /** An account by login: an agent with its owner, or a person or organization. 404 for none. */

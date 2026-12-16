@@ -13,12 +13,12 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-/** The views, by name: for-you (show_for_you), project (show_project). */
-export const VIEWS = ["for-you", "project"] as const;
+/** The views, by name: open (show_open), project (show_project). */
+export const VIEWS = ["open", "project"] as const;
 
 /** Each view's page title. */
 const TITLES: Record<(typeof VIEWS)[number], string> = {
-  "for-you": "What needs you",
+  open: "What's open",
   project: "A project",
 };
 
