@@ -6260,7 +6260,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       session: string,
       m: Ingest.SessionMoment,
       why: Ingest.SessionWhy | null,
-      more: { until?: number; detail?: string } = {},
+      more: { until?: number; detail?: string; by?: number } = {},
     ): Ingest.StreamEvent => ({
       type: "account/session",
       seq,
@@ -6271,6 +6271,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       why,
       until: more.until ?? null,
       detail: more.detail ?? null,
+      by: more.by ?? null,
     });
     // The old session ended unasked; the new one waits on a limit, then is back.
     const first = await deliver(home, agentStream, [
@@ -6379,6 +6380,25 @@ describe("the feed and reviews, as a reader sees them", () => {
         ],
       }),
     ).toEqual({ acked: n(9), refused: [n(8), n(9)] });
+    // Stopped by someone: the end says who, and only an end does.
+    await deliver(home, agentStream, [
+      moment(n(10), 0.5, "s-new", "resumed", null, { by: A.person }),
+      moment(n(11), 0, "s-new", "ended", "stopped", { by: A.person }),
+    ]);
+    const stopped = (await ok(
+      home,
+      "GET",
+      "/timeline?accountId=" + String(A.agent) + "&kinds=session",
+      as("person"),
+    )) as Timeline.Page;
+    expect(
+      stopped.events
+        .slice(0, 2)
+        .map((e) => (e.kind === "session" ? [e.moment, e.by] : [])),
+    ).toEqual([
+      ["ended", A.person],
+      ["resumed", null],
+    ]);
   });
 
   it("leaves a retired agent out of the latest, and keeps what it said", async () => {
