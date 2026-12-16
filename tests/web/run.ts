@@ -9022,8 +9022,8 @@ try {
         const r = await b.get(path);
         expect(r.status === 200, `${path}: ${r.status}`);
         expect(
-          r.html.includes(">Runners<"),
-          `${path}: no Runners in the settings nav`,
+          r.html.includes(">Where agents run<"),
+          `${path}: no Where agents run in the settings nav`,
         );
         const v = await audit(path, r.html);
         expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
@@ -9281,7 +9281,7 @@ try {
       const org = "/orgs/guild/settings/runners";
       r = await b.get(org);
       expect(
-        r.status === 200 && r.html.includes("Runners"),
+        r.status === 200 && r.html.includes("Where agents run"),
         `${org}: ${r.status}`,
       );
       v = await audit(org, r.html);

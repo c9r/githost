@@ -139,7 +139,7 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas/actions/runs/12", "CI #5"],
   ["/acceptance/atlas/actions/runs/13", "CI #6"],
   ["/acceptance/atlas/actions/jobs/22", "test"],
-  ["/settings/runners", "Runners"],
+  ["/settings/runners", "Where agents run"],
   ["/settings/runners/r1", "laptop"],
   ["/orgs/acceptance/settings/runners", "Acceptance"],
   ["/orgs/acceptance/agents", "Acceptance"],
