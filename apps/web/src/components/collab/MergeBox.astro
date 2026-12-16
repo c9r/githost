@@ -284,7 +284,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
         <form method="post" class="mb-form mb-queue">
           <input type="hidden" name="action" value="enqueue" />
           <input type="hidden" name="head" value={pull.head.sha} />
-          <button type="submit" class="btn btn-merge"><Icon name="clock" />Merge when ready</button>
+          <button type="submit" class="btn btn-merge"><Icon name={ready ? "git-merge" : "clock"} />{ready ? "Add to merge queue" : "Merge when ready"}</button>
           <p class="hint">{ready ? `It joins the ${base} merge queue now.` : `It joins the ${base} merge queue once it's ready.`} The merge is attributed to you.</p>
         </form>
       ) : Astro.locals.me !== null && (pull.viewer?.reasons?.can_enqueue?.reason === "auto-merge off"
@@ -384,6 +384,8 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
      same line read as two sizes run together. */
   .mb-choice-t > .hint { display: block; margin: 0; }
   .mb-msg { padding-top: var(--space-2); }
+  /* The icon keeps its 16px on a phone: a flex item shrinks with a long sentence beside it. */
+  .mb-why > :global(.octicon), .mb-why-inline > :global(.octicon) { flex: none; width: 16px; height: 16px; }
   .mb-why { display: flex; gap: var(--space-2); align-items: flex-start; color: var(--fg-muted); font-size: var(--text-meta); border-top: 1px solid var(--border-muted); padding-top: var(--space-3); }
   .mb-queue { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
   .mb-queue .hint { flex-basis: 100%; margin: 0; }
