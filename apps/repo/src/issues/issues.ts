@@ -496,6 +496,19 @@ interface IssueEventVal {
   readonly data: IssueEventData;
   /** A cross-referenced event's source, read with the event; null for every other event. */
   readonly source: IssueSource | null;
+  /**
+   * A decision event's chain as it stood then: its hops made by the event's time, each with its note
+   * (read from the decision with the page); absent for every other event.
+   */
+  readonly chain?: readonly IssueDecisionHop[];
+}
+
+/** One hop of a decision's chain on a timeline: who handed it to whom, with what note, when. */
+interface IssueDecisionHop {
+  readonly from: Repo.AccountId;
+  readonly to: Repo.AccountId;
+  readonly note: string | null;
+  readonly at: Repo.Millis;
 }
 
 /**
@@ -716,6 +729,7 @@ export type {
   IssueEventData as EventData,
   IssueEventName as EventName,
   IssueEventVal as EventVal,
+  IssueDecisionHop as DecisionHop,
   IssueSource as Source,
   IssueHandedFrom as HandedFrom,
   IssueStoppedAgent as StoppedAgent,

@@ -663,7 +663,10 @@ async function routeIssues(
       );
       return json({
         ...page,
-        items: IssuesOps.withholdItems(access, withheld, page.items),
+        items: DecisionsOps.withChainsOn(
+          sql,
+          IssuesOps.withholdItems(access, withheld, page.items),
+        ),
       });
     }
     case "GET /issues/comments": {
@@ -694,7 +697,10 @@ async function routeIssues(
       );
       return json({
         ...page,
-        items: IssuesOps.withhold(access, withheld, page.items),
+        items: DecisionsOps.withChains(
+          sql,
+          IssuesOps.withhold(access, withheld, page.items),
+        ),
       });
     }
     case "GET /issues/comments/:commentId(\\d+)": {

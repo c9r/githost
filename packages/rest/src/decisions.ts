@@ -148,7 +148,11 @@ function decisionShape(s: Shaping, d: Decisions.Read) {
     url: `${s.base}/decisions/${String(d.id)}`,
     kind: d.kind,
     subject,
-    ref: d.ref,
+    // The full ref, as the docs give it: the Repo keeps the base's branch name.
+    ref:
+      d.ref === null || d.ref.startsWith("refs/")
+        ? d.ref
+        : "refs/heads/" + d.ref,
     question: d.question,
     state: d.state,
     asked_by: who(d.askedBy.accountId),
@@ -323,7 +327,9 @@ export async function actOnDecision(
     throw invalid(`action must be one of ${ACTS.join(", ")}`);
   const to = str(b, "to", MAX_LOGIN);
   const note = str(b, "note", MAX_TEXT);
-  const login = to === null || to === "asker" ? null : to;
+  // The asker is `"@asker"` (the docs' spelling) or `"asker"`; anything else is a login.
+  const asker = to === "@asker" || to === "asker";
+  const login = to === null || asker ? null : to;
   // A note that answers a review is the review's body, so it tells whom it names.
   const said =
     note !== null && (action === "approve" || action === "feedback")
@@ -341,7 +347,7 @@ export async function actOnDecision(
     to:
       to === null
         ? undefined
-        : to === "asker"
+        : asker
           ? "asker"
           : (ids.get(to.toLowerCase()) ?? 0),
     note,

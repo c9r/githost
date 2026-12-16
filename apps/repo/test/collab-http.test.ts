@@ -1544,6 +1544,75 @@ describe("decisions over HTTP", () => {
     ]);
   });
 
+  it("puts a decision's chain as it stood, notes included, on its timeline and events", async () => {
+    const { stub, repoId } = await repo(
+      "public",
+      fakes(
+        new Map([
+          [MEMBER, "write"],
+          [OTHER, "write"],
+        ]),
+      ),
+    );
+    const opened = await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    const n = (opened.body as Pulls.Stored).issue.number;
+    const asked = await call(stub, OWNER, "POST", "/decisions", {
+      kind: "ask",
+      subject: n,
+      askedOf: MEMBER,
+      question: "Ship it?",
+    });
+    const id = (asked.body as { id: number }).id;
+    const handed = await call(
+      stub,
+      MEMBER,
+      "POST",
+      "/decisions/" + String(id),
+      {
+        action: "delegate",
+        to: OTHER,
+        note: "other knows this",
+      },
+    );
+    expect(handed.status).toBe(200);
+    const decisionEvents = (events: readonly Issues.EventVal[]) =>
+      events
+        .filter((e) => e.data.event === "decision")
+        .map((e) => [
+          e.data.event === "decision" ? e.data.action : null,
+          e.chain?.map((h) => [h.from, h.to, h.note]),
+        ]);
+    const timeline = await call(
+      stub,
+      OWNER,
+      "GET",
+      "/issues/" + String(n) + "/timeline",
+    );
+    const items = (timeline.body as { items: Issues.TimelineItem[] }).items;
+    const want = [
+      ["asked", []],
+      ["delegated", [[MEMBER, OTHER, "other knows this"]]],
+    ];
+    expect(
+      decisionEvents(
+        items.flatMap((i) => (i.kind === "event" ? [i.event] : [])),
+      ),
+    ).toEqual(want);
+    const events = await call(
+      stub,
+      OWNER,
+      "GET",
+      "/issues/" + String(n) + "/events",
+    );
+    expect(
+      decisionEvents((events.body as { items: Issues.EventVal[] }).items),
+    ).toEqual(want);
+  });
+
   it("caps every collab string and name list as main did, before anything is stored", async () => {
     const { stub, repoId } = await repo("public", fakes());
     const opened = await call(stub, OWNER, "POST", "/pulls", {

@@ -3513,6 +3513,24 @@ function fakeIssues(s: Sent): Answer | undefined {
               },
             },
           },
+          // A decision mona (101) asked of herself and handed to 102, with its chain then.
+          {
+            kind: "event",
+            event: {
+              ...event,
+              eventId: 11,
+              data: {
+                event: "decision",
+                decision: 7,
+                action: "delegated",
+                kind: "review",
+                holder: 102,
+                from: 101,
+                outcome: null,
+              },
+              chain: [{ from: 101, to: 102, note: "you know this", at: 1 }],
+            },
+          },
         ],
         next: null,
       },

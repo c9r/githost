@@ -389,12 +389,15 @@ const forkIdsOf = (d: DirectoryRepo, p: Pulls.Stored): number[] =>
 export const actorIds = (a: Pulls.ReviewVal["author"]): number[] =>
   a.ownerId === null ? [a.accountId] : [a.accountId, a.ownerId];
 
-/** A review's or line comment's author, and the agents it asked to look now. */
+/** A review's or line comment's author, the agents it asked to look now, and who delegated it. */
 export const saidIds = (
-  v: Pick<Pulls.ReviewVal | Pulls.ReviewCommentVal, "author" | "reach">,
+  v: Pick<Pulls.ReviewVal | Pulls.ReviewCommentVal, "author" | "reach"> & {
+    readonly delegatedBy?: readonly number[];
+  },
 ): number[] => [
   ...actorIds(v.author),
   ...(v.reach ?? []).map((m) => m.accountId),
+  ...(v.delegatedBy ?? []),
 ];
 
 /** The repository by name, or 404. 1 call. */

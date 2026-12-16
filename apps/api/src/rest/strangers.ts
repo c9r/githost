@@ -32,6 +32,13 @@ function forStranger(v: unknown): unknown {
   for (const [k, x] of Object.entries(v)) {
     if (PEOPLE.has(k)) continue;
     if (k === "chain" && (delegation || user)) continue;
+    // A timeline's decision: who handed it on, and its hop's note.
+    if (
+      delegation &&
+      "holder" in v &&
+      (k === "from" || (k === "note" && "delegated_to" in v))
+    )
+      continue;
     if (user && ABOUT_A_USER.has(k)) continue;
     if (repository && ACCESS.has(k)) {
       out[k] = null;

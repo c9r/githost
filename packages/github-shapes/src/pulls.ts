@@ -182,6 +182,8 @@ export interface ReviewFacts {
   readonly commitOid: string;
   readonly submittedAt: number | null;
   readonly reach?: readonly ReachFacts[] | undefined;
+  /** Who delegated the decision this review answered, in order; empty or absent when made directly. */
+  readonly delegatedBy?: readonly number[] | undefined;
 }
 
 export type DiffSide = "LEFT" | "RIGHT";
@@ -557,6 +559,8 @@ export function reviewShape(s: Shaping, v: ReviewFacts) {
     ...(v.state === "PENDING" ? {} : { submitted_at: iso(v.submittedAt) }),
     commit_id: v.commitOid,
     ...reachShape(s, v.reach),
+    // Ours (docs/api/decisions.md): who delegated the decision it answered; [] when made directly.
+    delegated_by: (v.delegatedBy ?? []).map((id) => person(s, id)),
   };
 }
 

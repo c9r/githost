@@ -297,7 +297,17 @@ describe("REST v3 issues: the rest of GitHub's surface (A-417)", () => {
       "cross-referenced",
       "cross-referenced",
       "closed",
+      "decision_delegated",
     ]);
+    // A decision's move: whom it went to, with the hop's note, and the chain as it stood.
+    const d = field(items[5], "decision");
+    expect([
+      field(d, "id"),
+      field(field(d, "delegated_to"), "id"),
+      field(field(d, "from"), "id"),
+      field(d, "note"),
+      listOf(field(d, "chain")).map((h) => field(field(h, "from"), "id")),
+    ]).toEqual([7, 102, 101, "you know this", [101]]);
     expect(field(items[0], "actor")).toEqual(field(items[0], "user"));
     // What mentioned it here, as it is now; one in another repository isn't described.
     const source = field(field(items[2], "source"), "issue");

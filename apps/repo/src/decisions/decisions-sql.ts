@@ -140,6 +140,31 @@ function select(sql: SqlStorage, id: number): Decisions.Val | undefined {
   return r === undefined ? undefined : valOf(r, selectHops(sql, id));
 }
 
+/** The hops of each decision in `ids`, in order, in one statement; a decision with none is absent. */
+function hopsOf(
+  sql: SqlStorage,
+  ids: readonly number[],
+): Map<number, Decisions.Hop[]> {
+  const by = new Map<number, Decisions.Hop[]>();
+  if (ids.length === 0) return by;
+  const rows = sql
+    .exec<HopRow>(
+      "SELECT " +
+        HOP_COLUMNS +
+        " FROM decision_hops WHERE decision IN (" +
+        ids.map(() => "?").join(", ") +
+        ") ORDER BY decision, seq",
+      ...ids,
+    )
+    .toArray();
+  for (const h of rows) {
+    const list = by.get(h.decision) ?? [];
+    list.push(hopOf(h));
+    by.set(h.decision, list);
+  }
+  return by;
+}
+
 /** Rows with their hops, the hops of every row in one statement. */
 function withHops(
   sql: SqlStorage,
@@ -577,6 +602,7 @@ export {
   migrations,
   VERSIONS_TABLE,
   select,
+  hopsOf,
   selectOpen,
   selectDuplicate,
   countOpen,

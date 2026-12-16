@@ -715,11 +715,18 @@ export async function lockIssue(
   await IssuesClient.lock(collab(deps), repo.id, number, { locked, reason });
 }
 
-/** The ids an event names: its actor, and whom it assigned or asked to review. */
+/** The ids an event names: its actor, whom it assigned or asked to review, and a decision's people. */
 function eventIds(e: Issues.EventVal): number[] {
   const d = e.data;
   return [
     ...actorIds(e.actor),
+    ...(d.event === "decision"
+      ? [
+          d.holder,
+          ...(d.from === null ? [] : [d.from]),
+          ...(e.chain ?? []).flatMap((h) => [h.from, h.to]),
+        ]
+      : []),
     ...(d.event === "assigned" || d.event === "unassigned" ? [d.assignee] : []),
     ...((d.event === "review_requested" ||
       d.event === "review_request_removed") &&
@@ -775,7 +782,8 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
     url: `${api}/issues/events/${e.eventId}`,
     issue_url: `${api}/issues/${number}`,
     actor: e.actor === null ? null : actor(s, e.actor),
-    event: d.event,
+    // A decision's move is `decision_<action>` (docs/api/decisions.md), as GitHub names events.
+    event: d.event === "decision" ? `decision_${d.action}` : d.event,
     commit_id: commit,
     commit_url: commit === null ? null : `${api}/commits/${commit}`,
     created_at: iso(e.at),
@@ -823,6 +831,41 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
       ? { reason: d.code, detail: d.detail }
       : {}),
     ...(d.event === "auto_merge_refused" ? { reason: d.reason } : {}),
+    ...(d.event === "decision" ? { decision: decisionOf(s, e, d) } : {}),
+  };
+}
+
+/**
+ * Ours: a decision event's decision: its kind and holder, whom it was handed to (`delegated_to`,
+ * with that hop's note) on a delegation, the outcome when decided, and the chain as it stood then.
+ */
+function decisionOf(
+  s: Shaping,
+  e: Issues.EventVal,
+  d: Extract<Issues.EventVal["data"], { event: "decision" }>,
+) {
+  const user = (id: number) => simpleUser(s.origin, s.people(id));
+  const chain = e.chain ?? [];
+  const hop =
+    d.action === "delegated"
+      ? chain.findLast((h) => h.to === d.holder && h.from === d.from)
+      : undefined;
+  return {
+    id: d.decision,
+    kind: d.kind,
+    holder: user(d.holder),
+    ...(d.action === "delegated" ? { delegated_to: user(d.holder) } : {}),
+    ...(d.from === null ? {} : { from: user(d.from) }),
+    outcome: d.outcome,
+    note: hop?.note ?? null,
+    chain: chain.map((h) => ({
+      from: user(h.from),
+      to: user(h.to),
+      note: h.note,
+      at: iso(h.at),
+    })),
+    // As on the decision itself; with it, a stranger's answer drops the chain (api's strangers.ts).
+    delegated_by: chain.map((h) => user(h.from)),
   };
 }
 

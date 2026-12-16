@@ -153,6 +153,15 @@ describe("/repos/:owner/:repo/decisions", () => {
       body: { action: "delegate", to: "asker" },
     });
     expect(repoCalls(w.sent).at(-1)?.body).toMatchObject({ to: "asker" });
+    // The docs' spelling, "@asker", is the asker too, never a login to look up.
+    const atAsker = await call(w, "POST", PIN + "/7", {
+      auth,
+      body: { action: "delegate", to: "@asker" },
+    });
+    expect(atAsker.status).toBe(200);
+    expect(repoCalls(w.sent).at(-1)?.body).toMatchObject({ to: "asker" });
+    // A merge decision's ref is the full ref, as the docs give it.
+    expect(atAsker.body).toMatchObject({ ref: "refs/heads/main" });
     // Feedback's note is the review's body: it carries whom it names.
     const note = "@mona and @acceptance/core, see the header";
     await call(w, "POST", PIN + "/7", {

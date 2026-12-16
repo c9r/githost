@@ -432,6 +432,17 @@ void describe("reviews", () => {
     assert.equal(j.pull_request_url, `${API}/pulls/4`);
     assert.equal(j.submitted_at, "2026-12-14T12:00:03Z");
     assert.equal(j.commit_id, OID_B);
+    assert.deepEqual(j.delegated_by, []);
+  });
+  void it("names who delegated the decision a review answered", () => {
+    const j = reviewShape(s, {
+      ...review,
+      delegatedBy: [review.author.accountId],
+    });
+    assert.deepEqual(
+      j.delegated_by.map((u) => u.login),
+      [j.user.login],
+    );
   });
   void it("leaves a pending review's submitted_at out", () => {
     const j = reviewShape(s, {

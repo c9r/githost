@@ -624,6 +624,30 @@ describe("what a stranger reads", () => {
       n: [1, "x", null, true],
     });
   });
+
+  it("drops a timeline decision's delegator, hop note and chain, and keeps its holder", () => {
+    expect(
+      forStranger({
+        event: "decision_delegated",
+        decision: {
+          id: 7,
+          holder: { login: "kim" },
+          delegated_to: { login: "kim" },
+          from: { login: "lee" },
+          note: "kim knows this",
+          chain: [{ from: { login: "lee" } }],
+          delegated_by: [{ login: "lee" }],
+        },
+      }),
+    ).toEqual({
+      event: "decision_delegated",
+      decision: {
+        id: 7,
+        holder: { login: "kim" },
+        delegated_to: { login: "kim" },
+      },
+    });
+  });
 });
 
 describe("a collaborator's role", () => {

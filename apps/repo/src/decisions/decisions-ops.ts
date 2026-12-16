@@ -8,6 +8,7 @@
 // transactions, so neither imports this module and nothing cycles.
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
+import type { SqlStorage } from "@cloudflare/workers-types";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { HttpError } from "@githost/lib/http-error";
@@ -1021,7 +1022,50 @@ function permissionOf(
   return { action: "issues:write" };
 }
 
+/**
+ * A timeline's decision events with each decision's chain as it stood at the event: its hops made by
+ * then, notes included, read for the whole page in one statement. Any other event is as it was.
+ */
+function withChains(
+  sql: SqlStorage,
+  events: readonly Issues.EventVal[],
+): Issues.EventVal[] {
+  const ids = [
+    ...new Set(
+      events.flatMap((e) =>
+        e.data.event === "decision" ? [e.data.decision] : [],
+      ),
+    ),
+  ];
+  const hops = DecisionsSql.hopsOf(sql, ids);
+  return events.map((e) =>
+    e.data.event === "decision"
+      ? {
+          ...e,
+          chain: (hops.get(e.data.decision) ?? []).filter((h) => h.at <= e.at),
+        }
+      : e,
+  );
+}
+
+/** withChains(), over a timeline's items. */
+function withChainsOn(
+  sql: SqlStorage,
+  items: readonly Issues.TimelineItem[],
+): Issues.TimelineItem[] {
+  const events = withChains(
+    sql,
+    items.flatMap((i) => (i.kind === "event" ? [i.event] : [])),
+  );
+  let n = 0;
+  return items.map((i) =>
+    i.kind === "event" ? { kind: "event", event: events[n++] ?? i.event } : i,
+  );
+}
+
 export {
+  withChains,
+  withChainsOn,
   reviews,
   permissionOf,
   deciderOf,
