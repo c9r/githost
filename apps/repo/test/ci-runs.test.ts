@@ -2,6 +2,7 @@
 // (ci-step-ops.ts), their places and containers (ci-pump-ops.ts), what each is handed, and every way
 // a job or a run ends. The planner and the containers are fakes (fixtures/ci-world.ts); tests/system
 // has the real ones.
+import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as CiCancelOps from "../src/ci/ci-cancel-ops.ts";
 import * as CiPumpOps from "../src/ci/ci-pump-ops.ts";
