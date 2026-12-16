@@ -421,6 +421,41 @@ async function deleteArchivedRefs(
   );
 }
 
+/** @route POST /api/v3/repos/:owner/:repo/archived-refs/removals */
+async function postRemoval(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await writer(call);
+  return json(
+    await Archived.askRemoval(deps, owner, name, await bodyOf(call.request)),
+    202,
+  );
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/archived-refs/removals/:id */
+async function getRemoval(
+  call: RestCall,
+  owner: string,
+  name: string,
+  id: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return json(await Archived.removalOf(deps, owner, name, id));
+}
+
+/** @route POST /api/v3/repos/:owner/:repo/archived-refs/removals/:id/confirm */
+async function postRemovalConfirm(
+  call: RestCall,
+  owner: string,
+  name: string,
+  id: string,
+): Promise<Response> {
+  const deps = await writer(call);
+  return json(await Archived.confirmRemoval(deps, owner, name, id), 202);
+}
+
 /** @route POST /api/v3/repos/:owner/:repo/archived-refs/restore */
 async function postRestoreArchived(
   call: RestCall,
@@ -461,6 +496,9 @@ export {
   deleteArchivedRefs,
   getArchivedRefs,
   getArchivedRemovals,
+  postRemoval,
+  getRemoval,
+  postRemovalConfirm,
   getCollaborators,
   getForks,
   getReceivedInvitations,

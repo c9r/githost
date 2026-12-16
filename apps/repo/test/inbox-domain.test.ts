@@ -849,6 +849,13 @@ describe("the Inbox's edge", () => {
       ((await ok(inbox, "GET", path, as("person"))) as Inbox.MessageState)
         .readAt,
     ).toEqual(expect.any(Number));
+    // Another agent of the person's, which neither sent it nor answers for its sender, asks for them.
+    const other = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: { ...principal("agent"), id: A.agent + 7, chain: [A.person] },
+    });
+    expect((await ask(other)).readAt).toEqual(expect.any(Number));
     // member answers for the sender, so it may ask; it isn't the person's, so it's told when it was
     // sent and nothing of when they read it.
     const above = (await ok(
@@ -4008,6 +4015,85 @@ describe("what an agent's line says changed", () => {
       await settle(name, 3_000);
       expect(await hear(name)).toEqual([["budget", "budget"]]);
     }
+  });
+
+  /** auth's lineDelivery (apps/auth/src/session/session-ops.ts), field for field. */
+  const goalLine = (
+    session: string,
+    v: number,
+    now: string,
+    was: string,
+    actor: Inbox.ActorRef,
+  ): Inbox.Delivery => ({
+    repo: null,
+    reason: "goal",
+    involved: null,
+    actor,
+    retiredMentionId: null,
+    watch: null,
+    look: false,
+    admin: false,
+    at: 1_700_000_000_000 + v,
+    event: "goal:" + session + ":" + String(v),
+    subject: {
+      type: "Session",
+      id: session,
+      title: now === "" ? "Goal cleared" : "Goal: " + now,
+      url: "/agents/mona/mona-bot",
+    },
+    state: { v, now: { goal: now }, was: { goal: was } },
+  });
+  const byPerson: Inbox.ActorRef = {
+    accountId: A.person,
+    kind: "User",
+    ownerId: null,
+  };
+  const byAgent: Inbox.ActorRef = {
+    accountId: A.orgAgent,
+    kind: "Bot",
+    ownerId: A.person,
+  };
+  /** As auth sends it: its deliver token, acting for the agent. */
+  const fromAuth = (name: string, d: Inbox.Delivery): Promise<unknown> =>
+    ok(
+      name,
+      "POST",
+      "/deliver",
+      { kind: "service", iss: "auth", purpose: "deliver", for: "agent" },
+      d,
+    );
+
+  it("tells an agent its goal was set anew within seconds, by its person or an agent above it, as auth delivers it", async () => {
+    const name = await fresh("agent");
+    const steps = [
+      [goalLine("s1", 2, "", "ship it", byPerson), "goal cleared"],
+      [goalLine("s1", 3, "land it", "", byAgent), "goal: land it"],
+    ] as const;
+    for (const [d, said] of steps) {
+      await fromAuth(name, d);
+      await settle(name, 3_000);
+      expect(await hear(name)).toEqual([["goal", said]]);
+    }
+    const all = await threadsOf(name, "agent", "?all=true");
+    expect(all.threads.map((t) => t.reason)).toContain("goal");
+  });
+
+  it("tells an agent its goal was set anew in a later session, though an earlier one heard a goal at the same version", async () => {
+    const name = await fresh("agent");
+    await fromAuth(name, goalLine("s1", 1, "mona/site#7", "", byPerson));
+    await fromAuth(
+      name,
+      goalLine("s1", 2, "mona/site#8", "mona/site#7", byPerson),
+    );
+    await settle(name, 3_000);
+    expect(await hear(name)).toEqual([["goal", "goal: mona/site#8"]]);
+    // Its next session counts its goal's versions from the start again.
+    await fromAuth(name, goalLine("s2", 1, "", "mona/site#9", byPerson));
+    await settle(name, 3_000);
+    expect(await hear(name)).toEqual([["goal", "goal cleared"]]);
+    await fromAuth(name, goalLine("s2", 2, "mona/site#8", "", byAgent));
+    await settle(name, 3_000);
+    expect(await hear(name)).toEqual([["goal", "goal: mona/site#8"]]);
   });
 
   it("rings again for what came after an agent acknowledged, though it never opened the issue", async () => {

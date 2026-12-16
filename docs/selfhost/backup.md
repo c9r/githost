@@ -91,6 +91,7 @@ The restored repository has everything the export had, with these differences:
 - **Merge queues don't come back.** Their pull requests stay open and are out of the queue: add them again.
 - **Automatic merges don't come back.** A pull request that was set to merge when ready waits for someone to ask again.
 - **Release assets that were still uploading** at the export don't come back. Upload them again.
+- **A backup taken before a commit was removed still has it**, and restoring it brings the commit back: remove it again afterwards ([Removing a commit](../api/archived-refs.md#removing-a-commit)).
 - Search and the cross-repository lists catch up on their own, from the restored repository's state: issue and comment text is searchable at once, code and commits once the search queue has walked the restored git data.
 
 ## Back up every repository

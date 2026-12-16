@@ -1,5 +1,10 @@
 // What an agent's container starts as (container-domain.ts).
 import type { ContainerStartupOptions } from "@cloudflare/workers-types";
+import {
+  AGENT_IMAGE_KEYS,
+  DEFAULT_AGENT_IMAGE,
+  type AgentImage,
+} from "@githost/lib/agent-image";
 import { DEFAULT_AGENT_SIZE, type AgentSize } from "@githost/lib/agent-size";
 
 /** The host the container calls (GITHOST_GATEWAY), which agent-egress.ts answers. */
@@ -43,4 +48,22 @@ function agentStart(
   };
 }
 
-export { GATEWAY_HOST, agentStart };
+/**
+ * The named image (Cloudflare's durable_object policy: the class's `images`) an agent's container starts
+ * from. A deploy that hasn't built the one asked for yet starts the standard one, and says so, rather
+ * than not starting the agent at all.
+ */
+function imageOf(
+  images: Readonly<Record<string, string | undefined>>,
+  image: AgentImage,
+): string | undefined {
+  const key = AGENT_IMAGE_KEYS[image];
+  const ref = images[key];
+  if (ref !== undefined || image === DEFAULT_AGENT_IMAGE) return ref;
+  console.error(
+    `container: no ${key} image in this deploy; starting ${AGENT_IMAGE_KEYS[DEFAULT_AGENT_IMAGE]}`,
+  );
+  return images[AGENT_IMAGE_KEYS[DEFAULT_AGENT_IMAGE]];
+}
+
+export { GATEWAY_HOST, agentStart, imageOf };

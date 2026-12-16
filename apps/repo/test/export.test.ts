@@ -542,6 +542,7 @@ describe("restore", () => {
     });
     await env.packs.put("packs/" + srcKey + "/1-x.pack", "PACK");
     const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
+    expect(m.packs.map((p) => p.key)).toEqual(["{key}/1-x.pack"]);
     type Page = { columns: string[]; rows: unknown[][]; next: number | null };
     const pages = new Map<string, Page>();
     for (const t of m.tables)
@@ -719,6 +720,16 @@ describe("restore", () => {
       edited: [{ actor_id: OTHER_ID, restore: 1 }],
       staging: [],
     });
+    // Exported again, the ghost a login it didn't have became (said's home) is no one in people:
+    // every row the snapshot counts is one a page serves (sh-sysdog's drill).
+    const again = await body<Manifest>(await call(dst.name, "POST", ""), 201);
+    const people = again.tables.find((t) => t.name === "people");
+    const served = await body<{ rows: unknown[][] }>(
+      await call(dst.name, "GET", `/${again.id}/tables/people`),
+    );
+    expect(served.rows.length).toBe(people?.rows);
+    expect(served.rows.map((r) => r[0])).not.toContain(0);
+    expect((await call(dst.name, "DELETE", "/" + again.id)).status).toBe(204);
     // The restore is done; a second commit, or one into a repository now not empty, is refused.
     expect((await restore(dst.name, "POST", `/${id}/commit`)).status).toBe(404);
     expect((await restore(dst.name, "POST", "", { manifest: m })).status).toBe(

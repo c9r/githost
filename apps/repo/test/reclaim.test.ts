@@ -20,6 +20,7 @@ import {
 import * as JobsOps from "../src/packs/jobs-ops.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import { reclaimPick } from "../src/packs/plan.ts";
+import * as Holders from "../src/packs/holders.ts";
 import * as ReclaimOps from "../src/packs/reclaim-ops.ts";
 import * as RefsActor from "../src/refs/refs-actor.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
@@ -192,11 +193,14 @@ function rewriteOf(
 const queued = (sql: SqlStorage, type: string): number =>
   sql.exec("SELECT 1 FROM actor_queue WHERE type = ?", type).toArray().length;
 
-/** The garbage packs, without the jobs' roots objects (each job's own, checked apart). */
+/**
+ * The garbage packs, without the jobs' roots objects and the scans' reachable sets (each job's own,
+ * checked apart).
+ */
 const garbage = (sql: SqlStorage): string[] =>
   sql
     .exec<{ key: string }>(
-      "SELECT key FROM pack_garbage WHERE key NOT LIKE '%.roots' ORDER BY key",
+      "SELECT key FROM pack_garbage WHERE key NOT LIKE '%.roots' AND key NOT LIKE '%.reach' ORDER BY key",
     )
     .toArray()
     .map((r) => r.key);
@@ -212,6 +216,117 @@ async function step(repoId: number): Promise<void> {
 }
 
 describe("reclaim", () => {
+  it("puts a scan's reachable set in force at its swap, beside the packs listed since that may be read whole", async () => {
+    const started: JobRequest[] = [];
+    const [p0, p1] = await repository(9250, 2, started);
+    if (p0 === undefined || p1 === undefined) throw new Error("two packs");
+    const garbageAll = (sql: SqlStorage): string[] =>
+      sql
+        .exec<{ key: string }>("SELECT key FROM pack_garbage ORDER BY key")
+        .toArray()
+        .map((r) => r.key);
+    await inRepo(9250, (c) => {
+      // Before any scan: every pack but one holding a tip no ref reached.
+      expect(PacksSql.selectReadable(c.sql)).toEqual({
+        reach: null,
+        fresh: [p0, p1],
+      });
+      c.sql.exec("UPDATE packs SET stray = 'unknown' WHERE key = ?", p1);
+      expect(PacksSql.selectReadable(c.sql)).toEqual({
+        reach: null,
+        fresh: [p0],
+      });
+    });
+    await step(9250);
+    const scan = started[0];
+    if (scan?.job.kind !== "scan") throw new Error("no scan started");
+    const reach = scan.job.reach;
+    if (reach === undefined) throw new Error("no set asked for");
+    expect(reach).toMatch(/^r9250\/[0-9]+-[0-9a-f-]+\.reach$/);
+    // A push lands while it runs: after its roots were copied, so it's no part of the set.
+    const p2 = "r9250/1700000000009-p2.pack";
+    await inRepo(9250, (c) => {
+      expect(garbageAll(c.sql)).toContain(reach);
+      c.storage.transactionSync(() => {
+        listPack(
+          c.sql,
+          {
+            key: p2,
+            objects: 1,
+            bytes: 100,
+            duplicates: 0,
+            agent: "acme",
+            cut: null,
+            merged: null,
+          },
+          1,
+        );
+      });
+    });
+    const live = (key: string, unreachable: number) => ({
+      key,
+      bytes: 1000,
+      live: 1000 - unreachable,
+      unreachable,
+      duplicates: 0,
+    });
+    await reportAndSwap(9250, scan, {
+      ok: true,
+      kind: "scan",
+      value: {
+        packs: [live(p0, 0), live(p1, 400)],
+        reachable: 25,
+        missing: 0,
+        reach,
+      },
+    });
+    await inRepo(9250, (c) => {
+      expect(PacksSql.selectReach(c.sql)?.key).toBe(reach);
+      expect(garbageAll(c.sql)).not.toContain(reach);
+      // The set judges p0 and p1; p2 was listed since, and may be read whole.
+      expect(PacksSql.selectReadable(c.sql)).toEqual({ reach, fresh: [p2] });
+      // A merge of p2 with p0, which held nothing unreachable, may be too. With p1, which did, only
+      // the set vouches for it, and what it took from p2 waits for the next scan.
+      expect(PacksSql.selectMergeJudged(c.sql, [p0, p2])).toEqual({
+        judged: false,
+        fresh: true,
+      });
+      expect(PacksSql.selectMergeJudged(c.sql, [p1, p2])).toEqual({
+        judged: true,
+        fresh: true,
+      });
+      expect(PacksSql.selectMergeJudged(c.sql, [p0, p1])).toEqual({
+        judged: true,
+        fresh: false,
+      });
+    });
+    // A scan whose engine stored another key (or none): the set in force stays, and its own goes.
+    // (Without p1, which the next step would rewrite rather than scan.)
+    await inRepo(9250, (c) => {
+      c.storage.transactionSync(() => {
+        PacksSql.deletePack(c.sql, p1);
+      });
+    });
+    await step(9250);
+    const again = started[1];
+    if (again?.job.kind !== "scan" || again.job.reach === undefined)
+      throw new Error("no second scan");
+    const second = again.job.reach;
+    await reportAndSwap(9250, again, {
+      ok: true,
+      kind: "scan",
+      value: {
+        packs: [live(p0, 0), live(p2, 0)],
+        reachable: 26,
+        missing: 0,
+      },
+    });
+    await inRepo(9250, (c) => {
+      expect(PacksSql.selectReach(c.sql)?.key).toBe(reach);
+      expect(garbageAll(c.sql)).toContain(second);
+    });
+  });
+
   it("scans, then rewrites the pick in place, lists its extras, and forgets the old pack", async () => {
     const started: JobRequest[] = [];
     const keys = await repository(9201, 3, started);
@@ -411,6 +526,59 @@ describe("reclaim", () => {
           1,
         );
       });
+    });
+    // For removing a commit, the same roots in two: what's in the way, and what may be let go.
+    await inRepo(9202, (c) => {
+      const among = (queries: readonly string[]): string[] => [
+        ...new Set(
+          queries.flatMap((q) =>
+            c.sql
+              .exec<{ oid: string }>(`SELECT oid FROM (${q})`)
+              .toArray()
+              .map((r) => r.oid),
+          ),
+        ),
+      ];
+      const rows = (queries: readonly string[]): number =>
+        queries.reduce(
+          (n, q) => n + c.sql.exec(`SELECT oid FROM (${q})`).toArray().length,
+          0,
+        );
+      const pull = [6, 7, 8, 14].map(oid);
+      // Made through the API and not yet reached: a removal may let go of it.
+      c.sql.exec(
+        "INSERT INTO made_objects (oid, kind, at, objects, bytes) VALUES (?, 'commit', 1, 1, 1)",
+        oid(15),
+      );
+      // No issue says they're open, so these count as done.
+      expect(among(Holders.LETS_GO).sort()).toEqual(
+        [oid(4), oid(5), oid(15), ...pull].sort(),
+      );
+      expect(among(Holders.IN_THE_WAY)).not.toContain(oid(6));
+      c.sql.exec(
+        "INSERT INTO issue_numbers (number, kind, at) VALUES (1, 'pull', 1), (2, 'pull', 1)",
+      );
+      for (const state of ["open", "closed"]) {
+        c.sql.exec(
+          "INSERT OR REPLACE INTO issues (number, title, state, author_id, author_relation, created_at, updated_at) VALUES (1, 't', ?, 11, 'OWNER', 1, 1), (2, 't', ?, 11, 'OWNER', 1, 1)",
+          state,
+          state,
+        );
+        const side = state === "open" ? Holders.IN_THE_WAY : Holders.LETS_GO;
+        const other = state === "open" ? Holders.LETS_GO : Holders.IN_THE_WAY;
+        expect(among(side), state).toEqual(expect.arrayContaining(pull));
+        expect(among(other), state).not.toContain(oid(6));
+        expect(
+          rows(side) + rows(other),
+          "every root on one side, and only one",
+        ).toBe(rows(ReclaimOps.STAYING_QUERIES));
+        expect([...new Set([...among(side), ...among(other)])].sort()).toEqual(
+          among(ReclaimOps.STAYING_QUERIES).sort(),
+        );
+      }
+      c.sql.exec("DELETE FROM issues");
+      c.sql.exec("DELETE FROM issue_numbers");
+      c.sql.exec("DELETE FROM made_objects");
     });
     await step(9202);
     const first = rewriteOf(started[0]);

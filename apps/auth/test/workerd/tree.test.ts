@@ -141,8 +141,9 @@ describe("revoking and restoring an agent", () => {
     const again = await call(agentStub(id), "person", "POST", "/revoke");
     expect(field(again.body, "revokedAt")).toBe(revokedAt);
 
-    // The saga tells the owner's list, which still lists it, revoked.
-    expect(await listed(id)).toBeNull();
+    // The owner's list hears before the revoke answers, so a read straight after shows it revoked;
+    // it still lists it.
+    expect(typeof (await listed(id))).toBe("number");
     await runDurableObjectAlarm(agentStub(id));
     expect(typeof (await listed(id))).toBe("number");
     const page = await call(stubOf("person"), "person", "GET", "/agents");
@@ -608,6 +609,23 @@ describe("retiring an agent", () => {
       },
     );
 
+    // It's involved in three items in two repositories; it has two left to hand back in 21.
+    await runInDurableObject(
+      env.InboxDomain.getByName("i" + String(lead.id)),
+      async (_instance, state) => {
+        await state.storage.put("openWork", [
+          { repoId: 21, key: "1" },
+          { repoId: 22, key: "4" },
+          { repoId: 21, key: "2" },
+        ]);
+      },
+    );
+    await runInDurableObject(
+      env.RepoDomain.getByName("r21"),
+      async (_instance, state) => {
+        await state.storage.put("work", 2);
+      },
+    );
     // A stranger is refused; the owner retires it, at once for its credentials.
     expect(
       (await call(agentStub(lead.id), "agent", "POST", "/retire", {})).status,
@@ -697,6 +715,20 @@ describe("retiring an agent", () => {
       });
     }
     expect(await sentTo(env.RepoDomain, "r12")).toEqual([]);
+
+    // Then its work went to the person, naming the lead as where it came from: the page's
+    // repositories visited again until none had more.
+    const visits = async (repoId: number) =>
+      (await sentTo(env.RepoDomain, "r" + String(repoId)))
+        .filter((t) => t.path === "/hand-back")
+        .map((t) => t.body);
+    const handBack = {
+      agentId: lead.id,
+      ownerId: person,
+      to: { accountId: person, ownerId: null, chain: [] },
+    };
+    expect(await visits(21)).toEqual([handBack, handBack]);
+    expect(await visits(22)).toEqual([handBack, handBack]);
 
     // The hand-back is done: GET /tree shows nothing running.
     const after = await call(agentStub(lead.id), "person", "GET", "/tree");
@@ -853,6 +885,45 @@ describe("an organization's agents, by creator", () => {
 });
 
 describe("an organization's agent's tokens", () => {
+  it("covers with no grant what Repo gives it: read, so it makes and starts nothing", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    expect((await construct("org")).status).toBe(201);
+    const made = await call(stubOf("org"), "person", "POST", "/agents", {
+      name: "reader",
+      displayName: null,
+      budget: null,
+      grant: null,
+    });
+    expect(made.status).toBe(201);
+    const id = field(made.body, "agent", "accountId");
+    if (typeof id !== "number") throw new Error("no agent");
+    const read = await call(agentStub(id), "person", "GET", "/grant");
+    expect(read.status).toBe(200);
+    expect([field(read.body, "grant"), field(read.body, "covers")]).toEqual([
+      null,
+      {
+        scopes: { metadata: "read", contents: "read" },
+        repos: "all",
+        refs: null,
+        paths: null,
+        expiresAt: null,
+        makesRepos: false,
+      },
+    ]);
+    // A person's agent with none keeps none: the person's role limits it.
+    const own = await call(stubOf("person"), "person", "POST", "/agents", {
+      name: "helper",
+      displayName: null,
+      budget: null,
+      grant: null,
+    });
+    expect(own.status).toBe(201);
+    const ownId = field(own.body, "agent", "accountId");
+    if (typeof ownId !== "number") throw new Error("no agent");
+    const ownRead = await call(agentStub(ownId), "person", "GET", "/grant");
+    expect(field(ownRead.body, "covers")).toBeNull();
+  });
+
   it("are an owner of the organization's to list, make and revoke, and no other member's", async () => {
     await makeWorld(AGENTS_FIXTURES.create);
     for (const account of ["org", "stranger"] as const)
@@ -1057,12 +1128,19 @@ describe("an organization's agents whose creator leaves", () => {
     for (const account of ["org", "stranger"] as const)
       expect((await construct(account)).status).toBe(201);
     await setMembers("org", ["person", "stranger"], []);
+    // Each may make agents: an org's agent with no grant only reads (AgentsOps.coverOf).
     const make = async (as: "person" | "stranger", name: string) => {
       const made = await call(stubOf("org"), as, "POST", "/agents", {
         name,
         displayName: null,
         budget: null,
-        grant: null,
+        grant: {
+          scopes: { contents: "read", agents: "write" },
+          repos: "all",
+          refs: null,
+          paths: null,
+          expiresAt: null,
+        },
       });
       const id = field(made.body, "agent", "accountId");
       if (typeof id !== "number") throw new Error("no agent");

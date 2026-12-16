@@ -20,6 +20,7 @@
 // `goal`), so a running agent hears it in its channel and an asleep one may be woken by it. It's
 // queued in the change's transaction (session/line) and sent from the agent's queue after the
 // request, so the request's calls stay as its row says.
+import { agentImagesSaid, isAgentImage } from "@githost/lib/agent-image";
 import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { reads } from "@githost/directory/d1";
@@ -40,6 +41,8 @@ import * as AccountSql from "../account/account-sql.ts";
 import { agentPage } from "../account/names.ts";
 import * as AgentsClient from "../agents/agents-client.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
+import * as AuditSql from "@githost/lib/audit-sql";
+import * as AuditActs from "../audit/audit-acts.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as Budget from "../budget/budget.ts";
 import * as BudgetOps from "../budget/budget-ops.ts";
@@ -130,7 +133,7 @@ function parseRole(value: unknown): SessionRoleAsk | null {
 /** POST /session's body. */
 function parseStartBody(body: unknown): Session.StartBody {
   if (!Session.isRecord(body)) throw invalid("Expected an object");
-  const { runner, goal, message, role, fresh, resume, size } = body;
+  const { runner, goal, message, role, fresh, resume, size, image } = body;
   const repos = Session.parseRepos(body.repos);
   if (typeof repos === "string") throw invalid(repos);
   if (
@@ -144,6 +147,8 @@ function parseStartBody(body: unknown): Session.StartBody {
   if (typeof resume !== "boolean") throw invalid("resume: true or false");
   if (size !== undefined && size !== null && !isAgentSize(size))
     throw invalid("size: one of " + agentSizesSaid() + ", or left out");
+  if (image !== undefined && image !== null && !isAgentImage(image))
+    throw invalid("image: one of " + agentImagesSaid() + ", or left out");
   return {
     runner,
     goal: parseGoal(goal),
@@ -153,6 +158,7 @@ function parseStartBody(body: unknown): Session.StartBody {
     fresh,
     resume,
     ...(size === undefined || size === null ? {} : { size }),
+    ...(image === undefined || image === null ? {} : { image }),
   };
 }
 
@@ -526,7 +532,7 @@ function undo(
   renewed: SessionRenewed | null,
   now: number,
 ): void {
-  context.storage.transactionSync(() => {
+  AuditActs.following(context, now, "start-undone", () => {
     const { endedBy } = SessionSql.select(context.sql, ref) ?? {};
     // Refused by its runner's queue, so no job was ever queued: the refusal goes back to whoever
     // started it, and no session is left behind. Its transcript row goes at the next retention
@@ -551,7 +557,7 @@ function undo(
         );
     }
     endGrant(context, now);
-    if (StopSql.restoreMark(context.sql, ref.accountId, ref.id))
+    if (StopOps.restore(context, ref.id))
       AgentsOps.bumpGrantVersion(context, now);
     recompact(context);
   });
@@ -926,6 +932,13 @@ async function startAs(
       message:
         "A size is for an agent in githost's own container; this one runs on a computer, which has the size it has",
     });
+  if (body.image !== undefined && container === null)
+    throw new HttpError({
+      status: 422,
+      type: "no-image",
+      message:
+        "An image is for an agent in githost's own container; this one runs on a computer, which has what it has",
+    });
   // After the await: what the record holds now decides. A revoke or retire meanwhile refuses,
   // and nothing has been recorded yet, so nothing is left live.
   agent = requireRunnable(context, was.budget);
@@ -961,7 +974,7 @@ async function startAs(
     renewed === undefined
       ? null
       : { ref: renewed, state: renewed.state, since: renewed.since };
-  const lifted = context.storage.transactionSync(() => {
+  const lifted = AuditActs.byCaller(access, now, () => {
     StopOps.requireSameStop(context, was.mark);
     if (renewed !== undefined)
       SessionSql.move(sql, renewed, "stopping", now, { by: by.id });
@@ -991,7 +1004,7 @@ async function startAs(
     // Sessions let go take their transcripts at the next retention pass.
     const pruned = SessionSql.prune(sql, accountId);
     if (pruned.ids.length > 0) TranscriptOps.scheduleAfterChange(context);
-    const lifted = StopSql.liftMark(sql, accountId, ref.id);
+    const lifted = StopOps.lift(context, ref.id);
     if (lifted) AgentsOps.bumpGrantVersion(context, now);
     recompact(context);
     return lifted;
@@ -1032,10 +1045,11 @@ async function startAs(
         ...(container === null
           ? {}
           : {
-              container:
-                body.size === undefined
-                  ? container
-                  : { ...container, size: body.size },
+              container: {
+                ...container,
+                ...(body.size === undefined ? {} : { size: body.size }),
+                ...(body.image === undefined ? {} : { image: body.image }),
+              },
             }),
       },
     );
@@ -1390,7 +1404,7 @@ async function stopAgent(
   if (open === undefined && params.sessionOnly) throw noSession();
   // Past the hour (its tokens are done), it's ended here, as when the runner has nothing to stop.
   const overdue = open !== undefined && isOverdue(open, now);
-  const changed = context.storage.transactionSync(() => {
+  const changed = AuditActs.byCaller(access, now, () => {
     const stopped = StopOps.putStop(context, by, now);
     const stopping = open !== undefined && open.state !== "stopping";
     if (stopping)
@@ -1478,10 +1492,10 @@ async function liftStop(
   const by = await StopOps.standingOf(access);
   if (held === undefined) return;
   StopOps.requireMayLift(context, by, held);
-  const lifted = context.storage.transactionSync(() => {
+  const lifted = AuditActs.byCaller(access, now, () => {
     requireNotRetired(refreshAgent(context));
     StopOps.requireSameStop(context, held);
-    const lifted = StopSql.liftMark(context.sql, context.entity.accountId, "");
+    const lifted = StopOps.lift(context, "");
     if (lifted) AgentsOps.bumpGrantVersion(context, now);
     return lifted;
   });
@@ -1660,13 +1674,30 @@ async function setGoal(
   const agent = refreshAgent(context);
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   if (live === undefined) throw noSession();
-  const after = context.storage.transactionSync(() => {
+  const after = AuditActs.byCaller(access, now, () => {
     const set = SessionSql.setGoal(context.sql, live, {
       goal: body.goal,
       message: body.message,
       by: by.id,
       now,
     });
+    // That it was set, and its version: never the words, which stay where they can be taken out.
+    if (set !== undefined)
+      AuditSql.entry(context.sql, {
+        what: "goal",
+        who: { kind: "account", id: agent.accountId },
+        on: { kind: "agent", id: agent.accountId },
+        before: {
+          session: live.id,
+          version: live.goalVersion,
+          set: live.goal !== null,
+        },
+        after: {
+          session: set.id,
+          version: set.goalVersion,
+          set: set.goal !== null,
+        },
+      });
     // Its owner's list shows what it's on.
     if (set !== undefined) relist(context);
     if (set !== undefined && by.id !== agent.accountId)
@@ -1740,6 +1771,9 @@ function enqueueLine(context: Account.Context, line: Session.Line): void {
  * The line as the agent's Inbox takes it: the gateway's goal and role deliveries (events/goal.ts,
  * sessions-routes.ts setRole), reason `goal`, its subject the session, settled on facet `goal` or
  * `role`. The goal's event is per goal version, the role's per its setAt, so a repeat lands once.
+ * The goal's subject carries the session's id, which keys its slot: its version counts from 0 in
+ * each session, and a slot shared by the agent's sessions would take a later session's version 1
+ * for news already heard, and drop it unsaid. The role's setAt only grows, so its slot is the agent's.
  */
 function lineDelivery(
   agent: Account.BotDef,
@@ -1769,6 +1803,7 @@ function lineDelivery(
       event: "goal:" + line.session + ":" + String(line.version),
       subject: {
         type: "Session",
+        id: line.session,
         title: line.now === "" ? "Goal cleared" : "Goal: " + line.now,
         url: page,
       },
