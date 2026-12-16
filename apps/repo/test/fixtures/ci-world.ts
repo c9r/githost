@@ -457,6 +457,8 @@ const drive = (w: World, from = Date.now()) =>
     if (context === undefined) throw new Error("not constructed");
     // A route's own alarm may hold one: it's run by then.
     for (let quiet = 0, n = 0; quiet < 3;) {
+      // What's queued "now" meanwhile is due too.
+      const now = Math.max(from, Date.now());
       const row = context.sql
         .exec<{ payload: string }>(
           "DELETE FROM actor_queue WHERE messageId = (SELECT messageId FROM actor_queue WHERE type IN " +
