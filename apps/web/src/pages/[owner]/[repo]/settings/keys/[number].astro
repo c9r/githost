@@ -146,7 +146,10 @@ const showUses = q.get("uses") === "1" && open === undefined && key.lastUsedAt !
 const uses = showUses ? await keyUses(services, found, number, q.get("after")) : null;
 const usesPath = (after: string | null) => `${here}?${new URLSearchParams({ uses: "1", ...(after === null ? {} : { after }) })}#uses`;
 const DAY = 24 * 3_600_000;
-const refusedToday = uses === null ? 0 : uses.uses.filter((u) => u.lastAt > now - DAY).reduce((n, u) => n + u.refused, 0);
+const refusedRows = uses === null ? [] : uses.uses.filter((u) => u.lastAt > now - DAY && u.refused > 0);
+const refusedToday = refusedRows.reduce((n, u) => n + u.refused, 0);
+// The summary gives the rows' own reason when they share one (keys-door: a take-away isn't "something the key isn't for").
+const refusedWhy = new Set(refusedRows.map((u) => u.why)).size === 1 ? (refusedRows[0]?.why ?? null) : null;
 const usedBy = (u: KeyUse) => (u.by.kind === "job" ? `CI job ${String(u.by.id)}` : (u.by.login ?? "an agent that’s gone"));
 const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n)} times`);
 ---
@@ -207,7 +210,7 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
       <h2 id="who-h">Who may use it</h2>
       <p class="set-sub">They can do anything with it that’s allowed above.</p>
       <div class="set-sheet">
-        {users.length === 0 ? <p class="set-empty">No agent may use it yet.</p> : (
+        {users.length === 0 ? <p class="set-empty">{key.lastUsedAt === null ? "No agent may use it yet." : "No agent may use it now."}</p> : (
           <ul class="set-rows" aria-labelledby="who-h">
             {users.map((u) => (
               <li>
@@ -273,7 +276,7 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${String(n
         <p class="set-sub">Last used <Time at={key.lastUsedAt} />. <a href={usesPath(null)}>Show who used it</a></p>
       ) : (
         <>
-          <p class="set-sub">{refusedToday > 0 ? <>Refused {times(refusedToday)} in the last day: an agent asked for something the key isn’t for, and it wasn’t sent.</> : <>Last used <Time at={key.lastUsedAt} />. An hour to a row, latest first.</>}</p>
+          <p class="set-sub">{refusedToday > 0 ? <>Refused {times(refusedToday)} in the last day{refusedWhy !== null ? <>: {refusedWhy}</> : ", for the reasons below"}. Nothing was sent those times.</> : <>Last used <Time at={key.lastUsedAt} />. An hour to a row, latest first.</>}</p>
           <div class="set-sheet">
             {uses.uses.length === 0 ? <p class="set-empty">Nothing in the last 90 days.</p> : (
               <ul class="set-rows key-uses" aria-labelledby="uses-h">

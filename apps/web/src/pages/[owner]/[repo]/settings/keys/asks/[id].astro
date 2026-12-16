@@ -38,7 +38,8 @@ const agent = ask.agent ?? "This agent";
 const saved = listed.keys.find((k) => k.name === ask.name);
 // The known service's hosts, where the agent asked for others: filled in instead of the asked ones.
 const elsewhere = ask.usual !== null && !ask.usualHosts;
-const startAt: KeyTyped = { ...typedOf(ask.place), name: ask.name, hosts: (elsewhere && ask.usual !== null ? ask.usual.hosts : ask.place.hosts).join("\n") };
+// An ask that names no requests starts with neither choice made: the person picks (keys-lead, design-head).
+const startAt: KeyTyped = { ...typedOf(ask.place), any: ask.place.calls === null ? null : false, name: ask.name, hosts: (elsewhere && ask.usual !== null ? ask.usual.hosts : ask.place.hosts).join("\n") };
 const now = Date.now();
 
 let typed = startAt;
