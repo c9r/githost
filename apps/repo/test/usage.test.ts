@@ -21,6 +21,9 @@ const GB = 1_000_000_000;
 const FREE: Usage.Limits = {
   unlimited: false,
   plan: "free",
+  label: "Free",
+  account: "mona",
+  page: "https://githost.test/settings/billing",
   grace: 1.1,
   storageBytes: GB,
   repoCount: 3,
@@ -127,11 +130,22 @@ describe("usage", () => {
       expect(e.status).toBe(403);
       expect(e.type).toBe("over-limit");
       expect(e.message).toBe(
-        "This release asset upload would add 100 MB to this account's 1.05 GB of storage, past 1.1 GB, " +
-          "where the free plan (1 GB) refuses new storage. To store it, free space by deleting repositories, " +
-          "releases, artifacts or caches you no longer need (largest: mona/kiosk 600 MB, mona/docs 300 MB, " +
-          "mona/tiny 5 kB), or upgrade. Nothing of it was kept.",
+        "This release asset upload would add 100 MB to mona's 1.05 GB of storage, past 1.1 GB, " +
+          "where the Free plan (1 GB) refuses new storage. To store it, free space by deleting releases, " +
+          "artifacts or caches you no longer need, or repositories (largest: mona/kiosk 600 MB, mona/docs 300 MB, " +
+          "mona/tiny 5 kB; a deleted one counts until it's deleted for good, in 90 days or when you do it sooner), " +
+          "or upgrade. Nothing of it was kept.",
       );
+      // The same, for a program.
+      expect(e.planLimit).toEqual({
+        code: "storage_limit",
+        account: "mona",
+        plan: "free",
+        used: 1_050_000_000,
+        included: GB,
+        refusedAt: 1_100_000_000,
+        page: "https://githost.test/settings/billing",
+      });
       // Nothing was held by the refusal.
       expect(UsageOps.usage(sql, NOW).usage.reservedBytes).toBe(150_000_000);
     });
@@ -153,7 +167,9 @@ describe("usage", () => {
       expect(e.message).toContain(
         "past 1.1 GB, so pushes and uploads are refused",
       );
-      expect(e.message).toContain("(largest: mona/kiosk 1.1 GB)");
+      expect(e.message).toContain(
+        "(largest: mona/kiosk 1.1 GB; a deleted one counts until",
+      );
       // A create's slot alone takes no storage.
       expect(
         UsageOps.reserve(
@@ -163,6 +179,48 @@ describe("usage", () => {
           NOW,
         ).reservationId,
       ).toBe("r1");
+      // Deleting branches adds nothing and is a way to free some.
+      expect(
+        UsageOps.reserve(
+          sql,
+          { repoId: 1, bytes: 0, use: "push", deletes: true },
+          [],
+          NOW,
+        ).reservationId,
+      ).toMatch(/^r\d+$/);
+    });
+  });
+
+  it("says where storage stands from 80%, by what's stored and never by what's held", async () => {
+    await withUsage((sql) => {
+      UsageOps.setLimits(sql, FREE);
+      const push = (bytes: number) =>
+        UsageOps.reserve(sql, { repoId: 1, bytes, use: "push" }, [], NOW)
+          .notice;
+      store(sql, 1, 700_000_000, "s1");
+      expect(push(200_000_000)).toBeUndefined();
+      expect(push(0)).toBeUndefined();
+      store(sql, 1, 120_000_000, "s2");
+      expect(push(0)).toBe(
+        "storage 820 MB of 1 GB (82%) on the Free plan. Over 1.1 GB, pushes and uploads are " +
+          "refused. Free space or upgrade: https://githost.test/settings/billing",
+      );
+    });
+  });
+
+  it("answers a crossing of 80% and of 100% once each, and again only after going back under", async () => {
+    await withUsage((sql) => {
+      const settle = (id: string, bytes: number) =>
+        UsageOps.settle(sql, { repoId: 1, id, bytes }, NOW)?.level ?? null;
+      expect(settle("before any plan", 100_000_000)).toBeNull();
+      UsageOps.setLimits(sql, FREE);
+      expect(settle("a", 600_000_000)).toBeNull();
+      expect(settle("b", 100_000_000)).toBe(80);
+      expect(settle("b", 100_000_000)).toBeNull();
+      expect(settle("c", 50_000_000)).toBeNull();
+      expect(settle("d", 150_000_000)).toBe(100);
+      expect(settle("e", -300_000_000)).toBeNull();
+      expect(settle("f", 500_000_000)).toBe(100);
     });
   });
 
@@ -219,14 +277,26 @@ describe("usage", () => {
       expect(UsageOps.largestRepos(sql)).toEqual([
         { repoId: 1, bytes: 900_000 },
       ]);
-      // An uncount (a delete) releases the slot and the repository's bytes, never below 0.
-      UsageOps.settle(
-        sql,
-        { repoId: 1, id: "delete-1", bytes: -2_000_000, repos: -1 },
-        NOW,
-      );
-      expect(UsageOps.usage(sql, NOW).usage.storageBytes).toBe(0);
-      expect(UsageOps.largestRepos(sql)).toEqual([]);
+      const settled = (b: Omit<Usage.SettleBody, "repoId">) => {
+        UsageOps.settle(sql, { repoId: 1, ...b }, NOW);
+        const { storageBytes, repoCount } = UsageOps.usage(sql, NOW).usage;
+        return [storageBytes, repoCount, UsageOps.largestRepos(sql).length];
+      };
+      expect(settled({ id: "another", bytes: 0, repos: 1 })).toEqual([
+        900_000, 1, 1,
+      ]);
+      // A delete releases the slot and nothing else: the bytes are kept for a restore.
+      expect(settled({ id: "delete-1", bytes: 0, repos: -1 })).toEqual([
+        900_000, 0, 1,
+      ]);
+      // What expires meanwhile comes off; gone for good, all that's left does, once.
+      expect(settled({ id: "expired", bytes: -100_000 })).toEqual([
+        800_000, 0, 1,
+      ]);
+      for (let i = 0; i < 2; i++)
+        expect(settled({ id: "purge-1", bytes: 0, gone: true })).toEqual([
+          0, 0, 0,
+        ]);
     });
   });
 
@@ -292,7 +362,7 @@ describe("usage", () => {
       expect(e.status).toBe(403);
       expect(e.type).toBe("over-limit");
       expect(e.message).toBe(
-        "This account owns 3 repositories, as many as the free plan allows. Delete one you no longer need, or upgrade.",
+        "mona owns 3 repositories, as many as the Free plan allows. Delete one you no longer need, or upgrade.",
       );
       expect(UsageOps.usage(sql, NOW).usage.repoCount).toBe(2);
     });
@@ -318,7 +388,7 @@ describe("usage", () => {
       expect(e.status).toBe(403);
       expect(e.type).toBe("over-limit");
       expect(e.message).toBe(
-        "This account has used 1100 CI minutes in December, past 1100 (the free plan includes 1000), " +
+        "mona has used 1100 CI minutes in December, past 1100 (the Free plan includes 1000), " +
           "so new CI runs are refused until January 1 (UTC). Upgrade to run sooner. " +
           "Jobs already running finish; pushes, clones and the API keep working.",
       );

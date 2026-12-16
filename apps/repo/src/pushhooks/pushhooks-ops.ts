@@ -6,11 +6,12 @@ import { storageKey } from "../git/git-fetch.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
-import { webhookEvents } from "@githost/github-shapes/webhooks";
-import { reactsTo } from "@githost/hooks/types";
-import { rank, type Role } from "../repo/actions.ts";
 import type * as Events from "../events/events.ts";
+import { isEnded } from "../refs/refs.ts";
+import * as WebhooksOps from "../webhooks/webhooks-ops.ts";
+import { nameOf } from "./pushhooks-about.ts";
 import type * as PushHooksEvents from "./pushhooks-events.ts";
+import * as PushHooksJudge from "./pushhooks-judge.ts";
 import {
   SKIP_OPTION,
   type Landing,
@@ -37,7 +38,7 @@ function startOf(
   sql: SqlStorage,
   repoId: number,
   pusher: Start["pusher"],
-  gate: { admin: boolean; hooksGranted: boolean; skip: boolean },
+  gate: { admin: boolean; skip: boolean },
   now: number,
 ): Start {
   const stored = PushHooksSql.selectRegistration(sql);
@@ -99,49 +100,44 @@ function register(
 }
 
 /**
- * An event was recorded (RecordEvent, in its write's transaction): when it's something that
- * happened to an issue and a registered hook reacts to it, queue the reaction. Local SQL only.
- * What no account did sets nothing off: githost's own acts, and a CI job's, which would otherwise
- * go round with a hook and no budget between them (rev-authority).
+ * An event was recorded (RecordEvent, in its write's transaction): for each of GitHub's events it is
+ * that a registered hook reacts to, queue the reaction. Local SQL only. What a hook did sets nothing
+ * off, nor does what no account did: githost's own acts, and a CI job's (JOB_ID), which would otherwise go
+ * round with a hook and no budget between them (rev-authority).
  */
 function recorded(
   sql: SqlStorage,
   seq: number,
   event: Events.Def,
-  role: Role | null,
+  by: Events.By,
   now: number,
 ): void {
-  if (event.subject.kind !== "issue" || event.actor === null) return;
-  if (event.actor.accountId <= 0) return;
-  const action = issueActionOf(event);
-  if (action === null) return;
+  if (event.actor === null || event.actor.accountId <= 0) return;
+  const { ref, as } = event.payload;
+  // Saved work starts nothing (refs.ts isEnded), as it starts no build; nor does an issue or a
+  // comment githost wrote as a commit (Refs.Write.as), which isn't a push.
+  if (as === "issue" || (typeof ref === "string" && isEnded(ref))) return;
+  const happened = WebhooksOps.githubEvents(event);
+  if (happened.length === 0) return;
   const reg = PushHooksSql.selectRegistration(sql)?.registration ?? null;
-  if (reg === null || !reg.hooks.some((h) => reactsTo(h, `issues.${action}`)))
-    return;
-  QueueSql.enqueue<PushHooksEvents.EventMessage>(
-    sql,
-    {
-      type: "pushhooks/event",
-      seq,
-      writer: rank(role) >= rank("write"),
-      attempt: 1,
-    },
-    { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
-  );
-}
-
-/** What `event`, an issue's, is as GitHub's `issues` webhook names it; null: it sends none. */
-function issueActionOf(
-  event: Pick<Events.Def, "type" | "subject" | "payload">,
-): string | null {
-  if (event.subject.kind !== "issue") return null;
-  return (
-    webhookEvents({
-      type: event.type,
-      subject: { kind: "issue", id: event.subject.id },
-      payload: event.payload,
-    }).find((w) => w.event === "issues")?.action ?? null
-  );
+  if (reg === null || ActsSql.select(sql, by.act).hook !== null) return;
+  for (const w of happened) {
+    const moved = w.event === "push" && typeof ref === "string" ? ref : null;
+    if (PushHooksJudge.hearers(reg, nameOf(w), moved).length === 0) continue;
+    QueueSql.enqueue<PushHooksEvents.EventMessage>(
+      sql,
+      {
+        type: "pushhooks/event",
+        seq,
+        event: w.event,
+        action: w.action,
+        act: by.act,
+        foreign: by.foreign === true,
+        attempt: 1,
+      },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
+    );
+  }
 }
 
 /** The verdict's lines for the pusher, one message each (git shows a newline as "?"). */
@@ -150,7 +146,6 @@ function messagesOf(v: Verdict | null): string[] {
 }
 
 export {
-  issueActionOf,
   judgedByCurrent,
   messagesOf,
   optionRefusal,

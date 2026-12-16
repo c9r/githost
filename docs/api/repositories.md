@@ -17,7 +17,7 @@ These are GitHub's routes, in GitHub's shapes ([Creating repositories](v3.md#cre
 | `POST /api/v3/user/repos`, `POST /api/v3/orgs/:org/repos` | Yourself; an organization's owners. `{name, private?, visibility?, description?}` |
 | `GET /api/v3/repos/:owner/:repo` | Readers; anyone for a public one, with or without credentials |
 | `PATCH /api/v3/repos/:owner/:repo` | Repository administrators: name, visibility, default branch and the merge settings |
-| `DELETE /api/v3/repos/:owner/:repo` | Repository administrators. The repository answers 404 at once, and can be restored for 90 days |
+| `DELETE /api/v3/repos/:owner/:repo` | Repository administrators. The repository answers 404 at once, and can be [restored for 90 days](#deleted-repositories). Until then it counts toward the plan's storage |
 
 Acceptance repositories stay private.
 
@@ -29,6 +29,22 @@ change it. Setting it is an administrator's, so it stays `main` when:
 - a ref of that push was refused;
 - a protection rule covers `main`. Rules name branches, and they don't follow the default;
 - what arrived is only an agent's saved work, under `ended/`.
+
+### Deleted repositories
+
+A deleted repository is kept for 90 days. Until then it can be restored, its name stays held, and its
+storage [counts](billing.md#plan-and-usage-plans-a-githost-extension). Then it's deleted for good. These routes are githost's own:
+
+| Route | Who, and what it does |
+|---|---|
+| `GET /api/v3/user/deleted-repos`, `GET /api/v3/orgs/:org/deleted-repos` | You; an organization's owners. Newest deletion first: `{id, name, full_name, created_at, deleted_at, restorable_until}`. Not a fine-grained token |
+| `POST /api/v3/deleted-repos/:id/restore` | Repository administrators. `{id, name, full_name}`. 409 for the few seconds a delete takes to settle, 403 with `plan_limit` when the plan has no room for another repository |
+| `DELETE /api/v3/deleted-repos/:id` | Its owner, or an owner of its organization, **signed in**: 403 for an agent and for any token. 202, and nothing brings it back |
+
+Settings › Repositories restores them. No page deletes one for good yet.
+
+They go by `id`, from the list, because a deleted repository answers to no name. After it's deleted for
+good, its storage stops counting and its name is free within moments.
 
 ### `PUT /api/repos/:repo/teams/:slug` (repository admins; org repositories)
 `{"role"}` grants a team of the owning org a role; `DELETE` removes it. `404` if the org has no

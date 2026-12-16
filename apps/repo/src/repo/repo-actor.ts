@@ -116,6 +116,13 @@ async function receiveRepoDelete(context: Repo.Context): Promise<void> {
       RepoSql.markDeletionPart(context.sql, "purge_drained");
     }
     if (!job.unlisted) {
+      // Its storage stops counting here, with the purge and not the 15 minutes later its packs go.
+      await context.ports.tenant.settle(repo.tenantId, {
+        repoId: job.repoId,
+        id: `purge:${String(job.repoId)}:${String(job.startedAt)}`,
+        bytes: 0,
+        gone: true,
+      });
       await KeysTold.tellPurged(context);
       await context.ports.tenant.unlist(repo.tenantId, job.repoId);
       RepoSql.markDeletionPart(context.sql, "unlisted");
@@ -276,6 +283,7 @@ async function receiveRepoTransfer(
         id: `transfer-out:${String(repoId)}:${String(message.generation)}`,
         bytes: -job.bytes,
         repos: -1,
+        gone: true,
       });
       mark("uncounted");
     }
@@ -389,8 +397,8 @@ const repoPolicies: Queue.Policies<RepoMessage> = {
   },
   "repo/delete": {
     kind: "must-not-be-lost",
-    why: "A tombstoned repository whose wipe is lost leaves rows and R2 objects nobody can reach. Scheduled: it waits on the stream's ack between parts. Its costliest step is the purge's last parts in one go: unlist and release (1 each), then a pack page's list, the network ledger's release and the delete (3).",
-    cost: 5,
+    why: "A tombstoned repository whose wipe is lost leaves rows and R2 objects nobody can reach. Scheduled: it waits on the stream's ack between parts. Its costliest step is the purge's last parts in one go: its usage, its keys, unlist and release (1 each), then a pack page's list, the network ledger's release and the delete (3).",
+    cost: 7,
   },
   "repo/purge": {
     kind: "must-not-be-lost",

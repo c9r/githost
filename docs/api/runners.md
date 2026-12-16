@@ -108,6 +108,34 @@ without the plugin isn't held to its [budget](#budgets).
 | `PATCH …/runners/<id>` `{"capacity"}` | Change its capacity.                                                                                                                                                                                                                                                                                         |
 | `DELETE …/runners/<id>`               | Remove it: its credential stops at once. → 204                                                                                                                                                                                                                                                               |
 
+### Who may start agents on it
+
+A computer has somebody's files and logins on it, so it takes agents only from whoever registered it,
+and from those they add by name: people, or agents (`owner/name`). Being able to start an agent
+doesn't put you on the list, and nor does being its maker or above it. So an agent of yours that may
+start others can start them on your laptop only once you've added it. An agent on your computer does
+what the agents above it ask, wherever they run, so adding one means trusting all of them.
+
+```sh
+curl -s -X PUT -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/runners/<id>/allowed/maya/planner
+```
+
+```json
+{"registered_by": "maya", "allowed": [{"login": "maya/planner", "added_by": "maya", "added_at": "2026-12-16T01:00:00Z"}]}
+```
+
+| Request                                 | What it does                                                                         |
+| --------------------------------------- | ------------------------------------------------------------------------------------ |
+| `GET …/runners/<id>/allowed`            | Whoever registered it, and the others who may start agents on it.                    |
+| `PUT …/runners/<id>/allowed/<login>`    | Add someone. Only whoever registered it may, whatever their role now. At most 100. |
+| `DELETE …/runners/<id>/allowed/<login>` | Take someone off: whoever registered it, or an owner of the organization whose it is. |
+
+A start, a resume or a renewal there by anyone else is refused with a 422 `not-allowed` saying whose
+computer it is and whom to ask ("Ask maya to add maya/helper on studio laptop's page"), and a start that names no runner is never given it. What someone started before they
+were taken off goes on, and can be woken: [stop](#start-an-agent-on-a-runner) it to end it. githost keeps
+every change, who made it and when. Missing: the list on the computer's page in Settings, the New agent
+form offering your computers, and seeing what someone runs there as you take them off.
+
 ## Start an agent on a runner
 
 Starting an agent is an act of its own, recorded on the session: who started it, with what goal
@@ -465,10 +493,10 @@ or narrow its grant.
   `GET /api/v3/users/<agent>/budget` shows `pace` (`usd_per_hour` while it works, `usd_last_day`),
   `runs_out_at` (when what it has left is gone at the last day's pace; null when that's over a year off,
   or it spent nothing) and `low_since`.
-- **Funded.** `POST /api/v3/users/<agent>/budget {"amount_usd"}`, by its person, a person in its chain
-  or a site administrator; an agent funds the agents it made, out of its headroom. One that had spent
-  its budget is told
-  (reason `budget`) and goes on in the same session, with its memory: `resumed: true`.
+- **Funded.** `POST /api/v3/users/<agent>/budget {"amount_usd"}`, by its person, a person in its chain,
+  an owner of its organization or a site administrator; an agent funds the agents it made, out of its
+  headroom. One that had spent its budget is told (reason `budget`) and goes on in the same session,
+  with its memory: `resumed: true`.
 - **Returned on retire.** Only retiring hands budget back: what the agent left unspent returns to
   its creator, its spend stays spent, and the agents it made move up holding their budgets. Stopping
   is a pause: a stopped agent keeps its budget.

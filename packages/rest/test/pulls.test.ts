@@ -278,6 +278,20 @@ void describe("pulls: reviews and line comments", () => {
       side: "LEFT",
     });
     assert.equal(c.body, "Here.");
+    // The commit it was read at goes along, so a moved head is refused, not guessed at.
+    const head = "a".repeat(40);
+    await createReviewComment(deps, "mona", "kiosk", 5, {
+      body: "Here.",
+      path: "a.ts",
+      line: 2,
+      commit_id: head,
+    });
+    assert.deepEqual(collabCalls.at(-1)?.body, {
+      path: "a.ts",
+      line: 2,
+      body: "Here.",
+      commitOid: head,
+    });
     const reply = await createReply(deps, "mona", "kiosk", 5, 7, {
       body: "Because.",
     });

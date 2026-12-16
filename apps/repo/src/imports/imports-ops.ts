@@ -31,7 +31,6 @@ import { opened, type RefReport, type Report } from "../git/git.ts";
 import { storageKey, readPrefixes } from "../git/git-fetch.ts";
 import {
   applyReceive,
-  hooksRuled,
   MAX_REF_UPDATES,
   refCheck,
   REVIEWS_NOT_YET,
@@ -74,6 +73,7 @@ import {
   type PartTarget,
   type PartUrl,
 } from "./imports.ts";
+import { overLimit } from "../repo/over-limit.ts";
 
 const NOTHING = "nothing to update: give updates, or upload a bundle with refs";
 
@@ -127,12 +127,7 @@ async function start(
     bytes: size,
     use: "push",
   });
-  if (!held.ok)
-    throw new HttpError({
-      status: 403,
-      type: "over-limit",
-      message: held.message,
-    });
+  if (!held.ok) throw overLimit(held);
   const id = crypto.randomUUID();
   const objectKey = importKey(
     importObject(storageKey(context.entity.repoId), id),
@@ -303,12 +298,7 @@ async function finish(
           bytes: size,
           use: "push",
         });
-  if (!held.ok)
-    throw new HttpError({
-      status: 403,
-      type: "over-limit",
-      message: held.message,
-    });
+  if (!held.ok) throw overLimit(held);
   const now = Date.now();
   const receive = crypto.randomUUID();
   const prefix = storageKey(repo.repoId);
@@ -479,7 +469,6 @@ async function commit(
         ],
     bypass,
     scopes: paths.scopes,
-    hooksRule: hooksRuled(paths, allowed),
     admin: role === "admin",
     countsAs: null,
     refs: null,

@@ -157,6 +157,13 @@ interface SessionReach {
   readonly creatorId: number | null;
   /** Its chain, creator first. */
   readonly chain: readonly number[];
+  /** What its grant keeps its work to, whatever its role somewhere; null: no grant limits it. */
+  readonly grant: {
+    /** Repository ids, or every one it reaches. */
+    readonly repos: readonly number[] | "all";
+    readonly refs: readonly string[] | null;
+    readonly paths: readonly string[] | null;
+  } | null;
   /** Its live session's state and goal; null when none is live. */
   readonly session: {
     readonly state: SessionState;

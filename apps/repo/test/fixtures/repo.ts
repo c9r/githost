@@ -251,13 +251,13 @@ const REPO_FIXTURES = {
     answer: { type: "not-found", message: "Not Found" },
     match: ["type"],
   } satisfies Fixture<null, unknown>,
-  aSiteAdminPurges: {
-    name: "a site administrator purges a deleted repository through api",
+  anOwnerDeletesForGood: {
+    name: "an owner, signed in, deletes a deleted repository for good",
     method: "POST",
     route: "/purge",
     path: "/purge",
     object: repoObject(REPOS.personRepo),
-    caller: { kind: "service", iss: "api", purpose: "purge", for: null },
+    caller: { kind: "seal", as: "person" },
     body: null,
     status: 202,
     answer: null,

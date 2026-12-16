@@ -1,5 +1,6 @@
 // The keys routes' bodies, checked: people's at Repo's edge, and again in the object they're passed to. A
 // refusal never repeats a key's value.
+import type * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
 import * as KeyPlace from "@githost/lib/key-place";
 import { contract, isInt, isObject, isStr } from "../tenant/tenant-parse.ts";
@@ -63,9 +64,17 @@ const parseOwner = (body: Body): Keys.Owner => ({
       : contract("generation must be a count"),
 });
 
-type Saved = Omit<Keys.SaveBody, keyof Keys.Owner>;
-type Changed = Omit<Keys.ChangeBody, keyof Keys.Owner>;
-type Given = Omit<Keys.GiveBody, keyof Keys.Owner>;
+/** What every write from Repo carries: only its claim reaches these routes, so who is as it said. */
+function parseWrite(body: Body): Keys.Write {
+  const { actor } = body;
+  if (!isObject(actor) || !isObject(actor.by) || !isInt(actor.by.id))
+    return contract("actor must say who is acting");
+  return { ...parseOwner(body), actor: actor as unknown as Audit.Actor };
+}
+
+type Saved = Omit<Keys.SaveBody, keyof Keys.Write>;
+type Changed = Omit<Keys.ChangeBody, keyof Keys.Write>;
+type Given = Omit<Keys.GiveBody, keyof Keys.Write | "admin">;
 
 const readSave = (body: Body): Saved => ({
   name: nameOf(body.name),
@@ -109,23 +118,24 @@ const adminOf = (body: Body): boolean =>
 
 const parseSave = (body: Body): Keys.SaveBody => ({
   ...readSave(body),
-  ...parseOwner(body),
+  ...parseWrite(body),
 });
 const parseChange = (body: Body): Keys.ChangeBody => ({
   ...readChange(body),
-  ...parseOwner(body),
+  ...parseWrite(body),
 });
 const parseGive = (body: Body): Keys.GiveBody => ({
   ...readGive(body),
-  ...parseOwner(body),
+  ...parseWrite(body),
   admin: adminOf(body),
 });
 
-/** The engine's question: every header it found the key's stand-in in, as it found it. */
-function parseUse(body: Body): Keys.UseBody {
+/** One use: every header the engine found the key's stand-in in, as it found it. */
+function useOf(body: unknown): Keys.Use {
+  if (!isObject(body)) return contract("uses must each be a use");
   const { key, host, method, path, headers } = body;
   if (!isStr(key) || !isStr(host) || !isStr(method) || !isStr(path))
-    return contract("use takes {key, host, method, path, headers}");
+    return contract("a use is {key, host, method, path, headers}");
   if (!Array.isArray(headers)) return contract("headers must be a list");
   return {
     key,
@@ -141,6 +151,14 @@ function parseUse(body: Body): Keys.UseBody {
   };
 }
 
+/** The engine's question. */
+function parseUse(body: Body): Keys.UseBody {
+  const { uses } = body;
+  if (!Array.isArray(uses) || uses.length < 1 || uses.length > Keys.MAX_USES)
+    return contract("uses must be 1 to " + String(Keys.MAX_USES) + " uses");
+  return { uses: uses.map(useOf) };
+}
+
 export type { Changed, Given, Saved };
 export {
   parseChange,
@@ -148,6 +166,7 @@ export {
   parseOwner,
   parseSave,
   parseUse,
+  parseWrite,
   readChange,
   readGive,
   readSave,
