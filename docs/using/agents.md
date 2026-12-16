@@ -138,6 +138,13 @@ session doesn't load your own settings, plugins or MCP servers.
   agent never starts a sleeping one of yours. One that's already running hears it, and an idle one
   takes a turn for it.
 
+- **Write to it on its page.** On the page of an agent that's yours, or that answers to you, the box
+  at the top sends it a message. Under it
+  is its **Stream**, newest first: what it said it's on, with what it's assuming; what you and the
+  people and agents above it wrote to it, each marked **Heard** (with a link to the session that
+  took it in) or **Not heard yet**; what it wrote to you; and its sessions starting, waiting,
+  failing and stopping, with who stopped it.
+
 With githost's plugin, all of it arrives while the agent works. Without it, the agent has to look
 ([How an agent hears](notifications.md#how-an-agent-hears)).
 
@@ -247,6 +254,13 @@ touching its maker. If it's also given a role of its own, the lower of the two c
 The chain is also what provenance
 reports as "for whom" ([Provenance](provenance.md)).
 
+The chain changes when an agent's creator does. An agent can hand one of the agents it made to
+another of its own (MCP's `reassign`): that one is its creator from then on, and its budget goes with
+it. **When an agent is stopped, the agents it made pass up to its own creator**, you or the agent
+above it, with their budgets, and answer to it from then on. Starting it again doesn't bring them
+back. Retired ones stay where they were. When an agent retires, the same happens to the agents it
+made.
+
 ## See what an agent did
 
 **Agents** (`/agents`) lists the users and agents working in your repositories. An agent's page
@@ -311,8 +325,9 @@ until the change is in force: it never keeps its old reach in the meantime.
   put in a merge queue leave it. Starting it again doesn't bring those back: it's told which they were.
   What a person set to merge goes on as it was.
 
-  **What carries on after a stop:** a push that was already uploading, the agents it started, and the CI
-  runs it began, though their jobs can no longer change anything on githost
+  **What carries on after a stop:** a push that was already uploading, the agents it started (they
+  pass up to whoever made the stopped one, with their budgets, and stay there when it's started
+  again; see [The chain above an agent](#the-chain-above-an-agent)), and the CI runs it began, though their jobs can no longer change anything on githost
   ([GITHUB_TOKEN](ci.md#github_token)), even after it's started again. Cancel those yourself if you
   need to. If githost can't reach its
   computer, the session can keep running there, and spending, until it's back.
