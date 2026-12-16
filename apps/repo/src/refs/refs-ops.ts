@@ -511,7 +511,7 @@ function recordPushed(
     access.context,
     {
       type: "refs.pushed",
-      actor: write.by,
+      actor: Acts.actorOf(write.act),
       subject: { kind: "ref", id: moved.ref },
       payload: {
         ...moved,

@@ -564,8 +564,12 @@ describe("POST /commits", () => {
       };
     });
     expect(out.log).toEqual(["octo", "octo", "octo"]);
-    // The notes set off the `push` hook and a run, as the first commit did its run; the issue, neither.
-    expect(out.pushers).toEqual([[OWNER, "writer"]]);
+    // The notes set off the `push` hook and a run, as the first commit did its run. The issue sets off
+    // the hook alone, as the act of someone who can't push.
+    expect(out.pushers).toEqual([
+      [OWNER, "writer"],
+      [OWNER, "stranger"],
+    ]);
     expect(out.runs).toBe(2);
     expect(out.marks).toEqual([
       ["octo", null, null, "admin"],

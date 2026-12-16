@@ -71,11 +71,13 @@ async function standIn(
   return `http://127.0.0.1:${String(a.port)}`;
 }
 
-before(async () => {
-  const githost = await standIn(asked, (path) =>
-    path === "/api/runner/claude" ? spend : { status: 200, body: "answer" },
-  );
-  const claudeApi = await standIn(claude, () => says);
+/** Everything the engine wrote to its log, as workerd hands it on. */
+const logged: string[] = [];
+let githostAt = "";
+let claudeAt = "";
+
+/** The engine Worker with its operator's token set to `token`, as a pipe into the secret leaves it. */
+async function engineWith(token: string): Promise<Miniflare> {
   const built = await builtWorker(DIR);
   const ring = keys.service.engine;
   assert.ok(ring !== undefined);
@@ -85,7 +87,7 @@ before(async () => {
     exportName: "ContainerEgress",
     props: of === undefined ? {} : { of },
   });
-  mf = new Miniflare({
+  const engine = new Miniflare({
     workers: [
       {
         config: {
@@ -114,18 +116,29 @@ before(async () => {
         SERVICE_PUBLIC_KEYS: keys.servicePublic,
         PRINCIPAL_PUBLIC_KEYS: keys.principalPublic,
         CLAUDE_KEYS,
-        CLAUDE_API: claudeApi,
-        // As a pipe into the secret leaves it.
-        CLAUDE_TOKEN: TOKEN + "\n",
+        CLAUDE_API: claudeAt,
+        CLAUDE_TOKEN: token + "\n",
         CLAUDE_TOKEN_ACCOUNT: String(MINE.ownerId),
-        RUNNER_GATEWAY: githost,
+        RUNNER_GATEWAY: githostAt,
         RUNNER_SECRET: "s".repeat(40),
       }),
     ],
     cf: false,
     enableDevRegistry: false,
+    handleStructuredLogs: ({ message }) => {
+      logged.push(message);
+    },
   });
-  await mf.ready;
+  await engine.ready;
+  return engine;
+}
+
+before(async () => {
+  githostAt = await standIn(asked, (path) =>
+    path === "/api/runner/claude" ? spend : { status: 200, body: "answer" },
+  );
+  claudeAt = await standIn(claude, () => says);
+  mf = await engineWith(TOKEN);
 });
 
 after(async () => {
@@ -135,6 +148,7 @@ after(async () => {
 
 beforeEach(async () => {
   asked.length = 0;
+  logged.length = 0;
   claude.length = 0;
   says = { status: 200, body: "hello" };
   spend = {
@@ -152,8 +166,9 @@ async function call(
   path: string,
   init: { headers?: Record<string, string>; body?: string } = {},
   to = "Mine",
+  on: Miniflare = mf,
 ): Promise<Answering> {
-  const res = await mf.dispatchFetch("http://container/", {
+  const res = await on.dispatchFetch("http://container/", {
     method: "POST",
     body: JSON.stringify({
       to,
@@ -321,14 +336,41 @@ void describe("ContainerEgress", () => {
     assert.equal(claude.at(-1)?.headers.authorization, "Bearer " + TOKEN);
     assert.equal(claude.at(-1)?.headers["x-api-key"], undefined);
     claude.length = 0;
-    // Another account's agent, whatever auth's answer says.
-    for (const ownerId of [MINE.ownerId, OTHER.ownerId]) {
-      spend = onToken(ownerId);
-      const r = await call("POST", "/claude/v1/messages", SENT, "Other");
-      assert.equal(r.status, 403);
+    // Another account's agent, whatever auth's answer says; and this account's agent, when auth's
+    // answer says it isn't, or doesn't say.
+    for (const [to, answer] of [
+      ["Other", onToken(MINE.ownerId)],
+      ["Other", onToken(OTHER.ownerId)],
+      ["Mine", onToken(OTHER.ownerId)],
+      ["Mine", { status: 200, body: JSON.stringify({ may: true, box: null }) }],
+    ] as const) {
+      spend = answer;
+      const r = await call("POST", "/claude/v1/messages", SENT, to);
+      assert.equal(r.status, 403, `${to} ${answer.body}`);
       assert.match(r.body, /no Claude token for this account/);
     }
     assert.equal(claude.length, 0);
+    assert.ok(logged.length > 0);
+    assert.ok(!logged.some((line) => line.includes(TOKEN)));
+  });
+
+  void it("sends a token that could be real nowhere but Anthropic, and never into an answer or the log", async () => {
+    const real = "sk-ant-oat01-looks-real-0123456789";
+    const engine = await engineWith(real);
+    try {
+      spend = {
+        status: 200,
+        body: JSON.stringify({ may: true, ownerId: MINE.ownerId, box: null }),
+      };
+      const r = await call("POST", "/claude/v1/messages", SENT, "Mine", engine);
+      assert.equal(r.status, 403);
+      assert.match(r.body, /won't send a real key/);
+      assert.ok(!r.body.includes(real));
+      assert.equal(claude.length, 0);
+      assert.ok(!logged.some((line) => line.includes(real)));
+    } finally {
+      await engine.dispose();
+    }
   });
 
   void it("sends nothing that could be a real key to anywhere but Anthropic", async () => {

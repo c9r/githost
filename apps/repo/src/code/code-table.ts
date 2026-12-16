@@ -27,9 +27,9 @@ const CODE_OBJECT_ROUTES: readonly Route[] = [
     path: "/code/:action",
     whileStopped: true,
     accepts: CODE,
-    subrequests: 5,
+    subrequests: 9,
     summary:
-      "A code read, read required: refs resolved by name and Repo state filled in; a JSON action's answer from the code cache (KV `reads`, 1), else from EngineDomain under a code grant (1) and kept (1), or a stream's engine call for RepoService to make. With `pull` naming a pull request whose head is a fork's, the grant borrows the head's packs (forks/lend, 1).",
+      "A code read, read required: refs resolved by name and Repo state filled in; a JSON action's answer from the code cache (KV `reads`, 1), else from EngineDomain under a code grant (1) and kept (1), or a stream's engine call for RepoService to make. With `pull` naming a pull request whose head is a fork's, the grant borrows the head's packs (forks/lend, 1); a commit read so is first looked for among the pull's own (compare, the same 4 again).",
   },
 ];
 

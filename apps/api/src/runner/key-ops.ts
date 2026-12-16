@@ -10,7 +10,8 @@
 //     `more` past either bound.
 //   POST /api/runner/keys/use   Keys.UseBody, before any request that would carry a key: those of
 //     a container's that wait together, at most 32 → the keys object of the repository their keys are of (1),
-//     on the same claim: Keys.UseAnswer, one for each.
+//     on the same claim: Keys.UseAnswer, one for each. A CI job's container asks on the engine's `job-key`
+//     claim instead, with the job's id in the body (Keys.JobUseBody); the keys object judges by the job's row.
 //
 // The engine has no binding to repo, so it asks here as its Containers do. api opens the claim only to
 // refuse a stranger before any call; the keys object opens it again and decides.
@@ -163,8 +164,23 @@ async function getKeys(call: KeyCall): Promise<Response> {
   );
 }
 
+/** The engine, for an agent's container (`key`) or a CI job's (`job-key`); the claim's own text. */
+async function useClaim({ env, request }: KeyCall): Promise<string> {
+  const keys = await importIssuerKeys(
+    env.PRINCIPAL_PUBLIC_KEYS,
+    env.SERVICE_PUBLIC_KEYS,
+  );
+  const opened = await getAuthClaims(request, { keys, self: "api" });
+  const purpose =
+    opened?.claims.kind === "service" && opened.claims.purpose === "job-key"
+      ? "job-key"
+      : "key";
+  requireService(opened, { iss: ["engine"], purpose });
+  return (request.headers.get("authorization") ?? "").slice("Bearer ".length);
+}
+
 async function postKeyUse(call: KeyCall): Promise<Response> {
-  const { token } = await engineClaim(call);
+  const token = await useClaim(call);
   const { env, request } = call;
   const question = await questionOf(request);
   const uses: unknown = Reflect.get(Object(question), "uses");

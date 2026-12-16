@@ -1075,13 +1075,31 @@ export async function repoAndLogins(
   name: string,
   logins: readonly string[],
 ): Promise<WriteNames> {
+  const { repos, ...people } = await reposAndLogins(
+    r,
+    [{ owner, name }],
+    logins,
+  );
+  return { repo: repos[0], ...people };
+}
+
+/** repoAndLogins for several repositories (≤ MAX_LOOKUP): each in `names`' order, undefined where none is found. */
+export async function reposAndLogins(
+  r: Reads,
+  names: readonly { readonly owner: string; readonly name: string }[],
+  logins: readonly string[],
+): Promise<
+  Omit<WriteNames, "repo"> & {
+    readonly repos: readonly (DirectoryRepo | undefined)[];
+  }
+> {
+  if (names.length > MAX_LOOKUP) throw new TooMany(names.length);
   const unique = [...new Set(logins)];
-  const [found, people, owned] = await batch(r, [
-    repoByNameQuery(owner, name),
+  const [people, owned, ...found] = await batch(r, [
     accountsByLoginsQuery(unique),
     agentsByLoginsQuery(unique, "retired-too"),
+    ...names.map((n) => repoByNameQuery(n.owner, n.name)),
   ] as const);
-  const row = found[0];
   const named = (retired: boolean): Map<string, DirectoryAgent> =>
     new Map(
       owned
@@ -1089,7 +1107,7 @@ export async function repoAndLogins(
         .map((x) => [x.asked, agent(x)]),
     );
   return {
-    repo: row === undefined ? undefined : repo(row),
+    repos: found.map(([row]) => (row === undefined ? undefined : repo(row))),
     accounts: new Map(people.map((x) => [x.asked, account(x)])),
     agents: named(false),
     retired: named(true),

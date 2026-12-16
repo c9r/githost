@@ -9,6 +9,7 @@ import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import type * as Events from "../src/events/events.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as RecordSql from "../src/record/record-sql.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import * as Watches from "../src/watches/watches.ts";
@@ -85,7 +86,92 @@ function told(
 const asks = (access: Repo.ContextAccess): number =>
   queued(access).filter((q) => q.type === "watches/done").length;
 
+/** An issue kept as a file at `path`, `state` as its front matter says: its number. */
+function issueFile(
+  access: Repo.ContextAccess,
+  path: string,
+  state: string,
+  number?: number,
+): number {
+  const { sql } = access.context;
+  RecordSql.putFile(sql, "record_files", {
+    path,
+    project: "",
+    kind: "issue",
+    issue: null,
+    title: "Checkout is slow",
+    front: JSON.stringify({ state }),
+    state,
+    body: "",
+    body_truncated: 0,
+    branch: null,
+    diverged: 0,
+    oid: null,
+    added_sha: null,
+    added_at: null,
+    added_by: null,
+    changed_sha: null,
+    changed_at: null,
+    changed_by: null,
+    decided_sha: null,
+    decided_at: null,
+    decided_by: null,
+    known: 1,
+    feedback_sha: null,
+    feedback_at: null,
+    feedback_by: null,
+    built_from: SHA,
+    parent: null,
+    parent_written: null,
+    parent_rel: null,
+    parent_top: null,
+    changed_keys: null,
+  });
+  return number ?? IssuesSql.allocateNumber(sql, "file", path, T0);
+}
+
 describe("a watch on one thing", () => {
+  it("waits for an issue kept as a file, and tells its watcher once when its state closes", async () => {
+    await withCollab((access) => {
+      const path = "issues/00001.md";
+      const n = issueFile(access, path, "todo");
+      const thing: Watches.Thing = `issue/${String(n)}`;
+      expect(wait(access, thing)).toMatchObject({
+        waitsFor: "issue #" + String(n) + " to close",
+      });
+      // Its close, as the record pass raises it for a file.
+      issueFile(access, path, "done", n);
+      WatchesOnceArm.eventRecorded(
+        access.context.sql,
+        {
+          type: "issues.closed",
+          actor: { accountId: OTHER, ownerId: null },
+          subject: { kind: "issue", id: String(n) },
+          payload: { file: path },
+        },
+        [{ event: "issues", action: "closed" }],
+      );
+      expect(asks(access)).toBe(1);
+      WatchesOnceOps.doneStep(access, thing, T0 + 2000);
+      WatchesOnceOps.doneStep(access, thing, T0 + 3000);
+      const all = told(access);
+      expect(all).toHaveLength(1);
+      expect(all[0]?.delivery.subject).toMatchObject({
+        type: "Issue",
+        number: n,
+        title: "Checkout is slow",
+      });
+      expect(all[0]?.done).toMatchObject({ what: "closed" });
+      // Closed already: answered at once, and nothing kept.
+      expect(wait(access, thing, "again")).toMatchObject({
+        done: { what: "closed", by: null },
+      });
+      expect(WatchesOps.list(access, me).watches).toEqual([]);
+      // A file is an issue, never a pull request.
+      expect(thrown(() => wait(access, `pull/${String(n)}`)).status).toBe(422);
+    });
+  });
+
   it("waits for an issue, and tells its watcher once when it closes", async () => {
     await withCollab((access) => {
       const n = issue(access);
