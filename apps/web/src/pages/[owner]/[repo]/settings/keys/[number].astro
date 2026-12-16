@@ -205,7 +205,7 @@ const now = Date.now();
                       <p class="set-row-d">{from(u)}{u.until !== null && <>, {u.until <= now ? "ended" : "until"} <time datetime={iso(u.until)}>{longDate(u.until)}</time></>}{u.mayPassOn && ", and may pass it on"}</p>
                     </div>
                   </div>
-                  {taking !== u && <div class="set-row-side"><Button size="sm" href={`${here}?confirm=take&agent=${String(u.agentId)}#take`} aria-label={`Take it away from ${shown(u)}`}>Take away…</Button></div>}
+                  {taking !== u && <div class="set-row-side"><Button size="sm" href={`${here}?confirm=take&agent=${String(u.agentId)}#take`} aria-label={`Take away from ${shown(u)}`}>Take away…</Button></div>}
                 </div>
                 {taking === u && (
                   <Confirm id="take" title={`Take it away from ${shown(u)}?`} action={here} value="take" confirm="Take it away" cancel={`${here}#who`}>
