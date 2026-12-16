@@ -751,7 +751,10 @@ fn a_long_checkout_is_heard() {
     let s = fake.state.lock().unwrap();
     let during = s.statuses.iter().filter(|(_, st)| st.steps.get(1).is_some_and(|s| s.status == "in_progress")).count();
     assert!(during >= 3, "heard {during} times during a checkout of 5 s");
-    assert_eq!(s.statuses.iter().map(|(_, st)| st.annotations.len()).sum::<usize>(), 1);
+    // The notice, and on each job the runner's word that it isn't isolated (these tests run unsandboxed).
+    let said: Vec<_> = s.statuses.iter().flat_map(|(_, st)| st.annotations.iter()).collect();
+    assert_eq!(said.len(), 3, "{said:#?}");
+    assert_eq!(said.iter().filter(|a| a.annotation_level == "warning" && a.message.starts_with("This job is not isolated")).count(), 2, "{said:#?}");
     // Past the time a job has, nothing speaks for it.
     let short = *s.job_ids.iter().find(|(_, k)| *k == "short").unwrap().0;
     let said = s.statuses.iter().filter(|(id, st)| *id == short && st.steps[0].status == "in_progress").count();
@@ -1087,11 +1090,14 @@ jobs:
     };
     // Batched: no report carries more than 50.
     assert!(fake.state.lock().unwrap().statuses.iter().all(|(_, st)| st.annotations.len() <= 50));
-    assert_eq!(all.len(), 62, "{all:#?}");
-    assert_eq!(all[0].path, ".github");
-    assert_eq!((all[0].annotation_level.as_str(), all[0].title.as_deref()), ("warning", Some("Heads up")));
-    assert_eq!((all[60].path.as_str(), all[60].start_line, all[60].annotation_level.as_str()), ("src/n.rs", 60, "notice"));
-    let e = &all[61];
+    // First, the runner's own: this job runs unisolated (the tests run unsandboxed), said on its check run.
+    assert_eq!((all[0].path.as_str(), all[0].annotation_level.as_str(), all[0].title.as_deref()), (".github", "warning", None));
+    assert!(all[0].message.contains("GITHOST_RUNNER_ALLOW_UNISOLATED=1"), "{}", all[0].message);
+    assert_eq!(all.len(), 63, "{all:#?}");
+    assert_eq!(all[1].path, ".github");
+    assert_eq!((all[1].annotation_level.as_str(), all[1].title.as_deref()), ("warning", Some("Heads up")));
+    assert_eq!((all[61].path.as_str(), all[61].start_line, all[61].annotation_level.as_str()), ("src/n.rs", 60, "notice"));
+    let e = &all[62];
     assert_eq!((e.path.as_str(), e.start_line, e.end_line, e.start_column, e.end_column), ("src/lib.rs", 3, 3, Some(5), Some(9)));
     assert_eq!((e.annotation_level.as_str(), e.title.as_deref()), ("failure", Some("E,1")));
     assert_eq!(e.message, "bad thing: ***\nsecond line");
@@ -1311,7 +1317,7 @@ jobs:
     // One that isn't there fails the job before any step.
     let l = fake.log("missing");
     assert_eq!(fake.conclusion("missing"), "failure", "{l}");
-    assert!(fake.final_status("missing").annotations[0].message.contains("acme/tools@nope"));
+    assert!(fake.final_status("missing").annotations.iter().any(|a| a.annotation_level == "failure" && a.message.contains("acme/tools@nope")));
     assert!(l.contains("could not fetch the action acme/tools@nope") && l.contains("404") && !l.contains("never"), "{l}");
     std::fs::remove_dir_all(&root).ok();
 }
