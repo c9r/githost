@@ -454,7 +454,11 @@ void describe("a kept tip removed for good", () => {
       await git(work, "commit", "-q", "-m", "Add " + file);
       return git(work, "rev-parse", "HEAD");
     };
+    // What landed whole: read by id like anything a ref reaches.
     const landed = await commit("by-id-landed", "landed.txt");
+    await git(work, "push", "-q", "origin", "by-id-landed");
+    // Then a push one of whose refs is refused, beside one that lands: its pack holds both.
+    const beside = await commit("by-id-beside", "beside.txt");
     const away = await commit("by-id-away", "away.txt");
     const never = await commit("by-id-never", "never.txt");
     await rejects(
@@ -463,10 +467,15 @@ void describe("a kept tip removed for good", () => {
         "push",
         "-q",
         "origin",
-        "by-id-landed",
+        "by-id-beside",
         "by-id-away:refs/archive/away",
       ),
       "a ref was refused",
+    );
+    strictEqual(
+      (await call(ada, "GET", `${API}/commits/${beside}`)).status,
+      200,
+      "the ref that landed beside it, by its tip",
     );
     const ids = async (sha: string, file: string) => ({
       commit: sha,
