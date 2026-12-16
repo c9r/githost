@@ -131,6 +131,8 @@ function inboxOutbox(
       const accountId = Number(dest.slice("inbox:".length));
       if (!dest.startsWith("inbox:") || !Number.isSafeInteger(accountId))
         throw new Error("notify put to an unknown destination: " + dest);
+      // Only an account has an inbox: NOBODY (0) and a job's token (JOB_ID) are told nothing.
+      if (accountId <= 0) return;
       const to = inboxDest(repo, accountId);
       ReplicationSql.append(context.sql, to, item, now);
       scheduleDelivery(context, destKey(to), now, 0);

@@ -25,6 +25,7 @@ import * as SecretsOps from "./rest/ci-secrets-ops.ts";
 import * as CiOps from "./rest/ci-ops.ts";
 import * as IssuesOps from "./rest/issues-ops.ts";
 import * as PullsOps from "./rest/pulls-ops.ts";
+import * as ReviewsOps from "./rest/reviews-ops.ts";
 import * as CodeOps from "./rest/code-ops.ts";
 import * as ContentsOps from "./rest/contents-ops.ts";
 import * as ProvenanceOps from "./rest/provenance-ops.ts";
@@ -705,7 +706,9 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       const e = s[4];
       const f = s[5];
       if (s.length === 4)
-        return await get(() => RestOps.getOrgTeam(call, b, d));
+        return method === "DELETE"
+          ? await OrgV3Ops.deleteTeam(call, b, d)
+          : await get(() => RestOps.getOrgTeam(call, b, d));
       if (s.length === 5 && e === "members")
         return await get(() => RestOps.getOrgTeamMembers(call, b, d));
       if (s.length === 5 && e === "repos")
@@ -1147,6 +1150,17 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
           : CiOps.getJobLogsLive(call, b, c, jobId),
       );
     }
+    // What a job wrote to its step summary: …/actions/jobs/:id/summary.
+    if (
+      tail.length === 4 &&
+      tail[0] === "actions" &&
+      tail[1] === "jobs" &&
+      tail[2] !== undefined &&
+      tail[3] === "summary"
+    ) {
+      const jobId = tail[2];
+      return await get(() => CiOps.getJobSummary(call, b, c, jobId));
+    }
     // A run's logs, its latest attempt's or one attempt's: …/runs/:id[/attempts/:n]/logs.
     if (
       (tail.length === 4 || tail.length === 6) &&
@@ -1423,8 +1437,28 @@ async function routePulls(
       return await only("GET", () =>
         PullsOps.listRepoComments(call, owner, name),
       );
-    if (s.length === 3 && c !== undefined)
-      return await only("GET", () => PullsOps.getComment(call, owner, name, c));
+    if (s.length === 3 && c !== undefined) {
+      if (method === "GET")
+        return await PullsOps.getComment(call, owner, name, c);
+      if (method === "PATCH")
+        return await ReviewsOps.patchComment(call, owner, name, c);
+      if (method === "DELETE")
+        return await ReviewsOps.deleteComment(call, owner, name, c);
+      return notAllowed();
+    }
+    if (c === undefined || id !== "reactions") return notFound();
+    if (s.length === 4) {
+      if (method === "GET")
+        return await ReviewsOps.listReactions(call, owner, name, c);
+      if (method === "POST")
+        return await ReviewsOps.postReaction(call, owner, name, c);
+      return notAllowed();
+    }
+    if (s.length === 5 && e !== undefined)
+      return await only("DELETE", () =>
+        ReviewsOps.deleteReaction(call, owner, name, c, e),
+      );
+    return notFound();
   }
   if (n === undefined) return notFound();
   if (s.length === 2) {
@@ -1451,14 +1485,65 @@ async function routePulls(
       );
     return notAllowed();
   }
-  if (s.length === 4 && c === "reviews" && id !== undefined)
+  if (s.length === 4 && c === "reviews" && id !== undefined) {
+    if (method === "GET")
+      return await PullsOps.getReview(call, owner, name, n, id);
+    if (method === "PUT")
+      return await ReviewsOps.putReview(call, owner, name, n, id);
+    if (method === "DELETE")
+      return await ReviewsOps.deleteReview(call, owner, name, n, id);
+    return notAllowed();
+  }
+  if (s.length === 5 && c === "reviews" && id !== undefined) {
+    if (e === "comments") {
+      if (method === "GET")
+        return await PullsOps.listReviewComments(call, owner, name, n, id);
+      if (method === "POST")
+        return await ReviewsOps.postReviewComment(call, owner, name, n, id);
+      return notAllowed();
+    }
+    if (e === "events")
+      return await only("POST", () =>
+        ReviewsOps.postEvent(call, owner, name, n, id),
+      );
+    if (e === "dismissals")
+      return await only("PUT", () =>
+        ReviewsOps.putDismissal(call, owner, name, n, id),
+      );
+    return notFound();
+  }
+  if (s.length === 3 && c === "threads")
     return await only("GET", () =>
-      PullsOps.getReview(call, owner, name, n, id),
+      ReviewsOps.listThreads(call, owner, name, n),
     );
-  if (s.length === 5 && c === "reviews" && id !== undefined && e === "comments")
-    return await only("GET", () =>
-      PullsOps.listReviewComments(call, owner, name, n, id),
+  if (
+    s.length === 5 &&
+    c === "threads" &&
+    id !== undefined &&
+    e === "resolution"
+  ) {
+    if (method === "PUT" || method === "DELETE")
+      return await ReviewsOps.changeResolution(
+        call,
+        owner,
+        name,
+        n,
+        id,
+        method === "PUT",
+      );
+    return notAllowed();
+  }
+  if (s.length === 3 && c === "suggestions")
+    return await only("POST", () =>
+      ReviewsOps.postSuggestions(call, owner, name, n),
     );
+  if (s.length === 3 && c === "auto-merge") {
+    if (method === "PUT")
+      return await ReviewsOps.putAutoMerge(call, owner, name, n);
+    if (method === "DELETE")
+      return await ReviewsOps.deleteAutoMerge(call, owner, name, n);
+    return notAllowed();
+  }
   if (s.length === 4 && c === "threads" && id !== undefined)
     return await only("GET", () =>
       PullsOps.getThread(call, owner, name, n, id),

@@ -249,7 +249,7 @@ function parseForkInit(v: unknown): Forks.Init {
     return contract("fork.refs must be at most 1001 {name, oid, peeled}");
   if (!isLentPacks(packs))
     return contract(
-      "fork.packs must be at most 1000 {key, objects, bytes, duplicates}",
+      "fork.packs must be at most 1000 {key, objects, bytes, duplicates, stray}",
     );
   if (after !== null && typeof after !== "string")
     return contract("fork.after must be a ref name or null");
@@ -261,7 +261,7 @@ function parseForkInit(v: unknown): Forks.Init {
   };
 }
 
-/** At most MAX_LENT_PACKS {key, objects, bytes, duplicates}, each key under some repository's prefix. */
+/** At most MAX_LENT_PACKS {key, objects, bytes, duplicates, stray}, each key under some repository's prefix. */
 function isLentPacks(v: unknown): v is Forks.Pack[] {
   return (
     Array.isArray(v) &&
@@ -273,7 +273,8 @@ function isLentPacks(v: unknown): v is Forks.Pack[] {
         ownerOf(p["key"]) !== undefined &&
         Number.isSafeInteger(p["objects"]) &&
         Number.isSafeInteger(p["bytes"]) &&
-        Number.isSafeInteger(p["duplicates"]),
+        Number.isSafeInteger(p["duplicates"]) &&
+        typeof p["stray"] === "boolean",
     )
   );
 }

@@ -89,7 +89,7 @@ const agent = (
     owner,
     chain: [owner],
     token: null,
-    credential: { kind: "token", id: "t-agent" },
+    credential: { kind: "token", id: "t-agent", expiresAt: null },
     grantVersion,
     session: null,
   };

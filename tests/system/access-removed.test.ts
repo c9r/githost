@@ -151,11 +151,15 @@ void describe("access taken away holds on the next request", () => {
     });
     ok(up, "serve exited before ready:\n" + tail);
 
-    ada = (await claimFirstAdminSession(base, CODE, OWNER)).token;
+    const admin = await claimFirstAdminSession(base, CODE, OWNER);
+    ada = admin.token;
     // Only the account itself makes a full token, so each signs in by the administrator's link.
     const person = async (login: string): Promise<string> => {
       await did(ada, "POST", "/api/v3/admin/users", { login });
-      const link = await did(ada, "POST", "/api/admin/signin/links", { login });
+      // A sign-in link is made in a session the administrator signed in to, never with a token.
+      const link = await did(admin.session, "POST", "/api/admin/signin/links", {
+        login,
+      });
       const url = String(field(link, "url"));
       return (await signInByLink(base, url, login, login)).token;
     };

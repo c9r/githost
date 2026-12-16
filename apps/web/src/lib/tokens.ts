@@ -8,6 +8,12 @@ export const TOKEN_PERMISSIONS = [
   { key: "issues", label: "Issues", hint: "open, comment, triage" },
   { key: "checks", label: "Checks", hint: "report check runs" },
   { key: "actions", label: "Actions", hint: "re-run and cancel workflow runs" },
+  { key: "secrets", label: "Secrets", hint: "set and delete Actions secrets" },
+  {
+    key: "variables",
+    label: "Variables",
+    hint: "read and change Actions variables",
+  },
   {
     key: "repository_hooks",
     label: "Webhooks",

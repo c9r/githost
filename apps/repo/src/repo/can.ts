@@ -76,6 +76,8 @@ interface CanSubject {
   readonly login: string | null;
   readonly kind: CanSubjectKind;
   readonly chain: readonly Repo.AccountId[];
+  /** The app a person's connection acts through, by the name they approved; null for anyone else. */
+  readonly app: string | null;
 }
 
 /** What can() answers on success. */
@@ -169,6 +171,7 @@ const NO_ONE: CanSubject = {
   login: null,
   kind: "anonymous",
   chain: [],
+  app: null,
 };
 
 /**
@@ -193,6 +196,7 @@ function subjectOf(access: Repo.ContextAccess): CanSubject {
         login: c.login,
         kind: c.kind,
         chain: c.chain,
+        app: c.credential.kind === "connector" ? c.credential.app : null,
       };
     case "service":
       // Acting for an id, or for a signed-out caller (a service claim on a seal was unwrapped).
@@ -904,6 +908,7 @@ function canStill(
       // By its id: an owner missing from a row never makes an agent a person.
       kind:
         isAgentId(actor.accountId) || actor.ownerId !== null ? "agent" : "user",
+      app: null,
       chain,
     },
     action,
