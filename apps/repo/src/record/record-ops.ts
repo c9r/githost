@@ -54,7 +54,7 @@ import * as Record_ from "./record.ts";
 
 const HEADS = "refs/heads/";
 const QUEUE_REFS = "refs/heads/gh-readonly-queue/";
-/** An armed mark older than this lost its message: arming again replaces it. */
+/** An armed mark older than this may have lost its message: arming again looks for it. */
 const ARM_STALE_MS = 60_000;
 
 type Tips = [string, string][];
@@ -63,12 +63,15 @@ type PresentFile = Exclude<CodeRecordFile, { deleted: true }>;
 
 // ---- keeping it current ----
 
-/** Arm record/compute at `due` unless one is armed (a mark older than ARM_STALE_MS lost its message). */
+/**
+ * Arm record/compute at `due` unless one is armed. Past ARM_STALE_MS its message was lost, or waits
+ * in a queue that's behind: ensure tells which, and queues another only for one that's gone.
+ */
 function arm(sql: SqlStorage, due: number, now: number): void {
   const armed = RecordSql.metaGet(sql, "armed");
   if (armed !== undefined && Number(armed) > now - ARM_STALE_MS) return;
   RecordSql.metaSet(sql, "armed", String(due));
-  QueueSql.enqueue(
+  QueueSql.ensure(
     sql,
     { type: "record/compute" },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
