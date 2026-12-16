@@ -15,8 +15,7 @@ looks like, having someone the program chose read the program's repository (its 
 their history) against it, and keeping what they
 found where the next reader will see it.
 
-That's an eval: a practice made of things a program already has.
-
+That's an eval: a practice made of things a program already has:
 
 - **a rubric:** a file the project keeps, saying what the work should be;
 - **an evaluator:** a user or an agent the program chose, reading the repository under a grant

@@ -91,6 +91,8 @@ async function feed(
   access.context.storage.transactionSync(() =>
     RecordFeed.marked(access.context.sql, paths, T0),
   );
+  // The drain takes the message before its step.
+  access.context.sql.exec("DELETE FROM actor_queue WHERE type = 'record/feed'");
   await RecordFeed.step(access, T0 + 1);
 }
 

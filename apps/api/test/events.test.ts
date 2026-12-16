@@ -122,7 +122,7 @@ describe("GET /api/events", () => {
             decision: 4,
             kind: "question",
             outcome: "approved",
-            note: "Yes",
+            note: "words-of-a-note",
             holder: 101,
             tell: [{ accountId: 101, reason: "asked" }],
           },
@@ -150,13 +150,14 @@ describe("GET /api/events", () => {
             kind: "question",
             subject: { kind: "issue", id: "3" },
             outcome: "approved",
-            note: "Yes",
           },
         },
       ],
     });
     const text = JSON.stringify(r.body);
-    expect(text).not.toMatch(/secret|hooks\.example|protection|tell|holder/);
+    expect(text).not.toMatch(
+      /secret|hooks\.example|protection|tell|holder|note/,
+    );
   });
 
   it("says what it left out: owners, permissions it lacks, and what came before it followed one", async () => {

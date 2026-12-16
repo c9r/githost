@@ -115,6 +115,7 @@ function fakes(
             paths: [],
             // Production's answer for an unrestricted agent (and ignored for a person).
             hooks: false,
+            countsAs: null,
             grantVersion: 0,
             grant: null,
             teams: [],
@@ -898,6 +899,72 @@ describe("an API client's reads over HTTP", () => {
       (await call(stub, OWNER, "PATCH", "/", { visibility: "private" })).status,
     ).toBe(200);
     expect((await scoped()).rollup).toBeNull();
+  });
+});
+
+describe("references over HTTP", () => {
+  it("keeps what a mention's source says from a token that doesn't read its kind, on every read of the timeline", async () => {
+    const { stub, repoId } = await repo("private", fakes(new Map()));
+    const made = async (path: string, body: unknown) => {
+      expect((await call(stub, OWNER, "POST", path, body)).status).toBe(201);
+    };
+    await made("/issues", { title: "It breaks" });
+    await made("/pulls", {
+      title: "The secret fix",
+      body: "Fixes #1",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    await made("/issues", { title: "The secret plan", body: "After #2" });
+    const read = async (
+      scopes: Readonly<Record<string, "read" | "write">>,
+      path: string,
+    ): Promise<string> => {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          ...user(OWNER),
+          token: {
+            id: "t1",
+            scopes,
+            repos: "all",
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            agentsOrg: null,
+          },
+        },
+      });
+      const res = await stub.fetch("https://repo" + path, {
+        headers: { Authorization: "Bearer " + seal },
+      });
+      expect(res.status, path).toBe(200);
+      return await res.text();
+    };
+    const issues = { issues: "read" } as const;
+    const pulls = { pull_requests: "read" } as const;
+    const cases = [
+      ["/issues/1/timeline", issues, "The secret fix", 2],
+      ["/issues/1/events", issues, "The secret fix", 2],
+      ["/issues/1/page", issues, "The secret fix", 2],
+      ["/issues/2/timeline", pulls, "The secret plan", 3],
+      ["/issues/2/events", pulls, "The secret plan", 3],
+      ["/pulls/2/page", pulls, "The secret plan", 3],
+    ] as const;
+    for (const [path, narrow, title, number] of cases) {
+      const said = await read(narrow, path);
+      expect(said, path).not.toContain(title);
+      // That something mentioned it, and which number, stays.
+      expect(said, path).toContain(`"number":${String(number)},"title":null`);
+      expect(await read({ ...issues, ...pulls }, path), path).toContain(title);
+    }
+    // Public, it's what a visitor with no token reads.
+    expect(
+      (await call(stub, OWNER, "PATCH", "/", { visibility: "public" })).status,
+    ).toBe(200);
+    for (const [path, narrow, title] of cases)
+      expect(await read(narrow, path), path).toContain(title);
   });
 });
 
@@ -1812,6 +1879,7 @@ describe("a pull's new base", () => {
             reason: "push",
             session: null,
             chain: [],
+            countsAs: null,
             login: "u11",
           },
           Date.now(),
@@ -1914,6 +1982,16 @@ describe("a pull's new base", () => {
     const s = await stack();
     await landOne(s);
     await s.push("main", M, A, true);
+    expect((await s.rebase("main")).review).toBe("DISMISSED");
+  });
+
+  it("still knows a base was rewritten once its kept tips are removed for good", async () => {
+    const s = await stack();
+    await landOne(s);
+    await s.push("main", M, A, true);
+    await s.sql((db) => {
+      db.exec("DELETE FROM kept_tips");
+    });
     expect((await s.rebase("main")).review).toBe("DISMISSED");
   });
 

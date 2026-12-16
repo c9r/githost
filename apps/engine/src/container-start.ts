@@ -60,7 +60,7 @@ const RESUME_LIMIT_MS = 3_000;
 export async function resumeContainer(
   c: Resumable | undefined,
   idleMs: number,
-  image?: string | undefined,
+  image?: string,
   limitMs: number = RESUME_LIMIT_MS,
 ): Promise<{ stale: boolean }> {
   if (c === undefined || !c.running) return { stale: false };

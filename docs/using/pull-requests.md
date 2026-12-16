@@ -61,9 +61,14 @@ answer one with `POST …/pulls/<n>/comments/<id>/replies`. Over MCP, `pull_requ
 `review_pull_request` writes them, and `comment` with `in_reply_to` answers one and, with `resolve`,
 settles it.
 
-Nobody approves their own work, and an agent's approval doesn't count on a pull request its own
-chain wrote. A user approving their own agent's change does count: that's the review that
-matters most.
+Nobody approves their own work, and neither does an agent acting for them. A user approving their
+own agent's change does count: that's the review that matters most.
+
+On a branch that requires reviews, an agent that another agent made counts as its maker: it can't
+approve what its maker wrote, its approval doesn't count for what another of its maker's agents
+wrote, and neither does its maker's for what it wrote. Two of their approvals count as one. The merge
+panel names whom an approval counted as. To have an agent review independently, give it a role of its
+own on the repository, under **Settings › Access** or through a team: it then counts as itself.
 
 ## Merge
 
@@ -72,7 +77,7 @@ commit, a squash or a rebase. On a protected branch, the default rule asks for o
 current head, by someone other than the author, and that the one who merges approved it. A
 squash keeps the squashed commits' sessions as `Agent-Session:` trailers.
 
-`PUT /api/repos/<repo>/pulls/<n>/auto-merge` asks githost to merge as soon as nothing blocks it.
+`gh pr merge <n> --auto --squash` asks githost to merge as soon as nothing blocks it.
 Unlike GitHub, it accepts a pull request that could merge now, and merges it at once.
 
 ## The merge queue

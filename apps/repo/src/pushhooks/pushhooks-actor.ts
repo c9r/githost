@@ -36,7 +36,7 @@ import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as Notify from "../notify/notify.ts";
 import type * as Refs from "../refs/refs.ts";
-import { ZERO_OID } from "../refs/refs.ts";
+import { isEnded, ZERO_OID } from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as RecordWrites from "../record/record-writes.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
@@ -115,7 +115,10 @@ function refMoved(
   now: number,
 ): void {
   // Nothing a hook does sets off a `pushed` hook: no loops.
-  if (write.hook !== undefined) return;
+  // Nor does an issue or a comment githost wrote, which is an issue event and not a push.
+  if (write.hook !== undefined || write.as !== undefined) return;
+  // Nor does saved work (refs.ts isEnded): it starts nothing.
+  if (isEnded(c.name)) return;
   const { sql } = access.context;
   const reg = PushHooksSql.selectRegistration(sql)?.registration ?? null;
   if (reg === null || pushedHooks(reg, c.name).length === 0) return;
@@ -522,6 +525,8 @@ function applyEffect(
         actor: { accountId: m.pusher.accountId, ownerId: m.pusher.ownerId },
         role: "write",
         relation: "none",
+        // A comment is nothing a review counts.
+        countsAs: null,
         refs: null,
       },
       {
