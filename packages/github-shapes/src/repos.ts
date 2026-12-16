@@ -20,6 +20,12 @@ export interface RepoFacts {
     readonly hasProjects: boolean;
     readonly hasWiki: boolean;
     readonly archived: boolean;
+    /** How pulls may be merged; absent where the facts come without them (a webhook's). */
+    readonly allowMergeCommit?: boolean;
+    readonly allowSquashMerge?: boolean;
+    readonly allowRebaseMerge?: boolean;
+    readonly allowAutoMerge?: boolean;
+    readonly deleteBranchOnMerge?: boolean;
   };
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -150,10 +156,36 @@ export function repoUnscopedShape(
   };
 }
 
+/**
+ * The merge settings GitHub shows an administrator on a repository read (`allow_auto_merge` and
+ * the rest), so whoever can set them can read back what they set. Empty for anyone else, or where
+ * the facts don't carry them.
+ */
+function mergeSettingsShape(r: RepoFacts, role: Role | null) {
+  const t = r.settings;
+  if (
+    role !== "admin" ||
+    t.allowMergeCommit === undefined ||
+    t.allowSquashMerge === undefined ||
+    t.allowRebaseMerge === undefined ||
+    t.allowAutoMerge === undefined ||
+    t.deleteBranchOnMerge === undefined
+  )
+    return {};
+  return {
+    allow_merge_commit: t.allowMergeCommit,
+    allow_squash_merge: t.allowSquashMerge,
+    allow_rebase_merge: t.allowRebaseMerge,
+    allow_auto_merge: t.allowAutoMerge,
+    delete_branch_on_merge: t.deleteBranchOnMerge,
+  };
+}
+
 /** GitHub's full repository object. */
 export function repoShape(r: RepoFacts, s: RepoShaping) {
   return {
     ...repoUnscopedShape(r, s),
+    ...mergeSettingsShape(r, s.role),
     permissions: permissionsOf(s.role),
     // Ours.
     role_name: s.role,

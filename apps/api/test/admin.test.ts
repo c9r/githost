@@ -40,7 +40,8 @@ describe("POST /api/admin/signin/links", () => {
       acting: "on",
     });
     // The address's verify bucket was charged before auth's verify: the credential hadn't verified yet.
-    expect(w.anon.keys).toEqual(["verify:anon:203.0.113.7"]);
+    expect(w.verify.keys).toEqual(["verify:anon:203.0.113.7"]);
+    expect(w.anon.keys).toEqual([]);
   });
 
   it("asks for a day's link when hours isn't given", async () => {
@@ -107,7 +108,7 @@ describe("POST /api/admin/signin/links", () => {
   });
 
   it("sheds a caller whose address is over its limit before asking auth: 429", async () => {
-    const w = fakeWorld({ anonAllow: 0 });
+    const w = fakeWorld({ verifyAllow: 0 });
     const r = await call(w, "POST", LINKS, {
       auth: "Bearer " + w.accounts.admin.token,
       body: { login: "hubot" },
@@ -130,6 +131,25 @@ describe("POST /api/admin/signin/links", () => {
     });
     expect(r.status).toBe(201);
     expect(w.sent.map((s) => s.path)[0]).toBe("/service/credentials/verify");
+  });
+
+  it("checks a fleet's new credentials apart from anonymous calls, and names the refusal when they're too many", async () => {
+    // Forty agents of one owner behind one address, each new to this isolate: AnonLimiter's 60 a
+    // minute doesn't bound them (sh-sysdog's break-it); VerifyLimiter does, at its own limit.
+    const w = fakeWorld({ anonAllow: 0, verifyAllow: 1 });
+    const first = await call(w, "POST", LINKS, {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: { login: "hubot" },
+    });
+    expect(first.status).toBe(201);
+    const again = await call(w, "GET", "/api/v3/user", {
+      auth: "Bearer " + w.accounts.agent.token,
+    });
+    expect(again.status).toBe(429);
+    expect(again.headers.get("retry-after")).toBe("60");
+    expect(String(field(again.body, "message"))).toMatch(
+      /^Too many new credentials were checked from this address/,
+    );
   });
 
   it("answers 400 for a bad body or hours, without asking for a link", async () => {
@@ -241,7 +261,7 @@ describe("an administrator's instance lists (GET /api/admin/repos, /export/accou
     });
     expect(accounts.status).toBe(200);
     // Owned agents by their "owner/name", from the directory's `agents` (`accounts` holds none),
-    // in login order with everyone else: "-" sorts before "/".
+    // in login order with everyone else: "-" sorts before "/". A retired agent is listed too.
     expect(accounts.body).toEqual([
       row("acceptance", 1, "Organization"),
       row("acceptance-agents", 2, "User"),
@@ -249,6 +269,7 @@ describe("an administrator's instance lists (GET /api/admin/repos, /export/accou
       row("acceptance-agents/w", 2 ** 40 + 1, "Bot"),
       row("acceptance/deployer", 2 ** 40 + 2049, "Bot"),
       row("mona", 101, "User"),
+      row("mona/gone", 2 ** 40 + 1026, "Bot"),
       row("mona/scout", 2 ** 40 + 1025, "Bot"),
       row("octo-org", 3, "Organization"),
     ]);
@@ -268,7 +289,7 @@ describe("an administrator's instance lists (GET /api/admin/repos, /export/accou
     const rest = await call(
       w,
       "GET",
-      "/api/admin/export/accounts?limit=6&after=acceptance-agents",
+      "/api/admin/export/accounts?limit=7&after=acceptance-agents",
       { auth },
     );
     expect(rest.body).toEqual([
@@ -276,6 +297,7 @@ describe("an administrator's instance lists (GET /api/admin/repos, /export/accou
       row("acceptance-agents/w", 2 ** 40 + 1, "Bot"),
       row("acceptance/deployer", 2 ** 40 + 2049, "Bot"),
       row("mona", 101, "User"),
+      row("mona/gone", 2 ** 40 + 1026, "Bot"),
       row("mona/scout", 2 ** 40 + 1025, "Bot"),
       row("octo-org", 3, "Organization"),
     ]);

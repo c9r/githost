@@ -7,6 +7,7 @@ import { HttpError } from "@githost/lib/http-error";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
+import * as DeputyOps from "../agents/deputy-ops.ts";
 import type * as Stop from "./stop.ts";
 import * as StopSql from "./stop-sql.ts";
 
@@ -16,12 +17,16 @@ const RANKS: readonly Stop.Rank[] = ["agent", "person", "owner"];
  * Who the caller is to this agent, to stop or start it: an agent in its chain; its person owner; for
  * an organization's, an owner of it, or a person in the agent's chain while they're a member (its
  * Tenant says both, 1); or a site administrator (their own Account, 1). An organization's owner is
- * that first, even for an agent they made: their stop is the organization's.
+ * that first, even for an agent they made: their stop is the organization's. An agent of the
+ * organization outside its chain with agents: write (DeputyOps.deputyOf, 2) stops it freely, and
+ * starts it (`act` "start") only while its grant lies within the deputy's (403 otherwise).
  * 404 for anyone else, the agent included, as if there were no such agent. Never on a fine-grained
  * token (rev-authority A1b).
  */
 async function standingOf(
   access: Account.ContextAccess,
+  act: "stop" | "start",
+  now: number,
 ): Promise<Stop.Standing> {
   const { entity } = access.context;
   const principal = AccountOps.principalOf(access);
@@ -35,7 +40,16 @@ async function standingOf(
   const { id, login } = principal;
   const chain = chainOf(access.context);
   if (principal.kind === "agent") {
-    if (!chain.includes(id)) throw notFound();
+    if (chain.includes(id)) return { id, login, rank: "agent" };
+    const deputy = await DeputyOps.deputyOf(access, now);
+    if (deputy === undefined) throw notFound();
+    if (act === "start")
+      DeputyOps.requireWithin(
+        deputy,
+        DeputyOps.grantHere(access.context),
+        "start",
+      );
+    // Outside the chain, it's under every agent in it (compare): one of them lifts its stop.
     return { id, login, rank: "agent" };
   }
   if (id === entity.ownerId) return { id, login, rank: "person" };
@@ -104,6 +118,14 @@ function markOf(context: Account.Context): Stop.Mark | undefined {
   return StopSql.selectMark(context.sql, context.entity.accountId);
 }
 
+/** The stop as whoever stops it is answered, and its page has it: with why. */
+function saidOf(context: Account.Context): Stop.Said | null {
+  const mark = markOf(context);
+  return mark === undefined
+    ? null
+    : { at: mark.at, by: mark.by.login, why: mark.why };
+}
+
 /** The stop as the agent's seal and its home Tenant are told it. */
 function factOf(context: Account.Context): Stop.Fact | null {
   const mark = markOf(context);
@@ -126,18 +148,19 @@ function compare(
 }
 
 /**
- * Stop the agent for `who`, over a stop by someone under them; one by anyone else stands as it is,
+ * Stop the agent for `who`, saying `why`, over a stop by someone under them; one by anyone else stands as it is,
  * so stopping again changes nothing and takes no one's stop from them. True when it changed. Call it
  * in the transaction that raises the grant version.
  */
 function putStop(
   context: Account.Context,
   who: Stop.Standing,
+  why: string,
   now: number,
 ): boolean {
   const held = markOf(context);
   if (held !== undefined && compare(context, who, held.by) <= 0) return false;
-  const mark = { at: now, by: who };
+  const mark = { at: now, by: who, why };
   StopSql.putMark(context.sql, context.entity.accountId, mark);
   auditStop(context, held ?? null, mark);
   return true;
@@ -207,6 +230,7 @@ function putRetired(
   StopSql.putMark(context.sql, context.entity.accountId, {
     at: now,
     by: { id: who.id, login: who.login, rank: "person" },
+    why: "retired",
   });
 }
 
@@ -268,6 +292,7 @@ export {
   requireMayLift,
   requireSameStop,
   restore,
+  saidOf,
   standingOf,
   standingsOf,
 };

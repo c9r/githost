@@ -143,6 +143,10 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     agent: { agent: "mona/scout" },
     set_goal: { agent: "scout", goal: null },
     stop_agent: { agent: "scout" },
+    set_grant: {
+      agent: "scout",
+      grant: { permissions: { issues: "write" }, repositories: "all" },
+    },
     renew_agent: { agent: "scout" },
     retire_agent: { agent: "scout" },
     transcript: { agent: "scout" },
@@ -161,42 +165,15 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     overlaps: { repo: "mona/kiosk", ref: "fix" },
     session: {},
     program_status: { repo: "mona/kiosk" },
-    decision: { repo: "mona/kiosk", path: "decisions/ship.md" },
-    show_decision: { repo: "mona/kiosk", item: "decisions/ship.md" },
-    view_decide: { binding: "none", option: "yes" },
     show_project: { repo: "mona/kiosk", project: "app" },
     show_for_you: {},
     view_mark_seen: { binding: "none" },
-    ask_decision: {
-      repo: "mona/kiosk",
-      path: "decisions/new.md",
-      title: "Ship it?",
-      question: "Why.",
-      options: ["yes", "no"],
-    },
-    decide: { repo: "mona/kiosk", path: "decisions/ship.md", option: "yes" },
-    record_reported_decision: {
-      repo: "mona/kiosk",
-      path: "decisions/ship.md",
-      decided: "no",
-    },
-    tell_about_decision: {
-      repo: "mona/kiosk",
-      path: "decisions/ship.md",
-      number: 9,
-      why: "It ships on Friday.",
-    },
     correct_assumption: {
       repo: "mona/kiosk",
       agent: "mona/scout",
       status: 4,
       belief: 1,
       said: "Two servers run it.",
-    },
-    reply_to_decision: {
-      repo: "mona/kiosk",
-      path: "decisions/ship.md",
-      text: "I looked in src/.",
     },
     commit_files: {
       repo: "mona/kiosk",
@@ -205,15 +182,9 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     },
   };
 
-/** The connector's own `record` and `decide`: an agent has another tool of each name. */
+/** The connector's own `record`: an agent has another tool of that name. */
 const CONNECTOR_ARGS: typeof VALID_ARGS = {
   record: { repo: "mona/kiosk", read: "file", path: "README.md" },
-  decide: {
-    repo: "mona/kiosk",
-    item: "decisions/ship.md",
-    choice: "yes",
-    oid: "d".repeat(40),
-  },
 };
 const onlyConnectors = (t: Tool): boolean =>
   CONNECTOR_TOOLS.includes(t) &&
@@ -226,13 +197,8 @@ const argsFor = (t: Tool) =>
 
 const SCOUT = DIRECTORY.agents[0].id;
 
-/** decisions/ship.md: two options, asked of nobody (the administrators). */
-const DECISION_TEXT =
-  "---\noptions:\n  - yes\n  - no\nrecommend: yes\n---\n# Ship it?\n\nWhy.\n";
-
-/** The record's read of a decision file; `hubot` asks hubot instead of the administrators. */
+/** The record's read of a decision file, as correct_assumption reads its answer back. */
 function decisionConversation(path: string): unknown {
-  const hubot = path.includes("hubot");
   return {
     file: {
       path,
@@ -240,11 +206,7 @@ function decisionConversation(path: string): unknown {
       project: "",
       kind: "decision",
       title: "Ship it?",
-      front: {
-        options: ["yes", "no"],
-        recommend: "yes",
-        ...(hubot ? { for: ["hubot"] } : {}),
-      },
+      front: { options: ["yes", "no"], recommend: "yes" },
       added: {
         sha: HEAD,
         at: Date.UTC(2026, 11, 3),
@@ -561,6 +523,14 @@ function accountAnswer(s: Sent): Answer {
     };
   if (s.path === "/retire" && s.method === "POST")
     return { status: 202, body: null };
+  if (s.path === "/grant")
+    return {
+      status: 200,
+      body:
+        s.method === "PUT"
+          ? { grant: at(s.body, "grant"), version: 3 }
+          : { grant: null, version: 2, covers: null },
+    };
   if (s.path === "/session" || s.path === "/session/goal")
     return {
       status: s.method === "POST" ? 201 : 200,
@@ -611,6 +581,7 @@ function accountAnswer(s: Sent): Answer {
             budget: 5_000_000,
             spent: 1_000_000,
             allotted: 0,
+            before: null,
           },
         ],
         next: null,
@@ -981,22 +952,6 @@ function repoAnswer(s: Sent): Answer {
         more: true,
       },
     };
-  if (s.path === "/record/decisions" && s.method === "POST")
-    return {
-      status: 201,
-      body: { path: "decisions/named.md", commit: "c".repeat(40) },
-    };
-  if (s.path === "/answers/tell")
-    return {
-      status: 200,
-      body: {
-        how: "told",
-        accountId: SCOUT,
-        number: at(s.body, "number"),
-        open: true,
-      },
-    };
-  if (s.path === "/answers/reply") return { status: 201, body: {} };
   if (s.path === "/commits" && s.method === "POST")
     return {
       status: 201,
@@ -1313,21 +1268,7 @@ function answerFor(s: Sent): Answer {
     };
   if (s.path.startsWith("/marks/"))
     return { status: 200, body: { previous: Date.UTC(2026, 11, 3) } };
-  if (code !== undefined)
-    return String(at(s.body, "params", "path")).startsWith("decisions/")
-      ? {
-          status: 200,
-          body: new TextEncoder().encode(DECISION_TEXT),
-          // A file that moved on since it was shown: another blob.
-          headers: {
-            "x-githost-oid": String(at(s.body, "params", "path")).includes(
-              "moved",
-            )
-              ? "e".repeat(40)
-              : "d".repeat(40),
-          },
-        }
-      : codeAnswer(code);
+  if (code !== undefined) return codeAnswer(code);
   if (s.path.startsWith("/reads/repos"))
     return {
       status: 200,
@@ -1360,39 +1301,6 @@ function answerFor(s: Sent): Answer {
           },
         ],
         next: "n",
-      },
-    };
-  if (s.path.startsWith("/decisions?"))
-    return {
-      status: 200,
-      body: {
-        decisions: [
-          {
-            repoId: 501,
-            path: "decisions/ship.md",
-            v: 1,
-            open: true,
-            askedAt: Date.UTC(2026, 11, 4),
-            card: {
-              kind: "file",
-              title: "Ship it?",
-              project: "",
-              options: ["yes", "no"],
-              recommend: "yes",
-              askedBy: { accountId: 101, name: "Mona" },
-              updatedAt: Date.UTC(2026, 11, 4),
-            },
-          },
-          {
-            repoId: 501,
-            path: "decisions/done.md",
-            v: 2,
-            open: false,
-            askedAt: Date.UTC(2026, 11, 5),
-            card: { kind: "file", title: "Done", options: [] },
-          },
-        ],
-        total: 2,
       },
     };
   if (s.path.startsWith("/reads/reviews"))
@@ -1618,9 +1526,7 @@ describe("the tool table", () => {
       "record",
       "project",
       "board",
-      "decision",
       "search",
-      "decide",
     ]);
     // The connector's tool set has no Inbox tools: calling one is an unknown tool.
     const r = await callTool(
@@ -2075,7 +1981,7 @@ describe("each tool", () => {
       "  mona changed the answer from sqlite to postgres",
       "  > We run several servers. One file won't do.",
     ]);
-    expect(lines[4]).toContain("tell each one yourself with");
+    expect(lines[4]).toContain("tell each one yourself");
     expect(lines[4]).not.toMatch(/wrong|incorrect|your guess/i);
     expect(lines.slice(7, 11)).toEqual([
       "  mona answered: postgres",
@@ -2083,7 +1989,7 @@ describe("each tool", () => {
       "  mona/scout thinks it may reach #9:",
       "  > It opens the file.",
     ]);
-    expect(lines[11]).toContain("reply_to_decision");
+    expect(lines[11]).toContain("on your pull request or issue");
   });
 
   it("what a person says to an assumption reaches the agent as theirs, beside the assumption", async () => {
@@ -2147,7 +2053,7 @@ describe("each tool", () => {
       "  You were assuming this. mona says:",
       "  > Our phone app calls v1.",
     ]);
-    expect(lines[4]).toContain("tell each one yourself with");
+    expect(lines[4]).toContain("tell each one yourself");
     expect(lines.slice(7, 11)).toEqual([
       "  Another agent was assuming this. mona says:",
       "  > Our phone app calls v1.",
@@ -5188,226 +5094,9 @@ describe("board, schema, promote, overlaps, session", () => {
   });
 });
 
-describe("the decision tools", () => {
+describe("correct_assumption", () => {
   const sent = (w: ReturnType<typeof fakeWorld>) =>
     w.repoCalls().filter((c) => c.to === "repo" || c.to === "reads");
-
-  it("decision reads the file from the record and says whether you may decide it", async () => {
-    const w = fakeWorld({ repo: repoAnswer });
-    const r = await callTool(w, w.accounts.person.token, "decision", {
-      repo: "mona/kiosk",
-      path: "decisions/ship.md",
-    });
-    const out = at(r.body, "result", "structuredContent");
-    expect([
-      at(out, "options"),
-      at(out, "recommend"),
-      at(out, "decided"),
-    ]).toEqual([["yes", "no"], "yes", null]);
-    expect(at(out, "viewer")).toEqual({ can_decide: true, reason: null });
-    expect(at(out, "asked_by", "login")).toBe("mona");
-  });
-
-  it("decision names no asker for an answer to an assumption, and the agent that assumed instead", async () => {
-    const c = decisionConversation("decisions/one-server-scout-4-1.md") as {
-      file: { front: object };
-    };
-    const w = fakeWorld({
-      repo: (q) =>
-        q.path.startsWith("/record/file?path=decisions")
-          ? {
-              status: 200,
-              body: {
-                ...c,
-                file: {
-                  ...c.file,
-                  front: {
-                    assumed_by: "mona/scout",
-                    status: "4.1",
-                    for: ["mona"],
-                    decided: "Two servers.",
-                  },
-                },
-              },
-            }
-          : repoAnswer(q),
-    });
-    const r = await callTool(w, w.accounts.person.token, "decision", {
-      repo: "mona/kiosk",
-      path: "decisions/one-server-scout-4-1.md",
-    });
-    const out = at(r.body, "result", "structuredContent");
-    expect([at(out, "asked_by"), at(out, "assumed_by")]).toEqual([
-      null,
-      "mona/scout",
-    ]);
-  });
-
-  it("decision lists who was told about work in the repositories you can read", async () => {
-    const told = {
-      toldId: 1,
-      accountId: SCOUT,
-      number: 4,
-      why: "It opens the file.",
-      byId: 101,
-      reached: true,
-      at: Date.UTC(2026, 11, 3),
-      work: null,
-    };
-    const w = fakeWorld({
-      repo: (s) => {
-        const a = repoAnswer(s);
-        return s.path.startsWith("/record/file") && typeof a.body === "object"
-          ? {
-              ...a,
-              body: {
-                ...a.body,
-                after: {
-                  told: [
-                    { ...told, repo: "Mona/Kiosk" },
-                    { ...told, toldId: 2, repo: "acme/secret" },
-                  ],
-                  replies: [
-                    {
-                      replyId: 1,
-                      accountId: SCOUT,
-                      text: "It changes my export.",
-                      question: null,
-                      at: told.at + 1,
-                    },
-                  ],
-                },
-              },
-            }
-          : a;
-      },
-      reads: answerFor,
-    });
-    const r = await callTool(w, w.accounts.person.token, "decision", {
-      repo: "mona/kiosk",
-      path: "decisions/ship.md",
-    });
-    const out = at(r.body, "result", "structuredContent");
-    expect(at(out, "told")).toMatchObject([
-      { repo: "Mona/Kiosk", number: 4, why: told.why },
-    ]);
-    expect(at(out, "told")).toHaveLength(1);
-    expect(at(out, "replies")).toEqual([]);
-    expect(JSON.stringify(r.body)).not.toContain("acme/secret");
-    expect(sent(w).find((c) => c.to === "reads")?.body).toEqual({
-      names: [
-        { owner: "mona", name: "kiosk" },
-        { owner: "acme", name: "secret" },
-      ],
-    });
-  });
-
-  it("ask_decision sends the question's parts, which the repo writes as a new file", async () => {
-    const w = fakeWorld({ repo: repoAnswer });
-    const r = await callTool(w, w.accounts.agent.token, "ask_decision", {
-      repo: "mona/kiosk",
-      path: "decisions/new.md",
-      title: "Ship it?",
-      question: "Why.",
-      options: ["yes", "no"],
-      recommend: "yes",
-      for: ["mona"],
-      means: { no: "Wait a week." },
-    });
-    const asked = sent(w).find((c) => c.path === "/record/decisions");
-    expect(asked?.body).toEqual({
-      path: "decisions/new.md",
-      title: "Ship it?",
-      question: "Why.",
-      options: ["yes", "no"],
-      recommend: "yes",
-      for: ["mona"],
-      means: { no: "Wait a week." },
-    });
-    expect(sent(w).some((c) => c.path === "/commits")).toBe(false);
-    // The file is the one the repo says it wrote: it names it for one who can't push.
-    const answer = at(r.body, "result", "structuredContent");
-    expect(at(answer, "path")).toBe("decisions/named.md");
-    expect(at(answer, "page")).toMatch(/\/mona\/kiosk\/decisions\/named\.md$/);
-    const bad = await callTool(w, w.accounts.agent.token, "ask_decision", {
-      repo: "mona/kiosk",
-      path: "notes/x.txt",
-      title: "T",
-      question: "Q",
-      options: ["a", "b"],
-    });
-    expect(at(bad.body, "result", "isError")).toBe(true);
-  });
-
-  it("decide checks you're asked, then sets decided: against the blob it read, keeping every other line", async () => {
-    const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
-    const r = await callTool(w, w.accounts.person.token, "decide", {
-      repo: "mona/kiosk",
-      path: "decisions/ship.md",
-      option: "yes",
-    });
-    expect(at(r.body, "result", "isError")).toBeUndefined();
-    expect(sent(w).map((c) => c.path)).toEqual([
-      "/record/file?path=decisions%2Fship.md",
-      "/code/blob",
-      "/commits",
-    ]);
-    const commit = sent(w).at(-1);
-    expect(at(commit?.body, "message")).toBe("Decided: yes");
-    expect(at(commit?.body, "edits")).toEqual([
-      {
-        path: "decisions/ship.md",
-        content:
-          "---\noptions:\n  - yes\n  - no\nrecommend: yes\ndecided: yes\n---\n# Ship it?\n\nWhy.\n",
-        base: "d".repeat(40),
-      },
-    ]);
-  });
-
-  it("decide waits for the record to read the answer, so reading it back straight after finds it", async () => {
-    const BLOB = "e".repeat(40);
-    let reads = 0;
-    const w = fakeWorld({
-      repo: (q) => {
-        if (q.path === "/commits")
-          return {
-            status: 201,
-            body: {
-              commit: "f".repeat(40),
-              tree: "a".repeat(40),
-              old: HEAD,
-              blobs: { "decisions/ship.md": BLOB },
-            },
-          };
-        if (q.path.startsWith("/record/file?path=decisions")) {
-          reads += 1;
-          const c = decisionConversation("decisions/ship.md") as {
-            file: object;
-          };
-          // Before the commit, and on the first read after it, the record hasn't caught up.
-          return reads < 3
-            ? { status: 200, body: c }
-            : {
-                status: 200,
-                body: {
-                  ...c,
-                  file: { ...c.file, oid: BLOB },
-                  after: { told: [], replies: [] },
-                },
-              };
-        }
-        return repoAnswer(q);
-      },
-      reads: answerFor,
-    });
-    const r = await callTool(w, w.accounts.person.token, "decide", {
-      repo: "mona/kiosk",
-      path: "decisions/ship.md",
-      option: "yes",
-    });
-    expect(at(r.body, "result", "structuredContent", "recorded")).toBe(true);
-    expect(reads).toBe(3);
-  }, 15_000);
 
   it("correct_assumption keeps the sentence as the caller's answer file, and reads it back from the record", async () => {
     const BLOB = "e".repeat(40);
@@ -5501,173 +5190,9 @@ describe("the decision tools", () => {
     );
     expect(sent(w).filter((c) => c.path === "/commits")).toEqual([]);
   });
-
-  it("decide refuses whom the file doesn't ask, and an answer that isn't an option, before writing", async () => {
-    const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
-    const notAsked = await callTool(w, w.accounts.person.token, "decide", {
-      repo: "mona/kiosk",
-      path: "decisions/hubot.md",
-      option: "yes",
-    });
-    expect(at(notAsked.body, "result", "structuredContent", "reason")).toBe(
-      "not_asked",
-    );
-    const notOption = await callTool(w, w.accounts.person.token, "decide", {
-      repo: "mona/kiosk",
-      path: "decisions/ship.md",
-      option: "maybe",
-    });
-    expect(at(notOption.body, "result", "isError")).toBe(true);
-    expect(sent(w).filter((c) => c.path === "/commits")).toEqual([]);
-  });
-
-  it("record_reported_decision skips the asked check and marks the answer reported", async () => {
-    const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
-    await callTool(w, w.accounts.agent.token, "record_reported_decision", {
-      repo: "mona/kiosk",
-      path: "decisions/ship.md",
-      decided: "no",
-    });
-    expect(sent(w).map((c) => c.path)).toEqual(["/code/blob", "/commits"]);
-    const content = String(
-      at(arrayAt(at(sent(w).at(-1)?.body, "edits"))[0], "content"),
-    );
-    expect(content).toContain("decided: no\nreported: true\n---");
-  });
-
-  it("keeps a reason with its answer, on one line, and asks whoever wrote down a reported one to pass it on", async () => {
-    const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
-    const r = await callTool(
-      w,
-      w.accounts.agent.token,
-      "record_reported_decision",
-      {
-        repo: "mona/kiosk",
-        path: "decisions/ship.md",
-        decided: "no",
-        because: "Not on a Friday.\nAsk me Monday.",
-      },
-    );
-    expect(
-      String(at(arrayAt(at(sent(w).at(-1)?.body, "edits"))[0], "content")),
-    ).toContain(
-      "decided: no\nbecause: Not on a Friday. Ask me Monday.\nreported: true\n---",
-    );
-    expect(
-      String(at(r.body, "result", "structuredContent", "request")),
-    ).toContain("tell_about_decision");
-    const long = await callTool(w, w.accounts.person.token, "decide", {
-      repo: "mona/kiosk",
-      path: "decisions/ship.md",
-      option: "yes",
-      because: "x".repeat(501),
-    });
-    expect(at(long.body, "result", "isError")).toBe(true);
-  });
-
-  it("tell_about_decision passes an answer on about one piece of work, by its number or its agent, and names who heard", async () => {
-    const w = fakeWorld({ repo: repoAnswer });
-    const tell = (args: Record<string, unknown>) =>
-      callTool(w, w.accounts.agent.token, "tell_about_decision", {
-        repo: "mona/kiosk",
-        path: "decisions/ship.md",
-        why: "It ships on Friday.",
-        ...args,
-      });
-    const r = await tell({ number: 9 });
-    await tell({ agent: "mona/scout" });
-    expect(at(r.body, "result", "structuredContent")).toMatchObject({
-      login: "mona/scout",
-      number: 9,
-      result: "told",
-    });
-    expect(sent(w).map((c) => c.body)).toEqual([
-      {
-        path: "decisions/ship.md",
-        number: 9,
-        repo: null,
-        accountId: null,
-        elsewhere: false,
-        why: "It ships on Friday.",
-      },
-      {
-        path: "decisions/ship.md",
-        number: null,
-        repo: null,
-        accountId: SCOUT,
-        elsewhere: false,
-        why: "It ships on Friday.",
-      },
-    ]);
-    // Work in another repository: read there, told here, and a comment there without the answer's words.
-    const w2 = fakeWorld({ repo: repoAnswer });
-    const there = await callTool(
-      w2,
-      w2.accounts.agent.token,
-      "tell_about_decision",
-      {
-        repo: "mona/kiosk",
-        path: "decisions/ship.md",
-        why: "It ships on Friday.",
-        number: 7,
-        in: "hubot/kiosk",
-      },
-    );
-    expect(at(there.body, "result", "structuredContent")).toMatchObject({
-      in: "hubot/kiosk",
-      commented: true,
-    });
-    expect(sent(w2).map((c) => [c.name, c.method, c.path])).toEqual([
-      ["r502", "GET", "/issues/7"],
-      ["r501", "POST", "/answers/tell"],
-      ["r502", "POST", "/issues/7/comments"],
-    ]);
-    expect(sent(w2)[1]?.body).toMatchObject({
-      number: 7,
-      repo: "hubot/kiosk",
-      accountId: 101,
-    });
-    expect(String(at(sent(w2)[2]?.body, "body"))).toMatch(
-      /^\[An answer\]\(\S+\/mona\/kiosk\/decisions\/ship\.md\) may reach here: It ships on Friday\.$/,
-    );
-    // From a repository not everyone reads, the comment names neither it nor the question.
-    const w3 = fakeWorld({
-      repo: (s) =>
-        s.path === "/answers/tell"
-          ? {
-              status: 200,
-              body: { how: "told", accountId: SCOUT, number: 7, open: false },
-            }
-          : repoAnswer(s),
-    });
-    await callTool(w3, w3.accounts.agent.token, "tell_about_decision", {
-      repo: "mona/kiosk",
-      path: "decisions/ship.md",
-      why: "It ships on Friday.",
-      number: 7,
-      in: "hubot/kiosk",
-    });
-    expect(at(sent(w3)[2]?.body, "body")).toBe(
-      "Something this may rest on has been answered: It ships on Friday.",
-    );
-    for (const args of [{}, { number: 9, agent: "mona/scout" }])
-      expect(at((await tell(args)).body, "result", "isError")).toBe(true);
-  });
 });
 
-describe("a connected chat's record and decide", () => {
-  const commits = (w: ReturnType<typeof fakeWorld>) =>
-    w.repoCalls().filter((c) => c.path === "/commits");
-  const chat = (
-    w: ReturnType<typeof fakeWorld>,
-    args: Readonly<Record<string, unknown>>,
-  ) =>
-    callTool(w, w.accounts.connector.token, "decide", {
-      repo: "mona/kiosk",
-      ...args,
-    });
-  const READ_OID = "d".repeat(40);
-
+describe("a connected chat's record", () => {
   it("record makes the agents' read of each kind, and no other", async () => {
     const reads: Readonly<Record<string, Tool["name"]>> = {
       file: "read_file",
@@ -5697,211 +5222,6 @@ describe("a connected chat's record and decide", () => {
       expect(at(bad.body, "result", "isError"), read).toBe(true);
     }
     expect(w.repoCalls()).toEqual([]);
-  });
-
-  it("decide commits the person's answer against the version read, and says how it came", async () => {
-    const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
-    const r = await chat(w, {
-      item: "decisions/ship.md",
-      choice: "yes",
-      oid: READ_OID,
-    });
-    expect(at(r.body, "result", "isError")).toBeUndefined();
-    const [commit] = commits(w);
-    expect(at(commit?.body, "message")).toBe(
-      "Decided: yes\n\nVia: claude-chat\nVia-Client: Claude (claude.ai)",
-    );
-    expect(at(arrayAt(at(commit?.body, "edits"))[0], "base")).toBe(READ_OID);
-  });
-
-  it("decide writes nothing for a question that changed, isn't theirs, or wasn't read", async () => {
-    const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
-    const changed = await chat(w, {
-      item: "decisions/ship.md",
-      choice: "yes",
-      oid: "e".repeat(40),
-    });
-    expect(at(changed.body, "result", "structuredContent")).toMatchObject({
-      status: 409,
-      reason: "stale",
-    });
-    const theirs = await chat(w, {
-      item: "decisions/hubot.md",
-      choice: "yes",
-      oid: READ_OID,
-    });
-    expect(at(theirs.body, "result", "structuredContent")).toMatchObject({
-      status: 403,
-      reason: "not_asked",
-      page: expect.stringContaining("/mona/kiosk/decisions/") as unknown,
-    });
-    const unread = await chat(w, { item: "decisions/ship.md", choice: "yes" });
-    expect(at(unread.body, "result", "isError")).toBe(true);
-    expect(commits(w)).toEqual([]);
-  });
-
-  it("decide lets nothing through: a file that isn't a decision file is refused, and no tool reaches the Repo's own decisions", async () => {
-    const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
-    for (const item of ["README.md", "src/a.ts", ".githost/config.yml"]) {
-      const r = await chat(w, { item, choice: "yes", oid: READ_OID });
-      expect(at(r.body, "result", "isError"), item).toBe(true);
-    }
-    expect(commits(w)).toEqual([]);
-    // A merge, a review, a delegation and a fork's run wait in the Repo's decisions (/decisions/:id),
-    // which a connection reads in its list and can't answer.
-    for (const t of CONNECTOR_TOOLS.filter((x) => x.write))
-      expect(t.name).toBe("decide");
-    const ok = fakeWorld({ repo: repoAnswer, reads: answerFor });
-    await chat(ok, {
-      item: "decisions/ship.md",
-      choice: "yes",
-      oid: READ_OID,
-    });
-    expect(
-      ok
-        .repoCalls()
-        .filter((c) => c.method !== "GET" && c.to === "repo")
-        .map((c) => c.path),
-    ).not.toContainEqual(expect.stringMatching(/^\/decisions/));
-  });
-
-  it("decide asks a client to confirm it: it's marked as a change that can replace an answer", () => {
-    const t = CONNECTOR_TOOLS.find((x) => x.name === "decide");
-    expect(t?.annotations).toMatchObject({
-      readOnlyHint: false,
-      destructiveHint: true,
-    });
-  });
-});
-
-describe("the view tools", () => {
-  /** A 2025 connector session whose client draws views: its id. */
-  async function viewSession(w: ReturnType<typeof fakeWorld>): Promise<string> {
-    const r = await rpc(w, {
-      token: w.accounts.connector.token,
-      method: "initialize",
-      modern: false,
-      params: {
-        protocolVersion: "2025-06-18",
-        clientInfo: { name: "claude\nai" },
-        capabilities: { "io.modelcontextprotocol/ui": {} },
-      },
-    });
-    return String(r.headers.get("mcp-session-id"));
-  }
-  const inSession = (sessionId: string) => ({ modern: false, sessionId });
-
-  it("show_decision binds what it drew for whom it asks; view_decide commits it, labeled, and binds the new blob", async () => {
-    const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
-    const token = w.accounts.connector.token;
-    const id = await viewSession(w);
-    const shown = await callTool(
-      w,
-      token,
-      "show_decision",
-      { repo: "mona/kiosk", item: "decisions/ship.md" },
-      inSession(id),
-    );
-    const out = at(shown.body, "result", "structuredContent");
-    expect(at(out, "repo")).toBe("mona/kiosk");
-    const binding = String(at(out, "binding"));
-    expect(binding).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
-    const tapped = await callTool(
-      w,
-      token,
-      "view_decide",
-      { binding, option: "yes" },
-      inSession(id),
-    );
-    expect(at(tapped.body, "result", "isError")).toBeUndefined();
-    const commit = w.repoCalls().find((c) => c.path === "/commits");
-    expect(at(commit?.body, "message")).toBe(
-      "Decided: yes\n\nVia: view\nVia-Client: Claude (claude.ai)",
-    );
-    expect(at(arrayAt(at(commit?.body, "edits"))[0], "base")).toBe(
-      "d".repeat(40),
-    );
-    const again = String(
-      at(tapped.body, "result", "structuredContent", "binding"),
-    );
-    expect(again).not.toBe(binding);
-    expect(
-      (await refusedOf("the decision view", w.repoCalls())).refused,
-    ).toEqual([]);
-    // An option the view didn't show is refused before anything is read.
-    const off = await callTool(
-      w,
-      token,
-      "view_decide",
-      { binding: again, option: "maybe" },
-      inSession(id),
-    );
-    expect(at(off.body, "result", "isError")).toBe(true);
-  });
-
-  it("no binding for whom it doesn't ask; another connection's binding, an unknown one and a stale file are refused", async () => {
-    const w = fakeWorld({ repo: repoAnswer, reads: answerFor });
-    const token = w.accounts.connector.token;
-    const id = await viewSession(w);
-    const notAsked = await callTool(
-      w,
-      token,
-      "show_decision",
-      { repo: "mona/kiosk", item: "decisions/hubot.md" },
-      inSession(id),
-    );
-    expect(at(notAsked.body, "result", "structuredContent", "binding")).toBe(
-      "",
-    );
-    const shown = await callTool(
-      w,
-      token,
-      "show_decision",
-      { repo: "mona/kiosk", item: "decisions/ship.md" },
-      inSession(id),
-    );
-    const binding = String(
-      at(shown.body, "result", "structuredContent", "binding"),
-    );
-    const other = await viewSession(w);
-    for (const [b, session] of [
-      [binding, other],
-      ["unknown", id],
-    ] as const) {
-      const r = await callTool(
-        w,
-        token,
-        "view_decide",
-        { binding: b, option: "yes" },
-        inSession(session),
-      );
-      expect(at(r.body, "result", "structuredContent", "reason")).toBe(
-        "not_yours",
-      );
-    }
-    const moved = await callTool(
-      w,
-      token,
-      "show_decision",
-      { repo: "mona/kiosk", item: "decisions/moved.md" },
-      inSession(id),
-    );
-    const stale = await callTool(
-      w,
-      token,
-      "view_decide",
-      {
-        binding: String(
-          at(moved.body, "result", "structuredContent", "binding"),
-        ),
-        option: "yes",
-      },
-      inSession(id),
-    );
-    expect(at(stale.body, "result", "structuredContent", "reason")).toBe(
-      "stale",
-    );
-    expect(w.repoCalls().filter((c) => c.path === "/commits")).toEqual([]);
   });
 });
 
@@ -5979,7 +5299,7 @@ describe("the project view", () => {
 });
 
 describe("the For you view", () => {
-  it("lists decisions asked, reviews waiting on you and goals claimed done, newest first; a row decides in place", async () => {
+  it("lists reviews waiting on you and goals claimed done, newest first", async () => {
     const w = fakeWorld({
       repo: repoAnswer,
       reads: answerFor,
@@ -6006,25 +5326,11 @@ describe("the For you view", () => {
     );
     const items = arrayAt(at(r.body, "result", "structuredContent", "items"));
     expect(items.map((i) => [at(i, "kind"), at(i, "title")])).toEqual([
-      ["decision", "Ship it?"],
       ["review", "Fix"],
       ["goal_done", "Ship 1.0"],
     ]);
-    expect(at(items[1], "author")).toBe("mona/scout");
-    const binding = String(at(items[0], "binding"));
-    expect(binding).toMatch(/_0$/);
-    const tapped = await callTool(
-      w,
-      token,
-      "view_decide",
-      { binding, option: "no" },
-      { modern: false, sessionId: id },
-    );
-    expect(at(tapped.body, "result", "isError")).toBeUndefined();
-    const commit = w.repoCalls().find((c) => c.path === "/commits");
-    expect(
-      String(at(arrayAt(at(commit?.body, "edits"))[0], "content")),
-    ).toContain("decided: no");
+    expect(at(items[0], "author")).toBe("mona/scout");
+    expect(at(items[0], "binding")).toBeUndefined();
     expect(
       (await refusedOf("the For you view", w.repoCalls())).refused,
     ).toEqual([]);

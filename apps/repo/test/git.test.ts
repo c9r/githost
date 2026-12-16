@@ -173,7 +173,7 @@ describe("RepoService POST /git/refs", () => {
     });
   });
 
-  it("reads each prefix as a range of names, a part of a name too, and past 64 prefixes advertises all", async () => {
+  it("reads each prefix as a range of names, a part of a name too, as many as 49, and past them advertises all", async () => {
     const refsOf = async (refPrefixes: string[]): Promise<unknown> =>
       Reflect.get(
         Object(
@@ -191,8 +191,13 @@ describe("RepoService POST /git/refs", () => {
       { name: "refs/tags/v1", oid: TAG },
     ]);
     expect(await refsOf(["refs/heads/mainline", "refs/notes/"])).toEqual([]);
-    const many = Array.from({ length: 65 }, (_, i) => "refs/x" + String(i));
-    expect(await refsOf(many)).toEqual([
+    // git asks six prefixes for each ref a fetch names, so four refs are past 24: each narrows still.
+    const others = (n: number): string[] =>
+      Array.from({ length: n }, (_, i) => "refs/x" + String(i));
+    expect(await refsOf([...others(48), "refs/tags/v"])).toEqual([
+      { name: "refs/tags/v1", oid: TAG },
+    ]);
+    expect(await refsOf([...others(49), "refs/tags/v"])).toEqual([
       { name: "refs/heads/main", oid: MAIN },
       { name: "refs/tags/v1", oid: TAG },
     ]);
