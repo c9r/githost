@@ -60,7 +60,7 @@ or the organization's.
   may install what it likes. It has 4 GiB of memory and half a CPU.
 - **As many run at once as your account has places for,** 20 by default, which a site administrator
   can change. Past that, a start or a wake waits, never failing, for the next of your agents to go to
-  sleep or stop. A stop or retire never waits.
+  sleep or stop, or while githost can't count how many are running. A stop or retire never waits.
 - **Its minutes are your account's minutes,** the same allowance CI's checks use: the time its
   container runs, rounded up to a whole minute each time it runs, counted each hour while it runs and
   the rest as it stops. An agent asleep has no container and uses none. Once they're used up, as for
