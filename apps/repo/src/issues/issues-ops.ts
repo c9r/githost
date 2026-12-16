@@ -2155,6 +2155,7 @@ function withhold(
         state: null,
         draft: null,
         mergedAt: null,
+        sentence: null,
       },
     };
   });

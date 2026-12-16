@@ -5259,7 +5259,7 @@ jobs:
         again.status === 200 &&
           again.html.includes("Not started.") &&
           again.html.includes("path=field-notes%2FSTATUS.md"),
-        `again: ${again.status}`,
+        `again: ${again.status} ${again.location}`,
       );
       const blank = await wb.get("/acceptance/blank/projects");
       expect(

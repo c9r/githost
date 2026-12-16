@@ -340,6 +340,10 @@ function received(
           event: "cross-referenced",
           sourceRepoId: source.repoId,
           sourceNumber: source.number,
+          // Its words, where whoever reads this issue may read them, as its subscribers heard them.
+          ...(source.said === undefined
+            ? {}
+            : { sourceSentence: source.said.sentence }),
           // One here is read as it is now (selectSource).
           ...(here
             ? {}

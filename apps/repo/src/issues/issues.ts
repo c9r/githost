@@ -461,6 +461,11 @@ type IssueEventData =
        */
       readonly sourceTitle?: string;
       readonly sourceIsPull?: boolean;
+      /**
+       * The sentence that named this one, from a source here or in a public repository; absent for a
+       * private one's, and for references kept before githost kept it.
+       */
+      readonly sourceSentence?: string;
     }
   | {
       readonly event: "merged";
@@ -601,6 +606,8 @@ interface IssueSource {
   readonly state: IssueState | null;
   readonly draft: boolean | null;
   readonly mergedAt: Repo.Millis | null;
+  /** The sentence that named this one (EventData's sourceSentence); null where none was kept. */
+  readonly sentence: string | null;
 }
 
 interface IssueEventVal {
@@ -796,12 +803,16 @@ interface ReactionCursor {
   readonly content: string;
 }
 
-/** What subscribed an account to an issue: the first thing it did, or its own watch (`manual`). */
+/**
+ * What subscribed an account to an issue: the first thing it did, or its own watch (`manual`).
+ * `review` is a pull request's reviewer: asked for a review, or giving one, as on GitHub.
+ */
 type SubscribedBy =
   | "author"
   | "comment"
   | "assign"
   | "mention"
+  | "review"
   | "status"
   | "manual";
 const SUBSCRIBED_BY: readonly SubscribedBy[] = [
@@ -809,6 +820,7 @@ const SUBSCRIBED_BY: readonly SubscribedBy[] = [
   "comment",
   "assign",
   "mention",
+  "review",
   "status",
   "manual",
 ];

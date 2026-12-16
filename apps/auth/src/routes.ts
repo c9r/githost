@@ -529,7 +529,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     ],
     subrequests: 3,
     summary:
-      "The agent's grant and its version: the agent itself or its person owner; an owner of its organization, on a full credential or their token with agents: write for it (its Tenant, 1); its chain (the same, 1); a site administrator (their Account, 1), or api's S(api, instance-export) acting for one (the scheduled backup's read; that id's Account, 1). Or auth bounding a child's grant by its creator's (`grant`).",
+      "The agent's grant and its version: the agent itself or its person owner; an owner of its organization, on a full credential or their token with agents: write for it (its Tenant, 1); its chain (the same, 1); a deputy, an organization's agent that may set it (DeputyOps, 2); a site administrator (their Account, 1), or api's S(api, instance-export) acting for one (the scheduled backup's read; that id's Account, 1). Or auth bounding a child's grant by its creator's (`grant`).",
   },
   {
     aspect: "agents",
@@ -783,7 +783,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
       "The agent's current session: the agent itself, its person owner, its chain or an owner of its organization (the organization's Tenant says, 1; an administrator would cost another).",
   },
@@ -801,7 +801,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/session/:id",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
       "One of the agent's sessions by id, with its usage and the session that renewed it (404 no-session): who may read GET /session.",
   },
@@ -810,7 +810,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/session/list",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
       "A page of the agent's sessions, newest first, each with its usage and the session that renewed it: who may read GET /session.",
   },
@@ -904,7 +904,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/usage/goals",
     accepts: [principal, service(FRONTS, "usage")],
-    subrequests: 1,
+    subrequests: 8,
     summary:
       "The agent's spend by what its sessions were set on (goalKey): the top `limit` (10 when none is asked), the rest summed, and what it spent with no goal (not said). From each budget it has spent from (GET /budget/used, at most 6). Who may read its budget may read this (2).",
   },
@@ -913,7 +913,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/usage/days",
     accepts: [principal, service(FRONTS, "usage")],
-    subrequests: 1,
+    subrequests: 8,
     summary:
       "What the agent used and spent on each of the last `days` (UTC; 30 when none is asked, at most 92) it used anything, newest first: its tokens by model, and what they cost. From each budget it has spent from (GET /budget/used, at most 6). Who may read its budget may read this (2).",
   },
@@ -951,9 +951,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       service(FRONTS, "budget"),
       service(["auth"], "budget"),
     ],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "The budget, its spend and its allotments, with a page of its ledger: the agent itself, its person owner, an account in its chain or an owner of its organization (the organization's Tenant says, 1).",
+      "The budget, its spend and its allotments, with a page of its ledger: the agent itself, its person owner, an account in its chain or an owner of its organization (the organization's Tenant says, 1), or a deputy, an organization's agent that may fund it (DeputyOps: its Tenant and Account, 2).",
   },
   {
     aspect: "budget",

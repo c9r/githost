@@ -106,7 +106,7 @@ function fromRow(row: StatusRow): Status.Val {
 }
 
 /** Who speaks, and when: what githost adds to the agent's own words. */
-interface StatusSaid extends Status.Def {
+interface StatusSaid extends Status.Say {
   readonly at: number;
   readonly agentId: number;
   readonly creatorId: number | null;
@@ -245,6 +245,9 @@ function droppedFrom(
   );
 }
 
+const sameBelief = (a: Status.Belief, b: Status.Belief): boolean =>
+  a.status === b.status && a.n === b.n;
+
 /**
  * Keep what an agent said; a guess it repeats word for word keeps the mark of its answer. When its
  * status just before was its last on this issue to assume something, the beliefs this one drops are
@@ -265,10 +268,16 @@ function insertStatus(sql: SqlStorage, said: StatusSaid): Status.Said {
       said.agentId,
     )
     .one().seq;
-  const dropped =
+  const unsaid =
     last !== undefined && last.id === previous
       ? droppedFrom(last, said.assuming)
       : [];
+  const dropped = unsaid.filter(
+    (d) => !said.answers.some((a) => sameBelief(a, d)),
+  );
+  const notDropped = said.answers.filter(
+    (a) => !unsaid.some((d) => sameBelief(a, d)),
+  );
   const kept = fromRow(
     sql
       .exec<StatusRow>(
@@ -289,7 +298,7 @@ function insertStatus(sql: SqlStorage, said: StatusSaid): Status.Said {
       )
       .one(),
   );
-  return { ...kept, dropped };
+  return { ...kept, dropped, notDropped };
 }
 
 function selectStatus(sql: SqlStorage, id: number): Status.Val | undefined {
