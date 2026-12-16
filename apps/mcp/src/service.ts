@@ -86,11 +86,22 @@ function movedTo(env: Bindings, url: URL): string | undefined {
   return own.origin + url.pathname + url.search;
 }
 
-/** One request to mcp's host, `env` its bindings: what the entrypoint runs, and what tests call. */
+/**
+ * One request to mcp's host, `env` its bindings: what the entrypoint runs, and what tests call. mcp
+ * shares the web app's origin and its session cookie, so no answer may be read as a page: each is
+ * JSON or an event stream (an app's HTML view travels inside JSON-RPC), and each says nosniff.
+ */
 async function handleMcpRequest(
   request: Request,
   env: Bindings,
 ): Promise<Response> {
+  const answer = await answerMcp(request, env);
+  const out = new Response(answer.body, answer);
+  out.headers.set("x-content-type-options", "nosniff");
+  return out;
+}
+
+async function answerMcp(request: Request, env: Bindings): Promise<Response> {
   const url = new URL(request.url);
   const moved = movedTo(env, url);
   if (moved !== undefined) return Response.redirect(moved, 308);

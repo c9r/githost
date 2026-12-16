@@ -104,10 +104,11 @@ describe("the 401 and the metadata", () => {
       }),
       w.bindings,
     );
-    expect([moved.status, moved.headers.get("location")]).toEqual([
-      308,
-      "http://localhost:7800/mcp?x=1",
-    ]);
+    expect([
+      moved.status,
+      moved.headers.get("location"),
+      moved.headers.get("x-content-type-options"),
+    ]).toEqual([308, "http://localhost:7800/mcp?x=1", "nosniff"]);
     const meta = await handleMcpRequest(
       new Request(
         "http://mcp.localhost:7800/.well-known/oauth-protected-resource/mcp",
@@ -122,6 +123,8 @@ describe("the 401 and the metadata", () => {
       w.bindings,
     );
     expect(elsewhere.status).not.toBe(308);
+    // No answer of mcp's may be sniffed into a page on the web app's origin, an error's included.
+    expect(elsewhere.headers.get("x-content-type-options")).toBe("nosniff");
     expect(w.sent).toEqual([]);
   });
 });
