@@ -361,11 +361,12 @@ async function retire(
     if (already === null) {
       AccountOps.endAccountIn(context, { retiredAt }, now);
       const by = AccountOps.principalOf(access);
-      if (
-        SessionOps.stopEnded(context, enderOf(access), now) &&
-        by !== undefined
-      )
-        StopOps.putRetired(context, by, now);
+      const ender = enderOf(access);
+      // Its open session is retired on its runner, which reclaims its folder after; with none open,
+      // its last session's runner is told to reclaim it.
+      if (!SessionOps.stopEnded(context, ender, now))
+        SessionOps.reclaimFolder(context, ender);
+      else if (by !== undefined) StopOps.putRetired(context, by, now);
       // Its home stops listing it as its maker's. What its session may still save is judged by its
       // seal's chain, not by that list.
       StreamOps.record(
