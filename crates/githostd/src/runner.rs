@@ -1188,6 +1188,10 @@ impl Runner {
             self.token_for(&session)?;
             self.clone_repos(&s, &job.repos)?;
             let l = self.launch(&s, self.telling(&session, self.prompt(job)))?;
+            record(
+                &self.home,
+                json!({ "session": session, "launching": "claude --bg" }),
+            );
             self.claude.start(&l)
         })();
         match r {
@@ -1261,11 +1265,22 @@ impl Runner {
                 r.url.clone(),
                 dest.display().to_string(),
             ];
+            // Each step of a start says so: a start that never ends otherwise leaves no trace but
+            // its session, "starting" (githost.ai, a 300 MB clone).
+            record(
+                &self.home,
+                json!({ "session": s.session, "cloning": r.url }),
+            );
+            let began = Instant::now();
             let (code, _, err) = crate::harness::run("git", &args, None, &env, CLONE_TIMEOUT)
                 .map_err(|e| format!("cloning {}: {e}", r.url))?;
             if code != 0 {
                 return Err(format!("cloning {}: {}", r.url, err.trim()));
             }
+            record(
+                &self.home,
+                json!({ "session": s.session, "cloned": r.url, "secs": began.elapsed().as_secs() }),
+            );
         }
         Ok(())
     }
@@ -1402,7 +1417,7 @@ impl Runner {
 
     fn wake(&self, job: &Job) -> Res<serde_json::Value> {
         let session = job.session.clone().ok_or("a wake job needs a session")?;
-        let Some(s) = self.state.lock().unwrap().sessions.get(&session).cloned() else {
+        let Some(mut s) = self.state.lock().unwrap().sessions.get(&session).cloned() else {
             // Nothing here can resume it; say so once, as ended, rather than failing every wake.
             self.unresumable(
                 &session,
@@ -1440,6 +1455,21 @@ impl Runner {
         self.at_capacity()?;
         self.check_disk()?;
         self.token_for(&session)?;
+        // A copy that never took a turn (a wake with nothing to say makes one) wrote no file, and
+        // Claude Code resumed by its id makes another empty one, which never takes a turn either:
+        // a message waiting for it then wakes it for ever. Go on from the conversation it copied.
+        if let Some(stem) = self
+            .transcript_path(&s)
+            .and_then(|p| p.file_stem().and_then(|x| x.to_str()).map(str::to_string))
+            && stem != s.native.session_id
+        {
+            s.native.id = stem.chars().take(8).collect();
+            s.native.session_id = stem;
+        }
+        // A session from a githostd before transcript_file: its offset is in that file.
+        if s.transcript_file.is_empty() {
+            s.transcript_file = s.native.session_id.clone();
+        }
         let mut told = String::new();
         if s.cut || job.cut.is_some() {
             told = cut_off(job.cut.as_deref());
@@ -1472,6 +1502,7 @@ impl Runner {
                 x.launched_at = Some(now());
                 x.woken = now();
                 x.plugin = plugin;
+                x.transcript_file = s.transcript_file.clone();
             }
         });
         let _ = self.api.state(&session, "running", None);
