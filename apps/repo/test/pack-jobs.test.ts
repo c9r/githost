@@ -186,6 +186,33 @@ async function post(
 }
 
 describe("pack jobs", () => {
+  it("reads what holds a commit as the engine gives it, and refuses one that's short", () => {
+    const id = "a".repeat(40);
+    const value = {
+      commit: id,
+      stored: true,
+      roots: 3,
+      holding: [id],
+      holding_total: 1,
+      broken: [],
+      broken_total: 0,
+      files_total: 2,
+      files_checked: 2,
+      copies_total: 1,
+      copies: [{ id, path: "config/prod.env", root: id }],
+    };
+    const report = { ok: true, kind: "reaches", value };
+    expect(JobsOps.parseResult(report)).toEqual(report);
+    for (const short of [
+      { ...value, stored: undefined },
+      { ...value, holding: [1] },
+      { ...value, copies: [{ id, root: id }] },
+    ])
+      expect(() =>
+        JobsOps.parseResult({ ok: true, kind: "reaches", value: short }),
+      ).toThrow();
+  });
+
   it("marks a repack once, starts it under a job grant, and swaps the report in", async () => {
     const started: JobRequest[] = [];
     const keys = await repository(9101, 9, started);

@@ -27,7 +27,7 @@ use crate::{Cfg, Res, ensure_packs, odb, parse_oids};
 
 /// Roots named in `holding`, and in `broken`: an id is 43 B of JSON, and the report is one queue
 /// message (128 KB).
-const NAMED: usize = 1_000;
+const NAMED: usize = 500;
 /// Files a commit brought in that are looked for elsewhere.
 const FILES: usize = 10_000;
 /// Copies named, each with a path of at most PATH bytes.

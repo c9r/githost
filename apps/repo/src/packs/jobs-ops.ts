@@ -231,8 +231,8 @@ function swap(context: Repo.Context, message: SwapMessage): void {
         for (const x of result.value.extras)
           PacksSql.insertGarbage(sql, x.key, "job refused", now);
       refuse(context, job.jobId, "the repository is being deleted", now);
-    } else if (result.kind === "check")
-      // Read-only: its answer stays on the row (pack_jobs.result) for GET /packs/check/:id.
+    } else if (result.kind === "check" || result.kind === "reaches")
+      // Read-only: its answer stays on the row (pack_jobs.result) for whoever asked.
       PacksSql.endJob(sql, job.jobId, "swapped", null);
     else if (result.kind === "index")
       SearchOps.swapIndex(context, job, result.value, now);
@@ -486,8 +486,54 @@ function parseResult(v: unknown): JobResult {
         },
       };
     }
+    case "reaches": {
+      const ids = (x: unknown, what: string): string[] =>
+        Array.isArray(x)
+          ? x.map((id: unknown) => (typeof id === "string" ? id : bad(what)))
+          : bad(what);
+      if (
+        typeof value.commit !== "string" ||
+        typeof value.stored !== "boolean" ||
+        !count(value.roots) ||
+        !count(value.holding_total) ||
+        !count(value.broken_total) ||
+        !count(value.files_total) ||
+        !count(value.files_checked) ||
+        !count(value.copies_total) ||
+        !Array.isArray(value.copies)
+      )
+        return bad(
+          "what holds a commit names it, whether it's stored, its totals and copies",
+        );
+      return {
+        ok: true,
+        kind: "reaches",
+        value: {
+          commit: value.commit,
+          stored: value.stored,
+          roots: value.roots,
+          holding: ids(value.holding, "holding lists object ids"),
+          holding_total: value.holding_total,
+          broken: ids(value.broken, "broken lists object ids"),
+          broken_total: value.broken_total,
+          files_total: value.files_total,
+          files_checked: value.files_checked,
+          copies_total: value.copies_total,
+          copies: value.copies.map((c: unknown) =>
+            isRecord(c) &&
+            typeof c.id === "string" &&
+            typeof c.path === "string" &&
+            typeof c.root === "string"
+              ? { id: c.id, path: c.path, root: c.root }
+              : bad("a copy names its id, path and root"),
+          ),
+        },
+      };
+    }
     default:
-      return bad("result.kind must be repack, scan, rewrite, index or check");
+      return bad(
+        "result.kind must be repack, scan, rewrite, index, check or reaches",
+      );
   }
 }
 
