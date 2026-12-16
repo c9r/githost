@@ -1069,16 +1069,19 @@ export function renderSpent(b: Budget, now = Date.now()): string {
 /** A lowering this recent is named in the warning as the reason it's near the end. */
 const LOWERED_RECENT_MS = 600_000;
 
-/** Said once as the end nears, while there's still enough left to act on it. */
+/**
+ * Said once as the end nears, while there's still enough left to push. Never "stop" or "end your
+ * turn": agents do as it says, and stopped with a third of their budget left (sh-sysdog's run 3).
+ */
 export function renderLow(b: Budget, left: number, now = Date.now()): string {
   const by =
     b.lowered !== undefined && now - b.lowered.at < LOWERED_RECENT_MS
       ? `${b.lowered.by} lowered your budget to ${asSet(b.budget)}. `
       : "";
   return [
-    `githost budget: ${by}${by === "" ? "about" : "About"} ${down(left)} of your ${asSet(b.budget)} is left, a few more steps.`,
-    "Save your work now: commit and push what you have, finished or not, say where it stands where the next person will look, and end your turn.",
-    "When it's spent, nothing more is sent to the model until someone above you raises it. Your session and files are kept.",
+    `githost budget: ${by}${by === "" ? "about" : "About"} ${down(left)} of your ${asSet(b.budget)} is left, a few more steps at this pace.`,
+    "Keep working: this isn't a reason to stop. Commit and push as you go, so nothing is lost when it runs out, and keep where it stands written where the next person will look.",
+    "When it's spent, nothing more is sent to the model until someone above you raises it. Your session and files are kept, and you go on from where you were.",
   ].join("\n");
 }
 
