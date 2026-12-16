@@ -44,6 +44,7 @@ import { saysOnlyWhoAssumed } from "@githost/lib/assumption";
 import { decisionPageOf, decisionPeople, reposElsewhere } from "../../../../lib/repo/decision";
 import { repoPage } from "../../../../lib/repo/page";
 import { passOn } from "../../../../lib/repo/pass-on";
+import { viewerCan } from "../../../../lib/can";
 import { namedWork } from "@githost/lib/pass-on";
 import { decisionPathsFor } from "@githost/lib/record-page";
 import { BECAUSE_MAX, becauseOf, frontOf, frontValue, withDecided, withFeedback, withFor } from "@githost/lib/front-matter";
@@ -240,7 +241,7 @@ const said = given.because ?? null;
 // Tell someone else: for whoever may pass an answer on, as repo judges it (write access here, or
 // told of it); repo refuses anyone else, so this only spares the rest a form that can't work.
 const me = Astro.locals.me?.name?.toLowerCase();
-const mayTell = me !== undefined && (repo.permissions?.push === true || d.heard.some((h) => h.login.toLowerCase() === me));
+const mayTell = me !== undefined && (viewerCan(repo, "contents:write") || d.heard.some((h) => h.login.toLowerCase() === me));
 // The commit Undo takes the earlier answer from.
 const before = params.get("before") ?? "";
 // Whoever asked, when it isn't the viewer: who hears the answer first.

@@ -1649,6 +1649,26 @@ function notesRepo(request: Request): Response {
   if (request.headers.get("authorization") === null)
     return json({ type: "not-found", message: "Not Found" }, 404);
   const url = new URL(request.url);
+  // Work an answer is passed on to from atlas (Tell someone else): builder-1's pull request #3, and
+  // the comment left on it.
+  const single = /^\/issues\/(\d+)$/.exec(url.pathname)?.[1];
+  if (request.method === "GET" && single !== undefined)
+    return Number(single) === 3
+      ? json({
+          ...issue(3, "Status widget", BUILDER, { isPull: true }),
+          repoId: 10,
+        })
+      : json({ type: "not-found", message: "Not Found" }, 404);
+  if (request.method === "POST" && url.pathname === "/issues/3/comments")
+    return json(
+      {
+        repoId: 10,
+        commentId: 61,
+        body: "",
+        reactions: { total: 0, counts: NO_REACTIONS },
+      },
+      201,
+    );
   const row = {
     repoId: 10,
     ownerId: 101,
@@ -3218,6 +3238,26 @@ export class RepoDomain {
             known: true,
             feedback: null,
           },
+          // launch.md's answer reached whoever asked, builder-1, and nobody else yet.
+          after:
+            path === "decisions/launch.md"
+              ? {
+                  told: [
+                    {
+                      toldId: 1,
+                      accountId: BUILDER,
+                      number: null,
+                      repo: null,
+                      why: null,
+                      byId: null,
+                      reached: true,
+                      at: now - H,
+                      work: null,
+                    },
+                  ],
+                  replies: [],
+                }
+              : null,
           comments: [],
           commentsMore: false,
           commentsTotal: 0,
@@ -3642,6 +3682,22 @@ export class RepoDomain {
         },
         created: true,
       });
+    // An answer passed on (Tell someone else): told, or "already" for #9; a reason is required, as repo's.
+    if (request.method === "POST" && url.pathname === "/answers/tell") {
+      const t = (await request.json()) as {
+        number: number | null;
+        accountId: number | null;
+        why: string;
+      };
+      if (t.why.trim() === "")
+        return json({ type: "validation", message: "why is required" }, 422);
+      return json({
+        how: t.number === 9 ? "already" : "told",
+        accountId: t.accountId ?? BUILDER,
+        number: t.number,
+        open: false,
+      });
+    }
     // An issue opened: 201 as #6.
     if (request.method === "POST" && url.pathname === "/issues")
       return json(issue(6, "opened", ADA), 201);
