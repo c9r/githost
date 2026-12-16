@@ -206,12 +206,16 @@ const GRANTED_HERE =
 
 /**
  * The rank an agent's grant here gives on `r` (it binds the account once): none where it doesn't
- * name the repository; admin with administration: write; write with any write; else read. An
- * unrestricted agent (NULL limits) may do all its organization may: admin. The grant's scopes still
- * decide each act (repo/can.ts); this is only the role they act within.
+ * name the repository; admin with administration: write; write with any write; else read. An agent
+ * with no grant (NULL limits) reads what the organization's members read under its base role, and
+ * nothing more (product-head): whoever left it unset meant its roles to be the limit, never that it
+ * has none. The grant's scopes still decide each act (repo/can.ts); this is only the role they act
+ * within, and its chain caps it.
  */
 const GRANT_RANK =
-  "COALESCE((SELECT CASE WHEN g.limits IS NULL THEN 5" +
+  "COALESCE((SELECT CASE WHEN g.limits IS NULL THEN MIN(1, COALESCE((SELECT " +
+  roleRank("b.role") +
+  " FROM base b WHERE b.id = 1), 0))" +
   " WHEN NOT (json_extract(g.limits, '$.repos') = 'all'" +
   " OR EXISTS (SELECT 1 FROM json_each(g.limits, '$.repos') j WHERE j.value = r.repo_id)) THEN 0" +
   " WHEN json_extract(g.limits, '$.scopes.administration') = 'write' THEN 5" +

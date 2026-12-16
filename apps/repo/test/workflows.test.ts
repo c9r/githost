@@ -1094,7 +1094,11 @@ const HAPPENINGS: readonly (readonly [
       "thread_resolved",
       "thread_unresolved",
     ]),
-    ...each("releases", "release", WEBHOOK_EVENTS.release),
+    // Publishing is `published` and `released` (or `prereleased`); an edit may unpublish.
+    ...each("releases", "release", ["created", "edited", "deleted"]),
+    ["releases.published", "release", { was: { prerelease: false } }],
+    ["releases.published", "release", { was: { prerelease: true } }],
+    ["releases.edited", "release", { unpublished: true }],
     ...each("repo", "repo", ["created", "deleted", "transferred", "edited"]),
     ["repo.edited", "repo", { renamedFrom: "old" }],
     [
