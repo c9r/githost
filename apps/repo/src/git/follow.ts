@@ -132,6 +132,12 @@ export function followAnswer(
           }
           c.enqueue(r.value);
         } catch (e) {
+          // In pack mode before the error, so git's Worker says it on band 3 whatever it does with a
+          // line that breaks.
+          if (!packed) {
+            packed = true;
+            c.enqueue(framing.pack);
+          }
           c.error(e);
         }
       },

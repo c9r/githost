@@ -356,6 +356,39 @@ describe("followAnswer", () => {
     expect(out.slice(head.length)).toEqual(f.pack);
   });
 
+  it("is in pack mode before a build that failed after its count errors, so git hears why on band 3", async () => {
+    const f = await stored(34);
+    const reader = followAnswer(
+      {
+        bucket: env.packs,
+        repo: f.repo,
+        plan: f.plan,
+        sleep: soon,
+        open: async () =>
+          events([
+            { progress: { counted: 9, written: 0 } },
+            { failed: true, reason: "out of disk" },
+          ]),
+      },
+      framing,
+    ).getReader();
+    const got: string[] = [];
+    let error: unknown;
+    try {
+      for (;;) {
+        const r = await reader.read();
+        if (r.done) break;
+        got.push(new TextDecoder().decode(r.value));
+      }
+    } catch (e) {
+      error = e;
+    }
+    expect(got).toEqual(["P:Counting objects: 9\r", "PACK:"]);
+    expect(String(error)).toContain(
+      "the engine couldn't build the pack: out of disk",
+    );
+  });
+
   it("gives the pack line alone when the engine counted nothing it said", async () => {
     const f = await stored(34);
     const out = await read(
