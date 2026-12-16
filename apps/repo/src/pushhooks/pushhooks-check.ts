@@ -5,6 +5,7 @@
 // repo holds them here, and nothing the sandbox answers is trusted further than this file says.
 import {
   isHookEvent,
+  scheduleProblem,
   startProblem,
   type StartPick,
   type Effect,
@@ -85,10 +86,22 @@ function hookProblem(h: unknown): string | null {
         : "start: {assignee: globs} or {reviewer: globs}";
     if (p !== null) return `${h.name}: ${p}`;
   }
+  if (h.event === "schedule") {
+    const s = isObject(h.schedule)
+      ? scheduleProblem(h.schedule.every, h.schedule.at)
+      : 'on("schedule", {every, at?}, …) says when';
+    if (s !== null) return `${h.name}: ${s}`;
+  } else if (h.schedule !== undefined)
+    return `${h.name}: only a schedule hook has every and at`;
   const r =
     globs(h.ref, REF_GLOB_CHARS, `${h.name}: ref`) ??
     globs(h.paths, 1024, `${h.name}: paths`);
   if (r !== null) return r;
+  // Absent from a leaf deployed before push hooks could hear other work: false.
+  if (h.work !== undefined && typeof h.work !== "boolean")
+    return `${h.name}: work is true or false`;
+  if (h.work === true && h.event !== "push")
+    return `${h.name}: only a push hook hears the other work on its paths (work: true)`;
   for (const k of ["content", "partial", "catches"] as const)
     if (typeof h[k] !== "boolean") return `${h.name}: ${k} is true or false`;
   return null;
@@ -124,9 +137,13 @@ export function checkRegistered(
       paths: x.paths === null ? null : [...x.paths],
       content: x.content,
       partial: x.partial,
+      work: x.work === true,
       catches: x.catches,
       from: x.from === "anyone" ? "anyone" : null,
       ...(x.start === undefined ? {} : { start: startCopy(x.start) }),
+      ...(x.schedule === undefined
+        ? {}
+        : { schedule: { every: x.schedule.every, at: x.schedule.at } }),
     });
   }
   const total = out.reduce(

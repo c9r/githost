@@ -1,5 +1,6 @@
 // The notify aspect's actor messages: notify/team-page, the next page of the teams an event mentions
-// (notify-teams.ts). One Tenant call a page, so telling a team of any size never grows a request.
+// (notify-teams.ts), one Tenant call a page, so telling a team of any size never grows a request; and
+// notify/participant-page, the next page of an item's earlier commenters, read from DO SQL.
 import type * as Queue from "@githost/lib/queue";
 import * as EventsSql from "../events/events-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
@@ -12,7 +13,29 @@ const RETRY_MS = 5_000;
 const RETRY_CAP_MS = 3_600_000;
 const MAX_TRIES = 20;
 
-type NotifyMessage = NotifyRecord.TeamPageMessage;
+type NotifyMessage =
+  | NotifyRecord.TeamPageMessage
+  | NotifyRecord.ParticipantPageMessage;
+
+/** notify/participant-page: tell one page of an event's earlier commenters, and queue the next. */
+function receiveParticipantPage(
+  context: Repo.Context,
+  message: NotifyRecord.ParticipantPageMessage,
+): void {
+  const { sql } = context;
+  context.storage.transactionSync(() => {
+    const [event] = EventsSql.selectAfter(sql, message.seq - 1, 1);
+    if (event === undefined || event.seq !== message.seq) return;
+    const repo = RepoSql.select(sql);
+    if (repo === undefined) return;
+    NotifyRecord.recordParticipantPage(
+      { sql, entity: repo },
+      event,
+      ReplicationOps.inboxOutbox(context, repo, Date.now()),
+      message.after,
+    );
+  });
+}
 
 /**
  * notify/team-page: tell one page of the teams, then queue the next, in one transaction. A failed
@@ -70,11 +93,17 @@ async function receiveTeamPage(
   });
 }
 
-function receiveNotifyMessage(
+async function receiveNotifyMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
   message: NotifyMessage,
 ): Promise<void> {
-  return receiveTeamPage(access.context, message);
+  switch (message.type) {
+    case "notify/team-page":
+      return receiveTeamPage(access.context, message);
+    case "notify/participant-page":
+      receiveParticipantPage(access.context, message);
+      return;
+  }
 }
 
 const notifyPolicies: Queue.Policies<NotifyMessage> = {
@@ -82,6 +111,11 @@ const notifyPolicies: Queue.Policies<NotifyMessage> = {
     kind: "must-not-be-lost",
     why: "A page of a mentioned team's members, queued so a team's size never grows the write that names it. Lost, everyone past the pages told so far never hears. It retries itself, later each time.",
     cost: 1,
+  },
+  "notify/participant-page": {
+    kind: "must-not-be-lost",
+    why: "A page of an item's earlier commenters, queued so a thread's length never grows the write that tells them. Lost, everyone past the pages told so far never hears. It reads DO SQL only and calls nothing, so it has nothing to retry.",
+    cost: 0,
   },
 };
 
