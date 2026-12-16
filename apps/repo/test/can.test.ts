@@ -842,11 +842,25 @@ describe("can: branch protection", () => {
         tell,
       }),
     ).toEqual({ ok: true, role: "admin", bypass: "refs/heads/main" });
+    // A rule without a pull request requirement: an admin's force push past it is named too
+    // (rev-authority).
+    expect(
+      await decide({
+        claims: person(PERSON),
+        action: "contents:write",
+        params: force,
+        reach: admin,
+        patterns: ["main"],
+        rules: [{ ...loose, reviews: null }],
+        tell,
+      }),
+    ).toEqual({ ok: true, role: "admin", bypass: "refs/heads/main" });
     // Written to the audit log with the move (audit-bypass.ts).
     expect(skipped).toEqual([
       ["pull_request"],
       ["pull_request"],
       ["pull_request", "non_fast_forward"],
+      ["non_fast_forward"],
     ]);
   });
 
