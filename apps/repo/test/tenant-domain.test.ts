@@ -7689,6 +7689,7 @@ describe("roles given on agents: write", () => {
     refs: null,
     paths: null,
     expiresAt: null,
+    makesRepos: false,
   };
 
   /** The person's token that manages org's agents, changed as the test needs. */

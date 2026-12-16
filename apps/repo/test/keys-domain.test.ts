@@ -44,6 +44,7 @@ const NO_GRANT: Reach.AgentGrant = {
   refs: null,
   paths: null,
   expiresAt: null,
+  makesRepos: false,
 };
 const grantOn = (
   repos: readonly number[] | "all",

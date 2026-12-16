@@ -1,5 +1,5 @@
 // A fine-grained token's limits and an agent's grant as REST bodies give them, in one shape:
-// {permissions, repositories, refs?, paths?, expires_at?}, and an agent's budget_usd. Repositories are named; auth takes ids,
+// {permissions, repositories, refs?, paths?, expires_at?}, and an agent's budget_usd and make_repositories. Repositories are named; auth takes ids,
 // so each is read as the caller reads it (repo's readable, one call): one it can't see is refused as
 // one that isn't there. auth checks the rest. Shared by api (POST /user/agents, the tokens) and mcp
 // (start_agent), which each pass `readable`, repo's read on their own claim.
@@ -138,12 +138,15 @@ const GRANT_FIELDS: readonly string[] = [
   "paths",
   "expires_at",
   "budget_usd",
+  "make_repositories",
 ];
 
 /** An agent's grant as a body gives it: a token's limits, and what it may spend. */
 interface GrantBody extends LimitsBody {
   /** Micro-dollars (auth's unit); null: no budget of its own. */
   readonly budget: number | null;
+  /** `make_repositories`: it may make repositories, and reaches those it makes. Default: false. */
+  readonly makesRepos: boolean;
 }
 
 /** `budget_usd`: US dollars, more than 0, in micro-dollars; null when left out. */
@@ -171,7 +174,14 @@ function parseGrant(v: unknown, now: number): GrantBody | null {
   requireKnown(b, GRANT_FIELDS, "grant.");
   if (b["repositories"] === undefined)
     throw fail(422, 'grant.repositories is required: "all" or a list');
-  return { ...parseLimits(b, now), budget: budgetOf(b["budget_usd"]) };
+  const make = b["make_repositories"] ?? false;
+  if (typeof make !== "boolean")
+    throw fail(422, "grant.make_repositories is true or false");
+  return {
+    ...parseLimits(b, now),
+    budget: budgetOf(b["budget_usd"]),
+    makesRepos: make,
+  };
 }
 
 /**
@@ -198,6 +208,7 @@ async function withGrant<T>(
         refs: body.refs,
         paths: body.paths,
         expiresAt: body.expiresAt ?? null,
+        makesRepos: body.makesRepos,
       },
       budget: body.budget,
     });
@@ -206,13 +217,12 @@ async function withGrant<T>(
     throw new HttpError({
       status: error.status,
       type: error.type,
-      message: error.message.replace(
-        /\brepos: (\d+)\b/g,
-        (said, id: string) => {
+      message: error.message
+        .replace(/\brepos: (\d+)\b/g, (said, id: string) => {
           const name = names[ids.indexOf(Number(id))];
           return name === undefined ? said : "repositories: " + name;
-        },
-      ),
+        })
+        .replace(/\bmakesRepos: true\b/g, "make_repositories: true"),
     });
   }
 }

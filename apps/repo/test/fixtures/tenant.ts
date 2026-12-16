@@ -57,6 +57,7 @@ const AGENT_GRANT: Reach.AgentGrant = {
   refs: ["refs/heads/agent/*"],
   paths: null,
   expiresAt: null,
+  makesRepos: false,
 };
 
 const TENANT_FIXTURES = {

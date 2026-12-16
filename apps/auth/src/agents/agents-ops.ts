@@ -135,6 +135,7 @@ function withinGrant(
       own.expiresAt === null || above.expiresAt === null
         ? (own.expiresAt ?? above.expiresAt)
         : Math.min(own.expiresAt, above.expiresAt),
+    makesRepos: own.makesRepos && above.makesRepos,
   };
 }
 
@@ -549,6 +550,7 @@ const NO_GRANT: Agents.Grant = {
   refs: null,
   paths: null,
   expiresAt: null,
+  makesRepos: false,
 };
 
 /**

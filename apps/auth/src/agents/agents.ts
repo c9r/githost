@@ -40,6 +40,11 @@ interface AgentsGrant {
   readonly paths: readonly string[] | null;
   /** When the grant ends; verify refuses an agent whose grant has (401 `grant-expired`). */
   readonly expiresAt: number | null;
+  /**
+   * May it make repositories under its owner, where its chain may, and reach each it makes besides
+   * `repos` (the home records them). Left out of a body: false.
+   */
+  readonly makesRepos: boolean;
 }
 
 /**
@@ -126,6 +131,7 @@ const EMPTY_GRANT: AgentsGrant = {
   refs: null,
   paths: null,
   expiresAt: null,
+  makesRepos: false,
 };
 
 /** Whether `grant` is EMPTY_GRANT's: no access, as a restore leaves it until it's set once. */
@@ -424,6 +430,7 @@ function readGrant(value: unknown): AgentsGrant | string {
   const refs: unknown = Reflect.get(value, "refs");
   const paths: unknown = Reflect.get(value, "paths");
   const expiresAt: unknown = Reflect.get(value, "expiresAt");
+  const makesRepos: unknown = Reflect.get(value, "makesRepos") ?? false;
   const levels = readScopes(scopes, "grant.scopes", GRANT_NAMES);
   if (typeof levels === "string") return levels;
   if (levels["agents"] === "read")
@@ -454,12 +461,15 @@ function readGrant(value: unknown): AgentsGrant | string {
     (typeof expiresAt !== "number" || !Number.isSafeInteger(expiresAt))
   )
     return "grant.expiresAt: null or a time in ms";
+  if (typeof makesRepos !== "boolean")
+    return "grant.makesRepos: true or false, or left out";
   return {
     scopes: levels,
     repos: repositories,
     refs: refList,
     paths: pathList,
     expiresAt,
+    makesRepos,
   };
 }
 

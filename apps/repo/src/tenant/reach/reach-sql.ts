@@ -25,6 +25,7 @@ import migration0014 from "../../../migrations/reach/0014-agent-stops.sql";
 import migration0015 from "../../../migrations/reach/0015-agent-keys.sql";
 import migration0016 from "../../../migrations/reach/0016-audit.sql";
 import migration0017 from "../../../migrations/reach/0017-agent-resumed.sql";
+import migration0018 from "../../../migrations/reach/0018-made-repos.sql";
 import { isAgentId } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
@@ -58,6 +59,7 @@ const reachMigrations: readonly Migration[] = [
   // After the audit log's own (tenant-domain.ts MIGRATIONS): its triggers write there.
   { aspect: "reach", version: 16, name: "audit", sql: migration0016 },
   { aspect: "reach", version: 17, name: "agent-resumed", sql: migration0017 },
+  { aspect: "reach", version: 18, name: "made-repos", sql: migration0018 },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -1889,6 +1891,48 @@ function insertAgentKeys(
 }
 
 /** The agent is gone for good, so it's never given a key again: nobody is above it on its account. */
+/**
+ * `repoId` was made by `agentIds` (the maker and its chain's agents homed here): recorded for each,
+ * and added to the list of each whose grant makes repositories and names its repositories. Two
+ * statements however long the chain.
+ */
+function insertMadeRepo(
+  sql: SqlStorage,
+  agentIds: readonly number[],
+  repoId: number,
+): void {
+  const ids = JSON.stringify(agentIds);
+  sql
+    .exec(
+      "INSERT OR IGNORE INTO agent_made_repos (agent_id, repo_id) SELECT value, ? FROM json_each(?) RETURNING agent_id",
+      repoId,
+      ids,
+    )
+    .toArray();
+  sql
+    .exec(
+      "UPDATE agent_grants SET limits = json_set(limits, '$.repos[#]', ?) " +
+        "WHERE account_id IN (SELECT value FROM json_each(?)) AND json_extract(limits, '$.makesRepos') = 1 " +
+        "AND json_type(limits, '$.repos') = 'array' " +
+        "AND NOT EXISTS (SELECT 1 FROM json_each(limits, '$.repos') r WHERE r.value = ?) RETURNING account_id",
+      repoId,
+      ids,
+      repoId,
+    )
+    .toArray();
+}
+
+/** The repositories here `agentId` made, or an agent it started did. */
+function selectMadeRepos(sql: SqlStorage, agentId: number): number[] {
+  return sql
+    .exec<{ repoId: number }>(
+      "SELECT repo_id AS repoId FROM agent_made_repos WHERE agent_id = ? ORDER BY repo_id",
+      agentId,
+    )
+    .toArray()
+    .map((r) => r.repoId);
+}
+
 function deleteAgentKeys(sql: SqlStorage, agentId: number): void {
   sql
     .exec(
@@ -1956,6 +2000,8 @@ export type {
   TeamRow,
 };
 export {
+  insertMadeRepo,
+  selectMadeRepos,
   limitsInForce,
   listAccess,
   reachMigrations as migrations,

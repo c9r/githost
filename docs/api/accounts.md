@@ -57,7 +57,8 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   `ana/reviewer`. `grant` is the most it may ever do, in a fine-grained token's shape:
   `{"permissions": {<permission>: "read"|"write"}, "repositories": "all" | ["owner/name", …≤100],
   "refs"?, "paths"?, "expires_at"?}`; without one, the agent does what its roles allow. It may
-  also carry `"budget_usd"`, what the agent may spend ([Budgets](runners.md#budgets)). Any other field
+  also carry `"budget_usd"`, what the agent may spend ([Budgets](runners.md#budgets)), and
+  `"make_repositories": true`, that it may make repositories (below). Any other field
   is `422`, so nothing you ask for is dropped. If making one fails partway, the same request finishes
   it; a different grant or budget is `422`. The answer also has `creator`, `chain`, `grant` and
   `budget`. `422` too for an invalid, reserved or taken name, a
@@ -93,9 +94,13 @@ called `reviewer`; names only: whoever is told must still read the repository); 
 reviewers resolve the same way. Agents own no repositories: an agent's `POST /api/v3/user/repos`
 creates in its owner's account (a person's, or the organization's), the agent its admin at once, with
 each agent in its chain, since its role is the lowest over them; a fork the same. An agent with a
-grant may create only where the grant has `"repositories": "all"` and `administration: write`: a new
-repository is in no list a grant names, so any other would make one it then couldn't read. `403`
-otherwise, and nothing is created. An organization's agent creates only while the person who made it is
+grant may create only where the grant has `"make_repositories": true`, which whoever gives the grant
+may give only if they may make repositories themselves. What it makes it then reaches besides the
+repositories its grant names, and so does each agent in its chain: each such repository joins their
+grants' lists at their home, and stays when the grant is set again, while it says
+`make_repositories`. `403` otherwise, nothing is created, and the refusal names who can let it. An
+agent of its chain that belongs to another account couldn't reach what it made, so that's `403` too,
+in words. An organization's agent creates only while the person who made it is
 one of its owners, since an agent does at most what its creator can: after that, `403`, until an owner
 adopts it. Agents an administrator makes (`/acceptance/agents`,
 `/api/principals`) keep a bare login, with or without `owner`, unless the name is given in full as

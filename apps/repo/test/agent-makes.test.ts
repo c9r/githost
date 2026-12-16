@@ -19,6 +19,8 @@ const AGENT = 2 ** 40 + 4401;
 const CHILD = 2 ** 40 + 4402;
 const ORG_AGENT = 2 ** 40 + 4403;
 const NARROW = 2 ** 40 + 4404;
+const LISTED = 2 ** 40 + 4405;
+const LISTED_CHILD = 2 ** 40 + 4406;
 
 const WHOLE: Reach.AgentGrant = {
   scopes: { contents: "write", administration: "write" },
@@ -26,6 +28,7 @@ const WHOLE: Reach.AgentGrant = {
   refs: null,
   paths: null,
   expiresAt: null,
+  makesRepos: true,
 };
 
 function agent(
@@ -175,7 +178,12 @@ async function make(
   who: Principal,
   path: "/repos" | "/forks",
   body: unknown,
-): Promise<{ status: number; type: unknown; repoId: number }> {
+): Promise<{
+  status: number;
+  type: unknown;
+  message: unknown;
+  repoId: number;
+}> {
   const claim = await testSeal({
     iss: "api",
     key: TEST_KEYS.apiPrivate,
@@ -196,6 +204,7 @@ async function make(
   return {
     status: res.status,
     type: Reflect.get(answer, "type"),
+    message: Reflect.get(answer, "message"),
     repoId: Number(Reflect.get(answer, "repoId")),
   };
 }
@@ -224,6 +233,21 @@ describe("an agent that makes a repository", () => {
       tenantId: ORG,
       kind: "Organization",
       firstOwner: PERSON,
+    });
+    await fromAuth(PERSON, "/replication/deliver", "replication", {
+      stream: { kind: "account", id: PERSON },
+      events: [
+        {
+          type: "account/created",
+          seq: 1,
+          at: 0,
+          accountId: PERSON,
+          login: "maker",
+          kind: "User",
+          ownerId: null,
+          name: "",
+        },
+      ],
     });
     await fromAuth(ORG, "/replication/deliver", "replication", {
       stream: { kind: "account", id: ORG },
@@ -342,9 +366,8 @@ describe("an agent that makes a repository", () => {
         visibility: "private",
       });
     const grants: [Reach.AgentGrant, number, string][] = [
-      // Repositories by name: the new one is in no list.
-      [{ ...WHOLE, repos: [7] }, 403, "forbidden"],
-      [{ ...WHOLE, scopes: { contents: "write" } }, 403, "forbidden"],
+      // Every repository and administration: write, but not told it may make them.
+      [{ ...WHOLE, makesRepos: false }, 403, "forbidden"],
       [{ ...WHOLE, expiresAt: 1 }, 401, "grant-expired"],
     ];
     await addAgent(NARROW, PERSON, WHOLE);
@@ -365,6 +388,24 @@ describe("an agent that makes a repository", () => {
       });
       expect(await create(1 + i)).toMatchObject({ status, type });
     }
+    // Told in words who to ask: its person, who started it.
+    await fromAuth(PERSON, "/replication/deliver", "replication", {
+      stream: { kind: "account", id: NARROW },
+      events: [
+        {
+          type: "account/grant",
+          seq: 3 + grants.length,
+          at: 0,
+          accountId: NARROW,
+          version: 1 + grants.length,
+          grant: { ...WHOLE, makesRepos: false },
+          stopped: null,
+        },
+      ],
+    });
+    expect((await create(1 + grants.length)).message).toBe(
+      "This agent may not make repositories. Ask maker to let it make repositories (its grant's makesRepos)",
+    );
     // A seal from before the grant changed.
     expect(await create(0)).toMatchObject({ status: 401, type: "grant-stale" });
     // Nothing holds the name: its owner takes it.
@@ -374,5 +415,60 @@ describe("an agent that makes a repository", () => {
       visibility: "private",
     });
     expect(theirs.status).toBe(201);
+  });
+
+  it("named repositories, it reaches what it makes, and so does the agent that started it", async () => {
+    const LIST: Reach.AgentGrant = {
+      scopes: { contents: "write" },
+      repos: [7],
+      refs: null,
+      paths: null,
+      expiresAt: null,
+      makesRepos: true,
+    };
+    await addAgent(LISTED, PERSON, LIST);
+    await addAgent(LISTED_CHILD, PERSON, LIST);
+    const listed = agent(LISTED, PERSON, [PERSON]);
+    const child = agent(LISTED_CHILD, PERSON, [LISTED, PERSON]);
+    const own = await make(listed, "/repos", {
+      owner: { id: PERSON },
+      name: "listed-own",
+      visibility: "private",
+    });
+    expect(own.status).toBe(201);
+    expect(await roleOn(own.repoId, listed)).toBe("admin");
+    const made = await make(child, "/repos", {
+      owner: { id: PERSON },
+      name: "listed-child",
+      visibility: "private",
+    });
+    expect(made.status).toBe(201);
+    expect(await roleOn(made.repoId, child)).toBe("admin");
+    expect(await roleOn(made.repoId, listed)).toBe("admin");
+    // auth sends the grant again, naming only what it gave: what they made stays theirs.
+    const resend = (seq: number, version: number, grant: Reach.AgentGrant) =>
+      fromAuth(PERSON, "/replication/deliver", "replication", {
+        stream: { kind: "account", id: LISTED },
+        events: [
+          {
+            type: "account/grant",
+            seq,
+            at: 0,
+            accountId: LISTED,
+            version,
+            grant,
+            stopped: null,
+          },
+        ],
+      });
+    await resend(3, 0, LIST);
+    expect(await roleOn(own.repoId, listed)).toBe("admin");
+    expect(await roleOn(made.repoId, listed)).toBe("admin");
+    // Told it may no longer make them (a narrowing: auth bumps the version), it reaches only what
+    // it was given, on a seal of the new version.
+    await resend(4, 1, { ...LIST, makesRepos: false });
+    expect(await roleOn(own.repoId, agent(LISTED, PERSON, [PERSON], 1))).toBe(
+      404,
+    );
   });
 });

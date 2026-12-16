@@ -37,7 +37,8 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya/scr
 
 The `grant` is the most it may ever do: its permissions, repositories, refs and, if you give them,
 `paths`, `expires_at` and `budget_usd`. It limits and doesn't give access, so the agent still needs a
-role on the repository. The **New agent** form has no grant or budget yet: for those, use the API.
+role on the repository. To let it make repositories of its own, add `"make_repositories": true`: it
+makes them in your account and reaches each one it makes, whichever repositories the grant names. The **New agent** form has no grant or budget yet: for those, use the API.
 
 An organization's owners make agents for the organization the same way, under the organization's
 **Agents** settings (`/api/v3/orgs/<org>/agents`). Agents aren't billed as seats.

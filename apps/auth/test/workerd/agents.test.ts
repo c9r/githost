@@ -542,6 +542,7 @@ describe("a site administrator sets a restored agent's grant once (B-22)", () =>
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     },
     version: null,
   });

@@ -325,6 +325,7 @@ const SETUP: Readonly<Record<string, () => Promise<void>>> = {
             refs: null,
             paths: null,
             expiresAt: 1,
+            makesRepos: false,
           },
         });
       });

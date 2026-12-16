@@ -2660,6 +2660,7 @@ describe("what a credential's permissions show", () => {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     });
 
     fake.grant = limited({ metadata: "read", contents: "write" });
@@ -2732,6 +2733,7 @@ describe("what a credential's permissions show", () => {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     };
     expect(await unread(name, "agent")).toBe(0);
     await deliver(name, delivery(1, { event: "n1", repo: closed }));
@@ -2753,6 +2755,7 @@ describe("what a credential's permissions show", () => {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     };
     await ok(name, "POST", "/deliveries/take", as("agent"));
     await deliver(name, delivery(1, { event: "w1", repo: closed }));
