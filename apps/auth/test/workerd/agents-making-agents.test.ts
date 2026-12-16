@@ -1461,7 +1461,10 @@ describe("handing an agent on", () => {
     expect((await treeOf(worker.id))?.creatorId).toBe(lead.id);
     const entriesOf = (id: number) =>
       within(id, (c) => AuditSql.selectAfter(c.sql, 0, 10).map((r) => r.entry));
-    const entries = await entriesOf(worker.id);
+    // Its moves', past its token's from when it was made.
+    const entries = (await entriesOf(worker.id)).filter(
+      (e) => e.what === "creator",
+    );
     const on = { kind: "agent", id: worker.id };
     const who = { kind: "account", id: worker.id };
     // Ids only.
@@ -1531,12 +1534,14 @@ describe("handing an agent on", () => {
       return Array.isArray(list) ? (list as readonly unknown[]) : [];
     });
     expect(
-      sent.map((c) => {
-        const text = field(c, "entry");
-        return typeof text === "string"
-          ? field(JSON.parse(text), "what")
-          : null;
-      }),
+      sent
+        .map((c) => {
+          const text = field(c, "entry");
+          return typeof text === "string"
+            ? field(JSON.parse(text), "what")
+            : null;
+        })
+        .filter((what) => typeof what === "string" && MOVES.includes(what)),
     ).toEqual(["creator", "funds", "creator", "funds"]);
     expect(await within(worker.id, (c) => AuditSql.drained(c.sql))).toBe(true);
   });
@@ -1671,10 +1676,12 @@ describe("handing an agent on", () => {
       { kind: "allot", amount: 1_000_000, other: worker.id },
       { kind: "release", amount: 1_000_000, other: second.id },
     ]);
-    // Nothing moved, so its audit log has no move in it.
+    // Nothing moved, so its audit log has no move in it (its token's, from when it was made, only).
     expect(
-      await within(worker.id, (c) => AuditSql.selectAfter(c.sql, 0, 10)),
-    ).toEqual([]);
+      await within(worker.id, (c) =>
+        AuditSql.selectAfter(c.sql, 0, 10).map((r) => r.entry.what),
+      ),
+    ).toEqual(["token"]);
   });
 
   it("keeps an agent's reports when its session sleeps or ends on its own; a stop passes them up", async () => {
