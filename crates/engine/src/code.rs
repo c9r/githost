@@ -184,16 +184,20 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
 const READS_AT_COMMIT: [&str; 11] = ["tree", "blob", "contents", "highlight", "readme", "blame", "archive", "tree-commits", "history", "log", "commit"];
 
 /// A read at a commit the caller named by an id that's some other object here (a ref given as a
-/// blob's or a tree's id) is answered 404, as a commit not here, never as the repository's fault
-/// (500). One header lookup; None when the read goes on.
+/// blob's, a tree's or a tag's id) is answered 404, as an id not here, never as the repository's
+/// fault (500). None of these reads peels a tag (find_commit doesn't), so a tag's id failed them
+/// already; `workflows`, which peels, isn't one of them. One header lookup; None when the read
+/// goes on.
 fn at_another_kind(g: &gix::Repository, action: &str, o: &Value) -> Option<Out> {
     if !READS_AT_COMMIT.contains(&action) {
         return None;
     }
     let id = ObjectId::from_hex(o.get("commit")?.as_str()?.as_bytes()).ok()?;
     let kind = g.find_header(id).ok()?.kind();
+    // In the words of an id not here (Repo's code-missing.ts absent): naming the kind would say an
+    // object with that id is stored, which a read by id must never tell (readable.rs).
     (kind != gix::object::Kind::Commit).then(|| {
-        Out::Json(404, json!({"error": format!("no commit {id} in this repository: that id names a {kind}")}))
+        Out::Json(404, json!({"error": format!("no object {id} in this repository: it was never pushed here, or it's gone")}))
     })
 }
 
@@ -1859,9 +1863,11 @@ mod tests {
         let tree = g.find_commit(c).unwrap().tree_id().unwrap().detach();
         let blob = g.find_tree(tree).unwrap().lookup_entry_by_path("a.txt").unwrap().unwrap().object_id();
         let at = |action: &str, id: ObjectId| at_another_kind(&g, action, &json!({"commit": id.to_string(), "path": "a.txt"}));
+        let not_here = |id: ObjectId| format!("no object {id} in this repository: it was never pushed here, or it's gone");
         for id in [blob, tree] {
             for action in READS_AT_COMMIT {
-                assert!(matches!(at(action, id), Some(Out::Json(404, _))), "{action} at {id}");
+                let Some(Out::Json(404, v)) = at(action, id) else { panic!("{action} at {id}") };
+                assert_eq!(v["error"], not_here(id), "the words of an id not here, never its kind");
             }
         }
         // A commit's id reads on; one not here is left to the read's own answer; other actions aren't asked.
