@@ -846,6 +846,7 @@ describe("a repository's events", () => {
     expect(r.body).toMatchObject([
       { type: "PushEvent", public: false },
       { type: "CreateEvent", public: false },
+      { type: "PushEvent", public: false },
       { type: "PullRequestEvent", public: false },
     ]);
   });
