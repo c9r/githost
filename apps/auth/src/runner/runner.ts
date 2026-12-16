@@ -4,14 +4,19 @@
 // that runs in one (program projects/runner/notebooks/hosted.md): nobody registers it, and it speaks
 // the same protocol, signed for by the engine Worker.
 
+import * as Caps from "../caps/caps.ts";
+
 /** What a runner is: a computer someone registered, or the container githost runs an agent in. */
 const RUNNER_KINDS = ["local", "container"] as const;
 type RunnerKind = (typeof RUNNER_KINDS)[number];
 
 /** A runner's name, at most, in characters. */
 const MAX_RUNNER_NAME = 100;
-/** Most runners one account registers. */
-const MAX_RUNNERS = 100;
+/**
+ * Most runners any account can register, at the highest an administrator raises its cap to (its own
+ * is CapsOps.capOf "runners"): what the lists hold.
+ */
+const MAX_RUNNERS = Caps.CEILINGS.runners;
 /** Most sessions a runner runs at once. */
 const MAX_CAPACITY = 64;
 /** A runner's capacity when its owner doesn't say. */

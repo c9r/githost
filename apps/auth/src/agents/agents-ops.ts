@@ -40,6 +40,7 @@ import * as StreamOps from "../stream/stream-ops.ts";
 import * as TreeOps from "../tree/tree-ops.ts";
 import * as TreeSql from "../tree/tree-sql.ts";
 import * as AgentsClient from "./agents-client.ts";
+import * as CapsOps from "../caps/caps-ops.ts";
 import * as AgentsSql from "./agents-sql.ts";
 import * as Agents from "./agents.ts";
 
@@ -1284,15 +1285,18 @@ async function makeOwned(
     });
   const inserted = held === undefined;
   if (held === undefined) {
-    if (AgentsSql.selectLiveCount(context.sql) >= Agents.MAX_AGENTS)
+    const most = CapsOps.capOf(context, "agents");
+    if (AgentsSql.selectLiveCount(context.sql) >= most)
       throw new HttpError({
         status: 422,
         type: "too_many_agents",
         message:
           owner.login +
           " has " +
-          String(Agents.MAX_AGENTS) +
-          " agents, as many as one owner may: retire one first",
+          String(most) +
+          " agents, as many as one owner may on this githost: retire one first, or ask a site " +
+          "administrator to raise the limit for " +
+          owner.login,
       });
     if (AgentsSql.retiredNameHeld(context.sql, body.name))
       throw new HttpError({

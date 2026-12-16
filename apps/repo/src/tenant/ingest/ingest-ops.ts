@@ -232,6 +232,15 @@ function parseEvent(v: unknown): StreamEvent | null {
         ? { ...base, type: v.type, accountId: v.accountId, limits }
         : null;
     }
+    case "account/caps":
+      return isInt(v.accountId) && isInt(v.repositories) && v.repositories > 0
+        ? {
+            ...base,
+            type: v.type,
+            accountId: v.accountId,
+            repositories: v.repositories,
+          }
+        : null;
     case "account/chain": {
       const ids = Array.isArray(v.chain) ? v.chain.filter(isInt) : [];
       return isInt(v.accountId)
@@ -449,6 +458,7 @@ function applyEvent(
     case "account/profile":
     case "account/deleted":
     case "account/plan":
+    case "account/caps":
     case "account/revoked":
     case "account/retired":
     case "account/grant":
@@ -498,6 +508,11 @@ function applyEvent(
       // The payer's limits: only this Tenant's own account pays here.
       if (e.accountId !== context.entity.tenantId) return false;
       UsageOps.setLimits(sql, e.limits);
+      return true;
+    case "account/caps":
+      // Only this Tenant's own account owns its repositories here.
+      if (e.accountId !== context.entity.tenantId) return false;
+      UsageOps.setRepositoryCap(sql, e.repositories);
       return true;
     case "account/revoked":
       // Applied as a no-op until a listing shows it (plat-retire: never refused).

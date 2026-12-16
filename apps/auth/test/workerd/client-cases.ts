@@ -6,6 +6,7 @@ import type { AnyFixture, Sent } from "./client-replay.ts";
 import { ACCOUNT_FIXTURES as AccountF } from "../fixtures/account.ts";
 import { CREDENTIAL_FIXTURES as CredentialF } from "../fixtures/credential.ts";
 import { RATELIMIT_FIXTURES as RatelimitF } from "../fixtures/ratelimit.ts";
+import { CAPS_FIXTURES as CapsF } from "../fixtures/caps.ts";
 import { SERVICE_FIXTURES as ServiceF } from "../fixtures/service.ts";
 import { AGENTS_FIXTURES as AgentsF } from "../fixtures/agents.ts";
 import { RUNNER_FIXTURES as RunnerF } from "../fixtures/runner.ts";
@@ -421,6 +422,32 @@ const RATELIMIT_CASES: Readonly<Record<keyof typeof RatelimitF, Case>> = {
     f: RatelimitF.anOwnerCanTSetTheSecondaryLimit,
     call: (sent) =>
       CALLS["PUT /rate"](RatelimitF.anOwnerCanTSetTheSecondaryLimit, sent),
+  },
+  anAdministratorReadsAPersonSCaps: {
+    f: CapsF.anAdministratorReadsAPersonSCaps,
+    call: (sent) =>
+      CALLS["GET /caps"](CapsF.anAdministratorReadsAPersonSCaps, sent),
+  },
+  aPersonReadsTheirOwnCaps: {
+    f: CapsF.aPersonReadsTheirOwnCaps,
+    call: (sent) => CALLS["GET /caps"](CapsF.aPersonReadsTheirOwnCaps, sent),
+  },
+  aStrangerCanTReadThem: {
+    f: CapsF.aStrangerCanTReadThem,
+    call: (sent) => CALLS["GET /caps"](CapsF.aStrangerCanTReadThem, sent),
+  },
+  anAdministratorSTokenCanTRaiseOne: {
+    f: CapsF.anAdministratorSTokenCanTRaiseOne,
+    call: (sent) =>
+      CALLS["PUT /caps"](CapsF.anAdministratorSTokenCanTRaiseOne, sent),
+  },
+  aPersonCanTRaiseTheirOwn: {
+    f: CapsF.aPersonCanTRaiseTheirOwn,
+    call: (sent) => CALLS["PUT /caps"](CapsF.aPersonCanTRaiseTheirOwn, sent),
+  },
+  anAgentHasNoCapsOfItsOwn: {
+    f: CapsF.anAgentHasNoCapsOfItsOwn,
+    call: (sent) => CALLS["PUT /caps"](CapsF.anAgentHasNoCapsOfItsOwn, sent),
   },
   aFrontResolvesOwnerNameAtTheOwner: {
     f: RatelimitF.aFrontResolvesOwnerNameAtTheOwner,

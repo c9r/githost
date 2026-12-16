@@ -21,6 +21,8 @@
     "./credential-client": "./src/credential/credential-client.ts",
     "./connector-client": "./src/connector/connector-client.ts",
     "./ratelimit-client": "./src/ratelimit/ratelimit-client.ts",
+    "./caps": "./src/caps/caps.ts",
+    "./caps-client": "./src/caps/caps-client.ts",
     "./agents-client": "./src/agents/agents-client.ts",
     "./runner-client": "./src/runner/runner-client.ts",
     "./session-client": "./src/session/session-client.ts",

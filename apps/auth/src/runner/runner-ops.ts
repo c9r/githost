@@ -26,6 +26,7 @@ import * as AccountOps from "../account/account-ops.ts";
 import * as AccountSql from "../account/account-sql.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
+import * as CapsOps from "../caps/caps-ops.ts";
 import * as Credential from "../credential/credential.ts";
 import * as CredentialClient from "../credential/credential-client.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
@@ -201,14 +202,15 @@ async function recordTokenRunner(
   );
 }
 
-const tooManyRunners = (): HttpError =>
+const tooManyRunners = (most: number): HttpError =>
   new HttpError({
     status: 422,
     type: "too_many_runners",
     message:
-      "This account has as many runners as it may (" +
-      String(Runner.MAX_RUNNERS) +
-      ")",
+      "This account has " +
+      String(most) +
+      " runners, as many as one account may on this githost: remove one first, or ask a site " +
+      "administrator to raise the limit",
   });
 
 /**
@@ -225,14 +227,14 @@ async function registerRunner(
   const { context } = access;
   const token = Credential.mint("n", context.entity.accountId);
   const hash = await Credential.hash(token);
+  const most = CapsOps.capOf(context, "runners");
   const full = (): boolean =>
-    RunnerSql.countLive(context.sql, context.entity.accountId) >=
-    Runner.MAX_RUNNERS;
+    RunnerSql.countLive(context.sql, context.entity.accountId) >= most;
   const id = newRunnerId();
   const tokenId = AgentsOps.tokenUsed(access);
   const here = by === context.entity.accountId;
   if (tokenId !== null && !here) {
-    if (full()) throw tooManyRunners();
+    if (full()) throw tooManyRunners(most);
     await recordTokenRunner(access, by, tokenId, {
       ownerId: context.entity.accountId,
       runnerId: id,
@@ -241,7 +243,7 @@ async function registerRunner(
   }
   const runner = context.storage.transactionSync(() => {
     const entity = requireLiveOwner(context);
-    if (full()) throw tooManyRunners();
+    if (full()) throw tooManyRunners(most);
     if (tokenId !== null && here)
       CredentialSql.insertTokenRunner(
         context.sql,
