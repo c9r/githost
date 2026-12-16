@@ -2156,6 +2156,42 @@ void describe("server rendering", () => {
     assert.match(page, /First cut/);
   });
 
+  void test("GitHub's file and folder addresses lead to ours, a branch's slashes told from the path's", async () => {
+    const at = async (path: string) => {
+      const r = await fetch(`${base}/acceptance/atlas/${path}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+        redirect: "manual",
+      });
+      await r.body?.cancel();
+      return `${r.status} ${r.headers.get("location")}`;
+    };
+    const ours = (page: string, ref: string, path: string) =>
+      `302 /acceptance/atlas/${page}?${new URLSearchParams(path === "" ? { ref } : { ref, path })}`;
+    const sha = "a1".repeat(20);
+    assert.equal(
+      await at("blob/agents/builder-1/csv/src/parse.ts"),
+      ours("blob", "refs/heads/agents/builder-1/csv", "src/parse.ts"),
+    );
+    assert.equal(
+      await at("blob/main/README.md?plain=1"),
+      `${ours("blob", "refs/heads/main", "README.md")}&plain=1`,
+    );
+    assert.equal(
+      await at(`blob/${sha}/README.md`),
+      ours("blob", sha, "README.md"),
+    );
+    assert.equal(
+      await at("tree/v0.1/src"),
+      ours("tree", "refs/tags/v0.1", "src"),
+    );
+    assert.equal(await at("tree/main"), ours("tree", "refs/heads/main", ""));
+    assert.equal(
+      await at("blob/HEAD/a%20b%23.md"),
+      ours("blob", "", "a b#.md"),
+    );
+    assert.match(await at("blob/%E0%A4%A/x"), /^40[04] /);
+  });
+
   void test("every code page's header names the owner, the viewer's role and the open pulls", async () => {
     for (const p of ["branches", "tags", "commits", "blob?path=README.md"]) {
       const page = await (
