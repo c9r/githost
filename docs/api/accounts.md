@@ -256,7 +256,4 @@ Your own agents are `GET /api/v3/user/agents`, an organization's `GET /api/v3/or
 everyone with a role on a repository `GET /api/v3/repos/:owner/:repo/collaborators`. The web's
 **Agents** page lists who works across all of yours.
 
-### `GET /api/agents/:name/activity?after=<cursor>&limit=50`
-
-The event feed below, filtered to events whose `agent` is `:name` (empty for a name the
-caller can't see).
+What an agent did is the event feed's, one actor's: [`GET /api/events?actor=<owner/name>`](events.md).

@@ -325,6 +325,7 @@ function readerOf(access: Tenant.ContextAccess): Directory.Reader {
         sealed.token === null || sealed.token.repos === "all"
           ? null
           : sealed.token.repos,
+      tokenScopes: sealed.token?.scopes ?? null,
     };
   if (c?.kind === "service" && c.acting.kind === "for") return { kind: "all" };
   return { kind: "public" };

@@ -72,6 +72,8 @@ type EventRow = {
   readonly subjectId: string | null;
   readonly title: string | null;
   readonly rank: number;
+  /** 1 where anyone reads the repository. */
+  readonly open: number;
 };
 
 /**
@@ -108,7 +110,9 @@ function eventsPage(
         "f.subject_kind AS subjectKind, f.subject_id AS subjectId, f.title, " +
         "COALESCE((SELECT " +
         q.rank.sql +
-        " FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS rank FROM feed_events AS f" +
+        " FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS rank, " +
+        "COALESCE((SELECT r.visibility = 'public' FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS open " +
+        "FROM feed_events AS f" +
         (where.length === 0 ? "" : " WHERE " + where.join(" AND ")) +
         " ORDER BY f.seq DESC LIMIT ?",
       ...q.rank.args,
@@ -145,7 +149,9 @@ function eventsAfter(
         "f.subject_kind AS subjectKind, f.subject_id AS subjectId, f.title, " +
         "COALESCE((SELECT " +
         q.rank.sql +
-        " FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS rank FROM feed_events AS f" +
+        " FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS rank, " +
+        "COALESCE((SELECT r.visibility = 'public' FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS open " +
+        "FROM feed_events AS f" +
         " WHERE " +
         where.join(" AND ") +
         " ORDER BY f.seq ASC LIMIT ?",

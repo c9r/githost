@@ -3522,6 +3522,8 @@ interface FakeOptions {
   readonly repo?: ((s: Sent) => Answer | undefined) | undefined;
   /** The acceptance org's one-member and one-team reads (fakeOrgReach) answer first (org-reads.test). */
   readonly orgReads?: boolean | undefined;
+  /** A test's own RepoService answers, asked before the shared ones (undefined: not this test's). */
+  readonly service?: ((s: Sent) => Answer | undefined) | undefined;
   /** A test's own Inbox answers (undefined: the Inbox answers 404, as one never made). */
   readonly inbox?: ((s: Sent) => Answer | undefined) | undefined;
   /** A test's own Account answers, asked before the shared ones (undefined: not this test's). */
@@ -3651,7 +3653,12 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
     accounts,
     bindings: {
       AuthService: fakeStub("auth", "", sent, (s) => fakeAuth(s, known)),
-      RepoService: fakeStub("repo-service", "", sent, fakeRepoService),
+      RepoService: fakeStub(
+        "repo-service",
+        "",
+        sent,
+        async (s) => options.service?.(s) ?? (await fakeRepoService(s)),
+      ),
       AccountDomain: {
         getByName: (name: string) =>
           fakeStub(

@@ -4826,6 +4826,151 @@ describe("the feed and reviews, as a reader sees them", () => {
       ).toBe(400);
   });
 
+  it("tells a narrowed token or grant of an issue or pull request only by its permission, in the page, the count and the words", async () => {
+    const t = tenantName("org");
+    const pull: Reviews.Pull = {
+      baseRef: "main",
+      draft: false,
+      reviewState: "none",
+      mergeable: "clean",
+      waitingOn: { kind: "reviewers", accounts: [A.member] },
+      failingRequired: [],
+      failingUrls: [],
+      checks: null,
+      additions: 1,
+      deletions: 0,
+      changedFiles: 1,
+      revision: 1,
+      verdicts: [],
+    };
+    const said = (e: Ingest.StreamEvent, text: string): Ingest.StreamEvent =>
+      e.type === "review/upsert" ? { ...e, text } : e;
+    await deliver(t, orgStream, [
+      said(review(2, 1, { kind: "issue", authorId: A.member }), "zanzibar"),
+      said(review(3, 2, { pull, authorId: A.member }), "zanzibar"),
+    ]);
+    type Scopes = Readonly<Record<string, "read" | "write">>;
+    const token = (scopes: Scopes): Principal => ({
+      ...principal("member"),
+      token: {
+        id: "t1",
+        scopes,
+        repos: "all",
+        refs: null,
+        paths: null,
+        expiresAt: null,
+        agentsOrg: null,
+      },
+    });
+    const read = async (by: Principal, path: string) => {
+      const res = await env.TenantDomain.getByName(t).fetch(
+        "https://tenant.local" + path,
+        {
+          headers: {
+            Authorization:
+              "Bearer " +
+              (await testSeal({
+                iss: "auth",
+                key: TEST_KEYS.authPrivate,
+                sub: by,
+              })),
+          },
+        },
+      );
+      expect(res.status).toBe(200);
+      const v: unknown = await res.json();
+      const of = (k: string): unknown =>
+        typeof v === "object" && v !== null ? Reflect.get(v, k) : undefined;
+      return {
+        numbers: reviewsOf(v).reviews.map((r) => r.number),
+        total: of("total"),
+        withheld: of("withheld"),
+      };
+    };
+    const none = {
+      numbers: [],
+      total: { count: 0, capped: false },
+      withheld: ["issues", "pull_requests"],
+    };
+    const bare = token({ metadata: "read" });
+    for (const [base, issue] of [
+      ["/reviews?", "&kind=issue"],
+      ["/feed/pull?kind=reviews&", "&reviewKind=issue"],
+    ] as const) {
+      const all = base + "state=all&count=1";
+      expect(await read(bare, all)).toEqual(none);
+      // A word only in the conversation tells nothing either.
+      expect(await read(bare, all + "&q=zanzibar")).toEqual(none);
+      expect(await read(bare, all + "&filter=authored")).toEqual(none);
+      expect(await read(bare, all + issue)).toEqual({
+        ...none,
+        withheld: ["issues"],
+      });
+      const issues = token({ issues: "read" });
+      expect(await read(issues, all + "&q=zanzibar")).toEqual({
+        numbers: [1],
+        total: { count: 1, capped: false },
+        withheld: ["pull_requests"],
+      });
+      expect(await read(issues, all + issue)).toMatchObject({
+        numbers: [1],
+        withheld: undefined,
+      });
+      expect(
+        (await read(token({ pull_requests: "write" }), all)).numbers,
+      ).toEqual([2]);
+      // The person themselves is narrowed by nothing.
+      expect(await read(principal("member"), all + "&q=zanzibar")).toEqual({
+        numbers: [2, 1],
+        total: { count: 2, capped: false },
+        withheld: undefined,
+      });
+    }
+    expect(
+      await read(token({ issues: "read" }), "/feed/pull?kind=waiting"),
+    ).toMatchObject({ numbers: [], withheld: ["pull_requests"] });
+
+    // An agent's grant narrows as a token does.
+    await ok(
+      t,
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "read", refs: null, paths: null },
+    );
+    const search = "/reviews?state=all&count=1&q=zanzibar";
+    const agent = (version: number): Principal =>
+      principal("orgAgent", version);
+    expect((await read(agent(0), search)).numbers).toEqual([2, 1]);
+    await deliver(t, { kind: "account", id: A.orgAgent }, [
+      grantEvent(3, A.orgAgent, 1, {
+        ...AGENT_GRANT,
+        repos: "all",
+        scopes: { metadata: "read", contents: "write" },
+      }),
+    ]);
+    expect(await read(agent(1), search)).toEqual(none);
+
+    // A public repository's are anyone's, whatever the token holds.
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_i: unknown, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE repos SET visibility = 'public' WHERE repo_id = ?",
+          REPOS.orgRepo,
+        );
+      },
+    );
+    for (const by of [bare, agent(1)])
+      expect(await read(by, search)).toMatchObject({
+        numbers: [2, 1],
+        total: { count: 2, capped: false },
+      });
+    expect(
+      (await read(bare, search + "&repoId=" + String(REPOS.orgRepo))).withheld,
+    ).toBeUndefined();
+  });
+
   it("narrows by who an entry involves: assigned, asked to review, mentioned, commented, ever", async () => {
     const t = tenantName("org");
     const added = (

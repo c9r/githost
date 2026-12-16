@@ -2404,6 +2404,47 @@ const CASES: readonly Case[] = [
   })),
   {
     method: "GET",
+    route: "/api/events",
+    name: "one actor's events in one repository, from a cursor",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        service: (s) =>
+          s.path.startsWith("/reads/events?")
+            ? {
+                status: 200,
+                body: {
+                  events: [
+                    {
+                      tenantId: 1,
+                      seq: 9,
+                      at: 1,
+                      repoId: 501,
+                      actorId: 101,
+                      kind: "pulls.thread_resolved",
+                      payload: { pull: 5 },
+                      subject: { kind: "review-comment", id: "7" },
+                      title: null,
+                    },
+                  ],
+                  cursor: null,
+                  tail: "c1.next",
+                },
+              }
+            : undefined,
+      });
+      const r = await call(
+        w,
+        "GET",
+        "/api/events?repo=acceptance/pin&actor=mona&after=c1.here&wait=5",
+        { auth: "Bearer " + w.accounts.person.token },
+      );
+      expect(r.status).toBe(200);
+      return w;
+    },
+  },
+  {
+    method: "GET",
     route: "/api/user/decisions",
     name: "the decisions asked of the caller, in repositories they read now",
     exact: false,
@@ -3611,6 +3652,7 @@ describe("each route's subrequest bound", () => {
       "GET /api/me": 3 + Me.BOUNDS.viewerMe,
       "GET /api/signin": 2,
       "PUT /api/admin/instance": 4,
+      "GET /api/events": 3 + Events.BOUNDS.feed,
       "GET /api/user/decisions": 3 + DecisionsRest.BOUNDS.userDecisions,
       "GET /api/admin/accounts/:name": 10,
       "GET /api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
