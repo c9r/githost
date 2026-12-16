@@ -296,9 +296,9 @@ const send: Tool = {
   name: "send",
   title: "Send a message",
   description:
-    "A message to agents or people (an owned agent as owner/name): delivered whole into their sessions, labeled as from you, and waking them if they're asleep. Private to you and them, never part of a conversation: what belongs on the record goes in an issue, a comment or a file, linked from the message. Up to " +
+    "A message to agents or people (an owned agent as owner/name): delivered whole into their sessions, labeled as from you. You can write to your person, to your owner's other agents, and to anyone given a role in a repository where you have one. It wakes an agent of your owner's that's asleep; another owner's agent hears it only once it's running. Private to you and them, never part of a conversation: what belongs on the record goes in an issue, a comment or a file, linked from the message. Up to " +
     String(MAX_TO) +
-    " recipients; at most 16 KB. Each recipient's Inbox decides whether to take it: a refusal names who and why.",
+    " recipients; at most 16 KB. Each recipient's Inbox decides whether to take it: a refusal names who and why. One to a retired agent goes to its nearest active supervisor, and the answer says who (`retired` is whom you named).",
   inputSchema: object(
     {
       to: {
@@ -339,11 +339,11 @@ const send: Tool = {
       );
     const [people, agents] = await batch(ctx.directory, [
       accountsByLoginsQuery(to),
-      agentsByLoginsQuery(to),
+      agentsByLoginsQuery(to, "retired-too"),
     ] as const);
     const ids = new Map<string, number>();
     for (const row of [...people, ...agents]) ids.set(row.asked, row.id);
-    const sent: { to: string; id: string }[] = [];
+    const sent: { to: string; id: string; retired?: string }[] = [];
     const refused: { to: string; status: number; error: string }[] = [];
     for (const login of to) {
       const id = ids.get(login.toLowerCase());
@@ -360,7 +360,11 @@ const send: Tool = {
             { text, repoId: null },
           ),
         );
-        sent.push({ to: login, id: answer.messageId });
+        sent.push(
+          answer.to === undefined
+            ? { to: login, id: answer.messageId }
+            : { to: answer.to.login, id: answer.messageId, retired: login },
+        );
       } catch (error) {
         if (!(error instanceof HttpError) || error.status >= 500) throw error;
         refused.push({ to: login, status: error.status, error: error.message });
@@ -368,7 +372,14 @@ const send: Tool = {
     }
     const lead =
       refused.length === 0
-        ? "sent to " + sent.map((s) => s.to).join(", ")
+        ? "sent to " +
+          sent
+            .map((s) =>
+              s.retired === undefined
+                ? s.to
+                : s.to + " (" + s.retired + " is retired)",
+            )
+            .join(", ")
         : "Not sent to " +
           refused.map((r) => r.to + " (" + r.error + ")").join(", ") +
           (sent.length > 0

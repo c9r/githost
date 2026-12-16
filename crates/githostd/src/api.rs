@@ -97,6 +97,10 @@ pub struct View {
     pub name: String,
     #[serde(default)]
     pub capacity: usize,
+    /// Where githost serves MCP: a host of its own in a deployed githost, so never worked out here
+    /// from githost's address.
+    #[serde(default)]
+    pub mcp_url: String,
     #[serde(default)]
     pub sessions: Vec<KnownSession>,
 }

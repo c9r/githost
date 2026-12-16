@@ -38,6 +38,8 @@ function agentAccount(s: Sent): Answer | undefined {
       status: 200,
       body: {
         state: BUDGET_STATE,
+        pace: { perHour: 2_000_000, lastDay: 9_500_000 },
+        lowAt: 1_700_000_000_000,
         ledger: [
           {
             id: "fund:9",
