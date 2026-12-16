@@ -45,8 +45,8 @@ export const MOVED: Readonly<Record<string, string>> = {
 export function movedTo(path: string): string | undefined {
   const bare = path.replace(/^\/docs\/?/, "").replace(/(?:\.html|\/)$/, "");
   const file = /\.md$/i.test(bare);
-  const page = bare.replace(/\.md$/i, "").replace(/(?:^|\/)index$/i, "");
-  const id = file ? (page === "" ? "index" : page) : bare;
+  const named = bare.replace(/\.md$/i, "").replace(/(?:^|\/)index$/i, "");
+  const id = file ? (named === "" ? "index" : named) : bare;
   const to = MOVED[id];
   if (to === undefined) return file ? docsHref(id) : undefined;
   const [page = "", fragment] = to.split("#");
