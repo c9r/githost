@@ -2997,6 +2997,23 @@ fn count(
     Ok(counts)
 }
 
+struct CountStep(gix::progress::StepShared);
+
+impl gix::Count for CountStep {
+    fn set(&self, step: gix::progress::Step) {
+        self.0.store(step, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn step(&self) -> gix::progress::Step {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    fn inc_by(&self, step: gix::progress::Step) {
+        self.0.fetch_add(step, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn counter(&self) -> gix::progress::StepShared {
+        self.0.clone()
+    }
+}
+
 /// What `commits` (new to the client, with parents) add: each commit, and the trees and blobs its
 /// tree holds that none of its parents' trees holds at the same path. A root commit adds its whole
 /// tree. gix's TreeAdditionsComparedToAncestor takes the union over the parents instead, so a
@@ -4321,7 +4338,6 @@ pub(crate) fn unique_id() -> String {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     format!("{t:x}-{:x}-{:x}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
-
 
 #[cfg(test)]
 mod read_commands_tests {
