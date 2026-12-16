@@ -405,10 +405,10 @@ function suggestLogin(suggest: string): string {
   const login = suggest
     .normalize("NFKD")
     .replace(/[̀-ͯ]/g, "")
-    .replace(/[^A-Za-z0-9._-]+/g, "-")
-    .replace(/^[^A-Za-z0-9]+/, "")
+    .replace(/[^A-Za-z0-9]+/g, "-")
+    .replace(/^-/, "")
     .slice(0, 39)
-    .replace(/[._-]+$/, "");
+    .replace(/-$/, "");
   return validLogin(login) ? login : "";
 }
 
