@@ -1816,6 +1816,16 @@ function insertAgentKeys(
     .toArray();
 }
 
+/** The agent is gone for good, so it's never given a key again: nobody is above it on its account. */
+function deleteAgentKeys(sql: SqlStorage, agentId: number): void {
+  sql
+    .exec(
+      "DELETE FROM agent_keys WHERE agent_id = ? RETURNING repo_id",
+      agentId,
+    )
+    .toArray();
+}
+
 /** Whether any agent below `agentId` was ever given a key. One whose chain isn't kept counts as below. */
 function hasAgentKeysBelow(sql: SqlStorage, agentId: number): boolean {
   return (
@@ -1955,6 +1965,7 @@ export {
   listInvitations,
   putGrant,
   hasAgentKeysBelow,
+  deleteAgentKeys,
   insertAgentKeys,
   selectAgentKeys,
   selectGrant,

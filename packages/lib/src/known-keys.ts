@@ -4,7 +4,9 @@
 // nothing is judged by it later: a saved key keeps its own place (key-place.ts).
 //
 // What's in a list: what the service's usual program sends to do the one job named in `allows`, and
-// nothing that makes a key or answers with one. Cloudflare's and npm's were read from wrangler 4.173 and
+// nothing that makes a key or answers with a lasting one. Two of Cloudflare's calls do answer with a
+// short-lived token that can only upload files: Pages' GET …/upload-token and Workers' POST
+// …/assets-upload-session. wrangler deploys with them, so they reach the container. Cloudflare's and npm's were read from wrangler 4.173 and
 // npm's own code; crates.io's, GitHub's and PyPI's from their documentation. (keys-store, 2026-12-15.)
 import type * as KeyPlace from "./key-place.ts";
 

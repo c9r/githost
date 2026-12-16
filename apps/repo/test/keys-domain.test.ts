@@ -975,6 +975,18 @@ describe("what an agent has", () => {
     const path = "/keys/" + String(key.number) + "/users/" + String(agent.id);
     await ok(asPerson(here, "DELETE", path));
     expect(await kept(agent)).toMatchObject({ repoIds: [here] });
+    // Revoked, it could be restored; retired or deleted, it's gone, and its lead is free of it.
+    await setGrant(agent, NO_GRANT);
+    expect(await kept(lead)).toMatchObject({ below: true });
+    await tell(agent.id, OWNER, { type: "account/retired" });
+    expect(await kept(agent)).toMatchObject(none);
+    expect(await kept(lead)).toMatchObject({ below: false });
+    const second = await makeAgent(here, { maker: lead });
+    await ok(give(here, key, second));
+    expect(await kept(beside)).toMatchObject({ below: false });
+    await tell(second.id, OWNER, { type: "account/deleted" });
+    for (const a of [lead, beside])
+      expect(await kept(a)).toMatchObject({ below: false });
   });
 });
 

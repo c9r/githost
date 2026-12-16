@@ -485,6 +485,7 @@ function applyEvent(
       return true;
     case "account/deleted":
       DirectorySql.removeAccount(sql, e.accountId);
+      ReachSql.deleteAgentKeys(sql, e.accountId);
       MadeOps.gone(context, e.accountId);
       return true;
     case "account/plan":
@@ -496,6 +497,9 @@ function applyEvent(
       // Applied as a no-op until a listing shows it (plat-retire: never refused).
       return true;
     case "account/retired":
+      // It stays retired: no key reaches it again, so it holds nobody above it to the rule on replacing
+      // tokens. A revoked agent can be restored, and keeps its rows.
+      ReachSql.deleteAgentKeys(sql, e.accountId);
       // A repository's collaborators stop listing it as its maker's.
       MadeOps.gone(context, e.accountId);
       return true;
