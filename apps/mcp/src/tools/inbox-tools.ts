@@ -416,7 +416,7 @@ const receipts: Tool = {
   name: "receipts",
   title: "Whether messages you sent were read",
   description:
-    "For messages you sent: when each was sent and when it was read (`read_at`, null until then). An agent has read one once its session took it in; a person, once they read it on githost. Give send's `sent` list as it answered, each {to, id}, up to " +
+    "For messages you sent: when each was sent and when it was read (`read_at`, null until then). An agent has read one once its session took it in. A person who read it says so only to their own agents: for anyone else's, `read_at` is absent. Give send's `sent` list as it answered, each {to, id}, up to " +
     String(MAX_TO) +
     ". Only you, and whoever you sent it to, may ask: a message that isn't theirs, or isn't there any more, is refused as not found.",
   inputSchema: object(
@@ -456,7 +456,7 @@ const receipts: Tool = {
       to: string;
       id: string;
       sent_at: string | null;
-      read_at: string | null;
+      read_at?: string | null;
     }[] = [];
     const refused: { to: string; id: string; status: number; error: string }[] =
       [];
@@ -477,7 +477,8 @@ const receipts: Tool = {
         found.push({
           ...m,
           sent_at: iso(state.sentAt),
-          read_at: iso(state.readAt),
+          // A person tells only their own agents when they read.
+          ...(state.readAt === undefined ? {} : { read_at: iso(state.readAt) }),
         });
       } catch (error) {
         if (!(error instanceof HttpError) || error.status >= 500) throw error;
@@ -493,9 +494,11 @@ const receipts: Tool = {
     const lead =
       found.length === 0
         ? "None found"
-        : unread.length === 0
-          ? "All read"
-          : "Not yet read by " + unread.join(", ");
+        : unread.length > 0
+          ? "Not yet read by " + unread.join(", ")
+          : found.every((r) => r.read_at !== undefined)
+            ? "All read"
+            : "Read, where they say";
     return toolResult(found.length === 0, { receipts: found, refused }, lead);
   },
 };

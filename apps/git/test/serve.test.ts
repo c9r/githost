@@ -515,6 +515,43 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
     expect(asked.refs).toHaveLength(2);
   });
 
+  it("a refusal at the charge that isn't for the credential or the rate keeps its status: a stopped agent's push says why, never a 500", async () => {
+    const why =
+      "mona stopped you at 2026-12-16T05:20:00Z. You can read, and save your work to a new branch under ended/helper/";
+    const { deps, asked } = world({
+      // The first request verifies; the second is served on the cached seal, charged at auth.
+      charge: () => {
+        throw new HttpError({
+          status: 403,
+          type: "agent-stopped",
+          message: why,
+        });
+      },
+    });
+    expect(
+      (
+        await serveGit(
+          new Request(URL_PUSH_REFS, {
+            headers: { authorization: basic("u", "ghp_x") },
+          }),
+          deps,
+          "r",
+        )
+      ).status,
+    ).toBe(200);
+    // The Worker's handler (index.ts) answers what serveGit throws with failedResponse.
+    const answered = await serveGit(
+      new Request(URL_PUSH_REFS, {
+        headers: { authorization: basic("u", "ghp_x") },
+      }),
+      deps,
+      "r",
+    ).catch(failedResponse);
+    expect(answered.status).toBe(403);
+    expect(await answered.text()).toBe(why + "\n");
+    expect(asked.refs).toHaveLength(1);
+  });
+
   it("a cached credential that no longer stands is dropped and challenged, then verified afresh", async () => {
     const { deps, asked } = world({
       charge: (n) => (n === 1 ? { refused: "credential" } : { charged: true }),
@@ -905,6 +942,39 @@ describe("failedResponse", () => {
       const res = failedResponse(e);
       expect(res.status).toBe(500);
       expect(res.headers.get("retry-after")).toBeNull();
+    }
+  });
+
+  it("keeps a refusal's own status and reason, never a 500", async () => {
+    const stopped = failedResponse(
+      new HttpError({
+        status: 403,
+        type: "agent-stopped",
+        message:
+          "mona stopped you at 2026-12-16T05:20:00Z. You can read, and save your work to a new branch under ended/helper/",
+      }),
+    );
+    expect(stopped.status).toBe(403);
+    expect(await stopped.text()).toContain("mona stopped you");
+    const ended = failedResponse(
+      new HttpError({ status: 401, message: "Bad credentials" }),
+    );
+    expect(ended.status).toBe(401);
+    expect(ended.headers.get("www-authenticate")).toContain("Basic");
+    expect(await ended.text()).toBe("Bad credentials\n");
+    const limited = failedResponse(
+      new HttpError({ status: 429, message: "slow down", retryAfter: 7 }),
+    );
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("retry-after")).toBe("7");
+    const unnamed = failedResponse(
+      new HttpError({ status: 429, message: "slow down" }),
+    );
+    expect(unnamed.headers.get("retry-after")).toBe("60");
+    for (const status of [400, 404, 409, 413, 422]) {
+      const res = failedResponse(new HttpError({ status, message: "why" }));
+      expect(res.status).toBe(status);
+      expect(await res.text()).toBe("why\n");
     }
   });
 });
