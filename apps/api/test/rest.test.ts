@@ -636,8 +636,10 @@ describe("the lists gh reads", () => {
     expect(typeof field(comment, "body")).toBe("string");
     const reviews = await call(w, "GET", AT + "pulls/5/reviews", { auth });
     expect(reviews.status, JSON.stringify(reviews.body)).toBe(200);
-    expect(reviews.body).toEqual([
-      expect.objectContaining({ state: "APPROVED" }),
+    // The caller's own pending review comes last, as on GitHub.
+    expect(reviews.body).toMatchObject([
+      { state: "APPROVED" },
+      { state: "PENDING", body: "So far." },
     ]);
   });
 

@@ -9,9 +9,12 @@ import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { TEST_KEYS } from "./keys.ts";
+import { placeRepo } from "./directory.ts";
 import { testSeal } from "./seal.ts";
 
 const OWNER = 11;
+/** A collaborator with the read role (withReader). */
+const READER = 88;
 let next = 0;
 
 function stub(repoId: number): DurableObjectStub<RepoDomain> {
@@ -53,7 +56,11 @@ async function inRepo<T>(
   });
 }
 
-async function as(id: number): Promise<Record<string, string>> {
+async function as(
+  id: number,
+  scopes?: Record<string, "read" | "write">,
+  repos: number[] | "all" = "all",
+): Promise<Record<string, string>> {
   const seal = await testSeal({
     iss: "auth",
     key: TEST_KEYS.authPrivate,
@@ -63,7 +70,18 @@ async function as(id: number): Promise<Record<string, string>> {
       login: "u" + String(id),
       owner: null,
       chain: [],
-      token: null,
+      token:
+        scopes === undefined
+          ? null
+          : {
+              id: "fine",
+              repos,
+              scopes,
+              refs: null,
+              paths: null,
+              expiresAt: null,
+              agentsOrg: null,
+            },
       grantVersion: null,
       credential: { kind: "signed-in" },
       session: null,
@@ -72,16 +90,93 @@ async function as(id: number): Promise<Record<string, string>> {
   return { authorization: "Bearer " + seal };
 }
 
+/** A call to the owner's Tenant, which must succeed. */
+async function tenant(
+  method: string,
+  path: string,
+  headers: Record<string, string>,
+  body: unknown,
+): Promise<unknown> {
+  const res = await env.TenantDomain.getByName("t" + String(OWNER)).fetch(
+    "https://tenant.local" + path,
+    {
+      method,
+      headers: { ...headers, "Content-Type": "application/json" },
+      ...(body === null ? {} : { body: JSON.stringify(body) }),
+    },
+  );
+  const text = await res.text();
+  if (res.status >= 300) throw new Error(path + ": " + text);
+  return text === "" ? null : JSON.parse(text);
+}
+
+/** The owner's Tenant holds `repoId`, and READER has the read role there: invited, and accepted. */
+async function withReader(repoId: number): Promise<void> {
+  const by = async (
+    iss: "auth" | "repo",
+    purpose: string,
+  ): Promise<Record<string, string>> => ({
+    authorization:
+      "Bearer " +
+      (await testSeal({
+        iss,
+        key: iss === "auth" ? TEST_KEYS.authPrivate : TEST_KEYS.repoPrivate,
+        sub: { kind: "service", purpose, anonymous: true },
+      })),
+  });
+  await tenant("POST", "/", await by("auth", "construct"), {
+    tenantId: OWNER,
+    kind: "User",
+    firstOwner: null,
+  });
+  await placeRepo(env.directory, repoId, OWNER);
+  await tenant(
+    "POST",
+    "/replication/deliver",
+    await by("repo", "replication"),
+    {
+      stream: { kind: "repo", id: repoId },
+      events: [
+        {
+          type: "repo/created",
+          seq: 1,
+          at: 0,
+          repoId,
+          name: "secrets-" + String(repoId),
+          ownerId: OWNER,
+          visibility: "public",
+        },
+      ],
+    },
+  );
+  const invited = await tenant("POST", "/reach/invitations", await as(OWNER), {
+    kind: "repo",
+    repoId,
+    inviteeId: READER,
+    role: "read",
+  });
+  await tenant(
+    "POST",
+    "/reach/invitations/" +
+      String(Reflect.get(Object(invited), "inviteId")) +
+      "/accept",
+    await as(READER),
+    null,
+  );
+}
+
 async function call<T>(
   repoId: number,
   method: string,
   path: string,
   who: number | undefined,
   body?: unknown,
+  scopes?: Record<string, "read" | "write">,
+  repos?: number[],
 ): Promise<{ status: number; body: T }> {
   const res = await stub(repoId).fetch("https://repo" + path, {
     method,
-    headers: who === undefined ? {} : await as(who),
+    headers: who === undefined ? {} : await as(who, scopes, repos),
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const text = await res.text();
@@ -233,6 +328,7 @@ describe("Actions secrets (/ci/secrets)", () => {
 describe("Actions variables (/ci/variables)", () => {
   it("creates, reads, renames and deletes, with GitHub's names and caps", async () => {
     const r = await repository();
+    await withReader(r);
     expect(
       (
         await call(r, "POST", "/ci/variables", OWNER, {
@@ -249,10 +345,17 @@ describe("Actions variables (/ci/variables)", () => {
         })
       ).status,
     ).toBe(409);
-    // A reader reads them: configuration, not secrets.
+    // Configuration, not secrets, but for those with a role here, read being enough: not a public
+    // repository's other readers', nor anyone's signed out.
     expect(
-      (await call(r, "GET", "/ci/variables/REGION", 99)).body,
+      (await call(r, "GET", "/ci/variables/REGION", READER)).body,
     ).toMatchObject({ name: "REGION", value: "eu" });
+    expect((await call(r, "GET", "/ci/variables", READER)).status).toBe(200);
+    expect((await call(r, "GET", "/ci/secrets", READER)).status).toBe(403);
+    for (const path of ["/ci/variables", "/ci/variables/REGION"]) {
+      expect((await call(r, "GET", path, 99)).status).toBe(403);
+      expect((await call(r, "GET", path, undefined)).status).toBe(401);
+    }
     expect(
       (await call(r, "PATCH", "/ci/variables/REGION", OWNER, { name: "zone" }))
         .status,
@@ -314,5 +417,39 @@ describe("Actions variables (/ci/variables)", () => {
     expect((await call(r, "DELETE", "/ci/variables/ZONE", OWNER)).status).toBe(
       404,
     );
+  });
+
+  it("asks a fine-grained token for variables, as GitHub does: actions isn't enough", async () => {
+    const r = await repository();
+    const ask = async (
+      method: string,
+      path: string,
+      scopes: Record<string, "read" | "write">,
+      body?: unknown,
+    ): Promise<number> =>
+      (await call(r, method, path, OWNER, body, scopes)).status;
+    const made = { name: "REGION", value: "eu" };
+    expect(await ask("POST", "/ci/variables", { actions: "write" }, made)).toBe(
+      403,
+    );
+    expect(
+      await ask("POST", "/ci/variables", { variables: "read" }, made),
+    ).toBe(403);
+    expect(
+      await ask("POST", "/ci/variables", { variables: "write" }, made),
+    ).toBe(201);
+    expect(await ask("GET", "/ci/variables", { actions: "write" })).toBe(403);
+    expect(await ask("GET", "/ci/variables", { variables: "read" })).toBe(200);
+    // A token that leaves this public repository out reads it as a visitor would: not these.
+    for (const path of ["/ci/variables", "/ci/variables/REGION"])
+      expect(
+        (
+          await call(r, "GET", path, OWNER, undefined, { variables: "read" }, [
+            r + 100_000,
+          ])
+        ).status,
+      ).toBe(403);
+    expect(await ask("GET", "/ci/secrets", { variables: "write" })).toBe(403);
+    expect(await ask("GET", "/ci/secrets", { secrets: "write" })).toBe(200);
   });
 });
