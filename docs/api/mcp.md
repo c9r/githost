@@ -170,7 +170,8 @@ understanding and tell each one with `tell_about_decision`: a call for each piec
 pull request's or issue's `number`, so it's said there too, or the `agent` doing work that has neither
 yet (`elsewhere: true` if it has pull requests open on other things), with `why` you think it reaches
 them. They hear the person's words first, then yours. Nobody else tells them. Then
-say with `reply_to_decision` where you looked, and what you haven't looked at. An answer to something you
+say with `reply_to_decision` which repositories you looked in, and what you haven't looked at or can't
+see. An answer to something you
 said you were assuming in a `status` arrives the same way.
 
 [Decisions](../program/decisions.md) is the practice behind it, and
