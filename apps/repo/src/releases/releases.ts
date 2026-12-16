@@ -20,7 +20,7 @@ interface ReleaseRef extends Repo.Ref {
 
 interface ReleaseDef extends ReleaseRef {
   readonly tag: string;
-  /** The branch or branch tip the tag is created from, when the tag doesn't exist yet. */
+  /** The branch, tag or commit the tag is created from, when the tag doesn't exist yet. */
   readonly target: string;
   readonly name: string | null;
   readonly body: string | null;
@@ -55,15 +55,28 @@ interface AssetVal extends AssetRef {
   readonly updatedAt: Repo.Millis;
 }
 
+/**
+ * GitHub's make_latest: "true" makes the release the latest until a later one is published, "false"
+ * keeps it from being the latest, "legacy" leaves it to when each was published.
+ */
+const MAKE_LATEST = ["true", "false", "legacy"] as const;
+type MakeLatest = (typeof MAKE_LATEST)[number];
+
+/** `GET /releases`: a page, and which release is the latest (null: none), on this page or not. */
+interface ReleaseList extends Repo.Page<ReleaseVal> {
+  readonly latest: number | null;
+}
+
 /** `POST /releases`. */
 interface ReleaseCreate {
   readonly tag: string;
-  /** A branch name or the 40-hex tip of a branch; the default branch when absent. */
+  /** A branch, a tag, either's full ref name, or a commit's 40-hex id; the default branch when absent. */
   readonly target?: string | undefined;
   readonly name?: string | null | undefined;
   readonly body?: string | null | undefined;
   readonly draft?: boolean | undefined;
   readonly prerelease?: boolean | undefined;
+  readonly makeLatest?: MakeLatest | undefined;
 }
 
 /** `PATCH /releases/:releaseId`: the fields given change. */
@@ -74,6 +87,7 @@ interface ReleasePatch {
   readonly body?: string | null | undefined;
   readonly draft?: boolean | undefined;
   readonly prerelease?: boolean | undefined;
+  readonly makeLatest?: MakeLatest | undefined;
 }
 
 /** `GET /releases?before=&limit=`: newest first, by id. */
@@ -159,6 +173,8 @@ export type {
   ReleaseCreate as Create,
   ReleasePatch as Patch,
   ReleaseListQuery as ListQuery,
+  ReleaseList as List,
+  MakeLatest,
   AssetReserve,
   AssetReserved,
   AssetComplete,
@@ -168,6 +184,7 @@ export type {
   ReleaseOfTag as OfTag,
 };
 export {
+  MAKE_LATEST,
   MAX_ASSETS,
   MAX_TAGS_ASKED,
   LISTED_ASSETS,

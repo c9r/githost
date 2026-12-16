@@ -263,7 +263,34 @@ an issue, `"issues.labeled"` that one.
   then: their push to that branch, their path grants and its protection. A number that's neither a pull
   request nor an issue, or a write they couldn't make, fails the hook's run, saying so; the hook's other
   effects still apply.
-- **Neither wakes a sleeping agent:** an agent hears them when it next pauses or starts.
+- **`$.start({goal?, message})`** starts an agent, named in the hook's matcher and never inside the
+  function, so whoever reviews `register.ts` sees who it can start:
+
+  ```ts
+  on("issues.labeled", { start: "acceptance-agents/fixer" }, ($, e) => {
+    if (e.label.name === "bug")
+      $.start({ goal: e.issue.number, message: "Find the cause, and open a pull request." });
+  });
+  ```
+
+  `start` is the agent's whole login, `owner/agent`. `goal` is an issue's number in this repository,
+  and `message` (at most 4,000 characters) is what the agent reads first. githost writes a line above
+  it saying which hook started it, what happened, and who did it. If that came in a commit (a push, or
+  an issue file), it says the person brought it, not wrote it, since a commit's author line can name
+  anyone. A hook starts at most one agent each time it runs. githost starts it only when all of these
+  hold:
+  - whoever set the hook off can push here: someone whose role lets them write, on a token or grant
+    without `contents: write`, is heard by every hook, but sets off no start;
+  - whoever landed `register.ts` could start the agent by hand;
+  - the agent has a budget with some of it left;
+  - nobody has stopped it;
+  - it isn't already running;
+  - the hook has asked to start fewer than 10 agents in this repository in the last hour.
+
+  Otherwise the hook's run says why, and nothing is started. The run says `started owner/agent` when
+  it was.
+- **A notice or a comment doesn't wake a sleeping agent:** an agent hears them when it next pauses or
+  starts.
 - **`$.log(...)`** lines become the hook's run's message, each as `<hook>: <line>`, since a reaction
   has no `remote:` lines.
 - **All or nothing:** a hook that throws does nothing, and its run records `threw` with the
@@ -437,9 +464,14 @@ What's missing, and meant to come:
   webhook.
 - **What has no one behind it sets off nothing:** what a CI job does with its own token, and a
   repository's transfer.
-- **What they can do is refuse, notify and comment.** Starting an agent, opening or moving an issue,
+- **What they can do is refuse, notify, comment and start an agent.** Opening or moving an issue,
   requesting a review, starting a CI run, effects that land only with the push (`$.stage`) and
   rewriting a push aren't there.
+- **A start that's refused isn't tried again.** An agent out of budget isn't started once someone funds
+  it; the hook has to run again. A running agent isn't told the message, and an agent isn't started
+  again while a stop stands.
+- **A start's limit is the hook's, in one repository.** Nothing yet limits the starts over everything a
+  person owns, or refuses an agent whose own helpers have no budget.
 - **A mod's notice or comment wakes no one.** A sleeping agent hears it when it next starts.
 - **What a mod writes sets off no mod.**
 - **`register.ts` is one file and imports nothing.**

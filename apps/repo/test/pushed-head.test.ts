@@ -18,7 +18,7 @@ import * as CiSql from "../src/ci/ci-sql.ts";
 import * as MergeOps from "../src/merge/merge-ops.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsActor from "../src/pulls/pulls-actor.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
@@ -342,7 +342,7 @@ describe("a push to a pull's head", () => {
     const out = await withCollab(async (access) => {
       const { sql } = access.context;
       const n = world(access);
-      ProtectionSql.put(
+      Rules.put(
         sql,
         "main",
         {
@@ -421,7 +421,7 @@ describe("a push to a pull's head", () => {
       };
       const { sql } = access.context;
       const n = world(access);
-      ProtectionSql.put(
+      Rules.put(
         sql,
         "main",
         {
@@ -581,7 +581,7 @@ describe("a push to a pull's head", () => {
       const { sql } = access.context;
       const who = { acting: null, bypass: false };
       const rule = (lastPush: boolean) =>
-        ProtectionSql.put(
+        Rules.put(
           sql,
           "main",
           {

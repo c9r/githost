@@ -953,12 +953,10 @@ describe("Repo shell", () => {
         credential: { kind: "connector", app: "app" },
       }),
     ).toMatchObject({ status: 404 });
-    expect(await purge(user(ADMIN))).toEqual({
-      status: 403,
-      type: "forbidden",
-    });
+    // A deleted repository is its owner's people's alone (can.ts factsOf): a collaborator, even an
+    // admin, and its owner's own agent, with every right its owner could give it, don't reach it.
+    expect(await purge(user(ADMIN))).toMatchObject({ status: 404 });
     expect(await purge(user(OTHER))).toMatchObject({ status: 404 });
-    // Its owner's own agent, with every right its owner could give it.
     expect(
       await purge({
         ...user(AGENT),
@@ -968,7 +966,7 @@ describe("Repo shell", () => {
         grantVersion: 0,
         credential: { kind: "token", id: "t2", expiresAt: null },
       }),
-    ).toEqual(signIn);
+    ).toMatchObject({ status: 404 });
     expect(await purge(user(ORG_OWNER))).toEqual({ status: 202 });
   });
 
