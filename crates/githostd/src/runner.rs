@@ -29,6 +29,10 @@ pub struct Session {
     pub workdir: PathBuf,
     /// `running` or `asleep`.
     pub state: String,
+    /// Its container ended while it ran, so it may have stopped in the middle of something. Until a
+    /// wake tells it.
+    #[serde(default)]
+    pub cut: bool,
     pub started: i64,
     /// When the runner last started or woke it, until the session's MCP asks for its token.
     #[serde(default)]
@@ -109,6 +113,10 @@ fn at_capacity(capacity: usize) -> String {
 
 /// The longest a repository's clone may take before the start fails.
 const CLONE_TIMEOUT: Duration = Duration::from_secs(900);
+
+/// How long a container's last save is tried for. githost ends a container that won't go about this
+/// long after it has no work (apps/engine container-life.ts).
+const LAST_SAVE: Duration = Duration::from_secs(8 * 60);
 
 /// The most jobs in flight at once, each on its own thread.
 const MAX_JOBS: usize = 16;
@@ -272,12 +280,32 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
         let mut st: State =
             serde_json::from_slice(&b).map_err(|e| format!("{}: {e}", record.display()))?;
         for s in st.sessions.values_mut() {
-            s.state = "asleep".into();
+            lay_down(s);
         }
         crate::util::write_private(&record, &serde_json::to_vec_pretty(&st).unwrap())
             .map_err(|e| e.to_string())?;
     }
     Ok(memory)
+}
+
+/// A session as the last container's record has it, in a new one: asleep, and cut off if it ran.
+fn lay_down(s: &mut Session) {
+    s.cut |= s.state == "running";
+    s.state = "asleep".into();
+}
+
+/// What a woken session is told when its last container ended under it, and how, when githost said.
+/// Resumed without a word, Claude Code waits: nothing tells it that its turn was cut off.
+fn cut_off(how: Option<&str>) -> String {
+    format!(
+        "The machine you were working on stopped while this session was running{}. You're on a new \
+         one, in the same conversation. Your home folder is as it was last saved, which may be a \
+         minute or so before the stop: your last changes may be missing, commands that were running \
+         are gone, and so is anything outside your home folder, packages you installed included. \
+         What you had already pushed or posted did happen. Check where things stand before you \
+         repeat anything, then carry on. If you had finished, end your turn.",
+        how.map(|h| format!(" ({h})")).unwrap_or_default()
+    )
 }
 
 /// How long after its launch a session may take to be listed as alive.
@@ -353,26 +381,53 @@ impl Runner {
     }
 
     /// Save the agent's memory, in a container. Called before githost hears that a session sleeps or
-    /// a job is done, because from then on the container may be stopped.
-    fn save(&self) {
-        let Some(m) = &self.memory else { return };
+    /// a job is done, because from then on the container may be stopped. False: it isn't saved, and
+    /// what changed since the last save is only on this disk.
+    fn save(&self) -> bool {
+        let Some(m) = &self.memory else { return true };
         let from = std::time::Instant::now();
         match m.lock().unwrap().save() {
-            Ok(s) if s.sent == 0 => {}
-            Ok(s) => eprintln!(
-                "githostd: saved {} of {} files, {} bytes sent, {} ms",
-                s.changed,
-                s.files,
-                s.sent,
-                from.elapsed().as_millis()
-            ),
+            Ok(s) => {
+                if s.sent > 0 {
+                    eprintln!(
+                        "githostd: saved {} of {} files, {} bytes sent, {} ms",
+                        s.changed,
+                        s.files,
+                        s.sent,
+                        from.elapsed().as_millis()
+                    );
+                }
+                true
+            }
             // The next save takes everything this one didn't. The person sees it in the report.
             Err(e) => {
                 let w = format!("saving the agent's memory failed: {e}");
                 eprintln!("githostd: {w}");
                 self.warnings.lock().unwrap().push(w);
+                false
             }
         }
+    }
+
+    /// Save before the container ends, trying again while githost is away: this disk goes with it.
+    /// False when it gave up after `within`.
+    fn save_last(&self, within: Duration, between: Duration) -> bool {
+        let from = std::time::Instant::now();
+        while !self.save() {
+            if from.elapsed() >= within {
+                return false;
+            }
+            std::thread::sleep(between);
+        }
+        true
+    }
+
+    /// SIGTERM or SIGINT: stop, saving at once rather than when the jobs and the long poll are done.
+    /// Cloudflare's stop for inactivity kills the container about 5 s after its SIGTERM (measured
+    /// 2026-12-15; program projects/runner/notebooks/reliability.md).
+    pub fn stop_by_signal(&self) {
+        self.stopping.store(true, Ordering::Relaxed);
+        self.save();
     }
 
     /// The agent's lock (see `agents`).
@@ -782,6 +837,7 @@ impl Runner {
             nonce: crate::util::hex(&crate::util::rand_bytes::<24>()),
             workdir: workdir.clone(),
             state: "running".into(),
+            cut: false,
             started: now(),
             launched_at: Some(now()),
             transcript_offset: 0,
@@ -926,6 +982,7 @@ impl Runner {
             nonce: crate::util::hex(&crate::util::rand_bytes::<24>()),
             workdir: workdir.clone(),
             state: "running".into(),
+            cut: false,
             started: now(),
             launched_at: Some(now()),
             transcript_offset: 0,
@@ -1010,10 +1067,16 @@ impl Runner {
         self.at_capacity()?;
         self.check_disk()?;
         self.token_for(&session)?;
-        let l = self.launch(&s, String::new())?;
+        let told = if s.cut || job.cut.is_some() {
+            cut_off(job.cut.as_deref())
+        } else {
+            String::new()
+        };
+        let l = self.launch(&s, told)?;
         let native = self.claude.wake(&s.native, &l)?;
         self.with_state(|st| {
             if let Some(x) = st.sessions.get_mut(&session) {
+                x.cut = false;
                 x.native = native.clone();
                 x.state = "running".into();
                 x.launched_at = Some(now());
@@ -1235,7 +1298,16 @@ impl Runner {
                             x.state = "asleep".into();
                         }
                     });
-                    self.save();
+                    // Asleep, its container may go, and its disk with it. So it isn't until it's
+                    // saved: the next tick finds it as this one did and tries again.
+                    if !self.save() {
+                        self.with_state(|st| {
+                            if let Some(x) = st.sessions.get_mut(&s.session) {
+                                x.state = "running".into();
+                            }
+                        });
+                        continue;
+                    }
                     let _ = self.api.state(&s.session, "asleep", None);
                     record(
                         &self.home,
@@ -1597,6 +1669,7 @@ impl Runner {
                 } else {
                     "asleep".into()
                 },
+                cut: false,
                 started: now(),
                 launched_at: None,
                 transcript_offset: 0,
@@ -1738,7 +1811,7 @@ impl Runner {
         if let Some(saver) = saver {
             let _ = saver.join();
         }
-        self.save();
+        let saved = self.save_last(LAST_SAVE, Duration::from_secs(5));
         if !crate::helper::is_tcp(&self.helper_addr()) {
             let _ = std::fs::remove_file(self.helper_addr());
         }
@@ -1746,13 +1819,99 @@ impl Runner {
             &self.home,
             json!({ "stopped": if idle { "idle" } else { "signal" }, "sessions_left_running": self.running() }),
         );
+        if !saved {
+            return Err("the agent's memory couldn't be saved before its container ended".into());
+        }
         Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::next_ended_at;
+    use super::*;
+
+    /// githost's storage, away for the first `away` writes.
+    struct Away {
+        away: Arc<Mutex<usize>>,
+        manifests: Arc<Mutex<usize>>,
+    }
+
+    impl crate::memory::Store for Away {
+        fn get(&self, _: &str) -> Res<Option<Vec<u8>>> {
+            Ok(None)
+        }
+        fn put(&self, name: &str, _: &[u8]) -> Res<()> {
+            let mut away = self.away.lock().unwrap();
+            if *away > 0 {
+                *away -= 1;
+                return Err("answered 503".into());
+            }
+            if name == "manifest" {
+                *self.manifests.lock().unwrap() += 1;
+            }
+            Ok(())
+        }
+        fn delete(&self, _: &str) -> Res<()> {
+            Ok(())
+        }
+    }
+
+    fn with_storage_away(name: &str, away: usize) -> (Arc<Runner>, Arc<Mutex<usize>>) {
+        let root = std::env::temp_dir().join(format!("githostd-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("work.txt"), "half").unwrap();
+        let manifests = Arc::new(Mutex::new(0));
+        let store = Away {
+            away: Arc::new(Mutex::new(away)),
+            manifests: manifests.clone(),
+        };
+        let memory = Memory::new(&root, vec![], Box::new(store));
+        let r = Runner::new(root.join("home"), Config::default(), "t", Some(memory));
+        (r, manifests)
+    }
+
+    #[test]
+    fn the_last_save_waits_for_githost_to_come_back() {
+        let (r, manifests) = with_storage_away("last-save", 3);
+        assert!(r.save_last(Duration::from_secs(60), Duration::from_millis(1)));
+        assert_eq!(*manifests.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_last_save_that_never_lands_is_a_failure_not_an_ordinary_end() {
+        let (r, manifests) = with_storage_away("never-saved", usize::MAX);
+        assert!(!r.save_last(Duration::from_millis(20), Duration::from_millis(1)));
+        assert_eq!(*manifests.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_signal_saves_at_once() {
+        let (r, manifests) = with_storage_away("signal", 0);
+        r.stop_by_signal();
+        assert_eq!(*manifests.lock().unwrap(), 1);
+        assert!(r.stopping.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn only_a_session_that_was_running_was_cut_off_and_stays_so_until_its_told() {
+        let session = |state: &str| -> Session {
+            serde_json::from_value(json!({
+                "session": "s1", "agent": { "login": "a1", "name": "a1", "email": "a1@x.example" },
+                "native": { "id": "", "session_id": "n1" }, "nonce": "n", "workdir": "/w",
+                "state": state, "started": 0
+            }))
+            .unwrap()
+        };
+        let mut ran = session("running");
+        lay_down(&mut ran);
+        assert!(ran.cut && ran.state == "asleep");
+        // Another container died before it could be woken.
+        lay_down(&mut ran);
+        assert!(ran.cut);
+        let mut slept = session("asleep");
+        lay_down(&mut slept);
+        assert!(!slept.cut);
+    }
 
     #[test]
     fn an_agents_ended_branches_never_share_a_second() {

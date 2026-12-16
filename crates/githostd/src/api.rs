@@ -56,6 +56,9 @@ pub struct Job {
     pub resumes: Option<String>,
     #[serde(default)]
     pub native_id: Option<String>,
+    /// For `wake`: the session's container ended while it was running, and how, in words.
+    #[serde(default)]
+    pub cut: Option<String>,
 }
 
 #[derive(Deserialize)]

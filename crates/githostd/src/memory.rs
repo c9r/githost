@@ -218,6 +218,23 @@ fn under(root: &Path, rel: &str) -> Res<PathBuf> {
     Ok(root.join(p))
 }
 
+/// A folder a tool makes again from what's kept: one tagged as a cache (bford.info/cachedir, which
+/// cargo does to `target`), or a package's `node_modules`. One build's output is often gigabytes, and
+/// it would go out at every save and come back at every wake.
+fn made_again(dir: &Path) -> bool {
+    let tagged = || {
+        fs::File::open(dir.join("CACHEDIR.TAG")).is_ok_and(|mut f| {
+            let mut b = [0; 43];
+            f.read_exact(&mut b).is_ok() && &b == b"Signature: 8a477f597d28d172789f06886806bc55"
+        })
+    };
+    let installed = || {
+        dir.file_name().is_some_and(|n| n == "node_modules")
+            && dir.with_file_name("package.json").is_file()
+    };
+    installed() || tagged()
+}
+
 /// The pack being filled.
 struct Packer<'a> {
     store: &'a dyn Store,
@@ -391,6 +408,9 @@ impl Memory {
                 };
                 let t = m.file_type();
                 if !(t.is_dir() || t.is_file() || t.is_symlink()) {
+                    continue;
+                }
+                if t.is_dir() && made_again(&p) {
                     continue;
                 }
                 if t.is_dir() {
@@ -652,6 +672,39 @@ mod tests {
         );
         let _ = fs::remove_dir_all(a);
         let _ = fs::remove_dir_all(b);
+    }
+
+    #[test]
+    fn what_a_build_makes_again_isnt_kept() {
+        let (root, store) = (dir("builds"), Fake::default());
+        for (p, b) in [
+            ("repo/package.json", "{}"),
+            ("repo/node_modules/a/index.js", "dependency"),
+            (
+                "repo/target/CACHEDIR.TAG",
+                "Signature: 8a477f597d28d172789f06886806bc55\n",
+            ),
+            ("repo/target/debug/big", "built"),
+            // Neither beside a package.json nor tagged: someone's own.
+            ("tools/node_modules/mine.txt", "kept"),
+            ("repo/out/target/notes.txt", "kept"),
+        ] {
+            let p = root.join(p);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, b).unwrap();
+        }
+        mem(&root, &store).save().unwrap();
+        let back = dir("builds-back");
+        assert!(mem(&back, &store).restore().unwrap());
+        assert!(!back.join("repo/node_modules").exists());
+        assert!(!back.join("repo/target").exists());
+        for p in [
+            "repo/package.json",
+            "tools/node_modules/mine.txt",
+            "repo/out/target/notes.txt",
+        ] {
+            assert!(back.join(p).is_file(), "{p}");
+        }
     }
 
     #[test]
