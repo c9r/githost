@@ -52,6 +52,7 @@ const build: Ci.CheckVal = {
   workflowName: null,
   runEvent: null,
   summaryBytes: null,
+  waitsFor: null,
   createdAt: AT,
   updatedAt: AT,
 };

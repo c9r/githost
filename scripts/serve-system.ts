@@ -15,7 +15,7 @@
 // GITHOST_COUNT_SUBREQUESTS=1 (record each invocation's subrequests for tests/system/subrequests.ts),
 // ADMIN_CLAIM and AUTH_* (sign-in's providers), GITHOST_PLANS and GITHOST_STRIPE_* (plans and billing).
 //
-// The CI runner (crates/runner) stands in for RunnerDomain's Container the same way: a native
+// The CI runner (crates/runner) stands in for each JobDomain's Container the same way: a native
 // process on loopback at RUNNER_URL, behind a door secret made fresh each start (RUNNER_SECRET), that
 // reports to this origin's /api/runner/ci. RUNNER_URL in the environment means someone else's runner
 // (a test's fake): then none is started here. Ours starts after "ready", and its failing doesn't stop
@@ -387,7 +387,7 @@ await until(
 );
 console.log(`githost ready on http://127.0.0.1:${String(port)}`);
 
-// ---- the native runner, standing in for RunnerDomain's Container, after "ready" ----
+// ---- the native runner, standing in for each job's Container, after "ready" ----
 
 if (ownRunner) {
   const why =

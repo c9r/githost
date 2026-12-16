@@ -317,6 +317,7 @@ const job = (
   workflowName: "CI",
   runEvent: "pull_request",
   summaryBytes: null,
+  waitsFor: null,
   createdAt: T0,
   updatedAt: T0 + 50_000,
   version: "4",
