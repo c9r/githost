@@ -5608,10 +5608,10 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/search/scoped.ts:52",
     check: "Search: at most MAX_REPO_QUALIFIERS=5 repo: per query (422)",
-    system: "packages/rest/src/search.ts:173",
-    anchor: "if (names.length > MAX_REPO_QUALIFIERS)",
+    system: "packages/rest/src/search.ts:204",
+    anchor: '"at most " + String(MAX_REPO_QUALIFIERS) + " repo: qualifiers",',
     status: "same",
-    how: "[G-rest-193] At most MAX_REPO_QUALIFIERS = 5 distinct repo: (422), before any call; packages/rest/test/search.test.ts.",
+    how: "[G-rest-193] At most MAX_REPO_QUALIFIERS = 5 distinct repo: (422), before any call; an issue search also reads at most MAX_ISSUE_REPOS = 2 repositories, so its calls stay within api's ceiling. packages/rest/test/search.test.ts.",
     owner: "plat-retire",
   },
   {
