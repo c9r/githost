@@ -608,6 +608,23 @@ describe("retiring an agent", () => {
       },
     );
 
+    // It's involved in three items in two repositories; it has two left to hand back in 21.
+    await runInDurableObject(
+      env.InboxDomain.getByName("i" + String(lead.id)),
+      async (_instance, state) => {
+        await state.storage.put("openWork", [
+          { repoId: 21, key: "1" },
+          { repoId: 22, key: "4" },
+          { repoId: 21, key: "2" },
+        ]);
+      },
+    );
+    await runInDurableObject(
+      env.RepoDomain.getByName("r21"),
+      async (_instance, state) => {
+        await state.storage.put("work", 2);
+      },
+    );
     // A stranger is refused; the owner retires it, at once for its credentials.
     expect(
       (await call(agentStub(lead.id), "agent", "POST", "/retire", {})).status,
@@ -697,6 +714,20 @@ describe("retiring an agent", () => {
       });
     }
     expect(await sentTo(env.RepoDomain, "r12")).toEqual([]);
+
+    // Then its work went to the person, naming the lead as where it came from: the page's
+    // repositories visited again until none had more.
+    const visits = async (repoId: number) =>
+      (await sentTo(env.RepoDomain, "r" + String(repoId)))
+        .filter((t) => t.path === "/hand-back")
+        .map((t) => t.body);
+    const handBack = {
+      agentId: lead.id,
+      ownerId: person,
+      to: { accountId: person, ownerId: null, chain: [] },
+    };
+    expect(await visits(21)).toEqual([handBack, handBack]);
+    expect(await visits(22)).toEqual([handBack, handBack]);
 
     // The hand-back is done: GET /tree shows nothing running.
     const after = await call(agentStub(lead.id), "person", "GET", "/tree");
