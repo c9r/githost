@@ -475,6 +475,24 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     undefined,
   ],
   [
+    "POST",
+    R_ + "/archived-refs/removals",
+    PIN_ + "/archived-refs/removals",
+    { commit: "9".repeat(40) },
+  ],
+  [
+    "GET",
+    R_ + "/archived-refs/removals/:id",
+    PIN_ + "/archived-refs/removals/1",
+    undefined,
+  ],
+  [
+    "POST",
+    R_ + "/archived-refs/removals/:id/confirm",
+    PIN_ + "/archived-refs/removals/1/confirm",
+    undefined,
+  ],
+  [
     "DELETE",
     R_ + "/archived-refs",
     PIN_ +
@@ -3855,6 +3873,12 @@ describe("each route's subrequest bound", () => {
         3 + Archived.BOUNDS.archivedRefs,
       "GET /api/v3/repos/:owner/:repo/archived-refs/removed":
         3 + Archived.BOUNDS.archivedRemovals,
+      "POST /api/v3/repos/:owner/:repo/archived-refs/removals":
+        3 + Archived.BOUNDS.askRemoval,
+      "GET /api/v3/repos/:owner/:repo/archived-refs/removals/:id":
+        3 + Archived.BOUNDS.removalOf,
+      "POST /api/v3/repos/:owner/:repo/archived-refs/removals/:id/confirm":
+        3 + Archived.BOUNDS.confirmRemoval,
       "DELETE /api/v3/repos/:owner/:repo/archived-refs":
         3 + Archived.BOUNDS.removeArchived,
       "POST /api/v3/repos/:owner/:repo/archived-refs/restore":

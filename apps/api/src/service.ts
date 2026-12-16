@@ -1078,6 +1078,19 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       tail[1] === "removed"
     )
       return await get(() => ReposOps.getArchivedRemovals(call, b, c));
+    if (tail[0] === "archived-refs" && tail[1] === "removals") {
+      const id = tail[2];
+      if (tail.length === 2) {
+        if (routing.request.method !== "POST") return notAllowed();
+        return await ReposOps.postRemoval(call, b, c);
+      }
+      if (tail.length === 3 && id !== undefined)
+        return await get(() => ReposOps.getRemoval(call, b, c, id));
+      if (tail.length === 4 && id !== undefined && tail[3] === "confirm")
+        return await post(() =>
+          ReposOps.postRemovalConfirm(call, b, c, id),
+        );
+    }
     if (
       tail.length === 2 &&
       tail[0] === "archived-refs" &&

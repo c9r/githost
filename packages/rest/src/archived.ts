@@ -14,6 +14,12 @@ import {
   removeKept,
   restoreKept,
 } from "@githost/repo/refs-client";
+import {
+  askRemoval as askRepoRemoval,
+  confirmRemoval as confirmRepoRemoval,
+  removalState,
+} from "@githost/repo/removal-client";
+import type * as Removal from "@githost/repo/removal";
 import type * as Refs from "@githost/repo/refs";
 import type * as Repo from "@githost/repo/repo";
 import { keptName } from "@githost/repo/refs";
@@ -36,6 +42,9 @@ export const BOUNDS = {
   archivedRemovals: 3,
   restoreArchived: 2,
   deleteGitRef: 2,
+  askRemoval: 3,
+  removalOf: 3,
+  confirmRemoval: 3,
 } as const;
 
 export type { Body } from "./body.ts";
@@ -228,6 +237,173 @@ export async function removeArchived(
     archive === undefined || kept === undefined
       ? "all"
       : { seq: kept.seq, name: archive },
+  );
+}
+
+/** What holds a commit, as a removal's answer shows it: by kind, each with the commit it's at. */
+function wireHolder(h: Removal.Holder) {
+  switch (h.kind) {
+    case "kept":
+      return {
+        kind: "archived-ref" as const,
+        archive: keptName(h),
+        ref: h.ref,
+        replaced_at: new Date(h.at).toISOString(),
+        sha: h.oid,
+      };
+    case "pull":
+      return { kind: "pull" as const, number: h.number, sha: h.oid };
+    case "made":
+      return { kind: "made-object" as const, type: h.object, sha: h.oid };
+  }
+}
+
+function wireBlocker(b: Removal.Blocker) {
+  switch (b.kind) {
+    case "ref":
+      return { kind: "ref" as const, ref: b.ref, sha: b.oid };
+    case "pull":
+      return { kind: "pull" as const, number: b.number, sha: b.oid };
+    default:
+      return { kind: b.kind, sha: b.oid };
+  }
+}
+
+/**
+ * A removal as the API answers it. `look`: what the look found (`in_the_way` named, the files it
+ * brought in and their copies elsewhere); `lets_go`: what confirming lets go of; then who
+ * confirmed, the rounds and how many holders they let go of, or why it stopped, was refused or
+ * failed. The commit's own id is shown to administrators, who named it.
+ */
+function wireRemoval(
+  deps: Deps,
+  r: Removal.State,
+  people: (id: number) => Account,
+) {
+  const base = { id: r.id, state: r.state };
+  switch (r.state) {
+    case "looking":
+      return base;
+    case "failed":
+      return { ...base, error: r.error };
+    case "refused":
+      return { ...base, reason: r.reason };
+    case "shown":
+    case "counting":
+    case "ready": {
+      const look = {
+        in_the_way:
+          r.state === "shown" ? r.inTheWay.map(wireBlocker) : [],
+        holding_total: r.look.holding_total,
+        broken_total: r.look.broken_total,
+        files_total: r.look.files_total,
+        files_checked: r.look.files_checked,
+        files_unread: r.look.files_unread,
+        copies_total: r.look.copies_total,
+        copies_unread: r.look.copies_unread,
+        copies: r.look.copies.map((c) => ({
+          sha: c.id,
+          path: c.path,
+          held_at: c.root,
+        })),
+      };
+      if (r.state !== "ready") return { ...base, commit: r.commit, look };
+      return {
+        ...base,
+        commit: r.commit,
+        look,
+        lets_go: {
+          total: r.count.holding_total,
+          named: r.letsGo.map(wireHolder),
+        },
+      };
+    }
+    case "confirmed":
+      return {
+        ...base,
+        commit: r.commit,
+        confirmed_by:
+          r.confirmedBy === null
+            ? null
+            : simpleUser(deps.origin, people(r.confirmedBy.accountId)),
+        rounds: r.rounds,
+        let_go: r.letGo,
+      };
+    case "stopped":
+      return { ...base, commit: r.commit, reason: r.reason, let_go: r.letGo };
+    case "removing":
+      return { ...base, commit: r.commit, let_go: r.letGo };
+  }
+}
+
+/** The removal as the API answers it, with who confirmed it named: one names query at most. */
+async function removalAnswer(deps: Deps, r: Removal.State) {
+  const people = await peopleOf(
+    deps,
+    r.state === "confirmed" ? [{ by: r.confirmedBy }] : [],
+  );
+  return wireRemoval(deps, r, people);
+}
+
+/**
+ * `POST /repos/:owner/:repo/archived-refs/removals` with `{commit}`: remove a commit for good, by
+ * an administrator of the repository. 202 the removal, looking: what's in the way is looked at
+ * next. Calls: directory repoByName (1), the Repo's POST (1), names (1 at most).
+ */
+export async function askRemoval(
+  deps: Deps,
+  owner: string,
+  name: string,
+  body: Body,
+) {
+  const commit = text(body, "commit");
+  if (commit === undefined)
+    throw invalid("commit is required: the full id of the commit to remove");
+  const d = await repoNamed(deps, owner, name);
+  return await removalAnswer(
+    deps,
+    await askRepoRemoval(deps.collab, d.id, commit),
+  );
+}
+
+/** A removal's id in a path, or 404. */
+function removalId(id: string): number {
+  const n = Number(id);
+  if (!/^[1-9][0-9]{0,15}$/.test(id) || !Number.isSafeInteger(n))
+    throw notFound();
+  return n;
+}
+
+/**
+ * `GET /repos/:owner/:repo/archived-refs/removals/:id`: a removal's state, for an administrator of
+ * the repository. Calls: directory repoByName (1), the Repo's GET (1), names (1 at most).
+ */
+export async function removalOf(
+  deps: Deps,
+  owner: string,
+  name: string,
+  id: string,
+) {
+  const n = removalId(id);
+  const d = await repoNamed(deps, owner, name);
+  return await removalAnswer(deps, await removalState(deps.collab, d.id, n));
+}
+
+/**
+ * `POST /repos/:owner/:repo/archived-refs/removals/:id/confirm`: an administrator confirms a ready
+ * removal, recorded with who. Calls: directory repoByName (1), the Repo's POST (1), names (1).
+ */
+export async function confirmRemoval(
+  deps: Deps,
+  owner: string,
+  name: string,
+  id: string,
+) {
+  const n = removalId(id);
+  const d = await repoNamed(deps, owner, name);
+  return await removalAnswer(
+    deps,
+    await confirmRepoRemoval(deps.collab, d.id, n),
   );
 }
 
