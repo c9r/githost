@@ -3,9 +3,10 @@
 // directory, and forwards to the repository's RepoDomain with the same claim, which decides.
 //
 // - `POST /git/refs`: 2 subrequests (D1, RepoDomain).
-// - `POST /git/fetch`: at most 4 (D1, RepoDomain's plan, then EngineService concat; or EngineDomain
-//   upload-pack and EngineService tmp, for the pack the engine stored). The pack never passes
-//   through a Domain: RepoService pipes the engine's stream into its answer.
+// - `POST /git/fetch`: at most 4 (D1, RepoDomain's plan, then one of: EngineService concat; a
+//   reader's upload-pack, and its second choice when the first is busy (readers.ts); or, with no
+//   readers or a build too large for one, EngineDomain upload-pack). The pack never passes through
+//   a Domain: RepoService pipes the engine's stream into its answer.
 // - `POST /git/receive`: at most 6 (D1, RepoDomain's start, EngineDomain receive-pack with the
 //   pack piped, the hooks leaf's /register and /push, RepoDomain's commit). The leaf is called only
 //   when there's something to judge or register, once per route whatever the push carries. A push
@@ -44,11 +45,17 @@ import {
   type Report,
   type StreamLine,
 } from "./git.ts";
-import type {
-  ConcatRequest,
-  ReceiveAnswer,
-  TipPaths,
+import {
+  type ConcatRequest,
+  type Forgotten,
+  READER_BUSY,
+  type ReceiveAnswer,
+  type TipPaths,
+  type UploadPackHead,
+  type UploadPackResult,
 } from "@githost/engine/contract";
+import { fitsReader } from "@githost/engine/admission";
+import { holdUpTo, readerChoices, readerCount } from "./readers.ts";
 import { CHANGED_MAX } from "../watches/watches.ts";
 import type * as Refs from "../refs/refs.ts";
 import { sessionError, validateSession } from "../provenance/session.ts";
@@ -183,11 +190,13 @@ async function postFetch(
   }
   // The keys the engine says it forgot stay on the forget list until a write's transaction drops
   // them (a fetch records nothing): the next grant names them again, which the engine takes as done.
-  const built = await engine.domain.uploadPack(
-    { EngineDomain: env.EngineDomain },
-    plan.engine,
-    rest,
-  );
+  const built = await build(env, engine, plan, rest);
+  if (built === "busy")
+    return answer([
+      line({
+        error: "githost: githost's readers are full; try again in a minute",
+      }),
+    ]);
   if (built.kind === "whole")
     return answer([
       line({ engine: { bytes: 0, sideband: 0 } }),
@@ -204,6 +213,52 @@ async function postFetch(
     line({ pack: true }),
     built.pack,
   ]);
+}
+
+/**
+ * A plan's build (design/engine-reads.md §2): on a reader when there are any and the build fits one,
+ * else on the repository's EngineDomain. A busy first choice is tried once more on the second, when
+ * the client's request was small enough to keep; "busy" when the last choice had no room either.
+ * Subrequests: 1, or 2 with the spill.
+ */
+async function build(
+  env: Env,
+  engine: EnginePort,
+  plan: { engine: UploadPackHead; affinity: string },
+  rest: ReadableStream<Uint8Array>,
+): Promise<(UploadPackResult & Forgotten) | "busy"> {
+  const n = readerCount(env.ENGINE_READERS);
+  if (n === 0 || !fitsReader(plan.engine.objects))
+    return await engine.domain.uploadPack(
+      { EngineDomain: env.EngineDomain },
+      plan.engine,
+      rest,
+    );
+  const access = { EngineReader: env.EngineReader };
+  const [first, second] = readerChoices(plan.affinity, n);
+  if (first === undefined) throw new Error("readers: no first choice");
+  const held = await holdUpTo(rest);
+  const once = async (reader: string, last: boolean) => {
+    try {
+      return await engine.reader.uploadPack(
+        access,
+        reader,
+        plan.engine,
+        held.kind === "bytes" ? held.bytes : held.stream,
+        last,
+      );
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 503 && e.type === READER_BUSY)
+        return "busy" as const;
+      throw e;
+    }
+  };
+  if (second === undefined || held.kind === "stream")
+    return await once(first, true);
+  const tried = await once(first, false);
+  if (tried !== "busy") return tried;
+  console.log(`readers: ${first} busy, ${second} next`);
+  return await once(second, true);
 }
 
 /** The line before a pack's bytes: with its length when repo gave it. */
@@ -613,6 +668,7 @@ function outcomeOf(a: ReceiveAnswer): ReceiveOutcome {
     commits: a.commits,
     carriedBy: a.carried_by ?? null,
     sessions: a.sessions ?? [],
+    sessionsTruncated: a.sessions_truncated ?? false,
     sessionsIgnored: a.sessions_ignored ?? 0,
     githost: a.hooks?.githost?.ref ?? null,
   };

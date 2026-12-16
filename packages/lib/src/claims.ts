@@ -207,8 +207,19 @@ const MAX_SEAL_AUD = ISSUER_NAMES.length;
 const MAX_TOKEN_REPOS = MAX_GRANT_REPOS;
 const MAX_TOKEN_REFS = MAX_GRANT_REFS;
 const MAX_TOKEN_PATHS = MAX_GRANT_PATHS;
+/**
+ * What a token may carry beyond any repository's permissions. `instance_export: read` reads the
+ * instance's whole export, for a backup job (program#375): only a site administrator's own token,
+ * made signed in, with an end, no repositories and no other permission (auth's createToken), and
+ * taken only by api's exportReader, which asks auth again whether its person is an administrator.
+ * Never in GRANT_PERMISSIONS: no agent carries one.
+ */
+const INSTANCE_PERMISSIONS = ["instance_export"] as const;
 /** The permission names a token's scopes may hold, so at most this many. */
-const TOKEN_SCOPES: readonly string[] = TOKEN_PERMISSIONS;
+const TOKEN_SCOPES: readonly string[] = [
+  ...TOKEN_PERMISSIONS,
+  ...INSTANCE_PERMISSIONS,
+];
 /**
  * A token's ref pattern, normalized, and a token's path entry, at most, in UTF-8 bytes
  * (bytes.ts utf8Length): creation, signing and this bound count the same way.
@@ -391,8 +402,9 @@ interface ClaimsToken {
 
 /**
  * What a fine-grained token may do, as GitHub names it: each permission it holds, in
- * TOKEN_PERMISSIONS' order; metadata read always, since any token sees a repository it reaches; and
- * agents write for one that manages an organization's agents. What a holder is told (api's
+ * TOKEN_PERMISSIONS' order; metadata read always, since any token sees a repository it reaches;
+ * agents write for one that manages an organization's agents; and each instance permission it
+ * holds (INSTANCE_PERMISSIONS). What a holder is told (api's
  * X-Githost-Token-Permissions, mcp's whoami).
  */
 function permissionsOfToken(
@@ -405,6 +417,10 @@ function permissionsOfToken(
     else if (name === "metadata") out.push([name, "read"]);
   }
   if (token.agentsOrg !== null) out.push(["agents", "write"]);
+  for (const name of INSTANCE_PERMISSIONS) {
+    const level = token.scopes[name];
+    if (level !== undefined) out.push([name, level]);
+  }
   return out;
 }
 
@@ -1945,6 +1961,7 @@ export {
   SEAL_PREFIX,
   SEAL_VERSION,
   GRANT_PERMISSIONS,
+  INSTANCE_PERMISSIONS,
   TOKEN_PERMISSIONS,
   permissionsOfToken,
   TOKEN_SCOPES,

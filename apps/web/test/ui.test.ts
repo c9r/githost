@@ -471,9 +471,28 @@ void describe("server rendering", () => {
     assert.equal(res.status, 200);
     // The directory, then its Account, tree, sessions, budget, tokens, runners, repositories and
     // activity together, with what a stop put down (its home answers 404 when it isn't stopped),
-    // then names and repositories, then which the viewer reads; and the shell.
-    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 17);
+    // then names and repositories, then which the viewer reads; and the shell. Its stream is read
+    // beside its activity (program#379).
+    assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 18);
     const page = await res.text();
+    // Its stream under the note box, newest first: ada's note it hasn't heard, its answer to her,
+    // her earlier note heard in its session, its status and its start.
+    const stream = page.slice(page.indexOf('id="stream-h"'));
+    assert.match(stream, /1 note not heard yet/);
+    assert.match(
+      stream,
+      /You<\/b> to builder-1[\s\S]*?Leave the reload retries for tomorrow\.[\s\S]*?not heard yet/,
+    );
+    assert.match(
+      stream,
+      /builder-1<\/b> to you[\s\S]*?The index loads in 4 s now\./,
+    );
+    assert.match(
+      stream,
+      /Is the index still slow to load\?[\s\S]*?heard <a href="\/agents\/ada\/builder-1\/sessions\/s2"[^>]*>in its session/,
+    );
+    assert.match(stream, /Making the index load faster/);
+    assert.match(stream, /Started a session/);
     assert.match(page, /<h1 class="profile-login"[^>]*>Builder</);
     // Whose it is under its name, as main has it; ada made it, so no "Made by" says so again.
     assert.match(

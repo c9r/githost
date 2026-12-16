@@ -333,6 +333,7 @@ function outcome(v: unknown): ReceiveOutcome {
     commits: oids(v.commits, "outcome.commits"),
     carriedBy: carriedBy(v.carriedBy, v.commits),
     sessions: strings(v.sessions, "outcome.sessions"),
+    sessionsTruncated: bool(v.sessionsTruncated, "outcome.sessionsTruncated"),
     sessionsIgnored: size(v.sessionsIgnored, "outcome.sessionsIgnored"),
     githost: nullableStr(v.githost, "outcome.githost"),
   };

@@ -325,8 +325,25 @@ function isTokenLive(token: TokenVal, now: number): boolean {
 /** Most a token may live: a year. People's default: 90 days. */
 const MAX_TOKEN_MS = 366 * 24 * 3600 * 1000;
 const DEFAULT_TOKEN_MS = 90 * 24 * 3600 * 1000;
-/** A web session. */
-const SESSION_MS = 7 * 24 * 3600 * 1000;
+/**
+ * A web session a person opened by signing in ends after this long unused: each use slides its end
+ * forward (SLIDE_MS), so someone who keeps using githost stays signed in, as on GitHub. Sign-out and
+ * every revocation still delete the row at once. A session a token opened ends with that token, and
+ * never later than this after it opened.
+ */
+const SESSION_MS = 30 * 24 * 3600 * 1000;
+/**
+ * However it's used, a sliding session ends this long after its sign-in: a stolen cookie in daily
+ * use still dies, and a person signs in afresh once a quarter.
+ */
+const SESSION_MAX_MS = 90 * 24 * 3600 * 1000;
+/** A sliding session's end is written forward at most this often (once a day of use). */
+const SLIDE_MS = 24 * 3600 * 1000;
+/**
+ * A sliding session's cookie lasts as long as the session can: its hard end. The row is what ends the
+ * session sooner; a cookie that outlives it is refused and dropped on its next use.
+ */
+const SESSION_COOKIE_S = SESSION_MAX_MS / 1000;
 /** last_used_at is written at most this often per token. */
 const TOUCH_MS = 60 * 1000;
 
@@ -410,6 +427,8 @@ interface CredentialVerified {
 interface CredentialSessionOpened {
   readonly session: string;
   readonly expiresAt: number;
+  /** A person's own sign-in: its end slides forward with use, so its cookie is kept long. */
+  readonly slides: boolean;
   readonly account: Account.PublicView;
 }
 
@@ -647,5 +666,8 @@ export {
   MAX_TOKEN_MS,
   DEFAULT_TOKEN_MS,
   SESSION_MS,
+  SLIDE_MS,
+  SESSION_MAX_MS,
+  SESSION_COOKIE_S,
   TOUCH_MS,
 };

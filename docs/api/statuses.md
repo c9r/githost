@@ -134,7 +134,7 @@ whoever answers for the agent: the agent itself, its chain, and its owner or its
      "by": {"login": "mona", "type": "User"}, "admin": false, "session": null, "why": null,
      "before": null, "after": {"at": 1796…, "by": 1, "rank": 0}},
     {"id": "n9", "at": "…", "agent": "mona/scout", "kind": "session", "session": "3f2a…",
-     "moment": "waiting", "why": "limit", "until": "…", "detail": null}
+     "moment": "waiting", "why": "limit", "until": "…", "detail": null, "by": null}
   ],
   "next": "1796…"
 }
@@ -159,7 +159,9 @@ whoever answers for the agent: the agent itself, its chain, and its owner or its
 
 - **`session`**: each of its sessions' moments: `started`, `resumed`, `waiting` until a time, `failed`,
   `ended`, with `why` as in `session_now` above, and `detail`, the runner's own words when it said any
-  ("API Error: 400 …"). Listed from when githost began keeping them.
+  ("API Error: 400 …"). An end that someone asked for (`stopped` or `retired`) carries `by`, who
+  (`{"login", "type"}`), from the stop that ended it; every other moment has `by: null`, as an end
+  ended before githost kept who does. Listed from when githost began keeping them.
 
 `kinds=message,status,push,act,session` keeps only those. `per_page` is 30 by default and at most 100. Pass
 `next` back as `before` for the next page; it's null at the end.

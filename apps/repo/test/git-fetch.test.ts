@@ -10,11 +10,12 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { beforeAll, describe, expect, it } from "vitest";
-import type {
-  ConcatRequest,
-  Granted,
-  UploadPackHead,
-  UploadPackResult,
+import {
+  type ConcatRequest,
+  type Granted,
+  READER_BUSY,
+  type UploadPackHead,
+  type UploadPackResult,
 } from "@githost/engine/contract";
 import {
   importIssuerKeys,
@@ -23,10 +24,12 @@ import {
   type Principal,
 } from "@githost/lib/claims";
 import { readPrefixes } from "../src/git/git-fetch.ts";
+import { readerChoices, SPILL_BYTES } from "../src/git/readers.ts";
+import { HttpError } from "@githost/lib/http-error";
 import type { EnginePort } from "../src/packs/engine-port.ts";
 import { frame } from "../src/packs/packs-client.ts";
 import type { FetchHead } from "../src/packs/packs.ts";
-import type * as PacksSql from "../src/packs/packs-sql.ts";
+import * as PacksSql from "../src/packs/packs-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { handleRepoService } from "../src/service.ts";
@@ -42,6 +45,7 @@ const BASE = "1".repeat(40);
 const MAIN = "2".repeat(40);
 const TAG = "5".repeat(40);
 const TAGGED = "6".repeat(40);
+const KEPT = "7".repeat(40);
 
 const OWNER: Principal = {
   kind: "user",
@@ -173,6 +177,13 @@ function fetchHead(name: string, more: Partial<FetchHead> = {}): FetchHead {
 interface EngineCalls {
   concat: ConcatRequest[];
   uploadPack: { head: UploadPackHead; request: string }[];
+  /** Each reader's try, in order: which, whether it was the last choice, and the client's bytes. */
+  reader: {
+    reader: string;
+    last: boolean;
+    head: UploadPackHead;
+    request: string;
+  }[];
 }
 
 function streamOf(text: string): ReadableStream<Uint8Array> {
@@ -184,11 +195,27 @@ function streamOf(text: string): ReadableStream<Uint8Array> {
   });
 }
 
-function fakeEngine(built: "stream" | "whole" = "stream"): {
+/** The engine's built answer, as the fixtures stream it. */
+function builtAnswer(built: "stream" | "whole"): UploadPackResult {
+  return built === "whole"
+    ? { kind: "whole", body: streamOf("the engine's whole answer") }
+    : {
+        kind: "stream",
+        lines: encoder.encode("000dpackfile\n"),
+        pack: streamOf("PACK the engine's"),
+        sideband: 2,
+      };
+}
+
+/** `busy`: the readers that refuse for room, as a full reader does (engine-reader.ts). */
+function fakeEngine(
+  built: "stream" | "whole" = "stream",
+  busy: ReadonlySet<string> = new Set(),
+): {
   engine: EnginePort;
   calls: EngineCalls;
 } {
-  const calls: EngineCalls = { concat: [], uploadPack: [] };
+  const calls: EngineCalls = { concat: [], uploadPack: [], reader: [] };
   const engine: EnginePort = {
     domain: {
       receivePack: () => Promise.reject(new Error("not a fetch")),
@@ -217,6 +244,23 @@ function fakeEngine(built: "stream" | "whole" = "stream"): {
         return streamOf("PACK streamed");
       },
     },
+    reader: {
+      uploadPack: async (_, reader, head, request, last) => {
+        calls.reader.push({
+          reader,
+          last,
+          head,
+          request: await new Response(request).text(),
+        });
+        if (busy.has(reader))
+          throw new HttpError({
+            status: 503,
+            type: READER_BUSY,
+            message: "githost's readers are full; try again in a minute",
+          });
+        return { ...builtAnswer(built), forgotten: [] };
+      },
+    },
   };
   return { engine, calls };
 }
@@ -227,6 +271,7 @@ async function postFetch(
   head: FetchHead,
   engine: EnginePort,
   request = "the client's upload-pack request",
+  readers = "",
 ): Promise<{ status: number; lines: unknown[] }> {
   const { body } = frame(head, streamOf(request));
   const res = await handleRepoService(
@@ -235,7 +280,7 @@ async function postFetch(
       headers: { authorization: "Bearer " + claim },
       body: await new Response(body).arrayBuffer(),
     }),
-    env,
+    { ...env, ENGINE_READERS: readers },
     { engine },
   );
   const bytes = new Uint8Array(await res.arrayBuffer());
@@ -317,6 +362,26 @@ beforeAll(async () => {
     "public",
     [["refs/heads/main", MAIN, null]],
     [pack(922, 1, { bottom: [], heads: [MAIN] })],
+  );
+  // Old history set apart in a hidden pack, reached only by a kept tip (clone-carries.md, step 2).
+  await repository(
+    924,
+    "rewritten",
+    "private",
+    [["refs/heads/main", MAIN, null]],
+    [
+      pack(924, 1, { bottom: [], heads: [MAIN] }),
+      { ...pack(924, 2, null), hidden: true },
+    ],
+  );
+  await runInDurableObject(
+    stub(924),
+    (_: RepoDomain, state: DurableObjectState) => {
+      state.storage.sql.exec(
+        "INSERT INTO kept_tips (ref, oid, peeled, at) VALUES ('refs/heads/old', ?, NULL, 1)",
+        KEPT,
+      );
+    },
   );
   await repository(
     923,
@@ -450,6 +515,43 @@ describe("RepoService POST /git/fetch", () => {
     expect(calls.uploadPack).toEqual([]);
   });
 
+  it("grants the engine no hidden pack unless the wants may reach one", async () => {
+    const visible = pack(924, 1, null).key;
+    const hidden = pack(924, 2, null).key;
+    /** The keys of the grant a shallow fetch of `wants` sends the engine. */
+    const granted = async (
+      wants: string[],
+      shallow: string[] = [],
+    ): Promise<readonly string[]> => {
+      const { engine, calls } = fakeEngine();
+      await postFetch(
+        await gitClaim(true),
+        fetchHead("rewritten", { wants, shallow, deepen: 1 }),
+        engine,
+      );
+      const [call] = calls.uploadPack;
+      if (call === undefined) throw new Error("no upload-pack");
+      return call.head.scope.keys;
+    };
+    // A branch's tip: what the hidden pack holds is reached by no visible root, so a cold engine
+    // never downloads it for this fetch.
+    expect(await granted([MAIN])).toEqual([visible]);
+    // A kept tip, or an id the Repo DO can't vouch for, may need what's set apart.
+    expect(await granted([KEPT])).toEqual([visible, hidden]);
+    expect(await granted([MAIN, "9".repeat(40)])).toEqual([visible, hidden]);
+    // A shallow clone made before the rewrite deepens from a commit that's now only set apart.
+    expect(await granted([MAIN], [KEPT])).toEqual([visible, hidden]);
+    expect(await granted([MAIN], [MAIN])).toEqual([visible]);
+    // A ref moved since the scan may reach into the hidden pack (a restore): marked, it's granted.
+    await runInDurableObject(
+      stub(924),
+      (_: RepoDomain, state: DurableObjectState) => {
+        PacksSql.markUnknown(state.storage.sql, "hidden");
+      },
+    );
+    expect(await granted([MAIN])).toEqual([visible, hidden]);
+  });
+
   it("passes the engine's whole answer through, bytes unframed", async () => {
     const { engine, calls } = fakeEngine("whole");
     const got = await postFetch(
@@ -501,7 +603,7 @@ describe("RepoService POST /git/fetch", () => {
     expect(
       (await postFetch(await gitClaim(true), fetchHead("nope"), engine)).lines,
     ).toEqual([{ refused: "not-found", message: "repository not found" }]);
-    expect(calls).toEqual({ concat: [], uploadPack: [] });
+    expect(calls).toEqual({ concat: [], uploadPack: [], reader: [] });
   });
 
   it("refuses a body that isn't framed as a contract error", async () => {
@@ -515,6 +617,124 @@ describe("RepoService POST /git/fetch", () => {
       { engine: fakeEngine().engine },
     );
     expect(res.status).toBe(400);
+  });
+});
+
+describe("RepoService POST /git/fetch, with readers (design/engine-reads.md)", () => {
+  const shallow = (): FetchHead => fetchHead("widgets", { deepen: 1 });
+  const pack = [
+    { engine: { bytes: 13, sideband: 2 } },
+    "000dpackfile\n",
+    { pack: true },
+    "PACK the engine's",
+  ];
+
+  it("has the repository's first reader build it, not its EngineDomain, weighed by its objects", async () => {
+    const { engine, calls } = fakeEngine();
+    const got = await postFetch(
+      await gitClaim(true),
+      shallow(),
+      engine,
+      undefined,
+      "4",
+    );
+    expect(got.lines).toEqual(pack);
+    expect(calls.uploadPack, "the writer builds nothing").toEqual([]);
+    const [first] = readerChoices("r921", 4);
+    expect(calls.reader.map((c) => [c.reader, c.last, c.request])).toEqual([
+      [first, false, "the client's upload-pack request"],
+    ]);
+    expect(
+      calls.reader[0]?.head.objects,
+      "a clone weighs the repository's objects",
+    ).toBeGreaterThan(0);
+  });
+
+  it("weighs a fetch with haves by the base alone: its walk is the fetch's, not the repository's", async () => {
+    const { engine, calls } = fakeEngine();
+    await postFetch(
+      await gitClaim(true),
+      fetchHead("widgets", { deepen: 1, haves: [BASE] }),
+      engine,
+      undefined,
+      "4",
+    );
+    expect(calls.reader).toHaveLength(1);
+    expect(calls.reader[0]?.head.objects).toBeUndefined();
+  });
+
+  it("tries the second choice once, as the last, when the first is busy, with the same request", async () => {
+    const [first, second] = readerChoices("r921", 4);
+    const { engine, calls } = fakeEngine("stream", new Set([first ?? ""]));
+    const got = await postFetch(
+      await gitClaim(true),
+      shallow(),
+      engine,
+      undefined,
+      "4",
+    );
+    expect(got.lines).toEqual(pack);
+    expect(calls.reader.map((c) => [c.reader, c.last, c.request])).toEqual([
+      [first, false, "the client's upload-pack request"],
+      [second, true, "the client's upload-pack request"],
+    ]);
+  });
+
+  it("tells git the readers are full in an ERR line when the last choice is busy too, and tries no third", async () => {
+    const [first, second] = readerChoices("r921", 4);
+    const { engine, calls } = fakeEngine(
+      "stream",
+      new Set([first ?? "", second ?? ""]),
+    );
+    const got = await postFetch(
+      await gitClaim(true),
+      shallow(),
+      engine,
+      undefined,
+      "4",
+    );
+    expect(got.lines).toEqual([
+      { error: "githost: githost's readers are full; try again in a minute" },
+    ]);
+    expect(calls.reader).toHaveLength(2);
+    expect(calls.uploadPack).toEqual([]);
+  });
+
+  it("sends a request too large to keep once, as the last choice, whole", async () => {
+    const big = "x".repeat(SPILL_BYTES + 10);
+    const { engine, calls } = fakeEngine();
+    await postFetch(await gitClaim(true), shallow(), engine, big, "4");
+    expect(calls.reader.map((c) => [c.last, c.request.length])).toEqual([
+      [true, big.length],
+    ]);
+  });
+
+  it("goes to the repository's EngineDomain when there are no readers", async () => {
+    for (const readers of ["", "0", "none"]) {
+      const { engine, calls } = fakeEngine();
+      await postFetch(
+        await gitClaim(true),
+        shallow(),
+        engine,
+        undefined,
+        readers,
+      );
+      expect(calls.reader).toEqual([]);
+      expect(calls.uploadPack).toHaveLength(1);
+    }
+  });
+
+  it("streams stored packs as before: readers build only what needs a build", async () => {
+    const { engine, calls } = fakeEngine();
+    await postFetch(
+      await gitClaim(true),
+      fetchHead("widgets"),
+      engine,
+      undefined,
+      "4",
+    );
+    expect(calls.reader).toEqual([]);
+    expect(calls.concat).toHaveLength(1);
   });
 });
 

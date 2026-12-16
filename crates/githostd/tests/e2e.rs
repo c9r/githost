@@ -6,6 +6,7 @@ mod support;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 use support::{Fake, git};
 
 struct Runner {
@@ -164,6 +165,8 @@ fn an_agent_starts_sleeps_wakes_stops_and_retires() {
     std::fs::write(
         folder.join(".fake-claude.json"),
         json!({
+            // githostd clones `work` after the session is launched: a start never waits on a clone.
+            "waitFor": ["work"],
             "write": { "work/new.txt": "pushed\n", "work/scratch.txt": "not committed\n" },
             "git": [["-C", "work", "checkout", "-q", "-b", "topic"], ["-C", "work", "add", "new.txt"], ["-C", "work", "commit", "-qm", "topic"], ["-C", "work", "push", "-q", "origin", "topic"]],
             "sh": ["env > env-seen.txt"],
@@ -1219,16 +1222,63 @@ fn a_slow_clone_holds_up_no_other_agents_stop_or_credential() {
         1,
         "the clone was released before the stop was acked"
     );
-    assert!(
-        fake.calls("/api/runner/jobs/g1/ack").is_empty(),
-        "gus's start finished early"
-    );
 
-    // Released, gus's start finishes.
-    fake.release("slow");
+    // A start never waits on a clone: gus's session is running while its clone is still held, and
+    // was told it's coming. The folder isn't there until the clone is whole.
     let a = ack_of(&fake, "g1", 60);
     assert_eq!(a["ok"], true, "{a}");
-    assert!(r.home.join("agents/gus/slow/README.md").exists());
+    assert_eq!(
+        fake.held(),
+        1,
+        "the clone was released before gus's start was acked"
+    );
+    let gus = r.home.join("agents/gus");
+    assert!(
+        !gus.join("slow").exists(),
+        "a clone still coming is in the folder"
+    );
+    let told = std::fs::read_to_string(r.home.join("claude/fake/roster.json")).unwrap();
+    assert!(
+        told.contains("cloning these for you now") && told.contains("slow.git into"),
+        "{told}"
+    );
+
+    // Released, the clone is moved into place whole.
+    fake.release("slow");
+    let until = Instant::now() + Duration::from_secs(60);
+    while !gus.join("slow/README.md").exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(gus.join("slow/README.md").exists());
+    assert!(!gus.join("slow.clone-failed").exists());
+}
+
+#[test]
+fn a_clone_that_never_finished_is_made_again() {
+    let fake = Fake::start();
+    fake.agent("hal", "x");
+    let url = fake.repo("work");
+    let r = start_runner(&fake, json!({}), json!({}));
+    // What a start cut off mid-clone leaves, saved and brought back: `.git` with HEAD at
+    // refs/heads/.invalid, no refs, nothing checked out (audit-seen's clone on githost.ai).
+    let git_dir = r.home.join("agents/hal/work/.git");
+    std::fs::create_dir_all(git_dir.join("refs/heads")).unwrap();
+    std::fs::create_dir_all(git_dir.join("objects/pack")).unwrap();
+    std::fs::write(git_dir.join("HEAD"), "ref: refs/heads/.invalid\n").unwrap();
+    std::fs::write(git_dir.join("shallow.lock"), "").unwrap();
+    fake.push_job(json!({ "id": "h1", "kind": "start", "agent": { "login": "hal" }, "session": "s-hal-1", "repos": [{ "url": url }] }));
+    let a = ack_of(&fake, "h1", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    let work = r.home.join("agents/hal/work");
+    let until = Instant::now() + Duration::from_secs(60);
+    while !work.join("README.md").exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(work.join("README.md").exists(), "cloned again");
+    assert_eq!(
+        git(&work, &["rev-parse", "--abbrev-ref", "HEAD"]).trim(),
+        "main"
+    );
 }
 
 #[test]

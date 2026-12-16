@@ -3232,6 +3232,43 @@ describe("the watch tools", () => {
     });
   });
 
+  it("watch on an issue or pull request with a why waits for it once instead of subscribing, and unwatch by id removes that", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const done = await callTool(w, w.accounts.agent.token, "watch", {
+      repo: "mona/kiosk",
+      id: "fix",
+      issue: 7,
+      why: "then pick up #8",
+    });
+    expect(at(done.body, "result", "structuredContent", "done")).toBe(
+      "closed as completed",
+    );
+    const noId = await callTool(w, w.accounts.agent.token, "watch", {
+      repo: "mona/kiosk",
+      pull_request: 7,
+      why: "then rebase",
+    });
+    expect(at(noId.body, "result", "isError")).toBe(true);
+    await callTool(w, w.accounts.agent.token, "unwatch", {
+      repo: "mona/kiosk",
+      id: "fix",
+      pull_request: 7,
+    });
+    expect(
+      w
+        .repoCalls()
+        .filter((s) => s.to === "repo")
+        .map((s) => [s.method, s.path, s.body]),
+    ).toEqual([
+      [
+        "PUT",
+        "/watches/fix/once",
+        { thing: "issue/7", why: "then pick up #8" },
+      ],
+      ["DELETE", "/watches/fix", null],
+    ]);
+  });
+
   it("watch on an issue subscribes to it, and unwatch unsubscribes, each one Repo call", async () => {
     const w = fakeWorld({
       repo: (s) =>
@@ -3323,7 +3360,7 @@ describe("the pull request tools", () => {
     expect(at(out, "author")).toBe("mona/scout");
     expect(at(out, "waiting_on")).toEqual({
       kind: "reviewers",
-      who: ["hubot"],
+      logins: ["hubot"],
     });
     expect(at(out, "head")).toEqual({ ref: "fix", sha: HEAD, repo_id: 501 });
     expect(at(out, "url")).toMatch(/\/mona\/kiosk\/pull\/7$/);

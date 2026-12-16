@@ -706,6 +706,23 @@ describe("a fine-grained token", () => {
     ).toBe(200);
   });
 
+  it("keeps a profile's name and bio trimmed", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const response = await stubOf("person").fetch("https://auth/", {
+      method: "PATCH",
+      headers: {
+        Authorization: "Bearer " + (await principalSeal("person", "session")),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ name: " Pia P ", bio: " builds things\n" }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      name: "Pia P",
+      bio: "builds things",
+    });
+  });
+
   it("keeps a token to main's limits: known permissions, 100 repositories, 20 refs and 64 relative paths, in bytes", async () => {
     await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
     const mint = async (change: Record<string, unknown>): Promise<number> => {
@@ -751,5 +768,301 @@ describe("a fine-grained token", () => {
     expect(await mint({ expires: { kind: "never" } })).toBe(201);
     expect(await mint({ expires: null })).toBe(422);
     expect(await mint({ expires: "never" })).toBe(422);
+  });
+});
+
+describe("an instance_export token (program#375)", () => {
+  /** POST /tokens at `account`'s Account on `as`'s seal of `kind`. */
+  async function make(
+    account: "person" | "admin",
+    as: "person" | "admin",
+    kind: "session" | "full" | "fine-grained",
+    body: unknown,
+  ): Promise<Response> {
+    return await stubOf(account).fetch("https://auth/tokens", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + (await principalSeal(as, kind)),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  }
+
+  async function status(response: Response): Promise<number> {
+    await response.body?.cancel();
+    return response.status;
+  }
+
+  const BACKUP = {
+    name: "nightly backup",
+    full: false,
+    permissions: { instance_export: "read" },
+    repositories: [],
+    refs: null,
+    paths: null,
+    agentsOrg: null,
+    expires: { kind: "default" },
+  };
+
+  it("a site administrator makes, signed in: it ends in 90 days by default, and its seal says what it is", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const before = Date.now();
+    const made = await make("admin", "admin", "session", BACKUP);
+    expect(made.status).toBe(201);
+    const answer = await made.json<Credential.TokenCreated>();
+    expect(answer.view).toMatchObject({
+      full: false,
+      permissions: { instance_export: "read" },
+      repositories: [],
+      madeBy: ACCOUNTS.admin,
+      madeWith: "signed-in",
+    });
+    expect(answer.view.expiresAt).toBeGreaterThanOrEqual(
+      before + 90 * 24 * 3600_000,
+    );
+    const verified = await stubOf("admin").fetch("https://auth/verify", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + answer.token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ aud: ["api"], rid: "test", meter: null }),
+    });
+    const opened = await openAt(await sealOf(verified), "api");
+    expect(opened?.claims).toMatchObject({
+      kind: "user",
+      id: ACCOUNTS.admin,
+      token: {
+        scopes: { instance_export: "read" },
+        repos: [],
+        expiresAt: answer.view.expiresAt,
+      },
+      credential: { kind: "token", madeSignedIn: true },
+    });
+  });
+
+  it("is sealed for api alone: another front's verify is refused, and repo won't open api's", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const made = await make("admin", "admin", "session", BACKUP);
+    const { token } = await made.json<Credential.TokenCreated>();
+    const asked = async (aud: readonly string[]): Promise<Response> =>
+      await stubOf("admin").fetch("https://auth/verify", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ aud, rid: "test", meter: null }),
+      });
+    expect(await status(await asked(["mcp", "auth", "repo"]))).toBe(401);
+    expect(await status(await asked(["git", "repo"]))).toBe(401);
+    const seal = await sealOf(await asked(["api", "auth", "repo"]));
+    expect((await openAt(seal, "api"))?.claims).toMatchObject({
+      id: ACCOUNTS.admin,
+    });
+    await expect(openAt(seal, "repo")).rejects.toMatchObject({ status: 401 });
+  });
+
+  it("refuses anyone else: a person who isn't an administrator, an administrator on a token, or for someone else", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    expect(
+      await status(await make("person", "person", "session", BACKUP)),
+    ).toBe(403);
+    expect(await status(await make("admin", "admin", "full", BACKUP))).toBe(
+      403,
+    );
+    expect(
+      await status(await make("admin", "admin", "fine-grained", BACKUP)),
+    ).toBe(403);
+    // An administrator signed in may make a fine-grained token on another account, never this one.
+    expect(await status(await make("person", "admin", "session", BACKUP))).toBe(
+      403,
+    );
+  });
+
+  it("reads the export alone, and always ends", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    for (const wrong of [
+      { ...BACKUP, expires: { kind: "never" } },
+      { ...BACKUP, permissions: { instance_export: "write" } },
+      { ...BACKUP, permissions: { instance_export: "read", contents: "read" } },
+      { ...BACKUP, repositories: "all" },
+      { ...BACKUP, repositories: [1] },
+      { ...BACKUP, refs: ["main"] },
+    ])
+      expect(await status(await make("admin", "admin", "session", wrong))).toBe(
+        422,
+      );
+    // A full token is made on its own route, which takes no permissions.
+    expect(
+      await status(
+        await make("admin", "admin", "session", { ...BACKUP, full: true }),
+      ),
+    ).toBe(403);
+  });
+
+  it("is rotated only by its administrator, signed in", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const made = await make("admin", "admin", "session", BACKUP);
+    const { view } = await made.json<Credential.TokenCreated>();
+    const rotate = async (kind: "session" | "full"): Promise<number> =>
+      await status(
+        await stubOf("admin").fetch(
+          `https://auth/tokens/${view.tokenId}/rotate`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: "Bearer " + (await principalSeal("admin", kind)),
+            },
+          },
+        ),
+      );
+    expect(await rotate("full")).toBe(403);
+    expect(await rotate("session")).toBe(201);
+  });
+
+  it("records an export it started in its administrator's log, through it: only api, acting for them", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const made = await make("admin", "admin", "session", BACKUP);
+    const { view } = await made.json<Credential.TokenCreated>();
+    const record = async (
+      tokenId: string,
+      seal: string,
+      repository: number | null,
+    ): Promise<number> =>
+      await status(
+        await stubOf("admin").fetch(`https://auth/tokens/${tokenId}/exported`, {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + seal,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ repository }),
+        }),
+      );
+    const forAdmin = await serviceSeal("api", "instance-export", {
+      for: ACCOUNTS.admin,
+    });
+    expect(await record(view.tokenId, forAdmin, 501)).toBe(204);
+    expect(await record(view.tokenId, forAdmin, null)).toBe(204);
+    // Acting for someone else, on another purpose, or a token that isn't a backup's: nothing.
+    expect(
+      await record(
+        view.tokenId,
+        await serviceSeal("api", "instance-export", { for: ACCOUNTS.person }),
+        501,
+      ),
+    ).toBe(403);
+    expect(
+      await record(
+        view.tokenId,
+        await serviceSeal("api", "admin", { for: ACCOUNTS.admin }),
+        501,
+      ),
+    ).toBe(403);
+    expect(await record("t-nothing", forAdmin, 501)).toBe(404);
+    const entries = await runInDurableObject(
+      stubOf("admin"),
+      (_instance, state) =>
+        AuditSql.selectAfter(state.storage.sql, 0, 50).map((r) => r.entry),
+    );
+    const exports = entries.filter((e) => e.what === "export");
+    expect(exports.map((e) => e.after)).toEqual([
+      { token: view.tokenId, repository: 501 },
+      { token: view.tokenId, repository: null },
+    ]);
+    for (const e of exports)
+      expect(e).toMatchObject({
+        by: { kind: "user", id: ACCOUNTS.admin },
+        through: { kind: "token", id: view.tokenId },
+        admin: true,
+      });
+  });
+});
+
+describe("a web session in use", () => {
+  /** The session row `tokenId`'s end, read at the person's Account; `set` first moves it. */
+  const endOf = async (tokenId: string, set?: number): Promise<number> =>
+    await runInDurableObject(stubOf("person"), (_instance, state) => {
+      const { sql } = state.storage;
+      if (set !== undefined)
+        sql.exec(
+          "UPDATE Token SET expiresAt = ? WHERE tokenId = ?",
+          set,
+          tokenId,
+        );
+      return sql
+        .exec<{ expiresAt: number }>(
+          "SELECT expiresAt FROM Token WHERE tokenId = ?",
+          tokenId,
+        )
+        .one().expiresAt;
+    });
+
+  it("a person's own slides its end forward, once a day, and still ends when signed out", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const session = await rawToken("person", "session", "person");
+    // Signed in 29 days ago: a day left.
+    await endOf("t-session", Date.now() + Credential.SLIDE_MS);
+    const before = Date.now();
+    expect((await verify(session, ["auth"])).status).toBe(200);
+    const slid = await endOf("t-session");
+    expect(slid).toBeGreaterThanOrEqual(before + Credential.SESSION_MS);
+    // Used again within the day: its end isn't written again.
+    expect((await verify(session, ["auth"])).status).toBe(200);
+    expect(await endOf("t-session")).toBe(slid);
+    // Past its end, unused, it's refused.
+    await endOf("t-session", Date.now() - 1);
+    expect((await verify(session, ["auth"])).status).toBe(401);
+  });
+
+  it("a person's own, used every day, still ends 90 days after its sign-in", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const session = await rawToken("person", "session", "person");
+    // Signed in 85 days ago, a day left: a use moves its end to sign-in + 90 days, no further.
+    const signedIn = Date.now() - 85 * 24 * 3600 * 1000;
+    await runInDurableObject(stubOf("person"), (_instance, state) => {
+      state.storage.sql.exec(
+        "UPDATE Token SET createdAt = ?, expiresAt = ? WHERE tokenId = 't-session'",
+        signedIn,
+        Date.now() + Credential.SLIDE_MS,
+      );
+    });
+    expect((await verify(session, ["auth"])).status).toBe(200);
+    expect(await endOf("t-session")).toBe(signedIn + Credential.SESSION_MAX_MS);
+    // Past it, however recently used, it's refused.
+    await runInDurableObject(stubOf("person"), (_instance, state) => {
+      state.storage.sql.exec(
+        "UPDATE Token SET createdAt = ?, expiresAt = ? WHERE tokenId = 't-session'",
+        Date.now() - Credential.SESSION_MAX_MS,
+        Date.now() - 1,
+      );
+    });
+    expect((await verify(session, ["auth"])).status).toBe(401);
+  });
+
+  it("one a token opened ends with that token's sign-in, never slid", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const token = await rawToken("person", "personal", "person");
+    const opened = await stubOf("person").fetch("https://auth/sessions", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + token },
+    });
+    expect(opened.status).toBe(201);
+    const body = await opened.json<Credential.SessionOpened>();
+    expect(body.slides).toBe(false);
+    const tokenId = await runInDurableObject(
+      stubOf("person"),
+      (_instance, state) =>
+        state.storage.sql
+          .exec<{ tokenId: string }>(
+            "SELECT tokenId FROM Token WHERE kind = 's' AND openedBy IS NOT NULL",
+          )
+          .one().tokenId,
+    );
+    const end = await endOf(tokenId, Date.now() + Credential.SLIDE_MS);
+    expect((await verify(body.session, ["auth"])).status).toBe(200);
+    expect(await endOf(tokenId)).toBe(end);
   });
 });

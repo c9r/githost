@@ -831,6 +831,12 @@ function applyReceive(
               // Why it moved, as the ref log says it (the feed reads it).
               reason: write.reason,
               session,
+              // Provenance (the push webhook's): the pusher's kind and chain, and the pack's
+              // trailer sessions (≤20, the engine's; `sessionsTruncated`: it had more).
+              kind: Acts.kindOf(write.act),
+              chain: [...write.act.chain],
+              ...(o.sessions.length === 0 ? {} : { sessions: [...o.sessions] }),
+              ...(o.sessionsTruncated ? { sessionsTruncated: true } : {}),
               ...(fanout.runless.has(u.name) ? { workflowsSkipped: true } : {}),
             },
           },
