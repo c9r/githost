@@ -49,7 +49,7 @@ use std::sync::Mutex;
 
 use gix::ObjectId;
 use gix::objs::{Find, Kind};
-use gix_pack::data::output::count::objects::ObjectExpansion::{AsIs, TreeAdditionsComparedToAncestor, TreeContents};
+use gix_pack::data::output::count::objects::ObjectExpansion::{AsIs, TreeContents};
 
 use crate::{Cfg, Filled, Res, count, ensure_packs, ensure_packs_counted, marker, objects_dir, odb, parse_oids, store_counts, valid_key};
 
@@ -232,7 +232,11 @@ fn reachable(db: &gix::odb::Handle, roots: &[ObjectId]) -> Res<(HashSet<ObjectId
     for info in gix::traverse::commit::Simple::new(commits, db.clone()) {
         walked.push(info?.id);
     }
-    for c in count(db, walked, TreeAdditionsComparedToAncestor)? {
+    // Each commit's whole tree, never what it adds to its parents': gix's tree-additions count
+    // shares one seen set across commits and takes a tree its diff names (one a commit put back as
+    // it was) as seen without looking inside, so the commits walked before the root left out what
+    // that tree held. A tree counts as seen here only once it's been walked.
+    for c in count(db, walked, TreeContents)? {
         seen.insert(c.id);
     }
     for c in count(db, trees, TreeContents)? {
@@ -1011,5 +1015,38 @@ pub(crate) mod tests {
         forget(&cfg, repo, &serde_json::to_vec(&f).unwrap()).unwrap();
         assert!(!with_ext(&base, "json").exists() && !with_ext(&base, "reach").exists(), "the job's files go with its pack");
         std::fs::remove_dir_all(root).ok();
+    }
+}
+
+#[cfg(test)]
+mod reach_tests {
+    use super::*;
+    use tests::git;
+
+    /// A directory that a commit puts back as it was (`entries/` = just `.keep`, then `.keep` and
+    /// `foo`, then `.keep` again): the commit that puts it back is walked before the root, and its
+    /// diff names the directory's tree, so a count that takes the tree as seen never looks inside it.
+    #[test]
+    fn a_directory_put_back_as_it_was_still_reaches_what_it_holds() {
+        let dir = std::env::temp_dir().join(format!("reach-back-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q", "--bare", "."], "");
+        let blob = |s: &str| git(&dir, &["hash-object", "-w", "--stdin"], s);
+        let (keep, foo) = (blob(""), blob("foo\n"));
+        let tree = |lines: &str| git(&dir, &["mktree"], lines);
+        let entries1 = tree(&format!("100644 blob {keep}\t.keep\n"));
+        let entries2 = tree(&format!("100644 blob {keep}\t.keep\n100644 blob {foo}\tfoo\n"));
+        let readme = blob("hi\n");
+        let root1 = tree(&format!("040000 tree {entries1}\tentries\n100644 blob {readme}\tREADME\n"));
+        let root2 = tree(&format!("040000 tree {entries2}\tentries\n100644 blob {readme}\tREADME\n"));
+        let r = git(&dir, &["commit-tree", &root1, "-m", "r"], "");
+        let a = git(&dir, &["commit-tree", &root2, "-p", &r, "-m", "a"], "");
+        let b = git(&dir, &["commit-tree", &root1, "-p", &a, "-m", "b"], "");
+        let db = crate::odb_at(&dir.join("objects")).unwrap();
+        let (seen, _) = reachable(&db, &[ObjectId::from_hex(b.as_bytes()).unwrap()]).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(seen.contains(&ObjectId::from_hex(keep.as_bytes()).unwrap()), "the empty blob in entries/ is reached");
+        assert_eq!(seen.len(), 3 + 4 + 3, "3 commits, 4 trees, 3 blobs");
     }
 }
