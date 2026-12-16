@@ -1822,6 +1822,24 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/actions/workflows/:workflow_id/enable",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Turn a workflow back on, by id or file name, whatever turned it off; its schedules start again. 204: directory repoByName (1), the Repo's PUT /ci/workflows/enabled (actions:write) (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/actions/workflows/:workflow_id/disable",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Turn a workflow off, by id or file name: nothing starts it, and its runs can't be re-run. 204: directory repoByName (1), the Repo's PUT /ci/workflows/enabled (actions:write) (1).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
     path: "/api/v3/repos/:owner/:repo/actions/permissions/artifact-and-log-retention",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,

@@ -19,7 +19,7 @@ statuses too.
 
 ### What starts a run
 
-- A **push** to a branch or tag (not deletions, not `refs/reviews/*` or `refs/for/*`), and a **pull request** `opened`, `synchronize` or `reopened` (run at its head commit, as `refs/pull/<n>/head`, with `github.event.action` set), both arriving from the repository's events through the `ci` queue; and `workflow_dispatch` through the API below. The runner reads `.github/workflows/*.yml` at the commit and runs the workflows whose `on:` matches. Each event dispatches once, even if it is delivered twice. CI's own events (`workflow_run`, `workflow_job` on each status change, `check_run`, `check_suite`, `status`) go to webhooks, not to the repository's event feed, which lists GitHub's feed types only.
+- A **push** to a branch or tag (not deletions, not `refs/reviews/*` or `refs/for/*`), and a **pull request** `opened`, `synchronize` or `reopened` (run at its head commit, as `refs/pull/<n>/head`, with `github.event.action` set), both arriving from the repository's events through the `ci` queue; `schedule`, `issues` and `issue_comment` for the default branch's workflows ([Schedules and issues](../using/ci.md#schedules-and-issues)); and `workflow_dispatch` through the API below. The runner reads `.github/workflows/*.yml` at the commit and runs the workflows whose `on:` matches. Each event dispatches once, even if it is delivered twice. CI's own events (`workflow_run`, `workflow_job` on each status change, `check_run`, `check_suite`, `status`) go to webhooks, not to the repository's event feed, which lists GitHub's feed types only.
 
 ### Workflow runs
 
@@ -46,6 +46,7 @@ statuses too.
 - `GET …/actions/workflows` → `{"total_count", "workflows": [{id, name, path, state, created_at, updated_at, url, html_url, badge_url}]}`: the workflows that have run at least once, and every one in the default branch's latest push, so one that only runs by hand is listed before it has.
 - `GET …/actions/workflows/:workflow_id` (id or file name).
 - `POST …/actions/workflows/:workflow_id/dispatches` `{"ref": "main", "inputs": {…}}` → 204. Runs the workflow file (`.github/workflows/<file>`, even one that hasn't run before) at the tip of `ref` (a branch or tag), if it has a `workflow_dispatch` trigger. 422 for an unknown ref. The run shows at once, `queued` (named after the file until the runner reads it).
+- `PUT …/actions/workflows/:workflow_id/disable` and `…/enable` → 204 (`actions: write`). While a workflow is off nothing starts it, and its runs can't be re-run. `state` says why it's off: `disabled_manually`, `disabled_inactivity` (its schedules, after 60 days without activity in a public repository) or `disabled_fork`; `enable` turns on any of them.
 
 ### Variables
 
