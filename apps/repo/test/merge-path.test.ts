@@ -1432,7 +1432,10 @@ describe("MergePath", () => {
               ...context.ports,
               tenant: {
                 ...context.ports.tenant,
-                role: async (_tenant: number, q: { chain: readonly number[] }) => {
+                role: async (
+                  _tenant: number,
+                  q: { chain: readonly number[] },
+                ) => {
                   asked.push(q.chain);
                   const rooted = q.chain.includes(OWNER);
                   return {
