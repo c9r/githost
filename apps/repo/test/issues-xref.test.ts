@@ -138,7 +138,6 @@ describe("cross-references: out of a public repository", () => {
             body: "Needs acme/api#7, acme/missing#2 and acme/self#1.",
           },
           mentions: [],
-          teamMentions: [],
         },
         T0,
       );
@@ -181,7 +180,7 @@ describe("cross-references: out of a public repository", () => {
       const issue = IssuesOps.openIssue(
         access,
         owner,
-        { create: { title: "T" }, mentions: [], teamMentions: [] },
+        { create: { title: "T" }, mentions: [] },
         T0,
       );
       IssuesOps.commentOn(
@@ -237,7 +236,7 @@ describe("cross-references: within the repository", () => {
         IssuesOps.openIssue(
           access,
           owner,
-          { create: { title, body }, mentions: [], teamMentions: [] },
+          { create: { title, body }, mentions: [] },
           T0,
         ).number;
       const target = open("Target", "I'm #1 myself.");
@@ -295,7 +294,7 @@ describe("cross-references: into the target", () => {
       const issue = IssuesOps.openIssue(
         access,
         owner,
-        { create: { title: "Target" }, mentions: [], teamMentions: [] },
+        { create: { title: "Target" }, mentions: [] },
         T0,
       );
       const source: CrossRefsPort.Source = {

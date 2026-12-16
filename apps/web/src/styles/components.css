@@ -1733,7 +1733,8 @@ a.set-name:hover {
   text-indent: calc(-16px - var(--space-2));
 }
 .set-empty > .octicon:first-child {
-  margin-inline-end: var(--space-2);
+  /* The space between the icon and the words is part of the gap, or the first line starts past the rest. */
+  margin-inline-end: calc(var(--space-2) - 0.22em);
   vertical-align: -3px;
 }
 /* An inline add form at the foot of a sheet of rows (a login and a role, then Add). */

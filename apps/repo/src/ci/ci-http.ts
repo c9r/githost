@@ -147,6 +147,16 @@ async function readsVariables(access: Repo.ContextAccess): Promise<void> {
     });
 }
 
+/** PUT /ci/workflows/enabled's body. */
+function parseWorkflowEnable(body: unknown): Ci.WorkflowEnable {
+  const b = Parse.record(body);
+  const workflow = Parse.str(b.workflow, "workflow");
+  const { enabled } = b;
+  if (typeof enabled !== "boolean")
+    return Parse.contract("enabled must be a boolean");
+  return { workflow, enabled };
+}
+
 /** POST /ci/workflows/dispatches' body: a workflow, a ref, and inputs of strings, numbers or booleans. */
 function parseWorkflowDispatch(body: unknown): Ci.WorkflowDispatchAsk {
   const b = Parse.record(body);
@@ -1191,6 +1201,11 @@ async function routeCi(
       const ask = parseWorkflowDispatch(await readBody(request));
       const answer = await can(access, "actions:write");
       return json(CiControlOps.workflowDispatch(access, answer, ask, now), 201);
+    }
+    case "PUT /ci/workflows/enabled": {
+      const ask = parseWorkflowEnable(await readBody(request));
+      await can(access, "actions:write");
+      return json(CiControlOps.enableWorkflow(access, ask, now));
     }
     case "POST /ci/runs/:id(\\d+)/rerun":
     case "POST /ci/runs/:id(\\d+)/rerun-failed-jobs": {

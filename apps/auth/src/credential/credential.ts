@@ -436,6 +436,58 @@ interface CredentialTokenAgents {
 }
 
 /** POST /tokens/:tokenId/agents: the agent the token made, issued a token for or changed the grant of. */
+/** The warnings before an agent's tokens run out: a week before, and the day before. */
+type CredentialEndingWarning = "week" | "day";
+
+/** An agent whose last token ends, or ended, at `endsAt`, as it said of itself. */
+interface CredentialEndingAgent {
+  readonly agentId: number;
+  readonly login: string;
+  readonly endsAt: number;
+  readonly madeAt: number;
+  /** When its tokens were last used, as of the warning; null: never. */
+  readonly usedAt: number | null;
+}
+
+/** POST /tokens/ending, at the person an agent answers to: the last of its tokens ends at `endsAt`. */
+interface CredentialEndingBody extends CredentialEndingAgent {
+  /** The agents above it, up to the person, who isn't in it. */
+  readonly chain: readonly number[];
+  readonly warning: CredentialEndingWarning;
+}
+
+/** An agent in the list: being carried on until `until`, or refused, and what its Account said. */
+interface CredentialEndingListed extends CredentialEndingAgent {
+  readonly until: number | null;
+  readonly refused: string | null;
+  /**
+   * A token of this person's that made it, or one above it, or gave one a token, was revoked since, or
+   * is gone: it may be what a stolen token left. Null: none was.
+   */
+  readonly madeWith: "revoked" | "gone" | null;
+}
+
+/** GET /tokens/ending: the agents whose tokens end within a week or have, soonest first. */
+interface CredentialEndingList {
+  readonly agents: readonly CredentialEndingListed[];
+  /** More than the list holds. */
+  readonly more: boolean;
+}
+
+/** Most agents one PUT /tokens/ending carries on, and the list names. */
+const MAX_ENDING = 200;
+
+/** PUT /tokens/ending: the person carries these agents of their list on until `expiresAt`. */
+interface CredentialCarryBody {
+  readonly agents: readonly number[];
+  readonly expiresAt: number;
+}
+
+/** PUT /tokens/end, at an agent, by its owner signed in: its tokens go on until `expiresAt`. */
+interface CredentialEndBody {
+  readonly expiresAt: number;
+}
+
 interface CredentialTokenAgentBody {
   readonly agentId: number;
 }
@@ -521,6 +573,13 @@ export type {
   CredentialTokenAgent as TokenAgent,
   CredentialTokenAgents as TokenAgents,
   CredentialTokenAgentBody as TokenAgentBody,
+  CredentialCarryBody as CarryBody,
+  CredentialEndBody as EndBody,
+  CredentialEndingAgent as EndingAgent,
+  CredentialEndingBody as EndingBody,
+  CredentialEndingList as EndingList,
+  CredentialEndingListed as EndingListed,
+  CredentialEndingWarning as EndingWarning,
   CredentialTokenRunner as TokenRunner,
   CredentialTokenRunners as TokenRunners,
   CredentialTokenRunnerBody as TokenRunnerBody,
@@ -553,6 +612,7 @@ export {
   isLoginTailed,
   isTokenLive as isLive,
   TOKEN_VERSION as VERSION,
+  MAX_ENDING,
   MAX_TOKEN_MS,
   DEFAULT_TOKEN_MS,
   SESSION_MS,

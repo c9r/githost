@@ -346,6 +346,23 @@ function selectOpenPage(
     .map((r) => r.number);
 }
 
+/**
+ * The open pulls by base, built again from the pulls a restore brought, and the bases they're into:
+ * an export leaves merge_open out as derived. Into an empty table.
+ */
+function rebuildOpen(sql: SqlStorage): string[] {
+  sql.exec(
+    "INSERT INTO merge_open (number, base_ref) SELECT p.number, p.base_ref FROM pulls p " +
+      "JOIN issues i ON i.number = p.number WHERE i.state = 'open' AND p.merged_at IS NULL",
+  );
+  return sql
+    .exec<{ baseRef: string }>(
+      "SELECT DISTINCT base_ref AS baseRef FROM merge_open ORDER BY base_ref",
+    )
+    .toArray()
+    .map((r) => r.baseRef);
+}
+
 // ---- the coalescing marks ----
 
 /** Mark a compute queued for `number`; whether it wasn't (the caller then enqueues merge/compute). */
@@ -422,6 +439,7 @@ export {
   setAutoMergeDecision,
   putOpen,
   deleteOpen,
+  rebuildOpen,
   selectOpenPage,
   selectOpenAfter,
   markCompute,
