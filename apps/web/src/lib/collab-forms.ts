@@ -41,6 +41,11 @@ export interface IssueWrites {
   react(target: ReactTarget, content: ReactionContent): Promise<void>;
   /** The viewer subscribes to it (Subscribe), or unsubscribes (docs/using/notifications.md#subscriptions). */
   subscribe(on: boolean): Promise<void>;
+  /**
+   * Make it a sub-issue of `to` (moving it from any parent it has), or take it from `from`, the
+   * parent the page showed, with `to` null.
+   */
+  setParent(to: number | null, from: number | null): Promise<void>;
 }
 
 /** The gateway's conversation writes, for a page not yet ported (pending-pages.ts). */
@@ -66,6 +71,8 @@ export function gatewayIssueWrites(
         "Subscribe is on the ported issue and pull request pages",
       );
     },
+    setParent: () =>
+      Promise.reject(new ApiError(422, "Sub-issues are a numbered issue's.")),
   };
 }
 
@@ -384,6 +391,21 @@ export async function issueAction(
         milestone: m !== "" ? Number(m) : null,
       });
       return { done: m !== "" ? "Milestone set." : "Milestone removed." };
+    }
+    case "parent": {
+      const raw = formText(form, "parent").trim().replace(/^#/, "");
+      const was = formText(form, "from");
+      if (raw !== "" && !/^[1-9]\d{0,15}$/.test(raw))
+        throw new ApiError(422, "A parent is an issue's number.");
+      const from = /^[1-9]\d{0,15}$/.test(was) ? Number(was) : null;
+      if (raw === "" && from === null) return { done: "It has no parent." };
+      await w.setParent(raw === "" ? null : Number(raw), from);
+      return {
+        done:
+          raw === ""
+            ? "Removed from its parent."
+            : `Now a sub-issue of #${raw}.`,
+      };
     }
     case "type": {
       const t = formText(form, "type");
