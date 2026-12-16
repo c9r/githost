@@ -98,6 +98,7 @@ const savesKey = (w: World, name: string, workflows = true) =>
         about: "",
         value: "made-up-" + "j".repeat(32),
         workflows,
+        sure: false,
         where: {
           hosts: ["api.example.com"],
           headers: [{ header: "authorization", how: "bearer" }],
