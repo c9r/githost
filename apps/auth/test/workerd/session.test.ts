@@ -897,6 +897,9 @@ describe("starting", () => {
         SessionSql.selectPrepare(c.sql, { accountId: AGENT, id: down }),
       ),
     ).toBeUndefined();
+    // The two refused for good were told; the one that got through on a retry tells nobody. (A retry
+    // whose first try reached the queue is answered its job again there: runner-queue-domain.test.)
+    expect(await makerHeard()).toHaveLength(2);
   });
 
   it("no start stays starting: one still failing ten minutes on ends failed, its maker hears, and the next start goes", async () => {
