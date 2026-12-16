@@ -75,6 +75,8 @@ Your own git hooks (`.git/hooks`) still run on your machine, as always. And:
   - `content: true`: the hook also gets each change's old and new text, as raw text: a file's
     front matter is the hook's to parse. A deletion comes with its path and `oldOid` but no text.
   - `partial: true`: the hook can judge part of a push (see "Limits").
+  - `work: true` (`push` only): the hook also gets `e.work`, the other work changing the paths the
+    push changed (see "The events").
   - `name`: the name refusals and records use. Without it, the function's name, else `<event>#<n>`.
   - `start`: the agent the hook may start, by its whole login (`owner/agent`). Any event but
     `pre-receive` takes it. Or `{assignee: "owner/*"}` or `{reviewer: "owner/*"}`: the agent the
@@ -157,6 +159,35 @@ an issue, `"issues.labeled"` that one.
   `pre-receive` hook sees them, and `pulls`, the open pull requests from the pushed branch or into it,
   newest first, at most 20: `[{number, title, head, base, draft}]`, with `head` and `base` branch
   names. A deleted branch changes no paths, so only hooks without `paths` hear of it.
+- **A `push` hook with `work: true` also gets `e.work`:** the other work changing any path this push
+  changed that the hook covers (a rename's old path counts), newest push first, at most 20:
+  `[{ref, branch, pull, by, paths, more, pushed_at}]`. `branch` is the branch's name, or null for a
+  pull request from a fork (`refs/pull/<n>/head`); `pull` is its open pull request's number, or null;
+  `by` is the login of whoever last pushed it; `paths` are the paths it shares with this push, sorted,
+  at most 20, and `more` counts the rest; `pushed_at` is when it was last pushed. `e.work_truncated`
+  is true when there was more work than this. It's the work githost's overlap notices know: branches
+  here other than the default, and open pull requests' heads, each pushed in the last week or with
+  a pull request still open, each measured against the default branch or its pull request's base. Left out are the pushed branch
+  itself, branches deleted and pull requests closed, and work whose shared paths only the pusher
+  pushed, such as the branch a change was landed from. On a branch other than the default, so is its
+  own line of work: a pull request into it, or the branch its pull request goes into. On the default
+  branch, the pull requests into it are exactly the work it moved under, so they count. It's how
+  "main moved: rebase before you land" reaches whoever needs it:
+
+  ```ts
+  on("push", { ref: "refs/heads/main", work: true }, function mainMoved($, e) {
+    for (const w of e.work.filter((w) => w.by !== null).slice(0, 5)) {
+      // A notice's text is at most 500 characters: name a few paths, and count the rest.
+      const rest = w.paths.length + w.more - 3;
+      const paths = w.paths.slice(0, 3).join(", ") + (rest > 0 ? ` and ${rest} more` : "");
+      const yours = w.branch ?? `#${w.pull}`;
+      $.notify(w.by, `main moved: ${e.sender.login} changed ${paths}, which ${yours} changes too. Rebase before you land.`, { key: w.ref });
+    }
+  });
+  ```
+
+  A hook notifies at most 5 times a run, so tell the newest five, or gather the rest in one notice.
+
 - **Saved work sets nothing off:** a push to `ended/…`, where a stopped agent's unfinished work is kept.
 - **A draft release is heard only while whoever landed `register.ts` can write here,** since
   only writers see drafts. Its runs are listed only for people who can write here, and the words githost
@@ -502,9 +533,9 @@ GET /api/v3/repos/{owner}/{repo}/push-hooks?per_page=30
     "hooks": [
       { "module": "register.ts", "name": "decisionsChanged", "event": "push",
         "ref": ["refs/heads/main"], "paths": ["decisions/**"], "content": false,
-        "partial": false, "from": null, "catches": false },
+        "partial": false, "work": false, "from": null, "catches": false },
       { "module": "register.ts", "name": "decidedBy", "event": "pre-receive", "ref": null,
-        "paths": ["decisions/**"], "content": true, "partial": false, "from": null,
+        "paths": ["decisions/**"], "content": true, "partial": false, "work": false, "from": null,
         "catches": false }
     ],
     "builtins": { "keep-comments": null },

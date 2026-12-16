@@ -165,20 +165,7 @@ function instanceFile(): string {
     };
   }
   const instance: Instance = {
-    gateway: "t1-gateway",
-    web: "t1-web",
     host: "git.example.com",
-    vars: {},
-    withWeb: true,
-    resources: {
-      d1: [],
-      r2: [],
-      queues: { producers: [], consumers: [] },
-      containers: [],
-      services: [],
-      ratelimits: [],
-      secrets: [],
-    },
     workers,
   };
   const path = join(scratch, "instance.json");

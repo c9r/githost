@@ -677,6 +677,7 @@ describe("forks", () => {
                 paths: ["**"],
                 content: false,
                 partial: false,
+                work: false,
                 catches: false,
                 from: null,
               },

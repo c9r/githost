@@ -15,7 +15,6 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import type { Lookup } from "./preflight.ts";
 
 /** An R2 lifecycle rule, in the API's shape. */
 export interface LifecycleRule {
@@ -53,7 +52,7 @@ export interface DryState {
   otherZones?: string[];
   /** R2 isn't enabled on the account: every R2 call fails as Cloudflare's does (10042). Tests set it. */
   r2Disabled?: boolean;
-  /** Public DNS, for the preflight (scripts/selfhost/preflight.ts). A deploy adds its custom domain's record. */
+  /** Public DNS: what the pretend account's zones answer. A deploy adds its custom domain's record. */
   dns?: {
     /** What each name answers with ("A 192.0.2.1"). A "*.example.com" entry answers every name under it that has none. */
     records?: Record<string, string[]>;
@@ -549,25 +548,4 @@ function runSql(
   } catch (e) {
     throw new ApiError(400, 7500, `${(e as Error).message}: SQLITE_ERROR`);
   }
-}
-
-/** The dry run's DNS: answered from the pretend account (DryState.dns), never the network. */
-export function dryLookup(state: DryState): Lookup {
-  return {
-    async records(name) {
-      const records = state.dns?.records ?? {};
-      return (
-        records[name] ??
-        records[`*.${name.split(".").slice(1).join(".")}`] ??
-        []
-      );
-    },
-    async nameservers(name) {
-      const zones = state.dns?.zones;
-      if (zones !== undefined) return zones[name];
-      return name.split(".").length === 2
-        ? ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"]
-        : undefined;
-    },
-  };
 }
