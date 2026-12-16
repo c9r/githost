@@ -701,6 +701,52 @@ describe("a retired agent's work handed back (POST /hand-back)", () => {
       });
     });
   });
+  it("hand-back passes over an item it can't write, taking only the agent off it, and hands the rest", async () => {
+    await withCollab(async (base) => {
+      const access = withRoles(base, [], []);
+      world(access);
+      const { sql } = access.context;
+      const open1 = (title: string): number =>
+        IssuesOps.openIssue(
+          access,
+          acting(OTHER, "write", OWNER),
+          { create: { title }, mentions: [] },
+          T0,
+        ).number;
+      const bad = open1("Refuses every write");
+      const good = open1("Takes the hand-back");
+      IssuesSql.insertAssignee(sql, bad, AGENT, ActsSql.put(sql, ASKED));
+      IssuesSql.insertAssignee(sql, good, AGENT, ActsSql.put(sql, ASKED));
+      // Whatever refuses the write (seen live: updateIssue under setAssignees threw on one issue,
+      // and every retry of the retirement failed the same way, about once a second).
+      sql.exec(
+        "CREATE TRIGGER refuse_bad BEFORE UPDATE ON issues WHEN old.number = " +
+          String(bad) +
+          " BEGIN SELECT RAISE(ABORT, 'refused'); END",
+      );
+      const body = {
+        agentId: AGENT,
+        ownerId: OWNER,
+        to: { accountId: PERSON, ownerId: OWNER, chain: [OWNER] },
+      };
+      expect(await AgentWorkOps.handBack(access, body, T0 + 1)).toEqual({
+        handed: 1,
+        unreached: 2,
+        more: false,
+      });
+      // The good one went as ever; the bad one's savepoint rolled back whole (no event), and the
+      // agent was only taken off it, so a repeat doesn't find it again.
+      expect(IssuesSql.selectAssignees(sql, good)).toEqual([]);
+      expect(said(access, good, "unassigned")).toBeDefined();
+      expect(IssuesSql.selectAssignees(sql, bad)).toEqual([]);
+      expect(said(access, bad, "unassigned")).toBeUndefined();
+      expect(await AgentWorkOps.handBack(access, body, T0 + 2)).toEqual({
+        handed: 0,
+        unreached: 0,
+        more: false,
+      });
+    });
+  });
 });
 
 describe("merge queue: building and landing", () => {
