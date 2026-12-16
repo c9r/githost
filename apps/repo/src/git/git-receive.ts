@@ -678,15 +678,15 @@ function applyReceive(
         ? null
         : { accountId: subject.accountId, ownerId: subject.ownerId };
     const write: Refs.Write = {
-      by: actor,
-      kind: subject.kind === "agent" ? "agent" : "user",
+      by: writer.by,
+      kind: writer.kind,
       reason: "push",
       session,
       // Not when a ref was refused: it may be the one that would have been chosen, and the engine
       // looked for the hooks there.
       choosesDefault:
         req.choosesDefault && req.refused.length + refusals.length === 0,
-      login: subject.login,
+      login: writer.login,
       // Every ref going was checked whole against its pusher's paths (updateRefusal).
       accepted: true,
       // Its check saw no hidden pack.

@@ -1,5 +1,5 @@
 {
   "name": "githost",
   "version": "0.1.0",
-  "description": "githost in an agent's session: delivers what githost settled for the agent (asked of you, said to you, watched, you're next) as one labeled message, through the session's own githost MCP connection."
+  "description": "githost in an agent's session: delivers what githost settled for the agent (requests, what's said to it, watches, you're next) as one labeled message, through the session's own githost MCP connection."
 }

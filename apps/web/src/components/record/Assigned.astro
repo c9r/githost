@@ -1,0 +1,53 @@
+---
+/**
+ * Assigned to you, leading the Overview and a project's page: the viewer's open issues, a row
+ * each. Only drawn with rows.
+ */
+import Due from "./Due.astro";
+import Icon from "../Icon.astro";
+import { titleOf } from "../../lib/board-order";
+import { boardPath, issueFilePath, type Card } from "../../lib/record";
+
+interface Props {
+  repo: string;
+  /** Open issues assigned to this viewer: each to its file, with its column. */
+  issues: Card[];
+  /** The page's project, for the board link beside the issues. */
+  project?: string | undefined;
+  id: string;
+  class?: string;
+}
+const { repo, issues, project = "", id, class: cls } = Astro.props;
+---
+<section class:list={["stack assigned", cls]} aria-labelledby={id}>
+  <div class="fy-head">
+    <h2 id={id}>Assigned to you</h2>
+    <p class="small muted lede">Open issues that name you as an assignee.</p>
+  </div>
+  <ul class="box box-rows fy-list" aria-labelledby={id}>
+    {issues.map((c) => (
+      <li class="box-row fy">
+        <Icon name="issue-opened" class="fy-icon" />
+        <div class="fy-main">
+          <a class="fy-text" href={issueFilePath(repo, c.path)}>{c.title}</a>
+          <p class="small muted">{c.due !== null && <><Due date={c.due} past={c.past_due} /> · </>}{c.column !== null && <>{titleOf(c.column)} · </>}{c.project !== "" && c.project !== project ? c.project : <a href={boardPath(repo, project)}>On the board</a>}</p>
+        </div>
+      </li>
+    ))}
+  </ul>
+</section>
+<style>
+  /* A section like the page's others: its head on the sheets' inset, then a row per issue, with
+     its icon in the gutter, its title, and one line of where and when. */
+  .fy-head { padding-inline: var(--head-inset); }
+  .fy-head h2 { margin: 0; }
+  .lede { margin: var(--space-1) 0 0; }
+  .fy-list { list-style: none; padding: 0; }
+  .fy { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--space-3); align-items: start; }
+  /* Outranks the one-line row's centered lead (components.css): the icon hangs on the title's line. */
+  li.fy.box-row > :global(.octicon:first-child) { align-self: start; margin-block-start: calc((1lh - 16px) / 2); color: var(--fg-muted); }
+  .fy-main { min-width: 0; overflow-wrap: anywhere; }
+  /* At least 24px tall, a touch target on a phone too, where one line is 21px (WCAG 2.5.8). */
+  .fy-text { min-block-size: 24px; font-weight: var(--fw-semibold); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  .fy-main p { margin: var(--space-1) 0 0; }
+</style>

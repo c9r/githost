@@ -5,6 +5,7 @@ import type { ReachMark } from "./reach";
 import type { Kind, Me, RepoDetail } from "./api";
 import type { TimelineWindow } from "./timeline";
 import { agentShown } from "./format";
+import type * as Issues from "@githost/repo/issues";
 
 export interface User {
   login: string;
@@ -196,6 +197,10 @@ export interface Issue {
   labels: Label[];
   assignees: User[];
   milestone: Milestone | null;
+  /** Its organization's issue type; absent for none. */
+  type?:
+    | { name: string; description: string | null; color: string | null }
+    | undefined;
   locked: boolean;
   comments: number;
   pull_request?: { merged_at: string | null };
@@ -247,9 +252,15 @@ export interface IssueEvent {
     reordered: boolean;
   };
   milestone?: { number: number; title?: string };
+  /** sub_issue_added and _removed: the sub-issue; parent_issue_added and _removed: the parent. */
+  related?: { number: number };
+  /** issue_type_added, _changed and _removed: the type's name now, and before. */
+  issue_type?: { name: string | null; from: string | null };
   state_reason?: string | null;
   /** closed by a merged pull request ("Fixes #n"): which one. */
   pull_request?: { number: number; url: string };
+  /** merged: what of the base's rule the merger skipped (an admin's bypass); absent when nothing. */
+  bypass?: Issues.Bypass;
   /** cross-referenced: the issue or pull request that named this one. */
   source?: {
     type: string;
@@ -653,18 +664,12 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
         per_page: 100,
         ...q,
       }),
-    /** `reach`: how each mentioned agent hears it (lib/reach.ts), when the form chose; else the server's defaults. */
-    issueComment: (
-      r: string,
-      i: number | string,
-      body: string,
-      reach: Record<string, "now" | "send"> = {},
-    ) =>
+    issueComment: (r: string, i: number | string, body: string) =>
       call<IssueComment>(
         "POST",
         `${repo(r)}/issues/${n(i)}/comments`,
         undefined,
-        { body, ...(Object.keys(reach).length > 0 ? { reach } : {}) },
+        { body },
       ),
     issueEvents: (r: string, i: number | string) =>
       list<IssueEvent>(`${repo(r)}/issues/${n(i)}/events`, { per_page: 100 }),

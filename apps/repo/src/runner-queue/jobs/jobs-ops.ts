@@ -80,6 +80,25 @@ function enqueue(
       return refuse("busy", "The agent has a live session here");
     if (spec.kind === "fresh" && (mine === undefined || mine.id !== spec.ends))
       return refuse("no-session", "A fresh session ends the agent's live one");
+    // Renewing a start no runner took yet: nothing runs to end, so the start goes, as a stop of it
+    // would, and the renewal is the agent's start. One a runner took is its runner's to end.
+    const untaken =
+      spec.kind === "fresh" && mine?.state === "starting"
+        ? JobsSql.selectUntaken(sql, mine.id)
+        : undefined;
+    if (spec.kind === "fresh" && mine !== undefined && untaken !== undefined) {
+      JobsSql.markDone(
+        sql,
+        untaken.id,
+        { ok: false, error: "renewed before a runner took it" },
+        now,
+      );
+      SessionsOps.moveSession(context, mine.id, "ended", now, {
+        why: "renewed",
+      });
+      const { ends: _ends, ...rest } = spec;
+      spec = { ...rest, kind: "start" };
+    }
     if (starts && live.length >= SessionsSql.MAX_LIVE_SESSIONS)
       return full(
         r,
@@ -168,7 +187,9 @@ function take(context: Ctx.Context, now: number): RunnerQueue.TakeAnswer {
       {
         ok: false,
         error:
-          "not acknowledged after " + String(JobsSql.MAX_TRIES) + " leases",
+          dead.tries >= JobsSql.MAX_TRIES
+            ? "not acknowledged after " + String(JobsSql.MAX_TRIES) + " leases"
+            : "its runner took it and never answered",
       },
       now,
     );

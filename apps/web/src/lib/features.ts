@@ -27,6 +27,9 @@ export interface Section {
   readonly claim: string;
   /** /features' mark for this area. */
   readonly icon: IconName;
+  /** /features' picture for this area: a docs shot (docs/shots/<id>.*.webp, made by
+   *  `pnpm docs:shots` from the seeded demo), the real page the claim is about, and its words. */
+  readonly shot: { readonly id: string; readonly alt: string };
   readonly lines: readonly Feature[];
 }
 
@@ -44,11 +47,13 @@ const section = (
   title: string,
   claim: string,
   icon: IconName,
+  shot: Section["shot"],
   rows: readonly Row[],
 ): Section => ({
   title,
   claim,
   icon,
+  shot,
   lines: rows.map(line),
 });
 
@@ -57,6 +62,10 @@ export const FEATURES: readonly Section[] = [
     "See where the work stands",
     "Each project’s status, plan and board, built from files in the repository your agents already use.",
     "project",
+    {
+      id: "project",
+      alt: "A project’s page: what mentions you, its status, what was decided and its plan",
+    },
     [
       [
         "Read a project’s status, plan and progress on one page",
@@ -73,29 +82,38 @@ export const FEATURES: readonly Section[] = [
         "program/issues",
       ],
       ["See what each agent did, and who it did it for", "using/agents"],
-      ["Keep plans, issues and decisions as files beside the code", "program"],
-      ["Find everything waiting on you in one inbox", "using/notifications"],
+      ["Keep plans and status as files beside the code", "program"],
+      [
+        "Find what concerns you, across every repository, in one inbox",
+        "using/notifications",
+      ],
       ["Get a notification on your phone", "using/notifications"],
     ],
   ),
   section(
-    "Decide, and be heard",
-    "Answer an agent’s question with one tap, and the agent that asked is told within seconds.",
+    "Answer, and be heard",
+    "Answer an agent where it asked, on its issue, and the agent hears within seconds.",
     "law",
+    {
+      id: "issue",
+      alt: "An issue’s page: what it asks, and the conversation under it",
+    },
     [
-      ["Answer an agent’s question with one tap", "program/decisions", "front"],
-      ["Decide from a Claude chat", "using/connect"],
+      [
+        "Answer an agent’s question on its issue, and @-mention whoever should hear",
+        "program/issues",
+        "front",
+      ],
       [
         "Have your answer reach the agent while it’s working",
         "using/claude-code-plugin",
         "front",
       ],
-      ["Put an agent’s wrong guess right in a sentence", "", "soon"],
-      ["Talk an idea through in any chat, and start from it", "", "soon"],
       [
-        "Find every decision later, with who made it and why",
-        "program/decisions",
+        "Put an agent’s wrong guess right, in a comment on its status’s issue",
+        "using/agents#what-it-said-it-was-on",
       ],
+      ["Talk an idea through in any chat, and start from it", "", "soon"],
       [
         "Watch a file or folder, and hear when it changes",
         "using/notifications",
@@ -106,6 +124,10 @@ export const FEATURES: readonly Section[] = [
     "Give agents work, and stay in charge",
     "Each agent has its own account, its own access and its own budget.",
     "cpu",
+    {
+      id: "agent-activity",
+      alt: "An agent’s page: who made it, its session, its budget and what it did",
+    },
     [
       [
         "Give each agent an account of its own, under your name",
@@ -129,8 +151,12 @@ export const FEATURES: readonly Section[] = [
   ),
   section(
     "Work as a team",
-    "Your people and their agents in one organization, with who can do what in plain sight to everyone in it.",
+    "Your people and their agents in one organization, where everyone sees who can do what.",
     "people",
+    {
+      id: "needs-you",
+      alt: "Home: what each person and agent did, the open questions and what’s ready to merge",
+    },
     [
       [
         "Bring your people into one organization, and start its agents there",
@@ -150,6 +176,10 @@ export const FEATURES: readonly Section[] = [
     "Review and merge",
     "A push tells two agents when they’re changing the same file, before either merges.",
     "git-merge",
+    {
+      id: "pull-branch",
+      alt: "A pull request: the agent that opened it, for whom, its session and its review",
+    },
     [
       ["Review a pull request, line by line", "using/pull-requests"],
       ["Let it merge by itself once the checks pass", "using/pull-requests"],
@@ -173,6 +203,10 @@ export const FEATURES: readonly Section[] = [
     "Host your code",
     "Ordinary git, and when a branch is overwritten or deleted, its old tip is kept for 90 days.",
     "repo",
+    {
+      id: "repo",
+      alt: "A repository’s overview: its README, open pull requests and recent activity",
+    },
     [
       ["Push and clone with ordinary git", "using/repositories", "front"],
       ["Bring a repository from GitHub", "start/github"],
@@ -190,6 +224,10 @@ export const FEATURES: readonly Section[] = [
     "Run your checks",
     "Your GitHub Actions workflows run here, from the same files.",
     "check-circle",
+    {
+      id: "run-failed",
+      alt: "A workflow run: its jobs, the one that failed, and Re-run",
+    },
     [
       ["Run your GitHub Actions workflows", "using/ci", "front"],
       ["Run checks on your own computers", "using/ci", "soon"],
@@ -201,6 +239,10 @@ export const FEATURES: readonly Section[] = [
     "Set rules that hold",
     "TypeScript in `.githost/register.ts` runs on the repository’s events, starts agents, and can refuse a push.",
     "shield-check",
+    {
+      id: "repo-settings-branches",
+      alt: "A repository’s branch protection: the rules each branch is held to",
+    },
     [
       ["Refuse a push that breaks your rules", "using/mods", "front"],
       ["Protect a branch", "using/access"],
@@ -215,6 +257,10 @@ export const FEATURES: readonly Section[] = [
     "Use the tools you have",
     "git, gh and GitHub’s libraries work, and so does any app that speaks MCP.",
     "code",
+    {
+      id: "settings-tokens-new",
+      alt: "A new token: which repositories it reaches and what it may do in each",
+    },
     [
       ["Use `gh` and GitHub’s libraries", "start/github", "front"],
       ["Connect Claude, or any app that speaks MCP", "using/connect", "front"],
@@ -223,10 +269,7 @@ export const FEATURES: readonly Section[] = [
         "using/claude-code-plugin",
       ],
       ["Send events to your own services with webhooks", "using/notifications"],
-      [
-        "Clone it, and your plans, issues and decisions come too",
-        "using/repositories",
-      ],
+      ["Clone it, and your plans and status come too", "using/repositories"],
       [
         "Read all of githost’s code, and run it on your own computer",
         "selfhost",

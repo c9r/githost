@@ -208,6 +208,10 @@ async function issuesOf(
       closedAt: shut?.at ?? null,
       closedBy: shut === null ? null : actorOf(shut.author),
       mergedAt: null,
+      // An issue file's parent and children are its front matter's, until the import brings them in as sub-issues.
+      parent: null,
+      subIssues: { total: 0, completed: 0 },
+      type: null,
       version: r.oid ?? "0",
       file: {
         path: r.path,
@@ -464,10 +468,29 @@ async function behalfOf(
     );
   return RecordWrites.writerOf(
     access.context,
-    { ...answer, paths, behalf: true },
+    { ...answer, paths: narrowed(answer.paths, paths), behalf: true },
     to,
   );
 }
+
+/**
+ * What githost may write for someone, inside what they may write themselves: a write passes the
+ * caller's own limits (a grant's, a token's or a role's paths) first, refused as they'd refuse it,
+ * then githost's. Committing for someone never reaches past their own limits.
+ */
+const narrowed = (
+  own: CanAnswer["paths"],
+  githost: CanAnswer["paths"],
+): CanAnswer["paths"] => ({
+  limited: own.limited,
+  scopes: own.scopes,
+  check: (changed, complete) => {
+    const theirs = own.limited
+      ? own.check(changed, complete)
+      : { ok: true as const };
+    return theirs.ok ? githost.check(changed, complete) : theirs;
+  },
+});
 
 /**
  * Who asks the question to be filed at `path`: one who may push it, or anyone with a role here and
@@ -779,7 +802,6 @@ async function comment(
   post: {
     readonly body: string;
     readonly mentions: readonly Repo.AccountId[];
-    readonly reach: Issues.ReachChoices;
   },
   now: number,
 ): Promise<Issues.CommentVal> {

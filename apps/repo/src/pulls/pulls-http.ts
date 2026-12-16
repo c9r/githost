@@ -98,9 +98,10 @@ function teamsOfReview(review: Pulls.ReviewCreate): readonly string[] {
 }
 
 /**
- * Who may give a review: `pulls:review`, and for a verdict (approve or request changes) on the
- * pull's base branch too, so a ref-scoped caller decides nothing outside its refs (main's gate,
- * pulls/routes.ts). A comment needs no ref.
+ * Who may give a review: a verdict (approve or request changes) needs `pulls:review` on the pull's
+ * base branch, so a ref-scoped caller decides nothing outside its refs (main's gate,
+ * pulls/routes.ts). A review that only comments, or one still pending, is open to whoever may
+ * comment on the pull (`pulls:write`, a reader), as GitHub's is: it decides nothing.
  */
 async function reviewer(
   access: Repo.ContextAccess,
@@ -108,9 +109,9 @@ async function reviewer(
   event: Pulls.ReviewVerdict | undefined,
 ): Promise<Issues.Acting> {
   // A CI job comments, and never approves or asks for changes: its own change would pass its own gate.
-  if (event === "COMMENT") return writerOrJob(access, "pulls:review");
+  if (event === "COMMENT") return writerOrJob(access, "pulls:write");
   if (event !== "APPROVE" && event !== "REQUEST_CHANGES")
-    return writer(access, "pulls:review");
+    return writer(access, "pulls:write");
   const ref = "refs/heads/" + PullsOps.mustPull(access, number).base.ref;
   return actingOf(access, await can(access, "pulls:review", { ref }));
 }
@@ -485,7 +486,8 @@ async function routePulls(
     }
     case "POST /pulls/:number(\\d+)/reviews/pending/comments": {
       const asked = PullsParse.parsePendingComments(await readBody(request));
-      const acting = await writer(access, "pulls:review");
+      // A pending review decides nothing until it's submitted (reviewer).
+      const acting = await writer(access, "pulls:write");
       const review = PullsSql.selectPendingReview(
         sql,
         number(),
@@ -515,7 +517,8 @@ async function routePulls(
         request.method === "PATCH"
           ? Parse.parseText(await readBody(request))
           : null;
-      const acting = await writer(access, "pulls:review");
+      // A pending review decides nothing until it's submitted (reviewer).
+      const acting = await writer(access, "pulls:write");
       PullsOps.changePendingComment(
         access,
         acting,
@@ -561,7 +564,7 @@ async function routePulls(
       );
     }
     case "POST /pulls/:number(\\d+)/reviews/pending/events": {
-      const { event, body, mentions, teams, reach } = PullsParse.parseSubmit(
+      const { event, body, mentions, teams } = PullsParse.parseSubmit(
         await readBody(request),
       );
       const acting = await reviewer(access, number(), event);
@@ -579,7 +582,7 @@ async function routePulls(
             event,
             body,
             now,
-            { mentions, teamMentions, reach },
+            { mentions, teamMentions },
           );
           settled(access, acting, r, now);
           MergeOps.reconsider(access, number(), now);
@@ -588,7 +591,8 @@ async function routePulls(
       );
     }
     case "DELETE /pulls/:number(\\d+)/reviews/pending": {
-      const acting = await writer(access, "pulls:review");
+      // A pending review decides nothing until it's submitted (reviewer).
+      const acting = await writer(access, "pulls:write");
       PullsOps.discardPending(access, acting, number(), now);
       return noContent();
     }
@@ -628,7 +632,8 @@ async function routePulls(
     }
     case "PUT /pulls/:number(\\d+)/reviews/:reviewId(\\d+)": {
       const { body } = Parse.parseText(await readBody(request));
-      const acting = await writer(access, "pulls:review");
+      // A pending review decides nothing until it's submitted (reviewer).
+      const acting = await writer(access, "pulls:write");
       return json(
         PullsOps.editReview(access, acting, number(), reviewId(), body, now),
       );

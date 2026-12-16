@@ -78,6 +78,7 @@ async function repo(failures = 0): Promise<{
       teamIds: async () => [],
       expandTeams: async () => ({ members: [], next: null }),
       owns: async () => false,
+      issueTypes: async () => [],
       deliver: async (_t, b) => ({
         acked: b.events.at(-1)?.seq ?? 0,
         refused: [],

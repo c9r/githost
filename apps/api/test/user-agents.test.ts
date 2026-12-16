@@ -29,6 +29,14 @@ describe("GET /api/v3/user/agents", () => {
         repos_count: 2,
         pushed_at: "2026-12-02T00:00:00Z",
         last_active_at: "2026-12-03T00:00:00Z",
+        session_now: {
+          session: "s-1",
+          moment: "failed",
+          why: "turn",
+          until: null,
+          detail: "API Error: 529 overloaded",
+          at: "2026-12-03T00:00:00Z",
+        },
       },
     ]);
     expect(calls(w.sent, "account")).toContain("GET /agents?limit=30&skip=0");

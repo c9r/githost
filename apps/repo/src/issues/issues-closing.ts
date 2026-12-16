@@ -100,8 +100,7 @@ interface ClosesMessage {
  */
 function armClosing(
   access: Repo.ContextAccess,
-  by: Repo.Actor | null,
-  grantVersion: number | null,
+  act: Acts.Def,
   old: Repo.Oid,
   next: Repo.Oid,
   now: number,
@@ -111,6 +110,7 @@ function armClosing(
     sql,
     by,
     grantVersion,
+    chain,
     old,
     next,
   );
@@ -216,8 +216,7 @@ function reference(
  */
 function closeFiles(
   access: Repo.ContextAccess,
-  by: Repo.Actor | null,
-  grantVersion: number | null,
+  act: Acts.Def,
   numbers: readonly number[],
   commit: Repo.Oid,
   pull: number | null,
@@ -241,8 +240,7 @@ function closeFiles(
         numbers: numbers.slice(i, i + Record_.CLOSE_BATCH),
         pull,
         commit,
-        by,
-        grantVersion,
+        act: id,
         tries: 0,
       } satisfies RecordActor.CloseMessage,
       { priority: Queue.PRIORITY_BACKGROUND },
@@ -384,7 +382,7 @@ async function closesStep(
         ],
         // What the message names at all: those it doesn't close say it mentioned them.
         mentions: [
-          ...IssuesXref.ownRefsOf(c.message).map((number) => ({
+          ...IssuesXref.ownRefsOf(c.message).map(({ number }) => ({
             repo: null,
             number,
           })),

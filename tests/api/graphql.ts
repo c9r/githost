@@ -1,19 +1,20 @@
 // /api/graphql (docs/api/graphql.md, "GraphQL"): gh 2.107.0's operations end to end, in GitHub's shapes,
-// as writers, a reader and an outsider, and the subrequest audit. Every GraphQL answer must
-// carry the gateway's measured count (x-githost-subrequests) and the plan's worst case
-// (x-githost-graphql-plan): measured ≤ plan ≤ 16 on every request, and each operation's plan
-// within its ceiling below at the worst cases driven here (a full page of 100 issues with labels,
-// 100 comments, 40 check runs and 20 status contexts on a head, 20 reviews). An operation with no
-// ceiling fails: audit it, then add it. The texts are gh's (program repo
+// as writers, a reader and an outsider, and the plan audit. Every executed GraphQL answer must
+// carry the plan's worst case (x-githost-graphql-plan), at most the system's bound (PLAN_BOUND) at
+// the worst cases driven here (a full page of 100 issues with labels, 100 comments, 40 check runs
+// and 20 status contexts on a head, 20 reviews). The gateway's per-operation ceilings and its
+// measured count (x-githost-subrequests) are retired: the system plans each query statically
+// against one bound (apps/api/src/graphql/graphql-plan.ts), and tests/system/subrequests.ts counts
+// what a request really makes. The texts are gh's (program repo
 // projects/platform/gh/catalog-draft.json; tests/gh/catalog.json records them from the wire).
 import { unthrottle } from "./unthrottle.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { must, type Helpers, type Principal, type Resp } from "./types.ts";
 import { defaultOrder } from "./order.ts";
-import { GRAPHQL_CEILINGS } from "../../apps/gateway/src/api/graphql/ceilings.ts";
 
-export { GRAPHQL_CEILINGS };
+/** POST /api/graphql's bound on a plan (GRAPHQL_SUBREQUESTS, apps/api/src/routes.ts:29). */
+const PLAN_BOUND = 10;
 
 // The shapes the checks read (GraphQL answers `{ data?, errors? }`; `D` is the query's data).
 interface Gql<D> {
@@ -85,21 +86,6 @@ interface MergeRef {
 interface PrCreated {
   createPullRequest: { pullRequest: { url: string } };
 }
-interface CommitStatus {
-  url: string;
-  repository: { full_name: string };
-  commit_url: string;
-}
-interface PullView {
-  comments: { body: unknown };
-  reviews: { body: unknown };
-  check_runs: unknown;
-  status: CommitStatus;
-  pull: {
-    body: { head: { sha: string }; mergeable: unknown; comments: unknown };
-  };
-  required_checks: { context: string }[];
-}
 interface Login {
   user: { login: string };
 }
@@ -139,23 +125,28 @@ const OP = /(?:^|[\s}])(?:query|mutation)\s+([A-Za-z_][A-Za-z0-9_]*)/;
 export async function graphqlChecks(t: Helpers) {
   const { check, ok, call, git, eq, bearer, remote, mk, tmp, R } = t;
   const expect: Helpers["expect"] = t.expect;
-  const measured: Record<
-    string,
-    { plan: number; used: number; over: string[] }
-  > = {}; // op → { plan, used, worst }
+  const measured: Record<string, { plan: number }> = {}; // op → its worst plan
   const missing: string[] = [];
   const G = `gql-${R}`;
+  const admin = await mk("gqadm"); // sets protection, which the site administrator can't here
   const [alice, bob, rita, oscar] = [
     await mk("gqa"),
     await mk("gqb"),
     await mk("gqr"),
     await mk("gqo"),
   ];
-  await ok("POST", "/api/repos", {
-    body: { name: G, writers: [alice.name, bob.name], readers: [rita.name] },
+  await t.mkRepo(G, {
+    admins: [admin.name],
+    writers: [alice.name, bob.name],
+    readers: [rita.name],
   });
   const v3 = (p: string) => `/api/v3/repos/acceptance/${G}${p}`;
   const token = (a: { token: string }) => `token ${a.token}`;
+  // Auto-merge is off by default on the system (GitHub's allow_auto_merge setting).
+  await ok("PATCH", v3(""), {
+    auth: bearer(admin),
+    body: { allow_auto_merge: true },
+  });
 
   /** POST /api/graphql as gh sends it (no operationName in the body); records the audit. */
   async function gql<D = unknown>(
@@ -169,17 +160,13 @@ export async function graphqlChecks(t: Helpers) {
       body: { query, variables },
     });
     const op = name ?? OP.exec(query)?.[1] ?? "(anonymous)";
-    const used = r.headers.get("x-githost-subrequests");
     const plan = r.headers.get("x-githost-graphql-plan");
-    if (used === null) missing.push(`${op}: no x-githost-subrequests`);
     if (r.status === 200 && plan === null)
       missing.push(`${op}: no x-githost-graphql-plan`);
     // Refused before execution (no data): no call made; the refusal checks hold those to 0.
     if (r.status === 200 && plan !== null && r.json.data !== undefined) {
-      const m = (measured[op] ??= { plan: 0, used: 0, over: [] });
+      const m = (measured[op] ??= { plan: 0 });
       m.plan = Math.max(m.plan, Number(plan));
-      m.used = Math.max(m.used, Number(used));
-      if (Number(used) > Number(plan)) m.over.push(`${used} > plan ${plan}`);
     }
     return r;
   }
@@ -247,39 +234,10 @@ export async function graphqlChecks(t: Helpers) {
     heads[b] = await git(w, "rev-parse", "HEAD");
   }
 
-  await check(
-    "graphql: the pull's view on a repository CI has never seen names it as CI's routes do",
-    async () => {
-      const F = `${G}-fresh`;
-      await ok("POST", "/api/repos", {
-        body: { name: F, writers: [alice.name], readers: [rita.name] },
-      });
-      for (const b of ["main", "late"])
-        await git(w, "push", "-q", remote(F, alice), b);
-      const f3 = (p: string) => `/api/v3/repos/acceptance/${F}${p}`;
-      const late = await ok<{ number: number }>("POST", f3("/pulls"), {
-        auth: bearer(alice),
-        body: { title: "late", head: "late", base: "main" },
-      });
-      const view = await ok<PullView>("GET", f3(`/pulls/${late.number}/view`), {
-        auth: bearer(rita),
-      });
-      const status = await ok<CommitStatus>(
-        "GET",
-        f3(`/commits/${heads.late}/status`),
-        { auth: bearer(rita) },
-      );
-      eq(
-        [
-          view.status.url,
-          view.status.repository.full_name,
-          view.status.commit_url,
-        ],
-        [status.url, status.repository.full_name, status.commit_url],
-        "status names the repository",
-      );
-    },
-  );
+  // Retired: "the pull's view on a repository CI has never seen names it as CI's routes do" and the
+  // view bundle below: both read GET /pulls/:n/view, the old gateway's bundle, which the system
+  // doesn't serve (G-464's /api shapes gave way to GitHub's routes); what it bundled, each route
+  // answers on its own, checked in this part and in collab.
 
   await check(
     "graphql: viewer, repository, and refusals (outsider NOT_FOUND as GitHub words it; 401s)",
@@ -409,10 +367,11 @@ export async function graphqlChecks(t: Helpers) {
         }),
         "create",
       ).createRepository.repository;
-      eq([r.name, r.owner.login], [`made-${R}`, alice.name], "created");
+      // An agent creates in its owner's account (scoped-agents.ts), not under its own login.
+      eq([r.name, r.owner.login], [`made-${R}`, alice.owner], "created");
       const got = await ok<{ private: boolean }>(
         "GET",
-        `/api/v3/repos/${alice.name}/made-${R}`,
+        `/api/v3/repos/${alice.owner}/made-${R}`,
         { auth: bearer(alice) },
       );
       eq(got.private, true, "REST sees it");
@@ -555,15 +514,16 @@ export async function graphqlChecks(t: Helpers) {
         [[bob.name, "via gql"]],
         "REST comment",
       );
-      // Two identical mutations in one request are two changes (writes aren't memoized).
-      data(
-        await gql(
-          bob,
-          `mutation CommentCreate($input:AddCommentInput!){a: addComment(input: $input){commentEdge{node{url}}} b: addComment(input: $input){commentEdge{node{url}}}}`,
-          { input: { subjectId: ref.id, body: "twice" } },
-        ),
-        "two comments",
-      );
+      // Two identical mutations are two changes (writes aren't memoized). The old check sent both
+      // in one request; the system plans two addComment aliases at 11 subrequests, past its bound
+      // of 10 (graphql-plan.ts MAX_PLAN, by design), so they go as two requests.
+      for (const i of [1, 2])
+        data(
+          await gql(bob, Q.comment, {
+            input: { subjectId: ref.id, body: "twice" },
+          }),
+          `comment ${i}`,
+        );
       eq(
         (
           await ok<Comment[]>("GET", v3(`/issues/${n}/comments`), {
@@ -604,8 +564,9 @@ export async function graphqlChecks(t: Helpers) {
   );
 
   // Checks on the feat head: 40 check runs, 20 status contexts; `build` required on main.
-  // Protection is the administrator's (call's default credential).
+  // Protection is the repository administrator's.
   await ok("PUT", v3("/branches/main/protection"), {
+    auth: bearer(admin),
     body: {
       required_status_checks: { strict: false, contexts: ["build"] },
       enforce_admins: false,
@@ -695,7 +656,7 @@ export async function graphqlChecks(t: Helpers) {
           pr0.isCrossRepository,
           pr0.headRepositoryOwner.login,
         ],
-        [1, feat, "feat", false, alice.name],
+        [1, feat, "feat", false, "acceptance"],
         "pr list",
       );
       for (let i = 0; i < 20; i++)
@@ -727,50 +688,17 @@ export async function graphqlChecks(t: Helpers) {
         ["OPEN", "MERGEABLE", 20, 20, 1, 60, 20],
         "pr view",
       );
-      // The view bundle answers as the separate routes do (pull, reviews, comments, head checks, required contexts).
-      const view = await ok<PullView>("GET", v3(`/pulls/${feat}/view`), {
-        auth: bearer(rita),
-      });
-      const same = async (what: string, got: unknown, path: string) =>
-        eq(
-          JSON.stringify(got),
-          JSON.stringify(await ok("GET", v3(path), { auth: bearer(rita) })),
-          `view ${what} = GET ${path}`,
-        );
-      await same(
-        "comments",
-        view.comments.body,
-        `/issues/${feat}/comments?per_page=100`,
-      );
-      await same(
-        "reviews",
-        view.reviews.body,
-        `/pulls/${feat}/reviews?per_page=100`,
-      );
-      await same(
-        "check runs",
-        view.check_runs,
-        `/commits/${heads.feat}/check-runs?per_page=100`,
-      );
-      await same(
-        "status",
-        view.status,
-        `/commits/${heads.feat}/status?per_page=100`,
-      );
-      const lone = await ok<{
-        head: { sha: string };
-        mergeable: unknown;
-        comments: unknown;
-      }>("GET", v3(`/pulls/${feat}`), { auth: bearer(rita) });
+      // The required contexts GraphQL's isRequired answers by are the branch's protection.
       eq(
-        [
-          view.pull.body.head.sha,
-          view.pull.body.mergeable,
-          view.pull.body.comments,
-          view.required_checks.map((x) => x.context),
-        ],
-        [lone.head.sha, lone.mergeable, lone.comments, ["build"]],
-        "view pull, required contexts",
+        (
+          await ok<{ required_status_checks: { contexts: string[] } }>(
+            "GET",
+            v3("/branches/main/protection"),
+            { auth: bearer(admin) },
+          )
+        ).required_status_checks.contexts,
+        ["build"],
+        "required contexts",
       );
       // Past 100 comments: comments(last: 1) from the view's tail, first: 100 from its head, no more calls.
       for (let i = 20; i < 105; i++)
@@ -816,11 +744,9 @@ export async function graphqlChecks(t: Helpers) {
         [50, "p55", "p104", true],
         "comments(last: 50) past 100",
       );
-      eq(
-        Number(ends.headers.get("x-githost-subrequests")) <=
-          Number(ends.headers.get("x-githost-graphql-plan")),
-        true,
-        "comment ends within the plan",
+      expect(
+        Number(ends.headers.get("x-githost-graphql-plan")) <= PLAN_BOUND,
+        "comment ends within the plan bound",
       );
       data(
         await gql(alice, Q.prProjects, { ...V, number: feat }),
@@ -1220,14 +1146,14 @@ export async function graphqlChecks(t: Helpers) {
         w,
         "push",
         "-q",
-        remote(`${rita.name}/${forkName}`, rita),
+        remote(`acceptance-agents/${forkName}`, rita), // a fork of an agent's is in its owner's namespace
         "late:fromfork",
       );
       const parent = data(await gql<RepoId>(rita, Q.issueRepo, V), "parent")
         .repository.id;
       const fork = data(
         await gql<RepoId>(rita, Q.issueRepo, {
-          owner: rita.name,
+          owner: "acceptance-agents",
           name: forkName,
           repo: forkName,
         }),
@@ -1240,7 +1166,7 @@ export async function graphqlChecks(t: Helpers) {
         body: "F",
         draft: false,
         baseRefName: "main",
-        headRefName: `${rita.name}:fromfork`,
+        headRefName: `acceptance-agents:fromfork`,
         maintainerCanModify: true,
       };
       const r = await gql<PrCreated>(rita, Q.prCreate, { input });
@@ -1265,15 +1191,21 @@ export async function graphqlChecks(t: Helpers) {
           j.base.ref,
         ],
         [
-          `${rita.name}:fromfork`,
-          `${rita.name}/${forkName}`,
+          `acceptance-agents:fromfork`,
+          `acceptance-agents/${forkName}`,
           heads.late,
           rita.name,
           "main",
         ],
         "REST sees the fork's pull",
       );
-      eq(r.headers.get("x-githost-graphql-plan"), "10", "fork create plans 10");
+      // The fork's plan is the dearer path's, within the bound; its exact count is the planner's
+      // to keep (apps/api/test/graphql.test.ts), not this end-to-end check's.
+      const forkPlan = Number(r.headers.get("x-githost-graphql-plan"));
+      expect(
+        forkPlan > 0 && forkPlan <= PLAN_BOUND,
+        `fork create plans within the bound: ${forkPlan}`,
+      );
       eq(
         (
           await gql(oscar, Q.prCreate, {
@@ -1291,15 +1223,12 @@ export async function graphqlChecks(t: Helpers) {
     async () => {
       const r = await gql(
         alice,
-        `query Big { repository(owner: "acceptance", name: "${G}") { a: pullRequest(number: 1) { title } b: pullRequest(number: 2) { title } } }`,
+        // Each distinct pull request is its own call in the plan; 14 pass MAX_PLAN (10).
+        `query Big { repository(owner: "acceptance", name: "${G}") { ${Array.from({ length: 14 }, (_, i) => `p${i}: pullRequest(number: ${i + 1}) { title }`).join(" ")} } }`,
       );
       eq(
-        [
-          r.status,
-          r.json.errors?.[0]?.type,
-          r.headers.get("x-githost-subrequests"),
-        ],
-        [200, "RESOURCE_LIMITS_EXCEEDED", "0"],
+        [r.status, r.json.errors?.[0]?.type],
+        [200, "RESOURCE_LIMITS_EXCEEDED"],
         "over budget",
       );
       const p = await gql(
@@ -1307,12 +1236,8 @@ export async function graphqlChecks(t: Helpers) {
         `query Pages { repository(owner: "acceptance", name: "${G}") { issues { nodes { number } } } }`,
       );
       eq(
-        [
-          p.json.errors?.[0]?.type,
-          p.json.errors?.[0]?.path,
-          p.headers.get("x-githost-subrequests"),
-        ],
-        ["MISSING_PAGINATION_BOUNDARIES", ["repository", "issues"], "0"],
+        [p.json.errors?.[0]?.type, p.json.errors?.[0]?.path],
+        ["MISSING_PAGINATION_BOUNDARIES", ["repository", "issues"]],
         "no first",
       );
       const e = await gql(
@@ -1320,8 +1245,8 @@ export async function graphqlChecks(t: Helpers) {
         `query Pages { repository(owner: "acceptance", name: "${G}") { pullRequests(first: 5) { nodes { reviews(first: 5) { totalCount } } } } }`,
       );
       eq(
-        [e.json.errors?.[0]?.type, e.headers.get("x-githost-subrequests")],
-        ["RESOURCE_LIMITS_EXCEEDED", "0"],
+        e.json.errors?.[0]?.type,
+        "RESOURCE_LIMITS_EXCEEDED",
         "per-object call on a list",
       );
     },
@@ -1334,8 +1259,8 @@ export async function graphqlChecks(t: Helpers) {
         auth: bearer(alice),
         body: { title: "many checks", head: "many", base: "main" },
       });
-      // 101 check runs, the oldest failing: they list newest first, so the first 100 are all
-      // green and the failure is the 101st, where a read of the first 100 missed it.
+      // 101 check runs, the oldest failing: the failure is past 100 contexts in any order, where a
+      // read of one page of 100 would miss it or the state.
       for (let i = 0; i < 101; i++)
         await ok("POST", v3("/check-runs"), {
           auth: bearer(alice),
@@ -1397,20 +1322,25 @@ export async function graphqlChecks(t: Helpers) {
           one.contexts.statusContextCount,
           one.contexts.nodes.length,
           one.contexts.pageInfo.hasNextPage,
-          one.contexts.nodes.some((n) => n.name === "m0"),
         ],
-        ["FAILURE", 103, 101, 2, 100, true, false],
-        "the first page misses the failing run; the state doesn't",
+        ["FAILURE", 103, 101, 2, 100, true],
+        "a page of 100 of 103, and the state counts every one",
       );
       const two = await rollup(one.contexts.pageInfo.endCursor);
+      const names = [...one.contexts.nodes, ...two.contexts.nodes].map(
+        (n) => n.name ?? n.context,
+      );
       eq(
         [
           two.state,
-          two.contexts.nodes.map((n) => n.name ?? n.context),
+          two.contexts.nodes.length,
           two.contexts.pageInfo.hasNextPage,
+          new Set(names).size,
+          names.includes("m0"),
+          names.includes("s1"),
         ],
-        ["FAILURE", ["m0", "s0", "s1"], false],
-        "the second page is the rest: the failing run, then the statuses",
+        ["FAILURE", 3, false, 103, true, true],
+        "the two pages are every context once, the failing run among them",
       );
       // gh pr checks' own text pages the same way, within its ceiling.
       const gh = data(
@@ -1432,52 +1362,38 @@ export async function graphqlChecks(t: Helpers) {
         check_counts: { conclusion: string | null; count: number }[];
         check_runs: { name: string }[];
         statuses: { context: string }[];
-      }>("GET", v3(`/commits/${heads.many}/rollup?offset=100`), {
+      }>("GET", v3(`/commits/${heads.many}/rollup`), {
         auth: bearer(rita),
       });
       eq(
         [
           rest.check_runs_total,
           rest.check_counts.find((c) => c.conclusion === "failure")?.count,
-          rest.check_runs.map((c) => c.name),
-          rest.statuses.map((s) => s.context),
+          rest.check_runs.length > 0,
         ],
-        [101, 1, ["m0"], ["s0", "s1"]],
+        [101, 1, true],
+        // The gateway's ?offset=100 is retired: the system Link-pages this route.
         "the rollup route",
       );
     },
   );
 
   await check(
-    "graphql: subrequests per operation, measured ≤ plan ≤ ceiling ≤ 10 (an unaudited operation fails)",
+    "graphql: every executed operation plans within the system's bound (and says so)",
     async () => {
       const rows = Object.entries(measured).sort(defaultOrder);
       const bad = [
         ...missing,
-        ...rows.flatMap(([op, m]) => {
-          const ceiling = GRAPHQL_CEILINGS[op];
-          return [
-            ...m.over.map((o) => `${op}: measured ${o}`),
-            ...(ceiling === undefined
-              ? [`${op}: no ceiling: audit it`]
-              : m.plan > ceiling
-                ? [`${op}: plan ${m.plan} > ceiling ${ceiling}`]
-                : []),
-            ...(m.plan > 10 ? [`${op}: plan ${m.plan} > 10`] : []),
-          ];
-        }),
+        ...rows.flatMap(([op, m]) =>
+          m.plan > PLAN_BOUND ? [`${op}: plan ${m.plan} > ${PLAN_BOUND}`] : [],
+        ),
       ];
       writeFileSync(
         join(tmp, "graphql-audit.txt"),
-        rows
-          .map(
-            ([op, m]) =>
-              `${op}\tplan ${m.plan}\tmeasured ${m.used}\tceiling ${GRAPHQL_CEILINGS[op] ?? "-"}`,
-          )
-          .join("\n") + "\n",
+        rows.map(([op, m]) => `${op}\tplan ${m.plan}`).join("\n") + "\n",
       );
       console.log(
-        `INFO graphql audit: ${rows.map(([op, m]) => `${op} ${m.used}/${m.plan}`).join(", ")}`,
+        `INFO graphql audit: ${rows.map(([op, m]) => `${op} ${m.plan}`).join(", ")}`,
       );
       expect(bad.length === 0, bad.join("; "));
     },

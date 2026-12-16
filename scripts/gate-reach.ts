@@ -22,6 +22,7 @@ export type SuiteName =
   | "web"
   | "battery"
   | "backup"
+  | "backup-scheduled"
   | "signin"
   | "gh"
   | "billing"
@@ -40,6 +41,7 @@ export const EVERY: readonly SuiteName[] = [
   "web",
   "battery",
   "backup",
+  "backup-scheduled",
   "signin",
   "gh",
   "billing",
@@ -55,6 +57,7 @@ const SERVED: readonly SuiteName[] = [
   "web",
   "battery",
   "backup",
+  "backup-scheduled",
   "signin",
   "gh",
   "billing",
@@ -150,7 +153,7 @@ const RULES: readonly Rule[] = [
   { paths: ["tests/api/"], suites: ["api"] },
   { paths: ["tests/web/"], suites: ["web"] },
   { paths: ["tests/battery/"], suites: ["battery"] },
-  { paths: ["tests/backup/"], suites: ["backup"] },
+  { paths: ["tests/backup/"], suites: ["backup", "backup-scheduled"] },
   { paths: ["tests/signin/"], suites: ["signin"] },
   // The catalog is also the gateway's: unit plans every recorded GraphQL text against its ceiling.
   { paths: ["tests/gh/"], suites: ["gh", "unit"] },
@@ -179,7 +182,19 @@ const RULES: readonly Rule[] = [
     ],
     suites: ["selfhost"],
   },
-  { paths: ["scripts/backup.ts"], suites: ["backup", "api"] },
+  {
+    paths: ["scripts/backup.ts"],
+    suites: ["backup", "backup-scheduled", "api"],
+  },
+  // The scheduled backup's run, its upload and its image (tests/backup/scheduled.ts).
+  {
+    paths: [
+      "scripts/backup-scheduled.ts",
+      "scripts/backup-upload.ts",
+      "scripts/backup.Dockerfile",
+    ],
+    suites: ["backup-scheduled"],
+  },
   // Read only by tsc, fmt and lint, which run for every change: prose, tools no suite runs, CI's files.
   {
     paths: [

@@ -104,7 +104,7 @@ async function prune(context: Repo.Context, now: number): Promise<void> {
       logs,
       zips,
       keys: [
-        ...logs.map((l) => CiLogsOps.logKey(repoId, l.jobId)),
+        ...new Set(logs.map((l) => CiLogsOps.logKey(repoId, l.logJobId))),
         ...zips.map((z) => CiLogsOps.logsZipKey(repoId, z.runId, z.attempt)),
       ],
     };

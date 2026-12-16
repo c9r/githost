@@ -15,8 +15,20 @@ FROM rust:1.98-slim-trixie AS rust
 
 FROM rust AS build
 WORKDIR /src
+# Only what the binary is built from, so its image's tag (scripts/selfhost/images.ts hashes what's
+# copied here) moves when, and only when, one of those changes: its crate and the workspace crates it
+# depends on, whole. The workspace's other members are their manifests alone, each given an empty
+# lib.rs and main.rs, so cargo loads the workspace and the lockfile is unchanged (--locked); nothing
+# builds them. A member added to the workspace fails this build until it's named here.
 COPY Cargo.toml Cargo.lock ./
-COPY crates ./crates
+COPY crates/engine/Cargo.toml crates/engine/Cargo.toml
+COPY crates/runner/Cargo.toml crates/runner/Cargo.toml
+COPY crates/workflow/Cargo.toml crates/workflow/Cargo.toml
+COPY crates/githostd crates/githostd
+COPY crates/wire crates/wire
+COPY crates/commit crates/commit
+COPY crates/source-hash.rs crates/source-hash.rs
+RUN for c in crates/*/; do [ -d "$c/src" ] || { mkdir "$c/src" && : > "$c/src/lib.rs" && echo 'fn main() {}' > "$c/src/main.rs"; }; done
 RUN cargo build --release --locked -p githostd
 
 FROM node:24-trixie-slim AS agent
@@ -79,7 +91,7 @@ WORKDIR /home/agent
 # pnpm's store under ~/.cache, which githostd doesn't save: node_modules isn't saved either, so a wake
 # installs again whatever it does, and a store kept (most of a gigabyte for githost) would be put back
 # from R2 at every wake to save a download about as long (program projects/runner/notebooks/box.md).
-RUN pnpm config set --global store-dir /home/agent/.cache/pnpm/store
+RUN pnpm config set --global store-dir /home/agent/.cache/pnpm/store # paths-ok: the image's own user
 # tini: githostd isn't written to be process 1, which must reap every orphan the agent leaves.
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/githost-trust-intercept", "/usr/local/bin/githostd", "container"]
 

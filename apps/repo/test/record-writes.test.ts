@@ -91,6 +91,8 @@ interface Fake {
   readonly others?: string[];
   /** Roles somebody gave people here, beside the agent's. */
   readonly roles?: ReadonlyMap<number, "read" | "triage" | "write"> | undefined;
+  /** Paths a role somebody gave is limited to (a path grant), by account. */
+  readonly rolePaths?: ReadonlyMap<number, readonly string[]> | undefined;
 }
 
 function rowsOf(fake: Fake, dir: string): Rows | null {
@@ -199,7 +201,12 @@ function withFake(base: Repo.ContextAccess, fake: Fake): Repo.ContextAccess {
                 q.accountId === AGENT || fake.roles?.has(q.accountId) === true,
               epoch: 1,
               refs: [],
-              paths: [],
+              paths: (() => {
+                const patterns = fake.rolePaths?.get(q.accountId);
+                return patterns === undefined
+                  ? []
+                  : [{ accountId: q.accountId, login: "rae", patterns }];
+              })(),
               countsAs: null,
               cappedBy: null,
               grantVersion: q.accountId === AGENT ? 3 : null,
@@ -308,7 +315,6 @@ function first(
     branches: [],
     branches_total: 1,
     activity: [],
-    for_you: [],
     issues,
   };
 }
@@ -457,7 +463,6 @@ describe("record: writes", () => {
           issue: one.path,
           body: "Seen it on mobile too.",
           mentions: [],
-          reach: new Map(),
         },
         T0 + 2_200,
       );
@@ -686,7 +691,7 @@ describe("record: writes", () => {
       const said = await RecordWrites.comment(
         access,
         owner(),
-        { issue: issue.path, body: "First.", mentions: [], reach: new Map() },
+        { issue: issue.path, body: "First.", mentions: [] },
         T0 + 2_200,
       );
       await keep(fake, said.path, RecordText.commentText("First."));
@@ -765,7 +770,7 @@ describe("record: writes", () => {
       const said = await RecordWrites.comment(
         access,
         owner(),
-        { issue: issue.path, body: "First.", mentions: [], reach: new Map() },
+        { issue: issue.path, body: "First.", mentions: [] },
         T0 + 2_200,
       );
       await keep(fake, said.path, RecordText.commentText("First."));
@@ -906,7 +911,6 @@ describe("record: writes", () => {
         issue: path,
         body: "Here too.",
         mentions: [],
-        reach: new Map(),
       };
       // May write the default branch alone: not where this issue is.
       const refusedThere = [
@@ -2016,7 +2020,6 @@ describe("record: writes", () => {
           issue: written.path,
           body: "@bob, could you look now?",
           mentions: [9],
-          reach: new Map([[9, "now"]]),
         },
         T0 + 2_100,
       );
@@ -2396,6 +2399,8 @@ describe("record: a hook's comment on an issue file", () => {
       const agents = [await byAgent({ issues: "write" }), await byAgent(null)];
       return {
         files: files.map((f) => [f.hook, f.number, f.path, f.body]),
+        // As whoever landed it.
+        landing: ActsSql.select(sql, mine.landing).accountId,
         comments: RecordOps.conversation(
           access,
           issue.path,
@@ -2418,6 +2423,7 @@ describe("record: a hook's comment on an issue file", () => {
       ["say", expect.any(Number), out.issue, credit + "Noted."],
       ["say", expect.any(Number), out.issue, credit + "Again."],
     ]);
+    expect(out.landing).toBe(OWNER);
     expect(out.before).toBe(1);
     expect(out.agents).toEqual([0, 1]);
     expect(out.comments).toHaveLength(2);
@@ -2864,6 +2870,108 @@ const column = (v: unknown, key: string): unknown[] => {
 };
 
 describe("record: issue files by number", () => {
+  it("commits for someone only where their own role reaches", async () => {
+    const RAE = 22;
+    const text = (title: string) => `---\nstate: todo\n---\n# ${title}\n`;
+    const files = [
+      ["geo/issues/y.md", "geo", "Y"],
+      ["billing/issues/x.md", "billing", "X"],
+    ] as const;
+    const fake: Fake = {
+      files: new Map(
+        await Promise.all(
+          files.map(
+            async ([path, , title]) =>
+              [
+                path,
+                { text: text(title), oid: await blobOid(text(title)) },
+              ] as const,
+          ),
+        ),
+      ),
+      records: [],
+      calls: [],
+      packs: [],
+      roles: new Map([[RAE, "triage"]]),
+      rolePaths: new Map([[RAE, ["geo/"]]]),
+    };
+    const who = { sha: A, subject: "File them", at: SECOND };
+    const author = { name: "Octo", email: "1+octo@noreply.127.0.0.1" };
+    fake.records.push(
+      marked(
+        first(
+          A,
+          {
+            sig: "sig-1",
+            built_from: A,
+            sources: {},
+            at: SECOND,
+            files: await Promise.all(
+              files.map(async ([path, project, title]) => ({
+                path,
+                project,
+                kind: "issue",
+                oid: await blobOid(text(title)),
+                title,
+                front: { state: "todo" },
+                body: "",
+                body_truncated: false,
+                diverged: false,
+                added_by: { ...who, author },
+                changed_by: { ...who, author },
+              })),
+            ),
+            mode: "page",
+            next: null,
+            truncated: false,
+          },
+          ["", "geo", "billing"],
+        ),
+      ),
+    );
+    await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const { sql } = access.context;
+      const rae = user(RAE, "rae");
+      const n = (path: string) => String(IssuesSql.selectFileNumber(sql, path));
+      const says = (path: string) =>
+        asked(
+          access,
+          "POST",
+          `/issues/${n(path)}/comments`,
+          { body: "Mine." },
+          rae,
+        );
+      const closes = (path: string) =>
+        asked(access, "PATCH", `/issues/${n(path)}`, { state: "closed" }, rae);
+      const asks = (path: string) =>
+        asked(
+          access,
+          "POST",
+          "/record/decisions",
+          {
+            path,
+            title: "Ship it?",
+            question: "It passes.",
+            options: ["yes", "no"],
+          },
+          rae,
+          RecordHttp.routeRecord,
+        );
+      // Outside the role's paths: refused as the role refuses it, naming whose limit it is.
+      const elsewhere = await says("billing/issues/x.md");
+      expect(elsewhere.status).toBe(403);
+      expect(String(at(elsewhere.json, "message"))).toContain("rae's grant");
+      expect((await closes("billing/issues/x.md")).status).toBe(403);
+      expect((await asks("billing/decisions/ship.md")).status).toBe(403);
+      // Inside them: githost commits for them, as before.
+      expect((await says("geo/issues/y.md")).status).toBe(201);
+      expect((await closes("geo/issues/y.md")).status).toBe(200);
+      expect((await asks("geo/decisions/ship.md")).status).toBe(201);
+    });
+  });
+
   it("reads, lists, comments on, edits and closes an issue file through the issues routes", async () => {
     const fake: Fake = {
       files: new Map([
@@ -3199,7 +3307,7 @@ describe("record: issue files by number", () => {
         access,
         "POST",
         `/issues/${n}/comments`,
-        { body: forged, mentions: [OWNER], reach: { [String(OWNER)]: "now" } },
+        { body: forged, mentions: [OWNER] },
         rae,
       );
       expect(said).toMatchObject({
@@ -3212,11 +3320,9 @@ describe("record: issue files by number", () => {
       expect(String(at(said.json, "body"))).toContain("author: octo");
       const row = RecordSql.selectFileRow(sql, "record_files", path);
       expect(JSON.parse(row?.front ?? "null")).toEqual({});
-      // "now" needs the write role: it waits for the next pause instead.
+      // Only a writer's mention asks anyone to look now: rae's is told, and the owner's tree decides.
       expect(at(said.json, "reach")).toBeUndefined();
-      expect(RecordSql.selectCommentReach(sql, path)).toBe(
-        JSON.stringify({ [String(OWNER)]: "send" }),
-      );
+      expect(RecordSql.selectCommentReach(sql, path)).toBeNull();
       const push = ProvenanceSql.selectCommitPushes(sql, [
         row?.added_sha ?? "",
       ]).get(row?.added_sha ?? "");

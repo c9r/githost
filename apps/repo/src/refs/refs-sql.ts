@@ -2,6 +2,7 @@
 // transactionSync that also lists the pack (or writes the merge), so a ref never names an object the
 // repository doesn't hold. All-or-nothing, as git's atomic push: one stale `old` refuses every
 // command, and nothing moves.
+import { pastCounting } from "@githost/lib/page-skip";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -772,21 +773,30 @@ function selectLogSeq(sql: SqlStorage): number {
 }
 
 /**
- * Whether a ref has moved away from a commit since ref_log's `seq`: a deletion or a forced update
- * (`replaced`), or a merge queue ref moved or deleted, which never keeps its tip. What a clone's
+ * The first ref to move away from a commit since ref_log's `seq`, and how: a deletion or a forced
+ * update (`replaced`), or a merge queue ref moved or deleted, which never keeps its tip. What a clone's
  * cover holds (packs/cover-ops.ts) may be unreachable then. A range of the primary key.
  */
-function movedAwaySince(sql: SqlStorage, seq: number): boolean {
-  return (
-    sql
-      .exec(
-        "SELECT 1 FROM ref_log WHERE seq > ? AND (replaced = 1 OR (ref LIKE ? AND old != ?)) LIMIT 1",
-        seq,
-        QUEUE_REFS + "%",
-        ZERO_OID,
-      )
-      .toArray().length > 0
-  );
+function movedAwaySince(
+  sql: SqlStorage,
+  seq: number,
+): { readonly ref: string; readonly how: string } | undefined {
+  const row = sql
+    .exec<{ ref: string; new: string; replaced: number }>(
+      "SELECT ref, new, replaced FROM ref_log WHERE seq > ? AND (replaced = 1 OR (ref LIKE ? AND old != ?)) ORDER BY seq LIMIT 1",
+      seq,
+      QUEUE_REFS + "%",
+      ZERO_OID,
+    )
+    .toArray()[0];
+  if (row === undefined) return undefined;
+  const how =
+    row.new === ZERO_OID
+      ? "deleted"
+      : row.replaced === 1
+        ? "forced"
+        : "moved (a queue ref)";
+  return { ref: row.ref, how };
 }
 
 /** The branches and tags at any of `oids` (a JSON array, at most a few hundred), or peeled to one: one scan. */
@@ -941,7 +951,28 @@ const KEPT_ROOTS: readonly string[] = [
 ];
 const ROOTS: readonly string[] = [...REF_ROOTS, ...KEPT_ROOTS];
 
+/**
+ * The login `agentId` last pushed `ref` as, or null when no push of theirs kept one: who to name
+ * beside a ref's work (overlap-ops.ts pushLines). One indexed read (ref_log_ref).
+ */
+function selectPusherLogin(
+  sql: SqlStorage,
+  ref: string,
+  agentId: number,
+): string | null {
+  return (
+    sql
+      .exec<{ login: string }>(
+        "SELECT a.login FROM ref_log l JOIN acts a ON a.id = l.act WHERE l.ref = ? AND l.agent_id = ? AND a.login IS NOT NULL ORDER BY l.seq DESC LIMIT 1",
+        ref,
+        agentId,
+      )
+      .toArray()[0]?.login ?? null
+  );
+}
+
 export {
+  selectPusherLogin,
   iterateBranches,
   selectLogSeq,
   movedAwaySince,

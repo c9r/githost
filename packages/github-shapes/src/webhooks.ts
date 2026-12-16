@@ -77,7 +77,9 @@ export type SubjectKind =
   | "status"
   | "webhook"
   /** A commit: provenance's session attached by API. */
-  | "commit";
+  | "commit"
+  /** The budget an agent here spends from. */
+  | "budget";
 
 /** The parts of Repo's Events.Val a delivery body reads. */
 export interface EventFacts {
@@ -214,7 +216,14 @@ export const WEBHOOK_EVENTS = {
   delete: [],
   fork: [],
   status: [],
-  issues: [...CONVERSATION, "deleted"],
+  issues: [...CONVERSATION, "deleted", "typed", "untyped"],
+  // GitHub's: told on both ends, the parent's (sub_issue_*) and the sub-issue's (parent_issue_*).
+  sub_issues: [
+    "sub_issue_added",
+    "sub_issue_removed",
+    "parent_issue_added",
+    "parent_issue_removed",
+  ],
   issue_comment: COMMENT_ACTIONS,
   pull_request: [
     ...CONVERSATION,
@@ -255,6 +264,8 @@ export const WEBHOOK_EVENTS = {
   check_run: ["created", "completed", "rerequested"],
   // Ours (provenance.md): a session attached to commits by API.
   provenance: ["session_attached"],
+  // Ours (v3.md): the budget an agent worked on an issue here from is used up.
+  budget: ["spent"],
 } as const;
 
 export type WebhookEventName = keyof typeof WEBHOOK_EVENTS;
@@ -326,6 +337,16 @@ const PULL = named<"pull_request">(
   },
 );
 
+const ISSUES = named<"issues">(
+  (action) => ({ event: "issues", action }),
+  WEBHOOK_EVENTS.issues,
+);
+
+const SUB_ISSUES = named<"sub_issues">(
+  (action) => ({ event: "sub_issues", action }),
+  WEBHOOK_EVENTS.sub_issues,
+);
+
 const REVIEW = named<"pull_request_review">(
   (action) => ({ event: "pull_request_review", action }),
   WEBHOOK_EVENTS.pull_request_review,
@@ -388,10 +409,10 @@ const BY_KIND: Readonly<Record<SubjectKind, Mapping>> = {
     }
     return to;
   },
-  issue: named<"issues">(
-    (action) => ({ event: "issues", action }),
-    WEBHOOK_EVENTS.issues,
-  ),
+  issue: (action, p) =>
+    action.startsWith("sub_issue_") || action.startsWith("parent_issue_")
+      ? SUB_ISSUES(action, p)
+      : ISSUES(action, p),
   "issue-comment": stripped(
     "comment_",
     named<"issue_comment">(
@@ -463,6 +484,11 @@ const BY_KIND: Readonly<Record<SubjectKind, Mapping>> = {
   commit: named<"provenance">(
     (action) => ({ event: "provenance", action }),
     WEBHOOK_EVENTS.provenance,
+  ),
+  // budget.spent: ours, as v3.md names it.
+  budget: named<"budget">(
+    (action) => ({ event: "budget", action }),
+    WEBHOOK_EVENTS.budget,
   ),
 };
 

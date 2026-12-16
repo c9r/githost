@@ -149,7 +149,10 @@ async function postFetch(
       headers: {
         Authorization: request.headers.get("Authorization") ?? "",
         "Content-Type": "application/json",
-        Accept: LINES,
+        // No `accept: LINES`: a clone with no cover ready has the engine build it, while one is
+        // asked for, rather than waiting on it. A repository pushed to faster than a cover is built
+        // (program, on githost.ai) never got one, and its clones failed. The relay stays (waited),
+        // for when a cover survives the pushes made while it's built.
       },
       body: JSON.stringify(head),
     },

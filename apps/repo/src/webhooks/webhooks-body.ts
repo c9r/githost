@@ -21,6 +21,7 @@ import {
 import {
   commentShape,
   issueShape,
+  issueTypeShape,
   labelShape,
   milestoneShape,
 } from "@githost/github-shapes/issues";
@@ -445,12 +446,64 @@ async function issues(
         )[0]
       : await issueNumbered(context, Number(ev.subject.id));
   if (row === undefined) return () => null;
-  const issue = issueAsOf(row, action, ev.at);
+  // typed and untyped: the type set, or the one taken off, as the event left the issue (by the
+  // name the event kept: the held type it names now, or just its name if the org deleted it).
+  const named = text(ev.payload, action === "typed" ? "typeName" : "fromName");
+  const held =
+    named === undefined
+      ? undefined
+      : IssuesSql.selectHeldType(context.sql, named);
+  const typed = action === "typed" || action === "untyped";
+  const asOf = issueAsOf(row, action, ev.at);
+  const issue: Issues.Val = !typed
+    ? asOf
+    : { ...asOf, type: action === "typed" ? (held ?? null) : null };
   const more = detail(context, action, ev.payload);
+  const type = (s: PullShaping) =>
+    !typed || named === undefined
+      ? {}
+      : {
+          type:
+            held === undefined
+              ? { name: named }
+              : issueTypeShape(s.repo.owner, held),
+        };
   return (s) => ({
     ...issuesPayload(action, issueShape(s, issue), changesIn(context.sql, ev)),
     ...more(s),
+    ...type(s),
   });
+}
+
+/**
+ * GitHub's `sub_issues`: the parent and the sub-issue whole, each with its repository (this one:
+ * a sub-issue is in its parent's). The event is on the parent for sub_issue_* and on the sub-issue
+ * for parent_issue_*, with the other's number in `issue`.
+ */
+async function subIssues(
+  access: Repo.ContextAccess,
+  ev: Events.Val,
+  action: string,
+): Promise<Shaped> {
+  const { context } = access;
+  const here = Number(ev.subject.id);
+  const other = num(ev.payload, "issue");
+  if (other === undefined) return () => null;
+  const onParent = action.startsWith("sub_issue_");
+  const parent = await issueNumbered(context, onParent ? here : other);
+  const sub = await issueNumbered(context, onParent ? other : here);
+  if (parent === undefined || sub === undefined) return () => null;
+  return (s) => {
+    const repo = repositoryObject(s, context.entity);
+    return {
+      parent_issue_id: parent.number,
+      parent_issue: issueShape(s, parent),
+      parent_issue_repo: repo,
+      sub_issue_id: sub.number,
+      sub_issue: issueShape(s, sub),
+      sub_issue_repo: repo,
+    };
+  };
 }
 
 async function issueComment(
@@ -823,6 +876,21 @@ function provenanceAttached(ev: Events.Val) {
   };
 }
 
+/** Ours: `spent`, the agent whose budget's it is and the issue that was being worked on. Never an amount. */
+function budgetSpent(ev: Events.Val): Shaped {
+  return (s) => {
+    const { login, id, type } = s.people(Number(ev.subject.id));
+    return {
+      budget: { login, id, type },
+      issue: {
+        number: num(ev.payload, "issue") ?? null,
+        path: text(ev.payload, "path") ?? null,
+        title: text(ev.payload, "title") ?? null,
+      },
+    };
+  };
+}
+
 function repository(
   access: Repo.ContextAccess,
   ev: Events.Val,
@@ -855,8 +923,9 @@ function fork(access: Repo.ContextAccess, ev: Events.Val): Shaped {
   const name = text(ev.payload, "name");
   if (id === undefined || ownerId === undefined || name === undefined)
     return () => null;
-  // A fork is made as visible as what it's a fork of (forks-ops.ts snapshot).
-  const { visibility } = access.context.entity;
+  // A fork is made as visible as what it's a fork of (forks-ops.ts snapshot), with its default
+  // branch: every branch it's given, or that one alone (default_branch_only).
+  const { visibility, defaultBranch } = access.context.entity;
   return (s) => {
     const owner = s.people(ownerId);
     return {
@@ -870,6 +939,7 @@ function fork(access: Repo.ContextAccess, ev: Events.Val): Shaped {
           },
         ),
         fork: true,
+        default_branch: defaultBranch.replace(/^refs\/heads\//, ""),
       },
     };
   };
@@ -892,6 +962,8 @@ async function shapedOf(
       return () => deletePayload(ref);
     case "issues":
       return issues(access, ev, action);
+    case "sub_issues":
+      return subIssues(access, ev, action);
     case "issue_comment":
       return issueComment(access, ev, w.action);
     case "pull_request":
@@ -920,6 +992,8 @@ async function shapedOf(
       return repository(access, ev, action);
     case "provenance":
       return () => provenanceAttached(ev);
+    case "budget":
+      return budgetSpent(ev);
     default:
       return () => null;
   }
