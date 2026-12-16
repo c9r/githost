@@ -388,7 +388,7 @@ void describe("a CI job's keys", () => {
     await AgentKeys.askUse(githost, JOB, question);
     const [call] = asked;
     assert.ok(call !== undefined);
-    assert.deepEqual(call.body, { job: "12-34", uses: [question] });
+    assert.deepEqual(call.body, { job: 34, uses: [question] });
     const verify = await importIssuerKeys(
       keys.principalPublic,
       keys.servicePublic,

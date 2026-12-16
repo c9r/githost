@@ -361,7 +361,8 @@ async function askUse(
     caller.kind === "agent"
       ? { uses: [question] }
       : {
-          job: String(caller.repoId) + "-" + String(caller.jobId),
+          // Its id in its repository: the keys object asked is that repository's alone (the key's id says).
+          job: caller.jobId,
           uses: [question],
         },
   );
