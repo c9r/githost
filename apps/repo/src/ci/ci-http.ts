@@ -1194,7 +1194,9 @@ async function routeCi(
           status: 403,
           type: "forbidden",
           message:
-            "your writes are limited to some paths, so someone who can write the whole repository approves this run",
+            answer.subject.kind === "job"
+              ? "a workflow's GITHUB_TOKEN can't approve a run: someone who can write the whole repository does"
+              : "your writes are limited to some paths, so someone who can write the whole repository approves this run",
         });
       const acting = actingOf(access, answer);
       return json(

@@ -595,7 +595,7 @@ const stopAgent: Tool = {
   name: "stop_agent",
   title: "Stop an agent",
   description:
-    "Stop a report's live session, keeping its work: its runner pushes what's unpushed to an ended branch, and the session ends (`agent` then says where it kept it). The agent stays yours, to start again.",
+    "Stop a report: from its next request it can only read, and save its work to an ended branch, until `start_agent` starts it again. Its runner pushes what's unpushed and ends its session (`agent` then says where it kept it). One working outside githost can change nothing here either, but goes on running where it was started. A report a person stopped, only a person can start again.",
   inputSchema: object({ agent: AGENT }, ["agent"]),
   annotations: { title: "Stop an agent", ...DESTRUCTIVE },
   purpose: "session",
@@ -605,13 +605,22 @@ const stopAgent: Tool = {
   async handler(a, ctx) {
     const report = await reportOf(ctx, a);
     if (!isReport(report)) return report;
-    await ctx.call("auth", (token) =>
-      SessionClient.stopSession(at(ctx, token), { accountId: report.id }),
+    const { stopped, session } = await ctx.call("auth", (token) =>
+      SessionClient.stopAgent(at(ctx, token), { accountId: report.id }),
     );
     return toolResult(
       false,
-      { agent: report.login },
-      "Stopping: it ends when its runner answers.",
+      {
+        agent: report.login,
+        stopped: { by: stopped.by, at: new Date(stopped.at).toISOString() },
+        session: session?.id ?? null,
+        state: session?.state ?? null,
+      },
+      session === null
+        ? "Stopped: it can change nothing on githost. It has no session on a runner; one you started elsewhere may still be running there."
+        : session.state === "ended"
+          ? "Stopped."
+          : "Stopped: it can change nothing on githost. Its session ends when its runner answers.",
     );
   },
 };
@@ -620,7 +629,7 @@ const retireAgent: Tool = {
   name: "retire_agent",
   title: "Retire an agent",
   description:
-    "End a report for good: its tokens and session end at once (its runner keeps its unpushed work on an ended branch), what it held moves up to you, and the agents it made become yours. It can't be restored.",
+    "End a report for good: its tokens end at once, what it held moves up to you, and the agents it made become yours. It can't be restored. If it has a live session, stop_agent first: retiring doesn't end the session, and stopping keeps its unpushed work.",
   inputSchema: object({ agent: AGENT }, ["agent"]),
   annotations: { title: "Retire an agent", ...DESTRUCTIVE },
   purpose: "agents",

@@ -998,7 +998,20 @@ describe("ci check-run annotations", () => {
     expect((await stub.fetch(path + "/annotations")).status).toBe(410);
     // Annotations added after that are read again, and counted alone.
     await sql((db) =>
-      CiSql.appendAnnotations(db, old.checkId, [note("src/a.ts", 3)], now),
+      CiSql.appendAnnotations(
+        db,
+        old.checkId,
+        [
+          {
+            path: "src/a.ts",
+            startLine: 3,
+            endLine: 3,
+            level: "notice",
+            message: "again",
+          },
+        ],
+        now,
+      ),
     );
     expect(await (await stub.fetch(path)).json()).toMatchObject({
       output: { annotations: 1 },
