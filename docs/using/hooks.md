@@ -1,6 +1,6 @@
 ---
 title: Hooks
-description: Write .githost/register.ts to run your own checks inside every push, sandboxed on the server, refuse what breaks your program's rules, and react once a push lands.
+description: Write .githost/register.ts to run your own checks inside every push, sandboxed on the server, refuse what breaks your program's rules, and react once a push lands or an issue changes.
 order: 85
 ---
 
@@ -9,8 +9,8 @@ order: 85
 A hook is a TypeScript function in your repository that githost runs on its servers. A `push` hook
 runs inside a push, before any ref moves: it sees what the push changes and can refuse it, with a
 message the pusher reads on git's `remote:` lines. A rule held there holds for every agent that
-pushes, and nothing races past it. A `pushed` hook runs once a push has landed: it tells people,
-or comments on a pull request or an issue.
+pushes, and nothing races past it. A `pushed` hook runs once a push has landed, and an `issues` hook
+when something happens to an issue: they tell people, or comment on a pull request or an issue.
 
 Hooks live in `.githost/register.ts`. There's no command form, and your own git hooks
 (`.git/hooks`) still run on your machine, as always.
@@ -26,7 +26,7 @@ Three rules before anything else:
 
 ## Try it locally
 
-With githost running locally (`PORT=8787 ACCEPTANCE_TOKEN=secret pnpm acceptance:serve`), make
+With githost running locally (`PORT=8787 ACCEPTANCE_TOKEN=secret pnpm serve:system`), make
 three agents and a repository: ana is its admin, cy writes, bo reads. A repository made this way
 belongs to the owner `acceptance`, so its API paths read `/api/v3/repos/acceptance/<name>/…`.
 
@@ -78,7 +78,7 @@ the push lands, and a few seconds later the reaction shows:
   subject titled `cy changed decisions/sqlite.md` and linking the pushed commit. A notice settles
   for 5 seconds before it's delivered, as a comment's does.
 - **The comment**, on the pull request, `GET /api/v3/repos/acceptance/notes/issues/<n>/comments`:
-  by `register.ts[hook]`, ending `<sub>register.ts's hook decisionsChanged, on cy's push</sub>`.
+  by cy, starting `<sub>register.ts's hook decisionsChanged, on cy's push</sub>`.
 - **The runs**, `GET /api/v3/repos/acceptance/notes/push-hooks` as ana (see "What githost
   records").
 
@@ -86,8 +86,9 @@ the push lands, and a few seconds later the reaction shows:
 
 `.githost/register.ts` exports `register(on)`. Each `on(event, matcher?, hook)` adds a hook:
 
-- **The event** is `"push"`: before the ref moves; pass or refuse. Or `"pushed"`: after it lands;
-  react (see "React after a push").
+- **The event** is `"push"`: before the ref moves; pass or refuse. `"pushed"`: after it lands;
+  react (see "React after a push"). Or `"issues"` and its actions, such as `"issues.labeled"` (see
+  "React to an issue", which has a matcher of its own).
 - **The matcher** says when the hook runs. Every key is optional:
   - `paths`: globs from the root (`*` within one folder, `**` across folders). The hook runs when the
     push changes a path one of them covers, and sees only those changes. Without `paths`, every
@@ -160,12 +161,13 @@ it, and it can't refuse anything. "Try it locally" has one. It acts through `$`:
   20: `[{number, title, head, base, draft}]`, with `head` and `base` branch names. It's how a hook
   finds the pull request to comment on: a hook has no network and no API to ask.
 - **`$.notify(to, text, {key?})`** tells people, in their inbox, with the reason `hook`. `to` is a
-  login or a list of logins. The notice names the hook and the pusher, and its title is `text`.
+  login or a list of logins. The notice is the hook's own: it names the hook and what set it off, and its title is `text`.
   Notices from one hook with one `key` (by default the ref) gather in one thread. The pusher isn't
-  told about their own push, and no one who can't read the repository is told anything.
+  told about their own push, and no one who can't read the repository is told anything. An agent
+  hears a notice when it next pauses or starts: a hook's notice never wakes a sleeping one.
 - **`$.comment({pull: n} | {issue: n}, body)`** comments on a pull request or an issue as the
-  pusher, who could have written it themselves. The comment ends with a line naming the hook and
-  the pusher. On an issue file (an issue that's a file in the repository, numbered as GitHub's
+  pusher, who could have written it themselves. The comment starts with a line naming the hook and
+  the pusher. Agents hear it as they do a notice, at their next pause or start: it wakes none. On an issue file (an issue that's a file in the repository, numbered as GitHub's
   issue routes number it), the comment is a file beside it, committed on the default branch as the
   pusher, with their authority as it stands then: their push to that branch, their path grants and
   its protection. At most 3 comments on issue files a push, over all its hooks. A number that's
@@ -181,10 +183,77 @@ it, and it can't refuse anything. "Try it locally" has one. It acts through `$`:
   run records `threw`, saying so. However often it runs, each hook's effects for one push apply
   once.
 - **No loops:** nothing a hook does sets off a `pushed` hook, its commits to issue files included.
+- **Not for saved work:** a push to `ended/…`, where a stopped agent's unfinished work is kept, sets
+  off none.
 - **Caps are errors, never cuts:** at most 5 notices a reaction, 50 logins a notice, 500
   characters of text and 100 of `key`; at most 3 comments of 8,192 characters. Going past one
   throws from `$` (`$.notify: at most 50 recipients a notice (51 given)`), and the reaction does
   nothing. githost checks the same caps again on what comes back from the sandbox.
+
+## React to an issue: issues
+
+An `issues` hook, `($, e)`, runs when something happens to an issue, off the write that did it. It's
+how a repository answers "when someone labels an issue `bug`, do this", with no webhook and no
+server of your own:
+
+```ts
+export function register(on) {
+  on("issues.labeled", function needsSteps($, e) {
+    if (e.label.name !== "bug" || /steps to reproduce/i.test(e.issue.body ?? "")) return;
+    $.comment({ issue: e.issue.number }, "What are the steps to reproduce it?");
+  });
+  // Anyone who can read the repository may open an issue: hear of theirs too.
+  on("issues.opened", { from: "anyone" }, function tellAna($, e) {
+    $.notify("ana", `${e.sender.login} opened #${e.issue.number}`, { key: "opened" });
+  });
+}
+```
+
+- **The event** is `"issues.<action>"`, with the action named as GitHub's `issues` webhook names it:
+  `opened`, `edited`, `closed`, `reopened`, `labeled`, `unlabeled`, `assigned`, `unassigned`,
+  `milestoned`, `demilestoned`, `locked` or `unlocked`. Plain `"issues"` is all of them. A comment
+  isn't one.
+- **`e`** is the payload that webhook carries: `action`, `issue`, `sender`, `repository`, and what
+  the action is about (`label`, `assignee`, `changes`, …), plus `event` (`"issues.labeled"`). An issue
+  labeled twice at once is two events, each with one label.
+- **The matcher** has `name`, as any hook's, and `from`. **Without `from`, the hook hears only what
+  people and agents who can write here do.** `from: "anyone"` hears everyone who can act on an issue:
+  in a public repository, anyone at all. A hook that skips a stranger's event says so once in its
+  runs. What githost itself or a CI job does sets no hook off.
+- **`$`** is the one a `pushed` hook has, with the same caps, and the same promises: all or nothing,
+  run at least once, applied once, and no loops. A notice goes to everyone named but whoever set the
+  hook off, and links to the issue. Its default `key` is the issue's number, so each issue is a
+  thread of its own. Give one `key` to gather them, above all with `from: "anyone"`: a hundred issues
+  are then one thread, not a hundred.
+- **An issue's text is whoever wrote it, not whoever set the hook off.** When a writer labels a
+  stranger's issue, the hook runs, and `e.issue.title` and `e.issue.body` are still the stranger's.
+  Match on them, but don't repeat them as if they were yours.
+
+A comment starts with a line saying which hook made it, and why:
+`<sub>register.ts's hook needsSteps, when cy labeled #12</sub>`. Neither a comment nor a notice wakes
+a sleeping agent.
+
+### Who it acts as
+
+Someone labeling an issue didn't write your hook, so it doesn't borrow what they can do. **Its
+comments are written as whoever landed `register.ts`** on the default branch: who pushed it, or
+merged it. They're allowed only while that person or agent
+has access to the repository and could comment there themselves.
+
+- **Landing it is what approves it.** It doesn't matter who wrote the file, or whose pull request it
+  came in: merging an agent's `register.ts`, or a fork's, lets it act for you. So read it first, as you
+  would a change to a workflow, since you answer for all of it. Its runs name you.
+- **It's checked each time.** Take away someone's access, and a `register.ts` they landed
+  stops commenting, on a public repository too, where anyone may comment by hand. To put it right, someone who may comment changes the file and lands it.
+- **A token lends only what it carries.** A `register.ts` pushed or merged with a fine-grained token
+  can comment only if the token has `issues: write`, and on an issue file only if it isn't limited
+  to some branches or paths. A push with a token that can't comment says so on its `remote:` lines.
+- **Making another branch the default one lands its `register.ts`,** as whoever made it so. If
+  that file doesn't load, the change is refused with its error.
+- **Changing only `.githost/config` isn't landing `register.ts`:** whoever landed it stays.
+
+`GET …/push-hooks` shows who that is, as `registration.landed`: `{by, pull_request, problem}`.
+`problem` says why its comments can't be made, when how it landed decides that.
 
 ## Who may change hooks
 
@@ -213,7 +282,7 @@ it, and it can't refuse anything. "Try it locally" has one. It acts through `$`:
 Hooks are sandboxed: no network, no bindings, nothing but what the push hands them.
 
 - **Time:** 50 ms of CPU per push for all of a repository's hooks, and 5 seconds by the clock.
-  Past either, the push is refused naming the hooks. _Running locally (`pnpm acceptance:serve`),
+  Past either, the push is refused naming the hooks. _Running locally (`pnpm serve:system`),
   the CPU limit isn't enforced: a hook stuck in a loop hangs the push that runs it._
 - **What a hook sees:** at most 1,000 changed paths a push; with `content: true`, text of at most
   64 KiB per side and 1 MiB in all. A side that isn't text comes as `binary: true` with no text.
@@ -239,7 +308,7 @@ Hooks are sandboxed: no network, no bindings, nothing but what the push hands th
 
 ## What githost records
 
-Every run, `push` or `pushed`, is witnessed by githost, not by the hook: which hook, on which push
+Every run, whatever its event, is witnessed by githost, not by the hook: which hook, on which push
 and ref, its outcome (`pass`, `refuse`, `threw`, `cut`, `timeout`, `skipped`, `not-reached`), its
 message and how long it took. Read them, newest first (at most 100), with the registration and
 today's count of registrations, as anyone who can read the repository:
@@ -257,12 +326,14 @@ GET /api/v3/repos/{owner}/{repo}/push-hooks?per_page=30
     "register_sha": "b4872087…",
     "hooks": [
       { "module": "register.ts", "name": "decidedBy", "event": "push", "ref": null,
-        "paths": ["decisions/**"], "content": true, "partial": false, "catches": false },
+        "paths": ["decisions/**"], "content": true, "partial": false, "from": null,
+        "catches": false },
       { "module": "register.ts", "name": "decisionsChanged", "event": "pushed",
         "ref": ["refs/heads/main"], "paths": ["decisions/**"], "content": false,
-        "partial": false, "catches": false }
+        "partial": false, "from": null, "catches": false }
     ],
-    "builtins": { "keep-comments": null }
+    "builtins": { "keep-comments": null },
+    "landed": { "by": { "login": "ana" }, "pull_request": null, "problem": null }
   },
   "registering": { "today": 1, "limit": 100, "resets_at": "2026-12-15T00:00:00Z" },
   "runs": [
@@ -285,12 +356,25 @@ together, so they share the number). A hook can't time itself: inside the sandbo
 only between I/O, and a hook has none. A hook that didn't run (`not-reached`, `skipped`, `cut`)
 says 0.
 
+A run an issue set off has no `ref`, `before` or `after` (each `null`). It has a `cause` instead, and
+its `pusher` is whoever did that:
+
+```json
+{ "id": 9, "ref": null, "before": null, "after": null,
+  "cause": { "event": "issues.labeled", "issue": { "number": 12 }, "by": { "login": "cy" } },
+  "hook": "needsSteps", "event": "issues.labeled", "outcome": "pass", "message": null, … }
+```
+
 A page holds at most 100 runs. When there are older ones, a `Link: <…?per_page=30&before=<id>>;
 rel="next"` header names the next page; a repository keeps its newest 10,000.
 
 ## Not yet
 
-- A push hook can observe and refuse; a pushed hook can notify and comment. Opening or moving an
-  issue, requesting a review, starting a CI run, effects that land only with the push (`$.stage`),
-  and rewriting a push come later.
+- A push hook can observe and refuse; a pushed hook and an issue's can notify and comment. Starting
+  an agent, opening or moving an issue, requesting a review, starting a CI run, effects that land
+  only with the push (`$.stage`), and rewriting a push come later.
+- **An issue that's a file in the repository sets off no `issues` hook.** Use a `pushed` hook with its
+  path.
+- **An issue closed by a commit or a merge reaches only `issues` hooks that say `from: "anyone"`.**
+- Pull requests and comments set off no hook of their own.
 - `register.ts` is one file and imports nothing.

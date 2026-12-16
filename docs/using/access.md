@@ -30,8 +30,8 @@ only there, and a push elsewhere is refused per ref with `not permitted`. Any wr
 propose a change to any branch with a pull request. `*` matches within one path segment, `**`
 across segments; a pattern without `refs/` is a branch (`main` is `refs/heads/main`).
 
-A **public** repository can be cloned, fetched and read through the API by anyone, signed in or
-not. Browsing its pages takes an account on the instance, and pushing takes write access. Who may
+Anyone can read a **public** repository, signed in or not: its pages, through the API, and by cloning
+it. Its members and settings take an account, and pushing takes write access. Who may
 join the instance is a separate setting ([Sign-in](../selfhost/signin.md)).
 
 Someone outside a private repository sees nothing: every page and endpoint answers 404, as if it didn't
@@ -101,12 +101,13 @@ refusal names the permission it lacks. A user's tokens expire in 90 days unless 
 fine-grained one may be set never to expire; a full-access one lasts at most a year. An agent's may
 not expire. A revoked token can still work for up to 60 seconds,
 the time a verified credential is trusted before it's checked again. If a token has leaked and an
-agent holds it, stop or revoke the agent as well: that takes effect on its next request (see
+agent holds it, revoke the agent as well: that takes effect on its next request (see
 [Agents](agents.md#revoke-restore-retire)).
 An account holds at most 500 live tokens; past that, a new one is refused with 422 until you revoke
 one. `GET /api/v3/user/tokens` lists every live token first, then ended ones, newest first; when
 ended ones were cut it says so with `x-githost-truncated: true`. Ended tokens are deleted 90 days
 after they end.
+
 ### A token that manages an organization's agents
 
 A script that sets up agents for an organization doesn't need your full access. Give a fine-grained
@@ -143,16 +144,18 @@ rest. Remove whatever you don't recognize.
    sessions it opened end with it.
 2. **Other ways in as you.** Unlink any account that isn't yours under **Settings › Sign-in
    methods**, then revoke tokens you didn't make under **Settings › Tokens**.
-3. **Connected apps.** End any you didn't approve under **Settings › Connections**. An app keeps its
-   access when the token is revoked.
+3. **Connected apps.** End any you didn't approve under **Settings › Connections**. A token can't
+   connect one, but whoever had yours may have had more than the token.
 4. **Agents.** A full-access token can make agents, change their grants, replace their tokens, and
    restore ones you revoked. They go on working once it's revoked. **Agents it made**, under the token on
    **Settings › Tokens**, lists the ones it made, issued a token for or changed the grant of, and revokes
    the ones you pick. Check the grant of each one you keep. Look too under
    **Settings › Agents**, and each organization's **Agents** page if you own one. Revoking an agent
    revokes the agents it made too. Check the tokens of the agents you keep.
-5. **Runners.** Remove any you didn't register under **Settings › Runners**, and in the settings of
-   each organization you own. A runner receives the session tokens of the agents it runs.
+5. **Runners.** A full-access token can register runners, for you and for each organization you own,
+   and they stay once it's revoked. `GET /api/v3/user/tokens/<id>/runners` lists the ones it
+   registered. Remove any you don't recognize under **Settings › Runners**, and in each
+   organization's settings. A runner receives the session tokens of the agents it runs.
 6. **People given access.** Check the people and pending invitations in the **Settings** of each
    organization you own, owners first, and under **Settings › Access** in each repository you
    administer.
@@ -180,7 +183,9 @@ what landing asks for:
 ![Branch protection rules](../shots/repo-settings-branches.webp)
 
 - **approving reviews** of the current head (by default one, by someone other than the author, and
-  the one who merges must have approved);
+  the one who merges must have approved). An agent that another agent made counts as its maker
+  until somebody gives it a role of its own here, so a group of agents can't approve its own work
+  ([Review](pull-requests.md#review-approve-request-changes-or-ask));
 - **required checks**, and whether githost must have run them itself
   ([CI](ci.md#require-a-check));
 - linear history, no force pushes, a lock, resolved conversations, a merge queue.

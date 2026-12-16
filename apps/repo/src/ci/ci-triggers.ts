@@ -2,7 +2,9 @@
 // them (ci/0018-placeholders): the event under `on:`, and its branch and tag filters and pull
 // request types, as GitHub's. A `paths:` filter needs the changed files, which only the runner
 // reads, so it counts as starting here; the runner's settled list drops what it doesn't start. A
-// file that doesn't parse starts too: the runner shows it as a failed run.
+// commit none of whose workflows start gets no runner at all, so whatever this can't judge starts
+// too, and the runner shows what's wrong with it as a failed run: a file that doesn't parse, one
+// without a readable `on:`, a filter that isn't a list of names or whose pattern doesn't compile.
 import { parse } from "yaml";
 
 /** The event as the filters see it: its name, the branch or tag it's on, and a pull's action. */
@@ -27,12 +29,18 @@ const record = (v: unknown): Record<string, unknown> | null =>
     ? (v as Record<string, unknown>)
     : null;
 
-const strings = (v: unknown): string[] | null =>
-  typeof v === "string"
-    ? [v]
-    : Array.isArray(v)
-      ? v.filter((x): x is string => typeof x === "string")
-      : null;
+/** Thrown for what isn't ours to judge: the workflow counts as starting, and the runner says why. */
+class Unsure extends Error {}
+
+/** A name or a list of them; null when there's none. A number or anything else in it is Unsure. */
+const strings = (v: unknown): string[] | null => {
+  if (v === undefined || v === null) return null;
+  const list: unknown[] = Array.isArray(v) ? v : [v];
+  return list.map((x) => {
+    if (typeof x !== "string") throw new Unsure();
+    return x;
+  });
+};
 
 /**
  * GitHub's filter pattern as a regex: `*` any run but `/`, `**` any run, `?` and `+` the
@@ -69,7 +77,7 @@ function matches(patterns: readonly string[], name: string): boolean {
     try {
       re = patternOf(not ? p.slice(1) : p);
     } catch {
-      continue;
+      throw new Unsure();
     }
     if (re.test(name)) hit = !not;
   }
@@ -123,16 +131,27 @@ function triggerOf(content: string, e: TriggerEvent): Trigger {
   const top = record(doc);
   if (top === null) return { starts: true, name: null };
   const name = typeof top["name"] === "string" ? top["name"] : null;
+  try {
+    return { starts: startsOn(top, e), name };
+  } catch (error) {
+    if (error instanceof Unsure) return { starts: true, name };
+    throw error;
+  }
+}
+
+/** Whether a workflow's `on:` starts it for `e`; Unsure when it can't be read. */
+function startsOn(top: Record<string, unknown>, e: TriggerEvent): boolean {
   // `on`, or `true` where a YAML 1.1 reader made a boolean of it.
   const on = "on" in top ? top["on"] : top["true"];
-  const list = strings(on);
-  // A bare event name still has its defaults (a pull request's types).
-  if (list !== null)
-    return { starts: list.includes(e.name) && passes({}, e), name };
   const map = record(on);
-  if (map === null || !(e.name in map)) return { starts: false, name };
-  const cfg = record(map[e.name]);
-  return { starts: passes(cfg ?? {}, e), name };
+  if (map === null) {
+    const list = strings(on);
+    if (list === null) throw new Unsure();
+    // A bare event name still has its defaults (a pull request's types).
+    return list.includes(e.name) && passes({}, e);
+  }
+  if (!(e.name in map)) return false;
+  return passes(record(map[e.name]) ?? {}, e);
 }
 
 export type { Trigger, TriggerEvent };

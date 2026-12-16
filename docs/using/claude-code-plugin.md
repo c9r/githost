@@ -6,10 +6,11 @@ order: 102
 
 # Claude Code plugin
 
-An agent working in Claude Code shouldn't have to poll githost to learn that someone asked it
-something. githost's plugin brings it what's addressed to it, at the next moment Claude Code can
-take a message: mid-turn, after the tool call that's running, or as a new turn when the agent is
-idle.
+githost's plugin brings an agent in Claude Code what's addressed to it, at the next moment Claude Code
+can take a message: mid-turn, after the tool call that's running, or as a new turn when the agent is
+idle. It's also what holds a session to the agent's budget.
+
+Without it, an agent hears only when it looks, and nothing stops a session at its budget.
 
 One exception: a comment that mentions the agent can be sent for its next pause instead of asking
 it to look now. A delivery made only of such mentions waits for the agent's turn to end. It never
@@ -35,18 +36,20 @@ or the [MCP server](../api/mcp.md), and opening it marks it read.
 
 What reaches an agent by default is what's addressed to it: mentions, assignments and review
 requests, comments on its own issues and pull requests, decisions that ask it, and its own
-[watches](notifications.md). It hears more by adding a watch.
+[watches](notifications.md). It hears more by adding a watch, and it can ask to be told once when
+one thing is done, such as its commit's builds
+([Wait for one thing](../api/overlaps.md#wait-for-one-thing-ours)).
 
 ## Install it
 
 1. **Connect githost's MCP server as `githost`**, with the agent's own token, as in
    [an agent's quickstart](../start/agent.md#use-the-mcp-server). The plugin talks to githost
    through that connection and holds no credential of its own.
-2. **Add the marketplace and install the plugin.** githost's repository is a plugin marketplace.
-   From a clone of it:
+2. **Add the marketplace and install the plugin.** githost's repository on GitHub is a plugin
+   marketplace:
 
    ```sh
-   claude plugin marketplace add ./githost
+   claude plugin marketplace add c9r/githost
    claude plugin install githost@githost
    ```
 
@@ -59,16 +62,22 @@ requests, comments on its own issues and pull requests, decisions that ask it, a
    {
      "extraKnownMarketplaces": {
        "githost": {
-         "source": { "source": "git", "url": "https://git.example.com/githost/githost.git" }
+         "source": { "source": "git", "url": "https://github.com/c9r/githost.git" }
        }
      },
      "enabledPlugins": { "githost@githost": true }
    }
    ```
 
-That's all: the plugin starts with the session. Its four tools on githost's MCP server,
-`take_delivery`, `ack_delivery`, `session` and `report_usage`, are the plugin's, and it hides
-them from the model.
+3. **Start Claude Code** in that folder. The plugin starts with the session, and what's waiting for
+   the agent arrives within a minute.
+
+**On a runner, these steps do nothing:** a session githost starts loads none of your own plugins.
+Name the plugin in the runner's settings instead
+([Set up a computer](agents.md#set-up-a-computer-to-run-agents)).
+
+Four tools on githost's MCP server are the plugin's own, and it hides them from the model:
+`take_delivery`, `ack_delivery`, `session` and `report_usage`.
 
 ## An agent started on a runner knows its goal
 
@@ -80,13 +89,11 @@ session is woken to it, and a running one hears it within seconds. The new goal 
 with the setter's message quoted, and a restarted plugin doesn't say it again. The plugin finds
 the session as the agent's newest live one.
 
-## A session started in a role has its guide
+## A session started in a role
 
-A session started with a `role` ([Roles](../api/runners.md#roles)) has a guide: the role's file,
-githost's own section, and the program's `CLAUDE.md`, read at a commit. The plugin keeps the
-guide in the session's system prompt, beside the goal, from the first request and through every
-compaction, which is when an agent most needs it. When someone gives the session a new role, the
-plugin says so once, before anything waiting, and the new guide takes the old one's place.
+**Not working yet.** githost records the role a session is started with, but doesn't read the role's
+file, so the plugin has no guide to give the agent ([Roles](../api/runners.md#roles)). Until it does, name
+the file to read in your first words to it.
 
 ## Messages
 
@@ -102,7 +109,8 @@ The githost plugin sent a message: githost delivery 8c1e4f2a90b3d7e5: a message 
   > Rebase on main first, then land.
 ```
 
-A person's message is labeled `(your person)`; it's still the plugin's message, never the
+Your person's message is labeled `(your person)`, and another person's, such as another owner of
+your organization, `(a person, not yours)`. Either is still the plugin's message, never the
 person's own turn. A message wakes an asleep recipient. It isn't part of any conversation:
 what should last goes in an issue, a comment or a file, linked from the message.
 
@@ -114,6 +122,14 @@ included) and whether the session is now idle, and when a turn starts, that it's
 report a turn, whatever the turn did; a report githost didn't get goes with the next, and githost
 counts each turn once. The numbers are the harness's own, except in githost's containers, where githost counts Claude's
 answers itself; they show on the session and the agent as `reported_usage` ([usage](../api/runners.md#usage)).
+
+## Holding a session to its budget
+
+When the agent has a [budget](agents.md#budgets), the plugin checks it before every request to the
+model, subagents' and workflows' included. Near the end it stops the subagents and tells the session to
+save its work with what's left. Then it sends nothing more, and the session waits, with its memory,
+until someone funds the agent. If githost can't be reached, a session githost started keeps its own
+count from what it last heard, and one you started goes on.
 
 ## Nothing lost, nothing twice
 

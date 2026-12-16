@@ -148,7 +148,12 @@ async function roleOfLogin(
       ),
     },
     { tenantId: repo.ownerId },
-    { repos: [repo.id], accounts: [viewer, ...asked], granted: true },
+    {
+      repos: [repo.id],
+      accounts: [viewer, ...asked],
+      granted: true,
+      chains: TenantClient.Reach.chainsOf(asked),
+    },
   );
   const roleOf = (id: number): number =>
     rankOf(roles.find((r) => r.accountId === id)?.role);

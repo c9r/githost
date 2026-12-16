@@ -191,7 +191,8 @@ function recordReport(
     QueueSql.enqueue<SwapMessage>(
       sql,
       { type: "packs/swap", jobId },
-      { priority: Queue.PRIORITY_BACKGROUND },
+      // Any job's: reclaim waits for the one running, whatever it is.
+      { priority: ReclaimOps.stepPriority(sql) },
     );
     return "reported";
   });
@@ -283,6 +284,7 @@ function swapRepack(
   }
   // What only the dropped packs held (a rewrite's leftovers) is no longer served: nor cached.
   if (job.inputs.length > 0) PacksSql.bumpCacheEpoch(sql);
+  if (job.inputs.length > 0) ReclaimOps.noteMerged(sql);
   // Objects kept packs hold were left out, so it overlaps none of them; `merged` names what it
   // holds, so a push the engine checked against the packs it replaced isn't counted as overlapping
   // it (Overlap).

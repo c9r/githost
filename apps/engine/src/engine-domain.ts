@@ -71,6 +71,7 @@ import { type Verified, verifyGranted } from "./grants.ts";
 import { zipOf } from "./logs.ts";
 import {
   readyOrRefused,
+  resumeContainer,
   StartOnce,
   type StartPlan,
 } from "./container-start.ts";
@@ -395,6 +396,21 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   private go: (() => void) | null = null;
   /** A memory restart held for the jobs running (restart), and its deadline's timer. */
   private restartHeld: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(ctx: EngineDomain["ctx"], env: EngineEnv) {
+    super(ctx, env);
+    const c = this.container();
+    if (c?.running === true)
+      void ctx.blockConcurrencyWhile(async () => {
+        const { stale } = await resumeContainer(
+          c,
+          engineIdleMs(env),
+          c.images.engine,
+        );
+        // A deploy changed the engine: the next call starts the new one, once a job running ends.
+        if (stale) this.restart(c);
+      });
+  }
 
   override async fetch(req: Request): Promise<Response> {
     try {
@@ -1465,6 +1481,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
           return fetcher;
         },
       },
+      internet: false,
       options: async () => {
         const image = c.images.engine;
         // The largest class when the size is unknown.
@@ -1474,7 +1491,6 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         return {
           ...(image !== undefined ? { image } : {}),
           instance: cls.instance,
-          enableInternet: false,
           // Keys derived from the engine's own ring, never the ring: the Container parses anyone's
           // packs (egress-auth.ts). Its calls out carry each call's egress token instead.
           env: {

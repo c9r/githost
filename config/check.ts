@@ -4,6 +4,7 @@
 // - the call graph has no cycle, so a deploy from the leaves never names a missing Worker;
 // - every Durable Object class has exactly one defining Worker;
 // - every queue has exactly one consumer, and only the Workers QUEUES names send to it;
+// - every Worker's fetch goes out as the internet's does (global_fetch_strictly_public);
 // - the hooks Worker binds the Worker Loader exactly when the instance has hooks on.
 //
 // Node, not the Workers pool: it runs `cf build`.
@@ -18,6 +19,14 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
 import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
+import * as Api from "../apps/api/src/routes.ts";
+import * as Auth from "../apps/auth/src/routes.ts";
+import * as Engine from "../apps/engine/src/routes.ts";
+import * as Git from "../apps/git/src/routes.ts";
+import * as Mcp from "../apps/mcp/src/routes.ts";
+import * as Repo from "../apps/repo/src/routes.ts";
+import * as Web from "../apps/web/src/routes.ts";
+import { hiddenRoutes } from "../packages/lib/src/route-table.ts";
 import { readInstance, type Instance } from "../scripts/selfhost/instance.ts";
 import { RESOURCES } from "./all-resources.ts";
 import { mcpOriginOf } from "./worker-config.ts";
@@ -66,6 +75,7 @@ interface Built {
   readonly name: string;
   readonly env: Readonly<Record<string, Binding>>;
   readonly exports: Readonly<Record<string, { readonly type: string }>>;
+  readonly compatibilityFlags: readonly string[];
   readonly limits: { readonly subrequests?: number; readonly cpuMs?: number };
   readonly triggers: readonly {
     readonly type: string;
@@ -80,6 +90,7 @@ interface RawBuilt {
   readonly name: string;
   readonly env: Readonly<Record<string, Binding>>;
   readonly exports?: Built["exports"] | undefined;
+  readonly compatibilityFlags?: Built["compatibilityFlags"] | undefined;
   readonly limits?: Built["limits"] | undefined;
   readonly triggers?: Built["triggers"] | undefined;
 }
@@ -113,6 +124,7 @@ function build(spec: WorkerSpec, mode: Mode, instance?: string): Built {
     name: parsed.name,
     env: parsed.env,
     exports: parsed.exports ?? {},
+    compatibilityFlags: parsed.compatibilityFlags ?? [],
     limits: parsed.limits ?? {},
     triggers: parsed.triggers ?? [],
   };
@@ -292,6 +304,10 @@ for (const c of CASES) {
             { type: "worker", cache: { enabled: true } },
             `${spec.role}'s ${e} is a cache-enabled entrypoint`,
           );
+        ok(
+          b.compatibilityFlags.includes("global_fetch_strictly_public"),
+          `${spec.role}: its fetch could reach the zone's other sites past Cloudflare's security settings`,
+        );
         deepStrictEqual(
           b.triggers.filter((t) => t.type === "fetch").map((t) => t.pattern),
           c.mode === "production"
@@ -405,7 +421,7 @@ for (const c of CASES) {
         ok(want !== undefined, `${q} isn't in config/workers.ts QUEUES`);
         deepStrictEqual(
           consumers.get(q) ?? [],
-          want.unconsumed === undefined ? [want.consumer] : [],
+          [want.consumer],
           `${q}'s consumer`,
         );
         deepStrictEqual(
@@ -417,20 +433,6 @@ for (const c of CASES) {
     });
   });
 }
-
-void it("lists the queues nothing consumes yet", (t) => {
-  const open = Object.entries(QUEUES).filter(
-    ([, q]) => q.unconsumed !== undefined,
-  );
-  for (const [name, q] of open)
-    t.diagnostic(
-      `${name}: unconsumed (${q.consumer}: ${String(q.unconsumed)})`,
-    );
-  ok(
-    open.every(([, q]) => q.unconsumed !== ""),
-    "an unconsumed queue says why",
-  );
-});
 
 void it("apex routes can't take web's own pages, and required secrets are declared", () => {
   for (const w of WORKERS) {
@@ -644,6 +646,23 @@ void it("an instance can't set MCP_ORIGIN for one Worker, nor leave mcp without 
     /comes from mcp's host/,
   );
   throws(() => mcpOriginOf("mcp", instance({})), /gives mcp none/);
+});
+
+void it("no route is hidden by an earlier one of the same shape", () => {
+  const tables = {
+    api: Api.API_ROUTES,
+    "auth's account": Auth.ACCOUNT_ROUTES,
+    auth: [...Auth.PUBLIC_ROUTES, ...Auth.SERVICE_ROUTES],
+    engine: Engine.ENGINE_ROUTES,
+    git: Git.ROUTES,
+    mcp: Mcp.MCP_ROUTES,
+    "mcp's session": Mcp.SESSION_ROUTES,
+    repo: Repo.SERVICE_ROUTES,
+    ...Repo.OBJECT_ROUTES,
+    web: Web.WEB_ROUTES,
+  };
+  for (const [name, routes] of Object.entries(tables))
+    deepStrictEqual(hiddenRoutes(routes), [], name);
 });
 
 void it("a cycle is found, naming the Workers along it", () => {

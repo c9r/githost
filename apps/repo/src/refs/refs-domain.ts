@@ -23,7 +23,7 @@ import type { OpenedClaims } from "@githost/lib/claims";
 import { requireService } from "@githost/lib/claims";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
-import { allows } from "../repo/can.ts";
+import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
@@ -168,7 +168,17 @@ async function routeLog(
     return acceptanceLog(access.context.sql);
   }
   const q = logQuery(routing.url);
-  const items = RefsSql.selectLog(access.context.sql, q);
+  const updates = RefsSql.selectLog(access.context.sql, q);
+  // Who the reader is gets asked only when there's something to leave out, so most reads stay off
+  // the owner's Tenant.
+  const without =
+    opened?.claims.kind === "service"
+      ? undefined
+      : RefsOps.withoutTakenBack(access.context.sql, updates);
+  const items =
+    without === undefined || (await RefsOps.mayWrite(access))
+      ? updates
+      : without;
   const last = items.at(-1);
   const page: Repo.Page<Repo.RefUpdate> = {
     items,
@@ -228,7 +238,22 @@ function parseKeptExpire(body: unknown, now: number): number {
   return Math.min(before, now);
 }
 
-/** `/refs/kept`, `/refs/kept/expire`, `/refs/kept/:seq/restore`. */
+/** A page of kept tips or of removals: below `before`, at most `limit` of them. */
+function keptPage(url: URL): {
+  readonly before: number | null;
+  readonly limit: number;
+} {
+  const limit = intParam(url, "limit", MAX_PAGE) ?? MAX_PAGE;
+  if (limit < 1 || limit > MAX_PAGE)
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: `limit must be 1 to ${String(MAX_PAGE)}`,
+    });
+  return { before: intParam(url, "before", null), limit };
+}
+
+/** `/refs/kept`, `/refs/kept/expire`, `/refs/kept/removed`, `/refs/kept/:seq`, `/refs/kept/:seq/restore`. */
 async function routeKept(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -256,7 +281,7 @@ async function routeKept(
     const before = parseKeptExpire(body, now);
     const { context } = access;
     const kept = context.storage.transactionSync(() =>
-      RefsSql.askExpireKept(context.sql, before, now),
+      RefsSql.askExpireKept(context.sql, before, null, now),
     );
     const answer: Refs.KeptExpired = {
       before: new Date(before).toISOString(),
@@ -264,18 +289,30 @@ async function routeKept(
     };
     return Response.json(answer, { status: 202 });
   }
+  if (segment === "removed" && isPathEnd(rest)) {
+    if (routing.request.method !== "GET") return notAllowed();
+    await can(access, "contents:write");
+    const { before, limit } = keptPage(routing.url);
+    const items = RefsSql.selectKeptRemovals(access.context.sql, before, limit);
+    const last = items.at(-1);
+    return Response.json({
+      items,
+      next:
+        items.length === limit && last !== undefined ? String(last.id) : null,
+    } satisfies Repo.Page<Refs.KeptRemoval>);
+  }
+  if (segment === undefined && routing.request.method === "DELETE") {
+    const removed = await RefsOps.removeAllKept(access, Date.now());
+    return Response.json({ removed } satisfies Refs.KeptRemoved, {
+      status: 202,
+    });
+  }
   if (segment === undefined) {
     if (routing.request.method !== "GET") return notAllowed();
-    await allows(access, "contents:read");
+    // A list of what was taken back: for whoever could put it back.
+    await can(access, "contents:write");
     const url = routing.url;
-    const limit = intParam(url, "limit", MAX_PAGE) ?? MAX_PAGE;
-    if (limit < 1 || limit > MAX_PAGE)
-      throw new HttpError({
-        status: 400,
-        type: "contract",
-        message: `limit must be 1 to ${String(MAX_PAGE)}`,
-      });
-    const before = intParam(url, "before", null);
+    const { before, limit } = keptPage(url);
     if (url.searchParams.get("deleted") === "1") {
       const deleted = RefsSql.selectKeptDeleted(
         access.context.sql,
@@ -301,6 +338,17 @@ async function routeKept(
         items.length === limit && last !== undefined ? String(last.seq) : null,
     };
     return Response.json(page);
+  }
+  if (
+    /^\d+$/.test(segment) &&
+    isPathEnd(rest) &&
+    routing.request.method === "DELETE"
+  ) {
+    const name = routing.url.searchParams.get("name") ?? undefined;
+    await RefsOps.removeKept(access, Number(segment), name, Date.now());
+    return Response.json({ removed: 1 } satisfies Refs.KeptRemoved, {
+      status: 202,
+    });
   }
   const [action, end] = nextPathSegment(rest);
   if (!/^\d+$/.test(segment) || action !== "restore" || !isPathEnd(end))

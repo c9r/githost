@@ -277,7 +277,7 @@ function isRecord(v: unknown): v is Readonly<Record<string, unknown>> {
 }
 
 /** One model's tokens, in the Messages API's names as the plugin reports them. */
-function modelOf(v: unknown): Session.ModelTokens | string {
+function modelOf(v: unknown): Session.TurnTokens | string {
   if (!isRecord(v)) return "each usage is an object";
   const model = v.model;
   if (typeof model !== "string" || model === "" || model.length > 100)
@@ -286,11 +286,20 @@ function modelOf(v: unknown): Session.ModelTokens | string {
   const output = count(v, "output_tokens");
   const cacheCreation = count(v, "cache_creation_input_tokens");
   const cacheRead = count(v, "cache_read_input_tokens");
+  const cacheCreation1h = count(v, "ephemeral_1h_input_tokens");
   if (typeof input === "string") return input;
   if (typeof output === "string") return output;
   if (typeof cacheCreation === "string") return cacheCreation;
   if (typeof cacheRead === "string") return cacheRead;
-  return { model, requests, input, output, cacheCreation, cacheRead };
+  if (typeof cacheCreation1h === "string") return cacheCreation1h;
+  return {
+    model,
+    input,
+    output,
+    cacheCreation,
+    cacheRead,
+    cacheCreation1h,
+  };
 }
 
 /** One turn of a report, checked as the gateway checked it. */
@@ -305,9 +314,10 @@ function turnOf(v: unknown): Session.Turn | string {
   const at = typeof v.at === "string" ? Date.parse(v.at) : Number.NaN;
   if (Number.isNaN(at)) return "at is when the turn ended, ISO 8601";
   const raw = v.usage ?? [];
-  if (!Array.isArray(raw) || raw.length > MAX_MODELS)
+  // A model may come twice: for the main conversation and for its helpers.
+  if (!Array.isArray(raw) || raw.length > MAX_MODELS * 2)
     return "usage is a list of at most " + String(MAX_MODELS) + " models";
-  const usage: Session.ModelTokens[] = [];
+  const usage: Session.TurnTokens[] = [];
   for (const u of raw) {
     const m = modelOf(u);
     if (typeof m === "string") return m;
@@ -338,7 +348,7 @@ const reportUsage: Tool = {
             at: { type: "string" },
             usage: {
               type: "array",
-              maxItems: MAX_MODELS,
+              maxItems: MAX_MODELS * 2,
               items: { type: "object" },
             },
           },
@@ -389,7 +399,7 @@ const reportUsage: Tool = {
       ? toolResult(
           false,
           data,
-          "Your budget is spent, so you're stopped at your next step. Your supervisor has been told. When it funds you, you go on from here, with your memory.",
+          "Your budget is used up, so githost's plugin sends nothing more to the model. Your supervisor has been told. When it funds you, you go on from here, with your memory.",
         )
       : toolResult(false, data);
   },

@@ -54,6 +54,7 @@ const REASONS: readonly Inbox.Reason[] = [
   "goal",
   "message",
   "budget",
+  "watch_done",
 ];
 
 const VISIBILITIES: readonly Inbox.RepoRef["visibility"][] = [
@@ -176,6 +177,24 @@ const EDITED_FIELDS = ["title", "body", "labels", "milestone"] as const;
 const STATES = ["open", "closed", "decided", "merged"] as const;
 const VERDICTS = ["approved", "changes_requested", "commented"] as const;
 
+/** A watch's answer, as its facet or its change carries it. */
+function doneOf(v: unknown): Inbox.DoneFacet | undefined {
+  return isObject(v) &&
+    isStr(v.what) &&
+    isStr(v.how) &&
+    isInt(v.askedAt) &&
+    isStr(v.why)
+    ? { what: v.what, how: v.how, askedAt: v.askedAt, why: v.why }
+    : undefined;
+}
+
+/** What a watch that answers once waits on; undefined when it doesn't read as that. */
+function onceOf(v: unknown): Inbox.WatchOnceCopy | undefined {
+  return isObject(v) && isStr(v.thing) && isStr(v.why) && isInt(v.expiresAt)
+    ? { thing: v.thing, why: v.why, expiresAt: v.expiresAt }
+    : undefined;
+}
+
 function changeOf(v: unknown): Inbox.Change | undefined {
   if (!isObject(v)) return undefined;
   const on = typeof v.on === "boolean" ? v.on : undefined;
@@ -239,8 +258,17 @@ function changeOf(v: unknown): Inbox.Change | undefined {
     }
     case "said":
       return isStr(v.hook) && isStr(v.text)
-        ? { kind: "said", hook: v.hook, text: v.text }
+        ? {
+            kind: "said",
+            hook: v.hook,
+            on: typeof v.on === "string" ? v.on : null,
+            text: v.text,
+          }
         : undefined;
+    case "done": {
+      const done = doneOf(v);
+      return done === undefined ? undefined : { kind: "done", ...done };
+    }
     case "event":
       return isStr(v.reason) ? { kind: "event", reason: v.reason } : undefined;
     default:
@@ -270,7 +298,6 @@ function involvedOf(v: unknown): Inbox.Involved | undefined {
     kind === undefined ||
     !isStr(v.key) ||
     !isStr(v.title) ||
-    !isStr(v.body) ||
     !isIntOrNull(v.authorId) ||
     !isInt(v.updatedAt)
   )
@@ -279,7 +306,6 @@ function involvedOf(v: unknown): Inbox.Involved | undefined {
     kind,
     key: v.key,
     title: v.title,
-    body: v.body,
     authorId: v.authorId,
     updatedAt: v.updatedAt,
   };
@@ -386,12 +412,14 @@ export {
   changeOf,
   decisionEntryOf,
   deliveryOf,
+  doneOf,
   facetsOf,
   involvedOf,
   isIdList,
   isReason,
   isSubjectType,
   netChangeOf,
+  onceOf,
   parseText,
   reachOf,
   repoRefOf,

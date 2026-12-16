@@ -7,6 +7,7 @@ import * as PullsChecks from "../pulls/pulls-checks.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Events from "../events/events.ts";
+import * as Words from "../events/words.ts";
 import type * as Repo from "../repo/repo.ts";
 import { SEARCH_TEXT } from "../tenant/ingest/ingest.ts";
 import { MAX_VERDICTS } from "../tenant/reviews/reviews.ts";
@@ -300,6 +301,10 @@ function translate(
       event.subject.kind === "issue-comment") &&
     Number.isSafeInteger(number) &&
     number > 0;
+  // A comment's or review's opening words go on the one row that posted it; an edit, a delete or a
+  // restore sends that row its words as they stand now, ahead of its own.
+  const wrote = Words.wrote(event);
+  const words = wrote === null ? undefined : Words.written(sql, event);
   const feed: Outgoing = {
     type: "feed/event",
     repoId,
@@ -307,7 +312,11 @@ function translate(
     // An agent's home is its owner's Tenant: its activity is copied there.
     actorHome: event.actor?.ownerId ?? null,
     kind: event.type,
-    payload: feedPayload(event.payload),
+    payload: feedPayload(
+      wrote === "posted" && words !== undefined
+        ? { ...event.payload, excerpt: { ...words.excerpt } }
+        : event.payload,
+    ),
     involved: event.mentions ?? [],
     subject: { kind: event.subject.kind, id: event.subject.id },
     // The title as it stands at the event, so every row names what it's about.
@@ -330,6 +339,15 @@ function translate(
       ? [feed, ...label(sql, repoId, labelId)]
       : [feed];
   if (OPEN_PULL_EVENTS.has(event.type)) out.push(facts(sql, repo));
+  if (wrote === "changed" && words !== undefined)
+    out.unshift({
+      type: "feed/reworded",
+      repoId,
+      subject: { kind: event.subject.kind, id: event.subject.id },
+      authorId: words.author.accountId,
+      authorHome: words.author.ownerId,
+      excerpt: words.excerpt,
+    });
   return out;
 }
 

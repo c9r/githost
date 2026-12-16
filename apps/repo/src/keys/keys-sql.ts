@@ -1,0 +1,288 @@
+// The keys Domain's DO SQL (migrations/keys/0001-initial.sql).
+import type { SqlStorage } from "@cloudflare/workers-types";
+import type { Migration } from "@githost/lib/migrate";
+import * as KeyPlace from "@githost/lib/key-place";
+import migration0001 from "../../migrations/keys/0001-initial.sql";
+import type * as Keys from "./keys.ts";
+
+/** Append only. */
+const migrations: readonly Migration[] = [
+  { aspect: "keys", version: 1, name: "initial", sql: migration0001 },
+];
+
+type KeyRow = {
+  readonly number: number;
+  readonly name: string;
+  readonly about: string;
+  readonly box: string;
+  readonly place: string;
+  readonly version: number;
+  readonly savedBy: number;
+  readonly savedAt: number;
+  readonly changedBy: number;
+  readonly changedAt: number;
+};
+
+type UserRow = {
+  readonly number: number;
+  readonly agentId: number;
+  readonly fromId: number;
+  readonly ownerId: number;
+  readonly givenBy: number;
+  readonly givenAt: number;
+  readonly until: number | null;
+  readonly mayPassOn: number;
+};
+
+const KEY_COLUMNS =
+  "number, name, about, box, place, version, saved_by AS savedBy, saved_at AS savedAt, " +
+  "changed_by AS changedBy, changed_at AS changedAt";
+const USER_COLUMNS =
+  "number, agent_id AS agentId, from_id AS fromId, owner_id AS ownerId, " +
+  "given_by AS givenBy, given_at AS givenAt, until, may_pass_on AS mayPassOn";
+
+/** A stored place was checked when it was written, so one that doesn't read is a damaged row. */
+function fromKeyRow(row: KeyRow): Keys.Val {
+  const place = KeyPlace.readPlace(JSON.parse(row.place));
+  if (typeof place === "string") throw new Error("key row: " + place);
+  return { ...row, place };
+}
+
+const fromUserRow = (row: UserRow): Keys.UserVal => ({
+  ...row,
+  mayPassOn: row.mayPassOn !== 0,
+});
+
+type OwnerRow = { readonly tenantId: number; readonly generation: number };
+
+/** Who answers for the agents here; undefined before the first key. */
+function selectOwner(sql: SqlStorage): Keys.Owner | undefined {
+  return sql
+    .exec<OwnerRow>(
+      "SELECT tenant_id AS tenantId, generation FROM keys_home WHERE one = 1",
+    )
+    .toArray()[0];
+}
+
+function putOwner(sql: SqlStorage, owner: Keys.Owner): void {
+  sql
+    .exec(
+      "INSERT INTO keys_home (one, tenant_id, generation, next) VALUES (1, ?, ?, 1) " +
+        "ON CONFLICT (one) DO UPDATE SET tenant_id = excluded.tenant_id, " +
+        "generation = excluded.generation RETURNING one",
+      owner.tenantId,
+      owner.generation,
+    )
+    .toArray();
+}
+
+/** The next key's number, taken whether or not the key is then saved. */
+function takeNumber(sql: SqlStorage): number {
+  return sql
+    .exec<{ taken: number }>(
+      "UPDATE keys_home SET next = next + 1 WHERE one = 1 RETURNING next - 1 AS taken",
+    )
+    .one().taken;
+}
+
+function countKeys(sql: SqlStorage): number {
+  return sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM keys_saved").one()
+    .n;
+}
+
+function selectKey(sql: SqlStorage, ref: Keys.Ref): Keys.Val | undefined {
+  const row = sql
+    .exec<KeyRow>(
+      "SELECT " + KEY_COLUMNS + " FROM keys_saved WHERE number = ?",
+      ref.number,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromKeyRow(row);
+}
+
+function hasName(sql: SqlStorage, name: string): boolean {
+  return (
+    sql.exec("SELECT number FROM keys_saved WHERE name = ?", name).toArray()
+      .length > 0
+  );
+}
+
+/** Every key, by name: at most MAX_KEYS. */
+function selectKeys(sql: SqlStorage): readonly Keys.Val[] {
+  return sql
+    .exec<KeyRow>("SELECT " + KEY_COLUMNS + " FROM keys_saved ORDER BY name")
+    .toArray()
+    .map(fromKeyRow);
+}
+
+function insertKey(sql: SqlStorage, key: Keys.Def): Keys.Val {
+  return fromKeyRow(
+    sql
+      .exec<KeyRow>(
+        "INSERT INTO keys_saved (number, name, about, box, place, version, saved_by, saved_at, " +
+          "changed_by, changed_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?) RETURNING " +
+          KEY_COLUMNS,
+        key.number,
+        key.name,
+        key.about,
+        key.box,
+        JSON.stringify(key.place),
+        key.savedBy,
+        key.savedAt,
+        key.savedBy,
+        key.savedAt,
+      )
+      .one(),
+  );
+}
+
+/** `key` as it's now to be, at its next version. */
+function updateKey(sql: SqlStorage, key: Keys.Val): Keys.Val {
+  return fromKeyRow(
+    sql
+      .exec<KeyRow>(
+        "UPDATE keys_saved SET about = ?, box = ?, place = ?, version = version + 1, saved_by = ?, " +
+          "saved_at = ?, changed_by = ?, changed_at = ? WHERE number = ? RETURNING " +
+          KEY_COLUMNS,
+        key.about,
+        key.box,
+        JSON.stringify(key.place),
+        key.savedBy,
+        key.savedAt,
+        key.changedBy,
+        key.changedAt,
+        key.number,
+      )
+      .one(),
+  );
+}
+
+/** The key and everyone's use of it. False when there was none. */
+function deleteKey(sql: SqlStorage, ref: Keys.Ref): boolean {
+  sql
+    .exec(
+      "DELETE FROM keys_users WHERE number = ? RETURNING number",
+      ref.number,
+    )
+    .toArray();
+  return (
+    sql
+      .exec(
+        "DELETE FROM keys_saved WHERE number = ? RETURNING number",
+        ref.number,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** Every agent given a key, in the order they were: at most MAX_USERS. */
+function selectUsers(sql: SqlStorage, ref: Keys.Ref): readonly Keys.UserVal[] {
+  return sql
+    .exec<UserRow>(
+      "SELECT " +
+        USER_COLUMNS +
+        " FROM keys_users WHERE number = ? ORDER BY given_at, agent_id",
+      ref.number,
+    )
+    .toArray()
+    .map(fromUserRow);
+}
+
+/** Each key's first `most` agents, with how many it has in all. */
+function selectFirstUsers(
+  sql: SqlStorage,
+  most: number,
+): readonly (Keys.UserVal & { readonly count: number })[] {
+  return sql
+    .exec<UserRow & { readonly count: number }>(
+      "SELECT * FROM (SELECT " +
+        USER_COLUMNS +
+        ", COUNT(*) OVER (PARTITION BY number) AS count, ROW_NUMBER() OVER " +
+        "(PARTITION BY number ORDER BY given_at, agent_id) AS place FROM keys_users) " +
+        "WHERE place <= ? ORDER BY number, place",
+      most,
+    )
+    .toArray()
+    .map((row) => ({ ...fromUserRow(row), count: row.count }));
+}
+
+/** The use of a key `agentId` was given by a person. */
+function selectUser(
+  sql: SqlStorage,
+  ref: Keys.UserRef,
+): Keys.UserVal | undefined {
+  const row = sql
+    .exec<UserRow>(
+      "SELECT " +
+        USER_COLUMNS +
+        " FROM keys_users WHERE number = ? AND agent_id = ? AND from_id = ?",
+      ref.number,
+      ref.agentId,
+      ref.fromId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromUserRow(row);
+}
+
+function upsertUser(sql: SqlStorage, user: Keys.UserVal): Keys.UserVal {
+  return fromUserRow(
+    sql
+      .exec<UserRow>(
+        "INSERT INTO keys_users (number, agent_id, from_id, owner_id, given_by, given_at, " +
+          "until, may_pass_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
+          "ON CONFLICT (number, agent_id, from_id) DO UPDATE SET owner_id = excluded.owner_id, " +
+          "given_by = excluded.given_by, given_at = excluded.given_at, until = excluded.until, " +
+          "may_pass_on = excluded.may_pass_on RETURNING " +
+          USER_COLUMNS,
+        user.number,
+        user.agentId,
+        user.fromId,
+        user.ownerId,
+        user.givenBy,
+        user.givenAt,
+        user.until,
+        user.mayPassOn ? 1 : 0,
+      )
+      .one(),
+  );
+}
+
+/** However the agent came by it. False when it had none. */
+function deleteUser(
+  sql: SqlStorage,
+  ref: Keys.Ref & { readonly agentId: number },
+): boolean {
+  return (
+    sql
+      .exec(
+        "DELETE FROM keys_users WHERE number = ? AND agent_id = ? RETURNING number",
+        ref.number,
+        ref.agentId,
+      )
+      .toArray().length > 0
+  );
+}
+
+function deleteUsers(sql: SqlStorage): void {
+  sql.exec("DELETE FROM keys_users RETURNING number").toArray();
+}
+
+export {
+  countKeys,
+  deleteKey,
+  deleteUser,
+  deleteUsers,
+  hasName,
+  insertKey,
+  migrations,
+  putOwner,
+  selectFirstUsers,
+  selectKey,
+  selectKeys,
+  selectOwner,
+  selectUser,
+  selectUsers,
+  takeNumber,
+  updateKey,
+  upsertUser,
+};

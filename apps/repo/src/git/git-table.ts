@@ -11,6 +11,7 @@ const GIT_SERVICE_ROUTES: readonly Route[] = [
     aspect: "git",
     method: "POST",
     path: "/git/refs",
+    whileStopped: true,
     accepts: GIT_ANY,
     subrequests: 2,
     summary:
@@ -20,6 +21,7 @@ const GIT_SERVICE_ROUTES: readonly Route[] = [
     aspect: "git",
     method: "POST",
     path: "/git/fetch",
+    whileStopped: true,
     accepts: [service(["git"], "fetch")],
     subrequests: 4,
     summary:
@@ -29,10 +31,11 @@ const GIT_SERVICE_ROUTES: readonly Route[] = [
     aspect: "git",
     method: "POST",
     path: "/git/receive",
+    whileStopped: true,
     accepts: [service(["git"], "push")],
-    subrequests: 4,
+    subrequests: 6,
     summary:
-      "A push (framed ReceiveHead, then the pack → one ReceiveLine): the directory D1, RepoDomain /git/receive/start, EngineDomain receive-pack with the pack piped, RepoDomain /git/receive/commit. Push hooks add one when repo has a registration.",
+      "A push (framed ReceiveHead, then the pack → one ReceiveLine): the directory D1, RepoDomain /git/receive/start, EngineDomain receive-pack with the pack piped, RepoDomain /git/receive/commit. Push hooks add up to two: the leaf's /register for a push that changes the hooks, and its /push when the repository has some.",
   },
 ];
 
@@ -42,6 +45,7 @@ const GIT_OBJECT_ROUTES: readonly Route[] = [
     aspect: "git",
     method: "POST",
     path: "/git/refs",
+    whileStopped: true,
     accepts: GIT_ANY,
     subrequests: 1,
     summary:
@@ -51,6 +55,7 @@ const GIT_OBJECT_ROUTES: readonly Route[] = [
     aspect: "git",
     method: "POST",
     path: "/git/fetch",
+    whileStopped: true,
     accepts: [service(["git"], "fetch")],
     subrequests: 1,
     summary:
@@ -60,6 +65,7 @@ const GIT_OBJECT_ROUTES: readonly Route[] = [
     aspect: "git",
     method: "POST",
     path: "/git/receive/start",
+    whileStopped: true,
     accepts: [service(["git"], "push")],
     subrequests: 2,
     summary:
@@ -69,10 +75,11 @@ const GIT_OBJECT_ROUTES: readonly Route[] = [
     aspect: "git",
     method: "POST",
     path: "/git/receive/commit",
+    whileStopped: true,
     accepts: [service(["git"], "push")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "A push's commit (ReceiveCommit → {report}): the engine's answer checked, the refs applied with their CAS, the pack recorded and the settle enqueued, in one transaction.",
+      "A push's commit (ReceiveCommit → {report}): the rest of the bytes reserved when the pack is bigger than its start reserved (the Tenant, ≤1); then the engine's answer checked, the refs applied with their CAS, the pack recorded and the settle enqueued, in one transaction.",
   },
 ];
 

@@ -230,6 +230,7 @@ const usage = {
             output: 20,
             cacheCreation: 0,
             cacheRead: 0,
+            cacheCreation1h: 0,
           },
         ],
       },
@@ -249,6 +250,19 @@ const usage = {
   },
   match: ["budget", "lowered"],
 } satisfies Fixture<Session.UsageBody, Session.UsageRecorded>;
+
+const usageDays = {
+  name: "an agent's person owner reads its use by day",
+  method: "GET",
+  route: "/usage/days",
+  path: "/usage/days?days=7",
+  account: "agent",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 200,
+  answer: { days: [] },
+  match: [],
+} satisfies Fixture<null, Session.Days>;
 
 const transcriptCheck = {
   name: "a runner asks where a transcript part starts",
@@ -521,6 +535,7 @@ const SESSION_FIXTURES = {
   listed,
   sessionToken,
   usage,
+  usageDays,
   transcriptCheck,
   fund,
   budgetView,

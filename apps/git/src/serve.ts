@@ -50,10 +50,11 @@ export const MAX_UPLOAD_REQUEST = 16 * 1024 * 1024;
 const GIT_PATH =
   /^\/([^/]+?)\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/;
 
-/** What auth's verify answered for a credential: a seal, or a refusal (bad credential or rate). */
+/** What auth's verify answered for a credential: a seal, or a refusal (bad credential, its agent ended, or rate). */
 export type Verified =
   | { readonly seal: string; readonly exp: number }
   | { readonly refused: "credential" }
+  | { readonly refused: "ended"; readonly message: string }
   | { readonly refused: "rate"; readonly retryAfter: number };
 
 /**
@@ -116,8 +117,9 @@ type Caller =
 
 const NO_CACHE = { "cache-control": "no-cache" } as const;
 
-export function challenge(): Response {
-  return new Response("authentication required\n", {
+/** git's 401; on a credential's refusal, git prints the body. */
+export function challenge(message = "authentication required"): Response {
+  return new Response(`${message}\n`, {
     status: 401,
     headers: { "www-authenticate": 'Basic realm="githost", charset="UTF-8"' },
   });
@@ -441,6 +443,7 @@ export async function serveGit(
     renderReceive(answer.rest, {
       max: push.max,
       quiet: push.quiet,
+      shallow: push.shallow,
       site:
         new URL(req.url).origin +
         "/" +
@@ -531,7 +534,8 @@ async function identify(
     await deps.cacheSeal(credential, v.seal, v.exp);
     return { kind: "credential", credential, seal: v.seal };
   }
-  return v.refused === "rate" ? tooMany(v.retryAfter) : challenge();
+  if (v.refused === "rate") return tooMany(v.retryAfter);
+  return v.refused === "ended" ? challenge(v.message) : challenge();
 }
 
 function tooMany(

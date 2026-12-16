@@ -6,10 +6,11 @@ import type {
   R2Bucket,
 } from "@cloudflare/workers-types";
 import type { EngineDomain } from "./engine-domain.ts";
+import type { RunnerDomain } from "./runner-domain.ts";
 
 interface EngineEnv {
   readonly EngineDomain: DurableObjectNamespace<EngineDomain>;
-  readonly RunnerDomain: DurableObjectNamespace;
+  readonly RunnerDomain: DurableObjectNamespace<RunnerDomain>;
   /** Packs, archives, CI logs and artifacts: this Worker is their only writer of packs. */
   readonly packs: R2Bucket;
   /** Pack-job reports, to repo's consumer. */
@@ -28,9 +29,12 @@ interface EngineEnv {
   readonly ENGINE_CLASS_BYTES: string;
   /** The CI runner's address, where no Container runs; "" when it has none. */
   readonly RUNNER_URL: string;
-  /** The runner's door (x-githost-secret), and its Container's GITHOST_RUNNER_SECRET; "": no runner. */
+  /**
+   * The native runner's door (x-githost-secret), and what a Container's own is derived from
+   * (runner-start.ts); "": no runner.
+   */
   readonly RUNNER_SECRET: string;
-  /** The origin serving /api/runner, which a runner Container reports to (GITHOST_GATEWAY). */
+  /** The instance's public origin: where RunnerEgress sends a runner's calls, and what jobs are told. */
   readonly RUNNER_GATEWAY: string;
 }
 
