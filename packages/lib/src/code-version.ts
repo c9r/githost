@@ -31,7 +31,7 @@ interface CodeVersion {
  */
 function codeVersionOf(
   binding: VersionMetadata | undefined,
-  commit?: string | undefined,
+  commit: string | undefined,
 ): CodeVersion {
   const tagged =
     binding !== undefined && binding.tag !== "" ? binding.tag : undefined;

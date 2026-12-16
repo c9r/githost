@@ -5,10 +5,13 @@ import { test } from "node:test";
 import { codeVersionOf } from "../src/code-version.ts";
 
 void test("the tag, when the version has one, whatever GITHOST_COMMIT says", () => {
-  assert.deepEqual(codeVersionOf({ id: "v1", tag: "0123456789ab" }), {
-    tag: "0123456789ab",
-    id: "v1",
-  });
+  assert.deepEqual(
+    codeVersionOf({ id: "v1", tag: "0123456789ab" }, undefined),
+    {
+      tag: "0123456789ab",
+      id: "v1",
+    },
+  );
   assert.deepEqual(
     codeVersionOf({ id: "v1", tag: "0123456789ab" }, "fedcba987654"),
     { tag: "0123456789ab", id: "v1" },
@@ -27,7 +30,10 @@ void test("GITHOST_COMMIT, when a secret's change left the version untagged", ()
 });
 
 void test("null where there's neither, as before", () => {
-  assert.deepEqual(codeVersionOf(undefined), { tag: null, id: null });
+  assert.deepEqual(codeVersionOf(undefined, undefined), {
+    tag: null,
+    id: null,
+  });
   assert.deepEqual(codeVersionOf({ id: "", tag: "" }, ""), {
     tag: null,
     id: null,
