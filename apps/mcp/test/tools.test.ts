@@ -506,6 +506,7 @@ function accountAnswer(s: Sent): Answer {
             goal: "mona/kiosk#7",
             depth: 1,
             children: 0,
+            mayStart: true,
           },
         ],
         next: null,
@@ -3445,6 +3446,7 @@ describe("the supervisor tools", () => {
           children: 0,
           state: "running",
           on: "mona/kiosk#7",
+          may_start: true,
           // Why it isn't running, in the runner's own words, from its owner's Tenant.
           now: {
             moment: "failed",
