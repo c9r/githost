@@ -231,8 +231,9 @@ type RunnerPick =
   | {
       readonly picked: false;
       readonly why: "not-allowed";
-      /** Whose computer it is and who can allow it, for the person starting. */
-      readonly message: string;
+      /** The computer's name, and the login of the person whose it is; null for an organization's. */
+      readonly name: string;
+      readonly owner: string | null;
     };
 
 /** How a runner stands, as pick answers it. */

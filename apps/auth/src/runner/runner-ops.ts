@@ -535,10 +535,9 @@ function notAllowed(context: Account.Context, runner: Runner.Val): Runner.Pick {
   return {
     picked: false,
     why: "not-allowed",
-    message:
-      type === "Organization"
-        ? `${runner.name} is a computer of ${login}'s, and only whoever registered it, and those they add, may start agents on it. To let this one, whoever registered it adds it by name on the computer's page`
-        : `${runner.name} is ${login}'s computer, and only ${login}, and those ${login} adds, may start agents on it. To let this one, ${login} adds it by name on the computer's page`,
+    name: runner.name,
+    // An organization's is whoever registered it, whose login this object doesn't hold.
+    owner: type === "Organization" ? null : login,
   };
 }
 
@@ -568,7 +567,7 @@ async function listAllowed(
 
 /**
  * PUT and DELETE /runners/:id/allowed/:accountId: add someone to a computer's list, or take them off.
- * Adding is only for whoever registered it, since it's their machine. Taking off is theirs too, or an
+ * Adding is only for whoever registered it, whatever their role now, since it's their machine. Taking off is theirs too, or an
  * owner's of the organization whose computer it is, since it only narrows. What someone already
  * started there goes on: a stop ends it.
  */
@@ -579,8 +578,17 @@ async function changeAllowed(
   change: "added" | "removed",
   now: number,
 ): Promise<Runner.AllowedList> {
-  const by = await requireRunnerRole(access, "owner");
+  // Whoever registered it changes it, whatever their role at an organization now: it's their machine.
+  // As a person, on a full credential, as for changing a runner. An organization's owner may take
+  // someone off too, since that only narrows (a second Tenant call, only then).
+  const by = await requireRunnerRole(access, "member");
+  if (AccountOps.principalOf(access)?.kind !== "user")
+    throw forbidden("Runners are changed by a person, not a connector");
+  AccountOps.requireFullCredential(access);
   const { context } = access;
+  const registeredBy = requireLiveComputer(context, id).createdBy;
+  if (change === "removed" && by !== registeredBy)
+    await requireRunnerRole(access, "owner");
   requireLiveOwner(context);
   const runner = requireLiveComputer(context, id);
   if (change === "added" && by !== runner.createdBy)

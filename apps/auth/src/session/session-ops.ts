@@ -839,7 +839,7 @@ async function startSession(
   const { id: runner, container } = await pickRunner(
     access,
     agent,
-    by.id,
+    by,
     renewed?.runner ?? resumes?.runner ?? body.runner,
   );
   // After the await: what the record holds now decides. A revoke or retire meanwhile refuses,
@@ -1008,7 +1008,7 @@ const busy = (): HttpError =>
 async function pickRunner(
   access: Account.ContextAccess,
   agent: Account.BotDef,
-  by: number,
+  by: { readonly id: number; readonly login: string },
   runner: string | null,
 ): Promise<{
   readonly id: string;
@@ -1025,14 +1025,20 @@ async function pickRunner(
   const picked = await RunnerClient.pickRunner(
     { AccountDomain: context.env.AccountDomain, token },
     { accountId: agent.ownerId },
-    { agentId: agent.accountId, by, runner },
+    { agentId: agent.accountId, by: by.id, runner },
   );
-  if (!picked.picked && picked.why === "not-allowed")
+  if (!picked.picked && picked.why === "not-allowed") {
+    // Said so it can be passed on in a sentence: whose computer, who adds, and whom.
+    const { name, owner } = picked;
+    const adder = owner ?? "whoever registered it";
     throw new HttpError({
       status: 422,
       type: "not-allowed",
-      message: picked.message,
+      message:
+        `${name} is ${owner === null ? "a computer whose" : owner + "'s computer, whose"} list doesn't have ` +
+        `${by.login} on it. Ask ${adder} to add ${by.login} on ${name}'s page`,
     });
+  }
   if (!picked.picked && runner !== null)
     throw new HttpError({
       status: 422,

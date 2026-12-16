@@ -421,6 +421,51 @@ describe("an account's runners", () => {
       (await call("org", stranger, "DELETE", "/runners/" + id, null)).status,
     ).toBe(403);
   });
+
+  it("at an organization: whoever registered a computer adds to its list, whatever their role; an owner only removes", async () => {
+    await world();
+    await runInDurableObject(
+      env.TenantDomain.getByName("t" + String(ACCOUNTS.org)),
+      async (_instance, state) => {
+        await state.storage.put("members", [ACCOUNTS.stranger]);
+      },
+    );
+    // Registered by someone who's a member now, not an owner.
+    await inAccount("org", (context) => {
+      RunnerSql.insert(context.sql, {
+        accountId: ACCOUNTS.org,
+        id: "0123456789abcdef",
+        name: "rack",
+        kind: "local",
+        capacity: 4,
+        hash: "h-rack",
+        agentId: null,
+        createdBy: ACCOUNTS.stranger,
+        createdAt: Date.now(),
+      });
+    });
+    const path = "/runners/0123456789abcdef/allowed/" + String(ACCOUNTS.agent);
+    expect(
+      (await call("org", await seal("person"), "PUT", path, null)).status,
+    ).toBe(403);
+    const added = await call("org", await seal("stranger"), "PUT", path, null);
+    expect(added.status).toBe(200);
+    expect(added.body).toMatchObject({
+      allowed: [{ allowedId: ACCOUNTS.agent }],
+    });
+    expect(
+      (await call("org", await seal("stranger"), "DELETE", path, null)).body,
+    ).toMatchObject({ allowed: [] });
+    await call("org", await seal("stranger"), "PUT", path, null);
+    const removed = await call(
+      "org",
+      await seal("person"),
+      "DELETE",
+      path,
+      null,
+    );
+    expect(removed.body).toMatchObject({ allowed: [] });
+  });
 });
 
 describe("pick", () => {
@@ -538,7 +583,7 @@ describe("pick", () => {
     // The agent starting another, say: not on the list.
     const refused = (await pickBy(other, a.id)).body;
     expect(refused).toMatchObject({ picked: false, why: "not-allowed" });
-    expect(String(field(refused, "message"))).toMatch(/^a is .*computer/);
+    expect(refused).toMatchObject({ name: "a", owner: "mona" });
     expect((await pickBy(other, null)).body).toMatchObject({
       why: "not-allowed",
     });

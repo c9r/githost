@@ -545,16 +545,16 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "Let an account start agents on a computer: only whoever registered it (whichMembers, 1). Recorded with who, through what and when.",
+      "Let an account start agents on a computer: only whoever registered it, whatever their role (whichMembers, 1). Recorded with who, through what and when.",
   },
   {
     aspect: "runner",
     method: "DELETE",
     path: "/runners/:id/allowed/:accountId",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Take an account off a computer's list: whoever registered it, or an org owner (whichMembers, 1). What it started there goes on.",
+      "Take an account off a computer's list: whoever registered it, or an org owner (whichMembers, 1, and again for an owner, 1). What it started there goes on.",
   },
   {
     aspect: "runner",

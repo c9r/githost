@@ -659,7 +659,15 @@ describe("starting", () => {
       startBody(),
     );
     expect(refused.status).toBe(422);
-    expect(field(refused.body, "type")).toBe("not-allowed");
+    expect(refused.body).toEqual({
+      type: "not-allowed",
+      message:
+        "laptop is mona's computer, whose list doesn't have " +
+        "ada" +
+        " on it. Ask mona to add " +
+        "ada" +
+        " on laptop's page",
+    });
     await allowOnLaptop(ACCOUNTS.admin);
     const admin = await call(
       AGENT,
