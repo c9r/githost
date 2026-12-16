@@ -147,6 +147,16 @@ interface KeysOwner {
  * Every write from Repo says who makes it, as their seal had it, for the entry written with it
  * (migrations/keys/0003-audit.sql): the claim it comes on names them by id alone.
  */
+/** PUT /owner, from Repo at each transfer, with the act that did it. */
+interface MovedBody extends KeysOwner {
+  readonly cause: Audit.Cause | null;
+}
+
+/** DELETE /, from Repo's purge, with the act that did it. */
+interface PurgeBody {
+  readonly cause: Audit.Cause | null;
+}
+
 interface KeysWrite extends KeysOwner {
   readonly actor: Audit.Actor;
 }
@@ -286,6 +296,8 @@ export type {
   KeysContext as Context,
   KeysContextAccess as ContextAccess,
   KeysOwner as Owner,
+  MovedBody,
+  PurgeBody,
   KeysWrite as Write,
   KeysRef as Home,
   SaveBody,
