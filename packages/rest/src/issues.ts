@@ -60,6 +60,7 @@ export const BOUNDS = {
   addSubIssue: 3,
   removeSubIssue: 3,
   reprioritizeSubIssue: 3,
+  importIssue: 3,
   lockIssue: 2,
   listEvents: 3,
   listTimeline: 3,
