@@ -322,7 +322,10 @@ void describe("a kept tip removed for good", () => {
           packs.every((p) => field(p, "marked") === false)
         )
           return s;
-        ok(Date.now() - asked < 180_000, "not split three minutes on: " + JSON.stringify(s));
+        ok(
+          Date.now() - asked < 180_000,
+          "not split three minutes on: " + JSON.stringify(s),
+        );
         await new Promise((r) => setTimeout(r, 1000));
       }
     };
@@ -336,7 +339,10 @@ void describe("a kept tip removed for good", () => {
     for (const sha of [secret, later])
       await rejects(git(first, "cat-file", "-e", sha), "in a fetch");
     // Kept, it's still served by its id, to be restored.
-    strictEqual((await call(ada, "GET", `${API}/commits/${later}`)).status, 200);
+    strictEqual(
+      (await call(ada, "GET", `${API}/commits/${later}`)).status,
+      200,
+    );
 
     // Restored to a branch: the hidden packs are marked, so the engine builds the clone, whole. (The
     // scan that re-splits it comes on reclaim's ten-minute cadence: the engine's split test and
