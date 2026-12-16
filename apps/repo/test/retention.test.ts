@@ -100,7 +100,7 @@ describe("a database that's filling", () => {
             "SELECT dest, event FROM replication_out WHERE dest LIKE 'inbox:%' ORDER BY dest",
           )
           .toArray()
-          .map((r) => [r.dest, JSON.parse(r.event)]);
+          .map((r) => [r.dest, JSON.parse(r.event) as unknown]);
       const size = context.sql.databaseSize;
       // Who they are can't be read: the next day's step tries again.
       await RetentionOps.warn(told, NOW, size);
