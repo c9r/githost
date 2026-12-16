@@ -392,6 +392,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS,
+    summary:
+      "The API's root, as GitHub's: where its main resources are. gh reads it for the credential's headers (gh auth status).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/rate_limit",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS,

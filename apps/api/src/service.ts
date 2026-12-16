@@ -374,6 +374,7 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   const get = (answer: () => Promise<Response>): Promise<Response> =>
     routing.request.method === "GET" ? answer() : Promise.resolve(notAllowed());
   const [a, b, c] = s;
+  if (s.length === 0) return await get(() => RestOps.getRoot(call));
   const post = (answer: () => Promise<Response>): Promise<Response> =>
     routing.request.method === "POST"
       ? answer()
