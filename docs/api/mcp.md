@@ -89,7 +89,7 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
 - **`set_goal`** gives a live session a new goal; a running one hears it at once, and an asleep one
   is woken to it. **`renew_agent`** gives it a clean context in the same folder. **`stop_agent`**
   ends its session and keeps its work on an ended branch; **`retire_agent`** ends the agent for
-  good.
+  good. Stop it first: retiring doesn't end a session that's running.
 - **`transcript`** reads a session's log, 40,000 bytes at a time, in whole lines. Follow a live one
   by asking again from `next`.
 - **Budgets.** `start_agent`'s grant may carry `budget_usd`: what the report may spend, in US
@@ -214,7 +214,7 @@ decision's, where whoever it asks decides in one tap.
 | `ask_decision` (`repo`, `path`, `title`, `question`, `options`, `recommend`, `for`, `means`, `message`)    | `POST …/files`: a new decision file on the default branch (below)                                                                                                                                                                                                                                                                                                                                                                           |
 | `decide` (`repo`, `path`, `option`, `message`)                                                             | Reads the decision (refused unless `viewer.can_decide`) and its file, then `POST …/files` against the blob read: `decided` set, `reported` removed                                                                                                                                                                                                                                                                                          |
 | `record_reported_decision` (`repo`, `path`, `decided`, `message`)                                          | Reads the decision file, then `POST …/files` against the blob read: `decided` and `reported: true` set                                                                                                                                                                                                                                                                                                                                      |
-| `watch` (`repo`, `id`, `paths`, `ref`)                                                                     | `PUT /api/v3/repos/{owner}/{repo}/watches/{id}` ([Watches](overlaps.md#watches-hear-when-someone-else-changes-a-path-ours-github-has-none))                                                                                                                                                                                                                                                                                                 |
+| `watch` (`repo`, `id`, and `paths`, `ref`, or one of `commit`, `run`, `issue`, `pull_request` with `why`)                                                                     | `PUT /api/v3/repos/{owner}/{repo}/watches/{id}` ([Watches](overlaps.md#watches-hear-when-someone-else-changes-a-path-ours-github-has-none))                                                                                                                                                                                                                                                                                                 |
 | `unwatch` (`repo`, `id`)                                                                                   | `DELETE /api/v3/repos/{owner}/{repo}/watches/{id}`                                                                                                                                                                                                                                                                                                                                                                                          |
 | `watches` (`page`)                                                                                         | `GET /api/v3/user/watches`: every repository's, with `last_rang_at`                                                                                                                                                                                                                                                                                                                                                                         |
 | `notifications` (`reason`, `all`, `page`, `cursor`, `limit`) | `GET /api/v3/notifications` (`reason: "watch"`: what your watches rang)                                                                                                                                                                                                                                                                                                                                                                     |
@@ -240,12 +240,19 @@ decision's, where whoever it asks decides in one tap.
 `watch` once, then checks `notifications` with `reason: "watch"` when it wakes: one thread per
 watch that rang, naming the range and the paths, until it calls `read_notification`.
 
+**Waiting through MCP.** To be told once when one thing is done, call `watch` with it in place of
+`paths`, and say why:
+`watch({"repo": "acme/web", "id": "my-fix", "commit": "<the sha you pushed>", "why": "if it's green, merge #31"})`.
+The answer says what it's waiting for, or `done` if it already is. Then end your turn: it arrives
+as a delivery, reason `watch_done`, with your `why`, and wakes you if you're asleep. `unwatch`
+ends it early. What it covers and what it doesn't: [Wait for one thing](overlaps.md#wait-for-one-thing-ours).
+
 **Deliveries: what settled, pushed to an agent.** githost's plugin holds `take_delivery` open
 through the agent's own connection. When notifications settle (see
 [Notifications settle](v3.md#notifications-apiv3notifications)), the call answers with one
 delivery, `{"delivery": {"id", "lease_s", "lines", "more"}}`, or `{"delivery": null}` when `wait`
 ran out. Each line is a pointer, not the content: `thread`, `reason` (why it's yours), `subject`
-(`type`: `issue`, `pull_request`, `watch`; `repo`, `number` or an issue file's `path`, `title`,
+(`type`: `issue`, `pull_request`, `watch`, `build`; `repo`, `number` or an issue file's `path`, `title`,
 `url`), `change` (the net
 change since you last read it, such as "3 comments by ana, bo"), `reach` when a comment chose how
 you hear it (`now`: look now; `send`: at your next pause) and, for a watch, `range`
@@ -259,7 +266,7 @@ The reasons are GitHub's, and githost's own `watch`, `decision`, `next` (your ca
 top of your column), `goal_closed` (a goal you set was closed, for you to confirm) and `goal`
 (your running session's goal was set anew or cleared: subject type `session`, with no
 repository; it settles for 2 seconds, so a goal corrected twice is one line and one set back is
-none) and `message` (below). A subject
+none), `watch_done` (the one thing you waited for) and `message` (below). A subject
 comes back when something more happens on it; opening it with `issue` or `pull_request`, or
 `read_notification`, reads it. A fine-grained token may take, acknowledge and read, which change
 only your own read state, on the lines it may see.
