@@ -141,9 +141,38 @@ async function issuesOf(
     [],
     read.flatMap((x) => x.assignees),
   );
+  // Who closed each closed one, and when: the last change its history has that set its state to
+  // its schema's closed value (an issue file has no close of its own to read).
+  const folder = RecordOps.issuesFolderOf(sql);
+  const keys = new Map<string, Record_.IssueKeys>();
+  const closing = (path: string, project: string) => {
+    const k = keys.get(project) ?? RecordOps.issueKeysOf(sql, project, folder);
+    keys.set(project, k);
+    const to = k.state.closed;
+    return (
+      RecordSql.selectHistory(sql, path)
+        .reverse()
+        .find((e) => {
+          const v = e.changed[k.state.key]?.new;
+          const first: unknown = Array.isArray(v) ? v[0] : v;
+          return (
+            typeof first === "string" &&
+            (first === to || first.toLowerCase() === "closed")
+          );
+        }) ?? null
+    );
+  };
   return read.map(({ r, front, assignees }) => {
     const author = whoOf(r.added_by);
     const closed = r.is_closed !== 0;
+    // Before a pass reads the close into its history (a close githost noted just now), its last
+    // change is the close.
+    const shut = !closed
+      ? null
+      : (closing(r.path, r.project) ??
+        (r.changed_at === null
+          ? null
+          : { at: r.changed_at, author: whoOf(r.changed_by) }));
     return {
       repoId: entity.repoId,
       number: r.number,
@@ -176,8 +205,8 @@ async function issuesOf(
       reactions: IssuesSql.noReactions(),
       createdAt: r.added_at ?? r.changed_at ?? 0,
       updatedAt: r.active_at,
-      closedAt: null,
-      closedBy: null,
+      closedAt: shut?.at ?? null,
+      closedBy: shut === null ? null : actorOf(shut.author),
       mergedAt: null,
       version: r.oid ?? "0",
       file: {
