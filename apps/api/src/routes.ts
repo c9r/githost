@@ -680,6 +680,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/orgs/:org/teams/:team_slug",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "204 (owners), its members' roles through it and its grants gone with it: org-v3 deleteTeam (≤3: the org from the directory, the Tenant's teamsWhich, its DELETE /reach/teams/:id).",
+  },
+  {
+    aspect: "rest",
     method: "PUT",
     path: "/api/v3/orgs/:org/teams/:team_slug/memberships/:username",
     accepts: [raw],

@@ -1702,6 +1702,8 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
   // A team's grant on the org's repository pin (501): B-13.
   if (s.method === "PUT" && s.path === "/reach/teams/7/grants/501")
     return { status: 204, body: null };
+  if (s.method === "DELETE" && s.path === "/reach/teams/7")
+    return { status: 204, body: null };
   if (s.method === "DELETE" && /^\/reach\/members\/\d+$/.test(s.path))
     return { status: 204, body: null };
   const member = /^\/reach\/teams\/7\/members\/(\d+)$/.exec(s.path);
