@@ -198,6 +198,25 @@ applies from the agent's next request. `503` `grant-undelivered` means it's save
 until its home has it, which is retried for you. A revoked agent's grant can be set before you restore
 it; a retired one's can't (`409`).
 
+### Stopping an agent
+
+- `POST /api/v3/users/:agent/stop` (no body) stops it, with a session on a runner or without one. →
+  `202` `{"stopped": {"reason": "stopped", "by", "at"}, "session": {"id", "state"} | null}`. From its
+  next request every token of the agent's own can read, and save its work to a new
+  `ended/<agent>/…` branch. Anything else is `403` `agent-stopped`, saying who stopped it and when.
+  Stopping it again changes nothing, and asks its runner again if the session hasn't ended. `503`
+  `grant-undelivered` means the stop stands, and the agent can do nothing until its home has it.
+- `GET /api/v3/users/:agent` shows `stopped: {"reason": "stopped", "by", "at"}` while it stands.
+- Starting the agent ([Runners](runners.md#start-an-agent-on-a-runner)) lifts the stop.
+  `DELETE /api/v3/users/:agent/stop` → `204` lifts it without starting a session, for an agent that
+  works outside githost.
+
+Who may stop it: its person owner, anyone in its chain, an owner of the org that owns it, or a site
+administrator, never with a fine-grained token. Someone who has left the org can't, though they made
+the agent. The stop is undone by whoever made it, someone level with them or someone above: `403`
+`stopped` says who. A person's stop is undone only by a person, and an org owner's only by an org
+owner.
+
 ### When an org agent's creator leaves the org
 
 An org's agent does at most what its creator can, so when the member who made it leaves the org it

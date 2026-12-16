@@ -21,6 +21,7 @@ import migration0010 from "../../../migrations/reach/0010-team-ids.sql";
 import migration0011 from "../../../migrations/reach/0011-invitations-made.sql";
 import migration0012 from "../../../migrations/reach/0012-role-askers.sql";
 import migration0013 from "../../../migrations/reach/0013-agents-made.sql";
+import migration0014 from "../../../migrations/reach/0014-agent-stops.sql";
 import { isAgentId } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
@@ -49,6 +50,7 @@ const reachMigrations: readonly Migration[] = [
   },
   { aspect: "reach", version: 12, name: "role-askers", sql: migration0012 },
   { aspect: "reach", version: 13, name: "agents-made", sql: migration0013 },
+  { aspect: "reach", version: 14, name: "agent-stops", sql: migration0014 },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -1727,10 +1729,33 @@ function listInvitations(
 // ---- agent grants ----
 
 /** An agent's grant row: its version, and its limits as JSON (null: unrestricted). */
-type GrantRow = {
+interface GrantRow {
   readonly version: number;
   readonly limits: string | null;
+  readonly stopped: Reach.AgentStop | null;
+}
+
+type StoredGrantRow = {
+  version: number;
+  limits: string | null;
+  stoppedAt: number | null;
+  stoppedBy: string | null;
 };
+
+const GRANT_COLUMNS =
+  "version, limits, stopped_at AS stoppedAt, stopped_by AS stoppedBy";
+
+function grantRowOf(row: StoredGrantRow): GrantRow {
+  const { version, limits, stoppedAt, stoppedBy } = row;
+  return {
+    version,
+    limits,
+    stopped:
+      stoppedAt === null || stoppedBy === null
+        ? null
+        : { at: stoppedAt, by: stoppedBy },
+  };
+}
 
 /**
  * Keep the newest grant delivered for an agent: a delivery at its row's version or newer replaces
@@ -1741,33 +1766,40 @@ function putGrant(
   accountId: number,
   version: number,
   limits: string | null,
+  stopped: Reach.AgentStop | null,
 ): GrantRow {
   sql
     .exec(
-      "INSERT INTO agent_grants (account_id, version, limits) VALUES (?, ?, ?) " +
-        "ON CONFLICT (account_id) DO UPDATE SET version = excluded.version, limits = excluded.limits " +
+      "INSERT INTO agent_grants (account_id, version, limits, stopped_at, stopped_by) VALUES (?, ?, ?, ?, ?) " +
+        "ON CONFLICT (account_id) DO UPDATE SET version = excluded.version, limits = excluded.limits, " +
+        "stopped_at = excluded.stopped_at, stopped_by = excluded.stopped_by " +
         "WHERE excluded.version >= agent_grants.version RETURNING account_id",
       accountId,
       version,
       limits,
+      stopped?.at ?? null,
+      stoppedBy,
     )
     .toArray();
-  return sql
-    .exec<GrantRow>(
-      "SELECT version, limits FROM agent_grants WHERE account_id = ?",
-      accountId,
-    )
-    .one();
+  return grantRowOf(
+    sql
+      .exec<StoredGrantRow>(
+        "SELECT " + GRANT_COLUMNS + " FROM agent_grants WHERE account_id = ?",
+        accountId,
+      )
+      .one(),
+  );
 }
 
 /** An agent's grant row here; undefined when none was delivered. */
 function selectGrant(sql: SqlStorage, accountId: number): GrantRow | undefined {
-  return sql
-    .exec<GrantRow>(
-      "SELECT version, limits FROM agent_grants WHERE account_id = ?",
+  const row = sql
+    .exec<StoredGrantRow>(
+      "SELECT " + GRANT_COLUMNS + " FROM agent_grants WHERE account_id = ?",
       accountId,
     )
     .toArray()[0];
+  return row === undefined ? undefined : grantRowOf(row);
 }
 
 export type {

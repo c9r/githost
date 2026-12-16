@@ -697,6 +697,18 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
     f: SessionF.startStranger,
     call: (sent) => CALLS["POST /session"](SessionF.startStranger, sent),
   },
+  stop: {
+    f: SessionF.stop,
+    call: (sent) => CALLS["PUT /stop"](SessionF.stop, sent),
+  },
+  stopStranger: {
+    f: SessionF.stopStranger,
+    call: (sent) => CALLS["PUT /stop"](SessionF.stopStranger, sent),
+  },
+  liftStop: {
+    f: SessionF.liftStop,
+    call: (sent) => CALLS["DELETE /stop"](SessionF.liftStop, sent),
+  },
   moved: {
     f: SessionF.moved,
     call: (sent) => CALLS["POST /session/moved"](SessionF.moved, sent),
