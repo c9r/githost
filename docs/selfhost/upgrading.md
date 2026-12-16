@@ -7,8 +7,10 @@ order: 3
 # Upgrading
 
 **There's no way to upgrade an instance yet.** Rerunning [`pnpm selfhost`](deploy.md) from a newer
-checkout deploys it, but nothing checks it against what the instance ran before.
-The steps will be here when there are.
+checkout deploys it. The only check against what the instance ran before is this: before uploading
+anything, the plan and the deploy confirm that Cloudflare will accept each Worker's upload in turn
+(see [Durable Object classes](#durable-object-classes)). Nothing checks the data. The steps will be
+here once something does.
 
 The rest of this page is for whoever changes githost's storage.
 
@@ -56,6 +58,8 @@ Each D1 database has one writer, and its migrations are numbered `.sql` files, r
 ### Durable Object classes
 
 Cloudflare records each Worker's Durable Object classes. Deleting a class removes its namespace and every object's data permanently, with no trash, so a class is deleted only once nothing reads it and its data has moved or a backup holds it. Renaming a class keeps its data. Cloudflare doesn't roll a Worker back across a class's lifecycle change, one more reason the way back is a backup.
+
+The Workers upload one at a time, and Cloudflare checks each upload against what's live at that moment, so a class leaves in two releases. In the first, the Worker that defines it keeps exporting it (a stub is enough) while every caller stops binding it. In the second, the defining Worker declares it `{ type: "durable-object", state: "deleted" }` in its exports. Cloudflare refuses an upload that drops a class without that tombstone, and an upload that drops or deletes a class another live Worker still binds. A refusal partway leaves the instance on two releases. So `pnpm selfhost`, `--plan` included, reads each Worker's live version after the build and walks the upload order, and it stops before anything is uploaded if any upload would be refused (`scripts/selfhost/drops.ts`).
 
 Source: Cloudflare, _Durable Object class exports_ (developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/), read 2026-12-11 and 2026-12-12.
 

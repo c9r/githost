@@ -204,6 +204,15 @@ export function issueEventJson(
         }
       : {}),
     ...(renamed !== undefined ? { rename: { from: renamedFrom } } : {}),
+    // A numbered issue moved on the repository's board, in GitHub's project card shape.
+    ...(e.event === "moved_columns_in_project"
+      ? {
+          project_card: {
+            column_name: d.column,
+            previous_column_name: d.from ?? null,
+          },
+        }
+      : {}),
     ...(d.milestone !== undefined
       ? { milestone: { number: d.milestone } }
       : {}),

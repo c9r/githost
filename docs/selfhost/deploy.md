@@ -20,6 +20,8 @@ cost, and plans and billing.
 - **Node 24.15 or later.**
 - **pnpm 12.29.0**, through corepack, which reads the version from `package.json`. Node 24 has
   corepack; from Node 25 it doesn't, so install it first with `npm install --global corepack`.
+  Any pnpm 12.29.0 already on your `PATH` does as well, in place of corepack, which helps where
+  npm's global folder isn't yours to write (Homebrew's, say).
 - **Rust, stable, with the `wasm32-unknown-unknown` target.** Install it with
   [rustup](https://rustup.rs), then `rustup target add wasm32-unknown-unknown`. `cargo` has to be on
   your `PATH` before `pnpm install`, which runs `cargo fetch`. The deploy builds two WebAssembly
@@ -30,7 +32,10 @@ cost, and plans and billing.
   deploy builds three images (the git engine, the workflow runner, and agents' containers) and pushes
   them to your account's Cloudflare registry. It builds an image only when the registry doesn't
   have it yet for the source it's made from, so the first deploy builds all three and later ones
-  only what changed. Their base images come from Docker Hub; no other registry or token is needed.
+  only what changed. The images are the account's, not the instance's: every instance in the
+  account shares one repository for each, `githost-<key>`, tagged by a hash of its sources, so a
+  second instance at the same commit builds nothing. Their base images come from Docker Hub; no other
+  registry or token is needed.
 - **A Cloudflare account on the Workers Paid plan** (Containers need it), with R2 enabled (the R2
   page in the dashboard, once).
 - **A domain that's a zone on that account**, active on Cloudflare's nameservers. The instance
@@ -87,6 +92,10 @@ cost, and plans and billing.
    The folder is `$XDG_CONFIG_HOME/githost/secrets` when `XDG_CONFIG_HOME` is set, or the one
    `--secrets-dir` names. It can't be inside the checkout.
 
+   An OpenID Connect provider also needs its issuer, which isn't a secret: set `signin.oidc.issuer`
+   (and `signin.oidc.name` for the button) in `githost.config.jsonc`, as
+   [Sign-in](signin.md) says.
+
 5. **Check everything with a plan.** Choose the hostname and a prefix for the instance's resource
    and Worker names (lowercase letters, digits and dashes, starting with a letter):
 
@@ -97,8 +106,10 @@ cost, and plans and billing.
    It reads the account (the zone holding the host, then each database, bucket, namespace, queue and
    image), says what a deploy would create, writes the instance file it would deploy with
    (`.cloudflare/selfhost-system-plan/<host>/instance.json`, with placeholder ids for what doesn't
-   exist yet), builds the WebAssembly modules and then every Worker for production, and ends with
-   "Plan complete". If an image isn't in the registry yet and this machine couldn't build it (Docker
+   exist yet), and builds the WebAssembly modules and then every Worker for production. On an
+   instance that's already deployed, it then checks that Cloudflare will accept each Worker's upload
+   over what's live ([upgrading.md](upgrading.md#durable-object-classes)). It ends with "Plan
+   complete". If an image isn't in the registry yet and this machine couldn't build it (Docker
    not running, no buildx, or uncommitted changes to what it's made from), the plan fails after the
    builds and says why. The first run takes some minutes, most of it the WebAssembly build.
 
@@ -112,8 +123,14 @@ cost, and plans and billing.
    images, which can take a long time, longest under emulation. Then it keeps the instance's keys
    and its own values in the secrets folder (`githost-system.prod.env`; keep a copy: a new key
    can't open what the old one sealed), applies the D1 migrations, deploys the Workers leaves first,
-   and checks that every Worker serves this commit. A new hostname's certificate can take some
-   minutes to be issued.
+   and checks that every Worker serves this commit. The migrations print `Using fallback value in
+   non-interactive context: yes` for each database; that's `cf` answering its own question, and
+   harmless. If a run is cut off partway, run it again: it finds what the first made and carries on.
+
+   A new hostname's certificate can take some minutes to be issued. Until it is, that hostname
+   fails the TLS handshake (`sslv3 alert handshake failure`, or the browser's equivalent) rather
+   than answering with an error page; `<host>` itself may answer while `api.`, `www.` and `mcp.`
+   still fail. Wait and try again.
 
 7. **Claim the administrator account.** The deploy ends with a one-time link,
    `https://<host>/join/claim?code=…`. Open it and sign in with the provider from step 4: that
@@ -124,16 +141,43 @@ cost, and plans and billing.
    with an address at your domains, or anyone. Add or change providers as [Sign-in](signin.md) says,
    and rerun step 6 to apply them.
 
+To see it work, make a repository (**New repository**, [Repositories](../using/repositories.md)),
+make a token at **Settings → Tokens** ([Access](../using/access.md); a token is git's password), and
+push to it and clone it back.
+
 Rerunning step 6 deploys the checkout as it is, with the keys it kept. It assumes nothing about what
 the instance ran before: [Upgrading](upgrading.md) says what that means for storage.
 
 ### What isn't there yet
 
-- **No one outside githost has deployed an instance this way yet.** The plan has been run against
-  githost's own account, whose registry already has the images. A first deploy into an account that
-  has none of them, building them with Docker, hasn't been walked from a fresh machine.
-- **Removing an instance.** A new prefix is a new instance. What an older prefix holds stays in the
-  account until you delete it.
+- **Removing an instance** has no command. A new prefix is a new instance, and what an older prefix
+  holds stays in the account until you delete it ([below](#removing-an-instance)).
+
+## Removing an instance
+
+githost has no command that removes an instance yet; you delete what it made, in the dashboard or
+with `cf`. Everything an instance made is named with its prefix, so take care to delete only names
+that start with `<prefix>-`, never another instance's in the same account:
+
+- **The Workers**, `<prefix>-web`, `-api` and the rest. Deleting a Worker deletes its custom
+  domains and their DNS records, so `<host>`, `www.`, `api.` and `mcp.<host>` go with them.
+- **The container applications** of its Workers (the git engine, the workflow runner and agents').
+- **The queues**, `<prefix>-events` and the rest, with `<prefix>-dead`.
+- **The D1 databases**, `<prefix>-directory`, `<prefix>-facts` and `<prefix>-signin`.
+- **The KV namespaces.**
+- **The R2 buckets**, `<prefix>-packs`, `<prefix>-transcripts` and `<prefix>-folders`. A bucket
+  must be empty before it can be deleted, so empty each first.
+- **The R2 API token**, `<prefix>-packs-s3`, under the account's API tokens.
+
+Then delete the instance's secrets folder files (`githost-system.<env>.env` holds its keys) once you
+no longer need what they open.
+
+The container images stay: they're the account's, shared by every instance in it
+([What you need](#what-you-need)). When no instance uses a tag any more, delete it by its exact tag:
+
+```sh
+pnpm exec cf containers images delete githost-<key>:<tag> --force
+```
 
 ## `pnpm selfhost`'s flags
 

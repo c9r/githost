@@ -40,6 +40,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -75,6 +76,13 @@ import {
 import { loadConfig, validHost } from "./selfhost/config.ts";
 import { takenHosts, type DnsRecord } from "./selfhost/dns.ts";
 import { deployInOrder } from "./selfhost/deploy-in-order.ts";
+import {
+  builtShape,
+  readLive,
+  uploadProblems,
+  type BuiltConfig,
+  type Shape,
+} from "./selfhost/drops.ts";
 import { readServing, servingProblems } from "./selfhost/serving.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
@@ -834,6 +842,47 @@ for (const role of order) {
   if (r.code !== 0) fail(`cf build (${role}) failed:\n${said(r)}`);
   say(`  ${workerName(role)}: built`);
 }
+
+// Cloudflare checks each upload against what's live at that moment, and a refusal partway leaves the
+// instance on two releases. So walk the uploads first, from what's live (scripts/selfhost/drops.ts).
+step("Each upload against what's live");
+const liveShapes = new Map<string, Shape>();
+const plannedShapes = new Map<string, Shape>();
+for (const role of order) {
+  const name = workerName(role);
+  let now: Shape | undefined;
+  try {
+    now = await readLive(run, name);
+  } catch (e) {
+    fail(`couldn't read what ${name} serves: ${(e as Error).message}`);
+  }
+  if (now !== undefined) liveShapes.set(name, now);
+  const built = join(
+    roleDir(role),
+    ".cloudflare/output/v1/workers/default/worker.config.json",
+  );
+  if (!existsSync(built))
+    fail(`${name}'s build left no ${relative(root, built)} to check.`);
+  plannedShapes.set(
+    name,
+    builtShape(name, JSON.parse(readFileSync(built, "utf8")) as BuiltConfig),
+  );
+}
+const refused = uploadProblems(
+  order.map(workerName),
+  liveShapes,
+  plannedShapes,
+);
+if (refused.length > 0) {
+  if (plan) planStops.push(...refused);
+  else
+    fail(
+      `nothing was uploaded, but Cloudflare would refuse an upload partway:\n  ${refused.join("\n  ")}`,
+    );
+} else
+  say(
+    `  every upload goes through: ${liveShapes.size} of ${order.length} Workers live, no Durable Object class dropped while bound`,
+  );
 if (plan) {
   if (planStops.length > 0)
     fail(
