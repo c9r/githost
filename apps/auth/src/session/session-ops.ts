@@ -906,7 +906,9 @@ async function startAs(
   let renewed: Session.Val | undefined;
   let resumes: Session.Val | undefined;
   if (body.fresh) {
-    if (live === undefined || live.state === "starting") throw noSession();
+    // Any live session, one still starting too: one whose runner never answered is renewed, not
+    // left stuck (a plain start over it is busy). Its queue ends its start in the fresh job's place.
+    if (live === undefined) throw noSession();
     if (body.runner !== null && body.runner !== live.runner)
       throw new HttpError({
         status: 422,
@@ -1849,7 +1851,8 @@ async function wakeSession(access: Account.ContextAccess): Promise<void> {
 /**
  * POST /session/undo: undo a start whose enqueue failed (auth `session`, for this agent). Only a
  * session still starting; the one it renewed goes back to asleep, which its runner's next report
- * corrects if it's running. Done twice, the second changes nothing.
+ * corrects if it's running, or to starting if its runner never answered its start (no native id).
+ * Done twice, the second changes nothing.
  */
 function undoStart(
   access: Account.ContextAccess,
@@ -1875,7 +1878,11 @@ function undoStart(
     body.why,
     renewed === undefined
       ? null
-      : { ref: renewed, state: "asleep", since: now },
+      : {
+          ref: renewed,
+          state: renewed.nativeId === null ? "starting" : "asleep",
+          since: now,
+        },
     now,
   );
 }
