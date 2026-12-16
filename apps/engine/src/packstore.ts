@@ -71,6 +71,64 @@ export function readEntries(
   return readStored(packs, key, 12, (size) => size - 32);
 }
 
+/**
+ * A pack stored in parts (a cover written as a flight, program cover-flight.md): `<prefix>/<n>` for
+ * n below `parts`, `total` bytes together. Its entries, the bytes between its 12-byte header and its
+ * 20-byte trailer, part after part: one get each. A part shorter than the bytes still owed ends
+ * where it ends, and the next is read; a pack whose parts hold less than `total` is an error.
+ */
+export function readPartedEntries(
+  packs: R2Bucket,
+  prefix: string,
+  parts: number,
+  total: number,
+): ReadableStream<Uint8Array> {
+  const end = total - 20;
+  let at = 12;
+  let n = 0;
+  let cur: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(c) {
+        for (;;) {
+          if (at >= end) {
+            await cur?.cancel();
+            return c.close();
+          }
+          if (cur === undefined) {
+            if (n >= parts)
+              return c.error(
+                new Error(
+                  `short pack ${prefix}: ${String(at)} of ${String(total)} bytes`,
+                ),
+              );
+            const key = `${prefix}/${String(n)}`;
+            // Part 0 starts with the header; every part is read only as far as the entries go.
+            const from = n === 0 ? 12 : 0;
+            const owed = end - at;
+            cur = readStored(packs, key, from, (size) =>
+              Math.min(size - from, owed),
+            ).getReader();
+            n++;
+          }
+          const { done, value } = await cur.read();
+          if (done) {
+            cur = undefined;
+            continue;
+          }
+          at += value.byteLength;
+          c.enqueue(value);
+          return;
+        }
+      },
+      async cancel(reason) {
+        await cur?.cancel(reason);
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
 /** A whole stored object, with one get. */
 export function readWhole(
   packs: R2Bucket,

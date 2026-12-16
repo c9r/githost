@@ -1923,9 +1923,23 @@ export interface ImportResult extends ReceiveResult {
 // --- EngineService (WorkerEntrypoint, stateless: R2's single writer besides the Container) ---
 
 /** POST /packs/concat: the scope's `keys` back to back as one pack, no inflation. ≤ 8 keys. */
+/**
+ * A pack stored in parts, `<prefix>/<n>` for n below `parts`, `total` bytes together: a cover
+ * written as a flight (program cover-flight.md). Its prefix is the scope's key for it.
+ */
+export interface PartedPack {
+  prefix: string;
+  parts: number;
+  total: number;
+}
+
 export interface ConcatRequest extends Granted {
-  /** The packs to stream, a subset of the scope's keys, oldest first; their summed object count. */
-  packs: string[];
+  /**
+   * The packs to stream, a subset of the scope's keys, oldest first; their summed object count. A
+   * key is a whole pack; a parted pack is read part by part. One R2 get per key and per part, at
+   * most MAX_CONCAT_GETS in all.
+   */
+  packs: (string | PartedPack)[];
   objects: number;
 }
 
