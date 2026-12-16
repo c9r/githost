@@ -117,6 +117,15 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
   {
     aspect: "sessions",
     method: "POST",
+    path: "/ran",
+    accepts: [runner],
+    subrequests: 1,
+    summary:
+      "A running container's minutes so far (`ran`: its start, and the stretch from to to), charged to its owner's (the Tenant's usage/ci/charge, 1), once by the stretch. The engine's alone.",
+  },
+  {
+    aspect: "sessions",
+    method: "POST",
     path: "/ended",
     accepts: [runner],
     subrequests: 1,

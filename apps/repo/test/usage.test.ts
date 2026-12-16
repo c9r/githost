@@ -392,6 +392,13 @@ describe("usage", () => {
           "so new CI runs are refused until January 1 (UTC). Upgrade to run sooner. " +
           "Jobs already running finish; pushes, clones and the API keep working.",
       );
+      // An agent's container is refused alike, from the same minutes.
+      expect(thrown(() => UsageOps.containerAdmit(sql, NOW)).message).toBe(
+        "mona has used 1100 minutes (agents' containers and CI) in December, past 1100 " +
+          "(the Free plan includes 1000), so agents' containers and new CI runs are refused " +
+          "until January 1 (UTC). Upgrade to run sooner. Agents already running finish their " +
+          "turn; pushes, clones and the API keep working.",
+      );
       // A new period starts fresh.
       expect(
         UsageOps.ciAdmit(sql, { repoId: 1 }, Date.UTC(2027, 0, 1)),
