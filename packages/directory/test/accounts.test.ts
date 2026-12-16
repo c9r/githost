@@ -471,6 +471,79 @@ void describe("accounts' writes", () => {
     );
     assert.equal(p2.next, undefined);
   });
+
+  void it("exports live owned agents as owner/name among the accounts, in login order", async () => {
+    const { w } = fresh();
+    const { id: ada } = await createAccount(w, { login: "Ada", type: "User" });
+    const { id: zed } = await createAccount(w, { login: "zed", type: "User" });
+    const { id: gone } = await createAccount(w, {
+      login: "gone",
+      type: "User",
+    });
+    const block = await takeIdBlock(w, ada);
+    assert.ok(block !== undefined);
+    const at = (i: number) => block.first + i;
+    await putAgent(
+      w,
+      { id: at(0), ownerId: ada, name: "Scout", makerId: ada },
+      5,
+    );
+    await putAgent(
+      w,
+      { id: at(1), ownerId: ada, name: "kid", makerId: at(0) },
+      6,
+    );
+    await putAgent(w, { id: at(2), ownerId: ada, name: "old" });
+    await putAgent(w, { id: at(3), ownerId: gone, name: "orphan" });
+    await putAgent(w, { id: at(4), ownerId: zed, name: "helper" });
+    // Neither a retired agent nor a retired owner's agent can be made again, so neither is listed.
+    await retireAgent(w, at(2));
+    await setRetired(w, gone);
+    await setRevoked(w, zed, false);
+
+    const all = await exportAccounts(w.reads, "", 100);
+    assert.deepEqual(
+      all.items.map((a) => `${a.login}:${a.type}`),
+      [
+        "acceptance:Organization",
+        "Ada:User",
+        "Ada/kid:Bot",
+        "Ada/Scout:Bot",
+        "gone:User",
+        "zed:User",
+        "zed/helper:Bot",
+      ],
+    );
+    const kid = all.items.find((a) => a.login === "Ada/kid");
+    assert.ok(kid !== undefined);
+    assert.deepEqual(
+      {
+        id: kid.id,
+        createdAt: kid.createdAt,
+        creatorId: kid.creatorId,
+        revoked: kid.revoked,
+      },
+      { id: at(1), createdAt: 6, creatorId: at(0), revoked: false },
+    );
+    // Pages run through the agents: each resumes after the last login_lc, in any case.
+    const p1 = await exportAccounts(w.reads, "", 3);
+    assert.deepEqual(
+      p1.items.map((a) => a.login),
+      ["acceptance", "Ada", "Ada/kid"],
+    );
+    assert.equal(p1.next, "ada/kid");
+    const p2 = await exportAccounts(w.reads, p1.next, 3);
+    assert.deepEqual(
+      p2.items.map((a) => a.login),
+      ["Ada/Scout", "gone", "zed"],
+    );
+    const p3 = await exportAccounts(w.reads, p2.next, 3);
+    assert.deepEqual(
+      p3.items.map((a) => a.login),
+      ["zed/helper"],
+    );
+    assert.equal(p3.next, undefined);
+  });
 });
 
 void describe("join keys", () => {

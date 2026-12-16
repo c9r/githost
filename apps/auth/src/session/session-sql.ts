@@ -103,6 +103,21 @@ function selectOpen(
   return row === undefined ? undefined : Session.fromRow(row);
 }
 
+/** The agent's newest session, of those kept, whatever its state. */
+function selectNewest(
+  sql: SqlStorage,
+  accountId: number,
+): Session.Val | undefined {
+  const row = sql
+    .exec<Session.Row>(
+      SELECT +
+        "WHERE s.accountId = ? ORDER BY s.startedAt DESC, s.id DESC LIMIT 1",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Session.fromRow(row);
+}
+
 /** When the agent's last session ended, of those kept; null when none has. */
 function selectLastEnded(sql: SqlStorage, accountId: number): number | null {
   return sql
@@ -811,6 +826,7 @@ export {
   deleteUnstarted,
   revertSession as revert,
   selectLastEnded,
+  selectNewest,
   selectListed,
   selectLive,
   selectOpen,
